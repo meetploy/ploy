@@ -1,6 +1,5 @@
 import {
 	buildAiEnv,
-	ensureSandboxImage,
 	reachableFromContainer,
 	SandboxManager,
 	type SandboxRecord,
@@ -88,7 +87,6 @@ export function createEmulatorSandboxManager(
 
 	return new SandboxManager({
 		store,
-		ensureImage: ensureSandboxImage,
 		// Recreate an idle sandbox container that has been running longer than this
 		// so `ploy dev` picks up a freshly built/pulled image (e.g. after the CLI
 		// or its default image was upgraded) instead of reusing a stale container.

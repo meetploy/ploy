@@ -1,0 +1,117 @@
+/**
+ * Provider abstraction for the sandbox runtime. SandboxManager owns all the
+ * provider-agnostic orchestration (persistence, scoping, sessions, idle-suspend,
+ * background-process bookkeeping); a SandboxRuntime performs the actual
+ * container-level operations. The default runtime is Docker (DockerRuntime); a
+ * hosted provider (e.g. "box") implements the same interface so admins can swap
+ * the execution backend without touching the control plane wire protocol.
+ */
+
+/** Lifecycle state of a runtime instance, normalized across providers. */
+export type SandboxRuntimeState = "running" | "exited" | "missing";
+
+/** Options for a single command run inside a sandbox instance. */
+export interface RuntimeExecOptions {
+	/** Working directory (absolute for Docker, provider-relative otherwise). */
+	cwd?: string;
+	/** Extra environment variables applied to this command only. */
+	env?: Record<string, string>;
+	/** Live output sink; receives stdout/stderr chunks as they arrive. */
+	onOutput?: (chunk: string) => void;
+	/** Hard timeout in milliseconds. */
+	timeoutMs?: number;
+}
+
+/** Result of a completed command. */
+export interface RuntimeExecResult {
+	stdout: string;
+	stderr: string;
+	exitCode: number;
+}
+
+/**
+ * A live handle over a running command's output. Modeled on the subset of the
+ * Node ChildProcess surface SandboxManager consumes; hosted providers that lack
+ * true streaming emit the full output once and then close.
+ *
+ * Callers register every handler synchronously and register `onClose` last —
+ * providers may treat `onClose` registration as the signal to begin streaming.
+ */
+export interface RuntimeExecStream {
+	onStdout: (cb: (chunk: Buffer) => void) => void;
+	onStderr: (cb: (chunk: Buffer) => void) => void;
+	onClose: (cb: () => void) => void;
+	onError: (cb: (error: Error) => void) => void;
+	kill: (signal?: NodeJS.Signals | number) => void;
+}
+
+/** Everything a runtime needs to provision (or resume) a running instance. */
+export interface RuntimeLaunchSpec {
+	/** Stable ploy sandbox record id (Docker derives container/volume names). */
+	id: string;
+	/** Owning project id, for provider labels/scoping. */
+	projectId: string;
+	/** Container image (Docker); hosted providers with fixed machines ignore it. */
+	image: string;
+	/** Named persistent volume (Docker); ignored by hosted providers. */
+	volumeName: string;
+	/** Environment injected into the instance at launch. */
+	env: Record<string, string>;
+	/** Network to attach to (Docker isolation); ignored otherwise. */
+	network?: string;
+	/** Drop capabilities / no-new-privileges (Docker isolation); ignored otherwise. */
+	harden?: boolean;
+	/**
+	 * Handle of the prior instance for this sandbox, if any. Docker always
+	 * recreates a fresh container against the volume and ignores this; hosted
+	 * providers resume the prior instance so its filesystem survives.
+	 */
+	previousHandle?: string | null;
+}
+
+/**
+ * Pluggable execution backend for sandboxes. Handles are opaque provider strings
+ * (Docker: container id; Box: box id) persisted by SandboxManager as
+ * `containerId`.
+ */
+export interface SandboxRuntime {
+	/** Provider identifier, e.g. "docker" | "box". */
+	readonly name: string;
+	/**
+	 * Working directory sandboxes run in. Used to resolve relative cwd/paths.
+	 * Absolute for Docker (a mounted volume); provider-relative otherwise.
+	 */
+	readonly workdir: string;
+	/** Whether the backend is reachable/usable right now (best-effort). */
+	isAvailable: () => Promise<boolean>;
+	/** Provision or resume a running instance; returns its opaque handle. */
+	launch: (spec: RuntimeLaunchSpec) => Promise<string>;
+	/** Current lifecycle state of a handle. */
+	state: (handle: string) => Promise<SandboxRuntimeState>;
+	/** When the instance was last (re)started, for age-based recreation. */
+	startedAt: (handle: string) => Promise<Date | null>;
+	/** Run a command to completion. */
+	exec: (
+		handle: string,
+		command: string,
+		options?: RuntimeExecOptions,
+	) => Promise<RuntimeExecResult>;
+	/** Run a command and stream its output. */
+	execStream: (
+		handle: string,
+		command: string,
+		options?: Pick<RuntimeExecOptions, "cwd" | "env">,
+	) => RuntimeExecStream;
+	/** Launch a command detached from the request (returns once accepted). */
+	execDetached: (
+		handle: string,
+		command: string,
+		options?: Pick<RuntimeExecOptions, "cwd" | "env">,
+	) => Promise<void>;
+	/** Write a file inside the instance. */
+	writeFile: (handle: string, path: string, content: string) => Promise<void>;
+	/** Stop (suspend) an instance; its filesystem survives for a later launch. */
+	stop: (handle: string) => Promise<void>;
+	/** Permanently destroy an instance and its persistent storage. */
+	destroy: (handle: string | null, volumeName: string) => Promise<void>;
+}

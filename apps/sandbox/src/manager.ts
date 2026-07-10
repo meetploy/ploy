@@ -5,14 +5,16 @@ import { logger } from "@meetploy/logger";
 import {
 	buildAiEnv,
 	DEFAULT_IMAGE,
-	ensureSandboxImage,
+	DockerRuntime,
 	SandboxManager,
 	type LaunchPreparation,
 	type SandboxRecord,
+	type SandboxRuntime,
 	type SandboxStore,
 } from "@meetploy/sandbox-core";
 import { createAIToken } from "@meetploy/shared";
 
+import { BoxRuntime } from "./box-runtime.js";
 import {
 	ensureSandboxNetwork,
 	isolationEnabled,
@@ -27,6 +29,30 @@ import type {
 } from "@meetploy/shared";
 
 const DEFAULT_SLEEP_AFTER_S = Number(process.env.SANDBOX_SLEEP_AFTER_S ?? 600);
+
+/**
+ * Sandbox execution backend. Defaults to "docker" (the runtime we ship);
+ * admins can override with SANDBOX_PROVIDER=box to run sandboxes on the hosted
+ * Box provider instead. "box" is the only supported alternative for now.
+ */
+function createRuntime(): SandboxRuntime {
+	const provider = (process.env.SANDBOX_PROVIDER ?? "docker").toLowerCase();
+	if (provider === "box") {
+		logger.info("Sandbox provider: box (hosted)");
+		return new BoxRuntime({ logger });
+	}
+	if (provider !== "docker") {
+		logger.warn(
+			`Unknown SANDBOX_PROVIDER '${provider}'; falling back to 'docker'`,
+		);
+	}
+	return new DockerRuntime({ logger });
+}
+
+const runtime = createRuntime();
+
+/** The active sandbox provider name (e.g. "docker" | "box"). */
+export const provider = runtime.name;
 // AI tokens for sandboxes are long-lived since agent sessions can run for a while.
 const AI_TOKEN_TTL_MS = Number(
 	process.env.SANDBOX_AI_TOKEN_TTL_MS ?? 24 * 60 * 60 * 1000,
@@ -170,9 +196,12 @@ async function prepareLaunch(
 	scope: SandboxScope,
 	launch: SandboxLaunchOptions | undefined,
 ): Promise<LaunchPreparation> {
-	const isolation = isolationEnabled()
-		? await ensureSandboxNetwork(scope)
-		: null;
+	// Docker-level network isolation only applies to the Docker runtime; hosted
+	// providers handle isolation themselves.
+	const isolation =
+		runtime.name === "docker" && isolationEnabled()
+			? await ensureSandboxNetwork(scope)
+			: null;
 	const env = await buildContainerEnv(scope, launch, isolation);
 	return { env, network: isolation?.network, harden: isolation !== null };
 }
@@ -180,7 +209,7 @@ async function prepareLaunch(
 export const manager = new SandboxManager({
 	store: dbStore,
 	prepareLaunch,
-	ensureImage: (image) => ensureSandboxImage(image, logger),
+	runtime,
 	defaultImage: DEFAULT_IMAGE,
 	defaultSleepAfterS: DEFAULT_SLEEP_AFTER_S,
 	logger,

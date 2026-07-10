@@ -262,6 +262,35 @@ DB_STORAGE_DIR=/data/db-storage
 The older libSQL containers remain available only behind an optional
 `legacy-libsql` compose profile and are no longer started by default.
 
+## Sandbox Provider
+
+Sandboxes (the long-lived compute a worker drives via `env.<binding>.get(id)`)
+run on a pluggable backend, selected with `SANDBOX_PROVIDER`:
+
+- `docker` is the default and the runtime Ploy ships. Each sandbox is a
+  Docker container on the sandbox host, with per-project network isolation.
+  This requires the sandbox service to have access to a Docker daemon.
+- `box` runs sandboxes on the hosted [Box](https://docs.ascii.dev/box)
+  provider instead. No local Docker daemon or network-isolation setup is
+  needed — Box manages the machines. Set `BOX_API_KEY` (from the Box
+  dashboard).
+
+To use the hosted provider, set these on the `sandbox` service:
+
+```bash
+SANDBOX_PROVIDER=box
+BOX_API_KEY=your-box-api-key
+# Optional:
+# BOX_BASE_URL=https://ascii.dev/api/box/v1   # override the API endpoint
+# BOX_TTL_SECONDS=3600                          # box auto-archive TTL (default: none)
+```
+
+Ploy's idle sweeper suspends and resumes sandboxes the same way on both
+providers. A few Box specifics to be aware of: commands are capped at 60
+seconds (use background processes for longer work), command output is
+delivered when the command finishes rather than streamed incrementally, and a
+sandbox's environment variables are fixed when it is first created.
+
 ## Production Configuration
 
 For production deployments, consider these additional settings:

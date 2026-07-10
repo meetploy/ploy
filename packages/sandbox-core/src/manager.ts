@@ -1,24 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import {
-	containerStartedAt,
-	containerState,
-	createVolume,
-	execDetached,
-	execInContainer,
-	removeContainer,
-	removeVolume,
-	runContainer,
-	SANDBOX_PROC_DIR,
-	SANDBOX_WORKDIR,
-	shellQuote,
-	spawnDockerExec,
-	stopContainer,
-	writeFileInContainer,
-} from "./docker.js";
+import { DockerRuntime } from "./docker-runtime.js";
+import { SANDBOX_PROC_DIR, shellQuote } from "./docker.js";
 import { DEFAULT_IMAGE } from "./image.js";
 import { defaultLogger, type SandboxLogger } from "./log.js";
 
+import type { SandboxRuntime } from "./runtime.js";
 import type {
 	ExecOptions,
 	ExecResult,
@@ -100,8 +87,8 @@ export interface SandboxManagerOptions {
 		scope: SandboxScope,
 		launch: SandboxLaunchOptions | undefined,
 	) => Promise<LaunchPreparation>;
-	/** Ensure an image is present (build-or-pull). */
-	ensureImage: (image: string) => Promise<void>;
+	/** Execution backend. Defaults to Docker (DockerRuntime). */
+	runtime?: SandboxRuntime;
 	defaultImage?: string;
 	defaultSleepAfterS?: number;
 	/**
@@ -131,7 +118,7 @@ interface SessionState {
 export class SandboxManager {
 	private readonly store: SandboxStore;
 	private readonly prepareLaunch: SandboxManagerOptions["prepareLaunch"];
-	private readonly ensureImage: SandboxManagerOptions["ensureImage"];
+	private readonly runtime: SandboxRuntime;
 	private readonly defaultImage: string;
 	private readonly defaultSleepAfterS: number;
 	private readonly maxContainerAgeMs: number;
@@ -152,7 +139,8 @@ export class SandboxManager {
 	constructor(options: SandboxManagerOptions) {
 		this.store = options.store;
 		this.prepareLaunch = options.prepareLaunch;
-		this.ensureImage = options.ensureImage;
+		this.runtime =
+			options.runtime ?? new DockerRuntime({ logger: options.logger });
 		this.defaultImage = options.defaultImage ?? DEFAULT_IMAGE;
 		this.defaultSleepAfterS = options.defaultSleepAfterS ?? 600;
 		this.maxContainerAgeMs = options.maxContainerAgeMs ?? 0;
@@ -173,10 +161,6 @@ export class SandboxManager {
 		}
 		process.stderr.write(`[sandbox ${externalId}] $ ${command}\n`);
 		return (chunk) => process.stderr.write(chunk);
-	}
-
-	private containerName(id: string): string {
-		return `ploy-sbx-${id}`;
 	}
 
 	private volumeName(id: string): string {
@@ -219,7 +203,7 @@ export class SandboxManager {
 
 		// Fast path: a live container already exists.
 		if (existing && existing.status !== "destroyed" && existing.containerId) {
-			const state = await containerState(existing.containerId);
+			const state = await this.runtime.state(existing.containerId);
 			if (state === "running") {
 				// Recreate a container that has outlived maxContainerAgeMs so it picks
 				// up a refreshed image — but only when idle, so we never tear down a
@@ -243,14 +227,14 @@ export class SandboxManager {
 
 		const prep = await this.prepareLaunch(scope, launch);
 
-		// Obtain a record + volume (new, revived, or recreated).
+		// Obtain a record with a resolved volume name (new, revived, or recreated).
+		// The runtime creates the backing volume during launch().
 		let record: SandboxRecord;
 		if (existing) {
 			const vol =
 				existing.volumeName && existing.volumeName !== "pending"
 					? existing.volumeName
 					: this.volumeName(existing.id);
-			await createVolume(vol);
 			record = await this.store.update(existing.id, {
 				status: "provisioning",
 				image,
@@ -264,22 +248,18 @@ export class SandboxManager {
 				keepAlive: launch?.keepAlive ?? false,
 			});
 			const vol = this.volumeName(record.id);
-			await createVolume(vol);
 			record = await this.store.update(record.id, { volumeName: vol });
 		}
 
-		// Remove any stale container with the same name before (re)launching.
-		await removeContainer(this.containerName(record.id));
-		await this.ensureImage(image);
-
-		const containerId = await runContainer({
-			name: this.containerName(record.id),
+		const containerId = await this.runtime.launch({
+			id: record.id,
+			projectId: scope.projectId,
 			image,
 			volumeName: record.volumeName,
 			env: prep.env,
-			labels: { "ploy.sandbox": record.id, "ploy.project": scope.projectId },
 			network: prep.network,
 			harden: prep.harden,
+			previousHandle: existing?.containerId ?? null,
 		});
 
 		record = await this.store.update(record.id, {
@@ -306,7 +286,7 @@ export class SandboxManager {
 		if (this.maxContainerAgeMs <= 0) {
 			return false;
 		}
-		const startedAt = await containerStartedAt(containerId);
+		const startedAt = await this.runtime.startedAt(containerId);
 		if (!startedAt) {
 			return false;
 		}
@@ -434,14 +414,14 @@ export class SandboxManager {
 		session: SessionState | undefined,
 		optionCwd?: string,
 	): string {
-		return optionCwd ?? session?.cwd ?? SANDBOX_WORKDIR;
+		return optionCwd ?? session?.cwd ?? this.runtime.workdir;
 	}
 
 	private resolvePath(session: SessionState | undefined, path: string): string {
 		if (path.startsWith("/")) {
 			return path;
 		}
-		const cwd = session?.cwd ?? SANDBOX_WORKDIR;
+		const cwd = session?.cwd ?? this.runtime.workdir;
 		return cwd.endsWith("/") ? `${cwd}${path}` : `${cwd}/${path}`;
 	}
 
@@ -474,7 +454,7 @@ export class SandboxManager {
 		const sink = this.execSink(record.externalId, command);
 		const containerId = record.containerId;
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(containerId, command, {
+			this.runtime.exec(containerId, command, {
 				cwd: this.resolveCwd(session, options?.cwd),
 				env: this.resolveEnv(record.id, session, options?.env),
 				onOutput: sink ? (chunk) => sink(chunk) : undefined,
@@ -502,7 +482,7 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const session = this.getSession(scope, sessionId);
-		const child = spawnDockerExec(record.containerId, command, {
+		const stream = this.runtime.execStream(record.containerId, command, {
 			cwd: this.resolveCwd(session, options?.cwd),
 			env: this.resolveEnv(record.id, session, options?.env),
 		});
@@ -517,7 +497,7 @@ export class SandboxManager {
 		// 'close', which closes the stream and decrements in-flight via finish().
 		const timeout =
 			options?.timeoutMs && options.timeoutMs > 0
-				? setTimeout(() => child.kill("SIGKILL"), options.timeoutMs)
+				? setTimeout(() => stream.kill("SIGKILL"), options.timeoutMs)
 				: undefined;
 		const finish = () => {
 			if (settled) {
@@ -533,25 +513,25 @@ export class SandboxManager {
 
 		return new ReadableStream<Uint8Array>({
 			start(controller) {
-				child.stdout.on("data", (chunk: Buffer) => {
+				stream.onStdout((chunk) => {
 					sink?.(chunk.toString());
 					controller.enqueue(new Uint8Array(chunk));
 				});
-				child.stderr.on("data", (chunk: Buffer) => {
+				stream.onStderr((chunk) => {
 					sink?.(chunk.toString());
 					controller.enqueue(new Uint8Array(chunk));
 				});
-				child.on("close", () => {
+				stream.onClose(() => {
 					finish();
 					controller.close();
 				});
-				child.on("error", (err) => {
+				stream.onError((err) => {
 					finish();
 					controller.error(err);
 				});
 			},
 			cancel() {
-				child.kill();
+				stream.kill();
 				finish();
 			},
 		});
@@ -595,16 +575,16 @@ export class SandboxManager {
 			``,
 		].join("\n");
 		const containerId = record.containerId;
-		// writeFileInContainer creates the parent dir; the run script and the raw
+		// The runtime's writeFile creates the parent dir; the run script and the raw
 		// command file (piped via stdin, so quoting-safe) live there.
-		await writeFileInContainer(containerId, `${dir}/run.sh`, script);
-		await writeFileInContainer(containerId, `${dir}/cmd`, command);
-		await writeFileInContainer(
+		await this.runtime.writeFile(containerId, `${dir}/run.sh`, script);
+		await this.runtime.writeFile(containerId, `${dir}/cmd`, command);
+		await this.runtime.writeFile(
 			containerId,
 			`${dir}/started`,
 			String(startedAt.getTime()),
 		);
-		await execDetached(
+		await this.runtime.execDetached(
 			containerId,
 			`setsid sh ${shellQuote(`${dir}/run.sh`)}`,
 			{
@@ -630,7 +610,7 @@ export class SandboxManager {
 		dir: string,
 	): Promise<number | null> {
 		for (let attempt = 0; attempt < 20; attempt++) {
-			const result = await execInContainer(
+			const result = await this.runtime.exec(
 				containerId,
 				`cat ${shellQuote(`${dir}/pgid`)} 2>/dev/null`,
 			);
@@ -649,7 +629,7 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(record.containerId!, LIST_PROCESSES_SCRIPT),
+			this.runtime.exec(record.containerId!, LIST_PROCESSES_SCRIPT),
 		);
 		await this.store.touch(record.id);
 		return parseProcessLines(result.stdout);
@@ -672,7 +652,7 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(
+			this.runtime.exec(
 				record.containerId!,
 				`cat ${shellQuote(`${this.procDir(processId)}/log`)} 2>/dev/null`,
 			),
@@ -696,7 +676,7 @@ export class SandboxManager {
 		}
 		const dir = shellQuote(this.procDir(processId));
 		const follow = `d=${dir}; [ -d "$d" ] || exit 0; tail -n +1 -f "$d/log" 2>/dev/null & tp=$!; while [ ! -f "$d/exit" ]; do sleep 0.3; done; sleep 0.3; kill "$tp" 2>/dev/null`;
-		const child = spawnDockerExec(record.containerId, follow);
+		const stream = this.runtime.execStream(record.containerId, follow);
 		await this.store.touch(record.id);
 
 		this.beginOp(record.id);
@@ -712,23 +692,23 @@ export class SandboxManager {
 
 		return new ReadableStream<Uint8Array>({
 			start(controller) {
-				child.stdout.on("data", (chunk: Buffer) => {
+				stream.onStdout((chunk) => {
 					controller.enqueue(new Uint8Array(chunk));
 				});
-				child.stderr.on("data", (chunk: Buffer) => {
+				stream.onStderr((chunk) => {
 					controller.enqueue(new Uint8Array(chunk));
 				});
-				child.on("close", () => {
+				stream.onClose(() => {
 					finish();
 					controller.close();
 				});
-				child.on("error", (err) => {
+				stream.onError((err) => {
 					finish();
 					controller.error(err);
 				});
 			},
 			cancel() {
-				child.kill();
+				stream.kill();
 				finish();
 			},
 		});
@@ -745,7 +725,7 @@ export class SandboxManager {
 		// handle reads back as a finished (failed) process rather than "dead".
 		const script = `d=${dir}; pid=$(cat "$d/pgid" 2>/dev/null || echo ""); if [ -n "$pid" ]; then kill -TERM "-$pid" 2>/dev/null; sleep 0.2; kill -KILL "-$pid" 2>/dev/null; fi; [ -f "$d/exit" ] || echo 137 > "$d/exit"`;
 		await this.withInFlight(record.id, () =>
-			execInContainer(record.containerId!, script),
+			this.runtime.exec(record.containerId!, script),
 		);
 		await this.store.touch(record.id);
 	}
@@ -753,7 +733,7 @@ export class SandboxManager {
 	/** True if any background process in the container is still alive. */
 	private async hasLiveProcesses(containerId: string): Promise<boolean> {
 		try {
-			const result = await execInContainer(
+			const result = await this.runtime.exec(
 				containerId,
 				HAS_LIVE_PROCESS_SCRIPT,
 			);
@@ -777,7 +757,7 @@ export class SandboxManager {
 		const session = this.getSession(scope, sessionId);
 		const containerId = record.containerId;
 		await this.withInFlight(record.id, () =>
-			writeFileInContainer(
+			this.runtime.writeFile(
 				containerId,
 				this.resolvePath(session, path),
 				content,
@@ -798,7 +778,7 @@ export class SandboxManager {
 		const session = this.getSession(scope, sessionId);
 		const containerId = record.containerId;
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(
+			this.runtime.exec(
 				containerId,
 				`cat ${shellQuote(this.resolvePath(session, path))}`,
 			),
@@ -822,7 +802,7 @@ export class SandboxManager {
 		const session = this.getSession(scope, sessionId);
 		const containerId = record.containerId;
 		await this.withInFlight(record.id, () =>
-			execInContainer(
+			this.runtime.exec(
 				containerId,
 				`rm -rf ${shellQuote(this.resolvePath(session, path))}`,
 			),
@@ -844,7 +824,7 @@ export class SandboxManager {
 		const flag = options?.recursive === false ? "" : "-p ";
 		const containerId = record.containerId;
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(
+			this.runtime.exec(
 				containerId,
 				`mkdir ${flag}${shellQuote(this.resolvePath(session, path))}`,
 			),
@@ -870,7 +850,7 @@ export class SandboxManager {
 		// One entry per line: "<type>\t<name>\t<size>"
 		const script = `cd ${shellQuote(resolved)} && for f in * .[!.]*; do [ -e "$f" ] || continue; if [ -d "$f" ]; then printf 'directory\\t%s\\t0\\n' "$f"; else printf 'file\\t%s\\t%s\\n' "$f" "$(wc -c < "$f")"; fi; done`;
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(containerId, script),
+			this.runtime.exec(containerId, script),
 		);
 		if (result.exitCode !== 0) {
 			throw new Error(`listFiles failed: ${result.stderr}`);
@@ -917,7 +897,7 @@ export class SandboxManager {
 		const sink = this.execSink(record.externalId, command);
 		const containerId = record.containerId;
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(containerId, command, {
+			this.runtime.exec(containerId, command, {
 				cwd: this.resolveCwd(session),
 				env: this.resolveEnv(record.id, session),
 				onOutput: sink ? (chunk) => sink(chunk) : undefined,
@@ -958,10 +938,7 @@ export class SandboxManager {
 		if (!existing) {
 			return;
 		}
-		if (existing.containerId) {
-			await removeContainer(existing.containerId);
-		}
-		await removeVolume(existing.volumeName);
+		await this.runtime.destroy(existing.containerId, existing.volumeName);
 		this.runtimeEnv.delete(existing.id);
 		await this.store.update(existing.id, {
 			status: "destroyed",
@@ -975,7 +952,7 @@ export class SandboxManager {
 		if (!existing?.containerId) {
 			return;
 		}
-		await stopContainer(existing.containerId);
+		await this.runtime.stop(existing.containerId);
 		await this.store.update(existing.id, { status: "stopped" });
 	}
 
@@ -1009,7 +986,7 @@ export class SandboxManager {
 			}
 			try {
 				if (record.containerId) {
-					await stopContainer(record.containerId);
+					await this.runtime.stop(record.containerId);
 				}
 				await this.store.update(record.id, { status: "sleeping" });
 				suspended += 1;

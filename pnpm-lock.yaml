@@ -536,6 +536,9 @@ importers:
 
   apps/sandbox:
     dependencies:
+      '@asciidev/box-sdk':
+        specifier: 0.0.24
+        version: 0.0.24
       '@hono/node-server':
         specifier: ^1.14.4
         version: 1.19.9(hono@4.9.7)
@@ -2126,6 +2129,9 @@ packages:
 
   '@apm-js-collab/tracing-hooks@0.3.1':
     resolution: {integrity: sha512-Vu1CbmPURlN5fTboVuKMoJjbO5qcq9fA5YXpskx3dXe/zTBvjODFoerw+69rVBlRLrJpwPqSDqEuJDEKIrTldw==}
+
+  '@asciidev/box-sdk@0.0.24':
+    resolution: {integrity: sha512-w77vTWA+yrJ5O+FmchCkurjux1UZkQ5yeurnzX/FJTlQulEtj1xp0g/2cSh/GZWLXrgCV0exU99E+NyiilBeHA==}
 
   '@ast-grep/napi-darwin-arm64@0.40.0':
     resolution: {integrity: sha512-ZMjl5yLhKjxdwbqEEdMizgQdWH2NrWsM6Px+JuGErgCDe6Aedq9yurEPV7veybGdLVJQhOah6htlSflXxjHnYA==}
@@ -15490,6 +15496,8 @@ snapshots:
       module-details-from-path: 1.0.4
     transitivePeerDependencies:
       - supports-color
+
+  '@asciidev/box-sdk@0.0.24': {}
 
   '@ast-grep/napi-darwin-arm64@0.40.0':
     optional: true
