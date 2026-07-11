@@ -13,6 +13,7 @@ import {
 	removeContainer,
 	removeVolume,
 	runContainer,
+	SANDBOX_PROC_DIR,
 	SANDBOX_WORKDIR,
 	spawnDockerExec,
 	stopContainer,
@@ -62,6 +63,7 @@ class DockerExecStream implements RuntimeExecStream {
 export class DockerRuntime implements SandboxRuntime {
 	readonly name = "docker";
 	readonly workdir = SANDBOX_WORKDIR;
+	readonly procDir = SANDBOX_PROC_DIR;
 	private readonly logger: SandboxLogger;
 
 	constructor(options: DockerRuntimeOptions = {}) {

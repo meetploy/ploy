@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { DockerRuntime } from "./docker-runtime.js";
-import { SANDBOX_PROC_DIR, shellQuote } from "./docker.js";
+import { shellQuote } from "./docker.js";
 import { DEFAULT_IMAGE } from "./image.js";
 import { defaultLogger, type SandboxLogger } from "./log.js";
 
@@ -540,7 +540,7 @@ export class SandboxManager {
 	// --- Background processes: fire-and-forget commands observed later by id. ---
 
 	private procDir(processId: string): string {
-		return `${SANDBOX_PROC_DIR}/${processId}`;
+		return `${this.runtime.procDir}/${processId}`;
 	}
 
 	/**
@@ -629,7 +629,10 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const result = await this.withInFlight(record.id, () =>
-			this.runtime.exec(record.containerId!, LIST_PROCESSES_SCRIPT),
+			this.runtime.exec(
+				record.containerId!,
+				listProcessesScript(this.runtime.procDir),
+			),
 		);
 		await this.store.touch(record.id);
 		return parseProcessLines(result.stdout);
@@ -735,7 +738,7 @@ export class SandboxManager {
 		try {
 			const result = await this.runtime.exec(
 				containerId,
-				HAS_LIVE_PROCESS_SCRIPT,
+				hasLiveProcessScript(this.runtime.procDir),
 			);
 			return result.stdout.includes("yes");
 		} catch {
@@ -1013,7 +1016,7 @@ export function generateSandboxId(): string {
 // One tab-separated line per process: id, pgid, started(ms), state, cmd(base64).
 // The command is base64-encoded so a multi-line command can't break the row. The
 // state is "running", "exited:<code>", or "dead" (gone without an exit code).
-const LIST_PROCESSES_SCRIPT = `base=${SANDBOX_PROC_DIR}
+const listProcessesScript = (base: string): string => `base=${base}
 [ -d "$base" ] || exit 0
 for d in "$base"/*/; do
   [ -d "$d" ] || continue
@@ -1039,7 +1042,7 @@ done`;
 // then look for any non-zombie process still in one of those groups. The `exit`
 // file is ignored here on purpose, and we read /proc rather than `kill -0 $pgid`
 // (which only probes the wrapper pid and counts zombies as alive).
-const HAS_LIVE_PROCESS_SCRIPT = `base=${SANDBOX_PROC_DIR}
+const hasLiveProcessScript = (base: string): string => `base=${base}
 [ -d "$base" ] || exit 0
 pgids=""
 for d in "$base"/*/; do

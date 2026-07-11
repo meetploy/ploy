@@ -59,16 +59,29 @@ export interface BoxRuntimeOptions {
 	readyTimeoutMs?: number;
 }
 
-/** Prefix a command with inline env exports (Box has no per-command env). */
-function withEnv(command: string, env?: Record<string, string>): string {
-	const entries = env ? Object.entries(env) : [];
-	if (entries.length === 0) {
-		return command;
+/**
+ * Build the shell command sent to Box: apply per-command env inline (Box has no
+ * per-command env param) and cd into the working directory. Box's command `cwd`
+ * param only accepts paths relative to the work directory and rejects absolute
+ * ones (e.g. "/tmp"), so cwd is handled with `cd` — which accepts both — instead.
+ */
+function buildShellCommand(
+	command: string,
+	options?: Pick<RuntimeExecOptions, "cwd" | "env">,
+): string {
+	let cmd = command;
+	const entries = options?.env ? Object.entries(options.env) : [];
+	if (entries.length > 0) {
+		const exports = entries
+			.map(([key, value]) => `${key}=${shellQuote(value)}`)
+			.join(" ");
+		cmd = `env ${exports} sh -c ${shellQuote(cmd)}`;
 	}
-	const exports = entries
-		.map(([key, value]) => `${key}=${shellQuote(value)}`)
-		.join(" ");
-	return `env ${exports} sh -c ${shellQuote(command)}`;
+	const cwd = options?.cwd;
+	if (cwd && cwd !== ".") {
+		cmd = `cd ${shellQuote(cwd)} && ${cmd}`;
+	}
+	return cmd;
 }
 
 /**
@@ -146,6 +159,9 @@ export class BoxRuntime implements SandboxRuntime {
 	readonly name = "box";
 	// Box command cwd + file paths are relative to the box work directory.
 	readonly workdir = ".";
+	// Box runs commands as a non-root user, so /var/run isn't writable; keep
+	// process bookkeeping under a user-writable tmp dir.
+	readonly procDir = "/tmp/ploy-proc";
 	private readonly api: BoxApi;
 	private readonly logger: SandboxLogger;
 	private readonly ttlSeconds: number | null;
@@ -271,12 +287,11 @@ export class BoxRuntime implements SandboxRuntime {
 	): Promise<void> {
 		// Box commands are synchronous; background the process so the box's shell
 		// returns immediately while the work keeps running inside the box.
-		const detached = `nohup sh -c ${shellQuote(withEnv(command, options?.env))} >/dev/null 2>&1 &`;
+		const detached = `nohup sh -c ${shellQuote(buildShellCommand(command, options))} >/dev/null 2>&1 &`;
 		await this.api.command({
 			boxId: handle,
 			commandRequest: {
 				command: detached,
-				cwd: options?.cwd,
 				timeoutSeconds: 10,
 			},
 		});
@@ -287,10 +302,29 @@ export class BoxRuntime implements SandboxRuntime {
 		path: string,
 		content: string,
 	): Promise<void> {
-		await this.api.writeFile({
+		// Box's writeFile API only accepts work-dir-relative paths. Use it for
+		// those; for absolute paths (e.g. process bookkeeping under /var/run) write
+		// via a shell command, base64-encoding the content so arbitrary bytes and
+		// quoting survive.
+		if (!path.startsWith("/")) {
+			await this.api.writeFile({
+				boxId: handle,
+				fileWriteRequest: { path, content, encoding: "utf8" },
+			});
+			return;
+		}
+		const b64 = Buffer.from(content, "utf8").toString("base64");
+		const slash = path.lastIndexOf("/");
+		const dir = slash > 0 ? path.slice(0, slash) : "";
+		const mkdir = dir ? `mkdir -p ${shellQuote(dir)} && ` : "";
+		const script = `${mkdir}printf %s ${shellQuote(b64)} | base64 -d > ${shellQuote(path)}`;
+		const res = await this.api.command({
 			boxId: handle,
-			fileWriteRequest: { path, content, encoding: "utf8" },
+			commandRequest: { command: script, timeoutSeconds: 30 },
 		});
+		if (!res.success) {
+			throw new Error(`box writeFile failed: ${res.stderr}`);
+		}
 	}
 
 	async stop(handle: string): Promise<void> {
@@ -303,6 +337,21 @@ export class BoxRuntime implements SandboxRuntime {
 		}
 		try {
 			await this.api.remove({ boxId: handle });
+			return;
+		} catch (error) {
+			if (isNotFound(error)) {
+				return;
+			}
+			// Box refuses to hard-delete a box with no recent snapshot (a data-safety
+			// guard). Fall back to archiving it, which releases the running machine;
+			// it can be deleted later once a snapshot exists.
+			this.logger.warn("Box delete refused; archiving instead", {
+				boxId: handle,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+		try {
+			await this.api.stop({ boxId: handle });
 		} catch (error) {
 			if (!isNotFound(error)) {
 				throw error;
@@ -318,8 +367,7 @@ export class BoxRuntime implements SandboxRuntime {
 		return this.api.command({
 			boxId: handle,
 			commandRequest: {
-				command: withEnv(command, options?.env),
-				cwd: options?.cwd,
+				command: buildShellCommand(command, options),
 				timeoutSeconds: commandTimeoutSeconds(options?.timeoutMs),
 			},
 		});

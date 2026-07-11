@@ -82,6 +82,12 @@ export interface SandboxRuntime {
 	 * Absolute for Docker (a mounted volume); provider-relative otherwise.
 	 */
 	readonly workdir: string;
+	/**
+	 * Directory for background-process bookkeeping (pgid, exit code, logs). Must
+	 * be writable by the sandbox user; need not survive suspend/resume since a
+	 * process cannot outlive its instance.
+	 */
+	readonly procDir: string;
 	/** Whether the backend is reachable/usable right now (best-effort). */
 	isAvailable: () => Promise<boolean>;
 	/** Provision or resume a running instance; returns its opaque handle. */
