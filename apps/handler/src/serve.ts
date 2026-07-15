@@ -2451,15 +2451,41 @@ export default {
 
 				return {
 					compatibilityDate: "2025-09-15",
+					// The build side (wrangler's @cloudflare/unenv-preset) keys off the
+					// project's own compatibility date and leaves every node module it
+					// considers runtime-provided as a bare import in the bundle. Since
+					// the date here is pinned, each of those modules must be enabled
+					// explicitly or workers built with a newer project date fail to
+					// start with `No such module "node:x"`. Keep this list in sync
+					// with the preset's date-gated native modules (see its
+					// get*Overrides functions).
 					compatibilityFlags: [
 						"nodejs_compat",
 						"nodejs_als",
 						"enable_nodejs_http_modules",
+						"enable_nodejs_http_server_modules",
+						"enable_nodejs_http2_module",
 						"enable_nodejs_fs_module",
+						"enable_nodejs_os_module",
 						"enable_nodejs_vm_module",
 						"enable_nodejs_process_v2",
 						"enable_nodejs_tty_module",
 						"enable_nodejs_punycode_module",
+						"enable_nodejs_console_module",
+						"enable_nodejs_cluster_module",
+						"enable_nodejs_domain_module",
+						"enable_nodejs_wasi_module",
+						"enable_nodejs_trace_events_module",
+						"enable_nodejs_inspector_module",
+						"enable_nodejs_sqlite_module",
+						"enable_nodejs_dgram_module",
+						"enable_nodejs_stream_wrap_module",
+						"enable_nodejs_repl_module",
+						"enable_nodejs_v8_module",
+						"enable_nodejs_child_process_module",
+						"enable_nodejs_worker_threads_module",
+						"enable_nodejs_readline_module",
+						"enable_nodejs_perf_hooks_module",
 						"experimental",
 					],
 
