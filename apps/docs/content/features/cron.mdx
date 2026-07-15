@@ -123,6 +123,23 @@ async scheduled(event) {
 }
 ```
 
+## Using with Next.js
+
+Next.js apps deploy the framework server as the worker module, so the `scheduled` handler comes from your Ploy handlers file instead. Export it from `ploy.ts` (project root, `src/`, or `app/`):
+
+```typescript title="app/ploy.ts"
+import type { Ploy } from "@meetploy/types";
+
+export default {
+	async scheduled(event, env, ctx) {
+		console.log(`Cron triggered: ${event.cron}`);
+		// Your scheduled logic here
+	},
+} satisfies Ploy;
+```
+
+If your project pairs the Next.js frontend with a worker entry at `worker/index.ts` (the same convention the Vite integration uses), its default export is picked up automatically when no `ploy.ts` exists — a `scheduled` handler exported there receives cron triggers in production too.
+
 ## Using with the Start SDK
 
 If you're using `@meetploy/start`, register a scheduled handler with `.scheduled()`:
