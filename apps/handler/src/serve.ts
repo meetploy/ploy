@@ -1450,7 +1450,7 @@ async function tryServeDynamicAsset(
 	return null;
 }
 
-interface WrapperConfig {
+export interface WrapperConfig {
 	workerKey: string;
 	projectId: string;
 	deploymentId: string;
@@ -1478,7 +1478,7 @@ interface WrapperConfig {
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
 
-function generateWrapperCode(config: WrapperConfig): string {
+export function generateWrapperCode(config: WrapperConfig): string {
 	const imports: string[] = [];
 	const initializations: string[] = [];
 	const envInjections: string[] = [];
@@ -1647,6 +1647,14 @@ function generateWrapperCode(config: WrapperConfig): string {
 	// For Next.js apps with a separate handlers.js, use that; otherwise use the main worker module
 	const handlerSource = config.handlersKey
 		? "ployHandlers"
+		: "userWorkerModule";
+
+	// The scheduled handler may live on either module: handlers.js for Next.js
+	// apps, or the worker module itself. Prefer handlers.js, fall back to the
+	// worker module so combos that export `scheduled` from their worker entry
+	// still receive cron triggers.
+	const scheduledSource = config.handlersKey
+		? '(ployHandlers && typeof ployHandlers.scheduled === "function" ? ployHandlers : userWorkerModule)'
 		: "userWorkerModule";
 
 	// Build queue message delivery handler if there are queue bindings
@@ -1873,31 +1881,44 @@ export default {
 		${workflowExecutionHandler}
 		${timerFireHandler}
 
-		// Handle internal cron trigger delivery requests
-		if (request.headers.get("X-Ploy-Cron-Trigger") === "true" && ${handlerSource}.scheduled) {
+		// Handle internal cron trigger delivery requests. These must never fall
+		// through to the user fetch handler — a framework fetch (e.g. Next.js)
+		// would render an HTML page instead of running the scheduled handler.
+		if (request.headers.get("X-Ploy-Cron-Trigger") === "true") {
+			const cronHandlerModule = ${scheduledSource};
+			if (!cronHandlerModule || typeof cronHandlerModule.scheduled !== "function") {
+				return new Response(JSON.stringify({ success: false, error: "No scheduled handler found in this deployment. Export a scheduled(event, env, ctx) handler to process cron triggers." }), {
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
 			const cronExpression = request.headers.get("X-Ploy-Cron-Expression");
+			if (!cronExpression) {
+				return new Response(JSON.stringify({ success: false, error: "Missing X-Ploy-Cron-Expression header" }), {
+					status: 400,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
 			const scheduledTime = parseInt(request.headers.get("X-Ploy-Cron-Scheduled-Time") || String(Date.now()), 10);
-			if (cronExpression) {
-				let noRetryFlag = false;
-				const event = {
-					cron: cronExpression,
-					scheduledTime,
-					noRetry() { noRetryFlag = true; }
-				};
-				try {
-					await ${handlerSource}.scheduled(event, env, ctx);
-					return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
-						headers: { "Content-Type": "application/json" },
-					});
-				} catch (error) {
-					if (isServiceUnavailableError(error)) {
-						return createServiceUnavailableResponse(error, request);
-					}
-					return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
-						status: 500,
-						headers: { "Content-Type": "application/json" },
-					});
+			let noRetryFlag = false;
+			const event = {
+				cron: cronExpression,
+				scheduledTime,
+				noRetry() { noRetryFlag = true; }
+			};
+			try {
+				await cronHandlerModule.scheduled(event, env, ctx);
+				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
+					headers: { "Content-Type": "application/json" },
+				});
+			} catch (error) {
+				if (isServiceUnavailableError(error)) {
+					return createServiceUnavailableResponse(error, request);
 				}
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				});
 			}
 		}
 
