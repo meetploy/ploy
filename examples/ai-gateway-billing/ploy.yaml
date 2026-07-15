@@ -7,6 +7,6 @@ cache:
   CACHE: default
 cron:
   # Sub-minute (6-field) schedule: the leading field is seconds. This billing
-  # tick runs every 5 seconds to aggregate usage and debit org credits in bulk,
+  # tick runs every 10 seconds to aggregate usage and debit org credits in bulk,
   # so the request path never writes to the credits row.
-  BILLING_TICK: "*/5 * * * * *"
+  BILLING_TICK: "*/10 * * * * *"
