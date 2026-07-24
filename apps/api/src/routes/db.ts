@@ -12,7 +12,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { isPaidPlan } from "@meetploy/shared";
+import { canManageOrganization, isPaidPlan } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -85,6 +85,7 @@ async function verifyBindingAccessWithOrg(
 	projectId: string;
 	organizationId: string;
 	organizationPlan: string;
+	organizationRole: string | undefined;
 }> {
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: {
@@ -142,6 +143,9 @@ async function verifyBindingAccessWithOrg(
 		projectId: project.id,
 		organizationId: project.organizationId,
 		organizationPlan: project.organization?.plan ?? OrganizationPlan.FREE,
+		organizationRole: userOrgs.find(
+			(uo) => uo.organizationId === project.organizationId,
+		)?.role,
 	};
 }
 
@@ -1124,6 +1128,16 @@ const resetProjectDatabaseRoute = createRoute({
 			},
 			description: "Database reset successfully",
 		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Insufficient organization role",
+		},
 		404: {
 			content: {
 				"application/json": {
@@ -1145,7 +1159,18 @@ dbRoutes.openapi(resetProjectDatabaseRoute, async (c) => {
 
 	const { id, bindingName } = c.req.param();
 
-	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
+	const { databaseId, organizationRole } = await verifyBindingAccessWithOrg(
+		user.id,
+		id,
+		bindingName,
+	);
+
+	if (!canManageOrganization(organizationRole)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of this organization to reset the database",
+		});
+	}
 
 	const { droppedTables } = await resetDatabase(databaseId);
 
@@ -1165,6 +1190,7 @@ async function verifyOrgDatabaseAccess(
 	databaseId: string;
 	organizationId: string;
 	organizationPlan: string;
+	organizationRole: string;
 }> {
 	const userOrg = await db.query.userOrganization.findFirst({
 		where: {
@@ -1199,6 +1225,7 @@ async function verifyOrgDatabaseAccess(
 		databaseId: database.id,
 		organizationId: orgId,
 		organizationPlan: userOrg.organization.plan,
+		organizationRole: userOrg.role,
 	};
 }
 
@@ -2240,7 +2267,18 @@ dbRoutes.openapi(resetOrgDatabaseRoute, async (c) => {
 
 	const { orgId, databaseId } = c.req.param();
 
-	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
+	const { organizationRole } = await verifyOrgDatabaseAccess(
+		user.id,
+		orgId,
+		databaseId,
+	);
+
+	if (!canManageOrganization(organizationRole)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of this organization to reset the database",
+		});
+	}
 
 	const { droppedTables } = await resetDatabase(databaseId);
 

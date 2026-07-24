@@ -17,6 +17,7 @@ import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Avatar,
 	AvatarFallback,
@@ -129,8 +130,7 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 
 	const currentUserRole = selectedOrganization?.userRole;
 
-	const canManageMembers =
-		currentUserRole === "owner" || currentUserRole === "admin";
+	const canManageMembers = canManageOrganization(currentUserRole);
 
 	// Fetch invitations
 	async function fetchInvitations() {

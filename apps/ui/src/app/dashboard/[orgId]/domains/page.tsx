@@ -1,5 +1,7 @@
 import { fetchServerData } from "@/lib/server-api";
 
+import { canManageOrganization } from "@meetploy/shared";
+
 import { DomainsClient, type DomainsResponse } from "./domains-client";
 
 import type { Organization } from "@/lib/types";
@@ -22,17 +24,15 @@ export default async function DomainsPage({ params }: Props) {
 		fetchServerData<OrganizationsData>("GET", "/orgs"),
 	]);
 
-	const canManage = (role: string) => role === "owner" || role === "admin";
-
 	const currentOrganization = organizationsData?.organizations.find(
 		(o) => o.id === orgId,
 	);
 
 	// Only owners and admins can move domains, and only to orgs they can manage
 	const moveTargetOrganizations =
-		currentOrganization && canManage(currentOrganization.userRole)
+		currentOrganization && canManageOrganization(currentOrganization.userRole)
 			? (organizationsData?.organizations.filter(
-					(o) => o.id !== orgId && canManage(o.userRole),
+					(o) => o.id !== orgId && canManageOrganization(o.userRole),
 				) ?? [])
 			: [];
 

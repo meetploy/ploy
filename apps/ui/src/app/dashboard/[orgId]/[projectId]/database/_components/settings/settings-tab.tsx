@@ -5,8 +5,10 @@ import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Button,
 	Card,
@@ -48,6 +50,9 @@ export function SettingsTab(props: SettingsTabProps) {
 
 	const api = useApi();
 	const queryClient = useQueryClient();
+	const { selectedOrganization } = useDashboardContext();
+
+	const canReset = canManageOrganization(selectedOrganization?.userRole);
 
 	const projectResetMutation = api.useMutation(
 		"post",
@@ -183,6 +188,11 @@ export function SettingsTab(props: SettingsTabProps) {
 									data is permanently deleted and cannot be recovered without a
 									backup.
 								</p>
+								{!canReset && (
+									<p className="mt-2 text-sm text-muted-foreground">
+										Only organization owners and admins can reset a database.
+									</p>
+								)}
 							</div>
 						</div>
 					</div>
@@ -199,7 +209,7 @@ export function SettingsTab(props: SettingsTabProps) {
 						<Button
 							variant="destructive"
 							onClick={() => setDialogOpen(true)}
-							disabled={resetMutation.isPending}
+							disabled={!canReset || resetMutation.isPending}
 						>
 							Reset Database
 						</Button>

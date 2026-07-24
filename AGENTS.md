@@ -226,6 +226,15 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - No unnecessary code comments
 - NEVER edit v1.d.ts files in apps/ui, they are automatically generated via `cd apps/ui && pnpm generate`
 
+### Destructive and Privileged Actions
+
+Any action that deletes or irreversibly changes user data or infrastructure (deleting or resetting a database, deleting a project/organization/domain, moving resources between organizations, managing members, rotating credentials) MUST be restricted to organization owners and admins. Do this by default, without being asked.
+
+- **Authorize on the server**: check the caller's role in the API handler with `canManageOrganization()` from `@meetploy/shared` and throw `new HTTPException(403, ...)` otherwise. Never rely on the UI to enforce access.
+- **Gate the UI too**: hide or disable the control with the same `canManageOrganization()` helper so members never see an action that will 403, and state why it is unavailable.
+- **Require explicit confirmation**: destructive UI actions need a confirmation dialog; for irreversible ones the user must type `DELETE` before the confirm button enables, backed by a matching required confirmation field on the API route.
+- Never widen an existing permission check when adding a new endpoint next to it — reuse the strictest one that applies.
+
 ### Creating New Packages
 
 When adding a new package to the monorepo, copy these configuration files from an existing package (e.g., `packages/shared`):

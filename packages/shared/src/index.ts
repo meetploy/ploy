@@ -7,6 +7,7 @@ export * from "./error.js";
 export * from "./fs-runtime.js";
 export * from "./health-check.js";
 export * from "./memory-cache.js";
+export * from "./org-role.js";
 export * from "./plan.js";
 export * from "./queue-runtime.js";
 export * from "./sandbox-runtime.js";
