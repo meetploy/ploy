@@ -269,6 +269,18 @@ export function OrganizationOverview({
 						Failed
 					</Tag>
 				);
+			case "timeout":
+				return (
+					<Tag icon={<AlertCircle />} variant="error">
+						Timeout
+					</Tag>
+				);
+			case "canceled":
+				return (
+					<Tag icon={<X />} variant="default">
+						Canceled
+					</Tag>
+				);
 			case "pending":
 			case "syncing":
 			case "building":
@@ -551,7 +563,7 @@ export function OrganizationOverview({
 										<div className="mt-auto space-y-3">
 											{project.latestDeployment &&
 												getProjectStatusTag(project.latestDeployment.status)}
-											{project.latestDeployment?.status === "success" &&
+											{project.latestDeploymentId &&
 												(project.defaultBranchCustomDomain ||
 													project.deploymentUrl) && (
 													<div
