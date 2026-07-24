@@ -16,8 +16,10 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
+import { GitHubReconnectActions } from "@/components/github/github-reconnect";
 import { useAppConfig } from "@/lib/config";
 
+import { isGitHubAuthError } from "@meetploy/shared";
 import { Button, GlassContainer, Tag, Time } from "@meetploy/storybook";
 
 type StatusType =
@@ -265,6 +267,9 @@ export function DeploymentCard({
 							<pre className="whitespace-pre-wrap overflow-auto max-h-32">
 								{deployment.errorMessage}
 							</pre>
+							{isGitHubAuthError(deployment.errorMessage) && (
+								<GitHubReconnectActions className="mt-3 font-sans" />
+							)}
 						</div>
 					)}
 				</div>

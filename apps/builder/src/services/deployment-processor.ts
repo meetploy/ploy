@@ -19,7 +19,12 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { constructPloyUrls, substituteEnvVars } from "@meetploy/shared";
+import {
+	constructPloyUrls,
+	GITHUB_AUTH_ERROR_MESSAGE,
+	isGitHubAuthError,
+	substituteEnvVars,
+} from "@meetploy/shared";
 
 import { initializeAuthSchema } from "./auth-schema.js";
 import { buildProject, cleanupDynamicBuildDirectory } from "./build.js";
@@ -69,6 +74,12 @@ export const IN_PROGRESS_STATUSES = [
 	DeploymentStatus.BUILDING,
 	DeploymentStatus.UPLOADING,
 ];
+
+// Replaces raw GitHub 401s ("Bad credentials") with an actionable message so
+// the dashboard can offer a reconnect action. The raw error stays in the logs.
+function toDeploymentErrorMessage(message: string): string {
+	return isGitHubAuthError(message) ? GITHUB_AUTH_ERROR_MESSAGE : message;
+}
 
 // Thrown to abort a deployment job when the deployment has been canceled.
 export class DeploymentCancelledError extends Error {
@@ -1597,7 +1608,7 @@ async function countRepositoryFiles(
 			.update(tables.deployment)
 			.set({
 				status: DeploymentStatus.FAILURE,
-				errorMessage,
+				errorMessage: toDeploymentErrorMessage(errorMessage),
 				completedAt: new Date(),
 			})
 			.where(
@@ -1837,8 +1848,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.FAILURE,
-					errorMessage:
-						"No GitHub token found. Please reconnect your GitHub account.",
+					errorMessage: GITHUB_AUTH_ERROR_MESSAGE,
 					completedAt: new Date(),
 				})
 				.where(
@@ -2047,7 +2057,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.FAILURE,
-					errorMessage,
+					errorMessage: toDeploymentErrorMessage(errorMessage),
 					completedAt: new Date(),
 				})
 				.where(

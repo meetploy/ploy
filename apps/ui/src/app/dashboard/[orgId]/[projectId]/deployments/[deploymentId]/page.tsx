@@ -26,6 +26,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { GitHubReconnectActions } from "@/components/github/github-reconnect";
 import {
 	LogsViewer,
 	httpStatusField,
@@ -38,6 +39,7 @@ import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
 
+import { isGitHubAuthError } from "@meetploy/shared";
 import { Button, Card, GlassContainer, Tag, Time } from "@meetploy/storybook";
 
 type TimeRange = "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
@@ -749,10 +751,13 @@ export default function DeploymentDetailPage() {
 							Error Details
 						</h3>
 						<Card className="border-red-500/50 dark:bg-red-950/20 bg-red-50/50">
-							<div className="p-4">
+							<div className="p-4 space-y-3">
 								<pre className="text-sm text-red-900 dark:text-red-100 font-mono whitespace-pre-wrap overflow-auto max-h-96">
 									{deployment.errorMessage}
 								</pre>
+								{isGitHubAuthError(deployment.errorMessage) && (
+									<GitHubReconnectActions />
+								)}
 							</div>
 						</Card>
 					</div>
