@@ -6,6 +6,7 @@ import { useMemo, useCallback } from "react";
 
 import { BackupTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/backup/backup-tab";
 import { InsightsTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/insights/insights-tab";
+import { SettingsTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/settings/settings-tab";
 import { SqlEditor } from "@/app/dashboard/[orgId]/[projectId]/database/_components/sql-editor";
 import { TableBrowser } from "@/app/dashboard/[orgId]/[projectId]/database/_components/table-browser";
 import { useDatabaseQueryParams } from "@/hooks/use-database-query-params";
@@ -346,6 +347,7 @@ export function OrganizationDatabasesClient({
 							<TabsTrigger value="query">SQL Editor</TabsTrigger>
 							<TabsTrigger value="tables">Tables</TabsTrigger>
 							<TabsTrigger value="backups">Backups</TabsTrigger>
+							<TabsTrigger value="settings">Settings</TabsTrigger>
 						</TabsList>
 
 						<TabsContent value="insights" className="mt-4">
@@ -382,6 +384,17 @@ export function OrganizationDatabasesClient({
 									databaseId={selectedDatabaseId}
 									databaseName={currentDatabase.name}
 									organizationPlan={selectedOrganization.plan ?? "free"}
+								/>
+							)}
+						</TabsContent>
+
+						<TabsContent value="settings" className="mt-4">
+							{currentDatabase && (
+								<SettingsTab
+									mode="org"
+									orgId={selectedOrganization.id}
+									databaseId={selectedDatabaseId}
+									databaseName={currentDatabase.name}
 								/>
 							)}
 						</TabsContent>

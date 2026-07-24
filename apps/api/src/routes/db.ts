@@ -291,6 +291,94 @@ function validateTableName(tableName: string): boolean {
 	return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tableName);
 }
 
+function quoteIdentifier(name: string): string {
+	return `"${name.replace(/"/g, '""')}"`;
+}
+
+// Drop every user-created object in the database, leaving it empty. Internal
+// SQLite and litestream objects are left untouched.
+async function resetDatabase(databaseId: string): Promise<{
+	droppedTables: number;
+}> {
+	const objectsResponse = await postToDbService(
+		{
+			databaseId,
+			method: "prepare",
+			query:
+				"SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%'",
+		},
+		{
+			databaseId,
+			operation: "list database objects for reset",
+			method: "prepare",
+		},
+	);
+
+	const objectsResult = (await objectsResponse.json()) as {
+		success: boolean;
+		results: { type: string; name: string }[];
+		error?: string;
+	};
+
+	if (!objectsResult.success) {
+		throw new HTTPException(500, {
+			message: objectsResult.error ?? "Failed to inspect database",
+		});
+	}
+
+	// Triggers and views first so dropping their tables cannot fail, indexes
+	// before tables for the same reason.
+	const dropOrder = ["trigger", "view", "index", "table"] as const;
+	const statements = dropOrder.flatMap((type) =>
+		objectsResult.results
+			.filter((object) => object.type === type)
+			.map((object) => ({
+				query: `DROP ${type.toUpperCase()} IF EXISTS ${quoteIdentifier(object.name)}`,
+			})),
+	);
+
+	const droppedTables = objectsResult.results.filter(
+		(object) => object.type === "table",
+	).length;
+
+	if (statements.length === 0) {
+		return { droppedTables: 0 };
+	}
+
+	const dropResponse = await postToDbService(
+		{
+			databaseId,
+			method: "batch",
+			statements,
+		},
+		{
+			databaseId,
+			operation: "reset database",
+			method: "batch",
+		},
+	);
+
+	if (!dropResponse.ok) {
+		const dropResult = (await dropResponse.json()) as { error?: string };
+		throw new HTTPException(500, {
+			message: dropResult.error ?? "Failed to reset database",
+		});
+	}
+
+	logger.info("Database reset", { databaseId, droppedTables });
+
+	return { droppedTables };
+}
+
+const resetResponseSchema = z.object({
+	success: z.boolean(),
+	droppedTables: z.number(),
+});
+
+const resetConfirmationSchema = z.object({
+	confirm: z.literal("DELETE"),
+});
+
 // Schema definitions
 const dbResultSchema = z.object({
 	results: z.array(z.record(z.string(), z.any())),
@@ -1008,6 +1096,60 @@ dbRoutes.openapi(listBindingsRoute, async (c) => {
 			region: b.database?.region ?? "us-central1",
 		})),
 	});
+});
+
+// Reset (drop all tables of) a project database
+const resetProjectDatabaseRoute = createRoute({
+	method: "post",
+	path: "/{id}/db/{bindingName}/reset",
+	request: {
+		params: z.object({
+			id: z.string(),
+			bindingName: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: resetConfirmationSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: resetResponseSchema,
+				},
+			},
+			description: "Database reset successfully",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project or binding not found",
+		},
+	},
+});
+
+dbRoutes.openapi(resetProjectDatabaseRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id, bindingName } = c.req.param();
+
+	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
+
+	const { droppedTables } = await resetDatabase(databaseId);
+
+	return c.json({ success: true, droppedTables }, 200);
 });
 
 // ============================================================================
@@ -2039,6 +2181,70 @@ dbRoutes.openapi(getQueryDetailRoute, async (c) => {
 		},
 		200,
 	);
+});
+
+// Reset (drop all tables of) an org database
+const resetOrgDatabaseRoute = createRoute({
+	method: "post",
+	path: "/org/{orgId}/db/{databaseId}/reset",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			databaseId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: resetConfirmationSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: resetResponseSchema,
+				},
+			},
+			description: "Database reset successfully",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Access denied to organization",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Database not found",
+		},
+	},
+});
+
+dbRoutes.openapi(resetOrgDatabaseRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, databaseId } = c.req.param();
+
+	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
+
+	const { droppedTables } = await resetDatabase(databaseId);
+
+	return c.json({ success: true, droppedTables }, 200);
 });
 
 export default dbRoutes;
