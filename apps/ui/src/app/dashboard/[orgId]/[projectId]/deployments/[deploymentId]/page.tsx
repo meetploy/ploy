@@ -170,6 +170,45 @@ function LogSection({
 	);
 }
 
+function CommitMessage({ message }: { message: string }) {
+	const [isExpanded, setIsExpanded] = useState(false);
+
+	const [title, ...rest] = message.split("\n");
+	const body = rest.join("\n").trim();
+
+	return (
+		<div>
+			<div className="flex items-start gap-2">
+				<div className="text-sm dark:text-white text-gray-900 font-medium">
+					{title}
+				</div>
+				{body && (
+					<button
+						type="button"
+						onClick={() => {
+							setIsExpanded(!isExpanded);
+						}}
+						aria-expanded={isExpanded}
+						className="shrink-0 text-muted-foreground hover:text-foreground transition-colors"
+						title={isExpanded ? "Hide details" : "Show details"}
+					>
+						{isExpanded ? (
+							<ChevronDown className="w-4 h-4" />
+						) : (
+							<ChevronRight className="w-4 h-4" />
+						)}
+					</button>
+				)}
+			</div>
+			{body && isExpanded && (
+				<div className="mt-2 text-sm text-muted-foreground whitespace-pre-wrap break-words">
+					{body}
+				</div>
+			)}
+		</div>
+	);
+}
+
 export default function DeploymentDetailPage() {
 	const params = useParams();
 	const api = useApi();
@@ -636,9 +675,7 @@ export default function DeploymentDetailPage() {
 											<div className="text-xs text-muted-foreground mb-2">
 												Message
 											</div>
-											<div className="text-sm dark:text-white text-gray-900 font-medium">
-												{deployment.commitMessage}
-											</div>
+											<CommitMessage message={deployment.commitMessage} />
 										</div>
 									)}
 
