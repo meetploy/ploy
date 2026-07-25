@@ -10,6 +10,7 @@ import {
 	and,
 	desc,
 	getGitHubAppInstallationToken,
+	getGitHubConnectionStatus,
 	getGitHubToken,
 	tables,
 } from "@meetploy/db";
@@ -344,6 +345,11 @@ const getInstallationStatus = createRoute({
 								deleted: z.boolean(),
 							})
 							.nullable(),
+						accountStatus: z.enum([
+							"connected",
+							"not_connected",
+							"reconnect_required",
+						]),
 					}),
 				},
 			},
@@ -421,6 +427,8 @@ repositories.openapi(getInstallationStatus, async (c) => {
 		const installationActive =
 			hasInstallation && !installation?.suspendedAt && !installation?.deleted;
 
+		const accountStatus = await getGitHubConnectionStatus(repository.userId);
+
 		return c.json(
 			{
 				repositoryId: repository.id,
@@ -434,6 +442,7 @@ repositories.openapi(getInstallationStatus, async (c) => {
 							deleted: !!installation.deleted,
 						}
 					: null,
+				accountStatus,
 			},
 			200,
 		);

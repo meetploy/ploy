@@ -9,6 +9,7 @@ import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
 import { db, BuildLogLevel, eq, getGitHubToken, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { GITHUB_AUTH_ERROR_MESSAGE } from "@meetploy/shared";
 import { detectMonorepo, resolveEnvVars } from "@meetploy/tools";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
@@ -585,7 +586,7 @@ export async function buildProject(
 			hasToken: !!token,
 		});
 		if (!token) {
-			throw new Error("No GitHub token found for user");
+			throw new Error(GITHUB_AUTH_ERROR_MESSAGE);
 		}
 
 		// Get the deployment to get the branch and commitSha if not provided

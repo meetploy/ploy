@@ -210,7 +210,7 @@ async function performDeployment(
 	// Get GitHub token for the user
 	const token = await getGitHubToken(repository.userId);
 	if (!token) {
-		throw new Error("No GitHub token found for user");
+		throw new Error(GITHUB_AUTH_ERROR_MESSAGE);
 	}
 
 	// Fetch the project to get the base path, base directories, and monorepo flag

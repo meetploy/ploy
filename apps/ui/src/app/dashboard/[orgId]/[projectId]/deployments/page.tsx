@@ -13,6 +13,7 @@ import { useMemo, useState } from "react";
 
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
 import { DeploymentCard } from "@/components/deployment";
+import { GitHubConnectionAlerts } from "@/components/github/github-connection-alerts";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
@@ -406,6 +407,10 @@ export default function DeploymentsPage() {
 					</Button>
 				</div>
 			</div>
+
+			<GitHubConnectionAlerts
+				repositoryId={projectData?.project.repositoryId}
+			/>
 
 			{!data.deployments || data.deployments.length === 0 ? (
 				<GlassContainer rounded="2xl" shadow="lg" className="p-8 text-center">

@@ -20,6 +20,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
+import { GitHubConnectionAlerts } from "@/components/github/github-connection-alerts";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
@@ -100,26 +101,6 @@ export function DashboardContent({
 	);
 
 	const repository = repositoryData?.repository ?? initialRepository;
-
-	const { data: installationData } = api.useQuery(
-		"get",
-		"/repositories/{repositoryId}/installation",
-		{
-			params: {
-				path: {
-					repositoryId: repositoryId ?? "",
-				},
-			},
-		},
-		{
-			enabled: !!repositoryId,
-		},
-	);
-
-	const hasInstallation =
-		installationData?.hasInstallation ?? initialHasInstallation;
-
-	const installationDeleted = installationData?.installation?.deleted ?? false;
 
 	const { data: deploymentsData, refetch: refetchDeployments } = api.useQuery(
 		"get",
@@ -285,82 +266,11 @@ export function DashboardContent({
 					</Alert>
 				)}
 
-				{repositoryId && hasInstallation === false && (
-					<Card className="border-yellow-500/50 dark:bg-yellow-950/20 bg-yellow-50/50">
-						<CardHeader>
-							<CardTitle className="flex items-center gap-2 text-yellow-600 dark:text-yellow-400">
-								<AlertTriangle className="h-5 w-5" />
-								GitHub App Installation Required
-							</CardTitle>
-							<CardDescription className="text-yellow-800 dark:text-yellow-200">
-								To enable automatic syncing, you need to install the Ploy GitHub
-								App on this repository.
-							</CardDescription>
-						</CardHeader>
-						<CardContent className="space-y-4">
-							<div className="text-sm text-yellow-800 dark:text-yellow-200">
-								<p className="mb-2">The GitHub App allows Ploy to:</p>
-								<ul className="list-disc list-inside space-y-1">
-									<li>Automatically sync your files</li>
-									<li>Trigger builds when you push changes</li>
-									<li>Monitor repository events for updates</li>
-								</ul>
-							</div>
-							<Button asChild>
-								<a
-									href={`https://github.com/apps/${config.githubAppName}/installations/new`}
-									target="_blank"
-									rel="noopener noreferrer"
-								>
-									<Github className="mr-2 h-4 w-4" />
-									Install GitHub App
-								</a>
-							</Button>
-						</CardContent>
-					</Card>
-				)}
-
-				{repositoryId && installationDeleted && (
-					<Alert variant="destructive">
-						<AlertTriangle className="h-4 w-4" />
-						<AlertTitle>GitHub App Installation Deleted</AlertTitle>
-						<AlertDescription>
-							The GitHub App installation for this repository has been deleted.
-							To resume automatic syncing and deployments, please reinstall the
-							app in your{" "}
-							<a
-								href={`https://github.com/apps/${config.githubAppName}/installations/new`}
-								target="_blank"
-								rel="noopener noreferrer"
-								className="underline"
-							>
-								GitHub settings
-							</a>
-							.
-						</AlertDescription>
-					</Alert>
-				)}
-
-				{repository?.status === "removed" && (
-					<Alert variant="destructive">
-						<AlertTriangle className="h-4 w-4" />
-						<AlertTitle>Repository Access Removed</AlertTitle>
-						<AlertDescription>
-							This repository has been removed from your GitHub App
-							installation. Updates will no longer be synced. Please reconnect
-							the repository in your{" "}
-							<a
-								href="https://github.com/settings/installations"
-								target="_blank"
-								rel="noopener noreferrer"
-								className="underline"
-							>
-								GitHub settings
-							</a>{" "}
-							to resume syncing.
-						</AlertDescription>
-					</Alert>
-				)}
+				<GitHubConnectionAlerts
+					repositoryId={repositoryId}
+					repositoryStatus={repository?.status}
+					initialHasInstallation={initialHasInstallation}
+				/>
 			</div>
 
 			{/* Dashboard Grid */}
