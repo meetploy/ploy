@@ -13,6 +13,7 @@ import { createSandboxToken, createToken } from "@/token.js";
 import { userWorkerId } from "@/worker-id.js";
 
 import {
+	buildRedirectUrl,
 	DB_RUNTIME_CODE_PRODUCTION,
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
@@ -2049,8 +2050,30 @@ export default {
 			return new Response("Deployment not found", { status: 404 });
 		}
 
+		// A redirecting custom domain (e.g. www -> apex) serves nothing: answer
+		// before any auth proxying, region forwarding or asset lookup.
+		if (deployment.redirect) {
+			return new Response(null, {
+				status: deployment.redirect.statusCode,
+				headers: {
+					// `url.pathname` rather than the decoded `pathname`: the Location
+					// header must stay percent-encoded.
+					Location: buildRedirectUrl(
+						deployment.redirect.url,
+						url.pathname,
+						url.search,
+					),
+				},
+			});
+		}
+
 		const { projectId, deploymentId, projectKind, environmentVariables, ai } =
 			deployment;
+
+		if (!deploymentId || !projectKind) {
+			return new Response("Deployment not found", { status: 404 });
+		}
+
 		const id = userWorkerId(projectId, deploymentId);
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
 

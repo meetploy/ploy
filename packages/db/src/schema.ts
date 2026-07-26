@@ -3,9 +3,11 @@
 import { randomBytes } from "node:crypto";
 
 import { id } from "@steebchen/id";
+import { sql } from "drizzle-orm";
 import {
 	bigint,
 	boolean,
+	check,
 	customType,
 	index,
 	integer,
@@ -903,13 +905,21 @@ export const customDomain = pgTable(
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		domain: text().notNull().unique(),
-		branch: text().notNull(),
+		// Null for redirect-only domains, which never serve a deployment.
+		branch: text(),
+		// Absolute http(s) URL. Null means this domain serves `branch`.
+		redirectTo: text(),
 		verified: boolean().notNull().default(false),
 		verifiedAt: timestamp(),
 	},
 	(table) => [
 		index("custom_domain_project_id_idx").on(table.projectId),
 		index("custom_domain_domain_idx").on(table.domain),
+		// A domain either serves a branch or redirects — never both, never neither.
+		check(
+			"custom_domain_branch_or_redirect",
+			sql`(${table.branch} IS NOT NULL) != (${table.redirectTo} IS NOT NULL)`,
+		),
 	],
 );
 

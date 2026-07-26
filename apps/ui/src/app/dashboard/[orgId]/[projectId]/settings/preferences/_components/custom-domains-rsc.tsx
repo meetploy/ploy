@@ -3,21 +3,11 @@ import { fetchServerData } from "@/lib/server-api";
 
 import { CustomDomainsSettings } from "./custom-domains";
 
+import type { CustomDomain } from "./custom-domains";
 import type { Organization, Project } from "@/lib/types";
 
 interface ProjectData {
 	project: Project;
-}
-
-interface CustomDomain {
-	id: string;
-	createdAt: string;
-	updatedAt: string;
-	projectId: string;
-	domain: string;
-	branch: string;
-	verified: boolean;
-	verifiedAt: string | null;
 }
 
 interface CustomDomainsData {
