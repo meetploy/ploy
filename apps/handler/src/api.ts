@@ -49,11 +49,19 @@ export interface SandboxBinding {
 	bindingName: string;
 }
 
+export interface RedirectInstruction {
+	/** Absolute http(s) base URL; the request path and query are appended. */
+	url: string;
+	statusCode: number;
+}
+
 export interface ResolvedDeployment {
 	projectId: string;
-	deploymentId: string;
-	projectKind: "static" | "dynamic";
+	// Absent when the host redirects instead of serving a deployment.
+	deploymentId?: string;
+	projectKind?: "static" | "dynamic";
 	organizationId: string;
+	redirect?: RedirectInstruction;
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];

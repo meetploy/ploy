@@ -12,6 +12,7 @@ import { logger } from "@meetploy/logger";
 import {
 	constructPloyUrls,
 	MemorySWRCache,
+	REDIRECT_STATUS_CODE,
 	substituteEnvVars,
 } from "@meetploy/shared";
 
@@ -66,11 +67,19 @@ interface SandboxBinding {
 	bindingName: string;
 }
 
+interface RedirectInstruction {
+	/** Absolute http(s) base URL; the handler appends the request path/query. */
+	url: string;
+	statusCode: number;
+}
+
 interface ResolvedResult {
 	projectId: string;
-	deploymentId: string;
-	projectKind: "static" | "dynamic";
+	// Absent when the host redirects rather than serving a deployment.
+	deploymentId?: string;
+	projectKind?: "static" | "dynamic";
 	organizationId: string;
+	redirect?: RedirectInstruction;
 	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
@@ -103,6 +112,27 @@ interface ResolvedTarget {
 	// Such targets are immutable and must ignore any skew-protection pin.
 	immutable?: boolean;
 	logContext: Record<string, unknown>;
+}
+
+/**
+ * A host that redirects instead of serving. Carries the owning project so that
+ * logging and analytics keep working, but resolves no deployment or bindings —
+ * which means a redirect domain works even on a project with no deployments.
+ */
+interface RedirectTarget {
+	redirect: RedirectInstruction;
+	projectId: string;
+	organizationId: string;
+	customDomainId: string;
+	logContext: Record<string, unknown>;
+}
+
+type ResolvedTargetOrRedirect = ResolvedTarget | RedirectTarget;
+
+function isRedirectTarget(
+	target: ResolvedTargetOrRedirect,
+): target is RedirectTarget {
+	return "redirect" in target;
 }
 
 function getResolverCacheSeconds() {
@@ -554,7 +584,7 @@ async function getDefaultBranchCustomDomain(project: {
 
 async function resolveDeploymentTargetUncached(
 	url: string,
-): Promise<ResolvedTarget> {
+): Promise<ResolvedTargetOrRedirect> {
 	// First, try to resolve via organization domain DNS records (for Ploy-managed DNS)
 	const orgDomainResult = await resolveViaOrganizationDomain(url);
 	if (orgDomainResult) {
@@ -603,6 +633,25 @@ async function resolveDeploymentTargetUncached(
 			throw new HTTPException(404, {
 				message: "Project not found",
 			});
+		}
+
+		// A redirecting domain never serves a deployment, so stop before
+		// resolving one — this also lets it work on a project with no deployments.
+		if (customDomainRecord.redirectTo) {
+			return {
+				redirect: {
+					url: customDomainRecord.redirectTo,
+					statusCode: REDIRECT_STATUS_CODE,
+				},
+				projectId: project.id,
+				organizationId: project.organizationId,
+				customDomainId: customDomainRecord.id,
+				logContext: {
+					via: "custom domain redirect",
+					domain: url,
+					redirectTo: customDomainRecord.redirectTo,
+				},
+			};
 		}
 
 		const deploymentId = await resolveDefaultBranchDeploymentId(project);
@@ -824,6 +873,17 @@ export async function applySkewPin(
 	};
 }
 
+function buildRedirectResult(target: RedirectTarget): ResolvedResult {
+	logger.info("Resolved redirect", target.logContext);
+
+	return {
+		projectId: target.projectId,
+		organizationId: target.organizationId,
+		customDomainId: target.customDomainId,
+		redirect: target.redirect,
+	};
+}
+
 export async function resolveDeployment(
 	url: string,
 	pin?: string,
@@ -839,6 +899,9 @@ export async function resolveDeployment(
 	// Disable caching in E2E tests to ensure fresh data
 	if (process.env.E2E_TEST === "true") {
 		const resolved = await resolveDeploymentTargetUncached(url);
+		if (isRedirectTarget(resolved)) {
+			return buildRedirectResult(resolved);
+		}
 		const target = await applySkewPin(resolved, pin);
 		return await resolveProjectBindings(target.project, target.deploymentId, {
 			customDomainId: target.customDomainId,
@@ -854,6 +917,13 @@ export async function resolveDeployment(
 		() => resolveDeploymentTargetUncached(normalizedUrl),
 		cacheOptions,
 	);
+
+	// A redirect resolves no deployment, so neither the skew pin nor the
+	// binding cache applies.
+	if (isRedirectTarget(resolved)) {
+		return buildRedirectResult(resolved);
+	}
+
 	// Apply the pin after the (host-keyed) target cache so pinned and unpinned
 	// traffic share the same project resolution; bindings are cached per
 	// deployment id below.

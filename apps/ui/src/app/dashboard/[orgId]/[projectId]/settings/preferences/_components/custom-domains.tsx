@@ -1,11 +1,19 @@
 "use client";
 
-import { Trash2, Plus, Info, AlertCircle } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+	Trash2,
+	Plus,
+	Info,
+	AlertCircle,
+	ArrowRight,
+	Pencil,
+} from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import { ProPlanRequiredCard } from "@/components/shared/pro-plan-required-card";
-import { useApi } from "@/lib/fetch-client";
+import { useApi, useFetchClient } from "@/lib/fetch-client";
 
 import { isPaidPlan } from "@meetploy/shared";
 import {
@@ -21,17 +29,24 @@ import {
 	DialogTitle,
 	Input,
 	Label,
+	RadioGroup,
+	RadioGroupItem,
+	Tag,
 } from "@meetploy/storybook";
 
-interface CustomDomain {
-	id: string;
-	createdAt: string;
-	updatedAt: string;
-	projectId: string;
-	domain: string;
-	branch: string;
-	verified: boolean;
-	verifiedAt: string | null;
+import type { paths } from "@/lib/api/v1";
+
+export type CustomDomain =
+	paths["/custom-domains/{projectId}"]["get"]["responses"][200]["content"]["application/json"]["domains"][number];
+
+/** Which half of an apex/www pair serves the deployment. */
+type PairPrimary = "apex" | "www";
+
+interface PairChoice {
+	apex: string;
+	www: string;
+	/** The half the user typed, used as the default selection. */
+	given: PairPrimary;
 }
 
 interface CustomDomainsSettingsProps {
@@ -51,23 +66,76 @@ export function CustomDomainsSettings({
 	customDomainTarget,
 	organizationPlan,
 }: CustomDomainsSettingsProps) {
-	const [domains, setDomains] = useState<CustomDomain[]>(initialDomains);
 	const [newDomain, setNewDomain] = useState("");
 	const [newBranch, setNewBranch] = useState(defaultBranch);
+	const [newRedirectTo, setNewRedirectTo] = useState("");
+	const [mode, setMode] = useState<"serve" | "redirect">("serve");
 	const [isDialogOpen, setIsDialogOpen] = useState(false);
 	const [selectedDomain, setSelectedDomain] = useState<CustomDomain | null>(
 		null,
 	);
 
+	const [pairChoice, setPairChoice] = useState<PairChoice | null>(null);
+	const [pairPrimary, setPairPrimary] = useState<PairPrimary>("apex");
+	const [pairSkipped, setPairSkipped] = useState(false);
+	const [isCheckingPair, setIsCheckingPair] = useState(false);
+
+	const [editingDomain, setEditingDomain] = useState<CustomDomain | null>(null);
+	const [editRedirectTo, setEditRedirectTo] = useState("");
+
 	const api = useApi();
+	const fetchClient = useFetchClient();
+	const queryClient = useQueryClient();
+
+	const domainsQueryOptions = api.queryOptions(
+		"get",
+		"/custom-domains/{projectId}",
+		{
+			params: { path: { projectId } },
+		},
+	);
+
+	const invalidateDomains = () =>
+		queryClient.invalidateQueries({ queryKey: domainsQueryOptions.queryKey });
+
+	const domainsQuery = api.useQuery(
+		"get",
+		"/custom-domains/{projectId}",
+		{
+			params: { path: { projectId } },
+		},
+		{
+			initialData: { domains: initialDomains },
+		},
+	);
+
+	const domains = domainsQuery.data?.domains ?? [];
+
 	const createDomainMutation = api.useMutation(
 		"post",
 		"/custom-domains/{projectId}",
+		{ onSuccess: invalidateDomains },
+	);
+	const createPairMutation = api.useMutation(
+		"post",
+		"/custom-domains/{projectId}/pair",
+		{ onSuccess: invalidateDomains },
+	);
+	const updateDomainMutation = api.useMutation(
+		"patch",
+		"/custom-domains/{projectId}/{domainId}",
+		{ onSuccess: invalidateDomains },
 	);
 	const deleteDomainMutation = api.useMutation(
 		"delete",
 		"/custom-domains/{projectId}/{domainId}",
+		{ onSuccess: invalidateDomains },
 	);
+
+	const isSubmitting =
+		createDomainMutation.isPending ||
+		createPairMutation.isPending ||
+		isCheckingPair;
 
 	const validateDomain = (domain: string): boolean => {
 		if (domain.startsWith("http://") || domain.startsWith("https://")) {
@@ -99,39 +167,136 @@ export function CustomDomainsSettings({
 		setNewDomain(cleanedValue);
 	};
 
+	const resetForm = () => {
+		setNewDomain("");
+		setNewBranch(defaultBranch);
+		setNewRedirectTo("");
+		setMode("serve");
+		setPairChoice(null);
+		setPairSkipped(false);
+	};
+
+	const createSingleDomain = async (domain: string) => {
+		const response = await createDomainMutation.mutateAsync({
+			params: { path: { projectId } },
+			body:
+				mode === "redirect"
+					? { domain, redirectTo: newRedirectTo.trim() }
+					: { domain, branch: newBranch },
+		});
+
+		if (response.domain) {
+			setSelectedDomain(response.domain);
+			resetForm();
+			toast.success("Custom domain added successfully");
+		}
+	};
+
 	const handleAddDomain = async (e: React.FormEvent) => {
 		e.preventDefault();
 
-		if (!newDomain.trim()) {
+		const domain = newDomain.trim().toLowerCase();
+
+		if (!domain) {
 			toast.error("Domain cannot be empty");
 			return;
 		}
 
-		if (!validateDomain(newDomain)) {
+		if (!validateDomain(domain)) {
+			return;
+		}
+
+		if (mode === "redirect" && !newRedirectTo.trim()) {
+			toast.error("Enter the URL this domain should redirect to");
 			return;
 		}
 
 		try {
-			const response = await createDomainMutation.mutateAsync({
-				params: {
-					path: {
-						projectId,
+			// A serving root (or www) domain gets the pairing offer first, so both
+			// halves can be created together with the redirect pointing the right way.
+			if (mode === "serve" && !pairSkipped) {
+				setIsCheckingPair(true);
+				const suggestion = await fetchClient.GET(
+					"/custom-domains/{projectId}/pair-suggestion",
+					{
+						params: { path: { projectId }, query: { domain } },
 					},
-				},
+				);
+				setIsCheckingPair(false);
+
+				const data = suggestion.data;
+				if (
+					data?.pairable &&
+					data.apex &&
+					data.www &&
+					data.given &&
+					!data.apexTaken &&
+					!data.wwwTaken
+				) {
+					setPairChoice({ apex: data.apex, www: data.www, given: data.given });
+					setPairPrimary(data.given);
+					return;
+				}
+			}
+
+			await createSingleDomain(domain);
+		} catch {
+			setIsCheckingPair(false);
+			// Error toast is handled by the global mutation error handler
+		}
+	};
+
+	const handleCreatePair = async () => {
+		if (!pairChoice) {
+			return;
+		}
+
+		try {
+			await createPairMutation.mutateAsync({
+				params: { path: { projectId } },
 				body: {
-					domain: newDomain.toLowerCase(),
+					domain: newDomain.trim().toLowerCase(),
+					primary: pairPrimary,
 					branch: newBranch,
 				},
 			});
 
-			const newDomainData = response.domain;
-			if (newDomainData) {
-				setDomains([...domains, newDomainData]);
-				setSelectedDomain(newDomainData);
-				setNewDomain("");
-				setNewBranch(defaultBranch);
-				toast.success("Custom domain added successfully");
-			}
+			resetForm();
+			toast.success("Both domains added successfully");
+		} catch {
+			// Error toast is handled by the global mutation error handler
+		}
+	};
+
+	const handleSkipPair = async () => {
+		setPairChoice(null);
+		setPairSkipped(true);
+
+		try {
+			await createSingleDomain(newDomain.trim().toLowerCase());
+		} catch {
+			// Error toast is handled by the global mutation error handler
+		}
+	};
+
+	const handleSaveRedirect = async () => {
+		if (!editingDomain) {
+			return;
+		}
+
+		if (!editRedirectTo.trim()) {
+			toast.error("Enter the URL this domain should redirect to");
+			return;
+		}
+
+		try {
+			await updateDomainMutation.mutateAsync({
+				params: { path: { projectId, domainId: editingDomain.id } },
+				body: { redirectTo: editRedirectTo.trim() },
+			});
+
+			setEditingDomain(null);
+			toast.success("Redirect updated successfully");
 		} catch {
 			// Error toast is handled by the global mutation error handler
 		}
@@ -152,7 +317,6 @@ export function CustomDomainsSettings({
 				},
 			});
 
-			setDomains(domains.filter((d) => d.id !== domainId));
 			if (selectedDomain?.id === domainId) {
 				setSelectedDomain(null);
 			}
@@ -163,6 +327,11 @@ export function CustomDomainsSettings({
 	};
 
 	const isProPlan = isPaidPlan(organizationPlan);
+
+	const servingDomain =
+		pairChoice && (pairPrimary === "apex" ? pairChoice.apex : pairChoice.www);
+	const redirectingDomain =
+		pairChoice && (pairPrimary === "apex" ? pairChoice.www : pairChoice.apex);
 
 	return (
 		<div className="space-y-4">
@@ -188,6 +357,7 @@ export function CustomDomainsSettings({
 										<p className="font-mono text-sm font-medium">
 											{domain.domain}
 										</p>
+										{domain.redirectTo && <Tag variant="blue">Redirect</Tag>}
 										{domain.verified ? (
 											<span className="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700 dark:bg-green-900 dark:text-green-300">
 												Verified
@@ -198,14 +368,36 @@ export function CustomDomainsSettings({
 											</span>
 										)}
 									</div>
-									<p className="text-muted-foreground text-xs">
-										Branch:{" "}
-										<code className="rounded bg-muted px-1 py-0.5">
-											{domain.branch}
-										</code>
-									</p>
+									{domain.redirectTo ? (
+										<p className="text-muted-foreground flex items-center gap-1 text-xs">
+											<ArrowRight className="h-3 w-3 shrink-0" />
+											<code className="rounded bg-muted px-1 py-0.5 break-all">
+												{domain.redirectTo}
+											</code>
+										</p>
+									) : (
+										<p className="text-muted-foreground text-xs">
+											Branch:{" "}
+											<code className="rounded bg-muted px-1 py-0.5">
+												{domain.branch}
+											</code>
+										</p>
+									)}
 								</div>
 								<div className="flex items-center gap-2">
+									{domain.redirectTo && (
+										<Button
+											variant="outline"
+											size="sm"
+											onClick={() => {
+												setEditingDomain(domain);
+												setEditRedirectTo(domain.redirectTo ?? "");
+											}}
+											aria-label="Edit redirect"
+										>
+											<Pencil className="h-4 w-4" />
+										</Button>
+									)}
 									<Button
 										variant="outline"
 										size="sm"
@@ -266,6 +458,13 @@ export function CustomDomainsSettings({
 											<span>3600</span>
 										</div>
 									</div>
+									{!domain.domain.startsWith("www.") && (
+										<p className="text-muted-foreground mt-2 text-xs">
+											This is a root domain. Not every DNS provider allows a
+											CNAME at the root — if yours does not, use its ALIAS,
+											ANAME or CNAME flattening option instead.
+										</p>
+									)}
 									<p className="text-muted-foreground mt-2 text-xs">
 										DNS propagation can take up to 48 hours. Your domain will be
 										automatically verified once configured.
@@ -285,15 +484,17 @@ export function CustomDomainsSettings({
 						value={newDomain}
 						onChange={(e) => {
 							handleDomainChange(e.target.value);
+							setPairSkipped(false);
 						}}
 						onPaste={(e) => {
 							e.preventDefault();
 							const pastedText = e.clipboardData.getData("text");
 							handleDomainChange(pastedText);
+							setPairSkipped(false);
 						}}
 						placeholder="example.com"
 						className="font-mono"
-						disabled={!isProPlan || createDomainMutation.isPending}
+						disabled={!isProPlan || isSubmitting}
 					/>
 					<p className="text-muted-foreground text-xs">
 						Enter your domain without http:// or https://. Protocol will be
@@ -302,31 +503,208 @@ export function CustomDomainsSettings({
 				</div>
 
 				<div className="space-y-2">
-					<Label htmlFor="branch">Branch</Label>
-					<Input
-						id="branch"
-						value={newBranch}
-						onChange={(e) => {
-							setNewBranch(e.target.value);
+					<Label>What should this domain do?</Label>
+					<RadioGroup
+						value={mode}
+						onValueChange={(value) => {
+							setMode(value as "serve" | "redirect");
 						}}
-						placeholder={defaultBranch}
-						disabled={!isProPlan || createDomainMutation.isPending}
-					/>
-					<p className="text-muted-foreground text-xs">
-						The branch that will be deployed to this domain. Defaults to the
-						repository's default branch ({defaultBranch}).
-					</p>
+						disabled={!isProPlan || isSubmitting}
+						className="gap-2"
+					>
+						<div className="flex items-center gap-2">
+							<RadioGroupItem value="serve" id="mode-serve" />
+							<Label htmlFor="mode-serve" className="font-normal">
+								Serve a branch of this project
+							</Label>
+						</div>
+						<div className="flex items-center gap-2">
+							<RadioGroupItem value="redirect" id="mode-redirect" />
+							<Label htmlFor="mode-redirect" className="font-normal">
+								Redirect to another domain or URL
+							</Label>
+						</div>
+					</RadioGroup>
 				</div>
+
+				{mode === "serve" ? (
+					<div className="space-y-2">
+						<Label htmlFor="branch">Branch</Label>
+						<Input
+							id="branch"
+							value={newBranch}
+							onChange={(e) => {
+								setNewBranch(e.target.value);
+							}}
+							placeholder={defaultBranch}
+							disabled={!isProPlan || isSubmitting}
+						/>
+						<p className="text-muted-foreground text-xs">
+							The branch that will be deployed to this domain. Defaults to the
+							repository's default branch ({defaultBranch}).
+						</p>
+					</div>
+				) : (
+					<div className="space-y-2">
+						<Label htmlFor="redirectTo">Redirect to</Label>
+						<Input
+							id="redirectTo"
+							value={newRedirectTo}
+							onChange={(e) => {
+								setNewRedirectTo(e.target.value);
+							}}
+							placeholder="example.com"
+							className="font-mono"
+							disabled={!isProPlan || isSubmitting}
+						/>
+						<p className="text-muted-foreground text-xs">
+							Visitors are permanently redirected here. The path and query
+							string are preserved, and https:// is assumed if you omit it.
+						</p>
+					</div>
+				)}
 
 				<Button
 					type="submit"
-					disabled={!isProPlan || createDomainMutation.isPending}
+					disabled={!isProPlan || isSubmitting}
 					className="w-full"
 				>
 					<Plus className="mr-2 h-4 w-4" />
-					{createDomainMutation.isPending ? "Adding..." : "Add Custom Domain"}
+					{isSubmitting ? "Adding..." : "Add Custom Domain"}
 				</Button>
 			</form>
+
+			<Dialog
+				open={pairChoice !== null}
+				onOpenChange={(open) => {
+					if (!open) {
+						setPairChoice(null);
+					}
+				}}
+			>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Set up www as well?</DialogTitle>
+						<DialogDescription>
+							Most sites serve one of these and permanently redirect the other.
+							Choose which one visitors should end up on.
+						</DialogDescription>
+					</DialogHeader>
+
+					{pairChoice && (
+						<RadioGroup
+							value={pairPrimary}
+							onValueChange={(value) => {
+								setPairPrimary(value as PairPrimary);
+							}}
+							className="gap-3"
+						>
+							<div className="flex items-start gap-2">
+								<RadioGroupItem value="apex" id="pair-apex" className="mt-1" />
+								<Label htmlFor="pair-apex" className="font-normal">
+									Serve{" "}
+									<code className="rounded bg-muted px-1 py-0.5">
+										{pairChoice.apex}
+									</code>{" "}
+									and redirect{" "}
+									<code className="rounded bg-muted px-1 py-0.5">
+										{pairChoice.www}
+									</code>{" "}
+									to it
+								</Label>
+							</div>
+							<div className="flex items-start gap-2">
+								<RadioGroupItem value="www" id="pair-www" className="mt-1" />
+								<Label htmlFor="pair-www" className="font-normal">
+									Serve{" "}
+									<code className="rounded bg-muted px-1 py-0.5">
+										{pairChoice.www}
+									</code>{" "}
+									and redirect{" "}
+									<code className="rounded bg-muted px-1 py-0.5">
+										{pairChoice.apex}
+									</code>{" "}
+									to it
+								</Label>
+							</div>
+						</RadioGroup>
+					)}
+
+					{servingDomain && redirectingDomain && (
+						<Alert>
+							<AlertCircle className="h-4 w-4" />
+							<AlertTitle>Both domains need DNS records</AlertTitle>
+							<AlertDescription>
+								Point {servingDomain} and {redirectingDomain} at{" "}
+								{customDomainTarget}. Certificates are issued automatically once
+								they resolve.
+							</AlertDescription>
+						</Alert>
+					)}
+
+					<DialogFooter>
+						<Button
+							variant="outline"
+							onClick={handleSkipPair}
+							disabled={isSubmitting}
+						>
+							Just add {newDomain}
+						</Button>
+						<Button onClick={handleCreatePair} disabled={isSubmitting}>
+							{createPairMutation.isPending ? "Adding..." : "Add both"}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+
+			<Dialog
+				open={editingDomain !== null}
+				onOpenChange={(open) => {
+					if (!open) {
+						setEditingDomain(null);
+					}
+				}}
+			>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Edit redirect</DialogTitle>
+						<DialogDescription>
+							Where should {editingDomain?.domain} send visitors?
+						</DialogDescription>
+					</DialogHeader>
+
+					<div className="space-y-2">
+						<Label htmlFor="editRedirectTo">Redirect to</Label>
+						<Input
+							id="editRedirectTo"
+							value={editRedirectTo}
+							onChange={(e) => {
+								setEditRedirectTo(e.target.value);
+							}}
+							placeholder="example.com"
+							className="font-mono"
+							disabled={updateDomainMutation.isPending}
+						/>
+					</div>
+
+					<DialogFooter>
+						<Button
+							variant="outline"
+							onClick={() => {
+								setEditingDomain(null);
+							}}
+						>
+							Cancel
+						</Button>
+						<Button
+							onClick={handleSaveRedirect}
+							disabled={updateDomainMutation.isPending}
+						>
+							{updateDomainMutation.isPending ? "Saving..." : "Save"}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 
 			<Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
 				<DialogContent className="max-w-2xl!">
@@ -376,6 +754,31 @@ export function CustomDomainsSettings({
 									</div>
 								</div>
 							</div>
+
+							{selectedDomain.redirectTo && (
+								<Alert>
+									<ArrowRight className="h-4 w-4" />
+									<AlertTitle>This domain redirects</AlertTitle>
+									<AlertDescription>
+										Requests are permanently redirected to{" "}
+										{selectedDomain.redirectTo}, preserving the path and query
+										string. It still needs the DNS record above so Ploy can
+										answer for it and issue a certificate.
+									</AlertDescription>
+								</Alert>
+							)}
+
+							{!selectedDomain.domain.startsWith("www.") && (
+								<Alert>
+									<AlertCircle className="h-4 w-4" />
+									<AlertTitle>Root domain</AlertTitle>
+									<AlertDescription>
+										Not every DNS provider allows a CNAME at the root of a
+										domain. If yours does not, use its ALIAS, ANAME or CNAME
+										flattening option pointing at the same value.
+									</AlertDescription>
+								</Alert>
+							)}
 
 							<div className="space-y-2">
 								<h4 className="text-sm font-semibold">Instructions</h4>
