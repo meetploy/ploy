@@ -42,8 +42,26 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 		return 0;
 	}
 
+	// An entry without a deployment cannot be inserted (deployment_id is NOT
+	// NULL) and would fail the whole batch, so drop it and acknowledge it
+	// separately instead of retrying it forever.
+	const insertable = entries.filter((entry) => entry.deploymentId);
+	const undeliverable = entries.filter((entry) => !entry.deploymentId);
+
+	if (undeliverable.length > 0) {
+		logger.warn("Dropping live log entries without a deployment", {
+			count: undeliverable.length,
+			firstEntryId: undeliverable[0]?.id,
+		});
+		await acknowledgeLiveLogEntries(undeliverable.map((e) => e.streamId));
+	}
+
+	if (insertable.length === 0) {
+		return undeliverable.length;
+	}
+
 	const processedAt = new Date();
-	const values = entries.map((entry) => ({
+	const values = insertable.map((entry) => ({
 		id: entry.id,
 		createdAt: new Date(entry.createdAt),
 		deploymentId: entry.deploymentId,
@@ -64,7 +82,7 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 	);
 
 	// Only acknowledge AFTER successful insertion
-	const streamIds = entries.map((e) => e.streamId);
+	const streamIds = insertable.map((e) => e.streamId);
 	await acknowledgeLiveLogEntries(streamIds);
 
 	return entries.length;

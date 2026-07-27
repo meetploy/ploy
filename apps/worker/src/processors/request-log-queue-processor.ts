@@ -42,8 +42,26 @@ async function processEntries(
 		return 0;
 	}
 
+	// An entry without a deployment cannot be inserted (deployment_id is NOT
+	// NULL) and would fail the whole batch, so drop it and acknowledge it
+	// separately instead of retrying it forever.
+	const insertable = entries.filter((entry) => entry.deploymentId);
+	const undeliverable = entries.filter((entry) => !entry.deploymentId);
+
+	if (undeliverable.length > 0) {
+		logger.warn("Dropping request log entries without a deployment", {
+			count: undeliverable.length,
+			firstEntryId: undeliverable[0]?.id,
+		});
+		await acknowledgeRequestLogEntries(undeliverable.map((e) => e.streamId));
+	}
+
+	if (insertable.length === 0) {
+		return undeliverable.length;
+	}
+
 	const processedAt = new Date();
-	const values = entries.map((entry) => ({
+	const values = insertable.map((entry) => ({
 		id: entry.id,
 		createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date(),
 		deploymentId: entry.deploymentId,
@@ -76,14 +94,14 @@ async function processEntries(
 	} catch (error) {
 		logger.error("Failed to insert request log entries", {
 			err: error,
-			entryCount: entries.length,
-			firstEntryId: entries[0]?.id,
+			entryCount: insertable.length,
+			firstEntryId: insertable[0]?.id,
 		});
 		throw error;
 	}
 
 	// Only acknowledge AFTER successful insertion
-	const streamIds = entries.map((e) => e.streamId);
+	const streamIds = insertable.map((e) => e.streamId);
 	await acknowledgeRequestLogEntries(streamIds);
 
 	return entries.length;
