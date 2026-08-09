@@ -30,3 +30,20 @@ export async function createServerApiClient() {
 		},
 	});
 }
+
+/**
+ * openapi-fetch rejects on transport errors (API down, DNS failure), which
+ * would turn a brief API outage into a 500 for the whole page. Pages render an
+ * empty state on `undefined` instead.
+ */
+export async function tryFetch<T>(
+	request: () => Promise<{ data?: T }>,
+): Promise<T | undefined> {
+	try {
+		const { data } = await request();
+		return data;
+	} catch (error) {
+		console.error("Admin API request failed", error);
+		return undefined;
+	}
+}

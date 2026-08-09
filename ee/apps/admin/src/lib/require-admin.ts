@@ -37,13 +37,18 @@ export async function requireAdmin(returnUrl = "/"): Promise<AdminUser> {
 		redirect(`/login?returnUrl=${encodeURIComponent(returnUrl)}`);
 	}
 
+	// Kept outside the redirect calls below: redirect() signals by throwing, so
+	// only the network call itself may be caught here.
 	const response = await fetch(`${config.apiBackendUrl}/user/me`, {
 		method: "GET",
 		headers: { Cookie: cookieHeader },
 		cache: "no-store",
+	}).catch((error: unknown) => {
+		console.error("Admin session check failed", error);
+		return null;
 	});
 
-	if (!response.ok) {
+	if (!response?.ok) {
 		redirect(`/login?returnUrl=${encodeURIComponent(returnUrl)}`);
 	}
 

@@ -1,7 +1,7 @@
 import { AlertTriangle, Building2, Rocket, Users } from "lucide-react";
 import Link from "next/link";
 
-import { createServerApiClient } from "@/lib/server-api";
+import { createServerApiClient, tryFetch } from "@/lib/server-api";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@meetploy/storybook";
 
@@ -37,7 +37,7 @@ function StatCard({
 
 export default async function OverviewPage() {
 	const $api = await createServerApiClient();
-	const { data } = await $api.GET("/admin/stats");
+	const data = await tryFetch(() => $api.GET("/admin/stats"));
 
 	return (
 		<div className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 px-4 py-8 md:px-8">

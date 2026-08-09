@@ -35,3 +35,16 @@ pnpm dev            # from the repo root, starts the admin app on :3006
 
 `ADMIN_URL` (default `http://localhost:3006`) must be set on the API so the
 dashboard origin is allowed by CORS and trusted by better-auth.
+
+## Deployment
+
+The app ships as its own image, `ghcr.io/meetploy/ploy-admin`, built from the
+`admin` target of `infra/split.dockerfile` and published by the `images`
+workflow. It is also part of the unified image (supervisord program `admin`,
+port 3006) and of the split/unified compose files as the `admin` service.
+
+Build it locally with:
+
+```bash
+docker buildx build -f infra/split.dockerfile --target admin -t ploy-admin:test .
+```

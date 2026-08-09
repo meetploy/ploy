@@ -8,12 +8,13 @@ YELLOW='\033[0;33m'
 NC='\033[0m' # No Color
 
 # Array of apps to test
-APPS=("api" "ui" "docs" "internal" "handler" "db" "broker" "dns-resolver")
+APPS=("api" "ui" "admin" "docs" "internal" "handler" "db" "broker" "dns-resolver")
 
 # Ports for each app
 declare -A APP_PORTS
 APP_PORTS["api"]=4002
 APP_PORTS["ui"]=3002
+APP_PORTS["admin"]=3006
 APP_PORTS["docs"]=3005
 APP_PORTS["internal"]=4003
 APP_PORTS["handler"]=8080

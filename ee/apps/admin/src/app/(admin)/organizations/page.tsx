@@ -9,7 +9,7 @@ import {
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
-import { createServerApiClient } from "@/lib/server-api";
+import { createServerApiClient, tryFetch } from "@/lib/server-api";
 
 import {
 	Badge,
@@ -118,17 +118,19 @@ export default async function OrganizationsPage({
 	const offset = (page - 1) * PAGE_SIZE;
 
 	const $api = await createServerApiClient();
-	const { data } = await $api.GET("/admin/organizations", {
-		params: {
-			query: {
-				limit: String(PAGE_SIZE),
-				offset: String(offset),
-				search,
-				sortBy,
-				sortOrder,
+	const data = await tryFetch(() =>
+		$api.GET("/admin/organizations", {
+			params: {
+				query: {
+					limit: String(PAGE_SIZE),
+					offset: String(offset),
+					search,
+					sortBy,
+					sortOrder,
+				},
 			},
-		},
-	});
+		}),
+	);
 
 	async function handleSearch(formData: FormData) {
 		"use server";

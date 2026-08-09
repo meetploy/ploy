@@ -4,11 +4,10 @@
 	"private": true,
 	"license": "SEE LICENSE IN ../../LICENSE",
 	"files": [
-		"public",
 		".next"
 	],
 	"scripts": {
-		"build": "pnpm generate && next build && tsc && mkdir -p .next/standalone/ee/apps/admin/.next/static && cp -r .next/static .next/standalone/ee/apps/admin/.next/ || true",
+		"build": "pnpm generate && next build && tsc && mkdir -p .next/standalone/ee/apps/admin/.next && cp -r .next/static .next/standalone/ee/apps/admin/.next/",
 		"dev": "next dev --port 3006 --turbopack",
 		"format": "eslint --fix . && prettier --write .",
 		"generate": "openapi-typescript ../../../apps/api/openapi.json -o ./src/lib/api/v1.d.ts",

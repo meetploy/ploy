@@ -20,6 +20,9 @@ STARTUP_TIMEOUT=120
 declare -A APP_ENDPOINTS
 APP_ENDPOINTS["api"]="http://localhost:4002"
 APP_ENDPOINTS["ui"]="http://localhost:3002"
+# The admin root always redirects to the sign-in page, so probe /login directly
+# to get a plain 200 out of the container.
+APP_ENDPOINTS["admin"]="http://localhost:3006/login"
 APP_ENDPOINTS["docs"]="http://localhost:3005"
 APP_ENDPOINTS["internal"]="http://localhost:4003"
 APP_ENDPOINTS["handler"]="http://localhost:8080"

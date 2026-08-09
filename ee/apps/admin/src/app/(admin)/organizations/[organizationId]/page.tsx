@@ -2,7 +2,7 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { createServerApiClient } from "@/lib/server-api";
+import { createServerApiClient, tryFetch } from "@/lib/server-api";
 
 import {
 	Badge,
@@ -73,9 +73,11 @@ export default async function OrganizationDetailPage({
 	const { organizationId } = await params;
 
 	const $api = await createServerApiClient();
-	const { data } = await $api.GET("/admin/organizations/{organizationId}", {
-		params: { path: { organizationId } },
-	});
+	const data = await tryFetch(() =>
+		$api.GET("/admin/organizations/{organizationId}", {
+			params: { path: { organizationId } },
+		}),
+	);
 
 	if (!data) {
 		notFound();
