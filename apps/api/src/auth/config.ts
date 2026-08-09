@@ -412,7 +412,10 @@ const authConfig = {
 		updateAge: 60 * 60 * 24, // 1 day (every 1 day the session expiration is updated)
 	},
 	basePath: "/auth",
-	trustedOrigins: originUrls.split(","),
+	trustedOrigins: [
+		...originUrls.split(","),
+		process.env.ADMIN_URL ?? "http://localhost:3006",
+	],
 	plugins: [
 		passkey({
 			rpID: process.env.PASSKEY_RP_ID ?? "localhost",

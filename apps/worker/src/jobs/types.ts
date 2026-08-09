@@ -1,5 +1,8 @@
+import type { WorkerProcessId } from "@meetploy/cache";
+
 export interface WorkerJob {
-	name: string;
+	/** Must match a toggleable process id so the job can be disabled at runtime. */
+	name: WorkerProcessId;
 	lockKey: string;
 	intervalMs: number;
 	execute: () => Promise<void>;
