@@ -68,9 +68,9 @@ export const features: Feature[] = [
 		slug: "ai",
 		icon: Bot,
 		iconColor: "text-cyan-500",
-		title: "LLM Gateway",
+		title: "AI Integration",
 		description:
-			"One OpenAI-compatible endpoint for every model. Keep keys, routing, and spend in one place instead of scattered across services.",
+			"Call models straight from your worker with env.AI.run(). Tokens are scoped per deployment, so agents never ship their own provider keys.",
 	},
 	{
 		slug: "static-sites",

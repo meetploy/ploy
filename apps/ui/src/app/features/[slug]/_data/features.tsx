@@ -358,8 +358,8 @@ export const featureData: Record<string, FeatureInfo> = {
 		},
 	},
 	ai: {
-		title: "LLM Gateway",
-		tagline: "One endpoint for every model",
+		title: "AI Integration",
+		tagline: "Models available to every worker",
 		description:
 			"Leverage AI capabilities directly in your workflow. Generate SQL queries from natural language, get intelligent suggestions, and automate complex tasks with built-in AI features.",
 		demoTitle: "AI-Powered Features",

@@ -1,5 +1,5 @@
 "use client";
-import { Menu, X, Github } from "lucide-react";
+import { Menu, X, Github, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -22,19 +22,24 @@ import { ThemeToggle } from "./theme-toggle";
 
 import type { ReactNode } from "react";
 
+const itemClassName =
+	"group flex h-full select-none items-baseline gap-3 rounded-none px-5 py-4 no-underline outline-none transition-colors hover:bg-muted/60 focus-visible:bg-muted";
+
 function ListItem({
 	title,
 	href,
 	children,
 	external,
+	index,
 }: {
 	title: string;
 	href: string;
 	children: ReactNode;
 	external?: boolean;
+	index: number;
 }) {
 	return (
-		<li>
+		<li className="border-b border-r border-border [&:nth-child(2n)]:border-r-0 [&:nth-last-child(-n+2)]:border-b-0">
 			<NavigationMenuLink
 				render={
 					external ? (
@@ -42,23 +47,25 @@ function ListItem({
 							href={href}
 							target="_blank"
 							rel="noopener noreferrer"
-							className="block select-none space-y-1 rounded-none p-3 leading-none no-underline outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground"
+							className={itemClassName}
 						/>
 					) : (
-						<Link
-							href={href}
-							prefetch={true}
-							className="block select-none space-y-1 rounded-none p-3 leading-none no-underline outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground"
-						/>
+						<Link href={href} prefetch={true} className={itemClassName} />
 					)
 				}
 			>
-				<div className="text-xs font-semibold uppercase tracking-widest leading-none">
-					{title}
-				</div>
-				<p className="line-clamp-2 text-sm leading-snug text-muted-foreground">
-					{children}
-				</p>
+				<span className="font-mono text-[0.625rem] tabular-nums text-muted-foreground/60">
+					{String(index).padStart(2, "0")}
+				</span>
+				<span className="flex-1">
+					<span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest">
+						{title}
+						<ArrowUpRight className="size-3 -translate-x-0.5 opacity-0 transition-all duration-150 group-hover:translate-x-0 group-hover:opacity-100" />
+					</span>
+					<span className="mt-1.5 block text-sm leading-snug text-muted-foreground">
+						{children}
+					</span>
+				</span>
 			</NavigationMenuLink>
 		</li>
 	);
@@ -213,47 +220,55 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 										<NavigationMenuTrigger className="text-muted-foreground hover:text-accent-foreground px-4 py-2">
 											Resources
 										</NavigationMenuTrigger>
-										<NavigationMenuContent>
-											<ul className="grid gap-3 p-6 md:w-[480px] lg:w-[640px] lg:grid-cols-[.8fr_1fr]">
-												<li className="row-span-3">
-													<NavigationMenuLink
-														render={
-															<a
-																className="flex h-full w-full select-none flex-col justify-end rounded-md bg-gradient-to-b from-muted/50 to-muted p-6 no-underline outline-none focus:shadow-md"
-																href={
-																	config.docsUrl
-																		? `${config.docsUrl}/quick-start`
-																		: "#"
-																}
-																target={config.docsUrl ? "_blank" : undefined}
-																rel={
-																	config.docsUrl
-																		? "noopener noreferrer"
-																		: undefined
-																}
-															/>
-														}
-													>
-														<div className="mb-2 mt-4 text-lg font-medium">
+										<NavigationMenuContent className="p-0">
+											<div className="w-[92vw] max-w-[40rem]">
+												<NavigationMenuLink
+													render={
+														<a
+															className="group flex select-none items-baseline gap-3 border-b border-border px-5 py-4 no-underline outline-none transition-colors hover:bg-muted/60 focus-visible:bg-muted"
+															href={
+																config.docsUrl
+																	? `${config.docsUrl}/quick-start`
+																	: "#"
+															}
+															target={config.docsUrl ? "_blank" : undefined}
+															rel={
+																config.docsUrl
+																	? "noopener noreferrer"
+																	: undefined
+															}
+														/>
+													}
+												>
+													<span className="font-mono text-[0.625rem] tabular-nums text-muted-foreground/60">
+														00
+													</span>
+													<span className="flex-1">
+														<span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest">
 															Quick Start
-														</div>
-														<p className="text-sm leading-tight text-muted-foreground">
-															Get started in minutes. Install, configure
-															providers, and call the API.
-														</p>
-													</NavigationMenuLink>
-												</li>
-												{resourcesLinks.map((link) => (
-													<ListItem
-														key={link.title}
-														title={link.title}
-														href={link.href}
-														external={link.external}
-													>
-														{link.description}
-													</ListItem>
-												))}
-											</ul>
+															<ArrowUpRight className="size-3 -translate-x-0.5 opacity-0 transition-all duration-150 group-hover:translate-x-0 group-hover:opacity-100" />
+														</span>
+														<span className="mt-1.5 block text-sm leading-snug text-muted-foreground">
+															Install the CLI, connect a repository, and push
+															your first agent to production.
+														</span>
+													</span>
+												</NavigationMenuLink>
+
+												<ul className="grid grid-cols-1 sm:grid-cols-2">
+													{resourcesLinks.map((link, i) => (
+														<ListItem
+															key={link.title}
+															index={i + 1}
+															title={link.title}
+															href={link.href}
+															external={link.external}
+														>
+															{link.description}
+														</ListItem>
+													))}
+												</ul>
+											</div>
 										</NavigationMenuContent>
 									</NavigationMenuItem>
 								</NavigationMenuList>

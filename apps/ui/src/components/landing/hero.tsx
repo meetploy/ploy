@@ -87,8 +87,8 @@ export function Hero({
 											<p className="mx-auto lg:mx-0 mt-8 max-w-xl text-lg text-muted-foreground leading-relaxed">
 												Git push to deploy agents that run for hours, remember
 												what happened, and pick up where they failed. Durable
-												workflows, isolated sandboxes, queues, and a built-in
-												LLM gateway — on infrastructure you control.
+												workflows, isolated sandboxes, queues, and built-in
+												model access — on infrastructure you control.
 											</p>
 										</AnimatedGroup>
 

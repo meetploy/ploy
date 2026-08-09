@@ -98,11 +98,13 @@ export function Faq() {
 								Which models can I call?
 							</AccordionTrigger>
 							<AccordionContent className="text-muted-foreground">
-								Ploy ships an OpenAI-compatible gateway, so any SDK that speaks
-								that API works without changes — including the OpenAI SDKs,
-								Vercel AI SDK, and LangChain. Point your client at the gateway
-								and keep provider keys, routing, and spend in one place instead
-								of spread across services.
+								Add <code>ai: true</code> to your <code>ploy.yaml</code> and
+								your worker gets an <code>env.AI</code> binding — call{" "}
+								<code>env.AI.run(model, inputs)</code> directly. The binding is
+								OpenAI-compatible, so if you would rather use an existing SDK,
+								point it at the injected base URL and token instead. Those
+								credentials are managed per deployment, so your agents never
+								carry their own provider keys.
 							</AccordionContent>
 						</AccordionItem>
 

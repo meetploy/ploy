@@ -63,13 +63,24 @@ function Button({
 	isLoading = false,
 	children,
 	disabled,
+	render,
+	nativeButton,
 	...props
 }: ButtonProps) {
+	// Buttons are routinely rendered as links (`render={<Link />}`), which drops
+	// native button semantics. Base UI needs to be told when that happens.
+	const rendersNativeButton =
+		nativeButton ??
+		(render === undefined ||
+			(React.isValidElement(render) && render.type === "button"));
+
 	return (
 		<ButtonPrimitive
 			data-slot="button"
 			className={cn(buttonVariants({ variant, size, className }))}
 			disabled={disabled === true || isLoading}
+			render={render}
+			nativeButton={rendersNativeButton}
 			{...props}
 		>
 			{isLoading && <Loader2 className="size-3.5 animate-spin" />}

@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 
 const title = "Ploy — Vercel for agents";
 const description =
-	"The deployment platform for AI agents. Git push to ship agents with durable workflows, isolated sandboxes, queues, and a built-in LLM gateway. Self-host free, or run it on our cloud.";
+	"The deployment platform for AI agents. Git push to ship agents with durable workflows, isolated sandboxes, queues, and built-in model access. Self-host free, or run it on our cloud.";
 
 export const metadata: Metadata = {
 	metadataBase: new URL("https://meetploy.com"),
