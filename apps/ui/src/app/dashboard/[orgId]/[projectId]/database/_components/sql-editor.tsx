@@ -4,6 +4,7 @@ import { Loader2, Play, Sparkles } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
 import { isPaidPlan } from "@meetploy/shared";
@@ -69,6 +70,7 @@ export function SqlEditor(props: SqlEditorProps) {
 	const [aiPrompt, setAiPrompt] = useState("");
 
 	const api = useApi();
+	const { capture } = useAnalytics();
 
 	// Fetch schema for autocomplete
 	const projectSchemaQuery = api.useQuery(
@@ -171,6 +173,11 @@ export function SqlEditor(props: SqlEditorProps) {
 					body: { query, multiple: multiStatements },
 				});
 			}
+
+			capture("database_query_executed", {
+				project_id: props.mode === "project" ? props.projectId : props.orgId,
+				is_read_only: /^\s*(select|with|explain|pragma)\b/i.test(query.trim()),
+			});
 
 			setResults(
 				Array.isArray(response)

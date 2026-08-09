@@ -7,6 +7,7 @@ import { notFound } from "next/navigation";
 import Footer from "@/components/landing/footer";
 import { HeroRSC } from "@/components/landing/hero-rsc";
 import { JsonLd } from "@/components/seo/json-ld";
+import { TrackEvent } from "@/components/shared/track-event";
 import { canonical, SITE_NAME } from "@/lib/seo";
 import { getMarkdownOptions } from "@/lib/utils/markdown";
 
@@ -30,6 +31,14 @@ export default async function BlogEntryPage({ params }: BlogEntryPageProps) {
 
 	return (
 		<>
+			<TrackEvent
+				event="blog_post_viewed"
+				properties={{
+					slug,
+					title: entry.title,
+					category: entry.categories[0],
+				}}
+			/>
 			<JsonLd
 				id="ld-blogposting"
 				data={{

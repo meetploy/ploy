@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 
 import Footer from "@/components/landing/footer";
 import { HeroRSC } from "@/components/landing/hero-rsc";
+import { TrackEvent } from "@/components/shared/track-event";
 import { canonical } from "@/lib/seo";
 import { getMarkdownOptions } from "@/lib/utils/markdown";
 
@@ -31,6 +32,7 @@ export default async function ChangelogEntryPage({
 
 	return (
 		<>
+			<TrackEvent event="changelog_entry_viewed" properties={{ slug }} />
 			<HeroRSC navbarOnly />
 
 			<div className="min-h-screen bg-white text-black dark:bg-black dark:text-white pt-30">

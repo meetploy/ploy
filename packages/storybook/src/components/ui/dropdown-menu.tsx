@@ -52,25 +52,51 @@ function DropdownMenuContent({
 	);
 }
 
-function DropdownMenuGroup({ ...props }: MenuPrimitive.Group.Props) {
-	return <MenuPrimitive.Group data-slot="dropdown-menu-group" {...props} />;
+const labelClassName =
+	"px-3 py-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase data-inset:pl-9.5";
+
+function DropdownMenuGroup({
+	label,
+	labelClassName: labelClass,
+	children,
+	...props
+}: MenuPrimitive.Group.Props & {
+	label?: React.ReactNode;
+	labelClassName?: string;
+}) {
+	return (
+		<MenuPrimitive.Group data-slot="dropdown-menu-group" {...props}>
+			{label !== undefined && (
+				<MenuPrimitive.GroupLabel
+					data-slot="dropdown-menu-group-label"
+					className={cn(labelClassName, labelClass)}
+				>
+					{label}
+				</MenuPrimitive.GroupLabel>
+			)}
+			{children}
+		</MenuPrimitive.Group>
+	);
 }
 
+/**
+ * Standalone menu label. Renders a plain element rather than Base UI's
+ * `Menu.GroupLabel`, which throws when it is not wrapped in a `Menu.Group`.
+ * For a labelled group with the matching `aria-labelledby` wiring, pass the
+ * `label` prop to `DropdownMenuGroup` instead.
+ */
 function DropdownMenuLabel({
 	className,
 	inset,
 	...props
-}: MenuPrimitive.GroupLabel.Props & {
+}: React.ComponentProps<"div"> & {
 	inset?: boolean;
 }) {
 	return (
-		<MenuPrimitive.GroupLabel
+		<div
 			data-slot="dropdown-menu-label"
 			data-inset={inset}
-			className={cn(
-				"px-3 py-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase data-inset:pl-9.5",
-				className,
-			)}
+			className={cn(labelClassName, className)}
 			{...props}
 		/>
 	);

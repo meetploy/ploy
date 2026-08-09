@@ -6,6 +6,7 @@ import { MonorepoProjectPicker } from "@/components/repository/monorepo-project-
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
 import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
@@ -77,6 +78,7 @@ export function NewProjectDialog({
 	const config = useAppConfig();
 	const { user } = useUser();
 	const { signIn } = useAuth();
+	const { capture } = useAnalytics();
 	const createRepoMutation = api.useMutation("post", "/github/repositories");
 
 	const createProjectMutation = api.useMutation("post", "/projects", {
@@ -128,6 +130,11 @@ export function NewProjectDialog({
 			});
 
 			if (result.project) {
+				capture("project_created", {
+					context: "new_project_dialog",
+					project_kind: kind,
+					project_id: result.project.id,
+				});
 				onProjectCreated(result.project);
 				setSelectedRepository(null);
 				setIsOpen(false);

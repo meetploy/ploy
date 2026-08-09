@@ -15,6 +15,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -87,6 +88,7 @@ export default function DnsRecordsPage() {
 	const domainId = params.domainId as string;
 
 	const api = useApi();
+	const { capture } = useAnalytics();
 	const queryClient = useQueryClient();
 
 	const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
@@ -125,6 +127,7 @@ export default function DnsRecordsPage() {
 		"/orgs/{orgId}/domains/{domainId}/records",
 		{
 			onSuccess: () => {
+				capture("dns_record_created", { record_type: recordType });
 				const queryKey = api.queryOptions(
 					"get",
 					"/orgs/{orgId}/domains/{domainId}/records",

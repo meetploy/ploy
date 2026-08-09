@@ -1,5 +1,6 @@
 "use client";
 
+import { useAnalytics } from "@/lib/analytics";
 import { faqItems } from "@/lib/faq";
 
 import {
@@ -9,7 +10,18 @@ import {
 	AccordionTrigger,
 } from "@meetploy/storybook";
 
+/** Maps an accordion value (`item-3`) back to its index in `faqItems`. */
+function faqIndexFromValue(value: unknown): number | null {
+	if (typeof value !== "string") {
+		return null;
+	}
+	const index = Number(value.replace("item-", ""));
+	return Number.isInteger(index) ? index : null;
+}
+
 export function Faq() {
+	const { capture } = useAnalytics();
+
 	return (
 		<section
 			className="w-full border-t border-border py-12 md:py-24 lg:py-32"
@@ -35,6 +47,23 @@ export function Faq() {
 						multiple={false}
 						className="w-full"
 						defaultValue={["item-0"]}
+						onValueChange={(value: unknown[]) => {
+							// Only the newly opened item is reported; collapsing emits nothing.
+							const openedIndex = value
+								.map((entry) => faqIndexFromValue(entry))
+								.find((index) => index !== null);
+							if (openedIndex === undefined || openedIndex === null) {
+								return;
+							}
+							const item = faqItems[openedIndex];
+							if (!item) {
+								return;
+							}
+							capture("faq_expanded", {
+								question: item.question,
+								position: openedIndex + 1,
+							});
+						}}
 					>
 						{faqItems.map((item, i) => (
 							<AccordionItem

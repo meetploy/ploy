@@ -39,7 +39,6 @@ import {
 	type ReadonlyURLSearchParams,
 } from "next/navigation";
 import { useTheme } from "next-themes";
-import { usePostHog } from "posthog-js/react";
 import { useMemo, useState, useEffect } from "react";
 
 import {
@@ -61,6 +60,7 @@ import {
 import { useDashboardNavigation } from "@/hooks/useDashboardNavigation";
 import { useUser } from "@/hooks/useUser";
 import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import Logo from "@/lib/icons/Logo";
 import { buildUrlWithParams } from "@/lib/navigation-utils";
@@ -817,7 +817,7 @@ export function DashboardSidebar({
 	const searchParams = useSearchParams();
 	const params = useParams();
 	const router = useRouter();
-	const posthog = usePostHog();
+	const { capture, reset } = useAnalytics();
 	const queryClient = useQueryClient();
 	const { signOut } = useAuth();
 	const [_showUpgradeCTA, _setShowUpgradeCTA] = useState(true);
@@ -892,7 +892,8 @@ export function DashboardSidebar({
 	};
 
 	const logout = async () => {
-		posthog.reset();
+		capture("logout_completed", { location: "dashboard_sidebar" });
+		reset();
 
 		// Clear last used project cookies before signing out
 		try {

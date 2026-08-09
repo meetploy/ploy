@@ -2,7 +2,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronUp, Settings, User2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { usePostHog } from "posthog-js/react";
 
 import {
 	Sidebar,
@@ -17,6 +16,7 @@ import {
 } from "@/components/ui/sidebar";
 import { useUser } from "@/hooks/useUser";
 import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 
 import {
@@ -44,7 +44,7 @@ const items = [
 export function AppSidebar() {
 	const queryClient = useQueryClient();
 	const router = useRouter();
-	const posthog = usePostHog();
+	const { capture, reset } = useAnalytics();
 	const { signOut } = useAuth();
 
 	const { user, isLoading } = useUser({
@@ -53,7 +53,8 @@ export function AppSidebar() {
 	});
 
 	const logout = async () => {
-		posthog.reset();
+		capture("logout_completed", { location: "app_sidebar" });
+		reset();
 
 		// Clear last used project cookies before signing out
 		try {
