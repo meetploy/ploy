@@ -110,6 +110,12 @@ function DropdownMenuItem({
 }: MenuPrimitive.Item.Props & {
 	inset?: boolean;
 	variant?: "default" | "destructive";
+	/**
+	 * Base UI menu items fire `onClick`. `onSelect` is a valid DOM prop on the
+	 * underlying `div`, so a leftover Radix-style handler would type-check and
+	 * then silently never run — reject it here instead.
+	 */
+	onSelect?: never;
 }) {
 	return (
 		<MenuPrimitive.Item
