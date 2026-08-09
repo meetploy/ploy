@@ -5,6 +5,7 @@ import "./globals.css";
 
 import { Providers } from "@/components/providers";
 import { getConfig } from "@/lib/config-server";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE } from "@/lib/seo";
 
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
@@ -17,9 +18,8 @@ const inter = Inter({
 
 export const dynamic = "force-dynamic";
 
-const title = "Ploy — Vercel for agents";
-const description =
-	"The deployment platform for AI agents. Git push to ship agents with durable workflows, isolated sandboxes, queues, and built-in model access. Self-host free, or run it on our cloud.";
+const title = `${SITE_NAME} — ${SITE_TAGLINE}`;
+const description = SITE_DESCRIPTION;
 
 export const metadata: Metadata = {
 	metadataBase: new URL("https://meetploy.com"),

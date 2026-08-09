@@ -78,8 +78,7 @@ export function Hero({
 
 										<AnimatedGroup variants={transitionVariants}>
 											<h1 className="max-w-4xl mx-auto lg:mx-0 text-balance text-5xl sm:text-6xl font-bold tracking-tight leading-[1.05]">
-												Vercel for agents.
-												<br />
+												Vercel for agents. <br />
 												<span className="text-muted-foreground">
 													Own the whole stack.
 												</span>
@@ -171,12 +170,12 @@ export function Hero({
 										<Image
 											className="bg-background relative hidden rounded-none dark:block"
 											src={heroDark}
-											alt="app screen"
+											alt="Ploy dashboard showing a project's live URLs, current deployment, and recent build history"
 										/>
 										<Image
 											className="z-2 border-border/25 relative rounded-none border dark:hidden"
 											src={heroLight}
-											alt="app screen"
+											alt="Ploy dashboard showing a project's live URLs, current deployment, and recent build history"
 										/>
 									</div>
 								</div>

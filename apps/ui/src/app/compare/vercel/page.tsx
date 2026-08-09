@@ -1,6 +1,7 @@
 import { HeroCompare } from "@/components/compare/hero-compare";
 import { ComparisonVercel } from "@/components/landing/comparison-vercel";
 import Footer from "@/components/landing/footer";
+import { canonical } from "@/lib/seo";
 
 export default function CompareVercelPage() {
 	return (
@@ -39,11 +40,12 @@ export default function CompareVercelPage() {
 
 export async function generateMetadata() {
 	const description =
-		"Compare Ploy and Vercel for agent workloads. Durable workflows, sandboxes, queues, and per-agent state, on an open-source platform you can self-host with zero vendor lock-in.";
+		"Compare Ploy and Vercel for agent workloads: durable workflows, sandboxes, queues, and per-agent state — open source and self-hostable, with no lock-in.";
 
 	return {
-		title: "Ploy vs Vercel - Feature Comparison | Ploy",
+		title: "Ploy vs Vercel — comparison for agent workloads | Ploy",
 		description,
+		alternates: { canonical: canonical("/compare/vercel") },
 		openGraph: {
 			title: "Ploy vs Vercel - Feature Comparison",
 			description,

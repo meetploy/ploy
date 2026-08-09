@@ -6,6 +6,7 @@ import { useState, useEffect } from "react";
 
 import { useToast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
+import { ANNUAL_DISCOUNT_PERCENT, PRICING_PLANS } from "@/lib/pricing";
 
 import {
 	Button,
@@ -200,91 +201,26 @@ export function PricingPlans() {
 		}
 	};
 
-	const plans = [
-		{
-			name: "Self-Host",
-			description: "Run the whole platform on your own infrastructure",
-			price: {
-				monthly: "Free",
-				annual: "Free",
-			},
-			features: [
-				"100% free forever",
-				"Full control over your data",
-				"Host on your infrastructure",
-				"No usage limits",
-				"Community support",
-				"Regular updates",
-			],
-			cta: "View Docs",
-			popular: false,
-			disabled: false,
-		},
-		{
-			name: "Free",
-			description: "Ship your first agent and see how it behaves",
-			price: {
-				monthly: "$0",
-				annual: "$0",
-			},
-			features: [
-				"Up to 3 repositories",
-				"1 concurrent deployment",
-				"Basic usage limits",
-				"Standard bandwidth",
-				"3-day data retention",
-				"Community support",
-			],
-			cta: user ? "Current Plan" : "Get Started",
-			popular: false,
-			disabled: subscriptionStatus?.plan === "free",
-		},
-		{
-			name: "Pro",
-			description: "Agents running in production for real users",
-			price: {
-				monthly: "$10",
-				annual: "$100",
-			},
-			features: [
-				"Unlimited repositories",
-				"Higher concurrency limits",
-				"Custom domains",
-				"Advanced analytics",
-				"90-day data retention",
-				"Priority support",
-			],
-			cta:
-				subscriptionStatus?.plan === "pro"
-					? subscriptionStatus.subscriptionCancelled
-						? "Resume"
-						: "Cancel"
-					: "Upgrade to Pro",
-			popular: true,
-			disabled: false,
-		},
-		{
-			name: "Enterprise",
-			description: "Dedicated infrastructure, security review, and SLAs",
-			price: {
-				monthly: "Custom",
-				annual: "Custom",
-			},
-			features: [
-				"Everything in Pro",
-				"Advanced security features",
-				"Custom integrations",
-				"On-boarding assistance",
-				"Unlimited data retention",
-				"24/7 premium support",
-			],
-			cta: "Contact Sales",
-			popular: false,
-			disabled: false,
-		},
-	];
+	const plans = PRICING_PLANS.map((plan) => ({
+		...plan,
+		cta:
+			plan.name === "Self-Host"
+				? "View Docs"
+				: plan.name === "Enterprise"
+					? "Contact Sales"
+					: plan.name === "Pro"
+						? subscriptionStatus?.plan === "pro"
+							? subscriptionStatus.subscriptionCancelled
+								? "Resume"
+								: "Cancel"
+							: "Upgrade to Pro"
+						: user
+							? "Current Plan"
+							: "Get Started",
+		disabled: plan.name === "Free" && subscriptionStatus?.plan === "free",
+	}));
 
-	const discount = 20;
+	const discount = ANNUAL_DISCOUNT_PERCENT;
 
 	return (
 		<section

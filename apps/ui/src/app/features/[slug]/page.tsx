@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 
 import Footer from "@/components/landing/footer";
 import { Navbar } from "@/components/landing/navbar";
+import { JsonLd } from "@/components/seo/json-ld";
+import { canonical, SITE_NAME } from "@/lib/seo";
 
 import { Button } from "@meetploy/storybook";
 
@@ -34,16 +36,25 @@ export async function generateMetadata({
 	if (!feature) {
 		return {
 			title: "Feature Not Found | Ploy",
+			robots: { index: false, follow: true },
 		};
 	}
 
+	// Meta descriptions get truncated around 160 characters in the SERP.
+	const description =
+		feature.description.length > 158
+			? `${feature.description.slice(0, 155).trimEnd()}...`
+			: feature.description;
+
 	return {
-		title: `${feature.title} | Ploy`,
-		description: feature.description,
+		title: `${feature.title} — ${feature.tagline} | Ploy`,
+		description,
+		alternates: { canonical: canonical(`/features/${slug}`) },
 		openGraph: {
 			title: `${feature.title} | Ploy`,
-			description: feature.description,
+			description,
 			type: "website",
+			url: canonical(`/features/${slug}`),
 		},
 	};
 }
@@ -75,6 +86,33 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 
 	return (
 		<>
+			<JsonLd
+				id="ld-breadcrumb"
+				data={{
+					"@context": "https://schema.org",
+					"@type": "BreadcrumbList",
+					itemListElement: [
+						{
+							"@type": "ListItem",
+							position: 1,
+							name: SITE_NAME,
+							item: canonical("/"),
+						},
+						{
+							"@type": "ListItem",
+							position: 2,
+							name: "Features",
+							item: canonical("/#features"),
+						},
+						{
+							"@type": "ListItem",
+							position: 3,
+							name: feature.title,
+							item: canonical(`/features/${slug}`),
+						},
+					],
+				}}
+			/>
 			<Navbar />
 			<main className="min-h-screen bg-background pt-24">
 				<section className="container mx-auto px-4 py-16">
