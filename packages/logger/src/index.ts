@@ -1,6 +1,8 @@
 import { isSpanContextValid, trace, TraceFlags } from "@opentelemetry/api";
 import pino, { type Logger } from "pino";
 
+export * from "./throttle.js";
+
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error" | "fatal";
 
 export interface TraceContext {

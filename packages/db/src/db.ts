@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
-import { logger } from "@meetploy/logger";
+import { createThrottledErrorLogger, logger } from "@meetploy/logger";
 
 import { relations } from "./relations.js";
 
@@ -24,9 +24,14 @@ export const pool = new Pool({
 	allowExitOnIdle: false, // Prevent process exit when connections are idle
 });
 
-// Log pool errors to help diagnose connection issues
+// Log pool errors to help diagnose connection issues. An unreachable database
+// emits one of these per pooled client, repeatedly, for as long as the outage
+// lasts, so the stream is throttled: the first error and a heartbeat every few
+// minutes stay at `error`, the rest are demoted to `warn`.
+const poolErrorLogger = createThrottledErrorLogger(logger);
+
 pool.on("error", (err) => {
-	logger.error("Unexpected database pool error", err);
+	poolErrorLogger.fail("Unexpected database pool error", { err });
 });
 
 // Log when pool connects (trace level to avoid noise in production)
