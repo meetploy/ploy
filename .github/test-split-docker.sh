@@ -16,6 +16,9 @@ STARTUP_TIMEOUT=120
 declare -A APP_ENDPOINTS
 APP_ENDPOINTS["api"]="http://localhost:4002"
 APP_ENDPOINTS["ui"]="http://localhost:3002"
+# The admin root always redirects to the sign-in page, so probe /login directly
+# to get a plain 200 out of the container.
+APP_ENDPOINTS["admin"]="http://localhost:3006/login"
 APP_ENDPOINTS["docs"]="http://localhost:3005"
 APP_ENDPOINTS["internal"]="http://localhost:4003"
 APP_ENDPOINTS["handler"]="http://localhost:8080"
@@ -154,6 +157,10 @@ services:
     image: $IMAGE_PREFIX-ui:$IMAGE_TAG
     build: null
 
+  admin:
+    image: $IMAGE_PREFIX-admin:$IMAGE_TAG
+    build: null
+
   docs:
     image: $IMAGE_PREFIX-docs:$IMAGE_TAG
     build: null
@@ -201,7 +208,7 @@ if [ $compose_exit_code -ne 0 ]; then
 
   # Dump logs for all services
   echo -e "${RED}Dumping logs for all services...${NC}"
-  for service in api ui docs handler internal worker db broker backup postgres redis; do
+  for service in api ui admin docs handler internal worker db broker backup postgres redis; do
     echo -e "${RED}=== Logs for $service ===${NC}"
     docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" logs --tail=100 "$service" 2>&1 || true
   done
@@ -222,7 +229,7 @@ if [ "$unhealthy_count" -gt 0 ]; then
   echo -e "${RED}Found $unhealthy_count unhealthy container(s)${NC}"
 
   # Dump logs for all services when any container is unhealthy
-  for service in api ui docs handler internal worker db broker backup postgres redis; do
+  for service in api ui admin docs handler internal worker db broker backup postgres redis; do
     dump_container_logs "$service" 100
   done
 

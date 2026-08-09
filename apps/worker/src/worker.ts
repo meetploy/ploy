@@ -1,4 +1,8 @@
-import { closeRedisClient } from "@meetploy/cache";
+import {
+	closeRedisClient,
+	isWorkerProcessEnabled,
+	WORKER_PROCESS_TOGGLES_TTL_MS,
+} from "@meetploy/cache";
 import { closeDatabase } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -80,8 +84,27 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 
 	activeJobCount++;
 
+	let loggedDisabled = false;
+
 	while (!getShouldStop()) {
 		try {
+			// Kill switch, flipped from the admin dashboard and cached for a few
+			// seconds. Checked before the lock so a disabled job does not keep
+			// taking the lock away from the instances that are still running.
+			if (!(await isWorkerProcessEnabled(job.name))) {
+				if (!loggedDisabled) {
+					logger.warn(`Job ${job.name} is disabled, skipping`);
+					loggedDisabled = true;
+				}
+				await sleep(Math.min(job.intervalMs, WORKER_PROCESS_TOGGLES_TTL_MS));
+				continue;
+			}
+
+			if (loggedDisabled) {
+				logger.info(`Job ${job.name} is enabled again, resuming`);
+				loggedDisabled = false;
+			}
+
 			const lockAcquired = await acquireLock(job.lockKey);
 
 			if (!lockAcquired) {

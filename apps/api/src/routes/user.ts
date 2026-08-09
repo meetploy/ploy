@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { apiAuth as auth } from "@/auth/config.js";
+import { isAdminEmail } from "@/middleware/admin.js";
 
 import { db, eq, and, inArray, OrganizationStatus, tables } from "@meetploy/db";
 
@@ -19,6 +20,7 @@ const publicUserSchema = z.object({
 	emailVerified: z.boolean(),
 	hasOrganization: z.boolean(),
 	hasGitHubAccount: z.boolean(),
+	isAdmin: z.boolean(),
 	createdAt: z.date(),
 	updatedAt: z.date(),
 });
@@ -86,6 +88,7 @@ user.openapi(get, async (c) => {
 			emailVerified: user.emailVerified,
 			hasOrganization: !!userOrg,
 			hasGitHubAccount: !!githubAccount,
+			isAdmin: isAdminEmail(user.email),
 			createdAt: user.createdAt,
 			updatedAt: user.updatedAt,
 		},
@@ -251,6 +254,7 @@ user.openapi(updateUser, async (c) => {
 			emailVerified: updatedUser.emailVerified,
 			hasOrganization: !!userOrg,
 			hasGitHubAccount: !!githubAccount,
+			isAdmin: isAdminEmail(updatedUser.email),
 			createdAt: updatedUser.createdAt,
 			updatedAt: updatedUser.updatedAt,
 		},
@@ -557,6 +561,7 @@ user.openapi(completeOnboarding, async (c) => {
 			emailVerified: updatedUser.emailVerified,
 			hasOrganization: !!userOrg,
 			hasGitHubAccount: !!githubAccount,
+			isAdmin: isAdminEmail(updatedUser.email),
 			createdAt: updatedUser.createdAt,
 			updatedAt: updatedUser.updatedAt,
 		},

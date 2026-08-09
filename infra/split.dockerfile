@@ -74,6 +74,16 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=ui... 
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=ui
 
+# Builder for Admin (enterprise edition)
+FROM base-builder AS admin-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+COPY --parents ee/apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=admin... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=admin
+
 # Builder for Builder
 FROM base-builder AS builder-builder
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -202,6 +212,23 @@ ENV HOSTNAME="0.0.0.0"
 
 # Set working directory to where server.js is located in Docker build
 WORKDIR /app/apps/ui
+CMD ["node", "server.js"]
+
+# Admin runtime stage
+FROM runtime AS admin
+WORKDIR /app
+COPY --from=base-builder /app/.tool-versions ./
+
+# Copy the ENTIRE standalone output - this is self-contained
+COPY --from=admin-builder /app/ee/apps/admin/.next/standalone/ ./
+
+EXPOSE 80
+ENV PORT=80
+ENV NODE_ENV=production
+ENV HOSTNAME="0.0.0.0"
+
+# Set working directory to where server.js is located in Docker build
+WORKDIR /app/ee/apps/admin
 CMD ["node", "server.js"]
 
 # Builder preparation stage

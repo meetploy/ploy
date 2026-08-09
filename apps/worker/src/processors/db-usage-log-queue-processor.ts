@@ -4,6 +4,7 @@ import {
 	consumeDbUsageLogEntries,
 	getPendingDbUsageLogCount,
 	initDbUsageLogStreamConsumerGroup,
+	isWorkerProcessEnabled,
 	MAX_LOG_RETRY_COUNT,
 } from "@meetploy/cache";
 import { tables, withStatementTimeout } from "@meetploy/db";
@@ -152,6 +153,10 @@ export async function processDbUsageLogQueue(): Promise<number> {
 		return 0;
 	}
 
+	if (!(await isWorkerProcessEnabled("db-usage-log-queue"))) {
+		return 0;
+	}
+
 	isProcessing = true;
 	let totalProcessed = 0;
 
@@ -193,6 +198,10 @@ export async function processDbUsageLogQueue(): Promise<number> {
 
 async function processPendingMessages(): Promise<number> {
 	if (isClaimingPending) {
+		return 0;
+	}
+
+	if (!(await isWorkerProcessEnabled("db-usage-log-queue"))) {
 		return 0;
 	}
 

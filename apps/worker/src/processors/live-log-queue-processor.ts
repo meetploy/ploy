@@ -4,6 +4,7 @@ import {
 	consumeLiveLogEntries,
 	getPendingLiveLogCount,
 	initLiveLogStreamConsumerGroup,
+	isWorkerProcessEnabled,
 	MAX_LOG_RETRY_COUNT,
 } from "@meetploy/cache";
 import { tables, withStatementTimeout } from "@meetploy/db";
@@ -97,6 +98,10 @@ export async function processLiveLogQueue(): Promise<number> {
 		return 0;
 	}
 
+	if (!(await isWorkerProcessEnabled("live-log-queue"))) {
+		return 0;
+	}
+
 	isProcessing = true;
 	let totalProcessed = 0;
 
@@ -138,6 +143,10 @@ export async function processLiveLogQueue(): Promise<number> {
  */
 async function processPendingMessages(): Promise<number> {
 	if (isClaimingPending) {
+		return 0;
+	}
+
+	if (!(await isWorkerProcessEnabled("live-log-queue"))) {
 		return 0;
 	}
 
