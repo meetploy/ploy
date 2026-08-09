@@ -477,6 +477,13 @@
       "when": 1786301395601,
       "tag": "1786301395_silent_stingray",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1786305058061,
+      "tag": "1786305058_skinny_expediter",
+      "breakpoints": true
     }
   ]
 }

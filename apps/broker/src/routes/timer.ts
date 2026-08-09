@@ -46,7 +46,6 @@ timerRoutes.post("/set", async (c) => {
 		await db.insert(tables.timerEntry).values({
 			id: req.id,
 			timerId: req.timerId,
-			organizationId: req.organizationId,
 			deploymentHost: req.deploymentHost,
 			scheduledTime,
 			payload: req.payload,
