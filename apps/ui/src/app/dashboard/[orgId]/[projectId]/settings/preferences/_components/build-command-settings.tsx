@@ -93,7 +93,7 @@ export function BuildCommandSettings({
 					id="build-command-in-install-base"
 					checked={buildCommandInInstallBase}
 					onCheckedChange={(checked) => {
-						setBuildCommandInInstallBase(checked as boolean);
+						setBuildCommandInInstallBase(checked);
 					}}
 				/>
 				<label

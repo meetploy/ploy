@@ -333,10 +333,12 @@ export default function Signup() {
 								open={isRequestDialogOpen}
 								onOpenChange={setIsRequestDialogOpen}
 							>
-								<DialogTrigger asChild>
-									<Button variant="link" className="text-muted-foreground">
-										Request an invite code
-									</Button>
+								<DialogTrigger
+									render={
+										<Button variant="link" className="text-muted-foreground" />
+									}
+								>
+									Request an invite code
 								</DialogTrigger>
 								<DialogContent>
 									<DialogHeader>

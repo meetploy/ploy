@@ -282,13 +282,18 @@ export function DeploymentCard({
 					/>
 
 					<div className="flex items-center gap-2 order-1 md:order-2">
-						<Button variant="outline" size="sm" className="h-8 text-xs" asChild>
-							<Link
-								href={`/dashboard/${orgId}/${deployment.projectId}/deployments/${deployment.id}`}
-							>
-								<Eye className="h-3 w-3 mr-1.5" />
-								View Details
-							</Link>
+						<Button
+							variant="outline"
+							size="sm"
+							className="h-8 text-xs"
+							render={
+								<Link
+									href={`/dashboard/${orgId}/${deployment.projectId}/deployments/${deployment.id}`}
+								/>
+							}
+						>
+							<Eye className="h-3 w-3 mr-1.5" />
+							View Details
 						</Button>
 						{canRollback && !isCurrent && onRollback && (
 							<Button

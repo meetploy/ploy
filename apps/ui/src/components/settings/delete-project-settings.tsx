@@ -94,10 +94,15 @@ export function DeleteProjectSettings({
 				</div>
 
 				<AlertDialog>
-					<AlertDialogTrigger asChild>
-						<Button variant="destructive" disabled={deleteProject.isPending}>
-							Delete Project
-						</Button>
+					<AlertDialogTrigger
+						render={
+							<Button
+								variant="destructive"
+								disabled={deleteProject.isPending}
+							/>
+						}
+					>
+						Delete Project
 					</AlertDialogTrigger>
 					<AlertDialogContent>
 						<AlertDialogHeader>

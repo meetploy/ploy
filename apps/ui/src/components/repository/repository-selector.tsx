@@ -242,11 +242,11 @@ export function RepositorySelector({
 							open={isCreateDialogOpen}
 							onOpenChange={setIsCreateDialogOpen}
 						>
-							<DialogTrigger asChild>
-								<Button variant="outline" className="shrink-0">
-									<Plus className="h-4 w-4 mr-2" />
-									Create New
-								</Button>
+							<DialogTrigger
+								render={<Button variant="outline" className="shrink-0" />}
+							>
+								<Plus className="h-4 w-4 mr-2" />
+								Create New
 							</DialogTrigger>
 							<DialogContent>
 								<DialogHeader>

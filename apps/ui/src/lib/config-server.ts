@@ -25,8 +25,7 @@ export function getConfig(): AppConfig {
 		hosted: process.env.HOSTED === "true",
 		apiUrl,
 		apiBackendUrl: normalizeUrl(process.env.API_BACKEND_URL || apiUrl),
-		githubUrl:
-			process.env.GITHUB_URL || "https://github.com/theopenco/llmgateway",
+		githubUrl: process.env.GITHUB_URL || "https://github.com/meetploy/ploy",
 		githubAppName: process.env.GITHUB_APP_NAME || "ploy-test",
 		discordUrl: process.env.DISCORD_URL || "https://discord.gg/gcqcZeYWEz",
 		twitterUrl: process.env.TWITTER_URL || "https://x.com/ploy",

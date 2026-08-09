@@ -435,11 +435,15 @@ export default function DeploymentDetailPage() {
 	if (isLoading) {
 		return (
 			<div className="space-y-8 py-8">
-				<Button asChild variant="ghost" size="sm">
-					<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-						<ArrowLeft className="mr-2 h-4 w-4" />
-						Back to Deployments
-					</Link>
+				<Button
+					variant="ghost"
+					size="sm"
+					render={
+						<Link href={`/dashboard/${orgId}/${projectId}/deployments`} />
+					}
+				>
+					<ArrowLeft className="mr-2 h-4 w-4" />
+					Back to Deployments
 				</Button>
 				<div className="text-sm text-muted-foreground">Loading...</div>
 			</div>
@@ -449,11 +453,15 @@ export default function DeploymentDetailPage() {
 	if (!data) {
 		return (
 			<div className="space-y-8 py-8">
-				<Button asChild variant="ghost" size="sm">
-					<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-						<ArrowLeft className="mr-2 h-4 w-4" />
-						Back to Deployments
-					</Link>
+				<Button
+					variant="ghost"
+					size="sm"
+					render={
+						<Link href={`/dashboard/${orgId}/${projectId}/deployments`} />
+					}
+				>
+					<ArrowLeft className="mr-2 h-4 w-4" />
+					Back to Deployments
 				</Button>
 				<div className="text-sm text-red-600 dark:text-red-400">
 					Failed to load deployment details. Please try again later.
@@ -564,11 +572,16 @@ export default function DeploymentDetailPage() {
 			{/* Header */}
 			<header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
 				<div className="space-y-2">
-					<Button asChild variant="ghost" size="sm" className="mb-2">
-						<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-							<ArrowLeft className="mr-2 h-4 w-4" />
-							Back to Deployments
-						</Link>
+					<Button
+						variant="ghost"
+						size="sm"
+						className="mb-2"
+						render={
+							<Link href={`/dashboard/${orgId}/${projectId}/deployments`} />
+						}
+					>
+						<ArrowLeft className="mr-2 h-4 w-4" />
+						Back to Deployments
 					</Button>
 					{deployment.repository && (
 						<div className="flex items-center gap-2 text-sm text-muted-foreground">

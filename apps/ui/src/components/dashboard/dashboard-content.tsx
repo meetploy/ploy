@@ -239,15 +239,17 @@ export function DashboardContent({
 						Create Deployment
 					</Button>
 					{fullDeploymentUrl && (
-						<Button asChild>
-							<a
-								href={fullDeploymentUrl}
-								target="_blank"
-								rel="noopener noreferrer"
-							>
-								<ExternalLink className="mr-2 h-4 w-4" />
-								Visit Site
-							</a>
+						<Button
+							render={
+								<a
+									href={fullDeploymentUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+								/>
+							}
+						>
+							<ExternalLink className="mr-2 h-4 w-4" />
+							Visit Site
 						</Button>
 					)}
 				</div>
@@ -279,14 +281,18 @@ export function DashboardContent({
 				<Card className="h-48 flex flex-col">
 					<CardHeader>
 						<CardTitle>Live URLs</CardTitle>
-						<Button variant="ghost" size="icon" asChild>
-							<a
-								href={fullDeploymentUrl ?? "#"}
-								target="_blank"
-								rel="noopener noreferrer"
-							>
-								<ExternalLink className="h-4 w-4" />
-							</a>
+						<Button
+							variant="ghost"
+							size="icon"
+							render={
+								<a
+									href={fullDeploymentUrl ?? "#"}
+									target="_blank"
+									rel="noopener noreferrer"
+								/>
+							}
+						>
+							<ExternalLink className="h-4 w-4" />
 						</Button>
 					</CardHeader>
 					<CardContent className="flex-1 flex items-center">
@@ -327,12 +333,16 @@ export function DashboardContent({
 							<CardTitle>Current Deployment</CardTitle>
 							{isProduction && <Tag variant="success">Production</Tag>}
 						</div>
-						<Button variant="ghost" size="icon" asChild>
-							<Link
-								href={`/dashboard/${orgId}/${projectId}/deployments/${currentDeployment?.id ?? ""}`}
-							>
-								<GitBranch className="h-4 w-4" />
-							</Link>
+						<Button
+							variant="ghost"
+							size="icon"
+							render={
+								<Link
+									href={`/dashboard/${orgId}/${projectId}/deployments/${currentDeployment?.id ?? ""}`}
+								/>
+							}
+						>
+							<GitBranch className="h-4 w-4" />
 						</Button>
 					</CardHeader>
 					<CardContent className="flex-1">
@@ -403,10 +413,14 @@ export function DashboardContent({
 				<Card className="h-48 flex flex-col">
 					<CardHeader>
 						<CardTitle>Last Build</CardTitle>
-						<Button variant="ghost" size="icon" asChild>
-							<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-								<Settings className="h-4 w-4" />
-							</Link>
+						<Button
+							variant="ghost"
+							size="icon"
+							render={
+								<Link href={`/dashboard/${orgId}/${projectId}/deployments`} />
+							}
+						>
+							<Settings className="h-4 w-4" />
 						</Button>
 					</CardHeader>
 					<CardContent className="flex-1 flex flex-col justify-center">
@@ -676,11 +690,15 @@ export function DashboardContent({
 									})}
 								</div>
 
-								<Button asChild variant="outline" className="w-full">
-									<Link href={`/dashboard/${orgId}/${projectId}/analytics`}>
-										<BarChart3 className="mr-2 h-4 w-4" />
-										View Analytics
-									</Link>
+								<Button
+									variant="outline"
+									className="w-full"
+									render={
+										<Link href={`/dashboard/${orgId}/${projectId}/analytics`} />
+									}
+								>
+									<BarChart3 className="mr-2 h-4 w-4" />
+									View Analytics
 								</Button>
 							</div>
 						)}

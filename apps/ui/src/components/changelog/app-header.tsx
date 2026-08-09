@@ -50,13 +50,11 @@ export const AppHeader = () => (
 						Log in
 					</Link>
 					<Button
-						asChild
 						variant="secondary"
 						className="rounded-md text-sm font-medium"
+						render={<Link href="/signup" prefetch={true} />}
 					>
-						<Link href="/signup" prefetch={true}>
-							Sign up
-						</Link>
+						Sign up
 					</Button>
 				</div>
 			</div>

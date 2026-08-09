@@ -29,7 +29,7 @@ async function fetchGitHubStars(repo: string): Promise<number | null> {
 	}
 }
 
-const REPO = "theopenco/ploy";
+const REPO = "meetploy/ploy";
 
 function formatNumber(num: number | null): string {
 	if (num === null) {
@@ -49,23 +49,27 @@ export async function GitHubStars() {
 	const stars = await fetchGitHubStars(REPO);
 
 	return (
-		<Button variant="secondary" className="w-full md:w-fit" asChild>
-			<a
-				href={config.githubUrl ?? ""}
-				target="_blank"
-				rel="noopener noreferrer"
-				className="group"
-			>
-				<Star
-					className="-ms-1 me-2 opacity-60 transition-colors duration-200 group-hover:fill-yellow-400 group-hover:opacity-100 group-hover:stroke-transparent"
-					size={16}
-					fill="none"
+		<Button
+			variant="secondary"
+			className="w-full md:w-fit"
+			render={
+				<a
+					href={config.githubUrl ?? ""}
+					target="_blank"
+					rel="noopener noreferrer"
+					className="group"
 				/>
-				<span className="flex items-baseline gap-2">
-					Star
-					<span className="text-xs">{formatNumber(stars)}</span>
-				</span>
-			</a>
+			}
+		>
+			<Star
+				className="-ms-1 me-2 opacity-60 transition-colors duration-200 group-hover:fill-yellow-400 group-hover:opacity-100 group-hover:stroke-transparent"
+				size={16}
+				fill="none"
+			/>
+			<span className="flex items-baseline gap-2">
+				Star
+				<span className="text-xs">{formatNumber(stars)}</span>
+			</span>
 		</Button>
 	);
 }

@@ -150,13 +150,15 @@ export function MoveProjectSettings({
 				</div>
 
 				<AlertDialog>
-					<AlertDialogTrigger asChild>
-						<Button
-							variant="destructive"
-							disabled={moveProject.isPending || !targetOrgId}
-						>
-							Move Project
-						</Button>
+					<AlertDialogTrigger
+						render={
+							<Button
+								variant="destructive"
+								disabled={moveProject.isPending || !targetOrgId}
+							/>
+						}
+					>
+						Move Project
 					</AlertDialogTrigger>
 					<AlertDialogContent>
 						<AlertDialogHeader>

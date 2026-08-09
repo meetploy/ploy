@@ -127,61 +127,47 @@ export function HeroCompare({ content }: HeroCompareProps) {
 									}}
 									className="mt-12 flex flex-col items-center justify-center gap-2 md:flex-row"
 								>
-									<div
+									<Button
 										key={1}
-										className="bg-foreground/10 rounded-[14px] border p-0.5"
-									>
-										<Button
-											asChild
-											size="lg"
-											className="rounded-xl px-5 text-base"
-										>
-											{heroContent.cta.primary.external ? (
+										size="lg"
+										render={
+											heroContent.cta.primary.external ? (
 												<a
 													href={heroContent.cta.primary.href}
 													target="_blank"
 													rel="noopener noreferrer"
-												>
-													<span className="text-nowrap">
-														{heroContent.cta.primary.text}
-													</span>
-												</a>
+												/>
 											) : (
-												<AuthLink href={heroContent.cta.primary.href}>
-													<span className="text-nowrap">
-														{heroContent.cta.primary.text}
-													</span>
-												</AuthLink>
-											)}
-										</Button>
-									</div>
+												<AuthLink href={heroContent.cta.primary.href} />
+											)
+										}
+									>
+										<span className="text-nowrap">
+											{heroContent.cta.primary.text}
+										</span>
+									</Button>
 									<Button
 										key={2}
-										asChild
 										size="lg"
-										variant="ghost"
-										className="h-10.5 rounded-xl px-5"
+										variant="outline"
+										render={
+											heroContent.cta.secondary.external ? (
+												<a
+													href={heroContent.cta.secondary.href}
+													target="_blank"
+													rel="noopener noreferrer"
+												/>
+											) : (
+												<Link
+													href={heroContent.cta.secondary.href}
+													prefetch={true}
+												/>
+											)
+										}
 									>
-										{heroContent.cta.secondary.external ? (
-											<a
-												href={heroContent.cta.secondary.href}
-												target="_blank"
-												rel="noopener noreferrer"
-											>
-												<span className="text-nowrap">
-													{heroContent.cta.secondary.text}
-												</span>
-											</a>
-										) : (
-											<Link
-												href={heroContent.cta.secondary.href}
-												prefetch={true}
-											>
-												<span className="text-nowrap">
-													{heroContent.cta.secondary.text}
-												</span>
-											</Link>
-										)}
+										<span className="text-nowrap">
+											{heroContent.cta.secondary.text}
+										</span>
 									</Button>
 								</AnimatedGroup>
 							</div>

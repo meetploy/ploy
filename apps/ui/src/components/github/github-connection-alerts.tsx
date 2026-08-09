@@ -115,11 +115,17 @@ export function GitHubConnectionAlerts({
 								<li>Monitor repository events for updates</li>
 							</ul>
 						</div>
-						<Button asChild>
-							<a href={installUrl} target="_blank" rel="noopener noreferrer">
-								<Github className="mr-2 h-4 w-4" />
-								Install GitHub App
-							</a>
+						<Button
+							render={
+								<a
+									href={installUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+								/>
+							}
+						>
+							<Github className="mr-2 h-4 w-4" />
+							Install GitHub App
 						</Button>
 					</CardContent>
 				</Card>

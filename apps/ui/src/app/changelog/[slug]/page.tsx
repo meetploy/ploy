@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 
 import Footer from "@/components/landing/footer";
 import { HeroRSC } from "@/components/landing/hero-rsc";
+import { canonical } from "@/lib/seo";
 import { getMarkdownOptions } from "@/lib/utils/markdown";
 
 import type { Changelog } from "content-collections";
@@ -110,8 +111,9 @@ export async function generateMetadata({
 	}
 
 	return {
-		title: `${entry.title} - Changelog - Ploy`,
+		title: `${entry.title} — Changelog | Ploy`,
 		description: entry.summary ?? "Ploy changelog entry",
+		alternates: { canonical: canonical(`/changelog/${slug}`) },
 		openGraph: {
 			title: `${entry.title} - Changelog - Ploy`,
 			description: entry.summary ?? "Ploy changelog entry",

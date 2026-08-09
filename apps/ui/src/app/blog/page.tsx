@@ -1,5 +1,6 @@
 import { BlogList } from "@/components/blog/list";
 import { HeroRSC } from "@/components/landing/hero-rsc";
+import { canonical } from "@/lib/seo";
 
 interface BlogItem {
 	id: string;
@@ -34,8 +35,10 @@ export default async function BlogPage() {
 
 export async function generateMetadata() {
 	return {
-		title: "Blog - Ploy",
-		description: "News, tutorials, and deep-dives from the Ploy team.",
+		title: "Blog — agent infrastructure notes | Ploy",
+		description:
+			"Product updates, tutorials, and engineering write-ups on deploying and running AI agents in production.",
+		alternates: { canonical: canonical("/blog") },
 		openGraph: {
 			title: "Blog - Ploy",
 			description: "News, tutorials, and deep-dives from the Ploy team.",

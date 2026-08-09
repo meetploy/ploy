@@ -48,19 +48,11 @@ export function Hero({
 			<Navbar>{children}</Navbar>
 			{!navbarOnly && (
 				<main className="overflow-hidden">
-					<div
-						aria-hidden
-						className="z-[2] absolute inset-0 pointer-events-none isolate opacity-50 contain-strict hidden lg:block"
-					>
-						<div className="w-[35rem] h-[80rem] -translate-y-[350px] absolute left-0 top-0 -rotate-45 rounded-full bg-[radial-gradient(68.54%_68.72%_at_55.02%_31.46%,hsla(0,0%,85%,.08)_0,hsla(0,0%,55%,.02)_50%,hsla(0,0%,45%,0)_80%)]" />
-						<div className="h-[80rem] absolute left-0 top-0 w-56 -rotate-45 rounded-full bg-[radial-gradient(50%_50%_at_50%_50%,hsla(0,0%,85%,.06)_0,hsla(0,0%,45%,.02)_80%,transparent_100%)] [translate:5%_-50%]" />
-						<div className="h-[80rem] -translate-y-[350px] absolute left-0 top-0 w-56 -rotate-45 bg-[radial-gradient(50%_50%_at_50%_50%,hsla(0,0%,85%,.04)_0,hsla(0,0%,45%,.02)_80%,transparent_100%)]" />
-					</div>
 					<section>
 						<div className="relative pt-24 md:pt-36">
 							<div
 								aria-hidden
-								className="absolute inset-0 -z-10 size-full [background:radial-gradient(125%_125%_at_50%_100%,transparent_0%,var(--background)_75%)]"
+								className="absolute inset-0 -z-10 size-full bg-[linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] bg-[size:64px_64px] opacity-40 [mask-image:radial-gradient(ellipse_at_top,black_10%,transparent_70%)]"
 							/>
 							<div className="mx-auto max-w-7xl px-6">
 								{/* 2-column grid layout */}
@@ -77,25 +69,25 @@ export function Hero({
 												<Tag
 													icon={<Sparkles />}
 													variant="default"
-													className="hover:border-gray-300 dark:hover:border-white/20 transition-colors cursor-pointer"
+													className="cursor-pointer transition-colors hover:border-foreground/25"
 												>
-													Ploy is fully open source
+													Open source · Self-host or cloud
 												</Tag>
 											</a>
 										</AnimatedGroup>
 
 										<AnimatedGroup variants={transitionVariants}>
-											<h1 className="max-w-4xl mx-auto lg:mx-0 text-balance text-5xl sm:text-6xl font-bold tracking-tight leading-[1.1]">
-												Deploy like Vercel.
-												<br />
-												<span className="text-transparent bg-clip-text bg-gradient-to-r from-foreground to-muted-foreground">
-													Own your infrastructure.
+											<h1 className="max-w-4xl mx-auto lg:mx-0 text-balance text-5xl sm:text-6xl font-bold tracking-tight leading-[1.05]">
+												Vercel for agents. <br />
+												<span className="text-muted-foreground">
+													Own the whole stack.
 												</span>
 											</h1>
 											<p className="mx-auto lg:mx-0 mt-8 max-w-xl text-lg text-muted-foreground leading-relaxed">
-												Open-source deployment platform with git push deploys,
-												automatic PR previews, and scale-to-zero serverless.
-												Self-host free forever, or let us run it for you.
+												Git push to deploy agents that run for hours, remember
+												what happened, and pick up where they failed. Durable
+												workflows, isolated sandboxes, queues, and built-in
+												model access — on infrastructure you control.
 											</p>
 										</AnimatedGroup>
 
@@ -115,32 +107,28 @@ export function Hero({
 										>
 											<Button
 												key={1}
-												asChild
 												size="lg"
-												className="h-12 px-8 text-base"
+												render={<AuthLink href="/signup" />}
 											>
-												<AuthLink href="/signup">
-													<span className="text-nowrap">Start deploying</span>
-												</AuthLink>
+												<span className="text-nowrap">
+													Deploy your first agent
+												</span>
 											</Button>
 											<Button
 												key={2}
-												asChild
 												size="lg"
-												variant="ghost"
-												className="h-12 px-6 text-base text-muted-foreground hover:text-foreground"
+												variant="outline"
+												render={
+													<a href={config.docsUrl ?? ""} target="_blank" />
+												}
 											>
-												<a href={config.docsUrl ?? ""} target="_blank">
-													<span className="text-nowrap">View docs</span>
-												</a>
+												<span className="text-nowrap">Read the docs</span>
 											</Button>
 										</AnimatedGroup>
 									</div>
 
 									{/* Column 2: Code Example */}
 									<div className="hidden lg:block relative">
-										{/* Glow Effect */}
-										<div className="absolute -inset-1 bg-gradient-to-r from-blue-500/20 to-purple-500/20 rounded-2xl blur-2xl opacity-50" />
 										<AnimatedGroup
 											variants={{
 												container: {
@@ -178,16 +166,16 @@ export function Hero({
 										aria-hidden
 										className="bg-gradient-to-b to-background absolute inset-0 z-10 from-transparent from-35%"
 									/>
-									<div className="inset-shadow-2xs ring-background dark:inset-shadow-white/20 bg-background relative mx-auto max-w-6xl overflow-hidden rounded-2xl border p-4 shadow-lg shadow-zinc-950/15 ring-1">
+									<div className="bg-background relative mx-auto max-w-6xl overflow-hidden rounded-none border p-2 shadow-sm">
 										<Image
-											className="bg-background relative hidden rounded-2xl dark:block"
+											className="bg-background relative hidden rounded-none dark:block"
 											src={heroDark}
-											alt="app screen"
+											alt="Ploy dashboard showing a project's live URLs, current deployment, and recent build history"
 										/>
 										<Image
-											className="z-2 border-border/25 relative rounded-2xl border dark:hidden"
+											className="z-2 border-border/25 relative rounded-none border dark:hidden"
 											src={heroLight}
-											alt="app screen"
+											alt="Ploy dashboard showing a project's live URLs, current deployment, and recent build history"
 										/>
 									</div>
 								</div>

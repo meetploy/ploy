@@ -152,11 +152,9 @@ export function PitrRestoreDialog({
 
 	return (
 		<AlertDialog open={open} onOpenChange={handleOpenChange}>
-			<AlertDialogTrigger asChild>
-				<Button variant="outline" size="sm">
-					<Clock className="h-4 w-4 mr-2" />
-					Point-in-Time Restore
-				</Button>
+			<AlertDialogTrigger render={<Button variant="outline" size="sm" />}>
+				<Clock className="h-4 w-4 mr-2" />
+				Point-in-Time Restore
 			</AlertDialogTrigger>
 			<AlertDialogContent>
 				<AlertDialogHeader>
