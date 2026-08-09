@@ -66,8 +66,6 @@ export async function triggerCronBinding(
 		.insert(tables.cronExecution)
 		.values({
 			projectCronBindingId: binding.id,
-			projectId: binding.projectId,
-			organizationId: project.organizationId,
 			bindingName: binding.bindingName,
 			cronExpression: binding.cronExpression,
 			deploymentHost,

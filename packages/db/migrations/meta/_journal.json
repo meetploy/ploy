@@ -470,6 +470,13 @@
       "when": 1785069085875,
       "tag": "1785069085_tidy_whiplash",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1786305704891,
+      "tag": "1786305704_fresh_tarantula",
+      "breakpoints": true
     }
   ]
 }
