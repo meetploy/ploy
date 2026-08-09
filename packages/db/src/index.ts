@@ -2,6 +2,7 @@ import * as schema from "./schema.js";
 
 export * from "./db.js";
 export * from "./cdb.js";
+export * from "./errors.js";
 export * from "./schema.js";
 export * from "./types.js";
 export * from "./migrate.js";

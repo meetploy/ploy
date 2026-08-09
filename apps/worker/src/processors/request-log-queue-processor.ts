@@ -9,6 +9,7 @@ import {
 } from "@meetploy/cache";
 import { tables, withStatementTimeout } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { createRetryGate } from "@meetploy/tools";
 
 import type { StreamRequestLogEntry } from "@meetploy/cache";
 
@@ -29,8 +30,9 @@ let processorIntervalId: ReturnType<typeof setInterval> | null = null;
 let pendingClaimIntervalId: ReturnType<typeof setInterval> | null = null;
 let isProcessing = false;
 let isClaimingPending = false;
-let consecutiveErrors = 0;
-let nextRetryAt = 0;
+
+const queueGate = createRetryGate({ maxMs: MAX_BACKOFF_MS });
+const pendingGate = createRetryGate({ maxMs: MAX_BACKOFF_MS });
 
 /**
  * Process a batch of request log entries - insert into DB and acknowledge on success.
@@ -113,7 +115,7 @@ export async function processRequestLogQueue(): Promise<number> {
 		return 0;
 	}
 
-	if (Date.now() < nextRetryAt) {
+	if (queueGate.shouldWait()) {
 		return 0;
 	}
 
@@ -128,28 +130,18 @@ export async function processRequestLogQueue(): Promise<number> {
 		const entries = await consumeRequestLogEntries(LOG_BATCH_SIZE);
 
 		if (entries.length === 0) {
+			queueGate.succeed("Request log queue processing recovered");
 			return 0;
 		}
 
 		totalProcessed = await processEntries(entries);
-		consecutiveErrors = 0;
-		nextRetryAt = 0;
+		queueGate.succeed("Request log queue processing recovered");
 
 		logger.debug("Processed request log entries from stream", {
 			count: totalProcessed,
 		});
 	} catch (error) {
-		consecutiveErrors++;
-		const backoff = Math.min(
-			1000 * Math.pow(2, consecutiveErrors),
-			MAX_BACKOFF_MS,
-		);
-		nextRetryAt = Date.now() + backoff;
-		logger.error("Error processing request log queue", {
-			err: error,
-			consecutiveErrors,
-			nextRetryInMs: backoff,
-		});
+		queueGate.fail("Error processing request log queue", error);
 	} finally {
 		isProcessing = false;
 	}
@@ -161,7 +153,7 @@ export async function processRequestLogQueue(): Promise<number> {
  * Claim and process pending messages from failed/crashed consumers.
  */
 async function processPendingMessages(): Promise<number> {
-	if (isClaimingPending) {
+	if (isClaimingPending || pendingGate.shouldWait()) {
 		return 0;
 	}
 
@@ -179,17 +171,18 @@ async function processPendingMessages(): Promise<number> {
 		);
 
 		if (entries.length === 0) {
+			pendingGate.succeed("Pending request log processing recovered");
 			return 0;
 		}
 
 		totalProcessed = await processEntries(entries);
+		pendingGate.succeed("Pending request log processing recovered");
 
 		logger.info("Recovered and processed pending request log entries", {
 			count: totalProcessed,
 		});
 	} catch (error) {
-		logger.error("Error processing pending request log entries", {
-			err: error,
+		pendingGate.fail("Error processing pending request log entries", error, {
 			maxRetries: MAX_LOG_RETRY_COUNT,
 		});
 	} finally {

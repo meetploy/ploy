@@ -31,7 +31,7 @@ app.route("/timer", timerRoutes);
 const cleanupWorkflowPolling = startWorkflowPolling();
 const cleanupQueuePolling = startQueuePolling();
 const cleanupCronPolling = startCronPolling();
-startTimerPolling();
+const cleanupTimerPolling = startTimerPolling();
 
 const port = Number(process.env.PORT) || 4005;
 logger.info("Broker service starting", { port });
@@ -53,6 +53,7 @@ async function gracefulShutdown(signal: string) {
 		cleanupWorkflowPolling(),
 		cleanupQueuePolling(),
 		cleanupCronPolling(),
+		cleanupTimerPolling(),
 	]);
 
 	logger.info("Graceful shutdown complete");
