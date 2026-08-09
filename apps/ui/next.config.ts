@@ -25,7 +25,7 @@ const nextConfig: NextConfig = {
 		return [
 			{
 				source: "/docs",
-				destination: "https://docs.llmgateway.io",
+				destination: "https://docs.meetploy.com",
 				permanent: true,
 			},
 			{
@@ -35,12 +35,12 @@ const nextConfig: NextConfig = {
 			},
 			{
 				source: "/github",
-				destination: "https://github.com/theopenco/llmgateway",
+				destination: "https://github.com/meetploy/ploy",
 				permanent: true,
 			},
 			{
 				source: "/twitter",
-				destination: "https://twitter.com/llmgateway",
+				destination: "https://x.com/ploy",
 				permanent: true,
 			},
 		];

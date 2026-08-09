@@ -302,15 +302,17 @@ export default function DnsRecordsPage() {
 						</p>
 					</div>
 					<Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-						<DialogTrigger asChild>
-							<Button
-								onClick={() => {
-									resetForm();
-								}}
-							>
-								<Plus className="mr-2 h-4 w-4" />
-								Add Record
-							</Button>
+						<DialogTrigger
+							render={
+								<Button
+									onClick={() => {
+										resetForm();
+									}}
+								/>
+							}
+						>
+							<Plus className="mr-2 h-4 w-4" />
+							Add Record
 						</DialogTrigger>
 						<DialogContent>
 							<DialogHeader>

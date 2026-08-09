@@ -80,7 +80,7 @@ export default async function Page(props: {
 				<LLMCopyButton markdownUrl={mdUrl} />
 				<ViewOptions
 					markdownUrl={mdUrl}
-					githubUrl={`https://github.com/theopenco/llmgateway/blob/main/apps/docs/content/${String(page.path)}`}
+					githubUrl={`https://github.com/meetploy/ploy/blob/main/apps/docs/content/${String(page.path)}`}
 				/>
 			</nav>
 			{/* eslint-disable-next-line @typescript-eslint/no-unsafe-member-access */}
@@ -104,7 +104,7 @@ export default async function Page(props: {
 
 						posthog.capture("on_rate_docs", feedback);
 						return {
-							githubUrl: `https://github.com/theopenco/llmgateway/blob/main/apps/docs/content${url}.mdx`,
+							githubUrl: `https://github.com/meetploy/ploy/blob/main/apps/docs/content${url}.mdx`,
 						};
 					}
 				}

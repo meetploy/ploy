@@ -203,7 +203,7 @@ export function PricingPlans() {
 	const plans = [
 		{
 			name: "Self-Host",
-			description: "Host on your own infrastructure",
+			description: "Run the whole platform on your own infrastructure",
 			price: {
 				monthly: "Free",
 				annual: "Free",
@@ -222,7 +222,7 @@ export function PricingPlans() {
 		},
 		{
 			name: "Free",
-			description: "Perfect for trying out the platform",
+			description: "Ship your first agent and see how it behaves",
 			price: {
 				monthly: "$0",
 				annual: "$0",
@@ -241,7 +241,7 @@ export function PricingPlans() {
 		},
 		{
 			name: "Pro",
-			description: "For professionals and growing teams",
+			description: "Agents running in production for real users",
 			price: {
 				monthly: "$10",
 				annual: "$100",
@@ -265,7 +265,7 @@ export function PricingPlans() {
 		},
 		{
 			name: "Enterprise",
-			description: "For large organizations with custom needs",
+			description: "Dedicated infrastructure, security review, and SLAs",
 			price: {
 				monthly: "Custom",
 				annual: "Custom",
@@ -296,11 +296,11 @@ export function PricingPlans() {
 					<Tag variant="default">Pricing</Tag>
 				</div>
 				<h2 className="text-4xl md:text-5xl font-bold mb-6 tracking-tight">
-					Start for free, Scale with no fees
+					Run one agent or ten thousand
 				</h2>
 				<p className="text-lg text-muted-foreground max-w-2xl mx-auto leading-relaxed mb-8">
-					Choose the plan that works best for your needs, with no hidden fees or
-					surprises. Start with a free 7-day trial on Pro plans.
+					Start free on our cloud, or self-host the whole platform at no cost.
+					No hidden fees, and no charge for the infrastructure you already own.
 				</p>
 
 				<div className="flex items-center justify-center gap-4 mb-12">
@@ -351,14 +351,14 @@ export function PricingPlans() {
 							key={plan.name}
 							rounded="2xl"
 							shadow="lg"
-							className={`p-6 h-full flex flex-col relative ${
+							className={`p-6 h-full flex flex-col relative transition-shadow ${
 								plan.popular
-									? "border-foreground/30 ring-1 ring-foreground/10"
-									: "hover:border-gray-300 dark:hover:border-white/[0.15]"
+									? "ring-2 ring-foreground"
+									: "hover:ring-foreground/25"
 							} ${isCurrentPlan ? "ring-2 ring-primary" : ""}`}
 						>
 							{plan.popular && (
-								<div className="absolute -top-3 right-6 bg-foreground text-background text-xs font-bold px-3 py-1 rounded-full shadow-lg">
+								<div className="absolute -top-3 right-6 bg-foreground text-background text-[0.625rem] font-semibold uppercase tracking-widest px-3 py-1">
 									Free 7-day trial
 								</div>
 							)}

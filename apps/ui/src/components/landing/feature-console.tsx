@@ -508,12 +508,10 @@ export function FeatureConsole({ autoLoop = false }: FeatureConsoleProps) {
 						variant="ghost"
 						size="sm"
 						className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white group"
-						asChild
+						render={<a href="/features/workers" />}
 					>
-						<a href="/features/workers">
-							Learn more{" "}
-							<ArrowRight className="w-4 h-4 ml-1 group-hover:translate-x-0.5 transition-transform" />
-						</a>
+						Learn more{" "}
+						<ArrowRight className="w-4 h-4 ml-1 group-hover:translate-x-0.5 transition-transform" />
 					</Button>
 					<Button
 						variant={showCode ? "default" : "outline"}

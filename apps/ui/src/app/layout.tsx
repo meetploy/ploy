@@ -17,27 +17,28 @@ const inter = Inter({
 
 export const dynamic = "force-dynamic";
 
+const title = "Ploy — Vercel for agents";
+const description =
+	"The deployment platform for AI agents. Git push to ship agents with durable workflows, isolated sandboxes, queues, and a built-in LLM gateway. Self-host free, or run it on our cloud.";
+
 export const metadata: Metadata = {
 	metadataBase: new URL("https://meetploy.com"),
-	title: "Ploy",
-	description:
-		"Self-hostable Vercel alternative with full serverless powers. Push to deploy, auto PR previews, scale to 0, instant rollbacks, and more.",
+	title,
+	description,
 	icons: {
 		icon: "/favicon/favicon.ico?v=1",
 	},
 	openGraph: {
-		title: "Ploy",
-		description:
-			"Self-hostable Vercel alternative with full serverless powers. Push to deploy, auto PR previews, scale to 0, instant rollbacks, and more.",
+		title,
+		description,
 		images: ["/opengraph.png?v=1"],
 		type: "website",
 		url: "https://meetploy.com",
 	},
 	twitter: {
 		card: "summary_large_image",
-		title: "Ploy",
-		description:
-			"Self-hostable Vercel alternative with full serverless powers. Push to deploy, auto PR previews, scale to 0, instant rollbacks, and more.",
+		title,
+		description,
 		images: ["/opengraph.png?v=1"],
 	},
 };

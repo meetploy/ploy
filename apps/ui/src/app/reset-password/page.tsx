@@ -108,8 +108,8 @@ export default function ResetPassword() {
 							This password reset link is invalid or has expired.
 						</p>
 					</div>
-					<Button asChild className="w-full">
-						<Link href="/forgot-password">Request new reset link</Link>
+					<Button className="w-full" render={<Link href="/forgot-password" />}>
+						Request new reset link
 					</Button>
 					<Link
 						href="/login"

@@ -4,26 +4,26 @@ import Footer from "@/components/landing/footer";
 
 export default function CompareVercelPage() {
 	return (
-		<div className="min-h-screen bg-white text-black dark:bg-black dark:text-white">
+		<div className="min-h-screen bg-background text-foreground">
 			<main>
 				<HeroCompare
 					content={{
 						heading: "Ploy vs Vercel",
 						description:
-							"A serverless self-hostable deployment platform built on Cloudflare Workers. Get Vercel-like features with zero vendor lock-in.",
+							"Vercel is built for request/response apps. Ploy adds the primitives agents need — durable workflows, sandboxes, queues, and per-agent state — and runs on your own infrastructure if you want it to.",
 						badges: [
 							"Open Source",
 							"Self-Hosted",
-							"Cloudflare Workers",
+							"Durable Workflows",
 							"No Lock-in",
 						],
 						cta: {
 							primary: {
-								text: "Start for Free",
+								text: "Deploy your first agent",
 								href: "/signup",
 							},
 							secondary: {
-								text: "View Documentation",
+								text: "Read the docs",
 								href: "https://docs.meetploy.com",
 								external: true,
 							},
@@ -38,21 +38,21 @@ export default function CompareVercelPage() {
 }
 
 export async function generateMetadata() {
+	const description =
+		"Compare Ploy and Vercel for agent workloads. Durable workflows, sandboxes, queues, and per-agent state, on an open-source platform you can self-host with zero vendor lock-in.";
+
 	return {
 		title: "Ploy vs Vercel - Feature Comparison | Ploy",
-		description:
-			"Compare Ploy's open-source, self-hostable deployment platform against Vercel. Built on Cloudflare Workers with zero vendor lock-in. See why developers choose Ploy for full control over their deployments.",
+		description,
 		openGraph: {
 			title: "Ploy vs Vercel - Feature Comparison",
-			description:
-				"Compare Ploy's open-source, self-hostable deployment platform against Vercel. Built on Cloudflare Workers with zero vendor lock-in.",
+			description,
 			type: "website",
 		},
 		twitter: {
 			card: "summary_large_image",
 			title: "Ploy vs Vercel - Feature Comparison",
-			description:
-				"Compare Ploy's open-source, self-hostable deployment platform against Vercel. Built on Cloudflare Workers with zero vendor lock-in.",
+			description,
 		},
 	};
 }

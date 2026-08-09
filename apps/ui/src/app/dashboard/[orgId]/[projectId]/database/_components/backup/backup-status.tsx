@@ -82,10 +82,11 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 							Automatic backups require a Pro plan. Upgrade to enable managed
 							backups with point-in-time recovery.
 						</p>
-						<Button variant="outline" asChild>
-							<Link href={`/dashboard/${orgId}/settings/billing`}>
-								Upgrade to Pro
-							</Link>
+						<Button
+							variant="outline"
+							render={<Link href={`/dashboard/${orgId}/settings/billing`} />}
+						>
+							Upgrade to Pro
 						</Button>
 					</div>
 				</div>

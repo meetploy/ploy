@@ -57,23 +57,29 @@ export function ProjectPageClient({
 						)}
 					</div>
 					<div className="flex gap-2">
-						<Button variant="outline" asChild>
-							<Link href={`/project/${orgId}/${project.id}/settings`}>
-								<Settings className="h-4 w-4 mr-2" />
-								Settings
-							</Link>
+						<Button
+							variant="outline"
+							render={
+								<Link href={`/project/${orgId}/${project.id}/settings`} />
+							}
+						>
+							<Settings className="h-4 w-4 mr-2" />
+							Settings
 						</Button>
 						{repository && (
-							<Button variant="outline" asChild>
-								<Link
-									href={repository.url}
-									target="_blank"
-									rel="noopener noreferrer"
-								>
-									<Github className="h-4 w-4 mr-2" />
-									View Repository
-									<ExternalLink className="h-3 w-3 ml-1" />
-								</Link>
+							<Button
+								variant="outline"
+								render={
+									<Link
+										href={repository.url}
+										target="_blank"
+										rel="noopener noreferrer"
+									/>
+								}
+							>
+								<Github className="h-4 w-4 mr-2" />
+								View Repository
+								<ExternalLink className="h-3 w-3 ml-1" />
 							</Button>
 						)}
 					</div>
@@ -108,15 +114,19 @@ export function ProjectPageClient({
 								{repository.private && <Tag className="text-xs">Private</Tag>}
 							</div>
 							<div className="flex gap-2">
-								<Button variant="outline" size="sm" asChild>
-									<Link
-										href={repository.url}
-										target="_blank"
-										rel="noopener noreferrer"
-									>
-										View on GitHub
-										<ExternalLink className="h-3 w-3 ml-1" />
-									</Link>
+								<Button
+									variant="outline"
+									size="sm"
+									render={
+										<Link
+											href={repository.url}
+											target="_blank"
+											rel="noopener noreferrer"
+										/>
+									}
+								>
+									View on GitHub
+									<ExternalLink className="h-3 w-3 ml-1" />
 								</Button>
 							</div>
 						</CardContent>
@@ -180,16 +190,16 @@ export function ProjectPageClient({
 									variant="outline"
 									size="sm"
 									className="w-full justify-start"
-									asChild
+									render={
+										<Link
+											href={repository.url}
+											target="_blank"
+											rel="noopener noreferrer"
+										/>
+									}
 								>
-									<Link
-										href={repository.url}
-										target="_blank"
-										rel="noopener noreferrer"
-									>
-										<Github className="h-4 w-4 mr-2" />
-										View Repository
-									</Link>
+									<Github className="h-4 w-4 mr-2" />
+									View Repository
 								</Button>
 							)}
 						</div>

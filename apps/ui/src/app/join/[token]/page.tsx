@@ -165,8 +165,8 @@ export default function JoinPage() {
 						</CardDescription>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						<Button asChild className="w-full">
-							<Link href="/login">Go to Login</Link>
+						<Button className="w-full" render={<Link href="/login" />}>
+							Go to Login
 						</Button>
 					</CardContent>
 				</Card>
@@ -189,8 +189,8 @@ export default function JoinPage() {
 						</CardDescription>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						<Button asChild className="w-full">
-							<Link href="/login">Go to Login</Link>
+						<Button className="w-full" render={<Link href="/login" />}>
+							Go to Login
 						</Button>
 					</CardContent>
 				</Card>
@@ -242,10 +242,11 @@ export default function JoinPage() {
 								Sign in or create an account to accept this invitation.
 							</p>
 							<div className="space-y-3">
-								<Button asChild className="w-full">
-									<Link href={`/login?redirect=/join/${token}`}>
-										Sign in to accept
-									</Link>
+								<Button
+									className="w-full"
+									render={<Link href={`/login?redirect=/join/${token}`} />}
+								>
+									Sign in to accept
 								</Button>
 								<Button
 									variant="outline"
@@ -270,10 +271,12 @@ export default function JoinPage() {
 										</span>
 									</div>
 								</div>
-								<Button asChild variant="outline" className="w-full">
-									<Link href={`/signup?invitation=${token}`}>
-										Create an account
-									</Link>
+								<Button
+									variant="outline"
+									className="w-full"
+									render={<Link href={`/signup?invitation=${token}`} />}
+								>
+									Create an account
 								</Button>
 							</div>
 						</>

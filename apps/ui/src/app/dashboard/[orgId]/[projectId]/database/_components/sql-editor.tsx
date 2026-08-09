@@ -274,19 +274,21 @@ export function SqlEditor(props: SqlEditorProps) {
 
 						{showAiButton && (
 							<Dialog open={aiDialogOpen} onOpenChange={setAiDialogOpen}>
-								<DialogTrigger asChild>
-									<button
-										disabled={!isPro}
-										className="flex items-center gap-2 px-3 py-1.5 rounded-lg dark:bg-white/[0.06] bg-black/[0.04] dark:hover:bg-white/[0.1] hover:bg-black/[0.08] border dark:border-white/[0.08] border-black/[0.05] text-xs font-medium dark:text-gray-200 text-gray-700 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
-									>
-										<Sparkles size={14} className="text-purple-400" />
-										Generate with AI
-										{!isPro && (
-											<span className="text-xs dark:text-gray-500 text-gray-400">
-												(Pro)
-											</span>
-										)}
-									</button>
+								<DialogTrigger
+									render={
+										<button
+											disabled={!isPro}
+											className="flex items-center gap-2 px-3 py-1.5 rounded-lg dark:bg-white/[0.06] bg-black/[0.04] dark:hover:bg-white/[0.1] hover:bg-black/[0.08] border dark:border-white/[0.08] border-black/[0.05] text-xs font-medium dark:text-gray-200 text-gray-700 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+										/>
+									}
+								>
+									<Sparkles size={14} className="text-purple-400" />
+									Generate with AI
+									{!isPro && (
+										<span className="text-xs dark:text-gray-500 text-gray-400">
+											(Pro)
+										</span>
+									)}
 								</DialogTrigger>
 								<DialogContent className="sm:max-w-[500px]">
 									<DialogHeader>
@@ -368,7 +370,7 @@ export function SqlEditor(props: SqlEditorProps) {
 									<Checkbox
 										checked={multiStatements}
 										onCheckedChange={(checked) => {
-											setMultiStatements(checked === true);
+											setMultiStatements(checked);
 										}}
 									/>
 									Multiple statements

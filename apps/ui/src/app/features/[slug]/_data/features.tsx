@@ -54,8 +54,8 @@ interface FeatureInfo {
 
 export const featureData: Record<string, FeatureInfo> = {
 	"auto-deploys": {
-		title: "Auto Deploys",
-		tagline: "Push to deploy, instantly",
+		title: "Push to Deploy",
+		tagline: "Every push ships your agent",
 		description:
 			"Automatically deploy your applications whenever you push to your repository. Get instant preview deployments for every pull request with unique URLs, making collaboration and review seamless.",
 		demoTitle: "Live Deployment Timeline",
@@ -108,10 +108,10 @@ export const featureData: Record<string, FeatureInfo> = {
 		},
 	},
 	workers: {
-		title: "Workers",
-		tagline: "Serverless at the edge",
+		title: "Agent Runtime",
+		tagline: "Where your agents execute",
 		description:
-			"Run serverless functions at the edge using the Cloudflare Workers runtime. Write familiar JavaScript/TypeScript code that executes close to your users for minimal latency.",
+			"Run agent code on an isolate-based serverless runtime that starts in milliseconds and scales to zero between runs. Write familiar JavaScript and TypeScript, executed close to your users.",
 		demoTitle: "Worker Code Example",
 		icon: <Rocket className="h-10 w-10 text-orange-500" />,
 		highlights: [
@@ -142,7 +142,7 @@ export const featureData: Record<string, FeatureInfo> = {
 		codeExample: {
 			title: "Worker Example",
 			description:
-				"Create API endpoints with the familiar Cloudflare Workers syntax.",
+				"Create API endpoints and agent tool handlers with a familiar fetch-based syntax.",
 			filename: "src/index.ts",
 			code: `export default {
   async fetch(request) {
@@ -160,8 +160,8 @@ export const featureData: Record<string, FeatureInfo> = {
 		},
 	},
 	"static-sites": {
-		title: "Static Sites",
-		tagline: "Lightning-fast static hosting",
+		title: "Agent Frontends",
+		tagline: "Ship the UI in front of your agent",
 		description:
 			"Deploy static sites and single-page applications with instant global distribution. Your content is cached at edge locations worldwide for blazing-fast load times.",
 		demoTitle: "Asset Distribution",
@@ -192,8 +192,8 @@ export const featureData: Record<string, FeatureInfo> = {
 		],
 	},
 	database: {
-		title: "Database",
-		tagline: "Managed SQLite at the edge",
+		title: "Memory & State",
+		tagline: "Durable memory for every agent",
 		description:
 			"Managed SQLite databases that live close to your code. Use the built-in SQL editor to query your data, browse tables, track query performance with SQL Insights, and restore from automated backups.",
 		demoTitle: "Database Explorer",
@@ -253,7 +253,7 @@ export const featureData: Record<string, FeatureInfo> = {
 	},
 	queues: {
 		title: "Queues",
-		tagline: "Reliable background processing",
+		tagline: "Fan out tool calls and background work",
 		description:
 			"Process background jobs reliably with built-in retry logic, dead letter queues, and real-time monitoring. Perfect for sending emails, processing uploads, or any async task.",
 		demoTitle: "Queue Dashboard",
@@ -303,8 +303,8 @@ export const featureData: Record<string, FeatureInfo> = {
 		},
 	},
 	workflows: {
-		title: "Workflows",
-		tagline: "Durable workflow execution",
+		title: "Durable Workflows",
+		tagline: "Agent runs that survive failure",
 		description:
 			"Build complex, long-running workflows that survive failures. Each step is tracked, with automatic retries and the ability to resume from where you left off.",
 		demoTitle: "Workflow Executions",
@@ -358,8 +358,8 @@ export const featureData: Record<string, FeatureInfo> = {
 		},
 	},
 	ai: {
-		title: "AI",
-		tagline: "Intelligence built-in",
+		title: "LLM Gateway",
+		tagline: "One endpoint for every model",
 		description:
 			"Leverage AI capabilities directly in your workflow. Generate SQL queries from natural language, get intelligent suggestions, and automate complex tasks with built-in AI features.",
 		demoTitle: "AI-Powered Features",

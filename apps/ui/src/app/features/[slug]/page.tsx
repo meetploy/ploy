@@ -98,14 +98,16 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 						</p>
 
 						<div className="flex gap-4 mb-12">
-							<Button asChild size="lg">
-								<Link href="/signup">
-									Get Started
-									<ArrowRight className="ml-2 h-4 w-4" />
-								</Link>
+							<Button size="lg" render={<Link href="/signup" />}>
+								Get Started
+								<ArrowRight className="ml-2 h-4 w-4" />
 							</Button>
-							<Button asChild variant="outline" size="lg">
-								<Link href="/#features">View All Features</Link>
+							<Button
+								variant="outline"
+								size="lg"
+								render={<Link href="/#features" />}
+							>
+								View All Features
 							</Button>
 						</div>
 					</div>
@@ -185,11 +187,9 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 							Deploy your first project in minutes with Ploy.
 						</p>
 						<div className="flex justify-center gap-4">
-							<Button asChild size="lg">
-								<Link href="/signup">
-									Start for Free
-									<ArrowRight className="ml-2 h-4 w-4" />
-								</Link>
+							<Button size="lg" render={<Link href="/signup" />}>
+								Start for Free
+								<ArrowRight className="ml-2 h-4 w-4" />
 							</Button>
 						</div>
 					</div>

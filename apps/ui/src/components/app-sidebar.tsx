@@ -83,11 +83,13 @@ export function AppSidebar() {
 						<SidebarMenu>
 							{items.map((item) => (
 								<SidebarMenuItem key={item.title}>
-									<SidebarMenuButton asChild>
-										<a href={item.url} className="flex items-center gap-2">
-											<item.icon />
-											<span>{item.title}</span>
-										</a>
+									<SidebarMenuButton
+										render={
+											<a href={item.url} className="flex items-center gap-2" />
+										}
+									>
+										<item.icon />
+										<span>{item.title}</span>
 									</SidebarMenuButton>
 								</SidebarMenuItem>
 							))}
@@ -100,16 +102,11 @@ export function AppSidebar() {
 				<SidebarMenu>
 					<SidebarMenuItem>
 						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<SidebarMenuButton>
-									<User2 /> {isLoading ? "..." : (user?.name ?? "User")}
-									<ChevronUp className="ml-auto" />
-								</SidebarMenuButton>
+							<DropdownMenuTrigger render={<SidebarMenuButton />}>
+								<User2 /> {isLoading ? "..." : (user?.name ?? "User")}
+								<ChevronUp className="ml-auto" />
 							</DropdownMenuTrigger>
-							<DropdownMenuContent
-								side="top"
-								className="w-[--radix-popper-anchor-width]"
-							>
+							<DropdownMenuContent side="top" className="w-(--anchor-width)">
 								<DropdownMenuItem onClick={() => void logout()}>
 									<span>Sign out</span>
 								</DropdownMenuItem>

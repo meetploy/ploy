@@ -391,11 +391,9 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 						open={isInviteMemberOpen}
 						onOpenChange={setIsInviteMemberOpen}
 					>
-						<DialogTrigger asChild>
-							<Button disabled={!canManageMembers}>
-								<Mail className="mr-2 h-4 w-4" />
-								Invite Member
-							</Button>
+						<DialogTrigger render={<Button disabled={!canManageMembers} />}>
+							<Mail className="mr-2 h-4 w-4" />
+							Invite Member
 						</DialogTrigger>
 						<DialogContent>
 							<DialogHeader>
@@ -596,16 +594,18 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 											</TableCell>
 											<TableCell>
 												<DropdownMenu>
-													<DropdownMenuTrigger asChild>
-														<Button
-															variant="ghost"
-															size="icon"
-															disabled={
-																!canManageMembers || !canModifyMember(member)
-															}
-														>
-															<MoreHorizontal className="h-4 w-4" />
-														</Button>
+													<DropdownMenuTrigger
+														render={
+															<Button
+																variant="ghost"
+																size="icon"
+																disabled={
+																	!canManageMembers || !canModifyMember(member)
+																}
+															/>
+														}
+													>
+														<MoreHorizontal className="h-4 w-4" />
 													</DropdownMenuTrigger>
 													<DropdownMenuContent align="end">
 														<DropdownMenuItem

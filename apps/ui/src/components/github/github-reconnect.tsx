@@ -72,18 +72,23 @@ export function GitHubReconnectActions({
 				)}
 				Reconnect GitHub
 			</Button>
-			<Button variant="outline" size="sm" className="h-8 text-xs" asChild>
-				<a
-					href={`https://github.com/apps/${config.githubAppName}/installations/new`}
-					target="_blank"
-					rel="noopener noreferrer"
-					onClick={(e) => {
-						e.stopPropagation();
-					}}
-				>
-					<ExternalLink className="h-3 w-3 mr-1.5" />
-					Configure GitHub App
-				</a>
+			<Button
+				variant="outline"
+				size="sm"
+				className="h-8 text-xs"
+				render={
+					<a
+						href={`https://github.com/apps/${config.githubAppName}/installations/new`}
+						target="_blank"
+						rel="noopener noreferrer"
+						onClick={(e) => {
+							e.stopPropagation();
+						}}
+					/>
+				}
+			>
+				<ExternalLink className="h-3 w-3 mr-1.5" />
+				Configure GitHub App
 			</Button>
 		</div>
 	);
