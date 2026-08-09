@@ -1,9 +1,9 @@
 "use client";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
-import { usePostHog } from "posthog-js/react";
 import { useEffect } from "react";
 
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
 export interface UserUpdateData {
@@ -23,7 +23,7 @@ export interface UseUserOptions {
 }
 
 export function useUser(options?: UseUserOptions) {
-	const posthog = usePostHog();
+	const { identify } = useAnalytics();
 	const router = useRouter();
 	const api = useApi();
 	const pathname = usePathname();
@@ -39,12 +39,17 @@ export function useUser(options?: UseUserOptions) {
 		},
 	);
 
-	if (data) {
-		posthog.identify(data.user.id, {
+	// Identify in an effect rather than during render, so a re-render does not
+	// fire a side effect and React can bail out of renders safely.
+	useEffect(() => {
+		if (!data?.user) {
+			return;
+		}
+		identify(data.user.id, {
 			email: data.user.email,
 			name: data.user.name,
 		});
-	}
+	}, [data?.user, identify]);
 
 	// Check for organization and onboarding completion for all authenticated users
 	useEffect(() => {

@@ -2,10 +2,11 @@
 
 import { Check, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 
 import { useToast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
+import { useAnalytics } from "@/lib/analytics";
 import { ANNUAL_DISCOUNT_PERCENT, PRICING_PLANS } from "@/lib/pricing";
 
 import {
@@ -27,12 +28,15 @@ export function PricingPlans() {
 	const { user } = useUser();
 	const { toast } = useToast();
 	const router = useRouter();
+	const { capture } = useAnalytics();
 	const [billingCycle, setBillingCycle] = useState<"monthly" | "annual">(
 		"monthly",
 	);
 	const [loading, setLoading] = useState<string | null>(null);
 	const [subscriptionStatus, setSubscriptionStatus] =
 		useState<SubscriptionStatus | null>(null);
+	const sectionRef = useRef<HTMLElement | null>(null);
+	const hasTrackedView = useRef(false);
 
 	// Fetch subscription status for authenticated users
 	useEffect(() => {
@@ -40,6 +44,37 @@ export function PricingPlans() {
 			void fetchSubscriptionStatus();
 		}
 	}, [user]);
+
+	// Fire `pricing_viewed` once, when the section actually enters the viewport.
+	useEffect(() => {
+		const section = sectionRef.current;
+		if (!section) {
+			return;
+		}
+
+		const observer = new IntersectionObserver(
+			(entries) => {
+				const isVisible = entries.some((entry) => entry.isIntersecting);
+				if (!isVisible || hasTrackedView.current) {
+					return;
+				}
+				hasTrackedView.current = true;
+				capture("pricing_viewed", {
+					source: window.location.pathname,
+					billing_cycle: billingCycle,
+				});
+				observer.disconnect();
+			},
+			{ threshold: 0.3 },
+		);
+
+		observer.observe(section);
+		return () => {
+			observer.disconnect();
+		};
+		// `billingCycle` is read for the initial view only, so it is not a dependency.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [capture]);
 
 	const fetchSubscriptionStatus = async () => {
 		try {
@@ -62,6 +97,11 @@ export function PricingPlans() {
 		}
 
 		setLoading("pro");
+		capture("checkout_started", {
+			plan: "pro",
+			billing_cycle: billingCycle,
+			location: "pricing",
+		});
 
 		try {
 			const response = await fetch(
@@ -90,6 +130,11 @@ export function PricingPlans() {
 			// Redirect to Stripe Checkout
 			window.location.href = checkoutUrl;
 		} catch (error: unknown) {
+			capture("checkout_failed", {
+				plan: "pro",
+				error_type:
+					error instanceof Error ? error.message : "unknown_checkout_error",
+			});
 			toast({
 				title: "Subscription failed",
 				description:
@@ -122,6 +167,7 @@ export function PricingPlans() {
 				throw new Error(error);
 			}
 
+			capture("subscription_cancelled", { plan: "pro" });
 			toast({
 				title: "Subscription cancelled",
 				description:
@@ -162,6 +208,7 @@ export function PricingPlans() {
 				throw new Error(error);
 			}
 
+			capture("subscription_resumed", { plan: "pro" });
 			toast({
 				title: "Subscription resumed",
 				description: "Your Pro subscription has been reactivated.",
@@ -184,9 +231,21 @@ export function PricingPlans() {
 	const handlePlanSelection = (planName: string) => {
 		switch (planName) {
 			case "Self-Host":
+				capture("outbound_link_clicked", {
+					destination: "docs",
+					link_url: "https://docs.meetploy.com",
+					link_text: "View Docs",
+					location: "pricing",
+				});
 				router.push("https://docs.meetploy.com");
 				return;
 			case "Enterprise":
+				capture("outbound_link_clicked", {
+					destination: "email",
+					link_url: "mailto:contact@meetploy.com",
+					link_text: "Contact Sales",
+					location: "pricing",
+				});
 				router.push("mailto:contact@meetploy.com");
 				return;
 			case "Pro":
@@ -224,6 +283,7 @@ export function PricingPlans() {
 
 	return (
 		<section
+			ref={sectionRef}
 			className="py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-border"
 			id="pricing"
 		>
@@ -254,7 +314,11 @@ export function PricingPlans() {
 						id="billing-toggle"
 						checked={billingCycle === "annual"}
 						onCheckedChange={(checked: boolean) => {
-							setBillingCycle(checked ? "annual" : "monthly");
+							const nextCycle = checked ? "annual" : "monthly";
+							setBillingCycle(nextCycle);
+							capture("billing_cycle_toggled", {
+								billing_cycle: nextCycle,
+							});
 						}}
 					/>
 					<div className="flex items-center gap-2">
@@ -354,6 +418,12 @@ export function PricingPlans() {
 								variant={plan.popular ? "default" : "outline"}
 								disabled={plan.disabled || isLoading}
 								onClick={() => {
+									capture("plan_selected", {
+										plan_name: plan.name,
+										billing_cycle: billingCycle,
+										cta_text: plan.cta,
+										is_authenticated: !!user,
+									});
 									if (
 										plan.name === "Pro" &&
 										subscriptionStatus?.plan === "pro"

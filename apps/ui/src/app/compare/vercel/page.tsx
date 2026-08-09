@@ -2,11 +2,16 @@ import { HeroCompare } from "@/components/compare/hero-compare";
 import { ComparisonVercel } from "@/components/landing/comparison-vercel";
 import Footer from "@/components/landing/footer";
 import { JsonLd } from "@/components/seo/json-ld";
+import { TrackEvent } from "@/components/shared/track-event";
 import { canonical, SITE_NAME } from "@/lib/seo";
 
 export default function CompareVercelPage() {
 	return (
 		<div className="min-h-screen bg-background text-foreground">
+			<TrackEvent
+				event="comparison_viewed"
+				properties={{ competitor: "vercel" }}
+			/>
 			<JsonLd
 				id="ld-compare-breadcrumb"
 				data={{

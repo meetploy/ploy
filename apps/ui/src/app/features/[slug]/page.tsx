@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import Footer from "@/components/landing/footer";
 import { Navbar } from "@/components/landing/navbar";
 import { JsonLd } from "@/components/seo/json-ld";
+import { TrackEvent } from "@/components/shared/track-event";
 import { canonical, SITE_NAME } from "@/lib/seo";
 
 import { Button } from "@meetploy/storybook";
@@ -86,6 +87,7 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 
 	return (
 		<>
+			<TrackEvent event="feature_page_viewed" properties={{ slug }} />
 			<JsonLd
 				id="ld-breadcrumb"
 				data={{

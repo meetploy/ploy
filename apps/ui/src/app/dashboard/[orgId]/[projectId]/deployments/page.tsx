@@ -14,6 +14,7 @@ import { useMemo, useState } from "react";
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
 import { DeploymentCard } from "@/components/deployment";
 import { GitHubConnectionAlerts } from "@/components/github/github-connection-alerts";
+import { useAnalytics } from "@/lib/analytics";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
@@ -33,6 +34,7 @@ import {
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
 	const api = useApi();
+	const { capture } = useAnalytics();
 	const params = useParams();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
@@ -177,6 +179,11 @@ export default function DeploymentsPage() {
 						deploymentId,
 					},
 				},
+			});
+
+			capture("deployment_cancelled", {
+				project_id: projectId,
+				deployment_id: deploymentId,
 			});
 
 			await refetch();

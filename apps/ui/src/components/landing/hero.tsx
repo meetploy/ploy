@@ -6,6 +6,7 @@ import Image from "next/image";
 import heroDark from "@/assets/hero-dark.png";
 import heroLight from "@/assets/hero-light.png";
 import { AuthLink } from "@/components/shared/auth-link";
+import { TrackedLink } from "@/components/shared/tracked-link";
 import { useAppConfig } from "@/lib/config";
 
 import { Button, Tag } from "@meetploy/storybook";
@@ -61,8 +62,9 @@ export function Hero({
 									<div className="text-center lg:text-left space-y-8">
 										{/* Open source badge */}
 										<AnimatedGroup variants={transitionVariants}>
-											<a
+											<TrackedLink
 												href={config.githubUrl ?? ""}
+												location="hero"
 												target="_blank"
 												className="inline-block"
 											>
@@ -73,7 +75,7 @@ export function Hero({
 												>
 													Open source · Self-host or cloud
 												</Tag>
-											</a>
+											</TrackedLink>
 										</AnimatedGroup>
 
 										<AnimatedGroup variants={transitionVariants}>
@@ -108,7 +110,14 @@ export function Hero({
 											<Button
 												key={1}
 												size="lg"
-												render={<AuthLink href="/signup" />}
+												render={
+													<AuthLink
+														href="/signup"
+														ctaId="deploy_first_agent"
+														ctaLocation="hero"
+														ctaText="Deploy your first agent"
+													/>
+												}
 											>
 												<span className="text-nowrap">
 													Deploy your first agent
@@ -119,7 +128,13 @@ export function Hero({
 												size="lg"
 												variant="outline"
 												render={
-													<a href={config.docsUrl ?? ""} target="_blank" />
+													<TrackedLink
+														href={config.docsUrl ?? ""}
+														location="hero"
+														destination="docs"
+														linkText="Read the docs"
+														target="_blank"
+													/>
 												}
 											>
 												<span className="text-nowrap">Read the docs</span>

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import * as React from "react";
 import { toast } from "sonner";
 
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -45,6 +46,7 @@ export function MoveProjectSettings({
 	const [targetOrgId, setTargetOrgId] = React.useState<string>("");
 
 	const api = useApi();
+	const { capture } = useAnalytics();
 	const moveProject = api.useMutation("patch", "/projects/{id}/move");
 
 	const targetOrg = organizations.find((o) => o.id === targetOrgId);
@@ -71,6 +73,7 @@ export function MoveProjectSettings({
 				}).queryKey,
 			});
 
+			capture("project_moved", { project_id: projectId });
 			toast.success("Project moved successfully");
 
 			router.push(`/dashboard/${targetOrgId}/${projectId}`);

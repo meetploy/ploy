@@ -2,6 +2,7 @@
 
 import { CreditCard, Check, Loader2 } from "lucide-react";
 
+import { useAnalytics } from "@/lib/analytics";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
@@ -25,6 +26,7 @@ const PRO_FEATURES = [
 export default function BillingPage() {
 	const { selectedOrganization } = useDashboardContext();
 	const api = useApi();
+	const { capture } = useAnalytics();
 
 	const isPro = selectedOrganization?.plan === "pro";
 	const isFree = selectedOrganization?.plan === "free";
@@ -41,6 +43,12 @@ export default function BillingPage() {
 		const currentPath = window.location.pathname;
 		const successUrl = `${baseUrl}${currentPath}?success=true`;
 		const cancelUrl = `${baseUrl}${currentPath}?canceled=true`;
+
+		capture("checkout_started", {
+			plan: "pro",
+			billing_cycle: "monthly",
+			location: "billing_settings",
+		});
 
 		try {
 			const data = await checkoutMutation.mutateAsync({
@@ -59,6 +67,11 @@ export default function BillingPage() {
 				window.location.href = data.url;
 			}
 		} catch (error) {
+			capture("checkout_failed", {
+				plan: "pro",
+				error_type:
+					error instanceof Error ? error.message : "unknown_checkout_error",
+			});
 			console.error("Failed to create checkout session:", error);
 		}
 	};
@@ -71,6 +84,10 @@ export default function BillingPage() {
 		const baseUrl = window.location.origin;
 		const currentPath = window.location.pathname;
 		const returnUrl = `${baseUrl}${currentPath}`;
+
+		capture("billing_portal_opened", {
+			plan: selectedOrganization.plan ?? "free",
+		});
 
 		try {
 			const data = await portalMutation.mutateAsync({

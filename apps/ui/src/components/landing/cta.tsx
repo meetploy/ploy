@@ -1,5 +1,6 @@
 "use client";
 import { AuthLink } from "@/components/shared/auth-link";
+import { TrackedLink } from "@/components/shared/tracked-link";
 import { useAppConfig } from "@/lib/config";
 
 import { Button } from "@meetploy/storybook";
@@ -25,7 +26,14 @@ export default function CallToAction() {
 						<Button
 							size="lg"
 							className="w-full sm:w-auto"
-							render={<AuthLink href="/signup" />}
+							render={
+								<AuthLink
+									href="/signup"
+									ctaId="deploy_first_agent"
+									ctaLocation="cta_section"
+									ctaText="Deploy your first agent"
+								/>
+							}
 						>
 							Deploy your first agent
 						</Button>
@@ -33,7 +41,15 @@ export default function CallToAction() {
 							size="lg"
 							variant="outline"
 							className="w-full sm:w-auto"
-							render={<a href={config.githubUrl ?? ""} target="_blank" />}
+							render={
+								<TrackedLink
+									href={config.githubUrl ?? ""}
+									location="cta_section"
+									destination="github"
+									linkText="Self-host Ploy"
+									target="_blank"
+								/>
+							}
 						>
 							Self-host Ploy
 						</Button>

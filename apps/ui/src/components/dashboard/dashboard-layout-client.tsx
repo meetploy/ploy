@@ -1,8 +1,6 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { usePostHog } from "posthog-js/react";
-import { type ReactNode, useEffect } from "react";
 
 import { DashboardSidebar } from "@/components/dashboard/dashboard-sidebar";
 import { MobileHeader } from "@/components/dashboard/mobile-header";
@@ -10,6 +8,8 @@ import { TopBar } from "@/components/dashboard/top-bar";
 import { EmailVerificationBanner } from "@/components/email-verification-banner";
 import { DashboardProvider } from "@/lib/dashboard-context";
 import { useDashboardState } from "@/lib/dashboard-state";
+
+import type { ReactNode } from "react";
 
 interface DashboardLayoutClientProps {
 	children: ReactNode;
@@ -22,7 +22,6 @@ export function DashboardLayoutClient({
 	initialOrganizationsData,
 	initialProjectsData,
 }: DashboardLayoutClientProps) {
-	const posthog = usePostHog();
 	const params = useParams();
 
 	const selectedOrgId =
@@ -45,10 +44,6 @@ export function DashboardLayoutClient({
 		selectedOrgId,
 		selectedProjectId,
 	});
-
-	useEffect(() => {
-		posthog.capture("page_viewed_dashboard");
-	}, [posthog]);
 
 	return (
 		<DashboardProvider

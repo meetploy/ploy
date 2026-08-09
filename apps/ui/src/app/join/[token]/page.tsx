@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
 
@@ -46,6 +47,7 @@ export default function JoinPage() {
 	const params = useParams();
 	const router = useRouter();
 	const config = useAppConfig();
+	const { capture } = useAnalytics();
 	const { signIn } = useAuth();
 	const token = params.token as string;
 
@@ -101,6 +103,7 @@ export default function JoinPage() {
 			const data = await response.json();
 
 			if (response.ok) {
+				capture("team_invite_accepted", { role: invitation?.role });
 				toast({
 					title: "Invitation accepted",
 					description: `You are now a member of ${invitation?.organization.name}`,

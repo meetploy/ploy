@@ -10,10 +10,10 @@ import {
 	GitFork,
 	RefreshCw,
 } from "lucide-react";
-import { usePostHog } from "posthog-js/react";
 import { useState, useMemo } from "react";
 
 import { toast } from "@/components/ui/use-toast";
+import { useAnalytics } from "@/lib/analytics";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 
@@ -76,7 +76,7 @@ export function RepositorySelector({
 	});
 	const [selectedTemplate, setSelectedTemplate] =
 		useState<TemplateType>("nextjs");
-	const posthog = usePostHog();
+	const { capture } = useAnalytics();
 	const api = useApi();
 	const config = useAppConfig();
 
@@ -128,7 +128,7 @@ export function RepositorySelector({
 	const displayRepos = filteredRepos.slice(0, maxDisplay);
 
 	const handleRefresh = async () => {
-		posthog.capture("repositories_refreshed");
+		capture("repositories_refreshed", { context: "repository_selector" });
 		await refetchRepos();
 		toast({
 			title: "Repositories refreshed",
@@ -155,9 +155,9 @@ export function RepositorySelector({
 				},
 			});
 
-			posthog.capture("repository_created", {
-				repository_name: newRepoData.name,
-				private: newRepoData.private,
+			capture("repository_connected", {
+				context: "repository_selector",
+				is_private: newRepoData.private,
 				template: selectedTemplate,
 			});
 
@@ -462,7 +462,7 @@ export function RepositorySelector({
 					<Button
 						variant="outline"
 						onClick={() => {
-							posthog.capture("github_app_configure_clicked", {
+							capture("github_app_configure_clicked", {
 								context: "repository_selector",
 							});
 							window.open(

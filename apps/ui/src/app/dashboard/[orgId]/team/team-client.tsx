@@ -13,6 +13,7 @@ import {
 import { useState } from "react";
 
 import { toast } from "@/components/ui/use-toast";
+import { useAnalytics } from "@/lib/analytics";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -98,6 +99,7 @@ interface Props {
 export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 	const { selectedOrganization } = useDashboardContext();
 	const api = useApi();
+	const { capture } = useAnalytics();
 	const config = useAppConfig();
 	const queryClient = useQueryClient();
 	const [isInviteMemberOpen, setIsInviteMemberOpen] = useState(false);
@@ -228,6 +230,7 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 			const data = await response.json();
 
 			if (response.ok) {
+				capture("team_member_invited", { role: newMemberRole });
 				setIsInviteMemberOpen(false);
 				setNewMemberEmail("");
 				setNewMemberRole("developer");
@@ -624,6 +627,9 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 																		`Are you sure you want to remove ${member.user.name ?? member.user.email}?`,
 																	)
 																) {
+																	capture("team_member_removed", {
+																		role: member.role,
+																	});
 																	removeMemberMutation.mutate({
 																		params: {
 																			path: {

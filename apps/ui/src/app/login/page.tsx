@@ -5,7 +5,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Github } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
-import { usePostHog } from "posthog-js/react";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod/v4";
@@ -20,6 +19,7 @@ import {
 } from "@/components/ui/form";
 import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth, useAuthClient } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
 
@@ -31,7 +31,7 @@ const loginFormSchema = z.object({
 });
 
 export default function Login() {
-	const posthog = usePostHog();
+	const { capture } = useAnalytics();
 	const [isLoading, setIsLoading] = useState(false);
 	const [isGitHubLoading, setIsGitHubLoading] = useState(false);
 	const { signIn } = useAuth();
@@ -49,10 +49,6 @@ export default function Login() {
 		checkOnboarding: !callbackUrl,
 	});
 
-	useEffect(() => {
-		posthog.capture("page_viewed_login");
-	}, [posthog]);
-
 	// Passkey autofill for password managers like 1Password
 	useEffect(() => {
 		if (!window.PublicKeyCredential) {
@@ -63,7 +59,7 @@ export default function Login() {
 			.then((res) => {
 				if (res?.data) {
 					queryClient.clear();
-					posthog.capture("user_logged_in", { method: "passkey" });
+					capture("login_completed", { method: "passkey" });
 					router.push(callbackUrl || "/dashboard");
 				} else if (res?.error) {
 					// Ignore cancellation errors - user chose not to use passkey
@@ -81,7 +77,7 @@ export default function Login() {
 			.catch(() => {
 				// Silently ignore - passkey autofill may not be available
 			});
-	}, [authClient.signIn, queryClient, posthog, router, callbackUrl]);
+	}, [authClient.signIn, queryClient, capture, router, callbackUrl]);
 
 	const form = useForm<z.infer<typeof loginFormSchema>>({
 		resolver: zodResolver(loginFormSchema),
@@ -93,6 +89,7 @@ export default function Login() {
 
 	async function handleEmailSignIn(values: z.infer<typeof loginFormSchema>) {
 		setIsLoading(true);
+		capture("login_started", { method: "email" });
 		try {
 			const result = await signIn.email({
 				email: values.email,
@@ -101,14 +98,22 @@ export default function Login() {
 			});
 
 			if (result.error) {
+				capture("login_failed", {
+					method: "email",
+					error_type: result.error.message ?? "invalid_credentials",
+				});
 				toast({
 					title: result.error.message || "Invalid email or password",
 					variant: "destructive",
 				});
 			} else {
-				posthog.capture("user_logged_in", { method: "email" });
+				capture("login_completed", { method: "email" });
 			}
 		} catch (error: unknown) {
+			capture("login_failed", {
+				method: "email",
+				error_type: (error as Error)?.message || "unknown_error",
+			});
 			toast({
 				title: (error as Error)?.message || "Failed to sign in",
 				variant: "destructive",
@@ -120,13 +125,18 @@ export default function Login() {
 
 	async function handleGitHubSignIn() {
 		setIsGitHubLoading(true);
+		capture("login_started", { method: "github" });
 		try {
 			await signIn.social({
 				provider: "github",
 				callbackURL: callbackUrl || config.authCallbackUrl,
 			});
-			posthog.capture("user_logged_in", { method: "github" });
+			capture("login_completed", { method: "github" });
 		} catch (error: unknown) {
+			capture("login_failed", {
+				method: "github",
+				error_type: (error as Error)?.message || "unknown_error",
+			});
 			toast({
 				title: (error as Error)?.message || "Failed to sign in with GitHub",
 				variant: "destructive",

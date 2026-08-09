@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -97,6 +98,8 @@ export function DomainsClient({
 	);
 	const [moveTargetOrgId, setMoveTargetOrgId] = useState("");
 
+	const { capture } = useAnalytics();
+
 	const { data: domainsData, isLoading } = api.useQuery(
 		"get",
 		"/orgs/{orgId}/domains",
@@ -108,6 +111,7 @@ export function DomainsClient({
 
 	const addDomainMutation = api.useMutation("post", "/orgs/{orgId}/domains", {
 		onSuccess: () => {
+			capture("custom_domain_added", { scope: "organization" });
 			const queryKey = api.queryOptions("get", "/orgs/{orgId}/domains", {
 				params: { path: { orgId } },
 			}).queryKey;
@@ -124,6 +128,7 @@ export function DomainsClient({
 		"/orgs/{orgId}/domains/{domainId}",
 		{
 			onSuccess: () => {
+				capture("custom_domain_removed", { scope: "organization" });
 				const queryKey = api.queryOptions("get", "/orgs/{orgId}/domains", {
 					params: { path: { orgId } },
 				}).queryKey;

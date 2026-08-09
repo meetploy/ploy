@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import * as React from "react";
 
 import { useToast } from "@/components/ui/use-toast";
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -36,8 +37,10 @@ export function DeleteProjectSettings({
 	const router = useRouter();
 
 	const api = useApi();
+	const { capture } = useAnalytics();
 	const deleteProject = api.useMutation("delete", "/projects/{id}", {
 		onSuccess: () => {
+			capture("project_deleted", { project_id: projectId });
 			const queryKey = api.queryOptions("get", "/orgs/{id}/projects", {
 				params: { path: { id: orgId } },
 			}).queryKey;

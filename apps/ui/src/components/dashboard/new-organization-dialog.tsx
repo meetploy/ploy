@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { toast } from "@/components/ui/use-toast";
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -34,6 +35,7 @@ export function NewOrganizationDialog({
 	const api = useApi();
 
 	const queryClient = useQueryClient();
+	const { capture } = useAnalytics();
 	const createOrgMutation = api.useMutation("post", "/orgs", {
 		onSuccess: (data) => {
 			// Update the organizations cache
@@ -87,6 +89,7 @@ export function NewOrganizationDialog({
 		});
 
 		if (result.organization) {
+			capture("organization_created", { context: "new_organization_dialog" });
 			onOrganizationCreated(result.organization);
 			setOrgName("");
 			setIsOpen(false);
