@@ -222,9 +222,42 @@ async function cleanupDbUsageLogs(group: RetentionGroup): Promise<number> {
 }
 
 /**
+ * Cron executions are append-only telemetry: one row per tick, per binding,
+ * forever. Nothing else deletes from this table, so a single `* * * * *` cron
+ * adds ~525k rows a year on its own.
+ */
+async function cleanupCronExecutions(group: RetentionGroup): Promise<number> {
+	const { deleted } = await deleteBatched("cron_execution", async () => {
+		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+			tx.delete(tables.cronExecution).where(
+				inArray(
+					tables.cronExecution.id,
+					tx
+						.select({ id: tables.cronExecution.id })
+						.from(tables.cronExecution)
+						.where(
+							and(
+								inArray(
+									tables.cronExecution.organizationId,
+									group.organizationIds,
+								),
+								lt(tables.cronExecution.triggeredAt, group.cutoff),
+							),
+						)
+						.limit(DELETE_BATCH_SIZE),
+				),
+			),
+		);
+		return result.rowCount ?? 0;
+	});
+
+	return deleted;
+}
+
+/**
  * Enforce per-plan data retention on the log tables (request_log, live_log,
- * db_usage_log). Runs as a locked worker job; deletes happen in small
- * batches so the cleanup never starves foreground traffic.
+ * db_usage_log, cron_execution). Runs as a locked worker job; deletes happen
+ * in small batches so the cleanup never starves foreground traffic.
  */
 export async function processLogRetentionJob(): Promise<void> {
 	const groups = await getRetentionGroups();
@@ -233,9 +266,13 @@ export async function processLogRetentionJob(): Promise<void> {
 		const requestLogsDeleted = await cleanupRequestLogs(group);
 		const liveLogsDeleted = await cleanupLiveLogs(group);
 		const dbUsageLogsDeleted = await cleanupDbUsageLogs(group);
+		const cronExecutionsDeleted = await cleanupCronExecutions(group);
 
 		const totalDeleted =
-			requestLogsDeleted + liveLogsDeleted + dbUsageLogsDeleted;
+			requestLogsDeleted +
+			liveLogsDeleted +
+			dbUsageLogsDeleted +
+			cronExecutionsDeleted;
 		if (totalDeleted > 0) {
 			logger.info("Log retention cleanup completed for plan", {
 				plan: group.plan,
@@ -243,6 +280,7 @@ export async function processLogRetentionJob(): Promise<void> {
 				requestLogsDeleted,
 				liveLogsDeleted,
 				dbUsageLogsDeleted,
+				cronExecutionsDeleted,
 			});
 		}
 	}

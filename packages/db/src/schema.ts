@@ -2066,7 +2066,10 @@ export const cronExecution = pgTable(
 		index("cron_execution_project_id_idx").on(table.projectId),
 		index("cron_execution_binding_id_idx").on(table.projectCronBindingId),
 		index("cron_execution_organization_id_idx").on(table.organizationId),
-		index("cron_execution_status_idx").on(table.status),
+		// No index on `status`: it has four distinct values and every read path
+		// filters by `project_cron_binding_id` first, so it never helps a query —
+		// but it does force the RUNNING -> COMPLETED update to be a non-HOT
+		// update, adding an index write to every execution.
 		index("cron_execution_triggered_at_idx").on(table.triggeredAt),
 	],
 );
