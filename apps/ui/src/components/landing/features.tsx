@@ -38,7 +38,7 @@ export const features: Feature[] = [
 		iconColor: "text-pink-500",
 		title: "Durable Workflows",
 		description:
-			"Agent runs that survive restarts and deploys. Failed steps retry on their own and resume exactly where they stopped.",
+			"Agent runs that survive failure. Each step is durably persisted, and failed steps retry on their own instead of replaying the whole run.",
 	},
 	{
 		slug: "workers",
