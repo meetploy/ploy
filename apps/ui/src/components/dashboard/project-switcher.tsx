@@ -60,7 +60,7 @@ export function ProjectSwitcher({
 							projects.map((project) => (
 								<DropdownMenuItem
 									key={project.id}
-									onSelect={() => {
+									onClick={() => {
 										onSelectProject(project);
 									}}
 									className="cursor-pointer px-2 py-1.5 text-sm hover:bg-accent focus:bg-accent data-[highlighted]:bg-accent"
@@ -82,7 +82,7 @@ export function ProjectSwitcher({
 					</DropdownMenuGroup>
 					<DropdownMenuSeparator className="bg-border" />
 					<DropdownMenuItem
-						onSelect={() => {
+						onClick={() => {
 							setIsNewProjectDialogOpen(true);
 						}}
 						className="cursor-pointer px-2 py-1.5 text-sm hover:bg-accent focus:bg-accent data-[highlighted]:bg-accent"
