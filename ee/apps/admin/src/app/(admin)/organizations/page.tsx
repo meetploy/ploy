@@ -302,38 +302,46 @@ export default async function OrganizationsPage({
 						of {numberFormatter.format(data.total)}
 					</p>
 					<div className="flex items-center gap-2">
-						<Button variant="outline" size="sm" asChild>
-							<Link
-								href={buildHref({
-									page: page - 1,
-									search,
-									sortBy,
-									sortOrder,
-								})}
-								className={page <= 1 ? "pointer-events-none opacity-50" : ""}
-							>
-								<ChevronLeft className="h-4 w-4" />
-								Previous
-							</Link>
+						<Button
+							variant="outline"
+							size="sm"
+							className={page <= 1 ? "pointer-events-none opacity-50" : ""}
+							render={
+								<Link
+									href={buildHref({
+										page: page - 1,
+										search,
+										sortBy,
+										sortOrder,
+									})}
+								/>
+							}
+						>
+							<ChevronLeft className="h-4 w-4" />
+							Previous
 						</Button>
 						<span className="text-muted-foreground text-sm">
 							Page {page} of {totalPages}
 						</span>
-						<Button variant="outline" size="sm" asChild>
-							<Link
-								href={buildHref({
-									page: page + 1,
-									search,
-									sortBy,
-									sortOrder,
-								})}
-								className={
-									page >= totalPages ? "pointer-events-none opacity-50" : ""
-								}
-							>
-								Next
-								<ChevronRight className="h-4 w-4" />
-							</Link>
+						<Button
+							variant="outline"
+							size="sm"
+							className={
+								page >= totalPages ? "pointer-events-none opacity-50" : ""
+							}
+							render={
+								<Link
+									href={buildHref({
+										page: page + 1,
+										search,
+										sortBy,
+										sortOrder,
+									})}
+								/>
+							}
+						>
+							Next
+							<ChevronRight className="h-4 w-4" />
 						</Button>
 					</div>
 				</div>

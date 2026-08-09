@@ -13,8 +13,8 @@ export default function ForbiddenPage() {
 				<code className="mx-1 font-mono text-xs">ADMIN_EMAILS</code>
 				environment variable on the API.
 			</p>
-			<Button variant="outline" asChild>
-				<Link href="/login">Sign in with a different account</Link>
+			<Button variant="outline" render={<Link href="/login" />}>
+				Sign in with a different account
 			</Button>
 		</div>
 	);
