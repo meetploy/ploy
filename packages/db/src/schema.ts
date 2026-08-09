@@ -887,6 +887,7 @@ export const internalUsageLog = pgTable(
 	},
 	(table) => [
 		index("internal_usage_log_organization_id_idx").on(table.organizationId),
+		index("internal_usage_log_project_id_idx").on(table.projectId),
 		index("internal_usage_log_processed_at_idx").on(table.processedAt),
 		index("internal_usage_log_kind_idx").on(table.kind),
 	],
@@ -1562,6 +1563,7 @@ export const queueMessage = pgTable(
 	},
 	(table) => [
 		index("queue_message_queue_idx").on(table.queueId),
+		index("queue_message_source_project_id_idx").on(table.sourceProjectId),
 		index("queue_message_status_visible_idx").on(table.status, table.visibleAt),
 	],
 );
@@ -1583,7 +1585,10 @@ export const queueMessageDelivery = pgTable(
 		durationMs: integer(),
 		errorMessage: text(),
 	},
-	(table) => [index("queue_message_delivery_message_idx").on(table.messageId)],
+	(table) => [
+		index("queue_message_delivery_message_idx").on(table.messageId),
+		index("queue_message_delivery_deployment_id_idx").on(table.deploymentId),
+	],
 );
 
 // Workflow executions
@@ -1617,6 +1622,7 @@ export const workflowExecution = pgTable(
 	},
 	(table) => [
 		index("workflow_execution_workflow_idx").on(table.workflowId),
+		index("workflow_execution_source_project_id_idx").on(table.sourceProjectId),
 		index("workflow_execution_status_idx").on(table.status),
 	],
 );
@@ -1760,6 +1766,7 @@ export const dnsRecord = pgTable(
 	},
 	(table) => [
 		index("dns_record_org_domain_id_idx").on(table.organizationDomainId),
+		index("dns_record_project_id_idx").on(table.projectId),
 		index("dns_record_name_type_idx").on(table.name, table.type),
 		index("dns_record_ploy_routing_idx").on(table.ployRouting),
 	],
