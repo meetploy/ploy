@@ -27,8 +27,15 @@ function Input({
 	leftIcon: LeftIcon,
 	rightContent,
 	inputSize = "md",
+	"aria-invalid": ariaInvalid,
 	...props
 }: InputProps) {
+	const invalid =
+		Boolean(error) ||
+		(ariaInvalid !== undefined &&
+			ariaInvalid !== false &&
+			ariaInvalid !== "false");
+
 	return (
 		<div className="w-full">
 			{label && (
@@ -40,7 +47,7 @@ function Input({
 			<div
 				className={cn(
 					"flex items-center gap-2 border border-transparent border-b-input bg-transparent transition-[color,border-color] focus-within:border-b-ring",
-					error && "border-b-destructive focus-within:border-b-destructive",
+					invalid && "border-b-destructive focus-within:border-b-destructive",
 					className,
 				)}
 			>
@@ -50,7 +57,7 @@ function Input({
 
 				<InputPrimitive
 					data-slot="input"
-					aria-invalid={error ? true : undefined}
+					aria-invalid={invalid || undefined}
 					className={cn(
 						"w-full min-w-0 flex-1 border-0 bg-transparent px-0 py-1 outline-none placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
 						"file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground",

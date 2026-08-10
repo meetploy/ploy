@@ -90,15 +90,10 @@ const FormLabel = ({
 	className,
 	...props
 }: React.ComponentProps<typeof Label>) => {
-	const { error, formItemId } = useFormField();
+	const { formItemId } = useFormField();
 
 	return (
-		<Label
-			ref={ref}
-			className={cn(error && "text-destructive", className)}
-			htmlFor={formItemId}
-			{...props}
-		/>
+		<Label ref={ref} className={className} htmlFor={formItemId} {...props} />
 	);
 };
 FormLabel.displayName = "FormLabel";
