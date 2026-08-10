@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Loader2, Settings, Github } from "lucide-react";
+import { Plus, Loader2, Settings, Github, Triangle } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
 import { MonorepoProjectPicker } from "@/components/repository/monorepo-project-picker";
@@ -352,7 +353,7 @@ export function NewProjectDialog({
 									</div>
 								</div>
 
-								<div className="flex justify-center">
+								<div className="flex flex-wrap justify-center gap-2">
 									<Button
 										variant="outline"
 										onClick={() => {
@@ -363,6 +364,20 @@ export function NewProjectDialog({
 										<Plus className="h-4 w-4 mr-2" />
 										Create New Repository
 									</Button>
+									{selectedOrganization && (
+										<Button
+											variant="outline"
+											disabled={createProjectMutation.isPending}
+											render={
+												<Link
+													href={`/dashboard/${selectedOrganization.id}/migrate`}
+												/>
+											}
+										>
+											<Triangle className="h-4 w-4 mr-2 fill-current" />
+											Import from Vercel
+										</Button>
+									)}
 								</div>
 							</>
 						) : (
