@@ -1,0 +1,399 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+
+/**
+ * Exercises the real DB service over HTTP so we know the statement limits are
+ * actually enforced on the path workers use, and exactly where they stop
+ * applying. Two service instances are started: one with tight limits, one with
+ * the shipped defaults.
+ */
+
+const TIGHT_PORT = 41411;
+const DEFAULT_PORT = 41412;
+const TIGHT_URL = `http://localhost:${TIGHT_PORT}`;
+const DEFAULT_URL = `http://localhost:${DEFAULT_PORT}`;
+
+const TIGHT_LIMITS = {
+	DB_MAX_SQL_LENGTH_BYTES: "200",
+	DB_MAX_SQL_BOUND_PARAMS: "5",
+	DB_MAX_BATCH_STATEMENTS: "3",
+};
+
+const DATABASE_ID = "limits-e2e";
+
+const repoRoot = join(import.meta.dirname, "..", "..", "..");
+const serveEntry = join(import.meta.dirname, "serve.ts");
+
+interface DbResponse {
+	success?: boolean;
+	error?: string;
+	results?: unknown[];
+	meta?: { rows_read: number; rows_written: number };
+}
+
+const processes: ChildProcess[] = [];
+const storageDirs: string[] = [];
+
+async function isListening(port: number): Promise<boolean> {
+	try {
+		await fetch(`http://localhost:${String(port)}/`);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function startService(
+	port: number,
+	limits: Record<string, string>,
+): Promise<void> {
+	if (await isListening(port)) {
+		throw new Error(
+			`Port ${String(port)} is already in use — a stale DB service would make these limits meaningless`,
+		);
+	}
+
+	const storageDir = await mkdtemp(join(tmpdir(), "ploy-db-limits-"));
+	storageDirs.push(storageDir);
+
+	const env = { ...process.env };
+	delete env.DB_MAX_SQL_LENGTH_BYTES;
+	delete env.DB_MAX_SQL_BOUND_PARAMS;
+	delete env.DB_MAX_BATCH_STATEMENTS;
+
+	// Spawn node directly (rather than the tsx shell shim) so killing the child
+	// actually stops the server instead of orphaning a grandchild process.
+	const child = spawn(process.execPath, ["--import", "tsx", serveEntry], {
+		cwd: repoRoot,
+		stdio: ["pipe", "pipe", "pipe"],
+		env: {
+			...env,
+			...limits,
+			PORT: String(port),
+			DB_STORAGE_MODE: "basic",
+			DB_STORAGE_DIR: storageDir,
+		},
+	});
+	processes.push(child);
+
+	child.stdout?.on("data", (data: Buffer) => {
+		process.stdout.write(`[db:${String(port)}] ${data.toString()}`);
+	});
+	child.stderr?.on("data", (data: Buffer) => {
+		process.stderr.write(`[db:${String(port)}] ${data.toString()}`);
+	});
+
+	const deadline = Date.now() + 30000;
+	while (Date.now() < deadline) {
+		if (child.exitCode !== null) {
+			throw new Error(
+				`DB service on port ${String(port)} exited with code ${String(child.exitCode)}`,
+			);
+		}
+		try {
+			const response = await fetch(`http://localhost:${String(port)}/`);
+			if (response.ok) {
+				return;
+			}
+		} catch {
+			// Not listening yet
+		}
+		await new Promise((resolve) => setTimeout(resolve, 250));
+	}
+
+	throw new Error(`DB service on port ${String(port)} failed to start`);
+}
+
+async function post(
+	url: string,
+	body: Record<string, unknown>,
+): Promise<{ status: number; body: DbResponse }> {
+	const response = await fetch(url, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ databaseId: DATABASE_ID, ...body }),
+	});
+
+	return {
+		status: response.status,
+		body: (await response.json()) as DbResponse,
+	};
+}
+
+async function countRows(url: string): Promise<number> {
+	const { body } = await post(url, {
+		method: "prepare",
+		query: "SELECT COUNT(*) AS count FROM items",
+	});
+	return (body.results?.[0] as { count: number }).count;
+}
+
+function placeholders(count: number): string {
+	return Array.from({ length: count }, () => "(?)").join(",");
+}
+
+function values(count: number): unknown[] {
+	return Array.from({ length: count }, (_, index) => index);
+}
+
+describe("db service statement limits", () => {
+	beforeAll(async () => {
+		await Promise.all([
+			startService(TIGHT_PORT, TIGHT_LIMITS),
+			startService(DEFAULT_PORT, {}),
+		]);
+
+		for (const url of [TIGHT_URL, DEFAULT_URL]) {
+			const { status } = await post(url, {
+				method: "exec",
+				query:
+					"CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, value TEXT)",
+			});
+			expect(status).toBe(200);
+		}
+	}, 60000);
+
+	afterAll(async () => {
+		await Promise.all(
+			processes.map(
+				(child) =>
+					new Promise<void>((resolve) => {
+						if (child.exitCode !== null || child.signalCode !== null) {
+							resolve();
+							return;
+						}
+						child.once("exit", () => resolve());
+						child.kill("SIGKILL");
+					}),
+			),
+		);
+		await Promise.all(
+			storageDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+		);
+	});
+
+	describe("with tight limits (200 bytes, 5 params, 3 statements)", () => {
+		test("accepts a statement inside every limit", async () => {
+			const { status, body } = await post(TIGHT_URL, {
+				method: "prepare",
+				query: "INSERT INTO items (value) VALUES (?),(?),(?),(?),(?)",
+				params: ["a", "b", "c", "d", "e"],
+			});
+
+			expect(status).toBe(200);
+			expect(body.success).toBe(true);
+			expect(body.meta?.rows_written).toBe(5);
+		});
+
+		test("rejects one bound param over the limit with 400", async () => {
+			const before = await countRows(TIGHT_URL);
+
+			const { status, body } = await post(TIGHT_URL, {
+				method: "prepare",
+				query: "INSERT INTO items (value) VALUES (?),(?),(?),(?),(?),(?)",
+				params: ["a", "b", "c", "d", "e", "f"],
+			});
+
+			expect(status).toBe(400);
+			expect(body.success).toBe(false);
+			expect(body.error).toMatch(
+				/6 bound params exceeds DB_MAX_SQL_BOUND_PARAMS \(5\)/,
+			);
+			// Rejected before touching SQLite
+			expect(await countRows(TIGHT_URL)).toBe(before);
+		});
+
+		test("rejects SQL text over the byte limit with 400", async () => {
+			const { status, body } = await post(TIGHT_URL, {
+				method: "prepare",
+				query: `SELECT '${"a".repeat(250)}' AS value`,
+			});
+
+			expect(status).toBe(400);
+			expect(body.error).toMatch(
+				/bytes exceeds DB_MAX_SQL_LENGTH_BYTES \(200\)/,
+			);
+		});
+
+		test("counts UTF-8 bytes rather than characters", async () => {
+			// 60 emoji: 60 characters, 240 bytes
+			const query = `SELECT '${"😀".repeat(60)}' AS value`;
+
+			const { status, body } = await post(TIGHT_URL, {
+				method: "prepare",
+				query,
+			});
+
+			expect(query.length).toBeLessThan(200);
+			expect(status).toBe(400);
+			expect(body.error).toMatch(/exceeds DB_MAX_SQL_LENGTH_BYTES/);
+		});
+
+		test("rejects a batch over the statement limit and applies none of it", async () => {
+			const before = await countRows(TIGHT_URL);
+
+			const { status, body } = await post(TIGHT_URL, {
+				method: "batch",
+				statements: Array.from({ length: 4 }, () => ({
+					query: "INSERT INTO items (value) VALUES ('batch')",
+				})),
+			});
+
+			expect(status).toBe(400);
+			expect(body.error).toMatch(
+				/Batch of 4 statements exceeds DB_MAX_BATCH_STATEMENTS \(3\)/,
+			);
+			expect(await countRows(TIGHT_URL)).toBe(before);
+		});
+
+		test("rejects a legal-sized batch when one statement breaks a limit", async () => {
+			const before = await countRows(TIGHT_URL);
+
+			const { status, body } = await post(TIGHT_URL, {
+				method: "batch",
+				statements: [
+					{ query: "INSERT INTO items (value) VALUES ('ok')" },
+					{
+						query: "INSERT INTO items (value) VALUES (?),(?),(?),(?),(?),(?)",
+						params: ["a", "b", "c", "d", "e", "f"],
+					},
+				],
+			});
+
+			expect(status).toBe(400);
+			expect(body.error).toMatch(/exceeds DB_MAX_SQL_BOUND_PARAMS \(5\)/);
+			expect(await countRows(TIGHT_URL)).toBe(before);
+		});
+
+		test("accepts a batch at exactly the statement limit", async () => {
+			const before = await countRows(TIGHT_URL);
+
+			const { status } = await post(TIGHT_URL, {
+				method: "batch",
+				statements: Array.from({ length: 3 }, () => ({
+					query: "INSERT INTO items (value) VALUES ('batch')",
+				})),
+			});
+
+			expect(status).toBe(200);
+			expect(await countRows(TIGHT_URL)).toBe(before + 3);
+		});
+
+		test("enforces the byte limit on exec too", async () => {
+			const { status, body } = await post(TIGHT_URL, {
+				method: "exec",
+				query: `CREATE TABLE IF NOT EXISTS big_${"x".repeat(220)} (id INTEGER)`,
+			});
+
+			expect(status).toBe(400);
+			expect(body.error).toMatch(/exceeds DB_MAX_SQL_LENGTH_BYTES/);
+		});
+
+		test("does NOT apply the batch statement limit to exec", async () => {
+			// Documented gap: exec ships multiple statements in one string, so
+			// DB_MAX_BATCH_STATEMENTS does not cap it — only the byte limit does.
+			const query = Array.from(
+				{ length: 5 },
+				(_, index) => `INSERT INTO items VALUES (NULL,'${String(index)}');`,
+			).join("");
+			expect(Buffer.byteLength(query, "utf8")).toBeLessThanOrEqual(200);
+
+			const before = await countRows(TIGHT_URL);
+			const { status, body } = await post(TIGHT_URL, {
+				method: "exec",
+				query,
+			});
+
+			expect(status).toBe(200);
+			expect(body.success).toBe(true);
+			expect(await countRows(TIGHT_URL)).toBe(before + 5);
+		});
+
+		test("keeps returning 500 for non-limit errors", async () => {
+			const { status, body } = await post(TIGHT_URL, {
+				method: "prepare",
+				query: "SELECT * FROM missing_table",
+			});
+
+			expect(status).toBe(500);
+			expect(body.success).toBe(false);
+			expect(body.error).toMatch(/no such table/);
+		});
+	});
+
+	describe("with default limits", () => {
+		test("accepts 5000 bound params (Cloudflare D1 caps at 100)", async () => {
+			const { status, body } = await post(DEFAULT_URL, {
+				method: "prepare",
+				query: `INSERT INTO items (value) VALUES ${placeholders(5000)}`,
+				params: values(5000),
+			});
+
+			expect(status).toBe(200);
+			expect(body.meta?.rows_written).toBe(5000);
+		});
+
+		test("accepts 250 KB of SQL text (Cloudflare D1 caps at 100 KB)", async () => {
+			const query = `SELECT length('${"a".repeat(250 * 1024)}') AS length`;
+
+			const { status, body } = await post(DEFAULT_URL, {
+				method: "prepare",
+				query,
+			});
+
+			expect(Buffer.byteLength(query, "utf8")).toBeGreaterThan(100 * 1024);
+			expect(status).toBe(200);
+			expect(body.results?.[0]).toEqual({ length: 250 * 1024 });
+		});
+
+		test("accepts a 1000-statement batch and rejects 1001", async () => {
+			const statement = {
+				query: "INSERT INTO items (value) VALUES ('bulk')",
+			};
+
+			const accepted = await post(DEFAULT_URL, {
+				method: "batch",
+				statements: Array.from({ length: 1000 }, () => statement),
+			});
+			expect(accepted.status).toBe(200);
+
+			const rejected = await post(DEFAULT_URL, {
+				method: "batch",
+				statements: Array.from({ length: 1001 }, () => statement),
+			});
+			expect(rejected.status).toBe(400);
+			expect(rejected.body.error).toMatch(
+				/Batch of 1001 statements exceeds DB_MAX_BATCH_STATEMENTS \(1000\)/,
+			);
+		});
+
+		test("rejects 10001 bound params", async () => {
+			const { status, body } = await post(DEFAULT_URL, {
+				method: "prepare",
+				query: "SELECT 1",
+				params: values(10001),
+			});
+
+			expect(status).toBe(400);
+			expect(body.error).toMatch(
+				/10001 bound params exceeds DB_MAX_SQL_BOUND_PARAMS \(10000\)/,
+			);
+		});
+
+		test("rejects SQL text over 1 MB", async () => {
+			const { status, body } = await post(DEFAULT_URL, {
+				method: "prepare",
+				query: `SELECT '${"a".repeat(1024 * 1024)}' AS value`,
+			});
+
+			expect(status).toBe(400);
+			expect(body.error).toMatch(
+				/bytes exceeds DB_MAX_SQL_LENGTH_BYTES \(1048576\)/,
+			);
+		});
+	});
+});

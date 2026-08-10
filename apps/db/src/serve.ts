@@ -25,6 +25,7 @@ import {
 	type LibsqlPlacement,
 	splitSqlStatements,
 } from "./libsql.js";
+import { DbLimitError, validateBatch, validateStatement } from "./limits.js";
 
 // DB pricing constants (inline to avoid circular deps with worker)
 const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
@@ -35,58 +36,6 @@ const QUERY_INSIGHTS_SAMPLE_RATE = parseFloat(
 	process.env.QUERY_INSIGHTS_SAMPLE_RATE || "1.0",
 );
 const MAX_QUERY_TEXT_LENGTH = 2000;
-
-// Per-statement and per-batch caps. Cloudflare D1 enforces 100 bound params,
-// 100 KB of SQL text, and a small batch ceiling because every call is an RPC
-// across multi-tenant infra. Ploy runs SQLite in-process so we default to far
-// higher caps; operators can tighten or loosen via env vars.
-const MAX_SQL_LENGTH_BYTES = parseInt(
-	process.env.DB_MAX_SQL_LENGTH_BYTES || "1048576",
-	10,
-);
-const MAX_SQL_BOUND_PARAMS = parseInt(
-	process.env.DB_MAX_SQL_BOUND_PARAMS || "10000",
-	10,
-);
-const MAX_BATCH_STATEMENTS = parseInt(
-	process.env.DB_MAX_BATCH_STATEMENTS || "1000",
-	10,
-);
-
-class DbLimitError extends Error {
-	constructor(message: string) {
-		super(message);
-		this.name = "DbLimitError";
-	}
-}
-
-function validateStatement(query: string, params: unknown[] | undefined): void {
-	const byteLength = Buffer.byteLength(query, "utf8");
-	if (byteLength > MAX_SQL_LENGTH_BYTES) {
-		throw new DbLimitError(
-			`SQL statement of ${byteLength} bytes exceeds DB_MAX_SQL_LENGTH_BYTES (${MAX_SQL_LENGTH_BYTES})`,
-		);
-	}
-	if (params && params.length > MAX_SQL_BOUND_PARAMS) {
-		throw new DbLimitError(
-			`Statement with ${params.length} bound params exceeds DB_MAX_SQL_BOUND_PARAMS (${MAX_SQL_BOUND_PARAMS})`,
-		);
-	}
-}
-
-function validateBatch(
-	statements: Array<{ query: string; params?: unknown[] }> | undefined,
-): void {
-	if (!statements) return;
-	if (statements.length > MAX_BATCH_STATEMENTS) {
-		throw new DbLimitError(
-			`Batch of ${statements.length} statements exceeds DB_MAX_BATCH_STATEMENTS (${MAX_BATCH_STATEMENTS})`,
-		);
-	}
-	for (const statement of statements) {
-		validateStatement(statement.query, statement.params);
-	}
-}
 
 function calculateDBPrice(rowsRead: number, rowsWritten: number): string {
 	const readCost = DB_ROWS_READ_RATE.mul(rowsRead);
