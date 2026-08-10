@@ -4,10 +4,11 @@ import { apiAuth as auth } from "@/auth/config.js";
 
 import { db } from "@meetploy/db";
 
+import admin from "./admin.js";
 import agent from "./agent.js";
 import analyticsRoutes from "./analytics.js";
-import backupRoutes from "./backup.js";
 import billing from "./billing.js";
+import cacheRoutes from "./cache.js";
 import cronRoutes from "./crons.js";
 import customDomains from "./custom-domains.js";
 import dbRoutes from "./db.js";
@@ -25,8 +26,11 @@ import organization from "./organization.js";
 import projects from "./projects.js";
 import queueRoutes from "./queues.js";
 import { repositories } from "./repositories.js";
+import sandboxRoutes from "./sandboxes.js";
 import stateRoutes from "./state.js";
+import { userInvitations } from "./user-invitations.js";
 import { user } from "./user.js";
+import { vercel } from "./vercel.js";
 import workflowRoutes from "./workflows.js";
 
 import type { ServerTypes } from "@/vars.js";
@@ -87,6 +91,7 @@ routes.use("/*", async (c, next) => {
 });
 
 routes.route("/user", user);
+routes.route("/user", userInvitations);
 routes.route("/projects", projects);
 routes.route("/projects", devAiRoutes);
 routes.route("/repositories", repositories);
@@ -103,13 +108,17 @@ routes.route("/projects", queueRoutes);
 routes.route("/projects", workflowRoutes);
 routes.route("/projects", cronRoutes);
 routes.route("/projects", stateRoutes);
+routes.route("/projects", sandboxRoutes);
+routes.route("/projects", cacheRoutes);
 routes.route("/projects", fsRoutes);
 routes.route("/projects", analyticsRoutes);
 routes.route("/orgs", dbRoutes);
 routes.route("/orgs", stateRoutes);
+routes.route("/orgs", cacheRoutes);
 routes.route("/orgs", fsRoutes);
 routes.route("/orgs", organizationDomains);
 routes.route("/orgs", dnsRecords);
-routes.route("/orgs", backupRoutes);
 routes.route("/orgs", orgAnalyticsRoutes);
+routes.route("/vercel", vercel);
 routes.route("/agent", agent);
+routes.route("/admin", admin);

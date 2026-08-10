@@ -3,6 +3,8 @@ import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { Command } from "commander";
+
 import {
 	getWorkerEntryPoint,
 	inferCloudflareViteMain,
@@ -159,45 +161,20 @@ export async function buildCommand(options: BuildCommandOptions = {}) {
 	await runWranglerBuild(wranglerMain, config);
 }
 
-export function parseBuildArgs(args: string[]): BuildCommandOptions {
-	const options: BuildCommandOptions = {};
-
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-
-		if (arg === "-c" || arg === "--config") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error(`Error: ${arg} requires a path argument`);
-				process.exit(1);
-			}
-			options.config = nextArg;
-			i++;
-		} else if (arg === "-h" || arg === "--help") {
-			printBuildHelp();
-			process.exit(0);
-		}
-	}
-
-	return options;
-}
-
-export function printBuildHelp() {
-	console.log("Usage: ploy build [options]");
-	console.log("");
-	console.log("Build your Ploy project");
-	console.log("");
-	console.log("Options:");
-	console.log(
-		"  -c, --config <path>  Path to config file (default: ploy.yaml)",
-	);
-	console.log("  -h, --help           Show this help message");
-	console.log("");
-	console.log("Examples:");
-	console.log(
-		"  ploy build                     Build using ploy.yaml in current directory",
-	);
-	console.log(
-		"  ploy build -c custom.yaml      Build using a custom config file",
-	);
+export function createBuildCommand(): Command {
+	return new Command("build")
+		.description("Build your Ploy project")
+		.option("-c, --config <path>", "Path to config file (default: ploy.yaml)")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy build                     Build using ploy.yaml in current directory",
+				"  ploy build -c custom.yaml      Build using a custom config file",
+			].join("\n"),
+		)
+		.action(async (options: BuildCommandOptions) => {
+			await buildCommand(options);
+		});
 }

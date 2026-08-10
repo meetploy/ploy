@@ -12,6 +12,7 @@ import { logger } from "@meetploy/logger";
 import {
 	constructPloyUrls,
 	MemorySWRCache,
+	REDIRECT_STATUS_CODE,
 	substituteEnvVars,
 } from "@meetploy/shared";
 
@@ -38,6 +39,12 @@ interface StateBinding {
 	stateName: string;
 }
 
+interface CacheBinding {
+	bindingName: string;
+	cacheId: string;
+	cacheName: string;
+}
+
 interface FsBinding {
 	bindingName: string;
 	fsId: string;
@@ -56,20 +63,34 @@ interface AuthBinding {
 	jwtSecret: string;
 }
 
+interface SandboxBinding {
+	bindingName: string;
+}
+
+interface RedirectInstruction {
+	/** Absolute http(s) base URL; the handler appends the request path/query. */
+	url: string;
+	statusCode: number;
+}
+
 interface ResolvedResult {
 	projectId: string;
-	deploymentId: string;
-	projectKind: "static" | "dynamic";
+	// Absent when the host redirects rather than serving a deployment.
+	deploymentId?: string;
+	projectKind?: "static" | "dynamic";
 	organizationId: string;
+	redirect?: RedirectInstruction;
 	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
+	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	fsBindings?: FsBinding[];
 	workflowBindings?: WorkflowBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
+	sandboxBindings?: SandboxBinding[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
@@ -87,7 +108,31 @@ interface ResolvedTarget {
 	deploymentId: string;
 	customDomainId?: string;
 	customDomain?: string;
+	// True when the host already pins an exact deployment (a SHA/commit URL).
+	// Such targets are immutable and must ignore any skew-protection pin.
+	immutable?: boolean;
 	logContext: Record<string, unknown>;
+}
+
+/**
+ * A host that redirects instead of serving. Carries the owning project so that
+ * logging and analytics keep working, but resolves no deployment or bindings —
+ * which means a redirect domain works even on a project with no deployments.
+ */
+interface RedirectTarget {
+	redirect: RedirectInstruction;
+	projectId: string;
+	organizationId: string;
+	customDomainId: string;
+	logContext: Record<string, unknown>;
+}
+
+type ResolvedTargetOrRedirect = ResolvedTarget | RedirectTarget;
+
+function isRedirectTarget(
+	target: ResolvedTargetOrRedirect,
+): target is RedirectTarget {
+	return "redirect" in target;
 }
 
 function getResolverCacheSeconds() {
@@ -118,9 +163,11 @@ async function getProjectWithBindings(projectId: string) {
 			databaseBindings: true,
 			queueBindings: { with: { queue: true } },
 			workflowBindings: { with: { workflow: true } },
+			cacheBindings: { with: { cache: true } },
 			stateBindings: { with: { state: true } },
 			fileStorageBindings: { with: { fileStorage: true } },
 			timerBindings: { with: { timer: true } },
+			sandboxBindings: true,
 			authBinding: true,
 		},
 	});
@@ -136,7 +183,12 @@ export function buildEnvVars(
 		deploymentUrl: string;
 		ployYamlEnv: Record<string, string> | null;
 	},
-	deployment: { commitSha: string; branch: string },
+	deployment: {
+		id: string;
+		commitSha: string;
+		branch: string;
+		skewProtection: boolean;
+	},
 	customDomain?: string,
 ): Record<string, string> {
 	// Resolve $VAR references strictly against the project's own settings env vars.
@@ -179,6 +231,10 @@ export function buildEnvVars(
 		PLOY_LIVE_URL: ployUrls.liveUrl,
 		PLOY_BRANCH: ployUrls.branch,
 		PLOY_COMMIT: ployUrls.commit,
+		// Exposed at runtime so non-Next workers can attach the skew-protection
+		// pin (`x-deployment-id`/`?dpl`) from their own code.
+		PLOY_DEPLOYMENT_ID: deployment.id,
+		...(deployment.skewProtection ? { PLOY_SKEW_PROTECTION: "1" } : {}),
 	};
 }
 
@@ -237,6 +293,13 @@ async function resolveProjectBindings(
 		workflowId: b.workflowId,
 		workflowName: b.workflow?.name ?? "",
 	}));
+	const cacheBindings: CacheBinding[] = (
+		projectWithBindings?.cacheBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		cacheId: b.cacheId,
+		cacheName: b.cache?.name ?? "",
+	}));
 	const stateBindings: StateBinding[] = (
 		projectWithBindings?.stateBindings ?? []
 	).map((b) => ({
@@ -258,6 +321,11 @@ async function resolveProjectBindings(
 		timerId: b.timerId,
 		timerName: b.timer?.name ?? "",
 	}));
+	const sandboxBindings: SandboxBinding[] = (
+		projectWithBindings?.sandboxBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+	}));
 	const authBindingRow = projectWithBindings?.authBinding;
 	const authBinding: AuthBinding | null = authBindingRow
 		? {
@@ -272,7 +340,12 @@ async function resolveProjectBindings(
 			? buildEnvVars(
 					rawEnvVars,
 					project,
-					{ commitSha: deployment.commitSha, branch: deployment.branch },
+					{
+						id: deployment.id,
+						commitSha: deployment.commitSha,
+						branch: deployment.branch,
+						skewProtection: deployment.skewProtection,
+					},
 					opts.customDomain,
 				)
 			: rawEnvVars;
@@ -285,9 +358,11 @@ async function resolveProjectBindings(
 			db: databaseBindings.length,
 			queue: queueBindings.length,
 			workflow: workflowBindings.length,
+			cache: cacheBindings.length,
 			state: stateBindings.length,
 			fs: fsBindings.length,
 			timer: timerBindings.length,
+			sandbox: sandboxBindings.length,
 			auth: authBinding !== null,
 		},
 	});
@@ -303,11 +378,13 @@ async function resolveProjectBindings(
 		databaseBindings:
 			databaseBindings.length > 0 ? databaseBindings : undefined,
 		queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+		cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
 		stateBindings: stateBindings.length > 0 ? stateBindings : undefined,
 		fsBindings: fsBindings.length > 0 ? fsBindings : undefined,
 		workflowBindings:
 			workflowBindings.length > 0 ? workflowBindings : undefined,
 		timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
+		sandboxBindings: sandboxBindings.length > 0 ? sandboxBindings : undefined,
 		authBinding: authBinding ?? undefined,
 		ai: project.ai ?? undefined,
 		logLevel: project.logLevel ?? undefined,
@@ -494,12 +571,15 @@ async function getDefaultBranchCustomDomain(project: {
 		return null;
 	}
 
+	// Several domains may serve the same branch, so the oldest one wins to keep
+	// the reported live URL stable once a second domain is added.
 	const customDomain = await db.query.customDomain.findFirst({
 		where: {
 			projectId: { eq: project.id },
 			branch: { eq: repository.defaultBranch },
 			verified: true,
 		},
+		orderBy: { createdAt: "asc" },
 	});
 
 	return customDomain ? { domain: customDomain.domain } : null;
@@ -507,7 +587,7 @@ async function getDefaultBranchCustomDomain(project: {
 
 async function resolveDeploymentTargetUncached(
 	url: string,
-): Promise<ResolvedTarget> {
+): Promise<ResolvedTargetOrRedirect> {
 	// First, try to resolve via organization domain DNS records (for Ploy-managed DNS)
 	const orgDomainResult = await resolveViaOrganizationDomain(url);
 	if (orgDomainResult) {
@@ -556,6 +636,25 @@ async function resolveDeploymentTargetUncached(
 			throw new HTTPException(404, {
 				message: "Project not found",
 			});
+		}
+
+		// A redirecting domain never serves a deployment, so stop before
+		// resolving one — this also lets it work on a project with no deployments.
+		if (customDomainRecord.redirectTo) {
+			return {
+				redirect: {
+					url: customDomainRecord.redirectTo,
+					statusCode: REDIRECT_STATUS_CODE,
+				},
+				projectId: project.id,
+				organizationId: project.organizationId,
+				customDomainId: customDomainRecord.id,
+				logContext: {
+					via: "custom domain redirect",
+					domain: url,
+					redirectTo: customDomainRecord.redirectTo,
+				},
+			};
 		}
 
 		const deploymentId = await resolveDefaultBranchDeploymentId(project);
@@ -650,6 +749,7 @@ async function resolveDeploymentTargetUncached(
 			project,
 			deploymentId: deployment.id,
 			customDomain: shaCustomDomain?.domain,
+			immutable: true,
 			logContext: { via: "SHA URL" },
 		};
 	} else {
@@ -684,7 +784,113 @@ async function resolveDeploymentTargetUncached(
 	}
 }
 
-export async function resolveDeployment(url: string): Promise<ResolvedResult> {
+const DEFAULT_SKEW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Max age (ms) a pinned deployment stays eligible. Falls back to the default
+ * when `PLOY_SKEW_MAX_AGE_MS` is unset or not a finite non-negative number (a
+ * bad value must not silently make pins never expire).
+ */
+function resolveSkewMaxAgeMs(): number {
+	const raw = process.env.PLOY_SKEW_MAX_AGE_MS;
+	if (!raw) {
+		return DEFAULT_SKEW_MAX_AGE_MS;
+	}
+	const parsed = Number(raw);
+	return Number.isFinite(parsed) && parsed >= 0
+		? parsed
+		: DEFAULT_SKEW_MAX_AGE_MS;
+}
+
+/**
+ * Skew protection: when a request pins a specific deployment id, resolve to that
+ * deployment instead of the host's latest — provided it is a successful, skew-
+ * protected deployment on the same project and branch/routing surface the host
+ * resolved to, and was created within the max-age window. Otherwise throw 404 so
+ * the framework reloads to the latest version.
+ *
+ * A pin equal to the already-resolved latest deployment is a no-op (and never
+ * expires), so clients on the current deployment are unaffected. The pin is also
+ * ignored entirely (rather than 404) when the resolved deployment opted out of
+ * skew protection, or when the host is an immutable SHA/commit URL that already
+ * pins an exact deployment — so those apps may use `?dpl`/`x-deployment-id` for
+ * their own purposes and immutable URLs always serve their exact build.
+ */
+export async function applySkewPin(
+	target: ResolvedTarget,
+	pin: string | undefined,
+): Promise<ResolvedTarget> {
+	if (!pin || pin === target.deploymentId) {
+		return target;
+	}
+
+	// SHA/commit URLs already resolve to one immutable deployment; a pin must not
+	// override which deployment that exact URL serves.
+	if (target.immutable) {
+		return target;
+	}
+
+	// Look up the resolved (target) deployment to learn its branch and whether
+	// skew protection is enabled for it. Only the two columns are needed.
+	const targetDeployment = await db.query.deployment.findFirst({
+		where: { id: { eq: target.deploymentId } },
+		columns: { skewProtection: true, sanitizedBranch: true },
+	});
+
+	// Opted out: ignore the pin instead of 404-ing so an app that does not use
+	// skew protection is never blocked by a stray `?dpl`/`x-deployment-id`.
+	if (!targetDeployment?.skewProtection) {
+		return target;
+	}
+
+	const pinned = await db.query.deployment.findFirst({
+		where: {
+			id: { eq: pin },
+			projectId: { eq: target.project.id },
+			// Constrain the pin to the same branch the host resolved to, so a
+			// production/custom-domain host (default branch only) cannot be pinned
+			// to a preview-branch build, bypassing branch isolation.
+			sanitizedBranch: { eq: targetDeployment.sanitizedBranch },
+			status: { eq: DeploymentStatus.SUCCESS },
+			skewProtection: { eq: true },
+		},
+		columns: { createdAt: true },
+	});
+
+	if (!pinned) {
+		throw new HTTPException(404, {
+			message: "Pinned deployment not found",
+		});
+	}
+
+	if (Date.now() - pinned.createdAt.getTime() > resolveSkewMaxAgeMs()) {
+		throw new HTTPException(404, {
+			message: "Pinned deployment expired",
+		});
+	}
+
+	return {
+		...target,
+		deploymentId: pin,
+		logContext: { ...target.logContext, skewPin: pin },
+	};
+}
+
+function buildRedirectResult(target: RedirectTarget): ResolvedResult {
+	logger.info("Resolved redirect", target.logContext);
+
+	return {
+		projectId: target.projectId,
+		organizationId: target.organizationId,
+		customDomainId: target.customDomainId,
+		redirect: target.redirect,
+	};
+}
+
+export async function resolveDeployment(
+	url: string,
+	pin?: string,
+): Promise<ResolvedResult> {
 	try {
 		const _ = new URL("https://" + url);
 	} catch {
@@ -695,7 +901,11 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 
 	// Disable caching in E2E tests to ensure fresh data
 	if (process.env.E2E_TEST === "true") {
-		const target = await resolveDeploymentTargetUncached(url);
+		const resolved = await resolveDeploymentTargetUncached(url);
+		if (isRedirectTarget(resolved)) {
+			return buildRedirectResult(resolved);
+		}
+		const target = await applySkewPin(resolved, pin);
 		return await resolveProjectBindings(target.project, target.deploymentId, {
 			customDomainId: target.customDomainId,
 			customDomain: target.customDomain,
@@ -705,11 +915,22 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 
 	const cacheOptions = getResolverCacheSeconds();
 	const normalizedUrl = url.toLowerCase();
-	const target = await getSWRCache(
+	const resolved = await getSWRCache(
 		`deployment-resolver-target:${normalizedUrl}`,
 		() => resolveDeploymentTargetUncached(normalizedUrl),
 		cacheOptions,
 	);
+
+	// A redirect resolves no deployment, so neither the skew pin nor the
+	// binding cache applies.
+	if (isRedirectTarget(resolved)) {
+		return buildRedirectResult(resolved);
+	}
+
+	// Apply the pin after the (host-keyed) target cache so pinned and unpinned
+	// traffic share the same project resolution; bindings are cached per
+	// deployment id below.
+	const target = await applySkewPin(resolved, pin);
 
 	return await deploymentResolverCache.get(
 		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,

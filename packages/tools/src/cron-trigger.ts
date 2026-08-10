@@ -3,6 +3,47 @@ import { logger } from "@meetploy/logger";
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
 
+const MAX_ERROR_CAUSE_DEPTH = 5;
+
+function formatErrorChain(error: unknown): string {
+	if (!(error instanceof Error)) {
+		return String(error);
+	}
+
+	let result = `${error.name}: ${error.message}`;
+	const seen = new Set<unknown>();
+	let cause: unknown = error.cause;
+	let depth = 0;
+
+	while (
+		cause !== null &&
+		cause !== undefined &&
+		depth < MAX_ERROR_CAUSE_DEPTH
+	) {
+		if (seen.has(cause)) {
+			result += "\nCaused by: [cycle detected in error causes]";
+			break;
+		}
+		seen.add(cause);
+
+		if (cause instanceof Error) {
+			result += `\nCaused by: ${cause.name}: ${cause.message}`;
+			cause = cause.cause;
+		} else {
+			result += `\nCaused by: ${typeof cause === "string" ? cause : JSON.stringify(cause)}`;
+			break;
+		}
+
+		depth++;
+	}
+
+	if (cause !== null && cause !== undefined && depth >= MAX_ERROR_CAUSE_DEPTH) {
+		result += "\nCaused by: [additional error causes truncated]";
+	}
+
+	return result;
+}
+
 export interface TriggerCronOptions {
 	scheduledTime?: Date;
 }
@@ -25,8 +66,6 @@ export async function triggerCronBinding(
 		.insert(tables.cronExecution)
 		.values({
 			projectCronBindingId: binding.id,
-			projectId: binding.projectId,
-			organizationId: project.organizationId,
 			bindingName: binding.bindingName,
 			cronExpression: binding.cronExpression,
 			deploymentHost,
@@ -98,7 +137,7 @@ export async function triggerCronBinding(
 		return updated;
 	} catch (err) {
 		const durationMs = Date.now() - startedAt;
-		const errorMessage = err instanceof Error ? err.message : String(err);
+		const errorMessage = formatErrorChain(err);
 		const [updated] = await db
 			.update(tables.cronExecution)
 			.set({
@@ -112,6 +151,9 @@ export async function triggerCronBinding(
 
 		logger.error("Cron execution error", {
 			bindingName: binding.bindingName,
+			handlerUrl: HANDLER_URL,
+			deploymentHost,
+			err: err instanceof Error ? err : new Error(String(err)),
 			error: errorMessage,
 		});
 

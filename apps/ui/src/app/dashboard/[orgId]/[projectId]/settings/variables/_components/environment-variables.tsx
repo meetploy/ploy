@@ -4,6 +4,7 @@ import { Trash2, Plus, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -57,6 +58,7 @@ export function EnvironmentVariablesSettings({
 	const [bulkPasteValue, setBulkPasteValue] = useState("");
 
 	const api = useApi();
+	const { capture } = useAnalytics();
 	const createVariableMutation = api.useMutation(
 		"post",
 		"/environment-variables/{projectId}",
@@ -245,6 +247,7 @@ export function EnvironmentVariablesSettings({
 
 				const updatedVariable = response.variable;
 				if (updatedVariable) {
+					capture("environment_variable_updated", { project_id: projectId });
 					setVariables(
 						variables.map((v) =>
 							v.id === editingVariable.id ? updatedVariable : v,
@@ -268,6 +271,10 @@ export function EnvironmentVariablesSettings({
 
 				const newVariable = response.variable;
 				if (newVariable) {
+					capture("environment_variable_created", {
+						project_id: projectId,
+						is_secret: newKind === "secret",
+					});
 					setVariables([...variables, newVariable]);
 					toast.success("Environment variable added successfully");
 				}
@@ -302,6 +309,7 @@ export function EnvironmentVariablesSettings({
 				},
 			});
 
+			capture("environment_variable_deleted", { project_id: projectId });
 			setVariables(variables.filter((v) => v.id !== variableId));
 			toast.success("Environment variable deleted successfully");
 		} catch (error) {

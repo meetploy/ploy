@@ -108,6 +108,18 @@ export class EmulatorServer {
 		this.projectDir = options.projectDir ?? process.cwd();
 	}
 
+	/**
+	 * The dev AI binding creds resolved for this project. Exposed so the
+	 * workspace orchestrator can forward them into the shared mock server's
+	 * sandbox manager, which it starts before this emulator resolves them.
+	 */
+	public getResolvedAiBinding(): { url?: string; token?: string } {
+		return {
+			url: this.resolvedEnvVars.PLOY_AI_URL,
+			token: this.resolvedEnvVars.PLOY_AI_TOKEN,
+		};
+	}
+
 	public async start(): Promise<void> {
 		logger.log("Starting Ploy emulator...");
 
@@ -169,6 +181,10 @@ export class EmulatorServer {
 					workerUrl,
 					port: dashboardPort,
 					dashboardEnabled: true,
+					sandboxAi: {
+						url: this.resolvedEnvVars.PLOY_AI_URL,
+						token: this.resolvedEnvVars.PLOY_AI_TOKEN,
+					},
 				});
 				logger.debug(
 					`Mock server started on port ${String(this.mockServer.port)}`,

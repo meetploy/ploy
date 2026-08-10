@@ -22,7 +22,7 @@ The fastest way to get started is with Docker Compose:
 
 ```bash
 # Clone the repository
-git clone https://github.com/theopenco/ploy.git
+git clone https://github.com/meetploy/ploy.git
 cd ploy
 
 # Copy environment variables
@@ -60,19 +60,19 @@ docker run -d \
   -e AUTH_SECRET=your-secret-key-here \
   -e GITHUB_CLIENT_ID=your-github-client-id \
   -e GITHUB_CLIENT_SECRET=your-github-client-secret \
-  ghcr.io/theopenco/ploy-unified:latest
+  ghcr.io/meetploy/ploy-unified:latest
 ```
 
-Note: Replace `latest` with a specific version from [releases](https://github.com/theopenco/ploy/releases).
+Note: Replace `latest` with a specific version from [releases](https://github.com/meetploy/ploy/releases).
 
 ### Using Docker Compose (Unified)
 
 ```bash
 # Download the compose file
-curl -O https://raw.githubusercontent.com/theopenco/ploy/main/infra/docker-compose.unified.yml
+curl -O https://raw.githubusercontent.com/meetploy/ploy/main/infra/docker-compose.unified.yml
 
 # Copy and configure environment
-curl -O https://raw.githubusercontent.com/theopenco/ploy/main/.env.example
+curl -O https://raw.githubusercontent.com/meetploy/ploy/main/.env.example
 cp .env.example .env
 # Edit .env with your configuration
 
@@ -86,7 +86,7 @@ This option runs each service in its own container, providing better scalability
 
 ```bash
 # Clone the repository
-git clone https://github.com/theopenco/ploy.git
+git clone https://github.com/meetploy/ploy.git
 cd ploy
 
 # Configure environment
@@ -197,7 +197,7 @@ openssl rand -hex 32
 Ploy supports two storage modes for project databases:
 
 - `basic` is the default. It keeps each project database as a local SQLite file
-  inside `DB_STORAGE_DIR` and uses the existing backup service for durability.
+  inside `DB_STORAGE_DIR`.
 - `turso-cloud` is opt-in. It provisions databases in Turso Cloud and uses
   Turso-managed replication and point-in-time restore.
 
@@ -217,7 +217,7 @@ Use this mode when:
 
 - you are running Ploy on a single machine
 - you want the fewest moving pieces
-- you are okay with local SQLite files plus the existing backup process
+- you are okay with local SQLite files and handling their durability yourself
 
 ### Turso Cloud Mode
 
@@ -483,7 +483,7 @@ To build Ploy from source:
 
 ```bash
 # Clone repository
-git clone https://github.com/theopenco/ploy.git
+git clone https://github.com/meetploy/ploy.git
 cd ploy
 
 # Install dependencies
@@ -551,7 +551,7 @@ Once Ploy is running:
 ## Support
 
 - **Documentation**: https://docs.meetploy.com
-- **GitHub Issues**: https://github.com/theopenco/ploy/issues
+- **GitHub Issues**: https://github.com/meetploy/ploy/issues
 - **Community**: Join our Discord or discussions
 
 Happy self-hosting! ✨

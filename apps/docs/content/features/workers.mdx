@@ -177,15 +177,10 @@ The client gets the response right away, but the promise passed to
 Workers can access environment variables for configuration:
 
 ```typescript title="src/index.ts"
-interface Env {
-	API_KEY: string;
-	DATABASE_URL: string;
-}
-
 export default {
 	async fetch(request, env) {
-		// Access environment variables
-		const apiKey = env.API_KEY;
+		// Access environment variables under env.vars
+		const apiKey = env.vars.API_KEY;
 
 		await fetch("https://api.example.com/data", {
 			headers: {
@@ -195,7 +190,7 @@ export default {
 
 		return new Response("OK");
 	},
-};
+} satisfies Ploy;
 ```
 
 <Callout type="info">

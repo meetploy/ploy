@@ -38,9 +38,13 @@ export function readPloyConfig(
 		);
 	}
 
-	if (raw.kind !== "dynamic" && raw.kind !== "worker") {
+	if (
+		raw.kind !== "nextjs" &&
+		raw.kind !== "dynamic" &&
+		raw.kind !== "worker"
+	) {
 		throw new Error(
-			`Invalid kind '${raw.kind}' in ${configPath ?? "ploy.yaml"}. Must be 'dynamic' or 'worker'`,
+			`Invalid kind '${raw.kind}' in ${configPath ?? "ploy.yaml"}. Must be 'nextjs', 'dynamic', or 'worker'`,
 		);
 	}
 

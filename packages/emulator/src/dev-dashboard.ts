@@ -9,7 +9,10 @@ import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
 import { startMockServer } from "./services/mock-server.js";
 import * as logger from "./utils/logger.js";
 import { ensureDataDir } from "./utils/paths.js";
-import { initializeDatabases } from "./utils/sqlite.js";
+import {
+	applyProjectDbMigrations,
+	initializeDatabases,
+} from "./utils/sqlite.js";
 
 export interface DevDashboardOptions {
 	/**
@@ -68,6 +71,18 @@ export async function startDevDashboard(
 	// Initialize SQLite databases
 	const dbManager = initializeDatabases(projectDir);
 	logger.debug("Initialized databases", verbose);
+
+	// Apply user-defined DB migrations so the dev database has the project's
+	// tables — matching the standalone worker emulator. Without this, projects
+	// that rely on migrations (rather than creating tables at runtime) would hit
+	// "no such table" errors against the dev database.
+	try {
+		applyProjectDbMigrations(projectDir, config, dbManager);
+		logger.debug("Applied DB migrations", verbose);
+	} catch (error) {
+		logger.error(`Failed to apply DB migrations: ${String(error)}`);
+		throw error;
+	}
 
 	// Start mock server with dashboard enabled
 	const mockServer = await startMockServer(dbManager, config, {

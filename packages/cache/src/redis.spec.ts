@@ -5,6 +5,7 @@ const redisMocks = vi.hoisted(() => ({
 	xadd: vi.fn(),
 	xdel: vi.fn(),
 	on: vi.fn(),
+	constructorOptions: [] as Record<string, unknown>[],
 }));
 
 vi.mock("ioredis", () => {
@@ -13,6 +14,10 @@ vi.mock("ioredis", () => {
 		public xadd = redisMocks.xadd;
 		public xdel = redisMocks.xdel;
 		public on = redisMocks.on;
+
+		public constructor(options: Record<string, unknown>) {
+			redisMocks.constructorOptions.push(options);
+		}
 	}
 
 	return {
@@ -39,13 +44,42 @@ async function importRedisModule() {
 describe("redis stream retention", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		redisMocks.constructorOptions.length = 0;
 		delete process.env.REDIS_DEAD_LETTER_STREAM_MAX_LENGTH;
+		delete process.env.REDIS_STREAM_MAX_LENGTH;
+		delete process.env.REDIS_STREAMS_HOST;
+		delete process.env.REDIS_STREAMS_PORT;
+		delete process.env.REDIS_STREAMS_PASSWORD;
+		delete process.env.REDIS_HOST;
+		delete process.env.REDIS_PORT;
+		delete process.env.REDIS_PASSWORD;
 		redisMocks.xack.mockResolvedValue(1);
 		redisMocks.xadd.mockResolvedValue("1-0");
 		redisMocks.xdel.mockResolvedValue(1);
 	});
 
-	it("publishes active stream entries without MAXLEN trimming", async () => {
+	it("connects streams client to the cache instance by default", async () => {
+		process.env.REDIS_HOST = "cache-host";
+		process.env.REDIS_PORT = "6400";
+		await importRedisModule();
+
+		const [cacheOptions, streamsOptions] = redisMocks.constructorOptions;
+		expect(cacheOptions).toMatchObject({ host: "cache-host", port: 6400 });
+		expect(streamsOptions).toMatchObject({ host: "cache-host", port: 6400 });
+	});
+
+	it("connects streams client to a dedicated instance when configured", async () => {
+		process.env.REDIS_HOST = "cache-host";
+		process.env.REDIS_STREAMS_HOST = "streams-host";
+		process.env.REDIS_STREAMS_PORT = "6401";
+		await importRedisModule();
+
+		const [cacheOptions, streamsOptions] = redisMocks.constructorOptions;
+		expect(cacheOptions).toMatchObject({ host: "cache-host" });
+		expect(streamsOptions).toMatchObject({ host: "streams-host", port: 6401 });
+	});
+
+	it("keeps active streams bounded with approximate MAXLEN", async () => {
 		const { BUILD_LOG_STREAM, publishLogEntry } = await importRedisModule();
 
 		await publishLogEntry({
@@ -58,6 +92,34 @@ describe("redis stream retention", () => {
 
 		expect(redisMocks.xadd).toHaveBeenCalledWith(
 			BUILD_LOG_STREAM,
+			"MAXLEN",
+			"~",
+			10000,
+			"*",
+			"data",
+			expect.any(String),
+		);
+	});
+
+	it("uses the configured active stream cap from env", async () => {
+		process.env.REDIS_STREAM_MAX_LENGTH = "500";
+		const { LIVE_LOG_STREAM, publishLiveLogEntry } = await importRedisModule();
+
+		await publishLiveLogEntry({
+			id: "log_1",
+			createdAt: "2026-03-16T00:00:00.000Z",
+			deploymentId: "dep_1",
+			requestUrl: "https://example.com",
+			level: "info",
+			message: { message: "hello" },
+			timestamp: "2026-03-16T00:00:00.000Z",
+		});
+
+		expect(redisMocks.xadd).toHaveBeenCalledWith(
+			LIVE_LOG_STREAM,
+			"MAXLEN",
+			"~",
+			500,
 			"*",
 			"data",
 			expect.any(String),
@@ -87,17 +149,21 @@ describe("redis stream retention", () => {
 		);
 	});
 
-	it("does not delete entries if Redis acknowledges fewer IDs than expected", async () => {
-		const { acknowledgeLogEntries } = await importRedisModule();
+	it("still deletes entries if Redis acknowledges fewer IDs than expected", async () => {
+		const { BUILD_LOG_STREAM, acknowledgeLogEntries } =
+			await importRedisModule();
 
 		redisMocks.xack.mockResolvedValueOnce(1);
 
-		await expect(acknowledgeLogEntries(["1-0", "2-0"])).rejects.toThrow(
-			"Acknowledged 1 of 2 Redis stream entries",
+		await acknowledgeLogEntries(["1-0", "2-0"]);
+
+		expect(redisMocks.xdel).toHaveBeenCalledWith(
+			BUILD_LOG_STREAM,
+			"1-0",
+			"2-0",
 		);
-		expect(redisMocks.xdel).not.toHaveBeenCalled();
-		expect(loggerMocks.error).toHaveBeenCalledWith(
-			"Failed to acknowledge all Redis stream entries",
+		expect(loggerMocks.warn).toHaveBeenCalledWith(
+			"Some Redis stream entries were already acknowledged",
 			expect.objectContaining({
 				expectedCount: 2,
 				acknowledgedCount: 1,

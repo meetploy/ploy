@@ -36,6 +36,11 @@ const config :Workerd.Config = (
       external = (
         http = ()
       )
+    ),
+    (name = "sandbox",
+      external = (
+        http = ()
+      )
     )
   ],
   sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ],
@@ -70,6 +75,7 @@ const worker :Workerd.Worker = (
     (name = "db", service = "db"),
     (name = "primary", service = "primary"),
     (name = "broker", service = "broker"),
+    (name = "sandbox", service = "sandbox"),
     (name = "tail", service = "log"),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",
@@ -88,7 +94,8 @@ const worker :Workerd.Worker = (
     (name = "REGION", fromEnvironment = "REGION"),
     (name = "DB_PRIMARY_REGION", fromEnvironment = "DB_PRIMARY_REGION"),
     (name = "DEPLOYMENT_CACHE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_TTL_MS"),
-    (name = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS")
+    (name = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS"),
+    (name = "PLOY_AI_TOKEN_SECRET", fromEnvironment = "PLOY_AI_TOKEN_SECRET")
   ],
   tails = ["log"]
 );
@@ -126,6 +133,7 @@ const outboundWorker :Workerd.Worker = (
     (name = "ai", service = "ai"),
     (name = "db", service = "db"),
     (name = "broker", service = "broker"),
+    (name = "sandbox", service = "sandbox"),
     (name = "internal", service = "internal"),
     (name = "internet", service = "internet")
   ]

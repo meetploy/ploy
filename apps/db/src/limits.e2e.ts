@@ -334,6 +334,31 @@ describe("db service statement limits", () => {
 			expect(await countRows(TIGHT_URL)).toBe(before);
 		});
 
+		test("applies the script caps to multi as well", async () => {
+			// The dashboard SQL console sends multi-statement scripts as `multi`.
+			const before = await countRows(TIGHT_URL);
+
+			const accepted = await post(TIGHT_URL, {
+				method: "multi",
+				query: "INSERT INTO items VALUES (NULL,'m1');SELECT 1;",
+			});
+			expect(accepted.status).toBe(200);
+			expect(await countRows(TIGHT_URL)).toBe(before + 1);
+
+			const rejected = await post(TIGHT_URL, {
+				method: "multi",
+				query: Array.from(
+					{ length: 7 },
+					(_, index) => `INSERT INTO items VALUES (NULL,'m${String(index)}');`,
+				).join(""),
+			});
+			expect(rejected.status).toBe(400);
+			expect(rejected.body.error).toMatch(
+				/SQL script of 7 statements exceeds DB_MAX_EXEC_STATEMENTS \(6\)/,
+			);
+			expect(await countRows(TIGHT_URL)).toBe(before + 1);
+		});
+
 		test("rejects an exec script over the script byte cap", async () => {
 			const { status, body } = await post(TIGHT_URL, {
 				method: "exec",

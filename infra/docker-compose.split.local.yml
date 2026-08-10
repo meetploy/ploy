@@ -42,6 +42,8 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       - UI_URL=${UI_URL:-http://localhost:3002}
       - API_URL=${API_URL:-http://localhost:4002}
+      - ADMIN_URL=${ADMIN_URL:-http://localhost:3006}
+      - ADMIN_EMAILS=${ADMIN_EMAILS}
       - ORIGIN_URLS=${ORIGIN_URLS:-http://localhost:3002,http://localhost:3003,http://localhost:4002}
       - COOKIE_DOMAIN=${COOKIE_DOMAIN:-localhost}
       - PASSKEY_RP_ID=${PASSKEY_RP_ID:-localhost}
@@ -52,6 +54,8 @@ services:
       - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+      - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
 
   # UI Service
   ui:
@@ -85,6 +89,37 @@ services:
       - DOCS_URL=${DOCS_URL:-http://localhost:3005}
       - POSTHOG_HOST=${POSTHOG_HOST}
       - POSTHOG_KEY=${POSTHOG_KEY}
+
+  # Admin Service (enterprise edition)
+  admin:
+    build:
+      context: ..
+      dockerfile: infra/split.dockerfile
+      target: admin
+    container_name: ploy-admin
+    restart: unless-stopped
+    ports:
+      - "${ADMIN_PORT:-3006}:80"
+    healthcheck:
+      # The runtime image ships neither wget nor curl, so probe with node. The
+      # root path always redirects to the sign-in page, hence /login.
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:80/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - ploy-network
+    environment:
+      - CI=${CI}
+      - API_URL=${API_URL:-http://localhost:4002}
+      - API_BACKEND_URL=${API_BACKEND_URL:-http://api:80}
+      - UI_URL=${UI_URL:-http://localhost:3002}
 
   # Docs Service
   docs:
@@ -159,6 +194,55 @@ services:
       - REDIS_PORT=${REDIS_PORT:-6379}
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       - DB_URL=${DB_URL:-http://db:80}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+
+  # Sandbox Control Plane
+  # Launches Docker containers via the host daemon (mounted socket), so it is
+  # NOT isolated from the host — run it only where that is acceptable.
+  sandbox:
+    build:
+      context: ..
+      dockerfile: infra/split.dockerfile
+      target: sandbox
+    container_name: ploy-sandbox
+    restart: unless-stopped
+    ports:
+      - "${SANDBOX_PORT:-4006}:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://localhost:80/",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - ploy-network
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Shared with the host daemon at the same path on both sides so the egress
+      # proxy's bind-mount of the proxy script resolves (service copies it here).
+      - /opt/ploy-sandbox:/opt/ploy-sandbox
+    environment:
+      - CI=${CI}
+      - NODE_ENV=production
+      - PORT=80
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+      - SANDBOX_AI_URL=${SANDBOX_AI_URL:-http://internal:80/ai}
+      - SANDBOX_EGRESS_SCRIPT=${SANDBOX_EGRESS_SCRIPT:-/opt/ploy-sandbox/egress-proxy.cjs}
+      # Pulled from the registry — local compose has no build step for the
+      # runtime image, and the in-container Dockerfile-build fallback can't fire
+      # (no repo in /app), so a bare tag would resolve to docker.io and 404.
+      - SANDBOX_DEFAULT_IMAGE=${SANDBOX_DEFAULT_IMAGE:-ghcr.io/meetploy/ploy-sandbox-runtime:latest}
 
   # Handler Service
   handler:
@@ -181,6 +265,8 @@ services:
       - INTERNAL_URL=${INTERNAL_URL:-http://internal:80}
       - DB_URL=${DB_URL:-http://db:80}
       - BROKER_URL=${BROKER_URL:-http://broker:80}
+      - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
       - DB_STORAGE_DIR=${DB_STORAGE_DIR:-/data/db-storage}
       - REGION=${REGION:-us-central1}
       - DB_PRIMARY_REGION=${DB_PRIMARY_REGION:-us-central1}
@@ -300,48 +386,6 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
-
-  # Backup Service
-  backup:
-    build:
-      context: ..
-      dockerfile: infra/split.dockerfile
-      target: backup
-    container_name: ploy-backup
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    volumes:
-      - db_storage:/data/db-storage
-      - litestream_configs:/tmp/litestream-configs
-    networks:
-      - ploy-network
-    environment:
-      - CI=${CI}
-      - NODE_ENV=production
-      - DB_STORAGE_MODE=${DB_STORAGE_MODE:-basic}
-      - DB_STORAGE_DIR=/data/db-storage
-      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
-      - LITESTREAM_CONFIG_DIR=/tmp/litestream-configs
-      - LITESTREAM_BINARY=litestream
-      - TURSO_ORGANIZATION=${TURSO_ORGANIZATION:-}
-      - TURSO_GROUP_NAME=${TURSO_GROUP_NAME:-default}
-      - TURSO_PRIMARY_LOCATION=${TURSO_PRIMARY_LOCATION:-}
-      - TURSO_DATABASE_PREFIX=${TURSO_DATABASE_PREFIX:-ploy}
-      - TURSO_API_TOKEN=${TURSO_API_TOKEN:-}
-      - TURSO_GROUP_AUTH_TOKEN=${TURSO_GROUP_AUTH_TOKEN:-}
-      - TURSO_API_URL=${TURSO_API_URL:-}
-      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID}
-      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY}
-      - S3_BACKUP_BUCKET=${S3_BACKUP_BUCKET}
-      - S3_ENDPOINT=${S3_ENDPOINT}
-      - S3_REGION=${S3_REGION}
 
   # PostgreSQL Database
   postgres:
@@ -481,8 +525,6 @@ volumes:
   redis_data:
     driver: local
   db_storage:
-    driver: local
-  litestream_configs:
     driver: local
   libsql_primary_data:
     driver: local

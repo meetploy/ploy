@@ -4,18 +4,14 @@ import { join } from "node:path";
 import { build, type BuildOptions, type Plugin } from "esbuild";
 
 import {
-	getWorkflowName,
-	getWorkflowRetries,
-	DEFAULT_RETRIES,
-	type PloyConfig,
-} from "@/config/ploy-config.js";
-import { AI_RUNTIME_CODE } from "@/runtime/ai-runtime.js";
-import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
-import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
-import { QUEUE_RUNTIME_CODE } from "@/runtime/queue-runtime.js";
-import { STATE_RUNTIME_CODE } from "@/runtime/state-runtime.js";
-import { TIMER_RUNTIME_CODE } from "@/runtime/timer-runtime.js";
-import { WORKFLOW_RUNTIME_CODE } from "@/runtime/workflow-runtime.js";
+	generateEnvInjectCode,
+	generateWorkerWrapperCode,
+	PLOY_ENV_INJECT_SPECIFIER,
+	PLOY_RUNTIME_MODULES,
+	PLOY_USER_WORKER_SPECIFIER,
+} from "@meetploy/tools/cli";
+
+import type { PloyConfig } from "@/config/ploy-config.js";
 
 /**
  * Node.js built-in modules that should be marked as external.
@@ -74,420 +70,29 @@ export interface BundlerOptions {
 	envVars?: Record<string, string>;
 }
 
-function generateWrapperCode(
-	config: PloyConfig,
-	mockServiceUrl: string,
-	envVars?: Record<string, string>,
-): string {
-	const imports: string[] = [];
-	const bindings: string[] = [];
-
-	if (config.db) {
-		imports.push('import { initializeDB } from "__ploy_db_runtime__";');
-		for (const [bindingName, dbName] of Object.entries(config.db)) {
-			bindings.push(
-				`  ${bindingName}: initializeDB("${dbName}", "${mockServiceUrl}/db"),`,
-			);
-		}
-	}
-
-	if (config.queue) {
-		imports.push('import { initializeQueue } from "__ploy_queue_runtime__";');
-		for (const [bindingName, queueName] of Object.entries(config.queue)) {
-			bindings.push(
-				`  ${bindingName}: initializeQueue("${queueName}", "${mockServiceUrl}"),`,
-			);
-		}
-	}
-
-	if (config.state) {
-		imports.push('import { initializeState } from "__ploy_state_runtime__";');
-		for (const [bindingName, stateName] of Object.entries(config.state)) {
-			bindings.push(
-				`  ${bindingName}: initializeState("${stateName}", "${mockServiceUrl}"),`,
-			);
-		}
-	}
-
-	if (config.fs) {
-		imports.push(
-			'import { initializeFileStorage } from "__ploy_fs_runtime__";',
-		);
-		for (const [bindingName, fsName] of Object.entries(config.fs)) {
-			bindings.push(
-				`  ${bindingName}: initializeFileStorage("${fsName}", "${mockServiceUrl}"),`,
-			);
-		}
-	}
-
-	if (config.workflow) {
-		imports.push(
-			'import { initializeWorkflow, createStepContext, executeWorkflow } from "__ploy_workflow_runtime__";',
-		);
-		for (const [bindingName, value] of Object.entries(config.workflow)) {
-			const workflowName = getWorkflowName(value);
-			bindings.push(
-				`  ${bindingName}: initializeWorkflow("${workflowName}", "${mockServiceUrl}"),`,
-			);
-		}
-	}
-
-	if (config.timer) {
-		imports.push('import { initializeTimer } from "__ploy_timer_runtime__";');
-		for (const [bindingName, timerName] of Object.entries(config.timer)) {
-			bindings.push(
-				`  ${bindingName}: initializeTimer("${timerName}", "${mockServiceUrl}"),`,
-			);
-		}
-	}
-
-	if (config.ai && envVars?.PLOY_AI_URL && envVars?.PLOY_AI_TOKEN) {
-		imports.push('import { initializeAI } from "__ploy_ai_runtime__";');
-		bindings.push(
-			`  AI: initializeAI(${JSON.stringify(envVars.PLOY_AI_URL)}, ${JSON.stringify(envVars.PLOY_AI_TOKEN)}),`,
-		);
-		bindings.push(`  PLOY_AI_URL: ${JSON.stringify(envVars.PLOY_AI_URL)},`);
-		bindings.push(`  PLOY_AI_TOKEN: ${JSON.stringify(envVars.PLOY_AI_TOKEN)},`);
-	}
-
-	imports.push('import userWorker from "__ploy_user_worker__";');
-
-	// Build workflow retries lookup map
-	let workflowRetriesMap = "{}";
-	if (config.workflow) {
-		const retriesEntries: string[] = [];
-		for (const [, value] of Object.entries(config.workflow)) {
-			const workflowName = getWorkflowName(value);
-			const retries = getWorkflowRetries(value);
-			if (retries !== undefined) {
-				retriesEntries.push(`"${workflowName}": ${retries}`);
-			}
-		}
-		workflowRetriesMap = `{${retriesEntries.join(", ")}}`;
-	}
-
-	const workflowHandlerCode = config.workflow
-		? `
-  // Handle workflow execution requests
-	if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
-    const workflowName = request.headers.get("X-Ploy-Workflow-Name");
-    const executionId = request.headers.get("X-Ploy-Execution-Id");
-
-    if (workflowName && executionId && userWorker.workflows && userWorker.workflows[workflowName]) {
-      const input = await request.json();
-      const __workflowRetries = ${workflowRetriesMap};
-      const defaultRetries = __workflowRetries[workflowName] ?? ${DEFAULT_RETRIES};
-      const workflowEntry = userWorker.workflows[workflowName];
-      const workflowFn = workflowEntry?.handler;
-      const onErrorFn = typeof workflowEntry?.onError === "function"
-        ? workflowEntry.onError
-        : undefined;
-      if (typeof workflowFn !== "function") {
-        return new Response(JSON.stringify({ success: false, error: "Invalid workflow definition for: " + workflowName + ". Expected { handler: Function, onError?: Function }." }), {
-          status: 400,
-          headers: { "Content-Type": "application/json" }
-        });
-      }
-      try {
-        await executeWorkflow(
-          executionId,
-          workflowFn,
-          input,
-          injectedEnv,
-          "${mockServiceUrl}",
-          defaultRetries,
-          onErrorFn
-        );
-        return new Response(JSON.stringify({ success: true }), {
-          headers: { "Content-Type": "application/json" }
-        });
-      } catch (error) {
-        return new Response(JSON.stringify({ success: false, error: String(error) }), {
-          status: 500,
-          headers: { "Content-Type": "application/json" }
-        });
-      }
-    }
-  }`
-		: "";
-
-	const cronHandlerCode = config.cron
-		? `
-  // Handle cron trigger delivery
-  if (request.headers.get("X-Ploy-Cron-Trigger") === "true") {
-    const cronExpression = request.headers.get("X-Ploy-Cron-Expression");
-    const scheduledTime = parseInt(request.headers.get("X-Ploy-Cron-Scheduled-Time") || String(Date.now()), 10);
-
-    if (cronExpression && userWorker.scheduled) {
-      let noRetryFlag = false;
-      const event = {
-        cron: cronExpression,
-        scheduledTime,
-        noRetry() { noRetryFlag = true; }
-      };
-      try {
-        await userWorker.scheduled(event, injectedEnv, ctx);
-        return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
-          headers: { "Content-Type": "application/json" }
-        });
-      } catch (error) {
-        return new Response(JSON.stringify({ success: false, error: String(error) }), {
-          status: 500,
-          headers: { "Content-Type": "application/json" }
-        });
-      }
-    }
-
-    return new Response(JSON.stringify({ success: false, error: "No scheduled handler defined" }), {
-      status: 404,
-      headers: { "Content-Type": "application/json" }
-    });
-  }`
-		: "";
-
-	const timerHandlerCode = config.timer
-		? `
-  // Handle timer fire delivery
-  if (request.headers.get("X-Ploy-Timer-Fire") === "true") {
-    const timerId = request.headers.get("X-Ploy-Timer-Id");
-    const timerName = request.headers.get("X-Ploy-Timer-Name");
-    const timerTime = request.headers.get("X-Ploy-Timer-Time");
-    if (timerId && userWorker.timer) {
-      const body = await request.json().catch(() => ({}));
-      try {
-        await userWorker.timer({
-          id: timerId,
-          scheduledTime: parseInt(timerTime || "0", 10),
-          payload: body.payload,
-          intervalMs: body.intervalMs
-        }, injectedEnv, ctx);
-        return new Response(JSON.stringify({ success: true }), {
-          headers: { "Content-Type": "application/json" }
-        });
-      } catch (error) {
-        return new Response(JSON.stringify({ success: false, error: String(error) }), {
-          status: 500,
-          headers: { "Content-Type": "application/json" }
-        });
-      }
-    }
-  }`
-		: "";
-
-	const queueHandlerCode = config.queue
-		? `
-  // Handle queue message delivery
-  if (request.headers.get("X-Ploy-Queue-Delivery") === "true") {
-    const queueName = request.headers.get("X-Ploy-Queue-Name");
-    const messageId = request.headers.get("X-Ploy-Message-Id");
-    const deliveryId = request.headers.get("X-Ploy-Delivery-Id");
-    const attempt = parseInt(request.headers.get("X-Ploy-Message-Attempt") || "1", 10);
-
-    if (queueName && messageId && userWorker.message) {
-      const payload = await request.json();
-      try {
-        await userWorker.message({
-          id: messageId,
-          queueName,
-          payload,
-          attempt,
-          timestamp: Date.now()
-        }, injectedEnv, ctx);
-        return new Response(JSON.stringify({ success: true }), {
-          headers: { "Content-Type": "application/json" }
-        });
-      } catch (error) {
-        return new Response(JSON.stringify({ success: false, error: String(error) }), {
-          status: 500,
-          headers: { "Content-Type": "application/json" }
-        });
-      }
-    }
-  }`
-		: "";
-
-	// Generate env.vars object from resolved env vars
-	const envVarsEntries =
-		envVars && Object.keys(envVars).length > 0
-			? Object.entries(envVars)
-					.map(
-						([key, value]) =>
-							`    ${JSON.stringify(key)}: ${JSON.stringify(value)}`,
-					)
-					.join(",\n")
-			: "";
-	const envVarsCode = envVarsEntries
-		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };`
-		: "";
-
-	// Import env-inject module before user code so that module-scope
-	// process.env.* reads see the injected values. ESM evaluates imports
-	// depth-first, so importing env-inject before the user module
-	// guarantees it runs first.
-	const envInjectImport = envVarsEntries ? 'import "__ploy_env_inject__";' : "";
-
-	// Split imports: runtime imports first, then env inject, then user worker import last
-	const runtimeImports = imports.filter(
-		(i) => !i.includes("__ploy_user_worker__"),
+function createRuntimePlugin(envVars?: Record<string, string>): Plugin {
+	// Match any of the Ploy runtime virtual specifiers, plus the env-inject one.
+	const runtimeSpecifiers = Object.keys(PLOY_RUNTIME_MODULES);
+	const allSpecifiers = [...runtimeSpecifiers, PLOY_ENV_INJECT_SPECIFIER];
+	const filter = new RegExp(
+		`^(${allSpecifiers.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`,
 	);
-	const userImport = 'import userWorker from "__ploy_user_worker__";';
 
-	return `${runtimeImports.join("\n")}
-${envInjectImport}
-${userImport}
-
-const ployBindings = {
-${bindings.join("\n")}
-};
-
-export default {
-  async fetch(request, env, ctx) {
-    const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
-    ${cronHandlerCode}
-    ${timerHandlerCode}
-    ${workflowHandlerCode}
-    ${queueHandlerCode}
-
-    if (userWorker.fetch) {
-      return userWorker.fetch(request, injectedEnv, ctx);
-    }
-
-    return new Response("Worker has no fetch handler", { status: 500 });
-  },
-
-  async scheduled(event, env, ctx) {
-    if (userWorker.scheduled) {
-      const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
-      return userWorker.scheduled(event, injectedEnv, ctx);
-    }
-  }
-};
-`;
-}
-
-function createRuntimePlugin(
-	_config: PloyConfig,
-	envVars?: Record<string, string>,
-): Plugin {
 	return {
 		name: "ploy-runtime",
 		setup(build) {
-			// Resolve runtime modules to virtual namespace
-			build.onResolve({ filter: /^__ploy_env_inject__$/ }, () => ({
-				path: "__ploy_env_inject__",
+			build.onResolve({ filter }, (args) => ({
+				path: args.path,
 				namespace: "ploy-runtime",
-				sideEffects: true,
+				sideEffects: args.path === PLOY_ENV_INJECT_SPECIFIER,
 			}));
 
-			build.onResolve({ filter: /^__ploy_db_runtime__$/ }, () => ({
-				path: "__ploy_db_runtime__",
-				namespace: "ploy-runtime",
-			}));
-
-			build.onResolve({ filter: /^__ploy_queue_runtime__$/ }, () => ({
-				path: "__ploy_queue_runtime__",
-				namespace: "ploy-runtime",
-			}));
-
-			build.onResolve({ filter: /^__ploy_state_runtime__$/ }, () => ({
-				path: "__ploy_state_runtime__",
-				namespace: "ploy-runtime",
-			}));
-
-			build.onResolve({ filter: /^__ploy_fs_runtime__$/ }, () => ({
-				path: "__ploy_fs_runtime__",
-				namespace: "ploy-runtime",
-			}));
-
-			build.onResolve({ filter: /^__ploy_workflow_runtime__$/ }, () => ({
-				path: "__ploy_workflow_runtime__",
-				namespace: "ploy-runtime",
-			}));
-
-			build.onResolve({ filter: /^__ploy_timer_runtime__$/ }, () => ({
-				path: "__ploy_timer_runtime__",
-				namespace: "ploy-runtime",
-			}));
-
-			build.onResolve({ filter: /^__ploy_ai_runtime__$/ }, () => ({
-				path: "__ploy_ai_runtime__",
-				namespace: "ploy-runtime",
-			}));
-
-			// Load runtime code from strings
-			build.onLoad(
-				{ filter: /^__ploy_db_runtime__$/, namespace: "ploy-runtime" },
-				() => ({
-					contents: DB_RUNTIME_CODE,
-					loader: "ts",
-				}),
-			);
-
-			build.onLoad(
-				{ filter: /^__ploy_queue_runtime__$/, namespace: "ploy-runtime" },
-				() => ({
-					contents: QUEUE_RUNTIME_CODE,
-					loader: "ts",
-				}),
-			);
-
-			build.onLoad(
-				{ filter: /^__ploy_state_runtime__$/, namespace: "ploy-runtime" },
-				() => ({
-					contents: STATE_RUNTIME_CODE,
-					loader: "ts",
-				}),
-			);
-
-			build.onLoad(
-				{ filter: /^__ploy_fs_runtime__$/, namespace: "ploy-runtime" },
-				() => ({
-					contents: FS_RUNTIME_CODE,
-					loader: "ts",
-				}),
-			);
-
-			build.onLoad(
-				{ filter: /^__ploy_workflow_runtime__$/, namespace: "ploy-runtime" },
-				() => ({
-					contents: WORKFLOW_RUNTIME_CODE,
-					loader: "ts",
-				}),
-			);
-
-			build.onLoad(
-				{ filter: /^__ploy_timer_runtime__$/, namespace: "ploy-runtime" },
-				() => ({
-					contents: TIMER_RUNTIME_CODE,
-					loader: "ts",
-				}),
-			);
-
-			build.onLoad(
-				{ filter: /^__ploy_ai_runtime__$/, namespace: "ploy-runtime" },
-				() => ({
-					contents: AI_RUNTIME_CODE,
-					loader: "ts",
-				}),
-			);
-
-			// Load env-inject module that sets process.env before user code
-			build.onLoad(
-				{ filter: /^__ploy_env_inject__$/, namespace: "ploy-runtime" },
-				() => {
-					const entries = Object.entries(envVars ?? {});
-					if (entries.length === 0) {
-						return { contents: "", loader: "js" };
-					}
-					const code = `if (typeof process !== "undefined" && process.env) {\n${entries
-						.map(
-							([key, value]) =>
-								`  process.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
-						)
-						.join("\n")}\n}`;
-					return { contents: code, loader: "js" };
-				},
-			);
+			build.onLoad({ filter, namespace: "ploy-runtime" }, (args) => {
+				if (args.path === PLOY_ENV_INJECT_SPECIFIER) {
+					return { contents: generateEnvInjectCode(envVars), loader: "js" };
+				}
+				return { contents: PLOY_RUNTIME_MODULES[args.path], loader: "ts" };
+			});
 		},
 	};
 }
@@ -496,7 +101,11 @@ export async function bundleWorker(options: BundlerOptions): Promise<string> {
 	const { projectDir, tempDir, entryPoint, config, mockServiceUrl, envVars } =
 		options;
 
-	const wrapperCode = generateWrapperCode(config, mockServiceUrl, envVars);
+	const wrapperCode = generateWorkerWrapperCode(
+		config,
+		mockServiceUrl,
+		envVars,
+	);
 	const wrapperPath = join(tempDir, "wrapper.ts");
 	writeFileSync(wrapperPath, wrapperCode);
 
@@ -520,9 +129,9 @@ export async function bundleWorker(options: BundlerOptions): Promise<string> {
 			...NODE_BUILTINS,
 		],
 		alias: {
-			__ploy_user_worker__: entryPoint,
+			[PLOY_USER_WORKER_SPECIFIER]: entryPoint,
 		},
-		plugins: [createRuntimePlugin(config, envVars)],
+		plugins: [createRuntimePlugin(envVars)],
 		absWorkingDir: projectDir,
 		logLevel: "warning",
 	};

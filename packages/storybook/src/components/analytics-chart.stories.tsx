@@ -50,7 +50,7 @@ export const Visitors: Story = {
 	args: {
 		title: "Unique Visitors Over Time",
 		data: visitorsData,
-		color: "oklch(var(--color-chart-2))",
+		color: "var(--color-chart-2)",
 	},
 };
 
@@ -58,7 +58,7 @@ export const Errors: Story = {
 	args: {
 		title: "Errors Over Time",
 		data: errorsData,
-		color: "oklch(var(--color-chart-5))",
+		color: "var(--color-chart-5)",
 	},
 };
 
@@ -81,7 +81,7 @@ export const CustomFormatters: Story = {
 	args: {
 		title: "Bandwidth Over Time",
 		data: generateSampleData(24, 1024 * 1024 * 100), // ~100MB base
-		color: "oklch(var(--color-chart-4))",
+		color: "var(--color-chart-4)",
 		formatValue: (v: number) => {
 			if (v >= 1024 * 1024 * 1024) {
 				return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
@@ -103,22 +103,22 @@ export const MultipleCharts: Story = {
 			<AnalyticsChart
 				title="Requests Over Time"
 				data={requestsData}
-				color="oklch(var(--color-chart-1))"
+				color="var(--color-chart-1)"
 			/>
 			<AnalyticsChart
 				title="Unique Visitors Over Time"
 				data={visitorsData}
-				color="oklch(var(--color-chart-2))"
+				color="var(--color-chart-2)"
 			/>
 			<AnalyticsChart
 				title="Pageviews Over Time"
 				data={generateSampleData(24, 350)}
-				color="oklch(var(--color-chart-3))"
+				color="var(--color-chart-3)"
 			/>
 			<AnalyticsChart
 				title="Errors Over Time"
 				data={errorsData}
-				color="oklch(var(--color-chart-5))"
+				color="var(--color-chart-5)"
 			/>
 		</div>
 	),

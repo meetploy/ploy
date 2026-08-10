@@ -9,10 +9,13 @@ import {
 	loadModulesFromFiles,
 	MIME_TYPES,
 } from "@/load.js";
-import { createToken } from "@/token.js";
+import { createSandboxToken, createToken } from "@/token.js";
+import { userWorkerId } from "@/worker-id.js";
 
 import {
+	buildRedirectUrl,
 	DB_RUNTIME_CODE_PRODUCTION,
+	SANDBOX_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 } from "@meetploy/shared";
 
@@ -21,7 +24,9 @@ import type {
 	DatabaseBinding,
 	FsBinding,
 	QueueBinding,
+	CacheBinding,
 	ResolvedDeployment,
+	SandboxBinding,
 	StateBinding,
 	WorkflowBinding,
 } from "@/api.js";
@@ -439,7 +444,10 @@ export async function fetchWithRetry(url, options, maxRetries) {
 	throw createServiceUnavailableError("broker", lastError);
 }`;
 
-// State runtime code - provides get/set/delete/update via broker (durable KV, no TTL)
+// State runtime code - Cloudflare KV-compatible durable store via broker.
+// Mirrors the documented/emulator API (packages/shared/src/state-runtime.ts):
+// get/getWithMetadata/put/set/delete/list/update with metadata, expiration,
+// and binary encoding.
 const STATE_RUNTIME_CODE = `
 import { fetchWithRetry } from "./broker-retry.js";
 
@@ -477,21 +485,233 @@ async function requestState(action, serviceUrl, payload) {
 	return response;
 }
 
+function createStreamFromArrayBuffer(buffer) {
+	return new ReadableStream({
+		start(controller) {
+			controller.enqueue(new Uint8Array(buffer));
+			controller.close();
+		},
+	});
+}
+
+function base64Encode(bytes) {
+	let binary = "";
+	for (let index = 0; index < bytes.length; index += 0x8000) {
+		binary += String.fromCharCode.apply(null, bytes.subarray(index, index + 0x8000));
+	}
+	return btoa(binary);
+}
+
+function base64Decode(value) {
+	const binary = atob(value);
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index++) {
+		bytes[index] = binary.charCodeAt(index);
+	}
+	return bytes;
+}
+
+async function encodeStateValue(value) {
+	if (typeof value === "string") {
+		return { value, encoding: "text" };
+	}
+
+	if (value instanceof ArrayBuffer) {
+		return { value: base64Encode(new Uint8Array(value)), encoding: "base64" };
+	}
+
+	if (ArrayBuffer.isView(value)) {
+		return {
+			value: base64Encode(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)),
+			encoding: "base64",
+		};
+	}
+
+	const reader = value.getReader();
+	const chunks = [];
+	let totalLength = 0;
+
+	while (true) {
+		const result = await reader.read();
+		if (result.done) {
+			break;
+		}
+
+		const chunk = result.value instanceof Uint8Array ? result.value : new Uint8Array(result.value);
+		chunks.push(chunk);
+		totalLength += chunk.byteLength;
+	}
+
+	const merged = new Uint8Array(totalLength);
+	let offset = 0;
+	for (const chunk of chunks) {
+		merged.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+
+	return { value: base64Encode(merged), encoding: "base64" };
+}
+
+function decodeStateValue(storedValue, encoding, type) {
+	if (storedValue === null) {
+		return null;
+	}
+
+	const bytes = encoding === "base64" ? base64Decode(storedValue) : new TextEncoder().encode(storedValue);
+
+	if (type === "arrayBuffer") {
+		return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+	}
+
+	if (type === "stream") {
+		return createStreamFromArrayBuffer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+	}
+
+	const text = encoding === "base64" ? new TextDecoder().decode(bytes) : storedValue;
+	if (type === "json") {
+		return JSON.parse(text);
+	}
+
+	return text;
+}
+
+function resolveExpiration(options) {
+	if (!options) {
+		return null;
+	}
+
+	if (options.expiration !== undefined && options.expirationTtl !== undefined) {
+		throw new Error("KV put failed: specify either expiration or expirationTtl, not both");
+	}
+
+	if (options.expiration !== undefined) {
+		return options.expiration;
+	}
+
+	if (options.expirationTtl !== undefined) {
+		return Math.floor(Date.now() / 1000) + options.expirationTtl;
+	}
+
+	return null;
+}
+
+function resolveGetType(options) {
+	if (!options) {
+		return "text";
+	}
+
+	if (typeof options === "string") {
+		return options;
+	}
+
+	return options.type ?? "text";
+}
+
 export function initializeState(stateId, stateName, organizationId, serviceUrl) {
+	const base = { stateId, stateName, organizationId };
+
+	return {
+		async get(keyOrKeys, options) {
+			const type = resolveGetType(options);
+			if (Array.isArray(keyOrKeys)) {
+				const entries = await Promise.all(
+					keyOrKeys.map(async (key) => {
+						const value = await this.get(key, type);
+						return [key, value];
+					}),
+				);
+				return new Map(entries);
+			}
+
+			const response = await requestState("get", serviceUrl, { ...base, key: keyOrKeys });
+			const result = await response.json();
+			return decodeStateValue(result.value ?? null, result.encoding ?? "text", type);
+		},
+
+		async getWithMetadata(key, options) {
+			const type = resolveGetType(options);
+			const response = await requestState("get-with-metadata", serviceUrl, { ...base, key });
+			const result = await response.json();
+			return {
+				value: decodeStateValue(result.value ?? null, result.encoding ?? "text", type),
+				metadata: result.metadata ?? null,
+			};
+		},
+
+		async put(key, value, options) {
+			const encoded = await encodeStateValue(value);
+			await requestState("set", serviceUrl, {
+				...base,
+				key,
+				value: encoded.value,
+				encoding: encoded.encoding,
+				metadata: options?.metadata ?? null,
+				expiration: resolveExpiration(options),
+			});
+		},
+
+		async set(key, value) {
+			await this.put(key, value);
+		},
+
+		async delete(key) {
+			await requestState("delete", serviceUrl, { ...base, key });
+		},
+
+		async list(options) {
+			const response = await requestState("list", serviceUrl, {
+				...base,
+				prefix: options?.prefix,
+				limit: options?.limit,
+				cursor: options?.cursor,
+			});
+			const result = await response.json();
+			return {
+				keys: result.keys,
+				list_complete: result.list_complete,
+				cursor: result.cursor || undefined,
+			};
+		},
+
+		async update(key, update) {
+			await requestState("update", serviceUrl, { ...base, key, update });
+		},
+	};
+}`;
+
+// Cache runtime code - Redis-backed ephemeral key-value store via broker.
+// Mirrors the documented/emulator API (packages/shared/src/cache-runtime.ts):
+// get/set with optional TTL (seconds).
+const CACHE_RUNTIME_CODE = `
+import { fetchWithRetry } from "./broker-retry.js";
+
+export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) {
+	const base = { cacheId, cacheName, organizationId };
+
 	return {
 		async get(key) {
-			const response = await requestState("get", serviceUrl, { stateId, stateName, organizationId, key });
+			const response = await fetchWithRetry(serviceUrl + "cache/get", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ ...base, key }),
+			}, 3);
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("Cache get failed (status " + response.status + "): " + errorText);
+			}
 			const result = await response.json();
 			return result.value ?? null;
 		},
-		async set(key, value) {
-			await requestState("set", serviceUrl, { stateId, stateName, organizationId, key, value });
-		},
-		async delete(key) {
-			await requestState("delete", serviceUrl, { stateId, stateName, organizationId, key });
-		},
-		async update(key, update) {
-			await requestState("update", serviceUrl, { stateId, stateName, organizationId, key, update });
+		async set(key, value, options) {
+			const response = await fetchWithRetry(serviceUrl + "cache/set", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ ...base, key, value, ttl: options?.ttl ?? null }),
+			}, 3);
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("Cache set failed (status " + response.status + "): " + errorText);
+			}
 		},
 	};
 }`;
@@ -755,7 +975,9 @@ export function initializeAI(baseUrl, token) {
 `;
 
 // Worker console override - prefixes all worker output with [__worker__] so it is visually
-// distinct from handler/loader infrastructure logs in the same raw log stream.
+// distinct from handler/loader infrastructure logs in the same raw log stream. The prefix
+// is stripped by tail.ts before logs are persisted, and replaced with `source: "worker"`
+// metadata on the stored log entry, so it is never user-visible in the dashboard.
 //
 // Two interception points are needed:
 //   1. console.* methods  — the common case
@@ -1229,7 +1451,7 @@ async function tryServeDynamicAsset(
 	return null;
 }
 
-interface WrapperConfig {
+export interface WrapperConfig {
 	workerKey: string;
 	projectId: string;
 	deploymentId: string;
@@ -1237,10 +1459,12 @@ interface WrapperConfig {
 	hasAI: boolean;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
+	cacheBindings: CacheBinding[];
 	stateBindings: StateBinding[];
 	fsBindings: FsBinding[];
 	workflowBindings: WorkflowBinding[];
 	timerBindings: TimerBinding[];
+	sandboxBindings: SandboxBinding[];
 	authBinding?: {
 		databaseId: string;
 		jwtSecret: string;
@@ -1255,7 +1479,7 @@ interface WrapperConfig {
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
 
-function generateWrapperCode(config: WrapperConfig): string {
+export function generateWrapperCode(config: WrapperConfig): string {
 	const imports: string[] = [];
 	const initializations: string[] = [];
 	const envInjections: string[] = [];
@@ -1289,6 +1513,21 @@ function generateWrapperCode(config: WrapperConfig): string {
 			);
 			envInjections.push(
 				`env.${b.bindingName} = __PLOY_QUEUE_${b.bindingName};`,
+			);
+		}
+	}
+
+	// Cache bindings
+	if (config.cacheBindings.length > 0) {
+		imports.push(
+			'import { initializeCache } from "./__ploy_runtime/cache-runtime.js";',
+		);
+		for (const b of config.cacheBindings) {
+			initializations.push(
+				`const __PLOY_CACHE_${b.bindingName} = initializeCache("${b.cacheId}", "${b.cacheName}", "${config.organizationId}", "http://broker/");`,
+			);
+			envInjections.push(
+				`env.${b.bindingName} = __PLOY_CACHE_${b.bindingName};`,
 			);
 		}
 	}
@@ -1385,10 +1624,38 @@ function generateWrapperCode(config: WrapperConfig): string {
 		);
 	}
 
+	// Sandbox namespace bindings: env.<binding>.get(id) returns a client that
+	// calls http://sandbox/ via globalOutbound, carrying the scope below.
+	if (config.sandboxBindings.length > 0) {
+		imports.push(
+			'import { initializeSandbox } from "./__ploy_runtime/sandbox-runtime.js";',
+		);
+		const scopeLiteral = JSON.stringify({
+			organizationId: config.organizationId,
+			projectId: config.projectId,
+			deploymentId: config.deploymentId,
+		});
+		for (const b of config.sandboxBindings) {
+			envInjections.push(
+				`env.${b.bindingName} = initializeSandbox(${JSON.stringify(
+					b.bindingName,
+				)}, "http://sandbox/", ${scopeLiteral}, env.PLOY_SANDBOX_TOKEN);`,
+			);
+		}
+	}
+
 	// Determine which module has queue/workflow handlers
 	// For Next.js apps with a separate handlers.js, use that; otherwise use the main worker module
 	const handlerSource = config.handlersKey
 		? "ployHandlers"
+		: "userWorkerModule";
+
+	// The scheduled handler may live on either module: handlers.js for Next.js
+	// apps, or the worker module itself. Prefer handlers.js, fall back to the
+	// worker module so combos that export `scheduled` from their worker entry
+	// still receive cron triggers.
+	const scheduledSource = config.handlersKey
+		? '(ployHandlers && typeof ployHandlers.scheduled === "function" ? ployHandlers : userWorkerModule)'
 		: "userWorkerModule";
 
 	// Build queue message delivery handler if there are queue bindings
@@ -1615,31 +1882,44 @@ export default {
 		${workflowExecutionHandler}
 		${timerFireHandler}
 
-		// Handle internal cron trigger delivery requests
-		if (request.headers.get("X-Ploy-Cron-Trigger") === "true" && ${handlerSource}.scheduled) {
+		// Handle internal cron trigger delivery requests. These must never fall
+		// through to the user fetch handler — a framework fetch (e.g. Next.js)
+		// would render an HTML page instead of running the scheduled handler.
+		if (request.headers.get("X-Ploy-Cron-Trigger") === "true") {
+			const cronHandlerModule = ${scheduledSource};
+			if (!cronHandlerModule || typeof cronHandlerModule.scheduled !== "function") {
+				return new Response(JSON.stringify({ success: false, error: "No scheduled handler found in this deployment. Export a scheduled(event, env, ctx) handler to process cron triggers." }), {
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
 			const cronExpression = request.headers.get("X-Ploy-Cron-Expression");
+			if (!cronExpression) {
+				return new Response(JSON.stringify({ success: false, error: "Missing X-Ploy-Cron-Expression header" }), {
+					status: 400,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
 			const scheduledTime = parseInt(request.headers.get("X-Ploy-Cron-Scheduled-Time") || String(Date.now()), 10);
-			if (cronExpression) {
-				let noRetryFlag = false;
-				const event = {
-					cron: cronExpression,
-					scheduledTime,
-					noRetry() { noRetryFlag = true; }
-				};
-				try {
-					await ${handlerSource}.scheduled(event, env, ctx);
-					return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
-						headers: { "Content-Type": "application/json" },
-					});
-				} catch (error) {
-					if (isServiceUnavailableError(error)) {
-						return createServiceUnavailableResponse(error, request);
-					}
-					return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
-						status: 500,
-						headers: { "Content-Type": "application/json" },
-					});
+			let noRetryFlag = false;
+			const event = {
+				cron: cronExpression,
+				scheduledTime,
+				noRetry() { noRetryFlag = true; }
+			};
+			try {
+				await cronHandlerModule.scheduled(event, env, ctx);
+				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
+					headers: { "Content-Type": "application/json" },
+				});
+			} catch (error) {
+				if (isServiceUnavailableError(error)) {
+					return createServiceUnavailableResponse(error, request);
 				}
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				});
 			}
 		}
 
@@ -1683,6 +1963,26 @@ export default {
 			return new Response("Not Found", { status: 404 });
 		}
 
+		// Skew protection: pin this request to a specific deployment when the
+		// client supplies one via the `?dpl=` query param or `x-deployment-id`
+		// header. Framework-managed requests (e.g. Next.js chunk/RSC fetches) carry
+		// this so they resolve to the deployment that served the page. Internal
+		// asset fetches from a pinned dynamic worker carry `X-Ploy-Asset-Fetch`
+		// (the worker's own deployment id), which must pin too so those assets come
+		// from that same deployment rather than the latest.
+		//
+		// The pin is user-controlled, so it is bounded to a deployment-id shape
+		// (short alphanumeric id) before use; malformed pins are ignored.
+		const rawPin =
+			url.searchParams.get("dpl") ||
+			event.headers.get("x-deployment-id") ||
+			event.headers.get("X-Ploy-Asset-Fetch") ||
+			undefined;
+		const pin =
+			rawPin && /^[A-Za-z0-9_-]{1,64}$/.test(rawPin) ? rawPin : undefined;
+		// Pinned and unpinned traffic to the same host use distinct cache keys.
+		const cacheKey = pin ? `${host}:${pin}` : host;
+
 		let deployment: ResolvedDeployment | null;
 		const staleIfErrorMs = env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS
 			? Number(env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS)
@@ -1699,11 +1999,15 @@ export default {
 				: 30000;
 
 			const cached = await env.memoryCache.read<CachedDeployment>(
-				`deployment:${host}`,
+				`deployment:${cacheKey}`,
 				async () => {
-					const resolved = await resolveDeployment(host, env.internal);
+					const resolved = await resolveDeployment(host, env.internal, pin);
 					const isNegative = resolved === null;
-					const ttl = isNegative ? negativeTtlMs : positiveTtlMs;
+					// Never retain a negative result for a user-supplied pin: a stream
+					// of random valid-shaped pins would otherwise fill the cache and
+					// evict hot unpinned host entries. A 0ms TTL is pruned on the next
+					// cache write and is never served.
+					const ttl = isNegative ? (pin ? 0 : negativeTtlMs) : positiveTtlMs;
 					return {
 						value: { deployment: resolved },
 						expiration: Date.now() + ttl,
@@ -1711,9 +2015,15 @@ export default {
 				},
 			);
 			deployment = cached.deployment;
-			setDeploymentFallback(host, deployment, staleIfErrorMs);
+			// Only unpinned resolutions seed the bounded stale-if-error fallback map;
+			// pinned keys are user-controlled and must not accumulate there.
+			if (!pin) {
+				setDeploymentFallback(host, deployment, staleIfErrorMs);
+			}
 		} catch (error) {
-			const fallback = getDeploymentFallback(host);
+			const fallback = pin
+				? { hit: false as const, deployment: null }
+				: getDeploymentFallback(host);
 			if (fallback.hit) {
 				// eslint-disable-next-line no-console
 				console.warn("[handler] Serving stale deployment fallback", {
@@ -1740,9 +2050,31 @@ export default {
 			return new Response("Deployment not found", { status: 404 });
 		}
 
+		// A redirecting custom domain (e.g. www -> apex) serves nothing: answer
+		// before any auth proxying, region forwarding or asset lookup.
+		if (deployment.redirect) {
+			return new Response(null, {
+				status: deployment.redirect.statusCode,
+				headers: {
+					// `url.pathname` rather than the decoded `pathname`: the Location
+					// header must stay percent-encoded.
+					Location: buildRedirectUrl(
+						deployment.redirect.url,
+						url.pathname,
+						url.search,
+					),
+				},
+			});
+		}
+
 		const { projectId, deploymentId, projectKind, environmentVariables, ai } =
 			deployment;
-		const id = `d-${projectId}-${deploymentId}`;
+
+		if (!deploymentId || !projectKind) {
+			return new Response("Deployment not found", { status: 404 });
+		}
+
+		const id = userWorkerId(projectId, deploymentId);
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
 
 		const response = await (async (): Promise<Response> => {
@@ -1801,24 +2133,30 @@ export default {
 			// Check if this deployment uses bindings
 			const databaseBindings = deployment.databaseBindings ?? [];
 			const queueBindings = deployment.queueBindings ?? [];
+			const cacheBindings = deployment.cacheBindings ?? [];
 			const stateBindings = deployment.stateBindings ?? [];
 			const fsBindings = deployment.fsBindings ?? [];
 			const workflowBindings = deployment.workflowBindings ?? [];
 			const timerBindings = deployment.timerBindings ?? [];
+			const sandboxBindings = deployment.sandboxBindings ?? [];
 			const hasDBBindings = databaseBindings.length > 0;
 			const hasQueueBindings = queueBindings.length > 0;
+			const hasCacheBindings = cacheBindings.length > 0;
 			const hasStateBindings = stateBindings.length > 0;
 			const hasFsBindings = fsBindings.length > 0;
 			const hasWorkflowBindings = workflowBindings.length > 0;
 			const hasTimerBindings = timerBindings.length > 0;
+			const hasSandboxBindings = sandboxBindings.length > 0;
 			const hasAI = ai === true;
 			const _hasAnyBindings =
 				hasDBBindings ||
 				hasQueueBindings ||
+				hasCacheBindings ||
 				hasStateBindings ||
 				hasFsBindings ||
 				hasWorkflowBindings ||
-				hasTimerBindings;
+				hasTimerBindings ||
+				hasSandboxBindings;
 
 			// Forward to primary region if deployment uses databases and we're not in primary region
 			if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
@@ -2039,18 +2377,15 @@ export default {
 				const shouldInjectBindings =
 					shouldInjectDB ||
 					hasQueueBindings ||
+					hasCacheBindings ||
 					hasStateBindings ||
 					hasFsBindings ||
 					hasWorkflowBindings ||
 					hasTimerBindings ||
+					hasSandboxBindings ||
 					hasAI ||
 					hasAuthBinding ||
 					hasEnvVars;
-
-				// eslint-disable-next-line no-console
-				console.log(
-					`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, ai=${String(hasAI)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
-				);
 
 				// Always inject worker-console and context-runtime for every worker,
 				// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
@@ -2062,11 +2397,6 @@ export default {
 				};
 
 				if (shouldInjectBindings) {
-					// eslint-disable-next-line no-console
-					console.log(
-						`[Bindings] Injecting runtimes for project ${projectId}${handlersKey ? `, using handlers from ${handlersKey}` : ""}`,
-					);
-
 					// Add runtime modules as needed (worker-console and context-runtime always injected above)
 					if (shouldInjectDB) {
 						modules["__ploy_runtime/db-runtime.js"] = {
@@ -2078,9 +2408,14 @@ export default {
 							js: QUEUE_RUNTIME_CODE,
 						};
 					}
-					if (hasStateBindings || hasFsBindings) {
+					if (hasCacheBindings || hasStateBindings || hasFsBindings) {
 						modules["__ploy_runtime/broker-retry.js"] = {
 							js: BROKER_RETRY_CODE,
+						};
+					}
+					if (hasCacheBindings) {
+						modules["__ploy_runtime/cache-runtime.js"] = {
+							js: CACHE_RUNTIME_CODE,
 						};
 					}
 					if (hasStateBindings) {
@@ -2106,6 +2441,11 @@ export default {
 					if (hasAI) {
 						modules["__ploy_runtime/ai-runtime.js"] = {
 							js: AI_RUNTIME_CODE,
+						};
+					}
+					if (hasSandboxBindings) {
+						modules["__ploy_runtime/sandbox-runtime.js"] = {
+							js: SANDBOX_RUNTIME_CODE,
 						};
 					}
 					if (hasAuthBinding) {
@@ -2140,10 +2480,12 @@ export default {
 					hasAI,
 					databaseBindings: shouldInjectDB ? databaseBindings : [],
 					queueBindings,
+					cacheBindings,
 					stateBindings,
 					fsBindings,
 					workflowBindings,
 					timerBindings,
+					sandboxBindings,
 					authBinding: deployment.authBinding,
 					handlersKey,
 					assetsBinding: dynamicBuildManifest?.assets?.binding,
@@ -2153,15 +2495,41 @@ export default {
 
 				return {
 					compatibilityDate: "2025-09-15",
+					// The build side (wrangler's @cloudflare/unenv-preset) keys off the
+					// project's own compatibility date and leaves every node module it
+					// considers runtime-provided as a bare import in the bundle. Since
+					// the date here is pinned, each of those modules must be enabled
+					// explicitly or workers built with a newer project date fail to
+					// start with `No such module "node:x"`. Keep this list in sync
+					// with the preset's date-gated native modules (see its
+					// get*Overrides functions).
 					compatibilityFlags: [
 						"nodejs_compat",
 						"nodejs_als",
 						"enable_nodejs_http_modules",
+						"enable_nodejs_http_server_modules",
+						"enable_nodejs_http2_module",
 						"enable_nodejs_fs_module",
+						"enable_nodejs_os_module",
 						"enable_nodejs_vm_module",
 						"enable_nodejs_process_v2",
 						"enable_nodejs_tty_module",
 						"enable_nodejs_punycode_module",
+						"enable_nodejs_console_module",
+						"enable_nodejs_cluster_module",
+						"enable_nodejs_domain_module",
+						"enable_nodejs_wasi_module",
+						"enable_nodejs_trace_events_module",
+						"enable_nodejs_inspector_module",
+						"enable_nodejs_sqlite_module",
+						"enable_nodejs_dgram_module",
+						"enable_nodejs_stream_wrap_module",
+						"enable_nodejs_repl_module",
+						"enable_nodejs_v8_module",
+						"enable_nodejs_child_process_module",
+						"enable_nodejs_worker_threads_module",
+						"enable_nodejs_readline_module",
+						"enable_nodejs_perf_hooks_module",
 						"experimental",
 					],
 
@@ -2177,6 +2545,17 @@ export default {
 							? {
 									PLOY_AI_URL: "http://ai/v1",
 									PLOY_AI_TOKEN: await createToken(projectId, deploymentId),
+								}
+							: {}),
+						// Signed scope token the sandbox binding sends so the control
+						// plane can trust the scope (org/project) instead of the body.
+						...(hasSandboxBindings
+							? {
+									PLOY_SANDBOX_TOKEN: await createSandboxToken(
+										deployment.organizationId,
+										projectId,
+										deploymentId,
+									),
 								}
 							: {}),
 						// Environment variables are injected under env.vars

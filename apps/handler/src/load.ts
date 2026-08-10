@@ -302,8 +302,6 @@ async function loadModulesFromS3(
 		if (handlersContent) {
 			modules[handlersKey] = { js: handlersContent };
 			hasHandlers = true;
-			// eslint-disable-next-line no-console
-			console.log(`[loader] Loaded handlers module: ${handlersKey}`);
 		}
 	} catch {
 		// handlers.js not found, that's OK - not all projects have queue/workflow handlers
@@ -357,10 +355,6 @@ async function loadModulesFromS3(
 							modules[obj.Key] = { data: wasmContent };
 							// Also register with ?module suffix for import compatibility
 							modules[`${obj.Key}?module`] = { data: wasmContent };
-							// eslint-disable-next-line no-console
-							console.log(
-								`[loader] Loaded WASM module: ${obj.Key}, size: ${String(wasmContent.byteLength)}`,
-							);
 						}
 					} catch (error) {
 						const formattedError = formatError(error);
@@ -380,10 +374,6 @@ async function loadModulesFromS3(
 						if (response) {
 							const binContent = await response.arrayBuffer();
 							modules[obj.Key] = { data: binContent };
-							// eslint-disable-next-line no-console
-							console.log(
-								`[loader] Loaded binary module: ${obj.Key}, size: ${String(binContent.byteLength)}`,
-							);
 						}
 					} catch (error) {
 						const formattedError = formatError(error);

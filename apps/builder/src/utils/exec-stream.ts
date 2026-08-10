@@ -107,6 +107,26 @@ export interface ExecStreamResult {
 
 const activeProcesses = new Map<string, ChildProcess>();
 
+export function killActiveProcess(deploymentId: string): boolean {
+	const process = activeProcesses.get(deploymentId);
+	if (!process) {
+		return false;
+	}
+
+	try {
+		logger.info("Killing active process for deployment", { deploymentId });
+		process.kill("SIGTERM");
+	} catch (error) {
+		logger.error(
+			"Failed to kill active process",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+
+	activeProcesses.delete(deploymentId);
+	return true;
+}
+
 export function killAllActiveProcesses(): void {
 	logger.info("Killing all active processes", {
 		count: activeProcesses.size,
@@ -135,14 +155,22 @@ export async function execStream(
 	const isDevelopment = process.env.NODE_ENV !== "production";
 
 	return await new Promise((resolve, reject) => {
-		const [cmd, ...args] = Array.isArray(command)
-			? command
-			: command.split(" ");
-		const child = spawn(cmd, args, {
-			cwd,
-			env: { ...process.env, ...env },
-			shell: false,
-		});
+		// Array commands are exact argv (no shell). String commands run through
+		// a shell so operators like `&&`, quoting, and env references work —
+		// naive .split(" ") turned `pnpm install --frozen-lockfile && pnpm build`
+		// into positional args (pnpm then treats them as packages and flips
+		// install into add-mode: "Unknown option: 'frozen-lockfile'").
+		const child = Array.isArray(command)
+			? spawn(command[0], command.slice(1), {
+					cwd,
+					env: { ...process.env, ...env },
+					shell: false,
+				})
+			: spawn(command, {
+					cwd,
+					env: { ...process.env, ...env },
+					shell: true,
+				});
 
 		if (deploymentId) {
 			activeProcesses.set(deploymentId, child);

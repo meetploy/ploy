@@ -1,11 +1,72 @@
-import { getLLMText, source } from "@/lib/source";
+import { source } from "@/lib/source";
 
+import type { InferPageType } from "fumadocs-core/source";
+
+// cached forever
 export const revalidate = false;
 
+const SITE_URL = "https://meetploy.com";
+const DOCS_URL = "https://docs.meetploy.com";
+
+type Page = InferPageType<typeof source>;
+
+// Section headings keyed by the first URL segment, in the order they should
+// appear. Pages whose first segment isn't listed fall back to "Getting Started".
+const SECTIONS: { key: string; title: string }[] = [
+	{ key: "", title: "Getting Started" },
+	{ key: "cli", title: "CLI" },
+	{ key: "start", title: "Ploy Start SDK" },
+	{ key: "nextjs", title: "Next.js" },
+	{ key: "features", title: "Features" },
+	{ key: "agent-sdk", title: "Agent SDK" },
+];
+
+function sectionKey(page: Page): string {
+	const first = page.url.split("/").filter(Boolean)[0] ?? "";
+	return SECTIONS.some((s) => s.key === first) ? first : "";
+}
+
 export async function GET() {
-	const scan = source.getPages().map(getLLMText);
+	const pages = source.getPages();
 
-	const scanned = await Promise.all(scan);
+	const grouped = new Map<string, string[]>();
+	for (const page of pages) {
+		const key = sectionKey(page);
+		const line = `- [${page.data.title}](${DOCS_URL}${page.url})${page.data.description ? `: ${page.data.description}` : ""}`;
+		const existing = grouped.get(key);
+		if (existing) {
+			existing.push(line);
+		} else {
+			grouped.set(key, [line]);
+		}
+	}
 
-	return new Response(scanned.join("\n\n"));
+	const docSections = SECTIONS.filter((s) => grouped.has(s.key))
+		.map((s) => `## ${s.title}\n\n${grouped.get(s.key)!.join("\n")}`)
+		.join("\n\n");
+
+	const content = `# Ploy
+
+> Ploy is an open-source, self-hostable serverless deployment platform. Connect a GitHub repository for automatic builds and branch deployments, run serverless workers on the Cloudflare workerd runtime with SQLite databases, message queues, and durable workflows, and ship AI-powered apps through a built-in OpenAI-compatible gateway. Managed user auth and a local development emulator are included.
+
+## Key facts
+
+- GitHub integration with automatic builds and branch-based deployments, including deployment status tracking and build logs.
+- Serverless runtime on workerd with per-worker SQLite databases, message queues, durable workflows, cron, and timers.
+- Built-in OpenAI-compatible AI gateway and managed user authentication (email/password, sessions, React components).
+- Develop locally with the \`@meetploy/cli\` (\`ploy dev\`, \`ploy build\`) and \`@meetploy/emulator\`; build workers with the \`@meetploy/start\` SDK and integrate with \`@meetploy/nextjs\`.
+- Open source and self-hostable via Docker/Kubernetes, or use the managed cloud. Docs: ${DOCS_URL} · Site: ${SITE_URL}
+
+## Product pages
+
+- [Home](${SITE_URL}): Open-source serverless deployment platform.
+- [Pricing](${SITE_URL}/pricing): Plans and pricing.
+
+${docSections}`;
+
+	return new Response(content, {
+		headers: {
+			"Content-Type": "text/plain; charset=utf-8",
+		},
+	});
 }

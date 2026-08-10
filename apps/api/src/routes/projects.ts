@@ -3,14 +3,14 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { PROJECT_LIMITS } from "@/constants.js";
 import { getTimeThreshold } from "@/lib/time.js";
+import { createPendingDeployment } from "@/services/deployment.js";
 import {
-	createPendingDeployment,
-	generateProjectDeploymentUrl,
-	generateUniqueProjectName,
-} from "@/services/deployment.js";
-import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
+	assertOrganizationAccess,
+	assertProjectLimit,
+	createProjectWithInitialDeployment,
+	upsertRepositoryFromGitHub,
+} from "@/services/project-provision.js";
 
 import {
 	and,
@@ -29,6 +29,7 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	canManageOrganization,
 	getMaxBranchLength,
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
@@ -339,6 +340,169 @@ projects.openapi(updateProject, async (c) => {
 
 	return c.json({
 		message: "Project settings updated successfully",
+		project: updatedProject,
+	});
+});
+
+const moveProjectSchema = z.object({
+	organizationId: z.string().min(1),
+});
+
+const moveProject = createRoute({
+	method: "patch",
+	path: "/{id}/move",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: moveProjectSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						project: projectSchema.openapi({}),
+					}),
+				},
+			},
+			description:
+				"Project moved to the target organization successfully. Org-scoped bindings (databases, queues, workflows, caches, file storage) are not moved: they are created fresh in the target organization on next use, and existing data remains in the source organization.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Unauthorized.",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "No access to the target organization.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project not found.",
+		},
+	},
+});
+
+projects.openapi(moveProject, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { organizationId } = c.req.valid("json");
+
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+
+	const project = await db.query.project.findFirst({
+		where: {
+			id: {
+				eq: id,
+			},
+			organizationId: {
+				in: orgIds,
+			},
+		},
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, {
+			message: "Project not found",
+		});
+	}
+
+	if (organizationId === project.organizationId) {
+		throw new HTTPException(400, {
+			message: "Project is already in this organization",
+		});
+	}
+
+	// The user must be an owner or admin of the project's current organization
+	const sourceMembership = userOrgs.find(
+		(uo) => uo.organization?.id === project.organizationId,
+	);
+
+	if (!sourceMembership || !canManageOrganization(sourceMembership.role)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of this organization to move the project",
+		});
+	}
+
+	// The user must be an owner or admin of the active target organization
+	const targetMembership = userOrgs.find(
+		(uo) => uo.organization?.id === organizationId,
+	);
+
+	if (
+		!targetMembership ||
+		targetMembership.organization?.status === OrganizationStatus.DELETED
+	) {
+		throw new HTTPException(403, {
+			message: "You do not have access to the target organization",
+		});
+	}
+
+	if (!canManageOrganization(targetMembership.role)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of the target organization to move the project",
+		});
+	}
+
+	const [updatedProject] = await db
+		.update(tables.project)
+		.set({ organizationId })
+		.where(eq(tables.project.id, id))
+		.returning();
+
+	logger.info("Moved project to a new organization", {
+		projectId: id,
+		fromOrganizationId: project.organizationId,
+		toOrganizationId: organizationId,
+	});
+
+	return c.json({
+		message: "Project moved successfully",
 		project: updatedProject,
 	});
 });
@@ -751,7 +915,7 @@ projects.openapi(createProject, async (c) => {
 
 	const body = c.req.valid("json");
 	const {
-		name: bodyName,
+		name,
 		organizationId,
 		repositoryId,
 		description,
@@ -759,30 +923,8 @@ projects.openapi(createProject, async (c) => {
 		kind = "static",
 		ployConfigPath,
 	} = body;
-	let name = bodyName;
 
-	const userOrganization = await db.query.userOrganization.findFirst({
-		where: {
-			userId: {
-				eq: user.id,
-			},
-			organizationId: {
-				eq: organizationId,
-			},
-		},
-		with: {
-			organization: true,
-		},
-	});
-
-	if (
-		!userOrganization ||
-		userOrganization.organization?.status === OrganizationStatus.DELETED
-	) {
-		throw new HTTPException(403, {
-			message: "You do not have access to this organization",
-		});
-	}
+	const organization = await assertOrganizationAccess(user.id, organizationId);
 
 	if (ployConfigPath !== undefined && !isSafePloyConfigPath(ployConfigPath)) {
 		throw new HTTPException(400, {
@@ -868,39 +1010,7 @@ projects.openapi(createProject, async (c) => {
 				});
 			}
 
-			// Create the repository in our system
-			const repositoryData = {
-				githubId: githubRepo.id,
-				name: githubRepo.name,
-				fullName: githubRepo.full_name,
-				description: githubRepo.description,
-				private: githubRepo.private,
-				defaultBranch: githubRepo.default_branch,
-				language: githubRepo.language,
-				stargazersCount: githubRepo.stargazers_count,
-				forksCount: githubRepo.forks_count,
-				openIssuesCount: githubRepo.open_issues_count,
-				url: githubRepo.html_url,
-				cloneUrl: githubRepo.clone_url,
-				sshUrl: githubRepo.ssh_url,
-				pushedAt: githubRepo.pushed_at ? new Date(githubRepo.pushed_at) : null,
-				userId: user.id,
-				lastSyncAt: new Date(),
-			};
-
-			const [newRepo] = await db
-				.insert(tables.repository)
-				.values(repositoryData)
-				.onConflictDoUpdate({
-					target: tables.repository.githubId,
-					set: {
-						...repositoryData,
-						updatedAt: new Date(),
-					},
-				})
-				.returning();
-
-			repository = newRepo;
+			repository = await upsertRepositoryFromGitHub(user.id, githubRepo);
 
 			logger.info("Repository created in database", {
 				repositoryId: repository.id,
@@ -908,6 +1018,9 @@ projects.openapi(createProject, async (c) => {
 				fullName: githubRepo.full_name,
 			});
 		} catch (error) {
+			if (error instanceof HTTPException) {
+				throw error;
+			}
 			logger.error(
 				"Failed to fetch or create repository",
 				error instanceof Error ? error : new Error(String(error)),
@@ -918,29 +1031,7 @@ projects.openapi(createProject, async (c) => {
 		}
 	}
 
-	// Check project limits based on plan
-	const existingProjects = await db.query.project.findMany({
-		where: {
-			organizationId: {
-				eq: organizationId,
-			},
-			status: {
-				ne: ProjectStatus.DELETED,
-			},
-		},
-	});
-
-	const projectCount = existingProjects.filter(
-		(project) => !isDevAiSandboxProject(project),
-	).length;
-	const plan = userOrganization.organization?.plan || "free";
-	const projectLimit = PROJECT_LIMITS[plan];
-
-	if (projectCount >= projectLimit) {
-		throw new HTTPException(403, {
-			message: `You have reached the limit of ${projectLimit} projects for the ${plan} plan`,
-		});
-	}
+	await assertProjectLimit(organizationId, organization.plan);
 
 	// Idempotency: if a non-deleted project already exists for this
 	// repository + ployConfigPath, return it instead of creating a duplicate.
@@ -966,25 +1057,19 @@ projects.openapi(createProject, async (c) => {
 		}
 	}
 
-	// Generate deployment URL from repository name
-	const deploymentUrl = await generateProjectDeploymentUrl(repository.name);
-
-	// Generate unique project name if there's a conflict
-	name = await generateUniqueProjectName(name, organizationId);
-
-	const [newProject] = await db
-		.insert(tables.project)
-		.values({
-			name,
-			organizationId,
-			repositoryId: repository.id, // Use our internal repository ID
-			description: description || null,
-			visibility: visibility as ProjectVisibility,
-			kind: kind as ProjectKind,
-			deploymentUrl,
-			ployConfigPath: ployConfigPath ?? null,
-		})
-		.returning();
+	const { project: newProject } = await createProjectWithInitialDeployment({
+		userId: user.id,
+		organizationId,
+		repositoryId: repository.id, // Use our internal repository ID
+		repositoryName: repository.name,
+		repositoryFullName: repository.fullName,
+		repositoryDefaultBranch: repository.defaultBranch,
+		name,
+		description: description || null,
+		visibility: visibility as ProjectVisibility,
+		kind: kind as ProjectKind,
+		ployConfigPath,
+	});
 
 	if (ployConfigPath) {
 		await db
@@ -995,53 +1080,6 @@ projects.openapi(createProject, async (c) => {
 					eq(tables.repositoryPendingProject.ployConfigPath, ployConfigPath),
 				),
 			);
-	}
-
-	// Trigger initial deployment
-	try {
-		const token = await getGitHubToken(user.id);
-		if (!token) {
-			logger.warn("No GitHub token found for initial deployment", {
-				userId: user.id,
-				repositoryId: repository.id,
-			});
-		} else {
-			const octokit = new Octokit({ auth: token });
-			const [owner, repo] = repository.fullName.split("/");
-
-			const { data: commits } = await octokit.rest.repos.listCommits({
-				owner,
-				repo,
-				per_page: 1,
-			});
-
-			if (commits.length > 0) {
-				const commitSha = commits[0].sha;
-				const commitMessage = commits[0].commit.message;
-
-				// Create pending deployment
-				const deploymentId = await createPendingDeployment(
-					newProject.id,
-					commitSha,
-					repository.defaultBranch,
-					deploymentUrl,
-					commitMessage,
-				);
-
-				logger.info("Initial deployment created for project", {
-					projectId: newProject.id,
-					repositoryId: repository.id,
-					commitSha,
-					deploymentId,
-				});
-			}
-		}
-	} catch (deployError) {
-		logger.warn("Failed to trigger initial deployment for project", {
-			projectId: newProject.id,
-			repositoryId: repository.id,
-			error: deployError,
-		});
 	}
 
 	return c.json(
@@ -1134,7 +1172,12 @@ projects.openapi(deleteProject, async (c) => {
 		});
 	}
 
-	await db.delete(tables.project).where(eq(tables.project.id, id));
+	// Soft delete: the builder picks up deleted projects, removes their
+	// deployment files from storage, then hard-deletes the row.
+	await db
+		.update(tables.project)
+		.set({ status: ProjectStatus.DELETED })
+		.where(eq(tables.project.id, id));
 
 	return c.json({
 		message: "Project deleted successfully",

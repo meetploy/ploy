@@ -45,6 +45,10 @@ export class ExpiringMemoryCache<T> {
 		this.evictOverflow();
 	}
 
+	public delete(key: string): void {
+		this.entries.delete(key);
+	}
+
 	private pruneExpired(now: number): void {
 		for (const [key, entry] of this.entries) {
 			if (entry.expiresAt > now) {

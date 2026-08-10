@@ -3,12 +3,21 @@ import { randomUUID } from "node:crypto";
 import * as logger from "@/utils/logger.js";
 
 import {
-	cronMatchesDate,
+	mostRecentTick,
 	parseCronExpression,
 	type CronField,
 } from "@meetploy/shared";
 
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
+
+// Poll once per second so 6-field (sub-minute) schedules fire on time.
+const POLL_INTERVAL_MS = 1000;
+// Scan back a full minute (plus margin) so minute-granularity schedules still
+// fire when the scheduler starts partway through the matching minute, matching
+// the pre-second-granularity behavior. Sub-minute schedules coalesce to the most
+// recent tick, and per-tick dedup prevents duplicate fires, so a wide window is
+// safe.
+const TICK_LOOKBACK_SECONDS = 65;
 
 export interface CronScheduler {
 	start: () => void;
@@ -27,15 +36,14 @@ export function createCronScheduler(
 	let interval: ReturnType<typeof setInterval> | null = null;
 	const parsedCrons = new Map<
 		string,
-		{ expression: string; fields: CronField[] }
+		{ expression: string; fields: CronField[]; lastTriggeredTick: number }
 	>();
-	let lastCheckedMinute = -1;
 
 	// Pre-parse all cron expressions
 	for (const [name, expression] of Object.entries(cronBindings)) {
 		try {
 			const fields = parseCronExpression(expression);
-			parsedCrons.set(name, { expression, fields });
+			parsedCrons.set(name, { expression, fields, lastTriggeredTick: -1 });
 		} catch (err) {
 			logger.error(
 				`Failed to parse cron expression for '${name}': ${err instanceof Error ? err.message : String(err)}`,
@@ -45,24 +53,21 @@ export function createCronScheduler(
 
 	async function checkCrons(): Promise<void> {
 		const now = new Date();
-		const currentMinute = Math.floor(now.getTime() / 60000);
-
-		// Only check once per minute
-		if (currentMinute === lastCheckedMinute) {
-			return;
-		}
-		lastCheckedMinute = currentMinute;
 
 		for (const [name, cron] of parsedCrons) {
-			if (cronMatchesDate(cron.fields, now)) {
-				await triggerScheduledHandler(
-					db,
-					name,
-					cron.expression,
-					now,
-					workerUrl,
-				);
+			const tick = mostRecentTick(cron.fields, now, TICK_LOOKBACK_SECONDS);
+			if (!tick) {
+				continue;
 			}
+
+			// Fire each matching tick at most once (idempotency by epoch-second).
+			const tickSecond = Math.floor(tick.getTime() / 1000);
+			if (tickSecond <= cron.lastTriggeredTick) {
+				continue;
+			}
+			cron.lastTriggeredTick = tickSecond;
+
+			await triggerScheduledHandler(db, name, cron.expression, tick, workerUrl);
 		}
 	}
 
@@ -77,14 +82,13 @@ export function createCronScheduler(
 				logger.log(`  ${name}: ${cron.expression}`);
 			}
 
-			// Check every 15 seconds to ensure we don't miss a minute boundary
 			interval = setInterval(() => {
 				checkCrons().catch((err) => {
 					logger.error(
 						`Cron check error: ${err instanceof Error ? err.message : String(err)}`,
 					);
 				});
-			}, 15000);
+			}, POLL_INTERVAL_MS);
 
 			// Run an initial check immediately
 			checkCrons().catch(() => {});

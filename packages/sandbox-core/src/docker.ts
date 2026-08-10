@@ -1,0 +1,477 @@
+/**
+ * Thin wrappers around the `docker` CLI. We shell out (like apps/builder) rather
+ * than adding a Docker SDK dependency. Each sandbox maps to one long-lived
+ * container plus a named volume that survives stop/resume.
+ */
+import { spawn } from "node:child_process";
+
+export const SANDBOX_WORKDIR = "/sandbox";
+
+/**
+ * Where background-process bookkeeping lives inside the container (pgid, exit
+ * code, captured logs, the run script). Kept off the mounted volume: a process
+ * cannot outlive its container, so its metadata need not survive suspend/resume.
+ */
+export const SANDBOX_PROC_DIR = "/var/run/ploy-proc";
+
+export interface DockerExecResult {
+	stdout: string;
+	stderr: string;
+	exitCode: number;
+}
+
+export type ExecStream = "stdout" | "stderr";
+
+interface RunDockerOptions {
+	/** Written to the child's stdin, then closed. */
+	stdin?: string;
+	/** Called with each output chunk as it arrives (for live logging). */
+	onOutput?: (chunk: string, stream: ExecStream) => void;
+	/** Kill the process and return exit code 124 after this many ms. */
+	timeoutMs?: number;
+}
+
+function runDocker(
+	args: string[],
+	options: RunDockerOptions = {},
+): Promise<DockerExecResult> {
+	return new Promise((resolve, reject) => {
+		const child = spawn("docker", args, { stdio: "pipe" });
+		let stdout = "";
+		let stderr = "";
+		let timedOut = false;
+
+		const timer =
+			options.timeoutMs && options.timeoutMs > 0
+				? setTimeout(() => {
+						timedOut = true;
+						child.kill("SIGKILL");
+					}, options.timeoutMs)
+				: undefined;
+
+		child.stdout.on("data", (chunk: Buffer) => {
+			stdout += chunk.toString();
+			options.onOutput?.(chunk.toString(), "stdout");
+		});
+		child.stderr.on("data", (chunk: Buffer) => {
+			stderr += chunk.toString();
+			options.onOutput?.(chunk.toString(), "stderr");
+		});
+		child.on("error", (error) => {
+			if (timer) {
+				clearTimeout(timer);
+			}
+			reject(error);
+		});
+		child.on("close", (code) => {
+			if (timer) {
+				clearTimeout(timer);
+			}
+			resolve({
+				stdout,
+				stderr: timedOut
+					? `${stderr}\n[sandbox] command timed out after ${String(options.timeoutMs)}ms`
+					: stderr,
+				exitCode: timedOut ? 124 : (code ?? -1),
+			});
+		});
+
+		if (options.stdin !== undefined) {
+			child.stdin.write(options.stdin);
+		}
+		child.stdin.end();
+	});
+}
+
+/**
+ * Start a process inside the container in detached mode (`docker exec -d`) and
+ * return once the daemon has accepted it. The process keeps running in the
+ * container after this resolves — used to launch background processes.
+ */
+export async function execDetached(
+	containerId: string,
+	command: string,
+	opts: { cwd?: string; env?: Record<string, string> } = {},
+): Promise<void> {
+	const args = ["exec", "-d"];
+	if (opts.cwd) {
+		args.push("-w", opts.cwd);
+	}
+	for (const [key, value] of Object.entries(opts.env ?? {})) {
+		args.push("-e", `${key}=${value}`);
+	}
+	args.push(containerId, "sh", "-c", command);
+	const result = await runDocker(args);
+	if (result.exitCode !== 0) {
+		throw new Error(`docker exec -d failed: ${result.stderr}`);
+	}
+}
+
+/** Spawn `docker exec` and return the live child process for streaming. */
+export function spawnDockerExec(
+	containerId: string,
+	command: string,
+	opts: { cwd?: string; env?: Record<string, string> } = {},
+) {
+	const args = ["exec"];
+	if (opts.cwd) {
+		args.push("-w", opts.cwd);
+	}
+	for (const [key, value] of Object.entries(opts.env ?? {})) {
+		args.push("-e", `${key}=${value}`);
+	}
+	args.push(containerId, "sh", "-c", command);
+	return spawn("docker", args, { stdio: ["ignore", "pipe", "pipe"] });
+}
+
+export async function dockerAvailable(): Promise<boolean> {
+	try {
+		const result = await runDocker([
+			"version",
+			"--format",
+			"{{.Server.Version}}",
+		]);
+		return result.exitCode === 0;
+	} catch {
+		return false;
+	}
+}
+
+export async function volumeExists(name: string): Promise<boolean> {
+	const result = await runDocker(["volume", "inspect", name]);
+	return result.exitCode === 0;
+}
+
+export async function createVolume(name: string): Promise<void> {
+	if (await volumeExists(name)) {
+		return;
+	}
+	const result = await runDocker(["volume", "create", name]);
+	if (result.exitCode !== 0) {
+		throw new Error(`docker volume create failed: ${result.stderr}`);
+	}
+}
+
+export async function removeVolume(name: string): Promise<void> {
+	await runDocker(["volume", "rm", "-f", name]);
+}
+
+/** Returns "running" | "exited" | "missing". */
+export async function containerState(
+	containerId: string,
+): Promise<"running" | "exited" | "missing"> {
+	const result = await runDocker([
+		"inspect",
+		"-f",
+		"{{.State.Running}}",
+		containerId,
+	]);
+	if (result.exitCode !== 0) {
+		return "missing";
+	}
+	return result.stdout.trim() === "true" ? "running" : "exited";
+}
+
+export interface RunContainerOptions {
+	name: string;
+	image: string;
+	volumeName: string;
+	env: Record<string, string>;
+	labels?: Record<string, string>;
+	/** Attach to this network instead of the default bridge. */
+	network?: string;
+	/** Drop all capabilities + no-new-privileges + pids limit. */
+	harden?: boolean;
+}
+
+/** Create + start a detached, idle container. Returns the container id. */
+export async function runContainer(opts: RunContainerOptions): Promise<string> {
+	const args = [
+		"run",
+		"-d",
+		"--name",
+		opts.name,
+		"-v",
+		`${opts.volumeName}:${SANDBOX_WORKDIR}`,
+		"-w",
+		SANDBOX_WORKDIR,
+	];
+	if (opts.network) {
+		args.push("--network", opts.network);
+	}
+	if (opts.harden) {
+		args.push(
+			"--cap-drop",
+			"ALL",
+			"--security-opt",
+			"no-new-privileges",
+			"--pids-limit",
+			"512",
+		);
+	}
+	for (const [key, value] of Object.entries(opts.env)) {
+		args.push("-e", `${key}=${value}`);
+	}
+	for (const [key, value] of Object.entries(opts.labels ?? {})) {
+		args.push("--label", `${key}=${value}`);
+	}
+	// Keep the container alive so we can exec into it on demand.
+	args.push(opts.image, "sleep", "infinity");
+
+	const result = await runDocker(args);
+	if (result.exitCode !== 0) {
+		throw new Error(`docker run failed: ${result.stderr}`);
+	}
+	return result.stdout.trim();
+}
+
+export async function networkExists(name: string): Promise<boolean> {
+	const result = await runDocker(["network", "inspect", name]);
+	return result.exitCode === 0;
+}
+
+export async function createInternalNetwork(name: string): Promise<void> {
+	if (await networkExists(name)) {
+		return;
+	}
+	// internal = no gateway to the outside world (the only egress is the proxy).
+	// We do NOT disable ICC: the egress proxy lives on this network too, and
+	// enable_icc=false would block the sandbox->proxy hop (so all egress would
+	// fail). Cross-tenant isolation comes from using a separate network per
+	// project, not from ICC.
+	const result = await runDocker(["network", "create", "--internal", name]);
+	if (result.exitCode !== 0 && !(await networkExists(name))) {
+		throw new Error(`docker network create failed: ${result.stderr}`);
+	}
+}
+
+export async function connectNetwork(
+	network: string,
+	container: string,
+): Promise<void> {
+	// Idempotent: ignore "already exists" errors.
+	await runDocker(["network", "connect", network, container]);
+}
+
+export async function getContainerIpOnNetwork(
+	container: string,
+	network: string,
+): Promise<string | null> {
+	const result = await runDocker([
+		"inspect",
+		"-f",
+		`{{ with (index .NetworkSettings.Networks "${network}") }}{{ .IPAddress }}{{ end }}`,
+		container,
+	]);
+	if (result.exitCode !== 0) {
+		return null;
+	}
+	const ip = result.stdout.trim();
+	return ip.length > 0 ? ip : null;
+}
+
+export async function imageExists(image: string): Promise<boolean> {
+	const inspect = await runDocker(["image", "inspect", image]);
+	return inspect.exitCode === 0;
+}
+
+/** When the local image was built/pulled, or null if it doesn't exist. */
+export async function imageCreatedAt(image: string): Promise<Date | null> {
+	const result = await runDocker([
+		"image",
+		"inspect",
+		"-f",
+		"{{.Created}}",
+		image,
+	]);
+	if (result.exitCode !== 0) {
+		return null;
+	}
+	const date = new Date(result.stdout.trim());
+	return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** When a container was last started, or null if it's missing. */
+export async function containerStartedAt(
+	containerId: string,
+): Promise<Date | null> {
+	const result = await runDocker([
+		"inspect",
+		"-f",
+		"{{.State.StartedAt}}",
+		containerId,
+	]);
+	if (result.exitCode !== 0) {
+		return null;
+	}
+	const date = new Date(result.stdout.trim());
+	return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * A tag is "mutable" — and thus worth re-pulling to pick up changes — when it
+ * is `:latest` or has no explicit tag (Docker defaults it to `:latest`). A
+ * pinned tag (`:1.2.3`) or digest (`@sha256:…`) is treated as immutable.
+ */
+export function isMutableTag(image: string): boolean {
+	if (image.includes("@")) {
+		return false;
+	}
+	const lastSlash = image.lastIndexOf("/");
+	const namePart = lastSlash === -1 ? image : image.slice(lastSlash + 1);
+	const colon = namePart.lastIndexOf(":");
+	if (colon === -1) {
+		return true;
+	}
+	return namePart.slice(colon + 1) === "latest";
+}
+
+/** Pull an image (refreshing it if already present). Returns whether it succeeded. */
+export async function pullImage(image: string): Promise<boolean> {
+	const pull = await runDocker(["pull", image]);
+	return pull.exitCode === 0;
+}
+
+export async function ensureImage(image: string): Promise<void> {
+	if (await imageExists(image)) {
+		return;
+	}
+	const pull = await runDocker(["pull", image]);
+	if (pull.exitCode !== 0) {
+		throw new Error(`docker pull ${image} failed: ${pull.stderr}`);
+	}
+}
+
+/** Build an image from a Dockerfile. Streams nothing; waits for completion. */
+export async function buildImage(opts: {
+	dockerfile: string;
+	context: string;
+	tag: string;
+}): Promise<void> {
+	const result = await runDocker([
+		"build",
+		"-f",
+		opts.dockerfile,
+		"-t",
+		opts.tag,
+		opts.context,
+	]);
+	if (result.exitCode !== 0) {
+		throw new Error(`docker build ${opts.tag} failed: ${result.stderr}`);
+	}
+}
+
+export interface RunEgressProxyOptions {
+	name: string;
+	image: string;
+	network: string;
+	scriptHostPath: string;
+	port: number;
+	allow?: string;
+	aiUrl?: string;
+}
+
+/**
+ * Launch the filtering egress proxy: attached to the internal sandbox network
+ * (so sandboxes can reach it) and the default bridge (so it has internet).
+ * Returns the container id.
+ */
+export async function runEgressProxy(
+	opts: RunEgressProxyOptions,
+): Promise<string> {
+	await ensureImage(opts.image);
+	const args = [
+		"run",
+		"-d",
+		"--name",
+		opts.name,
+		"--restart",
+		"unless-stopped",
+		"--network",
+		opts.network,
+		"--add-host",
+		"host.docker.internal:host-gateway",
+		"-v",
+		`${opts.scriptHostPath}:/egress-proxy.cjs:ro`,
+		"-e",
+		`PORT=${String(opts.port)}`,
+	];
+	if (opts.allow) {
+		args.push("-e", `SANDBOX_EGRESS_ALLOW=${opts.allow}`);
+	}
+	if (opts.aiUrl) {
+		args.push("-e", `SANDBOX_AI_URL=${opts.aiUrl}`);
+	}
+	args.push(opts.image, "node", "/egress-proxy.cjs");
+
+	const result = await runDocker(args);
+	if (result.exitCode !== 0) {
+		throw new Error(`egress proxy run failed: ${result.stderr}`);
+	}
+	const id = result.stdout.trim();
+	// Give the proxy internet access via the default bridge.
+	await connectNetwork("bridge", opts.name);
+	return id;
+}
+
+export async function startContainer(containerId: string): Promise<void> {
+	const result = await runDocker(["start", containerId]);
+	if (result.exitCode !== 0) {
+		throw new Error(`docker start failed: ${result.stderr}`);
+	}
+}
+
+export async function stopContainer(containerId: string): Promise<void> {
+	await runDocker(["stop", containerId]);
+}
+
+export async function removeContainer(containerId: string): Promise<void> {
+	await runDocker(["rm", "-f", containerId]);
+}
+
+export async function execInContainer(
+	containerId: string,
+	command: string,
+	opts: {
+		cwd?: string;
+		env?: Record<string, string>;
+		onOutput?: (chunk: string, stream: ExecStream) => void;
+		timeoutMs?: number;
+	} = {},
+): Promise<DockerExecResult> {
+	const args = ["exec"];
+	if (opts.cwd) {
+		args.push("-w", opts.cwd);
+	}
+	for (const [key, value] of Object.entries(opts.env ?? {})) {
+		args.push("-e", `${key}=${value}`);
+	}
+	args.push(containerId, "sh", "-c", command);
+	return await runDocker(args, {
+		onOutput: opts.onOutput,
+		timeoutMs: opts.timeoutMs,
+	});
+}
+
+/** Write a file inside the container by piping content to `cat`. */
+export async function writeFileInContainer(
+	containerId: string,
+	path: string,
+	content: string,
+): Promise<void> {
+	const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+	if (dir) {
+		await execInContainer(containerId, `mkdir -p ${shellQuote(dir)}`);
+	}
+	const result = await runDocker(
+		["exec", "-i", containerId, "sh", "-c", `cat > ${shellQuote(path)}`],
+		{ stdin: content },
+	);
+	if (result.exitCode !== 0) {
+		throw new Error(`writeFile failed: ${result.stderr}`);
+	}
+}
+
+export function shellQuote(value: string): string {
+	return `'${value.replace(/'/g, "'\\''")}'`;
+}

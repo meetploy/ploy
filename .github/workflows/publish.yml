@@ -90,3 +90,15 @@ jobs:
         run: pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Semantic Release (vite-plugin)
+        working-directory: packages/vite-plugin
+        run: pnpm semantic-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Semantic Release (vite)
+        working-directory: packages/vite
+        run: pnpm semantic-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
+import { publishDbUsageLogEntry } from "@meetploy/cache";
 import {
 	StorageMode,
 	ensureDatabasePlacement,
@@ -14,7 +15,6 @@ import {
 	getDatabasePlacementWithPrimary,
 	getTursoPitrOldestTimestamp,
 } from "@meetploy/db";
-import { publishDbUsageLogEntry } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
 import {
 	DbLimitError,
@@ -128,6 +128,75 @@ function enqueueDBUsage(
 	});
 }
 
+/**
+ * Builds a detailed error message by walking the `cause` chain.
+ *
+ * Node's fetch throws a generic `TypeError: fetch failed` whose real reason
+ * (ECONNREFUSED, ENOTFOUND, timeouts, TLS failures, etc.) lives in `cause`.
+ * Without unwrapping it we only ever surface "fetch failed", which is useless
+ * for diagnosing whether the DB service can't reach libSQL/Turso.
+ */
+function formatErrorChain(error: unknown): string {
+	if (!(error instanceof Error)) {
+		return String(error);
+	}
+
+	const parts: string[] = [];
+	const seen = new Set<Error>();
+	let current: unknown = error;
+
+	while (current instanceof Error && !seen.has(current)) {
+		seen.add(current);
+		const code = (current as { code?: unknown }).code;
+		parts.push(
+			typeof code === "string"
+				? `${current.message} (${code})`
+				: current.message,
+		);
+		current = (current as { cause?: unknown }).cause;
+	}
+
+	if (typeof current === "string" && current.length > 0) {
+		parts.push(current);
+	}
+
+	return parts.join(": ");
+}
+
+// Network failures from undici (e.g. a fetch to libSQL/Turso) bury the useful,
+// filterable code (UND_ERR_CONNECT_TIMEOUT, ECONNREFUSED, ENOTFOUND, ...)
+// several `cause` levels deep. Walk the chain and surface the most specific one.
+function extractErrorCode(error: unknown): string | undefined {
+	let current: unknown = error;
+	const seen = new Set<unknown>();
+	let code: string | undefined;
+
+	while (current instanceof Error && !seen.has(current)) {
+		seen.add(current);
+		const candidate = (current as { code?: unknown }).code;
+		if (typeof candidate === "string") {
+			code = candidate;
+		}
+		current = (current as { cause?: unknown }).cause;
+	}
+
+	return code;
+}
+
+// Extracts the host:port being reached so operators can tell at a glance which
+// Turso endpoint is unreachable without parsing the free-text error message.
+function extractHost(url: string | undefined): string | undefined {
+	if (!url) {
+		return undefined;
+	}
+
+	try {
+		return new URL(url.replace(/^libsql:/, "https:")).host;
+	} catch {
+		return undefined;
+	}
+}
+
 function getQueryType(query: string): string {
 	const trimmed = query.trim().toUpperCase();
 	if (trimmed.startsWith("SELECT")) {
@@ -160,7 +229,7 @@ function getQueryType(query: string): string {
 interface DBRequest {
 	databaseId: string;
 	organizationId?: string; // Optional: only present for production queries
-	method: "prepare" | "exec" | "dump" | "batch";
+	method: "prepare" | "multi" | "exec" | "dump" | "batch";
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;
@@ -359,19 +428,24 @@ async function executePreparedQuery(
 const app = new Hono();
 
 app.post("/", async (c) => {
+	let req: DBRequest | undefined;
+	let placement: LibsqlPlacement | undefined;
+	const requestStart = performance.now();
 	try {
-		const req: DBRequest = await c.req.json();
+		req = await c.req.json<DBRequest>();
 		const captureQueryPlan = Boolean(
 			req.organizationId && shouldSampleQueryPlan(),
 		);
 
 		const limits = resolveDbLimits();
+		// `exec` and `multi` both carry a script of many statements, so they share
+		// the roomier script caps while each statement inside still gets checked.
 		let execStatements: string[] | undefined;
 		if (req.method === "prepare") {
 			if (typeof req.query === "string") {
 				validateStatement(req.query, req.params, limits);
 			}
-		} else if (req.method === "exec") {
+		} else if (req.method === "exec" || req.method === "multi") {
 			execStatements = validateExec(req.query ?? "", limits);
 		} else if (req.method === "batch") {
 			validateBatch(req.statements, limits);
@@ -405,6 +479,50 @@ app.post("/", async (c) => {
 					}
 
 					return c.json(result);
+				}
+
+				case "multi": {
+					const statements =
+						execStatements ?? splitSqlStatements(req.query ?? "");
+					const results: Array<DbResult & { error?: string }> = [];
+
+					for (const statement of statements) {
+						try {
+							const result = executeBasicPreparedQuery(
+								sqliteDb,
+								statement,
+								[],
+								captureQueryPlan,
+							);
+
+							if (req.organizationId && result.success) {
+								enqueueDBUsage(
+									req.organizationId,
+									req.databaseId,
+									result.meta.rows_read,
+									result.meta.rows_written,
+									{ method: "prepare", queryType: getQueryType(statement) },
+									{
+										query: statement,
+										durationMs: result.meta.duration,
+										queryPlan: result.meta.query_plan,
+									},
+								);
+							}
+
+							results.push(result);
+						} catch (error) {
+							results.push({
+								results: [],
+								success: false,
+								meta: { duration: 0, rows_read: 0, rows_written: 0 },
+								error: formatErrorChain(error),
+							});
+							break;
+						}
+					}
+
+					return c.json(results);
 				}
 
 				case "exec": {
@@ -469,7 +587,7 @@ app.post("/", async (c) => {
 			}
 		}
 
-		const placement = await resolvePlacement(req.databaseId);
+		placement = await resolvePlacement(req.databaseId);
 
 		switch (req.method) {
 			case "prepare": {
@@ -496,6 +614,50 @@ app.post("/", async (c) => {
 				}
 
 				return c.json(result);
+			}
+
+			case "multi": {
+				const statements =
+					execStatements ?? splitSqlStatements(req.query ?? "");
+				const results: Array<DbResult & { error?: string }> = [];
+
+				for (const statement of statements) {
+					try {
+						const result = await executePreparedQuery(
+							placement,
+							statement,
+							[],
+							captureQueryPlan,
+						);
+
+						if (req.organizationId && result.success) {
+							enqueueDBUsage(
+								req.organizationId,
+								req.databaseId,
+								result.meta.rows_read,
+								result.meta.rows_written,
+								{ method: "prepare", queryType: getQueryType(statement) },
+								{
+									query: statement,
+									durationMs: result.meta.duration,
+									queryPlan: result.meta.query_plan,
+								},
+							);
+						}
+
+						results.push(result);
+					} catch (error) {
+						results.push({
+							results: [],
+							success: false,
+							meta: { duration: 0, rows_read: 0, rows_written: 0 },
+							error: formatErrorChain(error),
+						});
+						break;
+					}
+				}
+
+				return c.json(results);
 			}
 
 			case "exec": {
@@ -560,19 +722,41 @@ app.post("/", async (c) => {
 				return c.text("Unknown method", 400);
 		}
 	} catch (error) {
-		if (error instanceof Error) {
-			// eslint-disable-next-line no-console
-			console.log("[__worker__] DB error", error.message);
-		} else {
-			// eslint-disable-next-line no-console
-			console.error("DB error:", error);
-		}
+		const message = formatErrorChain(error);
+		const durationMs = Math.round(performance.now() - requestStart);
+		const errorCode = extractErrorCode(error);
+
+		// User-facing line surfaced in the worker's dashboard logs (the
+		// [__worker__] prefix routes it there and is stripped before display).
+		// eslint-disable-next-line no-console
+		console.log("[__worker__] DB error", message);
+
+		// Server-side log with full context for operators diagnosing the DB
+		// service itself (e.g. it cannot reach libSQL/Turso). `errorCode`,
+		// `host`, and `durationMs` make connection failures filterable without
+		// parsing the free-text message — a timeout shows the unreachable host
+		// and a `durationMs` close to the client's connect timeout.
+		logger.error("DB request failed", {
+			databaseId: req?.databaseId,
+			organizationId: req?.organizationId,
+			method: req?.method,
+			queryType: req?.query ? getQueryType(req.query) : undefined,
+			statementCount: req?.statements?.length,
+			storageMode: STORAGE_MODE,
+			host: extractHost(placement?.url),
+			namespace: placement?.namespace,
+			durationMs,
+			errorCode,
+			error: message,
+			stack: error instanceof Error ? error.stack : undefined,
+		});
+
 		return c.json(
 			{
 				results: [],
 				success: false,
 				meta: { duration: 0, rows_read: 0, rows_written: 0 },
-				error: error instanceof Error ? error.message : String(error),
+				error: message,
 			},
 			error instanceof DbLimitError ? 400 : 500,
 		);

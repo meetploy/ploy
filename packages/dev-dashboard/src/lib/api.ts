@@ -12,11 +12,24 @@ export interface PloyConfig {
 		{ name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }
 	>;
 	state?: Record<string, string>;
+	cache?: Record<string, string>;
 	fs?: Record<string, string>;
 	workflow?: Record<string, { name: string; className: string }>;
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
+	sandbox?: Record<string, string>;
 	auth?: PloyAuthConfig;
+}
+
+export interface SandboxItem {
+	id: string;
+	externalId: string;
+	status: string;
+	image: string;
+	containerId: string | null;
+	sessionCount: number;
+	lastActiveAt: string;
+	active: boolean;
 }
 
 export interface QueryResult {
@@ -119,6 +132,11 @@ export async function fetchConfig(): Promise<PloyConfig> {
 	return await request<PloyConfig>("/api/config");
 }
 
+// Sandbox API
+export async function fetchSandboxes(): Promise<{ sandboxes: SandboxItem[] }> {
+	return await request<{ sandboxes: SandboxItem[] }>("/api/sandboxes");
+}
+
 // Database APIs
 export async function executeQuery(
 	bindingName: string,
@@ -189,6 +207,39 @@ export async function fetchStateEntries(
 	}
 	return await request<StateEntriesResult>(
 		`/api/state/${bindingName}/entries?${params.toString()}`,
+	);
+}
+
+// Cache APIs
+export interface CacheEntry {
+	key: string;
+	value: string;
+	/** Unix seconds when the entry expires, or null if it never expires. */
+	expiresAt: number | null;
+}
+
+export interface CacheEntriesResult {
+	entries: CacheEntry[];
+	hasMore: boolean;
+	limit: number;
+	offset: number;
+}
+
+export async function fetchCacheEntries(
+	bindingName: string,
+	limit: number = 20,
+	offset: number = 0,
+	search: string = "",
+): Promise<CacheEntriesResult> {
+	const params = new URLSearchParams({
+		limit: String(limit),
+		offset: String(offset),
+	});
+	if (search) {
+		params.set("search", search);
+	}
+	return await request<CacheEntriesResult>(
+		`/api/cache/${bindingName}/entries?${params.toString()}`,
 	);
 }
 

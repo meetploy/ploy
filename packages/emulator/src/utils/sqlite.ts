@@ -1,7 +1,13 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { DbLimitError, validateExec } from "@meetploy/shared";
+import {
+	escapeSqlString,
+	PLOY_DB_MIGRATIONS_TABLE,
+	resolveMigrationTargets,
+	type MigrationTarget,
+} from "@meetploy/tools/cli";
 
 import { ensureDataDir } from "./paths.js";
 import { openDatabase, type SqliteDatabase } from "./sqlite-db.js";
@@ -13,8 +19,6 @@ export interface WorkspaceProject {
 	dir: string;
 	config: PloyConfig;
 }
-
-const PLOY_DB_MIGRATIONS_TABLE = "ploy_internal_db_migrations";
 
 const EMULATOR_SCHEMA = `
 -- Queue messages table
@@ -194,13 +198,6 @@ export interface DatabaseManager {
 	close: () => void;
 }
 
-interface MigrationTarget {
-	bindingName: string;
-	databaseName: string;
-	migrationsDir: string;
-	files: string[];
-}
-
 export function initializeDatabases(
 	projectDir: string,
 	workspaceRoot?: string,
@@ -369,132 +366,4 @@ function ensureStateTableCompatibility(db: SqliteDatabase): void {
 			`ALTER TABLE state_entries ADD COLUMN encoding TEXT NOT NULL DEFAULT 'text'`,
 		);
 	}
-}
-
-function resolveMigrationTargets(
-	projectDir: string,
-	config: PloyConfig,
-): MigrationTarget[] {
-	const migrationsDir = join(projectDir, "migrations");
-	if (!directoryExists(migrationsDir)) {
-		return [];
-	}
-
-	const authBindingName = config.auth?.binding;
-	const databaseBindings = Object.entries(config.db ?? {}).filter(
-		([bindingName]) => bindingName !== authBindingName,
-	);
-	const reservedBindingDirectoryNames = new Set(
-		databaseBindings.map(([bindingName]) => bindingName),
-	);
-
-	const rootSqlFiles = getOrderedMigrationFiles(
-		migrationsDir,
-		reservedBindingDirectoryNames,
-	);
-	const bindingTargets: MigrationTarget[] = [];
-
-	for (const [bindingName, databaseName] of databaseBindings) {
-		const bindingMigrationsDir = join(migrationsDir, bindingName);
-		if (!directoryExists(bindingMigrationsDir)) {
-			continue;
-		}
-
-		const files = getOrderedMigrationFiles(bindingMigrationsDir);
-		if (files.length === 0) {
-			continue;
-		}
-
-		bindingTargets.push({
-			bindingName,
-			databaseName,
-			migrationsDir: bindingMigrationsDir,
-			files,
-		});
-	}
-
-	if (rootSqlFiles.length > 0 && bindingTargets.length > 0) {
-		throw new Error(
-			"Found both root migrations entries and binding-specific migrations directories. Use only one layout.",
-		);
-	}
-
-	if (rootSqlFiles.length === 0) {
-		return bindingTargets;
-	}
-
-	if (databaseBindings.length === 0) {
-		throw new Error(
-			"Found migrations entries but no non-auth database bindings are configured for this project.",
-		);
-	}
-
-	if (databaseBindings.length > 1) {
-		throw new Error(
-			`Found root migrations entries but ${String(databaseBindings.length)} database bindings are configured. Move migrations into binding-specific directories under migrations/<bindingName>/.`,
-		);
-	}
-
-	const [bindingName, databaseName] = databaseBindings[0];
-
-	return [
-		{
-			bindingName,
-			databaseName,
-			migrationsDir,
-			files: rootSqlFiles,
-		},
-	];
-}
-
-function getOrderedMigrationFiles(
-	path: string,
-	reservedDirectoryNames = new Set<string>(),
-): string[] {
-	const entries = readdirSync(path, { withFileTypes: true }).sort((a, b) =>
-		a.name.localeCompare(b.name),
-	);
-	const files: string[] = [];
-
-	for (const entry of entries) {
-		if (entry.isFile() && entry.name.endsWith(".sql")) {
-			files.push(entry.name);
-			continue;
-		}
-
-		if (!entry.isDirectory() || reservedDirectoryNames.has(entry.name)) {
-			continue;
-		}
-
-		const nestedPath = join(path, entry.name);
-		const nestedSqlFiles = readdirSync(nestedPath, {
-			withFileTypes: true,
-		})
-			.filter(
-				(nestedEntry) =>
-					nestedEntry.isFile() && nestedEntry.name.endsWith(".sql"),
-			)
-			.map((nestedEntry) => `${entry.name}/${nestedEntry.name}`)
-			.sort((a, b) => a.localeCompare(b));
-
-		files.push(...nestedSqlFiles);
-	}
-
-	return files;
-}
-
-function directoryExists(path: string): boolean {
-	if (!existsSync(path)) {
-		return false;
-	}
-
-	try {
-		return statSync(path).isDirectory();
-	} catch {
-		return false;
-	}
-}
-
-function escapeSqlString(value: string): string {
-	return value.replaceAll("'", "''");
 }

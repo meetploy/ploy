@@ -73,6 +73,7 @@ async function fetchTurso<T>(
 		method?: string;
 		body?: unknown;
 		allowNotFound?: boolean;
+		allowConflict?: boolean;
 	} = {},
 ): Promise<T | null> {
 	const apiToken = readEnvironmentValue("TURSO_API_TOKEN", { required: true });
@@ -92,6 +93,10 @@ async function fetchTurso<T>(
 	});
 
 	if (options.allowNotFound && response.status === 404) {
+		return null;
+	}
+
+	if (options.allowConflict && response.status === 409) {
 		return null;
 	}
 
@@ -315,6 +320,7 @@ export async function tursoDatabaseExists(
 export async function createTursoDatabase(options: {
 	name: string;
 	seed?: TursoDatabaseSeed;
+	allowConflict?: boolean;
 }): Promise<void> {
 	await ensureTursoGroup();
 
@@ -326,6 +332,7 @@ export async function createTursoDatabase(options: {
 			group: getTursoGroupName(),
 			...(options.seed ? { seed: options.seed } : {}),
 		},
+		allowConflict: options.allowConflict,
 	});
 }
 
@@ -337,7 +344,9 @@ export async function ensureTursoDatabase(options: {
 		return;
 	}
 
-	await createTursoDatabase(options);
+	// A 409 here means a concurrent (or prior) request already created the
+	// database, which is exactly the state we want — treat it as success.
+	await createTursoDatabase({ ...options, allowConflict: true });
 }
 
 export async function deleteTursoDatabase(databaseName: string): Promise<void> {

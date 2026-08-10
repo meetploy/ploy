@@ -114,8 +114,7 @@ build: npm run build:production
 **Required:** No
 
 Configures uploaded static assets for dynamic projects such as Cloudflare Vite
-apps. This replaces the need to commit `wrangler.json` just to wire static
-assets.
+apps. Set static asset behavior here in `ploy.yaml`.
 
 ```yaml
 assets:
@@ -305,6 +304,23 @@ You can still add extra bindings alongside `agentSDK: true` — they will be mer
 	Running `ploy dev` will warn you if `@meetploy/agent-sdk` is installed but
 	`agentSDK: true` is not set. Running `ploy types` will automatically add it.
 </Callout>
+
+---
+
+### `skew_protection`
+
+**Type:** `boolean`
+**Required:** No
+**Default:** `true`
+
+Controls [Skew Protection](/features/skew-protection), which pins a client's
+framework-managed requests to the deployment that served its page. Enabled by
+default; set to `false` to opt out.
+
+```yaml
+kind: nextjs
+skew_protection: false
+```
 
 ---
 

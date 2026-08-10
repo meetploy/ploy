@@ -15,6 +15,12 @@ export interface WorkflowBinding {
 	workflowName: string;
 }
 
+export interface CacheBinding {
+	bindingName: string;
+	cacheId: string;
+	cacheName: string;
+}
+
 export interface StateBinding {
 	bindingName: string;
 	stateId: string;
@@ -39,19 +45,33 @@ export interface AuthBinding {
 	jwtSecret: string;
 }
 
+export interface SandboxBinding {
+	bindingName: string;
+}
+
+export interface RedirectInstruction {
+	/** Absolute http(s) base URL; the request path and query are appended. */
+	url: string;
+	statusCode: number;
+}
+
 export interface ResolvedDeployment {
 	projectId: string;
-	deploymentId: string;
-	projectKind: "static" | "dynamic";
+	// Absent when the host redirects instead of serving a deployment.
+	deploymentId?: string;
+	projectKind?: "static" | "dynamic";
 	organizationId: string;
+	redirect?: RedirectInstruction;
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
+	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
 	fsBindings?: FsBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
+	sandboxBindings?: SandboxBinding[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
@@ -111,9 +131,14 @@ export async function resolveDeployment(
 	ployInternalService: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
+	pin?: string,
 ): Promise<ResolvedDeployment | null> {
-	// Send the full hostname to support both platform domains and custom domains
-	const internalUrl = `http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}`;
+	// Send the full hostname to support both platform domains and custom domains.
+	// When a skew-protection pin is present, forward it so the resolver routes to
+	// that exact deployment (validated) instead of the latest.
+	const internalUrl =
+		`http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}` +
+		(pin ? `&pin=${encodeURIComponent(pin)}` : "");
 	let resolveResponse: Response;
 	try {
 		resolveResponse = await ployInternalService.fetch(internalUrl, {

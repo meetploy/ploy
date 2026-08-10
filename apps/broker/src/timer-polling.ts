@@ -2,10 +2,12 @@ import { and, eq } from "drizzle-orm";
 
 import { db, TimerEntryStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { startPollingLoop } from "@meetploy/tools";
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
-const TIMER_POLL_INTERVAL =
-	Number(process.env.TIMER_POLL_INTERVAL) || 1000;
+const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
+
+let isShuttingDown = false;
 
 async function processTimerEntry(
 	entry: typeof tables.timerEntry.$inferSelect & {
@@ -47,9 +49,7 @@ async function processTimerEntry(
 
 		if (!response.ok) {
 			const errorText = await response.text();
-			throw new Error(
-				`Handler returned ${response.status}: ${errorText}`,
-			);
+			throw new Error(`Handler returned ${response.status}: ${errorText}`);
 		}
 
 		const result = await response.json();
@@ -90,8 +90,7 @@ async function processTimerEntry(
 			});
 		}
 	} catch (error) {
-		const errorMessage =
-			error instanceof Error ? error.message : String(error);
+		const errorMessage = error instanceof Error ? error.message : String(error);
 		logger.error("Timer processing error", {
 			timerEntryId: entry.id,
 			error: errorMessage,
@@ -113,38 +112,46 @@ async function processTimerEntry(
 }
 
 async function pollTimerEntries(): Promise<void> {
-	try {
-		const pendingEntries = await db.query.timerEntry.findMany({
-			where: {
-				status: TimerEntryStatus.PENDING,
-				scheduledTime: { lte: new Date() },
-			},
-			with: {
-				timer: true,
-			},
-			limit: 50,
-			orderBy: (t, { asc }) => asc(t.scheduledTime),
-		});
+	if (isShuttingDown) {
+		return;
+	}
 
-		for (const entry of pendingEntries) {
-			processTimerEntry(entry).catch((error) => {
-				logger.error("Unexpected error processing timer entry", {
-					timerEntryId: entry.id,
-					error:
-						error instanceof Error ? error.message : String(error),
-				});
-			});
+	const pendingEntries = await db.query.timerEntry.findMany({
+		where: {
+			status: TimerEntryStatus.PENDING,
+			scheduledTime: { lte: new Date() },
+		},
+		with: {
+			timer: true,
+		},
+		limit: 50,
+		orderBy: (t, { asc }) => asc(t.scheduledTime),
+	});
+
+	for (const entry of pendingEntries) {
+		if (isShuttingDown) {
+			break;
 		}
-	} catch (error) {
-		logger.error("Error polling timer entries", {
-			error: error instanceof Error ? error.message : String(error),
+
+		processTimerEntry(entry).catch((error) => {
+			logger.error("Unexpected error processing timer entry", {
+				timerEntryId: entry.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		});
 	}
 }
 
-export function startTimerPolling(): void {
-	setInterval(pollTimerEntries, TIMER_POLL_INTERVAL);
-	logger.info("Timer entry polling started", {
+export function startTimerPolling(): () => Promise<void> {
+	const loop = startPollingLoop({
+		name: "timer-entries",
 		intervalMs: TIMER_POLL_INTERVAL,
+		poll: pollTimerEntries,
 	});
+
+	// Return cleanup function for graceful shutdown
+	return async () => {
+		isShuttingDown = true;
+		await loop.stop();
+	};
 }

@@ -8,7 +8,7 @@ const MAX_QUERY_PREVIEW_LENGTH = 200;
 interface DbServicePayload {
 	databaseId: string;
 	organizationId?: string;
-	method: "prepare" | "exec" | "dump" | "batch";
+	method: "prepare" | "multi" | "exec" | "dump" | "batch";
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;

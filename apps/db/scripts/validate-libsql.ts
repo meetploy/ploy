@@ -5,9 +5,15 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
-const composeFile = join(scriptDir, "../../../infra/docker-compose.libsql-validation.yml");
+const composeFile = join(
+	scriptDir,
+	"../../../infra/docker-compose.libsql-validation.yml",
+);
 const composeProjectName = "ploy-libsql-validation";
-const hostDumpDir = join(scriptDir, "../../../.context/tmp/libsql-validation-dumps");
+const hostDumpDir = join(
+	scriptDir,
+	"../../../.context/tmp/libsql-validation-dumps",
+);
 const containerDumpDir = "/validation";
 const primaryAdminUrl = "http://127.0.0.1:18082";
 const primaryUserUrl = "http://127.0.0.1:18080";
@@ -63,7 +69,10 @@ async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
 	return data;
 }
 
-async function createNamespace(namespace: string, body: Record<string, unknown> = {}) {
+async function createNamespace(
+	namespace: string,
+	body: Record<string, unknown> = {},
+) {
 	await fetchJson(`${primaryAdminUrl}/v1/namespaces/${namespace}/create`, {
 		method: "POST",
 		headers: {
@@ -104,8 +113,13 @@ async function expectSqlSuccess(
 	return result;
 }
 
-async function getStats(baseUrl: string, namespace: string): Promise<NamespaceStats> {
-	return await fetchJson<NamespaceStats>(`${baseUrl}/v1/namespaces/${namespace}/stats`);
+async function getStats(
+	baseUrl: string,
+	namespace: string,
+): Promise<NamespaceStats> {
+	return await fetchJson<NamespaceStats>(
+		`${baseUrl}/v1/namespaces/${namespace}/stats`,
+	);
 }
 
 async function getDump(namespace: string): Promise<string> {
@@ -116,13 +130,19 @@ async function getDump(namespace: string): Promise<string> {
 	});
 
 	if (!response.ok) {
-		throw new Error(`Dump failed (${response.status}): ${await response.text()}`);
+		throw new Error(
+			`Dump failed (${response.status}): ${await response.text()}`,
+		);
 	}
 
 	return await response.text();
 }
 
-async function waitFor(label: string, fn: () => Promise<boolean>, timeoutMs = waitTimeoutMs) {
+async function waitFor(
+	label: string,
+	fn: () => Promise<boolean>,
+	timeoutMs = waitTimeoutMs,
+) {
 	const startedAt = Date.now();
 
 	while (Date.now() - startedAt < timeoutMs) {
@@ -147,8 +167,7 @@ async function fetchComposeLogs() {
 			"logs",
 			"--no-color",
 		]);
-	} catch {
-	}
+	} catch {}
 }
 
 async function main() {
@@ -267,7 +286,9 @@ async function main() {
 		await waitFor("replica namespace replication", async () => {
 			try {
 				const replicaStats = await getStats(replicaAdminUrl, sourceNamespace);
-				return replicaStats.replication_index === primaryStats.replication_index;
+				return (
+					replicaStats.replication_index === primaryStats.replication_index
+				);
 			} catch {
 				return false;
 			}
@@ -301,7 +322,9 @@ async function main() {
 		assert.deepEqual(restoredRows.result?.rows, sourceRows.result?.rows);
 
 		console.log("libSQL namespace validation passed.");
-		console.log(`Validated namespaces: ${sourceNamespace}, ${isolatedNamespace}, ${restoredNamespace}`);
+		console.log(
+			`Validated namespaces: ${sourceNamespace}, ${isolatedNamespace}, ${restoredNamespace}`,
+		);
 	} catch (error) {
 		console.error("libSQL namespace validation failed.");
 		await fetchComposeLogs();

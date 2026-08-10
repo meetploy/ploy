@@ -12,6 +12,7 @@ import {
 	desc,
 	eq,
 	gte,
+	inArray,
 	sql,
 	tables,
 } from "@meetploy/db";
@@ -34,6 +35,7 @@ const deploymentStatusSchema = z.enum([
 	"success",
 	"failure",
 	"timeout",
+	"canceled",
 ]);
 
 const deploymentRepositorySchema = z.object({
@@ -62,7 +64,6 @@ const deploymentSchema = z.object({
 	uploadedFiles: z.number(),
 	baseUrl: z.string().nullable(),
 	url: z.string(),
-	buildLogs: z.string().nullable(),
 	createdAt: z.string(),
 	updatedAt: z.string(),
 	startedAt: z.string().nullable(),
@@ -142,6 +143,7 @@ const listDeploymentsByOrgRoute = createRoute({
 			commitSha: z.string().optional(),
 			branch: z.string().optional(),
 			projectId: z.string().optional(),
+			latestPerProject: z.enum(["true", "false"]).optional(),
 			limit: z.string().optional(),
 		}),
 	},
@@ -213,6 +215,29 @@ const rollbackDeploymentRoute = createRoute({
 				},
 			},
 			description: "Deployment rollback successful",
+		},
+	},
+});
+
+const cancelDeploymentRoute = createRoute({
+	method: "post",
+	path: "/{deploymentId}/cancel",
+	request: {
+		params: z.object({
+			deploymentId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						success: z.boolean(),
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Deployment cancellation initiated",
 		},
 	},
 });
@@ -384,6 +409,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 			branch: deployment.branch,
 			status: DeploymentStatus.SUCCESS,
 		},
+		columns: { id: true },
 		orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
 	});
 
@@ -434,7 +460,6 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 			uploadedFiles: deployment.uploadedFiles,
 			baseUrl: deployment.baseUrl,
 			url: deployment.url,
-			buildLogs: deployment.buildLogs,
 			createdAt: deployment.createdAt.toISOString(),
 			updatedAt: deployment.updatedAt.toISOString(),
 			startedAt: deployment.startedAt?.toISOString() ?? null,
@@ -545,7 +570,6 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 			uploadedFiles: d.deployment.uploadedFiles,
 			baseUrl: d.deployment.baseUrl,
 			url: d.deployment.url,
-			buildLogs: d.deployment.buildLogs,
 			createdAt: d.deployment.createdAt.toISOString(),
 			updatedAt: d.deployment.updatedAt.toISOString(),
 			startedAt: d.deployment.startedAt?.toISOString() ?? null,
@@ -576,6 +600,7 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 		commitSha,
 		branch,
 		projectId,
+		latestPerProject,
 		limit: limitStr,
 	} = c.req.valid("query");
 
@@ -610,28 +635,65 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 
 	const whereConditions = and(...conditions);
 
-	const deploymentsResult = await db
-		.select({
-			deployment: tables.deployment,
-			project: tables.project,
-			repository: tables.repository,
-		})
-		.from(tables.deployment)
-		.innerJoin(
-			tables.project,
-			eq(tables.deployment.projectId, tables.project.id),
-		)
-		.leftJoin(
-			tables.repository,
-			eq(tables.project.repositoryId, tables.repository.id),
-		)
-		.where(whereConditions)
-		.orderBy(desc(tables.deployment.createdAt))
-		.limit(limit);
+	const selection = {
+		deployment: tables.deployment,
+		project: tables.project,
+		repository: tables.repository,
+	};
+
+	// With latestPerProject, DISTINCT ON keeps only the most recent deployment
+	// per project in the database, so re-runs don't crowd out other projects.
+	const deploymentsResult =
+		latestPerProject === "true"
+			? await db
+					.selectDistinctOn([tables.deployment.projectId], selection)
+					.from(tables.deployment)
+					.innerJoin(
+						tables.project,
+						eq(tables.deployment.projectId, tables.project.id),
+					)
+					.leftJoin(
+						tables.repository,
+						eq(tables.project.repositoryId, tables.repository.id),
+					)
+					.where(whereConditions)
+					.orderBy(
+						tables.deployment.projectId,
+						desc(tables.deployment.createdAt),
+						desc(tables.deployment.id),
+					)
+					.limit(limit)
+			: await db
+					.select(selection)
+					.from(tables.deployment)
+					.innerJoin(
+						tables.project,
+						eq(tables.deployment.projectId, tables.project.id),
+					)
+					.leftJoin(
+						tables.repository,
+						eq(tables.project.repositoryId, tables.repository.id),
+					)
+					.where(whereConditions)
+					.orderBy(desc(tables.deployment.createdAt))
+					.limit(limit);
+
+	if (latestPerProject === "true") {
+		// DISTINCT ON forces ordering by projectId first; present newest-first
+		deploymentsResult.sort(
+			(a, b) =>
+				b.deployment.createdAt.getTime() - a.deployment.createdAt.getTime(),
+		);
+	}
 
 	// Get total count
 	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
+		.select({
+			count:
+				latestPerProject === "true"
+					? sql<number>`count(distinct ${tables.deployment.projectId})`
+					: sql<number>`count(*)`,
+		})
 		.from(tables.deployment)
 		.innerJoin(
 			tables.project,
@@ -654,7 +716,6 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 			uploadedFiles: d.deployment.uploadedFiles,
 			baseUrl: d.deployment.baseUrl,
 			url: d.deployment.url,
-			buildLogs: d.deployment.buildLogs,
 			createdAt: d.deployment.createdAt.toISOString(),
 			updatedAt: d.deployment.updatedAt.toISOString(),
 			startedAt: d.deployment.startedAt?.toISOString() ?? null,
@@ -803,6 +864,79 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 	return c.json({
 		success: true,
 		message: "Production deployment rolled back successfully",
+	});
+});
+
+deployments.openapi(cancelDeploymentRoute, async (c) => {
+	const user = c.get("user");
+	const { deploymentId } = c.req.valid("param");
+
+	// Get the deployment to cancel
+	const [deployment] = await db.query.deployment.findMany({
+		where: { id: { eq: deploymentId } },
+		with: {
+			project: {
+				with: {
+					repository: true,
+				},
+			},
+		},
+		limit: 1,
+	});
+
+	if (!deployment || !deployment.project) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
+	// Verify user has access to this deployment's project repository
+	if (
+		deployment.project.repository &&
+		deployment.project.repository.userId !== user!.id
+	) {
+		throw new HTTPException(403, { message: "Unauthorized" });
+	}
+
+	// Only in-progress deployments can be canceled
+	const inProgressStatuses = [
+		DeploymentStatus.PENDING,
+		DeploymentStatus.SYNCING,
+		DeploymentStatus.BUILDING,
+		DeploymentStatus.UPLOADING,
+	];
+
+	if (!inProgressStatuses.includes(deployment.status)) {
+		throw new HTTPException(400, {
+			message: "Only in-progress deployments can be canceled",
+		});
+	}
+
+	// Mark the deployment as canceled immediately. The guard on the current
+	// status prevents a race where the builder finishes (success/failure) just
+	// before this update lands. The builder polls for the canceled status and
+	// stops the in-progress build (killing any running build process).
+	const canceled = await db
+		.update(tables.deployment)
+		.set({
+			status: DeploymentStatus.CANCELED,
+			completedAt: new Date(),
+		})
+		.where(
+			and(
+				eq(tables.deployment.id, deploymentId),
+				inArray(tables.deployment.status, inProgressStatuses),
+			),
+		)
+		.returning();
+
+	if (canceled.length === 0) {
+		throw new HTTPException(400, {
+			message: "Deployment is no longer in progress",
+		});
+	}
+
+	return c.json({
+		success: true,
+		message: "Deployment canceled",
 	});
 });
 

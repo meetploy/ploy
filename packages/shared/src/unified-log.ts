@@ -40,8 +40,11 @@ export interface UnifiedLogMessage {
  * - No arguments: {}
  * - Single string argument: { message: "string" }
  * - Single non-string argument: { payload: value }
- * - Multiple arguments with string first: { message: "string", payload: rest }
- * - Multiple arguments with non-string first: { payload: [all...] }
+ * - Multiple arguments: flattened into a single space-separated `message`
+ *   string. Strings are kept verbatim, Errors render as their stack (or
+ *   name+message), and other values are JSON-stringified with a fallback to
+ *   `String(arg)` when serialization yields nothing useful. Note: this does
+ *   not implement console-style placeholder substitution (e.g. `%s`, `%d`).
  *
  * The result is always a {} object, never a raw array or primitive.
  *
@@ -53,24 +56,44 @@ export function formatToUnifiedLog(args: unknown[]): UnifiedLogMessage {
 		return {};
 	}
 
-	const firstArg = args[0];
-
 	if (args.length === 1) {
+		const firstArg = args[0];
 		if (typeof firstArg === "string") {
 			return { message: firstArg };
 		}
 		return { payload: firstArg };
 	}
 
-	// Multiple arguments
-	if (typeof firstArg === "string") {
-		return {
-			message: firstArg,
-			payload: args.length === 2 ? args[1] : args.slice(1),
-		};
-	}
+	return { message: args.map(formatLogArg).join(" ") };
+}
 
-	return { payload: args };
+function formatLogArg(arg: unknown): string {
+	if (typeof arg === "string") {
+		return arg;
+	}
+	if (arg === undefined) {
+		return "undefined";
+	}
+	if (arg === null) {
+		return "null";
+	}
+	if (arg instanceof Error) {
+		return arg.stack ?? `${arg.name}: ${arg.message}`;
+	}
+	try {
+		const serialized = JSON.stringify(arg);
+		// JSON.stringify returns undefined for unsupported values (functions,
+		// symbols) and "{}" for objects with no enumerable own properties
+		// (e.g. Map, Set, class instances). Fall back to String(arg) so the
+		// log carries something useful instead of a bare "{}".
+		if (serialized === undefined || serialized === "{}") {
+			const stringified = String(arg);
+			return stringified === "[object Object]" ? "{}" : stringified;
+		}
+		return serialized;
+	} catch {
+		return String(arg);
+	}
 }
 
 /**
@@ -104,6 +127,59 @@ export function normalizeLogMessage(message: unknown): UnifiedLogMessage {
 	}
 	// Bare primitives (number, boolean, etc.)
 	return { message: String(message) };
+}
+
+/**
+ * Maximum stored length, in characters, of a log `message` string or a
+ * serialized `payload`. A single console.log of a very large value can
+ * otherwise balloon queue and storage usage (entries over 100KB have been
+ * observed in production).
+ */
+export const MAX_LOG_FIELD_CHARS = 16384;
+
+const TRUNCATION_SUFFIX = "… [truncated]";
+
+/**
+ * Cap the size of a UnifiedLogMessage before it is queued or stored.
+ * Oversized `message` strings are cut at maxFieldChars; oversized payloads
+ * are replaced by their truncated JSON serialization.
+ */
+export function truncateUnifiedLogMessage(
+	message: UnifiedLogMessage,
+	maxFieldChars = MAX_LOG_FIELD_CHARS,
+): UnifiedLogMessage {
+	let result = message;
+
+	if (
+		typeof result.message === "string" &&
+		result.message.length > maxFieldChars
+	) {
+		result = {
+			...result,
+			message: result.message.slice(0, maxFieldChars) + TRUNCATION_SUFFIX,
+		};
+	}
+
+	if (result.payload !== undefined) {
+		let serialized: string | undefined;
+		if (typeof result.payload === "string") {
+			serialized = result.payload;
+		} else {
+			try {
+				serialized = JSON.stringify(result.payload);
+			} catch {
+				serialized = String(result.payload);
+			}
+		}
+		if (serialized !== undefined && serialized.length > maxFieldChars) {
+			result = {
+				...result,
+				payload: serialized.slice(0, maxFieldChars) + TRUNCATION_SUFFIX,
+			};
+		}
+	}
+
+	return result;
 }
 
 /**

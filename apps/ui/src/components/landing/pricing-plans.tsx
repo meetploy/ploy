@@ -2,10 +2,12 @@
 
 import { Check, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 
 import { useToast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
+import { useAnalytics } from "@/lib/analytics";
+import { ANNUAL_DISCOUNT_PERCENT, PRICING_PLANS } from "@/lib/pricing";
 
 import {
 	Button,
@@ -26,12 +28,15 @@ export function PricingPlans() {
 	const { user } = useUser();
 	const { toast } = useToast();
 	const router = useRouter();
+	const { capture } = useAnalytics();
 	const [billingCycle, setBillingCycle] = useState<"monthly" | "annual">(
 		"monthly",
 	);
 	const [loading, setLoading] = useState<string | null>(null);
 	const [subscriptionStatus, setSubscriptionStatus] =
 		useState<SubscriptionStatus | null>(null);
+	const sectionRef = useRef<HTMLElement | null>(null);
+	const hasTrackedView = useRef(false);
 
 	// Fetch subscription status for authenticated users
 	useEffect(() => {
@@ -39,6 +44,37 @@ export function PricingPlans() {
 			void fetchSubscriptionStatus();
 		}
 	}, [user]);
+
+	// Fire `pricing_viewed` once, when the section actually enters the viewport.
+	useEffect(() => {
+		const section = sectionRef.current;
+		if (!section) {
+			return;
+		}
+
+		const observer = new IntersectionObserver(
+			(entries) => {
+				const isVisible = entries.some((entry) => entry.isIntersecting);
+				if (!isVisible || hasTrackedView.current) {
+					return;
+				}
+				hasTrackedView.current = true;
+				capture("pricing_viewed", {
+					source: window.location.pathname,
+					billing_cycle: billingCycle,
+				});
+				observer.disconnect();
+			},
+			{ threshold: 0.3 },
+		);
+
+		observer.observe(section);
+		return () => {
+			observer.disconnect();
+		};
+		// `billingCycle` is read for the initial view only, so it is not a dependency.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [capture]);
 
 	const fetchSubscriptionStatus = async () => {
 		try {
@@ -61,6 +97,11 @@ export function PricingPlans() {
 		}
 
 		setLoading("pro");
+		capture("checkout_started", {
+			plan: "pro",
+			billing_cycle: billingCycle,
+			location: "pricing",
+		});
 
 		try {
 			const response = await fetch(
@@ -89,6 +130,11 @@ export function PricingPlans() {
 			// Redirect to Stripe Checkout
 			window.location.href = checkoutUrl;
 		} catch (error: unknown) {
+			capture("checkout_failed", {
+				plan: "pro",
+				error_type:
+					error instanceof Error ? error.message : "unknown_checkout_error",
+			});
 			toast({
 				title: "Subscription failed",
 				description:
@@ -121,6 +167,7 @@ export function PricingPlans() {
 				throw new Error(error);
 			}
 
+			capture("subscription_cancelled", { plan: "pro" });
 			toast({
 				title: "Subscription cancelled",
 				description:
@@ -161,6 +208,7 @@ export function PricingPlans() {
 				throw new Error(error);
 			}
 
+			capture("subscription_resumed", { plan: "pro" });
 			toast({
 				title: "Subscription resumed",
 				description: "Your Pro subscription has been reactivated.",
@@ -183,9 +231,21 @@ export function PricingPlans() {
 	const handlePlanSelection = (planName: string) => {
 		switch (planName) {
 			case "Self-Host":
+				capture("outbound_link_clicked", {
+					destination: "docs",
+					link_url: "https://docs.meetploy.com",
+					link_text: "View Docs",
+					location: "pricing",
+				});
 				router.push("https://docs.meetploy.com");
 				return;
 			case "Enterprise":
+				capture("outbound_link_clicked", {
+					destination: "email",
+					link_url: "mailto:contact@meetploy.com",
+					link_text: "Contact Sales",
+					location: "pricing",
+				});
 				router.push("mailto:contact@meetploy.com");
 				return;
 			case "Pro":
@@ -200,94 +260,30 @@ export function PricingPlans() {
 		}
 	};
 
-	const plans = [
-		{
-			name: "Self-Host",
-			description: "Host on your own infrastructure",
-			price: {
-				monthly: "Free",
-				annual: "Free",
-			},
-			features: [
-				"100% free forever",
-				"Full control over your data",
-				"Host on your infrastructure",
-				"No usage limits",
-				"Community support",
-				"Regular updates",
-			],
-			cta: "View Docs",
-			popular: false,
-			disabled: false,
-		},
-		{
-			name: "Free",
-			description: "Perfect for trying out the platform",
-			price: {
-				monthly: "$0",
-				annual: "$0",
-			},
-			features: [
-				"Up to 3 repositories",
-				"1 concurrent deployment",
-				"Basic usage limits",
-				"Standard bandwidth",
-				"3-day data retention",
-				"Community support",
-			],
-			cta: user ? "Current Plan" : "Get Started",
-			popular: false,
-			disabled: subscriptionStatus?.plan === "free",
-		},
-		{
-			name: "Pro",
-			description: "For professionals and growing teams",
-			price: {
-				monthly: "$10",
-				annual: "$100",
-			},
-			features: [
-				"Unlimited repositories",
-				"Higher concurrency limits",
-				"Custom domains",
-				"Advanced analytics",
-				"90-day data retention",
-				"Priority support",
-			],
-			cta:
-				subscriptionStatus?.plan === "pro"
-					? subscriptionStatus.subscriptionCancelled
-						? "Resume"
-						: "Cancel"
-					: "Upgrade to Pro",
-			popular: true,
-			disabled: false,
-		},
-		{
-			name: "Enterprise",
-			description: "For large organizations with custom needs",
-			price: {
-				monthly: "Custom",
-				annual: "Custom",
-			},
-			features: [
-				"Everything in Pro",
-				"Advanced security features",
-				"Custom integrations",
-				"On-boarding assistance",
-				"Unlimited data retention",
-				"24/7 premium support",
-			],
-			cta: "Contact Sales",
-			popular: false,
-			disabled: false,
-		},
-	];
+	const plans = PRICING_PLANS.map((plan) => ({
+		...plan,
+		cta:
+			plan.name === "Self-Host"
+				? "View Docs"
+				: plan.name === "Enterprise"
+					? "Contact Sales"
+					: plan.name === "Pro"
+						? subscriptionStatus?.plan === "pro"
+							? subscriptionStatus.subscriptionCancelled
+								? "Resume"
+								: "Cancel"
+							: "Upgrade to Pro"
+						: user
+							? "Current Plan"
+							: "Get Started",
+		disabled: plan.name === "Free" && subscriptionStatus?.plan === "free",
+	}));
 
-	const discount = 20;
+	const discount = ANNUAL_DISCOUNT_PERCENT;
 
 	return (
 		<section
+			ref={sectionRef}
 			className="py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-border"
 			id="pricing"
 		>
@@ -296,11 +292,11 @@ export function PricingPlans() {
 					<Tag variant="default">Pricing</Tag>
 				</div>
 				<h2 className="text-4xl md:text-5xl font-bold mb-6 tracking-tight">
-					Start for free, Scale with no fees
+					Run one agent or ten thousand
 				</h2>
 				<p className="text-lg text-muted-foreground max-w-2xl mx-auto leading-relaxed mb-8">
-					Choose the plan that works best for your needs, with no hidden fees or
-					surprises. Start with a free 7-day trial on Pro plans.
+					Start free on our cloud, or self-host the whole platform at no cost.
+					No hidden fees, and no charge for the infrastructure you already own.
 				</p>
 
 				<div className="flex items-center justify-center gap-4 mb-12">
@@ -318,7 +314,11 @@ export function PricingPlans() {
 						id="billing-toggle"
 						checked={billingCycle === "annual"}
 						onCheckedChange={(checked: boolean) => {
-							setBillingCycle(checked ? "annual" : "monthly");
+							const nextCycle = checked ? "annual" : "monthly";
+							setBillingCycle(nextCycle);
+							capture("billing_cycle_toggled", {
+								billing_cycle: nextCycle,
+							});
 						}}
 					/>
 					<div className="flex items-center gap-2">
@@ -351,14 +351,14 @@ export function PricingPlans() {
 							key={plan.name}
 							rounded="2xl"
 							shadow="lg"
-							className={`p-6 h-full flex flex-col relative ${
+							className={`p-6 h-full flex flex-col relative transition-shadow ${
 								plan.popular
-									? "border-foreground/30 ring-1 ring-foreground/10"
-									: "hover:border-gray-300 dark:hover:border-white/[0.15]"
+									? "ring-2 ring-foreground"
+									: "hover:ring-foreground/25"
 							} ${isCurrentPlan ? "ring-2 ring-primary" : ""}`}
 						>
 							{plan.popular && (
-								<div className="absolute -top-3 right-6 bg-foreground text-background text-xs font-bold px-3 py-1 rounded-full shadow-lg">
+								<div className="absolute -top-3 right-6 bg-foreground text-background text-[0.625rem] font-semibold uppercase tracking-widest px-3 py-1">
 									Free 7-day trial
 								</div>
 							)}
@@ -418,6 +418,12 @@ export function PricingPlans() {
 								variant={plan.popular ? "default" : "outline"}
 								disabled={plan.disabled || isLoading}
 								onClick={() => {
+									capture("plan_selected", {
+										plan_name: plan.name,
+										billing_cycle: billingCycle,
+										cta_text: plan.cta,
+										is_authenticated: !!user,
+									});
 									if (
 										plan.name === "Pro" &&
 										subscriptionStatus?.plan === "pro"

@@ -10,6 +10,7 @@ import {
 	and,
 	desc,
 	getGitHubAppInstallationToken,
+	getGitHubConnectionStatus,
 	getGitHubToken,
 	tables,
 } from "@meetploy/db";
@@ -344,6 +345,11 @@ const getInstallationStatus = createRoute({
 								deleted: z.boolean(),
 							})
 							.nullable(),
+						accountStatus: z.enum([
+							"connected",
+							"not_connected",
+							"reconnect_required",
+						]),
 					}),
 				},
 			},
@@ -421,6 +427,8 @@ repositories.openapi(getInstallationStatus, async (c) => {
 		const installationActive =
 			hasInstallation && !installation?.suspendedAt && !installation?.deleted;
 
+		const accountStatus = await getGitHubConnectionStatus(repository.userId);
+
 		return c.json(
 			{
 				repositoryId: repository.id,
@@ -434,6 +442,7 @@ repositories.openapi(getInstallationStatus, async (c) => {
 							deleted: !!installation.deleted,
 						}
 					: null,
+				accountStatus,
 			},
 			200,
 		);
@@ -506,12 +515,15 @@ repositories.openapi(getDetectedProjects, async (c) => {
 	const { repositoryId } = c.req.valid("param");
 
 	try {
+		const isGithubId = /^\d+$/.test(repositoryId);
 		const [repository] = await db
 			.select()
 			.from(tables.repository)
 			.where(
 				and(
-					eq(tables.repository.id, repositoryId),
+					isGithubId
+						? eq(tables.repository.githubId, parseInt(repositoryId))
+						: eq(tables.repository.id, repositoryId),
 					eq(tables.repository.userId, user.id),
 				),
 			)
@@ -521,7 +533,7 @@ repositories.openapi(getDetectedProjects, async (c) => {
 			return c.json({ error: "Repository not found" }, 404);
 		}
 
-		const appToken = await getGitHubAppInstallationToken(repositoryId);
+		const appToken = await getGitHubAppInstallationToken(repository.id);
 		const userToken = appToken ? null : await getGitHubToken(user.id);
 		const token = appToken ?? userToken;
 
@@ -537,7 +549,7 @@ repositories.openapi(getDetectedProjects, async (c) => {
 
 		const allRepoProjects = await db.query.project.findMany({
 			where: {
-				repositoryId: { eq: repositoryId },
+				repositoryId: { eq: repository.id },
 			},
 		});
 		const enabledByPath = new Set<string>();
@@ -554,7 +566,7 @@ repositories.openapi(getDetectedProjects, async (c) => {
 
 		const pending = await db.query.repositoryPendingProject.findMany({
 			where: {
-				repositoryId: { eq: repositoryId },
+				repositoryId: { eq: repository.id },
 				dismissed: false,
 			},
 		});
@@ -565,7 +577,7 @@ repositories.openapi(getDetectedProjects, async (c) => {
 		await db
 			.update(tables.repository)
 			.set({ ployWorkspacePath: scan.workspacePath })
-			.where(eq(tables.repository.id, repositoryId));
+			.where(eq(tables.repository.id, repository.id));
 
 		return c.json(
 			{

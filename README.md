@@ -6,7 +6,7 @@ Cloudflare-compatible D1 and KV bindings, queues, workflows, authentication,
 caching, and more, all deployable to your own infrastructure or via the hosted
 version at [meetploy.com](https://meetploy.com).
 
-**[Documentation](https://docs.meetploy.com)** · [meetploy.com](https://meetploy.com) · [GitHub](https://github.com/polarlightsllc/ploy)
+**[Documentation](https://docs.meetploy.com)** · [meetploy.com](https://meetploy.com) · [GitHub](https://github.com/meetploy/ploy)
 
 ## Features
 
@@ -164,7 +164,7 @@ See the [docs](https://docs.meetploy.com) for full guides on building workers, N
 Deploy Ploy on your own infrastructure using Docker Compose:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/polarlightsllc/ploy/main/scripts/install.sh | sudo bash -s -- prod
+curl -fsSL https://raw.githubusercontent.com/meetploy/ploy/main/scripts/install.sh | sudo bash -s -- prod
 ```
 
 See the [Self-Hosting Guide](https://docs.meetploy.com/self-host) for full instructions.

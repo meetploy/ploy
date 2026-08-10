@@ -11,6 +11,7 @@ interface EnvTypeConfig {
 	workflow?: Record<string, unknown>;
 	fs?: Record<string, string>;
 	timer?: Record<string, string>;
+	sandbox?: Record<string, string>;
 	auth?: unknown;
 }
 
@@ -73,6 +74,12 @@ export function generateEnvType(config: EnvTypeConfig): string {
 	if (config.timer) {
 		for (const bindingName of Object.keys(config.timer)) {
 			properties.push(`\t${bindingName}: TimerBinding;`);
+		}
+	}
+
+	if (config.sandbox) {
+		for (const bindingName of Object.keys(config.sandbox)) {
+			properties.push(`\t${bindingName}: SandboxBinding;`);
 		}
 	}
 

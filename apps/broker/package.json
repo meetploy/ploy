@@ -7,6 +7,8 @@
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
 		"dev": "tsc-watch --onSuccess 'npm run start'",
+		"format": "eslint --fix . && prettier --write .",
+		"lint": "eslint . && prettier --check .",
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {

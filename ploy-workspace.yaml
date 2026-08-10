@@ -4,4 +4,3 @@
 exclude:
   - examples/**
   - templates/**
-  - packages/templates/**

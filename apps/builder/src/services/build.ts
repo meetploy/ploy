@@ -9,6 +9,7 @@ import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
 import { db, BuildLogLevel, eq, getGitHubToken, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { GITHUB_AUTH_ERROR_MESSAGE } from "@meetploy/shared";
 import { detectMonorepo, resolveEnvVars } from "@meetploy/tools";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
@@ -24,8 +25,8 @@ import {
 import {
 	detectNextJsProject,
 	detectNuxtProject,
-	detectSimpleWorker,
 	detectViteCloudflareProject,
+	resolveSimpleWorkerEntrypoint,
 } from "./project-detector.js";
 
 import type { PloyConfig } from "./ploy-config.js";
@@ -182,8 +183,10 @@ export async function buildFromDirectory(
 		// Ensure .tool-versions exists with pnpm version
 		await setDefaultToolVersion(installDir);
 
-		// Log build tool versions at the start of each build
-		await logBuildToolVersions(deploymentId);
+		// Log build tool versions at the start of each build. Resolve them in
+		// installDir so asdf-shimmed tools report the versions pinned by the
+		// project's .tool-versions (the ones the install/build actually use).
+		await logBuildToolVersions(deploymentId, installDir);
 
 		// Detect package manager and get install command
 		const packageManager = await detectPackageManager(installDir);
@@ -340,8 +343,13 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 				if (viteConfigFile) {
 					isViteCloudflareProject = true;
 				} else {
-					// Not a Cloudflare Vite project, check for simple worker
-					simpleWorkerEntrypoint = await detectSimpleWorker(workingDir);
+					// Not a Cloudflare Vite project, check for simple worker.
+					// An explicit `main:` in ploy.yaml wins over convention-based
+					// detection (index.ts / src/index.ts).
+					simpleWorkerEntrypoint = await resolveSimpleWorkerEntrypoint(
+						workingDir,
+						ployConfig,
+					);
 
 					if (simpleWorkerEntrypoint) {
 						isSimpleWorker = true;
@@ -360,7 +368,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 						);
 					} else {
 						throw new Error(
-							"Repository is not a Next.js, Nuxt, Cloudflare Vite, or simple worker project (no next.config.*, nuxt.config.*, Cloudflare Vite plugin, index.ts, or src/index.ts found)",
+							"Repository is not a Next.js, Nuxt, Cloudflare Vite, or simple worker project (no next.config.*, nuxt.config.*, Cloudflare Vite plugin, index.ts, src/index.ts, or ploy.yaml 'main' entry found)",
 						);
 					}
 				}
@@ -420,17 +428,23 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		outputDir = viteCloudflareResult.outputDir;
 		assetsDir = viteCloudflareResult.assetsDir;
 		assetConfig = viteCloudflareResult.assetConfig;
-	} else if (isDynamic && isSimpleWorker) {
-		outputDir = await buildSimpleWorker({
-			workingDir,
-			buildCommandDir,
-			projectDir,
-			packageManager,
-			customBuildCommand,
-			environmentVariables,
-			deploymentId,
-			ployConfig,
-		});
+	} else if (isDynamic && isSimpleWorker && simpleWorkerEntrypoint) {
+		const simpleWorkerResult = await buildSimpleWorker(
+			{
+				workingDir,
+				buildCommandDir,
+				projectDir,
+				packageManager,
+				customBuildCommand,
+				environmentVariables,
+				deploymentId,
+				ployConfig,
+			},
+			simpleWorkerEntrypoint,
+		);
+		outputDir = simpleWorkerResult.outputDir;
+		assetsDir = simpleWorkerResult.assetsDir;
+		assetConfig = simpleWorkerResult.assetConfig;
 	} else {
 		outputDir = await buildStaticProject({
 			workingDir,
@@ -572,7 +586,7 @@ export async function buildProject(
 			hasToken: !!token,
 		});
 		if (!token) {
-			throw new Error("No GitHub token found for user");
+			throw new Error(GITHUB_AUTH_ERROR_MESSAGE);
 		}
 
 		// Get the deployment to get the branch and commitSha if not provided
@@ -711,6 +725,24 @@ export async function buildProject(
 			logger.info("Merged ploy.yaml env vars into build environment", {
 				resolvedKeys: Object.keys(resolvedPloyEnv),
 			});
+		}
+
+		// Skew protection is on by default; opt out via `skew_protection: false`.
+		// `NEXT_DEPLOYMENT_ID` is read natively by `next build`, so Next.js pins
+		// its framework-managed requests to this deployment automatically — no
+		// user config required. `PLOY_SKEW_PROTECTION` / `PLOY_DEPLOYMENT_ID` let
+		// other frameworks opt in manually.
+		if (ployConfig?.skew_protection !== false) {
+			mergedEnvironmentVariables = {
+				...(mergedEnvironmentVariables ?? {}),
+				PLOY_SKEW_PROTECTION: "1",
+				...(deploymentId
+					? {
+							NEXT_DEPLOYMENT_ID: deploymentId,
+							PLOY_DEPLOYMENT_ID: deploymentId,
+						}
+					: {}),
+			};
 		}
 
 		// Detect if this is a monorepo before trying to detect project type

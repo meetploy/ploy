@@ -1,7 +1,8 @@
 import { Loader2 } from "lucide-react";
-import type { ReactNode } from "react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@meetploy/storybook";
+
+import type { ReactNode } from "react";
 
 /**
  * Centered loading spinner for content areas.

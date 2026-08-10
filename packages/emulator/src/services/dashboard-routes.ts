@@ -8,6 +8,7 @@ import { triggerScheduledHandler } from "./cron-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
+import type { SandboxManager } from "@meetploy/sandbox-core";
 import type { Hono } from "hono";
 
 export interface DashboardWorkspaceProject {
@@ -20,6 +21,8 @@ export interface DashboardWorkspaceProject {
 export interface DashboardRoutesOptions {
 	workspace?: DashboardWorkspaceProject[];
 	workerUrl?: string;
+	/** Shared sandbox manager, used to expose live sandbox insights. */
+	sandboxManager?: SandboxManager;
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -132,10 +135,12 @@ function projectBindings(p: DashboardWorkspaceProject) {
 		db: p.config.db,
 		queue: p.config.queue,
 		state: p.config.state,
+		cache: p.config.cache,
 		fs: p.config.fs,
 		workflow: p.config.workflow,
 		cron: p.config.cron,
 		timer: p.config.timer,
+		sandbox: p.config.sandbox,
 		auth: p.config.auth,
 	};
 }
@@ -176,13 +181,23 @@ export function createDashboardRoutes(
 			db: config.db,
 			queue: config.queue,
 			state: config.state,
+			cache: config.cache,
 			fs: config.fs,
 			workflow: config.workflow,
 			cron: config.cron,
 			timer: config.timer,
+			sandbox: config.sandbox,
 			auth: config.auth,
 		});
 	});
+
+	// API: Live sandbox insights (only when a sandbox manager is wired up).
+	if (options.sandboxManager) {
+		const sandboxManager = options.sandboxManager;
+		app.get("/api/sandboxes", async (c) => {
+			return c.json({ sandboxes: await sandboxManager.list() });
+		});
+	}
 
 	// API: List workspace projects (empty list when running in single-project mode).
 	app.get("/api/projects", (c) => {
@@ -564,7 +579,7 @@ export function createDashboardRoutes(
 			const tables = db
 				.prepare(
 					`SELECT name FROM sqlite_master
-					 WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%'
+					 WHERE type='table' AND name NOT LIKE 'sqlite_%'
 					 ORDER BY name`,
 				)
 				.all() as Array<{ name: string }>;
@@ -814,6 +829,72 @@ export function createDashboardRoutes(
 
 			return c.json({
 				entries: entries.slice(0, limit),
+				hasMore,
+				limit,
+				offset,
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	app.get("/api/cache/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const cacheName = config.cache?.[binding];
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
+		const search = c.req.query("search") ?? "";
+
+		if (!cacheName) {
+			return c.json({ error: "Cache binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+			const now = Math.floor(Date.now() / 1000);
+			const fetchLimit = limit + 1;
+
+			const entries = search
+				? (db
+						.prepare(
+							`SELECT key, value, expires_at
+						 FROM cache_entries
+						 WHERE cache_name = ? AND key LIKE ?
+						   AND (expires_at = 0 OR expires_at > ?)
+						 ORDER BY key ASC
+						 LIMIT ? OFFSET ?`,
+						)
+						.all(cacheName, `%${search}%`, now, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+						expires_at: number;
+					}>)
+				: (db
+						.prepare(
+							`SELECT key, value, expires_at
+					 FROM cache_entries
+					 WHERE cache_name = ?
+					   AND (expires_at = 0 OR expires_at > ?)
+					 ORDER BY key ASC
+					 LIMIT ? OFFSET ?`,
+						)
+						.all(cacheName, now, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+						expires_at: number;
+					}>);
+
+			const hasMore = entries.length > limit;
+
+			return c.json({
+				entries: entries.slice(0, limit).map((entry) => ({
+					key: entry.key,
+					value: entry.value,
+					expiresAt: entry.expires_at === 0 ? null : entry.expires_at,
+				})),
 				hasMore,
 				limit,
 				offset,

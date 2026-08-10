@@ -156,11 +156,11 @@ if (request.method === "POST") { ... }
 
 ### Environment Variables
 
-Access via the `env` parameter:
+Access via `env.vars` (defined in `ploy.yaml`):
 
 ```typescript
 async fetch(request: Request, env: Env) {
-  const apiKey = env.API_KEY;
+  const apiKey = env.vars.API_KEY;
   // Use apiKey...
 }
 ```
@@ -173,8 +173,11 @@ try {
   return Response.json({ success: true, result });
 } catch (error) {
   return Response.json(
-    { success: false, error: error instanceof Error ? error.message : "Unknown error" },
-    { status: 500 }
+    {
+      success: false,
+      error: error instanceof Error ? error.message : "Unknown error",
+    },
+    { status: 500 },
   );
 }
 ```

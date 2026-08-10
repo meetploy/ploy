@@ -1,0 +1,80 @@
+import { describe, expect, test } from "vitest";
+
+import {
+	hasBindings,
+	validatePloyConfig,
+	type PloyConfig,
+} from "./ploy-config.js";
+
+describe("hasBindings", () => {
+	test("returns true for a cache-only config", () => {
+		const config: PloyConfig = {
+			kind: "worker",
+			cache: { CACHE: "default" },
+		};
+
+		expect(hasBindings(config)).toBe(true);
+	});
+
+	test.each([
+		["db", { db: { DB: "default" } }],
+		["queue", { queue: { QUEUE: "default" } }],
+		["cache", { cache: { CACHE: "default" } }],
+		["state", { state: { STATE: "default" } }],
+		["fs", { fs: { FILES: "default" } }],
+	])("returns true when only %s is configured", (_label, partial) => {
+		const config: PloyConfig = { kind: "worker", ...partial };
+
+		expect(hasBindings(config)).toBe(true);
+	});
+
+	test("returns false for a config with no bindings", () => {
+		const config: PloyConfig = { kind: "worker" };
+
+		expect(hasBindings(config)).toBe(false);
+	});
+});
+
+describe("validatePloyConfig assets.directory", () => {
+	test("accepts a relative assets directory and normalizes trailing slashes", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { directory: "build/client/" },
+		};
+
+		const validated = validatePloyConfig(config);
+		expect(validated.assets?.directory).toBe("build/client");
+	});
+
+	test("rejects an absolute assets directory", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { directory: "/var/www" },
+		};
+
+		expect(() => validatePloyConfig(config)).toThrow(
+			/'assets.directory' in ploy.yaml must be a relative path/,
+		);
+	});
+
+	test("rejects path traversal in the assets directory", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { directory: "../outside" },
+		};
+
+		expect(() => validatePloyConfig(config)).toThrow(
+			/'assets.directory' in ploy.yaml cannot contain path traversal/,
+		);
+	});
+
+	test("leaves assets config without a directory untouched", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { binding: "ASSETS" },
+		};
+
+		const validated = validatePloyConfig(config);
+		expect(validated.assets).toEqual({ binding: "ASSETS" });
+	});
+});

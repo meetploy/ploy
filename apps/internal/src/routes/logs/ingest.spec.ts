@@ -15,12 +15,16 @@ vi.mock("@meetploy/cache", async (importOriginal) => {
 	};
 });
 
-vi.mock("@meetploy/logger", () => ({
-	logger: {
-		error: vi.fn(),
-		warn: vi.fn(),
-	},
-}));
+vi.mock("@meetploy/logger", async (importOriginal) => {
+	const actual = await importOriginal();
+	return {
+		...(actual as object),
+		logger: {
+			error: vi.fn(),
+			warn: vi.fn(),
+		},
+	};
+});
 
 describe("logs ingestion workflow metadata", () => {
 	beforeEach(() => {

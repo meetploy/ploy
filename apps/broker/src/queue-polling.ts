@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 
 import { db, MessageStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { startPollingLoop } from "@meetploy/tools";
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
 const QUEUE_POLL_INTERVAL = Number(process.env.QUEUE_POLL_INTERVAL) || 1000;
@@ -169,41 +170,35 @@ async function pollQueueMessages(): Promise<void> {
 		return;
 	}
 
-	try {
-		const pendingMessages = await claimPendingQueueMessages();
+	const pendingMessages = await claimPendingQueueMessages();
 
-		for (const message of pendingMessages) {
-			// Don't start new messages during shutdown
-			if (isShuttingDown) {
-				break;
-			}
-
-			// Process each message (don't await to allow parallel processing)
-			processQueueMessage(message).catch((error) => {
-				logger.error("Unexpected error processing queue message", {
-					messageId: message.id,
-					error: error instanceof Error ? error.message : String(error),
-				});
-			});
+	for (const message of pendingMessages) {
+		// Don't start new messages during shutdown
+		if (isShuttingDown) {
+			break;
 		}
-	} catch (error) {
-		logger.error("Error polling queue messages", {
-			error: error instanceof Error ? error.message : String(error),
+
+		// Process each message (don't await to allow parallel processing)
+		processQueueMessage(message).catch((error) => {
+			logger.error("Unexpected error processing queue message", {
+				messageId: message.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		});
 	}
 }
 
 export function startQueuePolling(): () => Promise<void> {
-	const intervalId = setInterval(pollQueueMessages, QUEUE_POLL_INTERVAL);
-	logger.info("Queue message polling started", {
+	const loop = startPollingLoop({
+		name: "queue-messages",
 		intervalMs: QUEUE_POLL_INTERVAL,
-		batchSize: QUEUE_POLL_BATCH_SIZE,
+		poll: pollQueueMessages,
+		context: { batchSize: QUEUE_POLL_BATCH_SIZE },
 	});
 
 	// Return cleanup function for graceful shutdown
 	return async () => {
 		isShuttingDown = true;
-		clearInterval(intervalId);
-		logger.info("Queue polling stopped");
+		await loop.stop();
 	};
 }

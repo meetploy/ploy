@@ -16,6 +16,7 @@ import {
 
 import { BackupTab } from "./backup/backup-tab";
 import { InsightsTab } from "./insights/insights-tab";
+import { SettingsTab } from "./settings/settings-tab";
 import { SqlEditor } from "./sql-editor";
 import { TableBrowser } from "./table-browser";
 
@@ -98,6 +99,7 @@ export function DatabasePageClient({
 						<TabsTrigger value="query">SQL Editor</TabsTrigger>
 						<TabsTrigger value="tables">Tables</TabsTrigger>
 						<TabsTrigger value="backups">Backups</TabsTrigger>
+						<TabsTrigger value="settings">Settings</TabsTrigger>
 					</TabsList>
 
 					<TabsContent value="insights" className="mt-4">
@@ -134,12 +136,16 @@ export function DatabasePageClient({
 					</TabsContent>
 
 					<TabsContent value="backups" className="mt-4">
+						<BackupTab />
+					</TabsContent>
+
+					<TabsContent value="settings" className="mt-4">
 						{currentBinding && (
-							<BackupTab
-								orgId={orgId}
-								databaseId={currentBinding.databaseId}
+							<SettingsTab
+								mode="project"
+								projectId={projectId}
+								bindingName={currentBinding.bindingName}
 								databaseName={currentBinding.databaseName}
-								organizationPlan={organizationPlan}
 							/>
 						)}
 					</TabsContent>

@@ -41,6 +41,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.state.organizationId,
 		}),
+		sandboxes: r.many.sandbox({
+			from: r.organization.id,
+			to: r.sandbox.organizationId,
+		}),
 		fileStorages: r.many.fileStorage({
 			from: r.organization.id,
 			to: r.fileStorage.organizationId,
@@ -52,10 +56,6 @@ export const relations = defineRelations(schema, (r) => ({
 		domains: r.many.organizationDomain({
 			from: r.organization.id,
 			to: r.organizationDomain.organizationId,
-		}),
-		backup: r.one.organizationBackup({
-			from: r.organization.id,
-			to: r.organizationBackup.organizationId,
 		}),
 	},
 	userOrganization: {
@@ -113,6 +113,14 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.projectStateBinding.projectId,
 		}),
+		sandboxBindings: r.many.projectSandboxBinding({
+			from: r.project.id,
+			to: r.projectSandboxBinding.projectId,
+		}),
+		sandboxes: r.many.sandbox({
+			from: r.project.id,
+			to: r.sandbox.projectId,
+		}),
 		fileStorageBindings: r.many.projectFileStorageBinding({
 			from: r.project.id,
 			to: r.projectFileStorageBinding.projectId,
@@ -124,10 +132,6 @@ export const relations = defineRelations(schema, (r) => ({
 		cronBindings: r.many.projectCronBinding({
 			from: r.project.id,
 			to: r.projectCronBinding.projectId,
-		}),
-		cronExecutions: r.many.cronExecution({
-			from: r.project.id,
-			to: r.cronExecution.projectId,
 		}),
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
@@ -283,14 +287,6 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.database.id,
 			to: r.projectAuthBinding.databaseId,
 		}),
-		backupSnapshots: r.many.databaseBackupSnapshot({
-			from: r.database.id,
-			to: r.databaseBackupSnapshot.databaseId,
-		}),
-		restores: r.many.databaseRestore({
-			from: r.database.id,
-			to: r.databaseRestore.databaseId,
-		}),
 		queryInsights: r.many.queryInsightsAggregate({
 			from: r.database.id,
 			to: r.queryInsightsAggregate.databaseId,
@@ -436,6 +432,22 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.state.id,
 		}),
 	},
+	sandbox: {
+		organization: r.one.organization({
+			from: r.sandbox.organizationId,
+			to: r.organization.id,
+		}),
+		project: r.one.project({
+			from: r.sandbox.projectId,
+			to: r.project.id,
+		}),
+	},
+	projectSandboxBinding: {
+		project: r.one.project({
+			from: r.projectSandboxBinding.projectId,
+			to: r.project.id,
+		}),
+	},
 	fileStorage: {
 		organization: r.one.organization({
 			from: r.fileStorage.organizationId,
@@ -530,32 +542,6 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.project.id,
 		}),
 	},
-	organizationBackup: {
-		organization: r.one.organization({
-			from: r.organizationBackup.organizationId,
-			to: r.organization.id,
-		}),
-	},
-	databaseBackupSnapshot: {
-		database: r.one.database({
-			from: r.databaseBackupSnapshot.databaseId,
-			to: r.database.id,
-		}),
-	},
-	databaseRestore: {
-		database: r.one.database({
-			from: r.databaseRestore.databaseId,
-			to: r.database.id,
-		}),
-		snapshot: r.one.databaseBackupSnapshot({
-			from: r.databaseRestore.snapshotId,
-			to: r.databaseBackupSnapshot.id,
-		}),
-		requestedBy: r.one.user({
-			from: r.databaseRestore.requestedByUserId,
-			to: r.user.id,
-		}),
-	},
 	projectAnalyticsHourly: {
 		project: r.one.project({
 			from: r.projectAnalyticsHourly.projectId,
@@ -610,10 +596,6 @@ export const relations = defineRelations(schema, (r) => ({
 		binding: r.one.projectCronBinding({
 			from: r.cronExecution.projectCronBindingId,
 			to: r.projectCronBinding.id,
-		}),
-		project: r.one.project({
-			from: r.cronExecution.projectId,
-			to: r.project.id,
 		}),
 	},
 }));
