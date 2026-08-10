@@ -197,7 +197,7 @@ openssl rand -hex 32
 Ploy supports two storage modes for project databases:
 
 - `basic` is the default. It keeps each project database as a local SQLite file
-  inside `DB_STORAGE_DIR` and uses the existing backup service for durability.
+  inside `DB_STORAGE_DIR`.
 - `turso-cloud` is opt-in. It provisions databases in Turso Cloud and uses
   Turso-managed replication and point-in-time restore.
 
@@ -217,7 +217,7 @@ Use this mode when:
 
 - you are running Ploy on a single machine
 - you want the fewest moving pieces
-- you are okay with local SQLite files plus the existing backup process
+- you are okay with local SQLite files and handling their durability yourself
 
 ### Turso Cloud Mode
 

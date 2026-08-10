@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [api, ui, admin, docs, builder, handler, internal, worker, db, broker, backup, sandbox]
+        app: [api, ui, admin, docs, builder, handler, internal, worker, db, broker, sandbox]
         # ARM builds disabled - to re-enable, uncomment line below and comment out the line after it
         # platform: ${{ github.event_name == 'pull_request' && fromJSON('["linux/amd64"]') || fromJSON('["linux/amd64", "linux/arm64"]') }}
         platform: ["linux/amd64"]
@@ -131,7 +131,7 @@ jobs:
       - build-split
     strategy:
       matrix:
-        app: [api, ui, admin, docs, builder, handler, internal, worker, db, broker, backup, sandbox]
+        app: [api, ui, admin, docs, builder, handler, internal, worker, db, broker, sandbox]
     permissions:
       contents: read
       packages: write

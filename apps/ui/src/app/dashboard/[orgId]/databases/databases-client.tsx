@@ -378,14 +378,7 @@ export function OrganizationDatabasesClient({
 						</TabsContent>
 
 						<TabsContent value="backups" className="mt-4">
-							{currentDatabase && (
-								<BackupTab
-									orgId={selectedOrganization.id}
-									databaseId={selectedDatabaseId}
-									databaseName={currentDatabase.name}
-									organizationPlan={selectedOrganization.plan ?? "free"}
-								/>
-							)}
+							<BackupTab />
 						</TabsContent>
 
 						<TabsContent value="settings" className="mt-4">

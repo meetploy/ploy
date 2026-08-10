@@ -477,6 +477,13 @@
       "when": 1786305704891,
       "tag": "1786305704_fresh_tarantula",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1786382151281,
+      "tag": "1786382151_goofy_hulk",
+      "breakpoints": true
     }
   ]
 }

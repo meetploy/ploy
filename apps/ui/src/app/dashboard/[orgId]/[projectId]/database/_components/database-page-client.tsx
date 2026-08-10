@@ -136,14 +136,7 @@ export function DatabasePageClient({
 					</TabsContent>
 
 					<TabsContent value="backups" className="mt-4">
-						{currentBinding && (
-							<BackupTab
-								orgId={orgId}
-								databaseId={currentBinding.databaseId}
-								databaseName={currentBinding.databaseName}
-								organizationPlan={organizationPlan}
-							/>
-						)}
+						<BackupTab />
 					</TabsContent>
 
 					<TabsContent value="settings" className="mt-4">

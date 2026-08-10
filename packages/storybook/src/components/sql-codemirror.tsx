@@ -73,10 +73,7 @@ export function SqlCodeMirror({
 	const schemaConfig = useMemo(() => {
 		const schemaObj: Record<string, string[]> = {};
 		for (const table of schema) {
-			// Filter out internal litestream tables
-			if (!table.name.startsWith("_litestream_")) {
-				schemaObj[table.name] = table.columns.map((col) => col.name);
-			}
+			schemaObj[table.name] = table.columns.map((col) => col.name);
 		}
 		return schemaObj;
 	}, [schema]);

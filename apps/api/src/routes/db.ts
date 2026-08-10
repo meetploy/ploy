@@ -300,7 +300,7 @@ function quoteIdentifier(name: string): string {
 }
 
 // Drop every user-created object in the database, leaving it empty. Internal
-// SQLite and litestream objects are left untouched.
+// SQLite objects are left untouched.
 async function resetDatabase(databaseId: string): Promise<{
 	droppedTables: number;
 }> {
@@ -309,7 +309,7 @@ async function resetDatabase(databaseId: string): Promise<{
 			databaseId,
 			method: "prepare",
 			query:
-				"SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%'",
+				"SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND name NOT LIKE 'sqlite_%'",
 		},
 		{
 			databaseId,
@@ -558,7 +558,7 @@ dbRoutes.openapi(getTablesRoute, async (c) => {
 				databaseId,
 				method: "prepare",
 				query:
-					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%' ORDER BY name",
+					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
 			},
 			{
 				databaseId,
@@ -1377,7 +1377,7 @@ dbRoutes.openapi(getOrgTablesRoute, async (c) => {
 				databaseId,
 				method: "prepare",
 				query:
-					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%' ORDER BY name",
+					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
 			},
 			{
 				databaseId,
