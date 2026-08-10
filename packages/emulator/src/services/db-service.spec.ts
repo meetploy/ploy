@@ -206,6 +206,70 @@ describe("db service statement limits", () => {
 		expect(await countUsers()).toBe(0);
 	});
 
+	test("accepts an exec script with more statements than a batch allows", async () => {
+		// Migrations arrive as one exec, so exec has its own roomier cap.
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "exec",
+			query: Array.from(
+				{ length: 150 },
+				(_, index) => `INSERT INTO users (name) VALUES ('u${String(index)}');`,
+			).join("\n"),
+		});
+		const body = (await response.json()) as { count: number };
+
+		expect(response.status).toBe(200);
+		expect(body.count).toBe(150);
+		expect(await countUsers()).toBe(150);
+	});
+
+	test("counts exec statements without tripping over semicolons in strings", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "exec",
+			query: `INSERT INTO users (name) VALUES ('a;b;c');
+				-- trailing; comment;
+				INSERT INTO users (name) VALUES ('d');`,
+		});
+		const body = (await response.json()) as { count: number };
+
+		expect(body.count).toBe(2);
+	});
+
+	test("rejects an exec script over the statement cap with 400", async () => {
+		vi.stubEnv("DB_MAX_EXEC_STATEMENTS", "3");
+
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "exec",
+			query: Array.from(
+				{ length: 4 },
+				() => "INSERT INTO users (name) VALUES ('x');",
+			).join("\n"),
+		});
+		const body = (await response.json()) as { error: string };
+
+		expect(response.status).toBe(400);
+		expect(body.error).toMatch(
+			/SQL script of 4 statements exceeds DB_MAX_EXEC_STATEMENTS \(3\)/,
+		);
+		expect(await countUsers()).toBe(0);
+	});
+
+	test("holds each statement in an exec script to the per-statement cap", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "exec",
+			query: `INSERT INTO users (name) VALUES ('ok');
+				INSERT INTO users (name) VALUES ('${"a".repeat(101 * 1024)}');`,
+		});
+		const body = (await response.json()) as { error: string };
+
+		expect(response.status).toBe(400);
+		expect(body.error).toMatch(/exceeds DB_MAX_SQL_LENGTH_BYTES \(102400\)/);
+		expect(await countUsers()).toBe(0);
+	});
+
 	test("honours env overrides so local dev can match a tuned deployment", async () => {
 		vi.stubEnv("DB_MAX_SQL_BOUND_PARAMS", "2");
 

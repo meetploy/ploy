@@ -21,6 +21,8 @@ const TIGHT_LIMITS = {
 	DB_MAX_SQL_LENGTH_BYTES: "200",
 	DB_MAX_SQL_BOUND_PARAMS: "5",
 	DB_MAX_BATCH_STATEMENTS: "3",
+	DB_MAX_EXEC_LENGTH_BYTES: "400",
+	DB_MAX_EXEC_STATEMENTS: "6",
 };
 
 const DATABASE_ID = "limits-e2e";
@@ -64,6 +66,8 @@ async function startService(
 	delete env.DB_MAX_SQL_LENGTH_BYTES;
 	delete env.DB_MAX_SQL_BOUND_PARAMS;
 	delete env.DB_MAX_BATCH_STATEMENTS;
+	delete env.DB_MAX_EXEC_LENGTH_BYTES;
+	delete env.DB_MAX_EXEC_STATEMENTS;
 
 	// Spawn node directly (rather than the tsx shell shim) so killing the child
 	// actually stops the server instead of orphaning a grandchild process.
@@ -283,7 +287,7 @@ describe("db service statement limits", () => {
 			expect(await countRows(TIGHT_URL)).toBe(before + 3);
 		});
 
-		test("enforces the byte limit on exec too", async () => {
+		test("holds each statement in an exec script to the per-statement limit", async () => {
 			const { status, body } = await post(TIGHT_URL, {
 				method: "exec",
 				query: `CREATE TABLE IF NOT EXISTS big_${"x".repeat(220)} (id INTEGER)`,
@@ -293,14 +297,13 @@ describe("db service statement limits", () => {
 			expect(body.error).toMatch(/exceeds DB_MAX_SQL_LENGTH_BYTES/);
 		});
 
-		test("does NOT apply the batch statement limit to exec", async () => {
-			// Documented gap: exec ships multiple statements in one string, so
-			// DB_MAX_BATCH_STATEMENTS does not cap it — only the byte limit does.
+		test("gives exec its own statement cap, above the batch cap", async () => {
+			// A batch of 4 is rejected, but exec allows 6 statements because
+			// migrations arrive as one script.
 			const query = Array.from(
-				{ length: 5 },
+				{ length: 6 },
 				(_, index) => `INSERT INTO items VALUES (NULL,'${String(index)}');`,
 			).join("");
-			expect(Buffer.byteLength(query, "utf8")).toBeLessThanOrEqual(200);
 
 			const before = await countRows(TIGHT_URL);
 			const { status, body } = await post(TIGHT_URL, {
@@ -310,7 +313,40 @@ describe("db service statement limits", () => {
 
 			expect(status).toBe(200);
 			expect(body.success).toBe(true);
-			expect(await countRows(TIGHT_URL)).toBe(before + 5);
+			expect(await countRows(TIGHT_URL)).toBe(before + 6);
+		});
+
+		test("rejects an exec script over the statement cap and applies none of it", async () => {
+			const before = await countRows(TIGHT_URL);
+
+			const { status, body } = await post(TIGHT_URL, {
+				method: "exec",
+				query: Array.from(
+					{ length: 7 },
+					(_, index) => `INSERT INTO items VALUES (NULL,'${String(index)}');`,
+				).join(""),
+			});
+
+			expect(status).toBe(400);
+			expect(body.error).toMatch(
+				/SQL script of 7 statements exceeds DB_MAX_EXEC_STATEMENTS \(6\)/,
+			);
+			expect(await countRows(TIGHT_URL)).toBe(before);
+		});
+
+		test("rejects an exec script over the script byte cap", async () => {
+			const { status, body } = await post(TIGHT_URL, {
+				method: "exec",
+				query: Array.from(
+					{ length: 5 },
+					() => `INSERT INTO items VALUES (NULL,'${"a".repeat(80)}');`,
+				).join(""),
+			});
+
+			expect(status).toBe(400);
+			expect(body.error).toMatch(
+				/SQL script of \d+ bytes exceeds DB_MAX_EXEC_LENGTH_BYTES \(400\)/,
+			);
 		});
 
 		test("keeps returning 500 for non-limit errors", async () => {
@@ -370,6 +406,25 @@ describe("db service statement limits", () => {
 			expect(rejected.body.error).toMatch(
 				/102401 bytes exceeds DB_MAX_SQL_LENGTH_BYTES \(102400\)/,
 			);
+		});
+
+		test("accepts a migration-sized exec script larger than one statement may be", async () => {
+			// 150 statements totalling ~150 KB: over the 100 KB per-statement cap
+			// as a whole, but every statement inside it is small. This is the
+			// shape a real migration file arrives in.
+			const query = Array.from(
+				{ length: 150 },
+				() => `INSERT INTO items (value) VALUES ('${"a".repeat(1000)}');`,
+			).join("\n");
+
+			const { status, body } = await post(DEFAULT_URL, {
+				method: "exec",
+				query,
+			});
+
+			expect(Buffer.byteLength(query, "utf8")).toBeGreaterThan(100 * 1024);
+			expect(status).toBe(200);
+			expect(body.success).toBe(true);
 		});
 
 		test("accepts a 100-statement batch and rejects 101", async () => {

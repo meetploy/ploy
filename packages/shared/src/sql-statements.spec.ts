@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { splitSqlStatements } from "./libsql.js";
+import { splitSqlStatements } from "./sql-statements.js";
 
 describe("splitSqlStatements", () => {
 	test("splits multiple statements", () => {
@@ -24,7 +24,7 @@ describe("splitSqlStatements", () => {
 			`),
 		).toEqual([
 			"-- first statement;\n\t\t\t\tinsert into test values ('semi;colon')",
-			"/* block; comment; */\n\t\t\t\tinsert into test values (\"semi;colon\")",
+			'/* block; comment; */\n\t\t\t\tinsert into test values ("semi;colon")',
 		]);
 	});
 });

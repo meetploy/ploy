@@ -19,7 +19,9 @@ import { logger } from "@meetploy/logger";
 import {
 	DbLimitError,
 	getDbLimits,
+	splitSqlStatements,
 	validateBatch,
+	validateExec,
 	validateStatement,
 } from "@meetploy/shared";
 
@@ -29,7 +31,6 @@ import {
 	executeBatch,
 	executeStatement,
 	type LibsqlPlacement,
-	splitSqlStatements,
 } from "./libsql.js";
 
 function resolveDbLimits() {
@@ -365,10 +366,13 @@ app.post("/", async (c) => {
 		);
 
 		const limits = resolveDbLimits();
-		if (req.method === "prepare" || req.method === "exec") {
+		let execStatements: string[] | undefined;
+		if (req.method === "prepare") {
 			if (typeof req.query === "string") {
 				validateStatement(req.query, req.params, limits);
 			}
+		} else if (req.method === "exec") {
+			execStatements = validateExec(req.query ?? "", limits);
 		} else if (req.method === "batch") {
 			validateBatch(req.statements, limits);
 		}
@@ -495,7 +499,8 @@ app.post("/", async (c) => {
 			}
 
 			case "exec": {
-				const statements = splitSqlStatements(req.query ?? "");
+				const statements =
+					execStatements ?? splitSqlStatements(req.query ?? "");
 				const startTime = performance.now();
 
 				if (statements.length > 0) {

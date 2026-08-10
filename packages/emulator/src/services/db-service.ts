@@ -2,6 +2,7 @@ import {
 	DbLimitError,
 	getDbLimits,
 	validateBatch,
+	validateExec,
 	validateStatement,
 } from "@meetploy/shared";
 
@@ -57,8 +58,11 @@ export function createDbHandler(
 			// Same caps the deployed DB service enforces, so oversized statements
 			// fail here during development instead of after deploying.
 			const limits = getDbLimits();
-			if ((method === "prepare" || method === "exec") && query) {
+			let execStatements: string[] | undefined;
+			if (method === "prepare" && query) {
 				validateStatement(query, params, limits);
+			} else if (method === "exec" && query) {
+				execStatements = validateExec(query, limits);
 			} else if (method === "batch") {
 				validateBatch(statements, limits);
 			}
@@ -102,12 +106,8 @@ export function createDbHandler(
 			if (method === "exec" && query) {
 				db.exec(query);
 				const duration = Date.now() - startTime;
-				const count = query
-					.split(";")
-					.map((statement) => statement.trim())
-					.filter(Boolean).length;
 				return c.json({
-					count,
+					count: (execStatements ?? []).length,
 					duration,
 				} satisfies D1ExecResult);
 			}

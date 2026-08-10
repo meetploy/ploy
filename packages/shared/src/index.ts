@@ -6,6 +6,7 @@ export * from "./error.js";
 export * from "./health-check.js";
 export * from "./memory-cache.js";
 export * from "./service-unavailable-runtime.js";
+export * from "./sql-statements.js";
 export * from "./trace-event.js";
 export * from "./trace-id.js";
 export * from "./unified-log.js";

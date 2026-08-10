@@ -1,3 +1,5 @@
+import { splitSqlStatements } from "./sql-statements.js";
+
 // Per-statement and per-batch caps, defaulting to Cloudflare D1's limits so
 // workers behave the same on Ploy as on D1, and so the emulator rejects
 // oversized statements during development instead of at deploy time. Ploy runs
@@ -7,10 +9,18 @@ export const DEFAULT_MAX_SQL_LENGTH_BYTES = 102400; // 100 KB, matching D1
 export const DEFAULT_MAX_SQL_BOUND_PARAMS = 100; // matching D1
 export const DEFAULT_MAX_BATCH_STATEMENTS = 100; // D1 documents no batch cap
 
+// `exec` is the DDL channel: migrations arrive as one script holding many
+// statements, so it gets its own, roomier caps. Each statement inside the
+// script is still held to the per-statement limits above.
+export const DEFAULT_MAX_EXEC_LENGTH_BYTES = 1048576; // 1 MB
+export const DEFAULT_MAX_EXEC_STATEMENTS = 1000;
+
 export interface DbLimits {
 	maxSqlLengthBytes: number;
 	maxSqlBoundParams: number;
 	maxBatchStatements: number;
+	maxExecLengthBytes: number;
+	maxExecStatements: number;
 }
 
 export interface InvalidDbLimit {
@@ -73,6 +83,18 @@ export function getDbLimits(
 			"DB_MAX_BATCH_STATEMENTS",
 			onInvalid,
 		),
+		maxExecLengthBytes: parseLimit(
+			env.DB_MAX_EXEC_LENGTH_BYTES,
+			DEFAULT_MAX_EXEC_LENGTH_BYTES,
+			"DB_MAX_EXEC_LENGTH_BYTES",
+			onInvalid,
+		),
+		maxExecStatements: parseLimit(
+			env.DB_MAX_EXEC_STATEMENTS,
+			DEFAULT_MAX_EXEC_STATEMENTS,
+			"DB_MAX_EXEC_STATEMENTS",
+			onInvalid,
+		),
 	};
 }
 
@@ -92,6 +114,36 @@ export function validateStatement(
 			`Statement with ${params.length} bound params exceeds DB_MAX_SQL_BOUND_PARAMS (${limits.maxSqlBoundParams})`,
 		);
 	}
+}
+
+/**
+ * Validates an `exec` script: the whole payload against the exec caps, and
+ * every statement it contains against the per-statement caps. Returns the
+ * split statements so callers can reuse them instead of parsing twice.
+ */
+export function validateExec(
+	query: string,
+	limits: DbLimits = getDbLimits(),
+): string[] {
+	const byteLength = new TextEncoder().encode(query).length;
+	if (byteLength > limits.maxExecLengthBytes) {
+		throw new DbLimitError(
+			`SQL script of ${byteLength} bytes exceeds DB_MAX_EXEC_LENGTH_BYTES (${limits.maxExecLengthBytes})`,
+		);
+	}
+
+	const statements = splitSqlStatements(query);
+	if (statements.length > limits.maxExecStatements) {
+		throw new DbLimitError(
+			`SQL script of ${statements.length} statements exceeds DB_MAX_EXEC_STATEMENTS (${limits.maxExecStatements})`,
+		);
+	}
+
+	for (const statement of statements) {
+		validateStatement(statement, undefined, limits);
+	}
+
+	return statements;
 }
 
 export function validateBatch(

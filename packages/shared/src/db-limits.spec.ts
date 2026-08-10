@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 
 import {
 	DEFAULT_MAX_BATCH_STATEMENTS,
+	DEFAULT_MAX_EXEC_LENGTH_BYTES,
+	DEFAULT_MAX_EXEC_STATEMENTS,
 	DEFAULT_MAX_SQL_BOUND_PARAMS,
 	DEFAULT_MAX_SQL_LENGTH_BYTES,
 	DbLimitError,
@@ -9,6 +11,7 @@ import {
 	type InvalidDbLimit,
 	getDbLimits,
 	validateBatch,
+	validateExec,
 	validateStatement,
 } from "./db-limits.js";
 
@@ -16,6 +19,8 @@ const TIGHT: DbLimits = {
 	maxSqlLengthBytes: 100,
 	maxSqlBoundParams: 5,
 	maxBatchStatements: 3,
+	maxExecLengthBytes: 400,
+	maxExecStatements: 6,
 };
 
 function params(count: number): unknown[] {
@@ -32,10 +37,23 @@ describe("getDbLimits", () => {
 			maxSqlLengthBytes: DEFAULT_MAX_SQL_LENGTH_BYTES,
 			maxSqlBoundParams: DEFAULT_MAX_SQL_BOUND_PARAMS,
 			maxBatchStatements: DEFAULT_MAX_BATCH_STATEMENTS,
+			maxExecLengthBytes: DEFAULT_MAX_EXEC_LENGTH_BYTES,
+			maxExecStatements: DEFAULT_MAX_EXEC_STATEMENTS,
 		});
 		expect(DEFAULT_MAX_SQL_LENGTH_BYTES).toBe(100 * 1024);
 		expect(DEFAULT_MAX_SQL_BOUND_PARAMS).toBe(100);
 		expect(DEFAULT_MAX_BATCH_STATEMENTS).toBe(100);
+	});
+
+	test("exec defaults leave room for real migration scripts", () => {
+		// A migration is one exec holding many statements; Ploy's own largest
+		// schema migration is ~150 statements and ~17 KB.
+		expect(DEFAULT_MAX_EXEC_STATEMENTS).toBeGreaterThan(
+			DEFAULT_MAX_BATCH_STATEMENTS,
+		);
+		expect(DEFAULT_MAX_EXEC_LENGTH_BYTES).toBeGreaterThan(
+			DEFAULT_MAX_SQL_LENGTH_BYTES,
+		);
 	});
 
 	test("reads overrides from env", () => {
@@ -44,11 +62,15 @@ describe("getDbLimits", () => {
 				DB_MAX_SQL_LENGTH_BYTES: "512",
 				DB_MAX_SQL_BOUND_PARAMS: "7",
 				DB_MAX_BATCH_STATEMENTS: "9",
+				DB_MAX_EXEC_LENGTH_BYTES: "4096",
+				DB_MAX_EXEC_STATEMENTS: "11",
 			}),
 		).toEqual({
 			maxSqlLengthBytes: 512,
 			maxSqlBoundParams: 7,
 			maxBatchStatements: 9,
+			maxExecLengthBytes: 4096,
+			maxExecStatements: 11,
 		});
 	});
 
@@ -136,6 +158,70 @@ describe("validateStatement", () => {
 			expect(error).toBeInstanceOf(Error);
 			expect((error as Error).name).toBe("DbLimitError");
 		}
+	});
+});
+
+describe("validateExec", () => {
+	function script(count: number): string {
+		return Array.from(
+			{ length: count },
+			(_, index) => `INSERT INTO t VALUES (${String(index)});`,
+		).join("\n");
+	}
+
+	test("returns the statements it parsed", () => {
+		expect(validateExec("SELECT 1; SELECT 2;", TIGHT)).toEqual([
+			"SELECT 1",
+			"SELECT 2",
+		]);
+	});
+
+	test("allows an empty script", () => {
+		expect(validateExec("", TIGHT)).toEqual([]);
+	});
+
+	test("allows a script exactly at the statement limit", () => {
+		expect(() => validateExec(script(6), TIGHT)).not.toThrow();
+	});
+
+	test("rejects one statement over the limit", () => {
+		expect(() => validateExec(script(7), TIGHT)).toThrow(
+			/SQL script of 7 statements exceeds DB_MAX_EXEC_STATEMENTS \(6\)/,
+		);
+	});
+
+	test("does not count semicolons inside strings or comments", () => {
+		const query = `
+			-- one; two; three;
+			INSERT INTO t VALUES ('a;b;c');
+			/* four; five; */
+			INSERT INTO t VALUES ("d;e");
+		`;
+
+		expect(validateExec(query, TIGHT)).toHaveLength(2);
+	});
+
+	test("rejects a script over the exec byte limit", () => {
+		expect(() => validateExec(`SELECT '${"a".repeat(500)}';`, TIGHT)).toThrow(
+			/SQL script of \d+ bytes exceeds DB_MAX_EXEC_LENGTH_BYTES \(400\)/,
+		);
+	});
+
+	test("holds each statement inside the script to the per-statement limit", () => {
+		// Under the 400-byte script cap, but one statement is over the 100-byte
+		// per-statement cap.
+		const query = `SELECT 1;\nSELECT '${"a".repeat(150)}';`;
+
+		expect(() => validateExec(query, TIGHT)).toThrow(
+			/exceeds DB_MAX_SQL_LENGTH_BYTES \(100\)/,
+		);
+	});
+
+	test("allows a migration-sized script under the default limits", () => {
+		expect(() => validateExec(script(500))).not.toThrow();
+		expect(() => validateExec(script(DEFAULT_MAX_EXEC_STATEMENTS + 1))).toThrow(
+			DbLimitError,
+		);
 	});
 });
 

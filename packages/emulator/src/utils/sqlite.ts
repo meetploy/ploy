@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { DbLimitError, validateExec } from "@meetploy/shared";
+
 import { ensureDataDir } from "./paths.js";
 import { openDatabase, type SqliteDatabase } from "./sqlite-db.js";
 
@@ -322,6 +324,17 @@ CREATE TABLE IF NOT EXISTS ${PLOY_DB_MIGRATIONS_TABLE} (
 
 		const migrationSql = sql.endsWith(";") ? sql : `${sql};`;
 		const escapedFilename = escapeSqlString(filename);
+
+		// Migrations reach production as a single `exec`, so hold them to the
+		// same caps here instead of letting them fail at deploy time.
+		try {
+			validateExec(migrationSql);
+		} catch (error) {
+			if (error instanceof DbLimitError) {
+				throw new DbLimitError(`Migration ${filename}: ${error.message}`);
+			}
+			throw error;
+		}
 
 		db.transaction(() => {
 			db.exec(migrationSql);
