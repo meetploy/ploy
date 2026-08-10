@@ -1,7 +1,13 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Building2, LayoutDashboard, LogOut, ServerCog } from "lucide-react";
+import {
+	Building2,
+	LayoutDashboard,
+	LogOut,
+	ServerCog,
+	Ticket,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -21,6 +27,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
 	{ href: "/", label: "Overview", icon: LayoutDashboard, exact: true },
 	{ href: "/organizations", label: "Organizations", icon: Building2 },
+	{ href: "/invite-codes", label: "Invite codes", icon: Ticket },
 	{ href: "/processes", label: "Processes", icon: ServerCog },
 ];
 
