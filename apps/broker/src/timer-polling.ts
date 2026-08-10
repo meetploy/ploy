@@ -118,15 +118,15 @@ async function processTimerEntry(
 	}
 }
 
-async function pollTimerEntries(): Promise<void> {
-	if (isShuttingDown) {
-		return;
-	}
-
-	// Take a short lease on the due entries before firing any of them. Firing is
-	// not awaited, so without a lease the next poll — a second later — would
-	// re-select the same entries and fire them again. The lease expires so an
-	// entry whose broker died is retried rather than stranded.
+/**
+ * Take a short lease on the due entries before any of them fire.
+ *
+ * Firing is deliberately not awaited, so without a lease the next poll — a
+ * second later — would re-select the same entries and fire them again. The
+ * lease expires so an entry whose broker died is retried rather than stranded,
+ * and `for update skip locked` keeps concurrent brokers off each other's rows.
+ */
+export async function claimDueTimerEntries(limit = 50): Promise<string[]> {
 	const claimed = await db.execute(sql`
 		update timer_entry
 		set claimed_at = now()
@@ -137,14 +137,20 @@ async function pollTimerEntries(): Promise<void> {
 				and (claimed_at is null or claimed_at < now() - make_interval(secs => ${TIMER_CLAIM_LEASE_SECONDS}))
 			order by scheduled_time
 			for update skip locked
-			limit 50
+			limit ${limit}
 		)
 		returning id
 	`);
 
-	const claimedIds = (claimed.rows as unknown as { id: string }[]).map(
-		(row) => row.id,
-	);
+	return (claimed.rows as unknown as { id: string }[]).map((row) => row.id);
+}
+
+async function pollTimerEntries(): Promise<void> {
+	if (isShuttingDown) {
+		return;
+	}
+
+	const claimedIds = await claimDueTimerEntries();
 
 	if (claimedIds.length === 0) {
 		return;

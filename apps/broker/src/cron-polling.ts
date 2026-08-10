@@ -30,6 +30,46 @@ const reportedInvalidExpressions = new Map<string, string>();
 
 let isShuttingDown = false;
 
+/**
+ * Atomically claim every due tick in a single statement.
+ *
+ * The compare-and-swap on `lastTriggeredTick` is what prevents duplicate
+ * triggers across broker instances and polling cycles: only rows whose tick is
+ * actually advanced are returned, and only those fire. Doing this one statement
+ * per binding meant a transaction — and so a WAL flush — per binding per
+ * second, which dominated the poller's cost.
+ *
+ * Returns the ids that this caller won.
+ */
+export async function claimDueTicks(
+	due: { binding: { id: string }; tickSecond: number }[],
+): Promise<Set<string>> {
+	if (due.length === 0) {
+		return new Set();
+	}
+
+	const values = sql.join(
+		due.map(
+			({ binding, tickSecond }) =>
+				sql`(${binding.id}::text, ${tickSecond}::bigint)`,
+		),
+		sql`, `,
+	);
+
+	const claimed = await db.execute(sql`
+		update project_cron_binding as pcb
+		set last_triggered_tick = v.tick, updated_at = now()
+		from (values ${values}) as v(id, tick)
+		where pcb.id = v.id
+			and (pcb.last_triggered_tick is null or pcb.last_triggered_tick < v.tick)
+		returning pcb.id
+	`);
+
+	return new Set(
+		(claimed.rows as unknown as { id: string }[]).map((row) => row.id),
+	);
+}
+
 async function pollCronBindings(): Promise<void> {
 	const now = new Date();
 
@@ -90,29 +130,7 @@ async function pollCronBindings(): Promise<void> {
 		return;
 	}
 
-	// Atomically claim every due tick in one statement, to prevent duplicate
-	// triggers across broker instances and polling cycles. Only the rows whose
-	// lastTriggeredTick is actually advanced come back, and only those fire.
-	const values = sql.join(
-		due.map(
-			({ binding, tickSecond }) =>
-				sql`(${binding.id}::text, ${tickSecond}::bigint)`,
-		),
-		sql`, `,
-	);
-
-	const claimed = await db.execute(sql`
-		update project_cron_binding as pcb
-		set last_triggered_tick = v.tick, updated_at = now()
-		from (values ${values}) as v(id, tick)
-		where pcb.id = v.id
-			and (pcb.last_triggered_tick is null or pcb.last_triggered_tick < v.tick)
-		returning pcb.id
-	`);
-
-	const claimedIds = new Set(
-		(claimed.rows as unknown as { id: string }[]).map((row) => row.id),
-	);
+	const claimedIds = await claimDueTicks(due);
 
 	for (const { binding, tick } of due) {
 		if (!claimedIds.has(binding.id)) {
