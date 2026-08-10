@@ -334,6 +334,9 @@ importers:
       '@meetploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       better-sqlite3:
         specifier: ^12.6.2
         version: 12.6.2
@@ -9557,6 +9560,7 @@ packages:
 
   drizzle-orm@1.0.0-beta.1-c0277c0:
     resolution: {integrity: sha512-4XnmY3CdFHUzJpbRwc6mElkpDzyZs8Ko98i+cRuuPlakFgZqItr+inoK0bFTH50Eh66E/UXbxfAW6U0JK/1wyw==}
+    deprecated: The 1.0.0-beta line is superseded by the 1.0 release candidate. Install drizzle-orm@rc instead.
     peerDependencies:
       '@aws-sdk/client-rds-data': '>=3'
       '@cloudflare/workers-types': '>=4'

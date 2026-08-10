@@ -16,6 +16,12 @@ import {
 } from "@meetploy/db";
 import { publishDbUsageLogEntry } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
+import {
+	DbLimitError,
+	getDbLimits,
+	validateBatch,
+	validateStatement,
+} from "@meetploy/shared";
 
 import {
 	type DbResult,
@@ -25,7 +31,14 @@ import {
 	type LibsqlPlacement,
 	splitSqlStatements,
 } from "./libsql.js";
-import { DbLimitError, validateBatch, validateStatement } from "./limits.js";
+
+function resolveDbLimits() {
+	return getDbLimits(process.env, (invalid) => {
+		logger.warn("Invalid DB limit configuration, using fallback", {
+			...invalid,
+		});
+	});
+}
 
 // DB pricing constants (inline to avoid circular deps with worker)
 const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
@@ -351,12 +364,13 @@ app.post("/", async (c) => {
 			req.organizationId && shouldSampleQueryPlan(),
 		);
 
+		const limits = resolveDbLimits();
 		if (req.method === "prepare" || req.method === "exec") {
 			if (typeof req.query === "string") {
-				validateStatement(req.query, req.params);
+				validateStatement(req.query, req.params, limits);
 			}
 		} else if (req.method === "batch") {
-			validateBatch(req.statements);
+			validateBatch(req.statements, limits);
 		}
 
 		if (STORAGE_MODE === StorageMode.BASIC) {

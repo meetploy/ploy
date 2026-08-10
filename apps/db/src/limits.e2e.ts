@@ -325,74 +325,71 @@ describe("db service statement limits", () => {
 		});
 	});
 
-	describe("with default limits", () => {
-		test("accepts 5000 bound params (Cloudflare D1 caps at 100)", async () => {
-			const { status, body } = await post(DEFAULT_URL, {
+	describe("with default limits (Cloudflare D1 parity)", () => {
+		test("accepts 100 bound params and rejects 101", async () => {
+			const accepted = await post(DEFAULT_URL, {
 				method: "prepare",
-				query: `INSERT INTO items (value) VALUES ${placeholders(5000)}`,
-				params: values(5000),
+				query: `INSERT INTO items (value) VALUES ${placeholders(100)}`,
+				params: values(100),
 			});
+			expect(accepted.status).toBe(200);
+			expect(accepted.body.meta?.rows_written).toBe(100);
 
-			expect(status).toBe(200);
-			expect(body.meta?.rows_written).toBe(5000);
+			const rejected = await post(DEFAULT_URL, {
+				method: "prepare",
+				query: `INSERT INTO items (value) VALUES ${placeholders(101)}`,
+				params: values(101),
+			});
+			expect(rejected.status).toBe(400);
+			expect(rejected.body.error).toMatch(
+				/101 bound params exceeds DB_MAX_SQL_BOUND_PARAMS \(100\)/,
+			);
 		});
 
-		test("accepts 250 KB of SQL text (Cloudflare D1 caps at 100 KB)", async () => {
-			const query = `SELECT length('${"a".repeat(250 * 1024)}') AS length`;
+		test("accepts SQL text at exactly 100 KB and rejects one byte more", async () => {
+			// `SELECT length('` + body + `') AS length` is 27 bytes of wrapper
+			const wrapper = "SELECT length('') AS length".length;
+			const build = (bytes: number) =>
+				`SELECT length('${"a".repeat(bytes - wrapper)}') AS length`;
 
-			const { status, body } = await post(DEFAULT_URL, {
+			const accepted = await post(DEFAULT_URL, {
 				method: "prepare",
-				query,
+				query: build(102400),
+			});
+			expect(Buffer.byteLength(build(102400), "utf8")).toBe(102400);
+			expect(accepted.status).toBe(200);
+			expect(accepted.body.results?.[0]).toEqual({
+				length: 102400 - wrapper,
 			});
 
-			expect(Buffer.byteLength(query, "utf8")).toBeGreaterThan(100 * 1024);
-			expect(status).toBe(200);
-			expect(body.results?.[0]).toEqual({ length: 250 * 1024 });
+			const rejected = await post(DEFAULT_URL, {
+				method: "prepare",
+				query: build(102401),
+			});
+			expect(rejected.status).toBe(400);
+			expect(rejected.body.error).toMatch(
+				/102401 bytes exceeds DB_MAX_SQL_LENGTH_BYTES \(102400\)/,
+			);
 		});
 
-		test("accepts a 1000-statement batch and rejects 1001", async () => {
+		test("accepts a 100-statement batch and rejects 101", async () => {
 			const statement = {
 				query: "INSERT INTO items (value) VALUES ('bulk')",
 			};
 
 			const accepted = await post(DEFAULT_URL, {
 				method: "batch",
-				statements: Array.from({ length: 1000 }, () => statement),
+				statements: Array.from({ length: 100 }, () => statement),
 			});
 			expect(accepted.status).toBe(200);
 
 			const rejected = await post(DEFAULT_URL, {
 				method: "batch",
-				statements: Array.from({ length: 1001 }, () => statement),
+				statements: Array.from({ length: 101 }, () => statement),
 			});
 			expect(rejected.status).toBe(400);
 			expect(rejected.body.error).toMatch(
-				/Batch of 1001 statements exceeds DB_MAX_BATCH_STATEMENTS \(1000\)/,
-			);
-		});
-
-		test("rejects 10001 bound params", async () => {
-			const { status, body } = await post(DEFAULT_URL, {
-				method: "prepare",
-				query: "SELECT 1",
-				params: values(10001),
-			});
-
-			expect(status).toBe(400);
-			expect(body.error).toMatch(
-				/10001 bound params exceeds DB_MAX_SQL_BOUND_PARAMS \(10000\)/,
-			);
-		});
-
-		test("rejects SQL text over 1 MB", async () => {
-			const { status, body } = await post(DEFAULT_URL, {
-				method: "prepare",
-				query: `SELECT '${"a".repeat(1024 * 1024)}' AS value`,
-			});
-
-			expect(status).toBe(400);
-			expect(body.error).toMatch(
-				/bytes exceeds DB_MAX_SQL_LENGTH_BYTES \(1048576\)/,
+				/Batch of 101 statements exceeds DB_MAX_BATCH_STATEMENTS \(100\)/,
 			);
 		});
 	});

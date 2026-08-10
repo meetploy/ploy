@@ -1,3 +1,10 @@
+import {
+	DbLimitError,
+	getDbLimits,
+	validateBatch,
+	validateStatement,
+} from "@meetploy/shared";
+
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
@@ -45,6 +52,15 @@ export function createDbHandler(
 			const dbName = bindingName ?? databaseId;
 			if (!dbName) {
 				return c.json({ error: "Missing bindingName or databaseId" }, 400);
+			}
+
+			// Same caps the deployed DB service enforces, so oversized statements
+			// fail here during development instead of after deploying.
+			const limits = getDbLimits();
+			if ((method === "prepare" || method === "exec") && query) {
+				validateStatement(query, params, limits);
+			} else if (method === "batch") {
+				validateBatch(statements, limits);
 			}
 
 			const db = getDatabase(dbName);
@@ -163,7 +179,10 @@ export function createDbHandler(
 			return c.json({ error: "Invalid method" }, 400);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			return c.json({ error: message }, 500);
+			return c.json(
+				{ error: message },
+				err instanceof DbLimitError ? 400 : 500,
+			);
 		}
 	};
 }

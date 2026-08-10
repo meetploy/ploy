@@ -6,10 +6,11 @@ import {
 	DEFAULT_MAX_SQL_LENGTH_BYTES,
 	DbLimitError,
 	type DbLimits,
+	type InvalidDbLimit,
 	getDbLimits,
 	validateBatch,
 	validateStatement,
-} from "./limits.js";
+} from "./db-limits.js";
 
 const TIGHT: DbLimits = {
 	maxSqlLengthBytes: 100,
@@ -26,14 +27,15 @@ function statements(count: number): Array<{ query: string }> {
 }
 
 describe("getDbLimits", () => {
-	test("defaults are far above Cloudflare D1 (100 KB text, 100 params)", () => {
+	test("defaults match Cloudflare D1 (100 KB text, 100 params)", () => {
 		expect(getDbLimits({})).toEqual({
 			maxSqlLengthBytes: DEFAULT_MAX_SQL_LENGTH_BYTES,
 			maxSqlBoundParams: DEFAULT_MAX_SQL_BOUND_PARAMS,
 			maxBatchStatements: DEFAULT_MAX_BATCH_STATEMENTS,
 		});
-		expect(DEFAULT_MAX_SQL_LENGTH_BYTES).toBeGreaterThan(100 * 1024);
-		expect(DEFAULT_MAX_SQL_BOUND_PARAMS).toBeGreaterThan(100);
+		expect(DEFAULT_MAX_SQL_LENGTH_BYTES).toBe(100 * 1024);
+		expect(DEFAULT_MAX_SQL_BOUND_PARAMS).toBe(100);
+		expect(DEFAULT_MAX_BATCH_STATEMENTS).toBe(100);
 	});
 
 	test("reads overrides from env", () => {
@@ -58,6 +60,23 @@ describe("getDbLimits", () => {
 			});
 		},
 	);
+
+	test("reports values that were set but unusable", () => {
+		const invalid: InvalidDbLimit[] = [];
+
+		getDbLimits(
+			{ DB_MAX_SQL_BOUND_PARAMS: "lots", DB_MAX_BATCH_STATEMENTS: "" },
+			(entry) => invalid.push(entry),
+		);
+
+		expect(invalid).toEqual([
+			{
+				envVar: "DB_MAX_SQL_BOUND_PARAMS",
+				value: "lots",
+				fallback: DEFAULT_MAX_SQL_BOUND_PARAMS,
+			},
+		]);
+	});
 });
 
 describe("validateStatement", () => {

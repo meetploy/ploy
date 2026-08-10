@@ -158,6 +158,20 @@ const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?")
 	Always use prepared statements with `.bind()` to prevent SQL injection.
 </Callout>
 
+## Limits
+
+Every statement is checked before it runs, both in production and in `ploy dev`, so oversized queries fail the same way locally as they do once deployed:
+
+| Limit                          | Default |
+| ------------------------------ | ------- |
+| SQL text per statement         | 100 KB  |
+| Bound parameters per statement | 100     |
+| Statements per `batch()`       | 100     |
+
+Exceeding a limit rejects the request before it reaches SQLite — a `batch()` that breaks a limit applies none of its statements.
+
+Self-hosted deployments can raise or lower each cap with the `DB_MAX_SQL_LENGTH_BYTES`, `DB_MAX_SQL_BOUND_PARAMS`, and `DB_MAX_BATCH_STATEMENTS` environment variables. Set the same values for the emulator to mirror a tuned deployment during development.
+
 ## Next Steps
 
 - [Workers](/features/workers) - Learn about Ploy workers
