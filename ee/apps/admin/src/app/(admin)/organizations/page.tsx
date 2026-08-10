@@ -14,7 +14,6 @@ import { createServerApiClient, tryFetch } from "@/lib/server-api";
 import {
 	Badge,
 	Button,
-	cn,
 	Table,
 	TableBody,
 	TableCell,
@@ -73,10 +72,11 @@ function SortableHeader({
 				sortBy: sortKey,
 				sortOrder: nextOrder,
 			})}
-			className={cn(
-				"hover:text-foreground flex items-center gap-1 transition-colors",
-				isActive ? "text-foreground" : "text-muted-foreground",
-			)}
+			// Not `cn()`: @meetploy/storybook is bundled with a "use client"
+			// banner, so calling any of its exports from a server component throws.
+			className={`hover:text-foreground flex items-center gap-1 transition-colors ${
+				isActive ? "text-foreground" : "text-muted-foreground"
+			}`}
 		>
 			{label}
 			{isActive ? (
