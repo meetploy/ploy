@@ -481,13 +481,8 @@
     {
       "idx": 68,
       "version": "7",
-<<<<<<< HEAD
       "when": 1786382151281,
       "tag": "1786382151_goofy_hulk",
-=======
-      "when": 1786369082353,
-      "tag": "1786369082_gorgeous_aqueduct",
->>>>>>> 6071cf80 (refactor(db): squash migration and cover raw sql)
       "breakpoints": true
     }
   ]

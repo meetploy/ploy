@@ -268,36 +268,52 @@ describe("migration data steps", () => {
 	});
 
 	describe("billing write-off", () => {
-		const writeOff = statementStartingWith(MIGRATION, 'UPDATE "request_log"');
+		const addColumn = statementStartingWith(
+			MIGRATION,
+			'ALTER TABLE "request_log" ADD COLUMN "billed_at"',
+		);
+		const dropDefault = statementStartingWith(
+			MIGRATION,
+			'ALTER TABLE "request_log" ALTER COLUMN "billed_at" DROP DEFAULT',
+		);
 
-		test("marks every unbilled row billed and leaves billed rows alone", async () => {
-			const alreadyBilled = new Date("2026-01-01T00:00:00.000Z");
-
+		test("stamps existing rows and leaves new rows unbilled", async () => {
+			// The write-off is done with a constant column default rather than an
+			// UPDATE: on production's 174k-row request_log the UPDATE ran at ~74
+			// rows/s, which would have meant roughly an hour inside the migration's
+			// transaction. A constant default is stored as a "missing" attribute,
+			// so it costs no row rewrites.
+			await db.execute(
+				sql`alter table request_log drop column if exists billed_at`,
+			);
 			await db.execute(sql`
-				insert into request_log (id, deployment_id, method, path, url, headers, timestamp, billed_at)
-				values
-					('wo-unbilled', ${DEPLOYMENT_ID}, 'GET', '/', 'https://x.test/', '{}'::jsonb, now(), null),
-					('wo-billed', ${DEPLOYMENT_ID}, 'GET', '/', 'https://x.test/', '{}'::jsonb, now(), ${alreadyBilled})
+				insert into request_log (id, deployment_id, method, path, url, headers, timestamp)
+				values ('wo-existing', ${DEPLOYMENT_ID}, 'GET', '/', 'https://x.test/', '{}'::jsonb, now())
 			`);
 
-			await db.execute(sql.raw(writeOff));
+			await db.execute(sql.raw(addColumn));
+			await db.execute(sql.raw(dropDefault));
 
-			const rows = await db.execute(sql`
-				select id, billed_at from request_log
-				where deployment_id = ${DEPLOYMENT_ID} order by id
+			// A row that predates the migration counts as written off.
+			const before = await db.execute(
+				sql`select billed_at from request_log where id = 'wo-existing'`,
+			);
+			expect(
+				(before.rows[0] as { billed_at: Date | null }).billed_at,
+			).not.toBeNull();
+
+			// A row inserted afterwards must still be billable, which is what the
+			// DROP DEFAULT guarantees.
+			await db.execute(sql`
+				insert into request_log (id, deployment_id, method, path, url, headers, timestamp)
+				values ('wo-new', ${DEPLOYMENT_ID}, 'GET', '/', 'https://x.test/', '{}'::jsonb, now())
 			`);
-			const byId = new Map(
-				(rows.rows as { id: string; billed_at: Date | null }[]).map((r) => [
-					r.id,
-					r.billed_at,
-				]),
+			const after = await db.execute(
+				sql`select billed_at from request_log where id = 'wo-new'`,
 			);
-
-			expect(byId.get("wo-unbilled")).not.toBeNull();
-			// An already-billed row must keep its original timestamp.
-			expect(new Date(byId.get("wo-billed") as Date).toISOString()).toBe(
-				alreadyBilled.toISOString(),
-			);
+			expect(
+				(after.rows[0] as { billed_at: Date | null }).billed_at,
+			).toBeNull();
 		});
 	});
 

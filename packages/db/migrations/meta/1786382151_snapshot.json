@@ -1,9 +1,5 @@
 {
-<<<<<<<< HEAD:packages/db/migrations/meta/1786382151_snapshot.json
   "id": "55c95576-9bde-401f-b301-cdb9d018af70",
-========
-  "id": "04baebb8-40fb-47c0-8b0e-2b035070b3dd",
->>>>>>>> 6071cf80 (refactor(db): squash migration and cover raw sql):packages/db/migrations/meta/1786369082_snapshot.json
   "prevId": "7f6566bf-f9a3-42cb-bdc7-9f4670bb8afb",
   "version": "7",
   "dialect": "postgresql",
