@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2, Github } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState, useEffect } from "react";
+import { Fragment, useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod/v4";
 
@@ -307,8 +307,11 @@ export default function Signup() {
 					</p>
 				</div>
 
+				{/* The keys keep React from reconciling the two steps into the same
+				    Controller instances, which would leave the first field of the
+				    signup form bound to the invite code form. */}
 				{!hasValidInviteCode ? (
-					<>
+					<Fragment key="invite-code-step">
 						<Form {...inviteCodeForm}>
 							<form
 								onSubmit={inviteCodeForm.handleSubmit(handleInviteCodeSubmit)}
@@ -407,9 +410,9 @@ export default function Signup() {
 								</DialogContent>
 							</Dialog>
 						</div>
-					</>
+					</Fragment>
 				) : (
-					<>
+					<Fragment key="signup-details-step">
 						<Form {...signupForm}>
 							<form
 								onSubmit={signupForm.handleSubmit(handleEmailSignUp)}
@@ -528,7 +531,7 @@ export default function Signup() {
 							)}
 							Sign up with GitHub
 						</Button>
-					</>
+					</Fragment>
 				)}
 
 				<p className="px-8 text-center text-sm text-muted-foreground">
