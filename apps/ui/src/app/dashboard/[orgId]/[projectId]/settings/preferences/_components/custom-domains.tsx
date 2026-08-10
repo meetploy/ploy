@@ -89,7 +89,7 @@ export function CustomDomainsSettings({
 	const [pairChoice, setPairChoice] = useState<PairChoice | null>(null);
 	const [pairPrimary, setPairPrimary] = useState<PairPrimary>("apex");
 	const [pairSkipped, setPairSkipped] = useState(false);
-	const [isCheckingPair, setIsCheckingPair] = useState(false);
+	const [isChecking, setIsChecking] = useState(false);
 
 	const [editingDomain, setEditingDomain] = useState<CustomDomain | null>(null);
 	const [editRedirectTo, setEditRedirectTo] = useState("");
@@ -138,6 +138,18 @@ export function CustomDomainsSettings({
 				domain.id !== ignoreDomainId,
 		);
 
+	/**
+	 * Same check against a freshly fetched list, so a domain added from another
+	 * tab or by a teammate still triggers the warning before the write.
+	 */
+	const fetchDomainsServingBranch = async (branch: string) => {
+		const refetched = await domainsQuery.refetch();
+
+		return (refetched.data?.domains ?? domains).filter(
+			(domain) => !domain.redirectTo && domain.branch === branch,
+		);
+	};
+
 	const createDomainMutation = api.useMutation(
 		"post",
 		"/custom-domains/{projectId}",
@@ -162,7 +174,7 @@ export function CustomDomainsSettings({
 	const isSubmitting =
 		createDomainMutation.isPending ||
 		createPairMutation.isPending ||
-		isCheckingPair;
+		isChecking;
 
 	const validateDomain = (domain: string): boolean => {
 		if (domain.startsWith("http://") || domain.startsWith("https://")) {
@@ -209,7 +221,7 @@ export function CustomDomainsSettings({
 			body:
 				mode === "redirect"
 					? { domain, redirectTo: newRedirectTo.trim() }
-					: { domain, branch: newBranch },
+					: { domain, branch: newBranch.trim() },
 		});
 
 		if (response.domain) {
@@ -236,29 +248,38 @@ export function CustomDomainsSettings({
 			return;
 		}
 
+		const targetBranch = newBranch.trim();
+
+		if (mode === "serve" && !targetBranch) {
+			toast.error("Enter the branch this domain should serve");
+			return;
+		}
+
 		// Warn before the request rather than letting the API reject it, so the
 		// user can knowingly point a second domain at the same branch.
-		if (
-			mode === "serve" &&
-			!allowDuplicateBranch &&
-			domainsServingBranch(newBranch).length > 0
-		) {
-			setDuplicateBranchPrompt(newBranch);
-			return;
+		if (mode === "serve" && !allowDuplicateBranch) {
+			setIsChecking(true);
+			const duplicates = await fetchDomainsServingBranch(targetBranch);
+			setIsChecking(false);
+
+			if (duplicates.length > 0) {
+				setDuplicateBranchPrompt(targetBranch);
+				return;
+			}
 		}
 
 		try {
 			// A serving root (or www) domain gets the pairing offer first, so both
 			// halves can be created together with the redirect pointing the right way.
 			if (mode === "serve" && !pairSkipped) {
-				setIsCheckingPair(true);
+				setIsChecking(true);
 				const suggestion = await fetchClient.GET(
 					"/custom-domains/{projectId}/pair-suggestion",
 					{
 						params: { path: { projectId }, query: { domain } },
 					},
 				);
-				setIsCheckingPair(false);
+				setIsChecking(false);
 
 				const data = suggestion.data;
 				if (
@@ -277,7 +298,7 @@ export function CustomDomainsSettings({
 
 			await createSingleDomain(domain);
 		} catch {
-			setIsCheckingPair(false);
+			setIsChecking(false);
 			// Error toast is handled by the global mutation error handler
 		}
 	};
@@ -293,7 +314,7 @@ export function CustomDomainsSettings({
 				body: {
 					domain: newDomain.trim().toLowerCase(),
 					primary: pairPrimary,
-					branch: newBranch,
+					branch: newBranch.trim(),
 				},
 			});
 
@@ -389,7 +410,7 @@ export function CustomDomainsSettings({
 			? domainsServingBranch(editBranch.trim(), editingDomain.id)
 			: [];
 	const newBranchDuplicates =
-		mode === "serve" ? domainsServingBranch(newBranch) : [];
+		mode === "serve" ? domainsServingBranch(newBranch.trim()) : [];
 	const promptedDuplicates = duplicateBranchPrompt
 		? domainsServingBranch(duplicateBranchPrompt)
 		: [];
