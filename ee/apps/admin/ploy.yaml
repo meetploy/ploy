@@ -1,5 +1,5 @@
 kind: nextjs
-build: pnpm -w build --filter admin
+build: pnpm -w exec turbo run build --filter admin
 env:
   HOSTED: $HOSTED
   UI_URL: $UI_URL
