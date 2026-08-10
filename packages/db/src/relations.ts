@@ -53,10 +53,6 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.organizationDomain.organizationId,
 		}),
-		backup: r.one.organizationBackup({
-			from: r.organization.id,
-			to: r.organizationBackup.organizationId,
-		}),
 	},
 	userOrganization: {
 		user: r.one.user({
@@ -271,14 +267,6 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.database.id,
 			to: r.projectAuthBinding.databaseId,
 		}),
-		backupSnapshots: r.many.databaseBackupSnapshot({
-			from: r.database.id,
-			to: r.databaseBackupSnapshot.databaseId,
-		}),
-		restores: r.many.databaseRestore({
-			from: r.database.id,
-			to: r.databaseRestore.databaseId,
-		}),
 		queryInsights: r.many.queryInsightsAggregate({
 			from: r.database.id,
 			to: r.queryInsightsAggregate.databaseId,
@@ -490,32 +478,6 @@ export const relations = defineRelations(schema, (r) => ({
 		project: r.one.project({
 			from: r.dnsRecord.projectId,
 			to: r.project.id,
-		}),
-	},
-	organizationBackup: {
-		organization: r.one.organization({
-			from: r.organizationBackup.organizationId,
-			to: r.organization.id,
-		}),
-	},
-	databaseBackupSnapshot: {
-		database: r.one.database({
-			from: r.databaseBackupSnapshot.databaseId,
-			to: r.database.id,
-		}),
-	},
-	databaseRestore: {
-		database: r.one.database({
-			from: r.databaseRestore.databaseId,
-			to: r.database.id,
-		}),
-		snapshot: r.one.databaseBackupSnapshot({
-			from: r.databaseRestore.snapshotId,
-			to: r.databaseBackupSnapshot.id,
-		}),
-		requestedBy: r.one.user({
-			from: r.databaseRestore.requestedByUserId,
-			to: r.user.id,
 		}),
 	},
 	projectAnalyticsHourly: {

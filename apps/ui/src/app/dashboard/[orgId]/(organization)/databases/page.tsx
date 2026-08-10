@@ -350,13 +350,7 @@ export default function OrganizationDatabases() {
 						</TabsContent>
 
 						<TabsContent value="backups" className="mt-4">
-							{currentDatabase && (
-								<BackupTab
-									orgId={selectedOrganization.id}
-									databaseId={selectedDatabaseId}
-									databaseName={currentDatabase.name}
-								/>
-							)}
+							<BackupTab />
 						</TabsContent>
 					</Tabs>
 				)}

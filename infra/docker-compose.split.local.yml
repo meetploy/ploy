@@ -293,39 +293,6 @@ services:
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
 
-  # Backup Service
-  backup:
-    build:
-      context: ..
-      dockerfile: infra/split.dockerfile
-      target: backup
-    container_name: ploy-backup
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    volumes:
-      - db_storage:/data/db-storage
-      - litestream_configs:/tmp/litestream-configs
-    networks:
-      - ploy-network
-    environment:
-      - CI=${CI}
-      - NODE_ENV=production
-      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
-      - DB_STORAGE_DIR=/data/db-storage
-      - LITESTREAM_CONFIG_DIR=/tmp/litestream-configs
-      - LITESTREAM_BINARY=litestream
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - S3_BUCKET=${S3_BUCKET}
-      - S3_REGION=${S3_REGION}
-
   # PostgreSQL Database
   postgres:
     platform: linux/amd64
@@ -381,8 +348,6 @@ volumes:
   redis_data:
     driver: local
   db_storage:
-    driver: local
-  litestream_configs:
     driver: local
 
 networks:

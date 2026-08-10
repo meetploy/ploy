@@ -6,7 +6,6 @@ import { db } from "@meetploy/db";
 
 import agent from "./agent.js";
 import analyticsRoutes from "./analytics.js";
-import backupRoutes from "./backup.js";
 import billing from "./billing.js";
 import customDomains from "./custom-domains.js";
 import dbRoutes from "./db.js";
@@ -108,6 +107,5 @@ routes.route("/orgs", stateRoutes);
 routes.route("/orgs", fsRoutes);
 routes.route("/orgs", organizationDomains);
 routes.route("/orgs", dnsRecords);
-routes.route("/orgs", backupRoutes);
 routes.route("/orgs", orgAnalyticsRoutes);
 routes.route("/agent", agent);

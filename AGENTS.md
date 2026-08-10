@@ -101,7 +101,6 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - **Broker** (`apps/broker`) - Message broker for queue and workflow coordination
 - **DB** (`apps/db`) - SQLite database service for D1 compatibility
 - **DNS Resolver** (`apps/dns-resolver`) - Custom DNS resolver for deployment routing
-- **Backup** (`apps/backup`) - Database backup service
 
 ### Public Packages (npm)
 
