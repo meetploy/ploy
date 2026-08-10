@@ -15,6 +15,7 @@ import {
 	Plus,
 	Search,
 	Server,
+	Triangle,
 	X,
 } from "lucide-react";
 import Link from "next/link";
@@ -503,6 +504,13 @@ export function OrganizationOverview({
 									))}
 								</SelectContent>
 							</Select>
+							<Button
+								variant="outline"
+								render={<Link href={`/dashboard/${orgId}/migrate`} />}
+							>
+								<Triangle className="w-4 h-4 fill-current" />
+								Import from Vercel
+							</Button>
 							<Button
 								variant="primary"
 								onClick={() => {

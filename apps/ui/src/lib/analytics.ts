@@ -164,6 +164,26 @@ export interface AnalyticsEventMap {
 	project_deleted: {
 		project_id: string;
 	};
+
+	// ------------------------------------------------------------- migration
+	/** A Vercel token was accepted and the user's projects were listed. */
+	vercel_account_connected: {
+		project_count: number;
+		team_count: number;
+	};
+	vercel_migration_started: {
+		framework: string;
+		support: string;
+	};
+	vercel_migration_completed: {
+		framework: string;
+		project_id: string;
+		environment_variables_imported: number;
+	};
+	vercel_migration_failed: {
+		framework: string;
+		error_message: string;
+	};
 	project_moved: {
 		project_id: string;
 	};

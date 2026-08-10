@@ -31,6 +31,7 @@ import sandboxRoutes from "./sandboxes.js";
 import stateRoutes from "./state.js";
 import { userInvitations } from "./user-invitations.js";
 import { user } from "./user.js";
+import { vercel } from "./vercel.js";
 import workflowRoutes from "./workflows.js";
 
 import type { ServerTypes } from "@/vars.js";
@@ -120,5 +121,6 @@ routes.route("/orgs", organizationDomains);
 routes.route("/orgs", dnsRecords);
 routes.route("/orgs", backupRoutes);
 routes.route("/orgs", orgAnalyticsRoutes);
+routes.route("/vercel", vercel);
 routes.route("/agent", agent);
 routes.route("/admin", admin);
