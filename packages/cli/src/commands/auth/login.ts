@@ -31,50 +31,8 @@ interface TokenResponse {
 	expires_in: number;
 }
 
-interface LoginCommandOptions {
+export interface LoginCommandOptions {
 	apiUrl?: string;
-}
-
-export function printLoginHelp() {
-	console.log("Usage: ploy login [options]");
-	console.log("");
-	console.log("Authenticate with the Ploy API via browser");
-	console.log("");
-	console.log("Options:");
-	console.log(
-		"  --api-url <url>  API base URL (default: https://api.meetploy.com)",
-	);
-	console.log("  -h, --help       Show this help message");
-	console.log("");
-	console.log("This command will:");
-	console.log("  1. Open your browser to authenticate");
-	console.log("  2. Store the access token in ~/.ploy/config.json");
-	console.log("");
-	console.log("Environment Variables:");
-	console.log("  PLOY_API_URL     API base URL (alternative to --api-url)");
-}
-
-export function parseLoginArgs(args: string[]): LoginCommandOptions {
-	const options: LoginCommandOptions = {};
-
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-
-		if (arg === "--api-url") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error("Error: --api-url requires a value");
-				process.exit(1);
-			}
-			options.apiUrl = nextArg;
-			i++;
-		} else if (arg === "-h" || arg === "--help") {
-			printLoginHelp();
-			process.exit(0);
-		}
-	}
-
-	return options;
 }
 
 function openBrowser(url: string): void {

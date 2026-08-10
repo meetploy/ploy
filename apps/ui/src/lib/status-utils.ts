@@ -48,6 +48,15 @@ export function getStatusDisplay(
 				label: "Pending",
 				icon: "○",
 			};
+		case "canceled":
+			return {
+				color: separateColors
+					? "text-muted-foreground"
+					: "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200",
+				bgColor: separateColors ? "bg-muted" : undefined,
+				label: "Canceled",
+				icon: "⊘",
+			};
 		case "syncing":
 		case "building":
 		case "uploading":

@@ -4,7 +4,6 @@ import * as React from "react";
 
 import { cn } from "@/lib/utils";
 
-// GlassContainer - base glass effect component for reuse
 interface GlassContainerProps extends React.ComponentProps<"div"> {
 	rounded?: "sm" | "md" | "lg" | "xl" | "2xl";
 	shadow?: "sm" | "md" | "lg";
@@ -19,9 +18,9 @@ const roundedClasses = {
 };
 
 const shadowClasses = {
-	sm: "dark:shadow-[0_1px_4px_rgba(0,0,0,0.3)] shadow-[0_1px_2px_rgba(0,0,0,0.04)]",
-	md: "dark:shadow-[0_4px_16px_rgba(0,0,0,0.3)] shadow-[0_1px_4px_rgba(0,0,0,0.04)]",
-	lg: "dark:shadow-[0_8px_32px_rgba(0,0,0,0.4)] shadow-[0_2px_8px_rgba(0,0,0,0.04)]",
+	sm: "shadow-none",
+	md: "shadow-xs",
+	lg: "shadow-sm",
 };
 
 function GlassContainer({
@@ -35,38 +34,18 @@ function GlassContainer({
 		<div
 			data-slot="glass-container"
 			className={cn(
-				"relative",
-				"bg-card",
-				"backdrop-blur-xl",
-				"border border-border",
+				"relative bg-card text-card-foreground ring-1 ring-border",
 				roundedClasses[rounded],
 				shadowClasses[shadow],
 				className,
 			)}
 			{...props}
 		>
-			{/* Inner diagonal gradient glow - dark theme */}
-			<div
-				className="absolute inset-0 pointer-events-none dark:block hidden"
-				style={{
-					background:
-						"radial-gradient(circle at top left, rgba(255, 255, 255, 0.08) 0%, transparent 50%)",
-				}}
-			/>
-			{/* Inner diagonal gradient glow - light theme */}
-			<div
-				className="absolute inset-0 pointer-events-none block dark:hidden"
-				style={{
-					background:
-						"radial-gradient(circle at top left, rgba(0, 0, 0, 0.06) 0%, transparent 50%)",
-				}}
-			/>
-			<div className="relative z-10">{children}</div>
+			{children}
 		</div>
 	);
 }
 
-// Card - uses glass styling by default
 interface CardProps extends React.ComponentProps<"div"> {
 	rounded?: "sm" | "md" | "lg" | "xl" | "2xl";
 	shadow?: "sm" | "md" | "lg";
@@ -110,7 +89,7 @@ function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
 		<h3
 			data-slot="card-title"
 			className={cn(
-				"font-semibold text-sm leading-none text-card-foreground",
+				"font-heading text-sm font-semibold uppercase leading-none tracking-wider text-card-foreground",
 				className,
 			)}
 			{...props}
@@ -122,7 +101,7 @@ function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
 	return (
 		<p
 			data-slot="card-description"
-			className={cn("text-muted-foreground text-sm", className)}
+			className={cn("text-sm leading-relaxed text-muted-foreground", className)}
 			{...props}
 		/>
 	);

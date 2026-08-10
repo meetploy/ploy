@@ -26,9 +26,7 @@ import type { DrizzleD1Database } from "drizzle-orm/d1";
 export function createDrizzle<
 	TSchema extends Record<string, unknown> = Record<string, never>,
 >(db: Database, schema?: TSchema): DrizzleD1Database<TSchema> {
-	// Cast to any to bridge between Ploy's Database and Drizzle's expected type
-
-	return drizzle(db as any, { schema }) as DrizzleD1Database<TSchema>;
+	return drizzle(db, { schema });
 }
 
 /**

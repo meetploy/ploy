@@ -10,11 +10,15 @@ import {
 } from "@/config/ploy-config.js";
 import { getDataDir } from "@/utils/paths.js";
 
+import { createSandboxRoutes } from "@meetploy/sandbox-core";
+
 import { createAuthHandlers } from "./auth-service.js";
+import { createCacheHandlers } from "./cache-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
 import { createFsHandlers } from "./fs-service.js";
 import { createQueueHandlers } from "./queue-service.js";
+import { createEmulatorSandboxManager } from "./sandbox-service.js";
 import { createStateHandlers } from "./state-service.js";
 import { createTimerHandlers } from "./timer-service.js";
 import {
@@ -24,20 +28,96 @@ import {
 	startWorkflowTimeoutEnforcement,
 } from "./workflow-service.js";
 
-import type { PloyConfig } from "@/config/ploy-config.js";
+import type { PloyConfig, WorkflowBindingValue } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
 
 export interface MockServer {
 	port: number;
 	close: () => Promise<void>;
+	/**
+	 * Update the dev AI binding creds forwarded into sandbox containers. The
+	 * workspace orchestrator starts the shared server before the per-project
+	 * emulators that resolve those creds, so it pushes them in afterwards.
+	 */
+	setSandboxAi: (ai: { url?: string; token?: string }) => void;
 }
 
 export const DEFAULT_MOCK_SERVER_PORT = 4003;
+
+export interface MockServerProject {
+	name: string;
+	dir: string;
+	config: PloyConfig;
+	workerUrl?: string;
+}
 
 export interface MockServerOptions {
 	workerUrl?: string;
 	port?: number;
 	dashboardEnabled?: boolean;
+	/**
+	 * Workspace projects served by this mock server. When provided, the
+	 * server enables handler groups based on the union of all project
+	 * configs and the dashboard exposes a per-project view.
+	 */
+	workspace?: MockServerProject[];
+	/**
+	 * Override the data directory used for resource-level storage (e.g., fs
+	 * files). Defaults to `<cwd>/.ploy`.
+	 */
+	dataDir?: string;
+	/**
+	 * Dev AI binding creds (same as the worker AI binding) forwarded into
+	 * sandbox containers so agents reach the Ploy AI gateway.
+	 */
+	sandboxAi?: { url?: string; token?: string };
+}
+
+/**
+ * Builds a single `PloyConfig` covering all workspace projects. When two
+ * projects map the same binding name to different resource names the
+ * **first** project's mapping wins, so the dashboard's unprefixed routes
+ * stay deterministic. Per-project unambiguous access is via
+ * `/api/projects/:project/...`.
+ */
+function unionConfigs(projects: MockServerProject[]): PloyConfig {
+	const merged: PloyConfig = {};
+
+	function mergeFirstWins<V>(
+		current: Record<string, V> | undefined,
+		incoming: Record<string, V> | undefined,
+	): Record<string, V> | undefined {
+		if (!incoming) {
+			return current;
+		}
+		const target = current ?? ({} as Record<string, V>);
+		for (const [key, value] of Object.entries(incoming)) {
+			if (target[key] === undefined) {
+				target[key] = value;
+			}
+		}
+		return target;
+	}
+
+	for (const project of projects) {
+		const c = project.config;
+		merged.db = mergeFirstWins(merged.db, c.db);
+		merged.queue = mergeFirstWins(merged.queue, c.queue);
+		merged.cache = mergeFirstWins(merged.cache, c.cache);
+		merged.state = mergeFirstWins(merged.state, c.state);
+		merged.fs = mergeFirstWins(merged.fs, c.fs);
+		merged.sandbox = mergeFirstWins(merged.sandbox, c.sandbox);
+		merged.cron = mergeFirstWins(merged.cron, c.cron);
+		merged.timer = mergeFirstWins(merged.timer, c.timer);
+		merged.workflow = mergeFirstWins<WorkflowBindingValue>(
+			merged.workflow,
+			c.workflow,
+		);
+		if (c.auth && !merged.auth) {
+			merged.auth = c.auth;
+		}
+	}
+	return merged;
 }
 
 export async function startMockServer(
@@ -45,14 +125,16 @@ export async function startMockServer(
 	config: PloyConfig,
 	options: MockServerOptions = {},
 ): Promise<MockServer> {
+	const workspace = options.workspace;
+	const effectiveConfig = workspace ? unionConfigs(workspace) : config;
 	const app = new Hono();
 
-	if (config.db) {
+	if (effectiveConfig.db) {
 		const dbHandler = createDbHandler(dbManager.getDatabase);
 		app.post("/db", dbHandler);
 	}
 
-	if (config.queue) {
+	if (effectiveConfig.queue) {
 		const queueHandlers = createQueueHandlers(dbManager.emulatorDb);
 		app.post("/queue/send", queueHandlers.sendHandler);
 		app.post("/queue/batch-send", queueHandlers.batchSendHandler);
@@ -63,7 +145,7 @@ export async function startMockServer(
 
 	let stalledRecoveryInterval: NodeJS.Timeout | undefined;
 	let timeoutEnforcementInterval: NodeJS.Timeout | undefined;
-	if (config.workflow) {
+	if (effectiveConfig.workflow) {
 		const workflowHandlers = createWorkflowHandlers(
 			dbManager.emulatorDb,
 			options.workerUrl,
@@ -81,7 +163,7 @@ export async function startMockServer(
 		// Build per-workflow user-configurable timeouts from config
 		const perWorkflow: Record<string, number> = {};
 		const perWorkflowStep: Record<string, number> = {};
-		for (const [, value] of Object.entries(config.workflow)) {
+		for (const [, value] of Object.entries(effectiveConfig.workflow)) {
 			const workflowName = getWorkflowName(value);
 			const timeout = getWorkflowTimeout(value);
 			const stepTimeout = getWorkflowStepTimeout(value);
@@ -116,7 +198,14 @@ export async function startMockServer(
 		}
 	}
 
-	if (config.state) {
+	if (effectiveConfig.cache) {
+		const cacheHandlers = createCacheHandlers(dbManager.emulatorDb);
+		app.post("/cache/get", cacheHandlers.getHandler);
+		app.post("/cache/set", cacheHandlers.setHandler);
+		app.post("/cache/delete", cacheHandlers.deleteHandler);
+	}
+
+	if (effectiveConfig.state) {
 		const stateHandlers = createStateHandlers(dbManager.emulatorDb);
 		app.post("/state/get", stateHandlers.getHandler);
 		app.post("/state/set", stateHandlers.setHandler);
@@ -126,8 +215,8 @@ export async function startMockServer(
 		app.post("/state/get-with-metadata", stateHandlers.getWithMetadataHandler);
 	}
 
-	if (config.fs) {
-		const dataDir = getDataDir(process.cwd());
+	if (effectiveConfig.fs) {
+		const dataDir = options.dataDir ?? getDataDir(process.cwd());
 		const fsHandlers = createFsHandlers(dbManager.emulatorDb, dataDir);
 		app.post("/fs/put", fsHandlers.putHandler);
 		app.post("/fs/get", fsHandlers.getHandler);
@@ -135,14 +224,14 @@ export async function startMockServer(
 		app.post("/fs/list", fsHandlers.listHandler);
 	}
 
-	if (config.timer) {
+	if (effectiveConfig.timer) {
 		const timerHandlers = createTimerHandlers(dbManager.emulatorDb);
 		app.post("/timer/set", timerHandlers.setHandler);
 		app.post("/timer/get", timerHandlers.getHandler);
 		app.post("/timer/delete", timerHandlers.deleteHandler);
 	}
 
-	if (config.auth) {
+	if (effectiveConfig.auth) {
 		const authHandlers = createAuthHandlers(dbManager.emulatorDb);
 		app.post("/auth/signup", authHandlers.signupHandler);
 		app.post("/auth/signin", authHandlers.signinHandler);
@@ -150,11 +239,28 @@ export async function startMockServer(
 		app.post("/auth/signout", authHandlers.signoutHandler);
 	}
 
+	// Docker-backed sandboxes, no Postgres — env.<binding>.get(id) works under
+	// ploy dev. The same manager instance backs both the worker-facing routes and
+	// the dashboard insights endpoint so they share live state.
+	// Mutable so the workspace orchestrator can push per-project dev AI creds in
+	// after each emulator resolves them. prepareLaunch reads this live per launch.
+	const sandboxAi: { url?: string; token?: string } = { ...options.sandboxAi };
+	const sandboxManager = effectiveConfig.sandbox
+		? createEmulatorSandboxManager({ ai: sandboxAi })
+		: undefined;
+	if (sandboxManager) {
+		app.route("/sandbox/v1/sandboxes", createSandboxRoutes(sandboxManager));
+	}
+
 	app.get("/health", (c) => c.json({ status: "ok" }));
 
 	// Add dashboard routes (API + static files)
 	if (options.dashboardEnabled !== false) {
-		createDashboardRoutes(app, dbManager, config);
+		createDashboardRoutes(app, dbManager, effectiveConfig, {
+			workspace,
+			workerUrl: options.workerUrl,
+			sandboxManager,
+		});
 	}
 
 	const serverPort = options.port ?? DEFAULT_MOCK_SERVER_PORT;
@@ -168,6 +274,10 @@ export async function startMockServer(
 			(info) => {
 				resolve({
 					port: info.port,
+					setSandboxAi: (ai) => {
+						sandboxAi.url = ai.url;
+						sandboxAi.token = ai.token;
+					},
 					close: () =>
 						new Promise<void>((res) => {
 							if (stalledRecoveryInterval) {

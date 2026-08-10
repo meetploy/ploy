@@ -36,10 +36,14 @@ declare global {
 	type KVNamespace<Metadata = unknown> =
 		import("@meetploy/types").KVNamespace<Metadata>;
 	type QueueBinding = import("@meetploy/types").QueueBinding;
+	type CacheBinding = import("@meetploy/types").CacheBinding;
 	type StateBinding = import("@meetploy/types").StateBinding;
 	type WorkflowBinding = import("@meetploy/types").WorkflowBinding;
 	type FileStorageBinding = import("@meetploy/types").FileStorageBinding;
 	type TimerBinding = import("@meetploy/types").TimerBinding;
+	type SandboxBinding = import("@meetploy/types").SandboxBinding;
+	type SandboxClient = import("@meetploy/types").SandboxClient;
+	type SandboxSession = import("@meetploy/types").SandboxSession;
 	type PloyAuth = import("@meetploy/types").PloyAuth;
 	type PloyUser = import("@meetploy/types").PloyUser;
 	type Ai = import("@meetploy/types").Ai;

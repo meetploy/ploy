@@ -1,12 +1,12 @@
 "use client";
 
-import { Slot } from "@radix-ui/react-slot";
+import { mergeProps } from "@base-ui/react/merge-props";
+import { useRender } from "@base-ui/react/use-render";
 import * as React from "react";
 import { Controller, FormProvider, useFormContext } from "react-hook-form";
 
 import { Label, cn } from "@meetploy/storybook";
 
-import type * as LabelPrimitive from "@radix-ui/react-label";
 import type { ControllerProps, FieldPath, FieldValues } from "react-hook-form";
 
 const Form = FormProvider;
@@ -89,42 +89,35 @@ const FormLabel = ({
 	ref,
 	className,
 	...props
-}: React.ComponentPropsWithoutRef<typeof LabelPrimitive.Root> & {
-	ref?: React.RefObject<React.ElementRef<typeof LabelPrimitive.Root> | null>;
-}) => {
-	const { error, formItemId } = useFormField();
+}: React.ComponentProps<typeof Label>) => {
+	const { formItemId } = useFormField();
 
 	return (
-		<Label
-			ref={ref}
-			className={cn(error && "text-destructive", className)}
-			htmlFor={formItemId}
-			{...props}
-		/>
+		<Label ref={ref} className={className} htmlFor={formItemId} {...props} />
 	);
 };
 FormLabel.displayName = "FormLabel";
 
 const FormControl = ({
-	ref,
+	children,
 	...props
-}: React.ComponentPropsWithoutRef<typeof Slot> & {
-	ref?: React.RefObject<React.ElementRef<typeof Slot> | null>;
-}) => {
+}: React.ComponentProps<"div"> & { children: React.ReactElement }) => {
 	const { error, formItemId, formDescriptionId, formMessageId } =
 		useFormField();
 
-	return (
-		<Slot
-			ref={ref}
-			id={formItemId}
-			aria-describedby={
-				!error ? formDescriptionId : `${formDescriptionId} ${formMessageId}`
-			}
-			aria-invalid={!!error}
-			{...props}
-		/>
-	);
+	return useRender({
+		render: children,
+		props: mergeProps<"div">(
+			{
+				id: formItemId,
+				"aria-describedby": !error
+					? formDescriptionId
+					: `${formDescriptionId} ${formMessageId}`,
+				"aria-invalid": !!error,
+			},
+			props,
+		),
+	});
 };
 FormControl.displayName = "FormControl";
 

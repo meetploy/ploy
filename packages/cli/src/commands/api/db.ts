@@ -1,12 +1,11 @@
 /**
  * Database subcommand for API
- *
- * Actions:
- *   tables [database]      List database tables
- *   analytics [database]   View database analytics and query insights
  */
 
+import { Command, Option } from "commander";
+
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
+import { parseIntStrict } from "@/lib/cli.js";
 
 import type { paths } from "@/lib/api/v1.js";
 
@@ -20,140 +19,86 @@ type DatabaseSchemaResponse =
 type DatabaseInsightsResponse =
 	paths["/projects/org/{orgId}/db/{databaseId}/insights"]["get"]["responses"]["200"]["content"]["application/json"];
 
-export interface DbCommandOptions {
-	action?: string;
-	databaseId?: string;
-	databaseName?: string;
-	orgId?: string;
-	projectId?: string;
+export interface DbTablesOptions {
+	org: string;
+	schema?: boolean;
+}
+
+export interface DbAnalyticsOptions {
+	org: string;
 	period?: string;
 	limit?: number;
-	showSchema?: boolean;
 }
 
-export function printDbHelp() {
-	console.log("Usage: ploy api db <action> [options]");
-	console.log("");
-	console.log("Database operations via the Ploy API");
-	console.log("");
-	console.log("Actions:");
-	console.log("  tables <database>      List tables in a database");
-	console.log("  analytics <database>   View database analytics");
-	console.log("  list                   List all databases (requires --org)");
-	console.log("");
-	console.log("Options:");
-	console.log(
-		"  --org <id>             Organization ID (required for most actions)",
-	);
-	console.log("  --project <id>         Project ID (optional filter for list)");
-	console.log(
-		"  --period <period>      Analytics period: 24h, 7d, 30d (default: 24h)",
-	);
-	console.log("  --limit <n>            Limit number of results (default: 20)");
-	console.log(
-		"  --schema               Show table schema details (for tables action)",
-	);
-	console.log("  -h, --help             Show this help message");
-	console.log("");
-	console.log("Examples:");
-	console.log("  ploy api db tables my-database --org org123");
-	console.log("  ploy api db tables my-database --org org123 --schema");
-	console.log("  ploy api db analytics my-database --org org123");
-	console.log("  ploy api db analytics my-database --org org123 --period 7d");
-	console.log("  ploy api db list --org org123");
+export interface DbListOptions {
+	org: string;
+	project?: string;
 }
 
-export function parseDbArgs(args: string[]): DbCommandOptions {
-	const options: DbCommandOptions = {};
+export function createDbCommand(): Command {
+	const db = new Command("db")
+		.alias("database")
+		.description("Database operations via the Ploy API");
 
-	if (args.length === 0 || args[0] === "-h" || args[0] === "--help") {
-		printDbHelp();
-		process.exit(0);
-	}
+	db.command("tables <database>")
+		.description("List tables in a database")
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--schema", "Show table schema details")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy api db tables my-database --org org123",
+				"  ploy api db tables my-database --org org123 --schema",
+			].join("\n"),
+		)
+		.action(async (database: string, options: DbTablesOptions) => {
+			await listTables(database, options);
+		});
 
-	// First positional arg is the action
-	options.action = args[0];
+	db.command("analytics <database>")
+		.description("View database analytics")
+		.requiredOption("--org <id>", "Organization ID")
+		.addOption(
+			new Option("--period <period>", "Analytics period (default: 24h)")
+				.choices(["24h", "7d", "30d"])
+				.default("24h"),
+		)
+		.option(
+			"--limit <n>",
+			"Limit number of results (default: 10)",
+			parseIntStrict,
+		)
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy api db analytics my-database --org org123",
+				"  ploy api db analytics my-database --org org123 --period 7d",
+			].join("\n"),
+		)
+		.action(async (database: string, options: DbAnalyticsOptions) => {
+			await viewAnalytics(database, options);
+		});
 
-	// Second positional arg is the database name/id (except for 'list')
-	if (args[1] && !args[1].startsWith("-")) {
-		options.databaseName = args[1];
-	}
+	db.command("list")
+		.description("List all databases in an organization")
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--project <id>", "Filter by project ID")
+		.action(async (options: DbListOptions) => {
+			await listDatabases(options);
+		});
 
-	// Parse remaining flags
-	for (let i = 1; i < args.length; i++) {
-		const arg = args[i];
-
-		if (arg === "--org") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error("Error: --org requires a value");
-				process.exit(1);
-			}
-			options.orgId = nextArg;
-			i++;
-		} else if (arg === "--project") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error("Error: --project requires a value");
-				process.exit(1);
-			}
-			options.projectId = nextArg;
-			i++;
-		} else if (arg === "--period") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error("Error: --period requires a value");
-				process.exit(1);
-			}
-			const validPeriods = ["24h", "7d", "30d"];
-			if (!validPeriods.includes(nextArg)) {
-				console.error(
-					`Error: Invalid period. Valid options: ${validPeriods.join(", ")}`,
-				);
-				process.exit(1);
-			}
-			options.period = nextArg;
-			i++;
-		} else if (arg === "--limit") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error("Error: --limit requires a number");
-				process.exit(1);
-			}
-			const limit = parseInt(nextArg, 10);
-			if (Number.isNaN(limit)) {
-				console.error("Error: --limit must be a valid number");
-				process.exit(1);
-			}
-			options.limit = limit;
-			i++;
-		} else if (arg === "--schema") {
-			options.showSchema = true;
-		} else if (arg === "-h" || arg === "--help") {
-			printDbHelp();
-			process.exit(0);
-		}
-	}
-
-	return options;
+	return db;
 }
 
-async function listTables(options: DbCommandOptions): Promise<void> {
-	const { databaseName, orgId, showSchema } = options;
-
-	if (!databaseName) {
-		console.error("Error: Database name/ID is required");
-		console.error("");
-		console.error("Usage: ploy api db tables <database>");
-		process.exit(1);
-	}
-
-	if (!orgId) {
-		console.error("Error: --org is required for database operations");
-		console.error("");
-		console.error("Usage: ploy api db tables <database> --org <org-id>");
-		process.exit(1);
-	}
+export async function listTables(
+	databaseName: string,
+	options: DbTablesOptions,
+): Promise<void> {
+	const { org: orgId, schema: showSchema } = options;
 
 	console.log(`Fetching tables for database: ${databaseName}...`);
 	console.log("");
@@ -263,22 +208,11 @@ async function listTables(options: DbCommandOptions): Promise<void> {
 	}
 }
 
-async function viewAnalytics(options: DbCommandOptions): Promise<void> {
-	const { databaseName, orgId, period = "24h", limit = 10 } = options;
-
-	if (!databaseName) {
-		console.error("Error: Database name/ID is required");
-		console.error("");
-		console.error("Usage: ploy api db analytics <database>");
-		process.exit(1);
-	}
-
-	if (!orgId) {
-		console.error("Error: --org is required for database operations");
-		console.error("");
-		console.error("Usage: ploy api db analytics <database> --org <org-id>");
-		process.exit(1);
-	}
+export async function viewAnalytics(
+	databaseName: string,
+	options: DbAnalyticsOptions,
+): Promise<void> {
+	const { org: orgId, period = "24h", limit = 10 } = options;
 
 	console.log(
 		`Fetching analytics for database: ${databaseName} (${period})...`,
@@ -375,24 +309,15 @@ async function viewAnalytics(options: DbCommandOptions): Promise<void> {
 	}
 }
 
-async function listDatabases(options: DbCommandOptions): Promise<void> {
-	if (!options.orgId) {
-		console.error("Error: --org is required for listing databases");
-		console.error("");
-		console.error("Usage: ploy api db list --org <org-id>");
-		process.exit(1);
-	}
-
+export async function listDatabases(options: DbListOptions): Promise<void> {
 	try {
 		const client = await getApiClient();
 		const { data, error, response } = (await client.GET(
 			"/orgs/{id}/databases",
 			{
 				params: {
-					path: { id: options.orgId },
-					query: options.projectId
-						? { projectId: options.projectId }
-						: undefined,
+					path: { id: options.org },
+					query: options.project ? { projectId: options.project } : undefined,
 				},
 			},
 		)) as {
@@ -454,41 +379,4 @@ function truncateQuery(query: string, maxLength: number): string {
 		return normalized;
 	}
 	return normalized.substring(0, maxLength - 3) + "...";
-}
-
-export async function dbCommand(options: DbCommandOptions): Promise<void> {
-	const { action } = options;
-
-	if (!action) {
-		printDbHelp();
-		process.exit(1);
-	}
-
-	switch (action) {
-		case "tables":
-			await listTables(options);
-			break;
-
-		case "analytics":
-			await viewAnalytics(options);
-			break;
-
-		case "list":
-			await listDatabases(options);
-			break;
-
-		case "-h":
-		case "--help":
-			printDbHelp();
-			process.exit(0);
-			break;
-
-		default:
-			console.error(`Unknown action: ${action}`);
-			console.error("");
-			console.error("Available actions: tables, analytics, list");
-			console.error("");
-			console.error("Run 'ploy api db --help' for more information");
-			process.exit(1);
-	}
 }

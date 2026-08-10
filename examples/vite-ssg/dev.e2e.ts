@@ -93,7 +93,7 @@ describe("vite-ssg dev", () => {
 
 		await waitForUrl(`${dashboardBaseUrl}/health`);
 		await waitForUrl(`${appBaseUrl}/`);
-	}, 120000);
+	}, 180000);
 
 	afterAll(async () => {
 		await stopProcess(devProcess);

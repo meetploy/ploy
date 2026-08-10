@@ -3,6 +3,10 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
+		vars: {
+			APP_NAME: string;
+			SECRET_KEY: string;
+		};
 		DB: Database;
 		ASSETS: AssetBinding;
 	}
@@ -10,6 +14,10 @@ declare module "@meetploy/nextjs" {
 
 declare global {
 	interface PloyEnv {
+		vars: {
+			APP_NAME: string;
+			SECRET_KEY: string;
+		};
 		DB: Database;
 		ASSETS: AssetBinding;
 	}

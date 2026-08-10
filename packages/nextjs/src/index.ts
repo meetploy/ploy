@@ -34,6 +34,7 @@
 
 export { getPloyContext } from "./context.js";
 export { initPloyForDev } from "./dev.js";
+export { ployFetch } from "./config.js";
 export type {
 	PloyContext,
 	PloyEnv,

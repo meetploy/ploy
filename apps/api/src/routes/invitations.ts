@@ -74,7 +74,8 @@ invitations.openapi(createInvitation, async (c) => {
 	}
 
 	const { id: organizationId } = c.req.param();
-	const { email, role } = c.req.valid("json");
+	const { email: rawEmail, role } = c.req.valid("json");
+	const email = rawEmail.toLowerCase();
 
 	// Check user has access to organization
 	const userOrg = await db.query.userOrganization.findFirst({

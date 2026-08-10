@@ -13,6 +13,13 @@ const resolveDeploymentRoute = createRoute({
 	request: {
 		query: z.object({
 			url: z.string(),
+			// Skew-protection pin: resolve to this exact deployment id (validated)
+			// instead of the latest deployment for the host. Bounded to a
+			// deployment-id shape as defense in depth against oversized inputs.
+			pin: z
+				.string()
+				.regex(/^[A-Za-z0-9_-]{1,64}$/)
+				.optional(),
 		}),
 	},
 	responses: {
@@ -21,9 +28,19 @@ const resolveDeploymentRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						projectId: z.string(),
-						deploymentId: z.string(),
-						projectKind: z.enum(["static", "dynamic"]),
+						// Absent when the host redirects instead of serving.
+						deploymentId: z.string().optional(),
+						projectKind: z.enum(["static", "dynamic"]).optional(),
 						organizationId: z.string(),
+						// When set, the caller must respond with this redirect and
+						// serve nothing. `url` is an absolute base; the caller appends
+						// the request path and query.
+						redirect: z
+							.object({
+								url: z.string(),
+								statusCode: z.number(),
+							})
+							.optional(),
 						environmentVariables: z.record(z.string(), z.string()).optional(),
 						databaseBindings: z
 							.array(
@@ -39,6 +56,15 @@ const resolveDeploymentRoute = createRoute({
 									bindingName: z.string(),
 									queueId: z.string(),
 									queueName: z.string(),
+								}),
+							)
+							.optional(),
+						cacheBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									cacheId: z.string(),
+									cacheName: z.string(),
 								}),
 							)
 							.optional(),
@@ -85,6 +111,13 @@ const resolveDeploymentRoute = createRoute({
 								jwtSecret: z.string(),
 							})
 							.optional(),
+						sandboxBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+								}),
+							)
+							.optional(),
 						ai: z.boolean().optional(),
 						logLevel: z
 							.enum(["trace", "debug", "info", "warn", "error"])
@@ -98,23 +131,26 @@ const resolveDeploymentRoute = createRoute({
 });
 
 resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
-	const { url } = c.req.valid("query");
+	const { url, pin } = c.req.valid("query");
 
-	const result = await resolveDeployment(url);
+	const result = await resolveDeployment(url, pin);
 
 	return c.json({
 		projectId: result.projectId,
 		deploymentId: result.deploymentId,
 		projectKind: result.projectKind,
 		organizationId: result.organizationId,
+		redirect: result.redirect,
 		environmentVariables: result.environmentVariables,
 		databaseBindings: result.databaseBindings,
 		queueBindings: result.queueBindings,
+		cacheBindings: result.cacheBindings,
 		stateBindings: result.stateBindings,
 		fsBindings: result.fsBindings,
 		workflowBindings: result.workflowBindings,
 		timerBindings: result.timerBindings,
 		authBinding: result.authBinding,
+		sandboxBindings: result.sandboxBindings,
 		ai: result.ai,
 		logLevel: result.logLevel,
 	});

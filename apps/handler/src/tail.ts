@@ -1,6 +1,7 @@
 import { id } from "@steebchen/id";
 
 import { formatError } from "@/error.js";
+import { isUserWorkerScriptName } from "@/worker-id.js";
 
 import { extractTraceId, shouldLogRequest } from "@meetploy/shared";
 
@@ -30,6 +31,20 @@ interface InternalLogMetadataMarker {
 	__ployInternalLogMeta?: {
 		workflowStep?: WorkflowStepLogContext;
 	};
+}
+
+const WORKER_LOG_TAG = "[__worker__]";
+const WORKER_LOG_SOURCE = "worker";
+// Per-line prefix written by buildWorkerConsoleCode's __ployPrefixLines into
+// process.stdout/stderr chunks. Strip it from any captured string fragments
+// so the dashboard never shows the raw tag.
+const WORKER_LINE_PREFIX_REGEX = /^\[__worker__\] /gm;
+
+function stripWorkerLinePrefix(value: unknown): unknown {
+	if (typeof value !== "string") {
+		return value;
+	}
+	return value.replace(WORKER_LINE_PREFIX_REGEX, "");
 }
 
 function getHeader(
@@ -66,24 +81,30 @@ function extractInternalLogMetadata(message: unknown[]): {
 	message: unknown[];
 	workflowStep: WorkflowStepLogContext | null;
 } {
-	if (message.length === 0) {
-		return { message, workflowStep: null };
+	let result = message;
+
+	if (result.length > 0 && result[0] === WORKER_LOG_TAG) {
+		result = result.slice(1);
 	}
 
-	const lastEntry = message.at(-1);
-	if (
-		typeof lastEntry !== "object" ||
-		lastEntry === null ||
-		!("__ployInternalLogMeta" in (lastEntry as InternalLogMetadataMarker))
-	) {
-		return { message, workflowStep: null };
+	let workflowStep: WorkflowStepLogContext | null = null;
+	if (result.length > 0) {
+		const lastEntry = result.at(-1);
+		if (
+			typeof lastEntry === "object" &&
+			lastEntry !== null &&
+			"__ployInternalLogMeta" in (lastEntry as InternalLogMetadataMarker)
+		) {
+			const internalMetadata = (lastEntry as InternalLogMetadataMarker)
+				.__ployInternalLogMeta;
+			workflowStep = internalMetadata?.workflowStep ?? null;
+			result = result.slice(0, -1);
+		}
 	}
 
-	const internalMetadata = (lastEntry as InternalLogMetadataMarker)
-		.__ployInternalLogMeta;
 	return {
-		message: message.slice(0, -1),
-		workflowStep: internalMetadata?.workflowStep ?? null,
+		message: result.map(stripWorkerLinePrefix),
+		workflowStep,
 	};
 }
 
@@ -103,8 +124,16 @@ export default {
 				requestHeaders,
 				"X-Ploy-Workflow-Execute",
 			);
+			// Both the main dispatcher worker and dynamically loaded user workers
+			// are tailed, so a request served by a user worker produces two trace
+			// events. Only the dispatcher event ingests the request log — it exists
+			// for every request, including static projects that never reach a user
+			// worker — while user-worker events still contribute their console logs.
+			const isUserWorkerEvent = isUserWorkerScriptName(event.scriptName);
 			const shouldIngestRequestLog =
-				!workflowExecutionId && shouldLogRequest(rawRequestUrl);
+				!workflowExecutionId &&
+				!isUserWorkerEvent &&
+				shouldLogRequest(rawRequestUrl);
 			const requestUrl = resolveLogRequestUrl(rawRequestUrl, requestHeaders);
 			if (!requestUrl) {
 				// Skip internal requests unless they are workflow execution requests
@@ -138,14 +167,18 @@ export default {
 				const now = new Date().toISOString();
 				const logsWithIds = logs.map((log) => {
 					const extractedMetadata = extractInternalLogMetadata(log.message);
+					const metadata: Record<string, unknown> = {
+						source: WORKER_LOG_SOURCE,
+					};
+					if (extractedMetadata.workflowStep) {
+						metadata.workflowStep = extractedMetadata.workflowStep;
+					}
 					return {
 						...log,
 						id: id(),
 						createdAt: now,
 						message: extractedMetadata.message,
-						metadata: extractedMetadata.workflowStep
-							? { workflowStep: extractedMetadata.workflowStep }
-							: undefined,
+						metadata,
 					};
 				});
 

@@ -6,6 +6,9 @@ import { notFound } from "next/navigation";
 
 import Footer from "@/components/landing/footer";
 import { HeroRSC } from "@/components/landing/hero-rsc";
+import { JsonLd } from "@/components/seo/json-ld";
+import { TrackEvent } from "@/components/shared/track-event";
+import { canonical, SITE_NAME } from "@/lib/seo";
 import { getMarkdownOptions } from "@/lib/utils/markdown";
 
 import type { Blog } from "content-collections";
@@ -28,6 +31,35 @@ export default async function BlogEntryPage({ params }: BlogEntryPageProps) {
 
 	return (
 		<>
+			<TrackEvent
+				event="blog_post_viewed"
+				properties={{
+					slug,
+					title: entry.title,
+					category: entry.categories[0],
+				}}
+			/>
+			<JsonLd
+				id="ld-blogposting"
+				data={{
+					"@context": "https://schema.org",
+					"@type": "BlogPosting",
+					headline: entry.title,
+					description: entry.summary,
+					datePublished: entry.date,
+					dateModified: entry.date,
+					url: canonical(`/blog/${slug}`),
+					mainEntityOfPage: canonical(`/blog/${slug}`),
+					image: entry.image
+						? canonical(entry.image.src)
+						: canonical("/opengraph.png"),
+					publisher: {
+						"@type": "Organization",
+						name: SITE_NAME,
+						logo: { "@type": "ImageObject", url: canonical("/logo.png") },
+					},
+				}}
+			/>
 			<HeroRSC navbarOnly />
 			<div className="min-h-screen bg-white text-black dark:bg-black dark:text-white pt-30">
 				<main className="container mx-auto px-4 py-8">
@@ -107,8 +139,9 @@ export async function generateMetadata({
 	}
 
 	return {
-		title: `${entry.title} - Blog - Ploy`,
+		title: `${entry.title} | Ploy`,
 		description: entry.summary ?? "Ploy blog post",
+		alternates: { canonical: canonical(`/blog/${slug}`) },
 		openGraph: {
 			title: `${entry.title} - Blog - Ploy`,
 			description: entry.summary ?? "Ploy blog post",

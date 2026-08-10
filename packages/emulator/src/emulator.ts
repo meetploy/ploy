@@ -28,7 +28,11 @@ import {
 } from "./services/timer-service.js";
 import * as logger from "./utils/logger.js";
 import { ensureTempDir, ensureDataDir } from "./utils/paths.js";
-import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
+import {
+	applyProjectDbMigrations,
+	initializeDatabases,
+	type DatabaseManager,
+} from "./utils/sqlite.js";
 
 export interface EmulatorOptions {
 	port?: number;
@@ -37,10 +41,44 @@ export interface EmulatorOptions {
 	watch?: boolean;
 	verbose?: boolean;
 	dashboardPort?: number;
+	/**
+	 * Working directory for the project (defaults to process.cwd()). Useful
+	 * when the orchestrator launches multiple emulators from a workspace
+	 * root and each project lives in a subdirectory.
+	 */
+	projectDir?: string;
+	/**
+	 * If set, resource files (DBs, fs entries, emulator state) live under
+	 * `<workspaceRoot>/.ploy/` and are shared across all projects in the
+	 * workspace.
+	 */
+	workspaceRoot?: string;
+	/**
+	 * If set, this emulator skips starting its own mock server and dashboard,
+	 * using the supplied URL for workerd's mock-service binding instead.
+	 * The orchestrator is responsible for starting the shared server and
+	 * applying migrations.
+	 */
+	sharedMockServerUrl?: string;
+	/**
+	 * The display name used in log prefixes when running under the workspace
+	 * orchestrator. Defaults to the basename of `projectDir`.
+	 */
+	projectName?: string;
 }
 
 export class EmulatorServer {
-	private options: Required<EmulatorOptions>;
+	private options: {
+		port: number;
+		host: string;
+		configPath: string;
+		watch: boolean;
+		verbose: boolean;
+		dashboardPort: number;
+		workspaceRoot?: string;
+		sharedMockServerUrl?: string;
+		projectName?: string;
+	};
 	private projectDir: string;
 	private tempDir = "";
 	private config: PloyConfig | null = null;
@@ -63,8 +101,23 @@ export class EmulatorServer {
 			watch: options.watch ?? true,
 			verbose: options.verbose ?? false,
 			dashboardPort: options.dashboardPort ?? port + 1000,
+			workspaceRoot: options.workspaceRoot,
+			sharedMockServerUrl: options.sharedMockServerUrl,
+			projectName: options.projectName,
 		};
-		this.projectDir = process.cwd();
+		this.projectDir = options.projectDir ?? process.cwd();
+	}
+
+	/**
+	 * The dev AI binding creds resolved for this project. Exposed so the
+	 * workspace orchestrator can forward them into the shared mock server's
+	 * sandbox manager, which it starts before this emulator resolves them.
+	 */
+	public getResolvedAiBinding(): { url?: string; token?: string } {
+		return {
+			url: this.resolvedEnvVars.PLOY_AI_URL,
+			token: this.resolvedEnvVars.PLOY_AI_TOKEN,
+		};
 	}
 
 	public async start(): Promise<void> {
@@ -95,37 +148,69 @@ export class EmulatorServer {
 			}
 
 			this.tempDir = ensureTempDir(this.projectDir);
-			ensureDataDir(this.projectDir);
+			ensureDataDir(this.projectDir, this.options.workspaceRoot);
 			logger.debug(`Temp dir: ${this.tempDir}`, this.options.verbose);
 
-			this.dbManager = initializeDatabases(this.projectDir);
-			logger.debug("Initialized databases", this.options.verbose);
+			let mockServiceUrl: string;
 
-			const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
-			// Use configured dashboard port (also serves as mock server)
-			const dashboardPort = this.options.dashboardPort;
-			this.mockServer = await startMockServer(this.dbManager, this.config, {
-				workerUrl,
-				port: dashboardPort,
-				dashboardEnabled: true,
-			});
-			logger.debug(
-				`Mock server started on port ${String(this.mockServer.port)}`,
-				this.options.verbose,
-			);
+			if (this.options.sharedMockServerUrl) {
+				// Workspace orchestrator owns the mock server, dashboard, and
+				// migrations. Just open a connection to the shared databases for
+				// any local lookups (queue/cron/timer processors below need
+				// emulatorDb access).
+				this.dbManager = initializeDatabases(
+					this.projectDir,
+					this.options.workspaceRoot,
+				);
+				logger.debug(
+					"Connected to shared workspace databases",
+					this.options.verbose,
+				);
+				mockServiceUrl = this.options.sharedMockServerUrl;
+			} else {
+				this.dbManager = initializeDatabases(
+					this.projectDir,
+					this.options.workspaceRoot,
+				);
+				applyProjectDbMigrations(this.projectDir, this.config, this.dbManager);
+				logger.debug("Initialized databases", this.options.verbose);
 
-			const mockServiceUrl = `http://localhost:${String(this.mockServer.port)}`;
+				const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
+				const dashboardPort = this.options.dashboardPort;
+				this.mockServer = await startMockServer(this.dbManager, this.config, {
+					workerUrl,
+					port: dashboardPort,
+					dashboardEnabled: true,
+					sandboxAi: {
+						url: this.resolvedEnvVars.PLOY_AI_URL,
+						token: this.resolvedEnvVars.PLOY_AI_TOKEN,
+					},
+				});
+				logger.debug(
+					`Mock server started on port ${String(this.mockServer.port)}`,
+					this.options.verbose,
+				);
+
+				mockServiceUrl = `http://localhost:${String(this.mockServer.port)}`;
+			}
 
 			const entryPoint = getWorkerEntryPoint(this.projectDir, this.config);
 			logger.debug(`Entry point: ${entryPoint}`, this.options.verbose);
 
 			await this.bundle(entryPoint, mockServiceUrl);
 
+			const mockServicePort =
+				this.mockServer?.port ??
+				(() => {
+					const parsed = new URL(mockServiceUrl);
+					return Number.parseInt(parsed.port, 10);
+				})();
+
 			const workerdConfigPath = writeWorkerdConfig({
 				tempDir: this.tempDir,
 				bundlePath: join(this.tempDir, "worker.bundle.js"),
 				port: this.options.port,
-				mockServicePort: this.mockServer.port,
+				mockServicePort,
 				config: this.config,
 			});
 
@@ -183,9 +268,11 @@ export class EmulatorServer {
 			logger.success(
 				`Emulator running at http://${this.options.host}:${String(this.options.port)}`,
 			);
-			logger.log(
-				`  Dashboard: http://${this.options.host}:${String(this.mockServer.port)}`,
-			);
+			if (this.mockServer) {
+				logger.log(
+					`  Dashboard: http://${this.options.host}:${String(this.mockServer.port)}`,
+				);
+			}
 
 			if (Object.keys(this.resolvedEnvVars).length > 0) {
 				logger.log(
@@ -224,7 +311,9 @@ export class EmulatorServer {
 				logger.log(`  AI binding: ${this.resolvedEnvVars.PLOY_AI_URL}`);
 			}
 
-			this.setupSignalHandlers();
+			if (!this.options.sharedMockServerUrl) {
+				this.setupSignalHandlers();
+			}
 		} catch (err) {
 			logger.error(
 				`Failed to start emulator: ${err instanceof Error ? err.message : String(err)}`,

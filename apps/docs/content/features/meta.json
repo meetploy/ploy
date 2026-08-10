@@ -8,11 +8,15 @@
 		"db",
 		"auth",
 		"state",
+		"cache",
 		"file-storage",
 		"queues",
 		"workflows",
+		"sandboxes",
 		"cron",
 		"timers",
-		"ai"
+		"ai",
+		"skew-protection",
+		"monorepos"
 	]
 }

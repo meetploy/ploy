@@ -1,6 +1,7 @@
 "use client";
 
 import {
+	Ban,
 	Check,
 	Clock,
 	Eye,
@@ -15,8 +16,10 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
+import { GitHubReconnectActions } from "@/components/github/github-reconnect";
 import { useAppConfig } from "@/lib/config";
 
+import { isGitHubAuthError } from "@meetploy/shared";
 import { Button, GlassContainer, Tag, Time } from "@meetploy/storybook";
 
 type StatusType =
@@ -26,7 +29,8 @@ type StatusType =
 	| "uploading"
 	| "success"
 	| "failure"
-	| "timeout";
+	| "timeout"
+	| "canceled";
 
 const statusConfig: Record<
 	StatusType,
@@ -79,6 +83,11 @@ const statusConfig: Record<
 		label: "Timeout",
 		variant: "orange",
 	},
+	canceled: {
+		icon: <Ban />,
+		label: "Canceled",
+		variant: "default",
+	},
 };
 
 interface Deployment {
@@ -107,12 +116,15 @@ interface DeploymentCardProps {
 	deploymentUrl?: string | null;
 	isRetrying?: boolean;
 	isRollingBack?: boolean;
+	isCancelling?: boolean;
 	isCurrent?: boolean;
 	canRetry?: boolean;
 	canRollback?: boolean;
+	canCancel?: boolean;
 	showProjectName?: boolean;
 	onRetry?: (deploymentId: string, e: React.MouseEvent) => void;
 	onRollback?: (deploymentId: string) => void;
+	onCancel?: (deploymentId: string) => void;
 }
 
 export function DeploymentCard({
@@ -121,12 +133,15 @@ export function DeploymentCard({
 	deploymentUrl,
 	isRetrying = false,
 	isRollingBack = false,
+	isCancelling = false,
 	isCurrent = false,
 	canRetry = false,
 	canRollback = false,
+	canCancel = false,
 	showProjectName = false,
 	onRetry,
 	onRollback,
+	onCancel,
 }: DeploymentCardProps) {
 	const config = useAppConfig();
 	const protocol =
@@ -252,6 +267,9 @@ export function DeploymentCard({
 							<pre className="whitespace-pre-wrap overflow-auto max-h-32">
 								{deployment.errorMessage}
 							</pre>
+							{isGitHubAuthError(deployment.errorMessage) && (
+								<GitHubReconnectActions className="mt-3 font-sans" />
+							)}
 						</div>
 					)}
 				</div>
@@ -264,13 +282,18 @@ export function DeploymentCard({
 					/>
 
 					<div className="flex items-center gap-2 order-1 md:order-2">
-						<Button variant="outline" size="sm" className="h-8 text-xs" asChild>
-							<Link
-								href={`/dashboard/${orgId}/${deployment.projectId}/deployments/${deployment.id}`}
-							>
-								<Eye className="h-3 w-3 mr-1.5" />
-								View Details
-							</Link>
+						<Button
+							variant="outline"
+							size="sm"
+							className="h-8 text-xs"
+							render={
+								<Link
+									href={`/dashboard/${orgId}/${deployment.projectId}/deployments/${deployment.id}`}
+								/>
+							}
+						>
+							<Eye className="h-3 w-3 mr-1.5" />
+							View Details
 						</Button>
 						{canRollback && !isCurrent && onRollback && (
 							<Button
@@ -288,6 +311,26 @@ export function DeploymentCard({
 									className={`h-3 w-3 mr-1.5 ${isRollingBack ? "animate-spin" : ""}`}
 								/>
 								Rollback
+							</Button>
+						)}
+						{canCancel && onCancel && (
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={isCancelling}
+								onClick={(e) => {
+									e.preventDefault();
+									e.stopPropagation();
+									onCancel(deployment.id);
+								}}
+								className="h-8 text-xs"
+							>
+								{isCancelling ? (
+									<Loader2 className="h-3 w-3 mr-1.5 animate-spin" />
+								) : (
+									<Ban className="h-3 w-3 mr-1.5" />
+								)}
+								Cancel
 							</Button>
 						)}
 						{canRetry && onRetry && (

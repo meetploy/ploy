@@ -3,12 +3,14 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
+import { deriveNextServerActionsEncryptionKey } from "@/utils/next-encryption-key.js";
 
 import {
 	and,
 	BuildLogLevel,
 	db,
 	DeploymentStatus,
+	ensureDatabasePlacement,
 	eq,
 	getGitHubAppInstallationToken,
 	getGitHubToken,
@@ -17,10 +19,16 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { constructPloyUrls, substituteEnvVars } from "@meetploy/shared";
+import {
+	constructPloyUrls,
+	GITHUB_AUTH_ERROR_MESSAGE,
+	isGitHubAuthError,
+	substituteEnvVars,
+} from "@meetploy/shared";
 
 import { initializeAuthSchema } from "./auth-schema.js";
 import { buildProject, cleanupDynamicBuildDirectory } from "./build.js";
+import { runProjectDbMigrations } from "./db-migrations.js";
 import {
 	createGitHubDeployment,
 	createOctokit,
@@ -55,6 +63,49 @@ export interface DeploymentJob {
 	commitSha: string;
 	deploymentId: string;
 	commits?: any[];
+}
+
+// In-progress statuses. Once a deployment leaves this set (e.g. a user
+// cancels it via the API, setting CANCELED) the build must stop and must not
+// resurrect the status back to an in-progress/terminal state.
+export const IN_PROGRESS_STATUSES = [
+	DeploymentStatus.PENDING,
+	DeploymentStatus.SYNCING,
+	DeploymentStatus.BUILDING,
+	DeploymentStatus.UPLOADING,
+];
+
+// Replaces raw GitHub 401s ("Bad credentials") with an actionable message so
+// the dashboard can offer a reconnect action. The raw error stays in the logs.
+function toDeploymentErrorMessage(message: string): string {
+	return isGitHubAuthError(message) ? GITHUB_AUTH_ERROR_MESSAGE : message;
+}
+
+// Thrown to abort a deployment job when the deployment has been canceled.
+export class DeploymentCancelledError extends Error {
+	public constructor(deploymentId: string) {
+		super(`Deployment ${deploymentId} was canceled`);
+		this.name = "DeploymentCancelledError";
+	}
+}
+
+export async function isDeploymentCancelled(
+	deploymentId: string,
+): Promise<boolean> {
+	const [deployment] = await db
+		.select({ status: tables.deployment.status })
+		.from(tables.deployment)
+		.where(eq(tables.deployment.id, deploymentId))
+		.limit(1);
+
+	return deployment?.status === DeploymentStatus.CANCELED;
+}
+
+// Cancellation checkpoint: aborts the job if the deployment was canceled.
+async function throwIfCancelled(deploymentId: string): Promise<void> {
+	if (await isDeploymentCancelled(deploymentId)) {
+		throw new DeploymentCancelledError(deploymentId);
+	}
 }
 
 interface BindingRecord {
@@ -159,7 +210,7 @@ async function performDeployment(
 	// Get GitHub token for the user
 	const token = await getGitHubToken(repository.userId);
 	if (!token) {
-		throw new Error("No GitHub token found for user");
+		throw new Error(GITHUB_AUTH_ERROR_MESSAGE);
 	}
 
 	// Fetch the project to get the base path, base directories, and monorepo flag
@@ -175,9 +226,20 @@ async function performDeployment(
 		throw new Error(`Project not found: ${projectId}`);
 	}
 
-	const basePath = project.base ?? undefined;
-	const isMonorepo = project.monorepo;
-	const baseDirectory = project.baseDirectory ?? undefined;
+	// Derive the project's base from `ployConfigPath` when it's set and no
+	// explicit base/baseDirectory was configured. Multi-project repos (one
+	// per ploy.yaml) rely on this to point the build at the right subdir.
+	const ployConfigDir = project.ployConfigPath
+		? project.ployConfigPath.replace(/\/?ploy\.yaml$/, "") || undefined
+		: undefined;
+
+	const basePath = project.base ?? ployConfigDir ?? undefined;
+	// A project with `ployConfigPath` was discovered as one of N ploy.yaml
+	// files in a monorepo. Force monorepo install behavior (install at the
+	// repo root so workspace dependencies resolve), regardless of the legacy
+	// DB column value or the workspace-indicator detection.
+	const isMonorepo = project.monorepo || Boolean(project.ployConfigPath);
+	const baseDirectory = project.baseDirectory ?? ployConfigDir ?? undefined;
 	const installBase = project.installBase ?? undefined;
 	const buildCommandInInstallBase = project.buildCommandInInstallBase ?? false;
 
@@ -246,6 +308,11 @@ async function performDeployment(
 		ployUrls,
 	);
 	const environmentVariables = {
+		// Pin a stable per-project Next.js Server Actions encryption key so it
+		// stays identical across builds. Placed first so a user-provided value
+		// (project env vars / ploy.yaml) still takes precedence.
+		NEXT_SERVER_ACTIONS_ENCRYPTION_KEY:
+			deriveNextServerActionsEncryptionKey(projectId),
 		...substitutedEnvVars,
 		PLOY_URL: ployUrls.url,
 		PLOY_SHA_URL: ployUrls.shaUrl,
@@ -253,6 +320,7 @@ async function performDeployment(
 		PLOY_LIVE_URL: ployUrls.liveUrl,
 		PLOY_BRANCH: ployUrls.branch,
 		PLOY_COMMIT: ployUrls.commit,
+		PLOY_DEPLOYMENT_ID: deploymentId,
 	};
 
 	logger.info("Fetched environment variables for deployment", {
@@ -310,6 +378,10 @@ async function performDeployment(
 		throw new Error(`Build failed: ${String(buildResult.error)}`);
 	}
 
+	// Abort before any post-build side effects (binding sync, DB migrations,
+	// upload) if the deployment was canceled during the build.
+	await throwIfCancelled(deploymentId);
+
 	// Process ploy.yaml config after successful build
 	const ployConfig = normalizePloyConfig(buildResult.ployConfig);
 	let effectiveProjectKind = projectKind;
@@ -333,6 +405,12 @@ async function performDeployment(
 			ployConfig.timer
 				? `timer(${Object.keys(ployConfig.timer).join(",")})`
 				: null,
+			ployConfig.cron
+				? `cron(${Object.keys(ployConfig.cron).join(",")})`
+				: null,
+			ployConfig.cache
+				? `cache(${Object.keys(ployConfig.cache).join(",")})`
+				: null,
 			ployConfig.state
 				? `state(${Object.keys(ployConfig.state).join(",")})`
 				: null,
@@ -348,6 +426,8 @@ async function performDeployment(
 			hasQueue: !!ployConfig.queue,
 			hasWorkflow: !!ployConfig.workflow,
 			hasTimer: !!ployConfig.timer,
+			hasCron: !!ployConfig.cron,
+			hasCache: !!ployConfig.cache,
 			hasState: !!ployConfig.state,
 			hasFs: !!ployConfig.fs,
 			hasAuth: !!ployConfig.auth,
@@ -397,16 +477,6 @@ async function performDeployment(
 				.set({
 					base: ployConfig.base,
 					baseDirectory: ployConfig.base,
-				})
-				.where(eq(tables.project.id, projectId));
-		}
-
-		// Update monorepo flag in database if specified in ploy.yaml
-		if (ployConfig.monorepo !== undefined) {
-			await db
-				.update(tables.project)
-				.set({
-					monorepo: ployConfig.monorepo,
 				})
 				.where(eq(tables.project.id, projectId));
 		}
@@ -497,6 +567,10 @@ async function performDeployment(
 						organizationId: project.organizationId,
 					});
 				}
+
+				await ensureDatabasePlacement({
+					databaseId: database.id,
+				});
 
 				desiredDatabaseBindings.push({
 					bindingName,
@@ -762,6 +836,78 @@ async function performDeployment(
 			},
 		);
 
+		// Process cron bindings from ploy.yaml.
+		// Crons run against the project's production deployment, so only
+		// production deploys may mutate `project_cron_binding`. Preview/branch
+		// deploys are skipped to avoid changing prod schedules pre-merge.
+		if (isProduction) {
+			const desiredCronBindings: Array<{
+				bindingName: string;
+				cronExpression: string;
+			}> = [];
+			if (ployConfig.cron) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating cron bindings: ${Object.entries(ployConfig.cron)
+						.map(([k, v]) => `${k} -> ${v}`)
+						.join(", ")}`,
+				);
+				logger.info("Processing cron bindings from ploy.yaml", {
+					bindings: Object.keys(ployConfig.cron),
+				});
+
+				for (const [bindingName, cronExpression] of Object.entries(
+					ployConfig.cron,
+				)) {
+					desiredCronBindings.push({
+						bindingName,
+						cronExpression,
+					});
+				}
+			}
+
+			const existingCronBindings = await db.query.projectCronBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			});
+
+			const desiredCronByName = new Map(
+				desiredCronBindings.map((b) => [b.bindingName, b]),
+			);
+
+			for (const existing of existingCronBindings) {
+				const desired = desiredCronByName.get(existing.bindingName);
+				if (!desired) {
+					await db
+						.delete(tables.projectCronBinding)
+						.where(eq(tables.projectCronBinding.id, existing.id));
+				} else if (
+					existing.cronExpression !== desired.cronExpression ||
+					existing.deploymentHost !== project.deploymentUrl
+				) {
+					await db
+						.update(tables.projectCronBinding)
+						.set({
+							cronExpression: desired.cronExpression,
+							deploymentHost: project.deploymentUrl,
+						})
+						.where(eq(tables.projectCronBinding.id, existing.id));
+				}
+				desiredCronByName.delete(existing.bindingName);
+			}
+
+			for (const [bindingName, desired] of desiredCronByName) {
+				await db.insert(tables.projectCronBinding).values({
+					projectId,
+					bindingName,
+					cronExpression: desired.cronExpression,
+					deploymentHost: project.deploymentUrl,
+				});
+			}
+		}
+
 		// Process state bindings from ploy.yaml
 		const desiredStateBindings: DesiredBinding[] = [];
 		if (ployConfig.state) {
@@ -813,6 +959,10 @@ async function performDeployment(
 					})
 					.onConflictDoNothing();
 
+				await ensureDatabasePlacement({
+					databaseId: stateRecord.id,
+				});
+
 				desiredStateBindings.push({
 					bindingName,
 					targetId: stateRecord.id,
@@ -849,6 +999,132 @@ async function performDeployment(
 				await db
 					.delete(tables.projectStateBinding)
 					.where(eq(tables.projectStateBinding.id, bindingId));
+			},
+		);
+
+		// Process sandbox namespace bindings from ploy.yaml. Unlike other
+		// resources there is no org-scoped record to create — the binding is just
+		// a namespace name, so we use the binding name as its own stable target.
+		const desiredSandboxBindings: DesiredBinding[] = [];
+		if (ployConfig.sandbox) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating sandbox bindings: ${Object.keys(ployConfig.sandbox).join(", ")}`,
+			);
+			for (const bindingName of Object.keys(ployConfig.sandbox)) {
+				desiredSandboxBindings.push({
+					bindingName,
+					targetId: bindingName,
+				});
+			}
+		}
+
+		// Process cache bindings from ploy.yaml
+		const desiredCacheBindings: DesiredBinding[] = [];
+		if (ployConfig.cache) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating cache bindings: ${Object.entries(ployConfig.cache)
+					.map(([k, v]) => `${k} -> ${v}`)
+					.join(", ")}`,
+			);
+			logger.info("Processing cache bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.cache),
+			});
+
+			for (const [bindingName, cacheName] of Object.entries(ployConfig.cache)) {
+				// Find or create the cache resource in the organization
+				let cacheRecord = await db.query.cache.findFirst({
+					where: {
+						organizationId: { eq: project.organizationId },
+						name: { eq: cacheName },
+					},
+				});
+
+				if (!cacheRecord) {
+					const [newCache] = await db
+						.insert(tables.cache)
+						.values({
+							name: cacheName,
+							organizationId: project.organizationId,
+						})
+						.returning();
+
+					cacheRecord = newCache;
+					logger.info("Auto-created cache from ploy.yaml", {
+						cacheId: cacheRecord.id,
+						name: cacheName,
+						organizationId: project.organizationId,
+					});
+				}
+
+				desiredCacheBindings.push({
+					bindingName,
+					targetId: cacheRecord.id,
+				});
+			}
+		}
+
+		await syncBindings(
+			deploymentId,
+			projectId,
+			"sandbox binding",
+			await db.query.projectSandboxBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			desiredSandboxBindings,
+			(binding) =>
+				(binding as typeof tables.projectSandboxBinding.$inferSelect)
+					.bindingName,
+			async (bindingName) => {
+				await db.insert(tables.projectSandboxBinding).values({
+					projectId,
+					bindingName,
+				});
+			},
+			async () => {
+				// Nothing mutable beyond the binding name; no-op.
+			},
+			async (bindingId) => {
+				await db
+					.delete(tables.projectSandboxBinding)
+					.where(eq(tables.projectSandboxBinding.id, bindingId));
+			},
+		);
+
+		await syncBindings(
+			deploymentId,
+			projectId,
+			"cache binding",
+			await db.query.projectCacheBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			desiredCacheBindings,
+			(binding) =>
+				(binding as typeof tables.projectCacheBinding.$inferSelect).cacheId,
+			async (bindingName, targetId) => {
+				await db.insert(tables.projectCacheBinding).values({
+					projectId,
+					cacheId: targetId,
+					bindingName,
+				});
+			},
+			async (bindingId, _bindingName, targetId) => {
+				await db
+					.update(tables.projectCacheBinding)
+					.set({ cacheId: targetId })
+					.where(eq(tables.projectCacheBinding.id, bindingId));
+			},
+			async (bindingId) => {
+				await db
+					.delete(tables.projectCacheBinding)
+					.where(eq(tables.projectCacheBinding.id, bindingId));
 			},
 		);
 
@@ -977,6 +1253,10 @@ async function performDeployment(
 				});
 			}
 
+			await ensureDatabasePlacement({
+				databaseId: database.id,
+			});
+
 			desiredDatabaseBindings.push({
 				bindingName: authBindingName,
 				targetId: database.id,
@@ -1089,17 +1369,52 @@ async function performDeployment(
 		);
 	}
 
+	if (isProduction && buildResult.sourceDir) {
+		const [databaseBindings, authBindings] = await Promise.all([
+			db.query.projectDatabaseBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			db.query.projectAuthBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+		]);
+
+		await runProjectDbMigrations({
+			deploymentId,
+			sourceDir: buildResult.sourceDir,
+			organizationId: project.organizationId,
+			databaseBindings: databaseBindings.map((binding) => ({
+				bindingName: binding.bindingName,
+				databaseId: binding.databaseId,
+			})),
+			authBindingNames: authBindings.map((binding) => binding.bindingName),
+			dbServiceUrl: process.env.DB_URL,
+		});
+	}
+
 	logger.info("Build successful, starting upload", {
 		repositoryId,
 		outputDir: buildResult.outputDir,
 	});
+
+	// Abort before uploading if the deployment was canceled during the build.
+	await throwIfCancelled(deploymentId);
 
 	await db
 		.update(tables.deployment)
 		.set({
 			status: DeploymentStatus.UPLOADING,
 		})
-		.where(eq(tables.deployment.id, deploymentId));
+		.where(
+			and(
+				eq(tables.deployment.id, deploymentId),
+				inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
+			),
+		);
 
 	const uploadResult = await uploadToS3(
 		buildResult.outputDir,
@@ -1150,6 +1465,10 @@ async function performDeployment(
 			uploadedFiles: uploadResult.uploadedFiles,
 			uploadDirSize: uploadResult.uploadDirSize,
 			baseUrl: uploadResult.baseUrl,
+			// Skew protection is on by default; opt out via `skew_protection: false`.
+			// Persisted per-build so the edge can honor deployment pins for this
+			// deployment without re-reading config.
+			skewProtection: ployConfig?.skew_protection !== false,
 			completedAt: new Date(),
 		})
 		.where(
@@ -1260,7 +1579,12 @@ async function countRepositoryFiles(
 				filesProcessed: mdxFiles.length,
 				status: DeploymentStatus.BUILDING,
 			})
-			.where(eq(tables.deployment.id, deploymentId));
+			.where(
+				and(
+					eq(tables.deployment.id, deploymentId),
+					inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
+				),
+			);
 
 		return mdxFiles.length;
 	} catch (error) {
@@ -1284,7 +1608,7 @@ async function countRepositoryFiles(
 			.update(tables.deployment)
 			.set({
 				status: DeploymentStatus.FAILURE,
-				errorMessage,
+				errorMessage: toDeploymentErrorMessage(errorMessage),
 				completedAt: new Date(),
 			})
 			.where(
@@ -1403,6 +1727,9 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		const startWaitTime = Date.now();
 		let retryDelay = BRANCH_LOCK_INITIAL_RETRY_DELAY_MS;
 		while (!branchLockAcquired) {
+			// Bail out if the deployment was canceled while waiting for the lock.
+			await throwIfCancelled(deploymentId);
+
 			branchLockAcquired = await acquireLock(branchLockKey);
 			if (branchLockAcquired) {
 				logger.info("Branch lock acquired", {
@@ -1521,8 +1848,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.FAILURE,
-					errorMessage:
-						"No GitHub token found. Please reconnect your GitHub account.",
+					errorMessage: GITHUB_AUTH_ERROR_MESSAGE,
 					completedAt: new Date(),
 				})
 				.where(
@@ -1567,7 +1893,12 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				status: DeploymentStatus.SYNCING,
 				...(githubDeploymentId && { githubDeploymentId }),
 			})
-			.where(eq(tables.deployment.id, deploymentId));
+			.where(
+				and(
+					eq(tables.deployment.id, deploymentId),
+					inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
+				),
+			);
 
 		// Get the deployment environment URL (custom domain or preview URL)
 		const environmentUrl = await getDeploymentEnvironmentUrl(
@@ -1583,6 +1914,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			octokit,
 			owner,
 			repo,
+			repositoryId,
 			commitSha,
 			deployment.branch,
 		);
@@ -1607,8 +1939,14 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			`Starting deployment for ${repository.fullName}@${commitSha.substring(0, 7)} on branch ${deployment.branch}`,
 		);
 
+		// Abort if the deployment was canceled before the build started.
+		await throwIfCancelled(deploymentId);
+
 		// Count files
 		await countRepositoryFiles(repositoryId, deploymentId, commitSha);
+
+		// Abort if the deployment was canceled during file counting.
+		await throwIfCancelled(deploymentId);
 
 		// Perform deployment
 		await performDeployment(
@@ -1646,6 +1984,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			octokit,
 			owner,
 			repo,
+			repositoryId,
 			commitSha,
 			deployment.branch,
 		);
@@ -1678,6 +2017,23 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			environmentUrl,
 		});
 	} catch (error) {
+		// If the deployment was canceled, don't mark it as failed. The status is
+		// already CANCELED in the DB (set by the API), and the guarded status
+		// writes above are no-ops for a canceled deployment. The finally block
+		// still releases the locks.
+		if (
+			error instanceof DeploymentCancelledError ||
+			(await isDeploymentCancelled(deploymentId))
+		) {
+			logger.info("Deployment was canceled, stopping build", { deploymentId });
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				"Deployment canceled by user. Build stopped.",
+			);
+			return;
+		}
+
 		const errorMessage = error instanceof Error ? error.message : String(error);
 		const errorStack = error instanceof Error ? error.stack : undefined;
 
@@ -1692,6 +2048,35 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			BuildLogLevel.ERROR,
 			`Deployment failed: ${errorMessage}${errorStack ? `\n\nStack trace:\n${errorStack}` : ""}`,
 		);
+
+		// Always mark the deployment as failed first, so it never gets stuck
+		// in a non-terminal status (pending/syncing/building/uploading) even if
+		// the GitHub status update below fails or is skipped.
+		try {
+			await db
+				.update(tables.deployment)
+				.set({
+					status: DeploymentStatus.FAILURE,
+					errorMessage: toDeploymentErrorMessage(errorMessage),
+					completedAt: new Date(),
+				})
+				.where(
+					and(
+						eq(tables.deployment.id, deploymentId),
+						inArray(tables.deployment.status, [
+							DeploymentStatus.PENDING,
+							DeploymentStatus.SYNCING,
+							DeploymentStatus.BUILDING,
+							DeploymentStatus.UPLOADING,
+						]),
+					),
+				);
+		} catch (dbError) {
+			logger.error(
+				"Failed to mark deployment as failure",
+				dbError instanceof Error ? dbError : new Error(String(dbError)),
+			);
+		}
 
 		// Try to mark status check as failed
 		try {
@@ -1748,6 +2133,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							octokit,
 							owner,
 							repo,
+							repositoryId,
 							commitSha,
 							failedDeployment.branch,
 						);
@@ -1784,41 +2170,6 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 					? statusError
 					: new Error(String(statusError)),
 			);
-
-			// Ensure deployment is marked as failure when commit status update fails
-			try {
-				await db
-					.update(tables.deployment)
-					.set({
-						status: DeploymentStatus.FAILURE,
-						errorMessage,
-						completedAt: new Date(),
-					})
-					.where(
-						and(
-							eq(tables.deployment.id, deploymentId),
-							inArray(tables.deployment.status, [
-								DeploymentStatus.PENDING,
-								DeploymentStatus.SYNCING,
-								DeploymentStatus.BUILDING,
-								DeploymentStatus.UPLOADING,
-							]),
-						),
-					);
-
-				logger.info(
-					"Deployment marked as failure after commit status update failure",
-					{
-						deploymentId,
-						repositoryId,
-					},
-				);
-			} catch (dbError) {
-				logger.error(
-					"Failed to mark deployment as failure",
-					dbError instanceof Error ? dbError : new Error(String(dbError)),
-				);
-			}
 		}
 
 		throw error;

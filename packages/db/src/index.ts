@@ -2,12 +2,17 @@ import * as schema from "./schema.js";
 
 export * from "./db.js";
 export * from "./cdb.js";
+export * from "./errors.js";
 export * from "./schema.js";
 export * from "./types.js";
 export * from "./migrate.js";
 export * from "./relations.js";
 export * from "./github.js";
 export * from "./lock.js";
+export * from "./storage.js";
+export * from "./libsql-admin.js";
+export * from "./storage-mode.js";
+export * from "./turso.js";
 
 export * from "drizzle-orm";
 

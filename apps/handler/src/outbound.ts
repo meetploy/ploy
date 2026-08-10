@@ -1,6 +1,6 @@
 /**
  * Outbound worker that intercepts fetch requests from user workers.
- * Routes http://ai/*, http://db/*, http://broker/*, and http://internal/* requests to their respective services.
+ * Routes http://ai/*, http://db/*, http://broker/*, http://sandbox/*, and http://internal/* requests to their respective services.
  * All other requests go to the internet.
  *
  * User code should call fetch("http://ai/v1/chat/completions", ...) to use the AI service.
@@ -18,6 +18,9 @@ interface InternalEnv {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
 	broker: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	};
+	sandbox: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
 	internal: {
@@ -45,6 +48,11 @@ export default {
 		// Intercept requests to http://broker/* and route to the Broker service
 		if (url.hostname === "broker") {
 			return await env.broker.fetch(request);
+		}
+
+		// Intercept requests to http://sandbox/* and route to the Sandbox service
+		if (url.hostname === "sandbox") {
+			return await env.sandbox.fetch(request);
 		}
 
 		// Intercept requests to http://internal/* and route to the Internal service

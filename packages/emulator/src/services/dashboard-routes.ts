@@ -4,9 +4,26 @@ import { fileURLToPath } from "node:url";
 
 import { getWorkflowName } from "@/config/ploy-config.js";
 
+import { triggerScheduledHandler } from "./cron-service.js";
+
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
+import type { SandboxManager } from "@meetploy/sandbox-core";
 import type { Hono } from "hono";
+
+export interface DashboardWorkspaceProject {
+	name: string;
+	dir: string;
+	config: PloyConfig;
+	workerUrl?: string;
+}
+
+export interface DashboardRoutesOptions {
+	workspace?: DashboardWorkspaceProject[];
+	workerUrl?: string;
+	/** Shared sandbox manager, used to expose live sandbox insights. */
+	sandboxManager?: SandboxManager;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -113,13 +130,42 @@ function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
 	return retryAttempts;
 }
 
+function projectBindings(p: DashboardWorkspaceProject) {
+	return {
+		db: p.config.db,
+		queue: p.config.queue,
+		state: p.config.state,
+		cache: p.config.cache,
+		fs: p.config.fs,
+		workflow: p.config.workflow,
+		cron: p.config.cron,
+		timer: p.config.timer,
+		sandbox: p.config.sandbox,
+		auth: p.config.auth,
+	};
+}
+
 export function createDashboardRoutes(
 	app: Hono,
 	dbManager: DatabaseManager,
 	config: PloyConfig,
+	options: DashboardRoutesOptions = {},
 ): void {
 	const dashboardDistPath = findDashboardDistPath();
 	const hasDashboard = dashboardDistPath !== null;
+	const workspace = options.workspace;
+
+	function resolveWorkerUrl(bindingName: string): string | null {
+		if (workspace) {
+			const project = workspace.find(
+				(p) => p.config.cron && bindingName in p.config.cron,
+			);
+			if (project?.workerUrl) {
+				return project.workerUrl;
+			}
+		}
+		return options.workerUrl ?? null;
+	}
 
 	// Helper to get the resource name (database ID) from a binding name
 	// The config maps binding names (e.g., "DB") to resource names (e.g., "default")
@@ -127,18 +173,51 @@ export function createDashboardRoutes(
 		return config.db?.[bindingName] ?? null;
 	}
 
-	// API: Get config (bindings)
+	// API: Get config (bindings) — back-compat single-project view.
+	// In workspace mode this returns the merged binding union; per-project
+	// detail is available at /api/projects.
 	app.get("/api/config", (c) => {
 		return c.json({
 			db: config.db,
 			queue: config.queue,
 			state: config.state,
+			cache: config.cache,
 			fs: config.fs,
 			workflow: config.workflow,
 			cron: config.cron,
 			timer: config.timer,
+			sandbox: config.sandbox,
 			auth: config.auth,
 		});
+	});
+
+	// API: Live sandbox insights (only when a sandbox manager is wired up).
+	if (options.sandboxManager) {
+		const sandboxManager = options.sandboxManager;
+		app.get("/api/sandboxes", async (c) => {
+			return c.json({ sandboxes: await sandboxManager.list() });
+		});
+	}
+
+	// API: List workspace projects (empty list when running in single-project mode).
+	app.get("/api/projects", (c) => {
+		return c.json({
+			projects: (workspace ?? []).map((p) => ({
+				name: p.name,
+				dir: p.dir,
+				workerUrl: p.workerUrl ?? null,
+				bindings: projectBindings(p),
+			})),
+		});
+	});
+
+	app.get("/api/projects/:project/config", (c) => {
+		const projectName = c.req.param("project");
+		const project = workspace?.find((p) => p.name === projectName);
+		if (!project) {
+			return c.json({ error: `Project '${projectName}' not found` }, 404);
+		}
+		return c.json(projectBindings(project));
 	});
 
 	// Auth Database API routes (uses emulatorDb for auth tables)
@@ -762,6 +841,72 @@ export function createDashboardRoutes(
 		}
 	});
 
+	app.get("/api/cache/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const cacheName = config.cache?.[binding];
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
+		const search = c.req.query("search") ?? "";
+
+		if (!cacheName) {
+			return c.json({ error: "Cache binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+			const now = Math.floor(Date.now() / 1000);
+			const fetchLimit = limit + 1;
+
+			const entries = search
+				? (db
+						.prepare(
+							`SELECT key, value, expires_at
+						 FROM cache_entries
+						 WHERE cache_name = ? AND key LIKE ?
+						   AND (expires_at = 0 OR expires_at > ?)
+						 ORDER BY key ASC
+						 LIMIT ? OFFSET ?`,
+						)
+						.all(cacheName, `%${search}%`, now, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+						expires_at: number;
+					}>)
+				: (db
+						.prepare(
+							`SELECT key, value, expires_at
+					 FROM cache_entries
+					 WHERE cache_name = ?
+					   AND (expires_at = 0 OR expires_at > ?)
+					 ORDER BY key ASC
+					 LIMIT ? OFFSET ?`,
+						)
+						.all(cacheName, now, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+						expires_at: number;
+					}>);
+
+			const hasMore = entries.length > limit;
+
+			return c.json({
+				entries: entries.slice(0, limit).map((entry) => ({
+					key: entry.key,
+					value: entry.value,
+					expiresAt: entry.expires_at === 0 ? null : entry.expires_at,
+				})),
+				hasMore,
+				limit,
+				offset,
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
 	// Workflow API routes
 	app.get("/api/workflow/:binding/executions", (c) => {
 		const binding = c.req.param("binding");
@@ -1105,6 +1250,39 @@ export function createDashboardRoutes(
 					createdAt: new Date(e.created_at * 1000).toISOString(),
 				})),
 			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	app.post("/api/cron/:binding/trigger", async (c) => {
+		const binding = c.req.param("binding");
+		const cronExpression = config.cron?.[binding];
+
+		if (!cronExpression) {
+			return c.json({ error: "Cron binding not found" }, 404);
+		}
+
+		const workerUrl = resolveWorkerUrl(binding);
+		if (!workerUrl) {
+			return c.json(
+				{ error: "Worker URL not configured; cannot trigger cron" },
+				500,
+			);
+		}
+
+		try {
+			await triggerScheduledHandler(
+				dbManager.emulatorDb,
+				binding,
+				cronExpression,
+				new Date(),
+				workerUrl,
+			);
+			return c.json({ ok: true });
 		} catch (err) {
 			return c.json(
 				{ error: err instanceof Error ? err.message : String(err) },

@@ -7,8 +7,9 @@ import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 import {
 	db,
 	eq,
-	DeploymentStatus,
+	CronExecutionStatus,
 	MessageStatus,
+	OrganizationPlan,
 	OrganizationRole,
 	OrganizationStatus,
 	ProjectStatus,
@@ -16,6 +17,7 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
+import { triggerCronBinding } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -28,7 +30,7 @@ const organizationSchema = z.object({
 	updatedAt: z.date(),
 	name: z.string(),
 	status: z.enum(["active", "inactive", "deleted"]),
-	plan: z.enum(["free", "pro"]),
+	plan: z.nativeEnum(OrganizationPlan),
 	credits: z.string(),
 	assignedNameservers: z.array(z.string()).nullable(),
 	userRole: z.nativeEnum(OrganizationRole),
@@ -72,6 +74,7 @@ const projectSchema = z.object({
 	ai: z.boolean(),
 	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
 	ployYamlEnv: z.record(z.string(), z.string()).nullable(),
+	ployConfigPath: z.string().nullable(),
 	latestDeployment: z
 		.object({
 			id: z.string(),
@@ -83,6 +86,7 @@ const projectSchema = z.object({
 				"success",
 				"failure",
 				"timeout",
+				"canceled",
 			]),
 			url: z.string(),
 			createdAt: z.date(),
@@ -225,6 +229,13 @@ const getProjects = createRoute({
 		params: z.object({
 			id: z.string(),
 		}),
+		query: z.object({
+			search: z.string().optional(),
+			sort: z.enum(["createdAt", "updatedAt", "name"]).optional(),
+			order: z.enum(["asc", "desc"]).optional(),
+			limit: z.string().optional(),
+			offset: z.string().optional(),
+		}),
 	},
 	responses: {
 		200: {
@@ -232,6 +243,9 @@ const getProjects = createRoute({
 				"application/json": {
 					schema: z.object({
 						projects: z.array(projectSchema).openapi({}),
+						total: z.number(),
+						limit: z.number(),
+						offset: z.number(),
 					}),
 				},
 			},
@@ -249,6 +263,16 @@ organization.openapi(getProjects, async (c) => {
 	}
 
 	const { id } = c.req.param();
+	const {
+		search,
+		sort = "updatedAt",
+		order = "desc",
+		limit: limitStr,
+		offset: offsetStr,
+	} = c.req.valid("query");
+
+	const paginated = limitStr !== undefined;
+	const offset = Math.max(0, parseInt(offsetStr ?? "0", 10));
 
 	const userOrganization = await db.query.userOrganization.findFirst({
 		where: {
@@ -267,6 +291,8 @@ organization.openapi(getProjects, async (c) => {
 		});
 	}
 
+	const trimmedSearch = search?.trim();
+
 	const projects = await db.query.project.findMany({
 		where: {
 			organizationId: {
@@ -275,17 +301,29 @@ organization.openapi(getProjects, async (c) => {
 			status: {
 				ne: ProjectStatus.DELETED,
 			},
+			...(trimmedSearch ? { name: { ilike: `%${trimmedSearch}%` } } : {}),
 		},
 		with: {
 			repository: true,
+		},
+		orderBy: {
+			[sort]: order,
 		},
 	});
 	const visibleProjects = projects.filter(
 		(project) => !isDevAiSandboxProject(project),
 	);
 
+	const total = visibleProjects.length;
+	const limit = paginated
+		? Math.min(Math.max(1, parseInt(limitStr, 10)), 100)
+		: total;
+	const pageProjects = paginated
+		? visibleProjects.slice(offset, offset + limit)
+		: visibleProjects;
+
 	const projectsWithDeployments = await Promise.all(
-		visibleProjects.map(async (project) => {
+		pageProjects.map(async (project) => {
 			if (!project.repositoryId || !project.repository) {
 				return project;
 			}
@@ -297,49 +335,18 @@ organization.openapi(getProjects, async (c) => {
 				createdAt: true,
 			} as const;
 
-			// Check for any in-progress deployment on the default branch first
-			const activeDeployment = await db.query.deployment.findFirst({
-				where: {
-					projectId: { eq: project.id },
-					branch: { eq: project.repository.defaultBranch },
-					status: {
-						in: [
-							DeploymentStatus.PENDING,
-							DeploymentStatus.SYNCING,
-							DeploymentStatus.BUILDING,
-							DeploymentStatus.UPLOADING,
-						],
+			// Show the most recent production deployment regardless of status, so
+			// a failed or in-progress deploy is not masked by an older successful
+			// one (project.latestDeploymentId only tracks successful deploys).
+			const latestDeployment =
+				(await db.query.deployment.findFirst({
+					where: {
+						projectId: { eq: project.id },
+						branch: { eq: project.repository.defaultBranch },
 					},
-				},
-				orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-				columns: deploymentColumns,
-			});
-
-			// If there's an active deployment, show that; otherwise use the
-			// project's latestDeploymentId which tracks the last *successful*
-			// production deployment, avoiding stale "failed" status from retries.
-			let latestDeployment = activeDeployment ?? null;
-			if (!latestDeployment && project.latestDeploymentId) {
-				latestDeployment =
-					(await db.query.deployment.findFirst({
-						where: { id: { eq: project.latestDeploymentId } },
-						columns: deploymentColumns,
-					})) ?? null;
-			}
-
-			// Fallback: if no successful deployment has been recorded yet,
-			// show the most recent deployment regardless of status
-			if (!latestDeployment) {
-				latestDeployment =
-					(await db.query.deployment.findFirst({
-						where: {
-							projectId: { eq: project.id },
-							branch: { eq: project.repository.defaultBranch },
-						},
-						orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-						columns: deploymentColumns,
-					})) ?? null;
-			}
+					orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+					columns: deploymentColumns,
+				})) ?? null;
 
 			const defaultBranchCustomDomain = await db.query.customDomain.findFirst({
 				where: {
@@ -368,6 +375,9 @@ organization.openapi(getProjects, async (c) => {
 
 	return c.json({
 		projects: projectsWithDeployments,
+		total,
+		limit,
+		offset,
 	});
 });
 
@@ -418,13 +428,21 @@ organization.openapi(createOrganization, async (c) => {
 	});
 
 	// Filter out deleted organizations
-	const activeOrganizations = userOrganizations
-		.filter((uo) => uo.organization?.status !== OrganizationStatus.DELETED)
-		.map((uo) => uo.organization!);
+	const activeUserOrganizations = userOrganizations.filter(
+		(uo) => uo.organization?.status !== OrganizationStatus.DELETED,
+	);
+	const activeOrganizations = activeUserOrganizations.map(
+		(uo) => uo.organization!,
+	);
 
-	const orgsLimit = 3;
+	// Owners of an enterprise organization get a higher limit
+	const isEnterpriseOwner = activeUserOrganizations.some(
+		(uo) =>
+			uo.role === OrganizationRole.OWNER &&
+			uo.organization?.plan === OrganizationPlan.ENTERPRISE,
+	);
+	const orgsLimit = isEnterpriseOwner ? 10 : 3;
 
-	// If user only has free plan, they can have only 1 organization
 	if (activeOrganizations.length >= orgsLimit) {
 		throw new HTTPException(403, {
 			message: `You have reached the limit of ${orgsLimit} organizations. Please reach out to support to increase this limit.`,
@@ -1264,6 +1282,360 @@ organization.openapi(getOrganizationQueues, async (c) => {
 			createdAt: queue.createdAt,
 			updatedAt: queue.updatedAt,
 		})),
+	});
+});
+
+// ============================================================================
+// Organization-level cron routes (aggregated across the org's projects)
+// ============================================================================
+
+const orgCronBindingSchema = z.object({
+	id: z.string(),
+	bindingName: z.string(),
+	cronExpression: z.string(),
+	deploymentHost: z.string().nullable(),
+	projectId: z.string(),
+	projectName: z.string(),
+});
+
+const orgCronExecutionSchema = z.object({
+	id: z.string(),
+	bindingName: z.string(),
+	cronExpression: z.string(),
+	status: z.string(),
+	durationMs: z.number().nullable(),
+	errorMessage: z.string().nullable(),
+	scheduledTime: z.string(),
+	triggeredAt: z.string(),
+	completedAt: z.string().nullable(),
+	createdAt: z.string(),
+});
+
+// Verify the user belongs to the organization and the cron binding lives in one
+// of the organization's projects. Returns the binding together with its project.
+async function verifyOrgCronBindingAccess(
+	userId: string,
+	organizationId: string,
+	bindingId: string,
+): Promise<{
+	binding: typeof tables.projectCronBinding.$inferSelect;
+	projectId: string;
+}> {
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId,
+			organizationId,
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const binding = await db.query.projectCronBinding.findFirst({
+		where: {
+			id: bindingId,
+		},
+	});
+
+	if (!binding) {
+		throw new HTTPException(404, {
+			message: "Cron binding not found",
+		});
+	}
+
+	const project = await db.query.project.findFirst({
+		where: {
+			id: binding.projectId,
+			organizationId,
+		},
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, {
+			message: "Cron binding not found for this organization",
+		});
+	}
+
+	return { binding, projectId: project.id };
+}
+
+const getOrganizationCronBindings = createRoute({
+	method: "get",
+	path: "/{id}/cron-bindings",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		query: z.object({
+			projectId: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						bindings: z.array(orgCronBindingSchema),
+					}),
+				},
+			},
+			description: "List of cron bindings for the organization",
+		},
+	},
+});
+
+organization.openapi(getOrganizationCronBindings, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id } = c.req.param();
+	const { projectId } = c.req.valid("query");
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+			organizationId: id,
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const projects = await db.query.project.findMany({
+		where: {
+			organizationId: id,
+			...(projectId ? { id: projectId } : {}),
+			status: { ne: ProjectStatus.DELETED },
+		},
+	});
+
+	const projectNameById = new Map(projects.map((p) => [p.id, p.name]));
+	const projectIds = projects.map((p) => p.id);
+
+	if (projectIds.length === 0) {
+		return c.json({ bindings: [] });
+	}
+
+	const bindings = await db.query.projectCronBinding.findMany({
+		where: {
+			projectId: { in: projectIds },
+		},
+		orderBy: (b, { asc }) => asc(b.bindingName),
+	});
+
+	return c.json({
+		bindings: bindings.map((b) => ({
+			id: b.id,
+			bindingName: b.bindingName,
+			cronExpression: b.cronExpression,
+			deploymentHost: b.deploymentHost,
+			projectId: b.projectId,
+			projectName: projectNameById.get(b.projectId) ?? "unknown",
+		})),
+	});
+});
+
+const getOrganizationCronExecutions = createRoute({
+	method: "get",
+	path: "/{id}/crons/{bindingId}/executions",
+	request: {
+		params: z.object({
+			id: z.string(),
+			bindingId: z.string(),
+		}),
+		query: z.object({
+			status: z.enum(["pending", "running", "completed", "failed"]).optional(),
+			limit: z.string().optional(),
+			offset: z.string().optional(),
+			since: z
+				.string()
+				.regex(/^\d+(s|m|h|d)?$/)
+				.optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						binding: orgCronBindingSchema,
+						executions: z.array(orgCronExecutionSchema),
+						hasMore: z.boolean(),
+						limit: z.number(),
+						offset: z.number(),
+					}),
+				},
+			},
+			description: "Cron executions for a binding in the organization",
+		},
+	},
+});
+
+organization.openapi(getOrganizationCronExecutions, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id, bindingId } = c.req.param();
+	const {
+		status,
+		limit: limitStr,
+		offset: offsetStr,
+		since,
+	} = c.req.valid("query");
+
+	const { binding, projectId } = await verifyOrgCronBindingAccess(
+		user.id,
+		id,
+		bindingId,
+	);
+
+	const project = await db.query.project.findFirst({
+		where: { id: projectId },
+	});
+
+	const parsedLimit = parseInt(limitStr ?? "", 10);
+	const parsedOffset = parseInt(offsetStr ?? "", 10);
+	const limit = Number.isFinite(parsedLimit)
+		? Math.min(Math.max(1, parsedLimit), 100)
+		: 50;
+	const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
+
+	let sinceDate: Date | null = null;
+	if (since) {
+		const match = since.match(/^(\d+)(s|m|h|d)?$/);
+		if (match) {
+			const val = parseInt(match[1], 10);
+			const unit = match[2] ?? "s";
+			const multipliers: Record<string, number> = {
+				s: 1000,
+				m: 60_000,
+				h: 3_600_000,
+				d: 86_400_000,
+			};
+			sinceDate = new Date(Date.now() - val * (multipliers[unit] ?? 1000));
+		}
+	}
+
+	const statusMap: Record<string, CronExecutionStatus> = {
+		pending: CronExecutionStatus.PENDING,
+		running: CronExecutionStatus.RUNNING,
+		completed: CronExecutionStatus.COMPLETED,
+		failed: CronExecutionStatus.FAILED,
+	};
+
+	const whereClause: {
+		projectCronBindingId: string;
+		status?: { eq: CronExecutionStatus };
+		triggeredAt?: { gte: Date };
+	} = {
+		projectCronBindingId: bindingId,
+	};
+
+	if (status && statusMap[status]) {
+		whereClause.status = { eq: statusMap[status] };
+	}
+
+	if (sinceDate) {
+		whereClause.triggeredAt = { gte: sinceDate };
+	}
+
+	// Fetch one extra row to determine `hasMore` without a separate COUNT(*)
+	// query — keeps the indexed range scan cheap on large tables.
+	const rows = await db.query.cronExecution.findMany({
+		where: whereClause,
+		limit: limit + 1,
+		offset,
+		orderBy: (e, { desc }) => [desc(e.triggeredAt)],
+	});
+
+	const hasMore = rows.length > limit;
+	const executions = hasMore ? rows.slice(0, limit) : rows;
+
+	return c.json({
+		binding: {
+			id: binding.id,
+			bindingName: binding.bindingName,
+			cronExpression: binding.cronExpression,
+			deploymentHost: binding.deploymentHost,
+			projectId,
+			projectName: project?.name ?? "unknown",
+		},
+		executions: executions.map((e) => ({
+			id: e.id,
+			bindingName: e.bindingName,
+			cronExpression: e.cronExpression,
+			status: e.status,
+			durationMs: e.durationMs,
+			errorMessage: e.errorMessage,
+			scheduledTime: e.scheduledTime.toISOString(),
+			triggeredAt: e.triggeredAt.toISOString(),
+			completedAt: e.completedAt?.toISOString() ?? null,
+			createdAt: e.createdAt.toISOString(),
+		})),
+		hasMore,
+		limit,
+		offset,
+	});
+});
+
+const triggerOrganizationCron = createRoute({
+	method: "post",
+	path: "/{id}/crons/{bindingId}/trigger",
+	request: {
+		params: z.object({
+			id: z.string(),
+			bindingId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						execution: orgCronExecutionSchema,
+					}),
+				},
+			},
+			description: "Cron execution triggered manually",
+		},
+	},
+});
+
+organization.openapi(triggerOrganizationCron, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id, bindingId } = c.req.param();
+
+	const { binding } = await verifyOrgCronBindingAccess(user.id, id, bindingId);
+
+	const execution = await triggerCronBinding(binding);
+
+	return c.json({
+		execution: {
+			id: execution.id,
+			bindingName: execution.bindingName,
+			cronExpression: execution.cronExpression,
+			status: execution.status,
+			durationMs: execution.durationMs,
+			errorMessage: execution.errorMessage,
+			scheduledTime: execution.scheduledTime.toISOString(),
+			triggeredAt: execution.triggeredAt.toISOString(),
+			completedAt: execution.completedAt?.toISOString() ?? null,
+			createdAt: execution.createdAt.toISOString(),
+		},
 	});
 });
 

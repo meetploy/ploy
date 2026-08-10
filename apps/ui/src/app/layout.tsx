@@ -5,6 +5,7 @@ import "./globals.css";
 
 import { Providers } from "@/components/providers";
 import { getConfig } from "@/lib/config-server";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE } from "@/lib/seo";
 
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
@@ -17,27 +18,27 @@ const inter = Inter({
 
 export const dynamic = "force-dynamic";
 
+const title = `${SITE_NAME} — ${SITE_TAGLINE}`;
+const description = SITE_DESCRIPTION;
+
 export const metadata: Metadata = {
 	metadataBase: new URL("https://meetploy.com"),
-	title: "Ploy",
-	description:
-		"Self-hostable Vercel alternative with full serverless powers. Push to deploy, auto PR previews, scale to 0, instant rollbacks, and more.",
+	title,
+	description,
 	icons: {
 		icon: "/favicon/favicon.ico?v=1",
 	},
 	openGraph: {
-		title: "Ploy",
-		description:
-			"Self-hostable Vercel alternative with full serverless powers. Push to deploy, auto PR previews, scale to 0, instant rollbacks, and more.",
+		title,
+		description,
 		images: ["/opengraph.png?v=1"],
 		type: "website",
 		url: "https://meetploy.com",
 	},
 	twitter: {
 		card: "summary_large_image",
-		title: "Ploy",
-		description:
-			"Self-hostable Vercel alternative with full serverless powers. Push to deploy, auto PR previews, scale to 0, instant rollbacks, and more.",
+		title,
+		description,
 		images: ["/opengraph.png?v=1"],
 	},
 };

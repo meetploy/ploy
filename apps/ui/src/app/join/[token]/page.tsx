@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
 
@@ -46,6 +47,7 @@ export default function JoinPage() {
 	const params = useParams();
 	const router = useRouter();
 	const config = useAppConfig();
+	const { capture } = useAnalytics();
 	const { signIn } = useAuth();
 	const token = params.token as string;
 
@@ -101,6 +103,7 @@ export default function JoinPage() {
 			const data = await response.json();
 
 			if (response.ok) {
+				capture("team_invite_accepted", { role: invitation?.role });
 				toast({
 					title: "Invitation accepted",
 					description: `You are now a member of ${invitation?.organization.name}`,
@@ -165,8 +168,8 @@ export default function JoinPage() {
 						</CardDescription>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						<Button asChild className="w-full">
-							<Link href="/login">Go to Login</Link>
+						<Button className="w-full" render={<Link href="/login" />}>
+							Go to Login
 						</Button>
 					</CardContent>
 				</Card>
@@ -189,8 +192,8 @@ export default function JoinPage() {
 						</CardDescription>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						<Button asChild className="w-full">
-							<Link href="/login">Go to Login</Link>
+						<Button className="w-full" render={<Link href="/login" />}>
+							Go to Login
 						</Button>
 					</CardContent>
 				</Card>
@@ -242,10 +245,11 @@ export default function JoinPage() {
 								Sign in or create an account to accept this invitation.
 							</p>
 							<div className="space-y-3">
-								<Button asChild className="w-full">
-									<Link href={`/login?redirect=/join/${token}`}>
-										Sign in to accept
-									</Link>
+								<Button
+									className="w-full"
+									render={<Link href={`/login?redirect=/join/${token}`} />}
+								>
+									Sign in to accept
 								</Button>
 								<Button
 									variant="outline"
@@ -270,10 +274,12 @@ export default function JoinPage() {
 										</span>
 									</div>
 								</div>
-								<Button asChild variant="outline" className="w-full">
-									<Link href={`/signup?invitation=${token}`}>
-										Create an account
-									</Link>
+								<Button
+									variant="outline"
+									className="w-full"
+									render={<Link href={`/signup?invitation=${token}`} />}
+								>
+									Create an account
 								</Button>
 							</div>
 						</>

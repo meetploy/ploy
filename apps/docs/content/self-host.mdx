@@ -22,7 +22,7 @@ The fastest way to get started is with Docker Compose:
 
 ```bash
 # Clone the repository
-git clone https://github.com/theopenco/ploy.git
+git clone https://github.com/meetploy/ploy.git
 cd ploy
 
 # Copy environment variables
@@ -60,19 +60,19 @@ docker run -d \
   -e AUTH_SECRET=your-secret-key-here \
   -e GITHUB_CLIENT_ID=your-github-client-id \
   -e GITHUB_CLIENT_SECRET=your-github-client-secret \
-  ghcr.io/theopenco/ploy-unified:latest
+  ghcr.io/meetploy/ploy-unified:latest
 ```
 
-Note: Replace `latest` with a specific version from [releases](https://github.com/theopenco/ploy/releases).
+Note: Replace `latest` with a specific version from [releases](https://github.com/meetploy/ploy/releases).
 
 ### Using Docker Compose (Unified)
 
 ```bash
 # Download the compose file
-curl -O https://raw.githubusercontent.com/theopenco/ploy/main/infra/docker-compose.unified.yml
+curl -O https://raw.githubusercontent.com/meetploy/ploy/main/infra/docker-compose.unified.yml
 
 # Copy and configure environment
-curl -O https://raw.githubusercontent.com/theopenco/ploy/main/.env.example
+curl -O https://raw.githubusercontent.com/meetploy/ploy/main/.env.example
 cp .env.example .env
 # Edit .env with your configuration
 
@@ -86,7 +86,7 @@ This option runs each service in its own container, providing better scalability
 
 ```bash
 # Clone the repository
-git clone https://github.com/theopenco/ploy.git
+git clone https://github.com/meetploy/ploy.git
 cd ploy
 
 # Configure environment
@@ -191,6 +191,76 @@ openssl rand -hex 32
 # Generate GITHUB_WEBHOOK_SECRET
 openssl rand -hex 32
 ```
+
+## Database Storage Modes
+
+Ploy supports two storage modes for project databases:
+
+- `basic` is the default. It keeps each project database as a local SQLite file
+  inside `DB_STORAGE_DIR`.
+- `turso-cloud` is opt-in. It provisions databases in Turso Cloud and uses
+  Turso-managed replication and point-in-time restore.
+
+### Basic Mode
+
+`basic` matches the simplest self-hosted setup and is what the bundled compose
+files use by default.
+
+Required environment variables:
+
+```bash
+DB_STORAGE_MODE=basic
+DB_STORAGE_DIR=/data/db-storage
+```
+
+Use this mode when:
+
+- you are running Ploy on a single machine
+- you want the fewest moving pieces
+- you are okay with local SQLite files and handling their durability yourself
+
+### Turso Cloud Mode
+
+Set `DB_STORAGE_MODE=turso-cloud` to place worker databases in Turso Cloud.
+When enabled, Ploy creates Turso databases on demand and routes all worker
+database traffic there.
+
+Required environment variables:
+
+```bash
+DB_STORAGE_MODE=turso-cloud
+TURSO_ORGANIZATION=your-turso-organization
+TURSO_GROUP_NAME=default
+TURSO_PRIMARY_LOCATION=ord
+TURSO_DATABASE_PREFIX=ploy
+TURSO_API_TOKEN=your_turso_platform_api_token
+TURSO_GROUP_AUTH_TOKEN=your_turso_group_auth_token
+```
+
+Optional:
+
+```bash
+TURSO_API_URL=https://api.turso.tech
+TURSO_PITR_RETENTION_DAYS=30
+```
+
+Use this mode when:
+
+- you want managed replicas and failover from Turso
+- you want Turso-backed point-in-time recovery
+- you do not want to run your own libSQL cluster
+
+### Compose Defaults
+
+The compose files in this repository default to:
+
+```bash
+DB_STORAGE_MODE=basic
+DB_STORAGE_DIR=/data/db-storage
+```
+
+The older libSQL containers remain available only behind an optional
+`legacy-libsql` compose profile and are no longer started by default.
 
 ## Production Configuration
 
@@ -413,7 +483,7 @@ To build Ploy from source:
 
 ```bash
 # Clone repository
-git clone https://github.com/theopenco/ploy.git
+git clone https://github.com/meetploy/ploy.git
 cd ploy
 
 # Install dependencies
@@ -481,7 +551,7 @@ Once Ploy is running:
 ## Support
 
 - **Documentation**: https://docs.meetploy.com
-- **GitHub Issues**: https://github.com/theopenco/ploy/issues
+- **GitHub Issues**: https://github.com/meetploy/ploy/issues
 - **Community**: Join our Discord or discussions
 
 Happy self-hosting! ✨

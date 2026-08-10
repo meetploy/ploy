@@ -1,10 +1,10 @@
 "use client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { usePostHog } from "posthog-js/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Stepper } from "@/components/ui/stepper";
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
 import { Card, CardContent } from "@meetploy/storybook";
@@ -38,7 +38,7 @@ const getSteps = () => [
 export function OnboardingWizard() {
 	const [activeStep, setActiveStep] = useState(0);
 	const router = useRouter();
-	const posthog = usePostHog();
+	const { capture } = useAnalytics();
 	const queryClient = useQueryClient();
 	const api = useApi();
 	// Note: /user/me/complete-onboarding endpoint not implemented yet
@@ -48,11 +48,30 @@ export function OnboardingWizard() {
 	);
 
 	const STEPS = getSteps();
+	const hasTrackedStart = useRef(false);
+
+	useEffect(() => {
+		if (hasTrackedStart.current) {
+			return;
+		}
+		hasTrackedStart.current = true;
+		capture("onboarding_started", { step_name: STEPS[0]?.id ?? "welcome" });
+		// Runs once on mount; STEPS is rebuilt each render but is a static list.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [capture]);
 
 	const handleStepChange = async (step: number) => {
+		const completedStep = STEPS[step - 1];
+		if (completedStep) {
+			capture("onboarding_step_completed", {
+				step_number: step,
+				step_name: completedStep.id,
+			});
+		}
+
 		if (step >= STEPS.length) {
-			posthog.capture("onboarding_completed", {
-				completedSteps: STEPS.map((s) => s.id),
+			capture("onboarding_completed", {
+				steps_completed: STEPS.length,
 			});
 
 			await completeOnboarding.mutateAsync({});

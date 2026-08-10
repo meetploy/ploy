@@ -1,14 +1,17 @@
 import { access, readdir, writeFile } from "fs/promises";
-import { join } from "path";
+import { basename, join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
+import {
+	resolveWranglerBuild,
+	resolveWranglerFromPloyCli,
+} from "@/utils/wrangler-resolver.js";
 
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	getAddDevDependencyCommand,
-	getRunCommand,
 	isPnpmWorkspace,
 	type PackageManagerName,
 } from "@meetploy/tools";
@@ -81,25 +84,42 @@ export async function setupSimpleWorkerProject(
 		);
 	}
 
-	// Check if wrangler is already installed
-	const wranglerPath = join(projectDir, "node_modules", "wrangler");
-	let wranglerInstalled = false;
-	try {
-		await access(wranglerPath);
-		wranglerInstalled = true;
-		logger.info("wrangler already installed, skipping add");
+	// Prefer the wrangler bundled with @meetploy/cli when the project already
+	// depends on it, so we don't install wrangler into the project on every
+	// build.
+	const cliWrangler = resolveWranglerFromPloyCli(projectDir);
+	let wranglerAvailable = cliWrangler !== null;
+	if (wranglerAvailable) {
+		logger.info("Using wrangler from @meetploy/cli, skipping add", {
+			wrangler: cliWrangler,
+		});
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				"wrangler already installed, skipping add",
+				"Using wrangler bundled with @meetploy/cli, skipping add",
 			);
 		}
-	} catch {
-		// wrangler not installed, need to add it
+	} else {
+		// Otherwise check if wrangler is already installed in the project.
+		const wranglerPath = join(projectDir, "node_modules", "wrangler");
+		try {
+			await access(wranglerPath);
+			wranglerAvailable = true;
+			logger.info("wrangler already installed, skipping add");
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					"wrangler already installed, skipping add",
+				);
+			}
+		} catch {
+			// wrangler not installed, need to add it
+		}
 	}
 
-	if (!wranglerInstalled) {
+	if (!wranglerAvailable) {
 		const isWorkspace =
 			packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
 		if (isWorkspace) {
@@ -144,16 +164,37 @@ export async function setupSimpleWorkerProject(
 	}
 }
 
+export interface SimpleWorkerBuildResult {
+	outputDir: string;
+	assetsDir?: string;
+	assetConfig?: {
+		binding?: string;
+		notFoundHandling?: "none" | "404-page" | "single-page-application";
+		runWorkerFirst?: boolean | string[];
+	};
+}
+
+/**
+ * Maps a worker entrypoint to the bundle name wrangler emits into --outdir
+ * (src/index.ts -> index.js, workers/app.ts -> app.js).
+ */
+export function getEntryBundleName(entrypoint: string): string {
+	return basename(entrypoint).replace(/\.[^.]+$/, "") + ".js";
+}
+
 export async function buildSimpleWorker(
 	options: BuildSimpleWorkerOptions,
-): Promise<string> {
+	entrypoint: string,
+): Promise<SimpleWorkerBuildResult> {
 	const {
 		workingDir,
 		buildCommandDir,
+		projectDir,
 		packageManager,
 		customBuildCommand,
 		environmentVariables,
 		deploymentId,
+		ployConfig,
 	} = options;
 
 	// Run custom build command if provided
@@ -202,9 +243,9 @@ export async function buildSimpleWorker(
 		}
 	}
 
-	const wranglerBuildCommand = getRunCommand(
+	const wranglerBuild = resolveWranglerBuild(
+		projectDir,
 		packageManager.name as PackageManagerName,
-		"wrangler build",
 	);
 
 	if (deploymentId) {
@@ -217,17 +258,18 @@ export async function buildSimpleWorker(
 
 	logger.info("Running wrangler build for simple worker", {
 		packageManager: packageManager.name,
+		fromCli: wranglerBuild.fromCli,
 	});
 
 	const wranglerBuildStartTime = Date.now();
-	const wranglerBuildResult = await execStream(wranglerBuildCommand, {
+	const wranglerBuildResult = await execStream(wranglerBuild.exec, {
 		cwd: workingDir,
 		env: {
 			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
 		},
 		deploymentId,
-		command: wranglerBuildCommand,
+		command: wranglerBuild.display,
 	});
 
 	if (wranglerBuildResult.exitCode !== 0) {
@@ -244,7 +286,7 @@ export async function buildSimpleWorker(
 			deploymentId,
 			BuildLogLevel.INFO,
 			`Wrangler build completed in ${String(wranglerBuildDuration)}ms`,
-			wranglerBuildCommand,
+			wranglerBuild.display,
 		);
 	}
 
@@ -272,9 +314,10 @@ export async function buildSimpleWorker(
 		}
 	}
 
+	let distContents: string[];
 	try {
 		await access(outputDir);
-		const distContents = await readdir(outputDir);
+		distContents = await readdir(outputDir);
 		logger.info("dist directory contents", {
 			outputDir,
 			contents: distContents,
@@ -298,5 +341,72 @@ export async function buildSimpleWorker(
 		);
 	}
 
-	return outputDir;
+	// wrangler names the emitted bundle after the entry file, so a non-index
+	// entrypoint (e.g. ploy.yaml `main: workers/app.ts` -> app.js) needs a
+	// manifest for the runtime loader, which otherwise only tries worker.js
+	// and index.js.
+	const entryBundleName = getEntryBundleName(entrypoint);
+	let mainModule: string | null = null;
+	for (const candidate of [entryBundleName, "index.js", "worker.js"]) {
+		if (distContents.includes(candidate)) {
+			mainModule = candidate;
+			break;
+		}
+	}
+	if (!mainModule) {
+		throw new Error(
+			`Bundled worker not found in ${outputDir} (expected ${entryBundleName}, index.js, or worker.js; found: ${distContents.join(", ")})`,
+		);
+	}
+
+	// Static assets for simple workers come from ploy.yaml `assets.directory`
+	// (no framework emits an asset directory on this path). The directory is
+	// produced by the custom build command, so resolve it after the build.
+	let assetsDir: string | undefined;
+	let assetConfig: SimpleWorkerBuildResult["assetConfig"];
+	const assetsDirectory = ployConfig?.assets?.directory;
+	if (assetsDirectory) {
+		const resolvedAssetsDir = join(workingDir, assetsDirectory);
+		try {
+			await access(resolvedAssetsDir);
+		} catch {
+			throw new Error(
+				`Assets directory '${assetsDirectory}' from ploy.yaml does not exist after the build (looked in ${resolvedAssetsDir})`,
+			);
+		}
+		assetsDir = resolvedAssetsDir;
+		assetConfig = {
+			binding: ployConfig.assets?.binding,
+			notFoundHandling: ployConfig.assets?.not_found_handling,
+			runWorkerFirst: ployConfig.assets?.run_worker_first,
+		};
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Uploading static assets from ${assetsDirectory}`,
+			);
+		}
+	}
+
+	const manifest = {
+		version: 1,
+		mainModule,
+		assets: assetConfig,
+	};
+
+	await writeFile(
+		join(outputDir, "ploy-manifest.json"),
+		JSON.stringify(manifest, null, "\t"),
+		"utf-8",
+	);
+
+	logger.info("Simple worker build finished", {
+		outputDir,
+		mainModule,
+		assetsDir,
+	});
+
+	return { outputDir, assetsDir, assetConfig };
 }

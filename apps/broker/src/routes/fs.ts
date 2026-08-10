@@ -116,10 +116,7 @@ fsRoutes.post("/get", async (c) => {
 				},
 			});
 		} catch (error) {
-			if (
-				error instanceof Error &&
-				error.name === "NoSuchKey"
-			) {
+			if (error instanceof Error && error.name === "NoSuchKey") {
 				return c.json({ success: true, found: false });
 			}
 			throw error;
@@ -169,9 +166,7 @@ fsRoutes.post("/list", async (c) => {
 	try {
 		const req: FsListRequest = await c.req.json();
 		const s3Prefix = `fs/${req.organizationId}/${req.fsName}/`;
-		const fullPrefix = req.prefix
-			? `${s3Prefix}${req.prefix}`
-			: s3Prefix;
+		const fullPrefix = req.prefix ? `${s3Prefix}${req.prefix}` : s3Prefix;
 
 		const result = await s3.send(
 			new ListObjectsV2Command({

@@ -4,7 +4,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { usePostHog } from "posthog-js/react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod/v4";
@@ -20,6 +19,7 @@ import {
 import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
 
@@ -32,7 +32,7 @@ const formSchema = z.object({
 export default function InvitePage() {
 	const queryClient = useQueryClient();
 	const router = useRouter();
-	const posthog = usePostHog();
+	const { capture, reset } = useAnalytics();
 	const [isLoading, setIsLoading] = useState(false);
 	const config = useAppConfig();
 	const { signOut } = useAuth();
@@ -48,10 +48,6 @@ export default function InvitePage() {
 			router.push("/dashboard");
 		}
 	}, [user, router]);
-
-	useEffect(() => {
-		posthog.capture("page_viewed_invite");
-	}, [posthog]);
 
 	const form = useForm<z.infer<typeof formSchema>>({
 		resolver: zodResolver(formSchema),
@@ -103,7 +99,8 @@ export default function InvitePage() {
 	}
 
 	async function handleLogout() {
-		posthog.reset();
+		capture("logout_completed", { location: "invite" });
+		reset();
 
 		// Clear last used project cookies before signing out
 		try {

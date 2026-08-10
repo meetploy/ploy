@@ -41,6 +41,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.state.organizationId,
 		}),
+		sandboxes: r.many.sandbox({
+			from: r.organization.id,
+			to: r.sandbox.organizationId,
+		}),
 		fileStorages: r.many.fileStorage({
 			from: r.organization.id,
 			to: r.fileStorage.organizationId,
@@ -109,6 +113,14 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.projectStateBinding.projectId,
 		}),
+		sandboxBindings: r.many.projectSandboxBinding({
+			from: r.project.id,
+			to: r.projectSandboxBinding.projectId,
+		}),
+		sandboxes: r.many.sandbox({
+			from: r.project.id,
+			to: r.sandbox.projectId,
+		}),
 		fileStorageBindings: r.many.projectFileStorageBinding({
 			from: r.project.id,
 			to: r.projectFileStorageBinding.projectId,
@@ -116,6 +128,10 @@ export const relations = defineRelations(schema, (r) => ({
 		timerBindings: r.many.projectTimerBinding({
 			from: r.project.id,
 			to: r.projectTimerBinding.projectId,
+		}),
+		cronBindings: r.many.projectCronBinding({
+			from: r.project.id,
+			to: r.projectCronBinding.projectId,
 		}),
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
@@ -259,6 +275,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.database.organizationId,
 			to: r.organization.id,
 		}),
+		placement: r.one.databasePlacement({
+			from: r.database.id,
+			to: r.databasePlacement.databaseId,
+		}),
 		bindings: r.many.projectDatabaseBinding({
 			from: r.database.id,
 			to: r.projectDatabaseBinding.databaseId,
@@ -274,6 +294,32 @@ export const relations = defineRelations(schema, (r) => ({
 		queryPlanSamples: r.many.queryPlanSample({
 			from: r.database.id,
 			to: r.queryPlanSample.databaseId,
+		}),
+	},
+	storageGroup: {
+		replicas: r.many.storageGroupReplica({
+			from: r.storageGroup.id,
+			to: r.storageGroupReplica.storageGroupId,
+		}),
+		databasePlacements: r.many.databasePlacement({
+			from: r.storageGroup.id,
+			to: r.databasePlacement.storageGroupId,
+		}),
+	},
+	storageGroupReplica: {
+		storageGroup: r.one.storageGroup({
+			from: r.storageGroupReplica.storageGroupId,
+			to: r.storageGroup.id,
+		}),
+	},
+	databasePlacement: {
+		database: r.one.database({
+			from: r.databasePlacement.databaseId,
+			to: r.database.id,
+		}),
+		storageGroup: r.one.storageGroup({
+			from: r.databasePlacement.storageGroupId,
+			to: r.storageGroup.id,
 		}),
 	},
 	queryInsightsAggregate: {
@@ -384,6 +430,22 @@ export const relations = defineRelations(schema, (r) => ({
 		state: r.one.state({
 			from: r.projectStateBinding.stateId,
 			to: r.state.id,
+		}),
+	},
+	sandbox: {
+		organization: r.one.organization({
+			from: r.sandbox.organizationId,
+			to: r.organization.id,
+		}),
+		project: r.one.project({
+			from: r.sandbox.projectId,
+			to: r.project.id,
+		}),
+	},
+	projectSandboxBinding: {
+		project: r.one.project({
+			from: r.projectSandboxBinding.projectId,
+			to: r.project.id,
 		}),
 	},
 	fileStorage: {
@@ -518,6 +580,22 @@ export const relations = defineRelations(schema, (r) => ({
 		timer: r.one.timer({
 			from: r.timerEntry.timerId,
 			to: r.timer.id,
+		}),
+	},
+	projectCronBinding: {
+		project: r.one.project({
+			from: r.projectCronBinding.projectId,
+			to: r.project.id,
+		}),
+		executions: r.many.cronExecution({
+			from: r.projectCronBinding.id,
+			to: r.cronExecution.projectCronBindingId,
+		}),
+	},
+	cronExecution: {
+		binding: r.one.projectCronBinding({
+			from: r.cronExecution.projectCronBindingId,
+			to: r.projectCronBinding.id,
 		}),
 	},
 }));

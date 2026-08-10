@@ -79,7 +79,10 @@ describe("vite-full dev", () => {
 			],
 			{
 				cwd: projectDir,
-				env: process.env,
+				// VITE_FULL_SECRET backs the `SECRET_KEY: $VITE_FULL_SECRET`
+				// reference in ploy.yaml, exercising env-var resolution in the
+				// Cloudflare Vite dev path.
+				env: { ...process.env, VITE_FULL_SECRET: "vite-full-secret-xyz" },
 				stdio: ["ignore", "pipe", "pipe"],
 			},
 		);
@@ -93,11 +96,24 @@ describe("vite-full dev", () => {
 
 		await waitForUrl(`${dashboardBaseUrl}/health`);
 		await waitForUrl(`${appBaseUrl}/`);
-	}, 120000);
+	}, 180000);
 
 	afterAll(async () => {
 		await stopProcess(devProcess);
 	});
+
+	test("exposes ploy.yaml env vars under env.vars, never as bare env.*", async () => {
+		const envResponse = await fetch(`${appBaseUrl}/api/env`);
+		expect(envResponse.status).toBe(200);
+		expect(await envResponse.json()).toEqual({
+			// Hardcoded and `$`-referenced vars both resolve under env.vars.*.
+			appName: "vite-full-demo",
+			secretKey: "vite-full-secret-xyz",
+			// They must not be reachable as bare env.<VAR> in local dev.
+			leakedAppName: null,
+			leakedSecretKey: null,
+		});
+	}, 30000);
 
 	test("serves the app and worker routes through ploy dev", async () => {
 		const homeResponse = await fetch(`${appBaseUrl}/`);

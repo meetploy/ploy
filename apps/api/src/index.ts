@@ -58,7 +58,12 @@ app.use("*", honoRequestLogger);
 app.use(
 	"*",
 	cors({
-		origin: process.env.UI_URL ?? "http://localhost:3002",
+		// The admin dashboard (ee/apps/admin) runs on its own origin and calls the
+		// API straight from the browser, so it needs to be allowed alongside the UI.
+		origin: [
+			process.env.UI_URL ?? "http://localhost:3002",
+			process.env.ADMIN_URL ?? "http://localhost:3006",
+		],
 		allowHeaders: ["Content-Type", "Authorization", "Cache-Control"],
 		allowMethods: ["POST", "GET", "OPTIONS", "PUT", "PATCH", "DELETE"],
 		exposeHeaders: ["Content-Length"],

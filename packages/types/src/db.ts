@@ -22,8 +22,9 @@ export interface DBResultMeta {
  */
 export interface DBResult<T = unknown> {
 	results: T[];
-	success: boolean;
+	success: true;
 	meta: DBResultMeta;
+	error?: never;
 }
 
 export interface D1ExecResult {

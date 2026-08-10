@@ -27,6 +27,8 @@ NOTE: these commands can only be run in the root directory of the repository, no
 - `pnpm build:core` - Build all apps except UI and Docs
 - `pnpm clean` - Clean build artifacts and cache directories
 
+To build a single app, ALWAYS use a Turbo filter (e.g. `turbo run build --filter=<app>`). NEVER use `pnpm --filter <app> build` for builds: that runs the app's `tsc` directly without rebuilding workspace dependency packages first, so it compiles against stale `dist/` artifacts and produces spurious errors (e.g. "unknown enum value" or a cascade of `Cannot find module '@meetploy/...'`). Turbo's `build` depends on `^build`, so a Turbo filter builds the dependency packages in topological order first. If an isolated build fails with module-resolution or unknown-enum errors, it's the stale-dist symptom — run `pnpm build` from the root (or rebuild the specific dependency package with a Turbo filter); the `pnpm --filter <app> build` form alone will not fix it.
+
 ### Code Quality
 
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.
@@ -36,6 +38,13 @@ Always run `pnpm format` before committing code. Run `pnpm generate` (in apps/ui
 - `pnpm format` - Format code and fix linting issues. Always run this before committing code.
 - `pnpm lint` - Check linting and formatting (without fixing)
 - `cd apps/ui && pnpm generate` - Regenerate OpenAPI TypeScript types from API schemas
+
+### Writing code
+
+This is a pure TypeScript project. Never use `any` or `as any` unless absolutely necessary.
+This repository uses tabs for indentation.
+
+When you are done writing code features or bug fixes, always commit your changes. If in doubt, commit any changes.
 
 ### Testing
 
@@ -71,6 +80,8 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ### Guidelines
 
+#### DB
+
 - Always prefer drizzle findMany/findFirst with the inline object syntax for reads.
   NEVER use imported helpers like `eq()`, `and()`, `or()` from `drizzle-orm` or `@meetploy/db`.
 
@@ -84,6 +95,10 @@ const installation = await db.query.githubInstallation.findFirst({
   },
 });
 ```
+
+#### General
+
+Ploy depends on wrangler today, but we NEVER want to directly reference wrangler or CloudFlare dependencies. Examples and templates can only depend on ploy packages.
 
 ### Core tools
 
@@ -177,7 +192,9 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 
 ### Database Operations
 
+- Use the local `migrations` skill for migration generation, review, edits, and merge conflicts.
 - Use Drizzle ORM with latest object syntax
+- The schema uses camelCase in TypeScript but the actual database columns are snake_case (configured via Drizzle's `casing: "snake_case"`). When writing raw SQL, always use snake_case column names (e.g. `user_id`, not `userId`).
 - For reads: Use `db().query.<table>.findMany()` or `db().query.<table>.findFirst()`
 - For schema changes: Use `pnpm run setup` which will push schema and regenerate migrations
 - Always sync schema with `pnpm run setup` after table/column changes
@@ -195,14 +212,27 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Always use top-level `import`, never use require or dynamic imports
 - Use conventional commit message format and limit the commit message title to max 50 characters
 - When writing pull request titles, use the conventional commit message format and limit to max 50 characters
+- When creating a pull request, always write/update both the PR title and description; if the PR's scope changes in later commits, update the title and description to reflect the final scope before handing it off
 - Do not --amend commits after pushing to remote
 - **Never force push on main/master**: Force pushing is only allowed on feature branches, never on the default branch
 - **Lock file conflicts**: When resolving conflicts involving `pnpm-lock.yaml`, just run `pnpm install` to automatically resolve them
 - Always use pnpm for package management
+- In the UI, do not use `useEffect` for data fetching; instead, use TanStack Query for all data fetching and state management
+- Do not use broad try/catch in API handlers unless to check for specific errors; instead, let errors propagate and be handled by the global error handler
+- Do not add explicit caching or memoization around `process.env` reads or parsed env-var values unless there is a measured hot-path need
 - Use cookies for user-settings which are not saved in the database to ensure SSR works
 - Apply DRY principles for code reuse
 - No unnecessary code comments
 - NEVER edit v1.d.ts files in apps/ui, they are automatically generated via `cd apps/ui && pnpm generate`
+
+### Destructive and Privileged Actions
+
+Any action that deletes or irreversibly changes user data or infrastructure (deleting or resetting a database, deleting a project/organization/domain, moving resources between organizations, managing members, rotating credentials) MUST be restricted to organization owners and admins. Do this by default, without being asked.
+
+- **Authorize on the server**: check the caller's role in the API handler with `canManageOrganization()` from `@meetploy/shared` and throw `new HTTPException(403, ...)` otherwise. Never rely on the UI to enforce access.
+- **Gate the UI too**: hide or disable the control with the same `canManageOrganization()` helper so members never see an action that will 403, and state why it is unavailable.
+- **Require explicit confirmation**: destructive UI actions need a confirmation dialog; for irreversible ones the user must type `DELETE` before the confirm button enables, backed by a matching required confirmation field on the API route.
+- Never widen an existing permission check when adding a new endpoint next to it — reuse the strictest one that applies.
 
 ### Creating New Packages
 

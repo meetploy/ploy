@@ -1,0 +1,368 @@
+import { runInNewContext } from "node:vm";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
+import { generateWrapperCode, type WrapperConfig } from "./serve.js";
+
+const nextRequestContextSymbol = Symbol.for("@next/request-context");
+
+class FakeAsyncLocalStorage<T> {
+	private store: T | undefined;
+
+	public run<TResult>(value: T, handler: () => TResult): TResult {
+		const previousStore = this.store;
+		this.store = value;
+		try {
+			return handler();
+		} finally {
+			this.store = previousStore;
+		}
+	}
+
+	public getStore(): T | undefined {
+		return this.store;
+	}
+}
+
+function loadPloyContextRuntime(): {
+	runWithPloyContext: <TResult>(
+		context: {
+			ctx?: { waitUntil?: (promise: Promise<unknown>) => void };
+		},
+		handler: () => TResult,
+	) => TResult;
+	globalThis: Record<symbol, unknown>;
+} {
+	const executableSource = PLOY_CONTEXT_RUNTIME_CODE.replace(
+		'import { AsyncLocalStorage } from "node:async_hooks";\n',
+		"",
+	).replaceAll("export function ", "function ");
+	const runtimeGlobal: Record<symbol | string, unknown> = {
+		AsyncLocalStorage: FakeAsyncLocalStorage,
+	};
+	runtimeGlobal.globalThis = runtimeGlobal;
+
+	const runtimeExports = runInNewContext(
+		`${executableSource}\n({ runWithPloyContext })`,
+		runtimeGlobal,
+	) as {
+		runWithPloyContext: <TResult>(
+			context: {
+				ctx?: { waitUntil?: (promise: Promise<unknown>) => void };
+			},
+			handler: () => TResult,
+		) => TResult;
+	};
+
+	return {
+		...runtimeExports,
+		globalThis: runtimeGlobal as Record<symbol, unknown>,
+	};
+}
+
+function loadPloyContextRuntimeWithGlobals(
+	runtimeGlobal: Record<symbol | string, unknown>,
+): {
+	runWithPloyContext: <TResult>(
+		context: {
+			ctx?: { waitUntil?: (promise: Promise<unknown>) => void };
+		},
+		handler: () => TResult,
+	) => TResult;
+	globalThis: Record<symbol, unknown>;
+} {
+	const executableSource = PLOY_CONTEXT_RUNTIME_CODE.replace(
+		'import { AsyncLocalStorage } from "node:async_hooks";\n',
+		"",
+	).replaceAll("export function ", "function ");
+	runtimeGlobal.AsyncLocalStorage = FakeAsyncLocalStorage;
+	runtimeGlobal.globalThis = runtimeGlobal;
+
+	const runtimeExports = runInNewContext(
+		`${executableSource}\n({ runWithPloyContext })`,
+		runtimeGlobal,
+	) as {
+		runWithPloyContext: <TResult>(
+			context: {
+				ctx?: { waitUntil?: (promise: Promise<unknown>) => void };
+			},
+			handler: () => TResult,
+		) => TResult;
+	};
+
+	return {
+		...runtimeExports,
+		globalThis: runtimeGlobal as Record<symbol, unknown>,
+	};
+}
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe("PLOY_CONTEXT_RUNTIME_CODE", () => {
+	it("lets Next.js initialize request context later and binds waitUntil", () => {
+		const { runWithPloyContext, globalThis: runtimeGlobal } =
+			loadPloyContextRuntime();
+		const waitUntil = vi.fn();
+		const requestContext = {
+			marker: "next",
+			storage: { ready: true },
+			get: () => ({ existing: true }),
+		};
+
+		expect(runtimeGlobal[nextRequestContextSymbol]).toBeUndefined();
+		runtimeGlobal[nextRequestContextSymbol] = requestContext;
+
+		runWithPloyContext({ ctx: { waitUntil } }, () => {
+			const nextRequestContext = runtimeGlobal[nextRequestContextSymbol] as
+				| {
+						marker?: string;
+						storage?: { ready: boolean };
+						get: () => {
+							existing?: boolean;
+							waitUntil?: (promise: Promise<unknown>) => void;
+						};
+				  }
+				| undefined;
+
+			expect(nextRequestContext).toBe(requestContext);
+			expect(nextRequestContext?.marker).toBe("next");
+			expect(nextRequestContext?.storage).toEqual({ ready: true });
+
+			const promise = Promise.resolve();
+			const context = nextRequestContext?.get();
+			expect(context?.existing).toBe(true);
+			context?.waitUntil?.(promise);
+			expect(waitUntil).toHaveBeenCalledWith(promise);
+		});
+	});
+
+	it("preserves an existing request context singleton and binds waitUntil", () => {
+		const existingRequestContext = {
+			marker: "existing",
+			get: () => ({ existing: true }),
+		};
+		const { runWithPloyContext, globalThis: runtimeGlobal } =
+			loadPloyContextRuntimeWithGlobals({
+				[nextRequestContextSymbol]: existingRequestContext,
+			});
+
+		const receiver = {
+			calls: [] as Promise<unknown>[],
+			waitUntil(
+				this: { calls: Promise<unknown>[] },
+				promise: Promise<unknown>,
+			) {
+				this.calls.push(promise);
+			},
+		};
+
+		runWithPloyContext({ ctx: receiver }, () => {
+			const requestContext = runtimeGlobal[nextRequestContextSymbol] as
+				| {
+						get: () => {
+							existing?: boolean;
+							waitUntil?: (promise: Promise<unknown>) => void;
+						};
+						marker?: string;
+				  }
+				| undefined;
+
+			expect(requestContext).toBe(existingRequestContext);
+			expect(requestContext?.marker).toBe("existing");
+
+			const context = requestContext?.get();
+			expect(context?.existing).toBe(true);
+
+			const promise = Promise.resolve();
+			context?.waitUntil?.(promise);
+
+			expect(receiver.calls).toEqual([promise]);
+		});
+	});
+});
+
+interface WorkerModuleLike {
+	fetch?: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
+	scheduled?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+}
+
+function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
+	return {
+		workerKey: "sites/project/deployment/worker.js",
+		projectId: "project",
+		deploymentId: "deployment",
+		organizationId: "org",
+		hasAI: false,
+		databaseBindings: [],
+		queueBindings: [],
+		cacheBindings: [],
+		stateBindings: [],
+		fsBindings: [],
+		workflowBindings: [],
+		timerBindings: [],
+		sandboxBindings: [],
+		...overrides,
+	};
+}
+
+function instantiateWrapper(
+	config: WrapperConfig,
+	modules: {
+		userWorkerModule: WorkerModuleLike;
+		ployHandlers?: WorkerModuleLike;
+	},
+): {
+	fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
+} {
+	// Strip ESM imports (runtime modules and the user worker/handlers modules)
+	// and swap the default export for an assignment so the generated wrapper
+	// can run inside a plain VM context with the modules injected as globals.
+	const source = generateWrapperCode(config)
+		.split("\n")
+		.filter((line) => !line.trimStart().startsWith("import "))
+		.join("\n")
+		.replace("export default {", "moduleExports.handler = {");
+
+	const sandbox: Record<string, unknown> = {
+		moduleExports: {} as { handler?: unknown },
+		userWorkerModule: modules.userWorkerModule,
+		ployHandlers: modules.ployHandlers,
+		runWithPloyContext: (_context: unknown, handler: () => Promise<Response>) =>
+			handler(),
+		Response,
+		Request,
+		Headers,
+		crypto,
+	};
+	runInNewContext(source, sandbox);
+	return (sandbox.moduleExports as { handler: never }).handler;
+}
+
+function cronTriggerRequest(headers: Record<string, string> = {}): Request {
+	return new Request("https://example.com/_ploy/cron/trigger", {
+		method: "POST",
+		headers: {
+			"X-Ploy-Cron-Trigger": "true",
+			"X-Ploy-Cron-Expression": "* * * * *",
+			"X-Ploy-Cron-Scheduled-Time": "1700000000000",
+			...headers,
+		},
+	});
+}
+
+describe("generateWrapperCode cron trigger delivery", () => {
+	it("invokes the scheduled handler of a pure worker module", async () => {
+		const scheduled = vi.fn().mockResolvedValue(undefined);
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { scheduled },
+		});
+
+		const response = await wrapper.fetch(cronTriggerRequest(), {}, {});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ success: true, noRetry: false });
+		expect(scheduled).toHaveBeenCalledTimes(1);
+		const [event] = scheduled.mock.calls[0] as [
+			{ cron: string; scheduledTime: number },
+		];
+		expect(event.cron).toBe("* * * * *");
+		expect(event.scheduledTime).toBe(1700000000000);
+	});
+
+	it("prefers the handlers module scheduled handler when present", async () => {
+		const handlersScheduled = vi.fn().mockResolvedValue(undefined);
+		const workerScheduled = vi.fn().mockResolvedValue(undefined);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				handlersKey: "sites/project/deployment/handlers.js",
+			}),
+			{
+				userWorkerModule: { scheduled: workerScheduled },
+				ployHandlers: { scheduled: handlersScheduled },
+			},
+		);
+
+		const response = await wrapper.fetch(cronTriggerRequest(), {}, {});
+
+		expect(response.status).toBe(200);
+		expect(handlersScheduled).toHaveBeenCalledTimes(1);
+		expect(workerScheduled).not.toHaveBeenCalled();
+	});
+
+	it("falls back to the worker module scheduled handler when the handlers module has none", async () => {
+		const workerScheduled = vi.fn().mockResolvedValue(undefined);
+		const appFetch = vi.fn();
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				handlersKey: "sites/project/deployment/handlers.js",
+			}),
+			{
+				userWorkerModule: { scheduled: workerScheduled, fetch: appFetch },
+				ployHandlers: {},
+			},
+		);
+
+		const response = await wrapper.fetch(cronTriggerRequest(), {}, {});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ success: true, noRetry: false });
+		expect(workerScheduled).toHaveBeenCalledTimes(1);
+		expect(appFetch).not.toHaveBeenCalled();
+	});
+
+	it("never falls through to the app fetch handler when no scheduled handler exists", async () => {
+		const appFetch = vi
+			.fn()
+			.mockResolvedValue(new Response("<!DOCTYPE html>", { status: 404 }));
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				handlersKey: "sites/project/deployment/handlers.js",
+			}),
+			{
+				userWorkerModule: { fetch: appFetch },
+				ployHandlers: {},
+			},
+		);
+
+		const response = await wrapper.fetch(cronTriggerRequest(), {}, {});
+
+		expect(response.status).toBe(500);
+		const body = (await response.json()) as { success: boolean; error: string };
+		expect(body.success).toBe(false);
+		expect(body.error).toContain("No scheduled handler");
+		expect(appFetch).not.toHaveBeenCalled();
+	});
+
+	it("rejects cron triggers without a cron expression header", async () => {
+		const scheduled = vi.fn();
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { scheduled },
+		});
+
+		const request = new Request("https://example.com/_ploy/cron/trigger", {
+			method: "POST",
+			headers: { "X-Ploy-Cron-Trigger": "true" },
+		});
+		const response = await wrapper.fetch(request, {}, {});
+
+		expect(response.status).toBe(400);
+		expect(scheduled).not.toHaveBeenCalled();
+	});
+
+	it("reports scheduled handler failures as JSON errors", async () => {
+		const scheduled = vi.fn().mockRejectedValue(new Error("tick failed"));
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { scheduled },
+		});
+
+		const response = await wrapper.fetch(cronTriggerRequest(), {}, {});
+
+		expect(response.status).toBe(500);
+		const body = (await response.json()) as { success: boolean; error: string };
+		expect(body.success).toBe(false);
+		expect(body.error).toContain("tick failed");
+	});
+});

@@ -1,0 +1,396 @@
+import {
+	AI_RUNTIME_CODE,
+	CACHE_RUNTIME_CODE,
+	DB_RUNTIME_CODE,
+	FS_RUNTIME_CODE,
+	QUEUE_RUNTIME_CODE,
+	SANDBOX_RUNTIME_CODE,
+	STATE_RUNTIME_CODE,
+	TIMER_RUNTIME_CODE,
+	WORKFLOW_RUNTIME_CODE,
+} from "@meetploy/shared";
+
+import {
+	DEFAULT_RETRIES,
+	getWorkflowName,
+	getWorkflowRetries,
+	type PloyConfig,
+} from "./ploy-config.js";
+
+/**
+ * Virtual module specifier the wrapper imports the user's worker entry from.
+ * The host (esbuild for the emulator, Vite for the Vite integration) resolves
+ * it to the real entry point.
+ */
+export const PLOY_USER_WORKER_SPECIFIER = "__ploy_user_worker__";
+
+/**
+ * Virtual module specifier for the side-effecting env-injection module that
+ * sets `process.env.*` before the user worker module is evaluated.
+ */
+export const PLOY_ENV_INJECT_SPECIFIER = "__ploy_env_inject__";
+
+/**
+ * Map of virtual module specifier -> runtime code (TypeScript source) for each
+ * Ploy binding runtime. The host resolves these specifiers and serves the
+ * corresponding source so the generated wrapper can import the initializers.
+ *
+ * Shared by every worker host (emulator, Vite dev) so the injected runtime is
+ * identical regardless of how the worker is bundled.
+ */
+export const PLOY_RUNTIME_MODULES: Record<string, string> = {
+	__ploy_db_runtime__: DB_RUNTIME_CODE,
+	__ploy_queue_runtime__: QUEUE_RUNTIME_CODE,
+	__ploy_cache_runtime__: CACHE_RUNTIME_CODE,
+	__ploy_state_runtime__: STATE_RUNTIME_CODE,
+	__ploy_fs_runtime__: FS_RUNTIME_CODE,
+	__ploy_workflow_runtime__: WORKFLOW_RUNTIME_CODE,
+	__ploy_timer_runtime__: TIMER_RUNTIME_CODE,
+	__ploy_ai_runtime__: AI_RUNTIME_CODE,
+	__ploy_sandbox_runtime__: SANDBOX_RUNTIME_CODE,
+};
+
+/**
+ * Generates the body of the env-injection module: assigns the resolved env
+ * vars onto `process.env` so module-scope reads in the user worker see them.
+ * Returns an empty string when there are no env vars to inject.
+ */
+export function generateEnvInjectCode(
+	envVars?: Record<string, string>,
+): string {
+	const entries = Object.entries(envVars ?? {});
+	if (entries.length === 0) {
+		return "";
+	}
+	return `if (typeof process !== "undefined" && process.env) {\n${entries
+		.map(
+			([key, value]) =>
+				`  process.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
+		)
+		.join("\n")}\n}`;
+}
+
+/**
+ * Generates the wrapper module source that injects Ploy bindings into a user
+ * worker. The wrapper imports the binding runtimes and the user worker from
+ * virtual specifiers, builds `ployBindings` that talk to the mock/dev service
+ * over HTTP, and re-exports a `fetch`/`scheduled` handler that merges the
+ * bindings into `env` and delegates to the user worker. It also handles
+ * delivery of queue/workflow/cron/timer events via `X-Ploy-*` headers.
+ */
+export function generateWorkerWrapperCode(
+	config: PloyConfig,
+	mockServiceUrl: string,
+	envVars?: Record<string, string>,
+): string {
+	const imports: string[] = [];
+	const bindings: string[] = [];
+
+	if (config.db) {
+		imports.push('import { initializeDB } from "__ploy_db_runtime__";');
+		for (const [bindingName, dbName] of Object.entries(config.db)) {
+			bindings.push(
+				`  ${bindingName}: initializeDB("${dbName}", "${mockServiceUrl}/db"),`,
+			);
+		}
+	}
+
+	if (config.queue) {
+		imports.push('import { initializeQueue } from "__ploy_queue_runtime__";');
+		for (const [bindingName, queueName] of Object.entries(config.queue)) {
+			bindings.push(
+				`  ${bindingName}: initializeQueue("${queueName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.cache) {
+		imports.push('import { initializeCache } from "__ploy_cache_runtime__";');
+		for (const [bindingName, cacheName] of Object.entries(config.cache)) {
+			bindings.push(
+				`  ${bindingName}: initializeCache("${cacheName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.state) {
+		imports.push('import { initializeState } from "__ploy_state_runtime__";');
+		for (const [bindingName, stateName] of Object.entries(config.state)) {
+			bindings.push(
+				`  ${bindingName}: initializeState("${stateName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.fs) {
+		imports.push(
+			'import { initializeFileStorage } from "__ploy_fs_runtime__";',
+		);
+		for (const [bindingName, fsName] of Object.entries(config.fs)) {
+			bindings.push(
+				`  ${bindingName}: initializeFileStorage("${fsName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.workflow) {
+		imports.push(
+			'import { initializeWorkflow, createStepContext, executeWorkflow } from "__ploy_workflow_runtime__";',
+		);
+		for (const [bindingName, value] of Object.entries(config.workflow)) {
+			const workflowName = getWorkflowName(value);
+			bindings.push(
+				`  ${bindingName}: initializeWorkflow("${workflowName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.timer) {
+		imports.push('import { initializeTimer } from "__ploy_timer_runtime__";');
+		for (const [bindingName, timerName] of Object.entries(config.timer)) {
+			bindings.push(
+				`  ${bindingName}: initializeTimer("${timerName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.ai && envVars?.PLOY_AI_URL && envVars?.PLOY_AI_TOKEN) {
+		imports.push('import { initializeAI } from "__ploy_ai_runtime__";');
+		bindings.push(
+			`  AI: initializeAI(${JSON.stringify(envVars.PLOY_AI_URL)}, ${JSON.stringify(envVars.PLOY_AI_TOKEN)}),`,
+		);
+		bindings.push(`  PLOY_AI_URL: ${JSON.stringify(envVars.PLOY_AI_URL)},`);
+		bindings.push(`  PLOY_AI_TOKEN: ${JSON.stringify(envVars.PLOY_AI_TOKEN)},`);
+	}
+
+	if (config.sandbox) {
+		// env.<binding> is a namespace handle; env.<binding>.get(id) returns a
+		// client that fetches the mock server's Docker-backed sandbox endpoint.
+		imports.push(
+			'import { initializeSandbox } from "__ploy_sandbox_runtime__";',
+		);
+		const serviceUrl = JSON.stringify(`${mockServiceUrl}/sandbox/`);
+		for (const bindingName of Object.keys(config.sandbox)) {
+			bindings.push(
+				`  ${bindingName}: initializeSandbox(${JSON.stringify(bindingName)}, ${serviceUrl}, { organizationId: "dev", projectId: "dev" }),`,
+			);
+		}
+	}
+
+	// Build workflow retries lookup map
+	let workflowRetriesMap = "{}";
+	if (config.workflow) {
+		const retriesEntries: string[] = [];
+		for (const [, value] of Object.entries(config.workflow)) {
+			const workflowName = getWorkflowName(value);
+			const retries = getWorkflowRetries(value);
+			if (retries !== undefined) {
+				retriesEntries.push(`"${workflowName}": ${retries}`);
+			}
+		}
+		workflowRetriesMap = `{${retriesEntries.join(", ")}}`;
+	}
+
+	const workflowHandlerCode = config.workflow
+		? `
+  // Handle workflow execution requests
+	if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
+    const workflowName = request.headers.get("X-Ploy-Workflow-Name");
+    const executionId = request.headers.get("X-Ploy-Execution-Id");
+
+    if (workflowName && executionId && userWorker.workflows && userWorker.workflows[workflowName]) {
+      const input = await request.json();
+      const __workflowRetries = ${workflowRetriesMap};
+      const defaultRetries = __workflowRetries[workflowName] ?? ${DEFAULT_RETRIES};
+      const workflowEntry = userWorker.workflows[workflowName];
+      const workflowFn = workflowEntry?.handler;
+      const onErrorFn = typeof workflowEntry?.onError === "function"
+        ? workflowEntry.onError
+        : undefined;
+      if (typeof workflowFn !== "function") {
+        return new Response(JSON.stringify({ success: false, error: "Invalid workflow definition for: " + workflowName + ". Expected { handler: Function, onError?: Function }." }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      try {
+        await executeWorkflow(
+          executionId,
+          workflowFn,
+          input,
+          injectedEnv,
+          "${mockServiceUrl}",
+          defaultRetries,
+          onErrorFn
+        );
+        return new Response(JSON.stringify({ success: true }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (error) {
+        return new Response(JSON.stringify({ success: false, error: String(error) }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+  }`
+		: "";
+
+	const cronHandlerCode = config.cron
+		? `
+  // Handle cron trigger delivery
+  if (request.headers.get("X-Ploy-Cron-Trigger") === "true") {
+    const cronExpression = request.headers.get("X-Ploy-Cron-Expression");
+    const scheduledTime = parseInt(request.headers.get("X-Ploy-Cron-Scheduled-Time") || String(Date.now()), 10);
+
+    if (cronExpression && userWorker.scheduled) {
+      let noRetryFlag = false;
+      const event = {
+        cron: cronExpression,
+        scheduledTime,
+        noRetry() { noRetryFlag = true; }
+      };
+      try {
+        await userWorker.scheduled(event, injectedEnv, ctx);
+        return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (error) {
+        return new Response(JSON.stringify({ success: false, error: String(error) }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    return new Response(JSON.stringify({ success: false, error: "No scheduled handler defined" }), {
+      status: 404,
+      headers: { "Content-Type": "application/json" }
+    });
+  }`
+		: "";
+
+	const timerHandlerCode = config.timer
+		? `
+  // Handle timer fire delivery
+  if (request.headers.get("X-Ploy-Timer-Fire") === "true") {
+    const timerId = request.headers.get("X-Ploy-Timer-Id");
+    const timerName = request.headers.get("X-Ploy-Timer-Name");
+    const timerTime = request.headers.get("X-Ploy-Timer-Time");
+    if (timerId && userWorker.timer) {
+      const body = await request.json().catch(() => ({}));
+      try {
+        await userWorker.timer({
+          id: timerId,
+          scheduledTime: parseInt(timerTime || "0", 10),
+          payload: body.payload,
+          intervalMs: body.intervalMs
+        }, injectedEnv, ctx);
+        return new Response(JSON.stringify({ success: true }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (error) {
+        return new Response(JSON.stringify({ success: false, error: String(error) }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+  }`
+		: "";
+
+	const queueHandlerCode = config.queue
+		? `
+  // Handle queue message delivery
+  if (request.headers.get("X-Ploy-Queue-Delivery") === "true") {
+    const queueName = request.headers.get("X-Ploy-Queue-Name");
+    const messageId = request.headers.get("X-Ploy-Message-Id");
+    const deliveryId = request.headers.get("X-Ploy-Delivery-Id");
+    const attempt = parseInt(request.headers.get("X-Ploy-Message-Attempt") || "1", 10);
+
+    if (queueName && messageId && userWorker.message) {
+      const payload = await request.json();
+      try {
+        await userWorker.message({
+          id: messageId,
+          queueName,
+          payload,
+          attempt,
+          timestamp: Date.now()
+        }, injectedEnv, ctx);
+        return new Response(JSON.stringify({ success: true }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (error) {
+        return new Response(JSON.stringify({ success: false, error: String(error) }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+  }`
+		: "";
+
+	// Generate env.vars object from resolved env vars
+	const envVarsEntries =
+		envVars && Object.keys(envVars).length > 0
+			? Object.entries(envVars)
+					.map(
+						([key, value]) =>
+							`    ${JSON.stringify(key)}: ${JSON.stringify(value)}`,
+					)
+					.join(",\n")
+			: "";
+	const envVarsCode = envVarsEntries
+		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };`
+		: "";
+
+	// Import env-inject module before user code so that module-scope
+	// process.env.* reads see the injected values. ESM evaluates imports
+	// depth-first, so importing env-inject before the user module
+	// guarantees it runs first.
+	const envInjectImport = envVarsEntries
+		? `import "${PLOY_ENV_INJECT_SPECIFIER}";`
+		: "";
+
+	const runtimeImports = imports.join("\n");
+	const userImport = `import userWorker from "${PLOY_USER_WORKER_SPECIFIER}";`;
+
+	return `${runtimeImports}
+${envInjectImport}
+${userImport}
+
+const ployBindings = {
+${bindings.join("\n")}
+};
+
+export default {
+  async fetch(request, env, ctx) {
+    const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
+    ${cronHandlerCode}
+    ${timerHandlerCode}
+    ${workflowHandlerCode}
+    ${queueHandlerCode}
+
+    if (userWorker.fetch) {
+      // In the emulator, always present a loopback client IP so worker code
+      // that reads these headers behaves deterministically during testing.
+      const patchedHeaders = new Headers(request.headers);
+      patchedHeaders.set("x-real-ip", "127.0.0.1");
+      patchedHeaders.set("x-forwarded-for", "127.0.0.1");
+      const patchedRequest = new Request(request, { headers: patchedHeaders });
+      return userWorker.fetch(patchedRequest, injectedEnv, ctx);
+    }
+
+    return new Response("Worker has no fetch handler", { status: 500 });
+  },
+
+  async scheduled(event, env, ctx) {
+    if (userWorker.scheduled) {
+      const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
+      return userWorker.scheduled(event, injectedEnv, ctx);
+    }
+  }
+};
+`;
+}

@@ -4,6 +4,7 @@ import { Loader2, Rocket, GitCommit, GitBranch, Tag, Link } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { toast } from "@/components/ui/use-toast";
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -60,6 +61,7 @@ export function CreateDeploymentDialog({
 }: CreateDeploymentDialogProps) {
 	const [ref, setRef] = useState("");
 	const api = useApi();
+	const { capture } = useAnalytics();
 
 	const deployMutation = api.useMutation("post", "/projects/{id}/deploy");
 
@@ -88,6 +90,11 @@ export function CreateDeploymentDialog({
 			});
 
 			if (result.isNewDeployment) {
+				capture("deployment_triggered", {
+					project_id: projectId,
+					branch: ref.trim(),
+					source: "manual",
+				});
 				toast({
 					title: "Deployment created",
 					description: `Deploying commit ${result.deployment.commitSha.substring(0, 7)} from ${result.resolvedFrom.refType}`,

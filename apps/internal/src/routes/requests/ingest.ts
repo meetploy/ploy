@@ -74,10 +74,14 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 	try {
 		// Resolve deployment from URL
 		const host = new URL(payload.url).host;
-		const typedResolveDeployment = resolveDeployment as (
-			url: string,
-		) => Promise<{ deploymentId: string }>;
-		const { deploymentId } = await typedResolveDeployment(host);
+		const { deploymentId } = await resolveDeployment(host);
+
+		// A redirecting host serves no deployment, so there is nothing to
+		// attribute the request to. Publishing it would poison the batch insert
+		// because request_log.deployment_id is NOT NULL.
+		if (!deploymentId) {
+			return c.json({ success: true });
+		}
 
 		// Extract path from URL
 		const parsedUrl = new URL(payload.url);

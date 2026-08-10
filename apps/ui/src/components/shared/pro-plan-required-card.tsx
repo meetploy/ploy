@@ -27,10 +27,12 @@ export function ProPlanRequiredCard({
 			<AlertTitle>Pro Plan Required</AlertTitle>
 			<AlertDescription className="space-y-3">
 				<p>{description ?? defaultDescription}</p>
-				<Button asChild size="sm" variant="default">
-					<Link href={`/dashboard/${orgId}/settings/billing`}>
-						Upgrade to Pro
-					</Link>
+				<Button
+					size="sm"
+					variant="default"
+					render={<Link href={`/dashboard/${orgId}/settings/billing`} />}
+				>
+					Upgrade to Pro
 				</Button>
 			</AlertDescription>
 		</Alert>

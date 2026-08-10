@@ -82,9 +82,13 @@ my-worker/
 
 The `fetch` method receives a `Request` object with information about the incoming request:
 
+Ploy infers the full `fetch()` entrypoint signature automatically, so the docs
+omit explicit `Request`, `PloyEnv`, and `ExecutionContext` annotations on
+worker handlers.
+
 ```typescript title="src/index.ts"
 export default {
-	async fetch(request: Request): Promise<Response> {
+	async fetch(request) {
 		const url = new URL(request.url);
 		const path = url.pathname;
 
@@ -131,20 +135,52 @@ new Response("OK", {
 });
 ```
 
+## Background Tasks with `ctx.waitUntil()`
+
+Workers on Ploy support `ctx.waitUntil()` with the same execution model as
+Cloudflare Workers. Ploy uses `workerd`'s native execution context, so you can
+return a response immediately while background work continues until the promise
+settles.
+
+Use this for non-blocking work such as analytics, cache warming, or webhook
+delivery:
+
+```typescript title="src/index.ts"
+export default {
+	async fetch(request, _env, ctx) {
+		const url = new URL(request.url);
+
+		if (url.pathname === "/signup") {
+			ctx.waitUntil(
+				fetch("https://example.com/webhooks/signup", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						email: url.searchParams.get("email"),
+					}),
+				}),
+			);
+
+			return Response.json({ queued: true });
+		}
+
+		return new Response("ok");
+	},
+};
+```
+
+The client gets the response right away, but the promise passed to
+`ctx.waitUntil()` keeps running in the background.
+
 ## Environment Variables
 
 Workers can access environment variables for configuration:
 
 ```typescript title="src/index.ts"
-interface Env {
-	API_KEY: string;
-	DATABASE_URL: string;
-}
-
 export default {
 	async fetch(request, env) {
-		// Access environment variables
-		const apiKey = env.API_KEY;
+		// Access environment variables under env.vars
+		const apiKey = env.vars.API_KEY;
 
 		await fetch("https://api.example.com/data", {
 			headers: {
@@ -154,7 +190,7 @@ export default {
 
 		return new Response("OK");
 	},
-};
+} satisfies Ploy;
 ```
 
 <Callout type="info">
@@ -178,7 +214,7 @@ That means code like this generally ports directly:
 
 ```typescript title="src/index.ts"
 export default {
-	async fetch(_request: Request, env: PloyEnv): Promise<Response> {
+	async fetch(_request, env) {
 		await env.DB.exec(
 			"CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT)",
 		);
@@ -202,7 +238,7 @@ Create a simple router by parsing the URL pathname:
 
 ```typescript title="src/index.ts"
 export default {
-	async fetch(request: Request): Promise<Response> {
+	async fetch(request) {
 		const url = new URL(request.url);
 
 		// Health check endpoint
@@ -237,7 +273,7 @@ Access URL query parameters:
 
 ```typescript
 export default {
-	async fetch(request: Request): Promise<Response> {
+	async fetch(request) {
 		const url = new URL(request.url);
 
 		// Get query parameters
@@ -257,7 +293,7 @@ Handle different HTTP methods:
 
 ```typescript
 export default {
-	async fetch(request: Request): Promise<Response> {
+	async fetch(request) {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/api/data") {
@@ -292,7 +328,7 @@ Parse different request body types:
 
 ```typescript
 export default {
-	async fetch(request: Request): Promise<Response> {
+	async fetch(request) {
 		if (request.method !== "POST") {
 			return new Response("Method Not Allowed", { status: 405 });
 		}
@@ -329,7 +365,7 @@ Add error handling to your workers:
 
 ```typescript
 export default {
-	async fetch(request: Request): Promise<Response> {
+	async fetch(request) {
 		try {
 			const url = new URL(request.url);
 

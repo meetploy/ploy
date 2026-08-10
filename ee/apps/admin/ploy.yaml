@@ -1,0 +1,7 @@
+kind: nextjs
+build: pnpm -w exec turbo run build --filter admin
+env:
+  HOSTED: $HOSTED
+  UI_URL: $UI_URL
+  API_URL: $API_URL
+  API_BACKEND_URL: $API_BACKEND_URL

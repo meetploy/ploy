@@ -74,6 +74,16 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=ui... 
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=ui
 
+# Builder for Admin (enterprise edition)
+FROM base-builder AS admin-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+COPY --parents ee/apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=admin... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=admin
+
 # Builder for Builder
 FROM base-builder AS builder-builder
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -137,6 +147,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=broker
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=broker
 
+# Builder for Sandbox Control Plane
+FROM base-builder AS sandbox-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=sandbox... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=sandbox
+
 FROM debian:12-slim AS runtime
 
 # Install base runtime dependencies
@@ -193,6 +212,23 @@ ENV HOSTNAME="0.0.0.0"
 
 # Set working directory to where server.js is located in Docker build
 WORKDIR /app/apps/ui
+CMD ["node", "server.js"]
+
+# Admin runtime stage
+FROM runtime AS admin
+WORKDIR /app
+COPY --from=base-builder /app/.tool-versions ./
+
+# Copy the ENTIRE standalone output - this is self-contained
+COPY --from=admin-builder /app/ee/apps/admin/.next/standalone/ ./
+
+EXPOSE 80
+ENV PORT=80
+ENV NODE_ENV=production
+ENV HOSTNAME="0.0.0.0"
+
+# Set working directory to where server.js is located in Docker build
+WORKDIR /app/ee/apps/admin
 CMD ["node", "server.js"]
 
 # Builder preparation stage
@@ -261,7 +297,7 @@ COPY --from=handler-prep /app/handler-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 EXPOSE 8080
-CMD sh -c 'resolve() { u="${1#http://}"; u="${u#https://}"; h="${u%%:*}"; p="${u##*:}"; ip=$(getent ahostsv4 "$h" 2>/dev/null | head -n1 | awk "{print \$1}"); if [ -z "$ip" ]; then echo "ERROR: failed to resolve $h" >&2; exit 1; fi; echo "$ip:$p"; }; INTERNAL_ADDR=$(resolve "${INTERNAL_URL:-localhost:4003}") && S3_ADDR=$(resolve "${S3_URL:-localhost:9000}") && DB_ADDR=$(resolve "${DB_URL:-localhost:4004}") && PRIMARY_ADDR=$(resolve "${PRIMARY_HANDLER_URL:-localhost:8080}") && BROKER_ADDR=$(resolve "${BROKER_URL:-localhost:4005}") && echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY_ADDR broker=$BROKER_ADDR" && exec node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr "internal=$INTERNAL_ADDR" --external-addr "s3=$S3_ADDR" --external-addr "db=$DB_ADDR" --external-addr "primary=$PRIMARY_ADDR" --external-addr "broker=$BROKER_ADDR"'
+CMD sh -c 'resolve() { u="${1#http://}"; u="${u#https://}"; h="${u%%:*}"; p="${u##*:}"; ip=$(getent ahostsv4 "$h" 2>/dev/null | head -n1 | awk "{print \$1}"); if [ -z "$ip" ]; then echo "ERROR: failed to resolve $h" >&2; exit 1; fi; echo "$ip:$p"; }; INTERNAL_ADDR=$(resolve "${INTERNAL_URL:-localhost:4003}") && S3_ADDR=$(resolve "${S3_URL:-localhost:9000}") && DB_ADDR=$(resolve "${DB_URL:-localhost:4004}") && PRIMARY_ADDR=$(resolve "${PRIMARY_HANDLER_URL:-localhost:8080}") && BROKER_ADDR=$(resolve "${BROKER_URL:-localhost:4005}") && { SANDBOX_ADDR=$(resolve "${SANDBOX_URL:-localhost:4006}" 2>/dev/null) || SANDBOX_ADDR="127.0.0.1:4006"; } && echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY_ADDR broker=$BROKER_ADDR sandbox=$SANDBOX_ADDR" && exec node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr "internal=$INTERNAL_ADDR" --external-addr "s3=$S3_ADDR" --external-addr "db=$DB_ADDR" --external-addr "primary=$PRIMARY_ADDR" --external-addr "broker=$BROKER_ADDR" --external-addr "sandbox=$SANDBOX_ADDR"'
 
 # Internal preparation stage
 FROM internal-builder AS internal-prep
@@ -317,6 +353,32 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=broker
 FROM runtime AS broker
 WORKDIR /app
 COPY --from=broker-prep /app/broker-dist ./
+COPY --from=base-builder /app/.tool-versions ./
+EXPOSE 80
+ENV PORT=80
+ENV NODE_ENV=production
+ENV TELEMETRY_ACTIVE=true
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
+
+# Sandbox Control Plane preparation stage
+FROM sandbox-builder AS sandbox-prep
+WORKDIR /app
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=sandbox --prod deploy --legacy /app/sandbox-dist
+
+# Sandbox Control Plane runtime stage
+FROM runtime AS sandbox
+# The sandbox shells out to the docker CLI against the host's mounted
+# /var/run/docker.sock, so it needs the docker *client* binary (not the daemon).
+# wget is also kept so the compose healthcheck (wget --spider) works.
+RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certificates && \
+    ARCH=$(uname -m) && \
+    wget -q https://download.docker.com/linux/static/stable/${ARCH}/docker-27.5.1.tgz -O /tmp/docker.tgz && \
+    tar -xzf /tmp/docker.tgz -C /tmp docker/docker && \
+    mv /tmp/docker/docker /usr/local/bin/docker && \
+    rm -rf /tmp/docker /tmp/docker.tgz && \
+    rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=sandbox-prep /app/sandbox-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 EXPOSE 80
 ENV PORT=80

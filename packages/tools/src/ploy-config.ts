@@ -9,6 +9,8 @@ import { promisify } from "node:util";
 
 import { parse as parseYaml } from "yaml";
 
+import { parseCronExpression } from "@meetploy/shared";
+
 const readFileAsync = promisify(readFile);
 
 export type PloyConfigKind = "nextjs" | "static" | "dynamic" | "worker";
@@ -103,11 +105,16 @@ export interface PloyAssetsConfig {
 	binding?: string;
 	not_found_handling?: AssetNotFoundHandling;
 	run_worker_first?: boolean | string[];
-}
-
-export interface WranglerAssetsConfig extends PloyAssetsConfig {
+	/**
+	 * Directory of static assets to upload alongside the worker, relative to
+	 * the project directory. Used by dynamic (simple worker) builds where no
+	 * framework emits an asset directory automatically — e.g. a react-router
+	 * worker whose client bundle lands in `build/client`.
+	 */
 	directory?: string;
 }
+
+export type WranglerAssetsConfig = PloyAssetsConfig;
 
 export interface WranglerD1DatabaseConfig {
 	binding: string;
@@ -127,21 +134,35 @@ export interface WranglerConfig {
 	[key: string]: unknown;
 }
 
+export interface PloyDevOptions {
+	port?: number;
+	host?: string;
+}
+
 export interface PloyConfig {
 	kind?: PloyConfigKind;
+	name?: string;
 	build?: string;
 	out?: string;
 	main?: string;
 	base?: string;
-	monorepo?: boolean;
+	dev?: PloyDevOptions;
 	ai?: boolean;
 	agentSDK?: boolean;
+	// Skew protection pins a client's framework-managed requests to the exact
+	// deployment that served its initial page load. Enabled by default; set to
+	// false to opt out.
+	skew_protection?: boolean;
 	log_level?: PloyLogLevel;
 	env?: Record<string, string>;
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
+	cache?: Record<string, string>;
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
+	// Sandbox namespace bindings: bindingName -> container image (image is
+	// reserved for future use; the control plane currently uses its default).
+	sandbox?: Record<string, string>;
 	workflow?: Record<string, WorkflowBindingValue>;
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
@@ -431,10 +452,10 @@ function validateBindings(
 	}
 }
 
-// Basic cron expression regex: 5 fields (minute hour day-of-month month day-of-week).
-// Supports numbers, wildcards (*), ranges (1-5), steps (star/5), and lists (1,3,5).
-const CRON_EXPRESSION_REGEX =
-	/^(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)$/;
+// Basic cron expression regex: 5 fields (minute hour day-of-month month
+// day-of-week) or 6 fields (leading seconds field for sub-minute schedules).
+// Supports numbers, wildcards (*), ranges (1-5), steps (*/5, 1-30/5), and lists (1,3,5).
+const CRON_EXPRESSION_REGEX = /^([*0-9,\-/]+)(\s+[*0-9,\-/]+){4,5}$/;
 
 /**
  * Validates cron bindings in the config.
@@ -463,10 +484,23 @@ function validateCronBindings(
 			);
 		}
 
-		if (!CRON_EXPRESSION_REGEX.test(cronExpression.trim())) {
+		const trimmedExpression = cronExpression.trim();
+		if (!CRON_EXPRESSION_REGEX.test(trimmedExpression)) {
 			throw new Error(
 				`Invalid cron expression '${cronExpression}' for binding '${bindingName}' in ${configFile}. ` +
-					`Must be a valid cron expression with 5 fields (e.g., "0 * * * *", "*/5 * * * *")`,
+					`Must be a valid cron expression with 5 fields (e.g., "0 * * * *", "*/5 * * * *") ` +
+					`or 6 fields with a leading seconds field (e.g., "*/5 * * * * *")`,
+			);
+		}
+
+		// Fully parse to catch out-of-range values, bad steps, and ranges that
+		// the coarse regex above would otherwise allow through.
+		try {
+			parseCronExpression(trimmedExpression);
+		} catch (err) {
+			throw new Error(
+				`Invalid cron expression '${cronExpression}' for binding '${bindingName}' in ${configFile}. ` +
+					(err instanceof Error ? err.message : String(err)),
 			);
 		}
 	}
@@ -678,8 +712,10 @@ export function validatePloyConfig(
 	// Validate binding configurations
 	validateBindings(config.db, "db", configFile);
 	validateBindings(config.queue, "queue", configFile);
+	validateBindings(config.cache, "cache", configFile);
 	validateBindings(config.state, "state", configFile);
 	validateBindings(config.fs, "fs", configFile);
+	validateBindings(config.sandbox, "sandbox", configFile);
 	validateWorkflowBindings(config.workflow, configFile);
 	validateCronBindings(config.cron, configFile);
 	validateBindings(config.timer, "timer", configFile);
@@ -693,8 +729,56 @@ export function validatePloyConfig(
 		throw new Error(`'agentSDK' in ${configFile} must be a boolean`);
 	}
 
-	if (config.monorepo !== undefined && typeof config.monorepo !== "boolean") {
-		throw new Error(`'monorepo' in ${configFile} must be a boolean`);
+	if (
+		config.skew_protection !== undefined &&
+		typeof config.skew_protection !== "boolean"
+	) {
+		throw new Error(`'skew_protection' in ${configFile} must be a boolean`);
+	}
+
+	if ("monorepo" in (config as Record<string, unknown>)) {
+		throw new Error(
+			`'monorepo' in ${configFile} is no longer supported. ` +
+				`Ploy auto-detects monorepos from the presence of multiple ploy.yaml files. ` +
+				`Remove this field. See https://docs.meetploy.com/configuration#monorepos.`,
+		);
+	}
+
+	if (config.name !== undefined) {
+		if (typeof config.name !== "string") {
+			throw new Error(`'name' in ${configFile} must be a string`);
+		}
+		if (!/^[a-z0-9][a-z0-9-]*$/.test(config.name)) {
+			throw new Error(
+				`Invalid project name '${config.name}' in ${configFile}. ` +
+					`Project names must contain only lowercase letters, digits, and hyphens (e.g., 'api', 'web-app').`,
+			);
+		}
+	}
+
+	if (config.dev !== undefined) {
+		if (
+			typeof config.dev !== "object" ||
+			config.dev === null ||
+			Array.isArray(config.dev)
+		) {
+			throw new Error(`'dev' in ${configFile} must be an object`);
+		}
+		if (config.dev.port !== undefined) {
+			if (
+				typeof config.dev.port !== "number" ||
+				!Number.isInteger(config.dev.port) ||
+				config.dev.port < 1 ||
+				config.dev.port > 65535
+			) {
+				throw new Error(
+					`'dev.port' in ${configFile} must be an integer between 1 and 65535`,
+				);
+			}
+		}
+		if (config.dev.host !== undefined && typeof config.dev.host !== "string") {
+			throw new Error(`'dev.host' in ${configFile} must be a string`);
+		}
 	}
 
 	// Validate log_level
@@ -794,6 +878,17 @@ export function validatePloyConfig(
 					`'assets.run_worker_first' in ${configFile} must be a boolean or an array of strings`,
 				);
 			}
+		}
+
+		if (config.assets.directory !== undefined) {
+			validatedConfig.assets = {
+				...config.assets,
+				directory: validateRelativePath(
+					config.assets.directory,
+					"assets.directory",
+					configFile,
+				),
+			};
 		}
 	}
 
@@ -916,8 +1011,10 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.env ??
 		config.db ??
 		config.queue ??
+		config.cache ??
 		config.state ??
 		config.fs ??
+		config.sandbox ??
 		config.workflow ??
 		config.cron ??
 		config.timer ??

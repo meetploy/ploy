@@ -169,10 +169,14 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 	try {
 		// Resolve deployment from URL
 		const host = new URL(url).hostname;
-		const typedResolveDeployment = resolveDeployment as (
-			url: string,
-		) => Promise<{ deploymentId: string }>;
-		const { deploymentId } = await typedResolveDeployment(host);
+		const { deploymentId } = await resolveDeployment(host);
+
+		// A redirecting host serves no deployment, so there is nothing to
+		// attribute the logs to. Publishing them would poison the batch insert
+		// because live_log.deployment_id is NOT NULL.
+		if (!deploymentId) {
+			return c.json({ success: true });
+		}
 
 		// Extract user-agent from request headers
 		const userAgent =

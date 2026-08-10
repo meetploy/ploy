@@ -11,8 +11,8 @@ CYAN='\033[0;36m'
 NC='\033[0m' # No Color
 
 # Configuration
-REPO_URL="https://github.com/polarlightsllc/ploy"
-RAW_BASE_URL="https://raw.githubusercontent.com/polarlightsllc/ploy/main"
+REPO_URL="https://github.com/meetploy/ploy"
+RAW_BASE_URL="https://raw.githubusercontent.com/meetploy/ploy/main"
 INSTALL_DIR="${INSTALL_DIR:-/opt/ploy}"
 
 # Function to print colored output

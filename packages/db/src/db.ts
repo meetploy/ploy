@@ -1,7 +1,8 @@
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
-import { logger } from "@meetploy/logger";
+import { createThrottledErrorLogger, logger } from "@meetploy/logger";
 
 import { relations } from "./relations.js";
 
@@ -23,9 +24,14 @@ export const pool = new Pool({
 	allowExitOnIdle: false, // Prevent process exit when connections are idle
 });
 
-// Log pool errors to help diagnose connection issues
+// Log pool errors to help diagnose connection issues. An unreachable database
+// emits one of these per pooled client, repeatedly, for as long as the outage
+// lasts, so the stream is throttled: the first error and a heartbeat every few
+// minutes stay at `error`, the rest are demoted to `warn`.
+const poolErrorLogger = createThrottledErrorLogger(logger);
+
 pool.on("error", (err) => {
-	logger.error("Unexpected database pool error", err);
+	poolErrorLogger.fail("Unexpected database pool error", { err });
 });
 
 // Log when pool connects (trace level to avoid noise in production)
@@ -43,6 +49,30 @@ export const db = drizzle({
 	casing: "snake_case",
 	relations,
 });
+
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Run a write inside a transaction with a bounded per-statement timeout.
+ *
+ * The pool has a global 60s statement_timeout, which is far too long for
+ * high-frequency batch processors: a single slow or lock-contended query would
+ * pin one of the few pooled connections for up to a minute and starve the rest
+ * of the process. Scoping a short timeout here makes such a query fail fast and
+ * release its connection immediately, so the work is retried later instead of
+ * cascading into a process-wide slowdown.
+ */
+export async function withStatementTimeout<T>(
+	timeoutMs: number,
+	fn: (tx: DbTransaction) => Promise<T>,
+): Promise<T> {
+	return await db.transaction(async (tx) => {
+		await tx.execute(
+			sql.raw(`SET LOCAL statement_timeout = ${String(Math.floor(timeoutMs))}`),
+		);
+		return await fn(tx);
+	});
+}
 
 export async function closeDatabase(): Promise<void> {
 	try {

@@ -160,14 +160,27 @@ export {
 	NavigationMenuTrigger,
 	NavigationMenuLink,
 	NavigationMenuIndicator,
-	NavigationMenuViewport,
+	NavigationMenuPositioner,
 	navigationMenuTriggerStyle,
 } from "./components/ui/navigation-menu";
+
+// Popover
+export {
+	Popover,
+	PopoverTrigger,
+	PopoverContent,
+	PopoverHeader,
+	PopoverTitle,
+	PopoverDescription,
+} from "./components/ui/popover";
+
+// Spinner
+export { Spinner } from "./components/ui/spinner";
 
 // Avatar
 export { Avatar, AvatarImage, AvatarFallback } from "./components/ui/avatar";
 
-// Dropdown Menu (Radix-based)
+// Dropdown Menu
 export {
 	DropdownMenu,
 	DropdownMenuTrigger,
@@ -221,6 +234,8 @@ export type {
 	HttpLogData,
 	SummaryField,
 } from "./components/logs-viewer";
+
+export { prettyPrintEmbeddedJson } from "./components/json-aware-text";
 
 // Utils
 export { cn, formatLogTime, formatDuration } from "./lib/utils";

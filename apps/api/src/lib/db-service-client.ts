@@ -8,7 +8,7 @@ const MAX_QUERY_PREVIEW_LENGTH = 200;
 interface DbServicePayload {
 	databaseId: string;
 	organizationId?: string;
-	method: "prepare" | "exec" | "dump" | "batch";
+	method: "prepare" | "multi" | "exec" | "dump" | "batch";
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;
@@ -146,6 +146,55 @@ function formatAttemptSummary(attempts: DbServiceAttemptError[]): string {
 				.join(" "),
 		)
 		.join("; ");
+}
+
+export async function fetchOldestRestorePoint(
+	options: Pick<HttpClientOptions, "timeout"> = {},
+): Promise<string | null> {
+	const dbServiceBaseUrls = getDbServiceBaseUrls();
+	const attempts: DbServiceAttemptError[] = [];
+	let lastError: unknown;
+
+	for (const baseUrl of dbServiceBaseUrls) {
+		const requestUrl = `${baseUrl.replace(/\/$/, "")}/backup/oldest-restore-point`;
+
+		try {
+			const response = await httpClient(requestUrl, {
+				method: "GET",
+				timeout: options.timeout,
+			});
+
+			if (!response.ok) {
+				attempts.push({
+					url: requestUrl,
+					message: `HTTP ${String(response.status)}`,
+				});
+				continue;
+			}
+
+			const payload = (await response.json()) as {
+				oldestRestorePoint?: string | null;
+			};
+			return payload.oldestRestorePoint ?? null;
+		} catch (error) {
+			lastError = error;
+			const details = getDbTransportErrorDetails(error);
+			attempts.push({
+				url: requestUrl,
+				message: details.message,
+				cause: details.cause,
+				code: details.code,
+			});
+		}
+	}
+
+	logger.warn("Failed to fetch oldest restore point from DB service", {
+		configuredDbUrl: process.env.DB_URL ?? null,
+		attempts,
+		error: lastError instanceof Error ? lastError.message : undefined,
+	});
+
+	return null;
 }
 
 export async function postToDbService(

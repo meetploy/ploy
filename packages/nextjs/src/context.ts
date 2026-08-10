@@ -6,13 +6,58 @@
  * getCloudflareContext().
  */
 
-import type { PloyContext, GetPloyContextOptions } from "./types.js";
+import type {
+	PloyContext,
+	GetPloyContextOptions,
+	PloyExecutionContext,
+} from "./types.js";
 
 /**
  * Symbol for global context storage.
  * This allows cross-module access to the context without direct imports.
  */
 const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
+const NEXT_REQUEST_CONTEXT_SYMBOL = Symbol.for("@next/request-context");
+
+function getNextRequestContext(): PloyExecutionContext | undefined {
+	const requestContext = (
+		globalThis as unknown as Record<
+			symbol,
+			| {
+					get?: () => { waitUntil?: (promise: Promise<unknown>) => void };
+			  }
+			| undefined
+		>
+	)[NEXT_REQUEST_CONTEXT_SYMBOL];
+
+	const waitUntil = requestContext?.get?.()?.waitUntil;
+	if (typeof waitUntil !== "function") {
+		return undefined;
+	}
+
+	return {
+		waitUntil: (promise: Promise<unknown>) => {
+			waitUntil(promise);
+		},
+		passThroughOnException: () => {},
+	};
+}
+
+function withRequestContextCtx(context: PloyContext): PloyContext {
+	if (context.ctx) {
+		return context;
+	}
+
+	const requestContext = getNextRequestContext();
+	if (!requestContext) {
+		return context;
+	}
+
+	return {
+		...context,
+		ctx: requestContext,
+	};
+}
 
 /**
  * Get the current Ploy context.
@@ -63,7 +108,8 @@ export function getPloyContext(
 		globalThis as unknown as Record<symbol, PloyContext | undefined>
 	)[PLOY_CONTEXT_SYMBOL];
 	if (alsContext) {
-		return options?.async ? Promise.resolve(alsContext) : alsContext;
+		const context = withRequestContextCtx(alsContext);
+		return options?.async ? Promise.resolve(context) : context;
 	}
 
 	// Fallback to dev context (set by initPloyForDev)
@@ -71,7 +117,8 @@ export function getPloyContext(
 		globalThis as unknown as Record<string, PloyContext | undefined>
 	).__PLOY_DEV_CONTEXT__;
 	if (devContext) {
-		return options?.async ? Promise.resolve(devContext) : devContext;
+		const context = withRequestContextCtx(devContext);
+		return options?.async ? Promise.resolve(context) : context;
 	}
 
 	// If async mode, return empty context (for SSG where bindings aren't available)

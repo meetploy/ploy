@@ -30,7 +30,13 @@ export default defineConfig({
 			formats: ["es"],
 		},
 		rollupOptions: {
-			external: ["react", "react-dom", "react/jsx-runtime", "lucide-react"],
+			external: [
+				"react",
+				"react-dom",
+				"react/jsx-runtime",
+				"lucide-react",
+				/^@base-ui\/react/,
+			],
 			output: {
 				preserveModules: false,
 				banner: '"use client";',

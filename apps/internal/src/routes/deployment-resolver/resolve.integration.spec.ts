@@ -1,0 +1,223 @@
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { db, DeploymentStatus, eq, ProjectKind, tables } from "@meetploy/db";
+
+import { resolveRoutes } from "./resolve.js";
+
+// Integration test: exercises the /deployment-resolver/resolve route and the
+// real skew-protection query path against Postgres (no mocks). Complements the
+// mocked unit spec in services/deployment-resolver.spec.ts.
+
+const app = new OpenAPIHono();
+app.route("/deployment-resolver", resolveRoutes);
+
+const ORG_ID = "skew-int-org";
+const PROJECT_ID = "skew-int-project";
+const OTHER_PROJECT_ID = "skew-int-other-project";
+const OPTOUT_PROJECT_ID = "skew-int-optout-project";
+
+const BASE_URL = "skew-int-primary";
+const OTHER_BASE_URL = "skew-int-other";
+const OPTOUT_BASE_URL = "skew-int-optout";
+const HOST = `${BASE_URL}.ploy.localtest.me`;
+const OPTOUT_HOST = `${OPTOUT_BASE_URL}.ploy.localtest.me`;
+
+const LATEST_ID = "skew-int-latest";
+const VALID_OLD_ID = "skew-int-valid-old";
+const EXPIRED_ID = "skew-int-expired";
+const DISABLED_ID = "skew-int-disabled";
+const PENDING_ID = "skew-int-pending";
+const FEATURE_ID = "skew-int-feature";
+const SHA_ID = "skew-int-sha-dep";
+// A SHA/commit URL: host without the platform suffix, containing `--`.
+const SHA_URL = "skew-int-sha--c0mmit1";
+const SHA_HOST = `${SHA_URL}.ploy.localtest.me`;
+const OTHER_PROJECT_DEP_ID = "skew-int-other-dep";
+const OPTOUT_LATEST_ID = "skew-int-optout-latest";
+const OPTOUT_PINNABLE_ID = "skew-int-optout-pinnable";
+
+function deploymentRow(overrides: {
+	id: string;
+	projectId?: string;
+	status?: DeploymentStatus;
+	skewProtection?: boolean;
+	createdAt?: Date;
+	sanitizedBranch?: string;
+	url?: string;
+}) {
+	const branch = overrides.sanitizedBranch ?? "main";
+	return {
+		projectId: PROJECT_ID,
+		commitSha: `${overrides.id}-sha`,
+		branch,
+		sanitizedBranch: branch,
+		url: `skew-int--${overrides.id}.ploy.localtest.me`,
+		status: DeploymentStatus.SUCCESS,
+		...overrides,
+	};
+}
+
+async function resolveHost(host: string, pin?: string): Promise<Response> {
+	const query = pin
+		? `?url=${encodeURIComponent(host)}&pin=${encodeURIComponent(pin)}`
+		: `?url=${encodeURIComponent(host)}`;
+	return await app.request(`/deployment-resolver/resolve${query}`);
+}
+
+const resolve = (pin?: string) => resolveHost(HOST, pin);
+
+describe("deployment-resolver /resolve — skew protection (integration)", () => {
+	beforeAll(async () => {
+		// Bypass the resolver's SWR/target caches so every call reads fresh.
+		vi.stubEnv("E2E_TEST", "true");
+
+		await db
+			.insert(tables.organization)
+			.values({ id: ORG_ID, name: "Skew Integration Org" })
+			.onConflictDoNothing();
+
+		await db
+			.insert(tables.project)
+			.values([
+				{
+					id: PROJECT_ID,
+					organizationId: ORG_ID,
+					name: "Skew Integration Project",
+					kind: ProjectKind.DYNAMIC,
+					deploymentUrl: BASE_URL,
+					latestDeploymentId: LATEST_ID,
+				},
+				{
+					id: OTHER_PROJECT_ID,
+					organizationId: ORG_ID,
+					name: "Skew Integration Other Project",
+					kind: ProjectKind.DYNAMIC,
+					deploymentUrl: OTHER_BASE_URL,
+					latestDeploymentId: OTHER_PROJECT_DEP_ID,
+				},
+				{
+					id: OPTOUT_PROJECT_ID,
+					organizationId: ORG_ID,
+					name: "Skew Integration Opt-out Project",
+					kind: ProjectKind.DYNAMIC,
+					deploymentUrl: OPTOUT_BASE_URL,
+					latestDeploymentId: OPTOUT_LATEST_ID,
+				},
+			])
+			.onConflictDoNothing();
+
+		const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+		const twentyFiveHoursAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
+
+		await db
+			.insert(tables.deployment)
+			.values([
+				deploymentRow({ id: LATEST_ID }),
+				deploymentRow({ id: VALID_OLD_ID, createdAt: oneHourAgo }),
+				deploymentRow({ id: EXPIRED_ID, createdAt: twentyFiveHoursAgo }),
+				deploymentRow({ id: DISABLED_ID, skewProtection: false }),
+				deploymentRow({ id: PENDING_ID, status: DeploymentStatus.PENDING }),
+				deploymentRow({ id: FEATURE_ID, sanitizedBranch: "feature" }),
+				// Resolved via its exact SHA/commit URL (immutable).
+				deploymentRow({ id: SHA_ID, createdAt: oneHourAgo, url: SHA_URL }),
+				deploymentRow({
+					id: OTHER_PROJECT_DEP_ID,
+					projectId: OTHER_PROJECT_ID,
+				}),
+				// Opt-out project: latest deployment has skew protection disabled.
+				deploymentRow({
+					id: OPTOUT_LATEST_ID,
+					projectId: OPTOUT_PROJECT_ID,
+					skewProtection: false,
+				}),
+				deploymentRow({
+					id: OPTOUT_PINNABLE_ID,
+					projectId: OPTOUT_PROJECT_ID,
+					createdAt: oneHourAgo,
+				}),
+			])
+			.onConflictDoNothing();
+	});
+
+	afterAll(async () => {
+		for (const projectId of [PROJECT_ID, OTHER_PROJECT_ID, OPTOUT_PROJECT_ID]) {
+			await db
+				.delete(tables.deployment)
+				.where(eq(tables.deployment.projectId, projectId));
+			await db.delete(tables.project).where(eq(tables.project.id, projectId));
+		}
+		await db
+			.delete(tables.organization)
+			.where(eq(tables.organization.id, ORG_ID));
+		vi.unstubAllEnvs();
+	});
+
+	it("resolves to the latest deployment without a pin", async () => {
+		const res = await resolve();
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { deploymentId: string };
+		expect(body.deploymentId).toBe(LATEST_ID);
+	});
+
+	it("resolves to a valid recent pinned deployment", async () => {
+		const res = await resolve(VALID_OLD_ID);
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { deploymentId: string };
+		expect(body.deploymentId).toBe(VALID_OLD_ID);
+	});
+
+	it("is a no-op when the pin equals the latest deployment", async () => {
+		const res = await resolve(LATEST_ID);
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { deploymentId: string };
+		expect(body.deploymentId).toBe(LATEST_ID);
+	});
+
+	it("returns 404 for an unknown pin", async () => {
+		const res = await resolve("does-not-exist");
+		expect(res.status).toBe(404);
+	});
+
+	it("returns 404 when pinning a deployment from another project", async () => {
+		const res = await resolve(OTHER_PROJECT_DEP_ID);
+		expect(res.status).toBe(404);
+	});
+
+	it("returns 404 when pinning a deployment from another branch", async () => {
+		// The production host resolves to the default (main) branch; a pin to a
+		// preview-branch build must not be served under it.
+		const res = await resolve(FEATURE_ID);
+		expect(res.status).toBe(404);
+	});
+
+	it("returns 404 when the pinned deployment has skew protection disabled", async () => {
+		const res = await resolve(DISABLED_ID);
+		expect(res.status).toBe(404);
+	});
+
+	it("returns 404 when the pinned deployment is not successful", async () => {
+		const res = await resolve(PENDING_ID);
+		expect(res.status).toBe(404);
+	});
+
+	it("returns 404 when the pinned deployment is older than the max age", async () => {
+		const res = await resolve(EXPIRED_ID);
+		expect(res.status).toBe(404);
+	});
+
+	it("ignores the pin when the resolved deployment opted out of skew protection", async () => {
+		const res = await resolveHost(OPTOUT_HOST, OPTOUT_PINNABLE_ID);
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { deploymentId: string };
+		expect(body.deploymentId).toBe(OPTOUT_LATEST_ID);
+	});
+
+	it("ignores the pin on an immutable SHA/commit URL", async () => {
+		// The SHA URL already pins its exact deployment; a pin must not override it.
+		const res = await resolveHost(SHA_HOST, VALID_OLD_ID);
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { deploymentId: string };
+		expect(body.deploymentId).toBe(SHA_ID);
+	});
+});
