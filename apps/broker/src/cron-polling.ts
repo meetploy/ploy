@@ -1,6 +1,6 @@
-import { and, eq, isNull, lt, or } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 
-import { db, tables } from "@meetploy/db";
+import { db } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	mostRecentTick,
@@ -34,6 +34,15 @@ async function pollCronBindings(): Promise<void> {
 	const now = new Date();
 
 	const bindings = await db.query.projectCronBinding.findMany({});
+
+	// Ticks that are due this cycle, claimed together below. Claiming them one
+	// statement at a time meant one transaction — and so one WAL flush — per
+	// binding per second, which dominated the poller's cost.
+	const due: {
+		binding: (typeof bindings)[number];
+		tick: Date;
+		tickSecond: number;
+	}[] = [];
 
 	for (const binding of bindings) {
 		if (isShuttingDown) {
@@ -74,24 +83,39 @@ async function pollCronBindings(): Promise<void> {
 			continue;
 		}
 
-		// Atomically claim this tick to prevent duplicate triggers across
-		// multiple broker instances or polling cycles. Only the poll whose
-		// UPDATE advances lastTriggeredTick past a not-yet-fired value wins.
-		const claimed = await db
-			.update(tables.projectCronBinding)
-			.set({ lastTriggeredTick: tickSecond })
-			.where(
-				and(
-					eq(tables.projectCronBinding.id, binding.id),
-					or(
-						isNull(tables.projectCronBinding.lastTriggeredTick),
-						lt(tables.projectCronBinding.lastTriggeredTick, tickSecond),
-					),
-				),
-			)
-			.returning();
+		due.push({ binding, tick, tickSecond });
+	}
 
-		if (claimed.length === 0) {
+	if (due.length === 0) {
+		return;
+	}
+
+	// Atomically claim every due tick in one statement, to prevent duplicate
+	// triggers across broker instances and polling cycles. Only the rows whose
+	// lastTriggeredTick is actually advanced come back, and only those fire.
+	const values = sql.join(
+		due.map(
+			({ binding, tickSecond }) =>
+				sql`(${binding.id}::text, ${tickSecond}::bigint)`,
+		),
+		sql`, `,
+	);
+
+	const claimed = await db.execute(sql`
+		update project_cron_binding as pcb
+		set last_triggered_tick = v.tick, updated_at = now()
+		from (values ${values}) as v(id, tick)
+		where pcb.id = v.id
+			and (pcb.last_triggered_tick is null or pcb.last_triggered_tick < v.tick)
+		returning pcb.id
+	`);
+
+	const claimedIds = new Set(
+		(claimed.rows as unknown as { id: string }[]).map((row) => row.id),
+	);
+
+	for (const { binding, tick } of due) {
+		if (!claimedIds.has(binding.id)) {
 			continue;
 		}
 

@@ -294,6 +294,10 @@ export const lock = pgTable("lock", {
 		.defaultNow()
 		.$onUpdate(() => new Date()),
 	key: text().notNull().unique(),
+	// Fencing token identifying the holder. Release and heartbeat both match on
+	// it, so a holder whose lock has already expired and been taken over cannot
+	// delete the new holder's row.
+	owner: text(),
 });
 
 export const user = pgTable("user", {
@@ -385,20 +389,31 @@ export const oauthAuthorizationCode = pgTable(
 	],
 );
 
-export const organization = pgTable("organization", {
-	id: cText().primaryKey().notNull().$defaultFn(shortid),
-	createdAt: timestamp().notNull().defaultNow(),
-	updatedAt: timestamp()
-		.notNull()
-		.defaultNow()
-		.$onUpdate(() => new Date()),
-	name: text().notNull(),
-	status: organizationStatusEnum().notNull().default(OrganizationStatus.ACTIVE),
-	plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
-	credits: text().notNull().default("0"),
-	// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
-	assignedNameservers: text().array(),
-});
+export const organization = pgTable(
+	"organization",
+	{
+		id: cText().primaryKey().notNull().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		status: organizationStatusEnum()
+			.notNull()
+			.default(OrganizationStatus.ACTIVE),
+		plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
+		credits: text().notNull().default("0"),
+		// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
+		assignedNameservers: text().array(),
+	},
+	(table) => [
+		// The builder scans for soft-deleted organizations once a second, and log
+		// retention groups organizations by plan hourly.
+		index("organization_status_idx").on(table.status),
+		index("organization_plan_idx").on(table.plan),
+	],
+);
 
 export const userOrganization = pgTable(
 	"user_organization",
@@ -469,6 +484,8 @@ export const project = pgTable(
 		index("project_repository_id_idx").on(table.repositoryId),
 		index("project_deployment_url_idx").on(table.deploymentUrl),
 		index("project_latest_deployment_id_idx").on(table.latestDeploymentId),
+		// The builder scans for soft-deleted projects once a second.
+		index("project_status_idx").on(table.status),
 	],
 );
 
@@ -783,7 +800,13 @@ export const liveLog = pgTable(
 		message: jsonb().notNull(),
 		metadata: jsonb(),
 		timestamp: timestamp().notNull().defaultNow(),
+		// Ingest watermark: set by the queue processor when the row lands in
+		// Postgres. Insert-ordered, unlike `timestamp`/`createdAt`, which are
+		// client-supplied and can arrive late.
 		processedAt: timestamp(),
+		// Billing watermark. Kept separate from `processedAt` so that "ingested"
+		// and "billed" cannot be confused for one another.
+		billedAt: timestamp(),
 		price: text(),
 		traceId: text(),
 	},
@@ -795,6 +818,7 @@ export const liveLog = pgTable(
 		index("live_log_created_at_idx").on(table.createdAt),
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
+		index("live_log_billed_at_idx").on(table.billedAt),
 		index("live_log_kind_idx").on(table.kind),
 		index("live_log_trace_id_idx").on(table.traceId),
 	],
@@ -817,13 +841,24 @@ export const requestLog = pgTable(
 		cpuTime: real(),
 		outcome: text(),
 		timestamp: timestamp().notNull().defaultNow(),
+		// Ingest watermark: set by the queue processor when the row lands in
+		// Postgres. Insert-ordered, unlike `timestamp`/`createdAt`, which are
+		// client-supplied and can arrive late. The analytics aggregator uses this
+		// to find rows it has not seen yet.
 		processedAt: timestamp(),
+		// Billing watermark. Kept separate from `processedAt` so that "ingested"
+		// and "billed" cannot be confused for one another.
+		billedAt: timestamp(),
 		// Analytics fields
 		responseContentType: text(),
 		origin: text(),
 		requestSize: integer(),
 		responseSize: integer(),
 		visitorHash: text(),
+		// Bot/browser classification, computed once at ingest from the user-agent
+		// header. Precomputed because the aggregate query would otherwise run two
+		// non-indexable regexes against the headers jsonb for every row.
+		isBrowser: boolean().notNull().default(false),
 		traceId: text(),
 	},
 	(table) => [
@@ -833,6 +868,7 @@ export const requestLog = pgTable(
 		),
 		index("request_log_created_at_idx").on(table.createdAt),
 		index("request_log_processed_at_idx").on(table.processedAt),
+		index("request_log_billed_at_idx").on(table.billedAt),
 		index("request_log_timestamp_deployment_idx").on(
 			table.timestamp,
 			table.deploymentId,
@@ -857,11 +893,14 @@ export const internalUsageLog = pgTable(
 		outputTokens: integer(),
 		price: text(),
 		processedAt: timestamp(),
+		// Billing watermark. See request_log.billedAt.
+		billedAt: timestamp(),
 		metadata: jsonb(),
 	},
 	(table) => [
 		index("internal_usage_log_organization_id_idx").on(table.organizationId),
 		index("internal_usage_log_processed_at_idx").on(table.processedAt),
+		index("internal_usage_log_billed_at_idx").on(table.billedAt),
 		index("internal_usage_log_kind_idx").on(table.kind),
 	],
 );
@@ -922,6 +961,15 @@ export const githubPrComment = pgTable(
 		index("github_pr_comment_repository_id_idx").on(table.repositoryId),
 		index("github_pr_comment_pr_number_idx").on(table.prNumber),
 		index("github_pr_comment_branch_idx").on(table.branch),
+		// One consolidated comment per PR branch. This is what keeps concurrent
+		// deployments from posting duplicate comments; previously the only guard
+		// was a session-level advisory lock taken on a pooled connection, which
+		// could not reliably be released.
+		unique("github_pr_comment_repo_pr_branch_unique").on(
+			table.repositoryId,
+			table.prNumber,
+			table.branch,
+		),
 	],
 );
 
@@ -1079,6 +1127,8 @@ export const dbUsageLog = pgTable(
 		rowsWritten: integer().notNull().default(0),
 		price: text(),
 		processedAt: timestamp(),
+		// Billing watermark. See request_log.billedAt.
+		billedAt: timestamp(),
 		insightsProcessedAt: timestamp(),
 		metadata: jsonb(),
 	},
@@ -1086,6 +1136,7 @@ export const dbUsageLog = pgTable(
 		index("db_usage_log_organization_id_idx").on(table.organizationId),
 		index("db_usage_log_database_id_idx").on(table.databaseId),
 		index("db_usage_log_processed_at_idx").on(table.processedAt),
+		index("db_usage_log_billed_at_idx").on(table.billedAt),
 		index("db_usage_log_insights_processed_at_idx").on(
 			table.insightsProcessedAt,
 		),
@@ -1579,6 +1630,18 @@ export const workflowExecution = pgTable(
 	(table) => [
 		index("workflow_execution_workflow_idx").on(table.workflowId),
 		index("workflow_execution_status_idx").on(table.status),
+		// The broker's timeout sweeps run `status = 'running' AND started_at < …`
+		// twice a second, and the claim scan runs `status = 'pending' ORDER BY
+		// created_at`. Status alone forces a filter-and-sort over every
+		// non-terminal row.
+		index("workflow_execution_status_started_at_idx").on(
+			table.status,
+			table.startedAt,
+		),
+		index("workflow_execution_status_created_at_idx").on(
+			table.status,
+			table.createdAt,
+		),
 	],
 );
 
@@ -1604,6 +1667,13 @@ export const workflowStepExecution = pgTable(
 	},
 	(table) => [
 		index("workflow_step_execution_exec_idx").on(table.workflowExecutionId),
+		// The step-timeout sweep filters `status = 'running' AND created_at < …`
+		// once a second and matches no existing index, so it degrades to a
+		// sequential scan of the whole step-history table.
+		index("workflow_step_execution_status_created_at_idx").on(
+			table.status,
+			table.createdAt,
+		),
 	],
 );
 
@@ -1756,14 +1826,11 @@ export const projectAnalyticsHourly = pgTable(
 		// Bandwidth
 		totalRequestSize: bigint({ mode: "number" }).notNull().default(0),
 		totalResponseSize: bigint({ mode: "number" }).notNull().default(0),
-		// Performance
-		avgWallTime: real(),
+		// Performance. `sumWallTime` is stored rather than an average so buckets
+		// stay additive under incremental aggregation; readers derive the mean as
+		// sumWallTime / totalRequests.
+		sumWallTime: real().notNull().default(0),
 		maxWallTime: real(),
-		// Breakdowns (JSONB)
-		contentTypeBreakdown: jsonb(),
-		originBreakdown: jsonb(),
-		pathBreakdown: jsonb(),
-		statusCodeBreakdown: jsonb(),
 		processedAt: timestamp(),
 	},
 	(table) => [
@@ -1773,6 +1840,91 @@ export const projectAnalyticsHourly = pgTable(
 		index("project_analytics_hourly_project_period_idx").on(
 			table.projectId,
 			table.periodStart,
+		),
+		// The natural key. Without this the aggregator's upsert has nothing to
+		// conflict on, and duplicate buckets get silently double-counted by
+		// readers that sum across rows.
+		unique("project_analytics_hourly_bucket_unique").on(
+			table.projectId,
+			table.deploymentId,
+			table.periodStart,
+		),
+	],
+);
+
+// Watermarks for the incremental analytics aggregator. A single row, keyed by
+// job name, holding the highest ingest timestamp already folded into
+// project_analytics_hourly. Advanced in the same transaction as the upserts so
+// the job is exactly-once.
+export const analyticsCursor = pgTable("analytics_cursor", {
+	id: cText().primaryKey().$defaultFn(shortid),
+	name: text().notNull().unique(),
+	lastRequestLogAt: timestamp(),
+	lastLiveLogAt: timestamp(),
+	updatedAt: timestamp()
+		.notNull()
+		.defaultNow()
+		.$onUpdate(() => new Date()),
+});
+
+// Distinct visitors per (deployment, hour). Counting distinct visitor hashes is
+// not additive, so instead each hash is recorded once and the number of rows
+// actually inserted becomes the increment applied to
+// project_analytics_hourly.uniqueVisitors. Exact and incremental.
+export const analyticsVisitor = pgTable(
+	"analytics_visitor",
+	{
+		// No FK: follows the high-volume analytics tables.
+		deploymentId: cText().notNull(),
+		periodStart: timestamp().notNull(),
+		visitorHash: text().notNull(),
+	},
+	(table) => [
+		primaryKey({
+			columns: [table.deploymentId, table.periodStart, table.visitorHash],
+		}),
+		index("analytics_visitor_period_idx").on(table.periodStart),
+	],
+);
+
+export const AnalyticsDimension = {
+	CONTENT_TYPE: "content_type",
+	ORIGIN: "origin",
+	PATH: "path",
+	STATUS_CODE: "status_code",
+} as const;
+
+export type AnalyticsDimension =
+	(typeof AnalyticsDimension)[keyof typeof AnalyticsDimension];
+
+// Per-key breakdown counters, one row per (deployment, hour, dimension, key).
+// Normalised rather than a jsonb map so counts stay additive under incremental
+// aggregation, and so the top-N truncation can happen at read time — storing
+// only the top N per hour and then summing hours would not reconcile with
+// totalRequests.
+export const analyticsBreakdown = pgTable(
+	"analytics_breakdown",
+	{
+		// No FK: follows the high-volume analytics tables.
+		deploymentId: cText().notNull(),
+		periodStart: timestamp().notNull(),
+		dimension: text().notNull(),
+		key: text().notNull(),
+		count: integer().notNull().default(0),
+	},
+	(table) => [
+		primaryKey({
+			columns: [
+				table.deploymentId,
+				table.periodStart,
+				table.dimension,
+				table.key,
+			],
+		}),
+		index("analytics_breakdown_period_idx").on(table.periodStart),
+		index("analytics_breakdown_deployment_dimension_idx").on(
+			table.deploymentId,
+			table.dimension,
 		),
 	],
 );
@@ -1851,6 +2003,10 @@ export const timerEntry = pgTable(
 		payload: jsonb(),
 		intervalMs: integer(),
 		status: timerEntryStatusEnum().notNull().default(TimerEntryStatus.PENDING),
+		// Lease taken by the poller before firing. Without it, an entry stays
+		// PENDING while the handler call is in flight and the next poll a second
+		// later fires it again.
+		claimedAt: timestamp(),
 		createdAt: timestamp().notNull().defaultNow(),
 	},
 	(table) => [

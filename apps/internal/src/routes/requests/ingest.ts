@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { resolveDeployment } from "@/services/deployment-resolver.js";
+import { resolveDeploymentId } from "@/services/deployment-resolver.js";
 import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 
 import { publishRequestLogEntry } from "@meetploy/cache";
@@ -74,7 +74,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 	try {
 		// Resolve deployment from URL
 		const host = new URL(payload.url).host;
-		const { deploymentId } = await resolveDeployment(host);
+		const deploymentId = await resolveDeploymentId(host);
 
 		// A redirecting host serves no deployment, so there is nothing to
 		// attribute the request to. Publishing it would poison the batch insert

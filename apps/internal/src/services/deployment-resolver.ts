@@ -149,26 +149,77 @@ function getResolverCacheSeconds() {
 	};
 }
 
+/**
+ * Cache settings for the project-bindings lookup.
+ *
+ * Held longer than the host→deployment lookup on purpose. `getSWRCache` kicks
+ * off a background refresh on every read once an entry is past `fresh`, so a
+ * continuously-hit host re-ran the (very large) bindings query every 10s. Env
+ * vars and bindings only change on redeploy, and a redeploy produces a new
+ * deployment id — which is part of this cache key — so a longer window cannot
+ * serve stale bindings for a new deployment. The host→deployment lookup keeps
+ * the short window so promoting a deployment still takes effect quickly.
+ */
+function getBindingsCacheSeconds() {
+	const base = getResolverCacheSeconds();
+
+	return {
+		...base,
+		freshSeconds: process.env.DEPLOYMENT_RESOLVER_BINDINGS_FRESH_SECONDS
+			? Number(process.env.DEPLOYMENT_RESOLVER_BINDINGS_FRESH_SECONDS)
+			: 60,
+	};
+}
+
 const deploymentResolverCache = new MemorySWRCache<ResolvedResult>();
 
 /**
  * Fetch all project bindings and env vars using a single drizzle findFirst
  * with relational includes. Returns null if the project is not found.
+ *
+ * Every relation is explicitly projected. Ten relations, six of them nested,
+ * expand into sixteen `left join lateral … row_to_json` subqueries, so
+ * selecting whole rows made this one of the largest queries the platform
+ * issues — and shipped secrets (env var values, the auth JWT secret) that the
+ * caller never reads. Only the fields consumed below are requested.
  */
 async function getProjectWithBindings(projectId: string) {
 	return await db.query.project.findFirst({
 		where: { id: { eq: projectId } },
+		columns: { id: true },
 		with: {
-			environmentVariables: true,
-			databaseBindings: true,
-			queueBindings: { with: { queue: true } },
-			workflowBindings: { with: { workflow: true } },
-			cacheBindings: { with: { cache: true } },
-			stateBindings: { with: { state: true } },
-			fileStorageBindings: { with: { fileStorage: true } },
-			timerBindings: { with: { timer: true } },
-			sandboxBindings: true,
-			authBinding: true,
+			environmentVariables: { columns: { key: true, value: true } },
+			databaseBindings: {
+				columns: { bindingName: true, databaseId: true },
+			},
+			queueBindings: {
+				columns: { bindingName: true, queueId: true },
+				with: { queue: { columns: { name: true } } },
+			},
+			workflowBindings: {
+				columns: { bindingName: true, workflowId: true },
+				with: { workflow: { columns: { name: true } } },
+			},
+			cacheBindings: {
+				columns: { bindingName: true, cacheId: true },
+				with: { cache: { columns: { name: true } } },
+			},
+			stateBindings: {
+				columns: { bindingName: true, stateId: true },
+				with: { state: { columns: { name: true } } },
+			},
+			fileStorageBindings: {
+				columns: { bindingName: true, fileStorageId: true },
+				with: { fileStorage: { columns: { name: true } } },
+			},
+			timerBindings: {
+				columns: { bindingName: true, timerId: true },
+				with: { timer: { columns: { name: true } } },
+			},
+			sandboxBindings: { columns: { bindingName: true } },
+			authBinding: {
+				columns: { bindingName: true, databaseId: true, jwtSecret: true },
+			},
 		},
 	});
 }
@@ -263,6 +314,12 @@ async function resolveProjectBindings(
 		getProjectWithBindings(project.id),
 		db.query.deployment.findFirst({
 			where: { id: { eq: deploymentId } },
+			columns: {
+				id: true,
+				commitSha: true,
+				branch: true,
+				skewProtection: true,
+			},
 		}),
 	]);
 
@@ -887,6 +944,35 @@ function buildRedirectResult(target: RedirectTarget): ResolvedResult {
 	};
 }
 
+/**
+ * Resolve a host to just its deployment id.
+ *
+ * The log ingest routes need nothing else, and going through the full
+ * `resolveDeployment` made every ingested request and log line pay for the
+ * project-bindings query — a sixteen-way lateral join whose result was
+ * discarded. This stops at the (already cached) target resolution.
+ */
+export async function resolveDeploymentId(
+	url: string,
+): Promise<string | undefined> {
+	const normalizedUrl = url.toLowerCase();
+
+	const resolved =
+		process.env.E2E_TEST === "true"
+			? await resolveDeploymentTargetUncached(normalizedUrl)
+			: await getSWRCache(
+					`deployment-resolver-target:${normalizedUrl}`,
+					() => resolveDeploymentTargetUncached(normalizedUrl),
+					getResolverCacheSeconds(),
+				);
+
+	if (isRedirectTarget(resolved)) {
+		return undefined;
+	}
+
+	return resolved.deploymentId;
+}
+
 export async function resolveDeployment(
 	url: string,
 	pin?: string,
@@ -932,6 +1018,8 @@ export async function resolveDeployment(
 	// deployment id below.
 	const target = await applySkewPin(resolved, pin);
 
+	const bindingsCacheOptions = getBindingsCacheSeconds();
+
 	return await deploymentResolverCache.get(
 		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
 		async () => {
@@ -943,13 +1031,15 @@ export async function resolveDeployment(
 						customDomain: target.customDomain,
 						logContext: target.logContext,
 					}),
-				cacheOptions,
+				bindingsCacheOptions,
 			);
 		},
 		{
-			freshMs: cacheOptions.freshSeconds * 1000,
+			freshMs: bindingsCacheOptions.freshSeconds * 1000,
 			staleMs:
-				(cacheOptions.staleSeconds + cacheOptions.staleIfErrorSeconds) * 1000,
+				(bindingsCacheOptions.staleSeconds +
+					bindingsCacheOptions.staleIfErrorSeconds) *
+				1000,
 		},
 	);
 }

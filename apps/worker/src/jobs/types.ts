@@ -9,7 +9,6 @@ export interface WorkerJob {
 }
 
 export interface BillingStats {
-	projectsProcessed: number;
 	requestLogsProcessed: number;
 	liveLogsProcessed: number;
 	internalUsageLogsProcessed: number;
@@ -18,11 +17,13 @@ export interface BillingStats {
 	organizationsUpdated: number;
 }
 
-export interface BatchStats {
+export interface LogBillingStats {
 	requestLogsProcessed: number;
 	liveLogsProcessed: number;
+	organizationsUpdated: number;
 	creditsDeducted: string;
-	organizationUpdated: boolean;
+	/** True when the batch filled up, so another pass is worth running. */
+	hasMore: boolean;
 }
 
 export interface InternalUsageStats {

@@ -7,7 +7,7 @@ import {
 	isWorkerProcessEnabled,
 	MAX_LOG_RETRY_COUNT,
 } from "@meetploy/cache";
-import { tables, withStatementTimeout } from "@meetploy/db";
+import { sql, tables, withStatementTimeout } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { normalizeLogMessage } from "@meetploy/shared";
 import { createRetryGate } from "@meetploy/tools";
@@ -63,7 +63,9 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 		return undeliverable.length;
 	}
 
-	const processedAt = new Date();
+	// Database clock, not this process's: `processedAt` is the analytics
+	// watermark. See the request log processor.
+	const processedAt = sql`now()`;
 	const values = insertable.map((entry) => ({
 		id: entry.id,
 		createdAt: new Date(entry.createdAt),

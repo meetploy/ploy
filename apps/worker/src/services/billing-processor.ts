@@ -6,140 +6,165 @@ import {
 	calculateRequestLogCost,
 } from "@/config/pricing.js";
 
-import { db, eq, inArray, tables } from "@meetploy/db";
+import { db, inArray, sql, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type {
-	BatchStats,
 	DBUsageStats,
 	InternalUsageStats,
+	LogBillingStats,
 } from "@/jobs/types.js";
 
-export async function processProjectBillingBatch(
-	projectId: string,
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Deduct credits in a single statement so concurrent billing runs cannot lose
+ * an update.
+ *
+ * `credits` is a text column, so it is cast to numeric for the arithmetic and
+ * back for storage. Reading the balance into JS and writing it back — which is
+ * what this replaces — let two workers each read the same balance and each
+ * write their own result, silently discarding one of the deductions.
+ */
+async function deductCredits(
+	tx: DbTransaction,
 	organizationId: string,
+	amount: Decimal,
+): Promise<void> {
+	if (!amount.greaterThan(0)) {
+		return;
+	}
+
+	await tx.execute(sql`
+		update organization
+		set credits = ((credits)::numeric - (${amount.toString()})::numeric)::text,
+			updated_at = now()
+		where id = ${organizationId}
+	`);
+
+	logger.info("Deducted organization credits", {
+		organizationId,
+		deducted: amount.toString(),
+	});
+}
+
+/**
+ * Bill one batch of request and live logs.
+ *
+ * Unlike the previous per-project version, this reads a single global batch and
+ * groups it by organization in memory. The old shape fetched an unfiltered
+ * batch once per project and then discarded the rows belonging to other
+ * projects, so with N projects pending it re-read the same rows N times.
+ */
+export async function processLogBillingBatch(
 	batchSize: number,
-): Promise<BatchStats> {
+): Promise<LogBillingStats> {
 	return await db.transaction(async (tx) => {
 		const now = new Date();
-		let totalCost = new Decimal(0);
+		const costByOrganization = new Map<string, Decimal>();
+
+		const addCost = (organizationId: string, cost: Decimal): void => {
+			const current = costByOrganization.get(organizationId) ?? new Decimal(0);
+			costByOrganization.set(organizationId, current.plus(cost));
+		};
 
 		const requestLogs = await tx.query.requestLog.findMany({
 			where: {
-				processedAt: { isNull: true },
+				billedAt: { isNull: true },
 			},
+			columns: { id: true, cpuTime: true },
 			with: {
 				deployment: {
-					columns: {
-						projectId: true,
-					},
-				},
-			},
-			limit: batchSize,
-		});
-
-		const projectRequestLogs = requestLogs.filter(
-			(log) => log.deployment?.projectId === projectId,
-		);
-
-		let requestLogCost = new Decimal(0);
-		const requestLogIds: string[] = [];
-
-		for (const log of projectRequestLogs) {
-			const cpuTimeMs = log.cpuTime ?? 0;
-			const cost = calculateRequestLogCost(cpuTimeMs);
-			requestLogCost = requestLogCost.plus(cost);
-			requestLogIds.push(log.id);
-		}
-
-		if (requestLogIds.length > 0) {
-			await tx
-				.update(tables.requestLog)
-				.set({ processedAt: now })
-				.where(inArray(tables.requestLog.id, requestLogIds));
-		}
-
-		totalCost = totalCost.plus(requestLogCost);
-
-		const remainingBatchSize = batchSize - projectRequestLogs.length;
-		let liveLogCost = new Decimal(0);
-		const liveLogIds: string[] = [];
-
-		if (remainingBatchSize > 0) {
-			const liveLogs = await tx.query.liveLog.findMany({
-				where: {
-					processedAt: { isNull: true },
-				},
-				with: {
-					deployment: {
-						columns: {
-							projectId: true,
+					columns: { id: true },
+					with: {
+						project: {
+							columns: { organizationId: true },
 						},
 					},
 				},
-				limit: remainingBatchSize,
-			});
+			},
+			orderBy: { createdAt: "asc" },
+			limit: batchSize,
+		});
 
-			const projectLiveLogs = liveLogs.filter(
-				(log) => log.deployment?.projectId === projectId,
-			);
+		for (const log of requestLogs) {
+			const organizationId = log.deployment?.project?.organizationId;
 
-			for (const log of projectLiveLogs) {
-				let cost = calculateLiveLogCost();
-
-				if (log.price) {
-					const aiCost = new Decimal(log.price);
-					cost = cost.plus(aiCost);
-				}
-
-				liveLogCost = liveLogCost.plus(cost);
-				liveLogIds.push(log.id);
+			// Orphaned rows — the deployment or project is gone — are still marked
+			// billed. Leaving them would make them permanently unbillable *and* have
+			// them rescanned by every subsequent run.
+			if (organizationId) {
+				addCost(organizationId, calculateRequestLogCost(log.cpuTime ?? 0));
 			}
-
-			if (liveLogIds.length > 0) {
-				await tx
-					.update(tables.liveLog)
-					.set({ processedAt: now })
-					.where(inArray(tables.liveLog.id, liveLogIds));
-			}
-
-			totalCost = totalCost.plus(liveLogCost);
 		}
 
-		if (totalCost.greaterThan(0)) {
-			const org = await tx.query.organization.findFirst({
-				where: {
-					id: { eq: organizationId },
-				},
-			});
-
-			if (!org) {
-				throw new Error(`Organization ${organizationId} not found`);
-			}
-
-			const currentCredits = new Decimal(org.credits || "0");
-			const newCredits = currentCredits.minus(totalCost);
-
+		if (requestLogs.length > 0) {
 			await tx
-				.update(tables.organization)
-				.set({
-					credits: newCredits.toString(),
-				})
-				.where(eq(tables.organization.id, organizationId));
+				.update(tables.requestLog)
+				.set({ billedAt: now })
+				.where(
+					inArray(
+						tables.requestLog.id,
+						requestLogs.map((log) => log.id),
+					),
+				);
+		}
 
-			logger.info("Updated organization credits", {
-				organizationId,
-				previousCredits: currentCredits.toString(),
-				deducted: totalCost.toString(),
-				newCredits: newCredits.toString(),
-			});
+		const liveLogs = await tx.query.liveLog.findMany({
+			where: {
+				billedAt: { isNull: true },
+			},
+			columns: { id: true, price: true },
+			with: {
+				deployment: {
+					columns: { id: true },
+					with: {
+						project: {
+							columns: { organizationId: true },
+						},
+					},
+				},
+			},
+			orderBy: { createdAt: "asc" },
+			limit: batchSize,
+		});
+
+		for (const log of liveLogs) {
+			const organizationId = log.deployment?.project?.organizationId;
+
+			if (organizationId) {
+				const cost = log.price
+					? calculateLiveLogCost().plus(new Decimal(log.price))
+					: calculateLiveLogCost();
+				addCost(organizationId, cost);
+			}
+		}
+
+		if (liveLogs.length > 0) {
+			await tx
+				.update(tables.liveLog)
+				.set({ billedAt: now })
+				.where(
+					inArray(
+						tables.liveLog.id,
+						liveLogs.map((log) => log.id),
+					),
+				);
+		}
+
+		let totalCost = new Decimal(0);
+		for (const [organizationId, cost] of costByOrganization) {
+			await deductCredits(tx, organizationId, cost);
+			totalCost = totalCost.plus(cost);
 		}
 
 		return {
-			requestLogsProcessed: requestLogIds.length,
-			liveLogsProcessed: liveLogIds.length,
+			requestLogsProcessed: requestLogs.length,
+			liveLogsProcessed: liveLogs.length,
+			organizationsUpdated: costByOrganization.size,
 			creditsDeducted: totalCost.toString(),
-			organizationUpdated: totalCost.greaterThan(0),
+			// A full batch on either side means there is very likely more waiting.
+			hasMore: requestLogs.length >= batchSize || liveLogs.length >= batchSize,
 		};
 	});
 }
@@ -155,8 +180,10 @@ export async function processInternalUsageBilling(
 		const internalUsageLogs = await tx.query.internalUsageLog.findMany({
 			where: {
 				organizationId: { eq: organizationId },
-				processedAt: { isNull: true },
+				billedAt: { isNull: true },
 			},
+			columns: { id: true, price: true },
+			orderBy: { createdAt: "asc" },
 			limit: batchSize,
 		});
 
@@ -164,8 +191,7 @@ export async function processInternalUsageBilling(
 
 		for (const log of internalUsageLogs) {
 			if (log.price) {
-				const cost = new Decimal(log.price);
-				totalCost = totalCost.plus(cost);
+				totalCost = totalCost.plus(new Decimal(log.price));
 			}
 			logIds.push(log.id);
 		}
@@ -173,38 +199,11 @@ export async function processInternalUsageBilling(
 		if (logIds.length > 0) {
 			await tx
 				.update(tables.internalUsageLog)
-				.set({ processedAt: now })
+				.set({ billedAt: now })
 				.where(inArray(tables.internalUsageLog.id, logIds));
 		}
 
-		if (totalCost.greaterThan(0)) {
-			const org = await tx.query.organization.findFirst({
-				where: {
-					id: { eq: organizationId },
-				},
-			});
-
-			if (!org) {
-				throw new Error(`Organization ${organizationId} not found`);
-			}
-
-			const currentCredits = new Decimal(org.credits || "0");
-			const newCredits = currentCredits.minus(totalCost);
-
-			await tx
-				.update(tables.organization)
-				.set({
-					credits: newCredits.toString(),
-				})
-				.where(eq(tables.organization.id, organizationId));
-
-			logger.info("Updated organization credits for internal usage", {
-				organizationId,
-				previousCredits: currentCredits.toString(),
-				deducted: totalCost.toString(),
-				newCredits: newCredits.toString(),
-			});
-		}
+		await deductCredits(tx, organizationId, totalCost);
 
 		return {
 			internalUsageLogsProcessed: logIds.length,
@@ -225,61 +224,32 @@ export async function processDBUsageBilling(
 		const dbUsageLogs = await tx.query.dbUsageLog.findMany({
 			where: {
 				organizationId: { eq: organizationId },
-				processedAt: { isNull: true },
+				billedAt: { isNull: true },
 			},
+			columns: { id: true, price: true, rowsRead: true, rowsWritten: true },
+			orderBy: { createdAt: "asc" },
 			limit: batchSize,
 		});
 
 		const logIds: string[] = [];
 
 		for (const log of dbUsageLogs) {
-			if (log.price) {
-				// Use pre-calculated price if available
-				const cost = new Decimal(log.price);
-				totalCost = totalCost.plus(cost);
-			} else {
-				// Calculate price if not already set
-				const cost = calculateDBCost(log.rowsRead, log.rowsWritten);
-				totalCost = totalCost.plus(cost);
-			}
+			// Use the pre-calculated price when the producer set one.
+			const cost = log.price
+				? new Decimal(log.price)
+				: calculateDBCost(log.rowsRead, log.rowsWritten);
+			totalCost = totalCost.plus(cost);
 			logIds.push(log.id);
 		}
 
 		if (logIds.length > 0) {
 			await tx
 				.update(tables.dbUsageLog)
-				.set({ processedAt: now })
+				.set({ billedAt: now })
 				.where(inArray(tables.dbUsageLog.id, logIds));
 		}
 
-		if (totalCost.greaterThan(0)) {
-			const org = await tx.query.organization.findFirst({
-				where: {
-					id: { eq: organizationId },
-				},
-			});
-
-			if (!org) {
-				throw new Error(`Organization ${organizationId} not found`);
-			}
-
-			const currentCredits = new Decimal(org.credits || "0");
-			const newCredits = currentCredits.minus(totalCost);
-
-			await tx
-				.update(tables.organization)
-				.set({
-					credits: newCredits.toString(),
-				})
-				.where(eq(tables.organization.id, organizationId));
-
-			logger.info("Updated organization credits for DB usage", {
-				organizationId,
-				previousCredits: currentCredits.toString(),
-				deducted: totalCost.toString(),
-				newCredits: newCredits.toString(),
-			});
-		}
+		await deductCredits(tx, organizationId, totalCost);
 
 		return {
 			dbUsageLogsProcessed: logIds.length,

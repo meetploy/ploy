@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { resolveDeployment } from "@/services/deployment-resolver.js";
+import { resolveDeploymentId } from "@/services/deployment-resolver.js";
 
 import { publishLiveLogEntry } from "@meetploy/cache";
 import { LiveLogLevel } from "@meetploy/db";
@@ -169,7 +169,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 	try {
 		// Resolve deployment from URL
 		const host = new URL(url).hostname;
-		const { deploymentId } = await resolveDeployment(host);
+		const deploymentId = await resolveDeploymentId(host);
 
 		// A redirecting host serves no deployment, so there is nothing to
 		// attribute the logs to. Publishing them would poison the batch insert

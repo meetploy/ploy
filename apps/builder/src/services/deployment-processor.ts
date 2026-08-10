@@ -1637,14 +1637,14 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 	});
 
 	const lockKey = `deployment:${deploymentId}`;
-	let lockAcquired = false;
+	let lockOwner: string | null = null;
 	let branchLockKey: string | null = null;
-	let branchLockAcquired = false;
+	let branchLockOwner: string | null = null;
 
 	try {
 		// Try to acquire lock for this deployment
-		lockAcquired = await acquireLock(lockKey);
-		if (!lockAcquired) {
+		lockOwner = await acquireLock(lockKey);
+		if (!lockOwner) {
 			logger.info("Deployment is already being processed by another worker", {
 				deploymentId,
 			});
@@ -1656,7 +1656,9 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		runningDeployments.set(deploymentId, {
 			deploymentId,
 			lockKey,
+			lockOwner,
 			branchLockKey: null,
+			branchLockOwner: null,
 		});
 
 		// Get deployment and project info
@@ -1726,12 +1728,12 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		// Wait for branch lock to become available with exponential backoff
 		const startWaitTime = Date.now();
 		let retryDelay = BRANCH_LOCK_INITIAL_RETRY_DELAY_MS;
-		while (!branchLockAcquired) {
+		while (!branchLockOwner) {
 			// Bail out if the deployment was canceled while waiting for the lock.
 			await throwIfCancelled(deploymentId);
 
-			branchLockAcquired = await acquireLock(branchLockKey);
-			if (branchLockAcquired) {
+			branchLockOwner = await acquireLock(branchLockKey);
+			if (branchLockOwner) {
 				logger.info("Branch lock acquired", {
 					branchLockKey,
 					branch: deployment.branch,
@@ -1740,6 +1742,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				const runningDeployment = runningDeployments.get(deploymentId);
 				if (runningDeployment) {
 					runningDeployment.branchLockKey = branchLockKey;
+					runningDeployment.branchLockOwner = branchLockOwner;
 				}
 
 				// Clear the shared project build directory now that the lock is held.
@@ -1964,13 +1967,13 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		// Release locks immediately after successful deployment
 		// This ensures locks are released as soon as possible and not held during GitHub API calls
-		if (branchLockAcquired && branchLockKey) {
+		if (branchLockOwner && branchLockKey) {
 			try {
-				await releaseLock(branchLockKey);
+				await releaseLock(branchLockKey, branchLockOwner);
 				logger.info("Branch lock released after successful deployment", {
 					branchLockKey,
 				});
-				branchLockAcquired = false;
+				branchLockOwner = null;
 			} catch (lockError) {
 				logger.error(
 					"Failed to release branch lock after successful deployment",
@@ -2177,9 +2180,9 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		runningDeployments.delete(deploymentId);
 
 		// Always release the branch lock first if it was acquired
-		if (branchLockAcquired && branchLockKey) {
+		if (branchLockOwner && branchLockKey) {
 			try {
-				await releaseLock(branchLockKey);
+				await releaseLock(branchLockKey, branchLockOwner);
 				logger.info("Branch lock released", { branchLockKey });
 			} catch (lockError) {
 				logger.error(
@@ -2190,9 +2193,9 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		}
 
 		// Always release the deployment lock if it was acquired
-		if (lockAcquired) {
+		if (lockOwner) {
 			try {
-				await releaseLock(lockKey);
+				await releaseLock(lockKey, lockOwner);
 				logger.info("Lock released for deployment", { deploymentId });
 			} catch (lockError) {
 				logger.error(

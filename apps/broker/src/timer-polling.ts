@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import { db, TimerEntryStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -6,6 +6,13 @@ import { startPollingLoop } from "@meetploy/tools";
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
 const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
+
+/**
+ * How long a claimed timer entry stays invisible to other polls. Long enough to
+ * cover a slow handler call, short enough that a broker that died mid-fire does
+ * not strand the entry for long.
+ */
+const TIMER_CLAIM_LEASE_SECONDS = 60;
 
 let isShuttingDown = false;
 
@@ -116,15 +123,40 @@ async function pollTimerEntries(): Promise<void> {
 		return;
 	}
 
+	// Take a short lease on the due entries before firing any of them. Firing is
+	// not awaited, so without a lease the next poll — a second later — would
+	// re-select the same entries and fire them again. The lease expires so an
+	// entry whose broker died is retried rather than stranded.
+	const claimed = await db.execute(sql`
+		update timer_entry
+		set claimed_at = now()
+		where id in (
+			select id from timer_entry
+			where status = ${TimerEntryStatus.PENDING}
+				and scheduled_time <= now()
+				and (claimed_at is null or claimed_at < now() - make_interval(secs => ${TIMER_CLAIM_LEASE_SECONDS}))
+			order by scheduled_time
+			for update skip locked
+			limit 50
+		)
+		returning id
+	`);
+
+	const claimedIds = (claimed.rows as unknown as { id: string }[]).map(
+		(row) => row.id,
+	);
+
+	if (claimedIds.length === 0) {
+		return;
+	}
+
 	const pendingEntries = await db.query.timerEntry.findMany({
 		where: {
-			status: TimerEntryStatus.PENDING,
-			scheduledTime: { lte: new Date() },
+			id: { in: claimedIds },
 		},
 		with: {
 			timer: true,
 		},
-		limit: 50,
 		orderBy: (t, { asc }) => asc(t.scheduledTime),
 	});
 

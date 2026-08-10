@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const publishLiveLogEntry = vi.fn();
-const resolveDeployment = vi.fn();
+const resolveDeploymentId = vi.fn();
 
 vi.mock("@/services/deployment-resolver.js", () => ({
-	resolveDeployment,
+	resolveDeploymentId,
 }));
 
 vi.mock("@meetploy/cache", async (importOriginal) => {
@@ -29,7 +29,7 @@ vi.mock("@meetploy/logger", async (importOriginal) => {
 describe("logs ingestion workflow metadata", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		resolveDeployment.mockResolvedValue({ deploymentId: "deployment_123" });
+		resolveDeploymentId.mockResolvedValue("deployment_123");
 		publishLiveLogEntry.mockResolvedValue(undefined);
 	});
 

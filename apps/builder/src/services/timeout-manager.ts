@@ -19,7 +19,7 @@ import {
 	updateConsolidatedPrCommentForCommit,
 	updateGitHubDeploymentStatus,
 } from "./github-status.js";
-import { releaseLock } from "./lock-manager.js";
+import { forceReleaseLock } from "./lock-manager.js";
 
 import type { Deployment } from "@meetploy/db";
 
@@ -185,7 +185,9 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 			// Release branch lock for timed out deployment if it exists
 			try {
 				const branchLockKey = `deployment:branch:${deployment.projectId}:${deployment.branch}`;
-				await releaseLock(branchLockKey);
+				// Supervisory cleanup: the worker that held this lock is gone, so
+				// there is no owner token to present.
+				await forceReleaseLock(branchLockKey);
 				logger.info("Released branch lock for timed out deployment", {
 					deploymentId: deployment.id,
 					branchLockKey,
@@ -218,7 +220,7 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 			// Release deployment lock for timed out deployment if it exists
 			try {
 				const deploymentLockKey = `deployment:${deployment.id}`;
-				await releaseLock(deploymentLockKey);
+				await forceReleaseLock(deploymentLockKey);
 				logger.info("Released deployment lock for timed out deployment", {
 					deploymentId: deployment.id,
 					deploymentLockKey,

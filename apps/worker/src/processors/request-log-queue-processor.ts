@@ -7,11 +7,27 @@ import {
 	isWorkerProcessEnabled,
 	MAX_LOG_RETRY_COUNT,
 } from "@meetploy/cache";
-import { tables, withStatementTimeout } from "@meetploy/db";
+import { sql, tables, withStatementTimeout } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isBrowserUserAgent } from "@meetploy/shared";
 import { createRetryGate } from "@meetploy/tools";
 
 import type { StreamRequestLogEntry } from "@meetploy/cache";
+
+/**
+ * Request headers arrive as an arbitrary jsonb payload, and header names are
+ * case-insensitive, so both spellings have to be considered.
+ */
+function readUserAgent(headers: unknown): string | undefined {
+	if (typeof headers !== "object" || headers === null) {
+		return undefined;
+	}
+
+	const record = headers as Record<string, unknown>;
+	const value = record["user-agent"] ?? record["User-Agent"];
+
+	return typeof value === "string" ? value : undefined;
+}
 
 const LOG_BATCH_SIZE = 100;
 const LOG_PROCESS_INTERVAL_MS = 1000;
@@ -63,7 +79,10 @@ async function processEntries(
 		return undeliverable.length;
 	}
 
-	const processedAt = new Date();
+	// `processedAt` is the analytics watermark, so it must come from the database
+	// clock rather than this process's, otherwise clock skew could place a row
+	// behind a watermark that has already advanced past it.
+	const processedAt = sql`now()`;
 	const values = insertable.map((entry) => ({
 		id: entry.id,
 		createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date(),
@@ -85,6 +104,9 @@ async function processEntries(
 		requestSize: entry.requestSize,
 		responseSize: entry.responseSize,
 		visitorHash: entry.visitorHash,
+		// Classified once here so the aggregate query never has to run regexes
+		// against the headers jsonb.
+		isBrowser: isBrowserUserAgent(readUserAgent(entry.headers)),
 		traceId: entry.traceId,
 	}));
 

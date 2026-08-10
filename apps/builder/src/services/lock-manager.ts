@@ -4,9 +4,9 @@ import { ensureError } from "@meetploy/shared";
 
 import { DEPLOYMENT_TIMEOUT_MINUTES } from "./deployment-timeout.js";
 
-export { releaseLock, hasErrorCode } from "@meetploy/db";
+export { releaseLock, forceReleaseLock, hasErrorCode } from "@meetploy/db";
 
-export async function acquireLock(key: string): Promise<boolean> {
+export async function acquireLock(key: string): Promise<string | null> {
 	return await baseAcquireLock(key, DEPLOYMENT_TIMEOUT_MINUTES);
 }
 
@@ -46,7 +46,9 @@ export class Semaphore {
 export interface RunningDeployment {
 	deploymentId: string;
 	lockKey: string;
+	lockOwner: string;
 	branchLockKey: string | null;
+	branchLockOwner: string | null;
 }
 
 // Store for tracking running deployments
@@ -55,9 +57,9 @@ export const runningDeployments = new Map<string, RunningDeployment>();
 export async function releaseDeploymentLocks(
 	deployment: RunningDeployment,
 ): Promise<void> {
-	if (deployment.branchLockKey) {
+	if (deployment.branchLockKey && deployment.branchLockOwner) {
 		try {
-			await releaseLock(deployment.branchLockKey);
+			await releaseLock(deployment.branchLockKey, deployment.branchLockOwner);
 			logger.info("Released branch lock for deployment", {
 				deploymentId: deployment.deploymentId,
 				branchLockKey: deployment.branchLockKey,
@@ -71,7 +73,7 @@ export async function releaseDeploymentLocks(
 	}
 
 	try {
-		await releaseLock(deployment.lockKey);
+		await releaseLock(deployment.lockKey, deployment.lockOwner);
 		logger.info("Released deployment lock for deployment", {
 			deploymentId: deployment.deploymentId,
 			lockKey: deployment.lockKey,

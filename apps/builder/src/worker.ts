@@ -67,9 +67,12 @@ async function cancelRunningBuilds(): Promise<void> {
 				})
 				.where(eq(tables.deployment.id, deployment.deploymentId));
 
-			if (deployment.branchLockKey) {
+			if (deployment.branchLockKey && deployment.branchLockOwner) {
 				try {
-					await releaseLock(deployment.branchLockKey);
+					await releaseLock(
+						deployment.branchLockKey,
+						deployment.branchLockOwner,
+					);
 					logger.info("Released branch lock for cancelled deployment", {
 						deploymentId: deployment.deploymentId,
 						branchLockKey: deployment.branchLockKey,
@@ -83,7 +86,7 @@ async function cancelRunningBuilds(): Promise<void> {
 			}
 
 			try {
-				await releaseLock(deployment.lockKey);
+				await releaseLock(deployment.lockKey, deployment.lockOwner);
 				logger.info("Released deployment lock for cancelled deployment", {
 					deploymentId: deployment.deploymentId,
 					lockKey: deployment.lockKey,
