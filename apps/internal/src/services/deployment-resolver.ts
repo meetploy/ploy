@@ -571,12 +571,15 @@ async function getDefaultBranchCustomDomain(project: {
 		return null;
 	}
 
+	// Several domains may serve the same branch, so the oldest one wins to keep
+	// the reported live URL stable once a second domain is added.
 	const customDomain = await db.query.customDomain.findFirst({
 		where: {
 			projectId: { eq: project.id },
 			branch: { eq: repository.defaultBranch },
 			verified: true,
 		},
+		orderBy: { createdAt: "asc" },
 	});
 
 	return customDomain ? { domain: customDomain.domain } : null;

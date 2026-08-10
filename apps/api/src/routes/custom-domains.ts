@@ -556,6 +556,7 @@ customDomains.openapi(listCustomDomainsRoute, async (c) => {
 				eq: projectId,
 			},
 		},
+		orderBy: { createdAt: "asc" },
 	});
 
 	return c.json({
@@ -596,35 +597,16 @@ customDomains.openapi(createCustomDomainRoute, async (c) => {
 		});
 	}
 
-	// A redirecting domain never serves a deployment, so it carries no branch
-	// and is exempt from the one-domain-per-branch rule below.
+	// A redirecting domain never serves a deployment, so it carries no branch.
+	// Several domains may serve the same branch; the UI warns about the
+	// duplicate up front and the user decides whether to keep it.
 	const normalizedRedirectTo = redirectTo
 		? await validateRedirectTarget(redirectTo, normalizedDomain)
 		: null;
 
-	let targetBranch: string | null = null;
-
-	if (!normalizedRedirectTo) {
-		const defaultBranch = project.repository?.defaultBranch ?? "main";
-		targetBranch = branch ?? defaultBranch;
-
-		const existingBranchDomain = await db.query.customDomain.findFirst({
-			where: {
-				projectId: {
-					eq: projectId,
-				},
-				branch: {
-					eq: targetBranch,
-				},
-			},
-		});
-
-		if (existingBranchDomain) {
-			throw new HTTPException(409, {
-				message: "A custom domain is already configured for this branch",
-			});
-		}
-	}
+	const targetBranch = normalizedRedirectTo
+		? null
+		: (branch ?? project.repository?.defaultBranch ?? "main");
 
 	const [newDomain] = await db
 		.insert(tables.customDomain)
@@ -744,23 +726,6 @@ customDomains.openapi(createDomainPairRoute, async (c) => {
 	const defaultBranch = project.repository?.defaultBranch ?? "main";
 	const targetBranch = branch ?? defaultBranch;
 
-	const existingBranchDomain = await db.query.customDomain.findFirst({
-		where: {
-			projectId: {
-				eq: projectId,
-			},
-			branch: {
-				eq: targetBranch,
-			},
-		},
-	});
-
-	if (existingBranchDomain) {
-		throw new HTTPException(409, {
-			message: "A custom domain is already configured for this branch",
-		});
-	}
-
 	const { serving, redirecting } = await db.transaction(async (tx) => {
 		const [servingRow] = await tx
 			.insert(tables.customDomain)
@@ -849,30 +814,9 @@ customDomains.openapi(updateCustomDomainRoute, async (c) => {
 
 	if (redirectTo !== undefined) {
 		if (redirectTo === null) {
-			// Converting back to a serving domain: it must pick up a branch, and
-			// that branch must still be free.
-			const targetBranch =
-				branch ?? project.repository?.defaultBranch ?? "main";
-
-			const existingBranchDomain = await db.query.customDomain.findFirst({
-				where: {
-					projectId: {
-						eq: projectId,
-					},
-					branch: {
-						eq: targetBranch,
-					},
-				},
-			});
-
-			if (existingBranchDomain && existingBranchDomain.id !== domainId) {
-				throw new HTTPException(409, {
-					message: "A custom domain is already configured for this branch",
-				});
-			}
-
+			// Converting back to a serving domain: it must pick up a branch.
 			updateData.redirectTo = null;
-			updateData.branch = targetBranch;
+			updateData.branch = branch ?? project.repository?.defaultBranch ?? "main";
 		} else {
 			updateData.redirectTo = await validateRedirectTarget(
 				redirectTo,
@@ -887,23 +831,6 @@ customDomains.openapi(updateCustomDomainRoute, async (c) => {
 			throw new HTTPException(400, {
 				message:
 					"A redirecting domain has no branch. Remove the redirect first.",
-			});
-		}
-
-		const existingBranchDomain = await db.query.customDomain.findFirst({
-			where: {
-				projectId: {
-					eq: projectId,
-				},
-				branch: {
-					eq: branch,
-				},
-			},
-		});
-
-		if (existingBranchDomain && existingBranchDomain.id !== domainId) {
-			throw new HTTPException(409, {
-				message: "A custom domain is already configured for this branch",
 			});
 		}
 

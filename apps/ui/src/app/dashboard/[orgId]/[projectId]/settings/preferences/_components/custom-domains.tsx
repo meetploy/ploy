@@ -49,6 +49,17 @@ interface PairChoice {
 	given: PairPrimary;
 }
 
+/** "a.com", "a.com and b.com", "a.com, b.com and c.com" */
+function formatDuplicateDomains(duplicates: CustomDomain[]): string {
+	const names = duplicates.map((duplicate) => duplicate.domain);
+
+	if (names.length <= 1) {
+		return names.join("");
+	}
+
+	return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
 interface CustomDomainsSettingsProps {
 	projectId: string;
 	orgId: string;
@@ -82,6 +93,13 @@ export function CustomDomainsSettings({
 
 	const [editingDomain, setEditingDomain] = useState<CustomDomain | null>(null);
 	const [editRedirectTo, setEditRedirectTo] = useState("");
+	const [editBranch, setEditBranch] = useState("");
+
+	// Several domains may serve the same branch, so a duplicate is a warning the
+	// user can accept rather than an error from the API.
+	const [duplicateBranchPrompt, setDuplicateBranchPrompt] = useState<
+		string | null
+	>(null);
 
 	const api = useApi();
 	const fetchClient = useFetchClient();
@@ -110,6 +128,15 @@ export function CustomDomainsSettings({
 	);
 
 	const domains = domainsQuery.data?.domains ?? [];
+
+	/** Domains of this project that already serve `branch`, excluding one row. */
+	const domainsServingBranch = (branch: string, ignoreDomainId?: string) =>
+		domains.filter(
+			(domain) =>
+				!domain.redirectTo &&
+				domain.branch === branch &&
+				domain.id !== ignoreDomainId,
+		);
 
 	const createDomainMutation = api.useMutation(
 		"post",
@@ -192,9 +219,7 @@ export function CustomDomainsSettings({
 		}
 	};
 
-	const handleAddDomain = async (e: React.FormEvent) => {
-		e.preventDefault();
-
+	const submitNewDomain = async (allowDuplicateBranch = false) => {
 		const domain = newDomain.trim().toLowerCase();
 
 		if (!domain) {
@@ -208,6 +233,17 @@ export function CustomDomainsSettings({
 
 		if (mode === "redirect" && !newRedirectTo.trim()) {
 			toast.error("Enter the URL this domain should redirect to");
+			return;
+		}
+
+		// Warn before the request rather than letting the API reject it, so the
+		// user can knowingly point a second domain at the same branch.
+		if (
+			mode === "serve" &&
+			!allowDuplicateBranch &&
+			domainsServingBranch(newBranch).length > 0
+		) {
+			setDuplicateBranchPrompt(newBranch);
 			return;
 		}
 
@@ -279,24 +315,37 @@ export function CustomDomainsSettings({
 		}
 	};
 
-	const handleSaveRedirect = async () => {
+	const handleSaveEdit = async () => {
 		if (!editingDomain) {
 			return;
 		}
 
-		if (!editRedirectTo.trim()) {
+		const isRedirect = editingDomain.redirectTo !== null;
+
+		if (isRedirect && !editRedirectTo.trim()) {
 			toast.error("Enter the URL this domain should redirect to");
+			return;
+		}
+
+		if (!isRedirect && !editBranch.trim()) {
+			toast.error("Enter the branch this domain should serve");
 			return;
 		}
 
 		try {
 			await updateDomainMutation.mutateAsync({
 				params: { path: { projectId, domainId: editingDomain.id } },
-				body: { redirectTo: editRedirectTo.trim() },
+				body: isRedirect
+					? { redirectTo: editRedirectTo.trim() }
+					: { branch: editBranch.trim() },
 			});
 
 			setEditingDomain(null);
-			toast.success("Redirect updated successfully");
+			toast.success(
+				isRedirect
+					? "Redirect updated successfully"
+					: "Branch updated successfully",
+			);
 		} catch {
 			// Error toast is handled by the global mutation error handler
 		}
@@ -332,6 +381,18 @@ export function CustomDomainsSettings({
 		pairChoice && (pairPrimary === "apex" ? pairChoice.apex : pairChoice.www);
 	const redirectingDomain =
 		pairChoice && (pairPrimary === "apex" ? pairChoice.www : pairChoice.apex);
+
+	const isEditingRedirect =
+		editingDomain !== null && editingDomain.redirectTo !== null;
+	const editBranchDuplicates =
+		editingDomain && !isEditingRedirect
+			? domainsServingBranch(editBranch.trim(), editingDomain.id)
+			: [];
+	const newBranchDuplicates =
+		mode === "serve" ? domainsServingBranch(newBranch) : [];
+	const promptedDuplicates = duplicateBranchPrompt
+		? domainsServingBranch(duplicateBranchPrompt)
+		: [];
 
 	return (
 		<div className="space-y-4">
@@ -385,19 +446,20 @@ export function CustomDomainsSettings({
 									)}
 								</div>
 								<div className="flex items-center gap-2">
-									{domain.redirectTo && (
-										<Button
-											variant="outline"
-											size="sm"
-											onClick={() => {
-												setEditingDomain(domain);
-												setEditRedirectTo(domain.redirectTo ?? "");
-											}}
-											aria-label="Edit redirect"
-										>
-											<Pencil className="h-4 w-4" />
-										</Button>
-									)}
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={() => {
+											setEditingDomain(domain);
+											setEditRedirectTo(domain.redirectTo ?? "");
+											setEditBranch(domain.branch ?? defaultBranch);
+										}}
+										aria-label={
+											domain.redirectTo ? "Edit redirect" : "Edit branch"
+										}
+									>
+										<Pencil className="h-4 w-4" />
+									</Button>
 									<Button
 										variant="outline"
 										size="sm"
@@ -476,7 +538,13 @@ export function CustomDomainsSettings({
 				</div>
 			)}
 
-			<form onSubmit={handleAddDomain} className="space-y-4 border-t pt-4">
+			<form
+				onSubmit={(e) => {
+					e.preventDefault();
+					void submitNewDomain();
+				}}
+				className="space-y-4 border-t pt-4"
+			>
 				<div className="space-y-2">
 					<Label htmlFor="domain">Domain</Label>
 					<Input
@@ -543,6 +611,14 @@ export function CustomDomainsSettings({
 							The branch that will be deployed to this domain. Defaults to the
 							repository's default branch ({defaultBranch}).
 						</p>
+						{newBranchDuplicates.length > 0 && (
+							<p className="text-xs text-yellow-700 dark:text-yellow-500">
+								{formatDuplicateDomains(newBranchDuplicates)} already{" "}
+								{newBranchDuplicates.length === 1 ? "serves" : "serve"} this
+								branch. Adding this domain will serve the same deployment from
+								both.
+							</p>
+						)}
 					</div>
 				) : (
 					<div className="space-y-2">
@@ -658,6 +734,51 @@ export function CustomDomainsSettings({
 			</Dialog>
 
 			<Dialog
+				open={duplicateBranchPrompt !== null}
+				onOpenChange={(open) => {
+					if (!open) {
+						setDuplicateBranchPrompt(null);
+					}
+				}}
+			>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>This branch already has a custom domain</DialogTitle>
+						<DialogDescription>
+							{formatDuplicateDomains(promptedDuplicates)} already{" "}
+							{promptedDuplicates.length === 1 ? "serves" : "serve"} the{" "}
+							<code className="rounded bg-muted px-1 py-0.5">
+								{duplicateBranchPrompt}
+							</code>{" "}
+							branch of this project. Adding {newDomain} would be a duplicate:
+							both domains will serve the same deployment.
+						</DialogDescription>
+					</DialogHeader>
+
+					<DialogFooter>
+						<Button
+							variant="outline"
+							onClick={() => {
+								setDuplicateBranchPrompt(null);
+							}}
+							disabled={isSubmitting}
+						>
+							Cancel
+						</Button>
+						<Button
+							onClick={() => {
+								setDuplicateBranchPrompt(null);
+								void submitNewDomain(true);
+							}}
+							disabled={isSubmitting}
+						>
+							Still Add Anyway
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+
+			<Dialog
 				open={editingDomain !== null}
 				onOpenChange={(open) => {
 					if (!open) {
@@ -667,25 +788,57 @@ export function CustomDomainsSettings({
 			>
 				<DialogContent>
 					<DialogHeader>
-						<DialogTitle>Edit redirect</DialogTitle>
+						<DialogTitle>
+							{isEditingRedirect ? "Edit redirect" : "Edit branch"}
+						</DialogTitle>
 						<DialogDescription>
-							Where should {editingDomain?.domain} send visitors?
+							{isEditingRedirect
+								? `Where should ${editingDomain?.domain} send visitors?`
+								: `Which branch should ${editingDomain?.domain} serve?`}
 						</DialogDescription>
 					</DialogHeader>
 
-					<div className="space-y-2">
-						<Label htmlFor="editRedirectTo">Redirect to</Label>
-						<Input
-							id="editRedirectTo"
-							value={editRedirectTo}
-							onChange={(e) => {
-								setEditRedirectTo(e.target.value);
-							}}
-							placeholder="example.com"
-							className="font-mono"
-							disabled={updateDomainMutation.isPending}
-						/>
-					</div>
+					{isEditingRedirect ? (
+						<div className="space-y-2">
+							<Label htmlFor="editRedirectTo">Redirect to</Label>
+							<Input
+								id="editRedirectTo"
+								value={editRedirectTo}
+								onChange={(e) => {
+									setEditRedirectTo(e.target.value);
+								}}
+								placeholder="example.com"
+								className="font-mono"
+								disabled={updateDomainMutation.isPending}
+							/>
+						</div>
+					) : (
+						<div className="space-y-2">
+							<Label htmlFor="editBranch">Branch</Label>
+							<Input
+								id="editBranch"
+								value={editBranch}
+								onChange={(e) => {
+									setEditBranch(e.target.value);
+								}}
+								placeholder={defaultBranch}
+								disabled={updateDomainMutation.isPending}
+							/>
+						</div>
+					)}
+
+					{editBranchDuplicates.length > 0 && (
+						<Alert>
+							<AlertCircle className="h-4 w-4" />
+							<AlertTitle>This branch already has a custom domain</AlertTitle>
+							<AlertDescription>
+								{formatDuplicateDomains(editBranchDuplicates)} already{" "}
+								{editBranchDuplicates.length === 1 ? "serves" : "serve"}{" "}
+								{editBranch.trim()}. Saving this would be a duplicate: both
+								domains will serve the same deployment.
+							</AlertDescription>
+						</Alert>
+					)}
 
 					<DialogFooter>
 						<Button
@@ -697,10 +850,14 @@ export function CustomDomainsSettings({
 							Cancel
 						</Button>
 						<Button
-							onClick={handleSaveRedirect}
+							onClick={handleSaveEdit}
 							disabled={updateDomainMutation.isPending}
 						>
-							{updateDomainMutation.isPending ? "Saving..." : "Save"}
+							{updateDomainMutation.isPending
+								? "Saving..."
+								: editBranchDuplicates.length > 0
+									? "Still Edit Anyway"
+									: "Save"}
 						</Button>
 					</DialogFooter>
 				</DialogContent>
