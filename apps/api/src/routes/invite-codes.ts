@@ -2,11 +2,17 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { adminMiddleware } from "@/middleware/admin.js";
+
 import { db, eq, tables } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const inviteCodes = new OpenAPIHono<ServerTypes>();
+
+// Minting signup codes is an instance-level action, not a per-user one. The
+// public `/invite-codes/validate` route is mounted separately and stays open.
+inviteCodes.use("/*", adminMiddleware);
 
 const inviteCodeSchema = z.object({
 	id: z.string(),
