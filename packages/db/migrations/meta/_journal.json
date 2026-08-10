@@ -484,6 +484,13 @@
       "when": 1786382151281,
       "tag": "1786382151_goofy_hulk",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1786396765700,
+      "tag": "1786396765_empty_dreaming_celestial",
+      "breakpoints": true
     }
   ]
 }
