@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { splitSqlStatements } from "./libsql.js";
+import { splitSqlStatements } from "./sql-statements.js";
 
 describe("splitSqlStatements", () => {
 	test("splits multiple statements", () => {

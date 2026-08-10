@@ -16,6 +16,14 @@ import {
 	getTursoPitrOldestTimestamp,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import {
+	DbLimitError,
+	getDbLimits,
+	splitSqlStatements,
+	validateBatch,
+	validateExec,
+	validateStatement,
+} from "@meetploy/shared";
 
 import {
 	type DbResult,
@@ -23,8 +31,15 @@ import {
 	executeBatch,
 	executeStatement,
 	type LibsqlPlacement,
-	splitSqlStatements,
 } from "./libsql.js";
+
+function resolveDbLimits() {
+	return getDbLimits(process.env, (invalid) => {
+		logger.warn("Invalid DB limit configuration, using fallback", {
+			...invalid,
+		});
+	});
+}
 
 // DB pricing constants (inline to avoid circular deps with worker)
 const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
@@ -422,6 +437,20 @@ app.post("/", async (c) => {
 			req.organizationId && shouldSampleQueryPlan(),
 		);
 
+		const limits = resolveDbLimits();
+		// `exec` and `multi` both carry a script of many statements, so they share
+		// the roomier script caps while each statement inside still gets checked.
+		let execStatements: string[] | undefined;
+		if (req.method === "prepare") {
+			if (typeof req.query === "string") {
+				validateStatement(req.query, req.params, limits);
+			}
+		} else if (req.method === "exec" || req.method === "multi") {
+			execStatements = validateExec(req.query ?? "", limits);
+		} else if (req.method === "batch") {
+			validateBatch(req.statements, limits);
+		}
+
 		if (STORAGE_MODE === StorageMode.BASIC) {
 			const sqliteDb = getDatabase(req.databaseId);
 
@@ -453,7 +482,8 @@ app.post("/", async (c) => {
 				}
 
 				case "multi": {
-					const statements = splitSqlStatements(req.query ?? "");
+					const statements =
+						execStatements ?? splitSqlStatements(req.query ?? "");
 					const results: Array<DbResult & { error?: string }> = [];
 
 					for (const statement of statements) {
@@ -587,7 +617,8 @@ app.post("/", async (c) => {
 			}
 
 			case "multi": {
-				const statements = splitSqlStatements(req.query ?? "");
+				const statements =
+					execStatements ?? splitSqlStatements(req.query ?? "");
 				const results: Array<DbResult & { error?: string }> = [];
 
 				for (const statement of statements) {
@@ -630,7 +661,8 @@ app.post("/", async (c) => {
 			}
 
 			case "exec": {
-				const statements = splitSqlStatements(req.query ?? "");
+				const statements =
+					execStatements ?? splitSqlStatements(req.query ?? "");
 				const startTime = performance.now();
 
 				if (statements.length > 0) {
@@ -726,7 +758,7 @@ app.post("/", async (c) => {
 				meta: { duration: 0, rows_read: 0, rows_written: 0 },
 				error: message,
 			},
-			500,
+			error instanceof DbLimitError ? 400 : 500,
 		);
 	}
 });
