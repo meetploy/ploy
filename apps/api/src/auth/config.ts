@@ -709,7 +709,6 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 		}),
 		after: createAuthMiddleware(async (ctx) => {
 			const newSession = ctx.context.newSession;
-			const isNewUser = ctx.context.newUser;
 
 			// If we have a new session with a user
 			if (newSession?.user) {
@@ -833,20 +832,22 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 									organizationId: organization.id,
 								});
 
-								// Consume invite code
-								if (isNewUser && inviteCodeRecord) {
-									// Record the usage
-									await tx.insert(tables.inviteCodeUsage).values({
-										inviteCodeId: inviteCodeRecord.id,
-										userId,
-									});
+								// Consume the code. This only runs for a user with no
+								// organization redeeming a code that has no usage row, so
+								// there is nothing left to check. Gating it on
+								// `ctx.context.newUser` skipped it every time: better-auth
+								// leaves that field undefined here, which made every code
+								// infinitely reusable.
+								await tx.insert(tables.inviteCodeUsage).values({
+									inviteCodeId: inviteCodeRecord.id,
+									userId,
+								});
 
-									logger.info("Invite code consumed", {
-										userId,
-										inviteCodeId: inviteCodeRecord.id,
-										code: inviteCode,
-									});
-								}
+								logger.info("Invite code consumed", {
+									userId,
+									inviteCodeId: inviteCodeRecord.id,
+									code: inviteCode,
+								});
 							});
 						} else {
 							logger.info(
