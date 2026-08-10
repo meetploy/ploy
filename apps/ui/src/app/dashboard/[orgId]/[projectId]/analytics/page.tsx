@@ -210,25 +210,25 @@ export default function AnalyticsPage({
 					title="Requests Over Time"
 					data={requestsData?.data ?? []}
 					isLoading={requestsLoading}
-					color="oklch(var(--color-chart-1))"
+					color="var(--color-chart-1)"
 				/>
 				<AnalyticsChart
 					title="Unique Visitors Over Time"
 					data={visitorsData?.data ?? []}
 					isLoading={visitorsLoading}
-					color="oklch(var(--color-chart-2))"
+					color="var(--color-chart-2)"
 				/>
 				<AnalyticsChart
 					title="Pageviews Over Time"
 					data={pageviewsData?.data ?? []}
 					isLoading={pageviewsLoading}
-					color="oklch(var(--color-chart-3))"
+					color="var(--color-chart-3)"
 				/>
 				<AnalyticsChart
 					title="Errors Over Time"
 					data={errorsData?.data ?? []}
 					isLoading={errorsLoading}
-					color="oklch(var(--color-chart-5))"
+					color="var(--color-chart-5)"
 				/>
 			</div>
 
