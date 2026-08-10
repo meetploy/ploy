@@ -1,6 +1,5 @@
 kind: nextjs
-base: ee/apps/admin
-build: pnpm build --filter admin
+build: pnpm -w build --filter admin
 env:
   HOSTED: $HOSTED
   UI_URL: $UI_URL
