@@ -291,7 +291,10 @@ export async function updateConsolidatedPrCommentForCommit(
 				let state: "pending" | "success" | "failure";
 				if (d.status === DeploymentStatus.SUCCESS) {
 					state = "success";
-				} else if (d.status === DeploymentStatus.FAILURE) {
+				} else if (
+					d.status === DeploymentStatus.FAILURE ||
+					d.status === DeploymentStatus.TIMEOUT
+				) {
 					state = "failure";
 				} else {
 					state = "pending";

@@ -56,7 +56,7 @@ describe("worker", () => {
 			const lockKey = "test-lock-3";
 
 			// Create an expired lock by directly inserting into database
-			// Set updatedAt to 15 minutes ago (longer than build timeout of 10 minutes in production, 2 in dev)
+			// Set updatedAt to 15 minutes ago (longer than the build timeout of 2 minutes outside production)
 			const expiredTime = new Date(Date.now() - 15 * 60 * 1000);
 			await db.insert(tables.lock).values({
 				key: lockKey,
