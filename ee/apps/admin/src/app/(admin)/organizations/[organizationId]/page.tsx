@@ -19,6 +19,8 @@ import {
 	TableRow,
 } from "@meetploy/storybook";
 
+import { OrganizationPlanClient } from "./plan-client";
+
 import type { ReactNode } from "react";
 
 const numberFormatter = new Intl.NumberFormat("en-US");
@@ -131,6 +133,12 @@ export default async function OrganizationDetailPage({
 				/>
 				<SummaryCard label="Credits" value={organization.credits} />
 			</div>
+
+			<OrganizationPlanClient
+				key={organization.plan}
+				organizationId={organization.id}
+				plan={organization.plan}
+			/>
 
 			<Card>
 				<CardHeader>

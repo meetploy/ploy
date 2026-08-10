@@ -24,6 +24,7 @@ import {
 	tables,
 	type SQL,
 } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -372,6 +373,91 @@ admin.openapi(getOrganization, async (c) => {
 			})),
 		},
 	});
+});
+
+const updateOrganizationPlan = createRoute({
+	method: "patch",
+	path: "/organizations/{organizationId}/plan",
+	request: {
+		params: z.object({
+			organizationId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						plan: z.nativeEnum(OrganizationPlan),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						organization: z.object({
+							id: z.string(),
+							name: z.string(),
+							plan: z.nativeEnum(OrganizationPlan),
+							updatedAt: z.date(),
+						}),
+					}),
+				},
+			},
+			description: "Organization plan overridden.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Organization not found.",
+		},
+	},
+});
+
+/**
+ * Sets the plan on the organization row directly, which is what every paid
+ * feature gate reads (`isPaidPlan(organization.plan)`), so an override unlocks
+ * Pro without a Stripe subscription and is reverted by setting the plan back.
+ */
+admin.openapi(updateOrganizationPlan, async (c) => {
+	const { organizationId } = c.req.valid("param");
+	const { plan } = c.req.valid("json");
+	const actor = c.get("user");
+
+	const [updated] = await db
+		.update(tables.organization)
+		.set({ plan })
+		.where(eq(tables.organization.id, organizationId))
+		.returning();
+
+	if (!updated) {
+		throw new HTTPException(404, { message: "Organization not found" });
+	}
+
+	logger.info("Admin overrode organization plan", {
+		organizationId,
+		plan,
+		adminEmail: actor?.email,
+	});
+
+	return c.json(
+		{
+			organization: {
+				id: updated.id,
+				name: updated.name,
+				plan: updated.plan,
+				updatedAt: updated.updatedAt,
+			},
+		},
+		200,
+	);
 });
 
 const listProcesses = createRoute({
