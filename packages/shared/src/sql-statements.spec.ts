@@ -27,4 +27,68 @@ describe("splitSqlStatements", () => {
 			'/* block; comment; */\n\t\t\t\tinsert into test values ("semi;colon")',
 		]);
 	});
+
+	test("keeps a trigger body together", () => {
+		const trigger = [
+			"create trigger reserve_usage after insert on runs",
+			"begin",
+			"\tupdate usage_periods set reserved = reserved + 1 where id = new.usage_period_id;",
+			"end",
+		].join("\n");
+
+		expect(splitSqlStatements(`${trigger};\nselect 1;`)).toEqual([
+			trigger,
+			"select 1",
+		]);
+	});
+
+	test("keeps a trigger body with case expressions together", () => {
+		const trigger = [
+			"CREATE TRIGGER `usage_guard`",
+			"BEFORE INSERT ON `runs`",
+			"WHEN NEW.`usage_period_id` IS NOT NULL",
+			"BEGIN",
+			"\tSELECT CASE WHEN NOT EXISTS (",
+			"\t\tSELECT 1 FROM `usage_periods` WHERE `id` = NEW.`usage_period_id`",
+			"\t) THEN RAISE(ABORT, 'usage period does not belong to project') END;",
+			"\tSELECT CASE WHEN NEW.`project_id` IS NULL",
+			"\t\tTHEN RAISE(ABORT, 'project is required') END;",
+			"END",
+		].join("\n");
+
+		expect(splitSqlStatements(`${trigger};`)).toEqual([trigger]);
+	});
+
+	test("splits statements surrounding a trigger", () => {
+		const statements = splitSqlStatements(`
+			create table runs (id integer primary key);--> statement-breakpoint
+			create trigger a after insert on runs begin update runs set id = id; end;
+			create trigger b after delete on runs begin update runs set id = id; end;
+			insert into runs values (1);
+		`);
+
+		expect(statements).toHaveLength(4);
+		expect(statements[1]).toContain("create trigger a");
+		expect(statements[1]).toMatch(/end$/);
+		expect(statements[2]).toContain("create trigger b");
+		expect(statements[3]).toBe("insert into runs values (1)");
+	});
+
+	test("does not treat unrelated begin, case, or trigger words as a body", () => {
+		expect(
+			splitSqlStatements(
+				"drop trigger a; create table t (`trigger` text, state text check (state in (select case when 1 then 'a' else 'b' end))); select 1;",
+			),
+		).toEqual([
+			"drop trigger a",
+			"create table t (`trigger` text, state text check (state in (select case when 1 then 'a' else 'b' end)))",
+			"select 1",
+		]);
+	});
+
+	test("ignores semicolons inside quoted identifiers", () => {
+		expect(
+			splitSqlStatements("select `semi;colon`, [semi;colon] from t; select 1;"),
+		).toEqual(["select `semi;colon`, [semi;colon] from t", "select 1"]);
+	});
 });
