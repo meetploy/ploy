@@ -15,9 +15,11 @@
  *
  * Function signature: initializeDB(bindingName: string, serviceUrl: string)
  */
+import { DB_ERROR_RUNTIME_CODE } from "./db-error.js";
 import { SERVICE_UNAVAILABLE_RUNTIME_CODE } from "./service-unavailable-runtime.js";
 
-export const DB_RUNTIME_CODE = `
+export const DB_RUNTIME_CODE = `${DB_ERROR_RUNTIME_CODE}
+
 function getFirstValueOrThrow(
   row: Record<string, unknown>,
   colName: string,
@@ -92,8 +94,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
           });
 
           if (!response.ok) {
-            const errorText = await response.text();
-            throw new Error("DB query failed: " + errorText);
+            throw new Error("DB query failed: " + (await readDbErrorMessage(response)));
           }
 
           return await response.json();
@@ -149,7 +150,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
       });
 
       if (!response.ok) {
-        throw new Error("DB dump failed: " + response.statusText);
+        throw new Error("DB dump failed: " + (await readDbErrorMessage(response)));
       }
 
       return await response.arrayBuffer();
@@ -175,7 +176,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
       });
 
       if (!response.ok) {
-        throw new Error("DB batch failed: " + response.statusText);
+        throw new Error("DB batch failed: " + (await readDbErrorMessage(response)));
       }
 
       return await response.json();
@@ -193,7 +194,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
       });
 
       if (!response.ok) {
-        throw new Error("DB exec failed: " + response.statusText);
+        throw new Error("DB exec failed: " + (await readDbErrorMessage(response)));
       }
 
       return await response.json();
@@ -224,6 +225,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
  * Function signature: initializeDB(databaseId: string, organizationId: string, serviceUrl: string)
  */
 export const DB_RUNTIME_CODE_PRODUCTION = `${SERVICE_UNAVAILABLE_RUNTIME_CODE}
+${DB_ERROR_RUNTIME_CODE}
 
 function getFirstValueOrThrow(row, colName) {
 	if (!(colName in row)) {
@@ -257,8 +259,7 @@ export function initializeDB(databaseId, organizationId, serviceUrl) {
 						}),
 					});
 					if (!response.ok) {
-						const errorText = await response.text();
-						throw new Error(\`DB query failed: \${errorText}\`);
+						throw new Error(\`DB query failed: \${await readDbErrorMessage(response)}\`);
 					}
 					return await response.json();
 				},
@@ -303,7 +304,7 @@ export function initializeDB(databaseId, organizationId, serviceUrl) {
 				}),
 			});
 			if (!response.ok) {
-				throw new Error(\`DB dump failed: \${response.statusText}\`);
+				throw new Error(\`DB dump failed: \${await readDbErrorMessage(response)}\`);
 			}
 			return await response.arrayBuffer();
 		},
@@ -327,7 +328,7 @@ export function initializeDB(databaseId, organizationId, serviceUrl) {
 				}),
 			});
 			if (!response.ok) {
-				throw new Error(\`DB batch failed: \${response.statusText}\`);
+				throw new Error(\`DB batch failed: \${await readDbErrorMessage(response)}\`);
 			}
 			return await response.json();
 		},
@@ -343,7 +344,7 @@ export function initializeDB(databaseId, organizationId, serviceUrl) {
 				}),
 			});
 			if (!response.ok) {
-				throw new Error(\`DB exec failed: \${response.statusText}\`);
+				throw new Error(\`DB exec failed: \${await readDbErrorMessage(response)}\`);
 			}
 			return await response.json();
 		},
