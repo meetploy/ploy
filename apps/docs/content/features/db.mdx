@@ -170,7 +170,7 @@ Every statement is checked before it runs, both in production and in `ploy dev`,
 | SQL text per `exec()` script   | 1 MB    |
 | Statements per `exec()` script | 1000    |
 
-Exceeding a limit rejects the request before it reaches SQLite — a `batch()` that breaks a limit applies none of its statements.
+Exceeding a limit rejects the request before it reaches SQLite — a `batch()` that breaks a limit applies none of its statements. The rejection is thrown in your worker with the reason attached, for example `DB batch failed: Statement with 301 bound params exceeds DB_MAX_SQL_BOUND_PARAMS (100)`, so the offending call is identifiable from the error alone.
 
 `exec()` gets its own, roomier caps because migrations run as a single script holding many statements. Each statement inside the script is still held to the per-statement limits, and migrations are checked during `ploy dev` too, so an oversized migration fails locally rather than at deploy time.
 

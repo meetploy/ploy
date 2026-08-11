@@ -725,6 +725,7 @@ app.post("/", async (c) => {
 		const message = formatErrorChain(error);
 		const durationMs = Math.round(performance.now() - requestStart);
 		const errorCode = extractErrorCode(error);
+		const isUserError = error instanceof DbLimitError;
 
 		// User-facing line surfaced in the worker's dashboard logs (the
 		// [__worker__] prefix routes it there and is stripped before display).
@@ -736,7 +737,11 @@ app.post("/", async (c) => {
 		// `host`, and `durationMs` make connection failures filterable without
 		// parsing the free-text message — a timeout shows the unreachable host
 		// and a `durationMs` close to the client's connect timeout.
-		logger.error("DB request failed", {
+		//
+		// A limit breach is the worker author's mistake, not a fault in this
+		// service: it belongs in their logs, so record it at warn and without a
+		// stack instead of paging operators with a server error.
+		const logContext = {
 			databaseId: req?.databaseId,
 			organizationId: req?.organizationId,
 			method: req?.method,
@@ -748,8 +753,16 @@ app.post("/", async (c) => {
 			durationMs,
 			errorCode,
 			error: message,
-			stack: error instanceof Error ? error.stack : undefined,
-		});
+		};
+
+		if (isUserError) {
+			logger.warn("DB request rejected by limits", logContext);
+		} else {
+			logger.error("DB request failed", {
+				...logContext,
+				stack: error instanceof Error ? error.stack : undefined,
+			});
+		}
 
 		return c.json(
 			{
@@ -758,7 +771,7 @@ app.post("/", async (c) => {
 				meta: { duration: 0, rows_read: 0, rows_written: 0 },
 				error: message,
 			},
-			error instanceof DbLimitError ? 400 : 500,
+			isUserError ? 400 : 500,
 		);
 	}
 });

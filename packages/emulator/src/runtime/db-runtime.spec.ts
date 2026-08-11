@@ -211,6 +211,32 @@ describe("db runtime D1 compatibility", () => {
 		}
 	});
 
+	test("surfaces the DB service's rejection reason from batch", async () => {
+		const { initializeDB } = await loadRuntimeModule();
+		const binding = initializeDB("DB", "https://mock/db");
+
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			return await app.request(new URL(url).pathname, init);
+		};
+
+		try {
+			const names = Array.from({ length: 101 }, (_, index) => `user-${index}`);
+			const oversized = binding
+				.prepare(
+					`INSERT INTO users (name) VALUES ${names.map(() => "(?)").join(", ")}`,
+				)
+				.bind(...names);
+
+			await expect(binding.batch([oversized])).rejects.toThrow(
+				"DB batch failed: Statement with 101 bound params exceeds DB_MAX_SQL_BOUND_PARAMS (100)",
+			);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	test("keeps production runtime failure modes aligned with emulator runtime", async () => {
 		const { initializeDB } = await loadProductionRuntimeModule();
 		const binding = initializeDB("db_123", "org_123", "https://mock/db");
@@ -238,6 +264,19 @@ describe("db runtime D1 compatibility", () => {
 					.prepare("SELECT id, name FROM users LIMIT 1")
 					.first("missing_column"),
 			).rejects.toThrow("D1_ERROR: no such column: missing_column");
+
+			const names = Array.from({ length: 101 }, (_, index) => `user-${index}`);
+			await expect(
+				binding.batch([
+					binding
+						.prepare(
+							`INSERT INTO users (name) VALUES ${names.map(() => "(?)").join(", ")}`,
+						)
+						.bind(...names),
+				]),
+			).rejects.toThrow(
+				"DB batch failed: Statement with 101 bound params exceeds DB_MAX_SQL_BOUND_PARAMS (100)",
+			);
 		} finally {
 			globalThis.fetch = originalFetch;
 		}

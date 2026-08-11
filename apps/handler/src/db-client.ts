@@ -1,3 +1,5 @@
+import { readDbErrorMessage } from "@meetploy/shared";
+
 import type {
 	Database,
 	D1DatabaseSession,
@@ -50,8 +52,9 @@ export function createDBBinding(
 					});
 
 					if (!response.ok) {
-						const errorText = await response.text();
-						throw new Error(`DB query failed: ${errorText}`);
+						throw new Error(
+							`DB query failed: ${await readDbErrorMessage(response)}`,
+						);
 					}
 
 					return (await response.json()) as DBResult<T>;
@@ -111,7 +114,9 @@ export function createDBBinding(
 			});
 
 			if (!response.ok) {
-				throw new Error(`DB dump failed: ${response.statusText}`);
+				throw new Error(
+					`DB dump failed: ${await readDbErrorMessage(response)}`,
+				);
 			}
 
 			return await response.arrayBuffer();
@@ -141,7 +146,9 @@ export function createDBBinding(
 			});
 
 			if (!response.ok) {
-				throw new Error(`DB batch failed: ${response.statusText}`);
+				throw new Error(
+					`DB batch failed: ${await readDbErrorMessage(response)}`,
+				);
 			}
 
 			return (await response.json()) as DBResult<T>[];
@@ -159,7 +166,9 @@ export function createDBBinding(
 			});
 
 			if (!response.ok) {
-				throw new Error(`DB exec failed: ${response.statusText}`);
+				throw new Error(
+					`DB exec failed: ${await readDbErrorMessage(response)}`,
+				);
 			}
 
 			return (await response.json()) as D1ExecResult;
