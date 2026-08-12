@@ -7,6 +7,8 @@ import { execStream } from "@/utils/exec-stream.js";
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	describeAiSdkProviderResult,
+	ensureAiSdkProvider,
 	getAddDevDependencyCommand,
 	getRunCommand,
 	isPnpmWorkspace,
@@ -145,6 +147,22 @@ export default defineCloudflareConfig({});
 	await writeFile(join(workingDir, "wrangler.json"), wranglerConfig, "utf-8");
 
 	logger.info("Created wrangler.json");
+
+	// With `ai: true`, register Ploy's AI gateway as the AI SDK default provider
+	// so apps that pass bare model ids (`model: "anthropic/claude-sonnet-5"`)
+	// reach Ploy instead of the Vercel AI Gateway, without any app-side change.
+	if (ployConfig?.ai) {
+		const aiProviderResult = await ensureAiSdkProvider({
+			workingDir,
+			projectDir,
+		});
+		const message = describeAiSdkProviderResult(aiProviderResult);
+
+		logger.info(message, { outcome: aiProviderResult.outcome });
+		if (deploymentId) {
+			await addLogEntry(deploymentId, BuildLogLevel.INFO, message);
+		}
+	}
 
 	// Check which packages need to be installed
 	const packagesToAdd: string[] = [];

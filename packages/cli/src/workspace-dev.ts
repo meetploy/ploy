@@ -14,6 +14,7 @@ import {
 	type DiscoveredProject,
 } from "@meetploy/tools/cli";
 
+import { setupNextJsAi } from "./lib/next-ai.js";
 import { spawnNextDev } from "./lib/next-dev.js";
 import {
 	isCloudflareViteProject,
@@ -374,11 +375,24 @@ export async function startWorkspaceDev(
 			const projectName = allocation.project.name;
 
 			if (kind === "nextjs") {
+				// eslint-disable-next-line no-await-in-loop
+				const aiEnv = await setupNextJsAi({
+					projectDir: allocation.project.dir,
+				});
+				// The dev AI binding is org-scoped, so forwarding it to the shared
+				// mock server gives sandboxes the same AI env a worker project would.
+				if (aiEnv.PLOY_AI_URL && mockServer) {
+					mockServer.setSandboxAi({
+						url: aiEnv.PLOY_AI_URL,
+						token: aiEnv.PLOY_AI_TOKEN,
+					});
+				}
 				const child = spawnNextDev({
 					projectDir: allocation.project.dir,
 					port: allocation.port,
 					host: allocation.host,
 					dashboardUrl: sharedMockServerUrl,
+					env: aiEnv,
 					logPrefix: `[${projectName}]`,
 				});
 				child.on("error", (err) => {

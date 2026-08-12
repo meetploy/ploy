@@ -5,6 +5,8 @@ export type { EmulatorOptions } from "./emulator.js";
 export { initPloyForDev } from "./nextjs-dev.js";
 export type { PloyDevConfig } from "./nextjs-dev.js";
 
+export { resolveDevAiBindings } from "./dev-ai.js";
+
 export { startDevDashboard } from "./dev-dashboard.js";
 export type { DevDashboardOptions, DevDashboard } from "./dev-dashboard.js";
 
