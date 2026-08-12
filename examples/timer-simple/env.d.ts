@@ -3,12 +3,14 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
+		vars: Record<string, string | undefined>;
 		REMINDERS: TimerBinding;
 	}
 }
 
 declare global {
 	interface PloyEnv {
+		vars: Record<string, string | undefined>;
 		REMINDERS: TimerBinding;
 	}
 }

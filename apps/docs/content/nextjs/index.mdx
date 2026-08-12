@@ -101,13 +101,7 @@ This starts:
 
 ## Environment Variables
 
-Declare variables in the `env` section of `ploy.yaml` and read them with `process.env`, exactly as in any Next.js app:
-
-```yaml title="ploy.yaml"
-env:
-  APP_NAME: my-app
-  STRIPE_SECRET_KEY: $STRIPE_SECRET_KEY
-```
+Read them with `process.env`, exactly as in any Next.js app:
 
 ```typescript title="app/page.tsx"
 export default function Page() {
@@ -115,7 +109,15 @@ export default function Page() {
 }
 ```
 
-Ploy sets these on `process.env` before your app runs — in `next dev`, during `next build`, and in the deployed worker. `$VAR` references resolve from `.env.local` / `.env` locally and from the dashboard in production. `getPloyContext()` is only needed for bindings such as databases and queues.
+Values come from `.env.local` locally and from the Ploy dashboard in production. Nothing has to be declared in `ploy.yaml`, and `getPloyContext()` is only needed for bindings such as databases and queues.
+
+Adding a variable to the `env` section of `ploy.yaml` is optional and gives it a generated type, so `ploy types` makes it known to TypeScript:
+
+```yaml title="ploy.yaml"
+env:
+  APP_NAME: my-app
+  STRIPE_SECRET_KEY: $STRIPE_SECRET_KEY
+```
 
 See [Environment Variables](/features/env-vars) for the full resolution rules.
 

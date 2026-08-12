@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
 	parseDotEnv,
 	loadDotEnvSync,
+	resolveDeclaredEnvVars,
 	resolveEnvVars,
 	resolveProjectEnvVars,
 } from "./ploy-config.js";
@@ -123,7 +124,11 @@ describe("resolveProjectEnvVars", () => {
 			env: { DB_URL: "$DATABASE_URL" },
 		});
 
-		expect(result).toEqual({ DB_URL: "postgres://local" });
+		// The source name stays available alongside the renamed key.
+		expect(result).toEqual({
+			DB_URL: "postgres://local",
+			DATABASE_URL: "postgres://local",
+		});
 	});
 
 	test("omits references that resolve nowhere", () => {
@@ -134,8 +139,86 @@ describe("resolveProjectEnvVars", () => {
 		expect(result).toEqual({});
 	});
 
-	test("returns an empty record when no env section is declared", () => {
+	test("passes through dotenv variables that ploy.yaml never declares", async () => {
+		await writeFile(
+			join(testDir, ".env"),
+			"UNDECLARED=from-env\nOTHER=also-here\n",
+		);
+
+		const result = resolveProjectEnvVars(testDir, { env: { APP_NAME: "x" } });
+
+		expect(result).toEqual({
+			APP_NAME: "x",
+			UNDECLARED: "from-env",
+			OTHER: "also-here",
+		});
+	});
+
+	test("passes through dotenv variables with no env section at all", async () => {
+		await writeFile(join(testDir, ".env.local"), "UNDECLARED=from-env\n");
+
+		expect(resolveProjectEnvVars(testDir, {})).toEqual({
+			UNDECLARED: "from-env",
+		});
+	});
+
+	test("lets a dotenv value override a hardcoded declaration", async () => {
+		await writeFile(join(testDir, ".env.local"), "APP_NAME=local-override\n");
+
+		const result = resolveProjectEnvVars(testDir, {
+			env: { APP_NAME: "from-yaml" },
+		});
+
+		expect(result).toEqual({ APP_NAME: "local-override" });
+	});
+
+	test("returns an empty record with no env section and no dotenv files", () => {
 		expect(resolveProjectEnvVars(testDir, {})).toEqual({});
+	});
+});
+
+describe("resolveDeclaredEnvVars", () => {
+	let testDir: string;
+
+	beforeEach(async () => {
+		testDir = join(tmpdir(), `env-declared-${String(Date.now())}`);
+		await mkdir(testDir, { recursive: true });
+	});
+
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	test("returns only declared keys, leaving the rest to the caller", async () => {
+		await writeFile(
+			join(testDir, ".env"),
+			"DATABASE_URL=postgres://local\nUNDECLARED=ignored-here\n",
+		);
+
+		const result = resolveDeclaredEnvVars(testDir, {
+			env: { APP_NAME: "my-app", DB_URL: "$DATABASE_URL" },
+		});
+
+		expect(result).toEqual({
+			APP_NAME: "my-app",
+			DB_URL: "postgres://local",
+		});
+	});
+
+	test("lets a dotenv value override a hardcoded declaration", async () => {
+		await writeFile(join(testDir, ".env.local"), "APP_NAME=local-override\n");
+
+		const result = resolveDeclaredEnvVars(testDir, {
+			env: { APP_NAME: "from-yaml" },
+		});
+
+		expect(result).toEqual({ APP_NAME: "local-override" });
+	});
+
+	test("returns an empty record when nothing is declared", async () => {
+		await writeFile(join(testDir, ".env"), "UNDECLARED=from-env\n");
+
+		expect(resolveDeclaredEnvVars(testDir, {})).toEqual({});
 	});
 });
 

@@ -7,7 +7,7 @@ declare module "@meetploy/nextjs" {
 			APP_NAME: string;
 			SECRET_KEY: string;
 			API_URL: string;
-		};
+		} & Record<string, string | undefined>;
 	}
 }
 
@@ -17,7 +17,7 @@ declare global {
 			APP_NAME: string;
 			SECRET_KEY: string;
 			API_URL: string;
-		};
+		} & Record<string, string | undefined>;
 	}
 
 	namespace NodeJS {

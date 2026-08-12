@@ -2558,11 +2558,11 @@ export default {
 									),
 								}
 							: {}),
-						// Environment variables are injected under env.vars
-						...(environmentVariables &&
-						Object.keys(environmentVariables).length > 0
-							? { vars: environmentVariables }
-							: {}),
+						// Environment variables are injected under env.vars. Always
+						// bound, even when empty: the generated types declare `vars`
+						// unconditionally, since a variable can reach the worker
+						// without being declared in ploy.yaml.
+						vars: environmentVariables ?? {},
 					},
 
 					// Outbound worker handles AI routing and internet access

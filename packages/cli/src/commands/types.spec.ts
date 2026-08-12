@@ -64,13 +64,27 @@ describe("generateEnvType", () => {
 		expect(output).toContain("\t\t\tSECRET_KEY?: string;");
 	});
 
-	it("omits the ProcessEnv augmentation when no env vars are declared", () => {
+	it("keeps vars open so undeclared variables still type-check", () => {
+		const output = generateEnvType({
+			env: {
+				APP_NAME: "my-app",
+			},
+		});
+
+		expect(output).toContain("} & Record<string, string | undefined>;");
+	});
+
+	it("still declares vars when no env vars are declared", () => {
 		const output = generateEnvType({
 			db: {
 				DB: "default",
 			},
 		});
 
+		// A variable can reach the worker from the dashboard alone, so `vars`
+		// exists at runtime regardless of what ploy.yaml lists.
+		expect(output).toContain("\t\tvars: Record<string, string | undefined>;");
+		// Nothing is declared, so there is nothing precise to add to process.env.
 		expect(output).not.toContain("ProcessEnv");
 	});
 });

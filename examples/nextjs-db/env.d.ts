@@ -7,7 +7,7 @@ declare module "@meetploy/nextjs" {
 			APP_NAME: string;
 			CUSTOM_GREETING: string;
 			RENAMED_SECRET: string;
-		};
+		} & Record<string, string | undefined>;
 		DB: Database;
 	}
 }
@@ -18,7 +18,7 @@ declare global {
 			APP_NAME: string;
 			CUSTOM_GREETING: string;
 			RENAMED_SECRET: string;
-		};
+		} & Record<string, string | undefined>;
 		DB: Database;
 	}
 

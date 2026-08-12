@@ -26,8 +26,16 @@ describe("initPloyForDev state bindings", () => {
 	const originalNextRequestContext = (globalThis as Record<symbol, unknown>)[
 		nextRequestContextSymbol
 	];
+	const originalCwd = process.cwd();
+	let scratchDir: string;
 
-	beforeEach(() => {
+	beforeEach(async () => {
+		// initPloyForDev reads ploy.yaml and the dotenv files from the working
+		// directory. Run from an empty one so the repo's own .env — which holds
+		// this platform's credentials — never bleeds into a test's expectations.
+		scratchDir = await mkdtemp(join(tmpdir(), "ploy-nextjs-cwd-"));
+		process.chdir(scratchDir);
+
 		Reflect.deleteProperty(
 			globalThis as Record<string, unknown>,
 			ployContextKey,
@@ -48,7 +56,10 @@ describe("initPloyForDev state bindings", () => {
 		process.env.PLOY_MOCK_SERVER_URL = "https://mock";
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		process.chdir(originalCwd);
+		await rm(scratchDir, { recursive: true, force: true });
+
 		globalThis.fetch = originalFetch;
 		if (originalNodeEnv === undefined) {
 			delete process.env.NODE_ENV;
@@ -200,10 +211,17 @@ describe("initPloyForDev state bindings", () => {
 		expect(listed.keys).toEqual([{ name: "settings" }]);
 	});
 
-	it("puts declared env vars on process.env and env.vars", async () => {
+	it("puts declared env vars on process.env and every var on env.vars", async () => {
 		const projectDir = await mkdtemp(join(tmpdir(), "ploy-nextjs-env-"));
 		const originalCwd = process.cwd();
-		const touchedKeys = ["APP_NAME", "SECRET_KEY", "DB_URL", "MISSING_VAR"];
+		const touchedKeys = [
+			"APP_NAME",
+			"SECRET_KEY",
+			"DB_URL",
+			"DATABASE_URL",
+			"MISSING_VAR",
+			"UNDECLARED",
+		];
 		const originalValues = touchedKeys.map(
 			(key) => [key, process.env[key]] as const,
 		);
@@ -227,7 +245,12 @@ describe("initPloyForDev state bindings", () => {
 			await writeFile(join(projectDir, ".env"), "SECRET_KEY=from-env\n");
 			await writeFile(
 				join(projectDir, ".env.local"),
-				"SECRET_KEY=from-local\nDATABASE_URL=postgres://local\n",
+				[
+					"SECRET_KEY=from-local",
+					"DATABASE_URL=postgres://local",
+					"UNDECLARED=works-anyway",
+					"",
+				].join("\n"),
 			);
 
 			process.chdir(projectDir);
@@ -240,15 +263,21 @@ describe("initPloyForDev state bindings", () => {
 			const { env } = getPloyContext() as {
 				env: { vars?: Record<string, string> };
 			};
+			// env.vars carries everything, declared or not, matching a deployment
+			// that receives every dashboard variable.
 			expect(env.vars).toEqual({
 				APP_NAME: "my-app",
 				SECRET_KEY: "from-local",
 				DB_URL: "postgres://local",
+				DATABASE_URL: "postgres://local",
+				UNDECLARED: "works-anyway",
 			});
 			expect(process.env.APP_NAME).toBe("my-app");
 			expect(process.env.SECRET_KEY).toBe("from-local");
 			expect(process.env.DB_URL).toBe("postgres://local");
 			expect(process.env.MISSING_VAR).toBeUndefined();
+			// Left to Next, which loads the dotenv files with its own precedence.
+			expect(process.env.UNDECLARED).toBeUndefined();
 		} finally {
 			process.chdir(originalCwd);
 			for (const [key, value] of originalValues) {
@@ -258,6 +287,30 @@ describe("initPloyForDev state bindings", () => {
 					process.env[key] = value;
 				}
 			}
+			await rm(projectDir, { recursive: true, force: true });
+		}
+	});
+
+	it("exposes dotenv variables with no env section in ploy.yaml", async () => {
+		const projectDir = await mkdtemp(join(tmpdir(), "ploy-nextjs-noenv-"));
+		const originalCwd = process.cwd();
+
+		try {
+			await writeFile(
+				join(projectDir, "ploy.yaml"),
+				["kind: nextjs", "db:", "  DB: default", ""].join("\n"),
+			);
+			await writeFile(join(projectDir, ".env.local"), "UNDECLARED=from-env\n");
+
+			process.chdir(projectDir);
+			await initPloyForDev();
+
+			const { env } = getPloyContext() as {
+				env: { vars?: Record<string, string> };
+			};
+			expect(env.vars).toEqual({ UNDECLARED: "from-env" });
+		} finally {
+			process.chdir(originalCwd);
 			await rm(projectDir, { recursive: true, force: true });
 		}
 	});

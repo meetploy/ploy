@@ -1042,18 +1042,27 @@ async function loadDotEnvFiles(): Promise<Record<string, string>> {
 }
 
 /**
- * Resolve the `env:` section the way the deployed worker does: hardcoded
- * values as-is, `$VAR` references looked up in the dotenv files first and the
- * process environment second. References that resolve nowhere are omitted, so
- * they read as `undefined` locally exactly as they would in production.
+ * Resolve the project's env vars for local development.
+ *
+ * `declared` holds only what ploy.yaml declares: hardcoded values as-is and
+ * `$VAR` references looked up in the dotenv files first, the process
+ * environment second. References that resolve nowhere are omitted, so they read
+ * as `undefined` locally exactly as they would in production. A dotenv entry
+ * for a declared key overrides the declaration, matching production, where a
+ * dashboard value wins over a hardcoded ploy.yaml entry.
+ *
+ * `all` additionally carries every dotenv variable, declared or not — the local
+ * counterpart of the deployment receiving every dashboard variable regardless
+ * of what ploy.yaml lists.
  */
-async function resolveEnvVars(
-	configPath: string,
-): Promise<Record<string, string>> {
+async function resolveEnvVars(configPath: string): Promise<{
+	declared: Record<string, string>;
+	all: Record<string, string>;
+}> {
 	const fs = await import("node:fs/promises");
 	const path = await import("node:path");
 
-	let configEnv: Record<string, string>;
+	let configEnv: Record<string, string> = {};
 	try {
 		const content = await fs.readFile(
 			path.resolve(process.cwd(), configPath),
@@ -1061,26 +1070,27 @@ async function resolveEnvVars(
 		);
 		configEnv = parseEnvSection(content);
 	} catch {
-		return {};
-	}
-
-	if (Object.keys(configEnv).length === 0) {
-		return {};
+		// No ploy.yaml is fine; dotenv variables still apply.
 	}
 
 	const dotEnv = await loadDotEnvFiles();
-	const resolved: Record<string, string> = {};
+	const declared: Record<string, string> = {};
 	for (const [key, value] of Object.entries(configEnv)) {
+		if (key in dotEnv) {
+			declared[key] = dotEnv[key];
+			continue;
+		}
 		if (!value.startsWith("$")) {
-			resolved[key] = value;
+			declared[key] = value;
 			continue;
 		}
 		const reference = dotEnv[value.slice(1)] ?? process.env[value.slice(1)];
 		if (reference !== undefined) {
-			resolved[key] = reference;
+			declared[key] = reference;
 		}
 	}
-	return resolved;
+
+	return { declared, all: { ...declared, ...dotEnv } };
 }
 
 /**
@@ -1197,17 +1207,16 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// Build env object with mock bindings
 	const env: PloyEnv = {};
 
-	// Put the declared variables on process.env, which is where Next.js code
-	// reads them, and mirror them onto env.vars so the shape matches what the
-	// deployed worker gets. ploy.yaml is authoritative in production — a
-	// hardcoded value there cannot be overridden — so it wins here too.
+	// Only the declared variables go on process.env: Next has already loaded the
+	// dotenv files by the time next.config runs, and re-applying them here would
+	// override its precedence. env.vars gets the full set, declared or not, so it
+	// matches the deployment, where every dashboard variable is present whether
+	// or not ploy.yaml lists it.
 	const envVars = await resolveEnvVars(configPath);
-	if (Object.keys(envVars).length > 0) {
-		for (const [key, value] of Object.entries(envVars)) {
-			process.env[key] = value;
-		}
-		env.vars = envVars;
+	for (const [key, value] of Object.entries(envVars.declared)) {
+		process.env[key] = value;
 	}
+	env.vars = envVars.all;
 
 	if (bindings.db) {
 		for (const [bindingName, databaseId] of Object.entries(bindings.db)) {
@@ -1264,8 +1273,8 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	if (bindingNames.length > 0) {
 		features.push(`bindings: ${bindingNames.join(", ")}`);
 	}
-	if (Object.keys(envVars).length > 0) {
-		features.push(`env: ${Object.keys(envVars).join(", ")}`);
+	if (Object.keys(envVars.all).length > 0) {
+		features.push(`env: ${Object.keys(envVars.all).join(", ")}`);
 	}
 	if (bindings.auth) {
 		features.push("auth");

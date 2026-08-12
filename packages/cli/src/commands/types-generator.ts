@@ -18,13 +18,24 @@ interface EnvTypeConfig {
 export function generateEnvType(config: EnvTypeConfig): string {
 	const properties: string[] = [];
 
-	if (config.env && Object.keys(config.env).length > 0) {
+	// `vars` is always emitted, and always open. Declaring a variable in
+	// ploy.yaml is optional — it is what buys the precise `string` type below —
+	// but a variable set only in the dashboard or a .env file still reaches the
+	// worker, so an undeclared read has to keep type-checking. The index
+	// signature makes those `string | undefined` while declared keys stay
+	// `string`.
+	const declaredVars = Object.keys(config.env ?? {});
+	if (declaredVars.length > 0) {
 		// Properties are emitted one indent level deeper than the string stored
 		// here, so nested lines carry that extra tab themselves.
-		const varProps = Object.keys(config.env)
+		const varProps = declaredVars
 			.map((key) => `\t\t\t${key}: string;`)
 			.join("\n");
-		properties.push(`\tvars: {\n${varProps}\n\t\t};`);
+		properties.push(
+			`\tvars: {\n${varProps}\n\t\t} & Record<string, string | undefined>;`,
+		);
+	} else {
+		properties.push("\tvars: Record<string, string | undefined>;");
 	}
 
 	if (config.ai) {

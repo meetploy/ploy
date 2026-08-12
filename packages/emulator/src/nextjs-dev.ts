@@ -5,6 +5,8 @@
  * and sets up DB clients that proxy to it for development with `next dev`.
  */
 
+import { resolveDeclaredEnvVars } from "@meetploy/tools/cli";
+
 import { createAiBinding } from "./ai-binding.js";
 import { resolveEnvVars } from "./config/env.js";
 import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
@@ -593,26 +595,28 @@ let mockServer: MockServer | null = null;
 let dbManager: DatabaseManager | null = null;
 
 /**
- * Puts the project's declared variables on process.env — where Next.js code
- * reads them — and mirrors them onto env.vars so the shape matches what the
- * deployed worker gets. ploy.yaml is authoritative in production, so its
- * resolved values win over anything already in the environment.
+ * Applies the project's env vars to the running Next.js dev process.
  *
- * Returns the resolved variables so callers can report them.
+ * Only the variables ploy.yaml declares are written to process.env: Next has
+ * already loaded the dotenv files by the time next.config runs, and re-applying
+ * them here would override its precedence. env.vars gets the full set —
+ * declared or not — so it matches the deployment, where every dashboard
+ * variable is present whether or not ploy.yaml lists it.
+ *
+ * Returns the full set so callers can report it.
  */
 function applyEnvVars(
 	projectDir: string,
 	ployConfig: PloyConfig,
 	env: PloyEnv,
 ): Record<string, string> {
-	const envVars = resolveEnvVars(projectDir, ployConfig);
-	if (Object.keys(envVars).length === 0) {
-		return {};
-	}
-
-	for (const [key, value] of Object.entries(envVars)) {
+	for (const [key, value] of Object.entries(
+		resolveDeclaredEnvVars(projectDir, ployConfig),
+	)) {
 		process.env[key] = value;
 	}
+
+	const envVars = resolveEnvVars(projectDir, ployConfig);
 	env.vars = envVars;
 	return envVars;
 }
@@ -688,8 +692,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			const hasAuthConfig = !!ployConfig.auth;
 			const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 			const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
+			// Resolved rather than declared: a project with only a .env file and no
+			// `env` section in ploy.yaml still has variables to expose.
 			const hasEnvVars =
-				!!ployConfig.env && Object.keys(ployConfig.env).length > 0;
+				Object.keys(resolveEnvVars(projectDir, ployConfig)).length > 0;
 
 			if (
 				!hasDbBindings &&
@@ -795,8 +801,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		const hasAuthConfig = !!ployConfig.auth;
 		const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 		const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
+		// Resolved rather than declared: a project with only a .env file and no
+		// `env` section in ploy.yaml still has variables to expose.
 		const hasEnvVars =
-			!!ployConfig.env && Object.keys(ployConfig.env).length > 0;
+			Object.keys(resolveEnvVars(projectDir, ployConfig)).length > 0;
 
 		if (
 			!hasDbBindings &&

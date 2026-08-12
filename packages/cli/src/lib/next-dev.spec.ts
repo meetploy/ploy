@@ -52,6 +52,27 @@ describe("resolveNextDevEnvVars", () => {
 		});
 	});
 
+	it("leaves undeclared dotenv variables to Next's own loader", async () => {
+		await writeConfig("  APP_NAME: my-app");
+		await writeFile(join(projectDir, ".env"), "UNDECLARED=from-env\n");
+
+		// Injecting this would override Next's precedence, where a shell value
+		// beats a .env entry. Next loads the file itself, so it still works.
+		expect(resolveNextDevEnvVars(projectDir)).toEqual({ APP_NAME: "my-app" });
+	});
+
+	it("lets a dotenv value override a hardcoded declaration", async () => {
+		await writeConfig("  APP_NAME: from-yaml");
+		await writeFile(
+			join(projectDir, ".env.local"),
+			"APP_NAME=local-override\n",
+		);
+
+		expect(resolveNextDevEnvVars(projectDir)).toEqual({
+			APP_NAME: "local-override",
+		});
+	});
+
 	it("returns an empty record when there is no ploy.yaml", () => {
 		expect(resolveNextDevEnvVars(projectDir)).toEqual({});
 	});

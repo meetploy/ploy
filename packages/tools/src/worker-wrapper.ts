@@ -341,9 +341,12 @@ export function generateWorkerWrapperCode(
 					)
 					.join(",\n")
 			: "";
+	// Always assign `vars`, even when empty. The generated types declare it
+	// unconditionally — because a variable can arrive without being declared in
+	// ploy.yaml — so `env.vars.FOO` must never hit an undefined `vars`.
 	const envVarsCode = envVarsEntries
 		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };`
-		: "";
+		: "\n    injectedEnv.vars = {};";
 
 	// Import env-inject module before user code so that module-scope
 	// process.env.* reads see the injected values. ESM evaluates imports

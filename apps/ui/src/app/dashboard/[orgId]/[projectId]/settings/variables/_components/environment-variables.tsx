@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2, Plus, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Trash2, Plus, AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -323,79 +323,44 @@ export function EnvironmentVariablesSettings({
 
 	const ployYamlEnvKeys = ployYamlEnv ? Object.keys(ployYamlEnv) : [];
 	const uiVarKeys = variables.map((v) => v.key);
-	const missingInUi = ployYamlEnvKeys.filter(
-		(k) => !uiVarKeys.includes(k) && !k.startsWith("PLOY_"),
-	);
-	const notInPloyYaml = variables.filter(
-		(v) => ployYamlEnvKeys.length > 0 && !ployYamlEnvKeys.includes(v.key),
+	// Only `$VAR` references need a value here. A hardcoded ploy.yaml entry
+	// already carries its own value, and a variable set here without being
+	// declared in ploy.yaml is injected just the same — neither is a problem to
+	// report.
+	const unresolvedReferences = ployYamlEnvKeys.filter(
+		(key) =>
+			(ployYamlEnv?.[key] ?? "").startsWith("$") &&
+			!uiVarKeys.includes(ployYamlEnv?.[key].slice(1) ?? "") &&
+			!uiVarKeys.includes(key) &&
+			!key.startsWith("PLOY_"),
 	);
 
 	const renderMismatchSummary = () => {
-		if (!ployYamlEnv) {
+		if (!ployYamlEnv || unresolvedReferences.length === 0) {
 			return null;
 		}
 
-		if (missingInUi.length === 0 && notInPloyYaml.length === 0) {
-			return (
-				<div className="rounded-md border border-green-500/30 bg-green-500/5 p-3">
-					<div className="flex items-center gap-2">
-						<CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
-						<p className="text-sm text-green-600 dark:text-green-400">
-							All environment variables are in sync between ploy.yaml and
-							project settings.
+		return (
+			<div className="rounded-md border border-orange-500/30 bg-orange-500/5 p-3">
+				<div className="flex items-start gap-2">
+					<AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-orange-600 dark:text-orange-400" />
+					<div>
+						<p className="text-sm font-medium text-orange-600 dark:text-orange-400">
+							Referenced in ploy.yaml but no value set here, so they will be
+							undefined at runtime:
 						</p>
+						<div className="mt-1 flex flex-wrap gap-1">
+							{unresolvedReferences.map((key) => (
+								<code
+									key={key}
+									className="rounded bg-orange-500/10 px-1.5 py-0.5 text-xs font-mono text-orange-700 dark:text-orange-300"
+								>
+									{key}
+								</code>
+							))}
+						</div>
 					</div>
 				</div>
-			);
-		}
-
-		return (
-			<div className="space-y-2">
-				{missingInUi.length > 0 && (
-					<div className="rounded-md border border-orange-500/30 bg-orange-500/5 p-3">
-						<div className="flex items-start gap-2">
-							<AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-orange-600 dark:text-orange-400" />
-							<div>
-								<p className="text-sm font-medium text-orange-600 dark:text-orange-400">
-									Declared in ploy.yaml but no value set in project settings:
-								</p>
-								<div className="mt-1 flex flex-wrap gap-1">
-									{missingInUi.map((key) => (
-										<code
-											key={key}
-											className="rounded bg-orange-500/10 px-1.5 py-0.5 text-xs font-mono text-orange-700 dark:text-orange-300"
-										>
-											{key}
-										</code>
-									))}
-								</div>
-							</div>
-						</div>
-					</div>
-				)}
-				{notInPloyYaml.length > 0 && (
-					<div className="rounded-md border border-yellow-500/30 bg-yellow-500/5 p-3">
-						<div className="flex items-start gap-2">
-							<AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-yellow-600 dark:text-yellow-400" />
-							<div>
-								<p className="text-sm font-medium text-yellow-600 dark:text-yellow-400">
-									Set in project settings but not declared in ploy.yaml (will
-									not be injected):
-								</p>
-								<div className="mt-1 flex flex-wrap gap-1">
-									{notInPloyYaml.map((v) => (
-										<code
-											key={v.id}
-											className="rounded bg-yellow-500/10 px-1.5 py-0.5 text-xs font-mono text-yellow-700 dark:text-yellow-300"
-										>
-											{v.key}
-										</code>
-									))}
-								</div>
-							</div>
-						</div>
-					</div>
-				)}
 			</div>
 		);
 	};
@@ -426,11 +391,10 @@ export function EnvironmentVariablesSettings({
 									>
 										{variable.kind}
 									</Tag>
-									{ployYamlEnv && (
-										<Tag variant={inPloyYaml ? "success" : "warning"}>
-											{inPloyYaml ? "in ploy.yaml" : "not in ploy.yaml"}
-										</Tag>
-									)}
+									{/* Informational, not a warning: declaring a variable in
+									    ploy.yaml only adds generated types, it is not what
+									    makes the variable reach the deployment. */}
+									{inPloyYaml && <Tag variant="success">in ploy.yaml</Tag>}
 								</div>
 								<div className="flex items-center gap-2">
 									{variable.kind === "secret" ? (

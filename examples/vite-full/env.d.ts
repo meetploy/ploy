@@ -6,7 +6,7 @@ declare module "@meetploy/nextjs" {
 		vars: {
 			APP_NAME: string;
 			SECRET_KEY: string;
-		};
+		} & Record<string, string | undefined>;
 		DB: Database;
 		ASSETS: AssetBinding;
 	}
@@ -17,7 +17,7 @@ declare global {
 		vars: {
 			APP_NAME: string;
 			SECRET_KEY: string;
-		};
+		} & Record<string, string | undefined>;
 		DB: Database;
 		ASSETS: AssetBinding;
 	}

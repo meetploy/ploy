@@ -1158,23 +1158,70 @@ export function resolveEnvVars(
 }
 
 /**
- * Resolves a project's env vars for local development: reads the dotenv files
- * next to `ploy.yaml` and resolves the config's `env` section against them,
- * falling back to the parent process environment for unresolved `$VAR`
- * references.
+ * Resolves the `env` section against already-loaded dotenv values.
  *
- * Every local dev path (worker emulator, Vite, Next.js) goes through this so a
- * variable resolves the same way regardless of how the project is run, and the
- * result matches what the deployed worker receives.
+ * A dotenv entry for a declared key overrides the declaration, mirroring
+ * production, where a value set in the dashboard wins over a hardcoded
+ * `ploy.yaml` entry (see `buildEnvVars` in the deployment resolver). That keeps
+ * `ploy.yaml` a place to declare and default variables rather than a place that
+ * pins them.
  */
-export function resolveProjectEnvVars(
+function resolveDeclaredAgainstDotEnv(
+	configEnv: Record<string, string>,
+	dotEnv: Record<string, string>,
+): Record<string, string> {
+	const resolved = resolveEnvVars(configEnv, dotEnv, process.env);
+	for (const key of Object.keys(configEnv)) {
+		if (key in dotEnv) {
+			resolved[key] = dotEnv[key];
+		}
+	}
+	return resolved;
+}
+
+/**
+ * Resolves only the variables the project declares in `ploy.yaml`.
+ *
+ * Use this where something else already loads dotenv files with its own
+ * precedence rules (Next.js does), so all Ploy needs to contribute is what that
+ * loader cannot produce on its own: hardcoded values and `$VAR` references
+ * whose key differs from the source name.
+ */
+export function resolveDeclaredEnvVars(
 	projectDir: string,
 	config: Pick<PloyConfig, "env">,
 ): Record<string, string> {
 	if (!config.env || Object.keys(config.env).length === 0) {
 		return {};
 	}
-	return resolveEnvVars(config.env, loadDotEnvSync(projectDir), process.env);
+	return resolveDeclaredAgainstDotEnv(config.env, loadDotEnvSync(projectDir));
+}
+
+/**
+ * Resolves every env var a locally-run worker should see: the variables
+ * declared in `ploy.yaml` plus everything in the project's dotenv files,
+ * declared or not.
+ *
+ * Declaring a variable in `ploy.yaml` is optional. It buys generated types, a
+ * default value, and the ability to rename a reference — it is not what makes a
+ * variable available. This mirrors production, where every variable set in the
+ * dashboard reaches the worker whether or not `ploy.yaml` mentions it.
+ *
+ * The parent process environment is deliberately not merged in wholesale: it
+ * would push the developer's entire shell (and any unrelated credentials in it)
+ * into the worker, and production has no equivalent. It is still consulted to
+ * resolve `$VAR` references.
+ */
+export function resolveProjectEnvVars(
+	projectDir: string,
+	config: Pick<PloyConfig, "env">,
+): Record<string, string> {
+	const dotEnv = loadDotEnvSync(projectDir);
+	const declared =
+		config.env && Object.keys(config.env).length > 0
+			? resolveDeclaredAgainstDotEnv(config.env, dotEnv)
+			: {};
+	return { ...declared, ...dotEnv };
 }
 
 /**

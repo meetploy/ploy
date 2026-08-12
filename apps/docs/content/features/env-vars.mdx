@@ -8,31 +8,44 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Environment Variables
 
-Ploy lets you define environment variables in `ploy.yaml` and read them with `process.env`, the way you would in any Node.js or Next.js app. Values can be hardcoded or references to `.env` files and process environment variables.
+Environment variables are read with `process.env`, the way you would in any Node.js or Next.js app.
 
-Ploy sets every declared variable on `process.env` before your code runs, both locally and in the deployed worker, so the same read works everywhere. Workers can also read the same values from `env.vars` on the request handler's `env` argument, which is useful when you want an explicit, typed object instead of a global.
+Put values in a `.env.local` file for local development and in the Ploy dashboard for production. Ploy sets them on `process.env` before your code runs in both places, so the same read works everywhere. Workers can also read them from `env.vars` on the request handler's `env` argument, which is useful when you want an explicit object instead of a global.
 
-## Configuration
+```bash title=".env.local"
+SECRET_KEY=my-local-secret
+```
 
-Define environment variables in your `ploy.yaml`:
+```typescript
+const key = process.env.SECRET_KEY;
+```
+
+That is the whole setup — nothing has to be declared anywhere.
+
+## Declaring variables in `ploy.yaml` (optional)
+
+The `env` section of `ploy.yaml` is a helper, not a gate. Variables reach your app whether or not they appear there. Declaring one buys you three things:
 
 ```yaml title="ploy.yaml"
 kind: dynamic
 build: pnpm build
 out: dist
 env:
+  # 1. A default value, used when nothing overrides it
   APP_NAME: my-app
+  # 2. A generated type, so process.env.SECRET_KEY is known to TypeScript
   SECRET_KEY: $SECRET_KEY
-  API_URL: $API_URL
+  # 3. A rename: the value of DATABASE_URL is also exposed as DB_URL
+  DB_URL: $DATABASE_URL
 ```
 
-- **Hardcoded values** (e.g. `APP_NAME: my-app`) are used as-is in all environments.
-- **`$VAR` references** (e.g. `SECRET_KEY: $SECRET_KEY`) are resolved from your `.env` file during local development, or from the Ploy dashboard in production.
+- **Hardcoded values** (e.g. `APP_NAME: my-app`) act as defaults. A value with the same key in `.env.local` or in the dashboard overrides them.
+- **`$VAR` references** (e.g. `SECRET_KEY: $SECRET_KEY`) resolve from your dotenv files during local development, or from the Ploy dashboard in production. The name after `$` can differ from the key, which is the only way to expose a variable under a second name.
 
-<Callout type="warn">
-	All environment variables must be defined in `ploy.yaml`. Variables not
-	declared in `ploy.yaml` will not be available in your worker, even if they
-	exist in your `.env` file or the Ploy dashboard.
+<Callout type="info">
+	Undeclared variables work fine — they are just untyped. Declare the ones you
+	want TypeScript to know about and leave the rest in `.env.local` or the
+	dashboard.
 </Callout>
 
 Run `ploy types` to generate TypeScript types:
@@ -49,19 +62,21 @@ declare global {
 		vars: {
 			APP_NAME: string;
 			SECRET_KEY: string;
-			API_URL: string;
-		};
+			DB_URL: string;
+		} & Record<string, string | undefined>;
 	}
 
 	namespace NodeJS {
 		interface ProcessEnv {
 			APP_NAME?: string;
 			SECRET_KEY?: string;
-			API_URL?: string;
+			DB_URL?: string;
 		}
 	}
 }
 ```
+
+Declared keys get a precise type; the index signature keeps undeclared reads compiling, since those variables exist at runtime too.
 
 ## Basic Example
 
@@ -79,14 +94,14 @@ export default {
 
 ## Local Development with `.env`
 
-Create a `.env` file in your project root:
+Create a `.env.local` file in your project root:
 
-```bash title=".env"
+```bash title=".env.local"
 SECRET_KEY=my-local-secret
 API_URL=http://localhost:3000/api
 ```
 
-When you run `ploy dev`, Ploy loads your dotenv files and resolves any `$VAR` references from them. Hardcoded values in `ploy.yaml` are always used as-is.
+When you run `ploy dev`, every variable in your dotenv files is passed to your app, declared in `ploy.yaml` or not — the local counterpart of every dashboard variable reaching your deployment.
 
 <Callout type="info">
 	Add `.env.local` to your `.gitignore` file. Never commit secrets to version
@@ -95,20 +110,15 @@ When you run `ploy dev`, Ploy loads your dotenv files and resolves any `$VAR` re
 
 ### Resolution Order
 
-For `$VAR` references, values are resolved in this order:
+Dotenv files are read in this order, with later files overriding earlier ones:
 
-1. `.env.local` in your project directory (highest priority)
+1. `.env`
 2. `.env.development`
-3. `.env`
-4. Process environment variables (e.g. from your shell)
+3. `.env.local` (highest priority)
+
+A value from those files also overrides a hardcoded `ploy.yaml` entry with the same key, matching production, where a dashboard value overrides `ploy.yaml`. Your shell environment is consulted only to resolve `$VAR` references; it is not passed through wholesale, so unrelated credentials in your shell never reach the worker.
 
 If a `$VAR` reference cannot be resolved from any source, the variable is omitted — reading it gives `undefined`, exactly as it would in production.
-
-<Callout type="warn">
-	`ploy.yaml` is what decides the final value. A hardcoded value there wins over
-	a same-named entry in a dotenv file or in your shell, matching how production
-	behaves.
-</Callout>
 
 ## Next.js
 
@@ -120,36 +130,28 @@ export default function Page() {
 }
 ```
 
-Declare the variable in `ploy.yaml` and run `ploy types` to have it typed on `process.env`. There is no adapter or context helper to wire up; `getPloyContext()` is only needed for bindings like databases and queues.
+There is no adapter or context helper to wire up; `getPloyContext()` is only needed for bindings like databases and queues. Optionally declare the variable in `ploy.yaml` and run `ploy types` to have it typed on `process.env`.
 
 Two things are worth knowing:
 
-- Next loads `.env` and `.env.local` itself, but only Ploy can supply a value that exists solely in `ploy.yaml` — a hardcoded value, or a reference such as `DB_URL: $DATABASE_URL` whose key differs from its source name. Run the dev server through `ploy dev` (or call `initPloyForDev()` in `next.config`) so those resolve locally too.
-- `NEXT_PUBLIC_*` variables are inlined at build time as usual. Declare them in `ploy.yaml` and set them in the dashboard so they are present when the deployment is built.
+- Next loads `.env` and `.env.local` itself, so those work with no Ploy involvement at all. What Next cannot produce is a value that exists solely in `ploy.yaml` — a hardcoded default, or a reference such as `DB_URL: $DATABASE_URL` whose key differs from its source name. Run the dev server through `ploy dev` (or call `initPloyForDev()` in `next.config`) so those resolve locally too.
+- `NEXT_PUBLIC_*` variables are inlined at build time as usual. Set them in the dashboard so they are present when the deployment is built.
 
 ## Production: Dashboard Variables
 
-In production, `$VAR` references are resolved from environment variables set in the Ploy dashboard.
+In production, variables come from your project settings in the Ploy dashboard.
 
 ### Setting Variables in the Dashboard
 
 1. Go to your project settings in the Ploy dashboard
 2. Navigate to the **Environment Variables** section
-3. Add variables that match the `$VAR` references in your `ploy.yaml`
+3. Add the variables your app reads
 
-For example, if your `ploy.yaml` has:
+Every variable you add reaches the deployment, whether or not `ploy.yaml` mentions it. If your `ploy.yaml` declares `SECRET_KEY: $SECRET_KEY`, add a variable with key `SECRET_KEY` to give that reference a value.
 
-```yaml
-env:
-  SECRET_KEY: $SECRET_KEY
-```
-
-You would add a variable with key `SECRET_KEY` and your production secret value in the dashboard.
-
-<Callout type="warn">
-	You can only add variables in the dashboard that are defined in your
-	`ploy.yaml` `env` section. The dashboard will reject variables that are not
-	declared in `ploy.yaml`.
+<Callout type="info">
+	A dashboard variable overrides a hardcoded `ploy.yaml` entry with the same
+	key, so `ploy.yaml` can carry a sensible default that production replaces.
 </Callout>
 
 ### Secret vs Plaintext
@@ -161,17 +163,20 @@ When adding variables in the dashboard, you can choose between:
 
 ## How It Works
 
+### Undeclared Variables
+
+A variable that appears only in `.env.local` or only in the dashboard is passed through as-is. It is available on `process.env` and `env.vars`; the only thing it lacks is a generated type, so TypeScript sees it as `string | undefined`.
+
 ### Hardcoded Values
 
-Values without a `$` prefix are injected directly into the worker environment:
+Values without a `$` prefix act as defaults:
 
 ```yaml
 env:
-  APP_NAME: my-app # Always "my-app" in all environments
-  NODE_ENV: production # Always "production"
+  APP_NAME: my-app # "my-app" unless something sets APP_NAME
 ```
 
-These values cannot be overridden by `.env` files or dashboard settings.
+A dotenv file locally, or a dashboard variable in production, overrides them.
 
 ### Variable References
 
@@ -179,11 +184,11 @@ Values starting with `$` are references that get resolved at runtime:
 
 ```yaml
 env:
-  SECRET_KEY: $SECRET_KEY # Resolved from .env (local) or dashboard (production)
+  SECRET_KEY: $SECRET_KEY # Resolved from .env.local (local) or dashboard (production)
   DB_URL: $DATABASE_URL # The reference name can differ from the key
 ```
 
-The reference name after `$` is looked up in the dotenv files or dashboard. The key name (left side) is the name your code reads.
+The reference name after `$` is looked up in the dotenv files or dashboard. The key name (left side) is the name your code reads. Renaming is the one case where the declaration is doing real work rather than adding types: without it there is no `DB_URL` at all.
 
 ### Accessing Variables
 
@@ -209,8 +214,8 @@ export default {
 
 ```
 my-worker/
-├── .env.local        # Local secrets (gitignored)
-├── ploy.yaml         # Variable definitions
+├── .env.local        # Local values (gitignored)
+├── ploy.yaml         # Optional declarations
 ├── env.d.ts          # Generated types
 ├── package.json
 ├── tsconfig.json
@@ -220,6 +225,8 @@ my-worker/
 
 ### ploy.yaml
 
+`API_URL` is deliberately left out to show that it works without being declared — it just is not typed.
+
 ```yaml title="ploy.yaml"
 kind: dynamic
 build: pnpm build
@@ -227,7 +234,6 @@ out: dist
 env:
   APP_NAME: my-app
   SECRET_KEY: $SECRET_KEY
-  API_URL: $API_URL
 ```
 
 ### .env.local
