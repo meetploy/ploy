@@ -3,10 +3,3 @@ build: pnpm build
 out: dist
 db:
   DB: default
-env:
-  APP_NAME: nextjs-db-test
-  CUSTOM_GREETING: hello-from-ploy
-  # A reference whose name differs from the key. Next's own dotenv loader can
-  # never produce this, so it only resolves if Ploy is the one populating
-  # process.env.
-  RENAMED_SECRET: $EXAMPLE_SECRET

@@ -4,7 +4,10 @@ import { apiAuth as auth } from "@/auth/config.js";
 
 import { db } from "@meetploy/db";
 
-import admin from "./admin.js";
+import adminInviteCodes from "./admin-invite-codes.js";
+import adminOrganizations from "./admin-organizations.js";
+import adminProcesses from "./admin-processes.js";
+import adminStats from "./admin-stats.js";
 import agent from "./agent.js";
 import analyticsRoutes from "./analytics.js";
 import billing from "./billing.js";
@@ -19,7 +22,6 @@ import environmentVariables from "./environment-variables.js";
 import fsRoutes from "./fs.js";
 import { github } from "./github.js";
 import { invitations } from "./invitations.js";
-import { inviteCodes } from "./invite-codes.js";
 import orgAnalyticsRoutes from "./org-analytics.js";
 import organizationDomains from "./organization-domains.js";
 import organization from "./organization.js";
@@ -99,7 +101,6 @@ routes.route("/deployments", deployments);
 routes.route("/github", github);
 routes.route("/orgs", organization);
 routes.route("/orgs", invitations);
-routes.route("/invite-codes", inviteCodes);
 routes.route("/custom-domains", customDomains);
 routes.route("/environment-variables", environmentVariables);
 routes.route("/billing", billing);
@@ -121,4 +122,10 @@ routes.route("/orgs", dnsRecords);
 routes.route("/orgs", orgAnalyticsRoutes);
 routes.route("/vercel", vercel);
 routes.route("/agent", agent);
-routes.route("/admin", admin);
+// Everything under /admin is gated on ADMIN_EMAILS by `adminMiddleware`,
+// which each of these routers applies to itself. Admin-only endpoints belong
+// here rather than behind a per-route check somewhere else in the tree.
+routes.route("/admin", adminStats);
+routes.route("/admin", adminOrganizations);
+routes.route("/admin", adminProcesses);
+routes.route("/admin", adminInviteCodes);

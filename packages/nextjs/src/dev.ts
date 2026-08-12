@@ -980,22 +980,6 @@ function unquote(value: string): string {
 }
 
 /**
- * Parse the `env:` section of ploy.yaml into its raw key/value pairs, before
- * `$VAR` references are resolved.
- */
-function parseEnvSection(content: string): Record<string, string> {
-	const raw = parseYamlSection(content, "env");
-	const result: Record<string, string> = {};
-	for (const [key, value] of Object.entries(raw)) {
-		// A `#` that follows whitespace starts a trailing comment; one inside the
-		// value (as in a URL fragment) does not.
-		const withoutComment = value.replace(/\s+#.*$/, "").trim();
-		result[key] = unquote(withoutComment);
-	}
-	return result;
-}
-
-/**
  * Parse a dotenv file's contents into key/value pairs.
  */
 function parseDotEnv(content: string): Record<string, string> {
@@ -1017,82 +1001,25 @@ function parseDotEnv(content: string): Record<string, string> {
 }
 
 /**
- * Dotenv files loaded in development, lowest precedence first. Kept in step
- * with the CLI so `ploy dev` and a bare `next dev` resolve the same values.
- * `.env` is the documented file; `.env.local` is read because Next loads it
- * natively and the two should not disagree.
+ * Loads the project's `.env` file.
+ *
+ * Every entry is exposed, with no declaration anywhere — the local counterpart
+ * of production, where every variable set in the project settings is injected.
  */
-const DOTENV_FILES = [".env", ".env.local"];
-
-async function loadDotEnvFiles(): Promise<Record<string, string>> {
+async function loadEnvVars(): Promise<Record<string, string>> {
 	const fs = await import("node:fs/promises");
 	const path = await import("node:path");
 
-	const result: Record<string, string> = {};
-	for (const fileName of DOTENV_FILES) {
-		try {
-			const content = await fs.readFile(
-				path.resolve(process.cwd(), fileName),
-				"utf-8",
-			);
-			Object.assign(result, parseDotEnv(content));
-		} catch {
-			// Missing dotenv files are the normal case.
-		}
-	}
-	return result;
-}
-
-/**
- * Resolve the project's env vars for local development.
- *
- * `declared` holds only what ploy.yaml declares: hardcoded values as-is and
- * `$VAR` references looked up in the dotenv files first, the process
- * environment second. References that resolve nowhere are omitted, so they read
- * as `undefined` locally exactly as they would in production. A dotenv entry
- * for a declared key overrides the declaration, matching production, where a
- * dashboard value wins over a hardcoded ploy.yaml entry.
- *
- * `all` additionally carries every dotenv variable, declared or not — the local
- * counterpart of the deployment receiving every dashboard variable regardless
- * of what ploy.yaml lists.
- */
-async function resolveEnvVars(configPath: string): Promise<{
-	declared: Record<string, string>;
-	all: Record<string, string>;
-}> {
-	const fs = await import("node:fs/promises");
-	const path = await import("node:path");
-
-	let configEnv: Record<string, string> = {};
 	try {
 		const content = await fs.readFile(
-			path.resolve(process.cwd(), configPath),
+			path.resolve(process.cwd(), ".env"),
 			"utf-8",
 		);
-		configEnv = parseEnvSection(content);
+		return parseDotEnv(content);
 	} catch {
-		// No ploy.yaml is fine; dotenv variables still apply.
+		// No .env file is the normal case.
+		return {};
 	}
-
-	const dotEnv = await loadDotEnvFiles();
-	const declared: Record<string, string> = {};
-	for (const [key, value] of Object.entries(configEnv)) {
-		if (key in dotEnv) {
-			declared[key] = dotEnv[key];
-			continue;
-		}
-		if (!value.startsWith("$")) {
-			declared[key] = value;
-			continue;
-		}
-		const reference = dotEnv[value.slice(1)] ?? process.env[value.slice(1)];
-		if (reference !== undefined) {
-			declared[key] = reference;
-		}
-	}
-
-	return { declared, all: { ...declared, ...dotEnv } };
 }
 
 /**
@@ -1209,16 +1136,12 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// Build env object with mock bindings
 	const env: PloyEnv = {};
 
-	// Only the declared variables go on process.env: Next has already loaded the
-	// dotenv files by the time next.config runs, and re-applying them here would
-	// override its precedence. env.vars gets the full set, declared or not, so it
-	// matches the deployment, where every dashboard variable is present whether
-	// or not ploy.yaml lists it.
-	const envVars = await resolveEnvVars(configPath);
-	for (const [key, value] of Object.entries(envVars.declared)) {
-		process.env[key] = value;
-	}
-	env.vars = envVars.all;
+	// Next has already loaded `.env` onto process.env by the time next.config
+	// runs, so nothing is written there. What is missing is env.vars, which the
+	// deployment always provides — mirror it so a worker reading env.vars.FOO
+	// behaves the same locally as in production.
+	const envVars = await loadEnvVars();
+	env.vars = envVars;
 
 	if (bindings.db) {
 		for (const [bindingName, databaseId] of Object.entries(bindings.db)) {
@@ -1275,8 +1198,8 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	if (bindingNames.length > 0) {
 		features.push(`bindings: ${bindingNames.join(", ")}`);
 	}
-	if (Object.keys(envVars.all).length > 0) {
-		features.push(`env: ${Object.keys(envVars.all).join(", ")}`);
+	if (Object.keys(envVars).length > 0) {
+		features.push(`env: ${Object.keys(envVars).join(", ")}`);
 	}
 	if (bindings.auth) {
 		features.push("auth");

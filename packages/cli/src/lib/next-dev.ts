@@ -2,37 +2,6 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import {
-	readPloyConfigSync,
-	resolveDeclaredEnvVars,
-} from "@meetploy/tools/cli";
-
-/**
- * Resolves what Ploy has to contribute to a `next dev` process environment.
- *
- * Only the variables declared in ploy.yaml: hardcoded values and `$VAR`
- * references whose key differs from the source name, neither of which Next's
- * own dotenv loader can produce. Everything else in `.env` is left to Next,
- * which already loads that file — and letting it do so keeps its precedence
- * intact, so `FOO=bar next dev` still overrides a `.env` entry.
- * Declaring a variable in ploy.yaml is therefore never required to use it here.
- *
- * Returns an empty record when there is no config or no `env` section.
- */
-export function resolveNextDevEnvVars(
-	projectDir: string,
-	configPath?: string,
-): Record<string, string> {
-	try {
-		const config = readPloyConfigSync(projectDir, configPath);
-		return resolveDeclaredEnvVars(projectDir, config);
-	} catch {
-		// No ploy.yaml (or an unreadable one) just means no declared vars here;
-		// the emulator surfaces config errors on its own path.
-		return {};
-	}
-}
-
 export function findNextBinary(projectDir: string): string {
 	const localBin = join(projectDir, "node_modules", ".bin", "next");
 	if (existsSync(localBin)) {
@@ -47,8 +16,6 @@ export interface SpawnNextDevOptions {
 	host?: string;
 	/** URL of the Ploy dashboard / mock server. Forwarded as PLOY_MOCK_SERVER_URL. */
 	dashboardUrl: string;
-	/** Path to ploy.yaml, used to resolve the project's declared env vars. */
-	configPath?: string;
 	/** When set, child stdout/stderr are piped and each line prefixed. */
 	logPrefix?: string;
 }
@@ -66,13 +33,8 @@ export function spawnNextDev(options: SpawnNextDevOptions): ChildProcess {
 		? `${process.env.NODE_OPTIONS} ${suppressWarning}`
 		: suppressWarning;
 
-	// Declared values are applied over the inherited environment so a variable
-	// resolves to what the deployment would give it. Next's own dotenv loader
-	// leaves pre-set variables alone, so a `.env` entry for a declared key still
-	// wins: it was already folded in during resolution.
 	const childEnv = {
 		...process.env,
-		...resolveNextDevEnvVars(options.projectDir, options.configPath),
 		NODE_OPTIONS: nodeOptions,
 		PLOY_MOCK_SERVER_URL: options.dashboardUrl,
 		PORT: String(options.port),

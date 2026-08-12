@@ -3,10 +3,7 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		vars: {
-			APP_NAME: string;
-			SECRET_KEY: string;
-		} & Record<string, string | undefined>;
+		vars: Record<string, string>;
 		DB: Database;
 		ASSETS: AssetBinding;
 	}
@@ -14,19 +11,9 @@ declare module "@meetploy/nextjs" {
 
 declare global {
 	interface PloyEnv {
-		vars: {
-			APP_NAME: string;
-			SECRET_KEY: string;
-		} & Record<string, string | undefined>;
+		vars: Record<string, string>;
 		DB: Database;
 		ASSETS: AssetBinding;
-	}
-
-	namespace NodeJS {
-		interface ProcessEnv {
-			APP_NAME?: string;
-			SECRET_KEY?: string;
-		}
 	}
 }
 

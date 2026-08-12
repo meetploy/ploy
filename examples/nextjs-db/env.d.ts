@@ -3,31 +3,15 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		vars: {
-			APP_NAME: string;
-			CUSTOM_GREETING: string;
-			RENAMED_SECRET: string;
-		} & Record<string, string | undefined>;
+		vars: Record<string, string>;
 		DB: Database;
 	}
 }
 
 declare global {
 	interface PloyEnv {
-		vars: {
-			APP_NAME: string;
-			CUSTOM_GREETING: string;
-			RENAMED_SECRET: string;
-		} & Record<string, string | undefined>;
+		vars: Record<string, string>;
 		DB: Database;
-	}
-
-	namespace NodeJS {
-		interface ProcessEnv {
-			APP_NAME?: string;
-			CUSTOM_GREETING?: string;
-			RENAMED_SECRET?: string;
-		}
 	}
 }
 

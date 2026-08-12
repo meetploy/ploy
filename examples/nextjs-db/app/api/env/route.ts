@@ -13,13 +13,11 @@ export async function GET() {
 		processEnv: {
 			APP_NAME: process.env.APP_NAME ?? null,
 			CUSTOM_GREETING: process.env.CUSTOM_GREETING ?? null,
-			RENAMED_SECRET: process.env.RENAMED_SECRET ?? null,
 		},
 		envVars: env.vars
 			? {
 					APP_NAME: env.vars.APP_NAME ?? null,
 					CUSTOM_GREETING: env.vars.CUSTOM_GREETING ?? null,
-					RENAMED_SECRET: env.vars.RENAMED_SECRET ?? null,
 				}
 			: null,
 	});

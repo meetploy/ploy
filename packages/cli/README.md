@@ -172,11 +172,6 @@ kind: worker # worker | nextjs | static
 build: pnpm build # build command
 out: dist # output directory
 
-# Environment variables. Optional — variables from .env and the
-# dashboard reach your app either way; listing them here adds types.
-env:
-  API_URL: https://api.example.com
-
 # Runtime bindings — format is BINDING_NAME: resource_name
 db:
   DB: default

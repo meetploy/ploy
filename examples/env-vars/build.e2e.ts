@@ -6,11 +6,6 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
 import {
-	db,
-	EnvironmentVariableKind,
-	tables,
-} from "../../packages/db/src/index.js";
-import {
 	createE2EContext,
 	setupE2EServices,
 	teardownE2EServices,
@@ -22,33 +17,10 @@ describe("env-vars build", () => {
 		projectDirname: import.meta.dirname,
 	});
 
+	// Project settings env vars are seeded from the example's .env file by
+	// setupE2EServices — nothing is declared in ploy.yaml.
 	beforeAll(async () => {
 		await setupE2EServices(ctx);
-
-		// Insert environment variables into the database for production resolution
-		await db
-			.insert(tables.environmentVariable)
-			.values([
-				{
-					projectId: ctx.testConfig.projectId,
-					key: "APP_NAME",
-					value: "my-app",
-					kind: EnvironmentVariableKind.PLAINTEXT,
-				},
-				{
-					projectId: ctx.testConfig.projectId,
-					key: "SECRET_KEY",
-					value: "prod-secret-key-456",
-					kind: EnvironmentVariableKind.SECRET,
-				},
-				{
-					projectId: ctx.testConfig.projectId,
-					key: "API_URL",
-					value: "https://api.production.com",
-					kind: EnvironmentVariableKind.PLAINTEXT,
-				},
-			])
-			.onConflictDoNothing();
 	}, 60000);
 
 	afterAll(async () => {
@@ -115,7 +87,7 @@ describe("env-vars build", () => {
 			API_URL: string;
 		};
 		expect(varsData.APP_NAME).toBe("my-app");
-		expect(varsData.SECRET_KEY).toBe("prod-secret-key-456");
-		expect(varsData.API_URL).toBe("https://api.production.com");
+		expect(varsData.SECRET_KEY).toBe("test-secret-key-123");
+		expect(varsData.API_URL).toBe("https://api.example.com");
 	}, 120000);
 });

@@ -3,13 +3,13 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		vars: Record<string, string | undefined>;
+		vars: Record<string, string>;
 	}
 }
 
 declare global {
 	interface PloyEnv {
-		vars: Record<string, string | undefined>;
+		vars: Record<string, string>;
 	}
 }
 

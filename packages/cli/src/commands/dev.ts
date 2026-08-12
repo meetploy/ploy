@@ -131,7 +131,6 @@ async function startNextJsDev(options: {
 		port: nextPort,
 		host: options.host,
 		dashboardUrl: `http://localhost:${dashboard.port}`,
-		configPath: options.config,
 	});
 
 	// Handle process lifecycle

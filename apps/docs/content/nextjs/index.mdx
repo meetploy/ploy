@@ -109,17 +109,11 @@ export default function Page() {
 }
 ```
 
-Values come from `.env` locally and from the Ploy dashboard in production. Nothing has to be declared in `ploy.yaml`, and `getPloyContext()` is only needed for bindings such as databases and queues.
+Values come from a `.env` file locally and from the Ploy dashboard in production. There is nothing to declare — `ploy.yaml` has no `env` section — and `getPloyContext()` is only needed for bindings such as databases and queues.
 
-Adding a variable to the `env` section of `ploy.yaml` is optional and gives it a generated type, so `ploy types` makes it known to TypeScript:
+The same values are on `env.vars` if you prefer reading them from the context rather than a global.
 
-```yaml title="ploy.yaml"
-env:
-  APP_NAME: my-app
-  STRIPE_SECRET_KEY: $STRIPE_SECRET_KEY
-```
-
-See [Environment Variables](/features/env-vars) for the full resolution rules.
+See [Environment Variables](/features/env-vars) for the full details.
 
 ## Type Safety
 

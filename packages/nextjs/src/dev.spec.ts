@@ -211,87 +211,41 @@ describe("initPloyForDev state bindings", () => {
 		expect(listed.keys).toEqual([{ name: "settings" }]);
 	});
 
-	it("puts declared env vars on process.env and every var on env.vars", async () => {
+	it("mirrors the project's .env onto env.vars", async () => {
 		const projectDir = await mkdtemp(join(tmpdir(), "ploy-nextjs-env-"));
 		const originalCwd = process.cwd();
-		const touchedKeys = [
-			"APP_NAME",
-			"SECRET_KEY",
-			"DB_URL",
-			"DATABASE_URL",
-			"MISSING_VAR",
-			"UNDECLARED",
-		];
-		const originalValues = touchedKeys.map(
-			(key) => [key, process.env[key]] as const,
-		);
 
 		try {
 			await writeFile(
 				join(projectDir, "ploy.yaml"),
-				[
-					"kind: nextjs",
-					"env:",
-					"  # a comment inside the section is skipped",
-					"  APP_NAME: my-app",
-					"  SECRET_KEY: $SECRET_KEY",
-					"  DB_URL: $DATABASE_URL",
-					"  MISSING_VAR: $DEFINITELY_NOT_SET_ANYWHERE_12345",
-					"db:",
-					"  DB: default",
-					"",
-				].join("\n"),
+				["kind: nextjs", "db:", "  DB: default", ""].join("\n"),
 			);
-			await writeFile(join(projectDir, ".env"), "SECRET_KEY=from-env\n");
 			await writeFile(
-				join(projectDir, ".env.local"),
-				[
-					"SECRET_KEY=from-local",
-					"DATABASE_URL=postgres://local",
-					"UNDECLARED=works-anyway",
-					"",
-				].join("\n"),
+				join(projectDir, ".env"),
+				["APP_NAME=nextjs-db-test", "CUSTOM_GREETING=hello-from-ploy", ""].join(
+					"\n",
+				),
 			);
 
 			process.chdir(projectDir);
-			for (const key of touchedKeys) {
-				Reflect.deleteProperty(process.env, key);
-			}
-
 			await initPloyForDev();
 
 			const { env } = getPloyContext() as {
 				env: { vars?: Record<string, string> };
 			};
-			// env.vars carries everything, declared or not, matching a deployment
-			// that receives every dashboard variable.
+			// Nothing is declared anywhere; every .env entry shows up, matching a
+			// deployment that receives every variable from the project settings.
 			expect(env.vars).toEqual({
-				APP_NAME: "my-app",
-				SECRET_KEY: "from-local",
-				DB_URL: "postgres://local",
-				DATABASE_URL: "postgres://local",
-				UNDECLARED: "works-anyway",
+				APP_NAME: "nextjs-db-test",
+				CUSTOM_GREETING: "hello-from-ploy",
 			});
-			expect(process.env.APP_NAME).toBe("my-app");
-			expect(process.env.SECRET_KEY).toBe("from-local");
-			expect(process.env.DB_URL).toBe("postgres://local");
-			expect(process.env.MISSING_VAR).toBeUndefined();
-			// Left to Next, which loads the dotenv files with its own precedence.
-			expect(process.env.UNDECLARED).toBeUndefined();
 		} finally {
 			process.chdir(originalCwd);
-			for (const [key, value] of originalValues) {
-				if (value === undefined) {
-					Reflect.deleteProperty(process.env, key);
-				} else {
-					process.env[key] = value;
-				}
-			}
 			await rm(projectDir, { recursive: true, force: true });
 		}
 	});
 
-	it("exposes dotenv variables with no env section in ploy.yaml", async () => {
+	it("leaves env.vars empty when the project has no .env", async () => {
 		const projectDir = await mkdtemp(join(tmpdir(), "ploy-nextjs-noenv-"));
 		const originalCwd = process.cwd();
 
@@ -300,7 +254,6 @@ describe("initPloyForDev state bindings", () => {
 				join(projectDir, "ploy.yaml"),
 				["kind: nextjs", "db:", "  DB: default", ""].join("\n"),
 			);
-			await writeFile(join(projectDir, ".env"), "UNDECLARED=from-env\n");
 
 			process.chdir(projectDir);
 			await initPloyForDev();
@@ -308,7 +261,9 @@ describe("initPloyForDev state bindings", () => {
 			const { env } = getPloyContext() as {
 				env: { vars?: Record<string, string> };
 			};
-			expect(env.vars).toEqual({ UNDECLARED: "from-env" });
+			// Always an object, never undefined — the generated types declare
+			// `vars` unconditionally.
+			expect(env.vars).toEqual({});
 		} finally {
 			process.chdir(originalCwd);
 			await rm(projectDir, { recursive: true, force: true });

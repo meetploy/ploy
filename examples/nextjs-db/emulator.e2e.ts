@@ -6,11 +6,11 @@ const NEXT_PORT = 3014;
 const NEXT_URL = `http://localhost:${NEXT_PORT}`;
 
 /**
- * Covers the local-development half of the env var contract: `ploy dev` has to
- * put everything ploy.yaml declares on `process.env`, the way the deployed
- * worker does, so a Next.js app reads its configuration the same way in both
- * places. The production half is asserted in build.e2e.ts against the same
- * `/api/env` route.
+ * Covers the local-development half of the env var contract: under `ploy dev`,
+ * a Next.js app has to see its `.env` entries on both `process.env` and
+ * `env.vars`, the way the deployed worker does. Nothing is declared anywhere.
+ * The production half is asserted in build.e2e.ts against the same `/api/env`
+ * route.
  */
 describe("nextjs-db emulator env vars", () => {
 	let devProcess: ChildProcess | null = null;
@@ -26,8 +26,6 @@ describe("nextjs-db emulator env vars", () => {
 					env: {
 						...process.env,
 						NODE_ENV: "development",
-						// Resolves ploy.yaml's `RENAMED_SECRET: $EXAMPLE_SECRET`.
-						EXAMPLE_SECRET: "secret-from-the-environment",
 					},
 				},
 			);
@@ -77,7 +75,7 @@ describe("nextjs-db emulator env vars", () => {
 		}
 	});
 
-	test("declared env vars reach process.env and env.vars in dev", async () => {
+	test("env vars reach process.env and env.vars in dev", async () => {
 		const response = await fetch(`${NEXT_URL}/api/env`);
 		expect(response.status).toBe(200);
 
@@ -86,17 +84,14 @@ describe("nextjs-db emulator env vars", () => {
 			envVars: Record<string, string | null> | null;
 		};
 
-		// Hardcoded ploy.yaml values and a renamed reference: neither can come
-		// from Next's own dotenv loading, so these only pass if Ploy populates
-		// process.env.
+		// Next loads .env itself, so process.env is the easy half.
 		expect(data.processEnv.APP_NAME).toBe("nextjs-db-test");
 		expect(data.processEnv.CUSTOM_GREETING).toBe("hello-from-ploy");
-		expect(data.processEnv.RENAMED_SECRET).toBe("secret-from-the-environment");
 
-		// The same values are mirrored on env.vars, matching production.
+		// env.vars is the half that needed fixing: production always provides it,
+		// so local dev has to as well or the same code breaks in one place only.
 		expect(data.envVars).not.toBeNull();
 		expect(data.envVars?.APP_NAME).toBe("nextjs-db-test");
 		expect(data.envVars?.CUSTOM_GREETING).toBe("hello-from-ploy");
-		expect(data.envVars?.RENAMED_SECRET).toBe("secret-from-the-environment");
 	}, 30000);
 });

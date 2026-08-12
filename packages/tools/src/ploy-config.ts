@@ -154,7 +154,6 @@ export interface PloyConfig {
 	// false to opt out.
 	skew_protection?: boolean;
 	log_level?: PloyLogLevel;
-	env?: Record<string, string>;
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
 	cache?: Record<string, string>;
@@ -689,24 +688,13 @@ export function validatePloyConfig(
 	validatedConfig.base = validateRelativePath(config.base, "base", configFile);
 	validatedConfig.main = validateRelativePath(config.main, "main", configFile);
 
-	// Validate env configuration
-	if (config.env !== undefined) {
-		if (typeof config.env !== "object" || config.env === null) {
-			throw new Error(`'env' in ${configFile} must be a map of KEY: value`);
-		}
-		for (const [key, value] of Object.entries(config.env)) {
-			if (!BINDING_NAME_REGEX.test(key)) {
-				throw new Error(
-					`Invalid env key '${key}' in ${configFile}. ` +
-						`Env keys must be uppercase with underscores (e.g., FOO, MY_VAR)`,
-				);
-			}
-			if (typeof value !== "string") {
-				throw new Error(
-					`Env key '${key}' in ${configFile} must have a string value`,
-				);
-			}
-		}
+	if ("env" in (config as Record<string, unknown>)) {
+		throw new Error(
+			`'env' in ${configFile} is no longer supported. ` +
+				`Environment variables no longer need to be declared: every variable set in your project settings ` +
+				`is available as \`env.vars.*\`, and a local \`.env\` file is used during development. ` +
+				`Remove this field. See https://docs.meetploy.com/features/env-vars.`,
+		);
 	}
 
 	// Validate binding configurations
@@ -1008,7 +996,6 @@ export function readAndValidatePloyConfigSync(
  */
 export function hasBindings(config: PloyConfig): boolean {
 	return !!(
-		config.env ??
 		config.db ??
 		config.queue ??
 		config.cache ??
@@ -1099,134 +1086,16 @@ export function parseDotEnv(content: string): Record<string, string> {
 }
 
 /**
- * Dotenv files loaded during local development, lowest precedence first.
- *
- * `.env` is the file Ploy documents and the one to reach for. `.env.local` is
- * read too, but only so Next.js projects behave consistently: Next loads it
- * natively, so ignoring it here would leave a variable visible on
- * `process.env` but missing from `env.vars` and from `$VAR` resolution.
- */
-const DOTENV_FILES = [".env", ".env.local"] as const;
-
-/**
- * Loads the local dotenv files from the given directory and merges them, with
- * later files in {@link DOTENV_FILES} winning. Returns an empty record when
- * none of them exist.
+ * Loads a .env file from the given directory.
+ * Returns an empty record if the file doesn't exist.
  */
 export function loadDotEnvSync(projectDir: string): Record<string, string> {
-	const result: Record<string, string> = {};
-	for (const fileName of DOTENV_FILES) {
-		const envPath = join(projectDir, fileName);
-		if (!existsSync(envPath)) {
-			continue;
-		}
-		Object.assign(result, parseDotEnv(readFileSync(envPath, "utf-8")));
-	}
-	return result;
-}
-
-/**
- * Resolves the entries of a ploy.yaml `env` section, and nothing else.
- *
- * For each entry in config.env:
- * - If the value starts with '$', it's a reference to the parent environment
- *   or dotenv files. The variable name after '$' is looked up in the dotenv
- *   values first, then in process.env.
- * - Otherwise, the value is used as-is (hardcoded).
- *
- * This is the primitive the two exported resolvers build on. Undeclared
- * variables are not its concern — {@link resolveProjectEnvVars} adds those.
- *
- * @param configEnv The env section from ploy.yaml
- * @param dotEnv Variables loaded from the dotenv files
- * @param processEnv Variables from the parent process environment
- * @returns Resolved key-value pairs for the declared keys
- */
-export function resolveEnvVars(
-	configEnv: Record<string, string>,
-	dotEnv: Record<string, string>,
-	processEnv: Record<string, string | undefined>,
-): Record<string, string> {
-	const result: Record<string, string> = {};
-	for (const [key, value] of Object.entries(configEnv)) {
-		if (value.startsWith("$")) {
-			const refName = value.slice(1);
-			const resolved = dotEnv[refName] ?? processEnv[refName];
-			if (resolved !== undefined) {
-				result[key] = resolved;
-			}
-		} else {
-			result[key] = value;
-		}
-	}
-	return result;
-}
-
-/**
- * Resolves the `env` section against already-loaded dotenv values.
- *
- * A dotenv entry for a declared key overrides the declaration, mirroring
- * production, where a value set in the dashboard wins over a hardcoded
- * `ploy.yaml` entry (see `buildEnvVars` in the deployment resolver). That keeps
- * `ploy.yaml` a place to declare and default variables rather than a place that
- * pins them.
- */
-function resolveDeclaredAgainstDotEnv(
-	configEnv: Record<string, string>,
-	dotEnv: Record<string, string>,
-): Record<string, string> {
-	const resolved = resolveEnvVars(configEnv, dotEnv, process.env);
-	for (const key of Object.keys(configEnv)) {
-		if (key in dotEnv) {
-			resolved[key] = dotEnv[key];
-		}
-	}
-	return resolved;
-}
-
-/**
- * Resolves only the variables the project declares in `ploy.yaml`.
- *
- * Use this where something else already loads dotenv files with its own
- * precedence rules (Next.js does), so all Ploy needs to contribute is what that
- * loader cannot produce on its own: hardcoded values and `$VAR` references
- * whose key differs from the source name.
- */
-export function resolveDeclaredEnvVars(
-	projectDir: string,
-	config: Pick<PloyConfig, "env">,
-): Record<string, string> {
-	if (!config.env || Object.keys(config.env).length === 0) {
+	const envPath = join(projectDir, ".env");
+	if (!existsSync(envPath)) {
 		return {};
 	}
-	return resolveDeclaredAgainstDotEnv(config.env, loadDotEnvSync(projectDir));
-}
-
-/**
- * Resolves every env var a locally-run worker should see: the variables
- * declared in `ploy.yaml` plus everything in the project's dotenv files,
- * declared or not.
- *
- * Declaring a variable in `ploy.yaml` is optional. It buys generated types, a
- * default value, and the ability to rename a reference — it is not what makes a
- * variable available. This mirrors production, where every variable set in the
- * dashboard reaches the worker whether or not `ploy.yaml` mentions it.
- *
- * The parent process environment is deliberately not merged in wholesale: it
- * would push the developer's entire shell (and any unrelated credentials in it)
- * into the worker, and production has no equivalent. It is still consulted to
- * resolve `$VAR` references.
- */
-export function resolveProjectEnvVars(
-	projectDir: string,
-	config: Pick<PloyConfig, "env">,
-): Record<string, string> {
-	const dotEnv = loadDotEnvSync(projectDir);
-	const declared =
-		config.env && Object.keys(config.env).length > 0
-			? resolveDeclaredAgainstDotEnv(config.env, dotEnv)
-			: {};
-	return { ...declared, ...dotEnv };
+	const content = readFileSync(envPath, "utf-8");
+	return parseDotEnv(content);
 }
 
 /**

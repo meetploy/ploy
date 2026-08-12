@@ -39,7 +39,6 @@ const { db } = await import("@meetploy/db");
 
 const project = {
 	deploymentUrl: "https://app.example.com",
-	ployYamlEnv: null as Record<string, string> | null,
 };
 const deployment = {
 	id: "dep_1",
@@ -48,88 +47,37 @@ const deployment = {
 	skewProtection: true,
 };
 
-describe("buildEnvVars $VAR resolution", () => {
+describe("buildEnvVars", () => {
 	const originalEnv = process.env;
 
 	afterEach(() => {
 		process.env = originalEnv;
 	});
 
-	it("does NOT resolve $VAR references from the platform's process.env", () => {
+	it("exposes every project settings env var", () => {
+		const result = buildEnvVars(
+			{ USER_SECRET: "user-value", OTHER: "other-value" },
+			project,
+			deployment,
+		);
+
+		expect(result.USER_SECRET).toBe("user-value");
+		expect(result.OTHER).toBe("other-value");
+	});
+
+	it("never leaks the platform's own process.env", () => {
 		process.env = {
 			...originalEnv,
 			DATABASE_URL: "postgres://platform-secret",
 			STRIPE_SECRET_KEY: "sk_live_should_never_leak",
 		};
 
-		const result = buildEnvVars(
-			{},
-			{
-				...project,
-				ployYamlEnv: {
-					LEAK_DB: "$DATABASE_URL",
-					LEAK_STRIPE: "$STRIPE_SECRET_KEY",
-				},
-			},
-			deployment,
-		);
+		const result = buildEnvVars({}, project, deployment);
 
-		expect(result).not.toHaveProperty("LEAK_DB");
-		expect(result).not.toHaveProperty("LEAK_STRIPE");
+		expect(result).not.toHaveProperty("DATABASE_URL");
+		expect(result).not.toHaveProperty("STRIPE_SECRET_KEY");
 		expect(Object.values(result)).not.toContain("postgres://platform-secret");
 		expect(Object.values(result)).not.toContain("sk_live_should_never_leak");
-	});
-
-	it("resolves $VAR references against the project's own settings env vars", () => {
-		const result = buildEnvVars(
-			{ USER_SECRET: "user-value" },
-			{
-				...project,
-				ployYamlEnv: { MY_KEY: "$USER_SECRET" },
-			},
-			deployment,
-		);
-
-		expect(result.MY_KEY).toBe("user-value");
-	});
-
-	it("omits unresolved $VAR references entirely", () => {
-		const result = buildEnvVars(
-			{},
-			{
-				...project,
-				ployYamlEnv: { MISSING: "$NOT_SET" },
-			},
-			deployment,
-		);
-
-		expect(result).not.toHaveProperty("MISSING");
-	});
-
-	it("keeps hardcoded ploy.yaml values as-is", () => {
-		const result = buildEnvVars(
-			{},
-			{
-				...project,
-				ployYamlEnv: { HARDCODED: "literal-value" },
-			},
-			deployment,
-		);
-
-		expect(result.HARDCODED).toBe("literal-value");
-	});
-
-	it("lets project settings override ploy.yaml entries", () => {
-		const result = buildEnvVars(
-			{ KEY: "from-settings" },
-			{
-				...project,
-				ployYamlEnv: { KEY: "from-yaml" },
-			},
-			deployment,
-		);
-
-		expect(result.KEY).toBe("from-settings");
 	});
 
 	it("exposes the deployment id and skew flag at runtime", () => {
@@ -162,7 +110,6 @@ describe("applySkewPin", () => {
 			kind: "dynamic" as const,
 			organizationId: "org_1",
 			deploymentUrl: "app.example.com",
-			ployYamlEnv: null,
 			ai: null,
 			logLevel: null,
 		},

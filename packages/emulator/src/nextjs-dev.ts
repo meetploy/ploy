@@ -5,10 +5,8 @@
  * and sets up DB clients that proxy to it for development with `next dev`.
  */
 
-import { resolveDeclaredEnvVars } from "@meetploy/tools/cli";
-
 import { createAiBinding } from "./ai-binding.js";
-import { resolveEnvVars } from "./config/env.js";
+import { loadEnvVars } from "./config/env.js";
 import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
 import { resolveDevAiBindings } from "./dev-ai.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
@@ -595,28 +593,20 @@ let mockServer: MockServer | null = null;
 let dbManager: DatabaseManager | null = null;
 
 /**
- * Applies the project's env vars to the running Next.js dev process.
+ * Mirrors the project's `.env` onto env.vars.
  *
- * Only the variables ploy.yaml declares are written to process.env: Next has
- * already loaded the dotenv files by the time next.config runs, and re-applying
- * them here would override its precedence. env.vars gets the full set —
- * declared or not — so it matches the deployment, where every dashboard
- * variable is present whether or not ploy.yaml lists it.
+ * Next has already loaded `.env` onto process.env by the time next.config runs,
+ * so nothing is written there. What is missing is env.vars, which the
+ * deployment always provides — without this a worker reading env.vars.FOO would
+ * see it in production but not locally.
  *
- * Returns the full set so callers can report it.
+ * Returns the variables so callers can report them.
  */
 function applyEnvVars(
 	projectDir: string,
-	ployConfig: PloyConfig,
 	env: PloyEnv,
 ): Record<string, string> {
-	for (const [key, value] of Object.entries(
-		resolveDeclaredEnvVars(projectDir, ployConfig),
-	)) {
-		process.env[key] = value;
-	}
-
-	const envVars = resolveEnvVars(projectDir, ployConfig);
+	const envVars = loadEnvVars(projectDir);
 	env.vars = envVars;
 	return envVars;
 }
@@ -694,8 +684,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
 			// Resolved rather than declared: a project with only a .env file and no
 			// `env` section in ploy.yaml still has variables to expose.
-			const hasEnvVars =
-				Object.keys(resolveEnvVars(projectDir, ployConfig)).length > 0;
+			const hasEnvVars = Object.keys(loadEnvVars(projectDir)).length > 0;
 
 			if (
 				!hasDbBindings &&
@@ -709,7 +698,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 			// Build env object with mock bindings pointing to CLI's mock server
 			const env: PloyEnv = {};
-			const envVars = applyEnvVars(projectDir, ployConfig, env);
+			const envVars = applyEnvVars(projectDir, env);
 			if (hasDbBindings && ployConfig.db) {
 				for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
 					env[bindingName] = createDevDB(String(databaseId), cliMockServerUrl);
@@ -803,8 +792,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
 		// Resolved rather than declared: a project with only a .env file and no
 		// `env` section in ploy.yaml still has variables to expose.
-		const hasEnvVars =
-			Object.keys(resolveEnvVars(projectDir, ployConfig)).length > 0;
+		const hasEnvVars = Object.keys(loadEnvVars(projectDir)).length > 0;
 
 		if (
 			!hasDbBindings &&
@@ -829,7 +817,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 		// Build env object with mock bindings
 		const env: PloyEnv = {};
-		const envVars = applyEnvVars(projectDir, ployConfig, env);
+		const envVars = applyEnvVars(projectDir, env);
 
 		if (hasDbBindings && ployConfig.db) {
 			for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {

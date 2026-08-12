@@ -1,5 +1,4 @@
 interface EnvTypeConfig {
-	env?: Record<string, string>;
 	ai?: boolean;
 	db?: Record<string, string>;
 	assets?: {
@@ -18,25 +17,10 @@ interface EnvTypeConfig {
 export function generateEnvType(config: EnvTypeConfig): string {
 	const properties: string[] = [];
 
-	// `vars` is always emitted, and always open. Declaring a variable in
-	// ploy.yaml is optional — it is what buys the precise `string` type below —
-	// but a variable set only in the dashboard or a .env file still reaches the
-	// worker, so an undeclared read has to keep type-checking. The index
-	// signature makes those `string | undefined` while declared keys stay
-	// `string`.
-	const declaredVars = Object.keys(config.env ?? {});
-	if (declaredVars.length > 0) {
-		// Properties are emitted one indent level deeper than the string stored
-		// here, so nested lines carry that extra tab themselves.
-		const varProps = declaredVars
-			.map((key) => `\t\t\t${key}: string;`)
-			.join("\n");
-		properties.push(
-			`\tvars: {\n${varProps}\n\t\t} & Record<string, string | undefined>;`,
-		);
-	} else {
-		properties.push("\tvars: Record<string, string | undefined>;");
-	}
+	// Env vars are never declared in ploy.yaml, so their keys are unknown at
+	// generation time — every variable set in the project settings (or the local
+	// `.env` file) is injected.
+	properties.push("\tvars: Record<string, string>;");
 
 	if (config.ai) {
 		properties.push("\tAI: Ai;");
@@ -121,23 +105,6 @@ export function generateEnvType(config: EnvTypeConfig): string {
 		lines.push(`\t${prop}`);
 	}
 	lines.push("\t}");
-
-	// Ploy puts every declared variable on process.env, in local development and
-	// in the deployed worker alike, so type it there too: that is where Next.js
-	// and most Node libraries expect to read configuration from. Values are
-	// optional because a `$VAR` reference that resolves nowhere is omitted
-	// rather than set to an empty string.
-	if (config.env && Object.keys(config.env).length > 0) {
-		lines.push("");
-		lines.push("\tnamespace NodeJS {");
-		lines.push("\t\tinterface ProcessEnv {");
-		for (const key of Object.keys(config.env)) {
-			lines.push(`\t\t\t${key}?: string;`);
-		}
-		lines.push("\t\t}");
-		lines.push("\t}");
-	}
-
 	lines.push("}");
 	lines.push("");
 

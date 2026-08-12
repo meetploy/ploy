@@ -189,7 +189,6 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 
 	// Check if there are any bindings to generate
 	const hasBindings =
-		config.env ||
 		config.ai ||
 		config.agentSDK ||
 		config.db ||

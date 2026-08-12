@@ -35,6 +35,19 @@ describe("hasBindings", () => {
 	});
 });
 
+describe("validatePloyConfig env", () => {
+	test("rejects a config that still declares env vars", () => {
+		const config = {
+			kind: "worker",
+			env: { APP_NAME: "my-app" },
+		} as PloyConfig;
+
+		expect(() => validatePloyConfig(config)).toThrow(
+			/'env' in ploy.yaml is no longer supported/,
+		);
+	});
+});
+
 describe("validatePloyConfig assets.directory", () => {
 	test("accepts a relative assets directory and normalizes trailing slashes", () => {
 		const config: PloyConfig = {

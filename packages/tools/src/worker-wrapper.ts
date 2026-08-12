@@ -341,12 +341,18 @@ export function generateWorkerWrapperCode(
 					)
 					.join(",\n")
 			: "";
-	// Always assign `vars`, even when empty. The generated types declare it
-	// unconditionally — because a variable can arrive without being declared in
-	// ploy.yaml — so `env.vars.FOO` must never hit an undefined `vars`.
+	// Env vars are reachable only as `env.vars.*`, never as bare `env.*` — the
+	// same shape production serves. Some dev toolchains bind `.env` entries at
+	// the top level of `env` as well, so strip those keys back off (unless a Ploy
+	// binding owns the name) to keep dev and production identical.
 	const envVarsCode = envVarsEntries
-		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };`
-		: "\n    injectedEnv.vars = {};";
+		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };
+    for (const key of Object.keys(injectedEnv.vars)) {
+      if (!(key in ployBindings)) {
+        delete injectedEnv[key];
+      }
+    }`
+		: "";
 
 	// Import env-inject module before user code so that module-scope
 	// process.env.* reads see the injected values. ESM evaluates imports

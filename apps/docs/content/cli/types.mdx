@@ -44,9 +44,6 @@ Given a `ploy.yaml` like:
 ```yaml title="ploy.yaml"
 kind: worker
 
-env:
-  API_URL: https://api.example.com
-
 db:
   DB: default
 
@@ -69,50 +66,38 @@ ai: true
 ```typescript title="env.d.ts"
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		vars: {
-			API_URL: string;
-		} & Record<string, string | undefined>;
+		vars: Record<string, string>;
+		DB: Database;
+		TASKS: QueueBinding;
+		FLOW: WorkflowBinding;
+		STATE: StateBinding;
+		PLOY_AUTH: PloyAuth;
 		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
-		DB: Database;
-		TASKS: QueueBinding;
-		STATE: StateBinding;
-		FLOW: WorkflowBinding;
-		PLOY_AUTH: PloyAuth;
 	}
 }
 
 declare global {
 	interface PloyEnv {
-		vars: {
-			API_URL: string;
-		} & Record<string, string | undefined>;
+		vars: Record<string, string>;
+		DB: Database;
+		TASKS: QueueBinding;
+		FLOW: WorkflowBinding;
+		STATE: StateBinding;
+		PLOY_AUTH: PloyAuth;
 		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
-		DB: Database;
-		TASKS: QueueBinding;
-		STATE: StateBinding;
-		FLOW: WorkflowBinding;
-		PLOY_AUTH: PloyAuth;
-	}
-
-	namespace NodeJS {
-		interface ProcessEnv {
-			API_URL?: string;
-		}
 	}
 }
 
 export {};
 ```
 
-Variables listed under `env` are typed on both `process.env` and `env.vars`.
-The index signature on `vars` keeps undeclared variables — the ones set only in
-`.env` or in the dashboard — type-checking as `string | undefined`, since
-those reach the worker too. Declaring a variable is optional and only adds the
-precise type.
+`vars` is always present and typed as `Record<string, string>`. Environment
+variables are not declared in `ploy.yaml`, so their keys are not known when the
+types are generated — see [Environment Variables](/features/env-vars).
 
 With `ai: true`, the generated types expose `env.AI.run()` first, and also
 include `PLOY_AI_URL` / `PLOY_AI_TOKEN` for direct gateway calls when needed.
@@ -121,7 +106,6 @@ include `PLOY_AI_URL` / `PLOY_AI_TOKEN` for direct gateway calls when needed.
 
 | ploy.yaml key    | Type in PloyEnv                                              |
 | ---------------- | ------------------------------------------------------------ |
-| `env`            | `vars: { KEY: string }` per variable                         |
 | `db`             | `Database` per binding name                                  |
 | `queue`          | `QueueBinding` per binding name                              |
 | `workflow`       | `WorkflowBinding` per binding name                           |

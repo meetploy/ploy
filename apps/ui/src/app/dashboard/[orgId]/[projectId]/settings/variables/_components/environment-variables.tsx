@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2, Plus, AlertTriangle } from "lucide-react";
+import { Trash2, Plus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -39,13 +39,11 @@ interface EnvironmentVariable {
 interface EnvironmentVariablesSettingsProps {
 	projectId: string;
 	initialVariables: EnvironmentVariable[];
-	ployYamlEnv: Record<string, string> | null;
 }
 
 export function EnvironmentVariablesSettings({
 	projectId,
 	initialVariables,
-	ployYamlEnv,
 }: EnvironmentVariablesSettingsProps) {
 	const [variables, setVariables] =
 		useState<EnvironmentVariable[]>(initialVariables);
@@ -321,52 +319,8 @@ export function EnvironmentVariablesSettings({
 		}
 	};
 
-	const ployYamlEnvKeys = ployYamlEnv ? Object.keys(ployYamlEnv) : [];
-	const uiVarKeys = variables.map((v) => v.key);
-	// Only `$VAR` references need a value here. A hardcoded ploy.yaml entry
-	// already carries its own value, and a variable set here without being
-	// declared in ploy.yaml is injected just the same — neither is a problem to
-	// report.
-	const unresolvedReferences = ployYamlEnvKeys.filter(
-		(key) =>
-			(ployYamlEnv?.[key] ?? "").startsWith("$") &&
-			!uiVarKeys.includes(ployYamlEnv?.[key].slice(1) ?? "") &&
-			!uiVarKeys.includes(key) &&
-			!key.startsWith("PLOY_"),
-	);
-
-	const renderMismatchSummary = () => {
-		if (!ployYamlEnv || unresolvedReferences.length === 0) {
-			return null;
-		}
-
-		return (
-			<div className="rounded-md border border-orange-500/30 bg-orange-500/5 p-3">
-				<div className="flex items-start gap-2">
-					<AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-orange-600 dark:text-orange-400" />
-					<div>
-						<p className="text-sm font-medium text-orange-600 dark:text-orange-400">
-							Referenced in ploy.yaml but no value set here, so they will be
-							undefined at runtime:
-						</p>
-						<div className="mt-1 flex flex-wrap gap-1">
-							{unresolvedReferences.map((key) => (
-								<code
-									key={key}
-									className="rounded bg-orange-500/10 px-1.5 py-0.5 text-xs font-mono text-orange-700 dark:text-orange-300"
-								>
-									{key}
-								</code>
-							))}
-						</div>
-					</div>
-				</div>
-			</div>
-		);
-	};
-
 	const renderVariablesList = () => {
-		if (variables.length === 0 && ployYamlEnvKeys.length === 0) {
+		if (variables.length === 0) {
 			return (
 				<p className="text-muted-foreground text-sm">
 					No environment variables configured
@@ -377,7 +331,6 @@ export function EnvironmentVariablesSettings({
 		return (
 			<div className="space-y-2">
 				{variables.map((variable) => {
-					const inPloyYaml = ployYamlEnvKeys.includes(variable.key);
 					return (
 						<div
 							key={variable.id}
@@ -391,10 +344,6 @@ export function EnvironmentVariablesSettings({
 									>
 										{variable.kind}
 									</Tag>
-									{/* Informational, not a warning: declaring a variable in
-									    ploy.yaml only adds generated types, it is not what
-									    makes the variable reach the deployment. */}
-									{inPloyYaml && <Tag variant="success">in ploy.yaml</Tag>}
 								</div>
 								<div className="flex items-center gap-2">
 									{variable.kind === "secret" ? (
@@ -443,22 +392,18 @@ export function EnvironmentVariablesSettings({
 		<div className="space-y-6">
 			<div className="rounded-md border border-blue-500/30 bg-blue-500/5 p-3">
 				<p className="text-sm text-blue-600 dark:text-blue-400">
-					Every variable set here is available to your deployment on{" "}
+					Variables set here are available to your build and to your worker at
+					runtime under{" "}
 					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
-						process.env
+						env.vars
 					</code>
-					. Declaring one in the{" "}
-					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
-						env
-					</code>{" "}
-					section of{" "}
+					. No declaration in{" "}
 					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
 						ploy.yaml
 					</code>{" "}
-					is optional and adds a generated TypeScript type.
+					is needed.
 				</p>
 			</div>
-			{renderMismatchSummary()}
 			<div className="space-y-4">
 				<div className="flex items-center justify-between">
 					<Button
@@ -567,9 +512,8 @@ export function EnvironmentVariablesSettings({
 							<DialogHeader>
 								<DialogTitle>Add Environment Variables</DialogTitle>
 								<DialogDescription>
-									Add environment variables to your project. Variables must be
-									defined in your ploy.yaml env section with a $VAR reference to
-									use values set here.
+									Add environment variables to your project. They are available
+									to your build and to your worker at runtime under env.vars.
 								</DialogDescription>
 							</DialogHeader>
 							<Tabs defaultValue="single" className="w-full">

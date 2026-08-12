@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { bundleWorker } from "./bundler/bundler.js";
 import { createFileWatcher, type FileWatcher } from "./bundler/watcher.js";
-import { resolveEnvVars } from "./config/env.js";
+import { loadEnvVars } from "./config/env.js";
 import {
 	readPloyConfig,
 	getWorkerEntryPoint,
@@ -130,9 +130,8 @@ export class EmulatorServer {
 				this.options.verbose,
 			);
 
-			// Everything the dotenv files hold, plus whatever ploy.yaml declares
-			// on top. Declaring a variable is optional; see resolveProjectEnvVars.
-			this.resolvedEnvVars = resolveEnvVars(this.projectDir, this.config);
+			// Load env vars from the project's .env file
+			this.resolvedEnvVars = loadEnvVars(this.projectDir);
 			const devAiEnvVars = await resolveDevAiBindings(
 				this.projectDir,
 				this.config,

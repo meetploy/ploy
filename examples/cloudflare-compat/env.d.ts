@@ -3,17 +3,17 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		vars: Record<string, string | undefined>;
+		vars: Record<string, string>;
 		DB: Database;
-		KV: StateBinding;
+		KV: KVNamespace;
 	}
 }
 
 declare global {
 	interface PloyEnv {
-		vars: Record<string, string | undefined>;
+		vars: Record<string, string>;
 		DB: Database;
-		KV: StateBinding;
+		KV: KVNamespace;
 	}
 }
 
