@@ -24,6 +24,7 @@ export const baseOptions: BaseLayoutProps = {
 			</>
 		),
 	},
+	githubUrl: "https://github.com/meetploy/ploy",
 	links: [
 		{
 			text: "Dashboard",
