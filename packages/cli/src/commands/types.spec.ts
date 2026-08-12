@@ -48,6 +48,31 @@ describe("generateEnvType", () => {
 
 		expect(output).toContain("\t\tCACHE: CacheBinding;");
 	});
+
+	it("types declared env vars on process.env as well as env.vars", () => {
+		const output = generateEnvType({
+			env: {
+				APP_NAME: "my-app",
+				SECRET_KEY: "$SECRET_KEY",
+			},
+		});
+
+		expect(output).toContain("\t\tvars: {\n\t\t\tAPP_NAME: string;");
+		expect(output).toContain("\tnamespace NodeJS {");
+		expect(output).toContain("\t\tinterface ProcessEnv {");
+		expect(output).toContain("\t\t\tAPP_NAME?: string;");
+		expect(output).toContain("\t\t\tSECRET_KEY?: string;");
+	});
+
+	it("omits the ProcessEnv augmentation when no env vars are declared", () => {
+		const output = generateEnvType({
+			db: {
+				DB: "default",
+			},
+		});
+
+		expect(output).not.toContain("ProcessEnv");
+	});
 });
 
 describe("types command", () => {

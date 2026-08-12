@@ -2,6 +2,30 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
+import { readPloyConfigSync, resolveProjectEnvVars } from "@meetploy/tools/cli";
+
+/**
+ * Resolves the project's `env` section the same way the deployed worker does,
+ * so `next dev` sees the exact variable names declared in ploy.yaml on
+ * `process.env` — including hardcoded values and `$VAR` references whose name
+ * differs from the key, neither of which Next's own dotenv loader can produce.
+ *
+ * Returns an empty record when there is no config or no `env` section.
+ */
+export function resolveNextDevEnvVars(
+	projectDir: string,
+	configPath?: string,
+): Record<string, string> {
+	try {
+		const config = readPloyConfigSync(projectDir, configPath);
+		return resolveProjectEnvVars(projectDir, config);
+	} catch {
+		// No ploy.yaml (or an unreadable one) just means no declared vars here;
+		// the emulator surfaces config errors on its own path.
+		return {};
+	}
+}
+
 export function findNextBinary(projectDir: string): string {
 	const localBin = join(projectDir, "node_modules", ".bin", "next");
 	if (existsSync(localBin)) {
@@ -16,6 +40,8 @@ export interface SpawnNextDevOptions {
 	host?: string;
 	/** URL of the Ploy dashboard / mock server. Forwarded as PLOY_MOCK_SERVER_URL. */
 	dashboardUrl: string;
+	/** Path to ploy.yaml, used to resolve the project's declared env vars. */
+	configPath?: string;
 	/** When set, child stdout/stderr are piped and each line prefixed. */
 	logPrefix?: string;
 }
@@ -33,8 +59,14 @@ export function spawnNextDev(options: SpawnNextDevOptions): ChildProcess {
 		? `${process.env.NODE_OPTIONS} ${suppressWarning}`
 		: suppressWarning;
 
+	// ploy.yaml is the source of truth for what the deployed worker receives, so
+	// its resolved values win over anything already in the shell environment —
+	// matching how a hardcoded value in ploy.yaml cannot be overridden in
+	// production. Next's own dotenv loader leaves pre-set variables alone, so
+	// these also take precedence over `.env`/`.env.local`.
 	const childEnv = {
 		...process.env,
+		...resolveNextDevEnvVars(options.projectDir, options.configPath),
 		NODE_OPTIONS: nodeOptions,
 		PLOY_MOCK_SERVER_URL: options.dashboardUrl,
 		PORT: String(options.port),

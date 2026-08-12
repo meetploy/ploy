@@ -21,6 +21,13 @@ declare global {
 		DB: Database;
 		ASSETS: AssetBinding;
 	}
+
+	namespace NodeJS {
+		interface ProcessEnv {
+			APP_NAME?: string;
+			SECRET_KEY?: string;
+		}
+	}
 }
 
 export {};

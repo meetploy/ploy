@@ -8,7 +8,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Environment Variables
 
-Ploy lets you define environment variables in `ploy.yaml` and access them in your worker via `env.vars`. Variables can be hardcoded values or references to `.env` files and process environment variables.
+Ploy lets you define environment variables in `ploy.yaml` and read them with `process.env`, the way you would in any Node.js or Next.js app. Values can be hardcoded or references to `.env` files and process environment variables.
+
+Ploy sets every declared variable on `process.env` before your code runs, both locally and in the deployed worker, so the same read works everywhere. Workers can also read the same values from `env.vars` on the request handler's `env` argument, which is useful when you want an explicit, typed object instead of a global.
 
 ## Configuration
 
@@ -39,7 +41,7 @@ Run `ploy types` to generate TypeScript types:
 ploy types
 ```
 
-This generates an `env.d.ts` file with typed access to your variables:
+This generates an `env.d.ts` file that types your variables on both `process.env` and `env.vars`:
 
 ```typescript title="env.d.ts"
 declare global {
@@ -50,6 +52,14 @@ declare global {
 			API_URL: string;
 		};
 	}
+
+	namespace NodeJS {
+		interface ProcessEnv {
+			APP_NAME?: string;
+			SECRET_KEY?: string;
+			API_URL?: string;
+		}
+	}
 }
 ```
 
@@ -59,7 +69,8 @@ declare global {
 export default {
 	async fetch(request, env) {
 		return Response.json({
-			appName: env.vars.APP_NAME,
+			appName: process.env.APP_NAME,
+			// The same values are also on the env argument
 			apiUrl: env.vars.API_URL,
 		});
 	},
@@ -75,20 +86,46 @@ SECRET_KEY=my-local-secret
 API_URL=http://localhost:3000/api
 ```
 
-When you run `ploy dev`, the emulator loads `.env` and resolves any `$VAR` references from it. Hardcoded values in `ploy.yaml` are always used as-is.
+When you run `ploy dev`, Ploy loads your dotenv files and resolves any `$VAR` references from them. Hardcoded values in `ploy.yaml` are always used as-is.
 
 <Callout type="info">
-	Add `.env` to your `.gitignore` file. Never commit secrets to version control.
+	Add `.env.local` to your `.gitignore` file. Never commit secrets to version
+	control.
 </Callout>
 
 ### Resolution Order
 
-For `$VAR` references, the emulator resolves values in this order:
+For `$VAR` references, values are resolved in this order:
 
-1. `.env` file in your project directory (highest priority)
-2. Process environment variables (e.g. from your shell)
+1. `.env.local` in your project directory (highest priority)
+2. `.env.development`
+3. `.env`
+4. Process environment variables (e.g. from your shell)
 
-If a `$VAR` reference cannot be resolved from either source, the variable is omitted from the worker environment.
+If a `$VAR` reference cannot be resolved from any source, the variable is omitted — reading it gives `undefined`, exactly as it would in production.
+
+<Callout type="warn">
+	`ploy.yaml` is what decides the final value. A hardcoded value there wins over
+	a same-named entry in a dotenv file or in your shell, matching how production
+	behaves.
+</Callout>
+
+## Next.js
+
+Next.js apps read configuration from `process.env`, and that is all you need on Ploy — in `next dev`, during `next build`, and in the deployed worker:
+
+```typescript title="app/page.tsx"
+export default function Page() {
+	return <p>{process.env.APP_NAME}</p>;
+}
+```
+
+Declare the variable in `ploy.yaml` and run `ploy types` to have it typed on `process.env`. There is no adapter or context helper to wire up; `getPloyContext()` is only needed for bindings like databases and queues.
+
+Two things are worth knowing:
+
+- Next loads `.env` and `.env.local` itself, but only Ploy can supply a value that exists solely in `ploy.yaml` — a hardcoded value, or a reference such as `DB_URL: $DATABASE_URL` whose key differs from its source name. Run the dev server through `ploy dev` (or call `initPloyForDev()` in `next.config`) so those resolve locally too.
+- `NEXT_PUBLIC_*` variables are inlined at build time as usual. Declare them in `ploy.yaml` and set them in the dashboard so they are present when the deployment is built.
 
 ## Production: Dashboard Variables
 
@@ -146,17 +183,17 @@ env:
   DB_URL: $DATABASE_URL # The reference name can differ from the key
 ```
 
-The reference name after `$` is looked up in the `.env` file or dashboard. The key name (left side) is what your worker accesses via `env.vars`.
+The reference name after `$` is looked up in the dotenv files or dashboard. The key name (left side) is the name your code reads.
 
 ### Accessing Variables
 
-All variables are available under `env.vars` in your worker:
+All variables are on `process.env`, and workers additionally get them under `env.vars`:
 
 ```typescript
 export default {
 	async fetch(request, env) {
 		// Hardcoded values
-		const appName = env.vars.APP_NAME;
+		const appName = process.env.APP_NAME;
 
 		// Resolved references
 		const secretKey = env.vars.SECRET_KEY;
@@ -172,7 +209,7 @@ export default {
 
 ```
 my-worker/
-├── .env              # Local secrets (gitignored)
+├── .env.local        # Local secrets (gitignored)
 ├── ploy.yaml         # Variable definitions
 ├── env.d.ts          # Generated types
 ├── package.json
@@ -193,9 +230,9 @@ env:
   API_URL: $API_URL
 ```
 
-### .env
+### .env.local
 
-```bash title=".env"
+```bash title=".env.local"
 SECRET_KEY=dev-secret-key-123
 API_URL=https://api.dev.example.com
 ```
@@ -204,20 +241,20 @@ API_URL=https://api.dev.example.com
 
 ```typescript title="src/index.ts"
 export default {
-	async fetch(request, env) {
+	async fetch(request) {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/config") {
 			return Response.json({
-				appName: env.vars.APP_NAME,
-				apiUrl: env.vars.API_URL,
+				appName: process.env.APP_NAME,
+				apiUrl: process.env.API_URL,
 				// Never expose secrets in responses!
 			});
 		}
 
 		// Use SECRET_KEY for authentication
 		const authHeader = request.headers.get("Authorization");
-		if (authHeader !== `Bearer ${env.vars.SECRET_KEY}`) {
+		if (authHeader !== `Bearer ${process.env.SECRET_KEY}`) {
 			return new Response("Unauthorized", { status: 401 });
 		}
 
@@ -229,5 +266,6 @@ export default {
 ## Next Steps
 
 - [Workers](/features/workers) - Learn about Ploy workers
+- [Next.js](/nextjs) - Use Ploy with a Next.js app
 - [Configuration](/configuration) - Full `ploy.yaml` reference
 - [Databases](/features/db) - Add persistent SQLite databases

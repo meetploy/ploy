@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getPloyContext } from "./context.js";
@@ -194,6 +198,68 @@ describe("initPloyForDev state bindings", () => {
 
 		const listed = await env.STATE.list();
 		expect(listed.keys).toEqual([{ name: "settings" }]);
+	});
+
+	it("puts declared env vars on process.env and env.vars", async () => {
+		const projectDir = await mkdtemp(join(tmpdir(), "ploy-nextjs-env-"));
+		const originalCwd = process.cwd();
+		const touchedKeys = ["APP_NAME", "SECRET_KEY", "DB_URL", "MISSING_VAR"];
+		const originalValues = touchedKeys.map(
+			(key) => [key, process.env[key]] as const,
+		);
+
+		try {
+			await writeFile(
+				join(projectDir, "ploy.yaml"),
+				[
+					"kind: nextjs",
+					"env:",
+					"  # a comment inside the section is skipped",
+					"  APP_NAME: my-app",
+					"  SECRET_KEY: $SECRET_KEY",
+					"  DB_URL: $DATABASE_URL",
+					"  MISSING_VAR: $DEFINITELY_NOT_SET_ANYWHERE_12345",
+					"db:",
+					"  DB: default",
+					"",
+				].join("\n"),
+			);
+			await writeFile(join(projectDir, ".env"), "SECRET_KEY=from-env\n");
+			await writeFile(
+				join(projectDir, ".env.local"),
+				"SECRET_KEY=from-local\nDATABASE_URL=postgres://local\n",
+			);
+
+			process.chdir(projectDir);
+			for (const key of touchedKeys) {
+				Reflect.deleteProperty(process.env, key);
+			}
+
+			await initPloyForDev();
+
+			const { env } = getPloyContext() as {
+				env: { vars?: Record<string, string> };
+			};
+			expect(env.vars).toEqual({
+				APP_NAME: "my-app",
+				SECRET_KEY: "from-local",
+				DB_URL: "postgres://local",
+			});
+			expect(process.env.APP_NAME).toBe("my-app");
+			expect(process.env.SECRET_KEY).toBe("from-local");
+			expect(process.env.DB_URL).toBe("postgres://local");
+			expect(process.env.MISSING_VAR).toBeUndefined();
+		} finally {
+			process.chdir(originalCwd);
+			for (const [key, value] of originalValues) {
+				if (value === undefined) {
+					Reflect.deleteProperty(process.env, key);
+				} else {
+					process.env[key] = value;
+				}
+			}
+			await rm(projectDir, { recursive: true, force: true });
+		}
 	});
 
 	it("reuses the active Next.js request context waitUntil hook", async () => {

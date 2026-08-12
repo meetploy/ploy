@@ -19,10 +19,12 @@ export function generateEnvType(config: EnvTypeConfig): string {
 	const properties: string[] = [];
 
 	if (config.env && Object.keys(config.env).length > 0) {
+		// Properties are emitted one indent level deeper than the string stored
+		// here, so nested lines carry that extra tab themselves.
 		const varProps = Object.keys(config.env)
-			.map((key) => `\t\t${key}: string;`)
+			.map((key) => `\t\t\t${key}: string;`)
 			.join("\n");
-		properties.push(`\tvars: {\n${varProps}\n\t};`);
+		properties.push(`\tvars: {\n${varProps}\n\t\t};`);
 	}
 
 	if (config.ai) {
@@ -108,6 +110,23 @@ export function generateEnvType(config: EnvTypeConfig): string {
 		lines.push(`\t${prop}`);
 	}
 	lines.push("\t}");
+
+	// Ploy puts every declared variable on process.env, in local development and
+	// in the deployed worker alike, so type it there too: that is where Next.js
+	// and most Node libraries expect to read configuration from. Values are
+	// optional because a `$VAR` reference that resolves nowhere is omitted
+	// rather than set to an empty string.
+	if (config.env && Object.keys(config.env).length > 0) {
+		lines.push("");
+		lines.push("\tnamespace NodeJS {");
+		lines.push("\t\tinterface ProcessEnv {");
+		for (const key of Object.keys(config.env)) {
+			lines.push(`\t\t\t${key}?: string;`);
+		}
+		lines.push("\t\t}");
+		lines.push("\t}");
+	}
+
 	lines.push("}");
 	lines.push("");
 

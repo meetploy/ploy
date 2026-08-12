@@ -10,13 +10,12 @@ import {
 	getCompatibilityFlags,
 	hasBindings,
 	inferCloudflareViteMain,
-	loadDotEnvSync,
 	PLOY_ENV_INJECT_SPECIFIER,
 	PLOY_RUNTIME_MODULES,
 	PLOY_USER_WORKER_SPECIFIER,
 	readPloyConfigSync,
 	resolveAgentSDKBindings,
-	resolveEnvVars,
+	resolveProjectEnvVars,
 	validatePloyConfig,
 	type PloyConfig,
 } from "@meetploy/tools/cli";
@@ -53,21 +52,22 @@ function collectAiEnvVars(): Record<string, string> {
 }
 
 /**
- * Resolves the env vars exposed to the worker as `env.vars.*`. Mirrors the
- * standalone emulator: user-defined vars from `ploy.yaml` (`config.env`,
- * resolved against `.env` and `process.env`) merged with the internal AI vars.
- * Keeping this in sync means `env.vars.*` behaves identically in the Cloudflare
- * Vite dev path, the standalone emulator, and production — env vars are never
- * exposed as bare `env.*`.
+ * Resolves the env vars exposed to the worker as `env.vars.*` and on
+ * `process.env`. Mirrors the standalone emulator: user-defined vars from
+ * `ploy.yaml` (`config.env`, resolved against the dotenv files and
+ * `process.env`) merged with the internal AI vars. Keeping this in sync means
+ * a variable behaves identically in the Cloudflare Vite dev path, the
+ * standalone emulator, and production — env vars are never exposed as bare
+ * `env.*`.
  */
 function collectEnvVars(
 	projectDir: string,
 	config: PloyConfig,
 ): Record<string, string> {
-	const userVars = config.env
-		? resolveEnvVars(config.env, loadDotEnvSync(projectDir), process.env)
-		: {};
-	return { ...userVars, ...collectAiEnvVars() };
+	return {
+		...resolveProjectEnvVars(projectDir, config),
+		...collectAiEnvVars(),
+	};
 }
 
 function resolveUserEntry(projectDir: string, config: PloyConfig): string {

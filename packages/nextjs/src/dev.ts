@@ -966,6 +966,124 @@ function parseYamlSection(
 }
 
 /**
+ * Strip a surrounding pair of quotes from a scalar value.
+ */
+function unquote(value: string): string {
+	if (
+		value.length >= 2 &&
+		((value.startsWith('"') && value.endsWith('"')) ||
+			(value.startsWith("'") && value.endsWith("'")))
+	) {
+		return value.slice(1, -1);
+	}
+	return value;
+}
+
+/**
+ * Parse the `env:` section of ploy.yaml into its raw key/value pairs, before
+ * `$VAR` references are resolved.
+ */
+function parseEnvSection(content: string): Record<string, string> {
+	const raw = parseYamlSection(content, "env");
+	const result: Record<string, string> = {};
+	for (const [key, value] of Object.entries(raw)) {
+		// A `#` that follows whitespace starts a trailing comment; one inside the
+		// value (as in a URL fragment) does not.
+		const withoutComment = value.replace(/\s+#.*$/, "").trim();
+		result[key] = unquote(withoutComment);
+	}
+	return result;
+}
+
+/**
+ * Parse a dotenv file's contents into key/value pairs.
+ */
+function parseDotEnv(content: string): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const line of content.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed || trimmed.startsWith("#")) {
+			continue;
+		}
+		const eqIndex = trimmed.indexOf("=");
+		if (eqIndex === -1) {
+			continue;
+		}
+		result[trimmed.slice(0, eqIndex).trim()] = unquote(
+			trimmed.slice(eqIndex + 1).trim(),
+		);
+	}
+	return result;
+}
+
+/**
+ * Dotenv files loaded in development, lowest precedence first. Kept in step
+ * with the CLI so `ploy dev` and a bare `next dev` resolve the same values.
+ */
+const DOTENV_FILES = [".env", ".env.development", ".env.local"];
+
+async function loadDotEnvFiles(): Promise<Record<string, string>> {
+	const fs = await import("node:fs/promises");
+	const path = await import("node:path");
+
+	const result: Record<string, string> = {};
+	for (const fileName of DOTENV_FILES) {
+		try {
+			const content = await fs.readFile(
+				path.resolve(process.cwd(), fileName),
+				"utf-8",
+			);
+			Object.assign(result, parseDotEnv(content));
+		} catch {
+			// Missing dotenv files are the normal case.
+		}
+	}
+	return result;
+}
+
+/**
+ * Resolve the `env:` section the way the deployed worker does: hardcoded
+ * values as-is, `$VAR` references looked up in the dotenv files first and the
+ * process environment second. References that resolve nowhere are omitted, so
+ * they read as `undefined` locally exactly as they would in production.
+ */
+async function resolveEnvVars(
+	configPath: string,
+): Promise<Record<string, string>> {
+	const fs = await import("node:fs/promises");
+	const path = await import("node:path");
+
+	let configEnv: Record<string, string>;
+	try {
+		const content = await fs.readFile(
+			path.resolve(process.cwd(), configPath),
+			"utf-8",
+		);
+		configEnv = parseEnvSection(content);
+	} catch {
+		return {};
+	}
+
+	if (Object.keys(configEnv).length === 0) {
+		return {};
+	}
+
+	const dotEnv = await loadDotEnvFiles();
+	const resolved: Record<string, string> = {};
+	for (const [key, value] of Object.entries(configEnv)) {
+		if (!value.startsWith("$")) {
+			resolved[key] = value;
+			continue;
+		}
+		const reference = dotEnv[value.slice(1)] ?? process.env[value.slice(1)];
+		if (reference !== undefined) {
+			resolved[key] = reference;
+		}
+	}
+	return resolved;
+}
+
+/**
  * Parse ploy.yaml to extract binding configuration.
  */
 async function parseBindingsFromConfig(
@@ -1079,6 +1197,18 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// Build env object with mock bindings
 	const env: PloyEnv = {};
 
+	// Put the declared variables on process.env, which is where Next.js code
+	// reads them, and mirror them onto env.vars so the shape matches what the
+	// deployed worker gets. ploy.yaml is authoritative in production — a
+	// hardcoded value there cannot be overridden — so it wins here too.
+	const envVars = await resolveEnvVars(configPath);
+	if (Object.keys(envVars).length > 0) {
+		for (const [key, value] of Object.entries(envVars)) {
+			process.env[key] = value;
+		}
+		env.vars = envVars;
+	}
+
 	if (bindings.db) {
 		for (const [bindingName, databaseId] of Object.entries(bindings.db)) {
 			env[bindingName] = createDevDB(databaseId, apiUrl);
@@ -1128,9 +1258,14 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	});
 
 	const features: string[] = [];
-	const bindingNames = Object.keys(env).filter((k) => k !== "PLOY_AUTH");
+	const bindingNames = Object.keys(env).filter(
+		(k) => k !== "PLOY_AUTH" && k !== "vars",
+	);
 	if (bindingNames.length > 0) {
 		features.push(`bindings: ${bindingNames.join(", ")}`);
+	}
+	if (Object.keys(envVars).length > 0) {
+		features.push(`env: ${Object.keys(envVars).join(", ")}`);
 	}
 	if (bindings.auth) {
 		features.push("auth");

@@ -4,7 +4,12 @@ import { join } from "path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { parseDotEnv, loadDotEnvSync, resolveEnvVars } from "./ploy-config.js";
+import {
+	parseDotEnv,
+	loadDotEnvSync,
+	resolveEnvVars,
+	resolveProjectEnvVars,
+} from "./ploy-config.js";
 
 describe("parseDotEnv", () => {
 	test("should parse simple KEY=value pairs", () => {
@@ -71,6 +76,66 @@ describe("loadDotEnvSync", () => {
 	test("should return empty object if .env does not exist", () => {
 		const result = loadDotEnvSync(testDir);
 		expect(result).toEqual({});
+	});
+
+	test("should load .env.local and let it win over .env", async () => {
+		await writeFile(join(testDir, ".env"), "FOO=from-env\nSHARED=from-env\n");
+		await writeFile(join(testDir, ".env.local"), "FOO=from-local\n");
+
+		const result = loadDotEnvSync(testDir);
+		expect(result).toEqual({ FOO: "from-local", SHARED: "from-env" });
+	});
+
+	test("should load .env.local without a .env present", async () => {
+		await writeFile(join(testDir, ".env.local"), "FOO=from-local\n");
+
+		const result = loadDotEnvSync(testDir);
+		expect(result).toEqual({ FOO: "from-local" });
+	});
+});
+
+describe("resolveProjectEnvVars", () => {
+	let testDir: string;
+
+	beforeEach(async () => {
+		testDir = join(tmpdir(), `env-project-${String(Date.now())}`);
+		await mkdir(testDir, { recursive: true });
+	});
+
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	test("resolves hardcoded values and dotenv-backed references", async () => {
+		await writeFile(join(testDir, ".env"), "SECRET_KEY=dev-secret\n");
+
+		const result = resolveProjectEnvVars(testDir, {
+			env: { APP_NAME: "my-app", SECRET_KEY: "$SECRET_KEY" },
+		});
+
+		expect(result).toEqual({ APP_NAME: "my-app", SECRET_KEY: "dev-secret" });
+	});
+
+	test("resolves a reference whose name differs from the key", async () => {
+		await writeFile(join(testDir, ".env"), "DATABASE_URL=postgres://local\n");
+
+		const result = resolveProjectEnvVars(testDir, {
+			env: { DB_URL: "$DATABASE_URL" },
+		});
+
+		expect(result).toEqual({ DB_URL: "postgres://local" });
+	});
+
+	test("omits references that resolve nowhere", () => {
+		const result = resolveProjectEnvVars(testDir, {
+			env: { MISSING: "$DEFINITELY_NOT_SET_ANYWHERE_12345" },
+		});
+
+		expect(result).toEqual({});
+	});
+
+	test("returns an empty record when no env section is declared", () => {
+		expect(resolveProjectEnvVars(testDir, {})).toEqual({});
 	});
 });
 

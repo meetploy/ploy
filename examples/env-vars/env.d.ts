@@ -19,6 +19,14 @@ declare global {
 			API_URL: string;
 		};
 	}
+
+	namespace NodeJS {
+		interface ProcessEnv {
+			APP_NAME?: string;
+			SECRET_KEY?: string;
+			API_URL?: string;
+		}
+	}
 }
 
 export {};

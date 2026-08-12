@@ -1099,16 +1099,28 @@ export function parseDotEnv(content: string): Record<string, string> {
 }
 
 /**
- * Loads a .env file from the given directory.
- * Returns an empty record if the file doesn't exist.
+ * Dotenv files loaded during local development, lowest precedence first.
+ * Mirrors what Next.js itself loads so a project only ever has to keep one
+ * set of files: `.env` for defaults that are safe to commit and `.env.local`
+ * for machine-specific values and secrets.
+ */
+const DOTENV_FILES = [".env", ".env.development", ".env.local"] as const;
+
+/**
+ * Loads the local dotenv files from the given directory and merges them, with
+ * later files in {@link DOTENV_FILES} winning. Returns an empty record when
+ * none of them exist.
  */
 export function loadDotEnvSync(projectDir: string): Record<string, string> {
-	const envPath = join(projectDir, ".env");
-	if (!existsSync(envPath)) {
-		return {};
+	const result: Record<string, string> = {};
+	for (const fileName of DOTENV_FILES) {
+		const envPath = join(projectDir, fileName);
+		if (!existsSync(envPath)) {
+			continue;
+		}
+		Object.assign(result, parseDotEnv(readFileSync(envPath, "utf-8")));
 	}
-	const content = readFileSync(envPath, "utf-8");
-	return parseDotEnv(content);
+	return result;
 }
 
 /**
@@ -1143,6 +1155,26 @@ export function resolveEnvVars(
 		}
 	}
 	return result;
+}
+
+/**
+ * Resolves a project's env vars for local development: reads the dotenv files
+ * next to `ploy.yaml` and resolves the config's `env` section against them,
+ * falling back to the parent process environment for unresolved `$VAR`
+ * references.
+ *
+ * Every local dev path (worker emulator, Vite, Next.js) goes through this so a
+ * variable resolves the same way regardless of how the project is run, and the
+ * result matches what the deployed worker receives.
+ */
+export function resolveProjectEnvVars(
+	projectDir: string,
+	config: Pick<PloyConfig, "env">,
+): Record<string, string> {
+	if (!config.env || Object.keys(config.env).length === 0) {
+		return {};
+	}
+	return resolveEnvVars(config.env, loadDotEnvSync(projectDir), process.env);
 }
 
 /**

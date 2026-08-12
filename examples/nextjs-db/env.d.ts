@@ -6,6 +6,7 @@ declare module "@meetploy/nextjs" {
 		vars: {
 			APP_NAME: string;
 			CUSTOM_GREETING: string;
+			RENAMED_SECRET: string;
 		};
 		DB: Database;
 	}
@@ -16,8 +17,17 @@ declare global {
 		vars: {
 			APP_NAME: string;
 			CUSTOM_GREETING: string;
+			RENAMED_SECRET: string;
 		};
 		DB: Database;
+	}
+
+	namespace NodeJS {
+		interface ProcessEnv {
+			APP_NAME?: string;
+			CUSTOM_GREETING?: string;
+			RENAMED_SECRET?: string;
+		}
 	}
 }
 
