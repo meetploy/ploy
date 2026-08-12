@@ -1,67 +1,44 @@
 ---
-title: Overview
-description: Introduction to Ploy, an open-source serverless deployment platform.
+title: Introduction to Ploy
+description: Ploy is an open-source, self-hostable serverless deployment platform. Deploy from GitHub, run serverless workers with databases, queues, and durable workflows, and host it all on your own infrastructure.
 icon: Notebook
 ---
 
-# Ploy
+import { AIToolingCards } from "@/components/ai-tooling-cards";
+import { FeatureCards } from "@/components/feature-cards";
+import { GettingStartedCards } from "@/components/getting-started-cards";
 
-Ploy is an open-source, self-hostable serverless deployment platform and Vercel alternative. It enables you to deploy and host web applications with GitHub integration, automatic builds, and continuous deployment, all on your own infrastructure.
+Connect a GitHub repository and every push builds and deploys automatically, with its own URL for each branch. Your workers get SQLite databases, message queues, durable workflows, file storage, and managed user auth out of the box — with no servers to manage and nothing running when there is no traffic.
 
-## Key Features
+## Get started
 
-- **GitHub Integration**: Connect your repositories and deploy automatically on every push
-- **Branch Deployments**: Each branch gets its own deployment URL for easy testing
-- **Automatic Builds**: Zero-config deployments for popular frameworks (Next.js, React, Vue, and more)
-- **Custom Domains**: Connect your own domains to your deployments
-- **Build Logs**: Real-time build logs and deployment status tracking
-- **Organization Management**: Multi-tenant support with teams and projects
-- **Self-Hosted**: Complete control over your infrastructure and data
+<GettingStartedCards />
 
-## Why Ploy?
+## Features
 
-Unlike hosted platforms like Vercel, Ploy gives you:
+<FeatureCards />
 
-- **Full Ownership**: Your code, your infrastructure, your data
-- **No Vendor Lock-in**: Deploy anywhere you want
-- **Cost Control**: No surprise bills or usage limits
-- **Privacy**: Keep everything within your own infrastructure
-- **Customization**: Modify and extend the platform to fit your needs
+## AI tooling
 
-## Deployment Workflow
+Ploy is built to be read and driven by AI agents as well as people.
 
-1. **Connect GitHub**: Authenticate with GitHub and select repositories
-2. **Configure Project**: Set build commands and environment variables
-3. **Deploy**: Push to your repository and Ploy handles the rest
-4. **Monitor**: Track build progress and view deployment logs
-5. **Share**: Access your deployed application via auto-generated URLs
+<AIToolingCards />
 
-## Architecture
+## How deployments work
 
-Ploy consists of several components working together:
+1. **Connect GitHub** — authenticate and pick the repositories Ploy may access.
+2. **Configure the project** — set the build command, environment variables, and bindings in [`ploy.yaml`](/configuration).
+3. **Push** — every push builds and deploys; each branch gets its own URL.
+4. **Monitor** — follow real-time build logs and deployment status in the dashboard.
+5. **Roll back** — redeploy any previous deployment in one step.
 
-- **UI Dashboard**: Manage projects, deployments, and view analytics
-- **API Server**: Handles authentication, GitHub webhooks, and deployment management
-- **Worker**: Processes repository syncing and background jobs
-- **Handler**: Serves deployed applications with edge routing
-- **Database**: PostgreSQL for persistent storage
-- **Cache**: Redis for session management and caching
+## Hosted or self-hosted
 
-## Getting Started
+Ploy runs the same either way. Use the hosted platform at [meetploy.com](https://meetploy.com) to skip setup entirely, or [self-host](/self-host) it so your code, environment variables, and databases never leave your own infrastructure.
 
-Using Ploy is straightforward:
+## Next steps
 
-1. **Sign in** with your GitHub account
-2. **Create an organization** and project
-3. **Connect a repository** from GitHub
-4. **Push code** to trigger automatic deployments
-5. **Access your app** via the generated deployment URL
-
-## Hosted vs. Self-Hosted
-
-You can use Ploy in two ways:
-
-- **Hosted Version**: For immediate use without setup, visit [meetploy.com](https://meetploy.com) to create an account
-- **Self-Hosted**: Deploy Ploy on your own infrastructure for complete control
-
-The self-hosted version offers full customization and ensures your code and deployments stay within your infrastructure.
+- [**CLI**](/cli) — develop locally with `ploy dev`
+- [**Ploy Start**](/start) — the type-safe framework for building workers
+- [**Configuration**](/configuration) — every `ploy.yaml` option
+- [**Self-Hosting Quickstart**](/self-host-quickstart) — get an instance running in minutes
