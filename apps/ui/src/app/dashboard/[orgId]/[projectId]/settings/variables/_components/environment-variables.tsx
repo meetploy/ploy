@@ -443,18 +443,19 @@ export function EnvironmentVariablesSettings({
 		<div className="space-y-6">
 			<div className="rounded-md border border-blue-500/30 bg-blue-500/5 p-3">
 				<p className="text-sm text-blue-600 dark:text-blue-400">
-					Variables must be defined in your{" "}
+					Every variable set here is available to your deployment on{" "}
 					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
-						ploy.yaml
-					</code>{" "}
+						process.env
+					</code>
+					. Declaring one in the{" "}
 					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
 						env
 					</code>{" "}
-					section first. Only variables declared with a{" "}
+					section of{" "}
 					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
-						$VAR
+						ploy.yaml
 					</code>{" "}
-					reference in ploy.yaml will use values set here.
+					is optional and adds a generated TypeScript type.
 				</p>
 			</div>
 			{renderMismatchSummary()}

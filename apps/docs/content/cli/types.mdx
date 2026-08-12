@@ -71,15 +71,15 @@ declare module "@meetploy/nextjs" {
 	interface PloyEnv {
 		vars: {
 			API_URL: string;
-		};
-		DB: Database;
-		TASKS: QueueBinding;
-		FLOW: WorkflowBinding;
-		STATE: StateBinding;
-		PLOY_AUTH: PloyAuth;
+		} & Record<string, string | undefined>;
 		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
+		DB: Database;
+		TASKS: QueueBinding;
+		STATE: StateBinding;
+		FLOW: WorkflowBinding;
+		PLOY_AUTH: PloyAuth;
 	}
 }
 
@@ -87,20 +87,32 @@ declare global {
 	interface PloyEnv {
 		vars: {
 			API_URL: string;
-		};
-		DB: Database;
-		TASKS: QueueBinding;
-		FLOW: WorkflowBinding;
-		STATE: StateBinding;
-		PLOY_AUTH: PloyAuth;
+		} & Record<string, string | undefined>;
 		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
+		DB: Database;
+		TASKS: QueueBinding;
+		STATE: StateBinding;
+		FLOW: WorkflowBinding;
+		PLOY_AUTH: PloyAuth;
+	}
+
+	namespace NodeJS {
+		interface ProcessEnv {
+			API_URL?: string;
+		}
 	}
 }
 
 export {};
 ```
+
+Variables listed under `env` are typed on both `process.env` and `env.vars`.
+The index signature on `vars` keeps undeclared variables — the ones set only in
+`.env.local` or in the dashboard — type-checking as `string | undefined`, since
+those reach the worker too. Declaring a variable is optional and only adds the
+precise type.
 
 With `ai: true`, the generated types expose `env.AI.run()` first, and also
 include `PLOY_AI_URL` / `PLOY_AI_TOKEN` for direct gateway calls when needed.

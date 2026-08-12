@@ -1124,18 +1124,21 @@ export function loadDotEnvSync(projectDir: string): Record<string, string> {
 }
 
 /**
- * Resolves env vars from ploy.yaml config.
+ * Resolves the entries of a ploy.yaml `env` section, and nothing else.
  *
  * For each entry in config.env:
  * - If the value starts with '$', it's a reference to the parent environment
- *   or .env file. The variable name after '$' is looked up in the .env file
- *   first, then in process.env.
+ *   or dotenv files. The variable name after '$' is looked up in the dotenv
+ *   values first, then in process.env.
  * - Otherwise, the value is used as-is (hardcoded).
  *
+ * This is the primitive the two exported resolvers build on. Undeclared
+ * variables are not its concern — {@link resolveProjectEnvVars} adds those.
+ *
  * @param configEnv The env section from ploy.yaml
- * @param dotEnv Variables loaded from .env file
+ * @param dotEnv Variables loaded from the dotenv files
  * @param processEnv Variables from the parent process environment
- * @returns Resolved key-value pairs for env.vars
+ * @returns Resolved key-value pairs for the declared keys
  */
 export function resolveEnvVars(
 	configEnv: Record<string, string>,

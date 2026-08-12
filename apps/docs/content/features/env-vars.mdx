@@ -1,6 +1,6 @@
 ---
 title: Environment Variables
-description: Configure environment variables for your workers with .env file support and dashboard secrets.
+description: Read configuration from process.env, with values from .env files locally and dashboard secrets in production.
 icon: Lock
 ---
 
@@ -86,13 +86,13 @@ export default {
 		return Response.json({
 			appName: process.env.APP_NAME,
 			// The same values are also on the env argument
-			apiUrl: env.vars.API_URL,
+			dbUrl: env.vars.DB_URL,
 		});
 	},
 } satisfies Ploy;
 ```
 
-## Local Development with `.env`
+## Local Development
 
 Create a `.env.local` file in your project root:
 

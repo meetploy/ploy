@@ -130,7 +130,8 @@ export class EmulatorServer {
 				this.options.verbose,
 			);
 
-			// Resolve env vars from config + .env file + process.env
+			// Everything the dotenv files hold, plus whatever ploy.yaml declares
+			// on top. Declaring a variable is optional; see resolveProjectEnvVars.
 			this.resolvedEnvVars = resolveEnvVars(this.projectDir, this.config);
 			const devAiEnvVars = await resolveDevAiBindings(
 				this.projectDir,

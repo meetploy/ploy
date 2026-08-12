@@ -172,7 +172,8 @@ kind: worker # worker | nextjs | static
 build: pnpm build # build command
 out: dist # output directory
 
-# Environment variables (exposed as vars: {} in PloyEnv)
+# Environment variables. Optional — variables from .env.local and the
+# dashboard reach your app either way; listing them here adds types.
 env:
   API_URL: https://api.example.com
 

@@ -335,10 +335,13 @@ describe("env vars integration with .env file", () => {
 		});
 	});
 
-	test("should not inject env vars not declared in ploy.yaml env section", async () => {
+	// This is the primitive that resolves the `env` section alone, so its output
+	// is limited to declared keys. Undeclared variables still reach the worker —
+	// resolveProjectEnvVars adds them on top; see its tests above.
+	test("should return only the keys the config declares", async () => {
 		await writeFile(
 			join(testDir, ".env"),
-			"SECRET_KEY=my-secret\nEXTRA_VAR=should-not-appear\n",
+			"SECRET_KEY=my-secret\nEXTRA_VAR=added-by-resolveProjectEnvVars\n",
 		);
 
 		const configEnv = {

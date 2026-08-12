@@ -179,10 +179,12 @@ Workers can access environment variables for configuration:
 ```typescript title="src/index.ts"
 export default {
 	async fetch(request, env) {
-		// Access environment variables under env.vars
-		const apiKey = env.vars.API_KEY;
+		const apiKey = process.env.API_KEY;
+		// env.vars carries the same values, if you prefer the handler's
+		// env argument over a global.
+		const region = env.vars.API_REGION;
 
-		await fetch("https://api.example.com/data", {
+		await fetch(`https://${region}.api.example.com/data`, {
 			headers: {
 				Authorization: `Bearer ${apiKey}`,
 			},
@@ -194,8 +196,10 @@ export default {
 ```
 
 <Callout type="info">
-	Set environment variables in your Ploy project settings. They'll be securely
-	injected at runtime.
+	Set environment variables in your Ploy project settings, or in a `.env.local`
+	file for local development. They are injected at runtime without needing to be
+	declared anywhere. See [Environment Variables](/features/env-vars) for
+	optional `ploy.yaml` declarations that add generated types.
 </Callout>
 
 ## Cloudflare Compatibility
