@@ -109,7 +109,7 @@ export default function Page() {
 }
 ```
 
-Values come from `.env.local` locally and from the Ploy dashboard in production. Nothing has to be declared in `ploy.yaml`, and `getPloyContext()` is only needed for bindings such as databases and queues.
+Values come from `.env` locally and from the Ploy dashboard in production. Nothing has to be declared in `ploy.yaml`, and `getPloyContext()` is only needed for bindings such as databases and queues.
 
 Adding a variable to the `env` section of `ploy.yaml` is optional and gives it a generated type, so `ploy types` makes it known to TypeScript:
 

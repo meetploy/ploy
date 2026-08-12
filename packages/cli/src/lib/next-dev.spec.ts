@@ -63,13 +63,10 @@ describe("resolveNextDevEnvVars", () => {
 
 	it("lets a dotenv value override a hardcoded declaration", async () => {
 		await writeConfig("  APP_NAME: from-yaml");
-		await writeFile(
-			join(projectDir, ".env.local"),
-			"APP_NAME=local-override\n",
-		);
+		await writeFile(join(projectDir, ".env"), "APP_NAME=dotenv-override\n");
 
 		expect(resolveNextDevEnvVars(projectDir)).toEqual({
-			APP_NAME: "local-override",
+			APP_NAME: "dotenv-override",
 		});
 	});
 

@@ -12,9 +12,9 @@ import {
  *
  * Only the variables declared in ploy.yaml: hardcoded values and `$VAR`
  * references whose key differs from the source name, neither of which Next's
- * own dotenv loader can produce. Everything else in `.env` / `.env.local` is
- * left to Next, which already loads those files — and letting it do so keeps
- * its precedence intact, so `FOO=bar next dev` still overrides a `.env` entry.
+ * own dotenv loader can produce. Everything else in `.env` is left to Next,
+ * which already loads that file — and letting it do so keeps its precedence
+ * intact, so `FOO=bar next dev` still overrides a `.env` entry.
  * Declaring a variable in ploy.yaml is therefore never required to use it here.
  *
  * Returns an empty record when there is no config or no `env` section.

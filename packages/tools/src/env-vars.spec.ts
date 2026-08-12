@@ -79,6 +79,9 @@ describe("loadDotEnvSync", () => {
 		expect(result).toEqual({});
 	});
 
+	// `.env` is the documented file. `.env.local` is read only so Next.js
+	// projects stay consistent — Next loads it natively, so ignoring it here
+	// would leave a variable on process.env but missing from env.vars.
 	test("should load .env.local and let it win over .env", async () => {
 		await writeFile(join(testDir, ".env"), "FOO=from-env\nSHARED=from-env\n");
 		await writeFile(join(testDir, ".env.local"), "FOO=from-local\n");
@@ -155,7 +158,7 @@ describe("resolveProjectEnvVars", () => {
 	});
 
 	test("passes through dotenv variables with no env section at all", async () => {
-		await writeFile(join(testDir, ".env.local"), "UNDECLARED=from-env\n");
+		await writeFile(join(testDir, ".env"), "UNDECLARED=from-env\n");
 
 		expect(resolveProjectEnvVars(testDir, {})).toEqual({
 			UNDECLARED: "from-env",
@@ -163,13 +166,13 @@ describe("resolveProjectEnvVars", () => {
 	});
 
 	test("lets a dotenv value override a hardcoded declaration", async () => {
-		await writeFile(join(testDir, ".env.local"), "APP_NAME=local-override\n");
+		await writeFile(join(testDir, ".env"), "APP_NAME=dotenv-override\n");
 
 		const result = resolveProjectEnvVars(testDir, {
 			env: { APP_NAME: "from-yaml" },
 		});
 
-		expect(result).toEqual({ APP_NAME: "local-override" });
+		expect(result).toEqual({ APP_NAME: "dotenv-override" });
 	});
 
 	test("returns an empty record with no env section and no dotenv files", () => {
@@ -206,13 +209,13 @@ describe("resolveDeclaredEnvVars", () => {
 	});
 
 	test("lets a dotenv value override a hardcoded declaration", async () => {
-		await writeFile(join(testDir, ".env.local"), "APP_NAME=local-override\n");
+		await writeFile(join(testDir, ".env"), "APP_NAME=dotenv-override\n");
 
 		const result = resolveDeclaredEnvVars(testDir, {
 			env: { APP_NAME: "from-yaml" },
 		});
 
-		expect(result).toEqual({ APP_NAME: "local-override" });
+		expect(result).toEqual({ APP_NAME: "dotenv-override" });
 	});
 
 	test("returns an empty record when nothing is declared", async () => {

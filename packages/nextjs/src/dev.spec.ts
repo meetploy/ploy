@@ -300,7 +300,7 @@ describe("initPloyForDev state bindings", () => {
 				join(projectDir, "ploy.yaml"),
 				["kind: nextjs", "db:", "  DB: default", ""].join("\n"),
 			);
-			await writeFile(join(projectDir, ".env.local"), "UNDECLARED=from-env\n");
+			await writeFile(join(projectDir, ".env"), "UNDECLARED=from-env\n");
 
 			process.chdir(projectDir);
 			await initPloyForDev();

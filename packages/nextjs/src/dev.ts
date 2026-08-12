@@ -1019,8 +1019,10 @@ function parseDotEnv(content: string): Record<string, string> {
 /**
  * Dotenv files loaded in development, lowest precedence first. Kept in step
  * with the CLI so `ploy dev` and a bare `next dev` resolve the same values.
+ * `.env` is the documented file; `.env.local` is read because Next loads it
+ * natively and the two should not disagree.
  */
-const DOTENV_FILES = [".env", ".env.development", ".env.local"];
+const DOTENV_FILES = [".env", ".env.local"];
 
 async function loadDotEnvFiles(): Promise<Record<string, string>> {
 	const fs = await import("node:fs/promises");

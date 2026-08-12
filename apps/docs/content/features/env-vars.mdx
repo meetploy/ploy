@@ -10,9 +10,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Environment variables are read with `process.env`, the way you would in any Node.js or Next.js app.
 
-Put values in a `.env.local` file for local development and in the Ploy dashboard for production. Ploy sets them on `process.env` before your code runs in both places, so the same read works everywhere. Workers can also read them from `env.vars` on the request handler's `env` argument, which is useful when you want an explicit object instead of a global.
+Put values in a `.env` file for local development and in the Ploy dashboard for production. Ploy sets them on `process.env` before your code runs in both places, so the same read works everywhere. Workers can also read them from `env.vars` on the request handler's `env` argument, which is useful when you want an explicit object instead of a global.
 
-```bash title=".env.local"
+```bash title=".env"
 SECRET_KEY=my-local-secret
 ```
 
@@ -39,13 +39,12 @@ env:
   DB_URL: $DATABASE_URL
 ```
 
-- **Hardcoded values** (e.g. `APP_NAME: my-app`) act as defaults. A value with the same key in `.env.local` or in the dashboard overrides them.
+- **Hardcoded values** (e.g. `APP_NAME: my-app`) act as defaults. A value with the same key in `.env` or in the dashboard overrides them.
 - **`$VAR` references** (e.g. `SECRET_KEY: $SECRET_KEY`) resolve from your dotenv files during local development, or from the Ploy dashboard in production. The name after `$` can differ from the key, which is the only way to expose a variable under a second name.
 
 <Callout type="info">
 	Undeclared variables work fine — they are just untyped. Declare the ones you
-	want TypeScript to know about and leave the rest in `.env.local` or the
-	dashboard.
+	want TypeScript to know about and leave the rest in `.env` or the dashboard.
 </Callout>
 
 Run `ploy types` to generate TypeScript types:
@@ -94,31 +93,31 @@ export default {
 
 ## Local Development
 
-Create a `.env.local` file in your project root:
+Create a `.env` file in your project root:
 
-```bash title=".env.local"
+```bash title=".env"
 SECRET_KEY=my-local-secret
 API_URL=http://localhost:3000/api
 ```
 
-When you run `ploy dev`, every variable in your dotenv files is passed to your app, declared in `ploy.yaml` or not — the local counterpart of every dashboard variable reaching your deployment.
+When you run `ploy dev`, every variable in `.env` is passed to your app, declared in `ploy.yaml` or not — the local counterpart of every dashboard variable reaching your deployment.
 
 <Callout type="info">
-	Add `.env.local` to your `.gitignore` file. Never commit secrets to version
-	control.
+	Add `.env` to your `.gitignore` file. Never commit secrets to version control.
 </Callout>
 
 ### Resolution Order
 
-Dotenv files are read in this order, with later files overriding earlier ones:
-
-1. `.env`
-2. `.env.development`
-3. `.env.local` (highest priority)
-
-A value from those files also overrides a hardcoded `ploy.yaml` entry with the same key, matching production, where a dashboard value overrides `ploy.yaml`. Your shell environment is consulted only to resolve `$VAR` references; it is not passed through wholesale, so unrelated credentials in your shell never reach the worker.
+A value in `.env` overrides a hardcoded `ploy.yaml` entry with the same key, matching production, where a dashboard value overrides `ploy.yaml`. Your shell environment is consulted only to resolve `$VAR` references; it is not passed through wholesale, so unrelated credentials in your shell never reach the worker.
 
 If a `$VAR` reference cannot be resolved from any source, the variable is omitted — reading it gives `undefined`, exactly as it would in production.
+
+<Callout type="info">
+	`.env.local` is also read if it exists, and wins over `.env`. That is purely
+	so Next.js projects stay consistent — Next loads that file itself, so ignoring
+	it here would leave a variable visible on `process.env` but missing from
+	`env.vars`. Use `.env` unless you already have a reason not to.
+</Callout>
 
 ## Next.js
 
@@ -134,7 +133,7 @@ There is no adapter or context helper to wire up; `getPloyContext()` is only nee
 
 Two things are worth knowing:
 
-- Next loads `.env` and `.env.local` itself, so those work with no Ploy involvement at all. What Next cannot produce is a value that exists solely in `ploy.yaml` — a hardcoded default, or a reference such as `DB_URL: $DATABASE_URL` whose key differs from its source name. Run the dev server through `ploy dev` (or call `initPloyForDev()` in `next.config`) so those resolve locally too.
+- Next loads `.env` itself, so that works with no Ploy involvement at all. What Next cannot produce is a value that exists solely in `ploy.yaml` — a hardcoded default, or a reference such as `DB_URL: $DATABASE_URL` whose key differs from its source name. Run the dev server through `ploy dev` (or call `initPloyForDev()` in `next.config`) so those resolve locally too.
 - `NEXT_PUBLIC_*` variables are inlined at build time as usual. Set them in the dashboard so they are present when the deployment is built.
 
 ## Production: Dashboard Variables
@@ -165,7 +164,7 @@ When adding variables in the dashboard, you can choose between:
 
 ### Undeclared Variables
 
-A variable that appears only in `.env.local` or only in the dashboard is passed through as-is. It is available on `process.env` and `env.vars`; the only thing it lacks is a generated type, so TypeScript sees it as `string | undefined`.
+A variable that appears only in `.env` or only in the dashboard is passed through as-is. It is available on `process.env` and `env.vars`; the only thing it lacks is a generated type, so TypeScript sees it as `string | undefined`.
 
 ### Hardcoded Values
 
@@ -184,7 +183,7 @@ Values starting with `$` are references that get resolved at runtime:
 
 ```yaml
 env:
-  SECRET_KEY: $SECRET_KEY # Resolved from .env.local (local) or dashboard (production)
+  SECRET_KEY: $SECRET_KEY # Resolved from .env (local) or dashboard (production)
   DB_URL: $DATABASE_URL # The reference name can differ from the key
 ```
 
@@ -214,7 +213,7 @@ export default {
 
 ```
 my-worker/
-├── .env.local        # Local values (gitignored)
+├── .env              # Local values (gitignored)
 ├── ploy.yaml         # Optional declarations
 ├── env.d.ts          # Generated types
 ├── package.json
@@ -236,9 +235,9 @@ env:
   SECRET_KEY: $SECRET_KEY
 ```
 
-### .env.local
+### .env
 
-```bash title=".env.local"
+```bash title=".env"
 SECRET_KEY=dev-secret-key-123
 API_URL=https://api.dev.example.com
 ```

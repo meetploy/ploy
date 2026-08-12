@@ -1100,11 +1100,13 @@ export function parseDotEnv(content: string): Record<string, string> {
 
 /**
  * Dotenv files loaded during local development, lowest precedence first.
- * Mirrors what Next.js itself loads so a project only ever has to keep one
- * set of files: `.env` for defaults that are safe to commit and `.env.local`
- * for machine-specific values and secrets.
+ *
+ * `.env` is the file Ploy documents and the one to reach for. `.env.local` is
+ * read too, but only so Next.js projects behave consistently: Next loads it
+ * natively, so ignoring it here would leave a variable visible on
+ * `process.env` but missing from `env.vars` and from `$VAR` resolution.
  */
-const DOTENV_FILES = [".env", ".env.development", ".env.local"] as const;
+const DOTENV_FILES = [".env", ".env.local"] as const;
 
 /**
  * Loads the local dotenv files from the given directory and merges them, with

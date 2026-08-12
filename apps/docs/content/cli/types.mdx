@@ -110,7 +110,7 @@ export {};
 
 Variables listed under `env` are typed on both `process.env` and `env.vars`.
 The index signature on `vars` keeps undeclared variables — the ones set only in
-`.env.local` or in the dashboard — type-checking as `string | undefined`, since
+`.env` or in the dashboard — type-checking as `string | undefined`, since
 those reach the worker too. Declaring a variable is optional and only adds the
 precise type.
 
