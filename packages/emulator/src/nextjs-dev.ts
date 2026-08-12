@@ -682,8 +682,6 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			const hasAuthConfig = !!ployConfig.auth;
 			const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 			const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
-			// Resolved rather than declared: a project with only a .env file and no
-			// `env` section in ploy.yaml still has variables to expose.
 			const hasEnvVars = Object.keys(loadEnvVars(projectDir)).length > 0;
 
 			if (
@@ -790,8 +788,6 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		const hasAuthConfig = !!ployConfig.auth;
 		const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 		const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
-		// Resolved rather than declared: a project with only a .env file and no
-		// `env` section in ploy.yaml still has variables to expose.
 		const hasEnvVars = Object.keys(loadEnvVars(projectDir)).length > 0;
 
 		if (
