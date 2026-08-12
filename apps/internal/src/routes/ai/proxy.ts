@@ -13,6 +13,62 @@ const LLM_GATEWAY_BASE_URL =
 	process.env.LLM_GATEWAY_BASE_URL ?? "https://api.llmgateway.io";
 const AI_RUN_PATH = "/run";
 
+/**
+ * Headers that must not be forwarded upstream.
+ *
+ * `authorization` / `x-api-key` carry the caller's Ploy AI token, which is
+ * replaced with the llmgateway key below and must never leak upstream. The rest
+ * are hop-by-hop or describe the inbound connection, not the request we send.
+ *
+ * Everything else is forwarded deliberately: the AI SDK gateway protocol
+ * carries its parameters in headers (`ai-language-model-id`,
+ * `ai-gateway-protocol-version`, `ai-language-model-streaming`, …) rather than
+ * in the body, so dropping unknown headers breaks it. An allowlist would go
+ * stale every time the protocol grows a header.
+ */
+const STRIPPED_REQUEST_HEADERS = new Set([
+	"authorization",
+	"x-api-key",
+	"host",
+	"connection",
+	"keep-alive",
+	"proxy-authenticate",
+	"proxy-authorization",
+	"te",
+	"trailer",
+	"transfer-encoding",
+	"upgrade",
+	// The body is re-serialized below, so an inbound length may not match.
+	"content-length",
+	"cookie",
+]);
+
+export function buildUpstreamHeaders(
+	incoming: Headers,
+	apiKey: string,
+): Headers {
+	const headers = new Headers();
+
+	for (const [name, value] of incoming.entries()) {
+		const lower = name.toLowerCase();
+		if (STRIPPED_REQUEST_HEADERS.has(lower)) {
+			continue;
+		}
+		// Workers add inbound-connection metadata that means nothing upstream.
+		if (lower.startsWith("cf-") || lower.startsWith("x-forwarded-")) {
+			continue;
+		}
+		headers.set(name, value);
+	}
+
+	headers.set("Authorization", `Bearer ${apiKey}`);
+	if (!headers.has("Content-Type")) {
+		headers.set("Content-Type", "application/json");
+	}
+
+	return headers;
+}
+
 async function buildUpstreamRequest(params: {
 	method: string;
 	path: string;
@@ -178,9 +234,12 @@ aiRoutes.all("/*", async (c) => {
 	});
 	const targetUrl = `${LLM_GATEWAY_BASE_URL}${targetPath}`;
 
-	const headers = new Headers();
-	headers.set("Authorization", `Bearer ${apiKey}`);
-	headers.set("Content-Type", "application/json");
+	const headers = buildUpstreamHeaders(c.req.raw.headers, apiKey);
+	if (path === AI_RUN_PATH) {
+		// AI.run() bodies are re-serialized as JSON above, so the caller's own
+		// content type no longer describes what we send.
+		headers.set("Content-Type", "application/json");
+	}
 
 	// Log a non-sensitive fingerprint of the key so a wrong/rotated/mangled
 	// LLM_GATEWAY_API_KEY can be told apart from a valid one without ever
