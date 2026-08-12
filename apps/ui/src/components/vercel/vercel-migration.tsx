@@ -374,6 +374,7 @@ export function VercelMigration({ orgId }: Props) {
 											variant="outline"
 											render={
 												<Link
+													prefetch={true}
 													href={`/dashboard/${orgId}/${project.existingProjectId}`}
 												/>
 											}
@@ -473,7 +474,12 @@ function MigrationResult({
 				<div className="flex flex-wrap gap-3 mt-8">
 					<Button
 						variant="primary"
-						render={<Link href={`/dashboard/${orgId}/${result.project.id}`} />}
+						render={
+							<Link
+								prefetch={true}
+								href={`/dashboard/${orgId}/${result.project.id}`}
+							/>
+						}
 					>
 						View deployment
 						<ArrowRight className="w-4 h-4" />
@@ -522,6 +528,7 @@ function MigrationResult({
 						className="mt-4"
 						render={
 							<Link
+								prefetch={true}
 								href={`/dashboard/${orgId}/${result.project.id}/settings/variables`}
 							/>
 						}
@@ -554,6 +561,7 @@ function MigrationResult({
 						className="mt-4"
 						render={
 							<Link
+								prefetch={true}
 								href={`/dashboard/${orgId}/${result.project.id}/settings/domains`}
 							/>
 						}

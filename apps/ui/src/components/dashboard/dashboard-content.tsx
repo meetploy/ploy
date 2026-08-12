@@ -338,6 +338,7 @@ export function DashboardContent({
 							size="icon"
 							render={
 								<Link
+									prefetch={true}
 									href={`/dashboard/${orgId}/${projectId}/deployments/${currentDeployment?.id ?? ""}`}
 								/>
 							}
@@ -417,7 +418,10 @@ export function DashboardContent({
 							variant="ghost"
 							size="icon"
 							render={
-								<Link href={`/dashboard/${orgId}/${projectId}/deployments`} />
+								<Link
+									prefetch={true}
+									href={`/dashboard/${orgId}/${projectId}/deployments`}
+								/>
 							}
 						>
 							<Settings className="h-4 w-4" />
@@ -523,6 +527,7 @@ export function DashboardContent({
 
 							return (
 								<Link
+									prefetch={true}
 									key={action.label}
 									href={action.href ?? "#"}
 									className="block"
@@ -557,6 +562,7 @@ export function DashboardContent({
 
 									return (
 										<Link
+											prefetch={true}
 											key={deployment.id}
 											href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
 											className="block"
@@ -694,7 +700,10 @@ export function DashboardContent({
 									variant="outline"
 									className="w-full"
 									render={
-										<Link href={`/dashboard/${orgId}/${projectId}/analytics`} />
+										<Link
+											prefetch={true}
+											href={`/dashboard/${orgId}/${projectId}/analytics`}
+										/>
 									}
 								>
 									<BarChart3 className="mr-2 h-4 w-4" />

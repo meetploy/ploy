@@ -370,6 +370,7 @@ export function NewProjectDialog({
 											disabled={createProjectMutation.isPending}
 											render={
 												<Link
+													prefetch={true}
 													href={`/dashboard/${selectedOrganization.id}/migrate`}
 												/>
 											}

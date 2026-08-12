@@ -168,7 +168,10 @@ export default function JoinPage() {
 						</CardDescription>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						<Button className="w-full" render={<Link href="/login" />}>
+						<Button
+							className="w-full"
+							render={<Link prefetch={true} href="/login" />}
+						>
 							Go to Login
 						</Button>
 					</CardContent>
@@ -192,7 +195,10 @@ export default function JoinPage() {
 						</CardDescription>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						<Button className="w-full" render={<Link href="/login" />}>
+						<Button
+							className="w-full"
+							render={<Link prefetch={true} href="/login" />}
+						>
 							Go to Login
 						</Button>
 					</CardContent>
@@ -247,7 +253,12 @@ export default function JoinPage() {
 							<div className="space-y-3">
 								<Button
 									className="w-full"
-									render={<Link href={`/login?redirect=/join/${token}`} />}
+									render={
+										<Link
+											prefetch={true}
+											href={`/login?redirect=/join/${token}`}
+										/>
+									}
 								>
 									Sign in to accept
 								</Button>
@@ -277,7 +288,12 @@ export default function JoinPage() {
 								<Button
 									variant="outline"
 									className="w-full"
-									render={<Link href={`/signup?invitation=${token}`} />}
+									render={
+										<Link
+											prefetch={true}
+											href={`/signup?invitation=${token}`}
+										/>
+									}
 								>
 									Create an account
 								</Button>

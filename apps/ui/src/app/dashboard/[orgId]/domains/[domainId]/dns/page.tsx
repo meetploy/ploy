@@ -274,7 +274,7 @@ export default function DnsRecordsPage() {
 		return (
 			<div className="flex flex-col items-center justify-center h-64">
 				<p className="text-muted-foreground">Domain not found</p>
-				<Link href={`/dashboard/${orgId}/domains`}>
+				<Link prefetch={true} href={`/dashboard/${orgId}/domains`}>
 					<Button variant="outline" className="mt-4">
 						<ArrowLeft className="mr-2 h-4 w-4" />
 						Back to Domains
@@ -290,7 +290,7 @@ export default function DnsRecordsPage() {
 				<div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
 					<div>
 						<div className="flex items-center gap-2 mb-2">
-							<Link href={`/dashboard/${orgId}/domains`}>
+							<Link prefetch={true} href={`/dashboard/${orgId}/domains`}>
 								<Button variant="ghost" size="sm">
 									<ArrowLeft className="mr-1 h-4 w-4" />
 									Domains

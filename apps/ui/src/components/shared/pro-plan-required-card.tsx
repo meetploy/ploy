@@ -30,7 +30,12 @@ export function ProPlanRequiredCard({
 				<Button
 					size="sm"
 					variant="default"
-					render={<Link href={`/dashboard/${orgId}/settings/billing`} />}
+					render={
+						<Link
+							prefetch={true}
+							href={`/dashboard/${orgId}/settings/billing`}
+						/>
+					}
 				>
 					Upgrade to Pro
 				</Button>

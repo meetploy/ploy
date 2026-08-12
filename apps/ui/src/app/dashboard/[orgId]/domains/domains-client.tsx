@@ -477,6 +477,7 @@ export function DomainsClient({
 													{domain.dnsManagementMode === "ploy_managed" &&
 														domain.nsVerified && (
 															<Link
+																prefetch={true}
 																href={`/dashboard/${orgId}/domains/${domain.id}/dns`}
 															>
 																<Button variant="outline" size="sm">

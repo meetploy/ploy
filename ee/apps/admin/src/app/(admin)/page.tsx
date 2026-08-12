@@ -82,6 +82,7 @@ export default async function OverviewPage() {
 								currently disabled.
 							</p>
 							<Link
+								prefetch={true}
 								href="/processes"
 								className="text-sm font-medium underline underline-offset-4"
 							>

@@ -40,6 +40,7 @@ export default async function ChangelogEntryPage({
 					<div className="max-w-4xl mx-auto">
 						<div className="mb-8">
 							<Link
+								prefetch={true}
 								href="/changelog"
 								className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground"
 							>

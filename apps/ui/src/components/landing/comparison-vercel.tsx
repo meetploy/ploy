@@ -233,7 +233,7 @@ export function ComparisonVercel() {
 						<Button
 							size="lg"
 							variant="outline"
-							render={<Link href="/#pricing" />}
+							render={<Link prefetch={true} href="/#pricing" />}
 						>
 							View pricing details
 						</Button>

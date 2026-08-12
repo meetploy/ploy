@@ -91,6 +91,7 @@ export default async function OrganizationDetailPage({
 		<div className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 px-4 py-8 md:px-8">
 			<div>
 				<Link
+					prefetch={true}
 					href="/organizations"
 					className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-sm transition-colors"
 				>

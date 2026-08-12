@@ -108,10 +108,14 @@ export default function ResetPassword() {
 							This password reset link is invalid or has expired.
 						</p>
 					</div>
-					<Button className="w-full" render={<Link href="/forgot-password" />}>
+					<Button
+						className="w-full"
+						render={<Link prefetch={true} href="/forgot-password" />}
+					>
 						Request new reset link
 					</Button>
 					<Link
+						prefetch={true}
 						href="/login"
 						className="flex items-center justify-center text-sm text-muted-foreground hover:text-primary"
 					>
@@ -209,6 +213,7 @@ export default function ResetPassword() {
 				</Form>
 
 				<Link
+					prefetch={true}
 					href="/login"
 					className="flex items-center justify-center text-sm text-muted-foreground hover:text-primary"
 				>

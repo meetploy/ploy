@@ -536,6 +536,7 @@ export default function Signup() {
 
 				<p className="px-8 text-center text-sm text-muted-foreground">
 					<Link
+						prefetch={true}
 						href="/login"
 						className="hover:text-brand underline underline-offset-4"
 					>

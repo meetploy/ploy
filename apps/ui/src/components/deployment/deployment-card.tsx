@@ -165,6 +165,7 @@ export function DeploymentCard({
 							<div className="flex items-center gap-2 flex-shrink-0">
 								<FolderGit2 className="h-4 w-4 text-muted-foreground" />
 								<Link
+									prefetch={true}
 									href={`/dashboard/${orgId}/${deployment.projectId}`}
 									className="font-medium hover:underline"
 								>
@@ -288,6 +289,7 @@ export function DeploymentCard({
 							className="h-8 text-xs"
 							render={
 								<Link
+									prefetch={true}
 									href={`/dashboard/${orgId}/${deployment.projectId}/deployments/${deployment.id}`}
 								/>
 							}

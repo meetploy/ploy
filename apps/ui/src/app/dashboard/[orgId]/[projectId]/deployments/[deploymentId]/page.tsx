@@ -439,7 +439,10 @@ export default function DeploymentDetailPage() {
 					variant="ghost"
 					size="sm"
 					render={
-						<Link href={`/dashboard/${orgId}/${projectId}/deployments`} />
+						<Link
+							prefetch={true}
+							href={`/dashboard/${orgId}/${projectId}/deployments`}
+						/>
 					}
 				>
 					<ArrowLeft className="mr-2 h-4 w-4" />
@@ -457,7 +460,10 @@ export default function DeploymentDetailPage() {
 					variant="ghost"
 					size="sm"
 					render={
-						<Link href={`/dashboard/${orgId}/${projectId}/deployments`} />
+						<Link
+							prefetch={true}
+							href={`/dashboard/${orgId}/${projectId}/deployments`}
+						/>
 					}
 				>
 					<ArrowLeft className="mr-2 h-4 w-4" />
@@ -577,7 +583,10 @@ export default function DeploymentDetailPage() {
 						size="sm"
 						className="mb-2"
 						render={
-							<Link href={`/dashboard/${orgId}/${projectId}/deployments`} />
+							<Link
+								prefetch={true}
+								href={`/dashboard/${orgId}/${projectId}/deployments`}
+							/>
 						}
 					>
 						<ArrowLeft className="mr-2 h-4 w-4" />

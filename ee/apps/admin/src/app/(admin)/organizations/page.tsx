@@ -66,6 +66,7 @@ function SortableHeader({
 
 	return (
 		<Link
+			prefetch={true}
 			href={buildHref({
 				page: 1,
 				search,
@@ -259,6 +260,7 @@ export default async function OrganizationsPage({
 								<TableRow key={org.id}>
 									<TableCell>
 										<Link
+											prefetch={true}
 											href={`/organizations/${org.id}`}
 											className="text-foreground font-medium hover:underline"
 										>
@@ -308,6 +310,7 @@ export default async function OrganizationsPage({
 							className={page <= 1 ? "pointer-events-none opacity-50" : ""}
 							render={
 								<Link
+									prefetch={true}
 									href={buildHref({
 										page: page - 1,
 										search,
@@ -331,6 +334,7 @@ export default async function OrganizationsPage({
 							}
 							render={
 								<Link
+									prefetch={true}
 									href={buildHref({
 										page: page + 1,
 										search,
