@@ -18,6 +18,16 @@ import type {
 	SandboxScope,
 } from "@meetploy/shared";
 
+/**
+ * Hard cap on how long a single synchronous command (exec / execStream /
+ * gitCheckout) may run, in milliseconds. Enforced uniformly across every
+ * provider so a sandbox behaves identically regardless of backend — the hosted
+ * "box" provider caps synchronous commands at 60s server-side, and matching that
+ * here keeps the contract clear. Long-running work should use startProcess()
+ * (background), which is not bound by this limit on any provider.
+ */
+export const SANDBOX_MAX_EXEC_MS = 60_000;
+
 /** Persisted sandbox lifecycle record (DB-backed or in-memory). */
 export interface SandboxRecord {
 	/** Internal id used to name the container + volume. */
@@ -417,6 +427,18 @@ export class SandboxManager {
 		return optionCwd ?? session?.cwd ?? this.runtime.workdir;
 	}
 
+	/**
+	 * Clamp a requested command timeout to the platform max, defaulting to it when
+	 * unset. Applied to every synchronous command so no single command can outrun
+	 * SANDBOX_MAX_EXEC_MS on any provider.
+	 */
+	private resolveExecTimeoutMs(requested?: number): number {
+		if (requested && requested > 0) {
+			return Math.min(requested, SANDBOX_MAX_EXEC_MS);
+		}
+		return SANDBOX_MAX_EXEC_MS;
+	}
+
 	private resolvePath(session: SessionState | undefined, path: string): string {
 		if (path.startsWith("/")) {
 			return path;
@@ -458,7 +480,7 @@ export class SandboxManager {
 				cwd: this.resolveCwd(session, options?.cwd),
 				env: this.resolveEnv(record.id, session, options?.env),
 				onOutput: sink ? (chunk) => sink(chunk) : undefined,
-				timeoutMs: options?.timeoutMs,
+				timeoutMs: this.resolveExecTimeoutMs(options?.timeoutMs),
 			}),
 		);
 		await this.store.touch(record.id);
@@ -493,20 +515,19 @@ export class SandboxManager {
 		// sweeper won't suspend the sandbox mid-run and the UI shows it active.
 		this.beginOp(record.id);
 		let settled = false;
-		// Honor the hard timeout: kill the command after timeoutMs. The kill fires
-		// 'close', which closes the stream and decrements in-flight via finish().
-		const timeout =
-			options?.timeoutMs && options.timeoutMs > 0
-				? setTimeout(() => stream.kill("SIGKILL"), options.timeoutMs)
-				: undefined;
+		// Honor the hard timeout: kill the command after the (clamped) timeout. The
+		// kill fires 'close', which closes the stream and decrements in-flight via
+		// finish(). Always armed, since every command is bound by SANDBOX_MAX_EXEC_MS.
+		const timeout = setTimeout(
+			() => stream.kill("SIGKILL"),
+			this.resolveExecTimeoutMs(options?.timeoutMs),
+		);
 		const finish = () => {
 			if (settled) {
 				return;
 			}
 			settled = true;
-			if (timeout) {
-				clearTimeout(timeout);
-			}
+			clearTimeout(timeout);
 			this.endOp(record.id);
 			void this.store.touch(record.id);
 		};
@@ -904,6 +925,7 @@ export class SandboxManager {
 				cwd: this.resolveCwd(session),
 				env: this.resolveEnv(record.id, session),
 				onOutput: sink ? (chunk) => sink(chunk) : undefined,
+				timeoutMs: this.resolveExecTimeoutMs(),
 			}),
 		);
 		if (result.exitCode !== 0) {

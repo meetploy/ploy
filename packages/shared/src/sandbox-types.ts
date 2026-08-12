@@ -18,7 +18,11 @@ export interface ExecOptions {
 	cwd?: string;
 	/** Extra environment variables for this command only */
 	env?: Record<string, string>;
-	/** Hard timeout in milliseconds */
+	/**
+	 * Hard timeout in milliseconds. Capped at (and defaults to) the platform
+	 * maximum of 60s — it can only lower the limit, not raise it. Use a background
+	 * process (startProcess) for work that needs longer.
+	 */
 	timeoutMs?: number;
 }
 

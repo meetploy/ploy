@@ -286,8 +286,8 @@ BOX_API_KEY=your-box-api-key
 ```
 
 Ploy's idle sweeper suspends and resumes sandboxes the same way on both
-providers. A few Box specifics to be aware of: commands are capped at 60
-seconds (use background processes for longer work), command output is
+providers, and a single command is capped at 60 seconds on both (use background
+processes for longer work). A few Box specifics to be aware of: command output is
 delivered when the command finishes rather than streamed incrementally, and a
 sandbox's environment variables are fixed when it is first created.
 
