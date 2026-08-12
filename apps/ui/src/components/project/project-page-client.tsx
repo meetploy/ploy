@@ -60,7 +60,10 @@ export function ProjectPageClient({
 						<Button
 							variant="outline"
 							render={
-								<Link href={`/project/${orgId}/${project.id}/settings`} />
+								<Link
+									prefetch={true}
+									href={`/project/${orgId}/${project.id}/settings`}
+								/>
 							}
 						>
 							<Settings className="h-4 w-4 mr-2" />
@@ -71,6 +74,7 @@ export function ProjectPageClient({
 								variant="outline"
 								render={
 									<Link
+										prefetch={true}
 										href={repository.url}
 										target="_blank"
 										rel="noopener noreferrer"
@@ -119,6 +123,7 @@ export function ProjectPageClient({
 									size="sm"
 									render={
 										<Link
+											prefetch={true}
 											href={repository.url}
 											target="_blank"
 											rel="noopener noreferrer"
@@ -192,6 +197,7 @@ export function ProjectPageClient({
 									className="w-full justify-start"
 									render={
 										<Link
+											prefetch={true}
 											href={repository.url}
 											target="_blank"
 											rel="noopener noreferrer"

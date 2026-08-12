@@ -66,6 +66,7 @@ export default async function BlogEntryPage({ params }: BlogEntryPageProps) {
 					<div className="max-w-4xl mx-auto">
 						<div className="mb-8">
 							<Link
+								prefetch={true}
 								href="/blog"
 								className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground"
 							>

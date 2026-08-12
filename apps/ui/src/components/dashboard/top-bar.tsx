@@ -39,7 +39,10 @@ export function TopBar({
 					size="sm"
 					className="shrink-0"
 					render={
-						<Link href={`/dashboard/${selectedOrganization.id}/overview`} />
+						<Link
+							prefetch={true}
+							href={`/dashboard/${selectedOrganization.id}/overview`}
+						/>
 					}
 				>
 					<ArrowLeft className="h-4 w-4 mr-2" />

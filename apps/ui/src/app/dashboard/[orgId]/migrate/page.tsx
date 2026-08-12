@@ -14,6 +14,7 @@ export default async function MigrateFromVercelPage({ params }: Props) {
 		<div className="p-4 md:p-8">
 			<div className="mb-8">
 				<Link
+					prefetch={true}
 					href={`/dashboard/${orgId}/overview`}
 					className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 mb-4"
 				>

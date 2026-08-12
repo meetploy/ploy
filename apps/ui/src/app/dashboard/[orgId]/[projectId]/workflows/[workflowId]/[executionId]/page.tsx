@@ -265,6 +265,7 @@ export default function ExecutionDetailPage() {
 			<div className="flex-1 space-y-6 pt-6">
 				{/* Back Button */}
 				<Link
+					prefetch={true}
 					href={`/dashboard/${orgId}/${projectId}/workflows`}
 					className="flex items-center text-sm dark:text-gray-400 text-gray-500 dark:hover:text-white hover:text-gray-900 transition-colors mb-2"
 				>

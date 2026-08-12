@@ -71,7 +71,12 @@ export function InsightsTab({
 					</p>
 					<Button
 						variant="outline"
-						render={<Link href={`/dashboard/${orgId}/settings/billing`} />}
+						render={
+							<Link
+								prefetch={true}
+								href={`/dashboard/${orgId}/settings/billing`}
+							/>
+						}
 					>
 						Upgrade to Pro
 					</Button>

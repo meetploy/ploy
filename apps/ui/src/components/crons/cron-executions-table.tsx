@@ -104,6 +104,7 @@ export function CronExecutionsTable({
 									</td>
 									<td className="py-4 px-4 text-right">
 										<Link
+											prefetch={true}
 											href={`/dashboard/${orgId}/${projectId}/crons/${bindingId}/${execution.id}`}
 											className="inline-flex items-center text-sm font-medium dark:text-gray-400 text-gray-500 dark:hover:text-white hover:text-gray-900 transition-colors"
 										>

@@ -395,6 +395,7 @@ export function OrganizationOverview({
 					<div className="flex items-center justify-between mb-4">
 						<h2 className="text-xl font-semibold">Domains</h2>
 						<Link
+							prefetch={true}
 							href={`/dashboard/${orgId}/domains`}
 							className="text-sm text-muted-foreground hover:text-foreground transition-colors"
 						>
@@ -408,7 +409,11 @@ export function OrganizationOverview({
 								No domains match your search.
 							</p>
 						) : (
-							<Link href={`/dashboard/${orgId}/domains`} className="block">
+							<Link
+								prefetch={true}
+								href={`/dashboard/${orgId}/domains`}
+								className="block"
+							>
 								<GlassContainer
 									rounded="2xl"
 									shadow="md"
@@ -432,6 +437,7 @@ export function OrganizationOverview({
 						<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
 							{domains.map((domain) => (
 								<Link
+									prefetch={true}
 									key={domain.id}
 									href={`/dashboard/${orgId}/domains`}
 									className="block"
@@ -506,7 +512,9 @@ export function OrganizationOverview({
 							</Select>
 							<Button
 								variant="outline"
-								render={<Link href={`/dashboard/${orgId}/migrate`} />}
+								render={
+									<Link prefetch={true} href={`/dashboard/${orgId}/migrate`} />
+								}
 							>
 								<Triangle className="w-4 h-4 fill-current" />
 								Import from Vercel
@@ -543,6 +551,7 @@ export function OrganizationOverview({
 						<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
 							{projects.map((project) => (
 								<Link
+									prefetch={true}
 									key={project.id}
 									href={`/dashboard/${orgId}/${project.id}`}
 									className="block"

@@ -128,6 +128,7 @@ const FeatureCard = ({
 }: Feature) => {
 	return (
 		<Link
+			prefetch={true}
 			href={`/features/${slug}`}
 			className="group flex h-full flex-col border-b border-r border-border p-8 transition-colors hover:bg-muted/50"
 		>

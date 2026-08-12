@@ -164,6 +164,7 @@ export default [
 			"**/out/",
 			"**/.content-collections/",
 			"**/routeTree.gen.ts",
+			"**/next-env.d.ts",
 			"myapp/**",
 		],
 	},

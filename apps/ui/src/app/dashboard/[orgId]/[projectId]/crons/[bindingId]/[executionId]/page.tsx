@@ -137,6 +137,7 @@ export default function CronExecutionDetailPage() {
 		<div className="flex flex-col">
 			<div className="flex-1 space-y-6 pt-6">
 				<Link
+					prefetch={true}
 					href={`/dashboard/${orgId}/${projectId}/crons`}
 					className="flex items-center text-sm dark:text-gray-400 text-gray-500 dark:hover:text-white hover:text-gray-900 transition-colors mb-2"
 				>

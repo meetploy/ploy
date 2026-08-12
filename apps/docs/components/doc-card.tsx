@@ -31,6 +31,7 @@ export function DocCard({
 
 	return (
 		<Link
+			prefetch={true}
 			href={item.href}
 			onClick={() => {
 				posthog?.capture(event, { title: item.title, href: item.href });

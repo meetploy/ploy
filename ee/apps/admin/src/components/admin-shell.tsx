@@ -77,6 +77,7 @@ export function AdminShell({ children, email }: AdminShellProps) {
 
 						return (
 							<Link
+								prefetch={true}
 								key={item.href}
 								href={item.href}
 								className={cn(

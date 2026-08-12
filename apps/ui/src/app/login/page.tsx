@@ -189,6 +189,7 @@ export default function Login() {
 									<div className="flex items-center justify-between">
 										<FormLabel>Password</FormLabel>
 										<Link
+											prefetch={true}
 											href="/forgot-password"
 											className="text-sm text-muted-foreground hover:text-primary underline underline-offset-4"
 										>
@@ -251,6 +252,7 @@ export default function Login() {
 
 				<p className="px-8 text-center text-sm text-muted-foreground">
 					<Link
+						prefetch={true}
 						href="/signup"
 						className="hover:text-primary underline underline-offset-4"
 					>

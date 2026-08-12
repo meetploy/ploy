@@ -117,6 +117,7 @@ export function WorkflowExecutionsTable({
 										<td className="py-4 px-4 text-right">
 											{link ? (
 												<Link
+													prefetch={true}
 													href={link}
 													className="inline-flex items-center text-sm font-medium dark:text-gray-400 text-gray-500 dark:hover:text-white hover:text-gray-900 transition-colors"
 												>
