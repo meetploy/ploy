@@ -41,6 +41,11 @@ const STRIPPED_REQUEST_HEADERS = new Set([
 	// The body is re-serialized below, so an inbound length may not match.
 	"content-length",
 	"cookie",
+	// Let the HTTP client negotiate its own encoding, as it did before headers
+	// were forwarded. Passing the caller's through can make llmgateway pick an
+	// encoding the client decodes transparently while leaving `content-encoding`
+	// on the response we stream back, which the worker would then decode twice.
+	"accept-encoding",
 ]);
 
 export function buildUpstreamHeaders(
