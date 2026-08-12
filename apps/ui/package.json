@@ -42,7 +42,7 @@
 		"lucide-react": "^0.488.0",
 		"markdown-to-jsx": "7.7.13",
 		"motion": "12.23.12",
-		"next": "16.1.4",
+		"next": "16.3.0",
 		"next-themes": "1.0.0-beta.0",
 		"openapi-fetch": "0.14.0",
 		"openapi-react-query": "0.5.0",
