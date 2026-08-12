@@ -10,6 +10,7 @@ import type {
 
 declare module "@meetploy/start/nextjs" {
 	interface PloyEnv {
+		vars: Record<string, string>;
 		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
@@ -22,6 +23,7 @@ declare module "@meetploy/start/nextjs" {
 
 declare global {
 	interface PloyEnv {
+		vars: Record<string, string>;
 		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;

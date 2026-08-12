@@ -1,5 +1,4 @@
 interface EnvTypeConfig {
-	env?: Record<string, string>;
 	ai?: boolean;
 	db?: Record<string, string>;
 	assets?: {
@@ -18,12 +17,10 @@ interface EnvTypeConfig {
 export function generateEnvType(config: EnvTypeConfig): string {
 	const properties: string[] = [];
 
-	if (config.env && Object.keys(config.env).length > 0) {
-		const varProps = Object.keys(config.env)
-			.map((key) => `\t\t${key}: string;`)
-			.join("\n");
-		properties.push(`\tvars: {\n${varProps}\n\t};`);
-	}
+	// Env vars are never declared in ploy.yaml, so their keys are unknown at
+	// generation time — every variable set in the project settings (or the local
+	// `.env` file) is injected.
+	properties.push("\tvars: Record<string, string>;");
 
 	if (config.ai) {
 		properties.push("\tAI: Ai;");

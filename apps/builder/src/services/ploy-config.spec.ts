@@ -63,9 +63,6 @@ describe("normalizePloyConfig", () => {
 		const config = normalizePloyConfig({
 			kind: "worker",
 			agentSDK: true,
-			env: {
-				TELEGRAM_BOT_TOKEN: "$TELEGRAM_BOT_TOKEN",
-			},
 		});
 
 		expect(config?.workflow?.PLOY_AGENT_WORKFLOW).toBe("ploy_agent_run");

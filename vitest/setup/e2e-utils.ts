@@ -7,6 +7,7 @@ import { promisify } from "util";
 import { expect } from "vitest";
 
 import {
+	loadDotEnvSync,
 	readAndValidatePloyConfig,
 	resolveAgentSDKBindings,
 } from "../../packages/tools/src/ploy-config.js";
@@ -248,18 +249,6 @@ export async function setupTestDatabase(
 		})
 		.onConflictDoNothing();
 
-	// Build ployYamlEnv from environment variables for the deployment resolver
-	const ployYamlEnv =
-		config.environmentVariables && config.environmentVariables.length > 0
-			? config.environmentVariables.reduce<Record<string, string>>(
-					(acc, envVar) => {
-						acc[envVar.key] = envVar.value;
-						return acc;
-					},
-					{},
-				)
-			: undefined;
-
 	await db
 		.insert(tables.project)
 		.values({
@@ -270,14 +259,12 @@ export async function setupTestDatabase(
 			deploymentUrl: config.deploymentUrl,
 			latestDeploymentId: config.deploymentId,
 			ai: config.ai || false,
-			ployYamlEnv: ployYamlEnv ?? null,
 		})
 		.onConflictDoUpdate({
 			target: tables.project.id,
 			set: {
 				latestDeploymentId: config.deploymentId,
 				ai: config.ai || false,
-				ployYamlEnv: ployYamlEnv ?? null,
 			},
 		});
 
@@ -986,22 +973,6 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
-	if (ployConfig?.env) {
-		ctx.testConfig.environmentVariables = Object.entries(ployConfig.env).map(
-			([key, value]) => ({
-				key,
-				// For e2e tests, resolve $VAR references based on the referenced
-				// variable name (e.g. FOO: $BAR resolves to test-bar, not test-foo)
-				value: String(value).startsWith("$")
-					? `test-${String(value).slice(1).toLowerCase()}`
-					: String(value),
-			}),
-		);
-		console.log(
-			`Found env vars in ploy.yaml: ${JSON.stringify(ctx.testConfig.environmentVariables.map((v) => v.key))}`,
-		);
-	}
-
 	if (ployConfig?.auth) {
 		ctx.testConfig.authBinding = {
 			bindingName: ployConfig.auth.binding,
@@ -1014,6 +985,19 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	if (ployConfig?.ai) {
 		ctx.testConfig.ai = true;
 		console.log("Found ai: true in ploy.yaml");
+	}
+
+	// Env vars are never declared in ploy.yaml. Seed the project settings the
+	// deployed worker reads from the example's `.env` file, which is what backs
+	// `env.vars.*` when the same example runs under `ploy dev`.
+	const dotEnv = loadDotEnvSync(ctx.projectDir);
+	if (Object.keys(dotEnv).length > 0) {
+		ctx.testConfig.environmentVariables = Object.entries(dotEnv).map(
+			([key, value]) => ({ key, value }),
+		);
+		console.log(
+			`Found env vars in .env: ${JSON.stringify(Object.keys(dotEnv))}`,
+		);
 	}
 
 	console.log("Starting internal service...");
