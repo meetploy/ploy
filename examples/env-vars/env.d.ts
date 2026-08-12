@@ -3,21 +3,13 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		vars: {
-			APP_NAME: string;
-			SECRET_KEY: string;
-			API_URL: string;
-		};
+		vars: Record<string, string>;
 	}
 }
 
 declare global {
 	interface PloyEnv {
-		vars: {
-			APP_NAME: string;
-			SECRET_KEY: string;
-			API_URL: string;
-		};
+		vars: Record<string, string>;
 	}
 }
 

@@ -341,8 +341,17 @@ export function generateWorkerWrapperCode(
 					)
 					.join(",\n")
 			: "";
+	// Env vars are reachable only as `env.vars.*`, never as bare `env.*` — the
+	// same shape production serves. Some dev toolchains bind `.env` entries at
+	// the top level of `env` as well, so strip those keys back off (unless a Ploy
+	// binding owns the name) to keep dev and production identical.
 	const envVarsCode = envVarsEntries
-		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };`
+		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };
+    for (const key of Object.keys(injectedEnv.vars)) {
+      if (!(key in ployBindings)) {
+        delete injectedEnv[key];
+      }
+    }`
 		: "";
 
 	// Import env-inject module before user code so that module-scope

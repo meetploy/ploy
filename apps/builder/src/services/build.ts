@@ -10,7 +10,7 @@ import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 import { db, BuildLogLevel, eq, getGitHubToken, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { GITHUB_AUTH_ERROR_MESSAGE } from "@meetploy/shared";
-import { detectMonorepo, resolveEnvVars } from "@meetploy/tools";
+import { detectMonorepo } from "@meetploy/tools";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
 import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
@@ -647,18 +647,10 @@ export async function buildProject(
 			const relConfigPath = join(relConfigDir, "ploy.yaml");
 
 			if (ployConfig) {
-				// Redact env values from the config before logging
-				const safeConfig = { ...ployConfig };
-				if (safeConfig.env) {
-					safeConfig.env = Object.fromEntries(
-						Object.keys(safeConfig.env).map((k) => [k, "***"]),
-					);
-				}
-
 				await addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
-					`Read ploy.yaml from ${relConfigPath} (directory: ${relConfigDir})\n${JSON.stringify(safeConfig)}`,
+					`Read ploy.yaml from ${relConfigPath} (directory: ${relConfigDir})\n${JSON.stringify(ployConfig)}`,
 				);
 			} else {
 				const relWorkingDir = relative(projectDir, workingDir) || ".";
@@ -674,58 +666,20 @@ export async function buildProject(
 			}
 
 			// Log environment variable names (never values)
-			const ployEnvNames = ployConfig?.env ? Object.keys(ployConfig.env) : [];
 			const settingsEnvNames = environmentVariables
 				? Object.keys(environmentVariables)
 				: [];
-			const overriddenBySettings = ployEnvNames.filter((name) =>
-				settingsEnvNames.includes(name),
-			);
 
-			const envLines: string[] = [];
 			if (settingsEnvNames.length > 0) {
-				envLines.push(
-					`Environment variables from project settings: ${settingsEnvNames.join(", ")}`,
-				);
-			}
-			if (ployEnvNames.length > 0) {
-				envLines.push(
-					`Environment variables from ploy.yaml: ${ployEnvNames.join(", ")}`,
-				);
-			}
-			if (overriddenBySettings.length > 0) {
-				envLines.push(
-					`Overridden by project settings: ${overriddenBySettings.join(", ")}`,
-				);
-			}
-
-			if (envLines.length > 0) {
 				await addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
-					envLines.join("\n"),
+					`Environment variables from project settings: ${settingsEnvNames.join(", ")}`,
 				);
 			}
 		}
 
-		// Merge ploy.yaml env vars into the build environment.
-		// Resolve $VAR references in ploy.yaml against project settings env vars,
-		// then merge with project settings (project settings take precedence).
 		let mergedEnvironmentVariables = environmentVariables;
-		if (ployConfig?.env) {
-			const resolvedPloyEnv = resolveEnvVars(
-				ployConfig.env,
-				environmentVariables ?? {},
-				environmentVariables ?? {},
-			);
-			mergedEnvironmentVariables = {
-				...resolvedPloyEnv,
-				...(environmentVariables ?? {}),
-			};
-			logger.info("Merged ploy.yaml env vars into build environment", {
-				resolvedKeys: Object.keys(resolvedPloyEnv),
-			});
-		}
 
 		// Skew protection is on by default; opt out via `skew_protection: false`.
 		// `NEXT_DEPLOYMENT_ID` is read natively by `next build`, so Next.js pins

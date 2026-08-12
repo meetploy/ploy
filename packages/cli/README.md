@@ -172,10 +172,6 @@ kind: worker # worker | nextjs | static
 build: pnpm build # build command
 out: dist # output directory
 
-# Environment variables (exposed as vars: {} in PloyEnv)
-env:
-  API_URL: https://api.example.com
-
 # Runtime bindings — format is BINDING_NAME: resource_name
 db:
   DB: default

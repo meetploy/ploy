@@ -473,7 +473,6 @@ export const project = pgTable(
 		logLevel: text("log_level").$type<
 			"trace" | "debug" | "info" | "warn" | "error"
 		>(),
-		ployYamlEnv: jsonb().$type<Record<string, string>>(),
 		// Path of this project's ploy.yaml relative to the repository root
 		// (e.g., "apps/api/ploy.yaml"). Null for legacy projects that use the
 		// repo-root ploy.yaml plus the project's `base` setting.

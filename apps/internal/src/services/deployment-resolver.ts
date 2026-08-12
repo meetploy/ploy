@@ -101,7 +101,6 @@ interface ResolvedTarget {
 		kind: "static" | "dynamic";
 		organizationId: string;
 		deploymentUrl: string;
-		ployYamlEnv: Record<string, string> | null;
 		ai: boolean | null;
 		logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
 	};
@@ -232,7 +231,6 @@ export function buildEnvVars(
 	rawEnvVars: Record<string, string>,
 	project: {
 		deploymentUrl: string;
-		ployYamlEnv: Record<string, string> | null;
 	},
 	deployment: {
 		id: string;
@@ -242,28 +240,6 @@ export function buildEnvVars(
 	},
 	customDomain?: string,
 ): Record<string, string> {
-	// Resolve $VAR references strictly against the project's own settings env vars.
-	// NEVER fall back to the platform's process.env — ploy.yaml is user-controlled,
-	// and resolving against process.env would let users exfiltrate Ploy infra secrets.
-	let mergedEnvVars = rawEnvVars;
-	if (project.ployYamlEnv) {
-		const resolvedPloyEnv: Record<string, string> = {};
-		for (const [key, value] of Object.entries(project.ployYamlEnv)) {
-			if (value.startsWith("$")) {
-				const refName = value.slice(1);
-				if (refName in rawEnvVars) {
-					resolvedPloyEnv[key] = rawEnvVars[refName];
-				}
-			} else {
-				resolvedPloyEnv[key] = value;
-			}
-		}
-		mergedEnvVars = {
-			...resolvedPloyEnv,
-			...rawEnvVars,
-		};
-	}
-
 	const customDomainSuffix = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 	const ployUrls = constructPloyUrls(
 		project.deploymentUrl,
@@ -273,7 +249,7 @@ export function buildEnvVars(
 		customDomain,
 	);
 
-	const substitutedEnvVars = substituteEnvVars(mergedEnvVars, ployUrls);
+	const substitutedEnvVars = substituteEnvVars(rawEnvVars, ployUrls);
 	return {
 		...substitutedEnvVars,
 		PLOY_URL: ployUrls.url,
@@ -299,7 +275,6 @@ async function resolveProjectBindings(
 		kind: "static" | "dynamic";
 		organizationId: string;
 		deploymentUrl: string;
-		ployYamlEnv: Record<string, string> | null;
 		ai: boolean | null;
 		logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
 	},

@@ -309,8 +309,8 @@ async function performDeployment(
 	);
 	const environmentVariables = {
 		// Pin a stable per-project Next.js Server Actions encryption key so it
-		// stays identical across builds. Placed first so a user-provided value
-		// (project env vars / ploy.yaml) still takes precedence.
+		// stays identical across builds. Placed first so a user-provided project
+		// env var still takes precedence.
 		NEXT_SERVER_ACTIONS_ENCRYPTION_KEY:
 			deriveNextServerActionsEncryptionKey(projectId),
 		...substitutedEnvVars,
@@ -431,7 +431,6 @@ async function performDeployment(
 			hasState: !!ployConfig.state,
 			hasFs: !!ployConfig.fs,
 			hasAuth: !!ployConfig.auth,
-			hasEnv: !!ployConfig.env,
 		});
 
 		addLogEntry(
@@ -508,21 +507,6 @@ async function performDeployment(
 			logger.info("Updated log level from ploy.yaml", {
 				projectId,
 				logLevel: ployConfig.log_level,
-			});
-		}
-
-		// Persist ploy.yaml env declarations (key-value pairs) to the project
-		await db
-			.update(tables.project)
-			.set({
-				ployYamlEnv: ployConfig.env ?? null,
-			})
-			.where(eq(tables.project.id, projectId));
-
-		if (ployConfig.env) {
-			logger.info("Updated ploy.yaml env declarations", {
-				projectId,
-				keys: Object.keys(ployConfig.env),
 			});
 		}
 

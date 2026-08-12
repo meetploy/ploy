@@ -156,7 +156,8 @@ if (request.method === "POST") { ... }
 
 ### Environment Variables
 
-Access via `env.vars` (defined in `ploy.yaml`):
+Access via `env.vars` (set in project settings, or a local `.env` file during
+development — no declaration needed):
 
 ```typescript
 async fetch(request: Request, env: Env) {
