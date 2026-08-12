@@ -6,6 +6,7 @@
  */
 
 import { createAiBinding } from "./ai-binding.js";
+import { loadEnvVars } from "./config/env.js";
 import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
 import { resolveDevAiBindings } from "./dev-ai.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
@@ -592,6 +593,25 @@ let mockServer: MockServer | null = null;
 let dbManager: DatabaseManager | null = null;
 
 /**
+ * Mirrors the project's `.env` onto env.vars.
+ *
+ * Next has already loaded `.env` onto process.env by the time next.config runs,
+ * so nothing is written there. What is missing is env.vars, which the
+ * deployment always provides — without this a worker reading env.vars.FOO would
+ * see it in production but not locally.
+ *
+ * Returns the variables so callers can report them.
+ */
+function applyEnvVars(
+	projectDir: string,
+	env: PloyEnv,
+): Record<string, string> {
+	const envVars = loadEnvVars(projectDir);
+	env.vars = envVars;
+	return envVars;
+}
+
+/**
  * Initialize Ploy context for local development with next dev.
  *
  * Call this in your next.config.ts to enable DB bindings during development.
@@ -662,18 +682,23 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			const hasAuthConfig = !!ployConfig.auth;
 			const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 			const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
+			// Resolved rather than declared: a project with only a .env file and no
+			// `env` section in ploy.yaml still has variables to expose.
+			const hasEnvVars = Object.keys(loadEnvVars(projectDir)).length > 0;
 
 			if (
 				!hasDbBindings &&
 				!hasStateBindings &&
 				!hasAuthConfig &&
-				!hasAiConfig
+				!hasAiConfig &&
+				!hasEnvVars
 			) {
 				return;
 			}
 
 			// Build env object with mock bindings pointing to CLI's mock server
 			const env: PloyEnv = {};
+			const envVars = applyEnvVars(projectDir, env);
 			if (hasDbBindings && ployConfig.db) {
 				for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
 					env[bindingName] = createDevDB(String(databaseId), cliMockServerUrl);
@@ -712,10 +737,13 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 				configurable: true,
 			});
 
-			const bindingNames = Object.keys(env);
+			const bindingNames = Object.keys(env).filter((key) => key !== "vars");
 			const features: string[] = [];
 			if (bindingNames.length > 0) {
 				features.push(`bindings: ${bindingNames.join(", ")}`);
+			}
+			if (Object.keys(envVars).length > 0) {
+				features.push(`env: ${Object.keys(envVars).join(", ")}`);
 			}
 			if (hasAuthConfig) {
 				features.push("auth");
@@ -762,8 +790,17 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		const hasAuthConfig = !!ployConfig.auth;
 		const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 		const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
+		// Resolved rather than declared: a project with only a .env file and no
+		// `env` section in ploy.yaml still has variables to expose.
+		const hasEnvVars = Object.keys(loadEnvVars(projectDir)).length > 0;
 
-		if (!hasDbBindings && !hasStateBindings && !hasAuthConfig && !hasAiConfig) {
+		if (
+			!hasDbBindings &&
+			!hasStateBindings &&
+			!hasAuthConfig &&
+			!hasAiConfig &&
+			!hasEnvVars
+		) {
 			return;
 		}
 
@@ -780,6 +817,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 		// Build env object with mock bindings
 		const env: PloyEnv = {};
+		const envVars = applyEnvVars(projectDir, env);
 
 		if (hasDbBindings && ployConfig.db) {
 			for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
@@ -826,10 +864,13 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			configurable: true,
 		});
 
-		const bindingNames = Object.keys(env);
+		const bindingNames = Object.keys(env).filter((key) => key !== "vars");
 		const features: string[] = [];
 		if (bindingNames.length > 0) {
 			features.push(`bindings: ${bindingNames.join(", ")}`);
+		}
+		if (Object.keys(envVars).length > 0) {
+			features.push(`env: ${Object.keys(envVars).join(", ")}`);
 		}
 		if (hasAuthConfig) {
 			features.push("auth");

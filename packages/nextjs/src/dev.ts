@@ -966,6 +966,63 @@ function parseYamlSection(
 }
 
 /**
+ * Strip a surrounding pair of quotes from a scalar value.
+ */
+function unquote(value: string): string {
+	if (
+		value.length >= 2 &&
+		((value.startsWith('"') && value.endsWith('"')) ||
+			(value.startsWith("'") && value.endsWith("'")))
+	) {
+		return value.slice(1, -1);
+	}
+	return value;
+}
+
+/**
+ * Parse a dotenv file's contents into key/value pairs.
+ */
+function parseDotEnv(content: string): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const line of content.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed || trimmed.startsWith("#")) {
+			continue;
+		}
+		const eqIndex = trimmed.indexOf("=");
+		if (eqIndex === -1) {
+			continue;
+		}
+		result[trimmed.slice(0, eqIndex).trim()] = unquote(
+			trimmed.slice(eqIndex + 1).trim(),
+		);
+	}
+	return result;
+}
+
+/**
+ * Loads the project's `.env` file.
+ *
+ * Every entry is exposed, with no declaration anywhere — the local counterpart
+ * of production, where every variable set in the project settings is injected.
+ */
+async function loadEnvVars(): Promise<Record<string, string>> {
+	const fs = await import("node:fs/promises");
+	const path = await import("node:path");
+
+	try {
+		const content = await fs.readFile(
+			path.resolve(process.cwd(), ".env"),
+			"utf-8",
+		);
+		return parseDotEnv(content);
+	} catch {
+		// No .env file is the normal case.
+		return {};
+	}
+}
+
+/**
  * Parse ploy.yaml to extract binding configuration.
  */
 async function parseBindingsFromConfig(
@@ -1079,6 +1136,13 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// Build env object with mock bindings
 	const env: PloyEnv = {};
 
+	// Next has already loaded `.env` onto process.env by the time next.config
+	// runs, so nothing is written there. What is missing is env.vars, which the
+	// deployment always provides — mirror it so a worker reading env.vars.FOO
+	// behaves the same locally as in production.
+	const envVars = await loadEnvVars();
+	env.vars = envVars;
+
 	if (bindings.db) {
 		for (const [bindingName, databaseId] of Object.entries(bindings.db)) {
 			env[bindingName] = createDevDB(databaseId, apiUrl);
@@ -1128,9 +1192,14 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	});
 
 	const features: string[] = [];
-	const bindingNames = Object.keys(env).filter((k) => k !== "PLOY_AUTH");
+	const bindingNames = Object.keys(env).filter(
+		(k) => k !== "PLOY_AUTH" && k !== "vars",
+	);
 	if (bindingNames.length > 0) {
 		features.push(`bindings: ${bindingNames.join(", ")}`);
+	}
+	if (Object.keys(envVars).length > 0) {
+		features.push(`env: ${Object.keys(envVars).join(", ")}`);
 	}
 	if (bindings.auth) {
 		features.push("auth");

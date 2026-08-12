@@ -99,6 +99,22 @@ This starts:
 	and monitor workflow executions.
 </Callout>
 
+## Environment Variables
+
+Read them with `process.env`, exactly as in any Next.js app:
+
+```typescript title="app/page.tsx"
+export default function Page() {
+	return <p>{process.env.APP_NAME}</p>;
+}
+```
+
+Values come from a `.env` file locally and from the Ploy dashboard in production. There is nothing to declare — `ploy.yaml` has no `env` section — and `getPloyContext()` is only needed for bindings such as databases and queues.
+
+The same values are on `env.vars` if you prefer reading them from the context rather than a global.
+
+See [Environment Variables](/features/env-vars) for the full details.
+
 ## Type Safety
 
 Generate TypeScript types from your `ploy.yaml`:
@@ -133,3 +149,4 @@ const { env } = getPloyContext();
 - [Database](/nextjs/database) - Add SQLite databases to your app
 - [Queues](/nextjs/queues) - Process background jobs
 - [Workflows](/nextjs/workflows) - Build durable multi-step processes
+- [Environment Variables](/features/env-vars) - Configure your app with `process.env`
