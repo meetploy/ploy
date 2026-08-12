@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { Command } from "commander";
 
 import { parseIntStrict } from "@/lib/cli.js";
+import { setupNextJsAi } from "@/lib/next-ai.js";
 import { spawnNextDev } from "@/lib/next-dev.js";
 import {
 	isCloudflareViteProject,
@@ -112,6 +113,14 @@ async function startNextJsDev(options: {
 	const nextPort = options.port ?? 3000;
 	const dashboardPort = options.dashboardPort ?? nextPort + 1000;
 
+	// Resolved before the dashboard starts: an unauthenticated CLI or an
+	// unresolvable project fails here, and failing before anything is listening
+	// keeps the process from hanging on an orphaned mock server.
+	const aiEnv = await setupNextJsAi({
+		projectDir,
+		configPath: options.config,
+	});
+
 	// Start the dashboard/mock server
 	const { startDevDashboard } = await import("@meetploy/emulator");
 	const dashboard = await startDevDashboard({
@@ -131,6 +140,7 @@ async function startNextJsDev(options: {
 		port: nextPort,
 		host: options.host,
 		dashboardUrl: `http://localhost:${dashboard.port}`,
+		env: aiEnv,
 	});
 
 	// Handle process lifecycle

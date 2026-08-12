@@ -231,8 +231,18 @@ aiRoutes.all("/*", async (c) => {
 			});
 		}
 
+		// Reading a clone of a streaming body drains the upstream response before
+		// anything is returned, which turns every streamed completion (SSE chat
+		// completions, the AI SDK gateway's language-model stream) into a single
+		// buffered chunk delivered once the model is done. Usage/cost only ever
+		// arrives on a JSON body anyway, so skip the log for streams and pass the
+		// body straight through.
+		const isJsonResponse = (
+			response.headers.get("content-type") ?? ""
+		).includes("application/json");
+
 		// Create live log entry with AI cost if deployment ID is available
-		if (deploymentId && response.ok) {
+		if (deploymentId && response.ok && isJsonResponse) {
 			try {
 				const responseData = (await response.clone().json()) as Record<
 					string,
