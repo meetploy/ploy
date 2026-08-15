@@ -135,6 +135,7 @@ export default defineCloudflareConfig({});
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "next-app",
 	"main": ".open-next/worker.js",
+	"keep_names": false,
 	"compatibility_flags": ${JSON.stringify(compatibilityFlags)},
 	"compatibility_date": "${compatibilityDate}",
 	"assets": {
