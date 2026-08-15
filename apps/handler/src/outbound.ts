@@ -61,6 +61,13 @@ export default {
 		}
 
 		// All other requests go to the internet
-		return await env.internet.fetch(request);
+		if (request.headers.has("user-agent")) {
+			return await env.internet.fetch(request);
+		}
+
+		const headers = new Headers(request.headers);
+		headers.set("user-agent", "ploy");
+
+		return await env.internet.fetch(new Request(request, { headers }));
 	},
 } satisfies Ploy<InternalEnv>;
