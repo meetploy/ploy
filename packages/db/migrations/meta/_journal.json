@@ -498,6 +498,13 @@
       "when": 1786491750995,
       "tag": "1786491750_tan_sir_ram",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1786903400725,
+      "tag": "1786903400_hard_stryfe",
+      "breakpoints": true
     }
   ]
 }

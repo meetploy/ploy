@@ -11,6 +11,7 @@ import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 
 import {
 	db,
+	EnvironmentVariableKind,
 	getGitHubToken,
 	OrganizationStatus,
 	ProjectStatus,
@@ -175,6 +176,7 @@ export interface CreateProjectOptions {
 	baseDirectory?: string | null;
 	buildCommand?: string | null;
 	outputDirectory?: string | null;
+	initialEnvironmentVariables?: Array<{ key: string; value: string }>;
 }
 
 export interface CreatedProject {
@@ -205,6 +207,7 @@ export async function createProjectWithInitialDeployment(
 		baseDirectory,
 		buildCommand,
 		outputDirectory,
+		initialEnvironmentVariables = [],
 	} = options;
 
 	// Monorepo projects get the app directory appended so the generated URL
@@ -216,22 +219,37 @@ export async function createProjectWithInitialDeployment(
 
 	const name = await generateUniqueProjectName(options.name, organizationId);
 
-	const [project] = await db
-		.insert(tables.project)
-		.values({
-			name,
-			organizationId,
-			repositoryId,
-			description: description ?? null,
-			visibility,
-			kind,
-			deploymentUrl,
-			ployConfigPath: ployConfigPath ?? null,
-			baseDirectory: baseDirectory ?? null,
-			buildCommand: buildCommand ?? null,
-			outputDirectory: outputDirectory ?? null,
-		})
-		.returning();
+	const project = await db.transaction(async (tx) => {
+		const [createdProject] = await tx
+			.insert(tables.project)
+			.values({
+				name,
+				organizationId,
+				repositoryId,
+				description: description ?? null,
+				visibility,
+				kind,
+				deploymentUrl,
+				ployConfigPath: ployConfigPath ?? null,
+				baseDirectory: baseDirectory ?? null,
+				buildCommand: buildCommand ?? null,
+				outputDirectory: outputDirectory ?? null,
+			})
+			.returning();
+
+		if (initialEnvironmentVariables.length > 0) {
+			await tx.insert(tables.environmentVariable).values(
+				initialEnvironmentVariables.map((variable) => ({
+					projectId: createdProject.id,
+					key: variable.key,
+					value: variable.value,
+					kind: EnvironmentVariableKind.SECRET,
+				})),
+			);
+		}
+
+		return createdProject;
+	});
 
 	let deploymentId: string | null = null;
 

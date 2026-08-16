@@ -22,6 +22,7 @@ import { useUser } from "@/hooks/useUser";
 import { useAnalytics } from "@/lib/analytics";
 import { useAuth, useAuthClient } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
+import { getSafeCallbackUrl } from "@/lib/safe-callback-url";
 
 import { Button, Input } from "@meetploy/storybook";
 
@@ -38,15 +39,16 @@ export default function Login() {
 	const authClient = useAuthClient();
 	const config = useAppConfig();
 	const searchParams = useSearchParams();
-	const callbackUrl = searchParams.get("callbackUrl");
+	const requestedCallbackUrl = searchParams.get("callbackUrl");
+	const callbackUrl = getSafeCallbackUrl(requestedCallbackUrl);
 	const router = useRouter();
 	const queryClient = useQueryClient();
 
 	// Redirect to dashboard if already authenticated (skip onboarding check for OAuth flow)
 	useUser({
-		redirectTo: callbackUrl || "/dashboard",
+		redirectTo: callbackUrl,
 		redirectWhen: "authenticated",
-		checkOnboarding: !callbackUrl,
+		checkOnboarding: !requestedCallbackUrl,
 	});
 
 	// Passkey autofill for password managers like 1Password
@@ -60,7 +62,7 @@ export default function Login() {
 				if (res?.data) {
 					queryClient.clear();
 					capture("login_completed", { method: "passkey" });
-					router.push(callbackUrl || "/dashboard");
+					router.push(callbackUrl);
 				} else if (res?.error) {
 					// Ignore cancellation errors - user chose not to use passkey
 					const errorMessage = res.error.message?.toLowerCase() || "";
@@ -94,7 +96,9 @@ export default function Login() {
 			const result = await signIn.email({
 				email: values.email,
 				password: values.password,
-				callbackURL: callbackUrl || config.authCallbackUrl,
+				callbackURL: requestedCallbackUrl
+					? callbackUrl
+					: config.authCallbackUrl,
 			});
 
 			if (result.error) {
@@ -129,7 +133,9 @@ export default function Login() {
 		try {
 			await signIn.social({
 				provider: "github",
-				callbackURL: callbackUrl || config.authCallbackUrl,
+				callbackURL: requestedCallbackUrl
+					? callbackUrl
+					: config.authCallbackUrl,
 			});
 			capture("login_completed", { method: "github" });
 		} catch (error: unknown) {
@@ -253,7 +259,11 @@ export default function Login() {
 				<p className="px-8 text-center text-sm text-muted-foreground">
 					<Link
 						prefetch={true}
-						href="/signup"
+						href={
+							requestedCallbackUrl
+								? `/signup?callbackUrl=${encodeURIComponent(callbackUrl)}`
+								: "/signup"
+						}
 						className="hover:text-primary underline underline-offset-4"
 					>
 						Don&apos;t have an account? Sign up
