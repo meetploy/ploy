@@ -151,6 +151,11 @@ ploy api deployment view <id>
 ploy api deployment retry <id>
 ploy api deployment logs <id>
 
+# Projects
+ploy api project create owner/repo --org <organization-id>
+ploy api project list
+ploy api project deploy <project-id> <ref>
+
 # Databases
 ploy api db list
 ploy api db tables <database>
