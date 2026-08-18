@@ -228,7 +228,13 @@ function ConfigurationForm({
 					<Label>Ploy organization</Label>
 					<Select value={organizationId} onValueChange={setOrganizationId}>
 						<SelectTrigger className="w-full">
-							<SelectValue placeholder="Select an organization" />
+							<SelectValue placeholder="Select an organization">
+								{
+									organizations.find(
+										(organization) => organization.id === organizationId,
+									)?.name
+								}
+							</SelectValue>
 						</SelectTrigger>
 						<SelectContent>
 							{organizations.map((organization) => (
