@@ -5,8 +5,10 @@ import { z } from "zod";
 
 import {
 	buildGitHubAppInstallUrl,
+	isDeployButtonAttemptExpired,
 	isDeploymentLeaseExpired,
 	isDefinitiveGitHubResponseError,
+	isGitHubAppAccessResponseError,
 	normalizeEnvironmentKeys,
 	parseEnvironmentKeys,
 	parseGitHubRepositoryUrl,
@@ -41,6 +43,8 @@ import type { ServerTypes } from "@/vars.js";
 
 const ATTEMPT_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const REPOSITORY_CREATION_GRACE_MS = 60 * 1000;
+
+class GitHubAppAccessError extends Error {}
 
 const sourceQuerySchema = z.object({
 	"repository-url": z.string().min(1).max(2048),
@@ -297,7 +301,7 @@ async function getAttempt(userId: string, attemptId: string) {
 	if (!attempt) {
 		throw new HTTPException(404, { message: "Deploy attempt not found" });
 	}
-	if (attempt.expiresAt <= new Date() && attempt.status !== "completed") {
+	if (isDeployButtonAttemptExpired(attempt)) {
 		throw new HTTPException(410, { message: "Deploy attempt has expired" });
 	}
 	return attempt;
@@ -365,18 +369,6 @@ async function reconcileGitHubInstallation(
 		Awaited<ReturnType<typeof db.query.repository.findFirst>>
 	>,
 ) {
-	if (repository.githubInstallationId) {
-		const installation = await db.query.githubInstallation.findFirst({
-			where: {
-				id: { eq: repository.githubInstallationId },
-				deleted: false,
-			},
-		});
-		if (installation && !installation.suspendedAt) {
-			return true;
-		}
-	}
-
 	const installations = await db.query.githubInstallation.findMany({
 		where: {
 			userId: { eq: attempt.userId },
@@ -384,7 +376,20 @@ async function reconcileGitHubInstallation(
 			deleted: false,
 		},
 	});
-	for (const installation of installations) {
+	const linkedInstallation = repository.githubInstallationId
+		? installations.find(
+				(installation) => installation.id === repository.githubInstallationId,
+			)
+		: null;
+	const orderedInstallations = linkedInstallation
+		? [
+				linkedInstallation,
+				...installations.filter(
+					(installation) => installation.id !== linkedInstallation.id,
+				),
+			]
+		: installations;
+	for (const installation of orderedInstallations) {
 		if (installation.suspendedAt) {
 			continue;
 		}
@@ -414,6 +419,46 @@ async function reconcileGitHubInstallation(
 	}
 
 	return false;
+}
+
+async function scanTargetRepository(
+	attempt: DeployButtonAttempt,
+	repository: NonNullable<
+		Awaited<ReturnType<typeof db.query.repository.findFirst>>
+	>,
+) {
+	if (!repository.githubInstallationId) {
+		throw new GitHubAppAccessError();
+	}
+
+	let appToken: string | null;
+	try {
+		appToken = await getGitHubAppInstallationToken(repository.id);
+	} catch (error) {
+		if (isGitHubAppAccessResponseError(getRequestStatus(error))) {
+			throw new GitHubAppAccessError();
+		}
+		throw error;
+	}
+	if (!appToken) {
+		throw new GitHubAppAccessError();
+	}
+
+	const octokit = new Octokit({ auth: appToken });
+	const [owner, repo] = repository.fullName.split("/");
+	try {
+		return await scanRepositoryForPloyProjects(
+			octokit,
+			owner,
+			repo,
+			repository.defaultBranch,
+		);
+	} catch (error) {
+		if (isGitHubAppAccessResponseError(getRequestStatus(error))) {
+			throw new GitHubAppAccessError();
+		}
+		throw error;
+	}
 }
 
 async function reconcileDeployingAttempt(attempt: DeployButtonAttempt) {
@@ -467,7 +512,10 @@ async function refreshAttemptStatus(
 	if (attempt.status === "deploying") {
 		return await reconcileDeployingAttempt(attempt);
 	}
-	if (attempt.status !== "awaiting_installation" || !attempt.repositoryId) {
+	if (
+		!["awaiting_installation", "ready"].includes(attempt.status) ||
+		!attempt.repositoryId
+	) {
 		return attempt;
 	}
 
@@ -480,13 +528,14 @@ async function refreshAttemptStatus(
 	if (!repository) {
 		return attempt;
 	}
-	if (!(await reconcileGitHubInstallation(attempt, repository))) {
+	const hasAccess = await reconcileGitHubInstallation(attempt, repository);
+	if (hasAccess === (attempt.status === "ready")) {
 		return attempt;
 	}
 
 	const [updated] = await db
 		.update(tables.deployButtonAttempt)
-		.set({ status: "ready" })
+		.set({ status: hasAccess ? "ready" : "awaiting_installation" })
 		.where(eq(tables.deployButtonAttempt.id, attempt.id))
 		.returning();
 	return updated;
@@ -668,7 +717,7 @@ deployButton.openapi(createAttemptRoute, async (c) => {
 		octokit.rest.users.getAuthenticated(),
 	]);
 	resolveSelectedProject(template.scan, body.ployConfigPath);
-	const activeAttempts = await db.query.deployButtonAttempt.findMany({
+	const matchingAttempts = await db.query.deployButtonAttempt.findMany({
 		where: {
 			userId: { eq: user.id },
 			organizationId: { eq: body.organizationId },
@@ -676,13 +725,13 @@ deployButton.openapi(createAttemptRoute, async (c) => {
 			sourceRepository: { eq: template.repository },
 			targetOwner: { eq: authenticatedUser.data.login },
 			targetRepository: { eq: repositoryName },
-			expiresAt: { gt: new Date() },
 		},
 		orderBy: { createdAt: "desc" },
 	});
-	const activeAttempt = activeAttempts.find(
+	const activeAttempt = matchingAttempts.find(
 		(candidate) =>
 			!["completed", "failed"].includes(candidate.status) &&
+			!isDeployButtonAttemptExpired(candidate) &&
 			candidate.projectName === body.projectName.trim() &&
 			candidate.ployConfigPath === body.ployConfigPath &&
 			candidate.visibility ===
@@ -914,26 +963,12 @@ deployButton.openapi(finalizeAttemptRoute, async (c) => {
 				userId: { eq: user.id },
 			},
 		});
-		if (!repository?.githubInstallationId) {
+		if (!repository) {
 			throw new HTTPException(409, {
-				message: "Ploy GitHub App access is required",
+				message: "Template repository is unavailable",
 			});
 		}
-
-		const appToken = await getGitHubAppInstallationToken(repository.id);
-		if (!appToken) {
-			throw new HTTPException(409, {
-				message: "Ploy GitHub App access is unavailable",
-			});
-		}
-		const octokit = new Octokit({ auth: appToken });
-		const [owner, repo] = repository.fullName.split("/");
-		const scan = await scanRepositoryForPloyProjects(
-			octokit,
-			owner,
-			repo,
-			repository.defaultBranch,
-		);
+		const scan = await scanTargetRepository(attempt, repository);
 		const selectedProject = resolveSelectedProject(
 			scan,
 			attempt.ployConfigPath,
@@ -974,8 +1009,18 @@ deployButton.openapi(finalizeAttemptRoute, async (c) => {
 		if (!projectWasCreated) {
 			await db
 				.update(tables.deployButtonAttempt)
-				.set({ status: "ready" })
+				.set({
+					status:
+						error instanceof GitHubAppAccessError
+							? "awaiting_installation"
+							: "ready",
+				})
 				.where(eq(tables.deployButtonAttempt.id, attempt.id));
+		}
+		if (error instanceof GitHubAppAccessError) {
+			throw new HTTPException(409, {
+				message: "Give the Ploy GitHub App access to the repository first",
+			});
 		}
 		throw error;
 	}

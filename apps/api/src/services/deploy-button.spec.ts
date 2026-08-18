@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
 	buildGitHubAppInstallUrl,
+	isDeployButtonAttemptExpired,
 	isDeploymentLeaseExpired,
 	isDefinitiveGitHubResponseError,
+	isGitHubAppAccessResponseError,
 	normalizeEnvironmentKeys,
 	parseEnvironmentKeys,
 	parseGitHubRepositoryUrl,
@@ -31,6 +33,56 @@ describe("GitHub response errors", () => {
 		expect(isDefinitiveGitHubResponseError(499)).toBe(true);
 		expect(isDefinitiveGitHubResponseError(500)).toBe(false);
 		expect(isDefinitiveGitHubResponseError(null)).toBe(false);
+	});
+
+	it("recognizes responses caused by missing GitHub App access", () => {
+		expect(isGitHubAppAccessResponseError(401)).toBe(true);
+		expect(isGitHubAppAccessResponseError(403)).toBe(true);
+		expect(isGitHubAppAccessResponseError(404)).toBe(true);
+		expect(isGitHubAppAccessResponseError(422)).toBe(false);
+		expect(isGitHubAppAccessResponseError(500)).toBe(false);
+		expect(isGitHubAppAccessResponseError(null)).toBe(false);
+	});
+});
+
+describe("deploy attempt expiration", () => {
+	const expiredAt = new Date("2026-08-18T11:00:00.000Z");
+	const now = new Date("2026-08-18T12:00:00.000Z");
+
+	it("expires attempts that have not created a repository", () => {
+		expect(
+			isDeployButtonAttemptExpired(
+				{
+					expiresAt: expiredAt,
+					status: "creating_repository",
+					repositoryId: null,
+				},
+				now,
+			),
+		).toBe(true);
+	});
+
+	it("keeps post-creation and completed attempts resumable", () => {
+		expect(
+			isDeployButtonAttemptExpired(
+				{
+					expiresAt: expiredAt,
+					status: "awaiting_installation",
+					repositoryId: "repo_1",
+				},
+				now,
+			),
+		).toBe(false);
+		expect(
+			isDeployButtonAttemptExpired(
+				{
+					expiresAt: expiredAt,
+					status: "completed",
+					repositoryId: null,
+				},
+				now,
+			),
+		).toBe(false);
 	});
 });
 

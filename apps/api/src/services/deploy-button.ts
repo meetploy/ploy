@@ -22,6 +22,25 @@ export function isDefinitiveGitHubResponseError(
 	return status !== null && status >= 400 && status < 500;
 }
 
+export function isGitHubAppAccessResponseError(status: number | null): boolean {
+	return status === 401 || status === 403 || status === 404;
+}
+
+export function isDeployButtonAttemptExpired(
+	attempt: {
+		expiresAt: Date;
+		status: string;
+		repositoryId: string | null;
+	},
+	now = new Date(),
+): boolean {
+	return (
+		attempt.expiresAt <= now &&
+		attempt.status !== "completed" &&
+		!attempt.repositoryId
+	);
+}
+
 export function parseGitHubRepositoryUrl(
 	value: string,
 ): GitHubRepositoryReference {

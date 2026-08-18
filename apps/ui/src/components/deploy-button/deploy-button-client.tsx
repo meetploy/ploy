@@ -356,7 +356,13 @@ function ConfigurationForm({
 	);
 }
 
-function ReadyAttempt({ attempt }: { attempt: Attempt }) {
+function ReadyAttempt({
+	attempt,
+	onRefresh,
+}: {
+	attempt: Attempt;
+	onRefresh: () => void;
+}) {
 	const api = useApi();
 	const router = useRouter();
 	const { capture } = useAnalytics();
@@ -399,6 +405,7 @@ function ReadyAttempt({ attempt }: { attempt: Attempt }) {
 			}
 		} catch {
 			// The shared mutation error handler displays the API message.
+			onRefresh();
 		}
 	};
 
@@ -488,7 +495,9 @@ function AttemptCard({
 	isRefreshing: boolean;
 }) {
 	if (attempt.status === "ready") {
-		return <ReadyAttempt key={attempt.id} attempt={attempt} />;
+		return (
+			<ReadyAttempt key={attempt.id} attempt={attempt} onRefresh={onRefresh} />
+		);
 	}
 
 	if (attempt.status === "completed" && attempt.projectId) {
