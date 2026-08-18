@@ -1,0 +1,91 @@
+---
+title: Deploy to Ploy button
+description: Let users clone a GitHub template, configure secrets, and deploy it to Ploy.
+icon: Rocket
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Deploy to Ploy button
+
+Add a Deploy to Ploy button to a README, docs page, or website so users can create a repository from your GitHub template and deploy it in one guided flow.
+
+## Add the button
+
+Replace the example repository URL with the URL of your public GitHub template:
+
+```md
+[![Deploy to Ploy](https://meetploy.com/button.svg)](https://meetploy.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Facme%2Fmy-template)
+```
+
+The destination is `https://meetploy.com/new/clone`. URL-encode the value of `repository-url` and any optional parameters.
+
+## Prepare the template
+
+The source repository must:
+
+- Be public
+- Be marked as a template on GitHub
+- Contain at least one valid `ploy.yaml`
+
+If the repository contains multiple valid Ploy projects, the user chooses which `ploy.yaml` to deploy. A single project is selected automatically.
+
+## Customize the link
+
+Use query parameters to provide defaults and explain which secrets the template needs.
+
+| Parameter         | Description                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| `repository-url`  | Required. Public GitHub template repository URL.                                   |
+| `repository-name` | Default name for the new repository.                                               |
+| `project-name`    | Default name for the Ploy project.                                                 |
+| `ploy-config`     | Path to the `ploy.yaml` to use when the template contains multiple projects.       |
+| `env`             | Comma-separated environment variable names, such as `DATABASE_URL,OPENAI_API_KEY`. |
+| `envDescription`  | Instructions shown above the secret fields.                                        |
+| `envLink`         | HTTPS link to instructions for finding the secret values.                          |
+
+For example:
+
+```text
+https://meetploy.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Facme%2Fmy-template&repository-name=my-app&project-name=my-app&env=DATABASE_URL%2COPENAI_API_KEY&envDescription=Add%20the%20credentials%20required%20by%20this%20template.&envLink=https%3A%2F%2Fexample.com%2Fdocs
+```
+
+<Callout type="warn">
+	Put only environment variable names in the URL, never secret values. Ploy asks
+	the user for values after the repository is connected and stores them as
+	secret project variables before the first build starts.
+</Callout>
+
+Environment variable names must use uppercase letters, numbers, and underscores, cannot start with a number, and are limited to 20 per link.
+
+## What users see
+
+The link opens a guided flow on Ploy:
+
+1. The user signs in with GitHub.
+2. They choose a Ploy organization, repository name, project name, and repository visibility. New repositories are private by default and can be changed to public.
+3. Ploy creates the repository in the user's personal GitHub account. If necessary, GitHub opens in a new tab with the repository preselected so the user can grant the Ploy GitHub App access.
+4. The user enters any required secret values and starts the first deployment.
+
+The configuration screen shows the source template and every setting the user can change before repository creation.
+
+<ThemedImage
+	lightSrc="/guides/deploy-to-ploy/configure.png"
+	darkSrc="/guides/deploy-to-ploy/configure-dark.png"
+	alt="Deploy to Ploy configuration screen for a Next.js template"
+/>
+
+After the repository is connected, secret values are entered directly in Ploy. They are not copied into the repository or included in the deployment URL.
+
+<ThemedImage
+	lightSrc="/guides/deploy-to-ploy/secrets.png"
+	darkSrc="/guides/deploy-to-ploy/secrets-dark.png"
+	alt="Deploy to Ploy environment variable screen before the first deployment"
+/>
+
+Deployment attempts expire after 24 hours. If an attempt expires, the user can open the original button again to start over.
+
+## Next steps
+
+- [Configuration](/configuration) - Configure projects with `ploy.yaml`
+- [Environment Variables](/features/env-vars) - Manage variables and secrets after deployment
