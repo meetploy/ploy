@@ -60,6 +60,145 @@ describe("project command", () => {
 		process.exit = originalExit;
 	});
 
+	describe("project create", () => {
+		const repository = {
+			id: 123,
+			name: "web",
+			full_name: "acme/web",
+			description: "Acme website",
+			private: true,
+			html_url: "https://github.com/acme/web",
+			default_branch: "main",
+			language: "TypeScript",
+			stargazers_count: 0,
+			forks_count: 0,
+			updated_at: "2026-08-18T00:00:00.000Z",
+			pushed_at: "2026-08-18T00:00:00.000Z",
+			connected: false,
+		};
+
+		it("creates a dynamic project from an owner/name repository", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					repositories: [repository],
+					total: 1,
+					page: 1,
+					per_page: 100,
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+			mockClient.POST.mockResolvedValueOnce({
+				data: {
+					project: {
+						id: "proj1",
+						name: "web",
+						kind: "dynamic",
+						deploymentUrl: "web.ploy.app",
+					},
+				},
+				error: undefined,
+				response: { status: 201 },
+			});
+
+			await runProject(["create", "acme/web", "--org", "org1"]);
+
+			expect(mockClient.GET).toHaveBeenCalledWith("/github/repositories", {
+				params: {
+					query: {
+						search: "acme/web",
+						per_page: "100",
+						source: "database",
+					},
+				},
+			});
+			expect(mockClient.POST).toHaveBeenCalledWith("/projects", {
+				body: {
+					name: "web",
+					organizationId: "org1",
+					repositoryId: "123",
+					description: "Acme website",
+					visibility: "private",
+					kind: "dynamic",
+				},
+			});
+			expect(consoleOutput.join("\n")).toContain("Project created");
+			expect(consoleOutput.join("\n")).toContain("proj1");
+		});
+
+		it("supports project overrides and JSON output", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					repositories: [repository],
+					total: 1,
+					page: 1,
+					per_page: 100,
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+			const project = {
+				id: "proj1",
+				name: "marketing",
+				kind: "static",
+				deploymentUrl: "marketing.ploy.app",
+			};
+			mockClient.POST.mockResolvedValueOnce({
+				data: { project },
+				error: undefined,
+				response: { status: 201 },
+			});
+
+			await runProject([
+				"create",
+				"acme/web",
+				"--org",
+				"org1",
+				"--name",
+				"marketing",
+				"--description",
+				"Marketing site",
+				"--visibility",
+				"public",
+				"--kind",
+				"static",
+				"--ploy-config",
+				"apps/web/ploy.yaml",
+				"--json",
+			]);
+
+			expect(mockClient.POST).toHaveBeenCalledWith("/projects", {
+				body: {
+					name: "marketing",
+					organizationId: "org1",
+					repositoryId: "123",
+					description: "Marketing site",
+					visibility: "public",
+					kind: "static",
+					ployConfigPath: "apps/web/ploy.yaml",
+				},
+			});
+			expect(JSON.parse(consoleOutput.join("\n"))).toEqual(project);
+		});
+
+		it("does not create a project when the repository is unavailable", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: { repositories: [], total: 0, page: 1, per_page: 100 },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await expect(
+				runProject(["create", "acme/missing", "--org", "org1"]),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(mockClient.POST).not.toHaveBeenCalled();
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"Repository 'acme/missing' was not found",
+			);
+		});
+	});
+
 	describe("project list", () => {
 		it("lists projects across all organizations", async () => {
 			mockClient.GET.mockResolvedValueOnce({
