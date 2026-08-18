@@ -1236,14 +1236,16 @@ export function compressResponse(
 	if (entityTag?.startsWith('"')) {
 		headers.set("ETag", `W/${entityTag}`);
 	}
+	const responseInit: ResponseInit & { encodeBody: "manual" } = {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+		encodeBody: "manual",
+	};
 
 	return new Response(
 		response.body.pipeThrough(new CompressionStream("gzip")),
-		{
-			status: response.status,
-			statusText: response.statusText,
-			headers,
-		},
+		responseInit,
 	);
 }
 
@@ -2709,10 +2711,9 @@ export default {
 			}
 		})();
 
-		return withTraceHeaders(
-			compressResponse(event, response),
-			projectId,
-			deploymentId,
+		return compressResponse(
+			event,
+			withTraceHeaders(response, projectId, deploymentId),
 		);
 	},
 };
