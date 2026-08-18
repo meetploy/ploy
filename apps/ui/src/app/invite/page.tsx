@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod/v4";
@@ -22,6 +22,7 @@ import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-proje
 import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
+import { getSafeCallbackUrl } from "@/lib/safe-callback-url";
 
 import { Button, Input } from "@meetploy/storybook";
 
@@ -32,22 +33,24 @@ const formSchema = z.object({
 export default function InvitePage() {
 	const queryClient = useQueryClient();
 	const router = useRouter();
+	const searchParams = useSearchParams();
+	const callbackUrl = getSafeCallbackUrl(searchParams.get("callbackUrl"));
 	const { capture, reset } = useAnalytics();
 	const [isLoading, setIsLoading] = useState(false);
 	const config = useAppConfig();
 	const { signOut } = useAuth();
 
 	const { user, isLoading: userLoading } = useUser({
-		redirectTo: "/login",
+		redirectTo: `/login?callbackUrl=${encodeURIComponent(callbackUrl)}`,
 		redirectWhen: "unauthenticated",
 	});
 
 	// Redirect to dashboard if user already has an organization
 	useEffect(() => {
 		if (user?.hasOrganization) {
-			router.push("/dashboard");
+			router.push(callbackUrl);
 		}
-	}, [user, router]);
+	}, [callbackUrl, user, router]);
 
 	const form = useForm<z.infer<typeof formSchema>>({
 		resolver: zodResolver(formSchema),
@@ -81,7 +84,7 @@ export default function InvitePage() {
 				queryClient.clear();
 
 				// Full page reload to fetch fresh user data with updated organization
-				window.location.href = "/dashboard";
+				window.location.href = callbackUrl;
 			} else {
 				toast({
 					title: data.message || "Invalid invite code",

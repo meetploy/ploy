@@ -243,6 +243,14 @@ export async function getGitHubAppInstallationToken(
 		return null;
 	}
 
+	return await getGitHubAppInstallationTokenForInstallation(
+		installation.githubInstallationId,
+	);
+}
+
+export async function getGitHubAppInstallationTokenForInstallation(
+	githubInstallationId: number,
+): Promise<string | null> {
 	const appId = process.env.GITHUB_APP_ID;
 	const privateKey = process.env.GITHUB_APP_PRIVATE_KEY;
 
@@ -258,7 +266,7 @@ export async function getGitHubAppInstallationToken(
 
 	const { token } = await auth({
 		type: "installation",
-		installationId: installation.githubInstallationId,
+		installationId: githubInstallationId,
 	});
 
 	return token;

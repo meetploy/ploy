@@ -22,6 +22,7 @@ import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
+import { getSafeCallbackUrl } from "@/lib/safe-callback-url";
 
 import {
 	Button,
@@ -67,12 +68,14 @@ export default function Signup() {
 	const [isRequestLoading, setIsRequestLoading] = useState(false);
 	const { signIn, signUp } = useAuth();
 	const config = useAppConfig();
+	const requestedCallbackUrl = searchParams.get("callbackUrl");
+	const callbackUrl = getSafeCallbackUrl(requestedCallbackUrl);
 
 	// Redirect to dashboard if already authenticated
 	useUser({
-		redirectTo: "/dashboard",
+		redirectTo: callbackUrl,
 		redirectWhen: "authenticated",
-		checkOnboarding: true,
+		checkOnboarding: !requestedCallbackUrl,
 	});
 
 	const inviteCodeForm = useForm<z.infer<typeof inviteCodeFormSchema>>({
@@ -190,7 +193,9 @@ export default function Signup() {
 				name: values.name,
 				email: values.email,
 				password: values.password,
-				callbackURL: config.authCallbackUrl,
+				callbackURL: requestedCallbackUrl
+					? callbackUrl
+					: config.authCallbackUrl,
 			});
 
 			if (result.error) {
@@ -211,7 +216,7 @@ export default function Signup() {
 				// Redirect to dashboard - the useUser hook will handle the redirect
 				// but we trigger it immediately for invited users
 				if (invitationEmail) {
-					window.location.href = "/dashboard";
+					window.location.href = callbackUrl;
 				}
 			}
 		} catch (error: unknown) {
@@ -276,7 +281,9 @@ export default function Signup() {
 		try {
 			await signIn.social({
 				provider: "github",
-				callbackURL: config.authCallbackUrl,
+				callbackURL: requestedCallbackUrl
+					? callbackUrl
+					: config.authCallbackUrl,
 			});
 			capture("signup_completed", { method: "github" });
 		} catch (error: unknown) {
@@ -537,7 +544,11 @@ export default function Signup() {
 				<p className="px-8 text-center text-sm text-muted-foreground">
 					<Link
 						prefetch={true}
-						href="/login"
+						href={
+							requestedCallbackUrl
+								? `/login?callbackUrl=${encodeURIComponent(callbackUrl)}`
+								: "/login"
+						}
 						className="hover:text-brand underline underline-offset-4"
 					>
 						Already have an account? Sign in

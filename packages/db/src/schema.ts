@@ -700,6 +700,61 @@ export const githubInstallation = pgTable(
 	],
 );
 
+export const deployButtonAttempt = pgTable(
+	"deploy_button_attempt",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		expiresAt: timestamp().notNull(),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		repositoryId: cText().references(() => repository.id, {
+			onDelete: "set null",
+		}),
+		projectId: cText().references(() => project.id, {
+			onDelete: "set null",
+		}),
+		deploymentId: cText().references(() => deployment.id, {
+			onDelete: "set null",
+		}),
+		sourceOwner: text().notNull(),
+		sourceRepository: text().notNull(),
+		sourceRef: text().notNull(),
+		ployConfigPath: text().notNull(),
+		targetOwner: text().notNull(),
+		targetAccountId: integer().notNull(),
+		targetRepository: text().notNull(),
+		projectName: text().notNull(),
+		visibility: projectVisibilityEnum().notNull(),
+		environmentKeys: jsonb().$type<string[]>().notNull(),
+		environmentDescription: text(),
+		environmentLink: text(),
+		status: text()
+			.$type<
+				| "creating_repository"
+				| "awaiting_installation"
+				| "ready"
+				| "deploying"
+				| "completed"
+				| "failed"
+			>()
+			.notNull(),
+	},
+	(table) => [
+		index("deploy_button_attempt_user_id_idx").on(table.userId),
+		index("deploy_button_attempt_repository_id_idx").on(table.repositoryId),
+		index("deploy_button_attempt_expires_at_idx").on(table.expiresAt),
+	],
+);
+
 export const buildLog = pgTable(
 	"build_log",
 	{

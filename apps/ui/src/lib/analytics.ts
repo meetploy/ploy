@@ -149,6 +149,21 @@ export interface AnalyticsEventMap {
 	repositories_refreshed: {
 		context: string;
 	};
+	deploy_button_repository_started: {
+		source_repository: string;
+	};
+	deploy_button_repository_created: {
+		source_repository: string;
+		target_repository: string;
+	};
+	deploy_button_deployment_started: {
+		source_repository: string;
+		target_repository: string;
+	};
+	deploy_button_deployment_created: {
+		project_id: string | null;
+		deployment_id: string | null;
+	};
 
 	// ------------------------------------------------------------ core product
 	repository_connected: {

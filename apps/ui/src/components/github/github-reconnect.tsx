@@ -16,6 +16,8 @@ interface GitHubReconnectActionsProps {
 	 */
 	callbackUrl?: string;
 	className?: string;
+	accountActionLabel?: string;
+	showAppAction?: boolean;
 }
 
 /**
@@ -26,6 +28,8 @@ interface GitHubReconnectActionsProps {
 export function GitHubReconnectActions({
 	callbackUrl,
 	className,
+	accountActionLabel = "Reconnect GitHub",
+	showAppAction = true,
 }: GitHubReconnectActionsProps) {
 	const { signIn } = useAuth();
 	const config = useAppConfig();
@@ -70,26 +74,28 @@ export function GitHubReconnectActions({
 				) : (
 					<Github className="h-3 w-3 mr-1.5" />
 				)}
-				Reconnect GitHub
+				{accountActionLabel}
 			</Button>
-			<Button
-				variant="outline"
-				size="sm"
-				className="h-8 text-xs"
-				render={
-					<a
-						href={`https://github.com/apps/${config.githubAppName}/installations/new`}
-						target="_blank"
-						rel="noopener noreferrer"
-						onClick={(e) => {
-							e.stopPropagation();
-						}}
-					/>
-				}
-			>
-				<ExternalLink className="h-3 w-3 mr-1.5" />
-				Configure GitHub App
-			</Button>
+			{showAppAction && (
+				<Button
+					variant="outline"
+					size="sm"
+					className="h-8 text-xs"
+					render={
+						<a
+							href={`https://github.com/apps/${config.githubAppName}/installations/new`}
+							target="_blank"
+							rel="noopener noreferrer"
+							onClick={(e) => {
+								e.stopPropagation();
+							}}
+						/>
+					}
+				>
+					<ExternalLink className="h-3 w-3 mr-1.5" />
+					Configure GitHub App
+				</Button>
+			)}
 		</div>
 	);
 }
