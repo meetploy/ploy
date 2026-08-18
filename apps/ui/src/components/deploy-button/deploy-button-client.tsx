@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
+import { GitHubReconnectActions } from "@/components/github/github-reconnect";
 import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
@@ -56,6 +57,18 @@ function getErrorMessage(error: unknown): string {
 		return error.message;
 	}
 	return "Something went wrong";
+}
+
+function getErrorStatus(error: unknown): number | null {
+	if (
+		typeof error === "object" &&
+		error !== null &&
+		"status" in error &&
+		typeof error.status === "number"
+	) {
+		return error.status;
+	}
+	return null;
 }
 
 function PageShell({ children }: { children: ReactNode }) {
@@ -106,6 +119,27 @@ function SignInCard({ callbackUrl }: { callbackUrl: string }) {
 					<Github className="size-4" />
 					Sign in with GitHub
 				</Button>
+			</CardFooter>
+		</Card>
+	);
+}
+
+function GitHubConnectionCard({ callbackUrl }: { callbackUrl: string }) {
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>Connect GitHub</CardTitle>
+				<CardDescription>
+					Connect your GitHub account so Ploy can create the repository from
+					this template.
+				</CardDescription>
+			</CardHeader>
+			<CardFooter>
+				<GitHubReconnectActions
+					callbackUrl={callbackUrl}
+					accountActionLabel="Connect GitHub"
+					showAppAction={false}
+				/>
 			</CardFooter>
 		</Card>
 	);
@@ -577,7 +611,9 @@ export function DeployButtonClient() {
 			enabled: isAuthenticated && !!attemptId,
 			refetchInterval: (query) => {
 				const status = query.state.data?.status;
-				return status === "awaiting_installation" || status === "deploying"
+				return status === "creating_repository" ||
+					status === "awaiting_installation" ||
+					status === "deploying"
 					? 2000
 					: false;
 			},
@@ -617,6 +653,8 @@ export function DeployButtonClient() {
 		);
 	} else if (previewQuery.isLoading || organizationsLoading) {
 		content = <LoadingCard message="Inspecting the GitHub template…" />;
+	} else if (getErrorStatus(previewQuery.error) === 401) {
+		content = <GitHubConnectionCard callbackUrl={currentUrl} />;
 	} else if (previewQuery.error || !previewQuery.data) {
 		content = (
 			<Alert variant="destructive">
@@ -636,7 +674,15 @@ export function DeployButtonClient() {
 					</CardDescription>
 				</CardHeader>
 				<CardFooter>
-					<Button render={<Link href="/onboarding" />}>Continue setup</Button>
+					<Button
+						render={
+							<Link
+								href={`/onboarding?callbackUrl=${encodeURIComponent(currentUrl)}`}
+							/>
+						}
+					>
+						Continue setup
+					</Button>
 				</CardFooter>
 			</Card>
 		);

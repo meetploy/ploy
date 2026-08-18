@@ -8,16 +8,16 @@ import { useUser } from "@/hooks/useUser";
 import { DashboardProvider } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
-export function OnboardingClient() {
+export function OnboardingClient({ callbackUrl }: { callbackUrl: string }) {
 	const router = useRouter();
 	const { user } = useUser();
 	const api = useApi();
 
 	useEffect(() => {
 		if (!user) {
-			router.push("/login");
+			router.push(`/login?callbackUrl=${encodeURIComponent(callbackUrl)}`);
 		}
-	}, [user, router]);
+	}, [callbackUrl, user, router]);
 
 	// Fetch organizations for the context
 	const { data: organizationsData, isLoading: isLoadingOrganizations } =
@@ -48,7 +48,7 @@ export function OnboardingClient() {
 			selectedOrganization={selectedOrganization}
 			selectedProject={null}
 		>
-			<OnboardingWizard />
+			<OnboardingWizard callbackUrl={callbackUrl} />
 		</DashboardProvider>
 	);
 }

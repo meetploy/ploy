@@ -2,12 +2,26 @@ import { describe, expect, it } from "vitest";
 
 import {
 	buildGitHubAppInstallUrl,
+	isDeploymentLeaseExpired,
 	normalizeEnvironmentKeys,
 	parseEnvironmentKeys,
 	parseGitHubRepositoryUrl,
 	validateEnvironmentLink,
 	validateGitHubRepositoryName,
 } from "./deploy-button.js";
+
+describe("deploy attempt leases", () => {
+	it("only expires deploying attempts after five minutes", () => {
+		const now = new Date("2026-08-18T12:00:00.000Z");
+
+		expect(
+			isDeploymentLeaseExpired(new Date("2026-08-18T11:55:00.000Z"), now),
+		).toBe(true);
+		expect(
+			isDeploymentLeaseExpired(new Date("2026-08-18T11:55:00.001Z"), now),
+		).toBe(false);
+	});
+});
 
 describe("parseGitHubRepositoryUrl", () => {
 	it("accepts GitHub repository roots", () => {

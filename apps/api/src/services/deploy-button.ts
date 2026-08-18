@@ -2,9 +2,18 @@ const GITHUB_OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 const ENVIRONMENT_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
 
+export const DEPLOYMENT_LEASE_MS = 5 * 60 * 1000;
+
 export interface GitHubRepositoryReference {
 	owner: string;
 	repository: string;
+}
+
+export function isDeploymentLeaseExpired(
+	updatedAt: Date,
+	now = new Date(),
+): boolean {
+	return now.getTime() - updatedAt.getTime() >= DEPLOYMENT_LEASE_MS;
 }
 
 export function parseGitHubRepositoryUrl(

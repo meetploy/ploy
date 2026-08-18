@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import {
 	buildGitHubAppInstallUrl,
+	isDeploymentLeaseExpired,
 	normalizeEnvironmentKeys,
 	parseEnvironmentKeys,
 	parseGitHubRepositoryUrl,
@@ -24,18 +25,21 @@ import {
 	db,
 	eq,
 	getGitHubAppInstallationToken,
+	getGitHubAppInstallationTokenForInstallation,
 	getGitHubToken,
 	ProjectKind,
 	ProjectStatus,
 	ProjectVisibility,
 	tables,
 } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type { GitHubRepoPayload } from "@/services/project-provision.js";
 import type { ScannedRepository } from "@/services/repo-scan.js";
 import type { ServerTypes } from "@/vars.js";
 
 const ATTEMPT_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const REPOSITORY_CREATION_GRACE_MS = 60 * 1000;
 
 const sourceQuerySchema = z.object({
 	"repository-url": z.string().min(1).max(2048),
@@ -298,9 +302,171 @@ async function getAttempt(userId: string, attemptId: string) {
 	return attempt;
 }
 
-async function refreshAttemptStatus(
-	attempt: Awaited<ReturnType<typeof getAttempt>>,
+type DeployButtonAttempt = Awaited<ReturnType<typeof getAttempt>>;
+
+async function persistTargetRepository(
+	attempt: DeployButtonAttempt,
+	repository: Parameters<typeof buildTargetRepositoryPayload>[0],
 ) {
+	const targetRepository = await upsertRepositoryFromGitHub(
+		attempt.userId,
+		buildTargetRepositoryPayload(repository),
+	);
+	const [updated] = await db
+		.update(tables.deployButtonAttempt)
+		.set({
+			repositoryId: targetRepository.id,
+			status: "awaiting_installation",
+		})
+		.where(eq(tables.deployButtonAttempt.id, attempt.id))
+		.returning();
+	return updated;
+}
+
+async function reconcileCreatingRepository(attempt: DeployButtonAttempt) {
+	if (attempt.repositoryId) {
+		const [updated] = await db
+			.update(tables.deployButtonAttempt)
+			.set({ status: "awaiting_installation" })
+			.where(eq(tables.deployButtonAttempt.id, attempt.id))
+			.returning();
+		return updated;
+	}
+
+	const octokit = await getAuthenticatedOctokit(attempt.userId);
+	try {
+		const response = await octokit.rest.repos.get({
+			owner: attempt.targetOwner,
+			repo: attempt.targetRepository,
+		});
+		return await persistTargetRepository(attempt, response.data);
+	} catch (error) {
+		if (getRequestStatus(error) !== 404) {
+			throw error;
+		}
+	}
+
+	if (Date.now() - attempt.createdAt.getTime() < REPOSITORY_CREATION_GRACE_MS) {
+		return attempt;
+	}
+
+	const [failed] = await db
+		.update(tables.deployButtonAttempt)
+		.set({ status: "failed" })
+		.where(eq(tables.deployButtonAttempt.id, attempt.id))
+		.returning();
+	return failed;
+}
+
+async function reconcileGitHubInstallation(
+	attempt: DeployButtonAttempt,
+	repository: NonNullable<
+		Awaited<ReturnType<typeof db.query.repository.findFirst>>
+	>,
+) {
+	if (repository.githubInstallationId) {
+		const installation = await db.query.githubInstallation.findFirst({
+			where: {
+				id: { eq: repository.githubInstallationId },
+				deleted: false,
+			},
+		});
+		if (installation && !installation.suspendedAt) {
+			return true;
+		}
+	}
+
+	const installations = await db.query.githubInstallation.findMany({
+		where: {
+			userId: { eq: attempt.userId },
+			githubAccountId: { eq: String(attempt.targetAccountId) },
+			deleted: false,
+		},
+	});
+	for (const installation of installations) {
+		if (installation.suspendedAt) {
+			continue;
+		}
+
+		try {
+			const token = await getGitHubAppInstallationTokenForInstallation(
+				installation.githubInstallationId,
+			);
+			if (!token) {
+				continue;
+			}
+			const octokit = new Octokit({ auth: token });
+			await octokit.rest.repos.get({
+				owner: attempt.targetOwner,
+				repo: attempt.targetRepository,
+			});
+			await db
+				.update(tables.repository)
+				.set({ githubInstallationId: installation.id })
+				.where(eq(tables.repository.id, repository.id));
+			return true;
+		} catch (error) {
+			if (![401, 403, 404].includes(getRequestStatus(error) ?? 0)) {
+				throw error;
+			}
+		}
+	}
+
+	return false;
+}
+
+async function reconcileDeployingAttempt(attempt: DeployButtonAttempt) {
+	if (!isDeploymentLeaseExpired(attempt.updatedAt)) {
+		return attempt;
+	}
+
+	const projects = await db.query.project.findMany({
+		where: {
+			organizationId: { eq: attempt.organizationId },
+			repositoryId: { eq: attempt.repositoryId ?? "" },
+			status: { ne: ProjectStatus.DELETED },
+			createdAt: { gte: attempt.createdAt },
+		},
+		orderBy: { createdAt: "desc" },
+	});
+	const expectedConfigPath =
+		attempt.ployConfigPath === "ploy.yaml" ? null : attempt.ployConfigPath;
+	const project = projects.find(
+		(candidate) =>
+			candidate.name === attempt.projectName &&
+			candidate.ployConfigPath === expectedConfigPath &&
+			candidate.description ===
+				`Deployed from ${attempt.sourceOwner}/${attempt.sourceRepository}`,
+	);
+
+	const [updated] = await db
+		.update(tables.deployButtonAttempt)
+		.set(
+			project
+				? {
+						projectId: project.id,
+						deploymentId: project.latestDeploymentId,
+						status: "completed",
+					}
+				: { status: "ready" },
+		)
+		.where(eq(tables.deployButtonAttempt.id, attempt.id))
+		.returning();
+	return updated;
+}
+
+async function refreshAttemptStatus(
+	attempt: DeployButtonAttempt,
+): Promise<DeployButtonAttempt> {
+	if (attempt.status === "creating_repository") {
+		const reconciled = await reconcileCreatingRepository(attempt);
+		return reconciled.status === "awaiting_installation"
+			? await refreshAttemptStatus(reconciled)
+			: reconciled;
+	}
+	if (attempt.status === "deploying") {
+		return await reconcileDeployingAttempt(attempt);
+	}
 	if (attempt.status !== "awaiting_installation" || !attempt.repositoryId) {
 		return attempt;
 	}
@@ -311,17 +477,10 @@ async function refreshAttemptStatus(
 			userId: { eq: attempt.userId },
 		},
 	});
-	if (!repository?.githubInstallationId) {
+	if (!repository) {
 		return attempt;
 	}
-
-	const installation = await db.query.githubInstallation.findFirst({
-		where: {
-			id: { eq: repository.githubInstallationId },
-			deleted: false,
-		},
-	});
-	if (!installation || installation.suspendedAt) {
+	if (!(await reconcileGitHubInstallation(attempt, repository))) {
 		return attempt;
 	}
 
@@ -509,6 +668,36 @@ deployButton.openapi(createAttemptRoute, async (c) => {
 		octokit.rest.users.getAuthenticated(),
 	]);
 	resolveSelectedProject(template.scan, body.ployConfigPath);
+	const activeAttempts = await db.query.deployButtonAttempt.findMany({
+		where: {
+			userId: { eq: user.id },
+			organizationId: { eq: body.organizationId },
+			sourceOwner: { eq: template.owner },
+			sourceRepository: { eq: template.repository },
+			targetOwner: { eq: authenticatedUser.data.login },
+			targetRepository: { eq: repositoryName },
+			expiresAt: { gt: new Date() },
+		},
+		orderBy: { createdAt: "desc" },
+	});
+	const activeAttempt = activeAttempts.find(
+		(candidate) =>
+			!["completed", "failed"].includes(candidate.status) &&
+			candidate.projectName === body.projectName.trim() &&
+			candidate.ployConfigPath === body.ployConfigPath &&
+			candidate.visibility ===
+				(body.visibility === "private"
+					? ProjectVisibility.PRIVATE
+					: ProjectVisibility.PUBLIC) &&
+			candidate.environmentKeys.length === environmentKeys.length &&
+			candidate.environmentKeys.every((key) => environmentKeys.includes(key)),
+	);
+	if (activeAttempt) {
+		const reconciled = await refreshAttemptStatus(activeAttempt);
+		if (reconciled.status !== "failed") {
+			return c.json(await serializeAttempt(reconciled), 201);
+		}
+	}
 
 	const [attempt] = await db
 		.insert(tables.deployButtonAttempt)
@@ -535,6 +724,7 @@ deployButton.openapi(createAttemptRoute, async (c) => {
 		})
 		.returning();
 
+	let generatedRepository: Parameters<typeof buildTargetRepositoryPayload>[0];
 	try {
 		const response = await octokit.request(
 			"POST /repos/{template_owner}/{template_repo}/generate",
@@ -550,31 +740,39 @@ deployButton.openapi(createAttemptRoute, async (c) => {
 				include_all_branches: false,
 			},
 		);
-		const targetRepository = await upsertRepositoryFromGitHub(
-			user.id,
-			buildTargetRepositoryPayload(response.data),
-		);
-		const [updatedAttempt] = await db
-			.update(tables.deployButtonAttempt)
-			.set({
-				repositoryId: targetRepository.id,
-				status: "awaiting_installation",
-			})
-			.where(eq(tables.deployButtonAttempt.id, attempt.id))
-			.returning();
-
-		return c.json(await serializeAttempt(updatedAttempt), 201);
+		generatedRepository = response.data;
 	} catch (error) {
-		await db
-			.update(tables.deployButtonAttempt)
-			.set({ status: "failed" })
-			.where(eq(tables.deployButtonAttempt.id, attempt.id));
 		if (getRequestStatus(error) === 422) {
+			await db
+				.update(tables.deployButtonAttempt)
+				.set({ status: "failed" })
+				.where(eq(tables.deployButtonAttempt.id, attempt.id));
 			throw new HTTPException(409, {
 				message: `GitHub repository ${authenticatedUser.data.login}/${repositoryName} already exists`,
 			});
 		}
-		throw error;
+		logger.warn("GitHub template generation result is unknown", {
+			attemptId: attempt.id,
+			status: getRequestStatus(error),
+		});
+		return c.json(await serializeAttempt(attempt), 201);
+	}
+
+	try {
+		const updatedAttempt = await persistTargetRepository(
+			attempt,
+			generatedRepository,
+		);
+		return c.json(
+			await serializeAttempt(await refreshAttemptStatus(updatedAttempt)),
+			201,
+		);
+	} catch (error) {
+		logger.error("Generated GitHub repository could not be persisted", {
+			attemptId: attempt.id,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(await serializeAttempt(attempt), 201);
 	}
 });
 
@@ -682,6 +880,7 @@ deployButton.openapi(finalizeAttemptRoute, async (c) => {
 		});
 	}
 
+	let projectWasCreated = false;
 	try {
 		const organization = await assertOrganizationAccess(
 			user.id,
@@ -739,6 +938,7 @@ deployButton.openapi(finalizeAttemptRoute, async (c) => {
 				value: variablesByKey.get(key)!,
 			})),
 		});
+		projectWasCreated = true;
 		const [completed] = await db
 			.update(tables.deployButtonAttempt)
 			.set({
@@ -750,10 +950,12 @@ deployButton.openapi(finalizeAttemptRoute, async (c) => {
 			.returning();
 		return c.json(await serializeAttempt(completed), 201);
 	} catch (error) {
-		await db
-			.update(tables.deployButtonAttempt)
-			.set({ status: "ready" })
-			.where(eq(tables.deployButtonAttempt.id, attempt.id));
+		if (!projectWasCreated) {
+			await db
+				.update(tables.deployButtonAttempt)
+				.set({ status: "ready" })
+				.where(eq(tables.deployButtonAttempt.id, attempt.id));
+		}
 		throw error;
 	}
 });

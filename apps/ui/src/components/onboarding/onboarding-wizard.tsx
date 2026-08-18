@@ -35,7 +35,7 @@ const getSteps = () => [
 	},
 ];
 
-export function OnboardingWizard() {
+export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 	const [activeStep, setActiveStep] = useState(0);
 	const router = useRouter();
 	const { capture } = useAnalytics();
@@ -78,7 +78,7 @@ export function OnboardingWizard() {
 			const queryKey = api.queryOptions("get", "/user/me").queryKey;
 			await queryClient.invalidateQueries({ queryKey });
 			await queryClient.refetchQueries({ queryKey });
-			router.push("/dashboard");
+			router.push(callbackUrl);
 			return;
 		}
 		setActiveStep(step);
