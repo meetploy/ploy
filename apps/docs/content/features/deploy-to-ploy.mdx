@@ -75,13 +75,7 @@ The configuration screen shows the source template and every setting the user ca
 	alt="Deploy to Ploy configuration screen for a Next.js template"
 />
 
-After the repository is connected, secret values are entered directly in Ploy. They are not copied into the repository or included in the deployment URL.
-
-<ThemedImage
-	lightSrc="/guides/deploy-to-ploy/secrets.png"
-	darkSrc="/guides/deploy-to-ploy/secrets-dark.png"
-	alt="Deploy to Ploy environment variable screen before the first deployment"
-/>
+When a template declares optional environment variables in the deploy link, their values are entered directly in Ploy after the repository is connected. They are not copied into the repository or included in the deployment URL. Templates that do not declare variables skip this step.
 
 Deployment attempts expire after 24 hours. If an attempt expires, the user can open the original button again to start over.
 
