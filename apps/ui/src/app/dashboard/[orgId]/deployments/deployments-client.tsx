@@ -12,6 +12,7 @@ import { useCallback, useState } from "react";
 
 import { DeploymentCard } from "@/components/deployment";
 import { useApi } from "@/lib/fetch-client";
+import { isDeploymentInProgress } from "@/lib/status-utils";
 
 import { GlassContainer } from "@meetploy/storybook";
 
@@ -89,7 +90,12 @@ export function OrgDeploymentsClient({
 		{
 			enabled: !!orgId,
 			refetchOnMount: true,
-			refetchInterval: 5000,
+			refetchInterval: (query) =>
+				query.state.data?.deployments.some((deployment) =>
+					isDeploymentInProgress(deployment.status),
+				)
+					? 5000
+					: false,
 			initialData: isDefaultDeploymentsQuery
 				? (initialDeploymentsData ?? undefined)
 				: undefined,
