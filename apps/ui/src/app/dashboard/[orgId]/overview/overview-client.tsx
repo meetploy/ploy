@@ -27,6 +27,7 @@ import { NewProjectDialog } from "@/components/dashboard/new-project-dialog";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
+import { isDeploymentInProgress } from "@/lib/status-utils";
 
 import {
 	Button,
@@ -153,7 +154,14 @@ export function OrganizationOverview({
 			initialData: isDefaultProjectsQuery
 				? (initialProjectsData ?? undefined)
 				: undefined,
-			refetchInterval: 5000,
+			refetchInterval: (query) =>
+				query.state.data?.projects.some(
+					(project) =>
+						project.latestDeployment &&
+						isDeploymentInProgress(project.latestDeployment.status),
+				)
+					? 5000
+					: false,
 		},
 	);
 

@@ -1,6 +1,7 @@
 import { DashboardLayoutClient } from "@/components/dashboard/dashboard-layout-client";
 import { UserProvider } from "@/components/providers/user-provider";
 import { SidebarProvider } from "@/components/ui/sidebar";
+import { getUser } from "@/lib/getUser";
 import { fetchServerData } from "@/lib/server-api";
 
 import type { User } from "@/lib/types";
@@ -16,30 +17,19 @@ interface OrgLayoutProps {
 export default async function OrgLayout({ children, params }: OrgLayoutProps) {
 	const { orgId } = await params;
 
-	const initialUserData = await fetchServerData<
-		{ user: User } | undefined | null
-	>("GET", "/user/me");
-
-	const initialOrganizationsData = await fetchServerData("GET", "/orgs");
-
-	let initialProjectsData = null;
-	if (orgId) {
-		try {
-			initialProjectsData = await fetchServerData(
-				"GET",
-				"/orgs/{id}/projects",
-				{
-					params: {
-						path: {
-							id: orgId,
-						},
+	const [user, initialOrganizationsData, initialProjectsData] =
+		await Promise.all([
+			getUser(),
+			fetchServerData("GET", "/orgs"),
+			fetchServerData("GET", "/orgs/{id}/projects", {
+				params: {
+					path: {
+						id: orgId,
 					},
 				},
-			);
-		} catch (error) {
-			console.warn("Failed to fetch projects for organization:", orgId, error);
-		}
-	}
+			}),
+		]);
+	const initialUserData: { user: User } | null = user ? { user } : null;
 
 	return (
 		<UserProvider initialUserData={initialUserData}>

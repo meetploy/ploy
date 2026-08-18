@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import createFetchClient from "openapi-fetch";
+import { cache } from "react";
 
 import { getConfig } from "./config-server";
 
@@ -50,16 +51,19 @@ type PatchPaths = {
 }[keyof paths];
 
 // Generic server-side data fetcher with proper typing
-export async function fetchServerData<T>(
+async function executeServerRequest<T>(
 	method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH",
 	path: keyof paths,
-	options?: any,
+	serializedOptions: string,
 ): Promise<T | null> {
 	try {
 		const client = await createServerApiClient();
 
 		let response: { data?: T; error?: any };
-		const requestOptions = options || {};
+		// The generated client exposes a different options type for every path.
+		// This dispatcher validates options at its typed call sites, then restores
+		// them here after serializing the cache key.
+		const requestOptions: any = JSON.parse(serializedOptions);
 
 		switch (method) {
 			case "GET":
@@ -92,4 +96,22 @@ export async function fetchServerData<T>(
 		console.error(`Server API error for ${method} ${path}:`, error);
 		return null;
 	}
+}
+
+const fetchCachedServerData = cache(async function fetchCachedServerData<T>(
+	path: keyof paths,
+	serializedOptions: string,
+): Promise<T | null> {
+	return await executeServerRequest<T>("GET", path, serializedOptions);
+});
+
+export function fetchServerData<T>(
+	method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH",
+	path: keyof paths,
+	options?: unknown,
+): Promise<T | null> {
+	const serializedOptions = JSON.stringify(options ?? {});
+	return method === "GET"
+		? fetchCachedServerData<T>(path, serializedOptions)
+		: executeServerRequest<T>(method, path, serializedOptions);
 }

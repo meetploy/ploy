@@ -7,6 +7,7 @@ import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 import {
 	db,
 	eq,
+	sql,
 	CronExecutionStatus,
 	MessageStatus,
 	OrganizationPlan,
@@ -20,6 +21,7 @@ import {
 import { triggerCronBinding } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
+import type { DeploymentStatus } from "@meetploy/db";
 
 export const organization = new OpenAPIHono<ServerTypes>();
 
@@ -321,56 +323,70 @@ organization.openapi(getProjects, async (c) => {
 		? visibleProjects.slice(offset, offset + limit)
 		: visibleProjects;
 
-	const projectsWithDeployments = await Promise.all(
-		pageProjects.map(async (project) => {
-			if (!project.repositoryId || !project.repository) {
-				return project;
-			}
+	interface LatestDeploymentRow {
+		id: string;
+		projectId: string;
+		status: DeploymentStatus;
+		url: string;
+		createdAt: Date;
+	}
 
-			const deploymentColumns = {
-				id: true,
-				status: true,
-				url: true,
-				createdAt: true,
-			} as const;
-
-			// Show the most recent production deployment regardless of status, so
-			// a failed or in-progress deploy is not masked by an older successful
-			// one (project.latestDeploymentId only tracks successful deploys).
-			const latestDeployment =
-				(await db.query.deployment.findFirst({
-					where: {
-						projectId: { eq: project.id },
-						branch: { eq: project.repository.defaultBranch },
-					},
-					orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-					columns: deploymentColumns,
-				})) ?? null;
-
-			const defaultBranchCustomDomain = await db.query.customDomain.findFirst({
-				where: {
-					projectId: {
-						eq: project.id,
-					},
-					branch: {
-						eq: project.repository.defaultBranch,
-					},
-					verified: {
-						eq: true,
-					},
-				},
-				columns: {
-					domain: true,
-				},
-			});
-
-			return {
-				...project,
-				latestDeployment: latestDeployment || null,
-				defaultBranchCustomDomain: defaultBranchCustomDomain?.domain || null,
-			};
-		}),
+	const projectBranches = pageProjects.flatMap((project) =>
+		project.repository
+			? [{ projectId: project.id, branch: project.repository.defaultBranch }]
+			: [],
 	);
+	const branchPairs = sql.join(
+		projectBranches.map(
+			({ projectId, branch }) => sql`(${projectId}, ${branch})`,
+		),
+		sql`, `,
+	);
+
+	const [latestDeploymentResult, customDomains] = await Promise.all([
+		projectBranches.length === 0
+			? Promise.resolve({ rows: [] })
+			: db.execute(sql`
+				select distinct on (project_id)
+					id,
+					project_id as "projectId",
+					status,
+					url,
+					created_at as "createdAt"
+				from deployment
+				where (project_id, branch) in (${branchPairs})
+				order by project_id, created_at desc
+			`),
+		projectBranches.length === 0
+			? Promise.resolve([])
+			: db.query.customDomain.findMany({
+					where: {
+						verified: true,
+						OR: projectBranches.map(({ projectId, branch }) => ({
+							projectId,
+							branch,
+						})),
+					},
+					columns: {
+						projectId: true,
+						domain: true,
+					},
+				}),
+	]);
+
+	const latestDeploymentByProject = new Map(
+		(latestDeploymentResult.rows as unknown as LatestDeploymentRow[]).map(
+			(deployment) => [deployment.projectId, deployment],
+		),
+	);
+	const customDomainByProject = new Map(
+		customDomains.map((domain) => [domain.projectId, domain.domain]),
+	);
+	const projectsWithDeployments = pageProjects.map((project) => ({
+		...project,
+		latestDeployment: latestDeploymentByProject.get(project.id) ?? null,
+		defaultBranchCustomDomain: customDomainByProject.get(project.id) ?? null,
+	}));
 
 	return c.json({
 		projects: projectsWithDeployments,

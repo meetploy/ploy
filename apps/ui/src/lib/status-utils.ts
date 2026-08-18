@@ -5,6 +5,10 @@ export interface StatusDisplay {
 	icon: string;
 }
 
+export function isDeploymentInProgress(status: string): boolean {
+	return ["pending", "syncing", "building", "uploading"].includes(status);
+}
+
 export function getStatusDisplay(
 	status: string,
 	options?: { separateColors?: boolean },
