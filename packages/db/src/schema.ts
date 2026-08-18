@@ -873,6 +873,9 @@ export const liveLog = pgTable(
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
 		index("live_log_billed_at_idx").on(table.billedAt),
+		index("live_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("live_log_kind_idx").on(table.kind),
 		index("live_log_trace_id_idx").on(table.traceId),
 	],
@@ -923,6 +926,9 @@ export const requestLog = pgTable(
 		index("request_log_created_at_idx").on(table.createdAt),
 		index("request_log_processed_at_idx").on(table.processedAt),
 		index("request_log_billed_at_idx").on(table.billedAt),
+		index("request_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("request_log_timestamp_deployment_idx").on(
 			table.timestamp,
 			table.deploymentId,
@@ -955,6 +961,9 @@ export const internalUsageLog = pgTable(
 		index("internal_usage_log_organization_id_idx").on(table.organizationId),
 		index("internal_usage_log_processed_at_idx").on(table.processedAt),
 		index("internal_usage_log_billed_at_idx").on(table.billedAt),
+		index("internal_usage_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("internal_usage_log_kind_idx").on(table.kind),
 	],
 );
@@ -1191,6 +1200,9 @@ export const dbUsageLog = pgTable(
 		index("db_usage_log_database_id_idx").on(table.databaseId),
 		index("db_usage_log_processed_at_idx").on(table.processedAt),
 		index("db_usage_log_billed_at_idx").on(table.billedAt),
+		index("db_usage_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("db_usage_log_insights_processed_at_idx").on(
 			table.insightsProcessedAt,
 		),

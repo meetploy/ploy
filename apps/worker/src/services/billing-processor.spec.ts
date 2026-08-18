@@ -29,6 +29,15 @@ async function insertRequestLog(
 	});
 }
 
+async function insertLiveLog(id: string, deploymentId: string): Promise<void> {
+	await db.insert(tables.liveLog).values({
+		id,
+		deploymentId,
+		requestUrl: "https://example.test/",
+		message: { message: "test" },
+	});
+}
+
 async function credits(organizationId: string): Promise<Decimal> {
 	const org = await db.query.organization.findFirst({
 		where: { id: { eq: organizationId } },
@@ -119,6 +128,19 @@ describe("log billing", () => {
 		expect(stats.organizationsUpdated).toBe(2);
 		expect((await credits(ORG_A)).lessThan(beforeA)).toBe(true);
 		expect((await credits(ORG_B)).lessThan(beforeB)).toBe(true);
+	});
+
+	test("bills request and live logs in the same batch", async () => {
+		await insertRequestLog("bill-request", DEPLOYMENT_A, 100);
+		await insertLiveLog("bill-live", DEPLOYMENT_A);
+
+		const before = await credits(ORG_A);
+		const stats = await processLogBillingBatch(1000);
+
+		expect(stats.requestLogsProcessed).toBe(1);
+		expect(stats.liveLogsProcessed).toBe(1);
+		expect(stats.organizationsUpdated).toBe(1);
+		expect((await credits(ORG_A)).lessThan(before)).toBe(true);
 	});
 
 	test("marks rows billed", async () => {

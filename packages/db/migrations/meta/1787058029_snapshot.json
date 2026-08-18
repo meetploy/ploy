@@ -1,5 +1,5 @@
 {
-  "id": "10c2fd44-588f-45f3-8533-3b2346683242",
+  "id": "fab70d21-2292-4478-8dda-73d12fb489a0",
   "prevId": "46e311d1-5638-4b3e-af0b-6aca1aa032d1",
   "version": "7",
   "dialect": "postgresql",
@@ -1151,6 +1151,22 @@
           "method": "btree",
           "with": {}
         },
+        "db_usage_log_unbilled_created_at_idx": {
+          "name": "db_usage_log_unbilled_created_at_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"db_usage_log\".\"billed_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "db_usage_log_insights_processed_at_idx": {
           "name": "db_usage_log_insights_processed_at_idx",
           "columns": [
@@ -1183,266 +1199,6 @@
         }
       },
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.deploy_button_attempt": {
-      "name": "deploy_button_attempt",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text COLLATE \"C\"",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text COLLATE \"C\"",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text COLLATE \"C\"",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "repository_id": {
-          "name": "repository_id",
-          "type": "text COLLATE \"C\"",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "text COLLATE \"C\"",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deployment_id": {
-          "name": "deployment_id",
-          "type": "text COLLATE \"C\"",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "source_owner": {
-          "name": "source_owner",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source_repository": {
-          "name": "source_repository",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source_ref": {
-          "name": "source_ref",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ploy_config_path": {
-          "name": "ploy_config_path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "target_owner": {
-          "name": "target_owner",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "target_account_id": {
-          "name": "target_account_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "target_repository": {
-          "name": "target_repository",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "project_name": {
-          "name": "project_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "visibility": {
-          "name": "visibility",
-          "type": "project_visibility",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "environment_keys": {
-          "name": "environment_keys",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "environment_description": {
-          "name": "environment_description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "environment_link": {
-          "name": "environment_link",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "deploy_button_attempt_user_id_idx": {
-          "name": "deploy_button_attempt_user_id_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "deploy_button_attempt_repository_id_idx": {
-          "name": "deploy_button_attempt_repository_id_idx",
-          "columns": [
-            {
-              "expression": "repository_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "deploy_button_attempt_expires_at_idx": {
-          "name": "deploy_button_attempt_expires_at_idx",
-          "columns": [
-            {
-              "expression": "expires_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "deploy_button_attempt_user_id_user_id_fk": {
-          "name": "deploy_button_attempt_user_id_user_id_fk",
-          "tableFrom": "deploy_button_attempt",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "deploy_button_attempt_organization_id_organization_id_fk": {
-          "name": "deploy_button_attempt_organization_id_organization_id_fk",
-          "tableFrom": "deploy_button_attempt",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "deploy_button_attempt_repository_id_repository_id_fk": {
-          "name": "deploy_button_attempt_repository_id_repository_id_fk",
-          "tableFrom": "deploy_button_attempt",
-          "tableTo": "repository",
-          "columnsFrom": [
-            "repository_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "deploy_button_attempt_project_id_project_id_fk": {
-          "name": "deploy_button_attempt_project_id_project_id_fk",
-          "tableFrom": "deploy_button_attempt",
-          "tableTo": "project",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "deploy_button_attempt_deployment_id_deployment_id_fk": {
-          "name": "deploy_button_attempt_deployment_id_deployment_id_fk",
-          "tableFrom": "deploy_button_attempt",
-          "tableTo": "deployment",
-          "columnsFrom": [
-            "deployment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -2787,6 +2543,22 @@
           "method": "btree",
           "with": {}
         },
+        "internal_usage_log_unbilled_created_at_idx": {
+          "name": "internal_usage_log_unbilled_created_at_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"internal_usage_log\".\"billed_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "internal_usage_log_kind_idx": {
           "name": "internal_usage_log_kind_idx",
           "columns": [
@@ -3149,6 +2921,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "live_log_unbilled_created_at_idx": {
+          "name": "live_log_unbilled_created_at_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"live_log\".\"billed_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -7010,6 +6798,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "request_log_unbilled_created_at_idx": {
+          "name": "request_log_unbilled_created_at_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"request_log\".\"billed_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}

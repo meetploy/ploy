@@ -13,6 +13,10 @@ import type { paths } from "@/lib/api/v1.js";
 
 type ListProjectsResponse =
 	paths["/orgs/{id}/projects"]["get"]["responses"]["200"]["content"]["application/json"];
+type ListRepositoriesResponse =
+	paths["/github/repositories"]["get"]["responses"]["200"]["content"]["application/json"];
+type CreateProjectResponse =
+	paths["/projects"]["post"]["responses"]["201"]["content"]["application/json"];
 type ProjectListItem = ListProjectsResponse["projects"][number] & {
 	organizationName?: string;
 };
@@ -38,6 +42,16 @@ export interface ProjectDeployOptions {
 	json?: boolean;
 }
 
+export interface ProjectCreateOptions {
+	org: string;
+	name?: string;
+	description?: string;
+	visibility?: "public" | "private";
+	kind: "static" | "dynamic";
+	ployConfig?: string;
+	json?: boolean;
+}
+
 export interface EnvSetOptions {
 	plaintext?: boolean;
 }
@@ -46,6 +60,42 @@ export function createProjectCommand(): Command {
 	const project = new Command("project")
 		.alias("projects")
 		.description("Manage projects via the Ploy API");
+
+	project
+		.command("create <repository>")
+		.description("Create a project from a GitHub repository (owner/name)")
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--name <name>", "Project name (default: repository name)")
+		.option("--description <text>", "Project description")
+		.addOption(
+			new Option("--visibility <visibility>", "Project visibility").choices([
+				"public",
+				"private",
+			]),
+		)
+		.addOption(
+			new Option("--kind <kind>", "Project kind")
+				.choices(["static", "dynamic"])
+				.default("dynamic"),
+		)
+		.option(
+			"--ploy-config <path>",
+			"Repo-relative path to ploy.yaml for monorepos",
+		)
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy api project create owner/repo --org org123",
+				"  ploy api project create owner/repo --org org123 --kind static",
+				"  ploy api project create owner/repo --org org123 --name web --json",
+			].join("\n"),
+		)
+		.action(async (repository: string, options: ProjectCreateOptions) => {
+			await createProject(repository, options);
+		});
 
 	project
 		.command("list")
@@ -130,6 +180,101 @@ export function createProjectCommand(): Command {
 		});
 
 	return project;
+}
+
+async function fetchRepository(
+	fullName: string,
+): Promise<ListRepositoriesResponse["repositories"][number]> {
+	const client = await getApiClient();
+	const { data, error, response } = await client.GET("/github/repositories", {
+		params: {
+			query: {
+				search: fullName,
+				per_page: "100",
+				source: "database",
+			},
+		},
+	});
+
+	if (error || !data) {
+		throw new ApiClientError(
+			error?.error ?? "Failed to list repositories",
+			response.status,
+		);
+	}
+
+	const repository = data.repositories.find(
+		(candidate) => candidate.full_name.toLowerCase() === fullName.toLowerCase(),
+	);
+	if (!repository) {
+		throw new ApiClientError(
+			`Repository '${fullName}' was not found. Make sure the Ploy GitHub App has access to it.`,
+			404,
+		);
+	}
+
+	return repository;
+}
+
+export async function createProject(
+	repositoryFullName: string,
+	options: ProjectCreateOptions,
+): Promise<void> {
+	try {
+		const repository = await fetchRepository(repositoryFullName);
+		const client = await getApiClient();
+		const { data, error, response } = (await client.POST("/projects", {
+			body: {
+				name: options.name ?? repository.name,
+				organizationId: options.org,
+				repositoryId: repository.id.toString(),
+				description:
+					options.description ?? repository.description ?? repository.full_name,
+				visibility:
+					options.visibility ?? (repository.private ? "private" : "public"),
+				kind: options.kind,
+				...(options.ployConfig ? { ployConfigPath: options.ployConfig } : {}),
+			},
+		})) as {
+			data?: CreateProjectResponse;
+			error?: { message?: string };
+			response: Response;
+		};
+
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message ?? "Failed to create project",
+				response.status,
+			);
+		}
+
+		if (options.json) {
+			console.log(JSON.stringify(data.project, null, 2));
+			return;
+		}
+
+		console.log("");
+		console.log("Project created");
+		console.log("");
+		console.log(`  Project ID:   ${data.project.id}`);
+		console.log(`  Name:         ${data.project.name}`);
+		console.log(`  Repository:   ${repository.full_name}`);
+		console.log(`  Kind:         ${data.project.kind}`);
+		console.log(`  URL:          ${data.project.deploymentUrl}`);
+		console.log("");
+	} catch (error) {
+		if (error instanceof ApiClientError) {
+			console.error(`Error: ${error.message}`);
+			if (error.status === 403) {
+				console.error(
+					"Check that you can create projects in this organization and access the repository.",
+				);
+			}
+		} else {
+			throw error;
+		}
+		process.exit(1);
+	}
 }
 
 async function fetchProjectsForOrg(

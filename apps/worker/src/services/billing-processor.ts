@@ -72,29 +72,65 @@ export async function processLogBillingBatch(
 			where: {
 				billedAt: { isNull: true },
 			},
-			columns: { id: true, cpuTime: true },
-			with: {
-				deployment: {
-					columns: { id: true },
-					with: {
-						project: {
-							columns: { organizationId: true },
-						},
-					},
-				},
-			},
+			columns: { id: true, cpuTime: true, deploymentId: true },
 			orderBy: { createdAt: "asc" },
 			limit: batchSize,
 		});
 
+		const liveLogs = await tx.query.liveLog.findMany({
+			where: {
+				billedAt: { isNull: true },
+			},
+			columns: { id: true, price: true, deploymentId: true },
+			orderBy: { createdAt: "asc" },
+			limit: batchSize,
+		});
+
+		const deploymentIds = [
+			...new Set([
+				...requestLogs.map((log) => log.deploymentId),
+				...liveLogs.map((log) => log.deploymentId),
+			]),
+		];
+		const deployments =
+			deploymentIds.length > 0
+				? await tx.query.deployment.findMany({
+						where: { id: { in: deploymentIds } },
+						columns: { id: true },
+						with: {
+							project: {
+								columns: { organizationId: true },
+							},
+						},
+					})
+				: [];
+		const organizationByDeployment = new Map(
+			deployments.flatMap((deployment) =>
+				deployment.project
+					? [[deployment.id, deployment.project.organizationId] as const]
+					: [],
+			),
+		);
+
 		for (const log of requestLogs) {
-			const organizationId = log.deployment?.project?.organizationId;
+			const organizationId = organizationByDeployment.get(log.deploymentId);
 
 			// Orphaned rows — the deployment or project is gone — are still marked
 			// billed. Leaving them would make them permanently unbillable *and* have
 			// them rescanned by every subsequent run.
 			if (organizationId) {
 				addCost(organizationId, calculateRequestLogCost(log.cpuTime ?? 0));
+			}
+		}
+
+		for (const log of liveLogs) {
+			const organizationId = organizationByDeployment.get(log.deploymentId);
+
+			if (organizationId) {
+				const cost = log.price
+					? calculateLiveLogCost().plus(new Decimal(log.price))
+					: calculateLiveLogCost();
+				addCost(organizationId, cost);
 			}
 		}
 
@@ -108,36 +144,6 @@ export async function processLogBillingBatch(
 						requestLogs.map((log) => log.id),
 					),
 				);
-		}
-
-		const liveLogs = await tx.query.liveLog.findMany({
-			where: {
-				billedAt: { isNull: true },
-			},
-			columns: { id: true, price: true },
-			with: {
-				deployment: {
-					columns: { id: true },
-					with: {
-						project: {
-							columns: { organizationId: true },
-						},
-					},
-				},
-			},
-			orderBy: { createdAt: "asc" },
-			limit: batchSize,
-		});
-
-		for (const log of liveLogs) {
-			const organizationId = log.deployment?.project?.organizationId;
-
-			if (organizationId) {
-				const cost = log.price
-					? calculateLiveLogCost().plus(new Decimal(log.price))
-					: calculateLiveLogCost();
-				addCost(organizationId, cost);
-			}
 		}
 
 		if (liveLogs.length > 0) {
