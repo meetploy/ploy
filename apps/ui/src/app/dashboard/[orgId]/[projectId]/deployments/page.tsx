@@ -17,6 +17,7 @@ import { GitHubConnectionAlerts } from "@/components/github/github-connection-al
 import { useAnalytics } from "@/lib/analytics";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
+import { isDeploymentInProgress } from "@/lib/status-utils";
 
 import {
 	AlertDialog,
@@ -71,7 +72,6 @@ export default function DeploymentsPage() {
 		},
 		{
 			refetchOnMount: true,
-			refetchInterval: 5000,
 		},
 	);
 
@@ -93,7 +93,12 @@ export default function DeploymentsPage() {
 		{
 			enabled: !!projectId,
 			refetchOnMount: true,
-			refetchInterval: 5000,
+			refetchInterval: (query) =>
+				query.state.data?.deployments.some((deployment) =>
+					isDeploymentInProgress(deployment.status),
+				)
+					? 5000
+					: false,
 		},
 	);
 

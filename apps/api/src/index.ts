@@ -17,6 +17,7 @@ import { HealthChecker } from "@meetploy/shared";
 
 import { redisClient } from "./auth/config.js";
 import { authHandler } from "./auth/handler.js";
+import { requestPerformanceMiddleware } from "./middleware/performance.js";
 import { tracingMiddleware } from "./middleware/tracing.js";
 import { aiRoutes } from "./routes/ai.js";
 import { beacon } from "./routes/beacon.js";
@@ -53,6 +54,7 @@ const requestLifecycleMiddleware = createRequestLifecycleMiddleware({
 // Add tracing middleware first so instrumentation stays active for downstream handlers
 app.use("*", tracingMiddleware);
 app.use("*", requestLifecycleMiddleware);
+app.use("*", requestPerformanceMiddleware);
 app.use("*", honoRequestLogger);
 
 app.use(
@@ -66,7 +68,7 @@ app.use(
 		],
 		allowHeaders: ["Content-Type", "Authorization", "Cache-Control"],
 		allowMethods: ["POST", "GET", "OPTIONS", "PUT", "PATCH", "DELETE"],
-		exposeHeaders: ["Content-Length"],
+		exposeHeaders: ["Content-Length", "Server-Timing"],
 		maxAge: 600,
 		credentials: true,
 	}),
