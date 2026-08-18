@@ -1,4 +1,8 @@
+import { gzipSync } from "node:zlib";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { encodeModulePack, MODULE_PACK_OBJECT_NAME } from "@meetploy/shared";
 
 import { isWorkerModuleKey, loadModulesFromFiles } from "./load.js";
 
@@ -80,6 +84,102 @@ describe("isWorkerModuleKey", () => {
 });
 
 describe("loadModulesFromFiles", () => {
+	it("loads a compressed module pack with one storage request", async () => {
+		const prefix = "sites/project/deployment/";
+		const packedContent = encodeModulePack({
+			entrypoint: "server/index.js",
+			handlers: "handlers.js",
+			modules: [
+				{
+					path: "server/index.js",
+					type: "js",
+					content: new TextEncoder().encode("export default {};"),
+				},
+				{
+					path: "server/chunk.cjs",
+					type: "cjs",
+					content: new TextEncoder().encode("module.exports = {};"),
+				},
+				{
+					path: "handlers.js",
+					type: "js",
+					content: new TextEncoder().encode("export const queue = {};"),
+				},
+				{
+					path: "server/module.wasm",
+					type: "data",
+					content: new Uint8Array([0, 97, 115, 109]),
+				},
+			],
+		});
+		s3Mocks.getObjectResponse.mockResolvedValue(
+			new Response(new Uint8Array(gzipSync(packedContent))),
+		);
+
+		const result = await loadModulesFromFiles(
+			prefix,
+			{
+				S3_BUCKET: "ploy",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "access-key",
+				S3_SECRET_ACCESS_KEY: "secret-key",
+			},
+			{ version: 1, modulePack: MODULE_PACK_OBJECT_NAME },
+		);
+
+		expect(s3Mocks.getObjectResponse).toHaveBeenCalledOnce();
+		expect(s3Mocks.getObjectResponse).toHaveBeenCalledWith(
+			`${prefix}${MODULE_PACK_OBJECT_NAME}`,
+		);
+		expect(s3Mocks.getObject).not.toHaveBeenCalled();
+		expect(s3Mocks.listObjects).not.toHaveBeenCalled();
+		expect(result.entrypointKey).toBe(`${prefix}server/index.js`);
+		expect(result.hasHandlers).toBe(true);
+		expect(result.modules[`${prefix}server/index.js`]).toEqual({
+			js: "export default {};",
+		});
+		expect(result.modules[`${prefix}server/chunk.cjs`]).toEqual({
+			cjs: "module.exports = {};",
+		});
+		expect(
+			Array.from(
+				new Uint8Array(result.modules[`${prefix}server/module.wasm`].data!),
+			),
+		).toEqual([0, 97, 115, 109]);
+		expect(result.modules[`${prefix}server/module.wasm?module`]).toEqual(
+			result.modules[`${prefix}server/module.wasm`],
+		);
+	});
+
+	it("falls back to individual objects when the module pack is missing", async () => {
+		const prefix = "sites/project/deployment/";
+		s3Mocks.getObjectResponse.mockResolvedValue(null);
+		s3Mocks.getObject.mockImplementation(async (key: string) => {
+			if (key === `${prefix}worker.js`) {
+				return "export default {};";
+			}
+			return null;
+		});
+		s3Mocks.listObjects.mockResolvedValue([]);
+
+		const result = await loadModulesFromFiles(
+			prefix,
+			{
+				S3_BUCKET: "ploy",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "access-key",
+				S3_SECRET_ACCESS_KEY: "secret-key",
+			},
+			{ version: 1, modulePack: MODULE_PACK_OBJECT_NAME },
+		);
+
+		expect(result.entrypointKey).toBe(`${prefix}worker.js`);
+		expect(result.modules).toEqual({
+			[`${prefix}worker.js`]: { js: "export default {};" },
+		});
+		expect(s3Mocks.listObjects).toHaveBeenCalledOnce();
+	});
+
 	it("downloads worker modules with bounded concurrency", async () => {
 		const prefix = "sites/project/deployment/";
 		const chunkKeys = Array.from(

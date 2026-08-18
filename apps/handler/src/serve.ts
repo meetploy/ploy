@@ -2354,7 +2354,7 @@ export default {
 
 			const worker = env.loader.get(id, async () => {
 				const { modules, hasHandlers, entrypointKey } =
-					await loadModulesFromFiles(fsDir, env);
+					await loadModulesFromFiles(fsDir, env, dynamicBuildManifest);
 
 				const workerKey = entrypointKey;
 

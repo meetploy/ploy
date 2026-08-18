@@ -2,6 +2,12 @@ import { S3mini } from "@steebchen/s3mini";
 
 import { formatError } from "@/error.js";
 
+import {
+	decodeModulePack,
+	isWorkerJavaScriptModulePath,
+	MODULE_PACK_OBJECT_NAME,
+} from "@meetploy/shared";
+
 const MODULE_DOWNLOAD_CONCURRENCY = 8;
 
 export const MIME_TYPES: Record<string, string> = {
@@ -111,6 +117,7 @@ export interface LoadModulesResult {
 export interface BuildManifest {
 	version: number;
 	mainModule?: string;
+	modulePack?: string;
 	assets?: {
 		binding?: string;
 		notFoundHandling?: "none" | "404-page" | "single-page-application";
@@ -124,45 +131,6 @@ interface WorkerModuleKeyOptions {
 	workerKey: string;
 	handlersKey: string;
 	mainModule?: string;
-}
-
-function normalizeManifestModulePath(modulePath?: string): string | null {
-	if (!modulePath) {
-		return null;
-	}
-
-	const normalizedPath = modulePath.replace(/^\.\//, "");
-	return normalizedPath.length > 0 ? normalizedPath : null;
-}
-
-function getWorkerChunkDirectoryPrefix(
-	prefix: string,
-	mainModule?: string,
-): string | null {
-	const normalizedMainModule = normalizeManifestModulePath(mainModule);
-	if (!normalizedMainModule) {
-		return null;
-	}
-
-	const lastSlashIndex = normalizedMainModule.lastIndexOf("/");
-	if (lastSlashIndex < 0) {
-		return null;
-	}
-
-	return `${prefix}${normalizedMainModule.slice(0, lastSlashIndex + 1)}`;
-}
-
-function isStaticAssetKey(prefix: string, key: string): boolean {
-	return key.startsWith(`${prefix}assets/`);
-}
-
-function isRootMainModule(mainModule?: string): boolean {
-	const normalizedMainModule = normalizeManifestModulePath(mainModule);
-	if (!normalizedMainModule) {
-		return false;
-	}
-
-	return !normalizedMainModule.includes("/");
 }
 
 async function runWithConcurrency<T>(
@@ -193,33 +161,20 @@ export function isWorkerModuleKey({
 	handlersKey,
 	mainModule,
 }: WorkerModuleKeyOptions): boolean {
-	const isJavaScriptModule =
-		(key.endsWith(".js") || key.endsWith(".mjs") || key.endsWith(".cjs")) &&
-		!key.endsWith(".js.map");
-	if (!isJavaScriptModule) {
-		return false;
-	}
-
-	if (key === workerKey || key === handlersKey) {
-		return false;
-	}
-
-	if (isStaticAssetKey(prefix, key) && !isRootMainModule(mainModule)) {
-		return false;
-	}
-
-	const workerChunkDirectoryPrefix = getWorkerChunkDirectoryPrefix(
-		prefix,
-		mainModule,
-	);
 	if (
-		workerChunkDirectoryPrefix &&
-		!key.startsWith(workerChunkDirectoryPrefix)
+		!key.startsWith(prefix) ||
+		!workerKey.startsWith(prefix) ||
+		!handlersKey.startsWith(prefix)
 	) {
 		return false;
 	}
 
-	return true;
+	return isWorkerJavaScriptModulePath({
+		path: key.slice(prefix.length),
+		entrypointPath: workerKey.slice(prefix.length),
+		handlersPath: handlersKey.slice(prefix.length),
+		mainModule,
+	});
 }
 
 async function loadBuildManifestFromS3(
@@ -269,15 +224,27 @@ async function loadModulesFromS3(
 	s3Service?: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
+	providedManifest?: BuildManifest | null,
 ): Promise<LoadModulesResult> {
+	const s3Client = createS3Client(s3Config, s3Service);
+
+	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
+	const manifest =
+		providedManifest === undefined
+			? await loadBuildManifestFromS3(s3Client, prefix)
+			: providedManifest;
+
+	if (manifest?.modulePack === MODULE_PACK_OBJECT_NAME) {
+		const packedModules = await loadModulePackFromS3(s3Client, prefix);
+		if (packedModules) {
+			return packedModules;
+		}
+	}
+
 	const modules: Record<
 		string,
 		{ js?: string; cjs?: string; data?: ArrayBuffer }
 	> = {};
-	const s3Client = createS3Client(s3Config, s3Service);
-
-	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
-	const manifest = await loadBuildManifestFromS3(s3Client, prefix);
 
 	// Load the bundled worker.js file directly, fallback to index.js for simple workers
 	let workerKey = manifest?.mainModule
@@ -426,9 +393,66 @@ async function loadModulesFromS3(
 	return { modules, hasHandlers, entrypointKey: workerKey };
 }
 
+async function decompressGzipResponse(response: Response): Promise<Uint8Array> {
+	if (!response.body) {
+		throw new Error("Module pack response has no body");
+	}
+
+	const decompressedStream = response.body.pipeThrough(
+		new DecompressionStream("gzip"),
+	);
+	return new Uint8Array(await new Response(decompressedStream).arrayBuffer());
+}
+
+async function loadModulePackFromS3(
+	s3Client: S3mini,
+	prefix: string,
+): Promise<LoadModulesResult | null> {
+	try {
+		const response = await s3Client.getObjectResponse(
+			`${prefix}${MODULE_PACK_OBJECT_NAME}`,
+		);
+		if (!response) {
+			return null;
+		}
+
+		const pack = decodeModulePack(await decompressGzipResponse(response));
+		const modules: LoadModulesResult["modules"] = {};
+		const decoder = new TextDecoder();
+
+		for (const module of pack.modules) {
+			const key = `${prefix}${module.path}`;
+			if (module.type === "data") {
+				const data = new Uint8Array(module.content).buffer;
+				modules[key] = { data };
+				if (module.path.endsWith(".wasm")) {
+					modules[`${key}?module`] = { data };
+				}
+			} else {
+				const source = decoder.decode(module.content);
+				modules[key] = module.type === "cjs" ? { cjs: source } : { js: source };
+			}
+		}
+
+		return {
+			modules,
+			hasHandlers: pack.handlers !== undefined,
+			entrypointKey: `${prefix}${pack.entrypoint}`,
+		};
+	} catch (error) {
+		const formattedError = formatError(error);
+		// eslint-disable-next-line no-console
+		console.warn(
+			`[loader] Failed to load module pack for prefix ${prefix}; falling back to individual objects: ${String(formattedError.message)}`,
+		);
+		return null;
+	}
+}
+
 export async function loadModulesFromFiles(
 	basePath: string,
 	env: S3EnvBindings,
+	manifest?: BuildManifest | null,
 ): Promise<LoadModulesResult> {
 	const s3Config = getS3Config(env);
 
@@ -436,5 +460,5 @@ export async function loadModulesFromFiles(
 		throw new Error("S3 configuration is required");
 	}
 
-	return await loadModulesFromS3(s3Config, basePath, env.s3);
+	return await loadModulesFromS3(s3Config, basePath, env.s3, manifest);
 }
