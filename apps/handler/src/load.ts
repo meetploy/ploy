@@ -2,6 +2,8 @@ import { S3mini } from "@steebchen/s3mini";
 
 import { formatError } from "@/error.js";
 
+const MODULE_DOWNLOAD_CONCURRENCY = 8;
+
 export const MIME_TYPES: Record<string, string> = {
 	".js": "application/javascript",
 	".mjs": "application/javascript",
@@ -163,6 +165,27 @@ function isRootMainModule(mainModule?: string): boolean {
 	return !normalizedMainModule.includes("/");
 }
 
+async function runWithConcurrency<T>(
+	items: T[],
+	concurrency: number,
+	task: (item: T) => Promise<void>,
+): Promise<void> {
+	let nextItemIndex = 0;
+
+	const workers = Array.from(
+		{ length: Math.min(concurrency, items.length) },
+		async () => {
+			while (nextItemIndex < items.length) {
+				const item = items[nextItemIndex];
+				nextItemIndex += 1;
+				await task(item);
+			}
+		},
+	);
+
+	await Promise.all(workers);
+}
+
 export function isWorkerModuleKey({
 	prefix,
 	key,
@@ -312,79 +335,84 @@ async function loadModulesFromS3(
 		const objects = await s3Client.listObjects("/", prefix);
 
 		if (objects) {
-			for (const obj of objects) {
-				if (!obj.Key) {
-					continue;
-				}
-
-				const isWorkerChunk = isWorkerModuleKey({
-					prefix,
-					key: obj.Key,
-					workerKey,
-					handlersKey,
-					mainModule: manifest?.mainModule,
-				});
-
-				if (isWorkerChunk) {
-					try {
-						const chunkContent = await s3Client.getObject(obj.Key);
-						if (chunkContent) {
-							modules[obj.Key] = obj.Key.endsWith(".cjs")
-								? { cjs: chunkContent }
-								: { js: chunkContent };
-						}
-					} catch (error) {
-						const formattedError = formatError(error);
-						// eslint-disable-next-line no-console
-						console.error(
-							`[loader] Failed to load JS chunk ${obj.Key}:`,
-							formattedError,
-						);
+			await runWithConcurrency(
+				objects,
+				MODULE_DOWNLOAD_CONCURRENCY,
+				async (obj) => {
+					if (!obj.Key) {
+						return;
 					}
-				}
+					const key = obj.Key;
 
-				// Match WASM files - must end with .wasm (not .wasm.map or other extensions)
-				// This includes both simple names (resvg.wasm) and hashed names (77d9f...-resvg.wasm)
-				if (obj.Key.endsWith(".wasm")) {
-					try {
-						const response = await s3Client.getObjectResponse(obj.Key);
-						if (response) {
-							const wasmContent = await response.arrayBuffer();
-							// Register the WASM module with 'data' property as ArrayBuffer
-							// workerd expects 'data' for binary modules, not 'wasm'
-							modules[obj.Key] = { data: wasmContent };
-							// Also register with ?module suffix for import compatibility
-							modules[`${obj.Key}?module`] = { data: wasmContent };
-						}
-					} catch (error) {
-						const formattedError = formatError(error);
-						// eslint-disable-next-line no-console
-						console.error(
-							`[loader] Failed to load WASM file ${obj.Key}:`,
-							formattedError,
-						);
-					}
-				}
+					const isWorkerChunk = isWorkerModuleKey({
+						prefix,
+						key,
+						workerKey,
+						handlersKey,
+						mainModule: manifest?.mainModule,
+					});
 
-				// Match .bin files (e.g. .ttf.bin font files used by @vercel/og's getFallbackFont)
-				// These are binary data modules imported by the worker at runtime
-				if (obj.Key.endsWith(".bin")) {
-					try {
-						const response = await s3Client.getObjectResponse(obj.Key);
-						if (response) {
-							const binContent = await response.arrayBuffer();
-							modules[obj.Key] = { data: binContent };
+					if (isWorkerChunk) {
+						try {
+							const chunkContent = await s3Client.getObject(key);
+							if (chunkContent) {
+								modules[key] = key.endsWith(".cjs")
+									? { cjs: chunkContent }
+									: { js: chunkContent };
+							}
+						} catch (error) {
+							const formattedError = formatError(error);
+							// eslint-disable-next-line no-console
+							console.error(
+								`[loader] Failed to load JS chunk ${key}:`,
+								formattedError,
+							);
 						}
-					} catch (error) {
-						const formattedError = formatError(error);
-						// eslint-disable-next-line no-console
-						console.error(
-							`[loader] Failed to load binary file ${obj.Key}:`,
-							formattedError,
-						);
 					}
-				}
-			}
+
+					// Match WASM files - must end with .wasm (not .wasm.map or other extensions)
+					// This includes both simple names (resvg.wasm) and hashed names (77d9f...-resvg.wasm)
+					if (key.endsWith(".wasm")) {
+						try {
+							const response = await s3Client.getObjectResponse(key);
+							if (response) {
+								const wasmContent = await response.arrayBuffer();
+								// Register the WASM module with 'data' property as ArrayBuffer
+								// workerd expects 'data' for binary modules, not 'wasm'
+								modules[key] = { data: wasmContent };
+								// Also register with ?module suffix for import compatibility
+								modules[`${key}?module`] = { data: wasmContent };
+							}
+						} catch (error) {
+							const formattedError = formatError(error);
+							// eslint-disable-next-line no-console
+							console.error(
+								`[loader] Failed to load WASM file ${key}:`,
+								formattedError,
+							);
+						}
+					}
+
+					// Match .bin files (e.g. .ttf.bin font files used by @vercel/og's getFallbackFont)
+					// These are binary data modules imported by the worker at runtime
+					if (key.endsWith(".bin")) {
+						try {
+							const response = await s3Client.getObjectResponse(key);
+							if (response) {
+								const binContent = await response.arrayBuffer();
+								modules[key] = { data: binContent };
+							}
+						} catch (error) {
+							const formattedError = formatError(error);
+							// eslint-disable-next-line no-console
+							console.error(
+								`[loader] Failed to load binary file ${key}:`,
+								formattedError,
+							);
+						}
+					}
+				},
+			);
 		}
 	} catch (error) {
 		const formattedError = formatError(error);
