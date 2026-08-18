@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	buildGitHubAppInstallUrl,
 	isDeploymentLeaseExpired,
+	isDefinitiveGitHubResponseError,
 	normalizeEnvironmentKeys,
 	parseEnvironmentKeys,
 	parseGitHubRepositoryUrl,
@@ -20,6 +21,16 @@ describe("deploy attempt leases", () => {
 		expect(
 			isDeploymentLeaseExpired(new Date("2026-08-18T11:55:00.001Z"), now),
 		).toBe(false);
+	});
+});
+
+describe("GitHub response errors", () => {
+	it("only treats HTTP client errors as definitive", () => {
+		expect(isDefinitiveGitHubResponseError(400)).toBe(true);
+		expect(isDefinitiveGitHubResponseError(422)).toBe(true);
+		expect(isDefinitiveGitHubResponseError(499)).toBe(true);
+		expect(isDefinitiveGitHubResponseError(500)).toBe(false);
+		expect(isDefinitiveGitHubResponseError(null)).toBe(false);
 	});
 });
 

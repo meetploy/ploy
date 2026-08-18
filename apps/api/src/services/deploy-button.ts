@@ -16,6 +16,12 @@ export function isDeploymentLeaseExpired(
 	return now.getTime() - updatedAt.getTime() >= DEPLOYMENT_LEASE_MS;
 }
 
+export function isDefinitiveGitHubResponseError(
+	status: number | null,
+): boolean {
+	return status !== null && status >= 400 && status < 500;
+}
+
 export function parseGitHubRepositoryUrl(
 	value: string,
 ): GitHubRepositoryReference {

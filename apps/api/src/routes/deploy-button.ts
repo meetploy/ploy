@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
 	buildGitHubAppInstallUrl,
 	isDeploymentLeaseExpired,
+	isDefinitiveGitHubResponseError,
 	normalizeEnvironmentKeys,
 	parseEnvironmentKeys,
 	parseGitHubRepositoryUrl,
@@ -433,7 +434,6 @@ async function reconcileDeployingAttempt(attempt: DeployButtonAttempt) {
 		attempt.ployConfigPath === "ploy.yaml" ? null : attempt.ployConfigPath;
 	const project = projects.find(
 		(candidate) =>
-			candidate.name === attempt.projectName &&
 			candidate.ployConfigPath === expectedConfigPath &&
 			candidate.description ===
 				`Deployed from ${attempt.sourceOwner}/${attempt.sourceRepository}`,
@@ -742,7 +742,8 @@ deployButton.openapi(createAttemptRoute, async (c) => {
 		);
 		generatedRepository = response.data;
 	} catch (error) {
-		if (getRequestStatus(error) === 422) {
+		const status = getRequestStatus(error);
+		if (status === 422) {
 			await db
 				.update(tables.deployButtonAttempt)
 				.set({ status: "failed" })
@@ -751,9 +752,29 @@ deployButton.openapi(createAttemptRoute, async (c) => {
 				message: `GitHub repository ${authenticatedUser.data.login}/${repositoryName} already exists`,
 			});
 		}
+		if (isDefinitiveGitHubResponseError(status)) {
+			await db
+				.update(tables.deployButtonAttempt)
+				.set({ status: "failed" })
+				.where(eq(tables.deployButtonAttempt.id, attempt.id));
+			if (status === 401) {
+				throw new HTTPException(401, {
+					message: "Reconnect GitHub and try creating the repository again",
+				});
+			}
+			if (status === 403) {
+				throw new HTTPException(403, {
+					message:
+						"GitHub did not allow this repository to be created. Check your GitHub permissions and try again.",
+				});
+			}
+			throw new HTTPException(400, {
+				message: "GitHub rejected the repository creation request",
+			});
+		}
 		logger.warn("GitHub template generation result is unknown", {
 			attemptId: attempt.id,
-			status: getRequestStatus(error),
+			status,
 		});
 		return c.json(await serializeAttempt(attempt), 201);
 	}
