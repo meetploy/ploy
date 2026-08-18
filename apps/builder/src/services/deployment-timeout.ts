@@ -4,4 +4,4 @@
 // second worker could start deploying the same project while the first one is
 // still building.
 export const DEPLOYMENT_TIMEOUT_MINUTES =
-	process.env.NODE_ENV === "production" ? 30 : 2;
+	process.env.NODE_ENV === "production" ? 60 : 2;
