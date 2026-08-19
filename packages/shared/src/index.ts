@@ -12,6 +12,7 @@ export * from "./fs-runtime.js";
 export * from "./github-auth.js";
 export * from "./health-check.js";
 export * from "./memory-cache.js";
+export * from "./module-pack.js";
 export * from "./org-role.js";
 export * from "./plan.js";
 export * from "./queue-runtime.js";
