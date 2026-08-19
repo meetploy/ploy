@@ -65,18 +65,21 @@ function formatErrorForStorage(error) {
 }`;
 
 // Queue runtime code bundled as a constant
-const QUEUE_RUNTIME_CODE = `
+export const QUEUE_RUNTIME_CODE = `
+var QUEUE_FETCH_TIMEOUT_MS = 10000;
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
+
 export function initializeQueue(service, endpoint) {
 	return {
 		async send(payload, options) {
-			const response = await service.fetch(endpoint + "send", {
+			const response = await fetchBoundService("broker", service, endpoint + "send", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					payload,
 					delaySeconds: options?.delaySeconds,
 				}),
-			});
+			}, QUEUE_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Queue send failed: " + errorText };
@@ -84,13 +87,13 @@ export function initializeQueue(service, endpoint) {
 			return await response.json();
 		},
 		async sendBatch(messages) {
-			const response = await service.fetch(endpoint + "batch-send", {
+			const response = await fetchBoundService("broker", service, endpoint + "batch-send", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					messages,
 				}),
-			});
+			}, QUEUE_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Queue batch send failed: " + errorText };
@@ -101,8 +104,12 @@ export function initializeQueue(service, endpoint) {
 }`;
 
 // Workflow runtime code bundled as a constant
-const WORKFLOW_RUNTIME_CODE = `
+export const WORKFLOW_RUNTIME_CODE = `
 import { runWithWorkflowLogContext } from "./context-runtime.js";
+
+var WORKFLOW_API_TIMEOUT_MS = 10000;
+var WORKFLOW_STEP_API_TIMEOUT_MS = 15000;
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 ${FORMAT_ERROR_JS}
 
@@ -124,14 +131,14 @@ export function initializeWorkflow(service, endpoint) {
 	return {
 		async trigger(input) {
 			const traceId = __extractTraceIdFromHeaders(__getPloyContext()?.request?.headers);
-			const response = await service.fetch(endpoint + "trigger", {
+			const response = await fetchBoundService("broker", service, endpoint + "trigger", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
 					...(traceId ? { "X-Trace-Id": traceId } : {}),
 				},
 				body: JSON.stringify({ input, traceId }),
-			});
+			}, WORKFLOW_API_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Workflow trigger failed: " + errorText };
@@ -139,11 +146,11 @@ export function initializeWorkflow(service, endpoint) {
 			return await response.json();
 		},
 		async getExecution(executionId) {
-			const response = await service.fetch(endpoint + "status", {
+			const response = await fetchBoundService("broker", service, endpoint + "status", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
-			});
+			}, WORKFLOW_API_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Workflow status failed: " + errorText);
@@ -152,11 +159,11 @@ export function initializeWorkflow(service, endpoint) {
 			return data.execution;
 		},
 		async cancel(executionId) {
-			const response = await service.fetch(endpoint + "cancel", {
+			const response = await fetchBoundService("broker", service, endpoint + "cancel", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
-			});
+			}, WORKFLOW_API_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Workflow cancel failed: " + errorText };
@@ -186,11 +193,11 @@ function createStepContext(executionId, service, endpoint, defaultRetries) {
 				attempt,
 				maxRetries,
 			});
-			const startResponse = await service.fetch(endpoint + "step/start", {
+			const startResponse = await fetchBoundService("broker", service, endpoint + "step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex, input: options?.input }),
-			});
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			if (!startResponse.ok) {
 				throw new Error("Failed to start step: " + await startResponse.text());
 			}
@@ -216,11 +223,11 @@ function createStepContext(executionId, service, endpoint, defaultRetries) {
 						() => fn(),
 					);
 					const durationMs = Date.now() - startTime;
-					await service.fetch(endpoint + "step/complete", {
+					await fetchBoundService("broker", service, endpoint + "step/complete", {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({ executionId, stepName, input: options?.input, output: result, durationMs, attempt: attempt + 1, maxRetries }),
-					});
+					}, WORKFLOW_STEP_API_TIMEOUT_MS);
 					logWorkflowStep("info", "Workflow step finished", buildWorkflowLogContext(attempt + 1), {
 						stepName,
 						stepIndex: currentStepIndex,
@@ -233,11 +240,11 @@ function createStepContext(executionId, service, endpoint, defaultRetries) {
 					lastError = error instanceof Error ? error : new Error(String(error));
 					if (attempt < maxRetries) {
 						const durationMs = Date.now() - startTime;
-						const retryResponse = await service.fetch(endpoint + "step/retry", {
+						const retryResponse = await fetchBoundService("broker", service, endpoint + "step/retry", {
 							method: "POST",
 							headers: { "Content-Type": "application/json" },
 							body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError), durationMs, attempt: attempt + 1, maxRetries }),
-						});
+						}, WORKFLOW_STEP_API_TIMEOUT_MS);
 						if (!retryResponse.ok) {
 							throw new Error("Failed to record step retry: " + await retryResponse.text());
 						}
@@ -254,11 +261,11 @@ function createStepContext(executionId, service, endpoint, defaultRetries) {
 				}
 			}
 			const durationMs = Date.now() - startTime;
-			await service.fetch(endpoint + "step/fail", {
+			await fetchBoundService("broker", service, endpoint + "step/fail", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
-			});
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			logWorkflowStep("error", "Workflow step failed", buildWorkflowLogContext(maxRetries + 1), {
 				stepName,
 				stepIndex: currentStepIndex,
@@ -284,17 +291,17 @@ function createStepContext(executionId, service, endpoint, defaultRetries) {
 				stepIndex: sleepStepIndex,
 				maxRetries: 0,
 			});
-			await service.fetch(endpoint + "step/start", {
+			await fetchBoundService("broker", service, endpoint + "step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, stepIndex: sleepStepIndex, input: { sleptMs: durationMs } }),
-			});
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			await runWithWorkflowLogContext(workflowLogContext, () => new Promise(resolve => setTimeout(resolve, durationMs)));
-			await service.fetch(endpoint + "step/complete", {
+			await fetchBoundService("broker", service, endpoint + "step/complete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs }, durationMs, attempt: 1, maxRetries: 0 }),
-			});
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			logWorkflowStep("info", "Workflow step finished", workflowLogContext, {
 				stepName,
 				stepIndex: sleepStepIndex,
@@ -311,11 +318,11 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 	const context = { input, env, step };
 	try {
 		const output = await workflowFn(context);
-		await service.fetch(endpoint + "complete", {
+		await fetchBoundService("broker", service, endpoint + "complete", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, output }),
-		});
+		}, WORKFLOW_STEP_API_TIMEOUT_MS);
 		return output;
 	} catch (error) {
 		if (onError) {
@@ -326,17 +333,20 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 				console.error("[workflow] onError hook threw:", hookErr);
 			}
 		}
-		await service.fetch(endpoint + "fail", {
+		await fetchBoundService("broker", service, endpoint + "fail", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, error: formatErrorForStorage(error) }),
-		});
+		}, WORKFLOW_STEP_API_TIMEOUT_MS);
 		throw error;
 	}
 }`;
 
 // Auth runtime code - provides auth methods for server-side use
-const AUTH_RUNTIME_CODE = `
+export const AUTH_RUNTIME_CODE = `
+var AUTH_FETCH_TIMEOUT_MS = 10000;
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
+
 export function initializeAuth(service, endpoint) {
 	async function makeAuthRequest(path, method, body, authToken) {
 		const headers = {
@@ -345,11 +355,11 @@ export function initializeAuth(service, endpoint) {
 		if (authToken) {
 			headers["Authorization"] = "Bearer " + authToken;
 		}
-		const response = await service.fetch(endpoint + path.slice(1), {
+		const response = await fetchBoundService("internal", service, endpoint + path.slice(1), {
 			method,
 			headers,
 			body: body ? JSON.stringify(body) : undefined,
-		});
+		}, AUTH_FETCH_TIMEOUT_MS);
 		const data = await response.json();
 		if (!response.ok) {
 			const error = new Error(data.message || data.error || "Auth request failed");
@@ -738,7 +748,10 @@ export function initializeFileStorage(service, endpoint) {
 }`;
 
 // Timer runtime code - provides set/get/delete via broker
-const TIMER_RUNTIME_CODE = `
+export const TIMER_RUNTIME_CODE = `
+var TIMER_FETCH_TIMEOUT_MS = 10000;
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
+
 function __parseTimerOptions(options) {
 	if (options === undefined || options === null) {
 		return { payload: undefined, intervalMs: undefined };
@@ -754,22 +767,22 @@ export function initializeTimer(service, endpoint) {
 		async set(id, scheduledTime, options) {
 			const time = scheduledTime instanceof Date ? scheduledTime.getTime() : scheduledTime;
 			const { payload, intervalMs } = __parseTimerOptions(options);
-			const response = await service.fetch(endpoint + "set", {
+			const response = await fetchBoundService("broker", service, endpoint + "set", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ id, scheduledTime: time, payload, intervalMs }),
-			});
+			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Timer set failed: " + errorText);
 			}
 		},
 		async get(id) {
-			const response = await service.fetch(endpoint + "get", {
+			const response = await fetchBoundService("broker", service, endpoint + "get", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ id }),
-			});
+			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Timer get failed: " + errorText);
@@ -778,11 +791,11 @@ export function initializeTimer(service, endpoint) {
 			return result.timer ?? null;
 		},
 		async delete(id) {
-			const response = await service.fetch(endpoint + "delete", {
+			const response = await fetchBoundService("broker", service, endpoint + "delete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ id }),
-			});
+			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Timer delete failed: " + errorText);

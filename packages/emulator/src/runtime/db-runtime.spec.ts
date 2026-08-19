@@ -242,10 +242,14 @@ describe("db runtime D1 compatibility", () => {
 	test("keeps production runtime failure modes aligned with emulator runtime", async () => {
 		const { initializeDB } = await loadProductionRuntimeModule();
 		const urls: string[] = [];
+		const signals: AbortSignal[] = [];
 		const binding = initializeDB(
 			{
 				fetch: async (input, init) => {
 					urls.push(input);
+					if (init?.signal) {
+						signals.push(init.signal);
+					}
 					const body = JSON.parse(String(init?.body)) as Record<
 						string,
 						unknown
@@ -291,5 +295,27 @@ describe("db runtime D1 compatibility", () => {
 			"https://mock/runtime/org_123/db_123",
 			"https://mock/runtime/org_123/db_123",
 		]);
+		expect(signals).toHaveLength(3);
+		expect(signals.every((signal) => !signal.aborted)).toBe(true);
+	});
+
+	test("normalizes production service binding failures", async () => {
+		const { initializeDB } = await loadProductionRuntimeModule();
+		const binding = initializeDB(
+			{
+				fetch: async (_input, init) => {
+					expect(init?.signal).toBeDefined();
+					throw new Error("binding stalled");
+				},
+			},
+			"https://mock/runtime/org_123/db_123",
+		);
+
+		await expect(binding.prepare("SELECT 1").run()).rejects.toMatchObject({
+			name: "PloyServiceUnavailableError",
+			status: 503,
+			serviceName: "database",
+			message: "database service is temporarily unavailable: binding stalled",
+		});
 	});
 });

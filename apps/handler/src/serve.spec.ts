@@ -5,10 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
 import {
+	AUTH_RUNTIME_CODE,
 	compressResponse,
 	generateWrapperCode,
+	QUEUE_RUNTIME_CODE,
 	shouldUseLegacyAssetFallback,
+	TIMER_RUNTIME_CODE,
 	type WrapperConfig,
+	WORKFLOW_RUNTIME_CODE,
 } from "./serve.js";
 
 const nextRequestContextSymbol = Symbol.for("@next/request-context");
@@ -584,5 +588,27 @@ describe("generateWrapperCode worker boundary", () => {
 		);
 		expect(source).not.toContain("userEnv.__ployDb");
 		expect(source).not.toContain("userEnv.__ployBroker");
+	});
+});
+
+describe("private service runtime timeouts", () => {
+	it.each([
+		["queue", QUEUE_RUNTIME_CODE, "QUEUE_FETCH_TIMEOUT_MS = 10000"],
+		["workflow", WORKFLOW_RUNTIME_CODE, "WORKFLOW_API_TIMEOUT_MS = 10000"],
+		["auth", AUTH_RUNTIME_CODE, "AUTH_FETCH_TIMEOUT_MS = 10000"],
+		["timer", TIMER_RUNTIME_CODE, "TIMER_FETCH_TIMEOUT_MS = 10000"],
+	])(
+		"bounds and normalizes %s service calls",
+		(_name, runtimeCode, timeout) => {
+			expect(runtimeCode).toContain(timeout);
+			expect(runtimeCode).toContain("fetchBoundService(");
+			expect(runtimeCode.match(/await service\.fetch\(/g)).toHaveLength(1);
+		},
+	);
+
+	it("keeps the longer workflow step timeout", () => {
+		expect(WORKFLOW_RUNTIME_CODE).toContain(
+			"WORKFLOW_STEP_API_TIMEOUT_MS = 15000",
+		);
 	});
 });

@@ -227,6 +227,8 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
 export const DB_RUNTIME_CODE_PRODUCTION = `${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 ${DB_ERROR_RUNTIME_CODE}
 
+var DB_FETCH_TIMEOUT_MS = 10000;
+
 function getFirstValueOrThrow(row, colName) {
 	if (!(colName in row)) {
 		throw new Error(\`D1_ERROR: no such column: \${colName}\`);
@@ -247,7 +249,7 @@ export function initializeDB(service, endpoint) {
 					return stmt;
 				},
 				async run() {
-					const response = await service.fetch(endpoint, {
+					const response = await fetchBoundService("database", service, endpoint, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({
@@ -255,7 +257,7 @@ export function initializeDB(service, endpoint) {
 							query,
 							params: boundParams,
 						}),
-					});
+					}, DB_FETCH_TIMEOUT_MS);
 					if (!response.ok) {
 						throw new Error(\`DB query failed: \${await readDbErrorMessage(response)}\`);
 					}
@@ -292,13 +294,13 @@ export function initializeDB(service, endpoint) {
 			return stmt;
 		},
 		async dump() {
-			const response = await service.fetch(endpoint, {
+			const response = await fetchBoundService("database", service, endpoint, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					method: "dump",
 				}),
-			});
+			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				throw new Error(\`DB dump failed: \${await readDbErrorMessage(response)}\`);
 			}
@@ -313,28 +315,28 @@ export function initializeDB(service, endpoint) {
 				}
 				stmts.push(stmtData);
 			}
-			const response = await service.fetch(endpoint, {
+			const response = await fetchBoundService("database", service, endpoint, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					method: "batch",
 					statements: stmts,
 				}),
-			});
+			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				throw new Error(\`DB batch failed: \${await readDbErrorMessage(response)}\`);
 			}
 			return await response.json();
 		},
 		async exec(query) {
-			const response = await service.fetch(endpoint, {
+			const response = await fetchBoundService("database", service, endpoint, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					method: "exec",
 					query,
 				}),
-			});
+			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				throw new Error(\`DB exec failed: \${await readDbErrorMessage(response)}\`);
 			}
