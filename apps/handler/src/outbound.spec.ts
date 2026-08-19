@@ -3,14 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import outboundHandler from "./outbound.js";
 
 const createEnv = (internetFetch: ReturnType<typeof vi.fn>) => {
-	const fetch = vi.fn().mockResolvedValue(new Response(null));
-
 	return {
-		ai: { fetch },
-		db: { fetch },
-		broker: { fetch },
-		sandbox: { fetch },
-		internal: { fetch },
 		internet: { fetch: internetFetch },
 	};
 };
@@ -43,4 +36,18 @@ describe("outbound internet requests", () => {
 			"custom-client/1.0",
 		);
 	});
+
+	it.each(["db", "broker", "internal", "sandbox", "ai", "s3"])(
+		"rejects the reserved %s service hostname",
+		async (hostname) => {
+			const internetFetch = vi.fn();
+			const response = await outboundHandler.fetch(
+				new Request(`http://${hostname}/`),
+				createEnv(internetFetch),
+			);
+
+			expect(response.status).toBe(403);
+			expect(internetFetch).not.toHaveBeenCalled();
+		},
+	);
 });

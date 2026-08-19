@@ -144,8 +144,6 @@ services:
     image: ghcr.io/meetploy/ploy-internal:latest
     container_name: ploy-internal
     restart: unless-stopped
-    ports:
-      - "${INTERNAL_PORT:-4003}:80"
     depends_on:
       postgres:
         condition: service_healthy
@@ -185,8 +183,6 @@ services:
     image: ghcr.io/meetploy/ploy-sandbox:latest
     container_name: ploy-sandbox
     restart: unless-stopped
-    ports:
-      - "${SANDBOX_PORT:-4006}:80"
     depends_on:
       postgres:
         condition: service_healthy
@@ -241,7 +237,7 @@ services:
       - INTERNAL_URL=${INTERNAL_URL:-http://internal:80}
       - S3_URL=${S3_URL:-localhost:9000}
       - DB_URL=${DB_URL:-http://db:80}
-      - PRIMARY_HANDLER_URL=${PRIMARY_HANDLER_URL:-localhost:8080}
+      - PRIMARY_HANDLER_URL=${PRIMARY_HANDLER_URL:-localhost:8081}
       - BROKER_URL=${BROKER_URL:-http://broker:80}
       - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
       - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
@@ -254,8 +250,6 @@ services:
     image: ghcr.io/meetploy/ploy-broker:latest
     container_name: ploy-broker
     restart: unless-stopped
-    ports:
-      - "${BROKER_PORT:-4005}:80"
     depends_on:
       postgres:
         condition: service_healthy
@@ -282,15 +276,13 @@ services:
       - PORT=80
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - DB_URL=${DB_URL:-http://db:80}
-      - HANDLER_URL=${HANDLER_URL:-http://handler:8080}
+      - HANDLER_URL=${HANDLER_URL:-http://handler:8081}
 
   # DB Service
   db:
     image: ghcr.io/meetploy/ploy-db:latest
     container_name: ploy-db
     restart: unless-stopped
-    ports:
-      - "${DB_SERVICE_PORT:-8083}:80"
     depends_on:
       postgres:
         condition: service_healthy

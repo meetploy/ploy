@@ -151,7 +151,7 @@ ENV RUN_MIGRATIONS=true
 ENV INTERNAL_URL=http://localhost:4003
 ENV S3_URL=localhost:9000
 ENV DB_URL=http://localhost:4004
-ENV PRIMARY_HANDLER_URL=localhost:8080
+ENV PRIMARY_HANDLER_URL=localhost:8081
 ENV BROKER_URL=http://localhost:4005
 
 # Use tini as init system

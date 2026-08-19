@@ -187,6 +187,7 @@ describe("PLOY_CONTEXT_RUNTIME_CODE", () => {
 interface WorkerModuleLike {
 	fetch?: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
 	scheduled?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
 }
 
 function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
@@ -236,6 +237,7 @@ function instantiateWrapper(
 		Request,
 		Headers,
 		crypto,
+		initializeQueue: () => ({ send: vi.fn(), sendBatch: vi.fn() }),
 	};
 	runInNewContext(source, sandbox);
 	return (sandbox.moduleExports as { handler: never }).handler;
@@ -364,5 +366,100 @@ describe("generateWrapperCode cron trigger delivery", () => {
 		const body = (await response.json()) as { success: boolean; error: string };
 		expect(body.success).toBe(false);
 		expect(body.error).toContain("tick failed");
+	});
+});
+
+describe("generateWrapperCode worker boundary", () => {
+	it("passes only declared variables to user fetch and strips platform headers", async () => {
+		const appFetch = vi.fn(
+			async (request: Request, env: unknown) =>
+				new Response(
+					JSON.stringify({
+						env,
+						platformHeader: request.headers.get("X-Ploy-Host"),
+					}),
+				),
+		);
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { fetch: appFetch },
+		});
+
+		const response = await wrapper.fetch(
+			new Request("https://example.com", {
+				headers: { "X-Ploy-Host": "forged.example" },
+			}),
+			{
+				vars: { PUBLIC_VALUE: "visible" },
+				__ployDb: { fetch: vi.fn() },
+				__ployBroker: { fetch: vi.fn() },
+				__ployInternalAuth: { fetch: vi.fn() },
+			},
+			{},
+		);
+
+		expect(await response.json()).toEqual({
+			env: { vars: { PUBLIC_VALUE: "visible" } },
+			platformHeader: null,
+		});
+	});
+
+	it("passes the same sanitized shape to queue handlers", async () => {
+		const message = vi.fn().mockResolvedValue(undefined);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				queueBindings: [
+					{
+						bindingName: "QUEUE",
+						queueId: "queue-id",
+						queueName: "orders",
+					},
+				],
+			}),
+			{ userWorkerModule: { message } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("https://example.com/_ploy/queue/message", {
+				method: "POST",
+				headers: {
+					"X-Ploy-Queue-Message": "message-id",
+					"X-Ploy-Queue-Name": "orders",
+				},
+				body: JSON.stringify({ payload: { ok: true } }),
+			}),
+			{
+				vars: { PUBLIC_VALUE: "visible" },
+				__ployBroker: { fetch: vi.fn() },
+				__ployDb: { fetch: vi.fn() },
+			},
+			{},
+		);
+
+		expect(response.status).toBe(200);
+		const handlerEnv = message.mock.calls[0]?.[1] as Record<string, unknown>;
+		expect(Object.keys(handlerEnv).sort()).toEqual(["QUEUE", "vars"]);
+		expect(handlerEnv.vars).toEqual({ PUBLIC_VALUE: "visible" });
+	});
+
+	it("embeds resource scope in fixed private service URLs", () => {
+		const source = generateWrapperCode(
+			baseWrapperConfig({
+				databaseBindings: [{ bindingName: "DB", databaseId: "database-id" }],
+				queueBindings: [
+					{
+						bindingName: "QUEUE",
+						queueId: "queue-id",
+						queueName: "orders",
+					},
+				],
+			}),
+		);
+
+		expect(source).toContain("http://db/runtime/org/database-id");
+		expect(source).toContain(
+			"http://broker/runtime/org/project/deployment/queue/queue-id/orders/",
+		);
+		expect(source).not.toContain("userEnv.__ployDb");
+		expect(source).not.toContain("userEnv.__ployBroker");
 	});
 });

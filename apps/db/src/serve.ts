@@ -32,6 +32,9 @@ import {
 	executeStatement,
 	type LibsqlPlacement,
 } from "./libsql.js";
+import { applyRuntimeDatabaseScope } from "./runtime-scope.js";
+
+import type { Context } from "hono";
 
 function resolveDbLimits() {
 	return getDbLimits(process.env, (invalid) => {
@@ -427,12 +430,18 @@ async function executePreparedQuery(
 
 const app = new Hono();
 
-app.post("/", async (c) => {
+async function handleDbRequest(
+	c: Context,
+	runtimeScope?: { organizationId: string; databaseId: string },
+) {
 	let req: DBRequest | undefined;
 	let placement: LibsqlPlacement | undefined;
 	const requestStart = performance.now();
 	try {
 		req = await c.req.json<DBRequest>();
+		if (runtimeScope) {
+			req = applyRuntimeDatabaseScope(req, runtimeScope);
+		}
 		const captureQueryPlan = Boolean(
 			req.organizationId && shouldSampleQueryPlan(),
 		);
@@ -774,6 +783,15 @@ app.post("/", async (c) => {
 			isUserError ? 400 : 500,
 		);
 	}
+}
+
+app.post("/", (c) => handleDbRequest(c));
+
+app.post("/runtime/:organizationId/:databaseId", async (c) => {
+	return await handleDbRequest(c, {
+		organizationId: c.req.param("organizationId"),
+		databaseId: c.req.param("databaseId"),
+	});
 });
 
 app.get("/", (c) => c.text("DB Service OK"));

@@ -11,8 +11,6 @@ services:
       - "3005:3005" # Docs
       - "3006:3006" # Admin
       - "4002:4002" # API
-      - "4003:4003" # Internal
-      - "4005:4005" # Broker
       - "8080:8080" # Handler
     volumes:
       - ploy_postgres:/var/lib/postgresql/data

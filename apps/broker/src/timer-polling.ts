@@ -4,7 +4,7 @@ import { db, TimerEntryStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { startPollingLoop } from "@meetploy/tools";
 
-const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
+const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
 const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
 
 /**
@@ -46,6 +46,9 @@ async function processTimerEntry(
 				"X-Ploy-Timer-Id": entry.id,
 				"X-Ploy-Timer-Name": entry.timer?.name ?? "",
 				"X-Ploy-Host": entry.deploymentHost,
+				...(entry.sourceDeploymentId
+					? { "x-deployment-id": entry.sourceDeploymentId }
+					: {}),
 			},
 			body: JSON.stringify({
 				scheduledTime: entry.scheduledTime.getTime(),

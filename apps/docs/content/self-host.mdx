@@ -109,6 +109,18 @@ The split deployment includes:
 - **handler** - Deployment handler (serves deployed apps)
 - **docs** - Documentation site
 
+### Private service network
+
+Only the API, UI, and deployment handler should accept traffic from outside the
+service network. Keep the internal API, database service, broker, sandbox
+control plane, and handler internal-delivery port private. The production
+Compose file does this by omitting host port mappings for those services.
+
+For Kubernetes or another orchestrator, enforce the same boundary with firewall
+rules or NetworkPolicies: only platform services may reach the private service
+ports, and only the broker and cron worker may reach the handler's internal
+delivery port (`8081`).
+
 ## Required Configuration
 
 ### 1. GitHub OAuth App

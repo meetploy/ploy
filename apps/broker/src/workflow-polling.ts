@@ -17,7 +17,7 @@ const DEFAULT_WORKFLOW_TIMEOUT_S =
 const DEFAULT_STEP_TIMEOUT_S =
 	Number(process.env.DEFAULT_STEP_TIMEOUT_S) || 2 * 60; // 2 minutes
 
-const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
+const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
 const WORKFLOW_POLL_INTERVAL =
 	Number(process.env.WORKFLOW_POLL_INTERVAL) || 1000;
 // Internal stall timeout — emergency fallback for when a worker is killed unexpectedly.
@@ -90,6 +90,7 @@ export function buildWorkflowExecutionHeaders(execution: {
 	workflowId: string;
 	workflowName: string;
 	deploymentHost: string | null;
+	sourceDeploymentId?: string | null;
 	traceId: string | null;
 }): Record<string, string> {
 	return {
@@ -98,6 +99,9 @@ export function buildWorkflowExecutionHeaders(execution: {
 		"X-Ploy-Workflow-Id": execution.workflowId,
 		"X-Ploy-Workflow-Name": execution.workflowName,
 		"X-Ploy-Host": execution.deploymentHost ?? "",
+		...(execution.sourceDeploymentId
+			? { "x-deployment-id": execution.sourceDeploymentId }
+			: {}),
 		[TRACE_ID_HEADER]: execution.traceId ?? execution.id,
 	};
 }
