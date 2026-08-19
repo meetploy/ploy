@@ -15,6 +15,12 @@ test("/", async () => {
 	expect(data.health).toHaveProperty("database");
 });
 
+test.each(["/livez", "/readyz"])("%s", async (path) => {
+	const res = await app.request(path);
+	expect(res.status).toBe(200);
+	await expect(res.json()).resolves.toEqual({ status: "ok" });
+});
+
 test("/user/me", async () => {
 	const res = await app.request("/user/me");
 	expect(res.status).toBe(401);

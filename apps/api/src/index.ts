@@ -108,6 +108,11 @@ app.onError((error, c) => {
 	);
 });
 
+// Automated probes must not consume dependency pools or restart the process
+// during a shared database outage. The root route remains the deep health check.
+app.get("/livez", (c) => c.json({ status: "ok" }));
+app.get("/readyz", (c) => c.json({ status: "ok" }));
+
 const root = createRoute({
 	method: "get",
 	path: "/",
