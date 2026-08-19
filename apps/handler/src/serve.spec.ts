@@ -7,6 +7,7 @@ import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
 import {
 	compressResponse,
 	generateWrapperCode,
+	shouldUseLegacyAssetFallback,
 	type WrapperConfig,
 } from "./serve.js";
 
@@ -104,6 +105,35 @@ function loadPloyContextRuntimeWithGlobals(
 
 afterEach(() => {
 	vi.restoreAllMocks();
+});
+
+describe("shouldUseLegacyAssetFallback", () => {
+	it("serves framework assets for module-pack-only manifests", () => {
+		expect(
+			shouldUseLegacyAssetFallback(
+				{ version: 1, modulePack: "ploy-modules.pack.gz" },
+				"/_next/static/font.woff2",
+			),
+		).toBe(true);
+	});
+
+	it("uses configured asset handling when the manifest declares assets", () => {
+		expect(
+			shouldUseLegacyAssetFallback(
+				{ version: 1, assets: { binding: "ASSETS" } },
+				"/_next/static/font.woff2",
+			),
+		).toBe(false);
+	});
+
+	it("does not treat extensionless application routes as legacy assets", () => {
+		expect(
+			shouldUseLegacyAssetFallback(
+				{ version: 1, modulePack: "ploy-modules.pack.gz" },
+				"/dashboard",
+			),
+		).toBe(false);
+	});
 });
 
 describe("compressResponse", () => {

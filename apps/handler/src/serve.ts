@@ -1505,6 +1505,15 @@ function shouldRunWorkerFirst(
 	return shouldRunFirst;
 }
 
+export function shouldUseLegacyAssetFallback(
+	manifest: BuildManifest | null,
+	pathname: string,
+): boolean {
+	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+
+	return !manifest?.assets && (pathname.startsWith("/_next/") || hasExtension);
+}
+
 function getNearestNotFoundCandidates(pathname: string): string[] {
 	const normalizedPath = pathname.replace(/\/+$/, "") || "/";
 	const rawSegments = normalizedPath.split("/").filter(Boolean);
@@ -2432,8 +2441,6 @@ export default {
 			}
 
 			// For dynamic projects, serve assets if they match specific patterns
-			const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
-
 			// Handle Next.js image optimization requests with pass-through proxy
 			if (pathname === "/_next/image") {
 				const imageUrl = url.searchParams.get("url");
@@ -2448,10 +2455,7 @@ export default {
 				});
 			}
 
-			if (
-				!dynamicBuildManifest &&
-				(pathname.startsWith("/_next/") || hasExtension)
-			) {
+			if (shouldUseLegacyAssetFallback(dynamicBuildManifest, pathname)) {
 				const s3Config = getS3Config(env);
 				if (!s3Config) {
 					throw new Error("S3 configuration is required");
