@@ -23,7 +23,7 @@ import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment
 import { GitHubConnectionAlerts } from "@/components/github/github-connection-alerts";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
-import { getStatusDisplay } from "@/lib/status-utils";
+import { getStatusDisplay, isDeploymentInProgress } from "@/lib/status-utils";
 
 import {
 	Alert,
@@ -115,7 +115,12 @@ export function DashboardContent({
 		},
 		{
 			enabled: !!projectId,
-			refetchInterval: 5000,
+			refetchInterval: (query) =>
+				query.state.data?.deployments.some((deployment) =>
+					isDeploymentInProgress(deployment.status),
+				)
+					? 5000
+					: false,
 		},
 	);
 

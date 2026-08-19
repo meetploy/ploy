@@ -499,23 +499,6 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 	const offset = parseInt(offsetStr ?? "0", 10);
 
-	// Get user's repositories to filter projects
-	const userRepos = await db
-		.select({ id: tables.repository.id })
-		.from(tables.repository)
-		.where(eq(tables.repository.userId, user!.id));
-
-	const repoIds = userRepos.map((r) => r.id);
-
-	if (repoIds.length === 0) {
-		return c.json({
-			deployments: [],
-			total: 0,
-			limit,
-			offset,
-		});
-	}
-
 	// Build where conditions
 	const conditions = [eq(tables.repository.userId, user!.id)];
 

@@ -17,6 +17,7 @@ import { HealthChecker } from "@meetploy/shared";
 
 import { redisClient } from "./auth/config.js";
 import { authHandler } from "./auth/handler.js";
+import { requestPerformanceMiddleware } from "./middleware/performance.js";
 import { tracingMiddleware } from "./middleware/tracing.js";
 import { aiRoutes } from "./routes/ai.js";
 import { beacon } from "./routes/beacon.js";
@@ -53,6 +54,7 @@ const requestLifecycleMiddleware = createRequestLifecycleMiddleware({
 // Add tracing middleware first so instrumentation stays active for downstream handlers
 app.use("*", tracingMiddleware);
 app.use("*", requestLifecycleMiddleware);
+app.use("*", requestPerformanceMiddleware);
 app.use("*", honoRequestLogger);
 
 app.use(
@@ -66,7 +68,7 @@ app.use(
 		],
 		allowHeaders: ["Content-Type", "Authorization", "Cache-Control"],
 		allowMethods: ["POST", "GET", "OPTIONS", "PUT", "PATCH", "DELETE"],
-		exposeHeaders: ["Content-Length"],
+		exposeHeaders: ["Content-Length", "Server-Timing"],
 		maxAge: 600,
 		credentials: true,
 	}),
@@ -105,6 +107,11 @@ app.onError((error, c) => {
 		500,
 	);
 });
+
+// Automated probes must not consume dependency pools or restart the process
+// during a shared database outage. The root route remains the deep health check.
+app.get("/livez", (c) => c.json({ status: "ok" }));
+app.get("/readyz", (c) => c.json({ status: "ok" }));
 
 const root = createRoute({
 	method: "get",

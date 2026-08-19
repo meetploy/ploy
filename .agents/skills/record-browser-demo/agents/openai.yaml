@@ -1,0 +1,4 @@
+interface:
+  display_name: "Record Browser Demo"
+  short_description: "Record browser demos and compress idle time"
+  default_prompt: "Use $record-browser-demo to record this browser workflow and produce a concise video with idle time compressed."
