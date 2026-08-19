@@ -4,6 +4,7 @@ import {
 	WORKER_PROCESS_TOGGLES_TTL_MS,
 } from "@meetploy/cache";
 import { closeDatabase } from "@meetploy/db";
+import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { executeJob, JOBS } from "./jobs/registry.js";
@@ -133,7 +134,10 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 				}, LOCK_HEARTBEAT_INTERVAL_MS);
 
 				try {
-					await executeJob(job);
+					await runBackgroundTask(
+						{ serviceName: "ploy-worker", action: job.name },
+						() => executeJob(job),
+					);
 				} finally {
 					clearInterval(heartbeat);
 					await releaseLock(job.lockKey, lockOwner);

@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 
 import { db, MessageStatus, tables } from "@meetploy/db";
+import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { startPollingLoop } from "@meetploy/tools";
 
@@ -192,7 +193,11 @@ export function startQueuePolling(): () => Promise<void> {
 	const loop = startPollingLoop({
 		name: "queue-messages",
 		intervalMs: QUEUE_POLL_INTERVAL,
-		poll: pollQueueMessages,
+		poll: () =>
+			runBackgroundTask(
+				{ serviceName: "ploy-broker", action: "poll-queue-messages" },
+				pollQueueMessages,
+			),
 		context: { batchSize: QUEUE_POLL_BATCH_SIZE },
 	});
 

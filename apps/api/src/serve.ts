@@ -1,6 +1,6 @@
 import { serve, type ServerType } from "@hono/node-server";
 
-import { closeDatabase, runMigrations } from "@meetploy/db";
+import { closeDatabase, runMigrations, setQueryTags } from "@meetploy/db";
 import {
 	initializeInstrumentation,
 	shutdownInstrumentation,
@@ -17,6 +17,7 @@ let sdk: NodeSDK | null = null;
 
 async function startServer() {
 	const port = Number(process.env.PORT) || 4002;
+	setQueryTags({ application: "api", framework: "drizzle", db_driver: "pg" });
 
 	// Initialize tracing for API service
 	try {

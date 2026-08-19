@@ -1,30 +1,26 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/unbound-method */
-import { trace, SpanKind } from "@opentelemetry/api";
+/* eslint-disable @typescript-eslint/unbound-method */
+import { SpanKind, trace } from "@opentelemetry/api";
 import { Hono } from "hono";
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createTracingMiddleware } from "./middleware.js";
 
 import type { Span, Tracer } from "@opentelemetry/api";
 
-// Mock the logger
 vi.mock("@meetploy/logger", () => ({
-	logger: {
-		error: vi.fn(),
-	},
+	logger: { error: vi.fn() },
 }));
 
-describe("TracingMiddleware with Force Trace Header", () => {
+describe("createTracingMiddleware", () => {
 	let app: Hono;
 	let mockTracer: Tracer;
 	let mockSpan: Span;
 
 	beforeEach(() => {
-		// Create mock span
 		mockSpan = {
 			spanContext: vi.fn().mockReturnValue({
 				traceId: "test-trace-id",
-				spanId: "1234567890abcdef", // Valid hex span ID
+				spanId: "1234567890abcdef",
 				traceFlags: 1,
 			}),
 			setAttributes: vi.fn(),
@@ -32,8 +28,6 @@ describe("TracingMiddleware with Force Trace Header", () => {
 			recordException: vi.fn(),
 			end: vi.fn(),
 		} as unknown as Span;
-
-		// Create mock tracer
 		mockTracer = {
 			startActiveSpan: vi
 				.fn()
@@ -41,138 +35,50 @@ describe("TracingMiddleware with Force Trace Header", () => {
 					(
 						_name: string,
 						_options: unknown,
-						_parentContext: unknown,
+						_parent: unknown,
 						fn: (span: Span) => unknown,
-					) => {
-						return fn(mockSpan);
-					},
+					) => fn(mockSpan),
 				),
 		} as unknown as Tracer;
-
-		// Mock trace.getTracer
 		vi.spyOn(trace, "getTracer").mockReturnValue(mockTracer);
 
-		// Set up Hono app with tracing middleware
 		app = new Hono();
-		app.use("*", createTracingMiddleware({ serviceName: "test-service" }));
-		app.get("/test", (c) => c.json({ message: "success" }));
+		app.use(
+			"*",
+			createTracingMiddleware({
+				serviceName: "test-service",
+				ignoredPaths: ["/livez"],
+			}),
+		);
+		app.get("/users/:id", (c) => c.json({ id: c.req.param("id") }));
+		app.get("/livez", (c) => c.json({ status: "ok" }));
 	});
 
-	afterEach(() => {
-		vi.clearAllMocks();
-	});
+	afterEach(() => vi.restoreAllMocks());
 
-	it("should capture x-force-trace header in span attributes when present with 'true'", async () => {
-		const response = await app.request("/test", {
-			method: "GET",
-			headers: {
-				"x-force-trace": "true",
-			},
-		});
+	it("uses the bounded route template and safe HTTP attributes", async () => {
+		const response = await app.request("/users/private-id?token=secret");
 
 		expect(response.status).toBe(200);
-
-		// Verify that startActiveSpan was called with the correct attributes
 		expect(mockTracer.startActiveSpan).toHaveBeenCalledWith(
-			"GET /test",
+			"GET /users/:id",
 			{
 				kind: SpanKind.SERVER,
-				attributes: expect.objectContaining({
-					"http.header.x-force-trace": "true",
+				attributes: {
 					"http.method": "GET",
-					"http.route": "/test",
-				}),
+					"http.route": "/users/:id",
+				},
 			},
 			expect.anything(),
 			expect.any(Function),
 		);
-	});
-
-	it("should capture x-force-trace header in span attributes when present with '1'", async () => {
-		const response = await app.request("/test", {
-			method: "GET",
-			headers: {
-				"x-force-trace": "1",
-			},
-		});
-
-		expect(response.status).toBe(200);
-
-		// Verify that startActiveSpan was called with the correct attributes
-		expect(mockTracer.startActiveSpan).toHaveBeenCalledWith(
-			"GET /test",
-			{
-				kind: SpanKind.SERVER,
-				attributes: expect.objectContaining({
-					"http.header.x-force-trace": "1",
-					"http.method": "GET",
-					"http.route": "/test",
-				}),
-			},
-			expect.anything(),
-			expect.any(Function),
-		);
-	});
-
-	it("should not include x-force-trace header when not present", async () => {
-		const response = await app.request("/test", {
-			method: "GET",
-		});
-
-		expect(response.status).toBe(200);
-
-		// Verify that startActiveSpan was called without the force-trace header
-		expect(mockTracer.startActiveSpan).toHaveBeenCalledWith(
-			"GET /test",
-			{
-				kind: SpanKind.SERVER,
-				attributes: expect.not.objectContaining({
-					"http.header.x-force-trace": expect.anything(),
-				}),
-			},
-			expect.anything(),
-			expect.any(Function),
-		);
-	});
-
-	it("should include x-force-trace header in attributes even with invalid value", async () => {
-		const response = await app.request("/test", {
-			method: "GET",
-			headers: {
-				"x-force-trace": "false",
-			},
-		});
-
-		expect(response.status).toBe(200);
-
-		// Verify that startActiveSpan was called with the force-trace header (even if invalid)
-		expect(mockTracer.startActiveSpan).toHaveBeenCalledWith(
-			"GET /test",
-			{
-				kind: SpanKind.SERVER,
-				attributes: expect.objectContaining({
-					"http.header.x-force-trace": "false",
-					"http.method": "GET",
-					"http.route": "/test",
-				}),
-			},
-			expect.anything(),
-			expect.any(Function),
-		);
-	});
-
-	it("should add trace context to response headers", async () => {
-		const response = await app.request("/test", {
-			method: "GET",
-			headers: {
-				"x-force-trace": "true",
-			},
-		});
-
-		expect(response.status).toBe(200);
 		expect(response.headers.get("x-trace-id")).toBe("test-trace-id");
-		expect(response.headers.get("x-cloud-trace-context")).toBe(
-			"test-trace-id/1311768467294899695;o=1", // BigInt conversion of 1234567890abcdef
-		);
+	});
+
+	it("does not create spans for health probes", async () => {
+		const response = await app.request("/livez");
+
+		expect(response.status).toBe(200);
+		expect(mockTracer.startActiveSpan).not.toHaveBeenCalled();
 	});
 });

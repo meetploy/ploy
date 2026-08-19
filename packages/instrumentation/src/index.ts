@@ -111,11 +111,15 @@ export {
 	type TracingMiddlewareOptions,
 } from "./middleware.js";
 
-// Re-export request lifecycle middleware
 export {
-	createRequestLifecycleMiddleware,
-	type RequestLifecycleMiddlewareOptions,
-} from "./request-lifecycle.js";
+	createRequestObservabilityMiddleware,
+	type RequestObservabilityOptions,
+} from "./request-observability.js";
 
 // Re-export hono logger
 export { createHonoRequestLogger } from "./logger.js";
+
+export {
+	runBackgroundTask,
+	type BackgroundTaskOptions,
+} from "./background-task.js";

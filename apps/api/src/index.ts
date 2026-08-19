@@ -8,10 +8,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { db } from "@meetploy/db";
-import {
-	createHonoRequestLogger,
-	createRequestLifecycleMiddleware,
-} from "@meetploy/instrumentation";
+import { createHonoRequestLogger } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { HealthChecker } from "@meetploy/shared";
 
@@ -47,13 +44,8 @@ export const app = new OpenAPIHono<ServerTypes>();
 
 const honoRequestLogger = createHonoRequestLogger({ service: "api" });
 
-const requestLifecycleMiddleware = createRequestLifecycleMiddleware({
-	serviceName: "ploy-api-lifecycle",
-});
-
 // Add tracing middleware first so instrumentation stays active for downstream handlers
 app.use("*", tracingMiddleware);
-app.use("*", requestLifecycleMiddleware);
 app.use("*", requestPerformanceMiddleware);
 app.use("*", honoRequestLogger);
 

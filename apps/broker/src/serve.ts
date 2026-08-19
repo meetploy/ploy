@@ -1,6 +1,13 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
+import { setQueryTags } from "@meetploy/db";
+import {
+	createRequestObservabilityMiddleware,
+	createTracingMiddleware,
+	initializeInstrumentation,
+	shutdownInstrumentation,
+} from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { startCronPolling } from "./cron-polling.js";
@@ -15,6 +22,20 @@ import { startTimerPolling } from "./timer-polling.js";
 import { startWorkflowPolling } from "./workflow-polling.js";
 
 const app = new Hono();
+setQueryTags({ application: "broker", framework: "drizzle", db_driver: "pg" });
+const sdk = initializeInstrumentation({
+	serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-broker",
+	projectId: process.env.GOOGLE_CLOUD_PROJECT,
+});
+
+app.use(
+	"*",
+	createTracingMiddleware({
+		serviceName: "ploy-broker",
+		ignoredPaths: ["/"],
+	}),
+);
+app.use("*", createRequestObservabilityMiddleware());
 
 // Health check
 app.get("/", (c) => c.text("Broker Service OK"));
@@ -55,6 +76,7 @@ async function gracefulShutdown(signal: string) {
 		cleanupCronPolling(),
 		cleanupTimerPolling(),
 	]);
+	await shutdownInstrumentation(sdk);
 
 	logger.info("Graceful shutdown complete");
 	process.exit(0);

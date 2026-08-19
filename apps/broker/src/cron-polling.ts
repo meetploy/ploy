@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 
 import { db } from "@meetploy/db";
+import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	mostRecentTick,
@@ -150,7 +151,11 @@ export function startCronPolling(): () => Promise<void> {
 	const loop = startPollingLoop({
 		name: "cron-bindings",
 		intervalMs: CRON_POLL_INTERVAL_MS,
-		poll: pollCronBindings,
+		poll: () =>
+			runBackgroundTask(
+				{ serviceName: "ploy-broker", action: "poll-cron-bindings" },
+				pollCronBindings,
+			),
 	});
 
 	return async () => {

@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 
 import { db, TimerEntryStatus, tables } from "@meetploy/db";
+import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { startPollingLoop } from "@meetploy/tools";
 
@@ -184,7 +185,11 @@ export function startTimerPolling(): () => Promise<void> {
 	const loop = startPollingLoop({
 		name: "timer-entries",
 		intervalMs: TIMER_POLL_INTERVAL,
-		poll: pollTimerEntries,
+		poll: () =>
+			runBackgroundTask(
+				{ serviceName: "ploy-broker", action: "poll-timers" },
+				pollTimerEntries,
+			),
 	});
 
 	// Return cleanup function for graceful shutdown

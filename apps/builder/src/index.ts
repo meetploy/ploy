@@ -1,3 +1,8 @@
+import { setQueryTags } from "@meetploy/db";
+import {
+	initializeInstrumentation,
+	shutdownInstrumentation,
+} from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { startWorker, stopWorker } from "./worker.js";
@@ -5,6 +10,11 @@ import { startWorker, stopWorker } from "./worker.js";
 export { processPendingDeployments } from "./worker.js";
 
 let isShuttingDown = false;
+setQueryTags({ application: "builder", framework: "drizzle", db_driver: "pg" });
+const sdk = initializeInstrumentation({
+	serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-builder",
+	projectId: process.env.GOOGLE_CLOUD_PROJECT,
+});
 
 async function gracefulShutdown(): Promise<void> {
 	if (isShuttingDown) {
@@ -16,6 +26,7 @@ async function gracefulShutdown(): Promise<void> {
 
 	try {
 		await stopWorker();
+		await shutdownInstrumentation(sdk);
 		logger.info("Worker stopped gracefully");
 		process.exit(0);
 	} catch (error) {
