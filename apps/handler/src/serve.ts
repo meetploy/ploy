@@ -1121,6 +1121,134 @@ function withTraceHeaders(
 	});
 }
 
+const MINIMUM_COMPRESSION_SIZE = 1024;
+
+function acceptsGzip(acceptEncoding: string | null): boolean {
+	if (!acceptEncoding) {
+		return false;
+	}
+
+	let wildcardQuality: number | undefined;
+	for (const value of acceptEncoding.split(",")) {
+		const [rawEncoding, ...parameters] = value.split(";");
+		const encoding = rawEncoding?.trim().toLowerCase();
+		const qualityParameter = parameters.find((parameter) =>
+			parameter.trim().toLowerCase().startsWith("q="),
+		);
+		const quality = qualityParameter
+			? Number.parseFloat(qualityParameter.trim().slice(2))
+			: 1;
+		const acceptableQuality = Number.isFinite(quality) ? quality : 0;
+
+		if (encoding === "gzip") {
+			return acceptableQuality > 0;
+		}
+		if (encoding === "*") {
+			wildcardQuality = acceptableQuality;
+		}
+	}
+
+	return wildcardQuality !== undefined && wildcardQuality > 0;
+}
+
+function isCompressibleContentType(contentType: string | null): boolean {
+	if (!contentType) {
+		return false;
+	}
+
+	const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase();
+	if (mediaType === "text/event-stream") {
+		return false;
+	}
+
+	return (
+		mediaType?.startsWith("text/") ||
+		mediaType === "application/javascript" ||
+		mediaType === "application/json" ||
+		mediaType === "application/manifest+json" ||
+		mediaType === "application/wasm" ||
+		mediaType === "application/xhtml+xml" ||
+		mediaType === "application/xml" ||
+		mediaType === "image/svg+xml" ||
+		mediaType?.endsWith("+json") ||
+		mediaType?.endsWith("+xml")
+	);
+}
+
+function appendAcceptEncodingVary(headers: Headers): void {
+	const vary = headers.get("Vary");
+	if (vary === "*") {
+		return;
+	}
+
+	const values = vary?.split(",").map((value) => value.trim().toLowerCase());
+	if (values?.includes("accept-encoding")) {
+		return;
+	}
+
+	headers.set("Vary", vary ? `${vary}, Accept-Encoding` : "Accept-Encoding");
+}
+
+export function compressResponse(
+	request: Request,
+	response: Response,
+): Response {
+	if (
+		request.method === "HEAD" ||
+		response.body === null ||
+		response.status < 200 ||
+		response.status === 204 ||
+		response.status === 205 ||
+		response.status === 206 ||
+		response.status === 304 ||
+		response.headers.has("Content-Encoding") ||
+		response.headers.has("Content-Range") ||
+		response.headers
+			.get("Cache-Control")
+			?.split(",")
+			.some((directive) => directive.trim().toLowerCase() === "no-transform") ||
+		!isCompressibleContentType(response.headers.get("Content-Type"))
+	) {
+		return response;
+	}
+
+	const contentLength = response.headers.get("Content-Length");
+	if (
+		contentLength !== null &&
+		Number.parseInt(contentLength, 10) < MINIMUM_COMPRESSION_SIZE
+	) {
+		return response;
+	}
+
+	const headers = new Headers(response.headers);
+	appendAcceptEncodingVary(headers);
+	if (!acceptsGzip(request.headers.get("Accept-Encoding"))) {
+		return new Response(response.body, {
+			status: response.status,
+			statusText: response.statusText,
+			headers,
+		});
+	}
+
+	headers.set("Content-Encoding", "gzip");
+	headers.delete("Content-Length");
+	const entityTag = headers.get("ETag");
+	if (entityTag?.startsWith('"')) {
+		headers.set("ETag", `W/${entityTag}`);
+	}
+	const responseInit: ResponseInit & { encodeBody: "manual" } = {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+		encodeBody: "manual",
+	};
+
+	return new Response(
+		response.body.pipeThrough(new CompressionStream("gzip")),
+		responseInit,
+	);
+}
+
 function createServiceUnavailableResponse(
 	error: Error & { serviceName?: string },
 	request?: Request,
@@ -2583,6 +2711,9 @@ export default {
 			}
 		})();
 
-		return withTraceHeaders(response, projectId, deploymentId);
+		return compressResponse(
+			event,
+			withTraceHeaders(response, projectId, deploymentId),
+		);
 	},
 };
