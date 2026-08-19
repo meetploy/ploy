@@ -1,9 +1,14 @@
 import { runInNewContext } from "node:vm";
+import { gunzipSync } from "node:zlib";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
-import { generateWrapperCode, type WrapperConfig } from "./serve.js";
+import {
+	compressResponse,
+	generateWrapperCode,
+	type WrapperConfig,
+} from "./serve.js";
 
 const nextRequestContextSymbol = Symbol.for("@next/request-context");
 
@@ -99,6 +104,94 @@ function loadPloyContextRuntimeWithGlobals(
 
 afterEach(() => {
 	vi.restoreAllMocks();
+});
+
+describe("compressResponse", () => {
+	const body = `<!doctype html>${"Ploy response compression ".repeat(100)}`;
+
+	it("compresses eligible responses when the client accepts gzip", async () => {
+		const response = compressResponse(
+			new Request("https://example.com", {
+				headers: { "Accept-Encoding": "br, gzip" },
+			}),
+			new Response(body, {
+				headers: {
+					"Content-Length": String(new TextEncoder().encode(body).byteLength),
+					"Content-Type": "text/html; charset=utf-8",
+					ETag: '"response-v1"',
+					Vary: "RSC",
+				},
+			}),
+		);
+
+		expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		expect(response.headers.get("Content-Length")).toBeNull();
+		expect(response.headers.get("ETag")).toBe('W/"response-v1"');
+		expect(response.headers.get("Vary")).toBe("RSC, Accept-Encoding");
+		expect(
+			gunzipSync(Buffer.from(await response.arrayBuffer())).toString(),
+		).toBe(body);
+	});
+
+	it("serves identity content when gzip is explicitly rejected", async () => {
+		const response = compressResponse(
+			new Request("https://example.com", {
+				headers: { "Accept-Encoding": "gzip;q=0, *;q=1" },
+			}),
+			new Response(body, {
+				headers: { "Content-Type": "application/javascript" },
+			}),
+		);
+
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(response.headers.get("Vary")).toBe("Accept-Encoding");
+		expect(await response.text()).toBe(body);
+	});
+
+	it("does not recompress an encoded response", async () => {
+		const compressedBody = new TextEncoder().encode("already compressed");
+		const original = new Response(compressedBody, {
+			headers: {
+				"Content-Encoding": "br",
+				"Content-Type": "text/plain",
+			},
+		});
+		const response = compressResponse(
+			new Request("https://example.com", {
+				headers: { "Accept-Encoding": "gzip" },
+			}),
+			original,
+		);
+
+		expect(response).toBe(original);
+		expect(response.headers.get("Content-Encoding")).toBe("br");
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(
+			compressedBody,
+		);
+	});
+
+	it.each([
+		["an image", { "Content-Type": "image/png" }],
+		[
+			"a small response",
+			{ "Content-Length": "100", "Content-Type": "text/plain" },
+		],
+		[
+			"a no-transform response",
+			{ "Cache-Control": "public, no-transform", "Content-Type": "text/plain" },
+		],
+	])("does not compress %s", (_name, headers) => {
+		const original = new Response(body, { headers });
+		const response = compressResponse(
+			new Request("https://example.com", {
+				headers: { "Accept-Encoding": "gzip" },
+			}),
+			original,
+		);
+
+		expect(response).toBe(original);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+	});
 });
 
 describe("PLOY_CONTEXT_RUNTIME_CODE", () => {
