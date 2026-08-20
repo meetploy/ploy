@@ -118,8 +118,8 @@ Compose file does this by omitting host port mappings for those services.
 
 For Kubernetes or another orchestrator, enforce the same boundary with firewall
 rules or NetworkPolicies: only platform services may reach the private service
-ports, and only the broker and cron worker may reach the handler's internal
-delivery port (`8081`).
+ports, and only the API, broker, and cron worker may reach the handler's
+internal delivery port (`8081`).
 
 ## Required Configuration
 
