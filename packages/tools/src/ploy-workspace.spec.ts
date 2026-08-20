@@ -303,6 +303,17 @@ describe("PloyConfig schema changes", () => {
 		expect(validated.dev?.host).toBe("127.0.0.1");
 	});
 
+	test("accepts an agent rules opt-out", () => {
+		const validated = validatePloyConfig({ agentRules: false }, "ploy.yaml");
+		expect(validated.agentRules).toBe(false);
+	});
+
+	test("rejects a non-boolean agent rules option", () => {
+		expect(() =>
+			validatePloyConfig({ agentRules: "false" } as never, "ploy.yaml"),
+		).toThrow(/agentRules/);
+	});
+
 	test("rejects out-of-range dev port", () => {
 		expect(() =>
 			validatePloyConfig({ kind: "worker", dev: { port: 0 } }, "ploy.yaml"),

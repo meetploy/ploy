@@ -307,6 +307,22 @@ You can still add extra bindings alongside `agentSDK: true` — they will be mer
 
 ---
 
+### `agentRules`
+
+**Type:** `boolean`
+**Required:** No
+**Default:** `true`
+
+When `ploy dev` detects an AI coding agent, it creates or refreshes version-matched instructions in the project's `AGENTS.md` or `CLAUDE.md`. These instructions direct the agent to documentation bundled with the installed `@meetploy/cli` version.
+
+Disable this behavior for a project with:
+
+```yaml
+agentRules: false
+```
+
+---
+
 ### `skew_protection`
 
 **Type:** `boolean`
