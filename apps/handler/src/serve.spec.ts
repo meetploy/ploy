@@ -320,7 +320,6 @@ function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
 		projectId: "project",
 		deploymentId: "deployment",
 		organizationId: "org",
-		deploymentHost: "project.example",
 		hasAI: false,
 		databaseBindings: [],
 		queueBindings: [],
@@ -361,8 +360,13 @@ function instantiateWrapper(
 		Response,
 		Request,
 		Headers,
+		URL,
 		crypto,
-		initializeQueue: () => ({ send: vi.fn(), sendBatch: vi.fn() }),
+		initializeQueue: (
+			_service: unknown,
+			_endpoint: string,
+			deploymentHost: string,
+		) => ({ deploymentHost, send: vi.fn(), sendBatch: vi.fn() }),
 		initializeAI: () => ({ run: vi.fn() }),
 	};
 	runInNewContext(source, sandbox);
@@ -614,11 +618,117 @@ describe("generateWrapperCode worker boundary", () => {
 			"http://broker/runtime/org/project/deployment/queue/queue-id/orders/",
 		);
 		expect(source).toContain(
-			'initializeQueue(platformEnv.__ployBroker, "http://broker/runtime/org/project/deployment/queue/queue-id/orders/", "project.example")',
+			'initializeQueue(platformEnv.__ployBroker, "http://broker/runtime/org/project/deployment/queue/queue-id/orders/", runtimeHost)',
 		);
-		expect(source).not.toContain('request.headers.get("X-Ploy-Runtime-Host")');
+		expect(source).not.toContain("project.example");
 		expect(source).not.toContain("userEnv.__ployDb");
 		expect(source).not.toContain("userEnv.__ployBroker");
+	});
+
+	it("derives asynchronous delivery hosts for every request", async () => {
+		const appFetch = vi.fn(
+			async (_request: Request, env: unknown) =>
+				new Response(
+					(env as { QUEUE: { deploymentHost: string } }).QUEUE.deploymentHost,
+				),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				queueBindings: [
+					{
+						bindingName: "QUEUE",
+						queueId: "queue-id",
+						queueName: "orders",
+					},
+				],
+			}),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+		const platformEnv = { vars: {}, __ployBroker: { fetch: vi.fn() } };
+
+		const first = await wrapper.fetch(
+			new Request("https://first.example/path"),
+			platformEnv,
+			{},
+		);
+		const second = await wrapper.fetch(
+			new Request("https://second.example/path", {
+				headers: { "X-Ploy-Host": "forged.example" },
+			}),
+			platformEnv,
+			{},
+		);
+		const trusted = await wrapper.fetch(
+			new Request("http://handler-internal/path", {
+				headers: {
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Host": "delivery.example",
+				},
+			}),
+			platformEnv,
+			{},
+		);
+
+		expect(await first.text()).toBe("first.example");
+		expect(await second.text()).toBe("second.example");
+		expect(await trusted.text()).toBe("delivery.example");
+	});
+});
+
+describe("trusted deployment resolution", () => {
+	it("never serves a host fallback for an exact internal delivery", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const internalFetch = vi
+			.fn()
+			.mockResolvedValueOnce(
+				Response.json({
+					projectId: "fallback-project",
+					organizationId: "org",
+					redirect: {
+						url: "https://fallback-target.example",
+						statusCode: 308,
+					},
+				}),
+			)
+			.mockRejectedValueOnce(new Error("resolver unavailable"));
+		const env = {
+			internal: { fetch: internalFetch },
+			memoryCache: {
+				read: async <TValue>(
+					key: string,
+					factory: (
+						key: string,
+					) => Promise<{ value: TValue; expiration: number }>,
+				): Promise<TValue> => (await factory(key)).value,
+			},
+		};
+		const host = "fallback-isolation.example";
+
+		const ordinaryResponse = await serveModule.default.fetch(
+			new Request(`https://${host}/`),
+			env as never,
+			{},
+		);
+		const trustedResponse = await serveModule.default.fetch(
+			new Request("http://handler-internal/_ploy/queue/message", {
+				headers: {
+					Accept: "application/json",
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Host": host,
+					"X-Ploy-Project-Id": "exact-project",
+					"X-Ploy-Deployment-Id": "exact-deployment",
+				},
+			}),
+			env as never,
+			{},
+		);
+
+		expect(ordinaryResponse.status).toBe(308);
+		expect(trustedResponse.status).toBe(503);
+		expect(await trustedResponse.json()).toMatchObject({
+			service: "internal",
+		});
+		expect(internalFetch).toHaveBeenCalledTimes(2);
 	});
 });
 

@@ -1574,7 +1574,6 @@ export interface WrapperConfig {
 	projectId: string;
 	deploymentId: string;
 	organizationId: string;
-	deploymentHost: string;
 	hasAI: boolean;
 	aiToken?: string;
 	sandboxToken?: string;
@@ -1640,7 +1639,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.queueBindings) {
 			initializations.push(
-				`const __PLOY_QUEUE_${b.bindingName} = initializeQueue(platformEnv.__ployBroker, ${brokerEndpoint("queue", b.queueId, b.queueName)}, ${JSON.stringify(config.deploymentHost)});`,
+				`const __PLOY_QUEUE_${b.bindingName} = initializeQueue(platformEnv.__ployBroker, ${brokerEndpoint("queue", b.queueId, b.queueName)}, runtimeHost);`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_QUEUE_${b.bindingName};`,
@@ -1700,7 +1699,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.workflowBindings) {
 			initializations.push(
-				`const __PLOY_WORKFLOW_${b.bindingName} = initializeWorkflow(platformEnv.__ployBroker, ${brokerEndpoint("workflow", b.workflowId, b.workflowName)}, ${JSON.stringify(config.deploymentHost)});`,
+				`const __PLOY_WORKFLOW_${b.bindingName} = initializeWorkflow(platformEnv.__ployBroker, ${brokerEndpoint("workflow", b.workflowId, b.workflowName)}, runtimeHost);`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_WORKFLOW_${b.bindingName};`,
@@ -1715,7 +1714,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.timerBindings) {
 			initializations.push(
-				`const __PLOY_TIMER_${b.bindingName} = initializeTimer(platformEnv.__ployBroker, ${brokerEndpoint("timer", b.timerId, b.timerName)}, ${JSON.stringify(config.deploymentHost)});`,
+				`const __PLOY_TIMER_${b.bindingName} = initializeTimer(platformEnv.__ployBroker, ${brokerEndpoint("timer", b.timerId, b.timerName)}, runtimeHost);`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_TIMER_${b.bindingName};`,
@@ -1745,7 +1744,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					if (name.toLowerCase().startsWith("x-ploy-")) headers.delete(name);
 				}
 				headers.set("X-Ploy-Asset-Fetch", ${JSON.stringify(config.deploymentId)});
-				headers.set("X-Ploy-Host", new URL(request.url).host);
+				headers.set("X-Ploy-Host", runtimeHost);
 				return platformEnv.__ployPrimary.fetch(new Request(assetRequest, { headers }));
 			} };`,
 		);
@@ -1992,6 +1991,10 @@ function ensureTraceRequest(request) {
 export default {
 	async fetch(request, platformEnv, ctx) {
 		request = ensureTraceRequest(request);
+		const trustedInternal = request.headers.get("X-Ploy-Trusted-Internal") === "true";
+		const runtimeHost = trustedInternal
+			? request.headers.get("X-Ploy-Host") || new URL(request.url).host
+			: new URL(request.url).host;
 		const userEnv = { vars: platformEnv.vars ?? {} };
 		${initializations.join("\n\t\t")}
 		${envInjections.join("\n\t\t")}
@@ -2128,6 +2131,7 @@ export default {
 					deploymentId: rawTrustedDeploymentId,
 				}
 			: undefined;
+		const canUseHostFallback = !pin && !trustedScope;
 		// Pinned and unpinned traffic to the same host use distinct cache keys.
 		const cacheKey = trustedScope
 			? `runtime:${trustedScope.projectId}:${trustedScope.deploymentId}:${host}`
@@ -2172,15 +2176,15 @@ export default {
 				},
 			);
 			deployment = cached.deployment;
-			// Only unpinned resolutions seed the bounded stale-if-error fallback map;
-			// pinned keys are user-controlled and must not accumulate there.
-			if (!pin) {
+			// Only ordinary host resolutions seed the bounded stale-if-error fallback
+			// map. Exact browser pins and trusted delivery scopes must fail closed.
+			if (canUseHostFallback) {
 				setDeploymentFallback(host, deployment, staleIfErrorMs);
 			}
 		} catch (error) {
-			const fallback = pin
-				? { hit: false as const, deployment: null }
-				: getDeploymentFallback(host);
+			const fallback = canUseHostFallback
+				? getDeploymentFallback(host)
+				: { hit: false as const, deployment: null };
 			if (fallback.hit) {
 				// eslint-disable-next-line no-console
 				console.warn("[handler] Serving stale deployment fallback", {
@@ -2640,7 +2644,6 @@ export default {
 					projectId,
 					deploymentId,
 					organizationId: deployment.organizationId,
-					deploymentHost: host,
 					hasAI,
 					aiToken,
 					sandboxToken: hasSandboxBindings
