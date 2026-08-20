@@ -220,6 +220,13 @@ sleep 10
 echo -e "${YELLOW}Checking container health status...${NC}"
 docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" ps
 
+api_handler_url=$(docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" exec -T api printenv HANDLER_URL | tr -d '\r')
+if [ "$api_handler_url" != "http://handler:8081" ]; then
+  echo -e "${RED}API container has an invalid private handler URL: $api_handler_url${NC}"
+  dump_container_logs "api"
+  exit 1
+fi
+
 # Check for unhealthy containers specifically
 unhealthy_count=$(docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" ps | grep -c "unhealthy" || true)
 if [ "$unhealthy_count" -gt 0 ]; then

@@ -51,6 +51,7 @@ services:
       - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
       - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
       - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
+      - HANDLER_URL=${HANDLER_URL:-http://handler:8081}
 
   # UI Service
   ui:
