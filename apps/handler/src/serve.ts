@@ -65,7 +65,7 @@ function formatErrorForStorage(error) {
 }`;
 
 // Queue runtime code bundled as a constant
-export const QUEUE_RUNTIME_CODE = `
+const QUEUE_RUNTIME_CODE = `
 var QUEUE_FETCH_TIMEOUT_MS = 10000;
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
@@ -104,7 +104,7 @@ export function initializeQueue(service, endpoint) {
 }`;
 
 // Workflow runtime code bundled as a constant
-export const WORKFLOW_RUNTIME_CODE = `
+const WORKFLOW_RUNTIME_CODE = `
 import { runWithWorkflowLogContext } from "./context-runtime.js";
 
 var WORKFLOW_API_TIMEOUT_MS = 10000;
@@ -343,7 +343,7 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 }`;
 
 // Auth runtime code - provides auth methods for server-side use
-export const AUTH_RUNTIME_CODE = `
+const AUTH_RUNTIME_CODE = `
 var AUTH_FETCH_TIMEOUT_MS = 10000;
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
@@ -748,7 +748,7 @@ export function initializeFileStorage(service, endpoint) {
 }`;
 
 // Timer runtime code - provides set/get/delete via broker
-export const TIMER_RUNTIME_CODE = `
+const TIMER_RUNTIME_CODE = `
 var TIMER_FETCH_TIMEOUT_MS = 10000;
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
