@@ -21,6 +21,7 @@ import { workflowRoutes } from "./routes/workflow.js";
 import {
 	applyRuntimeResourceScope,
 	extractRuntimeAction,
+	resolveRuntimeDeploymentHost,
 } from "./runtime-scope.js";
 import { startTimerPolling } from "./timer-polling.js";
 import { startWorkflowPolling } from "./workflow-polling.js";
@@ -143,7 +144,10 @@ app.all(
 			organizationId: c.req.param("organizationId"),
 			projectId,
 			deploymentId: c.req.param("deploymentId"),
-			deploymentHost: project.deploymentUrl,
+			deploymentHost: resolveRuntimeDeploymentHost(
+				c.req.header("X-Ploy-Runtime-Host"),
+				project.deploymentUrl,
+			),
 			resourceId: c.req.param("resourceId"),
 			resourceName: c.req.param("resourceName"),
 			resourceIdField: fields.id,

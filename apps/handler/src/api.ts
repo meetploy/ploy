@@ -139,7 +139,7 @@ export async function resolveDeployment(
 	// project/deployment scope. Browser pins still use the host-constrained,
 	// age-limited skew-protection path.
 	const internalUrl = trustedScope
-		? `http://internal/deployment-resolver/runtime/${encodeURIComponent(trustedScope.projectId)}/${encodeURIComponent(trustedScope.deploymentId)}`
+		? `http://internal/deployment-resolver/runtime/${encodeURIComponent(trustedScope.projectId)}/${encodeURIComponent(trustedScope.deploymentId)}?host=${encodeURIComponent(hostname)}`
 		: `http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}${pin ? `&pin=${encodeURIComponent(pin)}` : ""}`;
 	let resolveResponse: Response;
 	try {

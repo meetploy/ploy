@@ -32,6 +32,7 @@ interface ResolveBody {
 	deploymentId?: string;
 	projectKind?: string;
 	redirect?: { url: string; statusCode: number };
+	environmentVariables?: Record<string, string>;
 }
 
 async function resolveHost(host: string): Promise<Response> {
@@ -174,6 +175,18 @@ describe("deployment-resolver /resolve — custom domains (integration)", () => 
 		expect(body.deploymentId).toBe(DEPLOYMENT_ID);
 		expect(body.projectId).toBe(PROJECT_ID);
 		expect(body.redirect).toBeUndefined();
+	});
+
+	it("preserves the custom domain for exact runtime delivery", async () => {
+		const res = await app.request(
+			`/deployment-resolver/runtime/${PROJECT_ID}/${DEPLOYMENT_ID}?host=${SERVING_DOMAIN}`,
+		);
+		expect(res.status).toBe(200);
+
+		const body = (await res.json()) as ResolveBody;
+		expect(body.deploymentId).toBe(DEPLOYMENT_ID);
+		expect(body.environmentVariables?.PLOY_URL).toContain(SERVING_DOMAIN);
+		expect(body.environmentVariables?.PLOY_LIVE_URL).toContain(SERVING_DOMAIN);
 	});
 
 	it("returns a 308 redirect instruction for a redirecting custom domain", async () => {

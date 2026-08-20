@@ -23,6 +23,23 @@ export function applyRuntimeResourceScope(
 	};
 }
 
+export function resolveRuntimeDeploymentHost(
+	runtimeHost: string | undefined,
+	canonicalHost: string,
+): string {
+	if (
+		runtimeHost &&
+		runtimeHost.length <= 253 &&
+		/^[A-Za-z0-9.-]+$/.test(runtimeHost) &&
+		!runtimeHost.startsWith(".") &&
+		!runtimeHost.endsWith(".")
+	) {
+		return runtimeHost.toLowerCase();
+	}
+
+	return canonicalHost;
+}
+
 export function extractRuntimeAction(pathname: string): string {
 	return pathname.split("/").filter(Boolean).slice(7).join("/");
 }

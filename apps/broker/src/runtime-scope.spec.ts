@@ -3,7 +3,28 @@ import { describe, expect, it } from "vitest";
 import {
 	applyRuntimeResourceScope,
 	extractRuntimeAction,
+	resolveRuntimeDeploymentHost,
 } from "./runtime-scope.js";
+
+describe("resolveRuntimeDeploymentHost", () => {
+	it("preserves a normalized host captured by the private worker facade", () => {
+		expect(
+			resolveRuntimeDeploymentHost(
+				"App.Customer.Example",
+				"project.ploy.example",
+			),
+		).toBe("app.customer.example");
+	});
+
+	it("falls back to the canonical host for malformed runtime metadata", () => {
+		expect(
+			resolveRuntimeDeploymentHost(
+				"customer.example/path",
+				"project.ploy.example",
+			),
+		).toBe("project.ploy.example");
+	});
+});
 
 describe("applyRuntimeResourceScope", () => {
 	it("overwrites all caller-controlled scope and delivery fields", () => {

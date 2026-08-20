@@ -24,7 +24,7 @@ describe("resolveDeployment", () => {
 
 		expect(result?.deploymentId).toBe("preview-deployment");
 		expect(fetch).toHaveBeenCalledWith(
-			"http://internal/deployment-resolver/runtime/preview-project/preview-deployment",
+			"http://internal/deployment-resolver/runtime/preview-project/preview-deployment?host=canonical.example.com",
 			expect.objectContaining({ signal: expect.any(AbortSignal) }),
 		);
 	});

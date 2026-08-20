@@ -456,6 +456,7 @@ async function resolveCachedProjectBindings(
 export async function resolveRuntimeDeployment(
 	projectId: string,
 	deploymentId: string,
+	sourceHost?: string,
 ): Promise<ResolvedResult> {
 	const deployment = await db.query.deployment.findFirst({
 		where: {
@@ -487,6 +488,17 @@ export async function resolveRuntimeDeployment(
 			message: "Runtime deployment not found",
 		});
 	}
+	const sourceTarget = sourceHost
+		? await resolveDeploymentTargetUncached(sourceHost)
+		: undefined;
+	if (
+		sourceTarget &&
+		(isRedirectTarget(sourceTarget) || sourceTarget.project.id !== projectId)
+	) {
+		throw new HTTPException(404, {
+			message: "Runtime deployment host not found",
+		});
+	}
 
 	return await resolveCachedProjectBindings(
 		{
@@ -499,13 +511,15 @@ export async function resolveRuntimeDeployment(
 		},
 		deploymentId,
 		{
+			customDomainId: sourceTarget?.customDomainId,
+			customDomain: sourceTarget?.customDomain,
 			logContext: {
 				resolver: "runtime-deployment",
 				projectId,
 				deploymentId,
 			},
 		},
-		`deployment-resolver:runtime:${projectId}:${deploymentId}`,
+		`deployment-resolver:runtime:${projectId}:${deploymentId}:${sourceHost ?? "unknown"}`,
 	);
 }
 

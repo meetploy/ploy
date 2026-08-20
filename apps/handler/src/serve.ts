@@ -69,12 +69,15 @@ const QUEUE_RUNTIME_CODE = `
 var QUEUE_FETCH_TIMEOUT_MS = 10000;
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
-export function initializeQueue(service, endpoint) {
+export function initializeQueue(service, endpoint, deploymentHost) {
 	return {
 		async send(payload, options) {
 			const response = await fetchBoundService("broker", service, endpoint + "send", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Runtime-Host": deploymentHost,
+				},
 				body: JSON.stringify({
 					payload,
 					delaySeconds: options?.delaySeconds,
@@ -89,7 +92,10 @@ export function initializeQueue(service, endpoint) {
 		async sendBatch(messages) {
 			const response = await fetchBoundService("broker", service, endpoint + "batch-send", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Runtime-Host": deploymentHost,
+				},
 				body: JSON.stringify({
 					messages,
 				}),
@@ -127,7 +133,7 @@ function __extractTraceIdFromHeaders(headers) {
 	return parts.length >= 2 && parts[1] && parts[1].length === 32 ? parts[1] : null;
 }
 
-export function initializeWorkflow(service, endpoint) {
+export function initializeWorkflow(service, endpoint, deploymentHost) {
 	return {
 		async trigger(input) {
 			const traceId = __extractTraceIdFromHeaders(__getPloyContext()?.request?.headers);
@@ -135,6 +141,7 @@ export function initializeWorkflow(service, endpoint) {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
+					"X-Ploy-Runtime-Host": deploymentHost,
 					...(traceId ? { "X-Trace-Id": traceId } : {}),
 				},
 				body: JSON.stringify({ input, traceId }),
@@ -762,14 +769,17 @@ function __parseTimerOptions(options) {
 	return { payload: options, intervalMs: undefined };
 }
 
-export function initializeTimer(service, endpoint) {
+export function initializeTimer(service, endpoint, deploymentHost) {
 	return {
 		async set(id, scheduledTime, options) {
 			const time = scheduledTime instanceof Date ? scheduledTime.getTime() : scheduledTime;
 			const { payload, intervalMs } = __parseTimerOptions(options);
 			const response = await fetchBoundService("broker", service, endpoint + "set", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Runtime-Host": deploymentHost,
+				},
 				body: JSON.stringify({ id, scheduledTime: time, payload, intervalMs }),
 			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
@@ -1564,6 +1574,7 @@ export interface WrapperConfig {
 	projectId: string;
 	deploymentId: string;
 	organizationId: string;
+	deploymentHost: string;
 	hasAI: boolean;
 	aiToken?: string;
 	sandboxToken?: string;
@@ -1629,7 +1640,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.queueBindings) {
 			initializations.push(
-				`const __PLOY_QUEUE_${b.bindingName} = initializeQueue(platformEnv.__ployBroker, ${brokerEndpoint("queue", b.queueId, b.queueName)});`,
+				`const __PLOY_QUEUE_${b.bindingName} = initializeQueue(platformEnv.__ployBroker, ${brokerEndpoint("queue", b.queueId, b.queueName)}, ${JSON.stringify(config.deploymentHost)});`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_QUEUE_${b.bindingName};`,
@@ -1689,7 +1700,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.workflowBindings) {
 			initializations.push(
-				`const __PLOY_WORKFLOW_${b.bindingName} = initializeWorkflow(platformEnv.__ployBroker, ${brokerEndpoint("workflow", b.workflowId, b.workflowName)});`,
+				`const __PLOY_WORKFLOW_${b.bindingName} = initializeWorkflow(platformEnv.__ployBroker, ${brokerEndpoint("workflow", b.workflowId, b.workflowName)}, ${JSON.stringify(config.deploymentHost)});`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_WORKFLOW_${b.bindingName};`,
@@ -1704,7 +1715,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.timerBindings) {
 			initializations.push(
-				`const __PLOY_TIMER_${b.bindingName} = initializeTimer(platformEnv.__ployBroker, ${brokerEndpoint("timer", b.timerId, b.timerName)});`,
+				`const __PLOY_TIMER_${b.bindingName} = initializeTimer(platformEnv.__ployBroker, ${brokerEndpoint("timer", b.timerId, b.timerName)}, ${JSON.stringify(config.deploymentHost)});`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_TIMER_${b.bindingName};`,
@@ -2119,7 +2130,7 @@ export default {
 			: undefined;
 		// Pinned and unpinned traffic to the same host use distinct cache keys.
 		const cacheKey = trustedScope
-			? `runtime:${trustedScope.projectId}:${trustedScope.deploymentId}`
+			? `runtime:${trustedScope.projectId}:${trustedScope.deploymentId}:${host}`
 			: pin
 				? `${host}:${pin}`
 				: host;
@@ -2629,6 +2640,7 @@ export default {
 					projectId,
 					deploymentId,
 					organizationId: deployment.organizationId,
+					deploymentHost: host,
 					hasAI,
 					aiToken,
 					sandboxToken: hasSandboxBindings

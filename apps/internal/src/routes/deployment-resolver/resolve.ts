@@ -11,18 +11,26 @@ import type { ServerTypes } from "@/vars.js";
 export const resolveRoutes = new OpenAPIHono<ServerTypes>();
 
 const runtimeScopePattern = /^[A-Za-z0-9_-]{1,64}$/;
+const runtimeHostPattern = /^[A-Za-z0-9.-]{1,253}$/;
 
 resolveRoutes.get("/runtime/:projectId/:deploymentId", async (c) => {
 	const projectId = c.req.param("projectId");
 	const deploymentId = c.req.param("deploymentId");
+	const host = c.req.query("host");
 	if (
 		!runtimeScopePattern.test(projectId) ||
-		!runtimeScopePattern.test(deploymentId)
+		!runtimeScopePattern.test(deploymentId) ||
+		!host ||
+		!runtimeHostPattern.test(host) ||
+		host.startsWith(".") ||
+		host.endsWith(".")
 	) {
 		return c.json({ error: "Invalid runtime deployment scope" }, 400);
 	}
 
-	return c.json(await resolveRuntimeDeployment(projectId, deploymentId));
+	return c.json(
+		await resolveRuntimeDeployment(projectId, deploymentId, host.toLowerCase()),
+	);
 });
 
 const resolveDeploymentRoute = createRoute({

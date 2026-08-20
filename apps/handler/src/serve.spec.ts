@@ -320,6 +320,7 @@ function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
 		projectId: "project",
 		deploymentId: "deployment",
 		organizationId: "org",
+		deploymentHost: "project.example",
 		hasAI: false,
 		databaseBindings: [],
 		queueBindings: [],
@@ -612,6 +613,10 @@ describe("generateWrapperCode worker boundary", () => {
 		expect(source).toContain(
 			"http://broker/runtime/org/project/deployment/queue/queue-id/orders/",
 		);
+		expect(source).toContain(
+			'initializeQueue(platformEnv.__ployBroker, "http://broker/runtime/org/project/deployment/queue/queue-id/orders/", "project.example")',
+		);
+		expect(source).not.toContain('request.headers.get("X-Ploy-Runtime-Host")');
 		expect(source).not.toContain("userEnv.__ployDb");
 		expect(source).not.toContain("userEnv.__ployBroker");
 	});
