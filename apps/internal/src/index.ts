@@ -10,7 +10,7 @@ import { z } from "zod";
 import { db } from "@meetploy/db";
 import {
 	createHonoRequestLogger,
-	createRequestLifecycleMiddleware,
+	createRequestObservabilityMiddleware,
 	createTracingMiddleware,
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
@@ -45,16 +45,13 @@ const honoRequestLogger = createHonoRequestLogger({
 	service: "internal",
 });
 
-const requestLifecycleMiddleware = createRequestLifecycleMiddleware({
-	serviceName: "ploy-internal-lifecycle",
-});
-
 const tracingMiddleware = createTracingMiddleware({
 	serviceName: "ploy-internal",
+	ignoredPaths: ["/livez", "/readyz"],
 });
 
 app.use("*", tracingMiddleware);
-app.use("*", requestLifecycleMiddleware);
+app.use("*", createRequestObservabilityMiddleware());
 app.use("*", honoRequestLogger);
 
 app.use(
@@ -63,7 +60,7 @@ app.use(
 		origin: "*",
 		allowHeaders: ["Content-Type", "Authorization", "Cache-Control"],
 		allowMethods: ["POST", "GET", "OPTIONS"],
-		exposeHeaders: ["Content-Length"],
+		exposeHeaders: ["Content-Length", "Server-Timing"],
 		maxAge: 600,
 		credentials: false,
 	}),

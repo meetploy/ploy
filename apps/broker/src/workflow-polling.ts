@@ -7,6 +7,7 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
+import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { TRACE_ID_HEADER } from "@meetploy/shared";
 import { startPollingLoop } from "@meetploy/tools";
@@ -634,7 +635,11 @@ export function startWorkflowPolling(): () => Promise<void> {
 	const loop = startPollingLoop({
 		name: "workflow-executions",
 		intervalMs: WORKFLOW_POLL_INTERVAL,
-		poll: pollWorkflowExecutions,
+		poll: () =>
+			runBackgroundTask(
+				{ serviceName: "ploy-broker", action: "poll-workflows" },
+				pollWorkflowExecutions,
+			),
 	});
 
 	// Return cleanup function for graceful shutdown

@@ -10,6 +10,13 @@ vi.mock("@meetploy/logger", () => ({
 		warn: vi.fn(),
 		error: vi.fn(),
 	}),
+	createThrottledErrorLogger: () => ({ fail: vi.fn(), recover: vi.fn() }),
+	logger: {
+		info: vi.fn(),
+		warn: vi.fn(),
+		error: vi.fn(),
+		trace: vi.fn(),
+	},
 }));
 
 vi.mock("@opentelemetry/sdk-node", () => ({
@@ -45,12 +52,11 @@ vi.mock("@opentelemetry/sdk-trace-base", async () => {
 	};
 });
 
-describe("HeaderBasedForceSampler", () => {
+describe("initializeInstrumentation", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		// Reset environment variables
 		delete process.env.OTEL_SAMPLE_RATE;
-		delete process.env.OTEL_ERROR_SAMPLE_RATE;
 		delete process.env.GOOGLE_CLOUD_PROJECT;
 	});
 
@@ -63,7 +69,7 @@ describe("HeaderBasedForceSampler", () => {
 		expect(sdk).toBeDefined();
 	});
 
-	it("should force sampling when x-force-trace header is present with value 'true'", () => {
+	it("supports disabling sampling", () => {
 		// Set up a low sampling rate to ensure normal requests wouldn't be sampled
 		process.env.OTEL_SAMPLE_RATE = "0";
 
@@ -77,29 +83,7 @@ describe("HeaderBasedForceSampler", () => {
 		expect(sdk).toBeDefined();
 	});
 
-	it("should force sampling when x-force-trace header is present with value '1'", () => {
-		process.env.OTEL_SAMPLE_RATE = "0";
-
-		const sdk = initializeInstrumentation({
-			serviceName: "test-service",
-			projectId: "test-project",
-		});
-
-		expect(sdk).toBeDefined();
-	});
-
-	it("should not force sampling when x-force-trace header is present with invalid value", () => {
-		process.env.OTEL_SAMPLE_RATE = "0";
-
-		const sdk = initializeInstrumentation({
-			serviceName: "test-service",
-			projectId: "test-project",
-		});
-
-		expect(sdk).toBeDefined();
-	});
-
-	it("should fallback to base sampler when x-force-trace header is not present", () => {
+	it("supports ratio sampling", () => {
 		process.env.OTEL_SAMPLE_RATE = "1";
 
 		const sdk = initializeInstrumentation({
@@ -110,19 +94,7 @@ describe("HeaderBasedForceSampler", () => {
 		expect(sdk).toBeDefined();
 	});
 
-	it("should use ErrorAwareSampler when OTEL_ERROR_SAMPLE_RATE is different from OTEL_SAMPLE_RATE", () => {
-		process.env.OTEL_SAMPLE_RATE = "0.1";
-		process.env.OTEL_ERROR_SAMPLE_RATE = "1.0";
-
-		const sdk = initializeInstrumentation({
-			serviceName: "test-service",
-			projectId: "test-project",
-		});
-
-		expect(sdk).toBeDefined();
-	});
-
-	it("should use normal sampler when OTEL_ERROR_SAMPLE_RATE is not set", () => {
+	it("supports partial sampling", () => {
 		process.env.OTEL_SAMPLE_RATE = "0.5";
 
 		const sdk = initializeInstrumentation({
@@ -133,9 +105,8 @@ describe("HeaderBasedForceSampler", () => {
 		expect(sdk).toBeDefined();
 	});
 
-	it("should handle invalid OTEL_ERROR_SAMPLE_RATE gracefully", () => {
-		process.env.OTEL_SAMPLE_RATE = "0.5";
-		process.env.OTEL_ERROR_SAMPLE_RATE = "invalid";
+	it("handles an invalid sample rate", () => {
+		process.env.OTEL_SAMPLE_RATE = "invalid";
 
 		const sdk = initializeInstrumentation({
 			serviceName: "test-service",

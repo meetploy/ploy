@@ -30,16 +30,21 @@ vi.mock("@meetploy/db", () => ({
 		COMPLETED: "completed",
 		FAILED: "failed",
 	},
+	withQueryTags: (_tags: unknown, fn: () => unknown) => fn(),
 }));
 
-vi.mock("@meetploy/logger", () => ({
-	logger: {
+vi.mock("@meetploy/logger", () => {
+	const logger = {
 		debug: vi.fn(),
 		error: vi.fn(),
 		info: vi.fn(),
 		warn: vi.fn(),
-	},
-}));
+	};
+	return {
+		createLogger: () => logger,
+		logger,
+	};
+});
 
 async function importWorkflowRoutes() {
 	vi.resetModules();

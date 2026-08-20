@@ -1,6 +1,6 @@
 import { serve, type ServerType } from "@hono/node-server";
 
-import { closeDatabase } from "@meetploy/db";
+import { closeDatabase, setQueryTags } from "@meetploy/db";
 import {
 	initializeInstrumentation,
 	shutdownInstrumentation,
@@ -16,6 +16,11 @@ let sdk: NodeSDK | null = null;
 
 async function startServer() {
 	const port = Number(process.env.PORT) || 4003;
+	setQueryTags({
+		application: "internal",
+		framework: "drizzle",
+		db_driver: "pg",
+	});
 	console.log("Starting server on port", port);
 
 	try {
