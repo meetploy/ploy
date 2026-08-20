@@ -10,14 +10,18 @@ interface InternalEnv {
 	internet: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
+	ai: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	};
 }
 
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
-		if (
-			["ai", "db", "broker", "sandbox", "internal", "s3"].includes(url.hostname)
-		) {
+		if (url.hostname === "ai") {
+			return await env.ai.fetch(request);
+		}
+		if (["db", "broker", "sandbox", "internal", "s3"].includes(url.hostname)) {
 			return new Response(
 				"Platform service hostnames are not available to user fetch",
 				{

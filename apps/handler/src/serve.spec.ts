@@ -362,6 +362,7 @@ function instantiateWrapper(
 		Headers,
 		crypto,
 		initializeQueue: () => ({ send: vi.fn(), sendBatch: vi.fn() }),
+		initializeAI: () => ({ run: vi.fn() }),
 	};
 	runInNewContext(source, sandbox);
 	return (sandbox.moduleExports as { handler: never }).handler;
@@ -563,6 +564,34 @@ describe("generateWrapperCode worker boundary", () => {
 		const handlerEnv = message.mock.calls[0]?.[1] as Record<string, unknown>;
 		expect(Object.keys(handlerEnv).sort()).toEqual(["QUEUE", "vars"]);
 		expect(handlerEnv.vars).toEqual({ PUBLIC_VALUE: "visible" });
+	});
+
+	it("preserves scoped raw AI credentials in the public worker environment", async () => {
+		const appFetch = vi.fn(
+			async (_request: Request, env: unknown) =>
+				new Response(JSON.stringify(env)),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ hasAI: true, aiToken: "scoped-ai-token" }),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("https://example.com"),
+			{
+				vars: {},
+				__ployAi: { fetch: vi.fn() },
+			},
+			{},
+		);
+		const userEnv = (await response.json()) as Record<string, unknown>;
+
+		expect(userEnv).toMatchObject({
+			PLOY_AI_URL: "http://ai/v1",
+			PLOY_AI_TOKEN: "scoped-ai-token",
+			AI: expect.any(Object),
+		});
+		expect(userEnv).not.toHaveProperty("__ployAi");
 	});
 
 	it("embeds resource scope in fixed private service URLs", () => {

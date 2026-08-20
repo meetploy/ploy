@@ -12,6 +12,8 @@ describe("public ingress", () => {
 				expect(request.headers.get("X-Ploy-Timer-Fire")).toBeNull();
 				expect(request.headers.get("X-Ploy-Cron-Trigger")).toBeNull();
 				expect(request.headers.get("X-Ploy-Asset-Fetch")).toBeNull();
+				expect(request.headers.get("X-Ploy-Project-Id")).toBeNull();
+				expect(request.headers.get("X-Ploy-Deployment-Id")).toBeNull();
 				expect(request.headers.get("X-Ploy-Trusted-Internal")).toBeNull();
 				return new Response("ok");
 			}),
@@ -24,6 +26,8 @@ describe("public ingress", () => {
 				"X-Ploy-Timer-Fire": "true",
 				"X-Ploy-Cron-Trigger": "true",
 				"X-Ploy-Asset-Fetch": "deployment-id",
+				"X-Ploy-Project-Id": "project-id",
+				"X-Ploy-Deployment-Id": "deployment-id",
 				"X-Ploy-Trusted-Internal": "true",
 			},
 		});

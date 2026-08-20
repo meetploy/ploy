@@ -10,13 +10,21 @@ describe("internal ingress", () => {
 				expect(request.headers.get("X-Ploy-Workflow-Execute")).toBe(
 					"execution-id",
 				);
+				expect(request.headers.get("X-Ploy-Project-Id")).toBe("project-id");
+				expect(request.headers.get("X-Ploy-Deployment-Id")).toBe(
+					"deployment-id",
+				);
 				return new Response("ok");
 			}),
 		};
 
 		const response = await internalIngress.fetch(
 			new Request("http://handler/_ploy/workflow/execute", {
-				headers: { "X-Ploy-Workflow-Execute": "execution-id" },
+				headers: {
+					"X-Ploy-Workflow-Execute": "execution-id",
+					"X-Ploy-Project-Id": "project-id",
+					"X-Ploy-Deployment-Id": "deployment-id",
+				},
 			}),
 			{ core },
 		);

@@ -12,6 +12,8 @@ import { logger } from "@meetploy/logger";
 import { TRACE_ID_HEADER } from "@meetploy/shared";
 import { startPollingLoop } from "@meetploy/tools";
 
+import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
+
 // Default user-configurable timeouts (should align with @meetploy/tools constants)
 const DEFAULT_WORKFLOW_TIMEOUT_S =
 	Number(process.env.DEFAULT_WORKFLOW_TIMEOUT_S) || 10 * 60; // 10 minutes
@@ -91,6 +93,7 @@ export function buildWorkflowExecutionHeaders(execution: {
 	workflowId: string;
 	workflowName: string;
 	deploymentHost: string | null;
+	sourceProjectId?: string | null;
 	sourceDeploymentId?: string | null;
 	traceId: string | null;
 }): Record<string, string> {
@@ -100,9 +103,7 @@ export function buildWorkflowExecutionHeaders(execution: {
 		"X-Ploy-Workflow-Id": execution.workflowId,
 		"X-Ploy-Workflow-Name": execution.workflowName,
 		"X-Ploy-Host": execution.deploymentHost ?? "",
-		...(execution.sourceDeploymentId
-			? { "x-deployment-id": execution.sourceDeploymentId }
-			: {}),
+		...buildTrustedDeploymentHeaders(execution),
 		[TRACE_ID_HEADER]: execution.traceId ?? execution.id,
 	};
 }

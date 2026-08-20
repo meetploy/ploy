@@ -102,6 +102,8 @@ describe("workflow trace propagation", () => {
 			workflowId: "workflow_123",
 			workflowName: "sync-orders",
 			deploymentHost: "example.ploy.dev",
+			sourceProjectId: "project_123",
+			sourceDeploymentId: "deployment_123",
 			traceId: "trace_from_request",
 		});
 
@@ -111,6 +113,8 @@ describe("workflow trace propagation", () => {
 				"X-Ploy-Workflow-Id": "workflow_123",
 				"X-Ploy-Workflow-Name": "sync-orders",
 				"X-Ploy-Host": "example.ploy.dev",
+				"X-Ploy-Project-Id": "project_123",
+				"X-Ploy-Deployment-Id": "deployment_123",
 				[TRACE_ID_HEADER]: "trace_from_request",
 			}),
 		);

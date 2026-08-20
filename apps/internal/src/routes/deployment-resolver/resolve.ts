@@ -1,11 +1,29 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { z } from "zod";
 
-import { resolveDeployment } from "@/services/deployment-resolver.js";
+import {
+	resolveDeployment,
+	resolveRuntimeDeployment,
+} from "@/services/deployment-resolver.js";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const resolveRoutes = new OpenAPIHono<ServerTypes>();
+
+const runtimeScopePattern = /^[A-Za-z0-9_-]{1,64}$/;
+
+resolveRoutes.get("/runtime/:projectId/:deploymentId", async (c) => {
+	const projectId = c.req.param("projectId");
+	const deploymentId = c.req.param("deploymentId");
+	if (
+		!runtimeScopePattern.test(projectId) ||
+		!runtimeScopePattern.test(deploymentId)
+	) {
+		return c.json({ error: "Invalid runtime deployment scope" }, 400);
+	}
+
+	return c.json(await resolveRuntimeDeployment(projectId, deploymentId));
+});
 
 const resolveDeploymentRoute = createRoute({
 	method: "get",

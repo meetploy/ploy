@@ -1746,6 +1746,8 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		envInjections.push(
 			`userEnv.AI = initializeAI(platformEnv.__ployAi, "http://ai/v1", ${JSON.stringify(config.aiToken)});`,
+			'userEnv.PLOY_AI_URL = "http://ai/v1";',
+			`userEnv.PLOY_AI_TOKEN = ${JSON.stringify(config.aiToken)};`,
 		);
 	}
 
@@ -2093,8 +2095,34 @@ export default {
 			undefined;
 		const pin =
 			rawPin && /^[A-Za-z0-9_-]{1,64}$/.test(rawPin) ? rawPin : undefined;
+		const rawTrustedProjectId = trustedInternal
+			? event.headers.get("X-Ploy-Project-Id")
+			: null;
+		const rawTrustedDeploymentId = trustedInternal
+			? event.headers.get("X-Ploy-Deployment-Id")
+			: null;
+		const hasTrustedScopeHeader =
+			rawTrustedProjectId !== null || rawTrustedDeploymentId !== null;
+		const validTrustedScope =
+			rawTrustedProjectId &&
+			rawTrustedDeploymentId &&
+			/^[A-Za-z0-9_-]{1,64}$/.test(rawTrustedProjectId) &&
+			/^[A-Za-z0-9_-]{1,64}$/.test(rawTrustedDeploymentId);
+		if (hasTrustedScopeHeader && !validTrustedScope) {
+			return new Response("Invalid trusted deployment scope", { status: 400 });
+		}
+		const trustedScope = validTrustedScope
+			? {
+					projectId: rawTrustedProjectId,
+					deploymentId: rawTrustedDeploymentId,
+				}
+			: undefined;
 		// Pinned and unpinned traffic to the same host use distinct cache keys.
-		const cacheKey = pin ? `${host}:${pin}` : host;
+		const cacheKey = trustedScope
+			? `runtime:${trustedScope.projectId}:${trustedScope.deploymentId}`
+			: pin
+				? `${host}:${pin}`
+				: host;
 
 		let deployment: ResolvedDeployment | null;
 		const staleIfErrorMs = env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS
@@ -2114,7 +2142,12 @@ export default {
 			const cached = await env.memoryCache.read<CachedDeployment>(
 				`deployment:${cacheKey}`,
 				async () => {
-					const resolved = await resolveDeployment(host, env.internal, pin);
+					const resolved = await resolveDeployment(
+						host,
+						env.internal,
+						pin,
+						trustedScope,
+					);
 					const isNegative = resolved === null;
 					// Never retain a negative result for a user-supplied pin: a stream
 					// of random valid-shaped pins would otherwise fill the cache and
@@ -2480,9 +2513,19 @@ export default {
 				const shouldInjectDB =
 					currentRegion === dbPrimaryRegion && hasDBBindings;
 				const hasAuthBinding = !!deployment.authBinding;
-				const hasEnvVars =
-					!!environmentVariables &&
-					Object.keys(environmentVariables).length > 0;
+				const aiToken = hasAI
+					? await createToken(projectId, deploymentId)
+					: undefined;
+				const moduleEnvironmentVariables = {
+					...(environmentVariables ?? {}),
+					...(hasAI
+						? {
+								PLOY_AI_URL: "http://ai/v1",
+								PLOY_AI_TOKEN: aiToken!,
+							}
+						: {}),
+				};
+				const hasEnvVars = Object.keys(moduleEnvironmentVariables).length > 0;
 				const shouldInjectBindings =
 					shouldInjectDB ||
 					hasQueueBindings ||
@@ -2562,12 +2605,12 @@ export default {
 							js: AUTH_RUNTIME_CODE,
 						};
 					}
-					if (hasEnvVars && environmentVariables) {
+					if (hasEnvVars) {
 						// Generate env-inject module that sets process.env before user code.
 						// This is a separate module so ESM import ordering guarantees
 						// it runs before the user worker module is evaluated.
 						const envInjectCode = `if (typeof process !== "undefined" && process.env) {\n${Object.entries(
-							environmentVariables,
+							moduleEnvironmentVariables,
 						)
 							.map(
 								([key, value]) =>
@@ -2587,9 +2630,7 @@ export default {
 					deploymentId,
 					organizationId: deployment.organizationId,
 					hasAI,
-					aiToken: hasAI
-						? await createToken(projectId, deploymentId)
-						: undefined,
+					aiToken,
 					sandboxToken: hasSandboxBindings
 						? await createSandboxToken(
 								deployment.organizationId,
@@ -2608,7 +2649,7 @@ export default {
 					authBinding: deployment.authBinding,
 					handlersKey,
 					assetsBinding: dynamicBuildManifest?.assets?.binding,
-					environmentVariables,
+					environmentVariables: moduleEnvironmentVariables,
 				});
 				modules["__ploy_wrapper.js"] = { js: wrapperCode };
 

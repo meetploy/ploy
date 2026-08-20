@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@meetploy/cache", () => ({
-	getSWRCache: vi.fn(),
+	getSWRCache: vi.fn(
+		async (_key: string, factory: () => Promise<unknown>) => await factory(),
+	),
 	MemorySWRCache: class {
-		get() {
-			return undefined;
+		public async get(
+			_key: string,
+			factory: () => Promise<unknown>,
+		): Promise<unknown> {
+			return await factory();
 		}
 	},
 }));
@@ -14,6 +19,7 @@ vi.mock("@meetploy/db", () => ({
 	DeploymentStatus: { SUCCESS: "success", PENDING: "pending" },
 	DnsManagementMode: {},
 	eq: vi.fn(),
+	ProjectStatus: { ACTIVE: "active" },
 	tables: {},
 }));
 
@@ -30,11 +36,20 @@ vi.mock("@meetploy/shared", async () => ({
 		branch: "main",
 		commit: "abc123",
 	}),
-	MemorySWRCache: class {},
+	MemorySWRCache: class {
+		public async get(
+			_key: string,
+			factory: () => Promise<unknown>,
+		): Promise<unknown> {
+			return await factory();
+		}
+	},
 	substituteEnvVars: (vars: Record<string, string>) => vars,
 }));
 
-const { buildEnvVars, applySkewPin } = await import("./deployment-resolver.js");
+const { buildEnvVars, applySkewPin, resolveRuntimeDeployment } = await import(
+	"./deployment-resolver.js"
+);
 const { db } = await import("@meetploy/db");
 
 const project = {
@@ -192,6 +207,61 @@ describe("applySkewPin", () => {
 		});
 		await expect(applySkewPin(target, "dep_ancient")).rejects.toMatchObject({
 			status: 404,
+		});
+	});
+});
+
+describe("resolveRuntimeDeployment", () => {
+	it("resolves an old preview deployment without browser skew constraints", async () => {
+		const deploymentFindFirst = vi
+			.fn()
+			.mockResolvedValueOnce({
+				id: "preview-deployment",
+				project: {
+					id: "preview-project",
+					kind: "dynamic",
+					organizationId: "org",
+					deploymentUrl: "canonical.example.com",
+					status: "active",
+					ai: false,
+					logLevel: "info",
+				},
+			})
+			.mockResolvedValueOnce({
+				id: "preview-deployment",
+				commitSha: "abc123",
+				branch: "feature",
+				skewProtection: true,
+			});
+		const projectFindFirst = vi.fn().mockResolvedValue(undefined);
+		(
+			db as unknown as {
+				query: {
+					deployment: { findFirst: typeof deploymentFindFirst };
+					project: { findFirst: typeof projectFindFirst };
+				};
+			}
+		).query = {
+			deployment: { findFirst: deploymentFindFirst },
+			project: { findFirst: projectFindFirst },
+		};
+
+		const result = await resolveRuntimeDeployment(
+			"preview-project",
+			"preview-deployment",
+		);
+
+		expect(result).toMatchObject({
+			projectId: "preview-project",
+			deploymentId: "preview-deployment",
+			organizationId: "org",
+		});
+		expect(deploymentFindFirst.mock.calls[0]?.[0]).toMatchObject({
+			where: {
+				id: { eq: "preview-deployment" },
+				projectId: { eq: "preview-project" },
+				status: { eq: "success" },
+			},
 		});
 	});
 });
