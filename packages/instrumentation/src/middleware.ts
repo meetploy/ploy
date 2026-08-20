@@ -9,19 +9,26 @@ import { createMiddleware } from "hono/factory";
 
 import { logger } from "@meetploy/logger";
 
+import { getRouteTemplate } from "./http-route.js";
+
 import type { Attributes } from "@opentelemetry/api";
-import type { Context } from "hono";
 
 export interface TracingMiddlewareOptions {
 	serviceName: string;
+	ignoredPaths?: string[];
 }
 
 export function createTracingMiddleware(options: TracingMiddlewareOptions) {
 	return createMiddleware(async (c, next) => {
+		if (options.ignoredPaths?.includes(c.req.path)) {
+			await next();
+			return;
+		}
+
 		const tracer = trace.getTracer(options.serviceName);
 		const method = c.req.method;
-		const path = c.req.path;
-		const spanName = `${method} ${path}`;
+		const route = getRouteTemplate(c) ?? "unmatched";
+		const spanName = `${method} ${route}`;
 
 		// Extract trace context from incoming headers
 		const headers = Object.fromEntries(
@@ -39,27 +46,10 @@ export function createTracingMiddleware(options: TracingMiddlewareOptions) {
 
 		const parentContext = propagation.extract(context.active(), headers);
 
-		// Check for force-trace header
-		const forceTrace = c.req.header("x-force-trace");
-
 		const attributes: Attributes = {
 			"http.method": method,
-			"http.url": c.req.url,
-			"http.route": path,
-			"http.user_agent": c.req.header("user-agent") ?? "",
-			"http.remote_addr": getClientIp(c),
+			"http.route": route,
 		};
-
-		// Add force-trace header as attribute for the sampler
-		if (forceTrace) {
-			attributes["http.header.x-force-trace"] = forceTrace;
-		}
-
-		// Check for error-indicating headers or patterns
-		const ua = (c.req.header("user-agent") ?? "").toLowerCase();
-		if (/error|test/.test(ua)) {
-			attributes["sampling.likely_error"] = true;
-		}
 
 		await tracer.startActiveSpan(
 			spanName,
@@ -128,14 +118,4 @@ export function createTracingMiddleware(options: TracingMiddlewareOptions) {
 			},
 		);
 	});
-}
-
-function getClientIp(c: Context): string {
-	// Enhanced client IP detection logic (from API version)
-	return (
-		c.req.header("cf-connecting-ip") ??
-		c.req.header("x-forwarded-for")?.split(",")[0] ??
-		c.req.header("remote-addr") ??
-		""
-	);
 }
