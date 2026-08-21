@@ -840,10 +840,12 @@ app.post("/invalidate/:databaseId", (c) => {
 });
 
 const port = Number(process.env.PORT) || 4004;
+const hostname = process.env.HOST ?? "127.0.0.1";
 // eslint-disable-next-line no-console
-console.log(`DB service starting on port ${port}`);
+console.log(`DB service starting on ${hostname}:${String(port)}`);
 
 serve({
+	hostname,
 	port,
 	fetch: app.fetch,
 });

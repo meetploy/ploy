@@ -16,6 +16,7 @@ describe("public ingress", () => {
 				expect(request.headers.get("X-Ploy-Deployment-Id")).toBeNull();
 				expect(request.headers.get("X-Ploy-Runtime-Host")).toBeNull();
 				expect(request.headers.get("X-Ploy-Trusted-Internal")).toBeNull();
+				expect(request.headers.get("X-Ploy-New-Private")).toBeNull();
 				return new Response("ok");
 			}),
 		};
@@ -31,6 +32,7 @@ describe("public ingress", () => {
 				"X-Ploy-Deployment-Id": "deployment-id",
 				"X-Ploy-Runtime-Host": "forged.example",
 				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-New-Private": "forged",
 			},
 		});
 

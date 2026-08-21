@@ -60,6 +60,7 @@ docker run -d \
   -e AUTH_SECRET=your-secret-key-here \
   -e GITHUB_CLIENT_ID=your-github-client-id \
   -e GITHUB_CLIENT_SECRET=your-github-client-secret \
+  -e GITHUB_WEBHOOK_SECRET=your-webhook-secret \
   ghcr.io/meetploy/ploy-unified:latest
 ```
 
@@ -114,7 +115,18 @@ The split deployment includes:
 Only the API, UI, and deployment handler should accept traffic from outside the
 service network. Keep the internal API, database service, broker, sandbox
 control plane, and handler internal-delivery port private. The production
-Compose file does this by omitting host port mappings for those services.
+and local Compose files do this by omitting host port mappings for those
+services. Direct development runs bind the internal API, database service, and
+broker to `127.0.0.1` by default. Set `HOST=0.0.0.0` only when the
+process is already protected by a private container or host network.
+
+To inspect a private service, run the probe inside its container instead of
+publishing its port. For example:
+
+```bash
+docker compose -f infra/docker-compose.split.local.yml exec internal \
+  wget --spider http://localhost:80/
+```
 
 For Kubernetes or another orchestrator, enforce the same boundary with firewall
 rules or NetworkPolicies: only platform services may reach the private service

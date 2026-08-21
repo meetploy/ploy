@@ -188,9 +188,11 @@ const cleanupCronPolling = startCronPolling();
 const cleanupTimerPolling = startTimerPolling();
 
 const port = Number(process.env.PORT) || 4005;
-logger.info("Broker service starting", { port });
+const hostname = process.env.HOST ?? "127.0.0.1";
+logger.info("Broker service starting", { hostname, port });
 
 const server = serve({
+	hostname,
 	port,
 	fetch: app.fetch,
 });

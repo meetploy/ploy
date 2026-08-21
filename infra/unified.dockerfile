@@ -136,7 +136,7 @@ COPY infra/start.sh /start.sh
 RUN chmod +x /start.sh
 
 # Expose ports
-EXPOSE 3002 3003 3005 3006 4001 4002 4003 4005 5432 6379 8080
+EXPOSE 3002 3003 3005 3006 4001 4002 5432 6379 8080
 
 # Set environment variables
 ENV NODE_ENV=production

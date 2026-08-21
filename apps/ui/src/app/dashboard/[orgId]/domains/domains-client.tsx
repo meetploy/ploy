@@ -18,8 +18,10 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { useAnalytics } from "@/lib/analytics";
+import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Button,
 	Card,
@@ -99,6 +101,10 @@ export function DomainsClient({
 	const [moveTargetOrgId, setMoveTargetOrgId] = useState("");
 
 	const { capture } = useAnalytics();
+	const { selectedOrganization } = useDashboardContext();
+	const canManageDomains = canManageOrganization(
+		selectedOrganization?.userRole,
+	);
 
 	const { data: domainsData, isLoading } = api.useQuery(
 		"get",
@@ -307,85 +313,92 @@ export function DomainsClient({
 							Manage organization-level domains for DNS management
 						</p>
 					</div>
-					<Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-						<DialogTrigger render={<Button />}>
-							<Plus className="mr-2 h-4 w-4" />
-							Add Domain
-						</DialogTrigger>
-						<DialogContent>
-							<DialogHeader>
-								<DialogTitle>Add Domain</DialogTitle>
-								<DialogDescription>
-									Add an apex domain to manage DNS records through Ploy.
-								</DialogDescription>
-							</DialogHeader>
-							<div className="space-y-4 py-4">
-								<div className="space-y-2">
-									<Label htmlFor="domain">Domain Name</Label>
-									<Input
-										id="domain"
-										placeholder="example.com"
-										value={newDomain}
-										onChange={(e) => {
-											setNewDomain(e.target.value);
-										}}
-									/>
+					{canManageDomains && (
+						<Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+							<DialogTrigger render={<Button />}>
+								<Plus className="mr-2 h-4 w-4" />
+								Add Domain
+							</DialogTrigger>
+							<DialogContent>
+								<DialogHeader>
+									<DialogTitle>Add Domain</DialogTitle>
+									<DialogDescription>
+										Add an apex domain to manage DNS records through Ploy.
+									</DialogDescription>
+								</DialogHeader>
+								<div className="space-y-4 py-4">
+									<div className="space-y-2">
+										<Label htmlFor="domain">Domain Name</Label>
+										<Input
+											id="domain"
+											placeholder="example.com"
+											value={newDomain}
+											onChange={(e) => {
+												setNewDomain(e.target.value);
+											}}
+										/>
+									</div>
+									<div className="space-y-2">
+										<Label htmlFor="dns-mode">DNS Management</Label>
+										<Select
+											value={dnsMode}
+											onValueChange={(v) => {
+												setDnsMode(v as "ploy_managed" | "third_party");
+											}}
+										>
+											<SelectTrigger>
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												<SelectItem value="ploy_managed">
+													<div className="flex items-center gap-2">
+														<Server className="h-4 w-4" />
+														Ploy-managed DNS
+													</div>
+												</SelectItem>
+												<SelectItem value="third_party">
+													<div className="flex items-center gap-2">
+														<Globe className="h-4 w-4" />
+														Third-party DNS
+													</div>
+												</SelectItem>
+											</SelectContent>
+										</Select>
+										<p className="text-xs text-muted-foreground">
+											{dnsMode === "ploy_managed"
+												? "Ploy will be the authoritative nameserver. You'll need to update your domain registrar's NS records."
+												: "Continue using your existing DNS provider. Add CNAME records to route traffic to Ploy."}
+										</p>
+									</div>
 								</div>
-								<div className="space-y-2">
-									<Label htmlFor="dns-mode">DNS Management</Label>
-									<Select
-										value={dnsMode}
-										onValueChange={(v) => {
-											setDnsMode(v as "ploy_managed" | "third_party");
+								<DialogFooter>
+									<Button
+										variant="outline"
+										onClick={() => {
+											setIsAddDialogOpen(false);
 										}}
 									>
-										<SelectTrigger>
-											<SelectValue />
-										</SelectTrigger>
-										<SelectContent>
-											<SelectItem value="ploy_managed">
-												<div className="flex items-center gap-2">
-													<Server className="h-4 w-4" />
-													Ploy-managed DNS
-												</div>
-											</SelectItem>
-											<SelectItem value="third_party">
-												<div className="flex items-center gap-2">
-													<Globe className="h-4 w-4" />
-													Third-party DNS
-												</div>
-											</SelectItem>
-										</SelectContent>
-									</Select>
-									<p className="text-xs text-muted-foreground">
-										{dnsMode === "ploy_managed"
-											? "Ploy will be the authoritative nameserver. You'll need to update your domain registrar's NS records."
-											: "Continue using your existing DNS provider. Add CNAME records to route traffic to Ploy."}
-									</p>
-								</div>
-							</div>
-							<DialogFooter>
-								<Button
-									variant="outline"
-									onClick={() => {
-										setIsAddDialogOpen(false);
-									}}
-								>
-									Cancel
-								</Button>
-								<Button
-									onClick={handleAddDomain}
-									disabled={addDomainMutation.isPending}
-								>
-									{addDomainMutation.isPending && (
-										<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-									)}
-									Add Domain
-								</Button>
-							</DialogFooter>
-						</DialogContent>
-					</Dialog>
+										Cancel
+									</Button>
+									<Button
+										onClick={handleAddDomain}
+										disabled={addDomainMutation.isPending}
+									>
+										{addDomainMutation.isPending && (
+											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+										)}
+										Add Domain
+									</Button>
+								</DialogFooter>
+							</DialogContent>
+						</Dialog>
+					)}
 				</div>
+				{!canManageDomains && (
+					<p className="text-muted-foreground text-sm">
+						Only organization owners and admins can change domains or DNS.
+					</p>
+				)}
 
 				{domains.length === 0 ? (
 					<Card>
@@ -393,7 +406,9 @@ export function DomainsClient({
 							<Globe className="h-12 w-12 text-muted-foreground mb-4" />
 							<h3 className="text-lg font-semibold">No domains yet</h3>
 							<p className="text-sm text-muted-foreground mt-1">
-								Add an apex domain to manage DNS records through Ploy.
+								{canManageDomains
+									? "Add an apex domain to manage DNS records through Ploy."
+									: "No organization domains have been configured."}
 							</p>
 						</CardContent>
 					</Card>
@@ -438,7 +453,8 @@ export function DomainsClient({
 											<TableCell>
 												<div className="flex items-center gap-2">
 													{/* For third-party DNS: show TXT verify button */}
-													{domain.dnsManagementMode === "third_party" &&
+													{canManageDomains &&
+														domain.dnsManagementMode === "third_party" &&
 														domain.verificationStatus !== "verified" && (
 															<Button
 																variant="outline"
@@ -456,7 +472,8 @@ export function DomainsClient({
 															</Button>
 														)}
 													{/* For Ploy-managed DNS: show Check NS button or Manage DNS link */}
-													{domain.dnsManagementMode === "ploy_managed" &&
+													{canManageDomains &&
+														domain.dnsManagementMode === "ploy_managed" &&
 														!domain.nsVerified && (
 															<Button
 																variant="outline"
@@ -500,16 +517,18 @@ export function DomainsClient({
 															<ArrowRightLeft className="h-4 w-4" />
 														</Button>
 													)}
-													<Button
-														variant="ghost"
-														size="sm"
-														onClick={() => {
-															handleDeleteDomain(domain.id);
-														}}
-														disabled={deleteDomainMutation.isPending}
-													>
-														<Trash2 className="h-4 w-4 text-destructive" />
-													</Button>
+													{canManageDomains && (
+														<Button
+															variant="ghost"
+															size="sm"
+															onClick={() => {
+																handleDeleteDomain(domain.id);
+															}}
+															disabled={deleteDomainMutation.isPending}
+														>
+															<Trash2 className="h-4 w-4 text-destructive" />
+														</Button>
+													)}
 												</div>
 											</TableCell>
 										</TableRow>
