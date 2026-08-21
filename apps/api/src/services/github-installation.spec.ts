@@ -1,0 +1,173 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { RepositoryStatus } from "@meetploy/db";
+
+import {
+	reconcileGitHubInstallation,
+	upsertGitHubInstallation,
+} from "./github-installation.js";
+
+import type * as MeetployDb from "@meetploy/db";
+
+const mocks = vi.hoisted(() => ({
+	request: vi.fn(),
+	findInstallation: vi.fn(),
+	update: vi.fn(),
+	updateSet: vi.fn(),
+	updateWhere: vi.fn(),
+	insert: vi.fn(),
+	insertValues: vi.fn(),
+	insertReturning: vi.fn(),
+}));
+
+vi.mock("@octokit/auth-app", () => ({
+	createAppAuth: vi.fn(),
+}));
+
+vi.mock("@octokit/rest", () => ({
+	Octokit: class {
+		public request = mocks.request;
+	},
+}));
+
+vi.mock("@meetploy/db", async (importOriginal) => {
+	const actual = await importOriginal<typeof MeetployDb>();
+	return {
+		...actual,
+		db: {
+			query: {
+				githubInstallation: {
+					findFirst: mocks.findInstallation,
+				},
+			},
+			update: mocks.update,
+			insert: mocks.insert,
+		},
+	};
+});
+
+type Repository = Parameters<typeof reconcileGitHubInstallation>[0];
+type Installation = Awaited<ReturnType<typeof upsertGitHubInstallation>>;
+
+const repository = {
+	id: "repo_1",
+	fullName: "meetploy/ploy",
+	userId: "user_1",
+	githubInstallationId: null,
+	status: RepositoryStatus.ACTIVE,
+} as Repository;
+
+const installation = {
+	id: "installation_1",
+	createdAt: new Date("2026-08-21T00:00:00.000Z"),
+	updatedAt: new Date("2026-08-21T00:00:00.000Z"),
+	githubInstallationId: 123,
+	userId: "user_1",
+	githubAccountId: "456",
+	githubAccountLogin: "meetploy",
+	appId: 789,
+	appSlug: "ploy",
+	targetType: "User",
+	permissions: {},
+	events: ["push"],
+	suspendedAt: null,
+	deleted: false,
+} satisfies Installation;
+
+const remoteInstallation = {
+	id: 123,
+	account: { id: 456, login: "meetploy" },
+	app_id: 789,
+	app_slug: "ploy",
+	target_type: "User",
+	permissions: { contents: "read" },
+	events: ["push"],
+	suspended_at: null,
+};
+
+describe("GitHub installation reconciliation", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		process.env.GITHUB_APP_ID = "789";
+		process.env.GITHUB_APP_PRIVATE_KEY = "private-key";
+		mocks.update.mockReturnValue({ set: mocks.updateSet });
+		mocks.updateSet.mockReturnValue({ where: mocks.updateWhere });
+		mocks.updateWhere.mockResolvedValue([]);
+		mocks.insert.mockReturnValue({ values: mocks.insertValues });
+		mocks.insertValues.mockReturnValue({ returning: mocks.insertReturning });
+	});
+
+	afterEach(() => {
+		delete process.env.GITHUB_APP_ID;
+		delete process.env.GITHUB_APP_PRIVATE_KEY;
+	});
+
+	it("links the exact installation returned for the repository", async () => {
+		mocks.request.mockResolvedValue({ data: remoteInstallation });
+		mocks.findInstallation.mockResolvedValue(installation);
+
+		await expect(
+			reconcileGitHubInstallation(repository),
+		).resolves.toMatchObject({
+			id: installation.id,
+			githubInstallationId: remoteInstallation.id,
+		});
+		expect(mocks.request).toHaveBeenCalledWith(
+			"GET /repos/{owner}/{repo}/installation",
+			{ owner: "meetploy", repo: "ploy" },
+		);
+		expect(mocks.updateSet).toHaveBeenCalledWith(
+			expect.objectContaining({
+				githubInstallationId: installation.id,
+				status: RepositoryStatus.ACTIVE,
+			}),
+		);
+	});
+
+	it("creates the local installation when its webhook was missed", async () => {
+		mocks.request.mockResolvedValue({ data: remoteInstallation });
+		mocks.findInstallation.mockResolvedValue(undefined);
+		mocks.insertReturning.mockResolvedValue([installation]);
+
+		await expect(reconcileGitHubInstallation(repository)).resolves.toEqual(
+			installation,
+		);
+		expect(mocks.insertValues).toHaveBeenCalledWith(
+			expect.objectContaining({
+				githubInstallationId: remoteInstallation.id,
+				userId: repository.userId,
+				deleted: false,
+			}),
+		);
+	});
+
+	it("clears a stale link when the app has no repository installation", async () => {
+		mocks.request.mockRejectedValue({ status: 404 });
+		const linkedRepository = {
+			...repository,
+			githubInstallationId: installation.id,
+		};
+
+		await expect(
+			reconcileGitHubInstallation(linkedRepository),
+		).resolves.toBeNull();
+		expect(mocks.updateSet).toHaveBeenCalledWith({
+			githubInstallationId: null,
+			status: RepositoryStatus.REMOVED,
+		});
+	});
+
+	it("restores a soft-deleted installation record", async () => {
+		mocks.findInstallation.mockResolvedValue({
+			...installation,
+			deleted: true,
+		});
+
+		await expect(
+			upsertGitHubInstallation(remoteInstallation, repository.userId),
+		).resolves.toMatchObject({ deleted: false });
+		expect(mocks.updateSet).toHaveBeenCalledWith(
+			expect.objectContaining({ deleted: false }),
+		);
+	});
+});
