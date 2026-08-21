@@ -14,6 +14,10 @@ import {
 	type DiscoveredProject,
 } from "@meetploy/tools/cli";
 
+import {
+	ensureAgentRulesForProjects,
+	getChangedAgentFiles,
+} from "./generate-agent-files.js";
 import { setupNextJsAi } from "./lib/next-ai.js";
 import { spawnNextDev } from "./lib/next-dev.js";
 import {
@@ -218,6 +222,24 @@ export async function startWorkspaceDev(
 		throw new Error(
 			`No runnable Ploy projects found under ${options.workspaceRoot}.`,
 		);
+	}
+
+	const agentFileResults = await ensureAgentRulesForProjects(
+		runnable.map((project) => ({
+			projectDir: project.dir,
+			enabled: project.config.agentRules,
+		})),
+	);
+	for (const [index, result] of agentFileResults.entries()) {
+		if (!result) {
+			continue;
+		}
+		const generated = getChangedAgentFiles(result);
+		if (generated.length > 0) {
+			console.log(
+				`[workspace] Generated ${generated.join(" and ")} for AI agents in '${runnable[index].name}'. Set \`agentRules: false\` in its ploy.yaml to disable.`,
+			);
+		}
 	}
 
 	const dashboardPortFree = await isPortAvailable(dashboardPort, host);

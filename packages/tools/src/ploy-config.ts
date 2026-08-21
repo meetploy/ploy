@@ -149,6 +149,8 @@ export interface PloyConfig {
 	dev?: PloyDevOptions;
 	ai?: boolean;
 	agentSDK?: boolean;
+	/** Generate version-matched AI coding-agent instructions during ploy dev. */
+	agentRules?: boolean;
 	// Skew protection pins a client's framework-managed requests to the exact
 	// deployment that served its initial page load. Enabled by default; set to
 	// false to opt out.
@@ -715,6 +717,13 @@ export function validatePloyConfig(
 
 	if (config.agentSDK !== undefined && typeof config.agentSDK !== "boolean") {
 		throw new Error(`'agentSDK' in ${configFile} must be a boolean`);
+	}
+
+	if (
+		config.agentRules !== undefined &&
+		typeof config.agentRules !== "boolean"
+	) {
+		throw new Error(`'agentRules' in ${configFile} must be a boolean`);
 	}
 
 	if (
