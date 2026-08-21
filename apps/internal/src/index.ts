@@ -192,7 +192,7 @@ app.openapi(root, async (c) => {
 	return c.json(response, statusCode as 200 | 503);
 });
 
-app.all("/runtime/:projectId/:deploymentId/auth/*", async (c) => {
+app.all("/runtime/:projectId/:deploymentId/auth/:authPath", async (c) => {
 	const projectId = c.req.param("projectId");
 	const deploymentId = c.req.param("deploymentId");
 	const deployment = await db.query.deployment.findFirst({
@@ -212,7 +212,7 @@ app.all("/runtime/:projectId/:deploymentId/auth/*", async (c) => {
 	}
 
 	const url = new URL(c.req.url);
-	url.pathname = `/auth/${c.req.param("*")}`;
+	url.pathname = `/auth/${c.req.param("authPath")}`;
 	const headers = new Headers(c.req.raw.headers);
 	headers.set("X-Ploy-Auth-DB", binding.databaseId);
 	headers.set("X-Ploy-Auth-Secret", binding.jwtSecret);

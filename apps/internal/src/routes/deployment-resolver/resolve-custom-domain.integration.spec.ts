@@ -2,10 +2,6 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { db, DeploymentStatus, eq, ProjectKind, tables } from "@meetploy/db";
-import {
-	createInternalApiAuthHeaders,
-	getInternalApiSecret,
-} from "@meetploy/shared";
 
 import { resolveRoutes } from "./resolve.js";
 
@@ -40,21 +36,9 @@ interface ResolveBody {
 }
 
 async function resolveHost(host: string): Promise<Response> {
-	const path = `/deployment-resolver/resolve?url=${encodeURIComponent(host)}`;
-	return await authenticatedRequest(path);
-}
-
-async function authenticatedRequest(path: string): Promise<Response> {
-	const url = `http://localhost${path}`;
-	const headers = await createInternalApiAuthHeaders(
-		"GET",
-		url,
-		getInternalApiSecret(
-			process.env.PLOY_INTERNAL_API_SECRET,
-			process.env.NODE_ENV,
-		),
+	return await app.request(
+		`/deployment-resolver/resolve?url=${encodeURIComponent(host)}`,
 	);
-	return await app.request(path, { headers });
 }
 
 describe("deployment-resolver /resolve — custom domains (integration)", () => {
@@ -194,7 +178,7 @@ describe("deployment-resolver /resolve — custom domains (integration)", () => 
 	});
 
 	it("preserves the custom domain for exact runtime delivery", async () => {
-		const res = await authenticatedRequest(
+		const res = await app.request(
 			`/deployment-resolver/runtime/${PROJECT_ID}/${DEPLOYMENT_ID}?host=${SERVING_DOMAIN}`,
 		);
 		expect(res.status).toBe(200);

@@ -15,7 +15,6 @@ describe("resolveDeployment", () => {
 		const result = await resolveDeployment(
 			"canonical.example.com",
 			{ fetch },
-			"test-internal-api-secret",
 			undefined,
 			{
 				projectId: "preview-project",
@@ -39,16 +38,11 @@ describe("resolveDeployment", () => {
 			}),
 		);
 
-		await resolveDeployment(
-			"preview.example.com",
-			{ fetch },
-			"test-internal-api-secret",
-			"browser-pin",
-		);
+		await resolveDeployment("preview.example.com", { fetch }, "browser-pin");
 
 		expect(fetch).toHaveBeenCalledWith(
 			"http://internal/deployment-resolver/resolve?url=preview.example.com&pin=browser-pin",
-			expect.objectContaining({ headers: expect.any(Headers) }),
+			expect.any(Object),
 		);
 	});
 });

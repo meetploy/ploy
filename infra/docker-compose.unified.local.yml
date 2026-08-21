@@ -40,7 +40,6 @@ services:
       - PASSKEY_RP_ID=${PASSKEY_RP_ID:-localhost}
       - PASSKEY_RP_NAME=${PASSKEY_RP_NAME:-Ploy}
       - AUTH_SECRET=${AUTH_SECRET:-your-secret-key}
-      - PLOY_INTERNAL_API_SECRET=${PLOY_INTERNAL_API_SECRET:-local_development_internal_api_secret}
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-your-github-client-id}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-your-github-client-secret}
 

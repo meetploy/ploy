@@ -176,7 +176,6 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       - DB_URL=${DB_URL:-http://db:80}
       - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
-      - PLOY_INTERNAL_API_SECRET=${PLOY_INTERNAL_API_SECRET}
 
   # Sandbox Control Plane
   # Launches Docker containers via the host daemon (mounted socket), so it is
@@ -243,7 +242,6 @@ services:
       - BROKER_URL=${BROKER_URL:-http://broker:80}
       - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
       - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
-      - PLOY_INTERNAL_API_SECRET=${PLOY_INTERNAL_API_SECRET}
       - DB_STORAGE_DIR=${DB_STORAGE_DIR:-/data/db-storage}
       - REGION=${REGION:-us-central1}
       - DB_PRIMARY_REGION=${DB_PRIMARY_REGION:-us-central1}

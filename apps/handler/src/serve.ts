@@ -15,7 +15,6 @@ import { userWorkerId } from "@/worker-id.js";
 import {
 	buildRedirectUrl,
 	DB_RUNTIME_CODE_PRODUCTION,
-	getInternalApiSecret,
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 } from "@meetploy/shared";
@@ -1301,8 +1300,6 @@ interface Env {
 	DEPLOYMENT_CACHE_TTL_MS?: string;
 	DEPLOYMENT_CACHE_NEGATIVE_TTL_MS?: string;
 	DEPLOYMENT_CACHE_STALE_IF_ERROR_MS?: string;
-	PLOY_INTERNAL_API_SECRET?: string;
-	NODE_ENV?: string;
 }
 
 interface CachedDeployment {
@@ -2162,7 +2159,6 @@ export default {
 					const resolved = await resolveDeployment(
 						host,
 						env.internal,
-						getInternalApiSecret(env.PLOY_INTERNAL_API_SECRET, env.NODE_ENV),
 						pin,
 						trustedScope,
 					);
