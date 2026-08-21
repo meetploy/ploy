@@ -11,12 +11,12 @@ import type * as MeetployDb from "@meetploy/db";
 
 const mocks = vi.hoisted(() => ({
 	request: vi.fn(),
-	findInstallation: vi.fn(),
 	update: vi.fn(),
 	updateSet: vi.fn(),
 	updateWhere: vi.fn(),
 	insert: vi.fn(),
 	insertValues: vi.fn(),
+	insertOnConflictDoUpdate: vi.fn(),
 	insertReturning: vi.fn(),
 }));
 
@@ -35,11 +35,6 @@ vi.mock("@meetploy/db", async (importOriginal) => {
 	return {
 		...actual,
 		db: {
-			query: {
-				githubInstallation: {
-					findFirst: mocks.findInstallation,
-				},
-			},
 			update: mocks.update,
 			insert: mocks.insert,
 		},
@@ -94,7 +89,13 @@ describe("GitHub installation reconciliation", () => {
 		mocks.updateSet.mockReturnValue({ where: mocks.updateWhere });
 		mocks.updateWhere.mockResolvedValue([]);
 		mocks.insert.mockReturnValue({ values: mocks.insertValues });
-		mocks.insertValues.mockReturnValue({ returning: mocks.insertReturning });
+		mocks.insertValues.mockReturnValue({
+			onConflictDoUpdate: mocks.insertOnConflictDoUpdate,
+		});
+		mocks.insertOnConflictDoUpdate.mockReturnValue({
+			returning: mocks.insertReturning,
+		});
+		mocks.insertReturning.mockResolvedValue([installation]);
 	});
 
 	afterEach(() => {
@@ -104,7 +105,6 @@ describe("GitHub installation reconciliation", () => {
 
 	it("links the exact installation returned for the repository", async () => {
 		mocks.request.mockResolvedValue({ data: remoteInstallation });
-		mocks.findInstallation.mockResolvedValue(installation);
 
 		await expect(
 			reconcileGitHubInstallation(repository),
@@ -126,8 +126,6 @@ describe("GitHub installation reconciliation", () => {
 
 	it("creates the local installation when its webhook was missed", async () => {
 		mocks.request.mockResolvedValue({ data: remoteInstallation });
-		mocks.findInstallation.mockResolvedValue(undefined);
-		mocks.insertReturning.mockResolvedValue([installation]);
 
 		await expect(reconcileGitHubInstallation(repository)).resolves.toEqual(
 			installation,
@@ -158,16 +156,34 @@ describe("GitHub installation reconciliation", () => {
 	});
 
 	it("restores a soft-deleted installation record", async () => {
-		mocks.findInstallation.mockResolvedValue({
-			...installation,
-			deleted: true,
-		});
-
 		await expect(
 			upsertGitHubInstallation(remoteInstallation, repository.userId),
 		).resolves.toMatchObject({ deleted: false });
-		expect(mocks.updateSet).toHaveBeenCalledWith(
-			expect.objectContaining({ deleted: false }),
+		expect(mocks.insertOnConflictDoUpdate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				target: expect.anything(),
+				set: expect.objectContaining({ deleted: false }),
+			}),
+		);
+	});
+
+	it("preserves the winning installation owner during a concurrent upsert", async () => {
+		const winningInstallation = {
+			...installation,
+			userId: "existing_user",
+		};
+		mocks.insertReturning.mockResolvedValue([winningInstallation]);
+
+		await expect(
+			upsertGitHubInstallation(remoteInstallation, repository.userId),
+		).resolves.toEqual(winningInstallation);
+		expect(mocks.insertValues).toHaveBeenCalledWith(
+			expect.objectContaining({ userId: repository.userId }),
+		);
+		expect(mocks.insertOnConflictDoUpdate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				set: expect.not.objectContaining({ userId: expect.anything() }),
+			}),
 		);
 	});
 });

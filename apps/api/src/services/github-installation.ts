@@ -37,14 +37,8 @@ export async function upsertGitHubInstallation(
 	installation: GitHubInstallationPayload,
 	userId: string,
 ): Promise<GitHubInstallation> {
-	const existing = await db.query.githubInstallation.findFirst({
-		where: {
-			githubInstallationId: { eq: installation.id },
-		},
-	});
-	const installationRecord = {
+	const installationMetadata = {
 		githubInstallationId: installation.id,
-		userId: existing?.userId ?? userId,
 		githubAccountId: String(installation.account.id),
 		githubAccountLogin: installation.account.login,
 		appId: installation.app_id ?? null,
@@ -58,19 +52,15 @@ export async function upsertGitHubInstallation(
 		deleted: false,
 	};
 
-	if (existing) {
-		await db
-			.update(tables.githubInstallation)
-			.set(installationRecord)
-			.where(eq(tables.githubInstallation.id, existing.id));
-		return { ...existing, ...installationRecord };
-	}
-
-	const [created] = await db
+	const [installationRecord] = await db
 		.insert(tables.githubInstallation)
-		.values(installationRecord)
+		.values({ ...installationMetadata, userId })
+		.onConflictDoUpdate({
+			target: tables.githubInstallation.githubInstallationId,
+			set: { ...installationMetadata, updatedAt: new Date() },
+		})
 		.returning();
-	return created;
+	return installationRecord;
 }
 
 async function findRepositoryInstallation(
