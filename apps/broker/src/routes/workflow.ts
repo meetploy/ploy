@@ -27,6 +27,7 @@ interface TriggerWorkflowRequest {
 	workflowId: string;
 	organizationId: string;
 	sourceProjectId?: string;
+	sourceDeploymentId?: string;
 	workflowName: string;
 	input: unknown;
 	deploymentHost?: string;
@@ -199,6 +200,7 @@ workflowRoutes.post("/trigger", async (c) => {
 			.values({
 				workflowId: req.workflowId,
 				sourceProjectId: req.sourceProjectId,
+				sourceDeploymentId: req.sourceDeploymentId,
 				workflowName: req.workflowName,
 				deploymentHost: req.deploymentHost,
 				traceId,

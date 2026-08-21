@@ -1634,6 +1634,7 @@ export const queueMessage = pgTable(
 		// No FKs: high-volume message table.
 		queueId: cText().notNull(),
 		sourceProjectId: cText(),
+		sourceDeploymentId: cText(),
 		// Host where the message consumer should run (e.g., "my-project.ploy.dev")
 		deploymentHost: text(),
 		payload: jsonb().notNull(),
@@ -1680,6 +1681,7 @@ export const workflowExecution = pgTable(
 		// No FKs: high-volume execution-history table.
 		workflowId: cText().notNull(),
 		sourceProjectId: cText(),
+		sourceDeploymentId: cText(),
 		workflowName: text().notNull(),
 		// Host where the workflow should be executed (e.g., "my-project.ploy.dev")
 		deploymentHost: text(),
@@ -2064,6 +2066,8 @@ export const timerEntry = pgTable(
 		// No FK: high-volume timer queue. organizationId is dropped as it was
 		// only ever written, never read — it is reachable via timerId.
 		timerId: cText().notNull(),
+		sourceProjectId: cText(),
+		sourceDeploymentId: cText(),
 		deploymentHost: text(),
 		scheduledTime: timestamp().notNull(),
 		payload: jsonb(),

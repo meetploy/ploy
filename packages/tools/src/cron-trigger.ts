@@ -1,7 +1,7 @@
 import { CronExecutionStatus, db, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
+const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
 
 const MAX_ERROR_CAUSE_DEPTH = 5;
 

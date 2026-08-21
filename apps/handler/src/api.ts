@@ -132,13 +132,15 @@ export async function resolveDeployment(
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
 	pin?: string,
+	trustedScope?: { projectId: string; deploymentId: string },
 ): Promise<ResolvedDeployment | null> {
 	// Send the full hostname to support both platform domains and custom domains.
-	// When a skew-protection pin is present, forward it so the resolver routes to
-	// that exact deployment (validated) instead of the latest.
-	const internalUrl =
-		`http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}` +
-		(pin ? `&pin=${encodeURIComponent(pin)}` : "");
+	// Trusted asynchronous deliveries resolve directly from their persisted
+	// project/deployment scope. Browser pins still use the host-constrained,
+	// age-limited skew-protection path.
+	const internalUrl = trustedScope
+		? `http://internal/deployment-resolver/runtime/${encodeURIComponent(trustedScope.projectId)}/${encodeURIComponent(trustedScope.deploymentId)}?host=${encodeURIComponent(hostname)}`
+		: `http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}${pin ? `&pin=${encodeURIComponent(pin)}` : ""}`;
 	let resolveResponse: Response;
 	try {
 		resolveResponse = await ployInternalService.fetch(internalUrl, {

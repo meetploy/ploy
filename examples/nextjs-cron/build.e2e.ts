@@ -79,10 +79,11 @@ describe("nextjs-cron build", () => {
 		const homeText = await homeResponse.text();
 		expect(homeText).toContain("Next.js Cron Example");
 
-		// Deliver a cron trigger the same way the platform does
+		// Deliver a cron trigger through the private handler ingress, the same
+		// way the platform does. Public ingress deliberately strips these headers.
 		const scheduledTime = Date.now();
 		const triggerResponse = await fetch(
-			`${ctx.testConfig.deploymentBaseUrl}/_ploy/cron/trigger`,
+			"http://localhost:8081/_ploy/cron/trigger",
 			{
 				method: "POST",
 				headers: {
@@ -90,6 +91,7 @@ describe("nextjs-cron build", () => {
 					"X-Ploy-Cron-Name": "EVERY_MINUTE",
 					"X-Ploy-Cron-Expression": "* * * * *",
 					"X-Ploy-Cron-Scheduled-Time": String(scheduledTime),
+					"X-Ploy-Host": new URL(ctx.testConfig.deploymentBaseUrl).hostname,
 				},
 			},
 		);

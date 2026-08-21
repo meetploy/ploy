@@ -5,7 +5,9 @@ import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { startPollingLoop } from "@meetploy/tools";
 
-const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
+import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
+
+const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
 const QUEUE_POLL_INTERVAL = Number(process.env.QUEUE_POLL_INTERVAL) || 1000;
 const QUEUE_POLL_BATCH_SIZE = Math.max(
 	1,
@@ -21,6 +23,8 @@ interface ClaimedQueueMessage {
 	payload: unknown;
 	deploymentHost: string | null;
 	queueId: string;
+	sourceProjectId: string | null;
+	sourceDeploymentId: string | null;
 	queueName: string;
 	maxAttempts: number;
 	visibilityTimeoutSeconds: number;
@@ -56,6 +60,8 @@ async function claimPendingQueueMessages(): Promise<ClaimedQueueMessage[]> {
 				${tables.queueMessage.payload} AS "payload",
 				${tables.queueMessage.deploymentHost} AS "deploymentHost",
 				${tables.queueMessage.queueId} AS "queueId",
+				${tables.queueMessage.sourceProjectId} AS "sourceProjectId",
+				${tables.queueMessage.sourceDeploymentId} AS "sourceDeploymentId",
 				${tables.queue.name} AS "queueName",
 				${tables.queue.maxAttempts} AS "maxAttempts",
 				${tables.queue.visibilityTimeoutSeconds} AS "visibilityTimeoutSeconds"
@@ -100,6 +106,7 @@ async function processQueueMessage(
 				"X-Ploy-Queue-Message": message.id,
 				"X-Ploy-Queue-Name": message.queueName,
 				"X-Ploy-Host": message.deploymentHost,
+				...buildTrustedDeploymentHeaders(message),
 			},
 			body: JSON.stringify({
 				payload: message.payload,

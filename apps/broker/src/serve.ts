@@ -1,7 +1,7 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
-import { setQueryTags } from "@meetploy/db";
+import { db, setQueryTags } from "@meetploy/db";
 import {
 	createRequestObservabilityMiddleware,
 	createTracingMiddleware,
@@ -18,6 +18,11 @@ import { queueRoutes } from "./routes/queue.js";
 import { stateRoutes } from "./routes/state.js";
 import { timerRoutes } from "./routes/timer.js";
 import { workflowRoutes } from "./routes/workflow.js";
+import {
+	applyRuntimeResourceScope,
+	extractRuntimeAction,
+	resolveRuntimeDeploymentHost,
+} from "./runtime-scope.js";
 import { startTimerPolling } from "./timer-polling.js";
 import { startWorkflowPolling } from "./workflow-polling.js";
 
@@ -37,8 +42,136 @@ app.use(
 );
 app.use("*", createRequestObservabilityMiddleware());
 
+const runtimeActions: Record<string, Set<string>> = {
+	cache: new Set(["get", "set", "delete"]),
+	state: new Set([
+		"get",
+		"get-with-metadata",
+		"set",
+		"delete",
+		"update",
+		"list",
+	]),
+	fs: new Set(["put", "get", "delete", "list"]),
+	queue: new Set(["send", "batch-send"]),
+	workflow: new Set([
+		"trigger",
+		"status",
+		"cancel",
+		"step/start",
+		"step/retry",
+		"step/complete",
+		"step/fail",
+		"complete",
+		"fail",
+	]),
+	timer: new Set(["set", "get", "delete"]),
+};
+
+const runtimeResourceFields: Record<string, { id: string; name: string }> = {
+	cache: { id: "cacheId", name: "cacheName" },
+	state: { id: "stateId", name: "stateName" },
+	fs: { id: "fsId", name: "fsName" },
+	queue: { id: "queueId", name: "queueName" },
+	workflow: { id: "workflowId", name: "workflowName" },
+	timer: { id: "timerId", name: "timerName" },
+};
+
 // Health check
 app.get("/", (c) => c.text("Broker Service OK"));
+
+app.all(
+	"/runtime/:organizationId/:projectId/:deploymentId/:resourceType/:resourceId/:resourceName/*",
+	async (c) => {
+		const resourceType = c.req.param("resourceType");
+		const action = extractRuntimeAction(new URL(c.req.url).pathname);
+		const fields = runtimeResourceFields[resourceType];
+		if (!fields || !action || !runtimeActions[resourceType]?.has(action)) {
+			return c.json(
+				{ success: false, error: "Unsupported runtime operation" },
+				404,
+			);
+		}
+
+		let payload: Record<string, unknown> = {};
+		if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+			payload = await c.req.json<Record<string, unknown>>();
+		}
+
+		const projectId = c.req.param("projectId");
+		if (resourceType === "workflow" && action !== "trigger") {
+			const executionId = payload.executionId;
+			if (typeof executionId !== "string") {
+				return c.json(
+					{ success: false, error: "Missing workflow execution ID" },
+					400,
+				);
+			}
+			const execution = await db.query.workflowExecution.findFirst({
+				where: {
+					id: executionId,
+					workflowId: c.req.param("resourceId"),
+				},
+				columns: { id: true },
+			});
+			if (!execution) {
+				return c.json(
+					{ success: false, error: "Workflow execution not found" },
+					404,
+				);
+			}
+		}
+
+		const project = await db.query.project.findFirst({
+			where: {
+				id: projectId,
+				organizationId: c.req.param("organizationId"),
+			},
+			columns: { deploymentUrl: true },
+		});
+		if (!project) {
+			return c.json({ success: false, error: "Project not found" }, 404);
+		}
+		const deployment = await db.query.deployment.findFirst({
+			where: { id: c.req.param("deploymentId"), projectId },
+			columns: { id: true },
+		});
+		if (!deployment) {
+			return c.json({ success: false, error: "Deployment not found" }, 404);
+		}
+
+		const trustedPayload = applyRuntimeResourceScope(payload, {
+			organizationId: c.req.param("organizationId"),
+			projectId,
+			deploymentId: c.req.param("deploymentId"),
+			deploymentHost: resolveRuntimeDeploymentHost(
+				c.req.header("X-Ploy-Runtime-Host"),
+				project.deploymentUrl,
+			),
+			resourceId: c.req.param("resourceId"),
+			resourceName: c.req.param("resourceName"),
+			resourceIdField: fields.id,
+			resourceNameField: fields.name,
+		});
+
+		const url = new URL(c.req.url);
+		url.pathname = `/${resourceType}/${action}`;
+		const headers = new Headers(c.req.raw.headers);
+		headers.set("Content-Type", "application/json");
+		headers.delete("Content-Length");
+
+		return await app.fetch(
+			new Request(url, {
+				method: c.req.method,
+				headers,
+				body:
+					c.req.method === "GET" || c.req.method === "HEAD"
+						? undefined
+						: JSON.stringify(trustedPayload),
+			}),
+		);
+	},
+);
 
 // Mount routes
 app.route("/cache", cacheRoutes);

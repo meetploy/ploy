@@ -4,6 +4,7 @@ import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
+import * as serveModule from "./serve.js";
 import {
 	compressResponse,
 	generateWrapperCode,
@@ -310,6 +311,7 @@ describe("PLOY_CONTEXT_RUNTIME_CODE", () => {
 interface WorkerModuleLike {
 	fetch?: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
 	scheduled?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
 }
 
 function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
@@ -358,7 +360,14 @@ function instantiateWrapper(
 		Response,
 		Request,
 		Headers,
+		URL,
 		crypto,
+		initializeQueue: (
+			_service: unknown,
+			_endpoint: string,
+			deploymentHost: string,
+		) => ({ deploymentHost, send: vi.fn(), sendBatch: vi.fn() }),
+		initializeAI: () => ({ run: vi.fn() }),
 	};
 	runInNewContext(source, sandbox);
 	return (sandbox.moduleExports as { handler: never }).handler;
@@ -487,5 +496,249 @@ describe("generateWrapperCode cron trigger delivery", () => {
 		const body = (await response.json()) as { success: boolean; error: string };
 		expect(body.success).toBe(false);
 		expect(body.error).toContain("tick failed");
+	});
+});
+
+describe("generateWrapperCode worker boundary", () => {
+	it("passes only declared variables to user fetch and strips platform headers", async () => {
+		const appFetch = vi.fn(
+			async (request: Request, env: unknown) =>
+				new Response(
+					JSON.stringify({
+						env,
+						platformHeader: request.headers.get("X-Ploy-Host"),
+					}),
+				),
+		);
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { fetch: appFetch },
+		});
+
+		const response = await wrapper.fetch(
+			new Request("https://example.com", {
+				headers: { "X-Ploy-Host": "forged.example" },
+			}),
+			{
+				vars: { PUBLIC_VALUE: "visible" },
+				__ployDb: { fetch: vi.fn() },
+				__ployBroker: { fetch: vi.fn() },
+				__ployInternalAuth: { fetch: vi.fn() },
+			},
+			{},
+		);
+
+		expect(await response.json()).toEqual({
+			env: { vars: { PUBLIC_VALUE: "visible" } },
+			platformHeader: null,
+		});
+	});
+
+	it("passes the same sanitized shape to queue handlers", async () => {
+		const message = vi.fn().mockResolvedValue(undefined);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				queueBindings: [
+					{
+						bindingName: "QUEUE",
+						queueId: "queue-id",
+						queueName: "orders",
+					},
+				],
+			}),
+			{ userWorkerModule: { message } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("https://example.com/_ploy/queue/message", {
+				method: "POST",
+				headers: {
+					"X-Ploy-Queue-Message": "message-id",
+					"X-Ploy-Queue-Name": "orders",
+				},
+				body: JSON.stringify({ payload: { ok: true } }),
+			}),
+			{
+				vars: { PUBLIC_VALUE: "visible" },
+				__ployBroker: { fetch: vi.fn() },
+				__ployDb: { fetch: vi.fn() },
+			},
+			{},
+		);
+
+		expect(response.status).toBe(200);
+		const handlerEnv = message.mock.calls[0]?.[1] as Record<string, unknown>;
+		expect(Object.keys(handlerEnv).sort()).toEqual(["QUEUE", "vars"]);
+		expect(handlerEnv.vars).toEqual({ PUBLIC_VALUE: "visible" });
+	});
+
+	it("preserves scoped raw AI credentials in the public worker environment", async () => {
+		const appFetch = vi.fn(
+			async (_request: Request, env: unknown) =>
+				new Response(JSON.stringify(env)),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ hasAI: true, aiToken: "scoped-ai-token" }),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("https://example.com"),
+			{
+				vars: {},
+				__ployAi: { fetch: vi.fn() },
+			},
+			{},
+		);
+		const userEnv = (await response.json()) as Record<string, unknown>;
+
+		expect(userEnv).toMatchObject({
+			PLOY_AI_URL: "http://ai/v1",
+			PLOY_AI_TOKEN: "scoped-ai-token",
+			AI: expect.any(Object),
+		});
+		expect(userEnv).not.toHaveProperty("__ployAi");
+	});
+
+	it("embeds resource scope in fixed private service URLs", () => {
+		const source = generateWrapperCode(
+			baseWrapperConfig({
+				databaseBindings: [{ bindingName: "DB", databaseId: "database-id" }],
+				queueBindings: [
+					{
+						bindingName: "QUEUE",
+						queueId: "queue-id",
+						queueName: "orders",
+					},
+				],
+			}),
+		);
+
+		expect(source).toContain("http://db/runtime/org/database-id");
+		expect(source).toContain(
+			"http://broker/runtime/org/project/deployment/queue/queue-id/orders/",
+		);
+		expect(source).toContain(
+			'initializeQueue(platformEnv.__ployBroker, "http://broker/runtime/org/project/deployment/queue/queue-id/orders/", runtimeHost)',
+		);
+		expect(source).not.toContain("project.example");
+		expect(source).not.toContain("userEnv.__ployDb");
+		expect(source).not.toContain("userEnv.__ployBroker");
+	});
+
+	it("derives asynchronous delivery hosts for every request", async () => {
+		const appFetch = vi.fn(
+			async (_request: Request, env: unknown) =>
+				new Response(
+					(env as { QUEUE: { deploymentHost: string } }).QUEUE.deploymentHost,
+				),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				queueBindings: [
+					{
+						bindingName: "QUEUE",
+						queueId: "queue-id",
+						queueName: "orders",
+					},
+				],
+			}),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+		const platformEnv = { vars: {}, __ployBroker: { fetch: vi.fn() } };
+
+		const first = await wrapper.fetch(
+			new Request("https://first.example/path"),
+			platformEnv,
+			{},
+		);
+		const second = await wrapper.fetch(
+			new Request("https://second.example/path", {
+				headers: { "X-Ploy-Host": "forged.example" },
+			}),
+			platformEnv,
+			{},
+		);
+		const trusted = await wrapper.fetch(
+			new Request("http://handler-internal/path", {
+				headers: {
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Host": "delivery.example",
+				},
+			}),
+			platformEnv,
+			{},
+		);
+
+		expect(await first.text()).toBe("first.example");
+		expect(await second.text()).toBe("second.example");
+		expect(await trusted.text()).toBe("delivery.example");
+	});
+});
+
+describe("trusted deployment resolution", () => {
+	it("never serves a host fallback for an exact internal delivery", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const internalFetch = vi
+			.fn()
+			.mockResolvedValueOnce(
+				Response.json({
+					projectId: "fallback-project",
+					organizationId: "org",
+					redirect: {
+						url: "https://fallback-target.example",
+						statusCode: 308,
+					},
+				}),
+			)
+			.mockRejectedValueOnce(new Error("resolver unavailable"));
+		const env = {
+			internal: { fetch: internalFetch },
+			memoryCache: {
+				read: async <TValue>(
+					key: string,
+					factory: (
+						key: string,
+					) => Promise<{ value: TValue; expiration: number }>,
+				): Promise<TValue> => (await factory(key)).value,
+			},
+		};
+		const host = "fallback-isolation.example";
+
+		const ordinaryResponse = await serveModule.default.fetch(
+			new Request(`https://${host}/`),
+			env as never,
+			{},
+		);
+		const trustedResponse = await serveModule.default.fetch(
+			new Request("http://handler-internal/_ploy/queue/message", {
+				headers: {
+					Accept: "application/json",
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Host": host,
+					"X-Ploy-Project-Id": "exact-project",
+					"X-Ploy-Deployment-Id": "exact-deployment",
+				},
+			}),
+			env as never,
+			{},
+		);
+
+		expect(ordinaryResponse.status).toBe(308);
+		expect(trustedResponse.status).toBe(503);
+		expect(await trustedResponse.json()).toMatchObject({
+			service: "internal",
+		});
+		expect(internalFetch).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("workerd module exports", () => {
+	it("keeps named exports handler-compatible", () => {
+		for (const [name, value] of Object.entries(serveModule)) {
+			if (name !== "default") {
+				expect(typeof value, name).toBe("function");
+			}
+		}
+		expect(serveModule.default).toMatchObject({ fetch: expect.any(Function) });
 	});
 });

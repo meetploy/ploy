@@ -5,7 +5,9 @@ import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { startPollingLoop } from "@meetploy/tools";
 
-const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
+import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
+
+const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
 const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
 
 /**
@@ -47,6 +49,7 @@ async function processTimerEntry(
 				"X-Ploy-Timer-Id": entry.id,
 				"X-Ploy-Timer-Name": entry.timer?.name ?? "",
 				"X-Ploy-Host": entry.deploymentHost,
+				...buildTrustedDeploymentHeaders(entry),
 			},
 			body: JSON.stringify({
 				scheduledTime: entry.scheduledTime.getTime(),

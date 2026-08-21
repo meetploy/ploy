@@ -6,6 +6,7 @@ import {
 	DeploymentStatus,
 	DnsManagementMode,
 	eq,
+	ProjectStatus,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -421,6 +422,105 @@ async function resolveProjectBindings(
 		ai: project.ai ?? undefined,
 		logLevel: project.logLevel ?? undefined,
 	};
+}
+
+async function resolveCachedProjectBindings(
+	project: ResolvedTarget["project"],
+	deploymentId: string,
+	opts: {
+		customDomainId?: string;
+		customDomain?: string;
+		logContext: Record<string, unknown>;
+	},
+	cacheKey: string,
+): Promise<ResolvedResult> {
+	const cacheOptions = getBindingsCacheSeconds();
+
+	return await deploymentResolverCache.get(
+		cacheKey,
+		async () => {
+			return await getSWRCache(
+				cacheKey,
+				() => resolveProjectBindings(project, deploymentId, opts),
+				cacheOptions,
+			);
+		},
+		{
+			freshMs: cacheOptions.freshSeconds * 1000,
+			staleMs:
+				(cacheOptions.staleSeconds + cacheOptions.staleIfErrorSeconds) * 1000,
+		},
+	);
+}
+
+export async function resolveRuntimeDeployment(
+	projectId: string,
+	deploymentId: string,
+	sourceHost?: string,
+): Promise<ResolvedResult> {
+	const deployment = await db.query.deployment.findFirst({
+		where: {
+			id: { eq: deploymentId },
+			projectId: { eq: projectId },
+			status: { eq: DeploymentStatus.SUCCESS },
+		},
+		columns: { id: true },
+		with: {
+			project: {
+				columns: {
+					id: true,
+					kind: true,
+					organizationId: true,
+					deploymentUrl: true,
+					status: true,
+					ai: true,
+					logLevel: true,
+				},
+			},
+		},
+	});
+
+	if (
+		!deployment?.project ||
+		deployment.project.status !== ProjectStatus.ACTIVE
+	) {
+		throw new HTTPException(404, {
+			message: "Runtime deployment not found",
+		});
+	}
+	const sourceTarget = sourceHost
+		? await resolveDeploymentTargetUncached(sourceHost)
+		: undefined;
+	if (
+		sourceTarget &&
+		(isRedirectTarget(sourceTarget) || sourceTarget.project.id !== projectId)
+	) {
+		throw new HTTPException(404, {
+			message: "Runtime deployment host not found",
+		});
+	}
+
+	return await resolveCachedProjectBindings(
+		{
+			id: deployment.project.id,
+			kind: deployment.project.kind,
+			organizationId: deployment.project.organizationId,
+			deploymentUrl: deployment.project.deploymentUrl,
+			ai: deployment.project.ai,
+			logLevel: deployment.project.logLevel,
+		},
+		deploymentId,
+		{
+			customDomainId: sourceTarget?.customDomainId,
+			customDomain: sourceTarget?.customDomain,
+			logContext: {
+				resolver: "runtime-deployment",
+				projectId,
+				deploymentId,
+			},
+		},
+		`deployment-resolver:runtime:${projectId}:${deploymentId}:${sourceHost ?? "unknown"}`,
+	);
 }
 
 async function resolveViaOrganizationDomain(
@@ -993,28 +1093,14 @@ export async function resolveDeployment(
 	// deployment id below.
 	const target = await applySkewPin(resolved, pin);
 
-	const bindingsCacheOptions = getBindingsCacheSeconds();
-
-	return await deploymentResolverCache.get(
-		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
-		async () => {
-			return await getSWRCache(
-				`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
-				() =>
-					resolveProjectBindings(target.project, target.deploymentId, {
-						customDomainId: target.customDomainId,
-						customDomain: target.customDomain,
-						logContext: target.logContext,
-					}),
-				bindingsCacheOptions,
-			);
-		},
+	return await resolveCachedProjectBindings(
+		target.project,
+		target.deploymentId,
 		{
-			freshMs: bindingsCacheOptions.freshSeconds * 1000,
-			staleMs:
-				(bindingsCacheOptions.staleSeconds +
-					bindingsCacheOptions.staleIfErrorSeconds) *
-				1000,
+			customDomainId: target.customDomainId,
+			customDomain: target.customDomain,
+			logContext: target.logContext,
 		},
+		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
 	);
 }

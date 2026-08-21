@@ -2,16 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import outboundHandler from "./outbound.js";
 
-const createEnv = (internetFetch: ReturnType<typeof vi.fn>) => {
-	const fetch = vi.fn().mockResolvedValue(new Response(null));
-
+const createEnv = (
+	internetFetch: ReturnType<typeof vi.fn>,
+	aiFetch: ReturnType<typeof vi.fn> = vi.fn(),
+) => {
 	return {
-		ai: { fetch },
-		db: { fetch },
-		broker: { fetch },
-		sandbox: { fetch },
-		internal: { fetch },
 		internet: { fetch: internetFetch },
+		ai: { fetch: aiFetch },
 	};
 };
 
@@ -43,4 +40,35 @@ describe("outbound internet requests", () => {
 			"custom-client/1.0",
 		);
 	});
+
+	it("routes the credential-gated AI URL through its private service", async () => {
+		const internetFetch = vi.fn();
+		const aiFetch = vi.fn().mockResolvedValue(new Response("ok"));
+		const request = new Request("http://ai/v1/chat/completions", {
+			headers: { Authorization: "Bearer scoped-token" },
+		});
+
+		const response = await outboundHandler.fetch(
+			request,
+			createEnv(internetFetch, aiFetch),
+		);
+
+		expect(response.status).toBe(200);
+		expect(aiFetch).toHaveBeenCalledWith(request);
+		expect(internetFetch).not.toHaveBeenCalled();
+	});
+
+	it.each(["db", "broker", "internal", "sandbox", "s3"])(
+		"rejects the reserved %s service hostname",
+		async (hostname) => {
+			const internetFetch = vi.fn();
+			const response = await outboundHandler.fetch(
+				new Request(`http://${hostname}/`),
+				createEnv(internetFetch),
+			);
+
+			expect(response.status).toBe(403);
+			expect(internetFetch).not.toHaveBeenCalled();
+		},
+	);
 });

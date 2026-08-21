@@ -29,4 +29,17 @@ async function fetchInternalService(serviceName, url, init, timeoutMs) {
 	}
 	return response;
 }
+
+async function fetchBoundService(serviceName, service, url, init, timeoutMs) {
+	let response;
+	try {
+		const requestInit = timeoutMs !== undefined
+			? Object.assign({}, init, { signal: AbortSignal.timeout(timeoutMs) })
+			: init;
+		response = await service.fetch(url, requestInit);
+	} catch (error) {
+		throw createServiceUnavailableError(serviceName, error);
+	}
+	return response;
+}
 `;

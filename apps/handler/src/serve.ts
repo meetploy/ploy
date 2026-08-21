@@ -67,21 +67,18 @@ function formatErrorForStorage(error) {
 // Queue runtime code bundled as a constant
 const QUEUE_RUNTIME_CODE = `
 var QUEUE_FETCH_TIMEOUT_MS = 10000;
-let __queueDeploymentHost = null;
-export function __setQueueDeploymentHost(host) { __queueDeploymentHost = host; }
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
-export function initializeQueue(queueId, organizationId, sourceProjectId, serviceUrl) {
+export function initializeQueue(service, endpoint, deploymentHost) {
 	return {
 		async send(payload, options) {
-			const response = await fetchInternalService("broker", serviceUrl + "queue/send", {
+			const response = await fetchBoundService("broker", service, endpoint + "send", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Runtime-Host": deploymentHost,
+				},
 				body: JSON.stringify({
-					queueId,
-					organizationId,
-					sourceProjectId,
-					deploymentHost: __queueDeploymentHost,
 					payload,
 					delaySeconds: options?.delaySeconds,
 				}),
@@ -93,14 +90,13 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 			return await response.json();
 		},
 		async sendBatch(messages) {
-			const response = await fetchInternalService("broker", serviceUrl + "queue/batch-send", {
+			const response = await fetchBoundService("broker", service, endpoint + "batch-send", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Runtime-Host": deploymentHost,
+				},
 				body: JSON.stringify({
-					queueId,
-					organizationId,
-					sourceProjectId,
-					deploymentHost: __queueDeploymentHost,
 					messages,
 				}),
 			}, QUEUE_FETCH_TIMEOUT_MS);
@@ -119,8 +115,6 @@ import { runWithWorkflowLogContext } from "./context-runtime.js";
 
 var WORKFLOW_API_TIMEOUT_MS = 10000;
 var WORKFLOW_STEP_API_TIMEOUT_MS = 15000;
-let __currentDeploymentHost = null;
-export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 ${FORMAT_ERROR_JS}
@@ -139,25 +133,18 @@ function __extractTraceIdFromHeaders(headers) {
 	return parts.length >= 2 && parts[1] && parts[1].length === 32 ? parts[1] : null;
 }
 
-export function initializeWorkflow(workflowId, workflowName, organizationId, sourceProjectId, serviceUrl) {
+export function initializeWorkflow(service, endpoint, deploymentHost) {
 	return {
 		async trigger(input) {
 			const traceId = __extractTraceIdFromHeaders(__getPloyContext()?.request?.headers);
-			const response = await fetchInternalService("broker", serviceUrl + "workflow/trigger", {
+			const response = await fetchBoundService("broker", service, endpoint + "trigger", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
+					"X-Ploy-Runtime-Host": deploymentHost,
 					...(traceId ? { "X-Trace-Id": traceId } : {}),
 				},
-				body: JSON.stringify({
-					workflowId,
-					organizationId,
-					sourceProjectId,
-					workflowName,
-					input,
-					deploymentHost: __currentDeploymentHost,
-					traceId,
-				}),
+				body: JSON.stringify({ input, traceId }),
 			}, WORKFLOW_API_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -166,7 +153,7 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 			return await response.json();
 		},
 		async getExecution(executionId) {
-			const response = await fetchInternalService("broker", serviceUrl + "workflow/status", {
+			const response = await fetchBoundService("broker", service, endpoint + "status", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
@@ -179,7 +166,7 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 			return data.execution;
 		},
 		async cancel(executionId) {
-			const response = await fetchInternalService("broker", serviceUrl + "workflow/cancel", {
+			const response = await fetchBoundService("broker", service, endpoint + "cancel", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
@@ -193,7 +180,7 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 	};
 }
 
-function createStepContext(executionId, serviceUrl, defaultRetries) {
+function createStepContext(executionId, service, endpoint, defaultRetries) {
 	if (defaultRetries === undefined) defaultRetries = 3;
 	let stepIndex = 0;
 	const logWorkflowStep = (level, message, workflowLogContext, payload) => {
@@ -213,7 +200,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				attempt,
 				maxRetries,
 			});
-			const startResponse = await fetchInternalService("broker", serviceUrl + "workflow/step/start", {
+			const startResponse = await fetchBoundService("broker", service, endpoint + "step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex, input: options?.input }),
@@ -243,7 +230,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 						() => fn(),
 					);
 					const durationMs = Date.now() - startTime;
-					await fetchInternalService("broker", serviceUrl + "workflow/step/complete", {
+					await fetchBoundService("broker", service, endpoint + "step/complete", {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({ executionId, stepName, input: options?.input, output: result, durationMs, attempt: attempt + 1, maxRetries }),
@@ -260,7 +247,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 					lastError = error instanceof Error ? error : new Error(String(error));
 					if (attempt < maxRetries) {
 						const durationMs = Date.now() - startTime;
-						const retryResponse = await fetchInternalService("broker", serviceUrl + "workflow/step/retry", {
+						const retryResponse = await fetchBoundService("broker", service, endpoint + "step/retry", {
 							method: "POST",
 							headers: { "Content-Type": "application/json" },
 							body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError), durationMs, attempt: attempt + 1, maxRetries }),
@@ -281,7 +268,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				}
 			}
 			const durationMs = Date.now() - startTime;
-			await fetchInternalService("broker", serviceUrl + "workflow/step/fail", {
+			await fetchBoundService("broker", service, endpoint + "step/fail", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
@@ -311,13 +298,13 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				stepIndex: sleepStepIndex,
 				maxRetries: 0,
 			});
-			await fetchInternalService("broker", serviceUrl + "workflow/step/start", {
+			await fetchBoundService("broker", service, endpoint + "step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, stepIndex: sleepStepIndex, input: { sleptMs: durationMs } }),
 			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			await runWithWorkflowLogContext(workflowLogContext, () => new Promise(resolve => setTimeout(resolve, durationMs)));
-			await fetchInternalService("broker", serviceUrl + "workflow/step/complete", {
+			await fetchBoundService("broker", service, endpoint + "step/complete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs }, durationMs, attempt: 1, maxRetries: 0 }),
@@ -333,12 +320,12 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 	};
 }
 
-export async function executeWorkflow(executionId, workflowFn, input, env, serviceUrl, defaultRetries, onError) {
-	const step = createStepContext(executionId, serviceUrl, defaultRetries);
+export async function executeWorkflow(executionId, workflowFn, input, env, service, endpoint, defaultRetries, onError) {
+	const step = createStepContext(executionId, service, endpoint, defaultRetries);
 	const context = { input, env, step };
 	try {
 		const output = await workflowFn(context);
-		await fetchInternalService("broker", serviceUrl + "workflow/complete", {
+		await fetchBoundService("broker", service, endpoint + "complete", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, output }),
@@ -353,7 +340,7 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 				console.error("[workflow] onError hook threw:", hookErr);
 			}
 		}
-		await fetchInternalService("broker", serviceUrl + "workflow/fail", {
+		await fetchBoundService("broker", service, endpoint + "fail", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, error: formatErrorForStorage(error) }),
@@ -367,17 +354,15 @@ const AUTH_RUNTIME_CODE = `
 var AUTH_FETCH_TIMEOUT_MS = 10000;
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
-export function initializeAuth(databaseId, jwtSecret, internalUrl) {
+export function initializeAuth(service, endpoint) {
 	async function makeAuthRequest(path, method, body, authToken) {
 		const headers = {
 			"Content-Type": "application/json",
-			"X-Ploy-Auth-DB": databaseId,
-			"X-Ploy-Auth-Secret": jwtSecret,
 		};
 		if (authToken) {
 			headers["Authorization"] = "Bearer " + authToken;
 		}
-		const response = await fetchInternalService("internal", internalUrl + "/auth" + path, {
+		const response = await fetchBoundService("internal", service, endpoint + path.slice(1), {
 			method,
 			headers,
 			body: body ? JSON.stringify(body) : undefined,
@@ -424,7 +409,7 @@ const BROKER_RETRY_CODE = `
 var BROKER_FETCH_TIMEOUT_MS = 10000;
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
-export async function fetchWithRetry(url, options, maxRetries) {
+export async function fetchWithRetry(service, url, options, maxRetries) {
 	let lastError;
 	for (let attempt = 0; attempt < maxRetries; attempt++) {
 		if (attempt > 0) {
@@ -432,7 +417,7 @@ export async function fetchWithRetry(url, options, maxRetries) {
 		}
 		try {
 			var opts = Object.assign({}, options, { signal: AbortSignal.timeout(BROKER_FETCH_TIMEOUT_MS) });
-			var response = await fetch(url, opts);
+			var response = await service.fetch(url, opts);
 			return response;
 		} catch (error) {
 			lastError = error;
@@ -463,23 +448,23 @@ function createStateRequestError(action, endpoint, error) {
 	return new Error(message);
 }
 
-async function requestState(action, serviceUrl, payload) {
-	const endpoint = serviceUrl + "state/" + action;
+async function requestState(service, endpoint, action, payload) {
+	const url = endpoint + action;
 	let response;
 
 	try {
-		response = await fetchWithRetry(endpoint, {
+		response = await fetchWithRetry(service, url, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(payload),
 		}, 3);
 	} catch (error) {
-		throw createStateRequestError(action, endpoint, error);
+		throw createStateRequestError(action, url, error);
 	}
 
 	if (!response.ok) {
 		const errorText = await response.text();
-		throw new Error("State " + action + " failed (status " + response.status + " " + response.statusText + ") from " + endpoint + ": " + (errorText || "empty response body"));
+		throw new Error("State " + action + " failed (status " + response.status + " " + response.statusText + ") from " + url + ": " + (errorText || "empty response body"));
 	}
 
 	return response;
@@ -607,9 +592,7 @@ function resolveGetType(options) {
 	return options.type ?? "text";
 }
 
-export function initializeState(stateId, stateName, organizationId, serviceUrl) {
-	const base = { stateId, stateName, organizationId };
-
+export function initializeState(service, endpoint) {
 	return {
 		async get(keyOrKeys, options) {
 			const type = resolveGetType(options);
@@ -623,14 +606,14 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 				return new Map(entries);
 			}
 
-			const response = await requestState("get", serviceUrl, { ...base, key: keyOrKeys });
+			const response = await requestState(service, endpoint, "get", { key: keyOrKeys });
 			const result = await response.json();
 			return decodeStateValue(result.value ?? null, result.encoding ?? "text", type);
 		},
 
 		async getWithMetadata(key, options) {
 			const type = resolveGetType(options);
-			const response = await requestState("get-with-metadata", serviceUrl, { ...base, key });
+			const response = await requestState(service, endpoint, "get-with-metadata", { key });
 			const result = await response.json();
 			return {
 				value: decodeStateValue(result.value ?? null, result.encoding ?? "text", type),
@@ -640,8 +623,7 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 
 		async put(key, value, options) {
 			const encoded = await encodeStateValue(value);
-			await requestState("set", serviceUrl, {
-				...base,
+			await requestState(service, endpoint, "set", {
 				key,
 				value: encoded.value,
 				encoding: encoded.encoding,
@@ -655,12 +637,11 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 		},
 
 		async delete(key) {
-			await requestState("delete", serviceUrl, { ...base, key });
+			await requestState(service, endpoint, "delete", { key });
 		},
 
 		async list(options) {
-			const response = await requestState("list", serviceUrl, {
-				...base,
+			const response = await requestState(service, endpoint, "list", {
 				prefix: options?.prefix,
 				limit: options?.limit,
 				cursor: options?.cursor,
@@ -674,7 +655,7 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 		},
 
 		async update(key, update) {
-			await requestState("update", serviceUrl, { ...base, key, update });
+			await requestState(service, endpoint, "update", { key, update });
 		},
 	};
 }`;
@@ -685,15 +666,13 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 const CACHE_RUNTIME_CODE = `
 import { fetchWithRetry } from "./broker-retry.js";
 
-export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) {
-	const base = { cacheId, cacheName, organizationId };
-
+export function initializeCache(service, endpoint) {
 	return {
 		async get(key) {
-			const response = await fetchWithRetry(serviceUrl + "cache/get", {
+			const response = await fetchWithRetry(service, endpoint + "get", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ ...base, key }),
+				body: JSON.stringify({ key }),
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -703,10 +682,10 @@ export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) 
 			return result.value ?? null;
 		},
 		async set(key, value, options) {
-			const response = await fetchWithRetry(serviceUrl + "cache/set", {
+			const response = await fetchWithRetry(service, endpoint + "set", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ ...base, key, value, ttl: options?.ttl ?? null }),
+				body: JSON.stringify({ key, value, ttl: options?.ttl ?? null }),
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -720,13 +699,13 @@ export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) 
 const FS_RUNTIME_CODE = `
 import { fetchWithRetry } from "./broker-retry.js";
 
-export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) {
+export function initializeFileStorage(service, endpoint) {
 	return {
 		async put(key, value, options) {
-			const response = await fetchWithRetry(serviceUrl + "fs/put", {
+			const response = await fetchWithRetry(service, endpoint + "put", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ fsId, fsName, organizationId, key, value, contentType: options?.contentType }),
+				body: JSON.stringify({ key, value, contentType: options?.contentType }),
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -735,10 +714,10 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 			return await response.json();
 		},
 		async get(key) {
-			const response = await fetchWithRetry(serviceUrl + "fs/get", {
+			const response = await fetchWithRetry(service, endpoint + "get", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ fsId, fsName, organizationId, key }),
+				body: JSON.stringify({ key }),
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -749,10 +728,10 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 			return { body: result.body, contentType: result.metadata?.contentType ?? "application/octet-stream", size: result.metadata?.size ?? 0 };
 		},
 		async delete(key) {
-			const response = await fetchWithRetry(serviceUrl + "fs/delete", {
+			const response = await fetchWithRetry(service, endpoint + "delete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ fsId, fsName, organizationId, key }),
+				body: JSON.stringify({ key }),
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -760,10 +739,10 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 			}
 		},
 		async list(options) {
-			const response = await fetchWithRetry(serviceUrl + "fs/list", {
+			const response = await fetchWithRetry(service, endpoint + "list", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ fsId, fsName, organizationId, prefix: options?.prefix, limit: options?.limit }),
+				body: JSON.stringify({ prefix: options?.prefix, limit: options?.limit }),
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -778,8 +757,6 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 // Timer runtime code - provides set/get/delete via broker
 const TIMER_RUNTIME_CODE = `
 var TIMER_FETCH_TIMEOUT_MS = 10000;
-let __timerDeploymentHost = null;
-export function __setTimerDeploymentHost(host) { __timerDeploymentHost = host; }
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 function __parseTimerOptions(options) {
@@ -792,15 +769,18 @@ function __parseTimerOptions(options) {
 	return { payload: options, intervalMs: undefined };
 }
 
-export function initializeTimer(timerId, timerName, organizationId, serviceUrl) {
+export function initializeTimer(service, endpoint, deploymentHost) {
 	return {
 		async set(id, scheduledTime, options) {
 			const time = scheduledTime instanceof Date ? scheduledTime.getTime() : scheduledTime;
 			const { payload, intervalMs } = __parseTimerOptions(options);
-			const response = await fetchInternalService("broker", serviceUrl + "timer/set", {
+			const response = await fetchBoundService("broker", service, endpoint + "set", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ timerId, timerName, organizationId, deploymentHost: __timerDeploymentHost, id, scheduledTime: time, payload, intervalMs }),
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Runtime-Host": deploymentHost,
+				},
+				body: JSON.stringify({ id, scheduledTime: time, payload, intervalMs }),
 			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -808,10 +788,10 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 			}
 		},
 		async get(id) {
-			const response = await fetchInternalService("broker", serviceUrl + "timer/get", {
+			const response = await fetchBoundService("broker", service, endpoint + "get", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ timerId, id }),
+				body: JSON.stringify({ id }),
 			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -821,10 +801,10 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 			return result.timer ?? null;
 		},
 		async delete(id) {
-			const response = await fetchInternalService("broker", serviceUrl + "timer/delete", {
+			const response = await fetchBoundService("broker", service, endpoint + "delete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ timerId, id }),
+				body: JSON.stringify({ id }),
 			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -910,7 +890,7 @@ function __ployAssertSupportedAiRunOptions(options) {
 	}
 }
 
-export function initializeAI(baseUrl, token) {
+export function initializeAI(service, baseUrl, token) {
 	return {
 		aiGatewayLogId: null,
 		gateway(gatewayId) {
@@ -926,7 +906,7 @@ export function initializeAI(baseUrl, token) {
 		},
 		async run(model, inputs, options) {
 			__ployAssertSupportedAiRunOptions(options);
-			const response = await fetch(__ployGetAiRunUrl(baseUrl), {
+			const response = await service.fetch(__ployGetAiRunUrl(baseUrl), {
 				method: "POST",
 				headers: {
 					...__ployGetAiExtraHeaders(options),
@@ -1300,6 +1280,7 @@ interface Env {
 	internet: Fetcher;
 	db: Fetcher;
 	broker: Fetcher;
+	sandbox: Fetcher;
 	primary: Fetcher;
 	tail: any;
 	memoryCache: {
@@ -1594,6 +1575,8 @@ export interface WrapperConfig {
 	deploymentId: string;
 	organizationId: string;
 	hasAI: boolean;
+	aiToken?: string;
+	sandboxToken?: string;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
 	cacheBindings: CacheBinding[];
@@ -1620,6 +1603,14 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	const imports: string[] = [];
 	const initializations: string[] = [];
 	const envInjections: string[] = [];
+	const brokerEndpoint = (
+		resourceType: string,
+		resourceId: string,
+		resourceName: string,
+	) =>
+		JSON.stringify(
+			`http://broker/runtime/${encodeURIComponent(config.organizationId)}/${encodeURIComponent(config.projectId)}/${encodeURIComponent(config.deploymentId)}/${resourceType}/${encodeURIComponent(resourceId)}/${encodeURIComponent(resourceName)}/`,
+		);
 
 	// Always import context runtime for getPloyContext() support
 	imports.push(
@@ -1633,23 +1624,25 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.databaseBindings) {
 			initializations.push(
-				`const __PLOY_DB_${String(b.bindingName)} = initializeDB("${String(b.databaseId)}", "${String(config.organizationId)}", "http://db/");`,
+				`const __PLOY_DB_${String(b.bindingName)} = initializeDB(platformEnv.__ployDb, ${JSON.stringify(`http://db/runtime/${encodeURIComponent(config.organizationId)}/${encodeURIComponent(b.databaseId)}`)});`,
 			);
-			envInjections.push(`env.${b.bindingName} = __PLOY_DB_${b.bindingName};`);
+			envInjections.push(
+				`userEnv.${b.bindingName} = __PLOY_DB_${b.bindingName};`,
+			);
 		}
 	}
 
 	// Queue bindings
 	if (config.queueBindings.length > 0) {
 		imports.push(
-			'import { initializeQueue, __setQueueDeploymentHost } from "./__ploy_runtime/queue-runtime.js";',
+			'import { initializeQueue } from "./__ploy_runtime/queue-runtime.js";',
 		);
 		for (const b of config.queueBindings) {
 			initializations.push(
-				`const __PLOY_QUEUE_${b.bindingName} = initializeQueue("${b.queueId}", "${config.organizationId}", "${config.projectId}", "http://broker/");`,
+				`const __PLOY_QUEUE_${b.bindingName} = initializeQueue(platformEnv.__ployBroker, ${brokerEndpoint("queue", b.queueId, b.queueName)}, runtimeHost);`,
 			);
 			envInjections.push(
-				`env.${b.bindingName} = __PLOY_QUEUE_${b.bindingName};`,
+				`userEnv.${b.bindingName} = __PLOY_QUEUE_${b.bindingName};`,
 			);
 		}
 	}
@@ -1661,10 +1654,10 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.cacheBindings) {
 			initializations.push(
-				`const __PLOY_CACHE_${b.bindingName} = initializeCache("${b.cacheId}", "${b.cacheName}", "${config.organizationId}", "http://broker/");`,
+				`const __PLOY_CACHE_${b.bindingName} = initializeCache(platformEnv.__ployBroker, ${brokerEndpoint("cache", b.cacheId, b.cacheName)});`,
 			);
 			envInjections.push(
-				`env.${b.bindingName} = __PLOY_CACHE_${b.bindingName};`,
+				`userEnv.${b.bindingName} = __PLOY_CACHE_${b.bindingName};`,
 			);
 		}
 	}
@@ -1676,10 +1669,10 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.stateBindings) {
 			initializations.push(
-				`const __PLOY_STATE_${b.bindingName} = initializeState("${b.stateId}", "${b.stateName}", "${config.organizationId}", "http://broker/");`,
+				`const __PLOY_STATE_${b.bindingName} = initializeState(platformEnv.__ployBroker, ${brokerEndpoint("state", b.stateId, b.stateName)});`,
 			);
 			envInjections.push(
-				`env.${b.bindingName} = __PLOY_STATE_${b.bindingName};`,
+				`userEnv.${b.bindingName} = __PLOY_STATE_${b.bindingName};`,
 			);
 		}
 	}
@@ -1691,23 +1684,25 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.fsBindings) {
 			initializations.push(
-				`const __PLOY_FS_${b.bindingName} = initializeFileStorage("${b.fsId}", "${b.fsName}", "${config.organizationId}", "http://broker/");`,
+				`const __PLOY_FS_${b.bindingName} = initializeFileStorage(platformEnv.__ployBroker, ${brokerEndpoint("fs", b.fsId, b.fsName)});`,
 			);
-			envInjections.push(`env.${b.bindingName} = __PLOY_FS_${b.bindingName};`);
+			envInjections.push(
+				`userEnv.${b.bindingName} = __PLOY_FS_${b.bindingName};`,
+			);
 		}
 	}
 
 	// Workflow bindings
 	if (config.workflowBindings.length > 0) {
 		imports.push(
-			'import { initializeWorkflow, executeWorkflow, __setDeploymentHost } from "./__ploy_runtime/workflow-runtime.js";',
+			'import { initializeWorkflow, executeWorkflow } from "./__ploy_runtime/workflow-runtime.js";',
 		);
 		for (const b of config.workflowBindings) {
 			initializations.push(
-				`const __PLOY_WORKFLOW_${b.bindingName} = initializeWorkflow("${b.workflowId}", "${b.workflowName}", "${config.organizationId}", "${config.projectId}", "http://broker/");`,
+				`const __PLOY_WORKFLOW_${b.bindingName} = initializeWorkflow(platformEnv.__ployBroker, ${brokerEndpoint("workflow", b.workflowId, b.workflowName)}, runtimeHost);`,
 			);
 			envInjections.push(
-				`env.${b.bindingName} = __PLOY_WORKFLOW_${b.bindingName};`,
+				`userEnv.${b.bindingName} = __PLOY_WORKFLOW_${b.bindingName};`,
 			);
 		}
 	}
@@ -1715,14 +1710,14 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	// Timer bindings
 	if (config.timerBindings.length > 0) {
 		imports.push(
-			'import { initializeTimer, __setTimerDeploymentHost } from "./__ploy_runtime/timer-runtime.js";',
+			'import { initializeTimer } from "./__ploy_runtime/timer-runtime.js";',
 		);
 		for (const b of config.timerBindings) {
 			initializations.push(
-				`const __PLOY_TIMER_${b.bindingName} = initializeTimer("${b.timerId}", "${b.timerName}", "${config.organizationId}", "http://broker/");`,
+				`const __PLOY_TIMER_${b.bindingName} = initializeTimer(platformEnv.__ployBroker, ${brokerEndpoint("timer", b.timerId, b.timerName)}, runtimeHost);`,
 			);
 			envInjections.push(
-				`env.${b.bindingName} = __PLOY_TIMER_${b.bindingName};`,
+				`userEnv.${b.bindingName} = __PLOY_TIMER_${b.bindingName};`,
 			);
 		}
 	}
@@ -1733,21 +1728,24 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			'import { initializeAuth } from "./__ploy_runtime/auth-runtime.js";',
 		);
 		initializations.push(
-			`const __PLOY_AUTH = initializeAuth("${config.authBinding.databaseId}", "${config.authBinding.jwtSecret}", "http://internal");`,
+			`const __PLOY_AUTH = initializeAuth(platformEnv.__ployInternalAuth, ${JSON.stringify(`http://internal/runtime/${encodeURIComponent(config.projectId)}/${encodeURIComponent(config.deploymentId)}/auth/`)});`,
 		);
-		envInjections.push("env.PLOY_AUTH = __PLOY_AUTH;");
+		envInjections.push("userEnv.PLOY_AUTH = __PLOY_AUTH;");
 	}
 
 	if (config.assetsBinding) {
 		envInjections.push(
-			`env.${config.assetsBinding} = { fetch: async (input, init) => {
+			`userEnv.${config.assetsBinding} = { fetch: async (input, init) => {
 				const assetRequest = input instanceof Request
 					? new Request(input, init)
 					: new Request(new URL(input instanceof URL ? input.toString() : String(input), request.url), init);
 				const headers = new Headers(assetRequest.headers);
+				for (const name of Array.from(headers.keys())) {
+					if (name.toLowerCase().startsWith("x-ploy-")) headers.delete(name);
+				}
 				headers.set("X-Ploy-Asset-Fetch", ${JSON.stringify(config.deploymentId)});
-				headers.set("X-Ploy-Host", new URL(request.url).host);
-				return env.primary.fetch(new Request(assetRequest, { headers }));
+				headers.set("X-Ploy-Host", runtimeHost);
+				return platformEnv.__ployPrimary.fetch(new Request(assetRequest, { headers }));
 			} };`,
 		);
 	}
@@ -1757,12 +1755,14 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			'import { initializeAI } from "./__ploy_runtime/ai-runtime.js";',
 		);
 		envInjections.push(
-			"env.AI = initializeAI(env.PLOY_AI_URL, env.PLOY_AI_TOKEN);",
+			`userEnv.AI = initializeAI(platformEnv.__ployAi, "http://ai/v1", ${JSON.stringify(config.aiToken)});`,
+			'userEnv.PLOY_AI_URL = "http://ai/v1";',
+			`userEnv.PLOY_AI_TOKEN = ${JSON.stringify(config.aiToken)};`,
 		);
 	}
 
-	// Sandbox namespace bindings: env.<binding>.get(id) returns a client that
-	// calls http://sandbox/ via globalOutbound, carrying the scope below.
+	// Sandbox namespace bindings retain the existing scoped sandbox token, but
+	// call the service through an unexposed private binding.
 	if (config.sandboxBindings.length > 0) {
 		imports.push(
 			'import { initializeSandbox } from "./__ploy_runtime/sandbox-runtime.js";',
@@ -1774,9 +1774,9 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		});
 		for (const b of config.sandboxBindings) {
 			envInjections.push(
-				`env.${b.bindingName} = initializeSandbox(${JSON.stringify(
+				`userEnv.${b.bindingName} = initializeSandbox(${JSON.stringify(
 					b.bindingName,
-				)}, "http://sandbox/", ${scopeLiteral}, env.PLOY_SANDBOX_TOKEN);`,
+				)}, platformEnv.__ploySandbox, "http://sandbox/", ${scopeLiteral}, ${JSON.stringify(config.sandboxToken)});`,
 			);
 		}
 	}
@@ -1812,7 +1812,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				await ${handlerSource}.message(event, env, ctx);
+				await ${handlerSource}.message(event, userEnv, ctx);
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -1850,7 +1850,8 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			try {
 				const body = await request.json();
 				const input = body.input;
-				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, env, "http://broker/", undefined, onErrorFn);
+				const workflowEndpoint = ${brokerEndpoint("workflow", "__runtime__", "__runtime__")}.replace("__runtime__/__runtime__", encodeURIComponent(request.headers.get("X-Ploy-Workflow-Id") || "") + "/" + encodeURIComponent(workflowName));
+				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, platformEnv.__ployBroker, workflowEndpoint, undefined, onErrorFn);
 				return new Response(JSON.stringify({ success: true, output }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -1882,7 +1883,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					payload: body.payload,
 					intervalMs: body.intervalMs,
 				};
-				await ${handlerSource}.timer(event, env, ctx);
+				await ${handlerSource}.timer(event, userEnv, ctx);
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -1896,25 +1897,6 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				});
 			}
 		}`
-			: "";
-
-	// Set deployment host for queue, workflow, and timer triggers.
-	// Prefer X-Ploy-Host header (set by broker for internal routing) over Host header,
-	// because when the broker calls the handler, Host is the internal K8s service address
-	// (e.g. ploy-handler.default.svc.cluster.local) while X-Ploy-Host carries the actual
-	// deployment hostname needed to resolve the project on subsequent executions.
-	const deploymentHostExpr = `(request.headers.get("X-Ploy-Host")?.split(":")[0] || request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname)`;
-	const setQueueHostCall =
-		config.queueBindings.length > 0
-			? `__setQueueDeploymentHost(${deploymentHostExpr});`
-			: "";
-	const setWorkflowHostCall =
-		config.workflowBindings.length > 0
-			? `__setDeploymentHost(${deploymentHostExpr});`
-			: "";
-	const setTimerHostCall =
-		config.timerBindings.length > 0
-			? `__setTimerDeploymentHost(${deploymentHostExpr});`
 			: "";
 
 	// Import handlers module if present (for Next.js apps with separate queue/workflow handlers)
@@ -1939,8 +1921,6 @@ ${imports.join("\n")}
 ${envInjectImport}
 import userWorkerModule from "./${config.workerKey}";
 ${handlersImport}
-
-${initializations.join("\n")}
 
 ${FORMAT_ERROR_JS}
 
@@ -2009,11 +1989,14 @@ function ensureTraceRequest(request) {
 }
 
 export default {
-	async fetch(request, env, ctx) {
+	async fetch(request, platformEnv, ctx) {
 		request = ensureTraceRequest(request);
-		${setQueueHostCall}
-		${setWorkflowHostCall}
-		${setTimerHostCall}
+		const trustedInternal = request.headers.get("X-Ploy-Trusted-Internal") === "true";
+		const runtimeHost = trustedInternal
+			? request.headers.get("X-Ploy-Host") || new URL(request.url).host
+			: new URL(request.url).host;
+		const userEnv = { vars: platformEnv.vars ?? {} };
+		${initializations.join("\n\t\t")}
 		${envInjections.join("\n\t\t")}
 		${queueMessageHandler}
 		${workflowExecutionHandler}
@@ -2045,7 +2028,7 @@ export default {
 				noRetry() { noRetryFlag = true; }
 			};
 			try {
-				await cronHandlerModule.scheduled(event, env, ctx);
+				await cronHandlerModule.scheduled(event, userEnv, ctx);
 				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -2061,10 +2044,15 @@ export default {
 		}
 
 		// Wrap with Ploy context for getPloyContext() support in Next.js
-		const ployContext = { env, cf: request.cf, ctx, request };
+		const userHeaders = new Headers(request.headers);
+		for (const name of Array.from(userHeaders.keys())) {
+			if (name.toLowerCase().startsWith("x-ploy-")) userHeaders.delete(name);
+		}
+		const userRequest = new Request(request, { headers: userHeaders });
+		const ployContext = { env: userEnv, cf: userRequest.cf, ctx, request: userRequest };
 		try {
 			return await runWithPloyContext(ployContext, async () => {
-				return await userWorkerModule.fetch(request, env, ctx);
+				return await userWorkerModule.fetch(userRequest, userEnv, ctx);
 			});
 		} catch (error) {
 			if (isServiceUnavailableError(error)) {
@@ -2082,9 +2070,13 @@ export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
 		const url = new URL(event.url);
 		const pathname = decodeURIComponent(url.pathname);
+		const trustedInternal =
+			event.headers.get("X-Ploy-Trusted-Internal") === "true";
 		// For internal routing (e.g., workflow execution), use X-Ploy-Host header
 		// This is needed because Node.js fetch may not allow setting the Host header
-		const ployHostHeader = event.headers.get("X-Ploy-Host");
+		const ployHostHeader = trustedInternal
+			? event.headers.get("X-Ploy-Host")
+			: null;
 		const hostHeader = event.headers.get("Host");
 		const urlHost = url.hostname;
 		const host = ployHostHeader
@@ -2113,12 +2105,39 @@ export default {
 		const rawPin =
 			url.searchParams.get("dpl") ||
 			event.headers.get("x-deployment-id") ||
-			event.headers.get("X-Ploy-Asset-Fetch") ||
+			(trustedInternal ? event.headers.get("X-Ploy-Asset-Fetch") : null) ||
 			undefined;
 		const pin =
 			rawPin && /^[A-Za-z0-9_-]{1,64}$/.test(rawPin) ? rawPin : undefined;
+		const rawTrustedProjectId = trustedInternal
+			? event.headers.get("X-Ploy-Project-Id")
+			: null;
+		const rawTrustedDeploymentId = trustedInternal
+			? event.headers.get("X-Ploy-Deployment-Id")
+			: null;
+		const hasTrustedScopeHeader =
+			rawTrustedProjectId !== null || rawTrustedDeploymentId !== null;
+		const validTrustedScope =
+			rawTrustedProjectId &&
+			rawTrustedDeploymentId &&
+			/^[A-Za-z0-9_-]{1,64}$/.test(rawTrustedProjectId) &&
+			/^[A-Za-z0-9_-]{1,64}$/.test(rawTrustedDeploymentId);
+		if (hasTrustedScopeHeader && !validTrustedScope) {
+			return new Response("Invalid trusted deployment scope", { status: 400 });
+		}
+		const trustedScope = validTrustedScope
+			? {
+					projectId: rawTrustedProjectId,
+					deploymentId: rawTrustedDeploymentId,
+				}
+			: undefined;
+		const canUseHostFallback = !pin && !trustedScope;
 		// Pinned and unpinned traffic to the same host use distinct cache keys.
-		const cacheKey = pin ? `${host}:${pin}` : host;
+		const cacheKey = trustedScope
+			? `runtime:${trustedScope.projectId}:${trustedScope.deploymentId}:${host}`
+			: pin
+				? `${host}:${pin}`
+				: host;
 
 		let deployment: ResolvedDeployment | null;
 		const staleIfErrorMs = env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS
@@ -2138,7 +2157,12 @@ export default {
 			const cached = await env.memoryCache.read<CachedDeployment>(
 				`deployment:${cacheKey}`,
 				async () => {
-					const resolved = await resolveDeployment(host, env.internal, pin);
+					const resolved = await resolveDeployment(
+						host,
+						env.internal,
+						pin,
+						trustedScope,
+					);
 					const isNegative = resolved === null;
 					// Never retain a negative result for a user-supplied pin: a stream
 					// of random valid-shaped pins would otherwise fill the cache and
@@ -2152,15 +2176,15 @@ export default {
 				},
 			);
 			deployment = cached.deployment;
-			// Only unpinned resolutions seed the bounded stale-if-error fallback map;
-			// pinned keys are user-controlled and must not accumulate there.
-			if (!pin) {
+			// Only ordinary host resolutions seed the bounded stale-if-error fallback
+			// map. Exact browser pins and trusted delivery scopes must fail closed.
+			if (canUseHostFallback) {
 				setDeploymentFallback(host, deployment, staleIfErrorMs);
 			}
 		} catch (error) {
-			const fallback = pin
-				? { hit: false as const, deployment: null }
-				: getDeploymentFallback(host);
+			const fallback = canUseHostFallback
+				? getDeploymentFallback(host)
+				: { hit: false as const, deployment: null };
 			if (fallback.hit) {
 				// eslint-disable-next-line no-console
 				console.warn("[handler] Serving stale deployment fallback", {
@@ -2330,6 +2354,7 @@ export default {
 			if (
 				projectKind === "dynamic" &&
 				dynamicBuildManifest?.assets &&
+				trustedInternal &&
 				event.headers.get("X-Ploy-Asset-Fetch") === deploymentId
 			) {
 				const s3Config = getS3Config(env);
@@ -2503,9 +2528,19 @@ export default {
 				const shouldInjectDB =
 					currentRegion === dbPrimaryRegion && hasDBBindings;
 				const hasAuthBinding = !!deployment.authBinding;
-				const hasEnvVars =
-					!!environmentVariables &&
-					Object.keys(environmentVariables).length > 0;
+				const aiToken = hasAI
+					? await createToken(projectId, deploymentId)
+					: undefined;
+				const moduleEnvironmentVariables = {
+					...(environmentVariables ?? {}),
+					...(hasAI
+						? {
+								PLOY_AI_URL: "http://ai/v1",
+								PLOY_AI_TOKEN: aiToken!,
+							}
+						: {}),
+				};
+				const hasEnvVars = Object.keys(moduleEnvironmentVariables).length > 0;
 				const shouldInjectBindings =
 					shouldInjectDB ||
 					hasQueueBindings ||
@@ -2585,12 +2620,12 @@ export default {
 							js: AUTH_RUNTIME_CODE,
 						};
 					}
-					if (hasEnvVars && environmentVariables) {
+					if (hasEnvVars) {
 						// Generate env-inject module that sets process.env before user code.
 						// This is a separate module so ESM import ordering guarantees
 						// it runs before the user worker module is evaluated.
 						const envInjectCode = `if (typeof process !== "undefined" && process.env) {\n${Object.entries(
-							environmentVariables,
+							moduleEnvironmentVariables,
 						)
 							.map(
 								([key, value]) =>
@@ -2610,6 +2645,14 @@ export default {
 					deploymentId,
 					organizationId: deployment.organizationId,
 					hasAI,
+					aiToken,
+					sandboxToken: hasSandboxBindings
+						? await createSandboxToken(
+								deployment.organizationId,
+								projectId,
+								deploymentId,
+							)
+						: undefined,
 					databaseBindings: shouldInjectDB ? databaseBindings : [],
 					queueBindings,
 					cacheBindings,
@@ -2621,7 +2664,7 @@ export default {
 					authBinding: deployment.authBinding,
 					handlersKey,
 					assetsBinding: dynamicBuildManifest?.assets?.binding,
-					environmentVariables,
+					environmentVariables: moduleEnvironmentVariables,
 				});
 				modules["__ploy_wrapper.js"] = { js: wrapperCode };
 
@@ -2671,23 +2714,32 @@ export default {
 					modules,
 
 					env: {
-						primary: env.primary,
+						...(databaseBindings.length > 0 ? { __ployDb: env.db } : {}),
+						...(queueBindings.length > 0 ||
+						cacheBindings.length > 0 ||
+						stateBindings.length > 0 ||
+						fsBindings.length > 0 ||
+						workflowBindings.length > 0 ||
+						timerBindings.length > 0
+							? { __ployBroker: env.broker }
+							: {}),
+						...(deployment.authBinding
+							? { __ployInternalAuth: env.internal }
+							: {}),
+						...(dynamicBuildManifest?.assets?.binding
+							? { __ployPrimary: env.primary }
+							: {}),
 						// Inject AI bindings only if ai: true in ploy.yaml
 						...(hasAI
 							? {
-									PLOY_AI_URL: "http://ai/v1",
-									PLOY_AI_TOKEN: await createToken(projectId, deploymentId),
+									__ployAi: env.ai,
 								}
 							: {}),
 						// Signed scope token the sandbox binding sends so the control
 						// plane can trust the scope (org/project) instead of the body.
 						...(hasSandboxBindings
 							? {
-									PLOY_SANDBOX_TOKEN: await createSandboxToken(
-										deployment.organizationId,
-										projectId,
-										deploymentId,
-									),
+									__ploySandbox: env.sandbox,
 								}
 							: {}),
 						// Environment variables are injected under env.vars. Always
