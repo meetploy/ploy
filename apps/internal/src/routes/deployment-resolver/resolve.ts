@@ -174,12 +174,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		fsBindings: result.fsBindings,
 		workflowBindings: result.workflowBindings,
 		timerBindings: result.timerBindings,
-		authBinding: result.authBinding
-			? {
-					bindingName: result.authBinding.bindingName,
-					databaseId: result.authBinding.databaseId,
-				}
-			: undefined,
+		authBinding: result.authBinding,
 		sandboxBindings: result.sandboxBindings,
 		ai: result.ai,
 		logLevel: result.logLevel,
