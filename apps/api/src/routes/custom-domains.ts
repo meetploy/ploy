@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requireProjectOrgRole } from "@/middleware/organization-role.js";
+
 import { invalidateSWRCache } from "@meetploy/cache";
 import { db, eq, OrganizationPlan, ProjectStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -244,6 +246,7 @@ const listCustomDomainsRoute = createRoute({
 const createCustomDomainRoute = createRoute({
 	method: "post",
 	path: "/{projectId}",
+	middleware: [requireProjectOrgRole()],
 	request: {
 		params: z.object({
 			projectId: z.string(),
@@ -366,6 +369,7 @@ const pairSuggestionRoute = createRoute({
 const createDomainPairRoute = createRoute({
 	method: "post",
 	path: "/{projectId}/pair",
+	middleware: [requireProjectOrgRole()],
 	request: {
 		params: z.object({
 			projectId: z.string(),
@@ -447,6 +451,7 @@ const createDomainPairRoute = createRoute({
 const deleteCustomDomainRoute = createRoute({
 	method: "delete",
 	path: "/{projectId}/{domainId}",
+	middleware: [requireProjectOrgRole()],
 	request: {
 		params: z.object({
 			projectId: z.string(),
@@ -490,6 +495,7 @@ const deleteCustomDomainRoute = createRoute({
 const updateCustomDomainRoute = createRoute({
 	method: "patch",
 	path: "/{projectId}/{domainId}",
+	middleware: [requireProjectOrgRole()],
 	request: {
 		params: z.object({
 			projectId: z.string(),

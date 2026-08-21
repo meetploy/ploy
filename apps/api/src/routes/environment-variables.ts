@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requireProjectOrgRole } from "@/middleware/organization-role.js";
+
 import {
 	db,
 	eq,
@@ -75,6 +77,7 @@ const listEnvironmentVariablesRoute = createRoute({
 const createEnvironmentVariableRoute = createRoute({
 	method: "post",
 	path: "/{projectId}",
+	middleware: [requireProjectOrgRole()],
 	request: {
 		params: z.object({
 			projectId: z.string(),
@@ -134,6 +137,7 @@ const createEnvironmentVariableRoute = createRoute({
 const deleteEnvironmentVariableRoute = createRoute({
 	method: "delete",
 	path: "/{projectId}/{variableId}",
+	middleware: [requireProjectOrgRole()],
 	request: {
 		params: z.object({
 			projectId: z.string(),
@@ -177,6 +181,7 @@ const deleteEnvironmentVariableRoute = createRoute({
 const updateEnvironmentVariableRoute = createRoute({
 	method: "patch",
 	path: "/{projectId}/{variableId}",
+	middleware: [requireProjectOrgRole()],
 	request: {
 		params: z.object({
 			projectId: z.string(),

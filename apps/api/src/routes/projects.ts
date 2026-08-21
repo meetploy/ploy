@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { getTimeThreshold } from "@/lib/time.js";
+import { requireProjectOrgRole } from "@/middleware/organization-role.js";
 import { createPendingDeployment } from "@/services/deployment.js";
 import {
 	assertOrganizationAccess,
@@ -128,6 +129,7 @@ const getProject = createRoute({
 const updateProject = createRoute({
 	method: "patch",
 	path: "/{id}",
+	middleware: [requireProjectOrgRole("id")],
 	request: {
 		params: z.object({
 			id: z.string(),
@@ -350,6 +352,7 @@ const moveProjectSchema = z.object({
 const moveProject = createRoute({
 	method: "patch",
 	path: "/{id}/move",
+	middleware: [requireProjectOrgRole("id")],
 	request: {
 		params: z.object({
 			id: z.string(),
@@ -509,6 +512,7 @@ projects.openapi(moveProject, async (c) => {
 const updateProjectBaseDirectories = createRoute({
 	method: "patch",
 	path: "/{id}/base-directories",
+	middleware: [requireProjectOrgRole("id")],
 	request: {
 		params: z.object({
 			id: z.string(),
@@ -630,6 +634,7 @@ projects.openapi(updateProjectBaseDirectories, async (c) => {
 const updateProjectBuildCommand = createRoute({
 	method: "patch",
 	path: "/{id}/build-command",
+	middleware: [requireProjectOrgRole("id")],
 	request: {
 		params: z.object({
 			id: z.string(),
@@ -683,6 +688,7 @@ const updateProjectBuildCommand = createRoute({
 const updateProjectKind = createRoute({
 	method: "patch",
 	path: "/{id}/kind",
+	middleware: [requireProjectOrgRole("id")],
 	request: {
 		params: z.object({
 			id: z.string(),
@@ -1092,6 +1098,7 @@ projects.openapi(createProject, async (c) => {
 const deleteProject = createRoute({
 	method: "delete",
 	path: "/{id}",
+	middleware: [requireProjectOrgRole("id")],
 	request: {
 		params: z.object({
 			id: z.string(),

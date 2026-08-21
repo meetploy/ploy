@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requireOrgRole } from "@/middleware/organization-role.js";
+
 import { db, DnsManagementMode, DnsRecordType, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -148,6 +150,7 @@ dnsRecords.openapi(listDnsRecordsRoute, async (c) => {
 const createDnsRecordRoute = createRoute({
 	method: "post",
 	path: "/{orgId}/domains/{domainId}/records",
+	middleware: [requireOrgRole()],
 	request: {
 		params: z.object({
 			orgId: z.string(),
@@ -266,6 +269,7 @@ dnsRecords.openapi(createDnsRecordRoute, async (c) => {
 const updateDnsRecordRoute = createRoute({
 	method: "patch",
 	path: "/{orgId}/domains/{domainId}/records/{recordId}",
+	middleware: [requireOrgRole()],
 	request: {
 		params: z.object({
 			orgId: z.string(),
@@ -344,6 +348,7 @@ dnsRecords.openapi(updateDnsRecordRoute, async (c) => {
 const deleteDnsRecordRoute = createRoute({
 	method: "delete",
 	path: "/{orgId}/domains/{domainId}/records/{recordId}",
+	middleware: [requireOrgRole()],
 	request: {
 		params: z.object({
 			orgId: z.string(),
@@ -399,6 +404,7 @@ dnsRecords.openapi(deleteDnsRecordRoute, async (c) => {
 const createPloyRouteRoute = createRoute({
 	method: "post",
 	path: "/{orgId}/domains/{domainId}/records/ploy-route",
+	middleware: [requireOrgRole()],
 	request: {
 		params: z.object({
 			orgId: z.string(),

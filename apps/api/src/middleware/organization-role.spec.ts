@@ -1,0 +1,95 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+	assertOrganizationManager,
+	requireProjectOrgRole,
+} from "./organization-role.js";
+
+import type { ServerTypes } from "@/vars.js";
+import type { Context, Next } from "hono";
+
+const { findMembership, findProject } = vi.hoisted(() => ({
+	findMembership: vi.fn(),
+	findProject: vi.fn(),
+}));
+
+vi.mock("@meetploy/db", () => ({
+	db: {
+		query: {
+			project: { findFirst: findProject },
+			userOrganization: { findFirst: findMembership },
+		},
+	},
+	OrganizationStatus: { DELETED: "deleted" },
+	ProjectStatus: { DELETED: "deleted" },
+}));
+
+function membership(role: string, status = "active") {
+	return {
+		role,
+		organization: { id: "org-1", status },
+	};
+}
+
+describe("organization role authorization", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it.each(["owner", "admin"])("allows %s roles", async (role) => {
+		findMembership.mockResolvedValue(membership(role));
+
+		await expect(
+			assertOrganizationManager("user-1", "org-1"),
+		).resolves.toMatchObject({ role });
+	});
+
+	it.each(["developer", "viewer"])("rejects %s roles", async (role) => {
+		findMembership.mockResolvedValue(membership(role));
+
+		await expect(
+			assertOrganizationManager("user-1", "org-1"),
+		).rejects.toMatchObject({ status: 403 });
+	});
+
+	it("does not expose missing or deleted organizations", async () => {
+		findMembership.mockResolvedValueOnce(undefined);
+		await expect(
+			assertOrganizationManager("user-1", "org-1"),
+		).rejects.toMatchObject({ status: 404 });
+
+		findMembership.mockResolvedValueOnce(membership("owner", "deleted"));
+		await expect(
+			assertOrganizationManager("user-1", "org-1"),
+		).rejects.toMatchObject({ status: 404 });
+	});
+
+	it("resolves project-scoped authorization through its organization", async () => {
+		findProject.mockResolvedValue({ organizationId: "org-1" });
+		findMembership.mockResolvedValue(membership("admin"));
+		const next = vi.fn<Next>();
+		const context = {
+			get: vi.fn().mockReturnValue({ id: "user-1" }),
+			req: { param: vi.fn().mockReturnValue("project-1") },
+		} as unknown as Context<ServerTypes>;
+
+		await requireProjectOrgRole()(context, next);
+
+		expect(findProject).toHaveBeenCalledWith({
+			where: {
+				id: { eq: "project-1" },
+				status: { ne: "deleted" },
+			},
+			columns: { organizationId: true },
+		});
+		expect(findMembership).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: {
+					userId: { eq: "user-1" },
+					organizationId: { eq: "org-1" },
+				},
+			}),
+		);
+		expect(next).toHaveBeenCalledOnce();
+	});
+});
