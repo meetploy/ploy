@@ -4,7 +4,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { requireOrgRole } from "@/middleware/organization-role.js";
+import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
 
 import {
 	db,
@@ -21,6 +21,7 @@ import { canManageOrganization, isPaidPlan } from "@meetploy/shared";
 import type { ServerTypes } from "@/vars.js";
 
 export const organizationDomains = new OpenAPIHono<ServerTypes>();
+organizationDomains.use("/:orgId/*", requireOrgRoleForMutations());
 
 // Get configured domain for NS (from CUSTOM_DOMAIN env var)
 const CUSTOM_DOMAIN = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
@@ -194,7 +195,6 @@ organizationDomains.openapi(listOrganizationDomainsRoute, async (c) => {
 const createOrganizationDomainRoute = createRoute({
 	method: "post",
 	path: "/{orgId}/domains",
-	middleware: [requireOrgRole()],
 	request: {
 		params: z.object({ orgId: z.string() }),
 		body: {
@@ -369,7 +369,6 @@ organizationDomains.openapi(getOrganizationDomainRoute, async (c) => {
 const updateOrganizationDomainRoute = createRoute({
 	method: "patch",
 	path: "/{orgId}/domains/{domainId}",
-	middleware: [requireOrgRole()],
 	request: {
 		params: z.object({
 			orgId: z.string(),
@@ -448,7 +447,6 @@ organizationDomains.openapi(updateOrganizationDomainRoute, async (c) => {
 const deleteOrganizationDomainRoute = createRoute({
 	method: "delete",
 	path: "/{orgId}/domains/{domainId}",
-	middleware: [requireOrgRole()],
 	request: {
 		params: z.object({
 			orgId: z.string(),
@@ -502,7 +500,6 @@ organizationDomains.openapi(deleteOrganizationDomainRoute, async (c) => {
 const verifyDomainRoute = createRoute({
 	method: "post",
 	path: "/{orgId}/domains/{domainId}/verify",
-	middleware: [requireOrgRole()],
 	request: {
 		params: z.object({
 			orgId: z.string(),
@@ -598,7 +595,6 @@ organizationDomains.openapi(verifyDomainRoute, async (c) => {
 const verifyNsRoute = createRoute({
 	method: "post",
 	path: "/{orgId}/domains/{domainId}/verify-ns",
-	middleware: [requireOrgRole()],
 	request: {
 		params: z.object({
 			orgId: z.string(),
@@ -777,7 +773,6 @@ const moveOrganizationDomainSchema = z.object({
 const moveOrganizationDomainRoute = createRoute({
 	method: "patch",
 	path: "/{orgId}/domains/{domainId}/move",
-	middleware: [requireOrgRole()],
 	request: {
 		params: z.object({
 			orgId: z.string(),

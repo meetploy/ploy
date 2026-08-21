@@ -1,8 +1,10 @@
+import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
 	assertOrganizationManager,
 	requireProjectOrgRole,
+	requireProjectOrgRoleForMutations,
 } from "./organization-role.js";
 
 import type { ServerTypes } from "@/vars.js";
@@ -91,5 +93,37 @@ describe("organization role authorization", () => {
 			}),
 		);
 		expect(next).toHaveBeenCalledOnce();
+	});
+
+	it("guards router mutations while leaving reads accessible", async () => {
+		findProject.mockResolvedValue({ organizationId: "org-1" });
+		findMembership.mockResolvedValue(membership("admin"));
+		const app = new Hono<ServerTypes>();
+		app.use("*", async (c, next) => {
+			c.set("user", {
+				id: "user-1",
+				name: "Test User",
+				email: "test@example.com",
+				emailVerified: true,
+				createdAt: new Date(),
+				updatedAt: new Date(),
+				image: null,
+			});
+			await next();
+		});
+		app.use("/:projectId/*", requireProjectOrgRoleForMutations());
+		app.get("/:projectId", (c) => c.text("read"));
+		app.patch("/:projectId/settings", (c) => c.text("write"));
+
+		const readResponse = await app.request("/project-1");
+		expect(readResponse.status).toBe(200);
+		expect(findProject).not.toHaveBeenCalled();
+
+		const writeResponse = await app.request("/project-1/settings", {
+			method: "PATCH",
+		});
+		expect(writeResponse.status).toBe(200);
+		expect(findProject).toHaveBeenCalledOnce();
+		expect(findMembership).toHaveBeenCalledOnce();
 	});
 });

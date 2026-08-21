@@ -8,6 +8,7 @@ import type { MiddlewareHandler } from "hono";
 
 const MANAGER_REQUIRED_MESSAGE =
 	"You must be an owner or admin of this organization to perform this action";
+const MUTATING_METHODS = ["POST", "PUT", "PATCH", "DELETE"];
 
 export async function assertOrganizationManager(
 	userId: string,
@@ -89,4 +90,36 @@ export function requireProjectOrgRole(
 		await assertOrganizationManager(user.id, project.organizationId);
 		await next();
 	};
+}
+
+function requireRoleForMethods(
+	middleware: MiddlewareHandler<ServerTypes>,
+	methods: readonly string[],
+): MiddlewareHandler<ServerTypes> {
+	const protectedMethods = new Set(methods);
+
+	return async (c, next) => {
+		if (!protectedMethods.has(c.req.method)) {
+			await next();
+			return;
+		}
+
+		await middleware(c, next);
+	};
+}
+
+export function requireOrgRoleForMutations(
+	organizationIdParam = "orgId",
+): MiddlewareHandler<ServerTypes> {
+	return requireRoleForMethods(
+		requireOrgRole(organizationIdParam),
+		MUTATING_METHODS,
+	);
+}
+
+export function requireProjectOrgRoleForMutations(
+	projectIdParam = "projectId",
+	methods: readonly string[] = MUTATING_METHODS,
+): MiddlewareHandler<ServerTypes> {
+	return requireRoleForMethods(requireProjectOrgRole(projectIdParam), methods);
 }
