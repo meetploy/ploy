@@ -5,8 +5,10 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { useAnalytics } from "@/lib/analytics";
+import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Button,
 	Checkbox,
@@ -57,6 +59,10 @@ export function EnvironmentVariablesSettings({
 
 	const api = useApi();
 	const { capture } = useAnalytics();
+	const { selectedOrganization } = useDashboardContext();
+	const canManageVariables = canManageOrganization(
+		selectedOrganization?.userRole,
+	);
 	const createVariableMutation = api.useMutation(
 		"post",
 		"/environment-variables/{projectId}",
@@ -363,24 +369,26 @@ export function EnvironmentVariablesSettings({
 									)}
 								</div>
 							</div>
-							<div className="flex items-center gap-2">
-								<Button
-									variant="outline"
-									size="sm"
-									onClick={() => {
-										handleOpenDialog(variable);
-									}}
-								>
-									Edit
-								</Button>
-								<Button
-									variant="ghost"
-									size="sm"
-									onClick={() => handleDeleteVariable(variable.id)}
-								>
-									<Trash2 className="h-4 w-4" />
-								</Button>
-							</div>
+							{canManageVariables && (
+								<div className="flex items-center gap-2">
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={() => {
+											handleOpenDialog(variable);
+										}}
+									>
+										Edit
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										onClick={() => handleDeleteVariable(variable.id)}
+									>
+										<Trash2 className="h-4 w-4" />
+									</Button>
+								</div>
+							)}
 						</div>
 					);
 				})}
@@ -390,6 +398,11 @@ export function EnvironmentVariablesSettings({
 
 	return (
 		<div className="space-y-6">
+			{!canManageVariables && (
+				<p className="text-muted-foreground text-sm">
+					Only organization owners and admins can change environment variables.
+				</p>
+			)}
 			<div className="rounded-md border border-blue-500/30 bg-blue-500/5 p-3">
 				<p className="text-sm text-blue-600 dark:text-blue-400">
 					Variables set here are available to your build and to your worker at
@@ -405,17 +418,19 @@ export function EnvironmentVariablesSettings({
 				</p>
 			</div>
 			<div className="space-y-4">
-				<div className="flex items-center justify-between">
-					<Button
-						size="sm"
-						onClick={() => {
-							handleOpenDialog();
-						}}
-					>
-						<Plus className="mr-2 h-4 w-4" />
-						Add Variable
-					</Button>
-				</div>
+				{canManageVariables && (
+					<div className="flex items-center justify-between">
+						<Button
+							size="sm"
+							onClick={() => {
+								handleOpenDialog();
+							}}
+						>
+							<Plus className="mr-2 h-4 w-4" />
+							Add Variable
+						</Button>
+					</div>
+				)}
 				{renderVariablesList()}
 			</div>
 

@@ -11,6 +11,8 @@ NC='\033[0m' # No Color
 IMAGE_PREFIX="${1:-ghcr.io/terragonlabs/ploy}"
 IMAGE_TAG="${2:-latest}"
 STARTUP_TIMEOUT=120
+export AUTH_SECRET="${AUTH_SECRET:-split-smoke-test-auth-secret}"
+export GITHUB_WEBHOOK_SECRET="${GITHUB_WEBHOOK_SECRET:-split-smoke-test-webhook-secret}"
 
 # Array of apps and their endpoints for testing
 declare -A APP_ENDPOINTS
