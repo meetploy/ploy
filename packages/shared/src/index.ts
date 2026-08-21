@@ -11,6 +11,7 @@ export * from "./error.js";
 export * from "./fs-runtime.js";
 export * from "./github-auth.js";
 export * from "./health-check.js";
+export * from "./internal-api-auth.js";
 export * from "./memory-cache.js";
 export * from "./module-pack.js";
 export * from "./org-role.js";

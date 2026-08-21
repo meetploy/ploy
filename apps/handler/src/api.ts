@@ -1,3 +1,5 @@
+import { createInternalApiAuthHeaders } from "@meetploy/shared";
+
 export interface DatabaseBinding {
 	bindingName: string;
 	databaseId: string;
@@ -42,7 +44,6 @@ export interface TimerBinding {
 export interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
-	jwtSecret: string;
 }
 
 export interface SandboxBinding {
@@ -131,6 +132,7 @@ export async function resolveDeployment(
 	ployInternalService: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
+	internalApiSecret: string,
 	pin?: string,
 	trustedScope?: { projectId: string; deploymentId: string },
 ): Promise<ResolvedDeployment | null> {
@@ -143,7 +145,13 @@ export async function resolveDeployment(
 		: `http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}${pin ? `&pin=${encodeURIComponent(pin)}` : ""}`;
 	let resolveResponse: Response;
 	try {
+		const headers = await createInternalApiAuthHeaders(
+			"GET",
+			internalUrl,
+			internalApiSecret,
+		);
 		resolveResponse = await ployInternalService.fetch(internalUrl, {
+			headers,
 			signal: AbortSignal.timeout(RESOLVE_DEPLOYMENT_TIMEOUT_MS),
 		});
 	} catch (error) {

@@ -625,6 +625,20 @@ describe("generateWrapperCode worker boundary", () => {
 		expect(source).not.toContain("userEnv.__ployBroker");
 	});
 
+	it("scopes auth to the worker's exact deployment without embedding a key", () => {
+		const source = generateWrapperCode(
+			baseWrapperConfig({
+				authBinding: { databaseId: "auth-database" },
+			}),
+		);
+
+		expect(source).toContain(
+			"http://internal/runtime/project/deployment/auth/",
+		);
+		expect(source).not.toContain("auth-database");
+		expect(source).not.toContain("jwtSecret");
+	});
+
 	it("derives asynchronous delivery hosts for every request", async () => {
 		const appFetch = vi.fn(
 			async (_request: Request, env: unknown) =>

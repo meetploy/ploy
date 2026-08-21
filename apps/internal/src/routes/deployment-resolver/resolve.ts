@@ -1,4 +1,5 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import {
@@ -6,9 +7,36 @@ import {
 	resolveRuntimeDeployment,
 } from "@/services/deployment-resolver.js";
 
+import {
+	getInternalApiSecret,
+	verifyInternalApiRequest,
+} from "@meetploy/shared";
+
 import type { ServerTypes } from "@/vars.js";
 
 export const resolveRoutes = new OpenAPIHono<ServerTypes>();
+
+resolveRoutes.use("*", async (c, next) => {
+	let secret: string;
+	try {
+		secret = getInternalApiSecret(
+			process.env.PLOY_INTERNAL_API_SECRET,
+			process.env.NODE_ENV,
+		);
+	} catch {
+		throw new HTTPException(503, {
+			message: "Deployment resolver authentication is not configured",
+		});
+	}
+
+	if (!(await verifyInternalApiRequest(c.req.raw, secret))) {
+		throw new HTTPException(401, {
+			message: "Invalid deployment resolver authentication",
+		});
+	}
+
+	await next();
+});
 
 const runtimeScopePattern = /^[A-Za-z0-9_-]{1,64}$/;
 const runtimeHostPattern = /^[A-Za-z0-9.-]{1,253}$/;
@@ -134,7 +162,6 @@ const resolveDeploymentRoute = createRoute({
 							.object({
 								bindingName: z.string(),
 								databaseId: z.string(),
-								jwtSecret: z.string(),
 							})
 							.optional(),
 						sandboxBindings: z
@@ -175,7 +202,12 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		fsBindings: result.fsBindings,
 		workflowBindings: result.workflowBindings,
 		timerBindings: result.timerBindings,
-		authBinding: result.authBinding,
+		authBinding: result.authBinding
+			? {
+					bindingName: result.authBinding.bindingName,
+					databaseId: result.authBinding.databaseId,
+				}
+			: undefined,
 		sandboxBindings: result.sandboxBindings,
 		ai: result.ai,
 		logLevel: result.logLevel,

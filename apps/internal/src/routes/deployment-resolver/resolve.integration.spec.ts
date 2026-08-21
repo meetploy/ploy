@@ -2,6 +2,10 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { db, DeploymentStatus, eq, ProjectKind, tables } from "@meetploy/db";
+import {
+	createInternalApiAuthHeaders,
+	getInternalApiSecret,
+} from "@meetploy/shared";
 
 import { resolveRoutes } from "./resolve.js";
 
@@ -62,7 +66,17 @@ async function resolveHost(host: string, pin?: string): Promise<Response> {
 	const query = pin
 		? `?url=${encodeURIComponent(host)}&pin=${encodeURIComponent(pin)}`
 		: `?url=${encodeURIComponent(host)}`;
-	return await app.request(`/deployment-resolver/resolve${query}`);
+	const path = `/deployment-resolver/resolve${query}`;
+	const url = `http://localhost${path}`;
+	const headers = await createInternalApiAuthHeaders(
+		"GET",
+		url,
+		getInternalApiSecret(
+			process.env.PLOY_INTERNAL_API_SECRET,
+			process.env.NODE_ENV,
+		),
+	);
+	return await app.request(path, { headers });
 }
 
 const resolve = (pin?: string) => resolveHost(HOST, pin);

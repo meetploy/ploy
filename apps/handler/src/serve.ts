@@ -15,6 +15,7 @@ import { userWorkerId } from "@/worker-id.js";
 import {
 	buildRedirectUrl,
 	DB_RUNTIME_CODE_PRODUCTION,
+	getInternalApiSecret,
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 } from "@meetploy/shared";
@@ -1300,6 +1301,8 @@ interface Env {
 	DEPLOYMENT_CACHE_TTL_MS?: string;
 	DEPLOYMENT_CACHE_NEGATIVE_TTL_MS?: string;
 	DEPLOYMENT_CACHE_STALE_IF_ERROR_MS?: string;
+	PLOY_INTERNAL_API_SECRET?: string;
+	NODE_ENV?: string;
 }
 
 interface CachedDeployment {
@@ -1587,7 +1590,6 @@ export interface WrapperConfig {
 	sandboxBindings: SandboxBinding[];
 	authBinding?: {
 		databaseId: string;
-		jwtSecret: string;
 	};
 	/** Key for the handlers.js module if present (for Next.js queue/workflow handlers) */
 	handlersKey?: string;
@@ -2160,6 +2162,7 @@ export default {
 					const resolved = await resolveDeployment(
 						host,
 						env.internal,
+						getInternalApiSecret(env.PLOY_INTERNAL_API_SECRET, env.NODE_ENV),
 						pin,
 						trustedScope,
 					);
@@ -2254,12 +2257,13 @@ export default {
 					);
 				}
 
-				// Forward to internal auth service
+				// Forward through the deployment-scoped auth proxy. The internal
+				// service looks up the signing key and never returns it to the handler.
 				const authPath = pathname.replace("/_ploy/auth", "/auth");
 				let response: Response;
 				try {
 					response = await env.internal.fetch(
-						`http://internal${authPath}${url.search}`,
+						`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
 						{
 							method: event.method,
 							headers: {
@@ -2267,8 +2271,6 @@ export default {
 									event.headers.get("Content-Type") ?? "application/json",
 								Authorization: event.headers.get("Authorization") ?? "",
 								Cookie: event.headers.get("Cookie") ?? "",
-								"X-Ploy-Auth-DB": authBinding.databaseId,
-								"X-Ploy-Auth-Secret": authBinding.jwtSecret,
 							},
 							body: event.method !== "GET" ? event.body : undefined,
 						},
