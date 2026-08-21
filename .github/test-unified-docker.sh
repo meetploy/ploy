@@ -24,8 +24,12 @@ APP_ENDPOINTS["ui"]="http://localhost:3002"
 # to get a plain 200 out of the container.
 APP_ENDPOINTS["admin"]="http://localhost:3006/login"
 APP_ENDPOINTS["docs"]="http://localhost:3005"
-APP_ENDPOINTS["internal"]="http://localhost:4003"
 APP_ENDPOINTS["handler"]="http://localhost:8080"
+
+declare -A PRIVATE_ENDPOINTS
+PRIVATE_ENDPOINTS["internal"]="http://localhost:4003"
+PRIVATE_ENDPOINTS["db"]="http://localhost:4004"
+PRIVATE_ENDPOINTS["broker"]="http://localhost:4005"
 
 # Health check routes for each app (optional)
 declare -A HEALTH_ROUTES
@@ -120,6 +124,42 @@ wait_for_service() {
   return 1
 }
 
+wait_for_private_service() {
+  local service_name="$1"
+  local endpoint="$2"
+  local timeout="$3"
+  local count=0
+  local max_attempts=$((timeout / 5))
+
+  echo -e "${YELLOW}Waiting for private $service_name at $endpoint...${NC}"
+  while [ $count -lt $max_attempts ]; do
+    if docker compose -f infra/docker-compose.unified.local.yml -f "$TEMP_OVERRIDE_FILE" exec -T ploy curl --fail --silent "$endpoint" >/dev/null 2>&1; then
+      echo -e "${GREEN}✓ Private $service_name is reachable inside the unified container${NC}"
+      return 0
+    fi
+
+    sleep 5
+    count=$((count + 1))
+  done
+
+  echo -e "${RED}✗ Private $service_name is not reachable inside the unified container${NC}"
+  dump_container_logs "ploy"
+  return 1
+}
+
+assert_private_port() {
+  local container_port="$1"
+  local published
+
+  published=$(docker compose -f infra/docker-compose.unified.local.yml -f "$TEMP_OVERRIDE_FILE" port ploy "$container_port" 2>/dev/null || true)
+  if [ -n "$published" ]; then
+    echo -e "${RED}✗ Private unified port $container_port is published at $published${NC}"
+    return 1
+  fi
+
+  echo -e "${GREEN}✓ Private unified port $container_port is not published${NC}"
+}
+
 # Function to test service endpoint
 test_service() {
   local app="$1"
@@ -189,6 +229,12 @@ sleep 10
 echo -e "${YELLOW}Checking container health status...${NC}"
 docker compose -f infra/docker-compose.unified.local.yml -f "$TEMP_OVERRIDE_FILE" ps
 
+for container_port in 4003 4004 4005; do
+  if ! assert_private_port "$container_port"; then
+    exit 1
+  fi
+done
+
 # Check for unhealthy containers specifically
 unhealthy_count=$(docker compose -f infra/docker-compose.unified.local.yml -f "$TEMP_OVERRIDE_FILE" ps | grep -c "unhealthy" || true)
 if [ "$unhealthy_count" -gt 0 ]; then
@@ -209,6 +255,13 @@ overall_success=true
 for app in "${!APP_ENDPOINTS[@]}"; do
   endpoint="${APP_ENDPOINTS[$app]}"
   if ! wait_for_service "$app" "$endpoint" 60; then
+    overall_success=false
+  fi
+done
+
+for app in "${!PRIVATE_ENDPOINTS[@]}"; do
+  endpoint="${PRIVATE_ENDPOINTS[$app]}"
+  if ! wait_for_private_service "$app" "$endpoint" 60; then
     overall_success=false
   fi
 done

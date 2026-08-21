@@ -161,8 +161,6 @@ services:
       target: internal
     container_name: ploy-internal
     restart: unless-stopped
-    ports:
-      - "${INTERNAL_PORT:-4003}:80"
     depends_on:
       postgres:
         condition: service_healthy
@@ -280,8 +278,6 @@ services:
       target: broker
     container_name: ploy-broker
     restart: unless-stopped
-    ports:
-      - "${BROKER_PORT:-4005}:80"
     depends_on:
       postgres:
         condition: service_healthy
@@ -323,8 +319,6 @@ services:
       target: db
     container_name: ploy-db
     restart: unless-stopped
-    ports:
-      - "${DB_SERVICE_PORT:-8083}:80"
     depends_on:
       postgres:
         condition: service_healthy

@@ -16,6 +16,7 @@ let sdk: NodeSDK | null = null;
 
 async function startServer() {
 	const port = Number(process.env.PORT) || 4003;
+	const hostname = process.env.HOST ?? "127.0.0.1";
 	setQueryTags({
 		application: "internal",
 		framework: "drizzle",
@@ -32,9 +33,10 @@ async function startServer() {
 		logger.error("Failed to initialize instrumentation", error as Error);
 	}
 
-	logger.info("Server listening", { port });
+	logger.info("Server listening", { hostname, port });
 
 	return serve({
+		hostname,
 		port,
 		fetch: app.fetch,
 	});
