@@ -25,7 +25,8 @@
 		"ploy": "./dist/index.js"
 	},
 	"files": [
-		"dist/"
+		"dist/",
+		"AGENTS.md"
 	],
 	"scripts": {
 		"build": "pnpm generate && tsc --noEmit && tsup",
@@ -36,6 +37,7 @@
 	},
 	"dependencies": {
 		"@hono/node-server": "^1.13.0",
+		"@vercel/detect-agent": "1.2.5",
 		"chokidar": "^4.0.0",
 		"commander": "15.0.0",
 		"esbuild": "^0.24.0",
