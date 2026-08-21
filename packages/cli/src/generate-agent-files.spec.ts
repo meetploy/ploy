@@ -184,6 +184,9 @@ describe("agent rule files", () => {
 			"AGENTS.md",
 			"CLAUDE.md",
 		]);
+		expect(await readFile(join(enabledDir, "AGENTS.md"), "utf-8")).toContain(
+			"searching this project and its ancestor directories",
+		);
 		await expect(readFile(join(disabledDir, "AGENTS.md"))).rejects.toThrow();
 	});
 });
