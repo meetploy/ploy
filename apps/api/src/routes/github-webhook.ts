@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { Webhooks } from "@octokit/webhooks";
 
+import { githubWebhookSecret } from "@/lib/secrets.js";
 import { createPendingDeployment } from "@/services/deployment.js";
 import { scanRepositoryForPloyProjects } from "@/services/repo-scan.js";
 
@@ -35,7 +36,7 @@ import type {
 } from "@octokit/webhooks-types";
 
 const webhooks = new Webhooks({
-	secret: process.env.GITHUB_WEBHOOK_SECRET || "your-webhook-secret",
+	secret: githubWebhookSecret,
 });
 
 export const githubWebhook = new OpenAPIHono<ServerTypes>();

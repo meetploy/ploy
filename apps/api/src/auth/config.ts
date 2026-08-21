@@ -8,6 +8,7 @@ import { passkey } from "better-auth/plugins/passkey";
 import { Redis } from "ioredis";
 import nodemailer from "nodemailer";
 
+import { authSecret } from "@/lib/secrets.js";
 import { sendPasswordReset } from "@/utils/email.js";
 import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
 
@@ -451,7 +452,7 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 	...authConfig,
 
 	// Add API-specific configurations
-	secret: process.env.AUTH_SECRET ?? "your-secret-key",
+	secret: authSecret,
 	database: drizzleAdapter(db, {
 		provider: "pg",
 		schema: {
