@@ -15,6 +15,8 @@ if [[ "$IMAGE_NAME" != *":"* ]]; then
   IMAGE_NAME="$IMAGE_NAME:$IMAGE_TAG"
 fi
 STARTUP_TIMEOUT=120
+export AUTH_SECRET="${AUTH_SECRET:-unified-smoke-test-auth-secret}"
+export GITHUB_WEBHOOK_SECRET="${GITHUB_WEBHOOK_SECRET:-unified-smoke-test-webhook-secret}"
 
 # Array of endpoints for testing
 declare -A APP_ENDPOINTS
