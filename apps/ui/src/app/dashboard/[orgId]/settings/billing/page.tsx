@@ -6,6 +6,7 @@ import { useAnalytics } from "@/lib/analytics";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Button,
 	Card,
@@ -30,6 +31,9 @@ export default function BillingPage() {
 
 	const isPro = selectedOrganization?.plan === "pro";
 	const isFree = selectedOrganization?.plan === "free";
+	const canManageBilling = canManageOrganization(
+		selectedOrganization?.userRole,
+	);
 
 	const checkoutMutation = api.useMutation("post", "/billing/{orgId}/checkout");
 	const portalMutation = api.useMutation("post", "/billing/{orgId}/portal");
@@ -120,6 +124,11 @@ export default function BillingPage() {
 						</p>
 					</div>
 				</div>
+				{!canManageBilling && (
+					<p className="text-muted-foreground text-sm">
+						Only organization owners and admins can change billing.
+					</p>
+				)}
 
 				<div className="grid gap-6 md:grid-cols-2">
 					<Card>
@@ -144,7 +153,7 @@ export default function BillingPage() {
 										{selectedOrganization?.plan ?? "Free"}
 									</p>
 								</div>
-								{isPro && (
+								{isPro && canManageBilling && (
 									<Button
 										onClick={() => void handleManageSubscription()}
 										variant="outline"
@@ -161,7 +170,7 @@ export default function BillingPage() {
 						</CardContent>
 					</Card>
 
-					{isFree && (
+					{isFree && canManageBilling && (
 						<Card className="border-primary/50">
 							<CardHeader>
 								<CardTitle>Upgrade to Pro</CardTitle>

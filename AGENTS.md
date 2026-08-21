@@ -70,8 +70,6 @@ Run `docker compose up -d` before running tests.
 - `pnpm test:e2e <pattern>` - Run a specific e2e test
   - Example: `pnpm test:e2e examples/worker-simple`
 
-When running curl commands against the local API, you can use `test-token` as authentication.
-
 ### Database Operations
 
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.

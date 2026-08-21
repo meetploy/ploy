@@ -312,6 +312,14 @@ interface WorkerModuleLike {
 	fetch?: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
 	scheduled?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
 	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	timer?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	workflows?: Record<
+		string,
+		{
+			handler: (context: { env: unknown; input: unknown }) => Promise<unknown>;
+			onError?: (error: unknown) => Promise<void>;
+		}
+	>;
 }
 
 function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
@@ -367,6 +375,14 @@ function instantiateWrapper(
 			_endpoint: string,
 			deploymentHost: string,
 		) => ({ deploymentHost, send: vi.fn(), sendBatch: vi.fn() }),
+		initializeWorkflow: () => ({ trigger: vi.fn() }),
+		initializeTimer: () => ({ set: vi.fn(), get: vi.fn(), delete: vi.fn() }),
+		executeWorkflow: async (
+			_executionId: string,
+			workflow: (context: { env: unknown; input: unknown }) => Promise<unknown>,
+			input: unknown,
+			env: unknown,
+		) => await workflow({ env, input }),
 		initializeAI: () => ({ run: vi.fn() }),
 	};
 	runInNewContext(source, sandbox);
@@ -392,16 +408,26 @@ describe("generateWrapperCode cron trigger delivery", () => {
 			userWorkerModule: { scheduled },
 		});
 
-		const response = await wrapper.fetch(cronTriggerRequest(), {}, {});
+		const response = await wrapper.fetch(
+			cronTriggerRequest(),
+			{
+				vars: { PUBLIC_VALUE: "visible" },
+				__ployDb: { fetch: vi.fn() },
+				__ployBroker: { fetch: vi.fn() },
+			},
+			{},
+		);
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ success: true, noRetry: false });
 		expect(scheduled).toHaveBeenCalledTimes(1);
-		const [event] = scheduled.mock.calls[0] as [
+		const [event, env] = scheduled.mock.calls[0] as [
 			{ cron: string; scheduledTime: number },
+			Record<string, unknown>,
 		];
 		expect(event.cron).toBe("* * * * *");
 		expect(event.scheduledTime).toBe(1700000000000);
+		expect(env).toEqual({ vars: { PUBLIC_VALUE: "visible" } });
 	});
 
 	it("prefers the handlers module scheduled handler when present", async () => {
@@ -523,6 +549,9 @@ describe("generateWrapperCode worker boundary", () => {
 				__ployDb: { fetch: vi.fn() },
 				__ployBroker: { fetch: vi.fn() },
 				__ployInternalAuth: { fetch: vi.fn() },
+				__ployPrimary: { fetch: vi.fn() },
+				__ployAi: { fetch: vi.fn() },
+				__ploySandbox: { fetch: vi.fn() },
 			},
 			{},
 		);
@@ -623,6 +652,87 @@ describe("generateWrapperCode worker boundary", () => {
 		expect(source).not.toContain("project.example");
 		expect(source).not.toContain("userEnv.__ployDb");
 		expect(source).not.toContain("userEnv.__ployBroker");
+		expect(source).not.toContain("userEnv.__ploy");
+	});
+
+	it("passes only scoped facades to workflow and timer handlers", async () => {
+		let workflowEnv: unknown;
+		const workflow = vi.fn(async (context: { env: unknown }) => {
+			workflowEnv = context.env;
+			return "done";
+		});
+		const timer = vi.fn().mockResolvedValue(undefined);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				workflowBindings: [
+					{
+						bindingName: "WORKFLOW",
+						workflowId: "workflow-id",
+						workflowName: "orders",
+					},
+				],
+				timerBindings: [
+					{
+						bindingName: "TIMER",
+						timerId: "timer-id",
+						timerName: "cleanup",
+					},
+				],
+			}),
+			{
+				userWorkerModule: {
+					timer,
+					workflows: { orders: { handler: workflow } },
+				},
+			},
+		);
+		const platformEnv = {
+			vars: { PUBLIC_VALUE: "visible" },
+			__ployBroker: { fetch: vi.fn() },
+			__ployDb: { fetch: vi.fn() },
+			__ployInternalAuth: { fetch: vi.fn() },
+		};
+
+		const workflowResponse = await wrapper.fetch(
+			new Request("http://handler-internal/_ploy/workflow/execute", {
+				method: "POST",
+				headers: {
+					"X-Ploy-Workflow-Execute": "execution-id",
+					"X-Ploy-Workflow-Id": "workflow-id",
+					"X-Ploy-Workflow-Name": "orders",
+				},
+				body: JSON.stringify({ input: { orderId: "order-id" } }),
+			}),
+			platformEnv,
+			{},
+		);
+		const timerResponse = await wrapper.fetch(
+			new Request("http://handler-internal/_ploy/timer/fire", {
+				method: "POST",
+				headers: {
+					"X-Ploy-Timer-Fire": "true",
+					"X-Ploy-Timer-Id": "timer-id",
+					"X-Ploy-Timer-Name": "cleanup",
+				},
+				body: JSON.stringify({ scheduledTime: Date.now() }),
+			}),
+			platformEnv,
+			{},
+		);
+
+		expect(workflowResponse.status).toBe(200);
+		expect(timerResponse.status).toBe(200);
+		expect(workflowEnv).toEqual({
+			TIMER: expect.any(Object),
+			WORKFLOW: expect.any(Object),
+			vars: { PUBLIC_VALUE: "visible" },
+		});
+		const timerEnv = timer.mock.calls[0]?.[1] as Record<string, unknown>;
+		expect(timerEnv).toEqual({
+			TIMER: expect.any(Object),
+			WORKFLOW: expect.any(Object),
+			vars: { PUBLIC_VALUE: "visible" },
+		});
 	});
 
 	it("scopes auth to the worker's exact deployment without embedding a key", () => {
