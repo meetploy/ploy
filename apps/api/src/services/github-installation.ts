@@ -1,11 +1,14 @@
 import { createAppAuth } from "@octokit/auth-app";
 import { Octokit } from "@octokit/rest";
 
+import { getSWRCache } from "@meetploy/cache";
 import { db, eq, RepositoryStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 type Repository = typeof tables.repository.$inferSelect;
 type GitHubInstallation = typeof tables.githubInstallation.$inferSelect;
+
+const STATUS_RECONCILIATION_FRESH_SECONDS = 5 * 60;
 
 export interface GitHubInstallationPayload {
 	id: number;
@@ -170,4 +173,64 @@ export async function reconcileGitHubInstallation(
 	}
 
 	return installation;
+}
+
+async function findLocalInstallation(
+	installationId: string,
+): Promise<GitHubInstallation | null> {
+	return (
+		(await db.query.githubInstallation.findFirst({
+			where: {
+				id: { eq: installationId },
+			},
+		})) ?? null
+	);
+}
+
+export async function getGitHubInstallationForStatus(
+	repository: Repository,
+): Promise<GitHubInstallation | null> {
+	if (repository.githubInstallationId) {
+		const localInstallation = await findLocalInstallation(
+			repository.githubInstallationId,
+		);
+		if (localInstallation) {
+			return localInstallation;
+		}
+	}
+
+	try {
+		const installationId = await getSWRCache<string | null>(
+			`github-installation-status:${repository.id}`,
+			async () => {
+				try {
+					return (await reconcileGitHubInstallation(repository))?.id ?? null;
+				} catch (error) {
+					logger.warn(
+						"Failed to reconcile GitHub App installation during status read",
+						{
+							repositoryId: repository.id,
+							error,
+						},
+					);
+					return null;
+				}
+			},
+			{
+				freshSeconds: STATUS_RECONCILIATION_FRESH_SECONDS,
+				staleSeconds: 0,
+			},
+		);
+
+		return installationId ? await findLocalInstallation(installationId) : null;
+	} catch (error) {
+		logger.warn(
+			"Failed to reconcile GitHub App installation during status read",
+			{
+				repositoryId: repository.id,
+				error,
+			},
+		);
+		return null;
+	}
 }

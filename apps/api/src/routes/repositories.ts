@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
-import { reconcileGitHubInstallation } from "@/services/github-installation.js";
+import { getGitHubInstallationForStatus } from "@/services/github-installation.js";
 import { scanRepositoryForPloyProjects } from "@/services/repo-scan.js";
 
 import {
@@ -410,7 +410,7 @@ repositories.openapi(getInstallationStatus, async (c) => {
 		}
 
 		const installation =
-			(await reconcileGitHubInstallation(repository)) ?? undefined;
+			(await getGitHubInstallationForStatus(repository)) ?? undefined;
 
 		const hasInstallation = !!installation;
 		const installationActive =
