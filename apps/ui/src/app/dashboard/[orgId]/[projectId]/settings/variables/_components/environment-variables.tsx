@@ -1,9 +1,11 @@
 "use client";
 
 import { Trash2, Plus } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
 import { useAnalytics } from "@/lib/analytics";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -56,8 +58,10 @@ export function EnvironmentVariablesSettings({
 	const [newValue, setNewValue] = useState("");
 	const [newKind, setNewKind] = useState<"secret" | "plaintext">("secret");
 	const [bulkPasteValue, setBulkPasteValue] = useState("");
+	const [isCreateDeploymentOpen, setIsCreateDeploymentOpen] = useState(false);
 
 	const api = useApi();
+	const router = useRouter();
 	const { capture } = useAnalytics();
 	const { selectedOrganization } = useDashboardContext();
 	const canManageVariables = canManageOrganization(
@@ -75,6 +79,24 @@ export function EnvironmentVariablesSettings({
 		"delete",
 		"/environment-variables/{projectId}/{variableId}",
 	);
+
+	const notifyRedeployRequired = (message: string) => {
+		toast.success(message, {
+			description:
+				"Environment variable changes only apply to new deployments. Deploy again to pick them up.",
+			duration: 10000,
+			action: {
+				label: "Deploy Now",
+				onClick: () => {
+					setIsCreateDeploymentOpen(true);
+				},
+			},
+			cancel: {
+				label: "Dismiss",
+				onClick: () => undefined,
+			},
+		});
+	};
 
 	const validateKey = (key: string): boolean => {
 		if (!key.trim()) {
@@ -193,7 +215,7 @@ export function EnvironmentVariablesSettings({
 		}
 
 		if (successCount > 0) {
-			toast.success(`Added ${successCount} environment variable(s)`);
+			notifyRedeployRequired(`Added ${successCount} environment variable(s)`);
 		}
 		if (failCount > 0) {
 			toast.error(`Failed to add ${failCount} environment variable(s)`);
@@ -257,7 +279,7 @@ export function EnvironmentVariablesSettings({
 							v.id === editingVariable.id ? updatedVariable : v,
 						),
 					);
-					toast.success("Environment variable updated successfully");
+					notifyRedeployRequired("Environment variable updated successfully");
 				}
 			} else {
 				const response = await createVariableMutation.mutateAsync({
@@ -280,7 +302,7 @@ export function EnvironmentVariablesSettings({
 						is_secret: newKind === "secret",
 					});
 					setVariables([...variables, newVariable]);
-					toast.success("Environment variable added successfully");
+					notifyRedeployRequired("Environment variable added successfully");
 				}
 			}
 
@@ -315,7 +337,7 @@ export function EnvironmentVariablesSettings({
 
 			capture("environment_variable_deleted", { project_id: projectId });
 			setVariables(variables.filter((v) => v.id !== variableId));
-			toast.success("Environment variable deleted successfully");
+			notifyRedeployRequired("Environment variable deleted successfully");
 		} catch (error) {
 			toast.error(
 				error instanceof Error
@@ -398,6 +420,18 @@ export function EnvironmentVariablesSettings({
 
 	return (
 		<div className="space-y-6">
+			<CreateDeploymentDialog
+				isOpen={isCreateDeploymentOpen}
+				setIsOpen={setIsCreateDeploymentOpen}
+				projectId={projectId}
+				onDeploymentCreated={() => {
+					if (selectedOrganization) {
+						router.push(
+							`/dashboard/${selectedOrganization.id}/${projectId}/deployments`,
+						);
+					}
+				}}
+			/>
 			{!canManageVariables && (
 				<p className="text-muted-foreground text-sm">
 					Only organization owners and admins can change environment variables.
