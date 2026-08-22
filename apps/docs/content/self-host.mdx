@@ -337,6 +337,18 @@ Run Caddy:
 caddy run
 ```
 
+The reverse proxy terminates TLS and forwards plain HTTP to the handler, so the
+handler cannot tell how the client connected. Tell it with `PUBLIC_PROTOCOL`,
+which is the protocol worker code sees in `request.url`:
+
+```bash
+# Deployments are served over https by the reverse proxy
+PUBLIC_PROTOCOL=https
+```
+
+It defaults to `https` when `NODE_ENV=production` and `http` otherwise. Set
+`PUBLIC_PROTOCOL=http` if your deployments are served without TLS.
+
 ### Resource Limits
 
 Add resource limits to your `docker-compose.yml`:

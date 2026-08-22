@@ -167,6 +167,8 @@ export interface E2ETestContext {
 	handlerProcess: ReturnType<typeof spawn> | null;
 	queueProcess: ReturnType<typeof spawn> | null;
 	testConfig: TestDatabaseConfig;
+	/** Extra environment for the handler process (e.g. PUBLIC_PROTOCOL=https). */
+	handlerEnv?: Record<string, string>;
 }
 
 export function waitForService(url: string, timeout = 30000): Promise<boolean> {
@@ -828,6 +830,7 @@ export async function waitForPortFree(
 export function createE2EContext(options: {
 	testSuiteName: string;
 	projectDirname: string;
+	handlerEnv?: Record<string, string>;
 }): E2ETestContext {
 	const projectDir = options.projectDirname;
 	const distDir = join(projectDir, "dist");
@@ -859,6 +862,7 @@ export function createE2EContext(options: {
 		handlerProcess: null,
 		queueProcess: null,
 		testConfig,
+		handlerEnv: options.handlerEnv,
 	};
 }
 
@@ -1027,6 +1031,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 			S3_REGION: "us-east-1",
 			S3_ACCESS_KEY_ID: "minioadmin",
 			S3_SECRET_ACCESS_KEY: "minioadmin",
+			...ctx.handlerEnv,
 		},
 		logPrefix: "[handler]",
 	});

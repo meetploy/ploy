@@ -1300,6 +1300,29 @@ interface Env {
 	DEPLOYMENT_CACHE_TTL_MS?: string;
 	DEPLOYMENT_CACHE_NEGATIVE_TTL_MS?: string;
 	DEPLOYMENT_CACHE_STALE_IF_ERROR_MS?: string;
+	PUBLIC_PROTOCOL?: string;
+	NODE_ENV?: string;
+}
+
+/**
+ * Protocol clients use to reach deployments. The platform edge terminates TLS
+ * and forwards plain HTTP to workerd, so this cannot be derived from the
+ * incoming request — it is configuration.
+ *
+ * `PUBLIC_PROTOCOL` wins when set (`http` or `https`); otherwise production
+ * defaults to https, matching how deployment URLs are built for the dashboard
+ * (`constructPloyUrls`). Self-hosted stacks serving deployments without TLS can
+ * pin `PUBLIC_PROTOCOL=http`.
+ */
+export function resolvePublicProtocol(env: {
+	PUBLIC_PROTOCOL?: string;
+	NODE_ENV?: string;
+}): "http" | "https" {
+	const configured = env.PUBLIC_PROTOCOL?.trim().toLowerCase();
+	if (configured === "https" || configured === "http") {
+		return configured;
+	}
+	return env.NODE_ENV === "production" ? "https" : "http";
 }
 
 interface CachedDeployment {
@@ -1594,6 +1617,11 @@ export interface WrapperConfig {
 	assetsBinding?: string;
 	/** Environment variables to inject into process.env at module scope */
 	environmentVariables?: Record<string, string>;
+	/**
+	 * Protocol the platform edge serves deployments on. When "https", user code
+	 * sees an https:// request URL even though workerd is reached over plain HTTP.
+	 */
+	publicProtocol?: "http" | "https";
 	/** Log level threshold — console calls below this level become noops */
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
@@ -1744,7 +1772,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				}
 				headers.set("X-Ploy-Asset-Fetch", ${JSON.stringify(config.deploymentId)});
 				headers.set("X-Ploy-Host", runtimeHost);
-				return platformEnv.__ployPrimary.fetch(new Request(assetRequest, { headers }));
+				return platformEnv.__ployPrimary.fetch(__ployInternalRequest(new Request(assetRequest, { headers })));
 			} };`,
 		);
 	}
@@ -1927,6 +1955,42 @@ function isServiceUnavailableError(error) {
 	return error instanceof Error && error.name === "PloyServiceUnavailableError" && error.status === 503;
 }
 
+// TLS is terminated at the platform edge, so workerd always receives plain HTTP
+// and every request URL reads http:// no matter how the client connected. When
+// the edge is configured for HTTPS, hand user code a request that reflects the
+// protocol the client actually used — otherwise absolute URLs derived from
+// request.url (redirects, OAuth callbacks, canonical links) are wrong in
+// production. Platform-internal hops stay on plain HTTP via
+// __ployInternalRequest below.
+function __ployRequestWithProtocol(request, protocol, headers) {
+	const url = new URL(request.url);
+	if (url.protocol === protocol) {
+		return headers ? new Request(request, { headers }) : request;
+	}
+	url.protocol = protocol;
+	const requestHeaders = headers || new Headers(request.headers);
+	const hasBody = request.method !== "GET" && request.method !== "HEAD";
+	return new Request(url.toString(), {
+		method: request.method,
+		headers: requestHeaders,
+		redirect: request.redirect,
+		signal: request.signal,
+		...(request.cf ? { cf: request.cf } : {}),
+		...(hasBody ? { body: request.body, duplex: "half" } : {}),
+	});
+}
+
+function __ployPublicRequest(request, headers) {
+	headers.set("X-Forwarded-Proto", "https");
+	return __ployRequestWithProtocol(request, "https:", headers);
+}
+
+// Service bindings to platform services speak plain HTTP, so a request handed
+// back to one (e.g. env.ASSETS.fetch(request)) must be downgraded again.
+function __ployInternalRequest(request) {
+	return __ployRequestWithProtocol(request, "http:");
+}
+
 function createServiceUnavailableResponse(error, request) {
 	const serviceName = error.serviceName || "internal";
 	const message = error.message || (serviceName + " service is temporarily unavailable");
@@ -2047,7 +2111,11 @@ export default {
 		for (const name of Array.from(userHeaders.keys())) {
 			if (name.toLowerCase().startsWith("x-ploy-")) userHeaders.delete(name);
 		}
-		const userRequest = new Request(request, { headers: userHeaders });
+		const userRequest = ${
+			config.publicProtocol === "https"
+				? "__ployPublicRequest(request, userHeaders)"
+				: "new Request(request, { headers: userHeaders })"
+		};
 		const ployContext = { env: userEnv, cf: userRequest.cf, ctx, request: userRequest };
 		try {
 			return await runWithPloyContext(ployContext, async () => {
@@ -2663,6 +2731,7 @@ export default {
 					handlersKey,
 					assetsBinding: dynamicBuildManifest?.assets?.binding,
 					environmentVariables: moduleEnvironmentVariables,
+					publicProtocol: resolvePublicProtocol(env),
 				});
 				modules["__ploy_wrapper.js"] = { js: wrapperCode };
 

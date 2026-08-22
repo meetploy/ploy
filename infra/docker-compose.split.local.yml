@@ -271,6 +271,9 @@ services:
       - DB_STORAGE_DIR=${DB_STORAGE_DIR:-/data/db-storage}
       - REGION=${REGION:-us-central1}
       - DB_PRIMARY_REGION=${DB_PRIMARY_REGION:-us-central1}
+      # Local stack is reached over plain HTTP, so deployments must not claim
+      # https in their request URLs.
+      - PUBLIC_PROTOCOL=${PUBLIC_PROTOCOL:-http}
 
   # Broker Service
   broker:
