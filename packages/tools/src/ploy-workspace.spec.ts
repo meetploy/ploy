@@ -68,6 +68,34 @@ describe("ploy-workspace scanner", () => {
 			expect(projects[0].relativeDir).toBe("apps/api");
 		});
 
+		test("ignores the project copy a framework build leaves behind", async () => {
+			// OpenNext copies the whole project tree — ploy.yaml included — into
+			// .open-next, so a project that has been built once would otherwise be
+			// discovered twice and rejected as a duplicate name.
+			const root = await makeTempDir();
+			await writePloyYaml(root);
+			await writePloyYaml(
+				join(root, ".open-next/server-functions/default/examples/api"),
+			);
+			await writePloyYaml(join(root, "packages/web/.vercel/output/web"));
+
+			const projects = await discoverProjects(root);
+
+			expect(projects.map((p) => p.relativeDir)).toEqual([""]);
+
+			// Same for the cloud scanner, which is handed a file list instead of
+			// walking the working tree.
+			const scanned = await discoverProjects(root, {
+				files: [
+					"ploy.yaml",
+					".open-next/server-functions/default/examples/api/ploy.yaml",
+					"packages/web/.vercel/output/web/ploy.yaml",
+				],
+			});
+
+			expect(scanned.map((p) => p.relativeDir)).toEqual([""]);
+		});
+
 		test("applies user-supplied exclude globs", async () => {
 			const root = await makeTempDir();
 			await writePloyYaml(join(root, "apps/api"));

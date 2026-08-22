@@ -8,7 +8,29 @@ import { readAndValidatePloyConfig, type PloyConfig } from "./ploy-config.js";
 
 export const PROJECT_CONFIG_FILE = "ploy.yaml";
 export const WORKSPACE_CONFIG_FILE = "ploy-workspace.yaml";
-export const DEFAULT_EXCLUDES = ["node_modules/**"];
+
+/**
+ * Framework build outputs that copy the project tree — `ploy.yaml` included —
+ * into themselves. OpenNext, for example, writes
+ * `.open-next/server-functions/default/<project>/ploy.yaml`, so a project that
+ * has been built once would otherwise be discovered twice and fail as a
+ * duplicate name.
+ */
+const BUILD_OUTPUT_DIRS = [
+	".open-next",
+	".output",
+	".vercel",
+	".vinxi",
+	".wrangler",
+	".svelte-kit",
+	".nuxt",
+	".source",
+	".next-dev",
+];
+
+// Bare directory names match at any depth (see compileGlob), so a build output
+// nested under a workspace package is excluded too.
+export const DEFAULT_EXCLUDES = ["node_modules/**", ...BUILD_OUTPUT_DIRS];
 
 const PROJECT_NAME_REGEX = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -49,6 +71,7 @@ const ALWAYS_SKIP_DIRS = new Set([
 	".turbo",
 	"dist",
 	".ploy",
+	...BUILD_OUTPUT_DIRS,
 ]);
 
 export interface WorkspaceConfig {
