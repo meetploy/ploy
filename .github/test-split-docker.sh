@@ -133,7 +133,7 @@ wait_for_private_service() {
 
   echo -e "${YELLOW}Waiting for private $service_name at $endpoint...${NC}"
   while [ $count -lt $max_attempts ]; do
-    if docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" exec -T handler curl --fail --silent "$endpoint" >/dev/null 2>&1; then
+    if probe_private_endpoint_from_handler "$endpoint"; then
       echo -e "${GREEN}✓ Private $service_name is reachable from handler${NC}"
       return 0
     fi
@@ -159,6 +159,13 @@ assert_private_port() {
   fi
 
   echo -e "${GREEN}✓ Private $service_name port $container_port is not published${NC}"
+}
+
+probe_private_endpoint_from_handler() {
+  local endpoint="$1"
+
+  docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" exec -T handler \
+    node -e "fetch(process.argv[1]).then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))" "$endpoint" >/dev/null 2>&1
 }
 
 # Function to test service endpoint
