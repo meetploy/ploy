@@ -7,6 +7,7 @@ import {
 	generateProjectDeploymentUrl,
 	generateUniqueProjectName,
 } from "@/services/deployment.js";
+import { reconcileGitHubInstallation } from "@/services/github-installation.js";
 import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 
 import {
@@ -142,7 +143,10 @@ export async function upsertRepositoryFromGitHub(
 		})
 		.returning();
 
-	return repository;
+	const installation = await reconcileGitHubInstallation(repository);
+	return installation
+		? { ...repository, githubInstallationId: installation.id }
+		: repository;
 }
 
 /**

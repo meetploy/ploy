@@ -71,7 +71,7 @@ export function GitHubConnectionAlerts({
 		installationDeleted ||
 		installationSuspended ||
 		needsReconnect ||
-		repositoryStatus === "removed";
+		(repositoryStatus === "removed" && data?.installationActive !== true);
 
 	if (!hasAlert) {
 		return null;
@@ -172,7 +172,7 @@ export function GitHubConnectionAlerts({
 				</Alert>
 			)}
 
-			{repositoryStatus === "removed" && (
+			{repositoryStatus === "removed" && data?.installationActive !== true && (
 				<Alert variant="destructive">
 					<AlertTriangle className="h-4 w-4" />
 					<AlertTitle>Repository Access Removed</AlertTitle>

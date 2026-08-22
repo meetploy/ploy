@@ -3,6 +3,7 @@ import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
 import { getTemplateFiles, isValidTemplate } from "@/lib/templates.js";
+import { upsertRepositoryFromGitHub } from "@/services/project-provision.js";
 
 import {
 	and,
@@ -422,34 +423,7 @@ Start by editing this file or adding new .mdx files to your repository. Your pro
 			}
 		}
 
-		// Store repository in our database
-		const repositoryData = {
-			githubId: repo.id,
-			name: repo.name,
-			fullName: repo.full_name,
-			description: repo.description,
-			private: repo.private,
-			defaultBranch: repo.default_branch,
-			language: repo.language,
-			stargazersCount: repo.stargazers_count,
-			forksCount: repo.forks_count,
-			openIssuesCount: repo.open_issues_count,
-			url: repo.html_url,
-			cloneUrl: repo.clone_url,
-			sshUrl: repo.ssh_url,
-			pushedAt: repo.pushed_at ? new Date(repo.pushed_at) : null,
-			userId: user!.id,
-			lastSyncAt: new Date(),
-		};
-
-		const [newRepo] = await db
-			.insert(tables.repository)
-			.values(repositoryData)
-			.onConflictDoUpdate({
-				target: tables.repository.githubId,
-				set: repositoryData,
-			})
-			.returning();
+		const newRepo = await upsertRepositoryFromGitHub(user!.id, repo);
 
 		// Note: Deployment will be triggered when a project is created for this repository
 		logger.info(
