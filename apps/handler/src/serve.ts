@@ -1587,7 +1587,6 @@ export interface WrapperConfig {
 	sandboxBindings: SandboxBinding[];
 	authBinding?: {
 		databaseId: string;
-		jwtSecret: string;
 	};
 	/** Key for the handlers.js module if present (for Next.js queue/workflow handlers) */
 	handlersKey?: string;
@@ -2254,12 +2253,13 @@ export default {
 					);
 				}
 
-				// Forward to internal auth service
+				// Forward through the deployment-scoped auth proxy. The internal
+				// service looks up the signing key and never returns it to the handler.
 				const authPath = pathname.replace("/_ploy/auth", "/auth");
 				let response: Response;
 				try {
 					response = await env.internal.fetch(
-						`http://internal${authPath}${url.search}`,
+						`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
 						{
 							method: event.method,
 							headers: {
@@ -2267,8 +2267,6 @@ export default {
 									event.headers.get("Content-Type") ?? "application/json",
 								Authorization: event.headers.get("Authorization") ?? "",
 								Cookie: event.headers.get("Cookie") ?? "",
-								"X-Ploy-Auth-DB": authBinding.databaseId,
-								"X-Ploy-Auth-Secret": authBinding.jwtSecret,
 							},
 							body: event.method !== "GET" ? event.body : undefined,
 						},

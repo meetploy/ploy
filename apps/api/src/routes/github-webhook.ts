@@ -38,10 +38,6 @@ import type {
 	RepositoryEvent,
 } from "@octokit/webhooks-types";
 
-const webhooks = new Webhooks({
-	secret: process.env.GITHUB_WEBHOOK_SECRET || "your-webhook-secret",
-});
-
 export const githubWebhook = new OpenAPIHono<ServerTypes>();
 
 async function findUserByRepository(
@@ -266,17 +262,26 @@ githubWebhook.post("/webhook", async (c) => {
 		return c.json({ error: "Missing required headers" }, 400);
 	}
 
+	const webhookSecret = process.env.GITHUB_WEBHOOK_SECRET?.trim();
+	if (!webhookSecret) {
+		logger.error("GitHub webhook secret is not configured");
+		return c.json({ error: "Webhook is not configured" }, 503);
+	}
+
+	let signatureVerified = false;
+
 	try {
 		const body = await c.req.text();
-		const payload = JSON.parse(body);
-		logger.debug("Webhook payload received", { deliveryId, eventType });
-
-		// Verify webhook signature
-		const isValid = webhooks.verify(body, signature);
+		const webhooks = new Webhooks({ secret: webhookSecret });
+		const isValid = await webhooks.verify(body, signature);
 		if (!isValid) {
 			logger.warn("Invalid webhook signature", { deliveryId, eventType });
 			return c.json({ error: "Invalid signature" }, 400);
 		}
+
+		signatureVerified = true;
+		const payload = JSON.parse(body);
+		logger.debug("Webhook payload received", { deliveryId, eventType });
 
 		// Check if we already processed this webhook (deduplication)
 		const existingWebhook = await db.query.githubWebhook.findFirst({
@@ -1113,7 +1118,7 @@ githubWebhook.post("/webhook", async (c) => {
 		);
 
 		// Try to store the failed webhook event
-		if (deliveryId && signature) {
+		if (signatureVerified && deliveryId && signature) {
 			try {
 				const body = await c.req.text();
 				const payload = JSON.parse(body);

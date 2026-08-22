@@ -13,9 +13,10 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { ProPlanRequiredCard } from "@/components/shared/pro-plan-required-card";
+import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi, useFetchClient } from "@/lib/fetch-client";
 
-import { isPaidPlan } from "@meetploy/shared";
+import { canManageOrganization, isPaidPlan } from "@meetploy/shared";
 import {
 	Alert,
 	AlertDescription,
@@ -104,6 +105,10 @@ export function CustomDomainsSettings({
 	const api = useApi();
 	const fetchClient = useFetchClient();
 	const queryClient = useQueryClient();
+	const { selectedOrganization } = useDashboardContext();
+	const canManageDomains = canManageOrganization(
+		selectedOrganization?.userRole,
+	);
 
 	const domainsQueryOptions = api.queryOptions(
 		"get",
@@ -417,7 +422,13 @@ export function CustomDomainsSettings({
 
 	return (
 		<div className="space-y-4">
-			{!isProPlan && (
+			{!canManageDomains && (
+				<p className="text-muted-foreground text-sm">
+					Only organization owners and admins can change custom domains.
+				</p>
+			)}
+
+			{canManageDomains && !isProPlan && (
 				<ProPlanRequiredCard
 					orgId={orgId}
 					feature="Custom domains"
@@ -427,7 +438,9 @@ export function CustomDomainsSettings({
 
 			{domains.length === 0 ? (
 				<p className="text-muted-foreground text-sm">
-					No custom domains configured. Add one to get started.
+					{canManageDomains
+						? "No custom domains configured. Add one to get started."
+						: "No custom domains configured."}
 				</p>
 			) : (
 				<div className="space-y-2">
@@ -467,20 +480,22 @@ export function CustomDomainsSettings({
 									)}
 								</div>
 								<div className="flex items-center gap-2">
-									<Button
-										variant="outline"
-										size="sm"
-										onClick={() => {
-											setEditingDomain(domain);
-											setEditRedirectTo(domain.redirectTo ?? "");
-											setEditBranch(domain.branch ?? defaultBranch);
-										}}
-										aria-label={
-											domain.redirectTo ? "Edit redirect" : "Edit branch"
-										}
-									>
-										<Pencil className="h-4 w-4" />
-									</Button>
+									{canManageDomains && (
+										<Button
+											variant="outline"
+											size="sm"
+											onClick={() => {
+												setEditingDomain(domain);
+												setEditRedirectTo(domain.redirectTo ?? "");
+												setEditBranch(domain.branch ?? defaultBranch);
+											}}
+											aria-label={
+												domain.redirectTo ? "Edit redirect" : "Edit branch"
+											}
+										>
+											<Pencil className="h-4 w-4" />
+										</Button>
+									)}
 									<Button
 										variant="outline"
 										size="sm"
@@ -491,14 +506,16 @@ export function CustomDomainsSettings({
 									>
 										<Info className="h-4 w-4" />
 									</Button>
-									<Button
-										variant="destructive"
-										size="sm"
-										onClick={() => handleDeleteDomain(domain.id)}
-										disabled={deleteDomainMutation.isPending}
-									>
-										<Trash2 className="h-4 w-4" />
-									</Button>
+									{canManageDomains && (
+										<Button
+											variant="destructive"
+											size="sm"
+											onClick={() => handleDeleteDomain(domain.id)}
+											disabled={deleteDomainMutation.isPending}
+										>
+											<Trash2 className="h-4 w-4" />
+										</Button>
+									)}
 								</div>
 							</div>
 							{!domain.verified && (
@@ -559,117 +576,119 @@ export function CustomDomainsSettings({
 				</div>
 			)}
 
-			<form
-				onSubmit={(e) => {
-					e.preventDefault();
-					void submitNewDomain();
-				}}
-				className="space-y-4 border-t pt-4"
-			>
-				<div className="space-y-2">
-					<Label htmlFor="domain">Domain</Label>
-					<Input
-						id="domain"
-						value={newDomain}
-						onChange={(e) => {
-							handleDomainChange(e.target.value);
-							setPairSkipped(false);
-						}}
-						onPaste={(e) => {
-							e.preventDefault();
-							const pastedText = e.clipboardData.getData("text");
-							handleDomainChange(pastedText);
-							setPairSkipped(false);
-						}}
-						placeholder="example.com"
-						className="font-mono"
-						disabled={!isProPlan || isSubmitting}
-					/>
-					<p className="text-muted-foreground text-xs">
-						Enter your domain without http:// or https://. Protocol will be
-						removed automatically.
-					</p>
-				</div>
-
-				<div className="space-y-2">
-					<Label>What should this domain do?</Label>
-					<RadioGroup
-						value={mode}
-						onValueChange={(value) => {
-							setMode(value as "serve" | "redirect");
-						}}
-						disabled={!isProPlan || isSubmitting}
-						className="gap-2"
-					>
-						<div className="flex items-center gap-2">
-							<RadioGroupItem value="serve" id="mode-serve" />
-							<Label htmlFor="mode-serve" className="font-normal">
-								Serve a branch of this project
-							</Label>
-						</div>
-						<div className="flex items-center gap-2">
-							<RadioGroupItem value="redirect" id="mode-redirect" />
-							<Label htmlFor="mode-redirect" className="font-normal">
-								Redirect to another domain or URL
-							</Label>
-						</div>
-					</RadioGroup>
-				</div>
-
-				{mode === "serve" ? (
+			{canManageDomains && (
+				<form
+					onSubmit={(e) => {
+						e.preventDefault();
+						void submitNewDomain();
+					}}
+					className="space-y-4 border-t pt-4"
+				>
 					<div className="space-y-2">
-						<Label htmlFor="branch">Branch</Label>
+						<Label htmlFor="domain">Domain</Label>
 						<Input
-							id="branch"
-							value={newBranch}
+							id="domain"
+							value={newDomain}
 							onChange={(e) => {
-								setNewBranch(e.target.value);
+								handleDomainChange(e.target.value);
+								setPairSkipped(false);
 							}}
-							placeholder={defaultBranch}
-							disabled={!isProPlan || isSubmitting}
-						/>
-						<p className="text-muted-foreground text-xs">
-							The branch that will be deployed to this domain. Defaults to the
-							repository's default branch ({defaultBranch}).
-						</p>
-						{newBranchDuplicates.length > 0 && (
-							<p className="text-xs text-yellow-700 dark:text-yellow-500">
-								{formatDuplicateDomains(newBranchDuplicates)} already{" "}
-								{newBranchDuplicates.length === 1 ? "serves" : "serve"} this
-								branch. Adding this domain will serve the same deployment from
-								both.
-							</p>
-						)}
-					</div>
-				) : (
-					<div className="space-y-2">
-						<Label htmlFor="redirectTo">Redirect to</Label>
-						<Input
-							id="redirectTo"
-							value={newRedirectTo}
-							onChange={(e) => {
-								setNewRedirectTo(e.target.value);
+							onPaste={(e) => {
+								e.preventDefault();
+								const pastedText = e.clipboardData.getData("text");
+								handleDomainChange(pastedText);
+								setPairSkipped(false);
 							}}
 							placeholder="example.com"
 							className="font-mono"
 							disabled={!isProPlan || isSubmitting}
 						/>
 						<p className="text-muted-foreground text-xs">
-							Visitors are permanently redirected here. The path and query
-							string are preserved, and https:// is assumed if you omit it.
+							Enter your domain without http:// or https://. Protocol will be
+							removed automatically.
 						</p>
 					</div>
-				)}
 
-				<Button
-					type="submit"
-					disabled={!isProPlan || isSubmitting}
-					className="w-full"
-				>
-					<Plus className="mr-2 h-4 w-4" />
-					{isSubmitting ? "Adding..." : "Add Custom Domain"}
-				</Button>
-			</form>
+					<div className="space-y-2">
+						<Label>What should this domain do?</Label>
+						<RadioGroup
+							value={mode}
+							onValueChange={(value) => {
+								setMode(value as "serve" | "redirect");
+							}}
+							disabled={!isProPlan || isSubmitting}
+							className="gap-2"
+						>
+							<div className="flex items-center gap-2">
+								<RadioGroupItem value="serve" id="mode-serve" />
+								<Label htmlFor="mode-serve" className="font-normal">
+									Serve a branch of this project
+								</Label>
+							</div>
+							<div className="flex items-center gap-2">
+								<RadioGroupItem value="redirect" id="mode-redirect" />
+								<Label htmlFor="mode-redirect" className="font-normal">
+									Redirect to another domain or URL
+								</Label>
+							</div>
+						</RadioGroup>
+					</div>
+
+					{mode === "serve" ? (
+						<div className="space-y-2">
+							<Label htmlFor="branch">Branch</Label>
+							<Input
+								id="branch"
+								value={newBranch}
+								onChange={(e) => {
+									setNewBranch(e.target.value);
+								}}
+								placeholder={defaultBranch}
+								disabled={!isProPlan || isSubmitting}
+							/>
+							<p className="text-muted-foreground text-xs">
+								The branch that will be deployed to this domain. Defaults to the
+								repository's default branch ({defaultBranch}).
+							</p>
+							{newBranchDuplicates.length > 0 && (
+								<p className="text-xs text-yellow-700 dark:text-yellow-500">
+									{formatDuplicateDomains(newBranchDuplicates)} already{" "}
+									{newBranchDuplicates.length === 1 ? "serves" : "serve"} this
+									branch. Adding this domain will serve the same deployment from
+									both.
+								</p>
+							)}
+						</div>
+					) : (
+						<div className="space-y-2">
+							<Label htmlFor="redirectTo">Redirect to</Label>
+							<Input
+								id="redirectTo"
+								value={newRedirectTo}
+								onChange={(e) => {
+									setNewRedirectTo(e.target.value);
+								}}
+								placeholder="example.com"
+								className="font-mono"
+								disabled={!isProPlan || isSubmitting}
+							/>
+							<p className="text-muted-foreground text-xs">
+								Visitors are permanently redirected here. The path and query
+								string are preserved, and https:// is assumed if you omit it.
+							</p>
+						</div>
+					)}
+
+					<Button
+						type="submit"
+						disabled={!isProPlan || isSubmitting}
+						className="w-full"
+					>
+						<Plus className="mr-2 h-4 w-4" />
+						{isSubmitting ? "Adding..." : "Add Custom Domain"}
+					</Button>
+				</form>
+			)}
 
 			<Dialog
 				open={pairChoice !== null}

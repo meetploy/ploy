@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requireProjectOrgRoleForMutations } from "@/middleware/organization-role.js";
+
 import { invalidateSWRCache } from "@meetploy/cache";
 import { db, eq, OrganizationPlan, ProjectStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -15,6 +17,7 @@ import { getPairCandidate } from "@meetploy/tools";
 import type { ServerTypes } from "@/vars.js";
 
 export const customDomains = new OpenAPIHono<ServerTypes>();
+customDomains.use("/:projectId/*", requireProjectOrgRoleForMutations());
 
 const customDomainSchema = z.object({
 	id: z.string(),

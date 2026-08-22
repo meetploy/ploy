@@ -59,11 +59,46 @@ export function CreateDeploymentDialog({
 	projectId,
 	onDeploymentCreated,
 }: CreateDeploymentDialogProps) {
-	const [ref, setRef] = useState("");
+	const [editedRef, setEditedRef] = useState<string | null>(null);
 	const api = useApi();
 	const { capture } = useAnalytics();
 
 	const deployMutation = api.useMutation("post", "/projects/{id}/deploy");
+
+	const { data: projectData } = api.useQuery(
+		"get",
+		"/projects/{id}",
+		{
+			params: {
+				path: { id: projectId },
+			},
+		},
+		{
+			enabled: isOpen && !!projectId,
+		},
+	);
+
+	const repositoryId = projectData?.project?.repositoryId;
+
+	const { data: repositoryData } = api.useQuery(
+		"get",
+		"/repositories/{repositoryId}",
+		{
+			params: {
+				path: { repositoryId: repositoryId ?? "" },
+			},
+		},
+		{
+			enabled: isOpen && !!repositoryId,
+		},
+	);
+
+	const defaultBranch = repositoryData?.repository?.defaultBranch;
+
+	// Until the user types, the default branch is pre-selected so deploying it
+	// takes a single click.
+	const ref = editedRef ?? defaultBranch ?? "";
+	const isDefaultBranchSelected = !!defaultBranch && ref === defaultBranch;
 
 	const detectedType = useMemo(() => {
 		if (!ref.trim()) {
@@ -107,7 +142,7 @@ export function CreateDeploymentDialog({
 			}
 
 			onDeploymentCreated();
-			setRef("");
+			setEditedRef(null);
 			setIsOpen(false);
 		} catch (error) {
 			toast({
@@ -125,7 +160,7 @@ export function CreateDeploymentDialog({
 			onOpenChange={(open) => {
 				setIsOpen(open);
 				if (!open) {
-					setRef("");
+					setEditedRef(null);
 				}
 			}}
 		>
@@ -140,12 +175,36 @@ export function CreateDeploymentDialog({
 				<form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
 					<div className="space-y-2">
 						<Label htmlFor="ref">Git Reference</Label>
+						{defaultBranch && (
+							<div className="flex flex-wrap items-center gap-2">
+								<Button
+									type="button"
+									size="xs"
+									variant={isDefaultBranchSelected ? "secondary" : "outline"}
+									onClick={() => {
+										setEditedRef(defaultBranch);
+									}}
+									disabled={deployMutation.isPending}
+								>
+									<GitBranch className="h-3 w-3" />
+									{defaultBranch}
+								</Button>
+								<span className="text-xs text-muted-foreground">
+									Default branch
+								</span>
+							</div>
+						)}
 						<Input
 							id="ref"
 							placeholder="main, v1.0.0, abc1234, or GitHub URL"
 							value={ref}
 							onChange={(e) => {
-								setRef(e.target.value);
+								setEditedRef(e.target.value);
+							}}
+							onFocus={(e) => {
+								if (editedRef === null) {
+									e.currentTarget.select();
+								}
 							}}
 							onKeyDown={(e) => {
 								if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {

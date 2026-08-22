@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it, vi } from "vitest";
 
 import outboundHandler from "./outbound.js";
@@ -71,4 +73,18 @@ describe("outbound internet requests", () => {
 			expect(internetFetch).not.toHaveBeenCalled();
 		},
 	);
+});
+
+describe("worker network isolation", () => {
+	it("allows the user-worker network to reach only public addresses", () => {
+		const config = readFileSync(
+			new URL("../workerd.capnp", import.meta.url),
+			"utf8",
+		);
+
+		expect(config).toMatch(
+			/\(name = "internet",\s+network = \(\s+allow = \["public"\]/,
+		);
+		expect(config).toContain('globalOutbound = "internet"');
+	});
 });

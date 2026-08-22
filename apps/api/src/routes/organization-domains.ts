@@ -4,6 +4,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
+
 import {
 	db,
 	DnsManagementMode,
@@ -19,6 +21,7 @@ import { canManageOrganization, isPaidPlan } from "@meetploy/shared";
 import type { ServerTypes } from "@/vars.js";
 
 export const organizationDomains = new OpenAPIHono<ServerTypes>();
+organizationDomains.use("/:orgId/*", requireOrgRoleForMutations());
 
 // Get configured domain for NS (from CUSTOM_DOMAIN env var)
 const CUSTOM_DOMAIN = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";

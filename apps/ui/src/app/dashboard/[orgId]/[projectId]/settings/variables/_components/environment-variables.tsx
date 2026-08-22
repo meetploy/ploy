@@ -1,12 +1,16 @@
 "use client";
 
 import { Trash2, Plus } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
 import { useAnalytics } from "@/lib/analytics";
+import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Button,
 	Checkbox,
@@ -54,9 +58,15 @@ export function EnvironmentVariablesSettings({
 	const [newValue, setNewValue] = useState("");
 	const [newKind, setNewKind] = useState<"secret" | "plaintext">("secret");
 	const [bulkPasteValue, setBulkPasteValue] = useState("");
+	const [isCreateDeploymentOpen, setIsCreateDeploymentOpen] = useState(false);
 
 	const api = useApi();
+	const router = useRouter();
 	const { capture } = useAnalytics();
+	const { selectedOrganization } = useDashboardContext();
+	const canManageVariables = canManageOrganization(
+		selectedOrganization?.userRole,
+	);
 	const createVariableMutation = api.useMutation(
 		"post",
 		"/environment-variables/{projectId}",
@@ -69,6 +79,24 @@ export function EnvironmentVariablesSettings({
 		"delete",
 		"/environment-variables/{projectId}/{variableId}",
 	);
+
+	const notifyRedeployRequired = (message: string) => {
+		toast.success(message, {
+			description:
+				"Environment variable changes only apply to new deployments. Deploy again to pick them up.",
+			duration: 10000,
+			action: {
+				label: "Deploy Now",
+				onClick: () => {
+					setIsCreateDeploymentOpen(true);
+				},
+			},
+			cancel: {
+				label: "Dismiss",
+				onClick: () => undefined,
+			},
+		});
+	};
 
 	const validateKey = (key: string): boolean => {
 		if (!key.trim()) {
@@ -187,7 +215,7 @@ export function EnvironmentVariablesSettings({
 		}
 
 		if (successCount > 0) {
-			toast.success(`Added ${successCount} environment variable(s)`);
+			notifyRedeployRequired(`Added ${successCount} environment variable(s)`);
 		}
 		if (failCount > 0) {
 			toast.error(`Failed to add ${failCount} environment variable(s)`);
@@ -251,7 +279,7 @@ export function EnvironmentVariablesSettings({
 							v.id === editingVariable.id ? updatedVariable : v,
 						),
 					);
-					toast.success("Environment variable updated successfully");
+					notifyRedeployRequired("Environment variable updated successfully");
 				}
 			} else {
 				const response = await createVariableMutation.mutateAsync({
@@ -274,7 +302,7 @@ export function EnvironmentVariablesSettings({
 						is_secret: newKind === "secret",
 					});
 					setVariables([...variables, newVariable]);
-					toast.success("Environment variable added successfully");
+					notifyRedeployRequired("Environment variable added successfully");
 				}
 			}
 
@@ -309,7 +337,7 @@ export function EnvironmentVariablesSettings({
 
 			capture("environment_variable_deleted", { project_id: projectId });
 			setVariables(variables.filter((v) => v.id !== variableId));
-			toast.success("Environment variable deleted successfully");
+			notifyRedeployRequired("Environment variable deleted successfully");
 		} catch (error) {
 			toast.error(
 				error instanceof Error
@@ -363,24 +391,26 @@ export function EnvironmentVariablesSettings({
 									)}
 								</div>
 							</div>
-							<div className="flex items-center gap-2">
-								<Button
-									variant="outline"
-									size="sm"
-									onClick={() => {
-										handleOpenDialog(variable);
-									}}
-								>
-									Edit
-								</Button>
-								<Button
-									variant="ghost"
-									size="sm"
-									onClick={() => handleDeleteVariable(variable.id)}
-								>
-									<Trash2 className="h-4 w-4" />
-								</Button>
-							</div>
+							{canManageVariables && (
+								<div className="flex items-center gap-2">
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={() => {
+											handleOpenDialog(variable);
+										}}
+									>
+										Edit
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										onClick={() => handleDeleteVariable(variable.id)}
+									>
+										<Trash2 className="h-4 w-4" />
+									</Button>
+								</div>
+							)}
 						</div>
 					);
 				})}
@@ -390,6 +420,23 @@ export function EnvironmentVariablesSettings({
 
 	return (
 		<div className="space-y-6">
+			<CreateDeploymentDialog
+				isOpen={isCreateDeploymentOpen}
+				setIsOpen={setIsCreateDeploymentOpen}
+				projectId={projectId}
+				onDeploymentCreated={() => {
+					if (selectedOrganization) {
+						router.push(
+							`/dashboard/${selectedOrganization.id}/${projectId}/deployments`,
+						);
+					}
+				}}
+			/>
+			{!canManageVariables && (
+				<p className="text-muted-foreground text-sm">
+					Only organization owners and admins can change environment variables.
+				</p>
+			)}
 			<div className="rounded-md border border-blue-500/30 bg-blue-500/5 p-3">
 				<p className="text-sm text-blue-600 dark:text-blue-400">
 					Variables set here are available to your build and to your worker at
@@ -405,17 +452,19 @@ export function EnvironmentVariablesSettings({
 				</p>
 			</div>
 			<div className="space-y-4">
-				<div className="flex items-center justify-between">
-					<Button
-						size="sm"
-						onClick={() => {
-							handleOpenDialog();
-						}}
-					>
-						<Plus className="mr-2 h-4 w-4" />
-						Add Variable
-					</Button>
-				</div>
+				{canManageVariables && (
+					<div className="flex items-center justify-between">
+						<Button
+							size="sm"
+							onClick={() => {
+								handleOpenDialog();
+							}}
+						>
+							<Plus className="mr-2 h-4 w-4" />
+							Add Variable
+						</Button>
+					</div>
+				)}
 				{renderVariablesList()}
 			</div>
 
