@@ -496,7 +496,9 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 	logger.info("Environment variable updated", {
 		projectId,
 		variableId,
-		updates: updateData,
+		updatedKey: key !== undefined,
+		updatedValue: value !== undefined,
+		updatedKind: kind !== undefined,
 	});
 
 	const publicVariable = {

@@ -1,6 +1,12 @@
 import { serve, type ServerType } from "@hono/node-server";
 
-import { closeDatabase, runMigrations, setQueryTags } from "@meetploy/db";
+import {
+	closeDatabase,
+	encryptStoredSecrets,
+	runMigrations,
+	setQueryTags,
+	validateEncryptionKey,
+} from "@meetploy/db";
 import {
 	initializeInstrumentation,
 	shutdownInstrumentation,
@@ -18,6 +24,7 @@ let sdk: NodeSDK | null = null;
 
 async function startServer() {
 	validateProductionSecrets();
+	validateEncryptionKey();
 
 	const port = Number(process.env.PORT) || 4002;
 	setQueryTags({ application: "api", framework: "drizzle", db_driver: "pg" });
@@ -45,6 +52,8 @@ async function startServer() {
 			process.exit(1);
 		}
 	}
+
+	await encryptStoredSecrets();
 
 	// Send installation beacon for self-hosted tracking
 	// This runs in the background and won't block startup

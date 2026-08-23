@@ -1,0 +1,103 @@
+import { logger } from "@meetploy/logger";
+
+import { pool } from "./db.js";
+import {
+	reencryptSecret,
+	secretEncryptionContexts,
+	secretNeedsReencryption,
+	type SecretEncryptionContext,
+} from "./schema.js";
+
+interface StoredSecret {
+	id: string;
+	value: string;
+}
+
+interface StoredSecretColumn {
+	context: SecretEncryptionContext;
+	selectSql: string;
+	updateSql: string;
+}
+
+const BATCH_SIZE = 500;
+
+const storedSecretColumns: StoredSecretColumn[] = [
+	{
+		context: secretEncryptionContexts.environmentVariableValue,
+		selectSql:
+			'SELECT id, value FROM "environment_variable" WHERE id > $1 ORDER BY id LIMIT $2',
+		updateSql:
+			'UPDATE "environment_variable" SET value = $1 WHERE id = $2 AND value = $3',
+	},
+	{
+		context: secretEncryptionContexts.projectAuthJwtSecret,
+		selectSql:
+			'SELECT id, jwt_secret AS value FROM "project_auth_binding" WHERE id > $1 ORDER BY id LIMIT $2',
+		updateSql:
+			'UPDATE "project_auth_binding" SET jwt_secret = $1 WHERE id = $2 AND jwt_secret = $3',
+	},
+	{
+		context: secretEncryptionContexts.accountAccessToken,
+		selectSql:
+			'SELECT id, access_token AS value FROM "account" WHERE id > $1 AND access_token IS NOT NULL ORDER BY id LIMIT $2',
+		updateSql:
+			'UPDATE "account" SET access_token = $1 WHERE id = $2 AND access_token = $3',
+	},
+	{
+		context: secretEncryptionContexts.accountRefreshToken,
+		selectSql:
+			'SELECT id, refresh_token AS value FROM "account" WHERE id > $1 AND refresh_token IS NOT NULL ORDER BY id LIMIT $2',
+		updateSql:
+			'UPDATE "account" SET refresh_token = $1 WHERE id = $2 AND refresh_token = $3',
+	},
+	{
+		context: secretEncryptionContexts.accountIdToken,
+		selectSql:
+			'SELECT id, id_token AS value FROM "account" WHERE id > $1 AND id_token IS NOT NULL ORDER BY id LIMIT $2',
+		updateSql:
+			'UPDATE "account" SET id_token = $1 WHERE id = $2 AND id_token = $3',
+	},
+];
+
+async function encryptColumn(column: StoredSecretColumn): Promise<number> {
+	let lastId = "";
+	let encrypted = 0;
+
+	while (true) {
+		const result = await pool.query<StoredSecret>(column.selectSql, [
+			lastId,
+			BATCH_SIZE,
+		]);
+		if (result.rows.length === 0) {
+			return encrypted;
+		}
+
+		for (const row of result.rows) {
+			lastId = row.id;
+			if (!secretNeedsReencryption(row.value)) {
+				continue;
+			}
+
+			const ciphertext = reencryptSecret(row.value, column.context);
+			const update = await pool.query(column.updateSql, [
+				ciphertext,
+				row.id,
+				row.value,
+			]);
+			encrypted += update.rowCount ?? 0;
+		}
+
+		if (result.rows.length < BATCH_SIZE) {
+			return encrypted;
+		}
+	}
+}
+
+export async function encryptStoredSecrets(): Promise<void> {
+	let encrypted = 0;
+	for (const column of storedSecretColumns) {
+		encrypted += await encryptColumn(column);
+	}
+
+	logger.info("Stored secret encryption complete", { encrypted });
+}
