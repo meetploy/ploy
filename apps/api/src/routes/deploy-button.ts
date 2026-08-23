@@ -15,6 +15,7 @@ import {
 	validateEnvironmentLink,
 	validateGitHubRepositoryName,
 } from "@/services/deploy-button.js";
+import { reconcileGitHubInstallation } from "@/services/github-installation.js";
 import {
 	assertOrganizationAccess,
 	assertProjectLimit,
@@ -28,7 +29,6 @@ import {
 	db,
 	eq,
 	getGitHubAppInstallationToken,
-	getGitHubAppInstallationTokenForInstallation,
 	getGitHubToken,
 	ProjectKind,
 	ProjectStatus,
@@ -363,64 +363,6 @@ async function reconcileCreatingRepository(attempt: DeployButtonAttempt) {
 	return failed;
 }
 
-async function reconcileGitHubInstallation(
-	attempt: DeployButtonAttempt,
-	repository: NonNullable<
-		Awaited<ReturnType<typeof db.query.repository.findFirst>>
-	>,
-) {
-	const installations = await db.query.githubInstallation.findMany({
-		where: {
-			userId: { eq: attempt.userId },
-			githubAccountId: { eq: String(attempt.targetAccountId) },
-			deleted: false,
-		},
-	});
-	const linkedInstallation = repository.githubInstallationId
-		? installations.find(
-				(installation) => installation.id === repository.githubInstallationId,
-			)
-		: null;
-	const orderedInstallations = linkedInstallation
-		? [
-				linkedInstallation,
-				...installations.filter(
-					(installation) => installation.id !== linkedInstallation.id,
-				),
-			]
-		: installations;
-	for (const installation of orderedInstallations) {
-		if (installation.suspendedAt) {
-			continue;
-		}
-
-		try {
-			const token = await getGitHubAppInstallationTokenForInstallation(
-				installation.githubInstallationId,
-			);
-			if (!token) {
-				continue;
-			}
-			const octokit = new Octokit({ auth: token });
-			await octokit.rest.repos.get({
-				owner: attempt.targetOwner,
-				repo: attempt.targetRepository,
-			});
-			await db
-				.update(tables.repository)
-				.set({ githubInstallationId: installation.id })
-				.where(eq(tables.repository.id, repository.id));
-			return true;
-		} catch (error) {
-			if (![401, 403, 404].includes(getRequestStatus(error) ?? 0)) {
-				throw error;
-			}
-		}
-	}
-
-	return false;
-}
-
 async function scanTargetRepository(
 	attempt: DeployButtonAttempt,
 	repository: NonNullable<
@@ -528,7 +470,7 @@ async function refreshAttemptStatus(
 	if (!repository) {
 		return attempt;
 	}
-	const hasAccess = await reconcileGitHubInstallation(attempt, repository);
+	const hasAccess = !!(await reconcileGitHubInstallation(repository));
 	if (hasAccess === (attempt.status === "ready")) {
 		return attempt;
 	}

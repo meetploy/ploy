@@ -4,7 +4,9 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { getTimeThreshold } from "@/lib/time.js";
+import { requireProjectOrgRoleForMutations } from "@/middleware/organization-role.js";
 import { createPendingDeployment } from "@/services/deployment.js";
+import { reconcileGitHubInstallation } from "@/services/github-installation.js";
 import {
 	assertOrganizationAccess,
 	assertProjectLimit,
@@ -45,6 +47,10 @@ import type {
 } from "@meetploy/db";
 
 export const projects = new OpenAPIHono<ServerTypes>();
+projects.use(
+	"/:id/*",
+	requireProjectOrgRoleForMutations("id", ["PATCH", "DELETE"]),
+);
 
 // Define schema directly with Zod instead of using createSelectSchema
 const projectSchema = z.object({
@@ -1027,6 +1033,16 @@ projects.openapi(createProject, async (c) => {
 			throw new HTTPException(500, {
 				message: "Failed to fetch repository from GitHub",
 			});
+		}
+	}
+
+	if (!repository.githubInstallationId) {
+		const installation = await reconcileGitHubInstallation(repository);
+		if (installation) {
+			repository = {
+				...repository,
+				githubInstallationId: installation.id,
+			};
 		}
 	}
 

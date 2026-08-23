@@ -134,7 +134,6 @@ const resolveDeploymentRoute = createRoute({
 							.object({
 								bindingName: z.string(),
 								databaseId: z.string(),
-								jwtSecret: z.string(),
 							})
 							.optional(),
 						sandboxBindings: z

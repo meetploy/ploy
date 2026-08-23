@@ -309,8 +309,8 @@ FROM runtime AS internal
 WORKDIR /app
 COPY --from=internal-prep /app/internal-dist ./
 COPY --from=base-builder /app/.tool-versions ./
-EXPOSE 80
 ENV PORT=80
+ENV HOST=0.0.0.0
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
 CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
@@ -338,8 +338,8 @@ FROM runtime AS db
 WORKDIR /app
 COPY --from=db-prep /app/db-dist ./
 COPY --from=base-builder /app/.tool-versions ./
-EXPOSE 80
 ENV PORT=80
+ENV HOST=0.0.0.0
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
 CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
@@ -354,8 +354,8 @@ FROM runtime AS broker
 WORKDIR /app
 COPY --from=broker-prep /app/broker-dist ./
 COPY --from=base-builder /app/.tool-versions ./
-EXPOSE 80
 ENV PORT=80
+ENV HOST=0.0.0.0
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
 CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]

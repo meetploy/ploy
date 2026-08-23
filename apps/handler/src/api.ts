@@ -42,7 +42,6 @@ export interface TimerBinding {
 export interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
-	jwtSecret: string;
 }
 
 export interface SandboxBinding {

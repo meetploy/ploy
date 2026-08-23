@@ -53,6 +53,8 @@ ploy dev -p 3000
 # Ploy dashboard at http://localhost:4000
 ```
 
+When `ploy dev` is launched by a recognized AI coding agent, it creates or refreshes version-matched project instructions in `AGENTS.md` or `CLAUDE.md`. Set `agentRules: false` in `ploy.yaml` to disable this behavior.
+
 ---
 
 ### `ploy types`

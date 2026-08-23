@@ -61,7 +61,6 @@ interface TimerBinding {
 interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
-	jwtSecret: string;
 }
 
 interface SandboxBinding {
@@ -217,9 +216,7 @@ async function getProjectWithBindings(projectId: string) {
 				with: { timer: { columns: { name: true } } },
 			},
 			sandboxBindings: { columns: { bindingName: true } },
-			authBinding: {
-				columns: { bindingName: true, databaseId: true, jwtSecret: true },
-			},
+			authBinding: { columns: { bindingName: true, databaseId: true } },
 		},
 	});
 }
@@ -364,7 +361,6 @@ async function resolveProjectBindings(
 		? {
 				bindingName: authBindingRow.bindingName,
 				databaseId: authBindingRow.databaseId,
-				jwtSecret: authBindingRow.jwtSecret,
 			}
 		: null;
 

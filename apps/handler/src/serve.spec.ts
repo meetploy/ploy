@@ -8,6 +8,7 @@ import * as serveModule from "./serve.js";
 import {
 	compressResponse,
 	generateWrapperCode,
+	resolvePublicProtocol,
 	shouldUseLegacyAssetFallback,
 	type WrapperConfig,
 } from "./serve.js";
@@ -134,6 +135,36 @@ describe("shouldUseLegacyAssetFallback", () => {
 				"/dashboard",
 			),
 		).toBe(false);
+	});
+});
+
+describe("resolvePublicProtocol", () => {
+	it("serves http locally", () => {
+		expect(resolvePublicProtocol({})).toBe("http");
+		expect(resolvePublicProtocol({ NODE_ENV: "test" })).toBe("http");
+	});
+
+	it("defaults to https in production", () => {
+		expect(resolvePublicProtocol({ NODE_ENV: "production" })).toBe("https");
+	});
+
+	it("lets the configured protocol win over the environment default", () => {
+		expect(
+			resolvePublicProtocol({
+				NODE_ENV: "production",
+				PUBLIC_PROTOCOL: "http",
+			}),
+		).toBe("http");
+		expect(
+			resolvePublicProtocol({ NODE_ENV: "test", PUBLIC_PROTOCOL: "HTTPS " }),
+		).toBe("https");
+	});
+
+	it("ignores an unusable configured protocol", () => {
+		expect(resolvePublicProtocol({ PUBLIC_PROTOCOL: "ftp" })).toBe("http");
+		expect(
+			resolvePublicProtocol({ NODE_ENV: "production", PUBLIC_PROTOCOL: "" }),
+		).toBe("https");
 	});
 });
 
@@ -312,6 +343,14 @@ interface WorkerModuleLike {
 	fetch?: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
 	scheduled?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
 	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	timer?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	workflows?: Record<
+		string,
+		{
+			handler: (context: { env: unknown; input: unknown }) => Promise<unknown>;
+			onError?: (error: unknown) => Promise<void>;
+		}
+	>;
 }
 
 function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
@@ -367,6 +406,14 @@ function instantiateWrapper(
 			_endpoint: string,
 			deploymentHost: string,
 		) => ({ deploymentHost, send: vi.fn(), sendBatch: vi.fn() }),
+		initializeWorkflow: () => ({ trigger: vi.fn() }),
+		initializeTimer: () => ({ set: vi.fn(), get: vi.fn(), delete: vi.fn() }),
+		executeWorkflow: async (
+			_executionId: string,
+			workflow: (context: { env: unknown; input: unknown }) => Promise<unknown>,
+			input: unknown,
+			env: unknown,
+		) => await workflow({ env, input }),
 		initializeAI: () => ({ run: vi.fn() }),
 	};
 	runInNewContext(source, sandbox);
@@ -392,16 +439,26 @@ describe("generateWrapperCode cron trigger delivery", () => {
 			userWorkerModule: { scheduled },
 		});
 
-		const response = await wrapper.fetch(cronTriggerRequest(), {}, {});
+		const response = await wrapper.fetch(
+			cronTriggerRequest(),
+			{
+				vars: { PUBLIC_VALUE: "visible" },
+				__ployDb: { fetch: vi.fn() },
+				__ployBroker: { fetch: vi.fn() },
+			},
+			{},
+		);
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ success: true, noRetry: false });
 		expect(scheduled).toHaveBeenCalledTimes(1);
-		const [event] = scheduled.mock.calls[0] as [
+		const [event, env] = scheduled.mock.calls[0] as [
 			{ cron: string; scheduledTime: number },
+			Record<string, unknown>,
 		];
 		expect(event.cron).toBe("* * * * *");
 		expect(event.scheduledTime).toBe(1700000000000);
+		expect(env).toEqual({ vars: { PUBLIC_VALUE: "visible" } });
 	});
 
 	it("prefers the handlers module scheduled handler when present", async () => {
@@ -523,6 +580,9 @@ describe("generateWrapperCode worker boundary", () => {
 				__ployDb: { fetch: vi.fn() },
 				__ployBroker: { fetch: vi.fn() },
 				__ployInternalAuth: { fetch: vi.fn() },
+				__ployPrimary: { fetch: vi.fn() },
+				__ployAi: { fetch: vi.fn() },
+				__ploySandbox: { fetch: vi.fn() },
 			},
 			{},
 		);
@@ -623,6 +683,241 @@ describe("generateWrapperCode worker boundary", () => {
 		expect(source).not.toContain("project.example");
 		expect(source).not.toContain("userEnv.__ployDb");
 		expect(source).not.toContain("userEnv.__ployBroker");
+		expect(source).not.toContain("userEnv.__ploy");
+	});
+
+	it("passes only scoped facades to workflow and timer handlers", async () => {
+		let workflowEnv: unknown;
+		const workflow = vi.fn(async (context: { env: unknown }) => {
+			workflowEnv = context.env;
+			return "done";
+		});
+		const timer = vi.fn().mockResolvedValue(undefined);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				workflowBindings: [
+					{
+						bindingName: "WORKFLOW",
+						workflowId: "workflow-id",
+						workflowName: "orders",
+					},
+				],
+				timerBindings: [
+					{
+						bindingName: "TIMER",
+						timerId: "timer-id",
+						timerName: "cleanup",
+					},
+				],
+			}),
+			{
+				userWorkerModule: {
+					timer,
+					workflows: { orders: { handler: workflow } },
+				},
+			},
+		);
+		const platformEnv = {
+			vars: { PUBLIC_VALUE: "visible" },
+			__ployBroker: { fetch: vi.fn() },
+			__ployDb: { fetch: vi.fn() },
+			__ployInternalAuth: { fetch: vi.fn() },
+		};
+
+		const workflowResponse = await wrapper.fetch(
+			new Request("http://handler-internal/_ploy/workflow/execute", {
+				method: "POST",
+				headers: {
+					"X-Ploy-Workflow-Execute": "execution-id",
+					"X-Ploy-Workflow-Id": "workflow-id",
+					"X-Ploy-Workflow-Name": "orders",
+				},
+				body: JSON.stringify({ input: { orderId: "order-id" } }),
+			}),
+			platformEnv,
+			{},
+		);
+		const timerResponse = await wrapper.fetch(
+			new Request("http://handler-internal/_ploy/timer/fire", {
+				method: "POST",
+				headers: {
+					"X-Ploy-Timer-Fire": "true",
+					"X-Ploy-Timer-Id": "timer-id",
+					"X-Ploy-Timer-Name": "cleanup",
+				},
+				body: JSON.stringify({ scheduledTime: Date.now() }),
+			}),
+			platformEnv,
+			{},
+		);
+
+		expect(workflowResponse.status).toBe(200);
+		expect(timerResponse.status).toBe(200);
+		expect(workflowEnv).toEqual({
+			TIMER: expect.any(Object),
+			WORKFLOW: expect.any(Object),
+			vars: { PUBLIC_VALUE: "visible" },
+		});
+		const timerEnv = timer.mock.calls[0]?.[1] as Record<string, unknown>;
+		expect(timerEnv).toEqual({
+			TIMER: expect.any(Object),
+			WORKFLOW: expect.any(Object),
+			vars: { PUBLIC_VALUE: "visible" },
+		});
+	});
+
+	it("hands user code the plain request URL when the edge serves http", async () => {
+		const appFetch = vi.fn(
+			async (request: Request) =>
+				new Response(
+					JSON.stringify({
+						url: request.url,
+						forwardedProto: request.headers.get("X-Forwarded-Proto"),
+					}),
+				),
+		);
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { fetch: appFetch },
+		});
+
+		const response = await wrapper.fetch(
+			new Request("http://app.example/orders?page=2"),
+			{ vars: {} },
+			{},
+		);
+
+		expect(await response.json()).toEqual({
+			url: "http://app.example/orders?page=2",
+			forwardedProto: null,
+		});
+	});
+
+	it("presents the public https URL to user code when the edge terminates TLS", async () => {
+		const appFetch = vi.fn(
+			async (request: Request) =>
+				new Response(
+					JSON.stringify({
+						url: request.url,
+						forwardedProto: request.headers.get("X-Forwarded-Proto"),
+						host: request.headers.get("Host"),
+						method: request.method,
+					}),
+				),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ publicProtocol: "https" }),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("http://app.example/orders?page=2", {
+				headers: { "X-Ploy-Host": "forged.example", Accept: "text/html" },
+			}),
+			{ vars: {} },
+			{},
+		);
+
+		expect(await response.json()).toEqual({
+			url: "https://app.example/orders?page=2",
+			forwardedProto: "https",
+			host: null,
+			method: "GET",
+		});
+		const [userRequest] = appFetch.mock.calls[0] as [Request];
+		expect(userRequest.headers.get("Accept")).toBe("text/html");
+		expect(userRequest.headers.get("X-Ploy-Host")).toBeNull();
+	});
+
+	it("keeps the request body and headers intact while rewriting the protocol", async () => {
+		const appFetch = vi.fn(
+			async (request: Request) =>
+				new Response(
+					JSON.stringify({
+						url: request.url,
+						body: await request.json(),
+						contentType: request.headers.get("Content-Type"),
+					}),
+				),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ publicProtocol: "https" }),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("http://app.example/orders", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ orderId: "order-id" }),
+			}),
+			{ vars: {} },
+			{},
+		);
+
+		expect(await response.json()).toEqual({
+			url: "https://app.example/orders",
+			body: { orderId: "order-id" },
+			contentType: "application/json",
+		});
+	});
+
+	it("leaves an already-https request URL untouched", async () => {
+		const appFetch = vi.fn(
+			async (request: Request) => new Response(request.url),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ publicProtocol: "https" }),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("https://app.example/orders"),
+			{ vars: {} },
+			{},
+		);
+
+		expect(await response.text()).toBe("https://app.example/orders");
+	});
+
+	it("keeps the internal asset hop on plain http", async () => {
+		const primaryFetch = vi.fn(
+			async (request: Request) => new Response(request.url),
+		);
+		const appFetch = vi.fn(
+			async (request: Request, env: unknown) =>
+				await (env as { ASSETS: { fetch: typeof fetch } }).ASSETS.fetch(
+					request as never,
+				),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ publicProtocol: "https", assetsBinding: "ASSETS" }),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("http://app.example/logo.png"),
+			{ vars: {}, __ployPrimary: { fetch: primaryFetch } },
+			{},
+		);
+
+		expect(await response.text()).toBe("http://app.example/logo.png");
+		const [assetRequest] = primaryFetch.mock.calls[0] as [Request];
+		expect(assetRequest.headers.get("X-Ploy-Asset-Fetch")).toBe("deployment");
+		expect(assetRequest.headers.get("X-Ploy-Host")).toBe("app.example");
+	});
+
+	it("scopes auth to the worker's exact deployment without embedding a key", () => {
+		const source = generateWrapperCode(
+			baseWrapperConfig({
+				authBinding: { databaseId: "auth-database" },
+			}),
+		);
+
+		expect(source).toContain(
+			"http://internal/runtime/project/deployment/auth/",
+		);
+		expect(source).not.toContain("auth-database");
+		expect(source).not.toContain("jwtSecret");
 	});
 
 	it("derives asynchronous delivery hosts for every request", async () => {

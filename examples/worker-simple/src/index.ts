@@ -1,8 +1,20 @@
 import { id } from "@steebchen/id";
 
 export default {
-	fetch(request, _env, ctx) {
+	async fetch(request, _env, ctx) {
 		const url = new URL(request.url);
+
+		if (url.pathname === "/echo-url") {
+			return Response.json({
+				url: request.url,
+				forwardedProto: request.headers.get("x-forwarded-proto"),
+				method: request.method,
+				body:
+					request.method === "GET" || request.method === "HEAD"
+						? null
+						: await request.text(),
+			});
+		}
 
 		if (url.pathname === "/wait-until") {
 			const callbackUrl = url.searchParams.get("url");

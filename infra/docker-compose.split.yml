@@ -45,6 +45,7 @@ services:
       - AUTH_SECRET=${AUTH_SECRET}
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}
       - POSTHOG_KEY=${POSTHOG_KEY}
       - POSTHOG_HOST=${POSTHOG_HOST}
       - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
@@ -245,6 +246,9 @@ services:
       - DB_STORAGE_DIR=${DB_STORAGE_DIR:-/data/db-storage}
       - REGION=${REGION:-us-central1}
       - DB_PRIMARY_REGION=${DB_PRIMARY_REGION:-us-central1}
+      # Protocol the edge in front of the handler serves deployments on. Set to
+      # `http` when no TLS terminates in front of this container.
+      - PUBLIC_PROTOCOL=${PUBLIC_PROTOCOL:-https}
 
   # Broker Service
   broker:

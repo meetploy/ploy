@@ -70,8 +70,6 @@ Run `docker compose up -d` before running tests.
 - `pnpm test:e2e <pattern>` - Run a specific e2e test
   - Example: `pnpm test:e2e examples/worker-simple`
 
-When running curl commands against the local API, you can use `test-token` as authentication.
-
 ### Database Operations
 
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.
@@ -112,6 +110,13 @@ const installation = await db.query.githubInstallation.findFirst({
 #### General
 
 Ploy depends on wrangler today, but we NEVER want to directly reference wrangler or CloudFlare dependencies. Examples and templates can only depend on ploy packages.
+
+#### Worker service isolation
+
+- Use native workerd service bindings as the security boundary between customer code and platform HTTP services. Register each platform service explicitly and bind it only to the trusted platform workers that need it.
+- Customer workers must use the restricted global outbound worker for ordinary `fetch()` calls. Never route reserved platform hostnames such as `internal`, `db`, `broker`, `sandbox`, or `s3` through global outbound.
+- Never expose raw platform service bindings on the customer worker's public environment. Generated wrappers may close over private bindings only to provide a resource-scoped facade whose project, deployment, or resource identifiers come from trusted wrapper configuration.
+- Do not add shared handler-to-service authentication secrets when the service can be made unreachable through the workerd binding graph. Fix an overly broad binding or outbound route at the capability boundary instead.
 
 ### Core tools
 
