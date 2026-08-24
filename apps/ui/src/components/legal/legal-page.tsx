@@ -93,14 +93,6 @@ export function PlainEnglish({
 	);
 }
 
-export function LegalDocument({ children }: { children: ReactNode }) {
-	return (
-		<article className="prose prose-neutral max-w-none dark:prose-invert prose-headings:scroll-mt-24 prose-headings:tracking-tight prose-a:text-foreground prose-a:underline-offset-4 prose-li:marker:text-muted-foreground prose-table:text-sm">
-			{children}
-		</article>
-	);
-}
-
 export function LegalCard({
 	href,
 	title,
