@@ -10,6 +10,22 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 		{ url: canonical("/"), changeFrequency: "weekly", priority: 1 },
 		{ url: canonical("/blog"), changeFrequency: "weekly", priority: 0.7 },
 		{ url: canonical("/changelog"), changeFrequency: "weekly", priority: 0.7 },
+		{ url: canonical("/legal"), changeFrequency: "yearly", priority: 0.4 },
+		{
+			url: canonical("/legal/terms"),
+			changeFrequency: "yearly",
+			priority: 0.3,
+		},
+		{
+			url: canonical("/legal/privacy"),
+			changeFrequency: "yearly",
+			priority: 0.3,
+		},
+		{
+			url: canonical("/legal/sub-processors"),
+			changeFrequency: "monthly",
+			priority: 0.3,
+		},
 		{
 			url: canonical("/compare/vercel"),
 			changeFrequency: "monthly",

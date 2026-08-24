@@ -31,6 +31,15 @@ export default function Footer() {
 			],
 		},
 		{
+			heading: "Legal",
+			links: [
+				{ label: "Overview", href: "/legal" },
+				{ label: "Terms", href: "/legal/terms" },
+				{ label: "Privacy", href: "/legal/privacy" },
+				{ label: "Sub-processors", href: "/legal/sub-processors" },
+			],
+		},
+		{
 			heading: "Community",
 			links: [
 				{ label: "Twitter", href: config.twitterUrl, external: true },
@@ -89,7 +98,7 @@ export default function Footer() {
 						</div>
 					</div>
 
-					<div className="grid w-full grid-cols-2 gap-8 md:w-auto md:grid-cols-4">
+					<div className="grid w-full grid-cols-2 gap-8 md:w-auto md:grid-cols-5">
 						{columns.map((column) => (
 							<div key={column.heading}>
 								<h3 className="mb-3 text-xs font-semibold uppercase tracking-widest">
