@@ -33,6 +33,7 @@ export default function Footer() {
 		{
 			heading: "Legal",
 			links: [
+				{ label: "Overview", href: "/legal" },
 				{ label: "Terms", href: "/legal/terms" },
 				{ label: "Privacy", href: "/legal/privacy" },
 				{ label: "Sub-processors", href: "/legal/sub-processors" },
