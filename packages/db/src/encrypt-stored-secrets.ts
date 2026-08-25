@@ -8,6 +8,8 @@ import {
 	type SecretEncryptionContext,
 } from "./schema.js";
 
+import type { Pool } from "pg";
+
 interface StoredSecret {
 	id: string;
 	value: string;
@@ -20,6 +22,8 @@ interface StoredSecretColumn {
 }
 
 const BATCH_SIZE = 500;
+
+type StoredSecretDatabase = Pick<Pool, "query">;
 
 const storedSecretColumns: StoredSecretColumn[] = [
 	{
@@ -59,12 +63,15 @@ const storedSecretColumns: StoredSecretColumn[] = [
 	},
 ];
 
-async function encryptColumn(column: StoredSecretColumn): Promise<number> {
+async function encryptColumn(
+	column: StoredSecretColumn,
+	database: StoredSecretDatabase,
+): Promise<number> {
 	let lastId = "";
 	let encrypted = 0;
 
 	while (true) {
-		const result = await pool.query<StoredSecret>(column.selectSql, [
+		const result = await database.query<StoredSecret>(column.selectSql, [
 			lastId,
 			BATCH_SIZE,
 		]);
@@ -79,7 +86,7 @@ async function encryptColumn(column: StoredSecretColumn): Promise<number> {
 			}
 
 			const ciphertext = reencryptSecret(row.value, column.context);
-			const update = await pool.query(column.updateSql, [
+			const update = await database.query(column.updateSql, [
 				ciphertext,
 				row.id,
 				row.value,
@@ -93,10 +100,12 @@ async function encryptColumn(column: StoredSecretColumn): Promise<number> {
 	}
 }
 
-export async function encryptStoredSecrets(): Promise<void> {
+export async function encryptStoredSecrets(
+	database: StoredSecretDatabase = pool,
+): Promise<void> {
 	let encrypted = 0;
 	for (const column of storedSecretColumns) {
-		encrypted += await encryptColumn(column);
+		encrypted += await encryptColumn(column, database);
 	}
 
 	logger.info("Stored secret encryption complete", { encrypted });
