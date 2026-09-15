@@ -68,19 +68,16 @@ async function cancelRunningBuilds(): Promise<void> {
 				})
 				.where(eq(tables.deployment.id, deployment.deploymentId));
 
-			if (deployment.branchLockKey && deployment.branchLockOwner) {
+			if (deployment.buildLockKey && deployment.buildLockOwner) {
 				try {
-					await releaseLock(
-						deployment.branchLockKey,
-						deployment.branchLockOwner,
-					);
-					logger.info("Released branch lock for cancelled deployment", {
+					await releaseLock(deployment.buildLockKey, deployment.buildLockOwner);
+					logger.info("Released build lock for cancelled deployment", {
 						deploymentId: deployment.deploymentId,
-						branchLockKey: deployment.branchLockKey,
+						buildLockKey: deployment.buildLockKey,
 					});
 				} catch (error) {
 					logger.error(
-						"Failed to release branch lock for cancelled deployment",
+						"Failed to release build lock for cancelled deployment",
 						error instanceof Error ? error : new Error(String(error)),
 					);
 				}

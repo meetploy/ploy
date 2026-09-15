@@ -10,6 +10,14 @@ export async function acquireLock(key: string): Promise<string | null> {
 	return await baseAcquireLock(key, DEPLOYMENT_TIMEOUT_MINUTES);
 }
 
+// Every branch of a project builds inside the same shared directory
+// (`ploy-<kind>-<projectId>`), so builds must be serialised per project, not
+// per branch: two branches checking out and running `next build` in the same
+// tree at once corrupt each other and trip Next's `.next/lock`.
+export function getProjectBuildLockKey(projectId: string): string {
+	return `deployment:project:${projectId}`;
+}
+
 export class Semaphore {
 	private permits: number;
 	private waiting: Array<() => void> = [];
@@ -47,8 +55,8 @@ export interface RunningDeployment {
 	deploymentId: string;
 	lockKey: string;
 	lockOwner: string;
-	branchLockKey: string | null;
-	branchLockOwner: string | null;
+	buildLockKey: string | null;
+	buildLockOwner: string | null;
 }
 
 // Store for tracking running deployments
@@ -57,16 +65,16 @@ export const runningDeployments = new Map<string, RunningDeployment>();
 export async function releaseDeploymentLocks(
 	deployment: RunningDeployment,
 ): Promise<void> {
-	if (deployment.branchLockKey && deployment.branchLockOwner) {
+	if (deployment.buildLockKey && deployment.buildLockOwner) {
 		try {
-			await releaseLock(deployment.branchLockKey, deployment.branchLockOwner);
-			logger.info("Released branch lock for deployment", {
+			await releaseLock(deployment.buildLockKey, deployment.buildLockOwner);
+			logger.info("Released build lock for deployment", {
 				deploymentId: deployment.deploymentId,
-				branchLockKey: deployment.branchLockKey,
+				buildLockKey: deployment.buildLockKey,
 			});
 		} catch (error) {
 			logger.error(
-				"Failed to release branch lock for deployment",
+				"Failed to release build lock for deployment",
 				ensureError(error),
 			);
 		}

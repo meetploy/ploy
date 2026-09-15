@@ -19,7 +19,12 @@ import {
 	updateConsolidatedPrCommentForCommit,
 	updateGitHubDeploymentStatus,
 } from "./github-status.js";
-import { forceReleaseLock } from "./lock-manager.js";
+import {
+	forceReleaseLock,
+	getProjectBuildLockKey,
+	releaseLock,
+	runningDeployments,
+} from "./lock-manager.js";
 
 import type { Deployment } from "@meetploy/db";
 
@@ -182,16 +187,21 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 				await reportTimeoutToGitHub(timedOut[0]);
 			}
 
-			// Release branch lock for timed out deployment if it exists
+			// The build lock is project-scoped, so a blind force-release here could
+			// drop the lock of a healthy deployment on another branch and let two
+			// builds share the project directory. Release with the owner token when
+			// this instance holds it; a lock left behind by a dead worker expires on
+			// its own after DEPLOYMENT_TIMEOUT_MINUTES.
 			try {
-				const branchLockKey = `deployment:branch:${deployment.projectId}:${deployment.branch}`;
-				// Supervisory cleanup: the worker that held this lock is gone, so
-				// there is no owner token to present.
-				await forceReleaseLock(branchLockKey);
-				logger.info("Released branch lock for timed out deployment", {
-					deploymentId: deployment.id,
-					branchLockKey,
-				});
+				const buildLockKey = getProjectBuildLockKey(deployment.projectId);
+				const running = runningDeployments.get(deployment.id);
+				if (running?.buildLockOwner) {
+					await releaseLock(buildLockKey, running.buildLockOwner);
+					logger.info("Released build lock for timed out deployment", {
+						deploymentId: deployment.id,
+						buildLockKey,
+					});
+				}
 			} catch (error: unknown) {
 				// Lock may not exist, which is fine, but log unexpected errors at warn level
 				const errorMessage =
@@ -201,14 +211,14 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 					errorMessage.includes("does not exist");
 				if (isLockNotFound) {
 					logger.debug(
-						"Could not release branch lock for timed out deployment (lock not found)",
+						"Could not release build lock for timed out deployment (lock not found)",
 						{
 							deploymentId: deployment.id,
 						},
 					);
 				} else {
 					logger.warn(
-						"Unexpected error releasing branch lock for timed out deployment",
+						"Unexpected error releasing build lock for timed out deployment",
 						{
 							deploymentId: deployment.id,
 							error: error instanceof Error ? error : new Error(String(error)),

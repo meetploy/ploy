@@ -39,6 +39,7 @@ import {
 } from "./github-status.js";
 import {
 	acquireLock,
+	getProjectBuildLockKey,
 	releaseLock,
 	runningDeployments,
 } from "./lock-manager.js";
@@ -53,7 +54,7 @@ import { uploadToS3 } from "./upload.js";
 
 import type { Semaphore } from "./lock-manager.js";
 
-// Branch lock configuration
+// Build lock configuration
 const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
 const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
 const BRANCH_LOCK_MAX_RETRY_DELAY_MS = 60000; // 60 seconds
@@ -1622,8 +1623,8 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 	const lockKey = `deployment:${deploymentId}`;
 	let lockOwner: string | null = null;
-	let branchLockKey: string | null = null;
-	let branchLockOwner: string | null = null;
+	let buildLockKey: string | null = null;
+	let buildLockOwner: string | null = null;
 
 	try {
 		// Try to acquire lock for this deployment
@@ -1641,8 +1642,8 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			deploymentId,
 			lockKey,
 			lockOwner,
-			branchLockKey: null,
-			branchLockOwner: null,
+			buildLockKey: null,
+			buildLockOwner: null,
 		});
 
 		// Get deployment and project info
@@ -1694,39 +1695,33 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			return;
 		}
 
-		// Acquire branch-based lock to ensure sequential processing per branch.
-		// When clearCache is requested we use a project-scoped key instead of a
-		// branch-scoped key so that builds on ALL branches of the project are
-		// serialised, preventing a concurrent branch build from reading the shared
-		// build directory while we are deleting it.
-		branchLockKey = deployment.clearCache
-			? `deployment:project:${deployment.project.id}`
-			: `deployment:branch:${deployment.project.id}:${deployment.branch}`;
-		logger.info("Attempting to acquire branch lock", {
-			branchLockKey,
+		// Serialise builds per project: all branches share one build directory.
+		buildLockKey = getProjectBuildLockKey(deployment.project.id);
+		logger.info("Attempting to acquire build lock", {
+			buildLockKey,
 			branch: deployment.branch,
 			projectId: deployment.project.id,
 			clearCache: deployment.clearCache,
 		});
 
-		// Wait for branch lock to become available with exponential backoff
+		// Wait for build lock to become available with exponential backoff
 		const startWaitTime = Date.now();
 		let retryDelay = BRANCH_LOCK_INITIAL_RETRY_DELAY_MS;
-		while (!branchLockOwner) {
+		while (!buildLockOwner) {
 			// Bail out if the deployment was canceled while waiting for the lock.
 			await throwIfCancelled(deploymentId);
 
-			branchLockOwner = await acquireLock(branchLockKey);
-			if (branchLockOwner) {
-				logger.info("Branch lock acquired", {
-					branchLockKey,
+			buildLockOwner = await acquireLock(buildLockKey);
+			if (buildLockOwner) {
+				logger.info("Build lock acquired", {
+					buildLockKey,
 					branch: deployment.branch,
 					projectId: deployment.project.id,
 				});
 				const runningDeployment = runningDeployments.get(deploymentId);
 				if (runningDeployment) {
-					runningDeployment.branchLockKey = branchLockKey;
-					runningDeployment.branchLockOwner = branchLockOwner;
+					runningDeployment.buildLockKey = buildLockKey;
+					runningDeployment.buildLockOwner = buildLockOwner;
 				}
 
 				// Clear the shared project build directory now that the lock is held.
@@ -1762,8 +1757,8 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 			// Check if we've exceeded max wait time
 			if (Date.now() - startWaitTime > BRANCH_LOCK_MAX_WAIT_MS) {
-				logger.error("Timed out waiting for branch lock", {
-					branchLockKey,
+				logger.error("Timed out waiting for build lock", {
+					buildLockKey,
 					branch: deployment.branch,
 					projectId: deployment.project.id,
 					waitTime: Date.now() - startWaitTime,
@@ -1799,8 +1794,8 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			}
 
 			// Wait before retrying with exponential backoff
-			logger.info("Branch lock not available, waiting...", {
-				branchLockKey,
+			logger.info("Build lock not available, waiting...", {
+				buildLockKey,
 				branch: deployment.branch,
 				projectId: deployment.project.id,
 				waitTime: Date.now() - startWaitTime,
@@ -1951,16 +1946,16 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		// Release locks immediately after successful deployment
 		// This ensures locks are released as soon as possible and not held during GitHub API calls
-		if (branchLockOwner && branchLockKey) {
+		if (buildLockOwner && buildLockKey) {
 			try {
-				await releaseLock(branchLockKey, branchLockOwner);
-				logger.info("Branch lock released after successful deployment", {
-					branchLockKey,
+				await releaseLock(buildLockKey, buildLockOwner);
+				logger.info("Build lock released after successful deployment", {
+					buildLockKey,
 				});
-				branchLockOwner = null;
+				buildLockOwner = null;
 			} catch (lockError) {
 				logger.error(
-					"Failed to release branch lock after successful deployment",
+					"Failed to release build lock after successful deployment",
 					lockError instanceof Error ? lockError : new Error(String(lockError)),
 				);
 			}
@@ -2163,14 +2158,14 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 	} finally {
 		runningDeployments.delete(deploymentId);
 
-		// Always release the branch lock first if it was acquired
-		if (branchLockOwner && branchLockKey) {
+		// Always release the build lock first if it was acquired
+		if (buildLockOwner && buildLockKey) {
 			try {
-				await releaseLock(branchLockKey, branchLockOwner);
-				logger.info("Branch lock released", { branchLockKey });
+				await releaseLock(buildLockKey, buildLockOwner);
+				logger.info("Build lock released", { buildLockKey });
 			} catch (lockError) {
 				logger.error(
-					"Failed to release branch lock",
+					"Failed to release build lock",
 					lockError instanceof Error ? lockError : new Error(String(lockError)),
 				);
 			}
