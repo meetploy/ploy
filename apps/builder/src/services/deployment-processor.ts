@@ -30,6 +30,11 @@ import { initializeAuthSchema } from "./auth-schema.js";
 import { buildProject, cleanupDynamicBuildDirectory } from "./build.js";
 import { runProjectDbMigrations } from "./db-migrations.js";
 import {
+	findPendingDeployments,
+	IN_PROGRESS_STATUSES,
+	isNextDeployment,
+} from "./deployment-queue.js";
+import {
 	createGitHubDeployment,
 	createOctokit,
 	getDeploymentEnvironmentUrl,
@@ -54,11 +59,6 @@ import { uploadToS3 } from "./upload.js";
 
 import type { Semaphore } from "./lock-manager.js";
 
-// Build lock configuration
-const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
-const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
-const BRANCH_LOCK_MAX_RETRY_DELAY_MS = 60000; // 60 seconds
-
 export interface DeploymentJob {
 	repositoryId: string;
 	commitSha: string;
@@ -66,15 +66,7 @@ export interface DeploymentJob {
 	commits?: any[];
 }
 
-// In-progress statuses. Once a deployment leaves this set (e.g. a user
-// cancels it via the API, setting CANCELED) the build must stop and must not
-// resurrect the status back to an in-progress/terminal state.
-export const IN_PROGRESS_STATUSES = [
-	DeploymentStatus.PENDING,
-	DeploymentStatus.SYNCING,
-	DeploymentStatus.BUILDING,
-	DeploymentStatus.UPLOADING,
-];
+export { IN_PROGRESS_STATUSES } from "./deployment-queue.js";
 
 // Replaces raw GitHub 401s ("Bad credentials") with an actionable message so
 // the dashboard can offer a reconnect action. The raw error stays in the logs.
@@ -1704,111 +1696,50 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			clearCache: deployment.clearCache,
 		});
 
-		// Wait for build lock to become available with exponential backoff
-		const startWaitTime = Date.now();
-		let retryDelay = BRANCH_LOCK_INITIAL_RETRY_DELAY_MS;
-		while (!buildLockOwner) {
-			// Bail out if the deployment was canceled while waiting for the lock.
-			await throwIfCancelled(deploymentId);
+		buildLockOwner = await acquireLock(buildLockKey);
+		if (!buildLockOwner) {
+			return;
+		}
 
-			buildLockOwner = await acquireLock(buildLockKey);
-			if (buildLockOwner) {
-				logger.info("Build lock acquired", {
-					buildLockKey,
-					branch: deployment.branch,
-					projectId: deployment.project.id,
-				});
-				const runningDeployment = runningDeployments.get(deploymentId);
-				if (runningDeployment) {
-					runningDeployment.buildLockKey = buildLockKey;
-					runningDeployment.buildLockOwner = buildLockOwner;
-				}
+		const runningDeployment = runningDeployments.get(deploymentId);
+		if (runningDeployment) {
+			runningDeployment.buildLockKey = buildLockKey;
+			runningDeployment.buildLockOwner = buildLockOwner;
+		}
 
-				// Clear the shared project build directory now that the lock is held.
-				// Doing this here (rather than inside buildProject) ensures no other
-				// branch build can be using the directory at the same time.
-				if (deployment.clearCache) {
-					const buildDir = process.env.BUILD_DIR ?? "/tmp/build";
-					const isDynamic =
-						deployment.project.kind === ProjectKind.DYNAMIC ||
-						(deployment.project.kind as string) === "dynamic";
-					const dirName = `ploy-${isDynamic ? "dynamic" : "static"}-${deployment.project.id}`;
-					const tempDir = join(buildDir, dirName);
-					try {
-						await rm(tempDir, { recursive: true, force: true });
-						logger.info("Cleared build cache directory", { tempDir });
-						addLogEntry(
-							deploymentId,
-							BuildLogLevel.INFO,
-							"Build cache cleared. Starting fresh build...",
-						);
-					} catch (clearError) {
-						logger.warn(
-							"Failed to clear build cache directory",
-							clearError instanceof Error
-								? clearError
-								: new Error(String(clearError)),
-						);
-					}
-				}
+		// Poll results can be stale or come from another builder. Check queue
+		// order while holding the project lock, before touching shared files.
+		if (!(await isNextDeployment(deploymentId))) {
+			return;
+		}
+		await throwIfCancelled(deploymentId);
 
-				break;
-			}
-
-			// Check if we've exceeded max wait time
-			if (Date.now() - startWaitTime > BRANCH_LOCK_MAX_WAIT_MS) {
-				logger.error("Timed out waiting for build lock", {
-					buildLockKey,
-					branch: deployment.branch,
-					projectId: deployment.project.id,
-					waitTime: Date.now() - startWaitTime,
-				});
-
+		// Clear the shared project build directory now that the lock is held.
+		// Doing this here (rather than inside buildProject) ensures no other
+		// branch build can be using the directory at the same time.
+		if (deployment.clearCache) {
+			const buildDir = process.env.BUILD_DIR ?? "/tmp/build";
+			const isDynamic =
+				deployment.project.kind === ProjectKind.DYNAMIC ||
+				(deployment.project.kind as string) === "dynamic";
+			const dirName = `ploy-${isDynamic ? "dynamic" : "static"}-${deployment.project.id}`;
+			const tempDir = join(buildDir, dirName);
+			try {
+				await rm(tempDir, { recursive: true, force: true });
+				logger.info("Cleared build cache directory", { tempDir });
 				addLogEntry(
 					deploymentId,
-					BuildLogLevel.ERROR,
-					"Deployment timed out waiting for previous deployment on the same branch to complete. Please try again.",
+					BuildLogLevel.INFO,
+					"Build cache cleared. Starting fresh build...",
 				);
-
-				await db
-					.update(tables.deployment)
-					.set({
-						status: DeploymentStatus.FAILURE,
-						errorMessage:
-							"Deployment timed out waiting for previous deployment on the same branch to complete",
-						completedAt: new Date(),
-					})
-					.where(
-						and(
-							eq(tables.deployment.id, deploymentId),
-							inArray(tables.deployment.status, [
-								DeploymentStatus.PENDING,
-								DeploymentStatus.SYNCING,
-								DeploymentStatus.BUILDING,
-								DeploymentStatus.UPLOADING,
-							]),
-						),
-					);
-
-				return;
+			} catch (clearError) {
+				logger.warn(
+					"Failed to clear build cache directory",
+					clearError instanceof Error
+						? clearError
+						: new Error(String(clearError)),
+				);
 			}
-
-			// Wait before retrying with exponential backoff
-			logger.info("Build lock not available, waiting...", {
-				buildLockKey,
-				branch: deployment.branch,
-				projectId: deployment.project.id,
-				waitTime: Date.now() - startWaitTime,
-				retryDelay,
-			});
-			await new Promise<void>((resolve) => {
-				setTimeout(() => {
-					resolve();
-				}, retryDelay);
-			});
-
-			// Exponential backoff: double the delay, but cap at max
-			retryDelay = Math.min(retryDelay * 2, BRANCH_LOCK_MAX_RETRY_DELAY_MS);
 		}
 
 		// Get GitHub token for the user
@@ -2156,7 +2087,9 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		throw error;
 	} finally {
-		runningDeployments.delete(deploymentId);
+		if (lockOwner) {
+			runningDeployments.delete(deploymentId);
+		}
 
 		// Always release the build lock first if it was acquired
 		if (buildLockOwner && buildLockKey) {
@@ -2204,20 +2137,7 @@ export async function processPendingDeployments(
 
 		// Fetch pending deployments up to the number of available slots
 		const availableSlots = deploymentSemaphore.getAvailablePermits();
-		const deployments = await db.query.deployment.findMany({
-			where: {
-				status: { eq: DeploymentStatus.PENDING },
-			},
-			orderBy: (deployment, { asc }) => [asc(deployment.createdAt)],
-			limit: availableSlots,
-			with: {
-				project: {
-					with: {
-						repository: true,
-					},
-				},
-			},
-		});
+		const deployments = await findPendingDeployments(availableSlots);
 
 		if (deployments.length === 0) {
 			return;
