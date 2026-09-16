@@ -24,6 +24,10 @@
 			"types": "./dist/config.d.ts",
 			"import": "./dist/config.js",
 			"require": "./dist/config.js"
+		},
+		"./dev-cache": {
+			"types": "./dist/dev-cache.d.ts",
+			"import": "./dist/dev-cache.js"
 		}
 	},
 	"module": "./dist/index.js",

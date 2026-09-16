@@ -140,6 +140,8 @@ export interface PloyDevConfig {
 	bindings?: {
 		/** Map of binding name to database ID */
 		db?: Record<string, string>;
+		/** Map of binding name to cache resource name */
+		cache?: Record<string, string>;
 		/** Map of binding name to state store ID */
 		state?: Record<string, string>;
 		/** Map of binding name to queue name */

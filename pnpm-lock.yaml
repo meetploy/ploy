@@ -1787,6 +1787,9 @@ importers:
       '@hono/node-server':
         specifier: ^1.13.0
         version: 1.19.0(hono@4.9.7)
+      '@meetploy/nextjs':
+        specifier: workspace:*
+        version: link:../nextjs
       '@meetploy/sandbox-core':
         specifier: workspace:*
         version: link:../sandbox-core
