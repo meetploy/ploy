@@ -4,6 +4,9 @@ export { Badge, badgeVariants, Tag } from "./components/ui/badge";
 export { Time } from "./components/time";
 export type { TimeProps } from "./components/time";
 
+export { Duration, formatDurationShort } from "./components/duration";
+export type { DurationProps } from "./components/duration";
+
 export { Button, buttonVariants, TabButton } from "./components/ui/button";
 
 export { Input } from "./components/ui/input";

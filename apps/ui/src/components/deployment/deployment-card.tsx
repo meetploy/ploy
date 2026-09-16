@@ -18,9 +18,16 @@ import Link from "next/link";
 
 import { GitHubReconnectActions } from "@/components/github/github-reconnect";
 import { useAppConfig } from "@/lib/config";
+import { isDeploymentInProgress } from "@/lib/status-utils";
 
 import { isGitHubAuthError } from "@meetploy/shared";
-import { Button, GlassContainer, Tag, Time } from "@meetploy/storybook";
+import {
+	Button,
+	Duration,
+	GlassContainer,
+	Tag,
+	Time,
+} from "@meetploy/storybook";
 
 type StatusType =
 	| "pending"
@@ -101,6 +108,7 @@ interface Deployment {
 	errorMessage?: string | null;
 	prNumber?: number | null;
 	createdAt: string;
+	completedAt?: string | null;
 	project?: {
 		name?: string;
 		deploymentUrl?: string | null;
@@ -149,6 +157,8 @@ export function DeploymentCard({
 
 	const effectiveDeploymentUrl =
 		deploymentUrl ?? deployment.project?.deploymentUrl;
+
+	const isInProgress = isDeploymentInProgress(deployment.status);
 
 	return (
 		<GlassContainer
@@ -277,10 +287,19 @@ export function DeploymentCard({
 
 				{/* Right Content: Actions & Time */}
 				<div className="flex flex-row md:flex-col items-center md:items-end justify-between md:justify-start gap-4 md:gap-2 shrink-0">
-					<Time
-						timestamp={deployment.createdAt}
-						className="text-xs text-muted-foreground whitespace-nowrap order-2 md:order-1"
-					/>
+					<div className="flex items-center gap-2 text-xs text-muted-foreground whitespace-nowrap order-2 md:order-1">
+						<Time timestamp={deployment.createdAt} />
+						{(deployment.completedAt || isInProgress) && (
+							<span className="flex items-center gap-1">
+								<Clock className="h-3 w-3" />
+								<Duration
+									start={deployment.createdAt}
+									end={deployment.completedAt}
+									live={isInProgress}
+								/>
+							</span>
+						)}
+					</div>
 
 					<div className="flex items-center gap-2 order-1 md:order-2">
 						<Button
