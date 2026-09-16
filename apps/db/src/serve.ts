@@ -302,6 +302,21 @@ function getBasicQueryPlan(
 	}
 }
 
+// D1 reports the affected-row count under `changes` as well as `rows_written`,
+// and also returns `last_row_id`/`changed_db`. Keep all of them populated,
+// including on the empty results returned for `exec` and for failures, so a
+// worker sees the same result shape on Ploy as it does on D1.
+function emptyMeta(duration = 0): DbResult["meta"] {
+	return {
+		duration,
+		rows_read: 0,
+		rows_written: 0,
+		changes: 0,
+		last_row_id: 0,
+		changed_db: false,
+	};
+}
+
 function executeBasicPreparedQuery(
 	sqliteDb: Database.Database,
 	query: string,
@@ -314,6 +329,7 @@ function executeBasicPreparedQuery(
 	let result: unknown[];
 	let rowsRead = 0;
 	let rowsWritten = 0;
+	let lastRowId = 0;
 
 	const trimmedQuery = query.trim().toUpperCase();
 	if (
@@ -326,6 +342,7 @@ function executeBasicPreparedQuery(
 	} else {
 		const info = stmt.run(...(params ?? []));
 		rowsWritten = info.changes;
+		lastRowId = Number(info.lastInsertRowid);
 		result = [];
 	}
 
@@ -336,6 +353,9 @@ function executeBasicPreparedQuery(
 			duration: performance.now() - startTime,
 			rows_read: rowsRead,
 			rows_written: rowsWritten,
+			changes: rowsWritten,
+			last_row_id: lastRowId,
+			changed_db: rowsWritten > 0,
 		},
 	};
 
@@ -524,7 +544,7 @@ async function handleDbRequest(
 							results.push({
 								results: [],
 								success: false,
-								meta: { duration: 0, rows_read: 0, rows_written: 0 },
+								meta: emptyMeta(),
 								error: formatErrorChain(error),
 							});
 							break;
@@ -543,11 +563,7 @@ async function handleDbRequest(
 					return c.json({
 						results: [],
 						success: true,
-						meta: {
-							duration: performance.now() - startTime,
-							rows_read: 0,
-							rows_written: 0,
-						},
+						meta: emptyMeta(performance.now() - startTime),
 					});
 				}
 
@@ -659,7 +675,7 @@ async function handleDbRequest(
 						results.push({
 							results: [],
 							success: false,
-							meta: { duration: 0, rows_read: 0, rows_written: 0 },
+							meta: emptyMeta(),
 							error: formatErrorChain(error),
 						});
 						break;
@@ -686,11 +702,7 @@ async function handleDbRequest(
 				return c.json({
 					results: [],
 					success: true,
-					meta: {
-						duration,
-						rows_read: 0,
-						rows_written: 0,
-					},
+					meta: emptyMeta(duration),
 				});
 			}
 
@@ -777,7 +789,7 @@ async function handleDbRequest(
 			{
 				results: [],
 				success: false,
-				meta: { duration: 0, rows_read: 0, rows_written: 0 },
+				meta: emptyMeta(),
 				error: message,
 			},
 			isUserError ? 400 : 500,

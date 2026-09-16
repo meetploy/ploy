@@ -109,7 +109,8 @@ const result = await env.DB.prepare("INSERT INTO users (name) VALUES (?)")
 	.bind("Bob")
 	.run();
 
-console.log(result.meta.rows_written); // 1
+console.log(result.meta.changes); // 1
+console.log(result.meta.last_row_id); // 1
 ```
 
 ### exec() - Run Raw SQL
@@ -134,6 +135,46 @@ const user = await session
 	.bind(1)
 	.first<User>();
 ```
+
+## Result Metadata
+
+Every query resolves to a result object with a `meta` field describing what the
+statement did:
+
+```typescript
+const result = await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?")
+	.bind("Bob", 1)
+	.run();
+
+result.meta;
+// {
+//   duration: 0.42,     // milliseconds spent executing the statement
+//   rows_read: 0,       // rows the statement read
+//   rows_written: 1,    // rows the statement wrote
+//   changes: 1,         // rows the statement affected
+//   last_row_id: 1,     // rowid of the last inserted row, 0 if none
+//   changed_db: true    // whether the statement modified the database
+// }
+```
+
+Use `changes` when you need the number of rows an `INSERT`, `UPDATE`, or
+`DELETE` affected — for example to confirm that a conditional update actually
+matched a row:
+
+```typescript
+const { meta } = await env.DB.prepare(
+	"UPDATE credits SET claimed = 1 WHERE id = ? AND claimed = 0",
+)
+	.bind(grantId)
+	.run();
+
+if (meta.changes === 0) {
+	// Already claimed by another request — do not grant it twice.
+}
+```
+
+`rows_read` and `rows_written` are usage counters that drive billing, so treat
+them as metering data rather than as an affected-row count.
 
 ## TypeScript Support
 

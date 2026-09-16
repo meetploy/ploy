@@ -30,11 +30,20 @@ const DATABASE_ID = "limits-e2e";
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
 const serveEntry = join(import.meta.dirname, "serve.ts");
 
+interface DbResultMeta {
+	duration: number;
+	rows_read: number;
+	rows_written: number;
+	changes: number;
+	last_row_id: number;
+	changed_db: boolean;
+}
+
 interface DbResponse {
 	success?: boolean;
 	error?: string;
 	results?: unknown[];
-	meta?: { rows_read: number; rows_written: number };
+	meta?: DbResultMeta;
 }
 
 const processes: ChildProcess[] = [];
@@ -471,6 +480,82 @@ describe("db service statement limits", () => {
 			expect(rejected.body.error).toMatch(
 				/Batch of 101 statements exceeds DB_MAX_BATCH_STATEMENTS \(100\)/,
 			);
+		});
+	});
+
+	// D1 returns the affected-row count under `changes` as well as
+	// `rows_written`, plus `last_row_id` and `changed_db`. Workers written
+	// against D1 read whichever of those they were taught to, so the service
+	// has to populate all of them or a ported worker silently sees `undefined`
+	// and treats a successful write as zero rows.
+	describe("result metadata (Cloudflare D1 parity)", () => {
+		test("reports a write under both changes and rows_written", async () => {
+			const { status, body } = await post(DEFAULT_URL, {
+				method: "prepare",
+				query: "INSERT INTO items (value) VALUES (?)",
+				params: ["meta-single"],
+			});
+
+			expect(status).toBe(200);
+			expect(body.meta?.rows_written).toBe(1);
+			expect(body.meta?.changes).toBe(1);
+			expect(body.meta?.changed_db).toBe(true);
+			expect(body.meta?.last_row_id).toBeGreaterThan(0);
+		});
+
+		test("reports zero changes for a read", async () => {
+			const { status, body } = await post(DEFAULT_URL, {
+				method: "prepare",
+				query: "SELECT value FROM items LIMIT 1",
+			});
+
+			expect(status).toBe(200);
+			expect(body.meta?.changes).toBe(0);
+			expect(body.meta?.rows_written).toBe(0);
+			expect(body.meta?.changed_db).toBe(false);
+		});
+
+		test("reports changes per statement in a batch", async () => {
+			const response = await fetch(DEFAULT_URL, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					databaseId: DATABASE_ID,
+					method: "batch",
+					statements: [
+						{
+							query: "INSERT INTO items (value) VALUES (?)",
+							params: ["meta-batch"],
+						},
+						{ query: "SELECT value FROM items LIMIT 1" },
+					],
+				}),
+			});
+			const results = (await response.json()) as DbResponse[];
+
+			expect(response.status).toBe(200);
+			expect(results[0]?.meta?.changes).toBe(1);
+			expect(results[0]?.meta?.changed_db).toBe(true);
+			expect(results[1]?.meta?.changes).toBe(0);
+			expect(results[1]?.meta?.changed_db).toBe(false);
+		});
+
+		test("keeps the full meta shape on exec and on errors", async () => {
+			const exec = await post(DEFAULT_URL, {
+				method: "exec",
+				query: "CREATE TABLE IF NOT EXISTS meta_probe (id INTEGER PRIMARY KEY)",
+			});
+			expect(exec.status).toBe(200);
+			expect(exec.body.meta?.changes).toBe(0);
+			expect(exec.body.meta?.changed_db).toBe(false);
+
+			const failed = await post(DEFAULT_URL, {
+				method: "prepare",
+				query: "SELECT * FROM definitely_missing_table",
+			});
+			expect(failed.status).toBe(500);
+			expect(failed.body.meta?.changes).toBe(0);
+			expect(failed.body.meta?.changed_db).toBe(false);
 		});
 	});
 });

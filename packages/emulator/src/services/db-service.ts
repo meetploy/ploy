@@ -30,9 +30,9 @@ export interface DBResult<T = unknown> {
 		duration: number;
 		rows_read: number;
 		rows_written: number;
-		changes?: number;
-		last_row_id?: number;
-		changed_db?: boolean;
+		changes: number;
+		last_row_id: number;
+		changed_db: boolean;
 		size_after?: number;
 		served_by?: string;
 	};

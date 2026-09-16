@@ -38,6 +38,9 @@ interface DBResult {
     duration: number;
     rows_read: number;
     rows_written: number;
+    changes: number;
+    last_row_id: number;
+    changed_db: boolean;
   };
 }
 
