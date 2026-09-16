@@ -132,10 +132,8 @@ async function processTimerEntry(
  */
 export async function claimDueTimerEntries(limit = 50): Promise<string[]> {
 	const claimed = await db.execute(sql`
-		update timer_entry
-		set claimed_at = now()
-		where id in (
-			select id from timer_entry
+		with due_entries as materialized (
+			select id, timer_id from timer_entry
 			where status = ${TimerEntryStatus.PENDING}
 				and scheduled_time <= now()
 				and (claimed_at is null or claimed_at < now() - make_interval(secs => ${TIMER_CLAIM_LEASE_SECONDS}))
@@ -143,7 +141,12 @@ export async function claimDueTimerEntries(limit = 50): Promise<string[]> {
 			for update skip locked
 			limit ${limit}
 		)
-		returning id
+		update timer_entry
+		set claimed_at = now()
+		from due_entries
+		where timer_entry.id = due_entries.id
+			and timer_entry.timer_id = due_entries.timer_id
+		returning timer_entry.id
 	`);
 
 	return (claimed.rows as unknown as { id: string }[]).map((row) => row.id);
