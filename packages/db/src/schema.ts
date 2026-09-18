@@ -300,19 +300,27 @@ export const lock = pgTable("lock", {
 	owner: text(),
 });
 
-export const user = pgTable("user", {
-	id: cText().primaryKey().$defaultFn(shortid),
-	createdAt: timestamp().notNull().defaultNow(),
-	updatedAt: timestamp()
-		.notNull()
-		.defaultNow()
-		.$onUpdate(() => new Date()),
-	name: text(),
-	email: text().notNull().unique(),
-	emailVerified: boolean().notNull().default(false),
-	image: text(),
-	onboardingCompleted: boolean().notNull().default(false),
-});
+export const user = pgTable(
+	"user",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text(),
+		email: text().notNull().unique(),
+		emailVerified: boolean().notNull().default(false),
+		image: text(),
+		onboardingCompleted: boolean().notNull().default(false),
+	},
+	(table) => [
+		uniqueIndex("user_email_canonical_unique").on(
+			sql`lower(btrim(${table.email}))`,
+		),
+	],
+);
 
 export const session = pgTable(
 	"session",

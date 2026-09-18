@@ -36,7 +36,7 @@ export function AccountClient() {
 
 	const handleUpdateUser = async () => {
 		try {
-			await updateUserMutation.mutateAsync({
+			const result = await updateUserMutation.mutateAsync({
 				body: {
 					name: name || undefined,
 					email: email || undefined,
@@ -45,7 +45,7 @@ export function AccountClient() {
 
 			toast({
 				title: "Success",
-				description: "Your account information has been updated.",
+				description: result.message,
 			});
 		} catch (error) {
 			toast({

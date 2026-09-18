@@ -6,12 +6,20 @@ development and talks to the API's `/admin/*` endpoints.
 ## Access
 
 Admins are configured out of band so admin rights cannot be granted through the
-product itself. Set `ADMIN_EMAILS` on the **API** to a comma-separated list of
-emails:
+product itself. Set `ADMIN_USER_IDS` on the **API** to a comma-separated list of
+user IDs (case-sensitive):
 
 ```
-ADMIN_EMAILS=you@example.com,ops@example.com
+ADMIN_USER_IDS=<trusted-user-id>,<another-trusted-user-id>
 ```
+
+Use IDs from trusted account records, after independently confirming their owners.
+The legacy `ADMIN_EMAILS` setting is ignored; there is no automatic email-to-ID
+conversion. An empty list denies all instance-admin access.
+
+The email uniqueness migration rejects existing accounts whose addresses differ
+only by case or surrounding spaces. Resolve such collisions after verifying
+ownership before applying the migration; do not automatically merge accounts.
 
 Every `/admin/*` endpoint checks that list server-side; the dashboard only
 mirrors the check so non-admins get redirected instead of an empty shell.
