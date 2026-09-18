@@ -112,6 +112,8 @@ describe("timer entry claim", () => {
 		const claimed = await claimDueTimerEntries(1);
 
 		expect(claimed).toEqual(["older"]);
+		expect(await claimDueTimerEntries(1)).toEqual(["newer"]);
+		expect(await claimDueTimerEntries(1)).toEqual([]);
 	});
 
 	test("two concurrent pollers never claim the same entry", async () => {
@@ -123,5 +125,21 @@ describe("timer entry claim", () => {
 		]);
 
 		expect([...first, ...second]).toEqual(["contended"]);
+	});
+
+	test("concurrent pollers respect their batch limits", async () => {
+		await seedEntry("oldest", { secondsFromNow: -300 });
+		await seedEntry("middle", { secondsFromNow: -200 });
+		await seedEntry("newest", { secondsFromNow: -100 });
+
+		const [first, second] = await Promise.all([
+			claimDueTimerEntries(1),
+			claimDueTimerEntries(1),
+		]);
+
+		expect(first).toHaveLength(1);
+		expect(second).toHaveLength(1);
+		expect([...first, ...second].sort()).toEqual(["middle", "oldest"]);
+		expect(await claimDueTimerEntries(1)).toEqual(["newest"]);
 	});
 });
