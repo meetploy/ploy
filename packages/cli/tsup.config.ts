@@ -25,6 +25,7 @@ export default defineConfig({
 	// Bundle specific @meetploy/* workspace packages that are actually needed
 	noExternal: [
 		"@meetploy/emulator",
+		"@meetploy/nextjs/dev-cache",
 		"@meetploy/tools",
 		"@meetploy/tools/cli",
 		"@meetploy/shared",

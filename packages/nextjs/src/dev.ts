@@ -5,6 +5,7 @@
  * clients that proxy to the local Ploy API for development with `next dev`.
  */
 
+import { createDevCache } from "./dev-cache.js";
 import { registerHandlers } from "./handler.js";
 
 import type { PloyContext, PloyDevConfig, PloyEnv } from "./types.js";
@@ -1042,12 +1043,14 @@ async function parseBindingsFromConfig(
 		// Parse all binding sections
 		const dbBindings = parseYamlSection(content, "db");
 		const stateBindings = parseYamlSection(content, "state");
+		const cacheBindings = parseYamlSection(content, "cache");
 		const queueBindings = parseYamlSection(content, "queue");
 		const workflowBindings = parseYamlSection(content, "workflow");
 
 		return {
 			db: dbBindings,
 			state: stateBindings,
+			cache: cacheBindings,
 			queue: queueBindings,
 			workflow: workflowBindings,
 			auth: hasAuth,
@@ -1059,11 +1062,11 @@ async function parseBindingsFromConfig(
 			"code" in error &&
 			(error as NodeJS.ErrnoException).code === "ENOENT"
 		) {
-			return { db: {}, state: {}, queue: {}, workflow: {} };
+			return { db: {}, state: {}, cache: {}, queue: {}, workflow: {} };
 		}
 		// eslint-disable-next-line no-console
 		console.warn("[Ploy] Failed to parse ploy.yaml:", error);
-		return { db: {}, state: {}, queue: {}, workflow: {} };
+		return { db: {}, state: {}, cache: {}, queue: {}, workflow: {} };
 	}
 }
 
@@ -1121,6 +1124,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	let bindings: {
 		db?: Record<string, string>;
 		state?: Record<string, string>;
+		cache?: Record<string, string>;
 		queue?: Record<string, string>;
 		workflow?: Record<string, string>;
 		auth?: boolean;
@@ -1152,6 +1156,12 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	if (bindings.state) {
 		for (const [bindingName, stateName] of Object.entries(bindings.state)) {
 			env[bindingName] = createDevState(stateName, apiUrl);
+		}
+	}
+
+	if (bindings.cache) {
+		for (const [bindingName, cacheName] of Object.entries(bindings.cache)) {
+			env[bindingName] = createDevCache(cacheName, apiUrl);
 		}
 	}
 
