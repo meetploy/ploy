@@ -225,6 +225,12 @@ When running the emulator with `ploy dev`, cron triggers are automatically sched
 
 Cron execution history is visible in the dev dashboard.
 
+### Next.js projects
+
+A Next.js app receives triggers on its `/ploy-handler` route, which `initPloyForDev()` creates for you when it is missing. `ploy dev` then delivers each trigger to the `scheduled` handler exported from your handlers module (`app/ploy.ts` or `worker/index.ts`) — the same module the deployed app uses.
+
+See [Next.js cron triggers](/nextjs/cron) for the full setup.
+
 ## Next Steps
 
 - [Queues](/features/queues) - Process background jobs

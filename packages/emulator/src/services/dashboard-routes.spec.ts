@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { openDatabase, type SqliteDatabase } from "@/utils/sqlite-db.js";
 
@@ -245,5 +245,91 @@ describe("dashboard cache entries route", () => {
 		};
 		expect(body.entries).toHaveLength(2);
 		expect(body.hasMore).toBe(true);
+	});
+});
+
+const CRON_SCHEMA = `
+CREATE TABLE IF NOT EXISTS cron_executions (
+  id TEXT PRIMARY KEY,
+  cron_name TEXT NOT NULL,
+  cron_expression TEXT NOT NULL,
+  status TEXT DEFAULT 'running',
+  error TEXT,
+  duration_ms INTEGER,
+  triggered_at INTEGER NOT NULL,
+  completed_at INTEGER,
+  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+);
+`;
+
+describe("dashboard cron trigger route", () => {
+	let db: SqliteDatabase;
+
+	function buildApp(options: {
+		cronWorkerUrl?: string;
+		workerUrl?: string;
+	}): Hono {
+		const app = new Hono();
+		createDashboardRoutes(
+			app,
+			{
+				emulatorDb: db,
+				getDatabase: () => db,
+				close: () => {},
+			},
+			{ cron: { EVERY_MINUTE: "* * * * *" } },
+			options,
+		);
+		return app;
+	}
+
+	beforeEach(() => {
+		db = openDatabase(":memory:");
+		db.exec(CRON_SCHEMA);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		db.close();
+	});
+
+	test("dispatches to the cron worker URL of a Next.js dev server", async () => {
+		const requests: { url: string; headers: Record<string, string> }[] = [];
+		vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+			requests.push({
+				url,
+				headers: init.headers as Record<string, string>,
+			});
+			return Promise.resolve(new Response("ok"));
+		});
+
+		const app = buildApp({
+			cronWorkerUrl: "http://localhost:3000/ploy-handler",
+		});
+		const response = await app.request("/api/cron/EVERY_MINUTE/trigger", {
+			method: "POST",
+		});
+
+		expect(response.status).toBe(200);
+		expect(requests).toHaveLength(1);
+		expect(requests[0].url).toBe("http://localhost:3000/ploy-handler");
+		expect(requests[0].headers["X-Ploy-Cron-Name"]).toBe("EVERY_MINUTE");
+
+		const execution = db
+			.prepare("SELECT status FROM cron_executions")
+			.get() as { status: string };
+		expect(execution.status).toBe("completed");
+	});
+
+	test("reports that no dispatch target is configured", async () => {
+		const app = buildApp({});
+		const response = await app.request("/api/cron/EVERY_MINUTE/trigger", {
+			method: "POST",
+		});
+
+		expect(response.status).toBe(500);
+		expect(await response.json()).toEqual({
+			error: "Worker URL not configured; cannot trigger cron",
+		});
 	});
 });

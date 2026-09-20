@@ -16,11 +16,18 @@ export interface DashboardWorkspaceProject {
 	dir: string;
 	config: PloyConfig;
 	workerUrl?: string;
+	/**
+	 * Target for cron triggers when the project has no dispatchable worker
+	 * URL — a Next.js app receives them on its /ploy-handler route.
+	 */
+	cronWorkerUrl?: string;
 }
 
 export interface DashboardRoutesOptions {
 	workspace?: DashboardWorkspaceProject[];
 	workerUrl?: string;
+	/** Cron-only dispatch target, preferred over `workerUrl` for triggers. */
+	cronWorkerUrl?: string;
 	/** Shared sandbox manager, used to expose live sandbox insights. */
 	sandboxManager?: SandboxManager;
 }
@@ -160,11 +167,12 @@ export function createDashboardRoutes(
 			const project = workspace.find(
 				(p) => p.config.cron && bindingName in p.config.cron,
 			);
-			if (project?.workerUrl) {
-				return project.workerUrl;
+			const projectUrl = project?.cronWorkerUrl ?? project?.workerUrl;
+			if (projectUrl) {
+				return projectUrl;
 			}
 		}
-		return options.workerUrl ?? null;
+		return options.cronWorkerUrl ?? options.workerUrl ?? null;
 	}
 
 	// Helper to get the resource name (database ID) from a binding name

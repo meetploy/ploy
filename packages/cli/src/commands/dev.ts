@@ -18,6 +18,10 @@ import { parseIntStrict } from "@/lib/cli.js";
 import { setupNextJsAi } from "@/lib/next-ai.js";
 import { spawnNextDev } from "@/lib/next-dev.js";
 import {
+	ployHandlerRouteHint,
+	waitForPloyHandler,
+} from "@/lib/ploy-handler.js";
+import {
 	isCloudflareViteProject,
 	startCloudflareViteDev as startCloudflareViteDevHelper,
 } from "@/lib/vite-dev.js";
@@ -117,6 +121,11 @@ async function startNextJsDev(options: {
 	const nextPort = options.port ?? 3000;
 	const dashboardPort = options.dashboardPort ?? nextPort + 1000;
 
+	// Cron triggers are delivered to the Next.js dev server's Ploy handler
+	// route, which dispatches them to the project's `scheduled` handler —
+	// the local counterpart of the deployed handlers module.
+	const cronWorkerUrl = `http://localhost:${String(nextPort)}/ploy-handler`;
+
 	// Resolved before the dashboard starts: an unauthenticated CLI or an
 	// unresolvable project fails here, and failing before anything is listening
 	// keeps the process from hanging on an orphaned mock server.
@@ -131,6 +140,7 @@ async function startNextJsDev(options: {
 		configPath: options.config,
 		port: dashboardPort,
 		verbose: options.verbose,
+		cronWorkerUrl,
 	});
 
 	console.log(
@@ -146,6 +156,23 @@ async function startNextJsDev(options: {
 		dashboardUrl: `http://localhost:${dashboard.port}`,
 		env: aiEnv,
 	});
+
+	// Hold the first tick until the dev server answers, so a schedule that is
+	// due right away isn't recorded as a failed execution against a port
+	// nothing is listening on yet.
+	if (dashboard.hasCrons) {
+		void waitForPloyHandler(cronWorkerUrl).then((status) => {
+			if (status === "ready") {
+				dashboard.startCrons();
+				return;
+			}
+			console.warn(
+				status === "missing"
+					? `  ${ployHandlerRouteHint()}`
+					: "  Next.js dev server did not become reachable; cron triggers are not running",
+			);
+		});
+	}
 
 	// Handle process lifecycle
 	const cleanup = async () => {
