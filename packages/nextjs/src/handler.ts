@@ -243,13 +243,16 @@ async function handleCronTrigger(request: Request): Promise<Response> {
 		},
 	};
 
-	const { env, ctx: requestCtx } = getPloyContext();
-	const ctx: ExecutionContext = requestCtx ?? {
-		waitUntil: () => {},
-		passThroughOnException: () => {},
-	};
-
 	try {
+		// Inside the try: a missing dev context throws, and the scheduler
+		// should record that as a failed execution with a readable message
+		// rather than Next's HTML error page.
+		const { env, ctx: requestCtx } = getPloyContext();
+		const ctx: ExecutionContext = requestCtx ?? {
+			waitUntil: () => {},
+			passThroughOnException: () => {},
+		};
+
 		await handlers.scheduled(event, env, ctx);
 		return createResponse({ success: true, noRetry });
 	} catch (error) {

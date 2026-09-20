@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-const NEXT_PORT = 3011;
+const NEXT_PORT = 3015;
 const NEXT_URL = `http://localhost:${NEXT_PORT}`;
 // Dashboard port is NEXT_PORT + 1000
 const EMULATOR_API_URL = `http://localhost:${NEXT_PORT + 1000}`;
