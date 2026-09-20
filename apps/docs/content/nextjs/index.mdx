@@ -80,6 +80,33 @@ export async function GET() {
 }
 ```
 
+## Background Handlers
+
+Queue messages, workflow steps, and cron triggers are handled by a handlers module — `app/ploy.ts`, or `worker/index.ts` if you prefer keeping it out of the app directory:
+
+```typescript title="app/ploy.ts"
+export default {
+	async message(event, env, ctx) {
+		// Queue messages
+	},
+	async scheduled(event, env, ctx) {
+		// Cron triggers
+	},
+} satisfies Ploy;
+```
+
+In production, Ploy bundles that module alongside your app and routes deliveries to it. Locally, they arrive over HTTP instead, so the app needs a route that re-exports the handlers:
+
+```typescript title="app/ploy-handler/[[...path]]/route.ts"
+export { GET, POST } from "@meetploy/nextjs/handler";
+```
+
+<Callout type="info">
+	`initPloyForDev()` writes this route on first run when it is missing, so there
+	is normally nothing to add. The file is a one-line re-export and is safe to
+	commit.
+</Callout>
+
 ## Local Development
 
 Run your Next.js app with Ploy:
@@ -149,4 +176,5 @@ const { env } = getPloyContext();
 - [Database](/nextjs/database) - Add SQLite databases to your app
 - [Queues](/nextjs/queues) - Process background jobs
 - [Workflows](/nextjs/workflows) - Build durable multi-step processes
+- [Cron Triggers](/nextjs/cron) - Run scheduled jobs
 - [Environment Variables](/features/env-vars) - Configure your app with `process.env`

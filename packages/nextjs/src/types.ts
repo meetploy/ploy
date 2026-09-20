@@ -150,6 +150,12 @@ export interface PloyDevConfig {
 		workflow?: Record<string, string>;
 	};
 	/**
+	 * Create `app/ploy-handler/[[...path]]/route.ts` when it is missing.
+	 * The route receives queue, workflow, and cron deliveries in development.
+	 * @default true
+	 */
+	createHandlerRoute?: boolean;
+	/**
 	 * API URL for local development.
 	 * @default "http://localhost:4003"
 	 */

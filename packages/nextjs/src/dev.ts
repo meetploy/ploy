@@ -6,6 +6,7 @@
  */
 
 import { createDevCache } from "./dev-cache.js";
+import { ensurePloyHandlerRoute } from "./handler-route.js";
 import { registerHandlers } from "./handler.js";
 import { importPloyHandlers } from "./handlers-source.js";
 
@@ -58,6 +59,32 @@ interface DevHandlers {
 		env: unknown,
 		ctx: unknown,
 	) => void | Promise<void>;
+}
+
+/**
+ * Create the app's Ploy handler route when it is missing, so queue, workflow,
+ * and cron deliveries have somewhere to land.
+ */
+async function createHandlerRoute(): Promise<void> {
+	try {
+		const result = await ensurePloyHandlerRoute();
+		if (result.status === "created") {
+			// eslint-disable-next-line no-console
+			console.log(
+				`[Ploy] Created ${result.path ?? "the Ploy handler route"} for local queue, workflow, and cron delivery`,
+			);
+		} else if (result.status === "skipped") {
+			// eslint-disable-next-line no-console
+			console.warn(
+				"[Ploy] No app directory found. Queue, workflow, and cron deliveries need a route that re-exports GET and POST from @meetploy/nextjs/handler at /ploy-handler.",
+			);
+		}
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.warn(
+			`[Ploy] Could not create the Ploy handler route (${error instanceof Error ? error.message : String(error)}). Add app/ploy-handler/[[...path]]/route.ts re-exporting GET and POST from @meetploy/nextjs/handler.`,
+		);
+	}
 }
 
 /**
@@ -1227,6 +1254,13 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		bindings.cron && Object.keys(bindings.cron).length > 0;
 
 	if (hasQueueBindings || hasWorkflowBindings || hasCronTriggers) {
+		// Deliveries are dispatched over HTTP, so the app needs the handler
+		// route. Write it rather than making every project add the same
+		// one-line file by hand.
+		if (config?.createHandlerRoute !== false) {
+			await createHandlerRoute();
+		}
+
 		const handlers = await findAndImportHandlers();
 		if (handlers) {
 			// Register handlers for use by the /_ploy/handler route

@@ -227,13 +227,9 @@ Cron execution history is visible in the dev dashboard.
 
 ### Next.js projects
 
-A Next.js app receives triggers on its Ploy handler route, so add it once:
+A Next.js app receives triggers on its `/ploy-handler` route, which `initPloyForDev()` creates for you when it is missing. `ploy dev` then delivers each trigger to the `scheduled` handler exported from your handlers module (`app/ploy.ts` or `worker/index.ts`) — the same module the deployed app uses.
 
-```typescript title="app/ploy-handler/[[...path]]/route.ts"
-export { GET, POST } from "@meetploy/nextjs/handler";
-```
-
-`ploy dev` then delivers each trigger to the `scheduled` handler exported from your handlers module (`ploy.ts` or `worker/index.ts`) — the same module the deployed app uses. Without the route, `ploy dev` prints how to add it and leaves the schedules stopped.
+See [Next.js cron triggers](/nextjs/cron) for the full setup.
 
 ## Next Steps
 
