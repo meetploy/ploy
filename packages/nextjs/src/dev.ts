@@ -7,6 +7,7 @@
 
 import { createDevCache } from "./dev-cache.js";
 import { registerHandlers } from "./handler.js";
+import { importPloyHandlers } from "./handlers-source.js";
 
 import type { PloyContext, PloyDevConfig, PloyEnv } from "./types.js";
 import type {
@@ -37,19 +38,6 @@ let queueProcessorInterval: ReturnType<typeof setInterval> | null = null;
 // Store workflow handler URL for use by createDevWorkflow
 let workflowHandlerUrlGlobal: string | undefined;
 
-// Paths to search for ploy.ts handlers (same as builder)
-const PLOY_HANDLERS_PATHS = [
-	"ploy.ts",
-	"ploy.js",
-	"src/ploy.ts",
-	"src/ploy.js",
-	"app/ploy.ts",
-	"app/ploy.js",
-];
-
-/**
- * Find and import the user's ploy.ts handlers file.
- */
 interface WorkflowEntryDev {
 	handler: (context: {
 		input: unknown;
@@ -62,47 +50,28 @@ interface WorkflowEntryDev {
 	) => Promise<void>;
 }
 
-async function findAndImportHandlers(): Promise<{
+interface DevHandlers {
 	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
 	workflows?: Record<string, WorkflowEntryDev>;
-} | null> {
-	try {
-		const fs = await import("node:fs/promises");
-		const path = await import("node:path");
+	scheduled?: (
+		event: unknown,
+		env: unknown,
+		ctx: unknown,
+	) => void | Promise<void>;
+}
 
-		const cwd = process.cwd();
-
-		for (const handlerPath of PLOY_HANDLERS_PATHS) {
-			const fullPath = path.resolve(cwd, handlerPath);
-			try {
-				await fs.access(fullPath);
-				// File exists, try to import it
-				// Use file:// URL for cross-platform compatibility
-				const fileUrl = `file://${fullPath}`;
-				const module = (await import(fileUrl)) as Record<string, unknown>;
-				const handlers = (module.default ?? module) as {
-					message?: (
-						event: unknown,
-						env: unknown,
-						ctx: unknown,
-					) => Promise<void>;
-					workflows?: Record<string, WorkflowEntryDev>;
-				};
-
-				if (handlers.message ?? handlers.workflows) {
-					// eslint-disable-next-line no-console
-					console.log(`[Ploy] Loaded handlers from ${handlerPath}`);
-					return handlers;
-				}
-			} catch {
-				// File doesn't exist or import failed, continue searching
-			}
-		}
-
-		return null;
-	} catch {
+/**
+ * Find and import the user's Ploy handlers file.
+ */
+async function findAndImportHandlers(): Promise<DevHandlers | null> {
+	const loaded = await importPloyHandlers<DevHandlers>();
+	if (!loaded) {
 		return null;
 	}
+
+	// eslint-disable-next-line no-console
+	console.log(`[Ploy] Loaded handlers from ${loaded.path}`);
+	return loaded.handlers;
 }
 
 /**
@@ -1028,7 +997,9 @@ async function loadEnvVars(): Promise<Record<string, string>> {
  */
 async function parseBindingsFromConfig(
 	configPath: string,
-): Promise<PloyDevConfig["bindings"] & { auth?: boolean }> {
+): Promise<
+	PloyDevConfig["bindings"] & { auth?: boolean; cron?: Record<string, string> }
+> {
 	try {
 		// Dynamic imports to avoid bundling in production
 		const fs = await import("node:fs/promises");
@@ -1046,6 +1017,13 @@ async function parseBindingsFromConfig(
 		const cacheBindings = parseYamlSection(content, "cache");
 		const queueBindings = parseYamlSection(content, "queue");
 		const workflowBindings = parseYamlSection(content, "workflow");
+		// Cron expressions are quoted scalars ("*/10 * * * * *"), not names.
+		const cronBindings = Object.fromEntries(
+			Object.entries(parseYamlSection(content, "cron")).map(([name, expr]) => [
+				name,
+				unquote(expr),
+			]),
+		);
 
 		return {
 			db: dbBindings,
@@ -1053,6 +1031,7 @@ async function parseBindingsFromConfig(
 			cache: cacheBindings,
 			queue: queueBindings,
 			workflow: workflowBindings,
+			cron: cronBindings,
 			auth: hasAuth,
 		};
 	} catch (error) {
@@ -1062,11 +1041,18 @@ async function parseBindingsFromConfig(
 			"code" in error &&
 			(error as NodeJS.ErrnoException).code === "ENOENT"
 		) {
-			return { db: {}, state: {}, cache: {}, queue: {}, workflow: {} };
+			return {
+				db: {},
+				state: {},
+				cache: {},
+				queue: {},
+				workflow: {},
+				cron: {},
+			};
 		}
 		// eslint-disable-next-line no-console
 		console.warn("[Ploy] Failed to parse ploy.yaml:", error);
-		return { db: {}, state: {}, cache: {}, queue: {}, workflow: {} };
+		return { db: {}, state: {}, cache: {}, queue: {}, workflow: {}, cron: {} };
 	}
 }
 
@@ -1127,14 +1113,18 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		cache?: Record<string, string>;
 		queue?: Record<string, string>;
 		workflow?: Record<string, string>;
+		cron?: Record<string, string>;
 		auth?: boolean;
 	} = config?.bindings ?? {};
 	const parsedConfig = await parseBindingsFromConfig(configPath);
 	if (!config?.bindings) {
 		bindings = parsedConfig;
 	} else {
-		// Merge with parsed auth config
+		// Merge with parsed auth and cron config. Neither is a binding the
+		// caller can pass in: cron triggers are dispatched to the handlers
+		// module, not exposed on env.
 		bindings.auth = parsedConfig.auth;
+		bindings.cron = parsedConfig.cron;
 	}
 
 	// Build env object with mock bindings
@@ -1226,13 +1216,17 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	const handlerUrl =
 		config?.queueHandlerUrl ?? `http://localhost:${port}/ploy-handler`;
 
-	// Auto-import ploy.ts and register handlers
+	// Auto-import the handlers module and register its handlers
 	const hasQueueBindings =
 		bindings.queue && Object.keys(bindings.queue).length > 0;
 	const hasWorkflowBindings =
 		bindings.workflow && Object.keys(bindings.workflow).length > 0;
+	// Cron triggers are dispatched by `ploy dev` to the /ploy-handler route,
+	// which needs the handlers module registered here.
+	const hasCronTriggers =
+		bindings.cron && Object.keys(bindings.cron).length > 0;
 
-	if (hasQueueBindings || hasWorkflowBindings) {
+	if (hasQueueBindings || hasWorkflowBindings || hasCronTriggers) {
 		const handlers = await findAndImportHandlers();
 		if (handlers) {
 			// Register handlers for use by the /_ploy/handler route
