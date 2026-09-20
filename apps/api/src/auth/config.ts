@@ -463,6 +463,25 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 			passkey: tables.passkey,
 		},
 	}),
+	databaseHooks: {
+		user: {
+			create: {
+				before: async (user) => ({
+					data: { ...user, email: user.email.trim().toLowerCase() },
+				}),
+			},
+			update: {
+				before: async (user) => ({
+					data: {
+						...user,
+						...(user.email !== undefined
+							? { email: user.email.trim().toLowerCase() }
+							: {}),
+					},
+				}),
+			},
+		},
+	},
 	emailVerification: isHosted
 		? {
 				sendOnSignUp: true,

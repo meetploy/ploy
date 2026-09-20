@@ -124,7 +124,7 @@ routes.route("/orgs", dnsRecords);
 routes.route("/orgs", orgAnalyticsRoutes);
 routes.route("/vercel", vercel);
 routes.route("/agent", agent);
-// Everything under /admin is gated on ADMIN_EMAILS by `adminMiddleware`,
+// Everything under /admin is gated on ADMIN_USER_IDS by `adminMiddleware`,
 // which each of these routers applies to itself. Admin-only endpoints belong
 // here rather than behind a per-route check somewhere else in the tree.
 routes.route("/admin", adminStats);

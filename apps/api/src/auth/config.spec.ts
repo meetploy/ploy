@@ -97,6 +97,21 @@ describe("API auth hooks functionality", () => {
 		await db.delete(tables.inviteCode);
 	});
 
+	test("canonicalizes emails for auth adapter creates and updates", async () => {
+		const context = await apiAuth.$context;
+		const created = await context.internalAdapter.createUser({
+			name: "Canonical email test",
+			email: " Mixed-Case@Example.com ",
+			emailVerified: false,
+		});
+		expect(created.email).toBe("mixed-case@example.com");
+		const updated = await context.internalAdapter.updateUser(created.id, {
+			email: " Updated-Case@Example.com ",
+		});
+		expect(updated.email).toBe("updated-case@example.com");
+		expect(apiAuth.options.user?.changeEmail?.enabled).not.toBe(true);
+	});
+
 	test("should create default organization on signup", async () => {
 		// Simulate a signup by directly calling the API auth handler
 		const email = `test-${Date.now()}@example.com`;
