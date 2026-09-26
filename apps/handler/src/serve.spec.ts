@@ -971,6 +971,27 @@ describe("generateWrapperCode worker boundary", () => {
 });
 
 describe("trusted deployment resolution", () => {
+	it.each([
+		{ name: "missing deployment", deployment: null },
+		{ name: "incomplete deployment", deployment: { projectId: "project" } },
+	])("does not cache a $name response at the edge", async ({ deployment }) => {
+		const response = await serveModule.default.fetch(
+			new Request(
+				"https://missing-deployment.example/_next/static/app.css?dpl=old",
+			),
+			{
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({ deployment }),
+				},
+			} as never,
+			{},
+		);
+
+		expect(response.status).toBe(404);
+		expect(await response.text()).toBe("Deployment not found");
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
+	});
+
 	it("never serves a host fallback for an exact internal delivery", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
 		const internalFetch = vi

@@ -2275,7 +2275,10 @@ export default {
 		}
 
 		if (!deployment) {
-			return new Response("Deployment not found", { status: 404 });
+			return new Response("Deployment not found", {
+				status: 404,
+				headers: { "Cache-Control": "no-store" },
+			});
 		}
 
 		// A redirecting custom domain (e.g. www -> apex) serves nothing: answer
@@ -2299,7 +2302,10 @@ export default {
 			deployment;
 
 		if (!deploymentId || !projectKind) {
-			return new Response("Deployment not found", { status: 404 });
+			return new Response("Deployment not found", {
+				status: 404,
+				headers: { "Cache-Control": "no-store" },
+			});
 		}
 
 		const id = userWorkerId(projectId, deploymentId);
