@@ -9,14 +9,58 @@ jobs:
     if: ${{ github.actor == 'steebchen' || github.actor == 'smakosh' }}
 
     steps:
-      - name: Autofix
-        uses: steebchen/actions/autofix@v0.17.0
+      - name: Checkout
+        uses: actions/checkout@v5
         with:
           token: ${{ secrets.GH_TOKEN }}
-          format-command: |
-            changed_migrations=$(git diff --name-only origin/main HEAD -- 'packages/db/migrations/*.sql' | wc -l)
-            echo "Changed migrations: $changed_migrations"
-            if [ "$changed_migrations" -gt 1 ]; then
-              git restore --source=origin/main packages/db/migrations/
-            fi
-            pnpm migrations && pnpm build:core && pnpm install && pnpm generate && pnpm format
+          ref: ${{ github.event.pull_request.head.ref }}
+
+      - name: Fetch main branch
+        run: git fetch origin main
+
+      - name: Collect versions
+        run: |
+          echo "nodejs_version=$(grep '^nodejs ' .tool-versions | cut -d ' ' -f 2)" >> "$GITHUB_ENV"
+          echo "pnpm_version=$(grep '^pnpm ' .tool-versions | cut -d ' ' -f 2)" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.pnpm_version }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.nodejs_version }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Run format
+        run: |
+          changed_migrations=$(git diff --name-only origin/main HEAD -- 'packages/db/migrations/*.sql' | wc -l)
+          echo "Changed migrations: $changed_migrations"
+          if [ "$changed_migrations" -gt 1 ]; then
+            git restore --source=origin/main packages/db/migrations/
+          fi
+          pnpm migrations && pnpm build:core && pnpm install && pnpm generate && pnpm format
+
+      - name: Commit and push changes
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No changes to commit"
+            exit 0
+          fi
+
+          if [ "$(git log -1 --pretty=%s)" = "chore(autofix): apply diff" ]; then
+            echo "Detected repeated autofix changes"
+            exit 1
+          fi
+
+          git config --local user.email "contact@luca-steeb.com"
+          git config --local user.name "Luca Steeb (bot)"
+          git add .
+          git commit -m "chore(autofix): apply diff"
+          git pull --rebase origin "$BRANCH"
+          git push origin "$BRANCH"
