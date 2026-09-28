@@ -28,6 +28,12 @@ const VALID_OLD_ID = "skew-int-valid-old";
 const EXPIRED_ID = "skew-int-expired";
 const DISABLED_ID = "skew-int-disabled";
 const PENDING_ID = "skew-int-pending";
+const BUILDING_BRANCH_ID = "skew-int-building-branch";
+const SYNCING_ID = "skew-int-syncing";
+const BUILDING_ID = "skew-int-building";
+const UPLOADING_ID = "skew-int-uploading";
+const FAILED_ID = "skew-int-failed";
+const TRANSITION_ID = "skew-int-transition";
 const FEATURE_ID = "skew-int-feature";
 const SHA_ID = "skew-int-sha-dep";
 // A SHA/commit URL: host without the platform suffix, containing `--`.
@@ -52,7 +58,7 @@ function deploymentRow(overrides: {
 		commitSha: `${overrides.id}-sha`,
 		branch,
 		sanitizedBranch: branch,
-		url: `skew-int--${overrides.id}.ploy.localtest.me`,
+		url: `skew-int--${overrides.id}`,
 		status: DeploymentStatus.SUCCESS,
 		...overrides,
 	};
@@ -71,6 +77,7 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 	beforeAll(async () => {
 		// Bypass the resolver's SWR/target caches so every call reads fresh.
 		vi.stubEnv("E2E_TEST", "true");
+		vi.stubEnv("UI_URL", "http://localhost:3002");
 
 		await db
 			.insert(tables.organization)
@@ -118,6 +125,16 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 				deploymentRow({ id: EXPIRED_ID, createdAt: twentyFiveHoursAgo }),
 				deploymentRow({ id: DISABLED_ID, skewProtection: false }),
 				deploymentRow({ id: PENDING_ID, status: DeploymentStatus.PENDING }),
+				deploymentRow({
+					id: BUILDING_BRANCH_ID,
+					status: DeploymentStatus.PENDING,
+					sanitizedBranch: "building",
+				}),
+				deploymentRow({ id: SYNCING_ID, status: DeploymentStatus.SYNCING }),
+				deploymentRow({ id: BUILDING_ID, status: DeploymentStatus.BUILDING }),
+				deploymentRow({ id: UPLOADING_ID, status: DeploymentStatus.UPLOADING }),
+				deploymentRow({ id: FAILED_ID, status: DeploymentStatus.FAILURE }),
+				deploymentRow({ id: TRANSITION_ID, status: DeploymentStatus.PENDING }),
 				deploymentRow({ id: FEATURE_ID, sanitizedBranch: "feature" }),
 				// Resolved via its exact SHA/commit URL (immutable).
 				deploymentRow({ id: SHA_ID, createdAt: oneHourAgo, url: SHA_URL }),
@@ -219,5 +236,53 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { deploymentId: string };
 		expect(body.deploymentId).toBe(SHA_ID);
+	});
+
+	it.each([PENDING_ID, SYNCING_ID, BUILDING_ID, UPLOADING_ID])(
+		"returns a building page target for in-progress commit %s",
+		async (deploymentId) => {
+			const res = await resolveHost(
+				`skew-int--${deploymentId}.ploy.localtest.me`,
+			);
+			expect(res.status).toBe(200);
+			expect(await res.json()).toMatchObject({
+				projectId: PROJECT_ID,
+				organizationId: ORG_ID,
+				building: {
+					buildUrl: `http://localhost:3002/dashboard/${ORG_ID}/${PROJECT_ID}/deployments/${deploymentId}`,
+				},
+			});
+		},
+	);
+
+	it("returns a building page target for a branch with no successful deployment", async () => {
+		const res = await resolveHost(`${BASE_URL}---building.ploy.localtest.me`);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			building: {
+				buildUrl: `http://localhost:3002/dashboard/${ORG_ID}/${PROJECT_ID}/deployments/${BUILDING_BRANCH_ID}`,
+			},
+		});
+	});
+
+	it("resolves the commit normally once its build succeeds", async () => {
+		const host = `skew-int--${TRANSITION_ID}.ploy.localtest.me`;
+		expect(await (await resolveHost(host)).json()).toHaveProperty("building");
+		await db
+			.update(tables.deployment)
+			.set({ status: DeploymentStatus.SUCCESS })
+			.where(eq(tables.deployment.id, TRANSITION_ID));
+		const res = await resolveHost(host);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ deploymentId: TRANSITION_ID });
+	});
+
+	it("keeps failed and unknown commits on the 404 path", async () => {
+		expect(
+			(await resolveHost(`skew-int--${FAILED_ID}.ploy.localtest.me`)).status,
+		).toBe(404);
+		expect(
+			(await resolveHost("skew-int--unknown.ploy.localtest.me")).status,
+		).toBe(404);
 	});
 });

@@ -971,6 +971,64 @@ describe("generateWrapperCode worker boundary", () => {
 });
 
 describe("trusted deployment resolution", () => {
+	it("serves a refreshing build page for HTML navigation", async () => {
+		const response = await serveModule.default.fetch(
+			new Request("https://preview.example/path?mode=preview", {
+				headers: { Accept: "text/html" },
+			}),
+			{
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({
+						deployment: {
+							projectId: "project",
+							organizationId: "org",
+							building: {
+								buildUrl:
+									"https://ui.example/dashboard/org/project/deployments/deployment?tab=build&view=logs",
+							},
+						},
+					}),
+				},
+			} as never,
+			{},
+		);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toBe(
+			"text/html; charset=utf-8",
+		);
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
+		const body = await response.text();
+		expect(body).toContain('<meta http-equiv="refresh" content="5">');
+		expect(body).toContain("Deployment is building");
+		expect(body).toContain("This page will update once the build completes.");
+		expect(body).toContain(
+			'href="https://ui.example/dashboard/org/project/deployments/deployment?tab=build&amp;view=logs"',
+		);
+	});
+
+	it("does not serve the build page to non-HTML requests", async () => {
+		const response = await serveModule.default.fetch(
+			new Request("https://preview.example/api/data", {
+				headers: { Accept: "application/json" },
+			}),
+			{
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({
+						deployment: {
+							projectId: "project",
+							organizationId: "org",
+							building: { buildUrl: "https://ui.example/build" },
+						},
+					}),
+				},
+			} as never,
+			{},
+		);
+
+		expect(response.status).toBe(404);
+	});
+
 	it.each([
 		{ name: "missing deployment", deployment: null },
 		{ name: "incomplete deployment", deployment: { projectId: "project" } },
