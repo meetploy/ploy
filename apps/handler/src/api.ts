@@ -60,6 +60,7 @@ export interface ResolvedDeployment {
 	deploymentId?: string;
 	projectKind?: "static" | "dynamic";
 	organizationId: string;
+	building?: { buildUrl: string };
 	redirect?: RedirectInstruction;
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];

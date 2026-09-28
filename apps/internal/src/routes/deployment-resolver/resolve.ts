@@ -58,6 +58,7 @@ const resolveDeploymentRoute = createRoute({
 						deploymentId: z.string().optional(),
 						projectKind: z.enum(["static", "dynamic"]).optional(),
 						organizationId: z.string(),
+						building: z.object({ buildUrl: z.string().url() }).optional(),
 						// When set, the caller must respond with this redirect and
 						// serve nothing. `url` is an absolute base; the caller appends
 						// the request path and query.
@@ -165,6 +166,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		deploymentId: result.deploymentId,
 		projectKind: result.projectKind,
 		organizationId: result.organizationId,
+		building: result.building,
 		redirect: result.redirect,
 		environmentVariables: result.environmentVariables,
 		databaseBindings: result.databaseBindings,

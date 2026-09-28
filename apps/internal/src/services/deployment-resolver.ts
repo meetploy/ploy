@@ -12,6 +12,7 @@ import {
 import { logger } from "@meetploy/logger";
 import {
 	constructPloyUrls,
+	getUiUrl,
 	MemorySWRCache,
 	REDIRECT_STATUS_CODE,
 	substituteEnvVars,
@@ -77,6 +78,7 @@ interface ResolvedResult {
 	projectId: string;
 	// Absent when the host redirects rather than serving a deployment.
 	deploymentId?: string;
+	building?: { buildUrl: string };
 	projectKind?: "static" | "dynamic";
 	organizationId: string;
 	redirect?: RedirectInstruction;
@@ -126,12 +128,59 @@ interface RedirectTarget {
 	logContext: Record<string, unknown>;
 }
 
-type ResolvedTargetOrRedirect = ResolvedTarget | RedirectTarget;
+interface BuildingTarget {
+	building: true;
+	deploymentId: string;
+	projectId: string;
+	organizationId: string;
+}
+
+type ResolvedTargetOrRedirect =
+	| ResolvedTarget
+	| RedirectTarget
+	| BuildingTarget;
 
 function isRedirectTarget(
 	target: ResolvedTargetOrRedirect,
 ): target is RedirectTarget {
 	return "redirect" in target;
+}
+
+function isBuildingTarget(
+	target: ResolvedTargetOrRedirect,
+): target is BuildingTarget {
+	return "building" in target;
+}
+
+function isBuildingStatus(status: DeploymentStatus): boolean {
+	return (
+		status === DeploymentStatus.PENDING ||
+		status === DeploymentStatus.SYNCING ||
+		status === DeploymentStatus.BUILDING ||
+		status === DeploymentStatus.UPLOADING
+	);
+}
+
+function buildBuildingTarget(
+	deployment: { id: string },
+	project: { id: string; organizationId: string },
+): BuildingTarget {
+	return {
+		building: true,
+		deploymentId: deployment.id,
+		projectId: project.id,
+		organizationId: project.organizationId,
+	};
+}
+
+function buildBuildingResult(target: BuildingTarget): ResolvedResult {
+	return {
+		projectId: target.projectId,
+		organizationId: target.organizationId,
+		building: {
+			buildUrl: `${getUiUrl()}/dashboard/${encodeURIComponent(target.organizationId)}/${encodeURIComponent(target.projectId)}/deployments/${encodeURIComponent(target.deploymentId)}`,
+		},
+	};
 }
 
 function getResolverCacheSeconds() {
@@ -489,7 +538,9 @@ export async function resolveRuntimeDeployment(
 		: undefined;
 	if (
 		sourceTarget &&
-		(isRedirectTarget(sourceTarget) || sourceTarget.project.id !== projectId)
+		(isRedirectTarget(sourceTarget) ||
+			isBuildingTarget(sourceTarget) ||
+			sourceTarget.project.id !== projectId)
 	) {
 		throw new HTTPException(404, {
 			message: "Runtime deployment host not found",
@@ -836,6 +887,17 @@ async function resolveDeploymentTargetUncached(
 		});
 
 		if (!deployment) {
+			const latest = await db.query.deployment.findFirst({
+				where: {
+					projectId: { eq: project.id },
+					sanitizedBranch: { eq: sanitizedBranchFromUrl },
+				},
+				orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+				columns: { id: true, status: true },
+			});
+			if (latest && isBuildingStatus(latest.status)) {
+				return buildBuildingTarget(latest, project);
+			}
 			throw new HTTPException(404, {
 				message: "Deployment not found",
 			});
@@ -850,10 +912,17 @@ async function resolveDeploymentTargetUncached(
 			logContext: { via: "branch URL" },
 		};
 	} else if (url.includes("--")) {
-		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
-		const deployment = await db.query.deployment.findFirst({
-			where: { url: { eq: url }, status: { eq: DeploymentStatus.SUCCESS } },
-		});
+		// SHA-based lookup: baseurl--sha. Retries can share a URL, so keep
+		// serving a successful build when one already exists.
+		const deployment =
+			(await db.query.deployment.findFirst({
+				where: { url: { eq: url }, status: { eq: DeploymentStatus.SUCCESS } },
+				orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+			})) ??
+			(await db.query.deployment.findFirst({
+				where: { url: { eq: url } },
+				orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+			}));
 
 		if (!deployment) {
 			throw new HTTPException(404, {
@@ -868,6 +937,15 @@ async function resolveDeploymentTargetUncached(
 		if (!project) {
 			throw new HTTPException(404, {
 				message: "Project not found",
+			});
+		}
+
+		if (isBuildingStatus(deployment.status)) {
+			return buildBuildingTarget(deployment, project);
+		}
+		if (deployment.status !== DeploymentStatus.SUCCESS) {
+			throw new HTTPException(404, {
+				message: "Deployment not found",
 			});
 		}
 
@@ -1062,6 +1140,9 @@ export async function resolveDeployment(
 		if (isRedirectTarget(resolved)) {
 			return buildRedirectResult(resolved);
 		}
+		if (isBuildingTarget(resolved)) {
+			return buildBuildingResult(resolved);
+		}
 		const target = await applySkewPin(resolved, pin);
 		return await resolveProjectBindings(target.project, target.deploymentId, {
 			customDomainId: target.customDomainId,
@@ -1082,6 +1163,9 @@ export async function resolveDeployment(
 	// binding cache applies.
 	if (isRedirectTarget(resolved)) {
 		return buildRedirectResult(resolved);
+	}
+	if (isBuildingTarget(resolved)) {
+		return buildBuildingResult(resolved);
 	}
 
 	// Apply the pin after the (host-keyed) target cache so pinned and unpinned
