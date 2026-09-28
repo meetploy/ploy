@@ -1334,7 +1334,7 @@ function createBuildingPageResponse(
 		a { display: inline-flex; align-items: center; gap: 22px; padding: 16px 26px; border: 1px solid #333; border-radius: 999px; color: inherit; font-size: 20px; text-decoration: none; }
 		a:hover, a:focus-visible { border-color: #888; }
 		.dot { width: 14px; height: 14px; border-radius: 50%; background: #f5a623; }
-		.external { color: #999; font-size: 22px; }
+		.external { width: 20px; height: 20px; color: #999; flex-shrink: 0; }
 		footer { position: fixed; bottom: 24px; width: 100%; padding: 0 16px; color: #999; font-size: 18px; }
 		@keyframes spin { to { transform: rotate(360deg); } }
 		@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
@@ -1344,7 +1344,7 @@ function createBuildingPageResponse(
 	<main>
 		<span class="spinner" role="status" aria-label="Building"></span>
 		<h1>Deployment is building</h1>
-		<a href="${safeBuildUrl}" target="_blank" rel="noopener noreferrer"><span class="dot" aria-hidden="true"></span>View Build <span class="external" aria-hidden="true">↗</span></a>
+		<a href="${safeBuildUrl}" target="_blank" rel="noopener noreferrer"><span class="dot" aria-hidden="true"></span>View Build <svg class="external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M10 14 21 3M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6" /></svg></a>
 	</main>
 	<footer>This page will update once the build completes.</footer>
 </body>
