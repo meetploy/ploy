@@ -13,6 +13,13 @@ import {
 	createProjectWithInitialDeployment,
 	upsertRepositoryFromGitHub,
 } from "@/services/project-provision.js";
+import {
+	buildDeploymentUrls,
+	buildProjectUrls,
+	deploymentUrlsSchema,
+	getVerifiedDomains,
+	projectUrlsSchema,
+} from "@/utils/deployment-urls.js";
 
 import {
 	and,
@@ -76,6 +83,7 @@ const projectSchema = z.object({
 	ai: z.boolean(),
 	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
 	ployConfigPath: z.string().nullable(),
+	urls: projectUrlsSchema.optional(),
 });
 
 const createProjectSchema = z.object({
@@ -222,7 +230,13 @@ projects.openapi(getProject, async (c) => {
 	}
 
 	return c.json({
-		project,
+		project: {
+			...project,
+			urls: buildProjectUrls(
+				project.deploymentUrl,
+				await getVerifiedDomains(project.id),
+			),
+		},
 	});
 });
 
@@ -1099,7 +1113,10 @@ projects.openapi(createProject, async (c) => {
 
 	return c.json(
 		{
-			project: newProject,
+			project: {
+				...newProject,
+				urls: buildProjectUrls(newProject.deploymentUrl, []),
+			},
 		},
 		201,
 	);
@@ -1218,6 +1235,7 @@ const deployProjectResponseSchema = z.object({
 		commitMessage: z.string().nullable(),
 		status: z.string(),
 		url: z.string(),
+		urls: deploymentUrlsSchema,
 	}),
 	resolvedFrom: z.object({
 		inputRef: z.string(),
@@ -1664,6 +1682,10 @@ projects.openapi(deployProject, async (c) => {
 				commitMessage: deployment.commitMessage,
 				status: deployment.status,
 				url: deployment.url,
+				urls: buildDeploymentUrls(deployment, project.deploymentUrl, {
+					production: deployment.branch === project.repository.defaultBranch,
+					domains: await getVerifiedDomains(project.id, deployment.branch),
+				}),
 			},
 			resolvedFrom: {
 				inputRef: ref,

@@ -6,6 +6,7 @@ import { Command, Option } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
+import { printDeploymentUrls } from "./deployment.js";
 import { createLogsCommand } from "./logs.js";
 import { fetchOrganizations } from "./org.js";
 
@@ -260,7 +261,9 @@ export async function createProject(
 		console.log(`  Name:         ${data.project.name}`);
 		console.log(`  Repository:   ${repository.full_name}`);
 		console.log(`  Kind:         ${data.project.kind}`);
-		console.log(`  URL:          ${data.project.deploymentUrl}`);
+		console.log(
+			`  URL:          ${data.project.urls?.production ?? data.project.deploymentUrl}`,
+		);
 		console.log("");
 	} catch (error) {
 		if (error instanceof ApiClientError) {
@@ -357,7 +360,9 @@ export async function listProjects(options: ProjectListOptions): Promise<void> {
 			const name = p.name.substring(0, 24).padEnd(26);
 			const org = (p.organizationName ?? "").substring(0, 18).padEnd(20);
 			const kind = p.kind.padEnd(10);
-			const url = p.deploymentUrl ?? "";
+			const url = p.urls
+				? [p.urls.production, ...p.urls.domains].join(", ")
+				: p.deploymentUrl;
 			console.log(`${id}${name}${org}${kind}${url}`);
 		}
 		console.log("");
@@ -696,7 +701,7 @@ export async function deployProject(
 			console.log(`  Message:       ${deployment.commitMessage}`);
 		}
 		console.log(`  Status:        ${deployment.status}`);
-		console.log(`  URL:           ${deployment.url}`);
+		printDeploymentUrls(deployment, 15);
 		console.log("");
 		console.log(
 			`Follow build logs with 'ploy api deployment logs ${deployment.id}'`,

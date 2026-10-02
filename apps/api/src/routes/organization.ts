@@ -2,6 +2,10 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import {
+	buildProjectUrls,
+	projectUrlsSchema,
+} from "@/utils/deployment-urls.js";
 import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 
 import {
@@ -95,6 +99,7 @@ const projectSchema = z.object({
 		.nullable()
 		.optional(),
 	defaultBranchCustomDomain: z.string().nullable().optional(),
+	urls: projectUrlsSchema.optional(),
 });
 
 const createOrganizationSchema = z.object({
@@ -357,20 +362,20 @@ organization.openapi(getProjects, async (c) => {
 				where (project_id, branch) in (${branchPairs})
 				order by project_id, created_at desc
 			`),
-		projectBranches.length === 0
+		pageProjects.length === 0
 			? Promise.resolve([])
 			: db.query.customDomain.findMany({
 					where: {
 						verified: true,
-						OR: projectBranches.map(({ projectId, branch }) => ({
-							projectId,
-							branch,
-						})),
+						branch: { isNotNull: true },
+						projectId: { in: pageProjects.map((project) => project.id) },
 					},
 					columns: {
 						projectId: true,
 						domain: true,
+						branch: true,
 					},
+					orderBy: { createdAt: "asc" },
 				}),
 	]);
 
@@ -379,14 +384,23 @@ organization.openapi(getProjects, async (c) => {
 			(deployment) => [deployment.projectId, deployment],
 		),
 	);
-	const customDomainByProject = new Map(
-		customDomains.map((domain) => [domain.projectId, domain.domain]),
-	);
-	const projectsWithDeployments = pageProjects.map((project) => ({
-		...project,
-		latestDeployment: latestDeploymentByProject.get(project.id) ?? null,
-		defaultBranchCustomDomain: customDomainByProject.get(project.id) ?? null,
-	}));
+	const projectsWithDeployments = pageProjects.map((project) => {
+		const domains = customDomains.filter(
+			(domain) => domain.projectId === project.id,
+		);
+		return {
+			...project,
+			latestDeployment: latestDeploymentByProject.get(project.id) ?? null,
+			defaultBranchCustomDomain:
+				domains.find(
+					(domain) => domain.branch === project.repository?.defaultBranch,
+				)?.domain ?? null,
+			urls: buildProjectUrls(
+				project.deploymentUrl,
+				domains.map((domain) => domain.domain),
+			),
+		};
+	});
 
 	return c.json({
 		projects: projectsWithDeployments,

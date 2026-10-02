@@ -4,6 +4,11 @@ import { z } from "zod";
 
 import { getTimeThreshold } from "@/lib/time.js";
 import { assertOrganizationAccess } from "@/services/project-provision.js";
+import {
+	buildDeploymentUrls,
+	deploymentUrlsSchema,
+	getVerifiedDomains,
+} from "@/utils/deployment-urls.js";
 
 import {
 	and,
@@ -101,6 +106,7 @@ const deploymentSchema = z.object({
 			customDomain: z.string().nullable(),
 		})
 		.optional(),
+	urls: deploymentUrlsSchema.optional(),
 });
 
 // Route definitions
@@ -430,20 +436,12 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 		productionUrl = baseDeploymentUrl;
 	}
 
-	// Custom domain URL: Only if there's a verified custom domain pointing to this branch and this is the latest deployment on that branch
-	let customDomainUrl: string | null = null;
-	if (latestOnBranch && latestOnBranch.id === deployment.id) {
-		const verifiedCustomDomain = await db.query.customDomain.findFirst({
-			where: {
-				projectId: deployment.projectId,
-				branch: deployment.branch,
-				verified: true,
-			},
-		});
-		if (verifiedCustomDomain) {
-			customDomainUrl = verifiedCustomDomain.domain;
-		}
-	}
+	// Custom domains: Only verified domains pointing to this branch, and only if this is the latest deployment on that branch
+	const customDomains =
+		latestOnBranch && latestOnBranch.id === deployment.id
+			? await getVerifiedDomains(deployment.projectId, deployment.branch)
+			: [];
+	const customDomainUrl = customDomains[0] ?? null;
 
 	return c.json({
 		deployment: {
@@ -482,6 +480,10 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 				branch: branchPreviewUrl,
 				customDomain: customDomainUrl,
 			},
+			urls: buildDeploymentUrls(deployment, baseDeploymentUrl, {
+				production: productionUrl !== null,
+				domains: customDomains,
+			}),
 		},
 	});
 });
