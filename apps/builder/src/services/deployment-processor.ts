@@ -219,20 +219,18 @@ async function performDeployment(
 		throw new Error(`Project not found: ${projectId}`);
 	}
 
-	// Derive the project's base from `ployConfigPath` when it's set and no
-	// explicit base/baseDirectory was configured. Multi-project repos (one
-	// per ploy.yaml) rely on this to point the build at the right subdir.
-	const ployConfigDir = project.ployConfigPath
-		? project.ployConfigPath.replace(/\/?ploy\.yaml$/, "") || undefined
-		: undefined;
-
-	const basePath = project.base ?? ployConfigDir ?? undefined;
-	// A project with `ployConfigPath` was discovered as one of N ploy.yaml
-	// files in a monorepo. Force monorepo install behavior (install at the
-	// repo root so workspace dependencies resolve), regardless of the legacy
-	// DB column value or the workspace-indicator detection.
-	const isMonorepo = project.monorepo || Boolean(project.ployConfigPath);
-	const baseDirectory = project.baseDirectory ?? ployConfigDir ?? undefined;
+	// A project with `ployConfigPath` builds from exactly that ploy.yaml and
+	// its app directory; `base`/`baseDirectory` are ignored for it. Such a
+	// project was discovered as one of N ploy.yaml files in a monorepo, so
+	// force monorepo install behavior (install at the repo root so workspace
+	// dependencies resolve), regardless of the legacy DB column value or the
+	// workspace-indicator detection.
+	const ployConfigPath = project.ployConfigPath ?? undefined;
+	const basePath = ployConfigPath ? undefined : (project.base ?? undefined);
+	const isMonorepo = project.monorepo || Boolean(ployConfigPath);
+	const baseDirectory = ployConfigPath
+		? undefined
+		: (project.baseDirectory ?? undefined);
 	const installBase = project.installBase ?? undefined;
 	const buildCommandInInstallBase = project.buildCommandInInstallBase ?? false;
 
@@ -329,6 +327,7 @@ async function performDeployment(
 		customBuildCommand,
 		customOutDir,
 		basePath,
+		ployConfigPath,
 		isMonorepo,
 	});
 
@@ -346,6 +345,7 @@ async function performDeployment(
 		installBase,
 		buildCommandInInstallBase,
 		projectId,
+		ployConfigPath,
 	);
 
 	if (!buildResult.success) {
@@ -462,8 +462,9 @@ async function performDeployment(
 				.where(eq(tables.project.id, projectId));
 		}
 
-		// Update base path in database if specified in ploy.yaml
-		if (ployConfig.base) {
+		// Mirror ploy.yaml `base` into the project for legacy projects; projects
+		// with a ployConfigPath resolve their app directory from the file itself.
+		if (ployConfig.base && !project.ployConfigPath) {
 			await db
 				.update(tables.project)
 				.set({

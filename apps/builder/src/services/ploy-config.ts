@@ -1,10 +1,14 @@
+import { join, relative } from "path";
+
 import { ProjectKind } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	type PloyConfig,
 	type PloyAssetsConfig,
 	type PloyConfigKind,
-	readAndValidatePloyConfig,
+	type LoadedPloyConfigFile,
+	loadPloyConfigFile,
+	validatePloyConfig,
 	getCompatibilityFlags,
 	getCompatibilityDate,
 	getWorkflowName,
@@ -44,60 +48,161 @@ export function normalizePloyConfig(
 }
 
 /**
+ * Reads a ploy.yaml at `configPath` (relative to `rootDir`), resolving its
+ * `extends` chain within `rootDir`, then validates and normalizes the merged
+ * config for a deployment build.
+ */
+export async function readBuildPloyConfig(
+	rootDir: string,
+	configPath: string,
+): Promise<LoadedPloyConfigFile | null> {
+	try {
+		logger.info("Attempting to read ploy.yaml", { rootDir, configPath });
+
+		const loaded = await loadPloyConfigFile(rootDir, configPath);
+		if (!loaded) {
+			logger.info("No ploy.yaml found", { rootDir, configPath });
+			return null;
+		}
+
+		const config = validatePloyConfig(loaded.config, loaded.configPath, {
+			requireBuildForStatic: true,
+		});
+
+		// Default to 'dynamic' if kind is not specified
+		if (!config.kind) {
+			config.kind = "dynamic";
+			logger.info("ploy.yaml: defaulting to 'dynamic' kind");
+		}
+
+		const resolvedConfig = normalizePloyConfig(config);
+
+		logger.info("Successfully read ploy.yaml", {
+			configPath: loaded.configPath,
+			chain: loaded.chain,
+			config: resolvedConfig,
+		});
+
+		if (resolvedConfig.db) {
+			logger.info("ploy.yaml: validated database bindings", {
+				bindings: Object.keys(resolvedConfig.db),
+			});
+		}
+		if (resolvedConfig.queue) {
+			logger.info("ploy.yaml: validated queue bindings", {
+				bindings: Object.keys(resolvedConfig.queue),
+			});
+		}
+		if (resolvedConfig.workflow) {
+			logger.info("ploy.yaml: validated workflow bindings", {
+				bindings: Object.keys(resolvedConfig.workflow),
+			});
+		}
+
+		return { ...loaded, config: resolvedConfig };
+	} catch (error) {
+		logger.warn("Error reading ploy.yaml", { error });
+		throw error;
+	}
+}
+
+/**
  * Reads ploy.yaml from a local directory.
  * Use this for e2e tests or when the repository is already cloned.
  */
 export async function readPloyConfigFromDirectory(
 	projectDir: string,
 ): Promise<PloyConfig | null> {
-	try {
-		logger.info("Attempting to read ploy.yaml from directory", {
-			path: projectDir,
-		});
+	const loaded = await readBuildPloyConfig(projectDir, "ploy.yaml");
+	return loaded?.config ?? null;
+}
 
-		const config = await readAndValidatePloyConfig(projectDir, undefined, {
-			requireBuildForStatic: true,
-		});
+export interface BuildPloyConfigResolution {
+	ployConfig: PloyConfig | null;
+	/** Absolute directory of the ploy.yaml that was read. */
+	ployConfigDir: string;
+	/** Absolute directory the app is built from. */
+	workingDir: string;
+	/** Human-readable summary for the deployment's build log. */
+	logMessage: string;
+}
 
-		if (config) {
-			// Default to 'dynamic' if kind is not specified
-			if (!config.kind) {
-				config.kind = "dynamic";
-				logger.info("ploy.yaml: defaulting to 'dynamic' kind");
-			}
+function describeLoadedConfig(loaded: LoadedPloyConfigFile): string {
+	const parents = loaded.chain.slice(1);
+	const extendsInfo =
+		parents.length > 0 ? `extends ${parents.join(" -> ")}; ` : "";
+	return `Read ploy.yaml from ${loaded.configPath} (${extendsInfo}app directory: ${loaded.appDir})\n${JSON.stringify(loaded.config)}`;
+}
 
-			const resolvedConfig = normalizePloyConfig(config);
-
-			logger.info("Successfully read ploy.yaml from directory", {
-				config: resolvedConfig,
-			});
-
-			if (resolvedConfig.db) {
-				logger.info("ploy.yaml: validated database bindings", {
-					bindings: Object.keys(resolvedConfig.db),
-				});
-			}
-			if (resolvedConfig.queue) {
-				logger.info("ploy.yaml: validated queue bindings", {
-					bindings: Object.keys(resolvedConfig.queue),
-				});
-			}
-			if (resolvedConfig.workflow) {
-				logger.info("ploy.yaml: validated workflow bindings", {
-					bindings: Object.keys(resolvedConfig.workflow),
-				});
-			}
-
-			return resolvedConfig;
-		} else {
-			logger.info("No ploy.yaml found in directory", { projectDir });
+/**
+ * Picks the ploy.yaml a deployment builds from.
+ *
+ * Projects with a `ployConfigPath` read exactly that file (relative to the
+ * repository root) and build from its app directory; a missing file fails the
+ * deployment rather than silently falling back to another config. Legacy
+ * projects read the root ploy.yaml, overridden by one in `workingDir`.
+ */
+export async function resolveBuildPloyConfig(
+	repoDir: string,
+	workingDir: string,
+	ployConfigPath?: string,
+): Promise<BuildPloyConfigResolution> {
+	if (ployConfigPath) {
+		const loaded = await readBuildPloyConfig(repoDir, ployConfigPath);
+		if (!loaded) {
+			throw new Error(
+				`ploy.yaml not found at ${ployConfigPath}. This project deploys from that file; restore it or reconnect the project to an existing ploy.yaml.`,
+			);
 		}
-
-		return null;
-	} catch (error) {
-		logger.warn("Error reading ploy.yaml from directory", { error });
-		throw error;
+		return {
+			ployConfig: loaded.config,
+			ployConfigDir: loaded.absoluteConfigDir,
+			workingDir: loaded.absoluteAppDir,
+			logMessage: describeLoadedConfig(loaded),
+		};
 	}
+
+	let loaded = await readBuildPloyConfig(repoDir, "ploy.yaml");
+	let effectiveWorkingDir = workingDir;
+
+	// A ploy.yaml in the working directory takes precedence over the root one
+	if (workingDir !== repoDir) {
+		const workingDirConfig = await readBuildPloyConfig(
+			repoDir,
+			join(relative(repoDir, workingDir), "ploy.yaml"),
+		);
+		if (workingDirConfig) {
+			logger.info(
+				"Using ploy.yaml from working directory (takes precedence over root)",
+				{ workingDir },
+			);
+			loaded = workingDirConfig;
+			if (workingDirConfig.chain.length > 1) {
+				effectiveWorkingDir = workingDirConfig.absoluteAppDir;
+			}
+		}
+	}
+
+	if (!loaded) {
+		const relWorkingDir = relative(repoDir, workingDir) || ".";
+		const searchedPaths =
+			workingDir !== repoDir
+				? `./ploy.yaml and ${join(relWorkingDir, "ploy.yaml")}`
+				: "./ploy.yaml";
+		return {
+			ployConfig: null,
+			ployConfigDir: repoDir,
+			workingDir,
+			logMessage: `No ploy.yaml found (searched: ${searchedPaths})`,
+		};
+	}
+
+	return {
+		ployConfig: loaded.config,
+		ployConfigDir: loaded.absoluteConfigDir,
+		workingDir: effectiveWorkingDir,
+		logMessage: describeLoadedConfig(loaded),
+	};
 }
 
 export function mapKindToProjectKind(kind: PloyConfigKind): ProjectKind {

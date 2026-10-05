@@ -1,4 +1,5 @@
 import { createServer } from "node:net";
+import { relative } from "node:path";
 
 import {
 	EmulatorServer,
@@ -193,12 +194,27 @@ export async function startWorkspaceDev(
 		workspace?.dashboard?.port ??
 		DEFAULT_DASHBOARD_PORT;
 
+	// A variant extending another project's ploy.yaml builds the same app,
+	// so running it alongside its parent would start a second copy.
+	const configPaths = new Set(projects.map((p) => p.configPath));
+	const variants = projects.filter(
+		(p) => p.extends !== undefined && configPaths.has(p.extends),
+	);
+	for (const p of variants) {
+		console.warn(
+			`[workspace] Skipping project '${p.name}' (extends ${relative(options.workspaceRoot, p.extends ?? "")}). ` +
+				`Run it on its own with: ploy dev -c ${relative(p.appDir, p.configPath)} (from ${relative(options.workspaceRoot, p.appDir) || "."})`,
+		);
+	}
+
 	const filtered = projects.filter((p) => {
 		const kind = p.config.kind ?? "worker";
-		return RUNNABLE_KINDS.has(kind);
+		return RUNNABLE_KINDS.has(kind) && !variants.includes(p);
 	});
 
-	const skipped = projects.filter((p) => !filtered.includes(p));
+	const skipped = projects.filter(
+		(p) => !filtered.includes(p) && !variants.includes(p),
+	);
 	for (const p of skipped) {
 		const kind = p.config.kind ?? "?";
 		console.warn(

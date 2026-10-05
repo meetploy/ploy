@@ -6,7 +6,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 import { Command } from "commander";
 
@@ -268,32 +268,14 @@ function hasAgentSDKInPackageJson(projectDir: string): boolean {
 	}
 }
 
-/**
- * Checks if agentSDK: true is set in ploy.yaml.
- */
-function hasAgentSDKInConfig(projectDir: string, configPath?: string): boolean {
-	const configFile = configPath ?? "ploy.yaml";
-	const fullPath = join(projectDir, configFile);
-	if (!existsSync(fullPath)) {
-		return false;
-	}
-	try {
-		const content = readFileSync(fullPath, "utf-8");
-		// Simple check — look for agentSDK: true in the raw YAML text.
-		// This avoids importing the yaml parser at the top-level.
-		return /^agentSDK:\s*true$/m.test(content);
-	} catch {
-		return false;
-	}
-}
-
 export async function devCommand(options: DevCommandOptions): Promise<void> {
 	const cwd = process.cwd();
 
 	const { findPloyRoot } = await import("@meetploy/tools/cli");
 	const ploy = findPloyRoot(cwd);
 
-	if (ploy.kind === "workspace") {
+	// An explicit `-c` selects one config, so don't fan out into workspace mode.
+	if (ploy.kind === "workspace" && !options.config) {
 		const { startWorkspaceDev } = await import("../workspace-dev.js");
 		await startWorkspaceDev({
 			workspaceRoot: ploy.root,
@@ -310,36 +292,54 @@ export async function devCommand(options: DevCommandOptions): Promise<void> {
 	// ran `ploy dev` from a subdirectory), anchor everything to that
 	// ancestor so the config, .ploy/ data dir, and bundler resolve
 	// against the actual project root.
-	const projectDir = ploy.kind === "project" ? ploy.root : cwd;
+	let projectDir = ploy.kind === "project" ? ploy.root : cwd;
+
+	// Per-project `dev: { port, host }` in ploy.yaml provides defaults
+	// when CLI flags aren't supplied. Applies to all dev modes
+	// (nextjs, cloudflare-vite, worker).
+	const { readLocalPloyConfigFile } = await import("@meetploy/tools/cli");
+	let perProjectConfig:
+		| {
+				agentRules?: boolean;
+				agentSDK?: boolean;
+				dev?: { port?: number; host?: string };
+		  }
+		| undefined;
+	try {
+		const loaded = await readLocalPloyConfigFile(projectDir, options.config);
+		perProjectConfig = loaded?.config;
+		// A config that `extends` another one runs from its app directory
+		// (by default the directory of the config it extends); one picked out
+		// of a workspace with `-c` runs from its own directory.
+		const runDir =
+			loaded && loaded.chain.length > 1
+				? loaded.absoluteAppDir
+				: loaded && ploy.kind === "workspace"
+					? loaded.absoluteConfigDir
+					: projectDir;
+		if (runDir !== projectDir) {
+			options.config = relative(
+				runDir,
+				resolve(projectDir, options.config ?? "ploy.yaml"),
+			);
+			projectDir = runDir;
+		}
+	} catch {
+		// The emulator re-reads the config and surfaces a real error itself.
+	}
+
 	if (projectDir !== cwd) {
 		process.chdir(projectDir);
 	}
 
 	// Warn if @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml
-	if (hasAgentSDKInPackageJson(projectDir)) {
-		if (!hasAgentSDKInConfig(projectDir, options.config)) {
-			console.warn(
-				"\x1b[33m" +
-					"WARN: @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml.\n" +
-					"      Add `agentSDK: true` to your ploy.yaml or run `pnpm ploy types` to automatically fix it." +
-					"\x1b[0m",
-			);
-		}
-	}
-
-	// Per-project `dev: { port, host }` in ploy.yaml provides defaults
-	// when CLI flags aren't supplied. Applies to all dev modes
-	// (nextjs, cloudflare-vite, worker).
-	const { readPloyConfig } = await import("@meetploy/tools/cli");
-	let perProjectConfig:
-		| { agentRules?: boolean; dev?: { port?: number; host?: string } }
-		| undefined;
-	try {
-		perProjectConfig =
-			(await readPloyConfig(projectDir, options.config)) ?? undefined;
-	} catch {
-		// readPloyConfig already logs/handles errors at call sites; the
-		// emulator will surface a real error itself.
+	if (hasAgentSDKInPackageJson(projectDir) && !perProjectConfig?.agentSDK) {
+		console.warn(
+			"\x1b[33m" +
+				"WARN: @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml.\n" +
+				"      Add `agentSDK: true` to your ploy.yaml or run `pnpm ploy types` to automatically fix it." +
+				"\x1b[0m",
+		);
 	}
 
 	const [agentFiles] = await ensureAgentRulesForProjects([

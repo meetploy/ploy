@@ -262,8 +262,8 @@ build: pnpm build --filter docs
 ```
 
 <Callout type="info">
-	Each app's `ploy.yaml` is a complete, self-contained configuration — it is not
-	merged with any root config. Include all required fields in each file.
+	Each app's `ploy.yaml` is a complete configuration on its own — it is not
+	merged with a root config unless it opts in with [`extends`](#extends).
 </Callout>
 
 To exclude directories that happen to contain a `ploy.yaml` (e.g., `examples/`, `templates/`, fixtures) from monorepo detection, add a `ploy-workspace.yaml` at the repository root:
@@ -315,6 +315,87 @@ migrations: ../../migrations
 - Trailing slashes are automatically removed
 
 The directory supports the same layouts as the default `migrations/` folder, including per-binding subdirectories.
+
+---
+
+### `extends`
+
+**Type:** `string`
+**Required:** No
+
+Path to another `ploy.yaml` to inherit from, relative to the file that declares it. Use it to deploy several variants of the same app — for example one per region — that differ only in which resources they bind:
+
+```
+my-app/
+├── ploy.yaml            # project "my-app"
+├── deploy/
+│   └── kr/
+│       └── ploy.yaml    # project "kr"
+├── migrations/
+│   └── 001_init.sql
+└── src/
+```
+
+**`ploy.yaml`:**
+
+```yaml
+kind: worker
+name: my-app
+build: pnpm build
+db:
+  DB: main_db
+cache:
+  CACHE: main_cache
+cron:
+  CLEANUP: "0 * * * *"
+```
+
+**`deploy/kr/ploy.yaml`:**
+
+```yaml
+extends: ../../ploy.yaml
+db:
+  DB: kr_db
+cache:
+  CACHE: kr_cache
+```
+
+The `kr` project builds the same app from the repository root, keeps the `CLEANUP` cron and build command, and binds `kr_db` and `kr_cache` instead.
+
+**Merge rules** (the extending file wins):
+
+- **Single values** such as `kind`, `build`, `out`, `main`, `base`, `compatibility_date`, `log_level`, and `ai` are replaced.
+- **Binding maps** (`db`, `queue`, `cache`, `state`, `fs`, `sandbox`, `workflow`, `cron`, `timer`) are merged per binding. Set a binding to `null` to drop an inherited one:
+
+  ```yaml
+  extends: ../../ploy.yaml
+  cron:
+    CLEANUP: null # this variant runs no cleanup cron
+  ```
+
+- **Objects and lists** (`auth`, `assets`, `compatibility_flags`) are replaced as a whole.
+- **`name` and `dev` are not inherited**, so a variant never clashes with its parent's project name or local dev port. The name defaults to the variant's directory (`kr` above).
+- An inherited **`migrations`** path keeps pointing at the same directory.
+
+**App directory:** a variant builds from its `base` when one is set (inherited or its own), otherwise from the directory of the top-most config it extends — the repository root in the example above. Without `base` or `migrations`, migrations are read from `migrations/` in that app directory, so every variant applies the same migrations to its own databases.
+
+**Validation rules:**
+
+- Must be a **relative path** that stays inside the repository
+- A config can extend a config that itself uses `extends`, up to 5 levels deep; circular chains are rejected
+- The merged result must be a valid `ploy.yaml`
+
+<Callout type="info">
+	Resources are scoped to your organization by name. Two projects that bind the
+	same resource name share that resource, so give each variant its own names
+	when the data must stay separate.
+</Callout>
+
+To run a variant locally, pass its config from the app directory:
+
+```bash
+ploy dev -c deploy/kr/ploy.yaml
+```
 
 ---
 

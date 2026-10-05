@@ -3,6 +3,8 @@ import { parse as parseYaml } from "yaml";
 import { logger } from "@meetploy/logger";
 import {
 	filterPloyYamlPaths,
+	parsePloyConfigContent,
+	resolvePloyConfigExtends,
 	resolveProjectName,
 	validatePloyConfig,
 	validateWorkspaceConfig,
@@ -22,8 +24,10 @@ export interface ScannedProject {
 	dir: string;
 	/** Resolved name (explicit `name:` field, else parent directory name). */
 	name: string;
-	/** The parsed and validated ploy.yaml content. */
+	/** The parsed and validated ploy.yaml content, with `extends` resolved. */
 	config: PloyConfig;
+	/** Repo-relative path of the ploy.yaml this one extends, if any. */
+	extends?: string;
 }
 
 export interface ScannedRepository {
@@ -140,27 +144,44 @@ export async function scanRepositoryForPloyProjects(
 
 	const candidates = filterPloyYamlPaths(files, workspace?.exclude ?? []);
 
+	// Configs are fetched at most once, even when several variants extend
+	// the same parent.
+	const fileSet = new Set(files);
+	const contentCache = new Map<string, Promise<string | null>>();
+	const loadFile = (path: string): Promise<string | null> => {
+		if (!fileSet.has(path)) {
+			return Promise.resolve(null);
+		}
+		let content = contentCache.get(path);
+		if (!content) {
+			content = fetchFileContent(octokit, owner, repo, path, ref);
+			contentCache.set(path, content);
+		}
+		return content;
+	};
+
 	const projects: ScannedProject[] = [];
 	const invalid: Array<{ path: string; reason: string }> = [];
 
 	for (const configPath of candidates) {
 		// eslint-disable-next-line no-await-in-loop
-		const content = await fetchFileContent(
-			octokit,
-			owner,
-			repo,
-			configPath,
-			ref,
-		);
+		const content = await loadFile(configPath);
 		if (content === null) {
 			invalid.push({ path: configPath, reason: "Failed to fetch content" });
 			continue;
 		}
 
 		let config: PloyConfig;
+		let parentPath: string | undefined;
 		try {
-			const parsed = parseYaml(content) as PloyConfig;
-			config = validatePloyConfig(parsed, configPath);
+			// eslint-disable-next-line no-await-in-loop
+			const resolved = await resolvePloyConfigExtends(
+				parsePloyConfigContent(content, configPath) ?? {},
+				configPath,
+				loadFile,
+			);
+			config = validatePloyConfig(resolved.config, configPath);
+			parentPath = resolved.chain.at(1);
 		} catch (err) {
 			invalid.push({
 				path: configPath,
@@ -176,7 +197,13 @@ export async function scanRepositoryForPloyProjects(
 
 		try {
 			const name = resolveProjectName(config, dir === "." ? repo : dir);
-			projects.push({ configPath, dir, name, config });
+			projects.push({
+				configPath,
+				dir,
+				name,
+				config,
+				...(parentPath ? { extends: parentPath } : {}),
+			});
 		} catch (err) {
 			invalid.push({
 				path: configPath,

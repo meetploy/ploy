@@ -4,7 +4,11 @@ import { basename, dirname, join, relative, sep } from "node:path";
 
 import { parse as parseYaml } from "yaml";
 
-import { readAndValidatePloyConfig, type PloyConfig } from "./ploy-config.js";
+import {
+	loadPloyConfigFile,
+	validatePloyConfig,
+	type PloyConfig,
+} from "./ploy-config.js";
 
 export const PROJECT_CONFIG_FILE = "ploy.yaml";
 export const WORKSPACE_CONFIG_FILE = "ploy-workspace.yaml";
@@ -93,8 +97,15 @@ export interface DiscoveredProject {
 	configPath: string;
 	/** POSIX path of the project dir relative to the workspace root. */
 	relativeDir: string;
-	/** Validated ploy.yaml content. */
+	/** Validated ploy.yaml content, with `extends` resolved. */
 	config: PloyConfig;
+	/** Absolute path of the ploy.yaml this one extends, if any. */
+	extends?: string;
+	/**
+	 * Absolute directory the app is built from: `dir`, unless the config
+	 * extends another one or sets `base` (see `ResolvedPloyConfig.appDir`).
+	 */
+	appDir: string;
 }
 
 export interface DiscoverProjectsOptions {
@@ -232,10 +243,11 @@ export async function discoverProjects(
 	const projects: DiscoveredProject[] = [];
 	for (const relConfigPath of candidates) {
 		const projectDir = join(repoRoot, dirname(relConfigPath));
-		const config = await readAndValidatePloyConfig(projectDir);
-		if (!config) {
+		const loaded = await loadPloyConfigFile(repoRoot, relConfigPath);
+		if (!loaded) {
 			continue;
 		}
+		const config = validatePloyConfig(loaded.config, relConfigPath);
 		const name = resolveProjectName(config, projectDir);
 		projects.push({
 			name,
@@ -243,6 +255,10 @@ export async function discoverProjects(
 			configPath: join(repoRoot, relConfigPath),
 			relativeDir: toPosix(relative(repoRoot, projectDir)),
 			config,
+			...(loaded.chain.length > 1
+				? { extends: join(repoRoot, loaded.chain[1]) }
+				: {}),
+			appDir: loaded.absoluteAppDir,
 		});
 	}
 

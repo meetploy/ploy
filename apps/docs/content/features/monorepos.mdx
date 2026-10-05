@@ -29,7 +29,7 @@ my-app/
 └── pnpm-workspace.yaml
 ```
 
-Each `ploy.yaml` is a complete, self-contained config. There is no merge with a parent file. Project names default to the parent directory; override with the `name:` field if you need something different.
+Each `ploy.yaml` is a complete config on its own unless it opts into inheriting from another one with [`extends`](#variants-of-one-app). Project names default to the parent directory; override with the `name:` field if you need something different.
 
 ```yaml title="apps/api/ploy.yaml"
 kind: worker
@@ -72,6 +72,50 @@ db:
 	both ship `migrations/DB/*.sql` for the same resource name, Ploy errors out
 	with both project names so you can pick a single owner.
 </Callout>
+
+## Variants of one app
+
+To deploy the same app more than once — for example per region or per customer — with different resources, add a `ploy.yaml` per variant that [`extends`](/configuration#extends) the main one and overrides only the bindings that differ:
+
+```
+inferray/
+├── ploy.yaml            # project "inferray"
+├── deploy/
+│   └── kr/
+│       └── ploy.yaml    # project "kr"
+├── migrations/          # applied to both projects' databases
+└── src/
+```
+
+```yaml title="ploy.yaml"
+kind: worker
+name: inferray
+build: pnpm build
+db:
+  DB: inferray
+cache:
+  CACHE: inferray
+cron:
+  SYNC: "*/15 * * * *"
+```
+
+```yaml title="deploy/kr/ploy.yaml"
+extends: ../../ploy.yaml
+db:
+  DB: instagewe
+cache:
+  CACHE: instagewe
+```
+
+Both projects build from the repository root and share everything else in the main config — build command, crons, compatibility settings. Each deploy reads the variant file and the config it extends, so a change to the main `ploy.yaml` reaches every variant on its next deploy.
+
+Resources stay organization-wide and are matched by name: `kr` gets its own `instagewe` database and cache because it uses different names. Any binding a variant doesn't override keeps the main project's resource name, so both projects share that resource.
+
+Locally, `ploy dev` from the repo root skips variants so the same app doesn't start twice. Run a variant on its own with:
+
+```bash
+$ ploy dev -c deploy/kr/ploy.yaml
+```
 
 ## `ploy-workspace.yaml`
 

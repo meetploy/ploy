@@ -4,12 +4,25 @@ import {
 	unlink as unlinkFile,
 	writeFile as writeFileAsync,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import {
+	dirname,
+	isAbsolute,
+	join,
+	parse,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import { promisify } from "node:util";
 
-import { parse as parseYaml } from "yaml";
-
 import { parseCronExpression } from "@meetploy/shared";
+
+import {
+	parsePloyConfigContent,
+	resolvePloyConfigExtends,
+	resolvePloyConfigExtendsSync,
+	type ResolvedPloyConfig,
+} from "./ploy-config-extends.js";
 
 const readFileAsync = promisify(readFile);
 
@@ -140,6 +153,9 @@ export interface PloyDevOptions {
 }
 
 export interface PloyConfig {
+	// Path to another ploy.yaml this one extends, relative to this file.
+	// Resolved (and removed) when the config is read.
+	extends?: string;
 	kind?: PloyConfigKind;
 	name?: string;
 	build?: string;
@@ -683,6 +699,10 @@ export function validatePloyConfig(
 		);
 	}
 
+	if (config.extends !== undefined && typeof config.extends !== "string") {
+		throw new Error(`'extends' in ${configFile} must be a string`);
+	}
+
 	// Validate build command type
 	if (config.build !== undefined && typeof config.build !== "string") {
 		throw new Error(`'build' in ${configFile} must be a string`);
@@ -929,8 +949,152 @@ export function validatePloyConfig(
 	return validatedConfig;
 }
 
+export interface LoadedPloyConfigFile extends ResolvedPloyConfig {
+	/** Root-relative POSIX path of the loaded ploy.yaml. */
+	configPath: string;
+	/** Absolute directory containing the loaded ploy.yaml. */
+	absoluteConfigDir: string;
+	/** Absolute app directory (see {@link ResolvedPloyConfig.appDir}). */
+	absoluteAppDir: string;
+}
+
+function toRootRelative(rootDir: string, path: string): string {
+	const rel = relative(rootDir, resolve(rootDir, path));
+	if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+		throw new Error(`${path} is outside ${rootDir}`);
+	}
+	return sep === "/" ? rel : rel.split(sep).join("/");
+}
+
+function readFileIfExistsSync(path: string): string | null {
+	try {
+		return readFileSync(path, "utf-8");
+	} catch (error) {
+		if (isNotFoundError(error)) {
+			return null;
+		}
+		throw error;
+	}
+}
+
+async function readFileIfExists(path: string): Promise<string | null> {
+	try {
+		return await readFileAsync(path, "utf-8");
+	} catch (error) {
+		if (isNotFoundError(error)) {
+			return null;
+		}
+		throw error;
+	}
+}
+
+function isNotFoundError(error: unknown): boolean {
+	return (
+		!!error &&
+		typeof error === "object" &&
+		"code" in error &&
+		(error.code === "ENOENT" || error.code === "ENOTDIR")
+	);
+}
+
+function toLoadedFile(
+	rootDir: string,
+	configPath: string,
+	resolved: ResolvedPloyConfig,
+): LoadedPloyConfigFile {
+	return {
+		...resolved,
+		configPath,
+		absoluteConfigDir: dirname(join(rootDir, configPath)),
+		absoluteAppDir: join(rootDir, resolved.appDir),
+	};
+}
+
 /**
- * Reads and parses ploy.yaml from a directory asynchronously.
+ * Reads a ploy.yaml and resolves its `extends` chain. `configPath` is
+ * relative to `rootDir`, which `extends` may not escape and against which
+ * `base` is resolved. Returns null when the file doesn't exist; throws when
+ * a config it extends is missing.
+ */
+export async function loadPloyConfigFile(
+	rootDir: string,
+	configPath: string,
+): Promise<LoadedPloyConfigFile | null> {
+	const relPath = toRootRelative(rootDir, configPath);
+	const content = await readFileIfExists(join(rootDir, relPath));
+	const config =
+		content === null ? null : parsePloyConfigContent(content, relPath);
+	if (!config) {
+		return null;
+	}
+	const resolved = await resolvePloyConfigExtends(config, relPath, (path) =>
+		readFileIfExists(join(rootDir, path)),
+	);
+	return toLoadedFile(rootDir, relPath, resolved);
+}
+
+/** Synchronous variant of {@link loadPloyConfigFile}. */
+export function loadPloyConfigFileSync(
+	rootDir: string,
+	configPath: string,
+): LoadedPloyConfigFile | null {
+	const relPath = toRootRelative(rootDir, configPath);
+	const content = readFileIfExistsSync(join(rootDir, relPath));
+	const config =
+		content === null ? null : parsePloyConfigContent(content, relPath);
+	if (!config) {
+		return null;
+	}
+	const resolved = resolvePloyConfigExtendsSync(config, relPath, (path) =>
+		readFileIfExistsSync(join(rootDir, path)),
+	);
+	return toLoadedFile(rootDir, relPath, resolved);
+}
+
+/**
+ * Returns the root that local `extends` chains resolve within: the closest
+ * ancestor holding a `.git` entry, else the filesystem root.
+ */
+export function findLocalConfigRoot(dir: string): string {
+	let current = resolve(dir);
+	for (;;) {
+		if (existsSync(join(current, ".git"))) {
+			return current;
+		}
+		const parent = dirname(current);
+		if (parent === current) {
+			return parse(current).root;
+		}
+		current = parent;
+	}
+}
+
+/**
+ * Reads a local ploy.yaml (default: `<projectDir>/ploy.yaml`) with its
+ * `extends` chain resolved within the enclosing repository.
+ */
+export async function readLocalPloyConfigFile(
+	projectDir: string,
+	configPath?: string,
+): Promise<LoadedPloyConfigFile | null> {
+	const fullPath = resolve(projectDir, configPath ?? "ploy.yaml");
+	const rootDir = findLocalConfigRoot(dirname(fullPath));
+	return await loadPloyConfigFile(rootDir, relative(rootDir, fullPath));
+}
+
+/** Synchronous variant of {@link readLocalPloyConfigFile}. */
+export function readLocalPloyConfigFileSync(
+	projectDir: string,
+	configPath?: string,
+): LoadedPloyConfigFile | null {
+	const fullPath = resolve(projectDir, configPath ?? "ploy.yaml");
+	const rootDir = findLocalConfigRoot(dirname(fullPath));
+	return loadPloyConfigFileSync(rootDir, relative(rootDir, fullPath));
+}
+
+/**
+ * Reads and parses ploy.yaml from a directory asynchronously, resolving
+ * `extends`.
  * @param projectDir The directory containing ploy.yaml
  * @param configPath Optional custom config file name (default: "ploy.yaml")
  * @returns The parsed config or null if file doesn't exist
@@ -939,24 +1103,13 @@ export async function readPloyConfig(
 	projectDir: string,
 	configPath?: string,
 ): Promise<PloyConfig | null> {
-	const configFile = configPath ?? "ploy.yaml";
-	const fullPath = join(projectDir, configFile);
-
-	try {
-		const content = await readFileAsync(fullPath, "utf-8");
-		return parseYaml(content) as PloyConfig;
-	} catch (error) {
-		if (error && typeof error === "object" && "code" in error) {
-			if (error.code === "ENOENT") {
-				return null;
-			}
-		}
-		throw error;
-	}
+	const loaded = await readLocalPloyConfigFile(projectDir, configPath);
+	return loaded?.config ?? null;
 }
 
 /**
- * Reads and parses ploy.yaml from a directory synchronously.
+ * Reads and parses ploy.yaml from a directory synchronously, resolving
+ * `extends`.
  * @param projectDir The directory containing ploy.yaml
  * @param configPath Optional custom config file name (default: "ploy.yaml")
  * @returns The parsed config
@@ -966,15 +1119,13 @@ export function readPloyConfigSync(
 	projectDir: string,
 	configPath?: string,
 ): PloyConfig {
-	const configFile = configPath ?? "ploy.yaml";
-	const fullPath = join(projectDir, configFile);
-
-	if (!existsSync(fullPath)) {
-		throw new Error(`Config file not found: ${fullPath}`);
+	const loaded = readLocalPloyConfigFileSync(projectDir, configPath);
+	if (!loaded) {
+		throw new Error(
+			`Config file not found: ${join(projectDir, configPath ?? "ploy.yaml")}`,
+		);
 	}
-
-	const content = readFileSync(fullPath, "utf-8");
-	return parseYaml(content) as PloyConfig;
+	return loaded.config;
 }
 
 /**
