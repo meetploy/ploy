@@ -128,7 +128,7 @@ export async function triggerCronBinding(
 			.where(eq(tables.cronExecution.id, execution.id))
 			.returning();
 
-		logger.error("Cron execution failed", {
+		logger.warn("Cron execution failed", {
 			bindingName: binding.bindingName,
 			status: response.status,
 			error: errorText,
@@ -149,7 +149,7 @@ export async function triggerCronBinding(
 			.where(eq(tables.cronExecution.id, execution.id))
 			.returning();
 
-		logger.error("Cron execution error", {
+		logger.warn("Cron execution error", {
 			bindingName: binding.bindingName,
 			handlerUrl: HANDLER_URL,
 			deploymentHost,
