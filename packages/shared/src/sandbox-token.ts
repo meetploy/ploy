@@ -4,7 +4,8 @@
 // control plane verifies it and derives the trusted scope from it instead of
 // trusting the request body — otherwise any worker could forge a projectId and
 // act on another tenant's sandbox. Mirrors ai-token.ts (HMAC-SHA256).
-const DEFAULT_SECRET = "ploy-ai-token-secret-key-change-in-production";
+import { getPloyTokenSecret } from "./ai-token.js";
+
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface SandboxTokenPayload {
@@ -12,18 +13,6 @@ export interface SandboxTokenPayload {
 	projectId: string;
 	deploymentId?: string;
 	exp: number;
-}
-
-function getSecretKey(): string {
-	// Shared with the AI token so a single secret configures both.
-	const secret = process.env.PLOY_AI_TOKEN_SECRET;
-	if (secret) {
-		return secret;
-	}
-	if (process.env.NODE_ENV === "production") {
-		throw new Error("PLOY_AI_TOKEN_SECRET must be set in production");
-	}
-	return DEFAULT_SECRET;
 }
 
 function isSandboxTokenPayload(value: unknown): value is SandboxTokenPayload {
@@ -69,7 +58,7 @@ export async function createSandboxToken(
 	const encoder = new TextEncoder();
 	const key = await crypto.subtle.importKey(
 		"raw",
-		encoder.encode(getSecretKey()),
+		encoder.encode(getPloyTokenSecret()),
 		{ name: "HMAC", hash: "SHA-256" },
 		false,
 		["sign"],
@@ -101,7 +90,7 @@ export async function verifySandboxToken(
 		const encoder = new TextEncoder();
 		const key = await crypto.subtle.importKey(
 			"raw",
-			encoder.encode(getSecretKey()),
+			encoder.encode(getPloyTokenSecret()),
 			{ name: "HMAC", hash: "SHA-256" },
 			false,
 			["verify"],

@@ -7,7 +7,12 @@ export interface AITokenPayload {
 	exp: number;
 }
 
-function getSecretKey(): string {
+/**
+ * The shared secret behind AI tokens, sandbox tokens and derived per-project
+ * keys. Throws in production when unset rather than falling back to the
+ * well-known development default.
+ */
+export function getPloyTokenSecret(): string {
 	const secret = process.env.PLOY_AI_TOKEN_SECRET;
 
 	if (secret) {
@@ -64,7 +69,7 @@ export async function createAIToken(
 	const encoder = new TextEncoder();
 	const key = await crypto.subtle.importKey(
 		"raw",
-		encoder.encode(getSecretKey()),
+		encoder.encode(getPloyTokenSecret()),
 		{ name: "HMAC", hash: "SHA-256" },
 		false,
 		["sign"],
@@ -167,7 +172,7 @@ export async function verifyAIToken(
 		const encoder = new TextEncoder();
 		const key = await crypto.subtle.importKey(
 			"raw",
-			encoder.encode(getSecretKey()),
+			encoder.encode(getPloyTokenSecret()),
 			{ name: "HMAC", hash: "SHA-256" },
 			false,
 			["verify"],
