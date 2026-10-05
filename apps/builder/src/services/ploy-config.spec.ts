@@ -144,6 +144,40 @@ cache:
 		).toBe(join(repoDir, "migrations"));
 	});
 
+	test("reads a standalone variant at ployConfigPath despite a stored base of '.'", async () => {
+		await writeRepoFile(
+			"deploy/kr/ploy.yaml",
+			`kind: worker
+base: .
+migrations: ../../migrations
+db:
+  DB: instagewe
+cache:
+  CACHE: instagewe
+`,
+		);
+
+		const resolution = await resolveBuildPloyConfig(
+			repoDir,
+			join(repoDir, "."),
+			"deploy/kr/ploy.yaml",
+		);
+
+		expect(resolution.ployConfig?.db).toEqual({ DB: "instagewe" });
+		expect(resolution.ployConfig?.cache).toEqual({ CACHE: "instagewe" });
+		expect(resolution.workingDir).toBe(repoDir);
+		expect(resolution.logMessage).toMatch(
+			/^Read ploy\.yaml from deploy\/kr\/ploy\.yaml \(app directory: \.\)/,
+		);
+		expect(
+			getMigrationsDir(
+				resolution.workingDir,
+				resolution.ployConfig ?? {},
+				resolution.ployConfigDir,
+			),
+		).toBe(join(repoDir, "migrations"));
+	});
+
 	test("keeps an inherited migrations directory pointing at the same folder", async () => {
 		await writeRepoFile(
 			"ploy.yaml",
