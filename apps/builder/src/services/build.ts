@@ -100,6 +100,8 @@ export interface BuildResult {
 	sourceDir?: string;
 	/** Directory holding the project's DB migrations */
 	migrationsDir?: string;
+	/** Absolute paths of the merged ploy.yaml files, leaf first. */
+	ployConfigChain?: string[];
 	/** Whether the project has Ploy handlers (queue/workflow) bundled as handlers.js */
 	hasHandlers?: boolean;
 	assetsDir?: string;
@@ -615,7 +617,7 @@ export async function buildProject(
 			configuredWorkingDir,
 			ployConfigPath,
 		);
-		const { ployConfig, ployConfigDir, workingDir } = resolution;
+		const { ployConfig, ployConfigDir, workingDir, chain } = resolution;
 
 		// Use installBase for the install directory, fallback to monorepo logic
 		const installDir = installBase
@@ -652,6 +654,16 @@ export async function buildProject(
 		}
 
 		let mergedEnvironmentVariables = environmentVariables;
+
+		// Tools in the build command that read ploy.yaml themselves (`ploy
+		// build`, the Vite plugin) would otherwise pick up the parent config
+		// sitting in the app directory instead of the variant.
+		if (chain.length > 1) {
+			mergedEnvironmentVariables = {
+				...(mergedEnvironmentVariables ?? {}),
+				PLOY_CONFIG: chain[0],
+			};
+		}
 
 		// Skew protection is on by default; opt out via `skew_protection: false`.
 		// `NEXT_DEPLOYMENT_ID` is read natively by `next build`, so Next.js pins
@@ -805,6 +817,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 			ployConfig,
 			sourceDir: effectiveWorkingDir,
 			migrationsDir,
+			ployConfigChain: chain,
 		};
 	} catch (error) {
 		logger.error(

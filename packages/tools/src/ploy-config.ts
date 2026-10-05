@@ -1070,14 +1070,30 @@ export function findLocalConfigRoot(dir: string): string {
 }
 
 /**
- * Reads a local ploy.yaml (default: `<projectDir>/ploy.yaml`) with its
- * `extends` chain resolved within the enclosing repository.
+ * Environment variable naming the ploy.yaml to use when a reader isn't given
+ * an explicit path. `ploy dev -c` and the deployment builder set it so tools
+ * running in child processes (the Vite plugin, `ploy build`) read the same
+ * config as their parent instead of the `ploy.yaml` in the app directory.
+ */
+export const PLOY_CONFIG_ENV = "PLOY_CONFIG";
+
+function localConfigFile(projectDir: string, configPath?: string): string {
+	return resolve(
+		projectDir,
+		configPath ?? process.env[PLOY_CONFIG_ENV] ?? "ploy.yaml",
+	);
+}
+
+/**
+ * Reads a local ploy.yaml (default: `$PLOY_CONFIG`, else
+ * `<projectDir>/ploy.yaml`) with its `extends` chain resolved within the
+ * enclosing repository.
  */
 export async function readLocalPloyConfigFile(
 	projectDir: string,
 	configPath?: string,
 ): Promise<LoadedPloyConfigFile | null> {
-	const fullPath = resolve(projectDir, configPath ?? "ploy.yaml");
+	const fullPath = localConfigFile(projectDir, configPath);
 	const rootDir = findLocalConfigRoot(dirname(fullPath));
 	return await loadPloyConfigFile(rootDir, relative(rootDir, fullPath));
 }
@@ -1087,7 +1103,7 @@ export function readLocalPloyConfigFileSync(
 	projectDir: string,
 	configPath?: string,
 ): LoadedPloyConfigFile | null {
-	const fullPath = resolve(projectDir, configPath ?? "ploy.yaml");
+	const fullPath = localConfigFile(projectDir, configPath);
 	const rootDir = findLocalConfigRoot(dirname(fullPath));
 	return loadPloyConfigFileSync(rootDir, relative(rootDir, fullPath));
 }
@@ -1122,7 +1138,7 @@ export function readPloyConfigSync(
 	const loaded = readLocalPloyConfigFileSync(projectDir, configPath);
 	if (!loaded) {
 		throw new Error(
-			`Config file not found or empty: ${join(projectDir, configPath ?? "ploy.yaml")}`,
+			`Config file not found or empty: ${localConfigFile(projectDir, configPath)}`,
 		);
 	}
 	return loaded.config;

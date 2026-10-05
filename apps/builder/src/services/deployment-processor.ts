@@ -461,9 +461,12 @@ async function performDeployment(
 				.where(eq(tables.project.id, projectId));
 		}
 
-		// Mirror ploy.yaml `base` into the project for legacy projects; projects
-		// with a ployConfigPath resolve their app directory from the file itself.
-		if (ployConfig.base && !project.ployConfigPath) {
+		// Mirror ploy.yaml `base` into the project for legacy projects. Skipped
+		// for projects with a ployConfigPath, which resolve their app directory
+		// from the file itself, and for configs using `extends`: an inherited
+		// base would point the next build at the parent config instead.
+		const usesExtends = (buildResult.ployConfigChain?.length ?? 0) > 1;
+		if (ployConfig.base && !project.ployConfigPath && !usesExtends) {
 			await db
 				.update(tables.project)
 				.set({

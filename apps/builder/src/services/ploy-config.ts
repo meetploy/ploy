@@ -123,8 +123,20 @@ export interface BuildPloyConfigResolution {
 	ployConfigDir: string;
 	/** Absolute directory the app is built from. */
 	workingDir: string;
+	/**
+	 * Absolute paths of the configs that were merged, leaf first; more than
+	 * one entry means the config uses `extends`. Empty without a config.
+	 */
+	chain: string[];
 	/** Human-readable summary for the deployment's build log. */
 	logMessage: string;
+}
+
+function absoluteChain(
+	repoDir: string,
+	loaded: LoadedPloyConfigFile,
+): string[] {
+	return loaded.chain.map((path) => join(repoDir, path));
 }
 
 function describeLoadedConfig(loaded: LoadedPloyConfigFile): string {
@@ -165,12 +177,12 @@ export async function resolveBuildPloyConfig(
 				configSetsAppDir || workingDir === repoDir
 					? loaded.absoluteAppDir
 					: workingDir,
+			chain: absoluteChain(repoDir, loaded),
 			logMessage: describeLoadedConfig(loaded),
 		};
 	}
 
 	let loaded = await readBuildPloyConfig(repoDir, "ploy.yaml");
-	let effectiveWorkingDir = workingDir;
 
 	// A ploy.yaml in the working directory takes precedence over the root one
 	if (workingDir !== repoDir) {
@@ -184,9 +196,6 @@ export async function resolveBuildPloyConfig(
 				{ workingDir },
 			);
 			loaded = workingDirConfig;
-			if (workingDirConfig.chain.length > 1) {
-				effectiveWorkingDir = workingDirConfig.absoluteAppDir;
-			}
 		}
 	}
 
@@ -200,6 +209,7 @@ export async function resolveBuildPloyConfig(
 			ployConfig: null,
 			ployConfigDir: repoDir,
 			workingDir,
+			chain: [],
 			logMessage: `No ploy.yaml found (searched: ${searchedPaths})`,
 		};
 	}
@@ -207,7 +217,8 @@ export async function resolveBuildPloyConfig(
 	return {
 		ployConfig: loaded.config,
 		ployConfigDir: loaded.absoluteConfigDir,
-		workingDir: effectiveWorkingDir,
+		workingDir: loaded.chain.length > 1 ? loaded.absoluteAppDir : workingDir,
+		chain: absoluteChain(repoDir, loaded),
 		logMessage: describeLoadedConfig(loaded),
 	};
 }

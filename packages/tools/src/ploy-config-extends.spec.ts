@@ -293,6 +293,19 @@ describe("loading ploy.yaml files with extends", () => {
 		expect(await loadPloyConfigFile(root, "nope/ploy.yaml")).toBeNull();
 	});
 
+	test("readPloyConfigSync defaults to the config named by PLOY_CONFIG", async () => {
+		const root = await makeRepo(repoFiles);
+		process.env.PLOY_CONFIG = join(root, "deploy/kr/ploy.yaml");
+		try {
+			expect(readPloyConfigSync(root).db).toEqual({ DB: "instagewe" });
+			expect(readPloyConfigSync(root, "ploy.yaml").db).toEqual({
+				DB: "inferray",
+			});
+		} finally {
+			delete process.env.PLOY_CONFIG;
+		}
+	});
+
 	test("readPloyConfigSync resolves extends from a nested directory", async () => {
 		const root = await makeRepo(repoFiles);
 

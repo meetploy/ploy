@@ -174,9 +174,13 @@ export async function scanRepositoryForPloyProjects(
 		let config: PloyConfig;
 		let parentPath: string | undefined;
 		try {
+			const parsed = parsePloyConfigContent(content, configPath);
+			if (!parsed) {
+				throw new Error(`${configPath} is empty`);
+			}
 			// eslint-disable-next-line no-await-in-loop
 			const resolved = await resolvePloyConfigExtends(
-				parsePloyConfigContent(content, configPath) ?? {},
+				parsed,
 				configPath,
 				loadFile,
 			);

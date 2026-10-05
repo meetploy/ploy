@@ -271,11 +271,13 @@ function hasAgentSDKInPackageJson(projectDir: string): boolean {
 export async function devCommand(options: DevCommandOptions): Promise<void> {
 	const cwd = process.cwd();
 
-	const { findPloyRoot } = await import("@meetploy/tools/cli");
+	const { findPloyRoot, PLOY_CONFIG_ENV } = await import("@meetploy/tools/cli");
 	const ploy = findPloyRoot(cwd);
 
 	// An explicit `-c` selects one config, so don't fan out into workspace mode.
 	if (ploy.kind === "workspace" && !options.config) {
+		// Each workspace project reads its own ploy.yaml.
+		Reflect.deleteProperty(process.env, PLOY_CONFIG_ENV);
 		const { startWorkspaceDev } = await import("../workspace-dev.js");
 		await startWorkspaceDev({
 			workspaceRoot: ploy.root,
@@ -317,7 +319,7 @@ export async function devCommand(options: DevCommandOptions): Promise<void> {
 				: loaded && ploy.kind === "workspace"
 					? loaded.absoluteConfigDir
 					: projectDir;
-		if (runDir !== projectDir) {
+		if (runDir !== projectDir && existsSync(runDir)) {
 			options.config = relative(
 				runDir,
 				resolve(projectDir, options.config ?? "ploy.yaml"),
@@ -330,6 +332,12 @@ export async function devCommand(options: DevCommandOptions): Promise<void> {
 
 	if (projectDir !== cwd) {
 		process.chdir(projectDir);
+	}
+
+	// Child processes (vite, next) read the config through the Ploy plugins;
+	// point them at the selected file rather than the app directory's one.
+	if (options.config) {
+		process.env[PLOY_CONFIG_ENV] = resolve(projectDir, options.config);
 	}
 
 	// Warn if @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml

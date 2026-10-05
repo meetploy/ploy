@@ -71,6 +71,22 @@ describe("scanRepositoryForPloyProjects", () => {
 		).toHaveLength(1);
 	});
 
+	it("reports an empty ploy.yaml as invalid", async () => {
+		const { octokit } = fakeOctokit({ "apps/web/ploy.yaml": "# todo\n" });
+
+		const scan = await scanRepositoryForPloyProjects(
+			octokit,
+			"acme",
+			"inferray",
+			"main",
+		);
+
+		expect(scan.projects).toEqual([]);
+		expect(scan.invalid).toEqual([
+			{ path: "apps/web/ploy.yaml", reason: "apps/web/ploy.yaml is empty" },
+		]);
+	});
+
 	it("reports a variant whose parent config is missing as invalid", async () => {
 		const { octokit } = fakeOctokit({
 			"deploy/kr/ploy.yaml": "extends: ../../ploy.yaml\n",

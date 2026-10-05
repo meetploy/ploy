@@ -224,6 +224,25 @@ db:
 		expect(resolution.ployConfigDir).toBe(join(repoDir, "apps/web"));
 	});
 
+	test("legacy projects build a root config that extends another file from its app directory", async () => {
+		await writeRepoFile(
+			"shared/ploy.base.yaml",
+			"kind: worker\nbase: apps/api\n",
+		);
+		await writeRepoFile(
+			"ploy.yaml",
+			"extends: shared/ploy.base.yaml\ndb:\n  DB: api\n",
+		);
+
+		const resolution = await resolveBuildPloyConfig(repoDir, repoDir);
+
+		expect(resolution.workingDir).toBe(join(repoDir, "apps/api"));
+		expect(resolution.chain).toEqual([
+			join(repoDir, "ploy.yaml"),
+			join(repoDir, "shared/ploy.base.yaml"),
+		]);
+	});
+
 	test("legacy projects report the searched paths when no config exists", async () => {
 		const emptyRepo = join(repoDir, "empty");
 		await mkdir(emptyRepo, { recursive: true });

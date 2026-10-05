@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 import {
+	findLocalConfigRoot,
 	loadPloyConfigFile,
 	validatePloyConfig,
 	type PloyConfig,
@@ -240,10 +241,16 @@ export async function discoverProjects(
 	const sourceFiles = opts.files ?? listFilesViaWalk(repoRoot);
 	const candidates = filterPloyYamlPaths(sourceFiles, opts.exclude ?? []);
 
+	// `extends` and `base` resolve against the enclosing repository, which can
+	// sit above a workspace rooted in a subdirectory.
+	const configRoot = findLocalConfigRoot(repoRoot);
 	const projects: DiscoveredProject[] = [];
 	for (const relConfigPath of candidates) {
 		const projectDir = join(repoRoot, dirname(relConfigPath));
-		const loaded = await loadPloyConfigFile(repoRoot, relConfigPath);
+		const loaded = await loadPloyConfigFile(
+			configRoot,
+			relative(configRoot, join(repoRoot, relConfigPath)),
+		);
 		if (!loaded) {
 			continue;
 		}
@@ -256,7 +263,7 @@ export async function discoverProjects(
 			relativeDir: toPosix(relative(repoRoot, projectDir)),
 			config,
 			...(loaded.chain.length > 1
-				? { extends: join(repoRoot, loaded.chain[1]) }
+				? { extends: join(configRoot, loaded.chain[1]) }
 				: {}),
 			appDir: loaded.absoluteAppDir,
 		});

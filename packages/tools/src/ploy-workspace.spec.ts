@@ -162,6 +162,24 @@ describe("ploy-workspace scanner", () => {
 			expect(kr.appDir).toBe(root);
 		});
 
+		test("resolves base and extends against the enclosing git repository", async () => {
+			const repo = await makeTempDir();
+			await mkdir(join(repo, ".git"));
+			const workspaceRoot = join(repo, "platform");
+			await writePloyYaml(repo, "kind: worker\nbase: platform/app\n");
+			await writePloyYaml(
+				join(workspaceRoot, "app/variant"),
+				"extends: ../../../ploy.yaml\n",
+			);
+
+			const [variant] = await discoverProjects(workspaceRoot, {
+				files: ["app/variant/ploy.yaml"],
+			});
+
+			expect(variant.extends).toBe(join(repo, "ploy.yaml"));
+			expect(variant.appDir).toBe(join(repo, "platform/app"));
+		});
+
 		test("rejects ploy.yaml that still has monorepo: true", async () => {
 			const root = await makeTempDir();
 			await writePloyYaml(
