@@ -20,7 +20,7 @@ export interface ExecOptions {
 	env?: Record<string, string>;
 	/**
 	 * Hard timeout in milliseconds. Capped at (and defaults to) the platform
-	 * maximum of 60s — it can only lower the limit, not raise it. Use a background
+	 * maximum of 10 minutes — it can only lower the limit, not raise it. Use a background
 	 * process (startProcess) for work that needs longer.
 	 */
 	timeoutMs?: number;

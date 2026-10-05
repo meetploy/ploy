@@ -22,7 +22,7 @@ app.route("/v1/sandboxes", createSandboxRoutes(manager));
 const port = Number(process.env.PORT) || 4006;
 
 // Docker daemon check + egress-proxy pre-warm are Docker-runtime concerns. A
-// hosted provider (e.g. box) manages its own machines and isolation.
+// hosted provider (e.g. boat) manages its own machines and isolation.
 if (provider === "docker") {
 	void dockerAvailable().then(async (available) => {
 		if (!available) {

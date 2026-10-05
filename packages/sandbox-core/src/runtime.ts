@@ -3,7 +3,7 @@
  * provider-agnostic orchestration (persistence, scoping, sessions, idle-suspend,
  * background-process bookkeeping); a SandboxRuntime performs the actual
  * container-level operations. The default runtime is Docker (DockerRuntime); a
- * hosted provider (e.g. "box") implements the same interface so admins can swap
+ * hosted provider (e.g. "boat") implements the same interface so admins can swap
  * the execution backend without touching the control plane wire protocol.
  */
 
@@ -31,8 +31,7 @@ export interface RuntimeExecResult {
 
 /**
  * A live handle over a running command's output. Modeled on the subset of the
- * Node ChildProcess surface SandboxManager consumes; hosted providers that lack
- * true streaming emit the full output once and then close.
+ * Node ChildProcess surface SandboxManager consumes.
  *
  * Callers register every handler synchronously and register `onClose` last —
  * providers may treat `onClose` registration as the signal to begin streaming.
@@ -71,11 +70,11 @@ export interface RuntimeLaunchSpec {
 
 /**
  * Pluggable execution backend for sandboxes. Handles are opaque provider strings
- * (Docker: container id; Box: box id) persisted by SandboxManager as
+ * (Docker: container id; Boat: sandbox id) persisted by SandboxManager as
  * `containerId`.
  */
 export interface SandboxRuntime {
-	/** Provider identifier, e.g. "docker" | "box". */
+	/** Provider identifier, e.g. "docker" | "boat". */
 	readonly name: string;
 	/**
 	 * Working directory sandboxes run in. Used to resolve relative cwd/paths.
@@ -102,11 +101,14 @@ export interface SandboxRuntime {
 		command: string,
 		options?: RuntimeExecOptions,
 	) => Promise<RuntimeExecResult>;
-	/** Run a command and stream its output. */
+	/**
+	 * Run a command and stream its output. `timeoutMs` lets providers enforce the
+	 * limit server-side; SandboxManager also kills the stream once it elapses.
+	 */
 	execStream: (
 		handle: string,
 		command: string,
-		options?: Pick<RuntimeExecOptions, "cwd" | "env">,
+		options?: Pick<RuntimeExecOptions, "cwd" | "env" | "timeoutMs">,
 	) => RuntimeExecStream;
 	/** Launch a command detached from the request (returns once accepted). */
 	execDetached: (

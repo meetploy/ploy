@@ -22,11 +22,11 @@ import type {
  * Hard cap on how long a single synchronous command (exec / execStream /
  * gitCheckout) may run, in milliseconds. Enforced uniformly across every
  * provider so a sandbox behaves identically regardless of backend — the hosted
- * "box" provider caps synchronous commands at 60s server-side, and matching that
- * here keeps the contract clear. Long-running work should use startProcess()
- * (background), which is not bound by this limit on any provider.
+ * "boat" provider caps synchronous commands at 10 minutes server-side, and
+ * matching that here keeps the contract clear. Longer-running work should use
+ * startProcess() (background), which is not bound by this limit on any provider.
  */
-export const SANDBOX_MAX_EXEC_MS = 60_000;
+export const SANDBOX_MAX_EXEC_MS = 600_000;
 
 /** Persisted sandbox lifecycle record (DB-backed or in-memory). */
 export interface SandboxRecord {
@@ -504,9 +504,11 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const session = this.getSession(scope, sessionId);
+		const timeoutMs = this.resolveExecTimeoutMs(options?.timeoutMs);
 		const stream = this.runtime.execStream(record.containerId, command, {
 			cwd: this.resolveCwd(session, options?.cwd),
 			env: this.resolveEnv(record.id, session, options?.env),
+			timeoutMs,
 		});
 		await this.store.touch(record.id);
 		const sink = this.execSink(record.externalId, command);
@@ -518,10 +520,7 @@ export class SandboxManager {
 		// Honor the hard timeout: kill the command after the (clamped) timeout. The
 		// kill fires 'close', which closes the stream and decrements in-flight via
 		// finish(). Always armed, since every command is bound by SANDBOX_MAX_EXEC_MS.
-		const timeout = setTimeout(
-			() => stream.kill("SIGKILL"),
-			this.resolveExecTimeoutMs(options?.timeoutMs),
-		);
+		const timeout = setTimeout(() => stream.kill("SIGKILL"), timeoutMs);
 		const finish = () => {
 			if (settled) {
 				return;

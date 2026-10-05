@@ -91,7 +91,7 @@ console.log(result.success);
 The result is a `SandboxExecResult` with `stdout`, `stderr`, `exitCode`, and a
 `success` boolean.
 
-A single command is capped at **60 seconds** (`timeoutMs` may lower it, not
+A single command is capped at **10 minutes** (`timeoutMs` may lower it, not
 raise it). Longer-running work — installs, builds, long clones, agents — should
 run in the background with [`startProcess`](#background-processes) and be
 observed via its logs, which is not bound by that limit.
@@ -99,7 +99,7 @@ observed via its logs, which is not bound by that limit.
 ### execStream(command, options?) — Stream Command Output
 
 Returns a `ReadableStream` of the command's output as it runs. Like `exec`, it is
-capped at **60 seconds** — for anything longer (installs, builds, agents), start
+capped at **10 minutes** — for anything longer (installs, builds, agents), start
 it with [`startProcess`](#background-processes) and stream its output with
 `streamProcessLogs`.
 

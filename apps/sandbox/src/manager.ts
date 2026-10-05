@@ -14,7 +14,7 @@ import {
 } from "@meetploy/sandbox-core";
 import { createAIToken } from "@meetploy/shared";
 
-import { BoxRuntime } from "./box-runtime.js";
+import { BoatRuntime } from "./boat-runtime.js";
 import {
 	ensureSandboxNetwork,
 	isolationEnabled,
@@ -32,14 +32,14 @@ const DEFAULT_SLEEP_AFTER_S = Number(process.env.SANDBOX_SLEEP_AFTER_S ?? 600);
 
 /**
  * Sandbox execution backend. Defaults to "docker" (the runtime we ship);
- * admins can override with SANDBOX_PROVIDER=box to run sandboxes on the hosted
- * Box provider instead. "box" is the only supported alternative for now.
+ * admins can override with SANDBOX_PROVIDER=boat to run sandboxes on the hosted
+ * Boat provider instead. "boat" is the only supported alternative for now.
  */
 function createRuntime(): SandboxRuntime {
 	const provider = (process.env.SANDBOX_PROVIDER ?? "docker").toLowerCase();
-	if (provider === "box") {
-		logger.info("Sandbox provider: box (hosted)");
-		return new BoxRuntime({ logger });
+	if (provider === "boat") {
+		logger.info("Sandbox provider: boat (hosted)");
+		return new BoatRuntime({ logger });
 	}
 	if (provider !== "docker") {
 		logger.warn(
@@ -51,7 +51,7 @@ function createRuntime(): SandboxRuntime {
 
 const runtime = createRuntime();
 
-/** The active sandbox provider name (e.g. "docker" | "box"). */
+/** The active sandbox provider name (e.g. "docker" | "boat"). */
 export const provider = runtime.name;
 // AI tokens for sandboxes are long-lived since agent sessions can run for a while.
 const AI_TOKEN_TTL_MS = Number(

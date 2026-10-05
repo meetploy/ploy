@@ -12,7 +12,7 @@
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
-		"@asciidev/box-sdk": "0.0.24",
+		"@boatdev/sdk": "1.5.0",
 		"@hono/node-server": "^1.14.4",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
