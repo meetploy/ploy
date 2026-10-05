@@ -12,6 +12,7 @@ import { logger } from "@meetploy/logger";
 import { TRACE_ID_HEADER } from "@meetploy/shared";
 import { startPollingLoop } from "@meetploy/tools";
 
+import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 
 // Default user-configurable timeouts (should align with @meetploy/tools constants)
@@ -489,6 +490,43 @@ async function enforceStepTimeouts(): Promise<void> {
 	}
 }
 
+/**
+ * Cancel pending and running executions of a deleted project or organization so
+ * they are never dispatched (or re-dispatched by the recovery stages).
+ */
+export async function cancelInactiveExecutions(): Promise<string[]> {
+	const cancelled = await db.execute(sql`
+		with inactive as (
+			select workflow_execution.id from workflow_execution
+			where workflow_execution.status in (${WorkflowExecutionStatus.PENDING}, ${WorkflowExecutionStatus.RUNNING})
+				and not ${activeScopeSql(
+					sql`(select workflow.organization_id from workflow where workflow.id = workflow_execution.workflow_id)`,
+					sql`workflow_execution.source_project_id`,
+				)}
+			limit 100
+		)
+		update workflow_execution
+		set status = ${WorkflowExecutionStatus.CANCELLED},
+			error_message = ${INACTIVE_SCOPE_ERROR},
+			completed_at = now(),
+			updated_at = now()
+		from inactive
+		where workflow_execution.id = inactive.id
+			and workflow_execution.status in (${WorkflowExecutionStatus.PENDING}, ${WorkflowExecutionStatus.RUNNING})
+		returning workflow_execution.id
+	`);
+
+	const ids = (cancelled.rows as unknown as { id: string }[]).map(
+		(row) => row.id,
+	);
+	if (ids.length > 0) {
+		logger.info("Cancelled workflow executions of deleted projects", {
+			count: ids.length,
+		});
+	}
+	return ids;
+}
+
 async function claimPendingExecutions(): Promise<void> {
 	const pendingExecutions = await db.query.workflowExecution.findMany({
 		where: { status: WorkflowExecutionStatus.PENDING },
@@ -528,6 +566,13 @@ const POLL_STAGES: { name: string; run: () => Promise<void> }[] = [
 	{
 		name: "recoverOrphanedRunningExecutions",
 		run: recoverOrphanedRunningExecutions,
+	},
+	// Stop work for deleted projects and organizations before dispatching
+	{
+		name: "cancelInactiveExecutions",
+		run: async () => {
+			await cancelInactiveExecutions();
+		},
 	},
 	// Dispatch newly pending executions to the handler
 	{ name: "claimPendingExecutions", run: claimPendingExecutions },

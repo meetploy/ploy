@@ -19,6 +19,7 @@ vi.mock("@meetploy/db", () => ({
 	DeploymentStatus: { SUCCESS: "success", PENDING: "pending" },
 	DnsManagementMode: {},
 	eq: vi.fn(),
+	OrganizationStatus: { ACTIVE: "active" },
 	ProjectStatus: { ACTIVE: "active" },
 	tables: {},
 }));
@@ -47,9 +48,12 @@ vi.mock("@meetploy/shared", async () => ({
 	substituteEnvVars: (vars: Record<string, string>) => vars,
 }));
 
-const { buildEnvVars, applySkewPin, resolveRuntimeDeployment } = await import(
-	"./deployment-resolver.js"
-);
+const {
+	buildEnvVars,
+	applySkewPin,
+	resolveDeployment,
+	resolveRuntimeDeployment,
+} = await import("./deployment-resolver.js");
 const { db } = await import("@meetploy/db");
 
 const project = {
@@ -225,6 +229,7 @@ describe("resolveRuntimeDeployment", () => {
 					status: "active",
 					ai: false,
 					logLevel: "info",
+					organization: { status: "active" },
 				},
 			})
 			.mockResolvedValueOnce({
@@ -261,6 +266,70 @@ describe("resolveRuntimeDeployment", () => {
 				id: { eq: "preview-deployment" },
 				projectId: { eq: "preview-project" },
 				status: { eq: "success" },
+			},
+		});
+	});
+
+	it.each([
+		["project", { status: "deleted", organization: { status: "active" } }],
+		["organization", { status: "active", organization: { status: "deleted" } }],
+	])("refuses a deployment of a deleted %s", async (_label, statuses) => {
+		const deploymentFindFirst = vi.fn().mockResolvedValue({
+			id: "dep",
+			project: {
+				id: "proj",
+				kind: "dynamic",
+				organizationId: "org",
+				deploymentUrl: "app.example.com",
+				ai: false,
+				logLevel: "info",
+				...statuses,
+			},
+		});
+		(
+			db as unknown as {
+				query: { deployment: { findFirst: typeof deploymentFindFirst } };
+			}
+		).query = { deployment: { findFirst: deploymentFindFirst } };
+
+		await expect(resolveRuntimeDeployment("proj", "dep")).rejects.toMatchObject(
+			{ status: 404 },
+		);
+	});
+});
+
+describe("resolveDeployment", () => {
+	it("refuses a host whose project or organization was deleted", async () => {
+		const projectFindFirst = vi
+			.fn()
+			// Host lookup still finds the soft-deleted row...
+			.mockResolvedValueOnce({
+				id: "proj",
+				organizationId: "org",
+				deploymentUrl: "app",
+				repositoryId: null,
+				latestDeploymentId: "dep",
+			})
+			// ...but the active-scope check does not.
+			.mockResolvedValueOnce(undefined);
+		(
+			db as unknown as {
+				query: Record<string, { findFirst: ReturnType<typeof vi.fn> }>;
+			}
+		).query = {
+			organizationDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			customDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			project: { findFirst: projectFindFirst },
+		};
+
+		await expect(resolveDeployment("app.example.com")).rejects.toMatchObject({
+			status: 404,
+		});
+		expect(projectFindFirst.mock.calls[1]?.[0]).toMatchObject({
+			where: {
+				id: { eq: "proj" },
+				status: "active",
+				organization: { status: "active" },
 			},
 		});
 	});

@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 
-import { db } from "@meetploy/db";
+import { db, OrganizationStatus, ProjectStatus } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
@@ -71,10 +71,25 @@ export async function claimDueTicks(
 	);
 }
 
+/**
+ * Deleting a project or organization only soft-deletes it, so its bindings stay
+ * until cleanup hard-deletes them. They must stop firing immediately.
+ */
+export async function findActiveCronBindings() {
+	return await db.query.projectCronBinding.findMany({
+		where: {
+			project: {
+				status: ProjectStatus.ACTIVE,
+				organization: { status: OrganizationStatus.ACTIVE },
+			},
+		},
+	});
+}
+
 async function pollCronBindings(): Promise<void> {
 	const now = new Date();
 
-	const bindings = await db.query.projectCronBinding.findMany({});
+	const bindings = await findActiveCronBindings();
 
 	// Ticks that are due this cycle, claimed together below. Claiming them one
 	// statement at a time meant one transaction — and so one WAL flush — per
