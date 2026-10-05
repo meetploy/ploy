@@ -86,6 +86,14 @@ migrations/
 
 Production deploys on the default branch apply pending migrations before the deployment is uploaded, and the applied files are logged in the build output. During local development, `ploy dev` applies project migrations on startup.
 
+To keep migrations somewhere else, set [`migrations`](/configuration#migrations) in `ploy.yaml` to a path relative to the config file:
+
+```yaml title="deploy/kr/ploy.yaml"
+db:
+  DB: kr_db
+migrations: ../../migrations
+```
+
 ## Query Methods
 
 ### all() - Get All Rows

@@ -26,7 +26,7 @@ interface AppliedMigrationRow {
 
 export interface RunProjectDbMigrationsOptions {
 	deploymentId: string;
-	sourceDir: string;
+	migrationsDir: string;
 	organizationId: string;
 	databaseBindings: DatabaseBinding[];
 	authBindingNames?: string[];
@@ -86,11 +86,10 @@ function escapeSqlString(value: string): string {
 }
 
 async function resolveMigrationTargets(
-	sourceDir: string,
+	migrationsDir: string,
 	databaseBindings: DatabaseBinding[],
 	authBindingNames: Set<string>,
 ): Promise<MigrationTarget[]> {
-	const migrationsDir = join(sourceDir, "migrations");
 	if (!(await directoryExists(migrationsDir))) {
 		return [];
 	}
@@ -234,7 +233,7 @@ export async function runProjectDbMigrations(
 ): Promise<RunProjectDbMigrationsResult> {
 	const authBindingNames = new Set(options.authBindingNames ?? []);
 	const targets = await resolveMigrationTargets(
-		options.sourceDir,
+		options.migrationsDir,
 		options.databaseBindings,
 		authBindingNames,
 	);
@@ -243,7 +242,7 @@ export async function runProjectDbMigrations(
 		addLogEntry(
 			options.deploymentId,
 			BuildLogLevel.INFO,
-			`No DB migrations found in ${join(options.sourceDir, "migrations")}`,
+			`No DB migrations found in ${options.migrationsDir}`,
 		);
 
 		return {

@@ -77,7 +77,7 @@ describe("runProjectDbMigrations", () => {
 
 		const result = await runProjectDbMigrations({
 			deploymentId: "dep_123",
-			sourceDir,
+			migrationsDir: join(sourceDir, "migrations"),
 			organizationId: "org_123",
 			databaseBindings: [{ bindingName: "DB", databaseId: "db_123" }],
 		});
@@ -129,7 +129,7 @@ describe("runProjectDbMigrations", () => {
 
 		const result = await runProjectDbMigrations({
 			deploymentId: "dep_123",
-			sourceDir,
+			migrationsDir: join(sourceDir, "migrations"),
 			organizationId: "org_123",
 			databaseBindings: [
 				{ bindingName: "PRIMARY_DB", databaseId: "db_primary" },
@@ -170,7 +170,7 @@ describe("runProjectDbMigrations", () => {
 
 		const result = await runProjectDbMigrations({
 			deploymentId: "dep_123",
-			sourceDir,
+			migrationsDir: join(sourceDir, "migrations"),
 			organizationId: "org_123",
 			databaseBindings: [{ bindingName: "DB", databaseId: "db_123" }],
 		});
@@ -196,7 +196,7 @@ describe("runProjectDbMigrations", () => {
 		await expect(
 			runProjectDbMigrations({
 				deploymentId: "dep_123",
-				sourceDir,
+				migrationsDir: join(sourceDir, "migrations"),
 				organizationId: "org_123",
 				databaseBindings: [
 					{ bindingName: "DB", databaseId: "db_123" },

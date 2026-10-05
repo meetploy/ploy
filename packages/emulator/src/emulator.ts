@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { bundleWorker } from "./bundler/bundler.js";
@@ -172,7 +172,12 @@ export class EmulatorServer {
 					this.projectDir,
 					this.options.workspaceRoot,
 				);
-				applyProjectDbMigrations(this.projectDir, this.config, this.dbManager);
+				applyProjectDbMigrations(
+					this.projectDir,
+					this.config,
+					this.dbManager,
+					dirname(resolve(this.projectDir, this.options.configPath)),
+				);
 				logger.debug("Initialized databases", this.options.verbose);
 
 				const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;

@@ -1,5 +1,5 @@
 import { mkdir, readdir, rm } from "fs/promises";
-import { join, relative } from "path";
+import { isAbsolute, join, relative } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
@@ -10,7 +10,7 @@ import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 import { db, BuildLogLevel, eq, getGitHubToken, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { GITHUB_AUTH_ERROR_MESSAGE } from "@meetploy/shared";
-import { detectMonorepo } from "@meetploy/tools";
+import { detectMonorepo, getMigrationsDir } from "@meetploy/tools";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
 import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
@@ -97,6 +97,8 @@ export interface BuildResult {
 	error?: string;
 	ployConfig?: PloyConfig | null;
 	sourceDir?: string;
+	/** Directory holding the project's DB migrations */
+	migrationsDir?: string;
 	/** Whether the project has Ploy handlers (queue/workflow) bundled as handlers.js */
 	hasHandlers?: boolean;
 	assetsDir?: string;
@@ -792,6 +794,16 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 			}
 		}
 
+		const migrationsDir = ployConfig
+			? getMigrationsDir(effectiveWorkingDir, ployConfig, ployConfigDir)
+			: join(effectiveWorkingDir, "migrations");
+		const relMigrationsDir = relative(projectDir, migrationsDir);
+		if (relMigrationsDir.startsWith("..") || isAbsolute(relMigrationsDir)) {
+			throw new Error(
+				`'migrations' in ploy.yaml resolves outside the repository: ${ployConfig?.migrations ?? ""}`,
+			);
+		}
+
 		// Delegate to buildFromDirectory for the actual build
 		const result = await buildFromDirectory({
 			projectDir: effectiveWorkingDir,
@@ -821,6 +833,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 			...result,
 			ployConfig,
 			sourceDir: effectiveWorkingDir,
+			migrationsDir,
 		};
 	} catch (error) {
 		logger.error(

@@ -279,8 +279,9 @@ export function applyProjectDbMigrations(
 	projectDir: string,
 	config: PloyConfig,
 	dbManager: DatabaseManager,
+	configDir = projectDir,
 ): void {
-	const targets = resolveMigrationTargets(projectDir, config);
+	const targets = resolveMigrationTargets(projectDir, config, configDir);
 
 	for (const target of targets) {
 		applyMigrationTarget(target, dbManager);

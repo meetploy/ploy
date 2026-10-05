@@ -5,6 +5,8 @@
  * for use alongside `next dev`.
  */
 
+import { dirname, resolve } from "node:path";
+
 import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
 import { startMockServer } from "./services/mock-server.js";
 import * as logger from "./utils/logger.js";
@@ -87,7 +89,12 @@ export async function startDevDashboard(
 	// that rely on migrations (rather than creating tables at runtime) would hit
 	// "no such table" errors against the dev database.
 	try {
-		applyProjectDbMigrations(projectDir, config, dbManager);
+		applyProjectDbMigrations(
+			projectDir,
+			config,
+			dbManager,
+			dirname(resolve(projectDir, configPath)),
+		);
 		logger.debug("Applied DB migrations", verbose);
 	} catch (error) {
 		logger.error(`Failed to apply DB migrations: ${String(error)}`);

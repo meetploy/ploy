@@ -91,3 +91,25 @@ describe("validatePloyConfig assets.directory", () => {
 		expect(validated.assets).toEqual({ binding: "ASSETS" });
 	});
 });
+
+describe("validatePloyConfig migrations", () => {
+	test("accepts a relative path outside the config directory", () => {
+		const validated = validatePloyConfig({
+			kind: "worker",
+			migrations: "../../migrations/",
+		});
+		expect(validated.migrations).toBe("../../migrations");
+	});
+
+	test("rejects an absolute path", () => {
+		expect(() =>
+			validatePloyConfig({ kind: "worker", migrations: "/migrations" }),
+		).toThrow("'migrations' in ploy.yaml must be a relative path");
+	});
+
+	test("rejects an empty string", () => {
+		expect(() =>
+			validatePloyConfig({ kind: "worker", migrations: "" }),
+		).toThrow("'migrations' in ploy.yaml must be a non-empty string");
+	});
+});

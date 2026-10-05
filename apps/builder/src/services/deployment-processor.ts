@@ -1346,7 +1346,7 @@ async function performDeployment(
 		);
 	}
 
-	if (isProduction && buildResult.sourceDir) {
+	if (isProduction && buildResult.migrationsDir) {
 		const [databaseBindings, authBindings] = await Promise.all([
 			db.query.projectDatabaseBinding.findMany({
 				where: {
@@ -1362,7 +1362,7 @@ async function performDeployment(
 
 		await runProjectDbMigrations({
 			deploymentId,
-			sourceDir: buildResult.sourceDir,
+			migrationsDir: buildResult.migrationsDir,
 			organizationId: project.organizationId,
 			databaseBindings: databaseBindings.map((binding) => ({
 				bindingName: binding.bindingName,

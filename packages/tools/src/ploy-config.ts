@@ -4,7 +4,7 @@ import {
 	unlink as unlinkFile,
 	writeFile as writeFileAsync,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 import { parse as parseYaml } from "yaml";
@@ -146,6 +146,9 @@ export interface PloyConfig {
 	out?: string;
 	main?: string;
 	base?: string;
+	// Directory holding DB migrations, relative to this ploy.yaml. Defaults to
+	// `migrations/` next to the project.
+	migrations?: string;
 	dev?: PloyDevOptions;
 	ai?: boolean;
 	agentSDK?: boolean;
@@ -689,6 +692,20 @@ export function validatePloyConfig(
 	validatedConfig.out = validateRelativePath(config.out, "out", configFile);
 	validatedConfig.base = validateRelativePath(config.base, "base", configFile);
 	validatedConfig.main = validateRelativePath(config.main, "main", configFile);
+
+	if (config.migrations !== undefined) {
+		if (typeof config.migrations !== "string" || config.migrations === "") {
+			throw new Error(
+				`'migrations' in ${configFile} must be a non-empty string`,
+			);
+		}
+		if (isAbsolute(config.migrations)) {
+			throw new Error(
+				`'migrations' in ${configFile} must be a relative path, not absolute`,
+			);
+		}
+		validatedConfig.migrations = config.migrations.replace(/\/+$/, "");
+	}
 
 	if ("env" in (config as Record<string, unknown>)) {
 		throw new Error(
