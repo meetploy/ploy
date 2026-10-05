@@ -32,3 +32,4 @@ examples/*/wrangler.json
 apps/ui/src/lib/api/v1.d.ts
 ee/apps/admin/src/lib/api/v1.d.ts
 packages/cli/src/lib/api/v1.ts
+.empryo
