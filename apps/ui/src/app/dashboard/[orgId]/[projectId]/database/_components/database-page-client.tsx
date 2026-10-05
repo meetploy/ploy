@@ -53,6 +53,11 @@ export function DatabasePageClient({
 		setSelectedTable,
 	} = useDatabaseQueryParams({ databases });
 
+	const databaseItems = bindings.map((b) => ({
+		value: b.databaseId,
+		label: b.databaseName,
+	}));
+
 	const currentBinding = bindings.find(
 		(b) => b.databaseId === selectedDatabaseId,
 	);
@@ -68,6 +73,7 @@ export function DatabasePageClient({
 							<Select
 								value={selectedDatabaseId ?? ""}
 								onValueChange={setSelectedDatabaseId}
+								items={databaseItems}
 							>
 								<SelectTrigger className="w-[200px]">
 									<SelectValue placeholder="Select database" />

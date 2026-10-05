@@ -160,6 +160,14 @@ export function OrganizationDatabasesClient({
 		selectedProjectId === "all"
 			? null
 			: projects.find((p) => p.id === selectedProjectId);
+	const projectItems = [
+		{ value: "all", label: "All Projects" },
+		...projects.map((p) => ({ value: p.id, label: p.name })),
+	];
+	const databaseItems = databases.map((db) => ({
+		value: db.id,
+		label: db.name,
+	}));
 
 	if (isLoadingProjects || isLoading) {
 		return (
@@ -206,6 +214,7 @@ export function OrganizationDatabasesClient({
 							<Select
 								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
+								items={projectItems}
 							>
 								<SelectTrigger className="w-[200px]">
 									<SelectValue placeholder="Select project" />
@@ -284,6 +293,7 @@ export function OrganizationDatabasesClient({
 							<Select
 								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
+								items={projectItems}
 							>
 								<SelectTrigger className="w-[200px]">
 									<SelectValue placeholder="Select project" />
@@ -304,6 +314,7 @@ export function OrganizationDatabasesClient({
 								<Select
 									value={selectedDatabaseId ?? ""}
 									onValueChange={setSelectedDatabaseId}
+									items={databaseItems}
 								>
 									<SelectTrigger className="w-[200px]">
 										<SelectValue placeholder="Select database" />
