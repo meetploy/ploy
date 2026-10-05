@@ -293,6 +293,11 @@ export class BoatRuntime implements SandboxRuntime {
 	private async boatState(
 		handle: string,
 	): Promise<Sandbox["state"] | "missing"> {
+		// Records created by another provider (e.g. a Docker container id from
+		// before switching to boat) aren't Boat sandboxes; provision afresh.
+		if (!isBoatId(handle)) {
+			return "missing";
+		}
 		try {
 			const info = await this.api.get({ sandboxId: handle });
 			return info.sandbox.state;
@@ -412,6 +417,9 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	async stop(handle: string): Promise<void> {
+		if (!isBoatId(handle)) {
+			return;
+		}
 		await this.api.stop({ sandboxId: handle });
 		// Boat keeps reporting the sandbox as ready for a moment after accepting the
 		// stop; wait for it to leave that state so the next launch() resumes it
@@ -426,7 +434,7 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	async destroy(handle: string | null): Promise<void> {
-		if (!handle) {
+		if (!handle || !isBoatId(handle)) {
 			return;
 		}
 		// Permanent deletion: the machine, its snapshots and content are erased in
@@ -471,6 +479,10 @@ function commandTimeoutSeconds(timeoutMs?: number): number {
 		1,
 		Math.min(MAX_COMMAND_SECONDS, Math.ceil(timeoutMs / 1000)),
 	);
+}
+
+function isBoatId(handle: string): boolean {
+	return handle.startsWith("bx_");
 }
 
 function isNotFound(error: unknown): boolean {
