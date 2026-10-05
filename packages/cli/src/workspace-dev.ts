@@ -194,11 +194,11 @@ export async function startWorkspaceDev(
 		workspace?.dashboard?.port ??
 		DEFAULT_DASHBOARD_PORT;
 
-	// A variant extending another project's ploy.yaml builds the same app,
-	// so running it alongside its parent would start a second copy.
-	const configPaths = new Set(projects.map((p) => p.configPath));
+	// A config that `extends` another one builds the app in another directory
+	// (by default its parent's), so it can't run from its own directory and
+	// would start a second copy of an app the workspace already runs.
 	const variants = projects.filter(
-		(p) => p.extends !== undefined && configPaths.has(p.extends),
+		(p) => p.extends !== undefined && p.appDir !== p.dir,
 	);
 	for (const p of variants) {
 		console.warn(

@@ -219,18 +219,17 @@ async function performDeployment(
 		throw new Error(`Project not found: ${projectId}`);
 	}
 
-	// A project with `ployConfigPath` builds from exactly that ploy.yaml and
-	// its app directory; `base`/`baseDirectory` are ignored for it. Such a
-	// project was discovered as one of N ploy.yaml files in a monorepo, so
-	// force monorepo install behavior (install at the repo root so workspace
-	// dependencies resolve), regardless of the legacy DB column value or the
+	// A project with `ployConfigPath` builds from exactly that ploy.yaml; its
+	// base directory setting only applies when the config doesn't set the app
+	// directory itself (see resolveBuildPloyConfig). Such a project was
+	// discovered as one of N ploy.yaml files in a monorepo, so force monorepo
+	// install behavior (install at the repo root so workspace dependencies
+	// resolve), regardless of the legacy DB column value or the
 	// workspace-indicator detection.
 	const ployConfigPath = project.ployConfigPath ?? undefined;
-	const basePath = ployConfigPath ? undefined : (project.base ?? undefined);
+	const basePath = project.base ?? undefined;
 	const isMonorepo = project.monorepo || Boolean(ployConfigPath);
-	const baseDirectory = ployConfigPath
-		? undefined
-		: (project.baseDirectory ?? undefined);
+	const baseDirectory = project.baseDirectory ?? undefined;
 	const installBase = project.installBase ?? undefined;
 	const buildCommandInInstallBase = project.buildCommandInInstallBase ?? false;
 

@@ -186,6 +186,31 @@ db:
 		expect(resolution.workingDir).toBe(repoDir);
 	});
 
+	test("honors the project's base directory when the config doesn't set one", async () => {
+		await writeRepoFile("ploy.yaml", "kind: worker\ndb:\n  DB: main\n");
+
+		const resolution = await resolveBuildPloyConfig(
+			repoDir,
+			join(repoDir, "apps/web"),
+			"ploy.yaml",
+		);
+
+		expect(resolution.workingDir).toBe(join(repoDir, "apps/web"));
+		expect(resolution.ployConfigDir).toBe(repoDir);
+	});
+
+	test("defaults to the config's directory without a base directory setting", async () => {
+		await writeRepoFile("apps/web/ploy.yaml", "kind: worker\n");
+
+		const resolution = await resolveBuildPloyConfig(
+			repoDir,
+			repoDir,
+			"apps/web/ploy.yaml",
+		);
+
+		expect(resolution.workingDir).toBe(join(repoDir, "apps/web"));
+	});
+
 	test("legacy projects prefer the working directory config", async () => {
 		await writeRepoFile("apps/web/ploy.yaml", "kind: worker\ndb:\n  DB: web\n");
 

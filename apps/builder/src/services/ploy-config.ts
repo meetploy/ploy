@@ -138,9 +138,11 @@ function describeLoadedConfig(loaded: LoadedPloyConfigFile): string {
  * Picks the ploy.yaml a deployment builds from.
  *
  * Projects with a `ployConfigPath` read exactly that file (relative to the
- * repository root) and build from its app directory; a missing file fails the
- * deployment rather than silently falling back to another config. Legacy
- * projects read the root ploy.yaml, overridden by one in `workingDir`.
+ * repository root); a missing file fails the deployment rather than silently
+ * falling back to another config. They build from the config's app directory
+ * when the config sets `base` or `extends`, else from `workingDir` (the
+ * project's base directory setting) when one is configured. Legacy projects
+ * read the root ploy.yaml, overridden by one in `workingDir`.
  */
 export async function resolveBuildPloyConfig(
 	repoDir: string,
@@ -154,10 +156,15 @@ export async function resolveBuildPloyConfig(
 				`ploy.yaml not found at ${ployConfigPath}. This project deploys from that file; restore it or reconnect the project to an existing ploy.yaml.`,
 			);
 		}
+		const configSetsAppDir =
+			loaded.chain.length > 1 || loaded.config.base !== undefined;
 		return {
 			ployConfig: loaded.config,
 			ployConfigDir: loaded.absoluteConfigDir,
-			workingDir: loaded.absoluteAppDir,
+			workingDir:
+				configSetsAppDir || workingDir === repoDir
+					? loaded.absoluteAppDir
+					: workingDir,
 			logMessage: describeLoadedConfig(loaded),
 		};
 	}

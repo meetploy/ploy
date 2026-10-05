@@ -377,7 +377,7 @@ The `kr` project builds the same app from the repository root, keeps the `CLEANU
 - **`name` and `dev` are not inherited**, so a variant never clashes with its parent's project name or local dev port. The name defaults to the variant's directory (`kr` above).
 - An inherited **`migrations`** path keeps pointing at the same directory.
 
-**App directory:** a variant builds from its `base` when one is set (inherited or its own), otherwise from the directory of the top-most config it extends — the repository root in the example above. Without `base` or `migrations`, migrations are read from `migrations/` in that app directory, so every variant applies the same migrations to its own databases.
+**App directory:** a variant builds from its `base` when one is set (inherited or its own), otherwise from the directory of the top-most config it extends — the repository root in the example above. Unless `migrations` is set, migrations are read from `migrations/` in the app directory, so every variant applies the same migrations to its own databases.
 
 **Validation rules:**
 

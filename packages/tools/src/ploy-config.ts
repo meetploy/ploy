@@ -1122,7 +1122,7 @@ export function readPloyConfigSync(
 	const loaded = readLocalPloyConfigFileSync(projectDir, configPath);
 	if (!loaded) {
 		throw new Error(
-			`Config file not found: ${join(projectDir, configPath ?? "ploy.yaml")}`,
+			`Config file not found or empty: ${join(projectDir, configPath ?? "ploy.yaml")}`,
 		);
 	}
 	return loaded.config;
