@@ -3,8 +3,56 @@ import { access, rm } from "fs/promises";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
-import { BuildLogLevel } from "@meetploy/db";
+import {
+	BuildLogLevel,
+	getGitHubAppInstallationToken,
+	getGitHubToken,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+
+/**
+ * Token used to clone a repository for a build. Prefers a short-lived GitHub App
+ * installation token narrowed to this one repository with read-only contents, so
+ * code running in the build can't push or reach other repositories. Falls back
+ * to the owner's OAuth token when the App can't mint one (e.g. not configured).
+ */
+export async function resolveCloneToken(repository: {
+	id: string;
+	userId: string;
+}): Promise<string | null> {
+	try {
+		const appToken = await getGitHubAppInstallationToken(repository.id, {
+			readOnly: true,
+		});
+		if (appToken) {
+			return appToken;
+		}
+	} catch (error) {
+		logger.warn("Could not mint a scoped clone token, using OAuth token", {
+			repositoryId: repository.id,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+	return await getGitHubToken(repository.userId);
+}
+
+/**
+ * Git config passed through the environment so the token authenticates this one
+ * command without being written to .git/config, where later build steps (or a
+ * dependency's install script) in this reused directory could read it.
+ */
+export function gitAuthEnv(
+	cloneUrl: string,
+	token: string,
+): Record<string, string> {
+	const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+	return {
+		GIT_CONFIG_COUNT: "1",
+		GIT_CONFIG_KEY_0: `http.${new URL(cloneUrl).origin}/.extraheader`,
+		GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+		GIT_TERMINAL_PROMPT: "0",
+	};
+}
 
 export async function cloneOrUpdateRepository(
 	cloneUrl: string,
@@ -19,10 +67,7 @@ export async function cloneOrUpdateRepository(
 		throw new Error(`Invalid commit SHA format: ${commitSha}`);
 	}
 
-	const authenticatedUrl = cloneUrl.replace(
-		"https://",
-		`https://x-access-token:${token}@`,
-	);
+	const authEnv = gitAuthEnv(cloneUrl, token);
 
 	// Check if directory already exists and is a valid git repository
 	let dirExists = false;
@@ -65,9 +110,10 @@ export async function cloneOrUpdateRepository(
 			);
 		}
 
-		// Update remote URL with fresh token to handle token expiration
+		// Reset the remote to the plain URL, scrubbing any token an older build
+		// persisted into .git/config.
 		const setUrlResult = await execStream(
-			["git", "remote", "set-url", "origin", authenticatedUrl],
+			["git", "remote", "set-url", "origin", cloneUrl],
 			{
 				cwd: destDir,
 			},
@@ -81,6 +127,7 @@ export async function cloneOrUpdateRepository(
 
 		const fetchResult = await execStream(["git", "fetch", "origin"], {
 			cwd: destDir,
+			env: authEnv,
 			deploymentId,
 			command: "git fetch",
 		});
@@ -113,8 +160,9 @@ export async function cloneOrUpdateRepository(
 		}
 
 		const cloneResult = await execStream(
-			["git", "clone", "--branch", branch, authenticatedUrl, destDir],
+			["git", "clone", "--branch", branch, cloneUrl, destDir],
 			{
+				env: authEnv,
 				deploymentId,
 				command: "git clone",
 			},

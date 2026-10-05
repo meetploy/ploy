@@ -7,7 +7,7 @@ import { detectPackageManager } from "@/utils/lockfile-detector.js";
 import { logBuildToolVersions } from "@/utils/log-build-tool-versions.js";
 import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
-import { db, BuildLogLevel, eq, getGitHubToken, tables } from "@meetploy/db";
+import { db, BuildLogLevel, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { GITHUB_AUTH_ERROR_MESSAGE } from "@meetploy/shared";
 import { detectMonorepo, getMigrationsDir } from "@meetploy/tools";
@@ -17,7 +17,10 @@ import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
 import { buildStaticProject } from "./build-static.js";
 import { buildViteCloudflareProject } from "./build-vite-cloudflare.js";
 import { buildSimpleWorker, setupSimpleWorkerProject } from "./build-worker.js";
-import { cloneOrUpdateRepository } from "./git-operations.js";
+import {
+	cloneOrUpdateRepository,
+	resolveCloneToken,
+} from "./git-operations.js";
 import {
 	normalizePloyConfig,
 	readPloyConfigFromDirectory,
@@ -581,12 +584,7 @@ export async function buildProject(
 			throw new Error(`Repository not found: ${repositoryId}`);
 		}
 
-		logger.info("Getting GitHub token for user", { userId: repository.userId });
-		const token = await getGitHubToken(repository.userId);
-		logger.info("GitHub token retrieved", {
-			userId: repository.userId,
-			hasToken: !!token,
-		});
+		const token = await resolveCloneToken(repository);
 		if (!token) {
 			throw new Error(GITHUB_AUTH_ERROR_MESSAGE);
 		}
