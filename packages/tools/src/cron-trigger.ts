@@ -1,4 +1,11 @@
-import { CronExecutionStatus, db, eq, tables } from "@meetploy/db";
+import {
+	CronExecutionStatus,
+	db,
+	eq,
+	OrganizationStatus,
+	ProjectStatus,
+	tables,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
@@ -54,9 +61,18 @@ export async function triggerCronBinding(
 ): Promise<typeof tables.cronExecution.$inferSelect> {
 	const project = await db.query.project.findFirst({
 		where: { id: { eq: binding.projectId } },
+		with: { organization: { columns: { status: true } } },
 	});
 	if (!project) {
 		throw new Error(`Cron binding ${binding.id} has no project`);
+	}
+	if (
+		project.status !== ProjectStatus.ACTIVE ||
+		project.organization?.status !== OrganizationStatus.ACTIVE
+	) {
+		throw new Error(
+			`Cron binding ${binding.id} belongs to a deleted project or organization`,
+		);
 	}
 
 	const deploymentHost = binding.deploymentHost ?? project.deploymentUrl;

@@ -5,6 +5,7 @@ import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { startPollingLoop } from "@meetploy/tools";
 
+import { activeScopeSql } from "./active-scope.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
@@ -129,23 +130,38 @@ async function processTimerEntry(
  * second later — would re-select the same entries and fire them again. The
  * lease expires so an entry whose broker died is retried rather than stranded,
  * and `for update skip locked` keeps concurrent brokers off each other's rows.
+ *
+ * Due entries of a deleted project or organization are cancelled in the same
+ * statement instead of being claimed, so they never fire.
  */
 export async function claimDueTimerEntries(limit = 50): Promise<string[]> {
 	const claimed = await db.execute(sql`
 		with due_entries as materialized (
-			select id, timer_id from timer_entry
+			select id, timer_id, ${activeScopeSql(
+				sql`(select timer.organization_id from timer where timer.id = timer_entry.timer_id)`,
+				sql`timer_entry.source_project_id`,
+			)} as active
+			from timer_entry
 			where status = ${TimerEntryStatus.PENDING}
 				and scheduled_time <= now()
 				and (claimed_at is null or claimed_at < now() - make_interval(secs => ${TIMER_CLAIM_LEASE_SECONDS}))
 			order by scheduled_time
 			for update skip locked
 			limit ${limit}
+		), cancelled as (
+			update timer_entry
+			set status = ${TimerEntryStatus.CANCELLED}
+			from due_entries
+			where timer_entry.id = due_entries.id
+				and timer_entry.timer_id = due_entries.timer_id
+				and not due_entries.active
 		)
 		update timer_entry
 		set claimed_at = now()
 		from due_entries
 		where timer_entry.id = due_entries.id
 			and timer_entry.timer_id = due_entries.timer_id
+			and due_entries.active
 		returning timer_entry.id
 	`);
 
