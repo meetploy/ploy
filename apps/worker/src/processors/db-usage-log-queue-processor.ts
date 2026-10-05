@@ -4,10 +4,12 @@ import {
 	consumeDbUsageLogEntries,
 	getPendingDbUsageLogCount,
 	initDbUsageLogStreamConsumerGroup,
+	isWorkerProcessEnabled,
 	MAX_LOG_RETRY_COUNT,
 } from "@meetploy/cache";
 import { tables, withStatementTimeout } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { createRetryGate } from "@meetploy/tools";
 
 import type { StreamDbUsageLogEntry } from "@meetploy/cache";
 
@@ -29,8 +31,9 @@ let processorIntervalId: ReturnType<typeof setInterval> | null = null;
 let pendingClaimIntervalId: ReturnType<typeof setInterval> | null = null;
 let isProcessing = false;
 let isClaimingPending = false;
-let consecutiveErrors = 0;
-let nextRetryAt = 0;
+
+const queueGate = createRetryGate({ maxMs: MAX_BACKOFF_MS });
+const pendingGate = createRetryGate({ maxMs: MAX_BACKOFF_MS });
 
 /**
  * Filters out entries that are too old (exceed ENTRY_MAX_AGE_MS)
@@ -148,7 +151,11 @@ export async function processDbUsageLogQueue(): Promise<number> {
 		return 0;
 	}
 
-	if (Date.now() < nextRetryAt) {
+	if (queueGate.shouldWait()) {
+		return 0;
+	}
+
+	if (!(await isWorkerProcessEnabled("db-usage-log-queue"))) {
 		return 0;
 	}
 
@@ -159,31 +166,18 @@ export async function processDbUsageLogQueue(): Promise<number> {
 		const entries = await consumeDbUsageLogEntries(LOG_BATCH_SIZE);
 
 		if (entries.length === 0) {
+			queueGate.succeed("DB usage log queue processing recovered");
 			return 0;
 		}
 
 		totalProcessed = await processEntries(entries);
-		consecutiveErrors = 0;
-		nextRetryAt = 0;
+		queueGate.succeed("DB usage log queue processing recovered");
 
 		logger.debug("Processed DB usage log entries from stream", {
 			count: totalProcessed,
 		});
 	} catch (error) {
-		consecutiveErrors++;
-		const baseBackoff = Math.min(
-			1000 * Math.pow(2, consecutiveErrors),
-			MAX_BACKOFF_MS,
-		);
-		// Add random jitter (0-25% of base) to prevent thundering herd
-		const jitter = Math.floor(Math.random() * baseBackoff * 0.25);
-		const backoff = baseBackoff + jitter;
-		nextRetryAt = Date.now() + backoff;
-		logger.error("Error processing DB usage log queue", {
-			err: error,
-			consecutiveErrors,
-			nextRetryInMs: backoff,
-		});
+		queueGate.fail("Error processing DB usage log queue", error);
 	} finally {
 		isProcessing = false;
 	}
@@ -192,7 +186,11 @@ export async function processDbUsageLogQueue(): Promise<number> {
 }
 
 async function processPendingMessages(): Promise<number> {
-	if (isClaimingPending) {
+	if (isClaimingPending || pendingGate.shouldWait()) {
+		return 0;
+	}
+
+	if (!(await isWorkerProcessEnabled("db-usage-log-queue"))) {
 		return 0;
 	}
 
@@ -206,17 +204,18 @@ async function processPendingMessages(): Promise<number> {
 		);
 
 		if (entries.length === 0) {
+			pendingGate.succeed("Pending DB usage log processing recovered");
 			return 0;
 		}
 
 		totalProcessed = await processEntries(entries);
+		pendingGate.succeed("Pending DB usage log processing recovered");
 
 		logger.info("Recovered and processed pending DB usage log entries", {
 			count: totalProcessed,
 		});
 	} catch (error) {
-		logger.error("Error processing pending DB usage log entries", {
-			err: error,
+		pendingGate.fail("Error processing pending DB usage log entries", error, {
 			maxRetries: MAX_LOG_RETRY_COUNT,
 		});
 	} finally {

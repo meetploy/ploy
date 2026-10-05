@@ -34,12 +34,20 @@ export function TopBar({
 	return (
 		<header className="sticky md:top-0 top-13 z-40 flex min-h-16 flex-shrink-0 flex-wrap items-center gap-2 border-b border-border bg-background px-4 py-2 sm:px-6">
 			{isProjectPage && selectedOrganization && (
-				<Button variant="ghost" size="sm" asChild className="shrink-0">
-					<Link href={`/dashboard/${selectedOrganization.id}/overview`}>
-						<ArrowLeft className="h-4 w-4 mr-2" />
-						<span className="hidden sm:inline">Back to Organization</span>
-						<span className="sm:hidden">Back</span>
-					</Link>
+				<Button
+					variant="ghost"
+					size="sm"
+					className="shrink-0"
+					render={
+						<Link
+							prefetch={true}
+							href={`/dashboard/${selectedOrganization.id}/overview`}
+						/>
+					}
+				>
+					<ArrowLeft className="h-4 w-4 mr-2" />
+					<span className="hidden sm:inline">Back to Organization</span>
+					<span className="sm:hidden">Back</span>
 				</Button>
 			)}
 			{isProjectPage && selectedOrganization && (

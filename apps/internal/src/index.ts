@@ -10,7 +10,7 @@ import { z } from "zod";
 import { db } from "@meetploy/db";
 import {
 	createHonoRequestLogger,
-	createRequestLifecycleMiddleware,
+	createRequestObservabilityMiddleware,
 	createTracingMiddleware,
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
@@ -45,16 +45,13 @@ const honoRequestLogger = createHonoRequestLogger({
 	service: "internal",
 });
 
-const requestLifecycleMiddleware = createRequestLifecycleMiddleware({
-	serviceName: "ploy-internal-lifecycle",
-});
-
 const tracingMiddleware = createTracingMiddleware({
 	serviceName: "ploy-internal",
+	ignoredPaths: ["/livez", "/readyz"],
 });
 
 app.use("*", tracingMiddleware);
-app.use("*", requestLifecycleMiddleware);
+app.use("*", createRequestObservabilityMiddleware());
 app.use("*", honoRequestLogger);
 
 app.use(
@@ -63,7 +60,7 @@ app.use(
 		origin: "*",
 		allowHeaders: ["Content-Type", "Authorization", "Cache-Control"],
 		allowMethods: ["POST", "GET", "OPTIONS"],
-		exposeHeaders: ["Content-Length"],
+		exposeHeaders: ["Content-Length", "Server-Timing"],
 		maxAge: 600,
 		credentials: false,
 	}),
@@ -101,6 +98,11 @@ app.onError((error, c) => {
 		500,
 	);
 });
+
+// Automated probes must not consume dependency pools or restart the process
+// during a shared database outage. The root route remains the deep health check.
+app.get("/livez", (c) => c.json({ status: "ok" }));
+app.get("/readyz", (c) => c.json({ status: "ok" }));
 
 const root = createRoute({
 	method: "get",
@@ -188,6 +190,45 @@ app.openapi(root, async (c) => {
 	const { response, statusCode } = healthChecker.createHealthResponse(health);
 
 	return c.json(response, statusCode as 200 | 503);
+});
+
+app.all("/runtime/:projectId/:deploymentId/auth/:authPath", async (c) => {
+	const projectId = c.req.param("projectId");
+	const deploymentId = c.req.param("deploymentId");
+	const deployment = await db.query.deployment.findFirst({
+		where: { id: deploymentId, projectId },
+		columns: { id: true },
+	});
+	if (!deployment) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
+	const binding = await db.query.projectAuthBinding.findFirst({
+		where: { projectId },
+		columns: { databaseId: true, jwtSecret: true },
+	});
+	if (!binding) {
+		throw new HTTPException(404, { message: "Auth binding not found" });
+	}
+
+	const url = new URL(c.req.url);
+	url.pathname = `/auth/${c.req.param("authPath")}`;
+	const headers = new Headers(c.req.raw.headers);
+	headers.set("X-Ploy-Auth-DB", binding.databaseId);
+	headers.set("X-Ploy-Auth-Secret", binding.jwtSecret);
+	headers.delete("Content-Length");
+
+	const body =
+		c.req.method === "GET" || c.req.method === "HEAD"
+			? undefined
+			: await c.req.arrayBuffer();
+	return await app.fetch(
+		new Request(url, {
+			method: c.req.method,
+			headers,
+			body,
+		}),
+	);
 });
 
 app.route("/", caddyRoutes);

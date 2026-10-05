@@ -3,9 +3,11 @@
 import { randomBytes } from "node:crypto";
 
 import { id } from "@steebchen/id";
+import { sql } from "drizzle-orm";
 import {
 	bigint,
 	boolean,
+	check,
 	customType,
 	index,
 	integer,
@@ -179,21 +181,6 @@ export enum DnsManagementMode {
 	THIRD_PARTY = "third_party",
 }
 
-export enum BackupStatus {
-	ACTIVE = "active",
-	INACTIVE = "inactive",
-	STARTING = "starting",
-	STOPPING = "stopping",
-	ERROR = "error",
-}
-
-export enum RestoreStatus {
-	PENDING = "pending",
-	IN_PROGRESS = "in_progress",
-	COMPLETED = "completed",
-	FAILED = "failed",
-}
-
 export enum StorageBackend {
 	LIBSQL = "libsql",
 }
@@ -290,14 +277,6 @@ export const dnsManagementModeEnum = pgEnum(
 	"dns_management_mode",
 	enumToPgEnum(DnsManagementMode),
 );
-export const backupStatusEnum = pgEnum(
-	"backup_status",
-	enumToPgEnum(BackupStatus),
-);
-export const restoreStatusEnum = pgEnum(
-	"restore_status",
-	enumToPgEnum(RestoreStatus),
-);
 export const storageBackendEnum = pgEnum(
 	"storage_backend",
 	enumToPgEnum(StorageBackend),
@@ -315,21 +294,33 @@ export const lock = pgTable("lock", {
 		.defaultNow()
 		.$onUpdate(() => new Date()),
 	key: text().notNull().unique(),
+	// Fencing token identifying the holder. Release and heartbeat both match on
+	// it, so a holder whose lock has already expired and been taken over cannot
+	// delete the new holder's row.
+	owner: text(),
 });
 
-export const user = pgTable("user", {
-	id: cText().primaryKey().$defaultFn(shortid),
-	createdAt: timestamp().notNull().defaultNow(),
-	updatedAt: timestamp()
-		.notNull()
-		.defaultNow()
-		.$onUpdate(() => new Date()),
-	name: text(),
-	email: text().notNull().unique(),
-	emailVerified: boolean().notNull().default(false),
-	image: text(),
-	onboardingCompleted: boolean().notNull().default(false),
-});
+export const user = pgTable(
+	"user",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text(),
+		email: text().notNull().unique(),
+		emailVerified: boolean().notNull().default(false),
+		image: text(),
+		onboardingCompleted: boolean().notNull().default(false),
+	},
+	(table) => [
+		uniqueIndex("user_email_canonical_unique").on(
+			sql`lower(btrim(${table.email}))`,
+		),
+	],
+);
 
 export const session = pgTable(
 	"session",
@@ -406,20 +397,31 @@ export const oauthAuthorizationCode = pgTable(
 	],
 );
 
-export const organization = pgTable("organization", {
-	id: cText().primaryKey().notNull().$defaultFn(shortid),
-	createdAt: timestamp().notNull().defaultNow(),
-	updatedAt: timestamp()
-		.notNull()
-		.defaultNow()
-		.$onUpdate(() => new Date()),
-	name: text().notNull(),
-	status: organizationStatusEnum().notNull().default(OrganizationStatus.ACTIVE),
-	plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
-	credits: text().notNull().default("0"),
-	// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
-	assignedNameservers: text().array(),
-});
+export const organization = pgTable(
+	"organization",
+	{
+		id: cText().primaryKey().notNull().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		status: organizationStatusEnum()
+			.notNull()
+			.default(OrganizationStatus.ACTIVE),
+		plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
+		credits: text().notNull().default("0"),
+		// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
+		assignedNameservers: text().array(),
+	},
+	(table) => [
+		// The builder scans for soft-deleted organizations once a second, and log
+		// retention groups organizations by plan hourly.
+		index("organization_status_idx").on(table.status),
+		index("organization_plan_idx").on(table.plan),
+	],
+);
 
 export const userOrganization = pgTable(
 	"user_organization",
@@ -479,7 +481,6 @@ export const project = pgTable(
 		logLevel: text("log_level").$type<
 			"trace" | "debug" | "info" | "warn" | "error"
 		>(),
-		ployYamlEnv: jsonb().$type<Record<string, string>>(),
 		// Path of this project's ploy.yaml relative to the repository root
 		// (e.g., "apps/api/ploy.yaml"). Null for legacy projects that use the
 		// repo-root ploy.yaml plus the project's `base` setting.
@@ -490,6 +491,8 @@ export const project = pgTable(
 		index("project_repository_id_idx").on(table.repositoryId),
 		index("project_deployment_url_idx").on(table.deploymentUrl),
 		index("project_latest_deployment_id_idx").on(table.latestDeploymentId),
+		// The builder scans for soft-deleted projects once a second.
+		index("project_status_idx").on(table.status),
 	],
 );
 
@@ -705,14 +708,70 @@ export const githubInstallation = pgTable(
 	],
 );
 
+export const deployButtonAttempt = pgTable(
+	"deploy_button_attempt",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		expiresAt: timestamp().notNull(),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		repositoryId: cText().references(() => repository.id, {
+			onDelete: "set null",
+		}),
+		projectId: cText().references(() => project.id, {
+			onDelete: "set null",
+		}),
+		deploymentId: cText().references(() => deployment.id, {
+			onDelete: "set null",
+		}),
+		sourceOwner: text().notNull(),
+		sourceRepository: text().notNull(),
+		sourceRef: text().notNull(),
+		ployConfigPath: text().notNull(),
+		targetOwner: text().notNull(),
+		targetAccountId: integer().notNull(),
+		targetRepository: text().notNull(),
+		projectName: text().notNull(),
+		visibility: projectVisibilityEnum().notNull(),
+		environmentKeys: jsonb().$type<string[]>().notNull(),
+		environmentDescription: text(),
+		environmentLink: text(),
+		status: text()
+			.$type<
+				| "creating_repository"
+				| "awaiting_installation"
+				| "ready"
+				| "deploying"
+				| "completed"
+				| "failed"
+			>()
+			.notNull(),
+	},
+	(table) => [
+		index("deploy_button_attempt_user_id_idx").on(table.userId),
+		index("deploy_button_attempt_repository_id_idx").on(table.repositoryId),
+		index("deploy_button_attempt_expires_at_idx").on(table.expiresAt),
+	],
+);
+
 export const buildLog = pgTable(
 	"build_log",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		deploymentId: cText()
-			.notNull()
-			.references(() => deployment.id, { onDelete: "cascade" }),
+		// No FK: high-volume log table. Deleting a deployment must not fan out
+		// into a cascade over this table, so the id is kept as a plain
+		// (possibly dangling) reference and pruned by the retention job.
+		deploymentId: cText().notNull(),
 		level: buildLogLevelEnum().notNull().default(BuildLogLevel.INFO),
 		message: jsonb().notNull(),
 		command: text(),
@@ -795,16 +854,21 @@ export const liveLog = pgTable(
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		deploymentId: cText()
-			.notNull()
-			.references(() => deployment.id, { onDelete: "cascade" }),
+		// No FK: high-volume log table. See build_log.
+		deploymentId: cText().notNull(),
 		requestUrl: text().notNull(),
 		level: liveLogLevelEnum().notNull().default(LiveLogLevel.LOG),
 		kind: liveLogKindEnum().notNull().default(LiveLogKind.STANDARD),
 		message: jsonb().notNull(),
 		metadata: jsonb(),
 		timestamp: timestamp().notNull().defaultNow(),
+		// Ingest watermark: set by the queue processor when the row lands in
+		// Postgres. Insert-ordered, unlike `timestamp`/`createdAt`, which are
+		// client-supplied and can arrive late.
 		processedAt: timestamp(),
+		// Billing watermark. Kept separate from `processedAt` so that "ingested"
+		// and "billed" cannot be confused for one another.
+		billedAt: timestamp(),
 		price: text(),
 		traceId: text(),
 	},
@@ -816,6 +880,10 @@ export const liveLog = pgTable(
 		index("live_log_created_at_idx").on(table.createdAt),
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
+		index("live_log_billed_at_idx").on(table.billedAt),
+		index("live_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("live_log_kind_idx").on(table.kind),
 		index("live_log_trace_id_idx").on(table.traceId),
 	],
@@ -826,9 +894,8 @@ export const requestLog = pgTable(
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		deploymentId: cText()
-			.notNull()
-			.references(() => deployment.id, { onDelete: "cascade" }),
+		// No FK: high-volume log table. See build_log.
+		deploymentId: cText().notNull(),
 		method: text().notNull(),
 		path: text().notNull(),
 		url: text().notNull(),
@@ -839,13 +906,24 @@ export const requestLog = pgTable(
 		cpuTime: real(),
 		outcome: text(),
 		timestamp: timestamp().notNull().defaultNow(),
+		// Ingest watermark: set by the queue processor when the row lands in
+		// Postgres. Insert-ordered, unlike `timestamp`/`createdAt`, which are
+		// client-supplied and can arrive late. The analytics aggregator uses this
+		// to find rows it has not seen yet.
 		processedAt: timestamp(),
+		// Billing watermark. Kept separate from `processedAt` so that "ingested"
+		// and "billed" cannot be confused for one another.
+		billedAt: timestamp(),
 		// Analytics fields
 		responseContentType: text(),
 		origin: text(),
 		requestSize: integer(),
 		responseSize: integer(),
 		visitorHash: text(),
+		// Bot/browser classification, computed once at ingest from the user-agent
+		// header. Precomputed because the aggregate query would otherwise run two
+		// non-indexable regexes against the headers jsonb for every row.
+		isBrowser: boolean().notNull().default(false),
 		traceId: text(),
 	},
 	(table) => [
@@ -855,6 +933,10 @@ export const requestLog = pgTable(
 		),
 		index("request_log_created_at_idx").on(table.createdAt),
 		index("request_log_processed_at_idx").on(table.processedAt),
+		index("request_log_billed_at_idx").on(table.billedAt),
+		index("request_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("request_log_timestamp_deployment_idx").on(
 			table.timestamp,
 			table.deploymentId,
@@ -868,24 +950,28 @@ export const internalUsageLog = pgTable(
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: cText()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		projectId: cText().references(() => project.id, { onDelete: "set null" }),
-		userId: cText()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
+		// No FKs: high-volume usage table. Billing filters on organizationId, so
+		// that column stays denormalized here rather than being joined in.
+		organizationId: cText().notNull(),
+		projectId: cText(),
+		userId: cText().notNull(),
 		kind: text().notNull(),
 		model: text(),
 		inputTokens: integer(),
 		outputTokens: integer(),
 		price: text(),
 		processedAt: timestamp(),
+		// Billing watermark. See request_log.billedAt.
+		billedAt: timestamp(),
 		metadata: jsonb(),
 	},
 	(table) => [
 		index("internal_usage_log_organization_id_idx").on(table.organizationId),
 		index("internal_usage_log_processed_at_idx").on(table.processedAt),
+		index("internal_usage_log_billed_at_idx").on(table.billedAt),
+		index("internal_usage_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("internal_usage_log_kind_idx").on(table.kind),
 	],
 );
@@ -903,13 +989,21 @@ export const customDomain = pgTable(
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		domain: text().notNull().unique(),
-		branch: text().notNull(),
+		// Null for redirect-only domains, which never serve a deployment.
+		branch: text(),
+		// Absolute http(s) URL. Null means this domain serves `branch`.
+		redirectTo: text(),
 		verified: boolean().notNull().default(false),
 		verifiedAt: timestamp(),
 	},
 	(table) => [
 		index("custom_domain_project_id_idx").on(table.projectId),
 		index("custom_domain_domain_idx").on(table.domain),
+		// A domain either serves a branch or redirects — never both, never neither.
+		check(
+			"custom_domain_branch_or_redirect",
+			sql`(${table.branch} IS NOT NULL) != (${table.redirectTo} IS NOT NULL)`,
+		),
 	],
 );
 
@@ -938,6 +1032,15 @@ export const githubPrComment = pgTable(
 		index("github_pr_comment_repository_id_idx").on(table.repositoryId),
 		index("github_pr_comment_pr_number_idx").on(table.prNumber),
 		index("github_pr_comment_branch_idx").on(table.branch),
+		// One consolidated comment per PR branch. This is what keeps concurrent
+		// deployments from posting duplicate comments; previously the only guard
+		// was a session-level advisory lock taken on a pooled connection, which
+		// could not reliably be released.
+		unique("github_pr_comment_repo_pr_branch_unique").on(
+			table.repositoryId,
+			table.prNumber,
+			table.branch,
+		),
 	],
 );
 
@@ -1087,16 +1190,16 @@ export const dbUsageLog = pgTable(
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: cText()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		databaseId: cText()
-			.notNull()
-			.references(() => database.id, { onDelete: "cascade" }),
+		// No FKs: high-volume usage table. Billing and retention both filter on
+		// organizationId, so it stays denormalized here.
+		organizationId: cText().notNull(),
+		databaseId: cText().notNull(),
 		rowsRead: integer().notNull().default(0),
 		rowsWritten: integer().notNull().default(0),
 		price: text(),
 		processedAt: timestamp(),
+		// Billing watermark. See request_log.billedAt.
+		billedAt: timestamp(),
 		insightsProcessedAt: timestamp(),
 		metadata: jsonb(),
 	},
@@ -1104,6 +1207,10 @@ export const dbUsageLog = pgTable(
 		index("db_usage_log_organization_id_idx").on(table.organizationId),
 		index("db_usage_log_database_id_idx").on(table.databaseId),
 		index("db_usage_log_processed_at_idx").on(table.processedAt),
+		index("db_usage_log_billed_at_idx").on(table.billedAt),
+		index("db_usage_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("db_usage_log_insights_processed_at_idx").on(
 			table.insightsProcessedAt,
 		),
@@ -1117,9 +1224,8 @@ export const queryInsightsAggregate = pgTable(
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		databaseId: cText()
-			.notNull()
-			.references(() => database.id, { onDelete: "cascade" }),
+		// No FK: high-volume insights table.
+		databaseId: cText().notNull(),
 		queryHash: text().notNull(),
 		queryText: text().notNull(),
 		queryType: text().notNull(),
@@ -1155,9 +1261,8 @@ export const queryPlanSample = pgTable(
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		databaseId: cText()
-			.notNull()
-			.references(() => database.id, { onDelete: "cascade" }),
+		// No FK: high-volume insights table.
+		databaseId: cText().notNull(),
 		queryHash: text().notNull(),
 		queryText: text().notNull(),
 		queryType: text().notNull(),
@@ -1534,12 +1639,10 @@ export const queueMessage = pgTable(
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		queueId: cText()
-			.notNull()
-			.references(() => queue.id, { onDelete: "cascade" }),
-		sourceProjectId: cText().references(() => project.id, {
-			onDelete: "set null",
-		}),
+		// No FKs: high-volume message table.
+		queueId: cText().notNull(),
+		sourceProjectId: cText(),
+		sourceDeploymentId: cText(),
 		// Host where the message consumer should run (e.g., "my-project.ploy.dev")
 		deploymentHost: text(),
 		payload: jsonb().notNull(),
@@ -1562,12 +1665,9 @@ export const queueMessageDelivery = pgTable(
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		messageId: cText()
-			.notNull()
-			.references(() => queueMessage.id, { onDelete: "cascade" }),
-		deploymentId: cText().references(() => deployment.id, {
-			onDelete: "set null",
-		}),
+		// No FKs: high-volume delivery-history table.
+		messageId: cText().notNull(),
+		deploymentId: cText(),
 		attempt: integer().notNull(),
 		success: boolean(),
 		durationMs: integer(),
@@ -1586,12 +1686,10 @@ export const workflowExecution = pgTable(
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		workflowId: cText()
-			.notNull()
-			.references(() => workflow.id, { onDelete: "cascade" }),
-		sourceProjectId: cText().references(() => project.id, {
-			onDelete: "set null",
-		}),
+		// No FKs: high-volume execution-history table.
+		workflowId: cText().notNull(),
+		sourceProjectId: cText(),
+		sourceDeploymentId: cText(),
 		workflowName: text().notNull(),
 		// Host where the workflow should be executed (e.g., "my-project.ploy.dev")
 		deploymentHost: text(),
@@ -1608,6 +1706,18 @@ export const workflowExecution = pgTable(
 	(table) => [
 		index("workflow_execution_workflow_idx").on(table.workflowId),
 		index("workflow_execution_status_idx").on(table.status),
+		// The broker's timeout sweeps run `status = 'running' AND started_at < …`
+		// twice a second, and the claim scan runs `status = 'pending' ORDER BY
+		// created_at`. Status alone forces a filter-and-sort over every
+		// non-terminal row.
+		index("workflow_execution_status_started_at_idx").on(
+			table.status,
+			table.startedAt,
+		),
+		index("workflow_execution_status_created_at_idx").on(
+			table.status,
+			table.createdAt,
+		),
 	],
 );
 
@@ -1617,9 +1727,8 @@ export const workflowStepExecution = pgTable(
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		workflowExecutionId: cText()
-			.notNull()
-			.references(() => workflowExecution.id, { onDelete: "cascade" }),
+		// No FK: high-volume step-history table.
+		workflowExecutionId: cText().notNull(),
 		stepName: text().notNull(),
 		stepIndex: integer().notNull(),
 		status: workflowStepExecutionStatusEnum()
@@ -1634,6 +1743,13 @@ export const workflowStepExecution = pgTable(
 	},
 	(table) => [
 		index("workflow_step_execution_exec_idx").on(table.workflowExecutionId),
+		// The step-timeout sweep filters `status = 'running' AND created_at < …`
+		// once a second and matches no existing index, so it degrades to a
+		// sequential scan of the whole step-history table.
+		index("workflow_step_execution_status_created_at_idx").on(
+			table.status,
+			table.createdAt,
+		),
 	],
 );
 
@@ -1643,12 +1759,10 @@ export const queueUsageLog = pgTable(
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: cText()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		queueId: cText()
-			.notNull()
-			.references(() => queue.id, { onDelete: "cascade" }),
+		// No FKs: high-volume usage table. organizationId stays denormalized to
+		// match the other usage logs, which billing filters on directly.
+		organizationId: cText().notNull(),
+		queueId: cText().notNull(),
 		messageCount: integer().notNull().default(0),
 		price: text(),
 		processedAt: timestamp(),
@@ -1668,12 +1782,9 @@ export const workflowUsageLog = pgTable(
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: cText()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		workflowId: cText()
-			.notNull()
-			.references(() => workflow.id, { onDelete: "cascade" }),
+		// No FKs: high-volume usage table. See queue_usage_log.
+		organizationId: cText().notNull(),
+		workflowId: cText().notNull(),
 		executionCount: integer().notNull().default(0),
 		stepCount: integer().notNull().default(0),
 		price: text(),
@@ -1755,81 +1866,6 @@ export const dnsRecord = pgTable(
 	],
 );
 
-// Organization backup tracking
-export const organizationBackup = pgTable(
-	"organization_backup",
-	{
-		id: cText().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		updatedAt: timestamp()
-			.notNull()
-			.defaultNow()
-			.$onUpdate(() => new Date()),
-		organizationId: cText()
-			.notNull()
-			.unique()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		status: backupStatusEnum().notNull().default(BackupStatus.INACTIVE),
-		processId: integer(),
-		lastHeartbeat: timestamp(),
-		configVersion: integer().notNull().default(0),
-		lastError: text(),
-		lastErrorAt: timestamp(),
-	},
-	(table) => [
-		index("organization_backup_org_id_idx").on(table.organizationId),
-		index("organization_backup_status_idx").on(table.status),
-	],
-);
-
-export const databaseBackupSnapshot = pgTable(
-	"database_backup_snapshot",
-	{
-		id: cText().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		databaseId: cText()
-			.notNull()
-			.references(() => database.id, { onDelete: "cascade" }),
-		generation: text().notNull(),
-		walIndex: integer().notNull(),
-		sizeBytes: bigint({ mode: "number" }),
-		snapshotPath: text(),
-	},
-	(table) => [
-		index("database_backup_snapshot_db_id_idx").on(table.databaseId),
-		index("database_backup_snapshot_created_idx").on(table.createdAt),
-	],
-);
-
-export const databaseRestore = pgTable(
-	"database_restore",
-	{
-		id: cText().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		updatedAt: timestamp()
-			.notNull()
-			.defaultNow()
-			.$onUpdate(() => new Date()),
-		databaseId: cText()
-			.notNull()
-			.references(() => database.id, { onDelete: "cascade" }),
-		snapshotId: cText().references(() => databaseBackupSnapshot.id, {
-			onDelete: "set null",
-		}),
-		status: restoreStatusEnum().notNull().default(RestoreStatus.PENDING),
-		targetTimestamp: timestamp(),
-		requestedByUserId: cText()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
-		completedAt: timestamp(),
-		errorMessage: text(),
-	},
-	(table) => [
-		index("database_restore_db_id_idx").on(table.databaseId),
-		index("database_restore_status_idx").on(table.status),
-	],
-);
-
 // Whitelist for invite code requests
 export const whitelist = pgTable(
 	"whitelist",
@@ -1852,12 +1888,10 @@ export const projectAnalyticsHourly = pgTable(
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		periodStart: timestamp().notNull(),
-		projectId: cText()
-			.notNull()
-			.references(() => project.id, { onDelete: "cascade" }),
-		deploymentId: cText()
-			.notNull()
-			.references(() => deployment.id, { onDelete: "cascade" }),
+		// No FKs: high-volume analytics table. projectId stays denormalized
+		// because every analytics read filters on it directly.
+		projectId: cText().notNull(),
+		deploymentId: cText().notNull(),
 		// Core metrics
 		totalRequests: integer().notNull().default(0),
 		uniqueVisitors: integer().notNull().default(0),
@@ -1868,14 +1902,11 @@ export const projectAnalyticsHourly = pgTable(
 		// Bandwidth
 		totalRequestSize: bigint({ mode: "number" }).notNull().default(0),
 		totalResponseSize: bigint({ mode: "number" }).notNull().default(0),
-		// Performance
-		avgWallTime: real(),
+		// Performance. `sumWallTime` is stored rather than an average so buckets
+		// stay additive under incremental aggregation; readers derive the mean as
+		// sumWallTime / totalRequests.
+		sumWallTime: real().notNull().default(0),
 		maxWallTime: real(),
-		// Breakdowns (JSONB)
-		contentTypeBreakdown: jsonb(),
-		originBreakdown: jsonb(),
-		pathBreakdown: jsonb(),
-		statusCodeBreakdown: jsonb(),
 		processedAt: timestamp(),
 	},
 	(table) => [
@@ -1885,6 +1916,91 @@ export const projectAnalyticsHourly = pgTable(
 		index("project_analytics_hourly_project_period_idx").on(
 			table.projectId,
 			table.periodStart,
+		),
+		// The natural key. Without this the aggregator's upsert has nothing to
+		// conflict on, and duplicate buckets get silently double-counted by
+		// readers that sum across rows.
+		unique("project_analytics_hourly_bucket_unique").on(
+			table.projectId,
+			table.deploymentId,
+			table.periodStart,
+		),
+	],
+);
+
+// Watermarks for the incremental analytics aggregator. A single row, keyed by
+// job name, holding the highest ingest timestamp already folded into
+// project_analytics_hourly. Advanced in the same transaction as the upserts so
+// the job is exactly-once.
+export const analyticsCursor = pgTable("analytics_cursor", {
+	id: cText().primaryKey().$defaultFn(shortid),
+	name: text().notNull().unique(),
+	lastRequestLogAt: timestamp(),
+	lastLiveLogAt: timestamp(),
+	updatedAt: timestamp()
+		.notNull()
+		.defaultNow()
+		.$onUpdate(() => new Date()),
+});
+
+// Distinct visitors per (deployment, hour). Counting distinct visitor hashes is
+// not additive, so instead each hash is recorded once and the number of rows
+// actually inserted becomes the increment applied to
+// project_analytics_hourly.uniqueVisitors. Exact and incremental.
+export const analyticsVisitor = pgTable(
+	"analytics_visitor",
+	{
+		// No FK: follows the high-volume analytics tables.
+		deploymentId: cText().notNull(),
+		periodStart: timestamp().notNull(),
+		visitorHash: text().notNull(),
+	},
+	(table) => [
+		primaryKey({
+			columns: [table.deploymentId, table.periodStart, table.visitorHash],
+		}),
+		index("analytics_visitor_period_idx").on(table.periodStart),
+	],
+);
+
+export const AnalyticsDimension = {
+	CONTENT_TYPE: "content_type",
+	ORIGIN: "origin",
+	PATH: "path",
+	STATUS_CODE: "status_code",
+} as const;
+
+export type AnalyticsDimension =
+	(typeof AnalyticsDimension)[keyof typeof AnalyticsDimension];
+
+// Per-key breakdown counters, one row per (deployment, hour, dimension, key).
+// Normalised rather than a jsonb map so counts stay additive under incremental
+// aggregation, and so the top-N truncation can happen at read time — storing
+// only the top N per hour and then summing hours would not reconcile with
+// totalRequests.
+export const analyticsBreakdown = pgTable(
+	"analytics_breakdown",
+	{
+		// No FK: follows the high-volume analytics tables.
+		deploymentId: cText().notNull(),
+		periodStart: timestamp().notNull(),
+		dimension: text().notNull(),
+		key: text().notNull(),
+		count: integer().notNull().default(0),
+	},
+	(table) => [
+		primaryKey({
+			columns: [
+				table.deploymentId,
+				table.periodStart,
+				table.dimension,
+				table.key,
+			],
+		}),
+		index("analytics_breakdown_period_idx").on(table.periodStart),
+		index("analytics_breakdown_deployment_dimension_idx").on(
+			table.deploymentId,
+			table.dimension,
 		),
 	],
 );
@@ -1955,17 +2071,20 @@ export const timerEntry = pgTable(
 	"timer_entry",
 	{
 		id: cText().notNull(),
-		timerId: cText()
-			.notNull()
-			.references(() => timer.id, { onDelete: "cascade" }),
-		organizationId: cText()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
+		// No FK: high-volume timer queue. organizationId is dropped as it was
+		// only ever written, never read — it is reachable via timerId.
+		timerId: cText().notNull(),
+		sourceProjectId: cText(),
+		sourceDeploymentId: cText(),
 		deploymentHost: text(),
 		scheduledTime: timestamp().notNull(),
 		payload: jsonb(),
 		intervalMs: integer(),
 		status: timerEntryStatusEnum().notNull().default(TimerEntryStatus.PENDING),
+		// Lease taken by the poller before firing. Without it, an entry stays
+		// PENDING while the handler call is in flight and the next poll a second
+		// later fires it again.
+		claimedAt: timestamp(),
 		createdAt: timestamp().notNull().defaultNow(),
 	},
 	(table) => [
@@ -2025,13 +2144,10 @@ export const cronExecution = pgTable(
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		projectCronBindingId: cText().references(() => projectCronBinding.id, {
-			onDelete: "set null",
-		}),
-		projectId: cText().references(() => project.id, { onDelete: "set null" }),
-		organizationId: cText()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
+		// No FK: high-volume execution-history table. projectId/organizationId
+		// are dropped as redundant — both are reachable via the binding, and
+		// neither was ever read.
+		projectCronBindingId: cText(),
 		bindingName: text().notNull(),
 		cronExpression: text().notNull(),
 		deploymentHost: text(),
@@ -2046,9 +2162,7 @@ export const cronExecution = pgTable(
 		completedAt: timestamp(),
 	},
 	(table) => [
-		index("cron_execution_project_id_idx").on(table.projectId),
 		index("cron_execution_binding_id_idx").on(table.projectCronBindingId),
-		index("cron_execution_organization_id_idx").on(table.organizationId),
 		index("cron_execution_status_idx").on(table.status),
 		index("cron_execution_triggered_at_idx").on(table.triggeredAt),
 	],

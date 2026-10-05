@@ -13,10 +13,12 @@ import {
 import { useState } from "react";
 
 import { toast } from "@/components/ui/use-toast";
+import { useAnalytics } from "@/lib/analytics";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Avatar,
 	AvatarFallback,
@@ -97,6 +99,7 @@ interface Props {
 export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 	const { selectedOrganization } = useDashboardContext();
 	const api = useApi();
+	const { capture } = useAnalytics();
 	const config = useAppConfig();
 	const queryClient = useQueryClient();
 	const [isInviteMemberOpen, setIsInviteMemberOpen] = useState(false);
@@ -129,8 +132,7 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 
 	const currentUserRole = selectedOrganization?.userRole;
 
-	const canManageMembers =
-		currentUserRole === "owner" || currentUserRole === "admin";
+	const canManageMembers = canManageOrganization(currentUserRole);
 
 	// Fetch invitations
 	async function fetchInvitations() {
@@ -228,6 +230,7 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 			const data = await response.json();
 
 			if (response.ok) {
+				capture("team_member_invited", { role: newMemberRole });
 				setIsInviteMemberOpen(false);
 				setNewMemberEmail("");
 				setNewMemberRole("developer");
@@ -391,11 +394,9 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 						open={isInviteMemberOpen}
 						onOpenChange={setIsInviteMemberOpen}
 					>
-						<DialogTrigger asChild>
-							<Button disabled={!canManageMembers}>
-								<Mail className="mr-2 h-4 w-4" />
-								Invite Member
-							</Button>
+						<DialogTrigger render={<Button disabled={!canManageMembers} />}>
+							<Mail className="mr-2 h-4 w-4" />
+							Invite Member
 						</DialogTrigger>
 						<DialogContent>
 							<DialogHeader>
@@ -596,16 +597,18 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 											</TableCell>
 											<TableCell>
 												<DropdownMenu>
-													<DropdownMenuTrigger asChild>
-														<Button
-															variant="ghost"
-															size="icon"
-															disabled={
-																!canManageMembers || !canModifyMember(member)
-															}
-														>
-															<MoreHorizontal className="h-4 w-4" />
-														</Button>
+													<DropdownMenuTrigger
+														render={
+															<Button
+																variant="ghost"
+																size="icon"
+																disabled={
+																	!canManageMembers || !canModifyMember(member)
+																}
+															/>
+														}
+													>
+														<MoreHorizontal className="h-4 w-4" />
 													</DropdownMenuTrigger>
 													<DropdownMenuContent align="end">
 														<DropdownMenuItem
@@ -624,6 +627,9 @@ export function OrganizationTeamClient({ orgId, initialMembersData }: Props) {
 																		`Are you sure you want to remove ${member.user.name ?? member.user.email}?`,
 																	)
 																) {
+																	capture("team_member_removed", {
+																		role: member.role,
+																	});
 																	removeMemberMutation.mutate({
 																		params: {
 																			path: {

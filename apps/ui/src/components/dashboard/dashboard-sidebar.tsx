@@ -39,7 +39,6 @@ import {
 	type ReadonlyURLSearchParams,
 } from "next/navigation";
 import { useTheme } from "next-themes";
-import { usePostHog } from "posthog-js/react";
 import { useMemo, useState, useEffect } from "react";
 
 import {
@@ -61,6 +60,7 @@ import {
 import { useDashboardNavigation } from "@/hooks/useDashboardNavigation";
 import { useUser } from "@/hooks/useUser";
 import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import Logo from "@/lib/icons/Logo";
 import { buildUrlWithParams } from "@/lib/navigation-utils";
@@ -381,9 +381,13 @@ function ResourcesSection({
 	}, [hasActiveChild]);
 
 	return (
-		<Collapsible asChild open={open} onOpenChange={setOpen}>
-			<SidebarMenuItem>
-				<CollapsibleTrigger asChild>
+		<Collapsible
+			open={open}
+			onOpenChange={setOpen}
+			render={<SidebarMenuItem />}
+		>
+			<CollapsibleTrigger
+				render={
 					<button
 						type="button"
 						className={cn(
@@ -392,43 +396,43 @@ function ResourcesSection({
 								? "border-border bg-card text-foreground shadow-sm"
 								: "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
 						)}
-					>
-						<Layers className="h-4 w-4" />
-						<span>Resources</span>
-						<ChevronDown
-							className={cn(
-								"ml-auto h-4 w-4 transition-transform duration-200",
-								open && "rotate-180",
-							)}
-						/>
-					</button>
-				</CollapsibleTrigger>
-				<CollapsibleContent>
-					<SidebarMenuSub className="ml-4 border-l border-border pl-2 mt-1">
-						{items.map((item) => {
-							const active = isActive(item.href);
-							return (
-								<SidebarMenuSubItem key={item.href}>
-									<Link
-										href={getHref(item.href)}
-										className={cn(
-											"flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-sm font-medium transition-all duration-200",
-											active
-												? "border-border bg-card text-foreground shadow-sm"
-												: "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-										)}
-										onClick={onNavClick}
-										prefetch={true}
-									>
-										<item.icon className="h-4 w-4" />
-										<span>{item.label}</span>
-									</Link>
-								</SidebarMenuSubItem>
-							);
-						})}
-					</SidebarMenuSub>
-				</CollapsibleContent>
-			</SidebarMenuItem>
+					/>
+				}
+			>
+				<Layers className="h-4 w-4" />
+				<span>Resources</span>
+				<ChevronDown
+					className={cn(
+						"ml-auto h-4 w-4 transition-transform duration-200",
+						open && "rotate-180",
+					)}
+				/>
+			</CollapsibleTrigger>
+			<CollapsibleContent>
+				<SidebarMenuSub className="ml-4 border-l border-border pl-2 mt-1">
+					{items.map((item) => {
+						const active = isActive(item.href);
+						return (
+							<SidebarMenuSubItem key={item.href}>
+								<Link
+									href={getHref(item.href)}
+									className={cn(
+										"flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-sm font-medium transition-all duration-200",
+										active
+											? "border-border bg-card text-foreground shadow-sm"
+											: "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+									)}
+									onClick={onNavClick}
+									prefetch={true}
+								>
+									<item.icon className="h-4 w-4" />
+									<span>{item.label}</span>
+								</Link>
+							</SidebarMenuSubItem>
+						);
+					})}
+				</SidebarMenuSub>
+			</CollapsibleContent>
 		</Collapsible>
 	);
 }
@@ -483,18 +487,21 @@ function ProjectSettingsSection({
 			<SidebarMenuSub className="ml-4 border-l border-border pl-2 mt-1">
 				{PROJECT_SETTINGS.map((item) => (
 					<SidebarMenuSubItem key={item.href}>
-						<SidebarMenuSubButton asChild isActive={isActive(item.href)}>
-							<Link
-								href={buildUrl(item.href)}
-								onClick={() => {
-									if (isMobile) {
-										toggleSidebar();
-									}
-								}}
-								prefetch={true}
-							>
-								<span>{item.label}</span>
-							</Link>
+						<SidebarMenuSubButton
+							isActive={isActive(item.href)}
+							render={
+								<Link
+									href={buildUrl(item.href)}
+									onClick={() => {
+										if (isMobile) {
+											toggleSidebar();
+										}
+									}}
+									prefetch={true}
+								/>
+							}
+						>
+							<span>{item.label}</span>
 						</SidebarMenuSubButton>
 					</SidebarMenuSubItem>
 				))}
@@ -576,26 +583,29 @@ function OrganizationSection({
 						<SidebarMenuSub className="ml-4 border-l border-border pl-2 mt-1">
 							{ORGANIZATION_SETTINGS.map((item) => (
 								<SidebarMenuSubItem key={item.href}>
-									<SidebarMenuSubButton asChild isActive={isActive(item.href)}>
-										<Link
-											href={
-												"search" in item
-													? buildUrlWithParams(
-															`/dashboard/${orgId}/${item.href}`,
-															searchParams,
-															item.search,
-														)
-													: `/dashboard/${orgId}/${item.href}`
-											}
-											onClick={() => {
-												if (isMobile) {
-													toggleSidebar();
+									<SidebarMenuSubButton
+										isActive={isActive(item.href)}
+										render={
+											<Link
+												href={
+													"search" in item
+														? buildUrlWithParams(
+																`/dashboard/${orgId}/${item.href}`,
+																searchParams,
+																item.search,
+															)
+														: `/dashboard/${orgId}/${item.href}`
 												}
-											}}
-											prefetch={true}
-										>
-											<span>{item.label}</span>
-										</Link>
+												onClick={() => {
+													if (isMobile) {
+														toggleSidebar();
+													}
+												}}
+												prefetch={true}
+											/>
+										}
+									>
+										<span>{item.label}</span>
 									</SidebarMenuSubButton>
 								</SidebarMenuSubItem>
 							))}
@@ -731,25 +741,27 @@ function UserDropdownMenu({
 
 	return (
 		<DropdownMenu>
-			<DropdownMenuTrigger asChild>
-				<SidebarMenuButton
-					size="lg"
-					className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
-				>
-					<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-						<span className="text-xs font-semibold">{getUserInitials()}</span>
-					</div>
-					<div className="grid flex-1 text-left text-sm leading-tight">
-						<span className="truncate font-semibold">{user?.name}</span>
-						<span className="truncate text-xs text-muted-foreground">
-							{user?.email}
-						</span>
-					</div>
-					<ChevronUp className="ml-auto size-4" />
-				</SidebarMenuButton>
+			<DropdownMenuTrigger
+				render={
+					<SidebarMenuButton
+						size="lg"
+						className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+					/>
+				}
+			>
+				<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
+					<span className="text-xs font-semibold">{getUserInitials()}</span>
+				</div>
+				<div className="grid flex-1 text-left text-sm leading-tight">
+					<span className="truncate font-semibold">{user?.name}</span>
+					<span className="truncate text-xs text-muted-foreground">
+						{user?.email}
+					</span>
+				</div>
+				<ChevronUp className="ml-auto size-4" />
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
-				className="w-[--radix-dropdown-menu-trigger-width] min-w-56 rounded-lg"
+				className="w-(--anchor-width) min-w-56 rounded-lg"
 				side="top"
 				align="end"
 				sideOffset={4}
@@ -759,27 +771,30 @@ function UserDropdownMenu({
 				</div>
 				<DropdownMenuSeparator />
 				{USER_MENU_ITEMS.map((item) => (
-					<DropdownMenuItem key={item.href} asChild>
-						<Link
-							href={
-								"search" in item
-									? buildUrlWithParams(
-											buildUrl(item.href),
-											searchParams,
-											item.search,
-										)
-									: buildUrl(item.href)
-							}
-							onClick={() => {
-								if (isMobile) {
-									toggleSidebar();
+					<DropdownMenuItem
+						key={item.href}
+						render={
+							<Link
+								href={
+									"search" in item
+										? buildUrlWithParams(
+												buildUrl(item.href),
+												searchParams,
+												item.search,
+											)
+										: buildUrl(item.href)
 								}
-							}}
-							prefetch={true}
-						>
-							<item.icon className="mr-2 h-4 w-4" />
-							{item.label}
-						</Link>
+								onClick={() => {
+									if (isMobile) {
+										toggleSidebar();
+									}
+								}}
+								prefetch={true}
+							/>
+						}
+					>
+						<item.icon className="mr-2 h-4 w-4" />
+						{item.label}
 					</DropdownMenuItem>
 				))}
 				<DropdownMenuSeparator />
@@ -802,7 +817,7 @@ export function DashboardSidebar({
 	const searchParams = useSearchParams();
 	const params = useParams();
 	const router = useRouter();
-	const posthog = usePostHog();
+	const { capture, reset } = useAnalytics();
 	const queryClient = useQueryClient();
 	const { signOut } = useAuth();
 	const [_showUpgradeCTA, _setShowUpgradeCTA] = useState(true);
@@ -877,7 +892,8 @@ export function DashboardSidebar({
 	};
 
 	const logout = async () => {
-		posthog.reset();
+		capture("logout_completed", { location: "dashboard_sidebar" });
+		reset();
 
 		// Clear last used project cookies before signing out
 		try {

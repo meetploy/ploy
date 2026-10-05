@@ -15,7 +15,25 @@ interface GitHubTokenResponse {
 	refresh_token_expires_in?: number;
 }
 
-export async function getGitHubToken(userId: string): Promise<string | null> {
+export type GitHubConnectionStatus =
+	| "connected"
+	| "not_connected"
+	| "reconnect_required";
+
+export interface GitHubTokenResult {
+	token: string | null;
+	status: GitHubConnectionStatus;
+}
+
+/**
+ * Resolves a usable GitHub access token for the user, refreshing it when
+ * needed. Never falls back to a token we know GitHub will reject: callers get
+ * `null` plus a status they can turn into a "reconnect your GitHub account"
+ * prompt instead of an opaque 401 further down the line.
+ */
+export async function resolveGitHubToken(
+	userId: string,
+): Promise<GitHubTokenResult> {
 	const [accountRecord] = await db
 		.select()
 		.from(account)
@@ -24,7 +42,7 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 
 	if (!accountRecord?.accessToken) {
 		logger.error("No GitHub account found for user", { userId });
-		return null;
+		return { token: null, status: "not_connected" };
 	}
 
 	// Check if token is still valid (with 5 minute buffer)
@@ -36,7 +54,7 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 
 	// If token is not expired, return it
 	if (!isExpired && accountRecord.accessToken) {
-		return accountRecord.accessToken;
+		return { token: accountRecord.accessToken, status: "connected" };
 	}
 
 	// Token is expired or about to expire, try to refresh
@@ -44,21 +62,17 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 		logger.warn("GitHub token expired and no refresh token available", {
 			userId,
 		});
-		// Return the token anyway, GitHub might still accept it
-		return accountRecord.accessToken;
+		return { token: null, status: "reconnect_required" };
 	}
 
 	const clientId = process.env.GITHUB_CLIENT_ID;
 	const clientSecret = process.env.GITHUB_CLIENT_SECRET;
 
 	if (!clientId || !clientSecret) {
-		logger.warn(
-			"GitHub OAuth credentials not configured, using existing token",
-			{
-				userId,
-			},
-		);
-		return accountRecord.accessToken;
+		logger.error("GitHub OAuth credentials not configured, cannot refresh", {
+			userId,
+		});
+		return { token: null, status: "reconnect_required" };
 	}
 
 	logger.info("Refreshing expired GitHub token", { userId });
@@ -97,8 +111,7 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 					: new Error(String(fetchError)),
 			);
 		}
-		// Return old token as fallback
-		return accountRecord.accessToken;
+		return { token: null, status: "reconnect_required" };
 	}
 	clearTimeout(timeout);
 
@@ -110,15 +123,14 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 			statusText: response.statusText,
 			response: responseText,
 		});
-		// Return old token as fallback
-		return accountRecord.accessToken;
+		return { token: null, status: "reconnect_required" };
 	}
 
 	const data = (await response.json()) as GitHubTokenResponse;
 
 	if (!data.access_token) {
 		logger.error("No access token in refresh response", { userId });
-		return accountRecord.accessToken;
+		return { token: null, status: "reconnect_required" };
 	}
 
 	const expiresAt = data.expires_in
@@ -142,7 +154,59 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 
 	logger.info("GitHub token refreshed successfully", { userId });
 
-	return data.access_token;
+	return { token: data.access_token, status: "connected" };
+}
+
+export async function getGitHubToken(userId: string): Promise<string | null> {
+	const { token } = await resolveGitHubToken(userId);
+	return token;
+}
+
+/**
+ * Reports whether the user's GitHub connection still works. Tokens can be
+ * revoked upstream (uninstalling the GitHub App, revoking the authorization)
+ * while looking perfectly valid in our database, so a locally usable token is
+ * verified against GitHub before we call the connection healthy.
+ */
+export async function getGitHubConnectionStatus(
+	userId: string,
+): Promise<GitHubConnectionStatus> {
+	const { token, status } = await resolveGitHubToken(userId);
+
+	if (!token) {
+		return status;
+	}
+
+	const controller = new AbortController();
+	const timeout = setTimeout(() => {
+		controller.abort();
+	}, 10000);
+
+	try {
+		const response = await fetch("https://api.github.com/user", {
+			headers: {
+				Authorization: `Bearer ${token}`,
+				Accept: "application/vnd.github+json",
+			},
+			signal: controller.signal,
+		});
+
+		if (response.status === 401) {
+			logger.warn("GitHub rejected the stored access token", { userId });
+			return "reconnect_required";
+		}
+
+		return "connected";
+	} catch (error) {
+		// A network blip is not proof the connection is broken; don't cry wolf.
+		logger.warn("Could not verify GitHub token, assuming it is valid", {
+			userId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return "connected";
+	} finally {
+		clearTimeout(timeout);
+	}
 }
 
 export async function getGitHubAppInstallationToken(
@@ -179,6 +243,14 @@ export async function getGitHubAppInstallationToken(
 		return null;
 	}
 
+	return await getGitHubAppInstallationTokenForInstallation(
+		installation.githubInstallationId,
+	);
+}
+
+export async function getGitHubAppInstallationTokenForInstallation(
+	githubInstallationId: number,
+): Promise<string | null> {
 	const appId = process.env.GITHUB_APP_ID;
 	const privateKey = process.env.GITHUB_APP_PRIVATE_KEY;
 
@@ -194,7 +266,7 @@ export async function getGitHubAppInstallationToken(
 
 	const { token } = await auth({
 		type: "installation",
-		installationId: installation.githubInstallationId,
+		installationId: githubInstallationId,
 	});
 
 	return token;

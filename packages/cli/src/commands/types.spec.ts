@@ -48,6 +48,12 @@ describe("generateEnvType", () => {
 
 		expect(output).toContain("\t\tCACHE: CacheBinding;");
 	});
+
+	it("always types vars as an untyped record", () => {
+		const output = generateEnvType({});
+
+		expect(output).toContain("\t\tvars: Record<string, string>;");
+	});
 });
 
 describe("types command", () => {

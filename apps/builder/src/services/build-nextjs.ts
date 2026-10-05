@@ -7,6 +7,8 @@ import { execStream } from "@/utils/exec-stream.js";
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	describeAiSdkProviderResult,
+	ensureAiSdkProvider,
 	getAddDevDependencyCommand,
 	getRunCommand,
 	isPnpmWorkspace,
@@ -25,16 +27,22 @@ import { modifyNextConfigForStandalone } from "./project-detector.js";
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
 /**
- * Paths to check for Ploy handlers file (queue/workflow handlers).
+ * Paths to check for Ploy handlers file (queue/workflow/cron handlers).
  *
- * This enables zero-config queue message and workflow handlers for Next.js apps.
- * Place your handlers in a `ploy.ts` or `ploy.js` file that exports a default
- * object with `message` and/or `workflows` properties.
+ * This enables zero-config queue message, workflow, and scheduled (cron)
+ * handlers for Next.js apps. Place your handlers in a `ploy.ts` or `ploy.js`
+ * file that exports a default object with `message`, `workflows`, and/or
+ * `scheduled` properties. Next.js apps that pair the frontend with a worker
+ * entry (`worker/index.ts`, the same convention the Vite integration uses)
+ * are picked up as a fallback so their `scheduled`/`message` handlers keep
+ * working in production, where the deployed module is the Next.js server.
  *
  * Search order (first match wins):
  * 1. `ploy.ts` / `ploy.js` - Project root
  * 2. `src/ploy.ts` / `src/ploy.js` - Source directory
  * 3. `app/ploy.ts` / `app/ploy.js` - Next.js app directory
+ * 4. `worker/index.ts` / `worker/index.js` / `worker/index.mts` /
+ *    `worker/index.mjs` - Worker entry for Next.js + worker combos
  *
  * @example
  * ```typescript
@@ -60,13 +68,17 @@ const PLOY_HANDLERS_PATHS = [
 	"src/ploy.js",
 	"app/ploy.ts",
 	"app/ploy.js",
+	"worker/index.ts",
+	"worker/index.js",
+	"worker/index.mts",
+	"worker/index.mjs",
 ];
 
 /**
  * Check if a Ploy handlers file exists in the project.
  * Returns the path if found, null otherwise.
  */
-async function findPloyHandlersFile(
+export async function findPloyHandlersFile(
 	workingDir: string,
 ): Promise<string | null> {
 	for (const relativePath of PLOY_HANDLERS_PATHS) {
@@ -123,6 +135,7 @@ export default defineCloudflareConfig({});
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "next-app",
 	"main": ".open-next/worker.js",
+	"keep_names": false,
 	"compatibility_flags": ${JSON.stringify(compatibilityFlags)},
 	"compatibility_date": "${compatibilityDate}",
 	"assets": {
@@ -135,6 +148,22 @@ export default defineCloudflareConfig({});
 	await writeFile(join(workingDir, "wrangler.json"), wranglerConfig, "utf-8");
 
 	logger.info("Created wrangler.json");
+
+	// With `ai: true`, register Ploy's AI gateway as the AI SDK default provider
+	// so apps that pass bare model ids (`model: "anthropic/claude-sonnet-5"`)
+	// reach Ploy instead of the Vercel AI Gateway, without any app-side change.
+	if (ployConfig?.ai) {
+		const aiProviderResult = await ensureAiSdkProvider({
+			workingDir,
+			projectDir,
+		});
+		const message = describeAiSdkProviderResult(aiProviderResult);
+
+		logger.info(message, { outcome: aiProviderResult.outcome });
+		if (deploymentId) {
+			await addLogEntry(deploymentId, BuildLogLevel.INFO, message);
+		}
+	}
 
 	// Check which packages need to be installed
 	const packagesToAdd: string[] = [];

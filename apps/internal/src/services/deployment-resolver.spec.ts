@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@meetploy/cache", () => ({
-	getSWRCache: vi.fn(),
+	getSWRCache: vi.fn(
+		async (_key: string, factory: () => Promise<unknown>) => await factory(),
+	),
 	MemorySWRCache: class {
-		get() {
-			return undefined;
+		public async get(
+			_key: string,
+			factory: () => Promise<unknown>,
+		): Promise<unknown> {
+			return await factory();
 		}
 	},
 }));
@@ -14,6 +19,7 @@ vi.mock("@meetploy/db", () => ({
 	DeploymentStatus: { SUCCESS: "success", PENDING: "pending" },
 	DnsManagementMode: {},
 	eq: vi.fn(),
+	ProjectStatus: { ACTIVE: "active" },
 	tables: {},
 }));
 
@@ -30,16 +36,24 @@ vi.mock("@meetploy/shared", async () => ({
 		branch: "main",
 		commit: "abc123",
 	}),
-	MemorySWRCache: class {},
+	MemorySWRCache: class {
+		public async get(
+			_key: string,
+			factory: () => Promise<unknown>,
+		): Promise<unknown> {
+			return await factory();
+		}
+	},
 	substituteEnvVars: (vars: Record<string, string>) => vars,
 }));
 
-const { buildEnvVars, applySkewPin } = await import("./deployment-resolver.js");
+const { buildEnvVars, applySkewPin, resolveRuntimeDeployment } = await import(
+	"./deployment-resolver.js"
+);
 const { db } = await import("@meetploy/db");
 
 const project = {
 	deploymentUrl: "https://app.example.com",
-	ployYamlEnv: null as Record<string, string> | null,
 };
 const deployment = {
 	id: "dep_1",
@@ -48,88 +62,37 @@ const deployment = {
 	skewProtection: true,
 };
 
-describe("buildEnvVars $VAR resolution", () => {
+describe("buildEnvVars", () => {
 	const originalEnv = process.env;
 
 	afterEach(() => {
 		process.env = originalEnv;
 	});
 
-	it("does NOT resolve $VAR references from the platform's process.env", () => {
+	it("exposes every project settings env var", () => {
+		const result = buildEnvVars(
+			{ USER_SECRET: "user-value", OTHER: "other-value" },
+			project,
+			deployment,
+		);
+
+		expect(result.USER_SECRET).toBe("user-value");
+		expect(result.OTHER).toBe("other-value");
+	});
+
+	it("never leaks the platform's own process.env", () => {
 		process.env = {
 			...originalEnv,
 			DATABASE_URL: "postgres://platform-secret",
 			STRIPE_SECRET_KEY: "sk_live_should_never_leak",
 		};
 
-		const result = buildEnvVars(
-			{},
-			{
-				...project,
-				ployYamlEnv: {
-					LEAK_DB: "$DATABASE_URL",
-					LEAK_STRIPE: "$STRIPE_SECRET_KEY",
-				},
-			},
-			deployment,
-		);
+		const result = buildEnvVars({}, project, deployment);
 
-		expect(result).not.toHaveProperty("LEAK_DB");
-		expect(result).not.toHaveProperty("LEAK_STRIPE");
+		expect(result).not.toHaveProperty("DATABASE_URL");
+		expect(result).not.toHaveProperty("STRIPE_SECRET_KEY");
 		expect(Object.values(result)).not.toContain("postgres://platform-secret");
 		expect(Object.values(result)).not.toContain("sk_live_should_never_leak");
-	});
-
-	it("resolves $VAR references against the project's own settings env vars", () => {
-		const result = buildEnvVars(
-			{ USER_SECRET: "user-value" },
-			{
-				...project,
-				ployYamlEnv: { MY_KEY: "$USER_SECRET" },
-			},
-			deployment,
-		);
-
-		expect(result.MY_KEY).toBe("user-value");
-	});
-
-	it("omits unresolved $VAR references entirely", () => {
-		const result = buildEnvVars(
-			{},
-			{
-				...project,
-				ployYamlEnv: { MISSING: "$NOT_SET" },
-			},
-			deployment,
-		);
-
-		expect(result).not.toHaveProperty("MISSING");
-	});
-
-	it("keeps hardcoded ploy.yaml values as-is", () => {
-		const result = buildEnvVars(
-			{},
-			{
-				...project,
-				ployYamlEnv: { HARDCODED: "literal-value" },
-			},
-			deployment,
-		);
-
-		expect(result.HARDCODED).toBe("literal-value");
-	});
-
-	it("lets project settings override ploy.yaml entries", () => {
-		const result = buildEnvVars(
-			{ KEY: "from-settings" },
-			{
-				...project,
-				ployYamlEnv: { KEY: "from-yaml" },
-			},
-			deployment,
-		);
-
-		expect(result.KEY).toBe("from-settings");
 	});
 
 	it("exposes the deployment id and skew flag at runtime", () => {
@@ -162,7 +125,6 @@ describe("applySkewPin", () => {
 			kind: "dynamic" as const,
 			organizationId: "org_1",
 			deploymentUrl: "app.example.com",
-			ployYamlEnv: null,
 			ai: null,
 			logLevel: null,
 		},
@@ -245,6 +207,61 @@ describe("applySkewPin", () => {
 		});
 		await expect(applySkewPin(target, "dep_ancient")).rejects.toMatchObject({
 			status: 404,
+		});
+	});
+});
+
+describe("resolveRuntimeDeployment", () => {
+	it("resolves an old preview deployment without browser skew constraints", async () => {
+		const deploymentFindFirst = vi
+			.fn()
+			.mockResolvedValueOnce({
+				id: "preview-deployment",
+				project: {
+					id: "preview-project",
+					kind: "dynamic",
+					organizationId: "org",
+					deploymentUrl: "canonical.example.com",
+					status: "active",
+					ai: false,
+					logLevel: "info",
+				},
+			})
+			.mockResolvedValueOnce({
+				id: "preview-deployment",
+				commitSha: "abc123",
+				branch: "feature",
+				skewProtection: true,
+			});
+		const projectFindFirst = vi.fn().mockResolvedValue(undefined);
+		(
+			db as unknown as {
+				query: {
+					deployment: { findFirst: typeof deploymentFindFirst };
+					project: { findFirst: typeof projectFindFirst };
+				};
+			}
+		).query = {
+			deployment: { findFirst: deploymentFindFirst },
+			project: { findFirst: projectFindFirst },
+		};
+
+		const result = await resolveRuntimeDeployment(
+			"preview-project",
+			"preview-deployment",
+		);
+
+		expect(result).toMatchObject({
+			projectId: "preview-project",
+			deploymentId: "preview-deployment",
+			organizationId: "org",
+		});
+		expect(deploymentFindFirst.mock.calls[0]?.[0]).toMatchObject({
+			where: {
+				id: { eq: "preview-deployment" },
+				projectId: { eq: "preview-project" },
+				status: { eq: "success" },
+			},
 		});
 	});
 });

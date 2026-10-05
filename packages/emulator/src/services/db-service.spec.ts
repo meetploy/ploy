@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createDbHandler } from "@/services/db-service.js";
 import { openDatabase, type SqliteDatabase } from "@/utils/sqlite-db.js";
@@ -158,5 +158,208 @@ describe("db service D1 compatibility", () => {
 
 		expect(body.count).toBe(2);
 		expect(body.duration).toBeGreaterThanOrEqual(0);
+	});
+});
+
+describe("db service statement limits", () => {
+	let db: SqliteDatabase;
+	let app: Hono;
+
+	function insertMany(count: number): string {
+		const values = Array.from({ length: count }, () => "(?)").join(",");
+		return `INSERT INTO users (name) VALUES ${values}`;
+	}
+
+	function names(count: number): string[] {
+		return Array.from({ length: count }, (_, index) => `user-${String(index)}`);
+	}
+
+	async function countUsers(): Promise<number> {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "prepare",
+			query: "SELECT COUNT(*) AS count FROM users",
+		});
+		const body = (await response.json()) as {
+			results: Array<{ count: number }>;
+		};
+		return body.results[0]?.count ?? 0;
+	}
+
+	beforeEach(() => {
+		db = openDatabase(":memory:");
+		db.exec(
+			`CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)`,
+		);
+		app = createTestApp(db);
+	});
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	test("accepts 100 bound params by default", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "prepare",
+			query: insertMany(100),
+			params: names(100),
+		});
+
+		expect(response.status).toBe(200);
+		expect(await countUsers()).toBe(100);
+	});
+
+	test("rejects 101 bound params with 400 and writes nothing", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "prepare",
+			query: insertMany(101),
+			params: names(101),
+		});
+		const body = (await response.json()) as { error: string };
+
+		expect(response.status).toBe(400);
+		expect(body.error).toMatch(
+			/101 bound params exceeds DB_MAX_SQL_BOUND_PARAMS \(100\)/,
+		);
+		expect(await countUsers()).toBe(0);
+	});
+
+	test("rejects SQL text over 100 KB with 400", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "prepare",
+			query: `SELECT '${"a".repeat(101 * 1024)}' AS value`,
+		});
+		const body = (await response.json()) as { error: string };
+
+		expect(response.status).toBe(400);
+		expect(body.error).toMatch(/exceeds DB_MAX_SQL_LENGTH_BYTES \(102400\)/);
+	});
+
+	test("rejects a batch over 100 statements with 400 and writes nothing", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "batch",
+			statements: Array.from({ length: 101 }, () => ({
+				query: "INSERT INTO users (name) VALUES ('batch')",
+			})),
+		});
+		const body = (await response.json()) as { error: string };
+
+		expect(response.status).toBe(400);
+		expect(body.error).toMatch(
+			/Batch of 101 statements exceeds DB_MAX_BATCH_STATEMENTS \(100\)/,
+		);
+		expect(await countUsers()).toBe(0);
+	});
+
+	test("rejects a batch where one statement breaks a limit", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "batch",
+			statements: [
+				{ query: "INSERT INTO users (name) VALUES ('ok')" },
+				{ query: insertMany(101), params: names(101) },
+			],
+		});
+
+		expect(response.status).toBe(400);
+		expect(await countUsers()).toBe(0);
+	});
+
+	test("accepts an exec script with more statements than a batch allows", async () => {
+		// Migrations arrive as one exec, so exec has its own roomier cap.
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "exec",
+			query: Array.from(
+				{ length: 150 },
+				(_, index) => `INSERT INTO users (name) VALUES ('u${String(index)}');`,
+			).join("\n"),
+		});
+		const body = (await response.json()) as { count: number };
+
+		expect(response.status).toBe(200);
+		expect(body.count).toBe(150);
+		expect(await countUsers()).toBe(150);
+	});
+
+	test("counts exec statements without tripping over semicolons in strings", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "exec",
+			query: `INSERT INTO users (name) VALUES ('a;b;c');
+				-- trailing; comment;
+				INSERT INTO users (name) VALUES ('d');`,
+		});
+		const body = (await response.json()) as { count: number };
+
+		expect(body.count).toBe(2);
+	});
+
+	test("rejects an exec script over the statement cap with 400", async () => {
+		vi.stubEnv("DB_MAX_EXEC_STATEMENTS", "3");
+
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "exec",
+			query: Array.from(
+				{ length: 4 },
+				() => "INSERT INTO users (name) VALUES ('x');",
+			).join("\n"),
+		});
+		const body = (await response.json()) as { error: string };
+
+		expect(response.status).toBe(400);
+		expect(body.error).toMatch(
+			/SQL script of 4 statements exceeds DB_MAX_EXEC_STATEMENTS \(3\)/,
+		);
+		expect(await countUsers()).toBe(0);
+	});
+
+	test("holds each statement in an exec script to the per-statement cap", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "exec",
+			query: `INSERT INTO users (name) VALUES ('ok');
+				INSERT INTO users (name) VALUES ('${"a".repeat(101 * 1024)}');`,
+		});
+		const body = (await response.json()) as { error: string };
+
+		expect(response.status).toBe(400);
+		expect(body.error).toMatch(/exceeds DB_MAX_SQL_LENGTH_BYTES \(102400\)/);
+		expect(await countUsers()).toBe(0);
+	});
+
+	test("honours env overrides so local dev can match a tuned deployment", async () => {
+		vi.stubEnv("DB_MAX_SQL_BOUND_PARAMS", "2");
+
+		const rejected = await post(app, {
+			bindingName: "DB",
+			method: "prepare",
+			query: insertMany(3),
+			params: names(3),
+		});
+		expect(rejected.status).toBe(400);
+
+		const accepted = await post(app, {
+			bindingName: "DB",
+			method: "prepare",
+			query: insertMany(2),
+			params: names(2),
+		});
+		expect(accepted.status).toBe(200);
+	});
+
+	test("keeps returning 500 for non-limit errors", async () => {
+		const response = await post(app, {
+			bindingName: "DB",
+			method: "prepare",
+			query: "SELECT * FROM missing_table",
+		});
+
+		expect(response.status).toBe(500);
 	});
 });

@@ -4,12 +4,30 @@ import {
 	consumeRequestLogEntries,
 	getPendingRequestLogCount,
 	initRequestLogStreamConsumerGroup,
+	isWorkerProcessEnabled,
 	MAX_LOG_RETRY_COUNT,
 } from "@meetploy/cache";
-import { tables, withStatementTimeout } from "@meetploy/db";
+import { sql, tables, withStatementTimeout } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isBrowserUserAgent } from "@meetploy/shared";
+import { createRetryGate } from "@meetploy/tools";
 
 import type { StreamRequestLogEntry } from "@meetploy/cache";
+
+/**
+ * Request headers arrive as an arbitrary jsonb payload, and header names are
+ * case-insensitive, so both spellings have to be considered.
+ */
+function readUserAgent(headers: unknown): string | undefined {
+	if (typeof headers !== "object" || headers === null) {
+		return undefined;
+	}
+
+	const record = headers as Record<string, unknown>;
+	const value = record["user-agent"] ?? record["User-Agent"];
+
+	return typeof value === "string" ? value : undefined;
+}
 
 const LOG_BATCH_SIZE = 100;
 const LOG_PROCESS_INTERVAL_MS = 1000;
@@ -28,8 +46,9 @@ let processorIntervalId: ReturnType<typeof setInterval> | null = null;
 let pendingClaimIntervalId: ReturnType<typeof setInterval> | null = null;
 let isProcessing = false;
 let isClaimingPending = false;
-let consecutiveErrors = 0;
-let nextRetryAt = 0;
+
+const queueGate = createRetryGate({ maxMs: MAX_BACKOFF_MS });
+const pendingGate = createRetryGate({ maxMs: MAX_BACKOFF_MS });
 
 /**
  * Process a batch of request log entries - insert into DB and acknowledge on success.
@@ -42,8 +61,29 @@ async function processEntries(
 		return 0;
 	}
 
-	const processedAt = new Date();
-	const values = entries.map((entry) => ({
+	// An entry without a deployment cannot be inserted (deployment_id is NOT
+	// NULL) and would fail the whole batch, so drop it and acknowledge it
+	// separately instead of retrying it forever.
+	const insertable = entries.filter((entry) => entry.deploymentId);
+	const undeliverable = entries.filter((entry) => !entry.deploymentId);
+
+	if (undeliverable.length > 0) {
+		logger.warn("Dropping request log entries without a deployment", {
+			count: undeliverable.length,
+			firstEntryId: undeliverable[0]?.id,
+		});
+		await acknowledgeRequestLogEntries(undeliverable.map((e) => e.streamId));
+	}
+
+	if (insertable.length === 0) {
+		return undeliverable.length;
+	}
+
+	// `processedAt` is the analytics watermark, so it must come from the database
+	// clock rather than this process's, otherwise clock skew could place a row
+	// behind a watermark that has already advanced past it.
+	const processedAt = sql`now()`;
+	const values = insertable.map((entry) => ({
 		id: entry.id,
 		createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date(),
 		deploymentId: entry.deploymentId,
@@ -64,6 +104,9 @@ async function processEntries(
 		requestSize: entry.requestSize,
 		responseSize: entry.responseSize,
 		visitorHash: entry.visitorHash,
+		// Classified once here so the aggregate query never has to run regexes
+		// against the headers jsonb.
+		isBrowser: isBrowserUserAgent(readUserAgent(entry.headers)),
 		traceId: entry.traceId,
 	}));
 
@@ -76,14 +119,14 @@ async function processEntries(
 	} catch (error) {
 		logger.error("Failed to insert request log entries", {
 			err: error,
-			entryCount: entries.length,
-			firstEntryId: entries[0]?.id,
+			entryCount: insertable.length,
+			firstEntryId: insertable[0]?.id,
 		});
 		throw error;
 	}
 
 	// Only acknowledge AFTER successful insertion
-	const streamIds = entries.map((e) => e.streamId);
+	const streamIds = insertable.map((e) => e.streamId);
 	await acknowledgeRequestLogEntries(streamIds);
 
 	return entries.length;
@@ -94,7 +137,11 @@ export async function processRequestLogQueue(): Promise<number> {
 		return 0;
 	}
 
-	if (Date.now() < nextRetryAt) {
+	if (queueGate.shouldWait()) {
+		return 0;
+	}
+
+	if (!(await isWorkerProcessEnabled("request-log-queue"))) {
 		return 0;
 	}
 
@@ -105,28 +152,18 @@ export async function processRequestLogQueue(): Promise<number> {
 		const entries = await consumeRequestLogEntries(LOG_BATCH_SIZE);
 
 		if (entries.length === 0) {
+			queueGate.succeed("Request log queue processing recovered");
 			return 0;
 		}
 
 		totalProcessed = await processEntries(entries);
-		consecutiveErrors = 0;
-		nextRetryAt = 0;
+		queueGate.succeed("Request log queue processing recovered");
 
 		logger.debug("Processed request log entries from stream", {
 			count: totalProcessed,
 		});
 	} catch (error) {
-		consecutiveErrors++;
-		const backoff = Math.min(
-			1000 * Math.pow(2, consecutiveErrors),
-			MAX_BACKOFF_MS,
-		);
-		nextRetryAt = Date.now() + backoff;
-		logger.error("Error processing request log queue", {
-			err: error,
-			consecutiveErrors,
-			nextRetryInMs: backoff,
-		});
+		queueGate.fail("Error processing request log queue", error);
 	} finally {
 		isProcessing = false;
 	}
@@ -138,7 +175,11 @@ export async function processRequestLogQueue(): Promise<number> {
  * Claim and process pending messages from failed/crashed consumers.
  */
 async function processPendingMessages(): Promise<number> {
-	if (isClaimingPending) {
+	if (isClaimingPending || pendingGate.shouldWait()) {
+		return 0;
+	}
+
+	if (!(await isWorkerProcessEnabled("request-log-queue"))) {
 		return 0;
 	}
 
@@ -152,17 +193,18 @@ async function processPendingMessages(): Promise<number> {
 		);
 
 		if (entries.length === 0) {
+			pendingGate.succeed("Pending request log processing recovered");
 			return 0;
 		}
 
 		totalProcessed = await processEntries(entries);
+		pendingGate.succeed("Pending request log processing recovered");
 
 		logger.info("Recovered and processed pending request log entries", {
 			count: totalProcessed,
 		});
 	} catch (error) {
-		logger.error("Error processing pending request log entries", {
-			err: error,
+		pendingGate.fail("Error processing pending request log entries", error, {
 			maxRetries: MAX_LOG_RETRY_COUNT,
 		});
 	} finally {

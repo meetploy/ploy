@@ -17,6 +17,7 @@ interface SendMessageRequest {
 	queueId: string;
 	organizationId: string;
 	sourceProjectId?: string;
+	sourceDeploymentId?: string;
 	deploymentHost?: string;
 	payload: unknown;
 	delaySeconds?: number;
@@ -26,6 +27,7 @@ interface BatchSendRequest {
 	queueId: string;
 	organizationId: string;
 	sourceProjectId?: string;
+	sourceDeploymentId?: string;
 	deploymentHost?: string;
 	messages: Array<{
 		payload: unknown;
@@ -85,6 +87,7 @@ queueRoutes.post("/send", async (c) => {
 			.values({
 				queueId: req.queueId,
 				sourceProjectId: req.sourceProjectId,
+				sourceDeploymentId: req.sourceDeploymentId,
 				deploymentHost: req.deploymentHost,
 				payload: req.payload,
 				status: MessageStatus.PENDING,
@@ -123,6 +126,7 @@ queueRoutes.post("/batch-send", async (c) => {
 		const messagesToInsert = req.messages.map((msg) => ({
 			queueId: req.queueId,
 			sourceProjectId: req.sourceProjectId,
+			sourceDeploymentId: req.sourceDeploymentId,
 			deploymentHost: req.deploymentHost,
 			payload: msg.payload,
 			status: MessageStatus.PENDING as const,

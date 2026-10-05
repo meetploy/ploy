@@ -19,11 +19,21 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { constructPloyUrls, substituteEnvVars } from "@meetploy/shared";
+import {
+	constructPloyUrls,
+	GITHUB_AUTH_ERROR_MESSAGE,
+	isGitHubAuthError,
+	substituteEnvVars,
+} from "@meetploy/shared";
 
 import { initializeAuthSchema } from "./auth-schema.js";
 import { buildProject, cleanupDynamicBuildDirectory } from "./build.js";
 import { runProjectDbMigrations } from "./db-migrations.js";
+import {
+	findPendingDeployments,
+	IN_PROGRESS_STATUSES,
+	isNextDeployment,
+} from "./deployment-queue.js";
 import {
 	createGitHubDeployment,
 	createOctokit,
@@ -34,6 +44,7 @@ import {
 } from "./github-status.js";
 import {
 	acquireLock,
+	getProjectBuildLockKey,
 	releaseLock,
 	runningDeployments,
 } from "./lock-manager.js";
@@ -48,11 +59,6 @@ import { uploadToS3 } from "./upload.js";
 
 import type { Semaphore } from "./lock-manager.js";
 
-// Branch lock configuration
-const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
-const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
-const BRANCH_LOCK_MAX_RETRY_DELAY_MS = 60000; // 60 seconds
-
 export interface DeploymentJob {
 	repositoryId: string;
 	commitSha: string;
@@ -60,15 +66,13 @@ export interface DeploymentJob {
 	commits?: any[];
 }
 
-// In-progress statuses. Once a deployment leaves this set (e.g. a user
-// cancels it via the API, setting CANCELED) the build must stop and must not
-// resurrect the status back to an in-progress/terminal state.
-export const IN_PROGRESS_STATUSES = [
-	DeploymentStatus.PENDING,
-	DeploymentStatus.SYNCING,
-	DeploymentStatus.BUILDING,
-	DeploymentStatus.UPLOADING,
-];
+export { IN_PROGRESS_STATUSES } from "./deployment-queue.js";
+
+// Replaces raw GitHub 401s ("Bad credentials") with an actionable message so
+// the dashboard can offer a reconnect action. The raw error stays in the logs.
+function toDeploymentErrorMessage(message: string): string {
+	return isGitHubAuthError(message) ? GITHUB_AUTH_ERROR_MESSAGE : message;
+}
 
 // Thrown to abort a deployment job when the deployment has been canceled.
 export class DeploymentCancelledError extends Error {
@@ -199,7 +203,7 @@ async function performDeployment(
 	// Get GitHub token for the user
 	const token = await getGitHubToken(repository.userId);
 	if (!token) {
-		throw new Error("No GitHub token found for user");
+		throw new Error(GITHUB_AUTH_ERROR_MESSAGE);
 	}
 
 	// Fetch the project to get the base path, base directories, and monorepo flag
@@ -298,8 +302,8 @@ async function performDeployment(
 	);
 	const environmentVariables = {
 		// Pin a stable per-project Next.js Server Actions encryption key so it
-		// stays identical across builds. Placed first so a user-provided value
-		// (project env vars / ploy.yaml) still takes precedence.
+		// stays identical across builds. Placed first so a user-provided project
+		// env var still takes precedence.
 		NEXT_SERVER_ACTIONS_ENCRYPTION_KEY:
 			deriveNextServerActionsEncryptionKey(projectId),
 		...substitutedEnvVars,
@@ -420,7 +424,6 @@ async function performDeployment(
 			hasState: !!ployConfig.state,
 			hasFs: !!ployConfig.fs,
 			hasAuth: !!ployConfig.auth,
-			hasEnv: !!ployConfig.env,
 		});
 
 		addLogEntry(
@@ -497,21 +500,6 @@ async function performDeployment(
 			logger.info("Updated log level from ploy.yaml", {
 				projectId,
 				logLevel: ployConfig.log_level,
-			});
-		}
-
-		// Persist ploy.yaml env declarations (key-value pairs) to the project
-		await db
-			.update(tables.project)
-			.set({
-				ployYamlEnv: ployConfig.env ?? null,
-			})
-			.where(eq(tables.project.id, projectId));
-
-		if (ployConfig.env) {
-			logger.info("Updated ploy.yaml env declarations", {
-				projectId,
-				keys: Object.keys(ployConfig.env),
 			});
 		}
 
@@ -1358,7 +1346,7 @@ async function performDeployment(
 		);
 	}
 
-	if (isProduction && buildResult.sourceDir) {
+	if (isProduction && buildResult.migrationsDir) {
 		const [databaseBindings, authBindings] = await Promise.all([
 			db.query.projectDatabaseBinding.findMany({
 				where: {
@@ -1374,7 +1362,7 @@ async function performDeployment(
 
 		await runProjectDbMigrations({
 			deploymentId,
-			sourceDir: buildResult.sourceDir,
+			migrationsDir: buildResult.migrationsDir,
 			organizationId: project.organizationId,
 			databaseBindings: databaseBindings.map((binding) => ({
 				bindingName: binding.bindingName,
@@ -1597,7 +1585,7 @@ async function countRepositoryFiles(
 			.update(tables.deployment)
 			.set({
 				status: DeploymentStatus.FAILURE,
-				errorMessage,
+				errorMessage: toDeploymentErrorMessage(errorMessage),
 				completedAt: new Date(),
 			})
 			.where(
@@ -1626,14 +1614,14 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 	});
 
 	const lockKey = `deployment:${deploymentId}`;
-	let lockAcquired = false;
-	let branchLockKey: string | null = null;
-	let branchLockAcquired = false;
+	let lockOwner: string | null = null;
+	let buildLockKey: string | null = null;
+	let buildLockOwner: string | null = null;
 
 	try {
 		// Try to acquire lock for this deployment
-		lockAcquired = await acquireLock(lockKey);
-		if (!lockAcquired) {
+		lockOwner = await acquireLock(lockKey);
+		if (!lockOwner) {
 			logger.info("Deployment is already being processed by another worker", {
 				deploymentId,
 			});
@@ -1645,7 +1633,9 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		runningDeployments.set(deploymentId, {
 			deploymentId,
 			lockKey,
-			branchLockKey: null,
+			lockOwner,
+			buildLockKey: null,
+			buildLockOwner: null,
 		});
 
 		// Get deployment and project info
@@ -1697,125 +1687,59 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			return;
 		}
 
-		// Acquire branch-based lock to ensure sequential processing per branch.
-		// When clearCache is requested we use a project-scoped key instead of a
-		// branch-scoped key so that builds on ALL branches of the project are
-		// serialised, preventing a concurrent branch build from reading the shared
-		// build directory while we are deleting it.
-		branchLockKey = deployment.clearCache
-			? `deployment:project:${deployment.project.id}`
-			: `deployment:branch:${deployment.project.id}:${deployment.branch}`;
-		logger.info("Attempting to acquire branch lock", {
-			branchLockKey,
+		// Serialise builds per project: all branches share one build directory.
+		buildLockKey = getProjectBuildLockKey(deployment.project.id);
+		logger.info("Attempting to acquire build lock", {
+			buildLockKey,
 			branch: deployment.branch,
 			projectId: deployment.project.id,
 			clearCache: deployment.clearCache,
 		});
 
-		// Wait for branch lock to become available with exponential backoff
-		const startWaitTime = Date.now();
-		let retryDelay = BRANCH_LOCK_INITIAL_RETRY_DELAY_MS;
-		while (!branchLockAcquired) {
-			// Bail out if the deployment was canceled while waiting for the lock.
-			await throwIfCancelled(deploymentId);
+		buildLockOwner = await acquireLock(buildLockKey);
+		if (!buildLockOwner) {
+			return;
+		}
 
-			branchLockAcquired = await acquireLock(branchLockKey);
-			if (branchLockAcquired) {
-				logger.info("Branch lock acquired", {
-					branchLockKey,
-					branch: deployment.branch,
-					projectId: deployment.project.id,
-				});
-				const runningDeployment = runningDeployments.get(deploymentId);
-				if (runningDeployment) {
-					runningDeployment.branchLockKey = branchLockKey;
-				}
+		const runningDeployment = runningDeployments.get(deploymentId);
+		if (runningDeployment) {
+			runningDeployment.buildLockKey = buildLockKey;
+			runningDeployment.buildLockOwner = buildLockOwner;
+		}
 
-				// Clear the shared project build directory now that the lock is held.
-				// Doing this here (rather than inside buildProject) ensures no other
-				// branch build can be using the directory at the same time.
-				if (deployment.clearCache) {
-					const buildDir = process.env.BUILD_DIR ?? "/tmp/build";
-					const isDynamic =
-						deployment.project.kind === ProjectKind.DYNAMIC ||
-						(deployment.project.kind as string) === "dynamic";
-					const dirName = `ploy-${isDynamic ? "dynamic" : "static"}-${deployment.project.id}`;
-					const tempDir = join(buildDir, dirName);
-					try {
-						await rm(tempDir, { recursive: true, force: true });
-						logger.info("Cleared build cache directory", { tempDir });
-						addLogEntry(
-							deploymentId,
-							BuildLogLevel.INFO,
-							"Build cache cleared. Starting fresh build...",
-						);
-					} catch (clearError) {
-						logger.warn(
-							"Failed to clear build cache directory",
-							clearError instanceof Error
-								? clearError
-								: new Error(String(clearError)),
-						);
-					}
-				}
+		// Poll results can be stale or come from another builder. Check queue
+		// order while holding the project lock, before touching shared files.
+		if (!(await isNextDeployment(deploymentId))) {
+			return;
+		}
+		await throwIfCancelled(deploymentId);
 
-				break;
-			}
-
-			// Check if we've exceeded max wait time
-			if (Date.now() - startWaitTime > BRANCH_LOCK_MAX_WAIT_MS) {
-				logger.error("Timed out waiting for branch lock", {
-					branchLockKey,
-					branch: deployment.branch,
-					projectId: deployment.project.id,
-					waitTime: Date.now() - startWaitTime,
-				});
-
+		// Clear the shared project build directory now that the lock is held.
+		// Doing this here (rather than inside buildProject) ensures no other
+		// branch build can be using the directory at the same time.
+		if (deployment.clearCache) {
+			const buildDir = process.env.BUILD_DIR ?? "/tmp/build";
+			const isDynamic =
+				deployment.project.kind === ProjectKind.DYNAMIC ||
+				(deployment.project.kind as string) === "dynamic";
+			const dirName = `ploy-${isDynamic ? "dynamic" : "static"}-${deployment.project.id}`;
+			const tempDir = join(buildDir, dirName);
+			try {
+				await rm(tempDir, { recursive: true, force: true });
+				logger.info("Cleared build cache directory", { tempDir });
 				addLogEntry(
 					deploymentId,
-					BuildLogLevel.ERROR,
-					"Deployment timed out waiting for previous deployment on the same branch to complete. Please try again.",
+					BuildLogLevel.INFO,
+					"Build cache cleared. Starting fresh build...",
 				);
-
-				await db
-					.update(tables.deployment)
-					.set({
-						status: DeploymentStatus.FAILURE,
-						errorMessage:
-							"Deployment timed out waiting for previous deployment on the same branch to complete",
-						completedAt: new Date(),
-					})
-					.where(
-						and(
-							eq(tables.deployment.id, deploymentId),
-							inArray(tables.deployment.status, [
-								DeploymentStatus.PENDING,
-								DeploymentStatus.SYNCING,
-								DeploymentStatus.BUILDING,
-								DeploymentStatus.UPLOADING,
-							]),
-						),
-					);
-
-				return;
+			} catch (clearError) {
+				logger.warn(
+					"Failed to clear build cache directory",
+					clearError instanceof Error
+						? clearError
+						: new Error(String(clearError)),
+				);
 			}
-
-			// Wait before retrying with exponential backoff
-			logger.info("Branch lock not available, waiting...", {
-				branchLockKey,
-				branch: deployment.branch,
-				projectId: deployment.project.id,
-				waitTime: Date.now() - startWaitTime,
-				retryDelay,
-			});
-			await new Promise<void>((resolve) => {
-				setTimeout(() => {
-					resolve();
-				}, retryDelay);
-			});
-
-			// Exponential backoff: double the delay, but cap at max
-			retryDelay = Math.min(retryDelay * 2, BRANCH_LOCK_MAX_RETRY_DELAY_MS);
 		}
 
 		// Get GitHub token for the user
@@ -1837,8 +1761,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.FAILURE,
-					errorMessage:
-						"No GitHub token found. Please reconnect your GitHub account.",
+					errorMessage: GITHUB_AUTH_ERROR_MESSAGE,
 					completedAt: new Date(),
 				})
 				.where(
@@ -1954,16 +1877,16 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		// Release locks immediately after successful deployment
 		// This ensures locks are released as soon as possible and not held during GitHub API calls
-		if (branchLockAcquired && branchLockKey) {
+		if (buildLockOwner && buildLockKey) {
 			try {
-				await releaseLock(branchLockKey);
-				logger.info("Branch lock released after successful deployment", {
-					branchLockKey,
+				await releaseLock(buildLockKey, buildLockOwner);
+				logger.info("Build lock released after successful deployment", {
+					buildLockKey,
 				});
-				branchLockAcquired = false;
+				buildLockOwner = null;
 			} catch (lockError) {
 				logger.error(
-					"Failed to release branch lock after successful deployment",
+					"Failed to release build lock after successful deployment",
 					lockError instanceof Error ? lockError : new Error(String(lockError)),
 				);
 			}
@@ -2047,7 +1970,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.FAILURE,
-					errorMessage,
+					errorMessage: toDeploymentErrorMessage(errorMessage),
 					completedAt: new Date(),
 				})
 				.where(
@@ -2164,25 +2087,27 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		throw error;
 	} finally {
-		runningDeployments.delete(deploymentId);
+		if (lockOwner) {
+			runningDeployments.delete(deploymentId);
+		}
 
-		// Always release the branch lock first if it was acquired
-		if (branchLockAcquired && branchLockKey) {
+		// Always release the build lock first if it was acquired
+		if (buildLockOwner && buildLockKey) {
 			try {
-				await releaseLock(branchLockKey);
-				logger.info("Branch lock released", { branchLockKey });
+				await releaseLock(buildLockKey, buildLockOwner);
+				logger.info("Build lock released", { buildLockKey });
 			} catch (lockError) {
 				logger.error(
-					"Failed to release branch lock",
+					"Failed to release build lock",
 					lockError instanceof Error ? lockError : new Error(String(lockError)),
 				);
 			}
 		}
 
 		// Always release the deployment lock if it was acquired
-		if (lockAcquired) {
+		if (lockOwner) {
 			try {
-				await releaseLock(lockKey);
+				await releaseLock(lockKey, lockOwner);
 				logger.info("Lock released for deployment", { deploymentId });
 			} catch (lockError) {
 				logger.error(
@@ -2212,20 +2137,7 @@ export async function processPendingDeployments(
 
 		// Fetch pending deployments up to the number of available slots
 		const availableSlots = deploymentSemaphore.getAvailablePermits();
-		const deployments = await db.query.deployment.findMany({
-			where: {
-				status: { eq: DeploymentStatus.PENDING },
-			},
-			orderBy: (deployment, { asc }) => [asc(deployment.createdAt)],
-			limit: availableSlots,
-			with: {
-				project: {
-					with: {
-						repository: true,
-					},
-				},
-			},
-		});
+		const deployments = await findPendingDeployments(availableSlots);
 
 		if (deployments.length === 0) {
 			return;

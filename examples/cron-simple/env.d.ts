@@ -2,11 +2,15 @@
 /// <reference types="@meetploy/types/globals" />
 
 declare module "@meetploy/nextjs" {
-	interface PloyEnv {}
+	interface PloyEnv {
+		vars: Record<string, string>;
+	}
 }
 
 declare global {
-	interface PloyEnv {}
+	interface PloyEnv {
+		vars: Record<string, string>;
+	}
 }
 
 export {};

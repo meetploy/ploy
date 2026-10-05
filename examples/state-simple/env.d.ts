@@ -3,12 +3,14 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
+		vars: Record<string, string>;
 		STATE: StateBinding;
 	}
 }
 
 declare global {
 	interface PloyEnv {
+		vars: Record<string, string>;
 		STATE: StateBinding;
 	}
 }

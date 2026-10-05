@@ -2,13 +2,14 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { sumBreakdown } from "@/lib/analytics-breakdown.js";
 import {
 	fillTimeSeriesWithZeros,
 	generateHourlyBuckets,
 	getTimeThreshold,
 } from "@/lib/time.js";
 
-import { db, ProjectStatus } from "@meetploy/db";
+import { AnalyticsDimension, db, ProjectStatus } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -153,8 +154,7 @@ analyticsRoutes.openapi(getSummaryRoute, async (c) => {
 				acc.totalBandwidth +
 				BigInt(hour.totalRequestSize ?? 0) +
 				BigInt(hour.totalResponseSize ?? 0),
-			totalWallTime:
-				acc.totalWallTime + (hour.avgWallTime ?? 0) * hour.totalRequests,
+			totalWallTime: acc.totalWallTime + hour.sumWallTime,
 			requestCount: acc.requestCount + hour.totalRequests,
 		}),
 		{
@@ -334,30 +334,14 @@ analyticsRoutes.openapi(getTopPathsRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: id,
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-	});
+	const rows = await sumBreakdown(
+		[id],
+		AnalyticsDimension.PATH,
+		threshold,
+		limit,
+	);
 
-	// Aggregate path breakdowns
-	const pathCounts: Record<string, number> = {};
-	for (const hour of hourlyData) {
-		if (hour.pathBreakdown) {
-			for (const [path, count] of Object.entries(
-				hour.pathBreakdown as Record<string, number>,
-			)) {
-				pathCounts[path] = (pathCounts[path] ?? 0) + count;
-			}
-		}
-	}
-
-	const paths = Object.entries(pathCounts)
-		.map(([path, count]) => ({ path, count }))
-		.sort((a, b) => b.count - a.count)
-		.slice(0, limit);
+	const paths = rows.map((row) => ({ path: row.key, count: row.count }));
 
 	return c.json({ paths });
 });
@@ -408,30 +392,14 @@ analyticsRoutes.openapi(getTopOriginsRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: id,
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-	});
+	const rows = await sumBreakdown(
+		[id],
+		AnalyticsDimension.ORIGIN,
+		threshold,
+		limit,
+	);
 
-	// Aggregate origin breakdowns
-	const originCounts: Record<string, number> = {};
-	for (const hour of hourlyData) {
-		if (hour.originBreakdown) {
-			for (const [origin, count] of Object.entries(
-				hour.originBreakdown as Record<string, number>,
-			)) {
-				originCounts[origin] = (originCounts[origin] ?? 0) + count;
-			}
-		}
-	}
-
-	const origins = Object.entries(originCounts)
-		.map(([origin, count]) => ({ origin, count }))
-		.sort((a, b) => b.count - a.count)
-		.slice(0, limit);
+	const origins = rows.map((row) => ({ origin: row.key, count: row.count }));
 
 	return c.json({ origins });
 });
@@ -481,29 +449,14 @@ analyticsRoutes.openapi(getStatusCodesRoute, async (c) => {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: id,
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-	});
+	const rows = await sumBreakdown(
+		[id],
+		AnalyticsDimension.STATUS_CODE,
+		threshold,
+	);
 
-	// Aggregate status code breakdowns
-	const statusCodeCounts: Record<string, number> = {};
-	for (const hour of hourlyData) {
-		if (hour.statusCodeBreakdown) {
-			for (const [statusCode, count] of Object.entries(
-				hour.statusCodeBreakdown as Record<string, number>,
-			)) {
-				statusCodeCounts[statusCode] =
-					(statusCodeCounts[statusCode] ?? 0) + count;
-			}
-		}
-	}
-
-	const statusCodes = Object.entries(statusCodeCounts)
-		.map(([statusCode, count]) => ({ statusCode, count }))
+	const statusCodes = rows
+		.map((row) => ({ statusCode: row.key, count: row.count }))
 		.sort((a, b) => a.statusCode.localeCompare(b.statusCode));
 
 	return c.json({ statusCodes });

@@ -35,6 +35,19 @@ describe("hasBindings", () => {
 	});
 });
 
+describe("validatePloyConfig env", () => {
+	test("rejects a config that still declares env vars", () => {
+		const config = {
+			kind: "worker",
+			env: { APP_NAME: "my-app" },
+		} as PloyConfig;
+
+		expect(() => validatePloyConfig(config)).toThrow(
+			/'env' in ploy.yaml is no longer supported/,
+		);
+	});
+});
+
 describe("validatePloyConfig assets.directory", () => {
 	test("accepts a relative assets directory and normalizes trailing slashes", () => {
 		const config: PloyConfig = {
@@ -76,5 +89,27 @@ describe("validatePloyConfig assets.directory", () => {
 
 		const validated = validatePloyConfig(config);
 		expect(validated.assets).toEqual({ binding: "ASSETS" });
+	});
+});
+
+describe("validatePloyConfig migrations", () => {
+	test("accepts a relative path outside the config directory", () => {
+		const validated = validatePloyConfig({
+			kind: "worker",
+			migrations: "../../migrations/",
+		});
+		expect(validated.migrations).toBe("../../migrations");
+	});
+
+	test("rejects an absolute path", () => {
+		expect(() =>
+			validatePloyConfig({ kind: "worker", migrations: "/migrations" }),
+		).toThrow("'migrations' in ploy.yaml must be a relative path");
+	});
+
+	test("rejects an empty string", () => {
+		expect(() =>
+			validatePloyConfig({ kind: "worker", migrations: "" }),
+		).toThrow("'migrations' in ploy.yaml must be a non-empty string");
 	});
 });

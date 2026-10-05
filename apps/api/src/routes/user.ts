@@ -3,6 +3,11 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { apiAuth as auth } from "@/auth/config.js";
+import { isAdminUserId } from "@/middleware/admin.js";
+import {
+	requestEmailChange,
+	verifyEmailChange,
+} from "@/services/email-change.js";
 
 import { db, eq, and, inArray, OrganizationStatus, tables } from "@meetploy/db";
 
@@ -19,6 +24,7 @@ const publicUserSchema = z.object({
 	emailVerified: z.boolean(),
 	hasOrganization: z.boolean(),
 	hasGitHubAccount: z.boolean(),
+	isAdmin: z.boolean(),
 	createdAt: z.date(),
 	updatedAt: z.date(),
 });
@@ -86,6 +92,7 @@ user.openapi(get, async (c) => {
 			emailVerified: user.emailVerified,
 			hasOrganization: !!userOrg,
 			hasGitHubAccount: !!githubAccount,
+			isAdmin: isAdminUserId(user.id),
 			createdAt: user.createdAt,
 			updatedAt: user.updatedAt,
 		},
@@ -94,7 +101,12 @@ user.openapi(get, async (c) => {
 
 const updateUserSchema = z.object({
 	name: z.string().optional(),
-	email: z.string().email("Invalid email address").optional(),
+	email: z
+		.string()
+		.trim()
+		.toLowerCase()
+		.email("Invalid email address")
+		.optional(),
 });
 
 const completeOnboardingSchema = z.object({});
@@ -218,13 +230,24 @@ user.openapi(updateUser, async (c) => {
 		});
 	}
 
-	const [updatedUser] = await db
-		.update(tables.user)
-		.set({
-			...updateData,
-		})
-		.where(eq(tables.user.id, authUser.id))
-		.returning();
+	const emailChangeRequested =
+		updateData.email !== undefined &&
+		updateData.email !== userRecord.email.trim().toLowerCase();
+
+	if (emailChangeRequested && updateData.email !== undefined) {
+		await requestEmailChange(userRecord, updateData.email);
+	}
+
+	const updatedUser =
+		updateData.name === undefined
+			? userRecord
+			: (
+					await db
+						.update(tables.user)
+						.set({ name: updateData.name })
+						.where(eq(tables.user.id, authUser.id))
+						.returning()
+				)[0];
 
 	// Check if user has any organizations
 	const userOrg = await db.query.userOrganization.findFirst({
@@ -251,11 +274,37 @@ user.openapi(updateUser, async (c) => {
 			emailVerified: updatedUser.emailVerified,
 			hasOrganization: !!userOrg,
 			hasGitHubAccount: !!githubAccount,
+			isAdmin: isAdminUserId(updatedUser.id),
 			createdAt: updatedUser.createdAt,
 			updatedAt: updatedUser.updatedAt,
 		},
-		message: "User updated successfully",
+		message: emailChangeRequested
+			? "Check your new email address to confirm the change. Your email stays unchanged until you verify it."
+			: "User updated successfully",
 	});
+});
+
+const verifyUserEmail = createRoute({
+	method: "get",
+	path: "/me/email/verify",
+	request: { query: z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) }) },
+	responses: {
+		302: { description: "Email verified; redirect to the dashboard." },
+	},
+});
+
+user.openapi(verifyUserEmail, async (c) => {
+	c.header("Cache-Control", "no-store");
+	c.header("Referrer-Policy", "no-referrer");
+	const authUser = c.get("user");
+	if (!authUser) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+	await verifyEmailChange(authUser.id, c.req.valid("query").token);
+	return c.redirect(
+		`${process.env.UI_URL ?? "http://localhost:3002"}/dashboard?emailVerified=true`,
+		302,
+	);
 });
 
 const updatePassword = createRoute({
@@ -557,6 +606,7 @@ user.openapi(completeOnboarding, async (c) => {
 			emailVerified: updatedUser.emailVerified,
 			hasOrganization: !!userOrg,
 			hasGitHubAccount: !!githubAccount,
+			isAdmin: isAdminUserId(updatedUser.id),
 			createdAt: updatedUser.createdAt,
 			updatedAt: updatedUser.updatedAt,
 		},

@@ -1,5 +1,10 @@
-import { closeRedisClient } from "@meetploy/cache";
+import {
+	closeRedisClient,
+	isWorkerProcessEnabled,
+	WORKER_PROCESS_TOGGLES_TTL_MS,
+} from "@meetploy/cache";
 import { closeDatabase } from "@meetploy/db";
+import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { executeJob, JOBS } from "./jobs/registry.js";
@@ -15,7 +20,7 @@ import {
 	startRequestLogQueueProcessor,
 	stopRequestLogQueueProcessor,
 } from "./processors/request-log-queue-processor.js";
-import { acquireLock, releaseLock } from "./utils/lock.js";
+import { acquireLock, releaseLock, renewLock } from "./utils/lock.js";
 
 import type { WorkerJob } from "./jobs/types.js";
 
@@ -28,6 +33,9 @@ const MAX_CONCURRENT_JOBS = parseInt(
 	process.env.MAX_CONCURRENT_JOBS ?? "3",
 	10,
 );
+
+/** Comfortably inside the lock's 5-minute expiry. */
+const LOCK_HEARTBEAT_INTERVAL_MS = 60_000;
 
 export function getIsShuttingDown(): boolean {
 	return isShuttingDown;
@@ -80,30 +88,64 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 
 	activeJobCount++;
 
+	let loggedDisabled = false;
+
 	while (!getShouldStop()) {
 		try {
-			const lockAcquired = await acquireLock(job.lockKey);
-
-			if (!lockAcquired) {
-				logger.debug(`Job ${job.name} - lock held by another instance`);
-				await sleep(job.intervalMs);
+			// Kill switch, flipped from the admin dashboard and cached for a few
+			// seconds. Checked before the lock so a disabled job does not keep
+			// taking the lock away from the instances that are still running.
+			if (!(await isWorkerProcessEnabled(job.name))) {
+				if (!loggedDisabled) {
+					logger.warn(`Job ${job.name} is disabled, skipping`);
+					loggedDisabled = true;
+				}
+				await sleep(Math.min(job.intervalMs, WORKER_PROCESS_TOGGLES_TTL_MS));
 				continue;
 			}
 
+			if (loggedDisabled) {
+				logger.info(`Job ${job.name} is enabled again, resuming`);
+				loggedDisabled = false;
+			}
+
+			// The local permit is taken before the cluster-wide lock. The other way
+			// round, an instance queued behind a local permit would hold the lock the
+			// whole time and stop every other instance from running this job.
+			if (jobSemaphore) {
+				await jobSemaphore.acquire();
+			}
+
 			try {
-				if (jobSemaphore) {
-					await jobSemaphore.acquire();
+				const lockOwner = await acquireLock(job.lockKey);
+
+				if (!lockOwner) {
+					logger.debug(`Job ${job.name} - lock held by another instance`);
+					await sleep(job.intervalMs);
+					continue;
 				}
 
+				// Keep the lock alive for as long as the job is genuinely running, so
+				// a slow-but-healthy job is not taken over mid-flight.
+				const heartbeat = setInterval(() => {
+					void renewLock(job.lockKey, lockOwner).catch((error: unknown) => {
+						logger.warn(`Failed to renew lock for job ${job.name}`, { error });
+					});
+				}, LOCK_HEARTBEAT_INTERVAL_MS);
+
 				try {
-					await executeJob(job);
+					await runBackgroundTask(
+						{ serviceName: "ploy-worker", action: job.name },
+						() => executeJob(job),
+					);
 				} finally {
-					if (jobSemaphore) {
-						jobSemaphore.release();
-					}
+					clearInterval(heartbeat);
+					await releaseLock(job.lockKey, lockOwner);
 				}
 			} finally {
-				await releaseLock(job.lockKey);
+				if (jobSemaphore) {
+					jobSemaphore.release();
+				}
 			}
 
 			if (!getShouldStop()) {

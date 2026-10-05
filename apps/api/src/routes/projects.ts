@@ -3,14 +3,23 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { PROJECT_LIMITS } from "@/constants.js";
 import { getTimeThreshold } from "@/lib/time.js";
+import { requireProjectOrgRoleForMutations } from "@/middleware/organization-role.js";
+import { createPendingDeployment } from "@/services/deployment.js";
+import { reconcileGitHubInstallation } from "@/services/github-installation.js";
 import {
-	createPendingDeployment,
-	generateProjectDeploymentUrl,
-	generateUniqueProjectName,
-} from "@/services/deployment.js";
-import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
+	assertOrganizationAccess,
+	assertProjectLimit,
+	createProjectWithInitialDeployment,
+	upsertRepositoryFromGitHub,
+} from "@/services/project-provision.js";
+import {
+	buildDeploymentUrls,
+	buildProjectUrls,
+	deploymentUrlsSchema,
+	getVerifiedDomains,
+	projectUrlsSchema,
+} from "@/utils/deployment-urls.js";
 
 import {
 	and,
@@ -22,7 +31,6 @@ import {
 	getGitHubToken,
 	gte,
 	inArray,
-	OrganizationRole,
 	OrganizationStatus,
 	ProjectStatus,
 	sql,
@@ -30,6 +38,7 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	canManageOrganization,
 	getMaxBranchLength,
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
@@ -45,6 +54,10 @@ import type {
 } from "@meetploy/db";
 
 export const projects = new OpenAPIHono<ServerTypes>();
+projects.use(
+	"/:id/*",
+	requireProjectOrgRoleForMutations("id", ["PATCH", "DELETE"]),
+);
 
 // Define schema directly with Zod instead of using createSelectSchema
 const projectSchema = z.object({
@@ -69,8 +82,8 @@ const projectSchema = z.object({
 	buildCommandInInstallBase: z.boolean(),
 	ai: z.boolean(),
 	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
-	ployYamlEnv: z.record(z.string(), z.string()).nullable(),
 	ployConfigPath: z.string().nullable(),
+	urls: projectUrlsSchema.optional(),
 });
 
 const createProjectSchema = z.object({
@@ -217,7 +230,13 @@ projects.openapi(getProject, async (c) => {
 	}
 
 	return c.json({
-		project,
+		project: {
+			...project,
+			urls: buildProjectUrls(
+				project.deploymentUrl,
+				await getVerifiedDomains(project.id),
+			),
+		},
 	});
 });
 
@@ -456,15 +475,12 @@ projects.openapi(moveProject, async (c) => {
 		});
 	}
 
-	const canManageOrg = (role: OrganizationRole) =>
-		role === OrganizationRole.OWNER || role === OrganizationRole.ADMIN;
-
 	// The user must be an owner or admin of the project's current organization
 	const sourceMembership = userOrgs.find(
 		(uo) => uo.organization?.id === project.organizationId,
 	);
 
-	if (!sourceMembership || !canManageOrg(sourceMembership.role)) {
+	if (!sourceMembership || !canManageOrganization(sourceMembership.role)) {
 		throw new HTTPException(403, {
 			message:
 				"You must be an owner or admin of this organization to move the project",
@@ -485,7 +501,7 @@ projects.openapi(moveProject, async (c) => {
 		});
 	}
 
-	if (!canManageOrg(targetMembership.role)) {
+	if (!canManageOrganization(targetMembership.role)) {
 		throw new HTTPException(403, {
 			message:
 				"You must be an owner or admin of the target organization to move the project",
@@ -918,7 +934,7 @@ projects.openapi(createProject, async (c) => {
 
 	const body = c.req.valid("json");
 	const {
-		name: bodyName,
+		name,
 		organizationId,
 		repositoryId,
 		description,
@@ -926,30 +942,8 @@ projects.openapi(createProject, async (c) => {
 		kind = "static",
 		ployConfigPath,
 	} = body;
-	let name = bodyName;
 
-	const userOrganization = await db.query.userOrganization.findFirst({
-		where: {
-			userId: {
-				eq: user.id,
-			},
-			organizationId: {
-				eq: organizationId,
-			},
-		},
-		with: {
-			organization: true,
-		},
-	});
-
-	if (
-		!userOrganization ||
-		userOrganization.organization?.status === OrganizationStatus.DELETED
-	) {
-		throw new HTTPException(403, {
-			message: "You do not have access to this organization",
-		});
-	}
+	const organization = await assertOrganizationAccess(user.id, organizationId);
 
 	if (ployConfigPath !== undefined && !isSafePloyConfigPath(ployConfigPath)) {
 		throw new HTTPException(400, {
@@ -1035,39 +1029,7 @@ projects.openapi(createProject, async (c) => {
 				});
 			}
 
-			// Create the repository in our system
-			const repositoryData = {
-				githubId: githubRepo.id,
-				name: githubRepo.name,
-				fullName: githubRepo.full_name,
-				description: githubRepo.description,
-				private: githubRepo.private,
-				defaultBranch: githubRepo.default_branch,
-				language: githubRepo.language,
-				stargazersCount: githubRepo.stargazers_count,
-				forksCount: githubRepo.forks_count,
-				openIssuesCount: githubRepo.open_issues_count,
-				url: githubRepo.html_url,
-				cloneUrl: githubRepo.clone_url,
-				sshUrl: githubRepo.ssh_url,
-				pushedAt: githubRepo.pushed_at ? new Date(githubRepo.pushed_at) : null,
-				userId: user.id,
-				lastSyncAt: new Date(),
-			};
-
-			const [newRepo] = await db
-				.insert(tables.repository)
-				.values(repositoryData)
-				.onConflictDoUpdate({
-					target: tables.repository.githubId,
-					set: {
-						...repositoryData,
-						updatedAt: new Date(),
-					},
-				})
-				.returning();
-
-			repository = newRepo;
+			repository = await upsertRepositoryFromGitHub(user.id, githubRepo);
 
 			logger.info("Repository created in database", {
 				repositoryId: repository.id,
@@ -1075,6 +1037,9 @@ projects.openapi(createProject, async (c) => {
 				fullName: githubRepo.full_name,
 			});
 		} catch (error) {
+			if (error instanceof HTTPException) {
+				throw error;
+			}
 			logger.error(
 				"Failed to fetch or create repository",
 				error instanceof Error ? error : new Error(String(error)),
@@ -1085,29 +1050,17 @@ projects.openapi(createProject, async (c) => {
 		}
 	}
 
-	// Check project limits based on plan
-	const existingProjects = await db.query.project.findMany({
-		where: {
-			organizationId: {
-				eq: organizationId,
-			},
-			status: {
-				ne: ProjectStatus.DELETED,
-			},
-		},
-	});
-
-	const projectCount = existingProjects.filter(
-		(project) => !isDevAiSandboxProject(project),
-	).length;
-	const plan = userOrganization.organization?.plan || "free";
-	const projectLimit = PROJECT_LIMITS[plan];
-
-	if (projectCount >= projectLimit) {
-		throw new HTTPException(403, {
-			message: `You have reached the limit of ${projectLimit} projects for the ${plan} plan`,
-		});
+	if (!repository.githubInstallationId) {
+		const installation = await reconcileGitHubInstallation(repository);
+		if (installation) {
+			repository = {
+				...repository,
+				githubInstallationId: installation.id,
+			};
+		}
 	}
+
+	await assertProjectLimit(organizationId, organization.plan);
 
 	// Idempotency: if a non-deleted project already exists for this
 	// repository + ployConfigPath, return it instead of creating a duplicate.
@@ -1133,30 +1086,19 @@ projects.openapi(createProject, async (c) => {
 		}
 	}
 
-	// Generate deployment URL from repository name, appending the app
-	// directory for monorepo projects (e.g. "llmchat-docs") to match the
-	// inferred project name
-	const appDirName = ployConfigPath?.split("/").at(-2);
-	const deploymentUrl = await generateProjectDeploymentUrl(
-		appDirName ? `${repository.name}-${appDirName}` : repository.name,
-	);
-
-	// Generate unique project name if there's a conflict
-	name = await generateUniqueProjectName(name, organizationId);
-
-	const [newProject] = await db
-		.insert(tables.project)
-		.values({
-			name,
-			organizationId,
-			repositoryId: repository.id, // Use our internal repository ID
-			description: description || null,
-			visibility: visibility as ProjectVisibility,
-			kind: kind as ProjectKind,
-			deploymentUrl,
-			ployConfigPath: ployConfigPath ?? null,
-		})
-		.returning();
+	const { project: newProject } = await createProjectWithInitialDeployment({
+		userId: user.id,
+		organizationId,
+		repositoryId: repository.id, // Use our internal repository ID
+		repositoryName: repository.name,
+		repositoryFullName: repository.fullName,
+		repositoryDefaultBranch: repository.defaultBranch,
+		name,
+		description: description || null,
+		visibility: visibility as ProjectVisibility,
+		kind: kind as ProjectKind,
+		ployConfigPath,
+	});
 
 	if (ployConfigPath) {
 		await db
@@ -1169,56 +1111,12 @@ projects.openapi(createProject, async (c) => {
 			);
 	}
 
-	// Trigger initial deployment
-	try {
-		const token = await getGitHubToken(user.id);
-		if (!token) {
-			logger.warn("No GitHub token found for initial deployment", {
-				userId: user.id,
-				repositoryId: repository.id,
-			});
-		} else {
-			const octokit = new Octokit({ auth: token });
-			const [owner, repo] = repository.fullName.split("/");
-
-			const { data: commits } = await octokit.rest.repos.listCommits({
-				owner,
-				repo,
-				per_page: 1,
-			});
-
-			if (commits.length > 0) {
-				const commitSha = commits[0].sha;
-				const commitMessage = commits[0].commit.message;
-
-				// Create pending deployment
-				const deploymentId = await createPendingDeployment(
-					newProject.id,
-					commitSha,
-					repository.defaultBranch,
-					deploymentUrl,
-					commitMessage,
-				);
-
-				logger.info("Initial deployment created for project", {
-					projectId: newProject.id,
-					repositoryId: repository.id,
-					commitSha,
-					deploymentId,
-				});
-			}
-		}
-	} catch (deployError) {
-		logger.warn("Failed to trigger initial deployment for project", {
-			projectId: newProject.id,
-			repositoryId: repository.id,
-			error: deployError,
-		});
-	}
-
 	return c.json(
 		{
-			project: newProject,
+			project: {
+				...newProject,
+				urls: buildProjectUrls(newProject.deploymentUrl, []),
+			},
 		},
 		201,
 	);
@@ -1337,6 +1235,7 @@ const deployProjectResponseSchema = z.object({
 		commitMessage: z.string().nullable(),
 		status: z.string(),
 		url: z.string(),
+		urls: deploymentUrlsSchema,
 	}),
 	resolvedFrom: z.object({
 		inputRef: z.string(),
@@ -1783,6 +1682,10 @@ projects.openapi(deployProject, async (c) => {
 				commitMessage: deployment.commitMessage,
 				status: deployment.status,
 				url: deployment.url,
+				urls: buildDeploymentUrls(deployment, project.deploymentUrl, {
+					production: deployment.branch === project.repository.defaultBranch,
+					domains: await getVerifiedDomains(project.id, deployment.branch),
+				}),
 			},
 			resolvedFrom: {
 				inputRef: ref,

@@ -1,1 +1,6 @@
-export { acquireLock, releaseLock, hasErrorCode } from "@meetploy/db";
+export {
+	acquireLock,
+	releaseLock,
+	renewLock,
+	hasErrorCode,
+} from "@meetploy/db";

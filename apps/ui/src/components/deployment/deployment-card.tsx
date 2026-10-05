@@ -16,9 +16,18 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
+import { GitHubReconnectActions } from "@/components/github/github-reconnect";
 import { useAppConfig } from "@/lib/config";
+import { isDeploymentInProgress } from "@/lib/status-utils";
 
-import { Button, GlassContainer, Tag, Time } from "@meetploy/storybook";
+import { isGitHubAuthError } from "@meetploy/shared";
+import {
+	Button,
+	Duration,
+	GlassContainer,
+	Tag,
+	Time,
+} from "@meetploy/storybook";
 
 type StatusType =
 	| "pending"
@@ -99,6 +108,7 @@ interface Deployment {
 	errorMessage?: string | null;
 	prNumber?: number | null;
 	createdAt: string;
+	completedAt?: string | null;
 	project?: {
 		name?: string;
 		deploymentUrl?: string | null;
@@ -148,6 +158,8 @@ export function DeploymentCard({
 	const effectiveDeploymentUrl =
 		deploymentUrl ?? deployment.project?.deploymentUrl;
 
+	const isInProgress = isDeploymentInProgress(deployment.status);
+
 	return (
 		<GlassContainer
 			rounded="2xl"
@@ -163,6 +175,7 @@ export function DeploymentCard({
 							<div className="flex items-center gap-2 flex-shrink-0">
 								<FolderGit2 className="h-4 w-4 text-muted-foreground" />
 								<Link
+									prefetch={true}
 									href={`/dashboard/${orgId}/${deployment.projectId}`}
 									className="font-medium hover:underline"
 								>
@@ -265,25 +278,43 @@ export function DeploymentCard({
 							<pre className="whitespace-pre-wrap overflow-auto max-h-32">
 								{deployment.errorMessage}
 							</pre>
+							{isGitHubAuthError(deployment.errorMessage) && (
+								<GitHubReconnectActions className="mt-3 font-sans" />
+							)}
 						</div>
 					)}
 				</div>
 
 				{/* Right Content: Actions & Time */}
 				<div className="flex flex-row md:flex-col items-center md:items-end justify-between md:justify-start gap-4 md:gap-2 shrink-0">
-					<Time
-						timestamp={deployment.createdAt}
-						className="text-xs text-muted-foreground whitespace-nowrap order-2 md:order-1"
-					/>
+					<div className="flex items-center gap-2 text-xs text-muted-foreground whitespace-nowrap order-2 md:order-1">
+						<Time timestamp={deployment.createdAt} />
+						{(deployment.completedAt || isInProgress) && (
+							<span className="flex items-center gap-1">
+								<Clock className="h-3 w-3" />
+								<Duration
+									start={deployment.createdAt}
+									end={deployment.completedAt}
+									live={isInProgress}
+								/>
+							</span>
+						)}
+					</div>
 
 					<div className="flex items-center gap-2 order-1 md:order-2">
-						<Button variant="outline" size="sm" className="h-8 text-xs" asChild>
-							<Link
-								href={`/dashboard/${orgId}/${deployment.projectId}/deployments/${deployment.id}`}
-							>
-								<Eye className="h-3 w-3 mr-1.5" />
-								View Details
-							</Link>
+						<Button
+							variant="outline"
+							size="sm"
+							className="h-8 text-xs"
+							render={
+								<Link
+									prefetch={true}
+									href={`/dashboard/${orgId}/${deployment.projectId}/deployments/${deployment.id}`}
+								/>
+							}
+						>
+							<Eye className="h-3 w-3 mr-1.5" />
+							View Details
 						</Button>
 						{canRollback && !isCurrent && onRollback && (
 							<Button

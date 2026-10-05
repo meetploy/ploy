@@ -14,7 +14,16 @@ import {
 	type DiscoveredProject,
 } from "@meetploy/tools/cli";
 
+import {
+	ensureAgentRulesForProjects,
+	getChangedAgentFiles,
+} from "./generate-agent-files.js";
+import { setupNextJsAi } from "./lib/next-ai.js";
 import { spawnNextDev } from "./lib/next-dev.js";
+import {
+	ployHandlerRouteHint,
+	waitForPloyHandler,
+} from "./lib/ploy-handler.js";
 import {
 	isCloudflareViteProject,
 	startCloudflareViteDev,
@@ -219,6 +228,24 @@ export async function startWorkspaceDev(
 		);
 	}
 
+	const agentFileResults = await ensureAgentRulesForProjects(
+		runnable.map((project) => ({
+			projectDir: project.dir,
+			enabled: project.config.agentRules,
+		})),
+	);
+	for (const [index, result] of agentFileResults.entries()) {
+		if (!result) {
+			continue;
+		}
+		const generated = getChangedAgentFiles(result);
+		if (generated.length > 0) {
+			console.log(
+				`[workspace] Generated ${generated.join(" and ")} for AI agents in '${runnable[index].name}'. Set \`agentRules: false\` in its ploy.yaml to disable.`,
+			);
+		}
+	}
+
 	const dashboardPortFree = await isPortAvailable(dashboardPort, host);
 	const effectiveDashboardPort = dashboardPortFree
 		? dashboardPort
@@ -322,18 +349,22 @@ export async function startWorkspaceDev(
 			const kind = allocation.project.config.kind ?? "worker";
 			const isViteProject =
 				kind === "dynamic" && isCloudflareViteProject(allocation.project.dir);
+			const baseUrl = `http://${allocation.host}:${String(allocation.port)}`;
 			// Next.js and Cloudflare-Vite apps don't expose Ploy handler routes
-			// (queue/cron/timer/workflow) over their dev-server port — they consume
-			// bindings via the dashboard but cannot be dispatched to.
+			// (queue/timer/workflow) over their dev-server port — they consume
+			// bindings via the dashboard but cannot be dispatched to. A Next.js
+			// app is the exception for cron: its /ploy-handler route dispatches
+			// triggers to the project's `scheduled` handler.
 			const workerUrl =
-				kind === "nextjs" || isViteProject
-					? undefined
-					: `http://${allocation.host}:${String(allocation.port)}`;
+				kind === "nextjs" || isViteProject ? undefined : baseUrl;
+			const cronWorkerUrl =
+				kind === "nextjs" ? `${baseUrl}/ploy-handler` : undefined;
 			return {
 				name: allocation.project.name,
 				dir: allocation.project.dir,
 				config: allocation.project.config,
 				workerUrl,
+				cronWorkerUrl,
 			};
 		});
 
@@ -345,7 +376,10 @@ export async function startWorkspaceDev(
 		if (
 			!defaultWorkerUrl &&
 			mockProjects.some(
-				(p) => p.config.workflow ?? p.config.cron ?? p.config.timer,
+				(p) =>
+					p.config.workflow ??
+					p.config.timer ??
+					(p.config.cron && !p.cronWorkerUrl),
 			)
 		) {
 			console.warn(
@@ -374,11 +408,24 @@ export async function startWorkspaceDev(
 			const projectName = allocation.project.name;
 
 			if (kind === "nextjs") {
+				// eslint-disable-next-line no-await-in-loop
+				const aiEnv = await setupNextJsAi({
+					projectDir: allocation.project.dir,
+				});
+				// The dev AI binding is org-scoped, so forwarding it to the shared
+				// mock server gives sandboxes the same AI env a worker project would.
+				if (aiEnv.PLOY_AI_URL && mockServer) {
+					mockServer.setSandboxAi({
+						url: aiEnv.PLOY_AI_URL,
+						token: aiEnv.PLOY_AI_TOKEN,
+					});
+				}
 				const child = spawnNextDev({
 					projectDir: allocation.project.dir,
 					port: allocation.port,
 					host: allocation.host,
 					dashboardUrl: sharedMockServerUrl,
+					env: aiEnv,
 					logPrefix: `[${projectName}]`,
 				});
 				child.on("error", (err) => {
@@ -457,6 +504,36 @@ export async function startWorkspaceDev(
 			if (aiBinding.url && mockServer) {
 				mockServer.setSandboxAi(aiBinding);
 			}
+		}
+
+		// Cron triggers for Next.js projects are delivered over HTTP, so hold
+		// the first tick until those dev servers answer. Workerd projects run
+		// their own scheduler and are unaffected.
+		const cronTargets = mockProjects.filter(
+			(p) => p.cronWorkerUrl && p.config.cron,
+		);
+		const startedMockServer = mockServer;
+		if (cronTargets.length > 0 && startedMockServer) {
+			void Promise.all(
+				cronTargets.map(async (p) => {
+					const status = await waitForPloyHandler(p.cronWorkerUrl ?? "");
+					if (status === "missing") {
+						console.warn(`[workspace] '${p.name}': ${ployHandlerRouteHint()}`);
+					} else if (status === "unreachable") {
+						console.warn(
+							`[workspace] '${p.name}' did not become reachable; its cron triggers are not running`,
+						);
+					}
+					return { name: p.name, status };
+				}),
+			).then((results) => {
+				const ready = results
+					.filter((r) => r.status === "ready")
+					.map((r) => r.name);
+				if (ready.length > 0) {
+					startedMockServer.startCrons(ready);
+				}
+			});
 		}
 	} catch (err) {
 		await cleanup();

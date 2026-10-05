@@ -8,6 +8,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 You can use the `commit` command to commit changes to the repository. Always commit using the conventional commit message format and trigger this after you are done with your work.
 
+### Skills
+
+Skills live in `.agents/skills/` and are symlinked into `.claude/skills/`. Add new ones in `.agents/skills/` and symlink them, so every agent runtime picks them up. Use them instead of improvising the workflow:
+
+| Skill             | Use it for                                                                                    |
+| ----------------- | --------------------------------------------------------------------------------------------- |
+| `migrations`      | Generating, editing, applying, or de-conflicting Drizzle migrations                           |
+| `pull-request`    | Opening/updating PRs, pushing branches, syncing with main, embedding screenshots in a PR body |
+| `changelog`       | Writing a public changelog entry under `apps/ui/src/content/changelog`                        |
+| `blog`            | Writing a blog post under `apps/ui/src/content/blog`                                          |
+| `knowledge-base`  | Writing a docs page with light/dark dashboard screenshots                                     |
+| `core-web-vitals` | Diagnosing and fixing LCP/CLS/INP regressions in the Next.js apps                             |
+
 ### Ignore directories
 
 Ignore the `fs` directory. Do not read or modify files in this directory, as it is purely user-generated.
@@ -57,8 +70,6 @@ Run `docker compose up -d` before running tests.
 - `pnpm test:e2e <pattern>` - Run a specific e2e test
   - Example: `pnpm test:e2e examples/worker-simple`
 
-When running curl commands against the local API, you can use `test-token` as authentication.
-
 ### Database Operations
 
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.
@@ -100,6 +111,13 @@ const installation = await db.query.githubInstallation.findFirst({
 
 Ploy depends on wrangler today, but we NEVER want to directly reference wrangler or CloudFlare dependencies. Examples and templates can only depend on ploy packages.
 
+#### Worker service isolation
+
+- Use native workerd service bindings as the security boundary between customer code and platform HTTP services. Register each platform service explicitly and bind it only to the trusted platform workers that need it.
+- Customer workers must use the restricted global outbound worker for ordinary `fetch()` calls. Never route reserved platform hostnames such as `internal`, `db`, `broker`, `sandbox`, or `s3` through global outbound.
+- Never expose raw platform service bindings on the customer worker's public environment. Generated wrappers may close over private bindings only to provide a resource-scoped facade whose project, deployment, or resource identifiers come from trusted wrapper configuration.
+- Do not add shared handler-to-service authentication secrets when the service can be made unreachable through the workerd binding graph. Fix an overly broad binding or outbound route at the capability boundary instead.
+
 ### Core tools
 
 TypeScript code which gets compiled to .js files. Do not look or edit files in `dist` directories or .js files. The imports are always `.js` because the project uses ESM.
@@ -116,7 +134,6 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - **Broker** (`apps/broker`) - Message broker for queue and workflow coordination
 - **DB** (`apps/db`) - SQLite database service for D1 compatibility
 - **DNS Resolver** (`apps/dns-resolver`) - Custom DNS resolver for deployment routing
-- **Backup** (`apps/backup`) - Database backup service
 
 ### Public Packages (npm)
 
@@ -197,26 +214,33 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Use Drizzle ORM with latest object syntax
 - The schema uses camelCase in TypeScript but the actual database columns are snake_case (configured via Drizzle's `casing: "snake_case"`). When writing raw SQL, always use snake_case column names (e.g. `user_id`, not `userId`).
 - For reads: Use `db().query.<table>.findMany()` or `db().query.<table>.findFirst()`
-- For schema changes: Use `pnpm run setup` which will push schema and regenerate migrations
-- Always sync schema with `pnpm run setup` after table/column changes
 - Schema is defined in `packages/db/src/schema.ts`
+- For schema changes: edit `packages/db/src/schema.ts`, then generate migration artifacts with `pnpm migrations`. `pnpm run setup` pushes the schema to the local databases and reseeds them — it does **not** generate migrations, so run both.
+- Always refresh local database state with `pnpm run setup` after table/column changes
+- If generated migration SQL needs adaptation (a `USING` clause, a data backfill, a rename that preserves data), edit only the generated `.sql` file. Never manually edit a `*_snapshot.json` or `meta/_journal.json` — if the SQL is wrong because the schema is wrong, fix `schema.ts` and regenerate.
 - **Migration conflicts**: **NEVER resolve merge conflicts in migration files manually. NEVER manually edit journal files or snapshots.** When merging with main, always reset migrations from main first, then regenerate:
   ```bash
   git restore --source=origin/main packages/db/migrations/
   pnpm migrations
   ```
-  This applies to ALL files under `packages/db/migrations/` — SQL files, journal files, and snapshots. No exceptions.
+  This applies to ALL files under `packages/db/migrations/` — SQL files, journal files, and snapshots. No exceptions. The reset only touches **tracked** files and discards hand-adaptations, so commit everything under the directory and capture `git diff origin/main -- packages/db/migrations/` to a patch **before** resetting — see the `migrations` skill for the full procedure.
 - Never write migrations manually. Only edit generated migration files if specifically asked.
 
 ### Code Standards
 
 - Always use top-level `import`, never use require or dynamic imports
 - Use conventional commit message format and limit the commit message title to max 50 characters
+- Use the local `pull-request` skill for opening pull requests, writing/updating PR titles and descriptions, syncing a branch with main, and embedding screenshots in a PR body
 - When writing pull request titles, use the conventional commit message format and limit to max 50 characters
 - When creating a pull request, always write/update both the PR title and description; if the PR's scope changes in later commits, update the title and description to reflect the final scope before handing it off
+- Always open pull requests as normal ready-for-review PRs, not draft PRs, unless the user explicitly asks for a draft
+- Screenshots in a PR description are for changes to the dashboard UI (`apps/ui`) and the admin UI (`ee/`). For a change to an existing screen, show a before/after pair; for anything with light and dark styling, include both themes. NEVER screenshot `apps/docs`, and do not screenshot content-only changes elsewhere (marketing copy, changelog entries, MDX prose) — prose always renders fine, so the screenshot proves nothing
+- When checking out an existing PR or remote branch, always set its upstream (`gh pr checkout <n>`, or `git checkout -B <branch> FETCH_HEAD && git branch --set-upstream-to=origin/<branch>`) so plain `git pull` and `git push` work afterwards
+- When syncing a feature branch with main, default to a merge commit; only rebase when it is required or clearly the better choice, and say why
 - Do not --amend commits after pushing to remote
 - **Never force push on main/master**: Force pushing is only allowed on feature branches, never on the default branch
 - **Lock file conflicts**: When resolving conflicts involving `pnpm-lock.yaml`, just run `pnpm install` to automatically resolve them
+- Local e2e runs dirty `examples/*/package.json`, `examples/*/wrangler.json`, and `pnpm-lock.yaml` via the build-worker step. Never commit those diffs — `git restore` them before committing or pushing
 - Always use pnpm for package management
 - In the UI, do not use `useEffect` for data fetching; instead, use TanStack Query for all data fetching and state management
 - Do not use broad try/catch in API handlers unless to check for specific errors; instead, let errors propagate and be handled by the global error handler
@@ -225,6 +249,28 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Apply DRY principles for code reuse
 - No unnecessary code comments
 - NEVER edit v1.d.ts files in apps/ui, they are automatically generated via `cd apps/ui && pnpm generate`
+
+### Destructive and Privileged Actions
+
+Any action that deletes or irreversibly changes user data or infrastructure (deleting or resetting a database, deleting a project/organization/domain, moving resources between organizations, managing members, rotating credentials) MUST be restricted to organization owners and admins. Do this by default, without being asked.
+
+- **Authorize on the server**: check the caller's role in the API handler with `canManageOrganization()` from `@meetploy/shared` and throw `new HTTPException(403, ...)` otherwise. Never rely on the UI to enforce access.
+- **Gate the UI too**: hide or disable the control with the same `canManageOrganization()` helper so members never see an action that will 403, and state why it is unavailable.
+- **Require explicit confirmation**: destructive UI actions need a confirmation dialog; for irreversible ones the user must type `DELETE` before the confirm button enables, backed by a matching required confirmation field on the API route.
+- Never widen an existing permission check when adding a new endpoint next to it — reuse the strictest one that applies.
+
+### Privacy and Sensitive Data
+
+Ploy hosts other people's code, environment variables, databases, and traffic. Treat everything that flows through it as confidential by default.
+
+- **Never read or modify the `fs` directory.** It holds user-generated deployment content, not repo source. Do not read it for debugging, do not quote it, do not commit it.
+- **Never commit secrets.** `.env`, `.envrc`, and `.claude/settings.local.json` are gitignored and hold real credentials. New configuration keys go into `.env.example` with placeholder values only — never a real token, key, or connection string.
+- **Never paste secrets into anything durable.** Commit messages, PR titles/bodies, changelog and blog entries, docs, and issue comments are public. Redact tokens, API keys, GitHub installation tokens, and connection strings from any command output you quote, and truncate rather than reproduce a `.env` dump.
+- **Deployment, build, and worker logs are customer data.** The `build_log` table and runtime logs can contain a customer's source, environment values, and request payloads. Don't copy them into PRs, docs, or public content; when debugging, reproduce locally instead.
+- **Use only local seeded data in screenshots and examples.** Every screenshot in a PR or docs page must come from a locally seeded or self-created account. No real customer names, project names, domains, emails, or IDs.
+- **Don't query or mutate production to answer a question** without explicit approval — reproduce against the local stack (`pnpm run setup`) first, and say so if production access is genuinely the only option.
+- **Don't send repo or customer content to external services** beyond what the task requires. Uploading a file, screenshot, or log excerpt to a third-party API publishes it; it may be retained or indexed even if later deleted.
+- Public content (docs, changelog, blog, comparisons) must not name a customer or reproduce their code without explicit permission.
 
 ### Creating New Packages
 
@@ -255,7 +301,16 @@ This ensures consistent linting and formatting across all packages.
 - Run `pnpm test:unit` and `pnpm test:e2e` after adding features
 - Run `pnpm build` to ensure production builds work
 - Run `pnpm format` after code changes
-- Run `cd apps/ui && pnpm generate` after API route changes to update OpenAPI TypeScript types
+- Run `cd apps/ui && pnpm generate` after API route changes to update OpenAPI TypeScript types. CI runs `pnpm build && git diff --exit-code`, so a stale generated client fails the build with a dirty-tree error rather than a useful message
+- Both `ci.yml` (lint, generated-output check, build + stack smoke test, unit tests) and `e2e.yml` (4 shards) run automatically on every pull request — there is no on-demand comment trigger; e2e only skips for forks and dependabot
+
+### Public Content
+
+Changelog entries, blog posts, and docs pages are public and permanent. Use the `changelog`, `blog`, and `knowledge-base` skills rather than improvising the format.
+
+- Never invent prices, limits, plan gating, or capabilities — read the shipping commit and the docs page, and confirm the behavior in code.
+- Never mention wrangler, workerd, or any Cloudflare dependency in public content. The public surface is `ploy.yaml` and the `@meetploy/*` packages.
+- Content collections are schema-validated in `apps/ui/content-collections.ts`; `turbo run build --filter=ui` is what catches a bad frontmatter block, and `turbo run build --filter=docs` catches a broken docs page.
 
 ### Service URLs (Development)
 

@@ -13,6 +13,7 @@ export default defineConfig({
 	entry: {
 		index: "src/index.ts",
 		dev: "src/dev.ts",
+		"generate-agent-files": "src/generate-agent-files.ts",
 	},
 	format: ["esm"],
 	target: "node22",
@@ -24,6 +25,7 @@ export default defineConfig({
 	// Bundle specific @meetploy/* workspace packages that are actually needed
 	noExternal: [
 		"@meetploy/emulator",
+		"@meetploy/nextjs/dev-cache",
 		"@meetploy/tools",
 		"@meetploy/tools/cli",
 		"@meetploy/shared",
@@ -45,7 +47,7 @@ export default defineConfig({
 	banner: {
 		js: 'import { createRequire } from "module"; const require = createRequire(import.meta.url);',
 	},
-	// Post-build fixups and copy dashboard-dist
+	// Post-build fixups and copy runtime assets
 	async onSuccess() {
 		// Add shebang to index.js (suppress ExperimentalWarning for node:sqlite)
 		const indexPath = join("dist", "index.js");
@@ -95,5 +97,7 @@ export default defineConfig({
 				"Warning: dashboard-dist not found in emulator package. Dashboard will not be available.",
 			);
 		}
+
+		cpSync("docs", join("dist", "docs"), { recursive: true });
 	},
 });

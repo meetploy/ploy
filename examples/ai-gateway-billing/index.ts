@@ -9,7 +9,7 @@
 //      INSERT into an append-only `request_log` (via ctx.waitUntil, so it is
 //      off the response path entirely).
 //
-//   2. Billing is batched. A cron tick fires every 5 seconds (the "*/5 * * * * *"
+//   2. Billing is batched. A cron tick fires every 10 seconds (the "*/10 * * * * *"
 //      six-field, second-granularity schedule in ploy.yaml), claims a batch of
 //      unprocessed logs in ONE atomic statement, aggregates cost per org in
 //      memory, and debits each org's credits with ONE UPDATE per org inside a
@@ -21,7 +21,7 @@
 // SQLite's single-writer model + UPDATE ... RETURNING instead).
 
 // How many logs one billing tick claims and settles. Bounds the work per tick;
-// if the backlog is deeper, the next tick (5s later) drains more.
+// if the backlog is deeper, the next tick (10s later) drains more.
 const BILLING_BATCH_SIZE = 500;
 
 // Cached balances are eventually consistent. This is the maximum staleness of
@@ -170,7 +170,7 @@ async function handleUsage(env: PloyEnv): Promise<Response> {
 	});
 }
 
-// Billing tick: claim -> aggregate -> settle. Runs every 5s via the
+// Billing tick: claim -> aggregate -> settle. Runs every 10s via the
 // BILLING_TICK cron. Safe to overlap with itself: the claim UPDATE below hands
 // each row to exactly one run, so two concurrent ticks settle disjoint batches.
 async function settleUsage(env: PloyEnv): Promise<void> {
@@ -284,14 +284,14 @@ curl -X POST ${url.origin}/v1/chat/completions \\
   -d '{"model":"demo-model","prompt":"hello world"}'
 \`\`\`
 
-## Watch credits get debited by the 5s billing tick
+## Watch credits get debited by the 10s billing tick
 
 \`\`\`sh
 curl ${url.origin}/usage
 \`\`\`
 
 Fire many requests, then poll \`/usage\`: pendingLogs rises immediately, and
-credits_micro drops in steps every ~5 seconds as the BILLING_TICK cron settles
+credits_micro drops in steps every ~10 seconds as the BILLING_TICK cron settles
 each batch — never once-per-request.
 `;
 		return new Response(readme, {
@@ -299,7 +299,7 @@ each batch — never once-per-request.
 		});
 	},
 
-	// Fired by the BILLING_TICK cron ("*/5 * * * * *") every 5 seconds.
+	// Fired by the BILLING_TICK cron ("*/10 * * * * *") every 10 seconds.
 	async scheduled(_event, env) {
 		await settleUsage(env);
 	},

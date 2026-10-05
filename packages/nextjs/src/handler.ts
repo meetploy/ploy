@@ -1,8 +1,8 @@
 /**
  * Ploy development handler for Next.js.
  *
- * This module provides route handlers for queue and workflow processing
- * during local development. It eliminates the need for users to create
+ * This module provides route handlers for queue, workflow, and cron
+ * processing during local development. It eliminates the need for users to create
  * their own handler routes.
  *
  * @example
@@ -15,11 +15,13 @@
  */
 
 import { getPloyContext } from "./context.js";
+import { importPloyHandlers } from "./handlers-source.js";
 
 import type { PloyEnv } from "./types.js";
 import type {
 	ExecutionContext,
 	QueueMessageEvent,
+	ScheduledEvent,
 	WorkflowStep,
 } from "@meetploy/types";
 
@@ -44,6 +46,11 @@ interface PloyHandlers {
 		ctx: ExecutionContext,
 	) => Promise<void>;
 	workflows?: Record<string, StructuredWorkflowEntry>;
+	scheduled?: (
+		event: ScheduledEvent,
+		env: PloyEnv,
+		ctx: ExecutionContext,
+	) => void | Promise<void>;
 }
 
 const MAX_ERROR_CAUSE_DEPTH = 5;
@@ -95,58 +102,31 @@ export function registerHandlers(handlers: PloyHandlers): void {
 	(globalThis as Record<symbol, unknown>)[PLOY_HANDLERS_SYMBOL] = handlers;
 }
 
-// Paths to search for ploy.ts handlers (same as in dev.ts)
-const PLOY_HANDLERS_PATHS = [
-	"ploy.ts",
-	"ploy.js",
-	"src/ploy.ts",
-	"src/ploy.js",
-	"app/ploy.ts",
-	"app/ploy.js",
-];
-
 /**
  * Get the registered handlers.
  * If handlers aren't registered yet (e.g., in a worker process), try to load them.
  */
 async function getHandlers(): Promise<PloyHandlers | undefined> {
-	let handlers = (globalThis as Record<symbol, unknown>)[
+	const registered = (globalThis as Record<symbol, unknown>)[
 		PLOY_HANDLERS_SYMBOL
 	] as PloyHandlers | undefined;
 
-	// If handlers aren't registered, try to load them dynamically
-	// This handles the case where the request handler runs in a different process
-	// than where initPloyForDev() was called
-	if (!handlers) {
-		try {
-			const fs = await import("node:fs/promises");
-			const path = await import("node:path");
-			const cwd = process.cwd();
-
-			for (const handlerPath of PLOY_HANDLERS_PATHS) {
-				const fullPath = path.resolve(cwd, handlerPath);
-				try {
-					await fs.access(fullPath);
-					const fileUrl = `file://${fullPath}`;
-					const module = (await import(fileUrl)) as Record<string, unknown>;
-					handlers = (module.default ?? module) as PloyHandlers;
-
-					if (handlers.message ?? handlers.workflows) {
-						// Cache for future requests
-						(globalThis as Record<symbol, unknown>)[PLOY_HANDLERS_SYMBOL] =
-							handlers;
-						break;
-					}
-				} catch {
-					// File doesn't exist or import failed, continue searching
-				}
-			}
-		} catch {
-			// Ignore errors in dynamic loading
-		}
+	if (registered) {
+		return registered;
 	}
 
-	return handlers;
+	// Handlers aren't registered, so load them here. This handles the case
+	// where the request handler runs in a different process than where
+	// initPloyForDev() was called.
+	const loaded = await importPloyHandlers<PloyHandlers>();
+	if (!loaded) {
+		return undefined;
+	}
+
+	// Cache for future requests
+	(globalThis as Record<symbol, unknown>)[PLOY_HANDLERS_SYMBOL] =
+		loaded.handlers;
+	return loaded.handlers;
 }
 
 /**
@@ -212,6 +192,72 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.error("[Ploy Handler] Queue error:", error);
+		return createResponse(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			{ status: 500 },
+		);
+	}
+}
+
+/**
+ * Handle a cron trigger from the local cron scheduler.
+ *
+ * Mirrors the production wrapper: all trigger metadata arrives in headers and
+ * the response reports whether the handler asked not to be retried.
+ */
+async function handleCronTrigger(request: Request): Promise<Response> {
+	const handlers = await getHandlers();
+	if (!handlers?.scheduled) {
+		return createResponse(
+			{
+				success: false,
+				error:
+					"No scheduled handler registered. Export a scheduled(event, env, ctx) handler to process cron triggers.",
+			},
+			{ status: 404 },
+		);
+	}
+
+	const cron = request.headers.get("X-Ploy-Cron-Expression");
+	if (!cron) {
+		return createResponse(
+			{ success: false, error: "Missing X-Ploy-Cron-Expression header" },
+			{ status: 400 },
+		);
+	}
+
+	const scheduledTime = parseInt(
+		request.headers.get("X-Ploy-Cron-Scheduled-Time") ?? String(Date.now()),
+		10,
+	);
+
+	let noRetry = false;
+	const event: ScheduledEvent = {
+		cron,
+		scheduledTime,
+		noRetry: () => {
+			noRetry = true;
+		},
+	};
+
+	try {
+		// Inside the try: a missing dev context throws, and the scheduler
+		// should record that as a failed execution with a readable message
+		// rather than Next's HTML error page.
+		const { env, ctx: requestCtx } = getPloyContext();
+		const ctx: ExecutionContext = requestCtx ?? {
+			waitUntil: () => {},
+			passThroughOnException: () => {},
+		};
+
+		await handlers.scheduled(event, env, ctx);
+		return createResponse({ success: true, noRetry });
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.error("[Ploy Handler] Cron error:", error);
 		return createResponse(
 			{
 				success: false,
@@ -512,12 +558,14 @@ export async function GET(): Promise<Response> {
 		development: true,
 		hasQueueHandler: !!handlers?.message,
 		hasWorkflowHandlers: !!handlers?.workflows,
+		hasScheduledHandler: !!handlers?.scheduled,
 		workflowNames: handlers?.workflows ? Object.keys(handlers.workflows) : [],
 	});
 }
 
 /**
- * POST handler - processes queue messages and workflow executions.
+ * POST handler - processes queue messages, workflow executions, and cron
+ * triggers.
  */
 export async function POST(request: Request): Promise<Response> {
 	// Check for queue message delivery
@@ -528,6 +576,11 @@ export async function POST(request: Request): Promise<Response> {
 	// Check for workflow execution
 	if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
 		return await handleWorkflowExecution(request);
+	}
+
+	// Check for cron trigger
+	if (request.headers.get("X-Ploy-Cron-Trigger") === "true") {
+		return await handleCronTrigger(request);
 	}
 
 	return createResponse(

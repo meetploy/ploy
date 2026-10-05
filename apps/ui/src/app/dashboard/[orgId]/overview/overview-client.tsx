@@ -15,6 +15,7 @@ import {
 	Plus,
 	Search,
 	Server,
+	Triangle,
 	X,
 } from "lucide-react";
 import Link from "next/link";
@@ -26,6 +27,7 @@ import { NewProjectDialog } from "@/components/dashboard/new-project-dialog";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
+import { isDeploymentInProgress } from "@/lib/status-utils";
 
 import {
 	Button,
@@ -152,7 +154,14 @@ export function OrganizationOverview({
 			initialData: isDefaultProjectsQuery
 				? (initialProjectsData ?? undefined)
 				: undefined,
-			refetchInterval: 5000,
+			refetchInterval: (query) =>
+				query.state.data?.projects.some(
+					(project) =>
+						project.latestDeployment &&
+						isDeploymentInProgress(project.latestDeployment.status),
+				)
+					? 5000
+					: false,
 		},
 	);
 
@@ -269,6 +278,18 @@ export function OrganizationOverview({
 						Failed
 					</Tag>
 				);
+			case "timeout":
+				return (
+					<Tag icon={<AlertCircle />} variant="error">
+						Timeout
+					</Tag>
+				);
+			case "canceled":
+				return (
+					<Tag icon={<X />} variant="default">
+						Canceled
+					</Tag>
+				);
 			case "pending":
 			case "syncing":
 			case "building":
@@ -382,6 +403,7 @@ export function OrganizationOverview({
 					<div className="flex items-center justify-between mb-4">
 						<h2 className="text-xl font-semibold">Domains</h2>
 						<Link
+							prefetch={true}
 							href={`/dashboard/${orgId}/domains`}
 							className="text-sm text-muted-foreground hover:text-foreground transition-colors"
 						>
@@ -395,7 +417,11 @@ export function OrganizationOverview({
 								No domains match your search.
 							</p>
 						) : (
-							<Link href={`/dashboard/${orgId}/domains`} className="block">
+							<Link
+								prefetch={true}
+								href={`/dashboard/${orgId}/domains`}
+								className="block"
+							>
 								<GlassContainer
 									rounded="2xl"
 									shadow="md"
@@ -419,6 +445,7 @@ export function OrganizationOverview({
 						<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
 							{domains.map((domain) => (
 								<Link
+									prefetch={true}
 									key={domain.id}
 									href={`/dashboard/${orgId}/domains`}
 									className="block"
@@ -492,6 +519,15 @@ export function OrganizationOverview({
 								</SelectContent>
 							</Select>
 							<Button
+								variant="outline"
+								render={
+									<Link prefetch={true} href={`/dashboard/${orgId}/migrate`} />
+								}
+							>
+								<Triangle className="w-4 h-4 fill-current" />
+								Import from Vercel
+							</Button>
+							<Button
 								variant="primary"
 								onClick={() => {
 									setIsNewProjectDialogOpen(true);
@@ -523,6 +559,7 @@ export function OrganizationOverview({
 						<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
 							{projects.map((project) => (
 								<Link
+									prefetch={true}
 									key={project.id}
 									href={`/dashboard/${orgId}/${project.id}`}
 									className="block"
@@ -551,7 +588,7 @@ export function OrganizationOverview({
 										<div className="mt-auto space-y-3">
 											{project.latestDeployment &&
 												getProjectStatusTag(project.latestDeployment.status)}
-											{project.latestDeployment?.status === "success" &&
+											{project.latestDeploymentId &&
 												(project.defaultBranchCustomDomain ||
 													project.deploymentUrl) && (
 													<div

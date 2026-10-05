@@ -1,6 +1,7 @@
 import {
 	and,
 	db,
+	eq,
 	inArray,
 	isNotNull,
 	lt,
@@ -38,7 +39,6 @@ interface RetentionGroup {
 	plan: OrganizationPlan;
 	cutoff: Date;
 	organizationIds: string[];
-	deploymentIds: string[];
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -48,8 +48,11 @@ async function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Resolve organizations grouped by retention class, along with the deployment
- * ids belonging to them (used for the deployment-scoped log tables).
+ * Resolve organizations grouped by retention class.
+ *
+ * Deployment ids are deliberately *not* materialised here — the deployment-
+ * scoped deletes below reach them through a subquery instead. Fetching every
+ * deployment of every organization on a plan grew linearly and forever.
  */
 async function getRetentionGroups(): Promise<RetentionGroup[]> {
 	const now = Date.now();
@@ -70,33 +73,10 @@ async function getRetentionGroups(): Promise<RetentionGroup[]> {
 			continue;
 		}
 
-		const projects = await db.query.project.findMany({
-			where: {
-				organizationId: { in: organizationIds },
-			},
-			columns: {
-				id: true,
-			},
-		});
-
-		const projectIds = projects.map((p) => p.id);
-		const deployments =
-			projectIds.length > 0
-				? await db.query.deployment.findMany({
-						where: {
-							projectId: { in: projectIds },
-						},
-						columns: {
-							id: true,
-						},
-					})
-				: [];
-
 		groups.push({
 			plan: plan as OrganizationPlan,
 			cutoff: new Date(now - retentionDays * DAY_MS),
 			organizationIds,
-			deploymentIds: deployments.map((d) => d.id),
 		});
 	}
 
@@ -131,11 +111,28 @@ async function deleteBatched(
 	return { deleted, hasMore: true };
 }
 
-async function cleanupRequestLogs(group: RetentionGroup): Promise<number> {
-	if (group.deploymentIds.length === 0) {
-		return 0;
-	}
+/**
+ * Deployment ids belonging to the group's organizations, as a subquery.
+ *
+ * Kept as a subquery so Postgres resolves it inline; materialising the id list
+ * in the worker meant fetching every deployment on the plan once per table,
+ * every run.
+ */
+function deploymentIdsFor(
+	tx: Parameters<Parameters<typeof withStatementTimeout>[1]>[0],
+	group: RetentionGroup,
+) {
+	return tx
+		.select({ id: tables.deployment.id })
+		.from(tables.deployment)
+		.innerJoin(
+			tables.project,
+			eq(tables.project.id, tables.deployment.projectId),
+		)
+		.where(inArray(tables.project.organizationId, group.organizationIds));
+}
 
+async function cleanupRequestLogs(group: RetentionGroup): Promise<number> {
 	const { deleted } = await deleteBatched("request_log", async () => {
 		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
 			tx.delete(tables.requestLog).where(
@@ -146,7 +143,10 @@ async function cleanupRequestLogs(group: RetentionGroup): Promise<number> {
 						.from(tables.requestLog)
 						.where(
 							and(
-								inArray(tables.requestLog.deploymentId, group.deploymentIds),
+								inArray(
+									tables.requestLog.deploymentId,
+									deploymentIdsFor(tx, group),
+								),
 								lt(tables.requestLog.createdAt, group.cutoff),
 							),
 						)
@@ -161,10 +161,6 @@ async function cleanupRequestLogs(group: RetentionGroup): Promise<number> {
 }
 
 async function cleanupLiveLogs(group: RetentionGroup): Promise<number> {
-	if (group.deploymentIds.length === 0) {
-		return 0;
-	}
-
 	const { deleted } = await deleteBatched("live_log", async () => {
 		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
 			tx.delete(tables.liveLog).where(
@@ -175,7 +171,10 @@ async function cleanupLiveLogs(group: RetentionGroup): Promise<number> {
 						.from(tables.liveLog)
 						.where(
 							and(
-								inArray(tables.liveLog.deploymentId, group.deploymentIds),
+								inArray(
+									tables.liveLog.deploymentId,
+									deploymentIdsFor(tx, group),
+								),
 								lt(tables.liveLog.createdAt, group.cutoff),
 							),
 						)
@@ -191,7 +190,8 @@ async function cleanupLiveLogs(group: RetentionGroup): Promise<number> {
 
 async function cleanupDbUsageLogs(group: RetentionGroup): Promise<number> {
 	// Only delete entries that billing and insights aggregation have both
-	// fully processed so no usage is ever dropped before it is accounted for.
+	// fully handled, so no usage is ever dropped before it is accounted for.
+	// Billing is tracked by billedAt; processedAt only means "ingested".
 	const { deleted } = await deleteBatched("db_usage_log", async () => {
 		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
 			tx.delete(tables.dbUsageLog).where(
@@ -207,7 +207,7 @@ async function cleanupDbUsageLogs(group: RetentionGroup): Promise<number> {
 									group.organizationIds,
 								),
 								lt(tables.dbUsageLog.createdAt, group.cutoff),
-								isNotNull(tables.dbUsageLog.processedAt),
+								isNotNull(tables.dbUsageLog.billedAt),
 								isNotNull(tables.dbUsageLog.insightsProcessedAt),
 							),
 						)
@@ -222,9 +222,74 @@ async function cleanupDbUsageLogs(group: RetentionGroup): Promise<number> {
 }
 
 /**
- * Enforce per-plan data retention on the log tables (request_log, live_log,
- * db_usage_log). Runs as a locked worker job; deletes happen in small
- * batches so the cleanup never starves foreground traffic.
+ * Per-visitor rows exist only to make unique-visitor counts additive; the
+ * derived totals live in project_analytics_hourly, so these can go as soon as
+ * their bucket ages out.
+ */
+async function cleanupAnalyticsVisitors(
+	group: RetentionGroup,
+): Promise<number> {
+	const { deleted } = await deleteBatched("analytics_visitor", async () => {
+		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+			tx.delete(tables.analyticsVisitor).where(
+				inArray(
+					tables.analyticsVisitor.deploymentId,
+					tx
+						.select({ id: tables.analyticsVisitor.deploymentId })
+						.from(tables.analyticsVisitor)
+						.where(
+							and(
+								inArray(
+									tables.analyticsVisitor.deploymentId,
+									deploymentIdsFor(tx, group),
+								),
+								lt(tables.analyticsVisitor.periodStart, group.cutoff),
+							),
+						)
+						.limit(DELETE_BATCH_SIZE),
+				),
+			),
+		);
+		return result.rowCount ?? 0;
+	});
+
+	return deleted;
+}
+
+async function cleanupAnalyticsBreakdowns(
+	group: RetentionGroup,
+): Promise<number> {
+	const { deleted } = await deleteBatched("analytics_breakdown", async () => {
+		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+			tx.delete(tables.analyticsBreakdown).where(
+				inArray(
+					tables.analyticsBreakdown.deploymentId,
+					tx
+						.select({ id: tables.analyticsBreakdown.deploymentId })
+						.from(tables.analyticsBreakdown)
+						.where(
+							and(
+								inArray(
+									tables.analyticsBreakdown.deploymentId,
+									deploymentIdsFor(tx, group),
+								),
+								lt(tables.analyticsBreakdown.periodStart, group.cutoff),
+							),
+						)
+						.limit(DELETE_BATCH_SIZE),
+				),
+			),
+		);
+		return result.rowCount ?? 0;
+	});
+
+	return deleted;
+}
+
+/**
+ * Enforce per-plan data retention on the log and analytics detail tables.
+ * Runs as a locked worker job; deletes happen in small batches so the cleanup
+ * never starves foreground traffic.
  */
 export async function processLogRetentionJob(): Promise<void> {
 	const groups = await getRetentionGroups();
@@ -233,9 +298,15 @@ export async function processLogRetentionJob(): Promise<void> {
 		const requestLogsDeleted = await cleanupRequestLogs(group);
 		const liveLogsDeleted = await cleanupLiveLogs(group);
 		const dbUsageLogsDeleted = await cleanupDbUsageLogs(group);
+		const visitorsDeleted = await cleanupAnalyticsVisitors(group);
+		const breakdownsDeleted = await cleanupAnalyticsBreakdowns(group);
 
 		const totalDeleted =
-			requestLogsDeleted + liveLogsDeleted + dbUsageLogsDeleted;
+			requestLogsDeleted +
+			liveLogsDeleted +
+			dbUsageLogsDeleted +
+			visitorsDeleted +
+			breakdownsDeleted;
 		if (totalDeleted > 0) {
 			logger.info("Log retention cleanup completed for plan", {
 				plan: group.plan,
@@ -243,6 +314,8 @@ export async function processLogRetentionJob(): Promise<void> {
 				requestLogsDeleted,
 				liveLogsDeleted,
 				dbUsageLogsDeleted,
+				visitorsDeleted,
+				breakdownsDeleted,
 			});
 		}
 	}

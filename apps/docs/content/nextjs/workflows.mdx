@@ -227,6 +227,10 @@ workflows: {
 
 The `onError` hook runs **before** the workflow is marked as failed. If `onError` itself throws, the error is ignored and the workflow still fails normally.
 
+Locally, workflow steps are dispatched to your app's `/ploy-handler` route,
+which `initPloyForDev()` creates for you. See [Background
+Handlers](/nextjs#background-handlers).
+
 ## Local Development
 
 During development, the local Ploy dashboard at `http://localhost:4000` lets you:

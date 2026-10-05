@@ -16,6 +16,8 @@ export interface SpawnNextDevOptions {
 	host?: string;
 	/** URL of the Ploy dashboard / mock server. Forwarded as PLOY_MOCK_SERVER_URL. */
 	dashboardUrl: string;
+	/** Extra env vars for the child, e.g. the resolved PLOY_AI_* bindings. */
+	env?: Record<string, string>;
 	/** When set, child stdout/stderr are piped and each line prefixed. */
 	logPrefix?: string;
 }
@@ -35,6 +37,7 @@ export function spawnNextDev(options: SpawnNextDevOptions): ChildProcess {
 
 	const childEnv = {
 		...process.env,
+		...options.env,
 		NODE_OPTIONS: nodeOptions,
 		PLOY_MOCK_SERVER_URL: options.dashboardUrl,
 		PORT: String(options.port),

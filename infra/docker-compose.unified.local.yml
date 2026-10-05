@@ -11,9 +11,8 @@ services:
       - "3002:3002" # UI
       - "3003:3003" # Playground
       - "3005:3005" # Docs
+      - "3006:3006" # Admin
       - "4002:4002" # API
-      - "4003:4003" # Internal
-      - "4005:4005" # Broker
       - "5433:5432" # PostgreSQL
       - "6380:6379" # Redis
       - "8080:8080" # Handler
@@ -27,6 +26,8 @@ services:
 
       # URLs (update for your domain in production)
       - UI_URL=${UI_URL:-http://localhost:3002}
+      - ADMIN_URL=${ADMIN_URL:-http://localhost:3006}
+      - ADMIN_USER_IDS=${ADMIN_USER_IDS}
       - API_URL=${API_URL:-http://localhost:4002}
       - API_BACKEND_URL=${API_BACKEND_URL:-http://localhost:4002}
       - INTERNAL_URL=${INTERNAL_URL:-http://localhost:4003}
@@ -36,9 +37,10 @@ services:
       # Authentication
       - PASSKEY_RP_ID=${PASSKEY_RP_ID:-localhost}
       - PASSKEY_RP_NAME=${PASSKEY_RP_NAME:-Ploy}
-      - AUTH_SECRET=${AUTH_SECRET:-your-secret-key}
+      - AUTH_SECRET=${AUTH_SECRET}
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-your-github-client-id}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-your-github-client-secret}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}
 
       # Analytics (optional)
       - POSTHOG_KEY=${POSTHOG_KEY:-}
@@ -66,7 +68,6 @@ services:
       - TURSO_API_URL=${TURSO_API_URL:-}
       - S3_ENDPOINT=${S3_ENDPOINT:-}
       - S3_REGION=${S3_REGION:-us-east-1}
-      - S3_BACKUP_BUCKET=${S3_BACKUP_BUCKET:-ploy-backups}
       - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-}
       - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-}
 

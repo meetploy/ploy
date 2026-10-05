@@ -1,11 +1,37 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { z } from "zod";
 
-import { resolveDeployment } from "@/services/deployment-resolver.js";
+import {
+	resolveDeployment,
+	resolveRuntimeDeployment,
+} from "@/services/deployment-resolver.js";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const resolveRoutes = new OpenAPIHono<ServerTypes>();
+
+const runtimeScopePattern = /^[A-Za-z0-9_-]{1,64}$/;
+const runtimeHostPattern = /^[A-Za-z0-9.-]{1,253}$/;
+
+resolveRoutes.get("/runtime/:projectId/:deploymentId", async (c) => {
+	const projectId = c.req.param("projectId");
+	const deploymentId = c.req.param("deploymentId");
+	const host = c.req.query("host");
+	if (
+		!runtimeScopePattern.test(projectId) ||
+		!runtimeScopePattern.test(deploymentId) ||
+		!host ||
+		!runtimeHostPattern.test(host) ||
+		host.startsWith(".") ||
+		host.endsWith(".")
+	) {
+		return c.json({ error: "Invalid runtime deployment scope" }, 400);
+	}
+
+	return c.json(
+		await resolveRuntimeDeployment(projectId, deploymentId, host.toLowerCase()),
+	);
+});
 
 const resolveDeploymentRoute = createRoute({
 	method: "get",
@@ -28,9 +54,20 @@ const resolveDeploymentRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						projectId: z.string(),
-						deploymentId: z.string(),
-						projectKind: z.enum(["static", "dynamic"]),
+						// Absent when the host redirects instead of serving.
+						deploymentId: z.string().optional(),
+						projectKind: z.enum(["static", "dynamic"]).optional(),
 						organizationId: z.string(),
+						building: z.object({ buildUrl: z.string().url() }).optional(),
+						// When set, the caller must respond with this redirect and
+						// serve nothing. `url` is an absolute base; the caller appends
+						// the request path and query.
+						redirect: z
+							.object({
+								url: z.string(),
+								statusCode: z.number(),
+							})
+							.optional(),
 						environmentVariables: z.record(z.string(), z.string()).optional(),
 						databaseBindings: z
 							.array(
@@ -98,7 +135,6 @@ const resolveDeploymentRoute = createRoute({
 							.object({
 								bindingName: z.string(),
 								databaseId: z.string(),
-								jwtSecret: z.string(),
 							})
 							.optional(),
 						sandboxBindings: z
@@ -130,6 +166,8 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		deploymentId: result.deploymentId,
 		projectKind: result.projectKind,
 		organizationId: result.organizationId,
+		building: result.building,
+		redirect: result.redirect,
 		environmentVariables: result.environmentVariables,
 		databaseBindings: result.databaseBindings,
 		queueBindings: result.queueBindings,

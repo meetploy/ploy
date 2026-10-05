@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requireProjectOrgRoleForMutations } from "@/middleware/organization-role.js";
+
 import {
 	db,
 	eq,
@@ -14,6 +16,7 @@ import { logger } from "@meetploy/logger";
 import type { ServerTypes } from "@/vars.js";
 
 export const environmentVariables = new OpenAPIHono<ServerTypes>();
+environmentVariables.use("/:projectId/*", requireProjectOrgRoleForMutations());
 
 const publicEnvironmentVariableSchema = z.object({
 	id: z.string(),
@@ -64,7 +67,6 @@ const listEnvironmentVariablesRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						variables: z.array(publicEnvironmentVariableSchema.openapi({})),
-						ployYamlEnv: z.record(z.string(), z.string()).nullable().optional(),
 					}),
 				},
 			},
@@ -289,7 +291,6 @@ environmentVariables.openapi(listEnvironmentVariablesRoute, async (c) => {
 
 	return c.json({
 		variables: publicVariables,
-		ployYamlEnv: project.ployYamlEnv ?? null,
 	});
 });
 

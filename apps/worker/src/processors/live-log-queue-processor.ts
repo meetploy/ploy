@@ -4,11 +4,13 @@ import {
 	consumeLiveLogEntries,
 	getPendingLiveLogCount,
 	initLiveLogStreamConsumerGroup,
+	isWorkerProcessEnabled,
 	MAX_LOG_RETRY_COUNT,
 } from "@meetploy/cache";
-import { tables, withStatementTimeout } from "@meetploy/db";
+import { sql, tables, withStatementTimeout } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { normalizeLogMessage } from "@meetploy/shared";
+import { createRetryGate } from "@meetploy/tools";
 
 import type { StreamLiveLogEntry } from "@meetploy/cache";
 import type { LiveLogLevel, LiveLogKind } from "@meetploy/db";
@@ -30,8 +32,9 @@ let processorIntervalId: ReturnType<typeof setInterval> | null = null;
 let pendingClaimIntervalId: ReturnType<typeof setInterval> | null = null;
 let isProcessing = false;
 let isClaimingPending = false;
-let consecutiveErrors = 0;
-let nextRetryAt = 0;
+
+const queueGate = createRetryGate({ maxMs: MAX_BACKOFF_MS });
+const pendingGate = createRetryGate({ maxMs: MAX_BACKOFF_MS });
 
 /**
  * Process a batch of live log entries - insert into DB and acknowledge on success.
@@ -42,8 +45,28 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 		return 0;
 	}
 
-	const processedAt = new Date();
-	const values = entries.map((entry) => ({
+	// An entry without a deployment cannot be inserted (deployment_id is NOT
+	// NULL) and would fail the whole batch, so drop it and acknowledge it
+	// separately instead of retrying it forever.
+	const insertable = entries.filter((entry) => entry.deploymentId);
+	const undeliverable = entries.filter((entry) => !entry.deploymentId);
+
+	if (undeliverable.length > 0) {
+		logger.warn("Dropping live log entries without a deployment", {
+			count: undeliverable.length,
+			firstEntryId: undeliverable[0]?.id,
+		});
+		await acknowledgeLiveLogEntries(undeliverable.map((e) => e.streamId));
+	}
+
+	if (insertable.length === 0) {
+		return undeliverable.length;
+	}
+
+	// Database clock, not this process's: `processedAt` is the analytics
+	// watermark. See the request log processor.
+	const processedAt = sql`now()`;
+	const values = insertable.map((entry) => ({
 		id: entry.id,
 		createdAt: new Date(entry.createdAt),
 		deploymentId: entry.deploymentId,
@@ -64,7 +87,7 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 	);
 
 	// Only acknowledge AFTER successful insertion
-	const streamIds = entries.map((e) => e.streamId);
+	const streamIds = insertable.map((e) => e.streamId);
 	await acknowledgeLiveLogEntries(streamIds);
 
 	return entries.length;
@@ -75,7 +98,11 @@ export async function processLiveLogQueue(): Promise<number> {
 		return 0;
 	}
 
-	if (Date.now() < nextRetryAt) {
+	if (queueGate.shouldWait()) {
+		return 0;
+	}
+
+	if (!(await isWorkerProcessEnabled("live-log-queue"))) {
 		return 0;
 	}
 
@@ -86,28 +113,18 @@ export async function processLiveLogQueue(): Promise<number> {
 		const entries = await consumeLiveLogEntries(LOG_BATCH_SIZE);
 
 		if (entries.length === 0) {
+			queueGate.succeed("Live log queue processing recovered");
 			return 0;
 		}
 
 		totalProcessed = await processEntries(entries);
-		consecutiveErrors = 0;
-		nextRetryAt = 0;
+		queueGate.succeed("Live log queue processing recovered");
 
 		logger.debug("Processed live log entries from stream", {
 			count: totalProcessed,
 		});
 	} catch (error) {
-		consecutiveErrors++;
-		const backoff = Math.min(
-			1000 * Math.pow(2, consecutiveErrors),
-			MAX_BACKOFF_MS,
-		);
-		nextRetryAt = Date.now() + backoff;
-		logger.error("Error processing live log queue", {
-			err: error instanceof Error ? error : new Error(String(error)),
-			consecutiveErrors,
-			nextRetryInMs: backoff,
-		});
+		queueGate.fail("Error processing live log queue", error);
 	} finally {
 		isProcessing = false;
 	}
@@ -119,7 +136,11 @@ export async function processLiveLogQueue(): Promise<number> {
  * Claim and process pending messages from failed/crashed consumers.
  */
 async function processPendingMessages(): Promise<number> {
-	if (isClaimingPending) {
+	if (isClaimingPending || pendingGate.shouldWait()) {
+		return 0;
+	}
+
+	if (!(await isWorkerProcessEnabled("live-log-queue"))) {
 		return 0;
 	}
 
@@ -133,17 +154,18 @@ async function processPendingMessages(): Promise<number> {
 		);
 
 		if (entries.length === 0) {
+			pendingGate.succeed("Pending live log processing recovered");
 			return 0;
 		}
 
 		totalProcessed = await processEntries(entries);
+		pendingGate.succeed("Pending live log processing recovered");
 
 		logger.info("Recovered and processed pending live log entries", {
 			count: totalProcessed,
 		});
 	} catch (error) {
-		logger.error("Error processing pending live log entries", {
-			err: error instanceof Error ? error : new Error(String(error)),
+		pendingGate.fail("Error processing pending live log entries", error, {
 			maxRetries: MAX_LOG_RETRY_COUNT,
 		});
 	} finally {

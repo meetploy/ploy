@@ -2,12 +2,15 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
+
 import { db, DnsManagementMode, DnsRecordType, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const dnsRecords = new OpenAPIHono<ServerTypes>();
+dnsRecords.use("/:orgId/*", requireOrgRoleForMutations());
 
 const dnsRecordSchema = z.object({
 	id: z.string(),

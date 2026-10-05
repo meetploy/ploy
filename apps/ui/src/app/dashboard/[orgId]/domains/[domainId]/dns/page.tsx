@@ -15,8 +15,11 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { useAnalytics } from "@/lib/analytics";
+import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Button,
 	Card,
@@ -87,7 +90,10 @@ export default function DnsRecordsPage() {
 	const domainId = params.domainId as string;
 
 	const api = useApi();
+	const { capture } = useAnalytics();
 	const queryClient = useQueryClient();
+	const { selectedOrganization } = useDashboardContext();
+	const canManageDns = canManageOrganization(selectedOrganization?.userRole);
 
 	const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
 	const [editingRecord, setEditingRecord] = useState<DnsRecord | null>(null);
@@ -125,6 +131,7 @@ export default function DnsRecordsPage() {
 		"/orgs/{orgId}/domains/{domainId}/records",
 		{
 			onSuccess: () => {
+				capture("dns_record_created", { record_type: recordType });
 				const queryKey = api.queryOptions(
 					"get",
 					"/orgs/{orgId}/domains/{domainId}/records",
@@ -271,7 +278,7 @@ export default function DnsRecordsPage() {
 		return (
 			<div className="flex flex-col items-center justify-center h-64">
 				<p className="text-muted-foreground">Domain not found</p>
-				<Link href={`/dashboard/${orgId}/domains`}>
+				<Link prefetch={true} href={`/dashboard/${orgId}/domains`}>
 					<Button variant="outline" className="mt-4">
 						<ArrowLeft className="mr-2 h-4 w-4" />
 						Back to Domains
@@ -287,7 +294,7 @@ export default function DnsRecordsPage() {
 				<div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
 					<div>
 						<div className="flex items-center gap-2 mb-2">
-							<Link href={`/dashboard/${orgId}/domains`}>
+							<Link prefetch={true} href={`/dashboard/${orgId}/domains`}>
 								<Button variant="ghost" size="sm">
 									<ArrowLeft className="mr-1 h-4 w-4" />
 									Domains
@@ -301,146 +308,155 @@ export default function DnsRecordsPage() {
 							{domain.nsVerified && <Tag variant="success">Active</Tag>}
 						</p>
 					</div>
-					<Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-						<DialogTrigger asChild>
-							<Button
-								onClick={() => {
-									resetForm();
-								}}
+					{canManageDns && (
+						<Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+							<DialogTrigger
+								render={
+									<Button
+										onClick={() => {
+											resetForm();
+										}}
+									/>
+								}
 							>
 								<Plus className="mr-2 h-4 w-4" />
 								Add Record
-							</Button>
-						</DialogTrigger>
-						<DialogContent>
-							<DialogHeader>
-								<DialogTitle>Add DNS Record</DialogTitle>
-								<DialogDescription>
-									Create a new DNS record for {domain.domain}
-								</DialogDescription>
-							</DialogHeader>
-							<div className="space-y-4 py-4">
-								<div className="grid grid-cols-2 gap-4">
-									<div className="space-y-2">
-										<Label htmlFor="name">Name</Label>
-										<Input
-											id="name"
-											placeholder="@ or subdomain"
-											value={recordName}
-											onChange={(e) => {
-												setRecordName(e.target.value);
-											}}
-										/>
-										<p className="text-xs text-muted-foreground">
-											Use @ for apex domain
-										</p>
-									</div>
-									<div className="space-y-2">
-										<Label htmlFor="type">Type</Label>
-										<Select value={recordType} onValueChange={setRecordType}>
-											<SelectTrigger>
-												<SelectValue />
-											</SelectTrigger>
-											<SelectContent>
-												{DNS_RECORD_TYPES.map((type) => (
-													<SelectItem key={type.value} value={type.value}>
-														{type.label}
-													</SelectItem>
-												))}
-											</SelectContent>
-										</Select>
-									</div>
-								</div>
-								<div className="space-y-2">
-									<Label htmlFor="content">Value</Label>
-									<Input
-										id="content"
-										placeholder={
-											recordType === "a"
-												? "192.0.2.1"
-												: recordType === "aaaa"
-													? "2001:db8::1"
-													: recordType === "cname"
-														? "target.example.com"
-														: recordType === "mx"
-															? "mail.example.com"
-															: "Value"
-										}
-										value={recordContent}
-										onChange={(e) => {
-											setRecordContent(e.target.value);
-										}}
-									/>
-								</div>
-								<div className="grid grid-cols-2 gap-4">
-									<div className="space-y-2">
-										<Label htmlFor="ttl">TTL (seconds)</Label>
-										<Input
-											id="ttl"
-											type="number"
-											min="60"
-											max="86400"
-											value={recordTtl}
-											onChange={(e) => {
-												setRecordTtl(e.target.value);
-											}}
-										/>
-									</div>
-									{recordType === "mx" && (
+							</DialogTrigger>
+							<DialogContent>
+								<DialogHeader>
+									<DialogTitle>Add DNS Record</DialogTitle>
+									<DialogDescription>
+										Create a new DNS record for {domain.domain}
+									</DialogDescription>
+								</DialogHeader>
+								<div className="space-y-4 py-4">
+									<div className="grid grid-cols-2 gap-4">
 										<div className="space-y-2">
-											<Label htmlFor="priority">Priority</Label>
+											<Label htmlFor="name">Name</Label>
 											<Input
-												id="priority"
-												type="number"
-												min="0"
-												placeholder="10"
-												value={recordPriority}
+												id="name"
+												placeholder="@ or subdomain"
+												value={recordName}
 												onChange={(e) => {
-													setRecordPriority(e.target.value);
+													setRecordName(e.target.value);
+												}}
+											/>
+											<p className="text-xs text-muted-foreground">
+												Use @ for apex domain
+											</p>
+										</div>
+										<div className="space-y-2">
+											<Label htmlFor="type">Type</Label>
+											<Select value={recordType} onValueChange={setRecordType}>
+												<SelectTrigger>
+													<SelectValue />
+												</SelectTrigger>
+												<SelectContent>
+													{DNS_RECORD_TYPES.map((type) => (
+														<SelectItem key={type.value} value={type.value}>
+															{type.label}
+														</SelectItem>
+													))}
+												</SelectContent>
+											</Select>
+										</div>
+									</div>
+									<div className="space-y-2">
+										<Label htmlFor="content">Value</Label>
+										<Input
+											id="content"
+											placeholder={
+												recordType === "a"
+													? "192.0.2.1"
+													: recordType === "aaaa"
+														? "2001:db8::1"
+														: recordType === "cname"
+															? "target.example.com"
+															: recordType === "mx"
+																? "mail.example.com"
+																: "Value"
+											}
+											value={recordContent}
+											onChange={(e) => {
+												setRecordContent(e.target.value);
+											}}
+										/>
+									</div>
+									<div className="grid grid-cols-2 gap-4">
+										<div className="space-y-2">
+											<Label htmlFor="ttl">TTL (seconds)</Label>
+											<Input
+												id="ttl"
+												type="number"
+												min="60"
+												max="86400"
+												value={recordTtl}
+												onChange={(e) => {
+													setRecordTtl(e.target.value);
 												}}
 											/>
 										</div>
+										{recordType === "mx" && (
+											<div className="space-y-2">
+												<Label htmlFor="priority">Priority</Label>
+												<Input
+													id="priority"
+													type="number"
+													min="0"
+													placeholder="10"
+													value={recordPriority}
+													onChange={(e) => {
+														setRecordPriority(e.target.value);
+													}}
+												/>
+											</div>
+										)}
+									</div>
+									{recordType === "cname" && recordName === "@" && (
+										<div className="flex items-center space-x-2">
+											<input
+												type="checkbox"
+												id="flattenCname"
+												checked={flattenCname}
+												onChange={(e) => {
+													setFlattenCname(e.target.checked);
+												}}
+												className="rounded border-gray-300"
+											/>
+											<Label htmlFor="flattenCname" className="text-sm">
+												Flatten CNAME (resolve to A/AAAA at query time)
+											</Label>
+										</div>
 									)}
 								</div>
-								{recordType === "cname" && recordName === "@" && (
-									<div className="flex items-center space-x-2">
-										<input
-											type="checkbox"
-											id="flattenCname"
-											checked={flattenCname}
-											onChange={(e) => {
-												setFlattenCname(e.target.checked);
-											}}
-											className="rounded border-gray-300"
-										/>
-										<Label htmlFor="flattenCname" className="text-sm">
-											Flatten CNAME (resolve to A/AAAA at query time)
-										</Label>
-									</div>
-								)}
-							</div>
-							<DialogFooter>
-								<Button
-									variant="outline"
-									onClick={() => {
-										setIsAddDialogOpen(false);
-									}}
-								>
-									Cancel
-								</Button>
-								<Button
-									onClick={handleCreateRecord}
-									disabled={createRecordMutation.isPending}
-								>
-									{createRecordMutation.isPending && (
-										<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-									)}
-									Create Record
-								</Button>
-							</DialogFooter>
-						</DialogContent>
-					</Dialog>
+								<DialogFooter>
+									<Button
+										variant="outline"
+										onClick={() => {
+											setIsAddDialogOpen(false);
+										}}
+									>
+										Cancel
+									</Button>
+									<Button
+										onClick={handleCreateRecord}
+										disabled={createRecordMutation.isPending}
+									>
+										{createRecordMutation.isPending && (
+											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+										)}
+										Create Record
+									</Button>
+								</DialogFooter>
+							</DialogContent>
+						</Dialog>
+					)}
 				</div>
+				{!canManageDns && (
+					<p className="text-muted-foreground text-sm">
+						Only organization owners and admins can change DNS records.
+					</p>
+				)}
 
 				{/* Nameservers Info */}
 				{domain.assignedNameservers &&
@@ -471,7 +487,9 @@ export default function DnsRecordsPage() {
 							<Globe className="h-12 w-12 text-muted-foreground mb-4" />
 							<h3 className="text-lg font-semibold">No DNS records yet</h3>
 							<p className="text-sm text-muted-foreground mt-1">
-								Add DNS records to configure how your domain resolves.
+								{canManageDns
+									? "Add DNS records to configure how your domain resolves."
+									: "No DNS records have been configured for this domain."}
 							</p>
 						</CardContent>
 					</Card>
@@ -492,7 +510,7 @@ export default function DnsRecordsPage() {
 										<TableHead>Type</TableHead>
 										<TableHead>Value</TableHead>
 										<TableHead>TTL</TableHead>
-										<TableHead>Actions</TableHead>
+										{canManageDns && <TableHead>Actions</TableHead>}
 									</TableRow>
 								</TableHeader>
 								<TableBody>
@@ -519,29 +537,31 @@ export default function DnsRecordsPage() {
 												{record.content}
 											</TableCell>
 											<TableCell>{record.ttl}s</TableCell>
-											<TableCell>
-												<div className="flex items-center gap-1">
-													<Button
-														variant="ghost"
-														size="sm"
-														onClick={() => {
-															openEditDialog(record);
-														}}
-													>
-														<Pencil className="h-4 w-4" />
-													</Button>
-													<Button
-														variant="ghost"
-														size="sm"
-														onClick={() => {
-															handleDeleteRecord(record.id);
-														}}
-														disabled={deleteRecordMutation.isPending}
-													>
-														<Trash2 className="h-4 w-4 text-destructive" />
-													</Button>
-												</div>
-											</TableCell>
+											{canManageDns && (
+												<TableCell>
+													<div className="flex items-center gap-1">
+														<Button
+															variant="ghost"
+															size="sm"
+															onClick={() => {
+																openEditDialog(record);
+															}}
+														>
+															<Pencil className="h-4 w-4" />
+														</Button>
+														<Button
+															variant="ghost"
+															size="sm"
+															onClick={() => {
+																handleDeleteRecord(record.id);
+															}}
+															disabled={deleteRecordMutation.isPending}
+														>
+															<Trash2 className="h-4 w-4 text-destructive" />
+														</Button>
+													</div>
+												</TableCell>
+											)}
 										</TableRow>
 									))}
 								</TableBody>

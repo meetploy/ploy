@@ -1,6 +1,6 @@
 ---
 title: Environment Variables
-description: Configure environment variables for your workers with .env file support and dashboard secrets.
+description: Use environment variables in your workers with .env file support and dashboard secrets.
 icon: Lock
 ---
 
@@ -8,52 +8,18 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Environment Variables
 
-Ploy lets you define environment variables in `ploy.yaml` and access them in your worker via `env.vars`. Variables can be hardcoded values or references to `.env` files and process environment variables.
+Environment variables are not declared anywhere. Every variable you set in the Ploy dashboard is available to your build and to your worker at runtime under `env.vars`, and during local development the same applies to every entry of your project's `.env` file.
 
-## Configuration
-
-Define environment variables in your `ploy.yaml`:
-
-```yaml title="ploy.yaml"
-kind: dynamic
-build: pnpm build
-out: dist
-env:
-  APP_NAME: my-app
-  SECRET_KEY: $SECRET_KEY
-  API_URL: $API_URL
-```
-
-- **Hardcoded values** (e.g. `APP_NAME: my-app`) are used as-is in all environments.
-- **`$VAR` references** (e.g. `SECRET_KEY: $SECRET_KEY`) are resolved from your `.env` file during local development, or from the Ploy dashboard in production.
-
-<Callout type="warn">
-	All environment variables must be defined in `ploy.yaml`. Variables not
-	declared in `ploy.yaml` will not be available in your worker, even if they
-	exist in your `.env` file or the Ploy dashboard.
+<Callout type="info">
+	`ploy.yaml` used to have an `env` section. It has been removed — frameworks
+	like Next.js inject variables through their own mechanisms, and libraries you
+	depend on can read variables you never wrote down. Declaring every variable up
+	front only got in the way.
 </Callout>
 
-Run `ploy types` to generate TypeScript types:
+## Accessing Variables
 
-```bash
-ploy types
-```
-
-This generates an `env.d.ts` file with typed access to your variables:
-
-```typescript title="env.d.ts"
-declare global {
-	interface PloyEnv {
-		vars: {
-			APP_NAME: string;
-			SECRET_KEY: string;
-			API_URL: string;
-		};
-	}
-}
-```
-
-## Basic Example
+All variables are available under `env.vars` in your worker:
 
 ```typescript title="src/index.ts"
 export default {
@@ -66,54 +32,51 @@ export default {
 } satisfies Ploy;
 ```
 
+In a Next.js app you keep using `process.env` as usual — Ploy's Next.js adapter injects the variables for you:
+
+```typescript title="app/api/config/route.ts"
+export async function GET() {
+	return Response.json({ apiUrl: process.env.API_URL });
+}
+```
+
+`ploy types` generates a `vars` property typed as `Record<string, string>`. Because variables are never declared, the CLI cannot know their names:
+
+```typescript title="env.d.ts"
+declare global {
+	interface PloyEnv {
+		vars: Record<string, string>;
+	}
+}
+```
+
 ## Local Development with `.env`
 
-Create a `.env` file in your project root:
+Create a `.env` file in your project directory:
 
 ```bash title=".env"
+APP_NAME=my-app
 SECRET_KEY=my-local-secret
 API_URL=http://localhost:3000/api
 ```
 
-When you run `ploy dev`, the emulator loads `.env` and resolves any `$VAR` references from it. Hardcoded values in `ploy.yaml` are always used as-is.
+When you run `ploy dev`, every entry of that file is loaded and exposed under `env.vars`.
 
 <Callout type="info">
 	Add `.env` to your `.gitignore` file. Never commit secrets to version control.
 </Callout>
 
-### Resolution Order
-
-For `$VAR` references, the emulator resolves values in this order:
-
-1. `.env` file in your project directory (highest priority)
-2. Process environment variables (e.g. from your shell)
-
-If a `$VAR` reference cannot be resolved from either source, the variable is omitted from the worker environment.
-
 ## Production: Dashboard Variables
 
-In production, `$VAR` references are resolved from environment variables set in the Ploy dashboard.
+In production, `env.vars` is populated from the environment variables set on your project. The same values are also exported into the build environment, so they are available to `next build` and any other build step.
 
 ### Setting Variables in the Dashboard
 
 1. Go to your project settings in the Ploy dashboard
 2. Navigate to the **Environment Variables** section
-3. Add variables that match the `$VAR` references in your `ploy.yaml`
+3. Add the variables your project needs
 
-For example, if your `ploy.yaml` has:
-
-```yaml
-env:
-  SECRET_KEY: $SECRET_KEY
-```
-
-You would add a variable with key `SECRET_KEY` and your production secret value in the dashboard.
-
-<Callout type="warn">
-	You can only add variables in the dashboard that are defined in your
-	`ploy.yaml` `env` section. The dashboard will reject variables that are not
-	declared in `ploy.yaml`.
-</Callout>
+Variables can be added one at a time, or pasted in bulk in `KEY=value` form — for example straight from your local `.env` file.
 
 ### Secret vs Plaintext
 
@@ -122,49 +85,19 @@ When adding variables in the dashboard, you can choose between:
 - **Secret**: The value is encrypted and never displayed after creation. Use for API keys, tokens, and passwords.
 - **Plaintext**: The value is stored and displayed in plain text. Use for non-sensitive configuration.
 
-## How It Works
+## Variables Ploy Sets For You
 
-### Hardcoded Values
+Ploy injects a few variables of its own into every deployment:
 
-Values without a `$` prefix are injected directly into the worker environment:
-
-```yaml
-env:
-  APP_NAME: my-app # Always "my-app" in all environments
-  NODE_ENV: production # Always "production"
-```
-
-These values cannot be overridden by `.env` files or dashboard settings.
-
-### Variable References
-
-Values starting with `$` are references that get resolved at runtime:
-
-```yaml
-env:
-  SECRET_KEY: $SECRET_KEY # Resolved from .env (local) or dashboard (production)
-  DB_URL: $DATABASE_URL # The reference name can differ from the key
-```
-
-The reference name after `$` is looked up in the `.env` file or dashboard. The key name (left side) is what your worker accesses via `env.vars`.
-
-### Accessing Variables
-
-All variables are available under `env.vars` in your worker:
-
-```typescript
-export default {
-	async fetch(request, env) {
-		// Hardcoded values
-		const appName = env.vars.APP_NAME;
-
-		// Resolved references
-		const secretKey = env.vars.SECRET_KEY;
-
-		return new Response(`${appName}: ${secretKey}`);
-	},
-} satisfies Ploy;
-```
+| Variable             | Description                                                             |
+| -------------------- | ----------------------------------------------------------------------- |
+| `PLOY_URL`           | The project's primary URL                                               |
+| `PLOY_SHA_URL`       | The immutable URL for this commit                                       |
+| `PLOY_BRANCH_URL`    | The URL for this branch                                                 |
+| `PLOY_LIVE_URL`      | The URL of the current production deployment                            |
+| `PLOY_BRANCH`        | The branch this deployment was built from                               |
+| `PLOY_COMMIT`        | The commit this deployment was built from                               |
+| `PLOY_DEPLOYMENT_ID` | This deployment's id (see [skew protection](/features/skew-protection)) |
 
 ## Full Example
 
@@ -172,8 +105,8 @@ export default {
 
 ```
 my-worker/
-├── .env              # Local secrets (gitignored)
-├── ploy.yaml         # Variable definitions
+├── .env              # Local values (gitignored)
+├── ploy.yaml         # Project configuration
 ├── env.d.ts          # Generated types
 ├── package.json
 ├── tsconfig.json
@@ -187,15 +120,12 @@ my-worker/
 kind: dynamic
 build: pnpm build
 out: dist
-env:
-  APP_NAME: my-app
-  SECRET_KEY: $SECRET_KEY
-  API_URL: $API_URL
 ```
 
 ### .env
 
 ```bash title=".env"
+APP_NAME=my-app
 SECRET_KEY=dev-secret-key-123
 API_URL=https://api.dev.example.com
 ```

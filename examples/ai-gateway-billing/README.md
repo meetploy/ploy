@@ -24,7 +24,7 @@ request  ──▶  worker.fetch
               ├─ "call provider": synthesize reply, compute tokens + cost
               └─ ctx.waitUntil(   INSERT INTO request_log ... )   ← only durable write, off response path
 
-BILLING_TICK cron ("*/5 * * * * *", every 5s)  ──▶  worker.scheduled
+BILLING_TICK cron ("*/10 * * * * *", every 10s)  ──▶  worker.scheduled
               1. claim:     UPDATE request_log SET processed_at=?
                             WHERE id IN (SELECT id ... WHERE processed_at IS NULL LIMIT 500)
                             RETURNING org, key, cost           ← atomic claim+read (single-writer SQLite)
@@ -35,14 +35,14 @@ BILLING_TICK cron ("*/5 * * * * *", every 5s)  ──▶  worker.scheduled
               4. refresh:   CACHE.set(key:<token>, freshBalance)
 ```
 
-Net effect: **N inference requests → N cheap appends + 1 org-row write per 5s
+Net effect: **N inference requests → N cheap appends + 1 org-row write per 10s
 tick**, instead of N contended balance writes.
 
 ## Why this works on Ploy today
 
-- **Second-granularity cron.** The `"*/5 * * * * *"` schedule in `ploy.yaml` is a
+- **Second-granularity cron.** The `"*/10 * * * * *"` schedule in `ploy.yaml` is a
   six-field cron (the leading field is seconds). Minute-granularity cron would
-  cap settlement latency at 60s; seconds granularity gives a tight 5s loop
+  cap settlement latency at 60s; seconds granularity gives a tight 10s loop
   without needing a durable timer or any bootstrap code.
 - **No interactive transactions needed.** SQLite has a single writer, so
   `UPDATE ... RETURNING` claims-and-reads a batch atomically — the role
@@ -72,7 +72,7 @@ curl -X POST http://localhost:PORT/v1/chat/completions \
   -H 'content-type: application/json' \
   -d '{"model":"demo-model","prompt":"hello world"}'
 
-# Watch pendingLogs rise instantly, credits_micro drop every ~5s
+# Watch pendingLogs rise instantly, credits_micro drop every ~10s
 curl http://localhost:PORT/usage
 ```
 

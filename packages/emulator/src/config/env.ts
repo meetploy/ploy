@@ -1,23 +1,11 @@
-import {
-	loadDotEnvSync,
-	resolveEnvVars as sharedResolveEnvVars,
-} from "@meetploy/tools/cli";
-
-import type { PloyConfig } from "./ploy-config.js";
+import { loadDotEnvSync } from "@meetploy/tools/cli";
 
 /**
- * Resolves env vars for the emulator.
- * Loads .env file from project directory, then resolves config env entries
- * against .env values and process.env.
+ * Loads the env vars exposed to the worker as `env.vars.*` during local
+ * development. Every entry of the project's `.env` file is exposed — env vars
+ * are never declared in `ploy.yaml`, mirroring production where every variable
+ * set in the project settings is injected.
  */
-export function resolveEnvVars(
-	projectDir: string,
-	config: PloyConfig,
-): Record<string, string> {
-	if (!config.env) {
-		return {};
-	}
-
-	const dotEnv = loadDotEnvSync(projectDir);
-	return sharedResolveEnvVars(config.env, dotEnv, process.env);
+export function loadEnvVars(projectDir: string): Record<string, string> {
+	return loadDotEnvSync(projectDir);
 }

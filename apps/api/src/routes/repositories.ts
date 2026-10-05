@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
+import { getGitHubInstallationForStatus } from "@/services/github-installation.js";
 import { scanRepositoryForPloyProjects } from "@/services/repo-scan.js";
 
 import {
@@ -10,6 +11,7 @@ import {
 	and,
 	desc,
 	getGitHubAppInstallationToken,
+	getGitHubConnectionStatus,
 	getGitHubToken,
 	tables,
 } from "@meetploy/db";
@@ -344,6 +346,11 @@ const getInstallationStatus = createRoute({
 								deleted: z.boolean(),
 							})
 							.nullable(),
+						accountStatus: z.enum([
+							"connected",
+							"not_connected",
+							"reconnect_required",
+						]),
 					}),
 				},
 			},
@@ -402,24 +409,14 @@ repositories.openapi(getInstallationStatus, async (c) => {
 			return c.json({ error: "Repository not found" }, 404);
 		}
 
-		let installation: typeof tables.githubInstallation.$inferSelect | undefined;
-		if (repository.githubInstallationId) {
-			const result = await db
-				.select()
-				.from(tables.githubInstallation)
-				.where(
-					and(
-						eq(tables.githubInstallation.id, repository.githubInstallationId),
-						eq(tables.githubInstallation.deleted, false),
-					),
-				)
-				.limit(1);
-			installation = result[0];
-		}
+		const installation =
+			(await getGitHubInstallationForStatus(repository)) ?? undefined;
 
-		const hasInstallation = !!repository.githubInstallationId && !!installation;
+		const hasInstallation = !!installation;
 		const installationActive =
 			hasInstallation && !installation?.suspendedAt && !installation?.deleted;
+
+		const accountStatus = await getGitHubConnectionStatus(repository.userId);
 
 		return c.json(
 			{
@@ -434,6 +431,7 @@ repositories.openapi(getInstallationStatus, async (c) => {
 							deleted: !!installation.deleted,
 						}
 					: null,
+				accountStatus,
 			},
 			200,
 		);

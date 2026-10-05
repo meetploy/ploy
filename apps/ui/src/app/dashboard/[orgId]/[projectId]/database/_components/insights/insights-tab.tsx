@@ -69,10 +69,16 @@ export function InsightsTab({
 						expensive queries by execution time, rows read/written, and call
 						frequency.
 					</p>
-					<Button variant="outline" asChild>
-						<Link href={`/dashboard/${orgId}/settings/billing`}>
-							Upgrade to Pro
-						</Link>
+					<Button
+						variant="outline"
+						render={
+							<Link
+								prefetch={true}
+								href={`/dashboard/${orgId}/settings/billing`}
+							/>
+						}
+					>
+						Upgrade to Pro
 					</Button>
 				</CardContent>
 			</Card>

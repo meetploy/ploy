@@ -231,6 +231,48 @@ const response = await client.chat.completions.create({
 });
 ```
 
+## Vercel AI SDK
+
+Next.js projects with `ai: true` get Ploy registered as the [AI SDK](https://ai-sdk.dev)'s
+default provider, so a bare model id resolves through Ploy instead of the Vercel
+AI Gateway:
+
+```typescript title="app/api/chat/route.ts"
+import { convertToModelMessages, streamText } from "ai";
+
+export async function POST(req: Request) {
+	const { messages } = await req.json();
+
+	const result = streamText({
+		model: "anthropic/claude-sonnet-5",
+		messages: await convertToModelMessages(messages),
+	});
+
+	return result.toUIMessageStreamResponse();
+}
+```
+
+No provider setup, no `AI_GATEWAY_API_KEY`, and no code change when moving an
+existing AI Gateway app onto Ploy — model ids keep the same `provider/model`
+format. Ploy wires this up during the build (and during `ploy dev`) by
+generating two files next to your `app` directory:
+
+- `ploy-ai-provider.js` — registers `globalThis.AI_SDK_DEFAULT_PROVIDER`
+- `instrumentation.js` — imports it through the Next.js instrumentation hook
+
+If you already have an `instrumentation` file, Ploy adds the import to it and
+leaves the rest alone. Both files are regenerated on every build, so you can
+commit them or add them to `.gitignore`.
+
+This needs `ai` v5 or later in your project. To opt out, set
+`globalThis.AI_SDK_DEFAULT_PROVIDER` yourself or pass a model instance instead
+of a string — Ploy never overwrites a provider that is already registered.
+
+<Callout type="info">
+	Set `PLOY_AI_GATEWAY_URL` to point the AI SDK at a specific gateway URL. By
+	default it is derived from `PLOY_AI_URL`.
+</Callout>
+
 ## Streaming
 
 `env.AI.run()` also supports streaming:

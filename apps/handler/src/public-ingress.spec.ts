@@ -1,0 +1,44 @@
+import { describe, expect, it, vi } from "vitest";
+
+import publicIngress from "./public-ingress.js";
+
+describe("public ingress", () => {
+	it("strips reserved platform headers before core", async () => {
+		const core = {
+			fetch: vi.fn(async (request: Request) => {
+				expect(request.headers.get("X-Ploy-Host")).toBeNull();
+				expect(request.headers.get("X-Ploy-Queue-Message")).toBeNull();
+				expect(request.headers.get("X-Ploy-Workflow-Execute")).toBeNull();
+				expect(request.headers.get("X-Ploy-Timer-Fire")).toBeNull();
+				expect(request.headers.get("X-Ploy-Cron-Trigger")).toBeNull();
+				expect(request.headers.get("X-Ploy-Asset-Fetch")).toBeNull();
+				expect(request.headers.get("X-Ploy-Project-Id")).toBeNull();
+				expect(request.headers.get("X-Ploy-Deployment-Id")).toBeNull();
+				expect(request.headers.get("X-Ploy-Runtime-Host")).toBeNull();
+				expect(request.headers.get("X-Ploy-Trusted-Internal")).toBeNull();
+				expect(request.headers.get("X-Ploy-New-Private")).toBeNull();
+				return new Response("ok");
+			}),
+		};
+		const request = new Request("https://example.com", {
+			headers: {
+				"X-Ploy-Host": "forged.example",
+				"X-Ploy-Queue-Message": "message-id",
+				"X-Ploy-Workflow-Execute": "execution-id",
+				"X-Ploy-Timer-Fire": "true",
+				"X-Ploy-Cron-Trigger": "true",
+				"X-Ploy-Asset-Fetch": "deployment-id",
+				"X-Ploy-Project-Id": "project-id",
+				"X-Ploy-Deployment-Id": "deployment-id",
+				"X-Ploy-Runtime-Host": "forged.example",
+				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-New-Private": "forged",
+			},
+		});
+
+		const response = await publicIngress.fetch(request, { core });
+
+		expect(response.status).toBe(200);
+		expect(core.fetch).toHaveBeenCalledTimes(1);
+	});
+});

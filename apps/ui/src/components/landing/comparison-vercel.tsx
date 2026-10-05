@@ -13,13 +13,13 @@ const comparisonData = [
 			{
 				title: "Self-hosting option",
 				description: "Deploy on your own infrastructure",
-				ploy: "Full control with Cloudflare Workers",
+				ploy: "Run the full platform yourself",
 				vercel: false,
 			},
 			{
 				title: "Open source",
 				description: "Full access to source code",
-				ploy: "MIT License",
+				ploy: "AGPLv3",
 				vercel: false,
 			},
 			{
@@ -31,7 +31,7 @@ const comparisonData = [
 			{
 				title: "Edge runtime",
 				description: "Run on the edge for low latency",
-				ploy: "Cloudflare Workers",
+				ploy: "Isolate-based edge runtime",
 				vercel: "Vercel Edge Runtime",
 			},
 			{
@@ -199,14 +199,14 @@ export function ComparisonVercel() {
 						<div className="flex items-start gap-2">
 							<Check className="h-4 w-4 text-green-600 dark:text-green-400 mt-0.5 flex-shrink-0" />
 							<span className="text-foreground">
-								<strong>Cloudflare Workers-based</strong> for global edge
-								performance
+								<strong>Durable workflows</strong> that retry failed steps and
+								resume
 							</span>
 						</div>
 						<div className="flex items-start gap-2">
 							<Check className="h-4 w-4 text-green-600 dark:text-green-400 mt-0.5 flex-shrink-0" />
 							<span className="text-foreground">
-								<strong>Fully open source</strong> with MIT license
+								<strong>Fully open source</strong> under AGPLv3
 							</span>
 						</div>
 						<div className="flex items-start gap-2">
@@ -227,16 +227,20 @@ export function ComparisonVercel() {
 
 				<div className="text-center mt-8">
 					<div className="flex flex-col sm:flex-row gap-4 justify-center">
-						<Button size="lg" className="bg-primary hover:bg-primary/90">
-							<AuthLink href="/signup">Start Free with Ploy</AuthLink>
+						<Button size="lg" render={<AuthLink href="/signup" />}>
+							Deploy your first agent
 						</Button>
-						<Button size="lg" variant="outline">
-							<Link href="/#pricing">View Pricing Details</Link>
+						<Button
+							size="lg"
+							variant="outline"
+							render={<Link prefetch={true} href="/#pricing" />}
+						>
+							View pricing details
 						</Button>
 					</div>
 					<p className="text-sm text-muted-foreground mt-3">
 						No credit card required • Self-host option available • Open source
-						MIT license
+						under AGPLv3
 					</p>
 				</div>
 			</div>

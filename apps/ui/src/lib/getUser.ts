@@ -1,36 +1,16 @@
-import { cookies } from "next/headers";
-
 import PostHogClient from "@/app/posthog";
-import { getConfig } from "@/lib/config-server";
+import { fetchServerData } from "@/lib/server-api";
 
 import type { User } from "@/lib/types";
 
 export async function getUser(): Promise<User | null> {
 	const posthog = PostHogClient();
-	const config = getConfig();
-	const cookieStore = await cookies();
+	const response = await fetchServerData<{ user: User }>("GET", "/user/me");
 
-	const key = "better-auth.session_token";
-	// Get session cookie for authentication
-	const sessionCookie = cookieStore.get(key);
-	const secureSessionCookie = cookieStore.get(`__Secure-${key}`);
-
-	const data = await fetch(`${config.apiBackendUrl}/user/me`, {
-		method: "GET",
-		headers: {
-			Cookie: secureSessionCookie
-				? `__Secure-${key}=${secureSessionCookie.value}`
-				: sessionCookie
-					? `${key}=${sessionCookie.value}`
-					: "",
-		},
-	});
-
-	if (!data.ok) {
+	if (!response) {
 		return null;
 	}
 
-	const response = await data.json();
 	const user = response.user;
 
 	if (posthog) {

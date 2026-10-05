@@ -26,6 +26,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { GitHubReconnectActions } from "@/components/github/github-reconnect";
 import {
 	LogsViewer,
 	httpStatusField,
@@ -38,6 +39,7 @@ import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
 
+import { isGitHubAuthError } from "@meetploy/shared";
 import { Button, Card, GlassContainer, Tag, Time } from "@meetploy/storybook";
 
 type TimeRange = "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
@@ -164,6 +166,45 @@ function LogSection({
 			</button>
 
 			{isExpanded && children && <div className="px-4 pb-3">{children}</div>}
+		</div>
+	);
+}
+
+function CommitMessage({ message }: { message: string }) {
+	const [isExpanded, setIsExpanded] = useState(false);
+
+	const [title, ...rest] = message.split("\n");
+	const body = rest.join("\n").trim();
+
+	return (
+		<div>
+			<div className="flex items-start gap-2">
+				<div className="text-sm dark:text-white text-gray-900 font-medium">
+					{title}
+				</div>
+				{body && (
+					<button
+						type="button"
+						onClick={() => {
+							setIsExpanded(!isExpanded);
+						}}
+						aria-expanded={isExpanded}
+						className="shrink-0 text-muted-foreground hover:text-foreground transition-colors"
+						title={isExpanded ? "Hide details" : "Show details"}
+					>
+						{isExpanded ? (
+							<ChevronDown className="w-4 h-4" />
+						) : (
+							<ChevronRight className="w-4 h-4" />
+						)}
+					</button>
+				)}
+			</div>
+			{body && isExpanded && (
+				<div className="mt-2 text-sm text-muted-foreground whitespace-pre-wrap break-words">
+					{body}
+				</div>
+			)}
 		</div>
 	);
 }
@@ -394,11 +435,18 @@ export default function DeploymentDetailPage() {
 	if (isLoading) {
 		return (
 			<div className="space-y-8 py-8">
-				<Button asChild variant="ghost" size="sm">
-					<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-						<ArrowLeft className="mr-2 h-4 w-4" />
-						Back to Deployments
-					</Link>
+				<Button
+					variant="ghost"
+					size="sm"
+					render={
+						<Link
+							prefetch={true}
+							href={`/dashboard/${orgId}/${projectId}/deployments`}
+						/>
+					}
+				>
+					<ArrowLeft className="mr-2 h-4 w-4" />
+					Back to Deployments
 				</Button>
 				<div className="text-sm text-muted-foreground">Loading...</div>
 			</div>
@@ -408,11 +456,18 @@ export default function DeploymentDetailPage() {
 	if (!data) {
 		return (
 			<div className="space-y-8 py-8">
-				<Button asChild variant="ghost" size="sm">
-					<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-						<ArrowLeft className="mr-2 h-4 w-4" />
-						Back to Deployments
-					</Link>
+				<Button
+					variant="ghost"
+					size="sm"
+					render={
+						<Link
+							prefetch={true}
+							href={`/dashboard/${orgId}/${projectId}/deployments`}
+						/>
+					}
+				>
+					<ArrowLeft className="mr-2 h-4 w-4" />
+					Back to Deployments
 				</Button>
 				<div className="text-sm text-red-600 dark:text-red-400">
 					Failed to load deployment details. Please try again later.
@@ -523,11 +578,19 @@ export default function DeploymentDetailPage() {
 			{/* Header */}
 			<header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
 				<div className="space-y-2">
-					<Button asChild variant="ghost" size="sm" className="mb-2">
-						<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-							<ArrowLeft className="mr-2 h-4 w-4" />
-							Back to Deployments
-						</Link>
+					<Button
+						variant="ghost"
+						size="sm"
+						className="mb-2"
+						render={
+							<Link
+								prefetch={true}
+								href={`/dashboard/${orgId}/${projectId}/deployments`}
+							/>
+						}
+					>
+						<ArrowLeft className="mr-2 h-4 w-4" />
+						Back to Deployments
 					</Button>
 					{deployment.repository && (
 						<div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -634,9 +697,7 @@ export default function DeploymentDetailPage() {
 											<div className="text-xs text-muted-foreground mb-2">
 												Message
 											</div>
-											<div className="text-sm dark:text-white text-gray-900 font-medium">
-												{deployment.commitMessage}
-											</div>
+											<CommitMessage message={deployment.commitMessage} />
 										</div>
 									)}
 
@@ -749,10 +810,13 @@ export default function DeploymentDetailPage() {
 							Error Details
 						</h3>
 						<Card className="border-red-500/50 dark:bg-red-950/20 bg-red-50/50">
-							<div className="p-4">
+							<div className="p-4 space-y-3">
 								<pre className="text-sm text-red-900 dark:text-red-100 font-mono whitespace-pre-wrap overflow-auto max-h-96">
 									{deployment.errorMessage}
 								</pre>
+								{isGitHubAuthError(deployment.errorMessage) && (
+									<GitHubReconnectActions />
+								)}
 							</div>
 						</Card>
 					</div>

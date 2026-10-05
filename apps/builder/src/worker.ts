@@ -1,5 +1,6 @@
 import { closeRedisClient } from "@meetploy/cache";
 import { closeDatabase, db, DeploymentStatus, eq, tables } from "@meetploy/db";
+import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { checkCancelledDeployments } from "./services/cancel-manager.js";
@@ -67,23 +68,23 @@ async function cancelRunningBuilds(): Promise<void> {
 				})
 				.where(eq(tables.deployment.id, deployment.deploymentId));
 
-			if (deployment.branchLockKey) {
+			if (deployment.buildLockKey && deployment.buildLockOwner) {
 				try {
-					await releaseLock(deployment.branchLockKey);
-					logger.info("Released branch lock for cancelled deployment", {
+					await releaseLock(deployment.buildLockKey, deployment.buildLockOwner);
+					logger.info("Released build lock for cancelled deployment", {
 						deploymentId: deployment.deploymentId,
-						branchLockKey: deployment.branchLockKey,
+						buildLockKey: deployment.buildLockKey,
 					});
 				} catch (error) {
 					logger.error(
-						"Failed to release branch lock for cancelled deployment",
+						"Failed to release build lock for cancelled deployment",
 						error instanceof Error ? error : new Error(String(error)),
 					);
 				}
 			}
 
 			try {
-				await releaseLock(deployment.lockKey);
+				await releaseLock(deployment.lockKey, deployment.lockOwner);
 				logger.info("Released deployment lock for cancelled deployment", {
 					deploymentId: deployment.deploymentId,
 					lockKey: deployment.lockKey,
@@ -121,7 +122,10 @@ export async function startWorker() {
 	});
 
 	try {
-		await checkDeploymentTimeouts();
+		await runBackgroundTask(
+			{ serviceName: "ploy-builder", action: "check-deployment-timeouts" },
+			checkDeploymentTimeouts,
+		);
 		logger.info("Initial timeout check completed successfully");
 	} catch (error) {
 		logger.error(
@@ -131,7 +135,10 @@ export async function startWorker() {
 	}
 
 	timeoutCheckIntervalId = setInterval(() => {
-		checkDeploymentTimeouts().catch((error) => {
+		runBackgroundTask(
+			{ serviceName: "ploy-builder", action: "check-deployment-timeouts" },
+			checkDeploymentTimeouts,
+		).catch((error) => {
 			logger.error(
 				"Error in timeout checker",
 				error instanceof Error ? error : new Error(String(error)),
@@ -145,13 +152,22 @@ export async function startWorker() {
 
 	while (!shouldStop) {
 		try {
-			await processPendingDeployments(deploymentSemaphore);
+			await runBackgroundTask(
+				{ serviceName: "ploy-builder", action: "process-deployments" },
+				() => processPendingDeployments(deploymentSemaphore),
+			);
 
 			// Stop any in-progress builds that were canceled via the API.
-			await checkCancelledDeployments();
+			await runBackgroundTask(
+				{ serviceName: "ploy-builder", action: "check-cancellations" },
+				checkCancelledDeployments,
+			);
 
 			// Remove storage files and rows of soft-deleted projects.
-			await cleanupDeletedProjects();
+			await runBackgroundTask(
+				{ serviceName: "ploy-builder", action: "cleanup-projects" },
+				cleanupDeletedProjects,
+			);
 
 			if (!shouldStop) {
 				await new Promise((resolve) => {

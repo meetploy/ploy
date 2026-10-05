@@ -42,18 +42,26 @@ export interface TimerBinding {
 export interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
-	jwtSecret: string;
 }
 
 export interface SandboxBinding {
 	bindingName: string;
 }
 
+export interface RedirectInstruction {
+	/** Absolute http(s) base URL; the request path and query are appended. */
+	url: string;
+	statusCode: number;
+}
+
 export interface ResolvedDeployment {
 	projectId: string;
-	deploymentId: string;
-	projectKind: "static" | "dynamic";
+	// Absent when the host redirects instead of serving a deployment.
+	deploymentId?: string;
+	projectKind?: "static" | "dynamic";
 	organizationId: string;
+	building?: { buildUrl: string };
+	redirect?: RedirectInstruction;
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
@@ -124,13 +132,15 @@ export async function resolveDeployment(
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
 	pin?: string,
+	trustedScope?: { projectId: string; deploymentId: string },
 ): Promise<ResolvedDeployment | null> {
 	// Send the full hostname to support both platform domains and custom domains.
-	// When a skew-protection pin is present, forward it so the resolver routes to
-	// that exact deployment (validated) instead of the latest.
-	const internalUrl =
-		`http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}` +
-		(pin ? `&pin=${encodeURIComponent(pin)}` : "");
+	// Trusted asynchronous deliveries resolve directly from their persisted
+	// project/deployment scope. Browser pins still use the host-constrained,
+	// age-limited skew-protection path.
+	const internalUrl = trustedScope
+		? `http://internal/deployment-resolver/runtime/${encodeURIComponent(trustedScope.projectId)}/${encodeURIComponent(trustedScope.deploymentId)}?host=${encodeURIComponent(hostname)}`
+		: `http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}${pin ? `&pin=${encodeURIComponent(pin)}` : ""}`;
 	let resolveResponse: Response;
 	try {
 		resolveResponse = await ployInternalService.fetch(internalUrl, {

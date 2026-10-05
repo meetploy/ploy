@@ -6,6 +6,8 @@ import { notFound } from "next/navigation";
 
 import Footer from "@/components/landing/footer";
 import { HeroRSC } from "@/components/landing/hero-rsc";
+import { TrackEvent } from "@/components/shared/track-event";
+import { canonical } from "@/lib/seo";
 import { getMarkdownOptions } from "@/lib/utils/markdown";
 
 import type { Changelog } from "content-collections";
@@ -30,6 +32,7 @@ export default async function ChangelogEntryPage({
 
 	return (
 		<>
+			<TrackEvent event="changelog_entry_viewed" properties={{ slug }} />
 			<HeroRSC navbarOnly />
 
 			<div className="min-h-screen bg-white text-black dark:bg-black dark:text-white pt-30">
@@ -37,6 +40,7 @@ export default async function ChangelogEntryPage({
 					<div className="max-w-4xl mx-auto">
 						<div className="mb-8">
 							<Link
+								prefetch={true}
 								href="/changelog"
 								className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground"
 							>
@@ -110,8 +114,9 @@ export async function generateMetadata({
 	}
 
 	return {
-		title: `${entry.title} - Changelog - Ploy`,
+		title: `${entry.title} — Changelog | Ploy`,
 		description: entry.summary ?? "Ploy changelog entry",
+		alternates: { canonical: canonical(`/changelog/${slug}`) },
 		openGraph: {
 			title: `${entry.title} - Changelog - Ploy`,
 			description: entry.summary ?? "Ploy changelog entry",

@@ -196,6 +196,24 @@ export async function getSWRCache<T>(
 	return await getOrCreateInflight(key, factory, maxAgeSeconds);
 }
 
+/**
+ * Drop a SWR entry so the next read re-runs the factory.
+ *
+ * Removes the shared Redis entry and this process's local mirror. Other
+ * processes that already hold a local mirror keep serving it until it falls out
+ * of their fresh+stale window, so this shortens propagation rather than making
+ * it instant.
+ */
+export async function invalidateSWRCache(key: string): Promise<void> {
+	localSWRCache.delete(key);
+
+	try {
+		await redisClient.del(key);
+	} catch (error) {
+		logger.warn("Error invalidating SWR cache", { key, error });
+	}
+}
+
 async function setSWRCache(
 	key: string,
 	data: unknown,

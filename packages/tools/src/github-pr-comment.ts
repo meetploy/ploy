@@ -1,22 +1,7 @@
-import { db, eq, sql, tables } from "@meetploy/db";
+import { db, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { Octokit } from "@octokit/rest";
-
-function generateLockId(
-	repositoryId: string,
-	prNumber: number,
-	branch: string,
-): number {
-	const str = `${repositoryId}-${String(prNumber)}-${branch}`;
-	let hash = 0;
-	for (let i = 0; i < str.length; i++) {
-		const char = str.charCodeAt(i);
-		hash = (hash << 5) - hash + char;
-		hash = hash & hash;
-	}
-	return Math.abs(hash);
-}
 
 export type PrCommentState = "pending" | "success" | "failure";
 
@@ -150,152 +135,6 @@ export function formatConsolidatedPrCommentBody(
 	return body;
 }
 
-export async function updatePrComment(
-	octokit: Octokit,
-	owner: string,
-	repo: string,
-	deploymentId: string,
-	state: PrCommentState,
-	branchPreviewUrl: string,
-	shaPreviewUrl: string,
-	deploymentPageUrl?: string,
-): Promise<void> {
-	try {
-		const prComment = await db.query.githubPrComment.findFirst({
-			where: {
-				deploymentId: { eq: deploymentId },
-			},
-		});
-
-		if (!prComment) {
-			logger.debug("No PR comment found for deployment", { deploymentId });
-			return;
-		}
-
-		const body = formatPrCommentBody(
-			state,
-			branchPreviewUrl,
-			shaPreviewUrl,
-			deploymentPageUrl,
-		);
-
-		await octokit.rest.issues.updateComment({
-			owner,
-			repo,
-			comment_id: prComment.commentId,
-			body,
-		});
-
-		logger.info("Updated PR comment", {
-			owner,
-			repo,
-			deploymentId,
-			commentId: prComment.commentId,
-			state,
-		});
-	} catch (error) {
-		logger.error(
-			"Failed to update PR comment",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-	}
-}
-
-export async function createOrUpdatePrComment(
-	octokit: Octokit,
-	owner: string,
-	repo: string,
-	prNumber: number,
-	repositoryId: string,
-	deploymentId: string,
-	branch: string,
-	commitSha: string,
-	state: PrCommentState,
-	branchPreviewUrl: string,
-	shaPreviewUrl: string,
-	deploymentPageUrl?: string,
-): Promise<void> {
-	const lockId = generateLockId(repositoryId, prNumber, branch);
-
-	try {
-		await db.execute(sql`SELECT pg_advisory_lock(${lockId})`);
-
-		try {
-			const body = formatPrCommentBody(
-				state,
-				branchPreviewUrl,
-				shaPreviewUrl,
-				deploymentPageUrl,
-			);
-
-			const existingComment = await db.query.githubPrComment.findFirst({
-				where: {
-					repositoryId: { eq: repositoryId },
-					prNumber: { eq: prNumber },
-					branch: { eq: branch },
-				},
-			});
-
-			if (existingComment) {
-				await octokit.rest.issues.updateComment({
-					owner,
-					repo,
-					comment_id: existingComment.commentId,
-					body,
-				});
-
-				await db
-					.update(tables.githubPrComment)
-					.set({
-						deploymentId,
-						commitSha,
-						updatedAt: new Date(),
-					})
-					.where(eq(tables.githubPrComment.id, existingComment.id));
-
-				logger.info("Updated PR comment", {
-					owner,
-					repo,
-					prNumber,
-					commentId: existingComment.commentId,
-					state,
-				});
-			} else {
-				const { data: comment } = await octokit.rest.issues.createComment({
-					owner,
-					repo,
-					issue_number: prNumber,
-					body,
-				});
-
-				await db.insert(tables.githubPrComment).values({
-					deploymentId,
-					repositoryId,
-					prNumber,
-					commentId: comment.id,
-					branch,
-					commitSha,
-				});
-
-				logger.info("Created PR comment", {
-					owner,
-					repo,
-					prNumber,
-					commentId: comment.id,
-					state,
-				});
-			}
-		} finally {
-			await db.execute(sql`SELECT pg_advisory_unlock(${lockId})`);
-		}
-	} catch (error) {
-		logger.error(
-			"Failed to create/update PR comment",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-	}
-}
-
 export async function createOrUpdateConsolidatedPrComment(
 	octokit: Octokit,
 	owner: string,
@@ -306,25 +145,98 @@ export async function createOrUpdateConsolidatedPrComment(
 	commitSha: string,
 	projects: ProjectDeploymentInfo[],
 ): Promise<void> {
-	const lockId = generateLockId(repositoryId, prNumber, branch);
-
 	try {
-		await db.execute(sql`SELECT pg_advisory_lock(${lockId})`);
+		const body = formatConsolidatedPrCommentBody(projects);
 
-		try {
-			const body = formatConsolidatedPrCommentBody(projects);
+		if (!body) {
+			logger.warn("No body generated for PR comment", {
+				repositoryId,
+				prNumber,
+				branch,
+				projectCount: projects.length,
+			});
+			return;
+		}
 
-			if (!body) {
-				logger.warn("No body generated for PR comment", {
-					repositoryId,
-					prNumber,
-					branch,
-					projectCount: projects.length,
-				});
-				return;
-			}
+		const existingComment = await db.query.githubPrComment.findFirst({
+			where: {
+				repositoryId: { eq: repositoryId },
+				prNumber: { eq: prNumber },
+				branch: { eq: branch },
+			},
+		});
 
-			const existingComment = await db.query.githubPrComment.findFirst({
+		if (existingComment) {
+			await octokit.rest.issues.updateComment({
+				owner,
+				repo,
+				comment_id: existingComment.commentId,
+				body,
+			});
+
+			// Update with the first deployment ID (maintaining DB constraint)
+			await db
+				.update(tables.githubPrComment)
+				.set({
+					deploymentId: projects[0].deploymentId,
+					commitSha,
+					updatedAt: new Date(),
+				})
+				.where(eq(tables.githubPrComment.id, existingComment.id));
+
+			logger.info("Updated consolidated PR comment", {
+				owner,
+				repo,
+				prNumber,
+				commentId: existingComment.commentId,
+				projectCount: projects.length,
+			});
+			return;
+		}
+
+		const { data: comment } = await octokit.rest.issues.createComment({
+			owner,
+			repo,
+			issue_number: prNumber,
+			body,
+		});
+
+		// Concurrent deployments on the same PR branch race here. The unique
+		// constraint on (repository_id, pr_number, branch) decides the winner;
+		// whoever loses falls back to updating the surviving comment rather than
+		// leaving a second one behind. This replaces a session-level advisory lock
+		// that was taken on a pooled connection — its unlock frequently ran on a
+		// different connection and silently failed, and it was held across the
+		// GitHub API calls above.
+		const [inserted] = await db
+			.insert(tables.githubPrComment)
+			.values({
+				deploymentId: projects[0].deploymentId,
+				repositoryId,
+				prNumber,
+				commentId: comment.id,
+				branch,
+				commitSha,
+			})
+			.onConflictDoNothing({
+				target: [
+					tables.githubPrComment.repositoryId,
+					tables.githubPrComment.prNumber,
+					tables.githubPrComment.branch,
+				],
+			})
+			.returning({ id: tables.githubPrComment.id });
+
+		if (!inserted) {
+			// Another deployment won the race and its comment is the canonical one;
+			// fold this content into it and drop the comment just created.
+			await octokit.rest.issues.deleteComment({
+				owner,
+				repo,
+				comment_id: comment.id,
+			});
+
+			const winner = await db.query.githubPrComment.findFirst({
 				where: {
 					repositoryId: { eq: repositoryId },
 					prNumber: { eq: prNumber },
@@ -332,60 +244,25 @@ export async function createOrUpdateConsolidatedPrComment(
 				},
 			});
 
-			if (existingComment) {
+			if (winner) {
 				await octokit.rest.issues.updateComment({
 					owner,
 					repo,
-					comment_id: existingComment.commentId,
+					comment_id: winner.commentId,
 					body,
-				});
-
-				// Update with the first deployment ID (maintaining DB constraint)
-				await db
-					.update(tables.githubPrComment)
-					.set({
-						deploymentId: projects[0].deploymentId,
-						commitSha,
-						updatedAt: new Date(),
-					})
-					.where(eq(tables.githubPrComment.id, existingComment.id));
-
-				logger.info("Updated consolidated PR comment", {
-					owner,
-					repo,
-					prNumber,
-					commentId: existingComment.commentId,
-					projectCount: projects.length,
-				});
-			} else {
-				const { data: comment } = await octokit.rest.issues.createComment({
-					owner,
-					repo,
-					issue_number: prNumber,
-					body,
-				});
-
-				// Store with the first deployment ID (maintaining DB constraint)
-				await db.insert(tables.githubPrComment).values({
-					deploymentId: projects[0].deploymentId,
-					repositoryId,
-					prNumber,
-					commentId: comment.id,
-					branch,
-					commitSha,
-				});
-
-				logger.info("Created consolidated PR comment", {
-					owner,
-					repo,
-					prNumber,
-					commentId: comment.id,
-					projectCount: projects.length,
 				});
 			}
-		} finally {
-			await db.execute(sql`SELECT pg_advisory_unlock(${lockId})`);
+
+			return;
 		}
+
+		logger.info("Created consolidated PR comment", {
+			owner,
+			repo,
+			prNumber,
+			commentId: comment.id,
+			projectCount: projects.length,
+		});
 	} catch (error) {
 		logger.error(
 			"Failed to create/update consolidated PR comment",

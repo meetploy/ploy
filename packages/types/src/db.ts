@@ -10,9 +10,15 @@ export interface DBResultMeta {
 	duration: number;
 	rows_read: number;
 	rows_written: number;
-	changes?: number;
-	last_row_id?: number | bigint;
-	changed_db?: boolean;
+	/**
+	 * Rows affected by the statement. Always present, and always equal to
+	 * `rows_written` on Ploy. Prefer it over `rows_written` for portability:
+	 * on Cloudflare D1 `rows_written` is a billing metric that also counts
+	 * index writes, so it can exceed the affected-row count.
+	 */
+	changes: number;
+	last_row_id: number | bigint;
+	changed_db: boolean;
 	size_after?: number;
 	served_by?: string;
 }

@@ -18,6 +18,11 @@
 	"tasks": {
 		"build": {
 			"dependsOn": ["^build"],
+			"env": [
+				"NEXT_DEPLOYMENT_ID",
+				"PLOY_DEPLOYMENT_ID",
+				"PLOY_SKEW_PROTECTION"
+			],
 			"outputs": [
 				"dist/**",
 				".next/**",

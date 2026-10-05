@@ -10,8 +10,17 @@ import { join } from "node:path";
 
 import { Command } from "commander";
 
+import {
+	ensureAgentRulesForProjects,
+	getChangedAgentFiles,
+} from "@/generate-agent-files.js";
 import { parseIntStrict } from "@/lib/cli.js";
+import { setupNextJsAi } from "@/lib/next-ai.js";
 import { spawnNextDev } from "@/lib/next-dev.js";
+import {
+	ployHandlerRouteHint,
+	waitForPloyHandler,
+} from "@/lib/ploy-handler.js";
 import {
 	isCloudflareViteProject,
 	startCloudflareViteDev as startCloudflareViteDevHelper,
@@ -112,12 +121,26 @@ async function startNextJsDev(options: {
 	const nextPort = options.port ?? 3000;
 	const dashboardPort = options.dashboardPort ?? nextPort + 1000;
 
+	// Cron triggers are delivered to the Next.js dev server's Ploy handler
+	// route, which dispatches them to the project's `scheduled` handler —
+	// the local counterpart of the deployed handlers module.
+	const cronWorkerUrl = `http://localhost:${String(nextPort)}/ploy-handler`;
+
+	// Resolved before the dashboard starts: an unauthenticated CLI or an
+	// unresolvable project fails here, and failing before anything is listening
+	// keeps the process from hanging on an orphaned mock server.
+	const aiEnv = await setupNextJsAi({
+		projectDir,
+		configPath: options.config,
+	});
+
 	// Start the dashboard/mock server
 	const { startDevDashboard } = await import("@meetploy/emulator");
 	const dashboard = await startDevDashboard({
 		configPath: options.config,
 		port: dashboardPort,
 		verbose: options.verbose,
+		cronWorkerUrl,
 	});
 
 	console.log(
@@ -131,7 +154,25 @@ async function startNextJsDev(options: {
 		port: nextPort,
 		host: options.host,
 		dashboardUrl: `http://localhost:${dashboard.port}`,
+		env: aiEnv,
 	});
+
+	// Hold the first tick until the dev server answers, so a schedule that is
+	// due right away isn't recorded as a failed execution against a port
+	// nothing is listening on yet.
+	if (dashboard.hasCrons) {
+		void waitForPloyHandler(cronWorkerUrl).then((status) => {
+			if (status === "ready") {
+				dashboard.startCrons();
+				return;
+			}
+			console.warn(
+				status === "missing"
+					? `  ${ployHandlerRouteHint()}`
+					: "  Next.js dev server did not become reachable; cron triggers are not running",
+			);
+		});
+	}
 
 	// Handle process lifecycle
 	const cleanup = async () => {
@@ -290,14 +331,30 @@ export async function devCommand(options: DevCommandOptions): Promise<void> {
 	// when CLI flags aren't supplied. Applies to all dev modes
 	// (nextjs, cloudflare-vite, worker).
 	const { readPloyConfig } = await import("@meetploy/tools/cli");
-	let perProjectDev: { port?: number; host?: string } | undefined;
+	let perProjectConfig:
+		| { agentRules?: boolean; dev?: { port?: number; host?: string } }
+		| undefined;
 	try {
-		const cfg = await readPloyConfig(projectDir, options.config);
-		perProjectDev = cfg?.dev;
+		perProjectConfig =
+			(await readPloyConfig(projectDir, options.config)) ?? undefined;
 	} catch {
 		// readPloyConfig already logs/handles errors at call sites; the
 		// emulator will surface a real error itself.
 	}
+
+	const [agentFiles] = await ensureAgentRulesForProjects([
+		{ projectDir, enabled: perProjectConfig?.agentRules },
+	]);
+	if (agentFiles) {
+		const generated = getChangedAgentFiles(agentFiles);
+		if (generated.length > 0) {
+			console.log(
+				`Generated ${generated.join(" and ")} for AI agents. Set \`agentRules: false\` in ploy.yaml to disable.`,
+			);
+		}
+	}
+
+	const perProjectDev = perProjectConfig?.dev;
 
 	// Check if this is a Next.js project
 	const isNextJs = await isNextJsProject(projectDir, options.config);

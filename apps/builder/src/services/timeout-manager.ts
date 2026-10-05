@@ -3,18 +3,113 @@ import {
 	db,
 	DeploymentStatus,
 	eq,
+	getGitHubAppInstallationToken,
+	getGitHubToken,
 	inArray,
 	lt,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-import { releaseLock } from "./lock-manager.js";
+import { DEPLOYMENT_TIMEOUT_MINUTES } from "./deployment-timeout.js";
+import {
+	createOctokit,
+	getDeploymentEnvironmentUrl,
+	updateAggregatedCommitStatus,
+	updateConsolidatedPrCommentForCommit,
+	updateGitHubDeploymentStatus,
+} from "./github-status.js";
+import {
+	forceReleaseLock,
+	getProjectBuildLockKey,
+	releaseLock,
+	runningDeployments,
+} from "./lock-manager.js";
 
-// Deployment timeout configuration (in minutes)
-const DEPLOYMENT_TIMEOUT_MINUTES =
-	process.env.NODE_ENV === "production" ? 10 : 2;
+import type { Deployment } from "@meetploy/db";
+
 const PENDING_DEPLOYMENT_TIMEOUT_HOURS = 24;
+
+// A timed out deployment never reaches the deployment processor's failure
+// handler, so without this the commit status stays stuck on "pending" and the
+// PR comment keeps claiming the build is still running.
+async function reportTimeoutToGitHub(deployment: Deployment): Promise<void> {
+	try {
+		const [project] = await db
+			.select()
+			.from(tables.project)
+			.where(eq(tables.project.id, deployment.projectId))
+			.limit(1);
+
+		if (!project?.repositoryId) {
+			return;
+		}
+
+		const [repository] = await db
+			.select()
+			.from(tables.repository)
+			.where(eq(tables.repository.id, project.repositoryId))
+			.limit(1);
+
+		if (!repository) {
+			return;
+		}
+
+		const token = await getGitHubToken(repository.userId);
+		if (!token) {
+			logger.warn("No GitHub token to report timed out deployment", {
+				deploymentId: deployment.id,
+				repositoryId: repository.id,
+			});
+			return;
+		}
+
+		const octokit = createOctokit(token);
+		const [owner, repo] = repository.fullName.split("/");
+
+		await updateAggregatedCommitStatus(
+			octokit,
+			owner,
+			repo,
+			repository.id,
+			deployment.commitSha,
+			deployment.branch,
+		);
+
+		if (deployment.githubDeploymentId) {
+			const environmentUrl = await getDeploymentEnvironmentUrl(
+				project.id,
+				deployment.commitSha,
+				deployment.branch,
+				repository.defaultBranch,
+				project.deploymentUrl,
+			);
+
+			await updateGitHubDeploymentStatus(
+				octokit,
+				owner,
+				repo,
+				deployment.githubDeploymentId,
+				"failure",
+				environmentUrl,
+				"Deployment timed out",
+			);
+		}
+
+		const appToken = await getGitHubAppInstallationToken(project.repositoryId);
+		await updateConsolidatedPrCommentForCommit(
+			appToken ? createOctokit(appToken) : octokit,
+			project.repositoryId,
+			deployment.commitSha,
+			deployment.branch,
+		);
+	} catch (error) {
+		logger.error(
+			"Failed to report timed out deployment to GitHub",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
 
 export async function checkDeploymentTimeouts(): Promise<void> {
 	try {
@@ -61,7 +156,7 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 		});
 
 		for (const deployment of timedOutDeployments) {
-			await db
+			const timedOut = await db
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.TIMEOUT,
@@ -78,21 +173,35 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 							DeploymentStatus.PENDING,
 						]),
 					),
-				);
+				)
+				.returning();
 
-			logger.info("Marked deployment as timed out", {
-				deploymentId: deployment.id,
-				status: deployment.status,
-			});
-
-			// Release branch lock for timed out deployment if it exists
-			try {
-				const branchLockKey = `deployment:branch:${deployment.projectId}:${deployment.branch}`;
-				await releaseLock(branchLockKey);
-				logger.info("Released branch lock for timed out deployment", {
+			// Only report when this run is the one that flipped the status, so a
+			// deployment that finished in the meantime keeps its real outcome.
+			if (timedOut.length > 0) {
+				logger.info("Marked deployment as timed out", {
 					deploymentId: deployment.id,
-					branchLockKey,
+					status: deployment.status,
 				});
+
+				await reportTimeoutToGitHub(timedOut[0]);
+			}
+
+			// The build lock is project-scoped, so a blind force-release here could
+			// drop the lock of a healthy deployment on another branch and let two
+			// builds share the project directory. Release with the owner token when
+			// this instance holds it; a lock left behind by a dead worker expires on
+			// its own after DEPLOYMENT_TIMEOUT_MINUTES.
+			try {
+				const buildLockKey = getProjectBuildLockKey(deployment.projectId);
+				const running = runningDeployments.get(deployment.id);
+				if (running?.buildLockOwner) {
+					await releaseLock(buildLockKey, running.buildLockOwner);
+					logger.info("Released build lock for timed out deployment", {
+						deploymentId: deployment.id,
+						buildLockKey,
+					});
+				}
 			} catch (error: unknown) {
 				// Lock may not exist, which is fine, but log unexpected errors at warn level
 				const errorMessage =
@@ -102,14 +211,14 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 					errorMessage.includes("does not exist");
 				if (isLockNotFound) {
 					logger.debug(
-						"Could not release branch lock for timed out deployment (lock not found)",
+						"Could not release build lock for timed out deployment (lock not found)",
 						{
 							deploymentId: deployment.id,
 						},
 					);
 				} else {
 					logger.warn(
-						"Unexpected error releasing branch lock for timed out deployment",
+						"Unexpected error releasing build lock for timed out deployment",
 						{
 							deploymentId: deployment.id,
 							error: error instanceof Error ? error : new Error(String(error)),
@@ -121,7 +230,7 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 			// Release deployment lock for timed out deployment if it exists
 			try {
 				const deploymentLockKey = `deployment:${deployment.id}`;
-				await releaseLock(deploymentLockKey);
+				await forceReleaseLock(deploymentLockKey);
 				logger.info("Released deployment lock for timed out deployment", {
 					deploymentId: deployment.id,
 					deploymentLockKey,

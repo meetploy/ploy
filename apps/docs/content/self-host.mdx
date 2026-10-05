@@ -22,7 +22,7 @@ The fastest way to get started is with Docker Compose:
 
 ```bash
 # Clone the repository
-git clone https://github.com/theopenco/ploy.git
+git clone https://github.com/meetploy/ploy.git
 cd ploy
 
 # Copy environment variables
@@ -60,19 +60,20 @@ docker run -d \
   -e AUTH_SECRET=your-secret-key-here \
   -e GITHUB_CLIENT_ID=your-github-client-id \
   -e GITHUB_CLIENT_SECRET=your-github-client-secret \
-  ghcr.io/theopenco/ploy-unified:latest
+  -e GITHUB_WEBHOOK_SECRET=your-webhook-secret \
+  ghcr.io/meetploy/ploy-unified:latest
 ```
 
-Note: Replace `latest` with a specific version from [releases](https://github.com/theopenco/ploy/releases).
+Note: Replace `latest` with a specific version from [releases](https://github.com/meetploy/ploy/releases).
 
 ### Using Docker Compose (Unified)
 
 ```bash
 # Download the compose file
-curl -O https://raw.githubusercontent.com/theopenco/ploy/main/infra/docker-compose.unified.yml
+curl -O https://raw.githubusercontent.com/meetploy/ploy/main/infra/docker-compose.unified.yml
 
 # Copy and configure environment
-curl -O https://raw.githubusercontent.com/theopenco/ploy/main/.env.example
+curl -O https://raw.githubusercontent.com/meetploy/ploy/main/.env.example
 cp .env.example .env
 # Edit .env with your configuration
 
@@ -86,7 +87,7 @@ This option runs each service in its own container, providing better scalability
 
 ```bash
 # Clone the repository
-git clone https://github.com/theopenco/ploy.git
+git clone https://github.com/meetploy/ploy.git
 cd ploy
 
 # Configure environment
@@ -108,6 +109,29 @@ The split deployment includes:
 - **builder** - Background job processor
 - **handler** - Deployment handler (serves deployed apps)
 - **docs** - Documentation site
+
+### Private service network
+
+Only the API, UI, and deployment handler should accept traffic from outside the
+service network. Keep the internal API, database service, broker, sandbox
+control plane, and handler internal-delivery port private. The production
+and local Compose files do this by omitting host port mappings for those
+services. Direct development runs bind the internal API, database service, and
+broker to `127.0.0.1` by default. Set `HOST=0.0.0.0` only when the
+process is already protected by a private container or host network.
+
+To inspect a private service, run the probe inside its container instead of
+publishing its port. For example:
+
+```bash
+docker compose -f infra/docker-compose.split.local.yml exec internal \
+  wget --spider http://localhost:80/
+```
+
+For Kubernetes or another orchestrator, enforce the same boundary with firewall
+rules or NetworkPolicies: only platform services may reach the private service
+ports, and only the API, broker, and cron worker may reach the handler's
+internal delivery port (`8081`).
 
 ## Required Configuration
 
@@ -197,7 +221,7 @@ openssl rand -hex 32
 Ploy supports two storage modes for project databases:
 
 - `basic` is the default. It keeps each project database as a local SQLite file
-  inside `DB_STORAGE_DIR` and uses the existing backup service for durability.
+  inside `DB_STORAGE_DIR`.
 - `turso-cloud` is opt-in. It provisions databases in Turso Cloud and uses
   Turso-managed replication and point-in-time restore.
 
@@ -217,7 +241,7 @@ Use this mode when:
 
 - you are running Ploy on a single machine
 - you want the fewest moving pieces
-- you are okay with local SQLite files plus the existing backup process
+- you are okay with local SQLite files and handling their durability yourself
 
 ### Turso Cloud Mode
 
@@ -341,6 +365,18 @@ Run Caddy:
 ```bash
 caddy run
 ```
+
+The reverse proxy terminates TLS and forwards plain HTTP to the handler, so the
+handler cannot tell how the client connected. Tell it with `PUBLIC_PROTOCOL`,
+which is the protocol worker code sees in `request.url`:
+
+```bash
+# Deployments are served over https by the reverse proxy
+PUBLIC_PROTOCOL=https
+```
+
+It defaults to `https` when `NODE_ENV=production` and `http` otherwise. Set
+`PUBLIC_PROTOCOL=http` if your deployments are served without TLS.
 
 ### Resource Limits
 
@@ -512,7 +548,7 @@ To build Ploy from source:
 
 ```bash
 # Clone repository
-git clone https://github.com/theopenco/ploy.git
+git clone https://github.com/meetploy/ploy.git
 cd ploy
 
 # Install dependencies
@@ -580,7 +616,7 @@ Once Ploy is running:
 ## Support
 
 - **Documentation**: https://docs.meetploy.com
-- **GitHub Issues**: https://github.com/theopenco/ploy/issues
+- **GitHub Issues**: https://github.com/meetploy/ploy/issues
 - **Community**: Join our Discord or discussions
 
 Happy self-hosting! ✨

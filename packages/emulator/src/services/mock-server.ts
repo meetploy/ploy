@@ -14,6 +14,7 @@ import { createSandboxRoutes } from "@meetploy/sandbox-core";
 
 import { createAuthHandlers } from "./auth-service.js";
 import { createCacheHandlers } from "./cache-service.js";
+import { createCronScheduler, type CronScheduler } from "./cron-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
 import { createFsHandlers } from "./fs-service.js";
@@ -35,6 +36,16 @@ export interface MockServer {
 	port: number;
 	close: () => Promise<void>;
 	/**
+	 * Start the cron schedulers for projects that dispatch triggers over HTTP
+	 * (Next.js apps). Called once the dev servers are reachable so the first
+	 * tick isn't delivered into a port nothing is listening on yet. No-op when
+	 * no project declares `cron` with a cron dispatch target, and idempotent.
+	 *
+	 * In workspace mode, pass the names of the projects to schedule; omitting
+	 * them schedules every project that has a cron dispatch target.
+	 */
+	startCrons: (projectNames?: string[]) => void;
+	/**
 	 * Update the dev AI binding creds forwarded into sandbox containers. The
 	 * workspace orchestrator starts the shared server before the per-project
 	 * emulators that resolve those creds, so it pushes them in afterwards.
@@ -49,10 +60,20 @@ export interface MockServerProject {
 	dir: string;
 	config: PloyConfig;
 	workerUrl?: string;
+	/**
+	 * Cron dispatch target for projects whose dev server exposes the Ploy
+	 * handler route rather than a worker URL (Next.js apps).
+	 */
+	cronWorkerUrl?: string;
 }
 
 export interface MockServerOptions {
 	workerUrl?: string;
+	/**
+	 * Cron dispatch target for a single-project server whose worker is not
+	 * directly dispatchable — a Next.js dev server's /ploy-handler route.
+	 */
+	cronWorkerUrl?: string;
 	port?: number;
 	dashboardEnabled?: boolean;
 	/**
@@ -259,8 +280,56 @@ export async function startMockServer(
 		createDashboardRoutes(app, dbManager, effectiveConfig, {
 			workspace,
 			workerUrl: options.workerUrl,
+			cronWorkerUrl: options.cronWorkerUrl,
 			sandboxManager,
 		});
+	}
+
+	// Cron triggers for projects that are dispatched over HTTP rather than by
+	// their own emulator (workerd projects run their own scheduler). Started
+	// on demand via startCrons() so the first tick lands after the target dev
+	// server is up.
+	const cronSchedulers: CronScheduler[] = [];
+	let cronsStarted = false;
+
+	function cronTargets(
+		projectNames?: string[],
+	): { cron: Record<string, string>; url: string }[] {
+		if (workspace) {
+			const targets: { cron: Record<string, string>; url: string }[] = [];
+			for (const project of workspace) {
+				if (projectNames && !projectNames.includes(project.name)) {
+					continue;
+				}
+				const url = project.cronWorkerUrl;
+				const cron = project.config.cron;
+				if (url && cron) {
+					targets.push({ cron, url });
+				}
+			}
+			return targets;
+		}
+
+		const url = options.cronWorkerUrl;
+		const cron = effectiveConfig.cron;
+		return url && cron ? [{ cron, url }] : [];
+	}
+
+	function startCrons(projectNames?: string[]): void {
+		if (cronsStarted) {
+			return;
+		}
+		cronsStarted = true;
+
+		for (const target of cronTargets(projectNames)) {
+			const scheduler = createCronScheduler(
+				dbManager.emulatorDb,
+				target.cron,
+				target.url,
+			);
+			scheduler.start();
+			cronSchedulers.push(scheduler);
+		}
 	}
 
 	const serverPort = options.port ?? DEFAULT_MOCK_SERVER_PORT;
@@ -274,6 +343,7 @@ export async function startMockServer(
 			(info) => {
 				resolve({
 					port: info.port,
+					startCrons,
 					setSandboxAi: (ai) => {
 						sandboxAi.url = ai.url;
 						sandboxAi.token = ai.token;
@@ -285,6 +355,9 @@ export async function startMockServer(
 							}
 							if (timeoutEnforcementInterval) {
 								clearInterval(timeoutEnforcementInterval);
+							}
+							for (const scheduler of cronSchedulers) {
+								scheduler.stop();
 							}
 							server.close(() => {
 								res();

@@ -92,6 +92,31 @@ export function createDeploymentCommand(): Command {
 	return deployment;
 }
 
+export function printDeploymentUrls(
+	deployment: Pick<DeploymentResponse["deployment"], "url" | "urls">,
+	labelWidth: number,
+): void {
+	const print = (label: string, value: string) => {
+		console.log(`  ${`${label}:`.padEnd(labelWidth)}${value}`);
+	};
+
+	if (!deployment.urls) {
+		if (deployment.url) {
+			print("URL", deployment.url);
+		}
+		return;
+	}
+
+	print("URL", deployment.urls.sha);
+	print("Branch URL", deployment.urls.branch);
+	if (deployment.urls.production) {
+		print("Production", deployment.urls.production);
+	}
+	for (const domain of deployment.urls.domains) {
+		print("Domain", domain);
+	}
+}
+
 export async function retryDeployment(deploymentId: string): Promise<void> {
 	console.log(`Retrying deployment ${deploymentId}...`);
 
@@ -235,9 +260,7 @@ export async function viewDeployment(deploymentId: string): Promise<void> {
 		if (deployment.commitMessage) {
 			console.log(`  Message:     ${deployment.commitMessage}`);
 		}
-		if (deployment.url) {
-			console.log(`  URL:         ${deployment.url}`);
-		}
+		printDeploymentUrls(deployment, 13);
 		console.log(
 			`  Created:     ${new Date(deployment.createdAt).toLocaleString()}`,
 		);

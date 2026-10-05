@@ -6,6 +6,7 @@ import { useMemo, useCallback } from "react";
 
 import { BackupTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/backup/backup-tab";
 import { InsightsTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/insights/insights-tab";
+import { SettingsTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/settings/settings-tab";
 import { SqlEditor } from "@/app/dashboard/[orgId]/[projectId]/database/_components/sql-editor";
 import { TableBrowser } from "@/app/dashboard/[orgId]/[projectId]/database/_components/table-browser";
 import { useDatabaseQueryParams } from "@/hooks/use-database-query-params";
@@ -159,6 +160,14 @@ export function OrganizationDatabasesClient({
 		selectedProjectId === "all"
 			? null
 			: projects.find((p) => p.id === selectedProjectId);
+	const projectItems = [
+		{ value: "all", label: "All Projects" },
+		...projects.map((p) => ({ value: p.id, label: p.name })),
+	];
+	const databaseItems = databases.map((db) => ({
+		value: db.id,
+		label: db.name,
+	}));
 
 	if (isLoadingProjects || isLoading) {
 		return (
@@ -205,6 +214,7 @@ export function OrganizationDatabasesClient({
 							<Select
 								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
+								items={projectItems}
 							>
 								<SelectTrigger className="w-[200px]">
 									<SelectValue placeholder="Select project" />
@@ -283,6 +293,7 @@ export function OrganizationDatabasesClient({
 							<Select
 								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
+								items={projectItems}
 							>
 								<SelectTrigger className="w-[200px]">
 									<SelectValue placeholder="Select project" />
@@ -303,6 +314,7 @@ export function OrganizationDatabasesClient({
 								<Select
 									value={selectedDatabaseId ?? ""}
 									onValueChange={setSelectedDatabaseId}
+									items={databaseItems}
 								>
 									<SelectTrigger className="w-[200px]">
 										<SelectValue placeholder="Select database" />
@@ -346,6 +358,7 @@ export function OrganizationDatabasesClient({
 							<TabsTrigger value="query">SQL Editor</TabsTrigger>
 							<TabsTrigger value="tables">Tables</TabsTrigger>
 							<TabsTrigger value="backups">Backups</TabsTrigger>
+							<TabsTrigger value="settings">Settings</TabsTrigger>
 						</TabsList>
 
 						<TabsContent value="insights" className="mt-4">
@@ -376,12 +389,16 @@ export function OrganizationDatabasesClient({
 						</TabsContent>
 
 						<TabsContent value="backups" className="mt-4">
+							<BackupTab />
+						</TabsContent>
+
+						<TabsContent value="settings" className="mt-4">
 							{currentDatabase && (
-								<BackupTab
+								<SettingsTab
+									mode="org"
 									orgId={selectedOrganization.id}
 									databaseId={selectedDatabaseId}
 									databaseName={currentDatabase.name}
-									organizationPlan={selectedOrganization.plan ?? "free"}
 								/>
 							)}
 						</TabsContent>

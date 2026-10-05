@@ -26,9 +26,11 @@
 		"seed": "node dist/seed.js"
 	},
 	"dependencies": {
+		"@kubiks/otel-drizzle": "2.0.3",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@octokit/auth-app": "8.1.1",
+		"@opentelemetry/api": "1.9.0",
 		"@steebchen/id": "1.5.0",
 		"drizzle-orm": "1.0.0-beta.1-57a367f",
 		"pg": "^8.16.3",

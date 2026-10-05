@@ -17,6 +17,7 @@
 		"timers",
 		"ai",
 		"skew-protection",
-		"monorepos"
+		"monorepos",
+		"deploy-to-ploy"
 	]
 }

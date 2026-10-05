@@ -3,6 +3,12 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { getTimeThreshold } from "@/lib/time.js";
+import { assertOrganizationAccess } from "@/services/project-provision.js";
+import {
+	buildDeploymentUrls,
+	deploymentUrlsSchema,
+	getVerifiedDomains,
+} from "@/utils/deployment-urls.js";
 
 import {
 	and,
@@ -25,6 +31,28 @@ import {
 import type { ServerTypes } from "@/vars.js";
 
 export const deployments = new OpenAPIHono<ServerTypes>();
+
+async function getAuthorizedDeployment(deploymentId: string, userId: string) {
+	const deployment = await db.query.deployment.findFirst({
+		where: { id: { eq: deploymentId } },
+		with: {
+			project: {
+				with: {
+					repository: true,
+				},
+			},
+		},
+	});
+
+	const project = deployment?.project;
+	if (!deployment || !project) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
+	await assertOrganizationAccess(userId, project.organizationId);
+
+	return { ...deployment, project };
+}
 
 // Zod schemas
 const deploymentStatusSchema = z.enum([
@@ -78,6 +106,7 @@ const deploymentSchema = z.object({
 			customDomain: z.string().nullable(),
 		})
 		.optional(),
+	urls: deploymentUrlsSchema.optional(),
 });
 
 // Route definitions
@@ -370,30 +399,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 	const user = c.get("user");
 	const { deploymentId } = c.req.valid("param");
 
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-					organization: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
 
 	// Calculate preview URLs
 	const shortCommitSha = deployment.commitSha.substring(0, 7);
@@ -430,20 +436,12 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 		productionUrl = baseDeploymentUrl;
 	}
 
-	// Custom domain URL: Only if there's a verified custom domain pointing to this branch and this is the latest deployment on that branch
-	let customDomainUrl: string | null = null;
-	if (latestOnBranch && latestOnBranch.id === deployment.id) {
-		const verifiedCustomDomain = await db.query.customDomain.findFirst({
-			where: {
-				projectId: deployment.projectId,
-				branch: deployment.branch,
-				verified: true,
-			},
-		});
-		if (verifiedCustomDomain) {
-			customDomainUrl = verifiedCustomDomain.domain;
-		}
-	}
+	// Custom domains: Only verified domains pointing to this branch, and only if this is the latest deployment on that branch
+	const customDomains =
+		latestOnBranch && latestOnBranch.id === deployment.id
+			? await getVerifiedDomains(deployment.projectId, deployment.branch)
+			: [];
+	const customDomainUrl = customDomains[0] ?? null;
 
 	return c.json({
 		deployment: {
@@ -482,6 +480,10 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 				branch: branchPreviewUrl,
 				customDomain: customDomainUrl,
 			},
+			urls: buildDeploymentUrls(deployment, baseDeploymentUrl, {
+				production: productionUrl !== null,
+				domains: customDomains,
+			}),
 		},
 	});
 });
@@ -499,15 +501,15 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 	const offset = parseInt(offsetStr ?? "0", 10);
 
-	// Get user's repositories to filter projects
-	const userRepos = await db
-		.select({ id: tables.repository.id })
-		.from(tables.repository)
-		.where(eq(tables.repository.userId, user!.id));
+	const userOrganizations = await db.query.userOrganization.findMany({
+		where: { userId: { eq: user!.id } },
+		columns: { organizationId: true },
+	});
+	const organizationIds = userOrganizations.map(
+		(userOrganization) => userOrganization.organizationId,
+	);
 
-	const repoIds = userRepos.map((r) => r.id);
-
-	if (repoIds.length === 0) {
+	if (organizationIds.length === 0) {
 		return c.json({
 			deployments: [],
 			total: 0,
@@ -517,7 +519,7 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 	}
 
 	// Build where conditions
-	const conditions = [eq(tables.repository.userId, user!.id)];
+	const conditions = [inArray(tables.project.organizationId, organizationIds)];
 
 	if (projectId) {
 		conditions.push(eq(tables.deployment.projectId, projectId));
@@ -743,30 +745,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 	const body = c.req.valid("json");
 	const clearCache = body?.clearCache ?? false;
 
-	// Get the original deployment
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
 
 	// Generate deployment-specific URL with short commit SHA
 	const shortCommitSha = deployment.commitSha.substring(0, 7);
@@ -803,30 +782,7 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 	const user = c.get("user");
 	const { deploymentId } = c.req.valid("param");
 
-	// Get the deployment to rollback to
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
 
 	// Verify deployment is successful
 	if (deployment.status !== DeploymentStatus.SUCCESS) {
@@ -871,30 +827,7 @@ deployments.openapi(cancelDeploymentRoute, async (c) => {
 	const user = c.get("user");
 	const { deploymentId } = c.req.valid("param");
 
-	// Get the deployment to cancel
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
 
 	// Only in-progress deployments can be canceled
 	const inProgressStatuses = [
@@ -948,30 +881,7 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	const limit = Math.min(parseInt(limitStr ?? "1000", 10), 5000);
 	const offset = parseInt(offsetStr ?? "0", 10);
 
-	// Get deployment and verify access
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	await getAuthorizedDeployment(deploymentId, user!.id);
 
 	// Fetch logs
 	const logs = await db.query.buildLog.findMany({
@@ -1008,30 +918,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 
 	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 
-	// Get deployment and verify access
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	await getAuthorizedDeployment(deploymentId, user!.id);
 
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
@@ -1078,30 +965,7 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 
 	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 
-	// Get deployment and verify access
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	await getAuthorizedDeployment(deploymentId, user!.id);
 
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 

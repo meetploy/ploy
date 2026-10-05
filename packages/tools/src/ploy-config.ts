@@ -4,7 +4,7 @@ import {
 	unlink as unlinkFile,
 	writeFile as writeFileAsync,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 import { parse as parseYaml } from "yaml";
@@ -146,15 +146,19 @@ export interface PloyConfig {
 	out?: string;
 	main?: string;
 	base?: string;
+	// Directory holding DB migrations, relative to this ploy.yaml. Defaults to
+	// `migrations/` next to the project.
+	migrations?: string;
 	dev?: PloyDevOptions;
 	ai?: boolean;
 	agentSDK?: boolean;
+	/** Generate version-matched AI coding-agent instructions during ploy dev. */
+	agentRules?: boolean;
 	// Skew protection pins a client's framework-managed requests to the exact
 	// deployment that served its initial page load. Enabled by default; set to
 	// false to opt out.
 	skew_protection?: boolean;
 	log_level?: PloyLogLevel;
-	env?: Record<string, string>;
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
 	cache?: Record<string, string>;
@@ -689,24 +693,27 @@ export function validatePloyConfig(
 	validatedConfig.base = validateRelativePath(config.base, "base", configFile);
 	validatedConfig.main = validateRelativePath(config.main, "main", configFile);
 
-	// Validate env configuration
-	if (config.env !== undefined) {
-		if (typeof config.env !== "object" || config.env === null) {
-			throw new Error(`'env' in ${configFile} must be a map of KEY: value`);
+	if (config.migrations !== undefined) {
+		if (typeof config.migrations !== "string" || config.migrations === "") {
+			throw new Error(
+				`'migrations' in ${configFile} must be a non-empty string`,
+			);
 		}
-		for (const [key, value] of Object.entries(config.env)) {
-			if (!BINDING_NAME_REGEX.test(key)) {
-				throw new Error(
-					`Invalid env key '${key}' in ${configFile}. ` +
-						`Env keys must be uppercase with underscores (e.g., FOO, MY_VAR)`,
-				);
-			}
-			if (typeof value !== "string") {
-				throw new Error(
-					`Env key '${key}' in ${configFile} must have a string value`,
-				);
-			}
+		if (isAbsolute(config.migrations)) {
+			throw new Error(
+				`'migrations' in ${configFile} must be a relative path, not absolute`,
+			);
 		}
+		validatedConfig.migrations = config.migrations.replace(/\/+$/, "");
+	}
+
+	if ("env" in (config as Record<string, unknown>)) {
+		throw new Error(
+			`'env' in ${configFile} is no longer supported. ` +
+				`Environment variables no longer need to be declared: every variable set in your project settings ` +
+				`is available as \`env.vars.*\`, and a local \`.env\` file is used during development. ` +
+				`Remove this field. See https://docs.meetploy.com/features/env-vars.`,
+		);
 	}
 
 	// Validate binding configurations
@@ -727,6 +734,13 @@ export function validatePloyConfig(
 
 	if (config.agentSDK !== undefined && typeof config.agentSDK !== "boolean") {
 		throw new Error(`'agentSDK' in ${configFile} must be a boolean`);
+	}
+
+	if (
+		config.agentRules !== undefined &&
+		typeof config.agentRules !== "boolean"
+	) {
+		throw new Error(`'agentRules' in ${configFile} must be a boolean`);
 	}
 
 	if (
@@ -1008,7 +1022,6 @@ export function readAndValidatePloyConfigSync(
  */
 export function hasBindings(config: PloyConfig): boolean {
 	return !!(
-		config.env ??
 		config.db ??
 		config.queue ??
 		config.cache ??
@@ -1109,40 +1122,6 @@ export function loadDotEnvSync(projectDir: string): Record<string, string> {
 	}
 	const content = readFileSync(envPath, "utf-8");
 	return parseDotEnv(content);
-}
-
-/**
- * Resolves env vars from ploy.yaml config.
- *
- * For each entry in config.env:
- * - If the value starts with '$', it's a reference to the parent environment
- *   or .env file. The variable name after '$' is looked up in the .env file
- *   first, then in process.env.
- * - Otherwise, the value is used as-is (hardcoded).
- *
- * @param configEnv The env section from ploy.yaml
- * @param dotEnv Variables loaded from .env file
- * @param processEnv Variables from the parent process environment
- * @returns Resolved key-value pairs for env.vars
- */
-export function resolveEnvVars(
-	configEnv: Record<string, string>,
-	dotEnv: Record<string, string>,
-	processEnv: Record<string, string | undefined>,
-): Record<string, string> {
-	const result: Record<string, string> = {};
-	for (const [key, value] of Object.entries(configEnv)) {
-		if (value.startsWith("$")) {
-			const refName = value.slice(1);
-			const resolved = dotEnv[refName] ?? processEnv[refName];
-			if (resolved !== undefined) {
-				result[key] = resolved;
-			}
-		} else {
-			result[key] = value;
-		}
-	}
-	return result;
 }
 
 /**

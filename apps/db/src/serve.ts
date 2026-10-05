@@ -16,6 +16,14 @@ import {
 	getTursoPitrOldestTimestamp,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import {
+	DbLimitError,
+	getDbLimits,
+	splitSqlStatements,
+	validateBatch,
+	validateExec,
+	validateStatement,
+} from "@meetploy/shared";
 
 import {
 	type DbResult,
@@ -23,8 +31,18 @@ import {
 	executeBatch,
 	executeStatement,
 	type LibsqlPlacement,
-	splitSqlStatements,
 } from "./libsql.js";
+import { applyRuntimeDatabaseScope } from "./runtime-scope.js";
+
+import type { Context } from "hono";
+
+function resolveDbLimits() {
+	return getDbLimits(process.env, (invalid) => {
+		logger.warn("Invalid DB limit configuration, using fallback", {
+			...invalid,
+		});
+	});
+}
 
 // DB pricing constants (inline to avoid circular deps with worker)
 const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
@@ -284,6 +302,21 @@ function getBasicQueryPlan(
 	}
 }
 
+// D1 reports the affected-row count under `changes` as well as `rows_written`,
+// and also returns `last_row_id`/`changed_db`. Keep all of them populated,
+// including on the empty results returned for `exec` and for failures, so a
+// worker sees the same result shape on Ploy as it does on D1.
+function emptyMeta(duration = 0): DbResult["meta"] {
+	return {
+		duration,
+		rows_read: 0,
+		rows_written: 0,
+		changes: 0,
+		last_row_id: 0,
+		changed_db: false,
+	};
+}
+
 function executeBasicPreparedQuery(
 	sqliteDb: Database.Database,
 	query: string,
@@ -296,6 +329,7 @@ function executeBasicPreparedQuery(
 	let result: unknown[];
 	let rowsRead = 0;
 	let rowsWritten = 0;
+	let lastRowId = 0;
 
 	const trimmedQuery = query.trim().toUpperCase();
 	if (
@@ -308,6 +342,7 @@ function executeBasicPreparedQuery(
 	} else {
 		const info = stmt.run(...(params ?? []));
 		rowsWritten = info.changes;
+		lastRowId = Number(info.lastInsertRowid);
 		result = [];
 	}
 
@@ -318,6 +353,9 @@ function executeBasicPreparedQuery(
 			duration: performance.now() - startTime,
 			rows_read: rowsRead,
 			rows_written: rowsWritten,
+			changes: rowsWritten,
+			last_row_id: lastRowId,
+			changed_db: rowsWritten > 0,
 		},
 	};
 
@@ -412,15 +450,35 @@ async function executePreparedQuery(
 
 const app = new Hono();
 
-app.post("/", async (c) => {
+async function handleDbRequest(
+	c: Context,
+	runtimeScope?: { organizationId: string; databaseId: string },
+) {
 	let req: DBRequest | undefined;
 	let placement: LibsqlPlacement | undefined;
 	const requestStart = performance.now();
 	try {
 		req = await c.req.json<DBRequest>();
+		if (runtimeScope) {
+			req = applyRuntimeDatabaseScope(req, runtimeScope);
+		}
 		const captureQueryPlan = Boolean(
 			req.organizationId && shouldSampleQueryPlan(),
 		);
+
+		const limits = resolveDbLimits();
+		// `exec` and `multi` both carry a script of many statements, so they share
+		// the roomier script caps while each statement inside still gets checked.
+		let execStatements: string[] | undefined;
+		if (req.method === "prepare") {
+			if (typeof req.query === "string") {
+				validateStatement(req.query, req.params, limits);
+			}
+		} else if (req.method === "exec" || req.method === "multi") {
+			execStatements = validateExec(req.query ?? "", limits);
+		} else if (req.method === "batch") {
+			validateBatch(req.statements, limits);
+		}
 
 		if (STORAGE_MODE === StorageMode.BASIC) {
 			const sqliteDb = getDatabase(req.databaseId);
@@ -453,7 +511,8 @@ app.post("/", async (c) => {
 				}
 
 				case "multi": {
-					const statements = splitSqlStatements(req.query ?? "");
+					const statements =
+						execStatements ?? splitSqlStatements(req.query ?? "");
 					const results: Array<DbResult & { error?: string }> = [];
 
 					for (const statement of statements) {
@@ -485,7 +544,7 @@ app.post("/", async (c) => {
 							results.push({
 								results: [],
 								success: false,
-								meta: { duration: 0, rows_read: 0, rows_written: 0 },
+								meta: emptyMeta(),
 								error: formatErrorChain(error),
 							});
 							break;
@@ -504,11 +563,7 @@ app.post("/", async (c) => {
 					return c.json({
 						results: [],
 						success: true,
-						meta: {
-							duration: performance.now() - startTime,
-							rows_read: 0,
-							rows_written: 0,
-						},
+						meta: emptyMeta(performance.now() - startTime),
 					});
 				}
 
@@ -587,7 +642,8 @@ app.post("/", async (c) => {
 			}
 
 			case "multi": {
-				const statements = splitSqlStatements(req.query ?? "");
+				const statements =
+					execStatements ?? splitSqlStatements(req.query ?? "");
 				const results: Array<DbResult & { error?: string }> = [];
 
 				for (const statement of statements) {
@@ -619,7 +675,7 @@ app.post("/", async (c) => {
 						results.push({
 							results: [],
 							success: false,
-							meta: { duration: 0, rows_read: 0, rows_written: 0 },
+							meta: emptyMeta(),
 							error: formatErrorChain(error),
 						});
 						break;
@@ -630,7 +686,8 @@ app.post("/", async (c) => {
 			}
 
 			case "exec": {
-				const statements = splitSqlStatements(req.query ?? "");
+				const statements =
+					execStatements ?? splitSqlStatements(req.query ?? "");
 				const startTime = performance.now();
 
 				if (statements.length > 0) {
@@ -645,11 +702,7 @@ app.post("/", async (c) => {
 				return c.json({
 					results: [],
 					success: true,
-					meta: {
-						duration,
-						rows_read: 0,
-						rows_written: 0,
-					},
+					meta: emptyMeta(duration),
 				});
 			}
 
@@ -693,6 +746,7 @@ app.post("/", async (c) => {
 		const message = formatErrorChain(error);
 		const durationMs = Math.round(performance.now() - requestStart);
 		const errorCode = extractErrorCode(error);
+		const isUserError = error instanceof DbLimitError;
 
 		// User-facing line surfaced in the worker's dashboard logs (the
 		// [__worker__] prefix routes it there and is stripped before display).
@@ -704,7 +758,11 @@ app.post("/", async (c) => {
 		// `host`, and `durationMs` make connection failures filterable without
 		// parsing the free-text message — a timeout shows the unreachable host
 		// and a `durationMs` close to the client's connect timeout.
-		logger.error("DB request failed", {
+		//
+		// A limit breach is the worker author's mistake, not a fault in this
+		// service: it belongs in their logs, so record it at warn and without a
+		// stack instead of paging operators with a server error.
+		const logContext = {
 			databaseId: req?.databaseId,
 			organizationId: req?.organizationId,
 			method: req?.method,
@@ -716,19 +774,36 @@ app.post("/", async (c) => {
 			durationMs,
 			errorCode,
 			error: message,
-			stack: error instanceof Error ? error.stack : undefined,
-		});
+		};
+
+		if (isUserError) {
+			logger.warn("DB request rejected by limits", logContext);
+		} else {
+			logger.error("DB request failed", {
+				...logContext,
+				stack: error instanceof Error ? error.stack : undefined,
+			});
+		}
 
 		return c.json(
 			{
 				results: [],
 				success: false,
-				meta: { duration: 0, rows_read: 0, rows_written: 0 },
+				meta: emptyMeta(),
 				error: message,
 			},
-			500,
+			isUserError ? 400 : 500,
 		);
 	}
+}
+
+app.post("/", (c) => handleDbRequest(c));
+
+app.post("/runtime/:organizationId/:databaseId", async (c) => {
+	return await handleDbRequest(c, {
+		organizationId: c.req.param("organizationId"),
+		databaseId: c.req.param("databaseId"),
+	});
 });
 
 app.get("/", (c) => c.text("DB Service OK"));
@@ -777,10 +852,12 @@ app.post("/invalidate/:databaseId", (c) => {
 });
 
 const port = Number(process.env.PORT) || 4004;
+const hostname = process.env.HOST ?? "127.0.0.1";
 // eslint-disable-next-line no-console
-console.log(`DB service starting on port ${port}`);
+console.log(`DB service starting on ${hostname}:${String(port)}`);
 
 serve({
+	hostname,
 	port,
 	fetch: app.fetch,
 });

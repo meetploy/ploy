@@ -3,6 +3,8 @@ using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
+    (name = "publicIngress", worker = .publicIngressWorker),
+    (name = "internalIngress", worker = .internalIngressWorker),
     (name = "log", worker = .logWorker),
     (name = "ai", worker = .aiWorker),
     (name = "outbound", worker = .outboundWorker),
@@ -43,10 +45,33 @@ const config :Workerd.Config = (
       )
     )
   ],
-  sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ],
+  sockets = [
+    (name = "http", address = "*:8080", http = (), service = "publicIngress"),
+    (name = "internal", address = "*:8081", http = (), service = "internalIngress")
+  ],
   logging = (
     structuredLogging = true
   )
+);
+
+const publicIngressWorker :Workerd.Worker = (
+  modules = [
+    (name = "public-ingress.js", esModule = embed "dist/public-ingress.bundle.js")
+  ],
+  compatibilityDate = "2025-09-15",
+  bindings = [
+    (name = "core", service = "main")
+  ]
+);
+
+const internalIngressWorker :Workerd.Worker = (
+  modules = [
+    (name = "internal-ingress.js", esModule = embed "dist/internal-ingress.bundle.js")
+  ],
+  compatibilityDate = "2025-09-15",
+  bindings = [
+    (name = "core", service = "main")
+  ]
 );
 
 const worker :Workerd.Worker = (
@@ -95,7 +120,9 @@ const worker :Workerd.Worker = (
     (name = "DB_PRIMARY_REGION", fromEnvironment = "DB_PRIMARY_REGION"),
     (name = "DEPLOYMENT_CACHE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_TTL_MS"),
     (name = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS"),
-    (name = "PLOY_AI_TOKEN_SECRET", fromEnvironment = "PLOY_AI_TOKEN_SECRET")
+    (name = "PLOY_AI_TOKEN_SECRET", fromEnvironment = "PLOY_AI_TOKEN_SECRET"),
+    (name = "PUBLIC_PROTOCOL", fromEnvironment = "PUBLIC_PROTOCOL"),
+    (name = "NODE_ENV", fromEnvironment = "NODE_ENV")
   ],
   tails = ["log"]
 );
@@ -130,12 +157,7 @@ const outboundWorker :Workerd.Worker = (
   ],
   compatibilityDate = "2025-09-15",
   bindings = [
-    (name = "ai", service = "ai"),
-    (name = "db", service = "db"),
-    (name = "broker", service = "broker"),
-    (name = "sandbox", service = "sandbox"),
-    (name = "internal", service = "internal"),
-    (name = "internet", service = "internet")
+    (name = "internet", service = "internet"),
+    (name = "ai", service = "ai")
   ]
 );
-

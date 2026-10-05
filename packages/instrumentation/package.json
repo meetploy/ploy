@@ -24,6 +24,7 @@
 	"dependencies": {
 		"@google-cloud/opentelemetry-cloud-trace-exporter": "3.0.0",
 		"@google-cloud/opentelemetry-cloud-trace-propagator": "0.21.0",
+		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@opentelemetry/api": "1.9.0",
 		"@opentelemetry/auto-instrumentations-node": "0.64.1",
@@ -32,6 +33,5 @@
 		"@opentelemetry/sdk-node": "0.205.0",
 		"@opentelemetry/sdk-trace-base": "2.1.0",
 		"hono": "^4.9.7"
-	},
-	"devDependencies": {}
+	}
 }

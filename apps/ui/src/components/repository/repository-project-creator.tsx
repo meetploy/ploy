@@ -75,7 +75,7 @@ export function RepositoryProjectCreator({
 
 			<Separator />
 
-			<Accordion type="single" collapsible>
+			<Accordion multiple={false}>
 				<AccordionItem value="advanced">
 					<AccordionTrigger>Advanced Options</AccordionTrigger>
 					<AccordionContent>

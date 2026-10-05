@@ -13,8 +13,11 @@ import { useMemo, useState } from "react";
 
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
 import { DeploymentCard } from "@/components/deployment";
+import { GitHubConnectionAlerts } from "@/components/github/github-connection-alerts";
+import { useAnalytics } from "@/lib/analytics";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
+import { isDeploymentInProgress } from "@/lib/status-utils";
 
 import {
 	AlertDialog,
@@ -32,6 +35,7 @@ import {
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
 	const api = useApi();
+	const { capture } = useAnalytics();
 	const params = useParams();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
@@ -68,7 +72,6 @@ export default function DeploymentsPage() {
 		},
 		{
 			refetchOnMount: true,
-			refetchInterval: 5000,
 		},
 	);
 
@@ -90,7 +93,12 @@ export default function DeploymentsPage() {
 		{
 			enabled: !!projectId,
 			refetchOnMount: true,
-			refetchInterval: 5000,
+			refetchInterval: (query) =>
+				query.state.data?.deployments.some((deployment) =>
+					isDeploymentInProgress(deployment.status),
+				)
+					? 5000
+					: false,
 		},
 	);
 
@@ -176,6 +184,11 @@ export default function DeploymentsPage() {
 						deploymentId,
 					},
 				},
+			});
+
+			capture("deployment_cancelled", {
+				project_id: projectId,
+				deployment_id: deploymentId,
 			});
 
 			await refetch();
@@ -406,6 +419,10 @@ export default function DeploymentsPage() {
 					</Button>
 				</div>
 			</div>
+
+			<GitHubConnectionAlerts
+				repositoryId={projectData?.project.repositoryId}
+			/>
 
 			{!data.deployments || data.deployments.length === 0 ? (
 				<GlassContainer rounded="2xl" shadow="lg" className="p-8 text-center">

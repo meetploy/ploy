@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
 	applyWorkspaceMigrations,
@@ -52,6 +52,7 @@ describe("applyWorkspaceMigrations", () => {
 	});
 
 	afterEach(async () => {
+		vi.unstubAllEnvs();
 		await Promise.all(
 			tmpDirs.splice(0).map((d) => rm(d, { force: true, recursive: true })),
 		);
@@ -96,6 +97,62 @@ describe("applyWorkspaceMigrations", () => {
 			expect(() =>
 				applyWorkspaceMigrations([api, web], dbManager),
 			).not.toThrow();
+		} finally {
+			dbManager.close();
+		}
+	});
+
+	test("applies a migration with more statements than a batch allows", async () => {
+		const project = await makeProjectDir("api", {
+			dbBinding: "DB",
+			resourceName: "default",
+			migration: Array.from(
+				{ length: 150 },
+				(_, index) =>
+					`CREATE TABLE t${String(index)} (id INTEGER PRIMARY KEY);`,
+			).join("\n"),
+		});
+
+		const dbManager = initializeDatabases(workspaceRoot, workspaceRoot);
+		try {
+			expect(() =>
+				applyWorkspaceMigrations([project], dbManager),
+			).not.toThrow();
+
+			const tables = dbManager
+				.getDatabase("default")
+				.prepare(
+					`SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name LIKE 't%'`,
+				)
+				.all() as Array<{ count: number }>;
+			expect(tables[0]?.count).toBe(150);
+		} finally {
+			dbManager.close();
+		}
+	});
+
+	test("rejects an over-limit migration locally instead of at deploy time", async () => {
+		vi.stubEnv("DB_MAX_EXEC_STATEMENTS", "2");
+
+		const project = await makeProjectDir("api", {
+			dbBinding: "DB",
+			resourceName: "default",
+			migration: `CREATE TABLE a (id TEXT);
+CREATE TABLE b (id TEXT);
+CREATE TABLE c (id TEXT);`,
+		});
+
+		const dbManager = initializeDatabases(workspaceRoot, workspaceRoot);
+		try {
+			expect(() => applyWorkspaceMigrations([project], dbManager)).toThrow(
+				/Migration 0001_init\.sql: SQL script of 3 statements exceeds DB_MAX_EXEC_STATEMENTS \(2\)/,
+			);
+
+			const tables = dbManager
+				.getDatabase("default")
+				.prepare(`SELECT name FROM sqlite_master WHERE type='table'`)
+				.all() as Array<{ name: string }>;
+			expect(tables.map((table) => table.name)).not.toContain("a");
 		} finally {
 			dbManager.close();
 		}

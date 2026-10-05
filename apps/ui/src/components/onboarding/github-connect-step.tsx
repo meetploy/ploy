@@ -1,11 +1,11 @@
 "use client";
 
 import { Github, Loader2, ExternalLink, CheckCircle } from "lucide-react";
-import { usePostHog } from "posthog-js/react";
 import { useState } from "react";
 
 import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
 
@@ -31,7 +31,7 @@ export function GitHubConnectStep({
 }: GitHubConnectStepProps) {
 	const [isLoading, setIsLoading] = useState(false);
 	const { signIn } = useAuth();
-	const posthog = usePostHog();
+	const { capture } = useAnalytics();
 	const { user } = useUser();
 	const config = useAppConfig();
 
@@ -42,7 +42,7 @@ export function GitHubConnectStep({
 				provider: "github",
 				callbackURL: config.authCallbackUrl,
 			});
-			posthog.capture("github_oauth_connected", { context: "onboarding" });
+			capture("github_oauth_connected", { context: "onboarding" });
 			onComplete?.();
 		} catch (error: unknown) {
 			toast({
@@ -62,7 +62,7 @@ export function GitHubConnectStep({
 	};
 
 	const handleInstallApp = () => {
-		posthog.capture("github_app_install_started", { context: "onboarding" });
+		capture("github_app_install_started", { context: "onboarding" });
 
 		const installUrl = getGitHubAppInstallUrl();
 
@@ -71,7 +71,7 @@ export function GitHubConnectStep({
 
 		// Continue to next step after a short delay to allow user to complete installation
 		setTimeout(() => {
-			posthog.capture("github_app_install_completed", {
+			capture("github_app_install_completed", {
 				context: "onboarding",
 			});
 			onComplete?.();
@@ -79,10 +79,11 @@ export function GitHubConnectStep({
 	};
 
 	const handleSkip = () => {
-		const eventName = showAuthOnly
-			? "github_connection_skipped"
-			: "github_app_install_skipped";
-		posthog.capture(eventName, { context: "onboarding" });
+		capture("onboarding_step_skipped", {
+			step_number: showAuthOnly ? 1 : 2,
+			step_name: showAuthOnly ? "github-auth" : "github-app",
+			context: "onboarding",
+		});
 		onSkip?.();
 	};
 

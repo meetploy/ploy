@@ -8,6 +8,8 @@ interface SetTimerRequest {
 	timerId: string;
 	timerName: string;
 	organizationId: string;
+	sourceProjectId?: string;
+	sourceDeploymentId?: string;
 	deploymentHost?: string;
 	id: string;
 	scheduledTime: number;
@@ -46,7 +48,8 @@ timerRoutes.post("/set", async (c) => {
 		await db.insert(tables.timerEntry).values({
 			id: req.id,
 			timerId: req.timerId,
-			organizationId: req.organizationId,
+			sourceProjectId: req.sourceProjectId,
+			sourceDeploymentId: req.sourceDeploymentId,
 			deploymentHost: req.deploymentHost,
 			scheduledTime,
 			payload: req.payload,

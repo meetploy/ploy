@@ -53,6 +53,8 @@ ploy dev -p 3000
 # Ploy dashboard at http://localhost:4000
 ```
 
+When `ploy dev` is launched by a recognized AI coding agent, it creates or refreshes version-matched project instructions in `AGENTS.md` or `CLAUDE.md`. Set `agentRules: false` in `ploy.yaml` to disable this behavior.
+
 ---
 
 ### `ploy types`
@@ -151,6 +153,11 @@ ploy api deployment view <id>
 ploy api deployment retry <id>
 ploy api deployment logs <id>
 
+# Projects
+ploy api project create owner/repo --org <organization-id>
+ploy api project list
+ploy api project deploy <project-id> <ref>
+
 # Databases
 ploy api db list
 ploy api db tables <database>
@@ -171,10 +178,6 @@ The `ploy.yaml` file at the root of your project configures the Ploy runtime and
 kind: worker # worker | nextjs | static
 build: pnpm build # build command
 out: dist # output directory
-
-# Environment variables (exposed as vars: {} in PloyEnv)
-env:
-  API_URL: https://api.example.com
 
 # Runtime bindings — format is BINDING_NAME: resource_name
 db:

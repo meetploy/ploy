@@ -47,7 +47,7 @@ jobs:
 
       - name: Build split Docker images
         run: |
-          for app in api ui docs builder handler internal worker db broker backup; do
+          for app in api ui admin docs builder handler internal worker db broker; do
             echo "Building $app image..."
             docker buildx build \
               -f infra/split.dockerfile \

@@ -97,6 +97,21 @@ describe("API auth hooks functionality", () => {
 		await db.delete(tables.inviteCode);
 	});
 
+	test("canonicalizes emails for auth adapter creates and updates", async () => {
+		const context = await apiAuth.$context;
+		const created = await context.internalAdapter.createUser({
+			name: "Canonical email test",
+			email: " Mixed-Case@Example.com ",
+			emailVerified: false,
+		});
+		expect(created.email).toBe("mixed-case@example.com");
+		const updated = await context.internalAdapter.updateUser(created.id, {
+			email: " Updated-Case@Example.com ",
+		});
+		expect(updated.email).toBe("updated-case@example.com");
+		expect(apiAuth.options.user?.changeEmail?.enabled).not.toBe(true);
+	});
+
 	test("should create default organization on signup", async () => {
 		// Simulate a signup by directly calling the API auth handler
 		const email = `test-${Date.now()}@example.com`;
@@ -146,6 +161,65 @@ describe("API auth hooks functionality", () => {
 
 		expect(userOrganization).not.toBeNull();
 		expect(userOrganization?.organization?.name).toBe("Default Organization");
+	});
+
+	test("should consume the invite code and reject reuse", async () => {
+		const email = `test-consume-${Date.now()}@example.com`;
+		const password = "Password123!";
+
+		const signUpResponse = await apiAuth.handler(
+			new Request("http://localhost:4002/auth/sign-up/email", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"CF-Connecting-IP": `192.168.20.${Math.floor(Math.random() * 255)}`,
+					Cookie: `ploy_invite_code=${testInviteCode}`,
+				},
+				body: JSON.stringify({ email, password }),
+			}),
+		);
+
+		expect(signUpResponse.status).toBe(200);
+
+		const inviteCode = await db.query.inviteCode.findFirst({
+			where: {
+				code: {
+					eq: testInviteCode,
+				},
+			},
+		});
+
+		if (!inviteCode) {
+			throw new Error("Invite code not found");
+		}
+
+		const usage = await db.query.inviteCodeUsage.findFirst({
+			where: {
+				inviteCodeId: {
+					eq: inviteCode.id,
+				},
+			},
+		});
+
+		expect(usage).toBeDefined();
+
+		// A consumed code must not let a second account through.
+		const reuseResponse = await apiAuth.handler(
+			new Request("http://localhost:4002/auth/sign-up/email", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"CF-Connecting-IP": `192.168.21.${Math.floor(Math.random() * 255)}`,
+					Cookie: `ploy_invite_code=${testInviteCode}`,
+				},
+				body: JSON.stringify({
+					email: `test-reuse-${Date.now()}@example.com`,
+					password,
+				}),
+			}),
+		);
+
+		expect(reuseResponse.status).toBe(403);
 	});
 
 	test("should automatically verify email for self-hosted installations", async () => {

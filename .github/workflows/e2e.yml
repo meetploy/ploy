@@ -113,5 +113,12 @@ jobs:
           if-no-files-found: ignore
 
       - name: Fail if merged e2e report contains failures
-        if: steps.merge-reports.outputs.exit_code != '0'
+        if: always() && steps.merge-reports.outputs.exit_code != '0'
         run: exit 1
+
+      - name: Fail if any e2e-shards matrix job did not succeed
+        if: always() && needs.e2e-shards.result != 'success'
+        run: |
+          echo "e2e-shards result was '${{ needs.e2e-shards.result }}', expected 'success'."
+          echo "At least one shard failed to run (e.g. before it could produce results), so the merged report above is incomplete."
+          exit 1

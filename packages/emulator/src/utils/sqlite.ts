@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { DbLimitError, validateExec } from "@meetploy/shared";
 import {
 	escapeSqlString,
 	PLOY_DB_MIGRATIONS_TABLE,
@@ -278,8 +279,9 @@ export function applyProjectDbMigrations(
 	projectDir: string,
 	config: PloyConfig,
 	dbManager: DatabaseManager,
+	configDir = projectDir,
 ): void {
-	const targets = resolveMigrationTargets(projectDir, config);
+	const targets = resolveMigrationTargets(projectDir, config, configDir);
 
 	for (const target of targets) {
 		applyMigrationTarget(target, dbManager);
@@ -320,6 +322,17 @@ CREATE TABLE IF NOT EXISTS ${PLOY_DB_MIGRATIONS_TABLE} (
 
 		const migrationSql = sql.endsWith(";") ? sql : `${sql};`;
 		const escapedFilename = escapeSqlString(filename);
+
+		// Migrations reach production as a single `exec`, so hold them to the
+		// same caps here instead of letting them fail at deploy time.
+		try {
+			validateExec(migrationSql);
+		} catch (error) {
+			if (error instanceof DbLimitError) {
+				throw new DbLimitError(`Migration ${filename}: ${error.message}`);
+			}
+			throw error;
+		}
 
 		db.transaction(() => {
 			db.exec(migrationSql);

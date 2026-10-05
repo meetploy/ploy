@@ -2,13 +2,17 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import {
+	buildProjectUrls,
+	projectUrlsSchema,
+} from "@/utils/deployment-urls.js";
 import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 
 import {
 	db,
 	eq,
+	sql,
 	CronExecutionStatus,
-	DeploymentStatus,
 	MessageStatus,
 	OrganizationPlan,
 	OrganizationRole,
@@ -21,6 +25,7 @@ import {
 import { triggerCronBinding } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
+import type { DeploymentStatus } from "@meetploy/db";
 
 export const organization = new OpenAPIHono<ServerTypes>();
 
@@ -74,7 +79,6 @@ const projectSchema = z.object({
 	buildCommandInInstallBase: z.boolean(),
 	ai: z.boolean(),
 	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
-	ployYamlEnv: z.record(z.string(), z.string()).nullable(),
 	ployConfigPath: z.string().nullable(),
 	latestDeployment: z
 		.object({
@@ -95,6 +99,7 @@ const projectSchema = z.object({
 		.nullable()
 		.optional(),
 	defaultBranchCustomDomain: z.string().nullable().optional(),
+	urls: projectUrlsSchema.optional(),
 });
 
 const createOrganizationSchema = z.object({
@@ -323,87 +328,79 @@ organization.openapi(getProjects, async (c) => {
 		? visibleProjects.slice(offset, offset + limit)
 		: visibleProjects;
 
-	const projectsWithDeployments = await Promise.all(
-		pageProjects.map(async (project) => {
-			if (!project.repositoryId || !project.repository) {
-				return project;
-			}
+	interface LatestDeploymentRow {
+		id: string;
+		projectId: string;
+		status: DeploymentStatus;
+		url: string;
+		createdAt: Date;
+	}
 
-			const deploymentColumns = {
-				id: true,
-				status: true,
-				url: true,
-				createdAt: true,
-			} as const;
-
-			// Check for any in-progress deployment on the default branch first
-			const activeDeployment = await db.query.deployment.findFirst({
-				where: {
-					projectId: { eq: project.id },
-					branch: { eq: project.repository.defaultBranch },
-					status: {
-						in: [
-							DeploymentStatus.PENDING,
-							DeploymentStatus.SYNCING,
-							DeploymentStatus.BUILDING,
-							DeploymentStatus.UPLOADING,
-						],
-					},
-				},
-				orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-				columns: deploymentColumns,
-			});
-
-			// If there's an active deployment, show that; otherwise use the
-			// project's latestDeploymentId which tracks the last *successful*
-			// production deployment, avoiding stale "failed" status from retries.
-			let latestDeployment = activeDeployment ?? null;
-			if (!latestDeployment && project.latestDeploymentId) {
-				latestDeployment =
-					(await db.query.deployment.findFirst({
-						where: { id: { eq: project.latestDeploymentId } },
-						columns: deploymentColumns,
-					})) ?? null;
-			}
-
-			// Fallback: if no successful deployment has been recorded yet,
-			// show the most recent deployment regardless of status
-			if (!latestDeployment) {
-				latestDeployment =
-					(await db.query.deployment.findFirst({
-						where: {
-							projectId: { eq: project.id },
-							branch: { eq: project.repository.defaultBranch },
-						},
-						orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-						columns: deploymentColumns,
-					})) ?? null;
-			}
-
-			const defaultBranchCustomDomain = await db.query.customDomain.findFirst({
-				where: {
-					projectId: {
-						eq: project.id,
-					},
-					branch: {
-						eq: project.repository.defaultBranch,
-					},
-					verified: {
-						eq: true,
-					},
-				},
-				columns: {
-					domain: true,
-				},
-			});
-
-			return {
-				...project,
-				latestDeployment: latestDeployment || null,
-				defaultBranchCustomDomain: defaultBranchCustomDomain?.domain || null,
-			};
-		}),
+	const projectBranches = pageProjects.flatMap((project) =>
+		project.repository
+			? [{ projectId: project.id, branch: project.repository.defaultBranch }]
+			: [],
 	);
+	const branchPairs = sql.join(
+		projectBranches.map(
+			({ projectId, branch }) => sql`(${projectId}, ${branch})`,
+		),
+		sql`, `,
+	);
+
+	const [latestDeploymentResult, customDomains] = await Promise.all([
+		projectBranches.length === 0
+			? Promise.resolve({ rows: [] })
+			: db.execute(sql`
+				select distinct on (project_id)
+					id,
+					project_id as "projectId",
+					status,
+					url,
+					created_at as "createdAt"
+				from deployment
+				where (project_id, branch) in (${branchPairs})
+				order by project_id, created_at desc
+			`),
+		pageProjects.length === 0
+			? Promise.resolve([])
+			: db.query.customDomain.findMany({
+					where: {
+						verified: true,
+						branch: { isNotNull: true },
+						projectId: { in: pageProjects.map((project) => project.id) },
+					},
+					columns: {
+						projectId: true,
+						domain: true,
+						branch: true,
+					},
+					orderBy: { createdAt: "asc" },
+				}),
+	]);
+
+	const latestDeploymentByProject = new Map(
+		(latestDeploymentResult.rows as unknown as LatestDeploymentRow[]).map(
+			(deployment) => [deployment.projectId, deployment],
+		),
+	);
+	const projectsWithDeployments = pageProjects.map((project) => {
+		const domains = customDomains.filter(
+			(domain) => domain.projectId === project.id,
+		);
+		return {
+			...project,
+			latestDeployment: latestDeploymentByProject.get(project.id) ?? null,
+			defaultBranchCustomDomain:
+				domains.find(
+					(domain) => domain.branch === project.repository?.defaultBranch,
+				)?.domain ?? null,
+			urls: buildProjectUrls(
+				project.deploymentUrl,
+				domains.map((domain) => domain.domain),
+			),
+		};
+	});
 
 	return c.json({
 		projects: projectsWithDeployments,

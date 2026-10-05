@@ -9,6 +9,12 @@ interface DbMeta {
 	duration: number;
 	rows_read: number;
 	rows_written: number;
+	// D1 reports the affected-row count under `changes` as well as
+	// `rows_written`, so clients written against D1 read either one. Keep both
+	// populated here so a worker behaves the same on Ploy and on D1.
+	changes: number;
+	last_row_id: number;
+	changed_db: boolean;
 	query_plan?: string;
 }
 
@@ -46,13 +52,20 @@ function trimTrailingSlash(url: string): string {
 }
 
 function toDbResult(rs: ResultSet, durationMs: number): DbResult {
+	const rowsAffected = Number(rs.rowsAffected);
+
 	return {
 		results: rs.rows.map((row) => ({ ...row })) as Record<string, unknown>[],
 		success: true,
 		meta: {
 			duration: durationMs,
 			rows_read: rs.rows.length,
-			rows_written: Number(rs.rowsAffected),
+			rows_written: rowsAffected,
+			changes: rowsAffected,
+			// libSQL leaves `lastInsertRowid` undefined for anything that is not
+			// an INSERT into a rowid table; D1 reports 0 there.
+			last_row_id: Number(rs.lastInsertRowid ?? 0),
+			changed_db: rowsAffected > 0,
 		},
 	};
 }
@@ -107,92 +120,4 @@ export async function dumpNamespace(
 	}
 
 	return new Uint8Array(await response.arrayBuffer());
-}
-
-export function splitSqlStatements(sql: string): string[] {
-	const statements: string[] = [];
-	let current = "";
-	let inSingleQuote = false;
-	let inDoubleQuote = false;
-	let inLineComment = false;
-	let inBlockComment = false;
-
-	for (let index = 0; index < sql.length; index += 1) {
-		const char = sql[index] ?? "";
-		const nextChar = sql[index + 1] ?? "";
-
-		if (inLineComment) {
-			current += char;
-			if (char === "\n") {
-				inLineComment = false;
-			}
-			continue;
-		}
-
-		if (inBlockComment) {
-			current += char;
-			if (char === "*" && nextChar === "/") {
-				current += nextChar;
-				index += 1;
-				inBlockComment = false;
-			}
-			continue;
-		}
-
-		if (!inSingleQuote && !inDoubleQuote) {
-			if (char === "-" && nextChar === "-") {
-				current += char + nextChar;
-				index += 1;
-				inLineComment = true;
-				continue;
-			}
-
-			if (char === "/" && nextChar === "*") {
-				current += char + nextChar;
-				index += 1;
-				inBlockComment = true;
-				continue;
-			}
-		}
-
-		if (char === "'" && !inDoubleQuote) {
-			current += char;
-			if (nextChar === "'" && inSingleQuote) {
-				current += nextChar;
-				index += 1;
-				continue;
-			}
-			inSingleQuote = !inSingleQuote;
-			continue;
-		}
-
-		if (char === '"' && !inSingleQuote) {
-			current += char;
-			if (nextChar === '"' && inDoubleQuote) {
-				current += nextChar;
-				index += 1;
-				continue;
-			}
-			inDoubleQuote = !inDoubleQuote;
-			continue;
-		}
-
-		if (char === ";" && !inSingleQuote && !inDoubleQuote) {
-			const statement = current.trim();
-			if (statement.length > 0) {
-				statements.push(statement);
-			}
-			current = "";
-			continue;
-		}
-
-		current += char;
-	}
-
-	const trailingStatement = current.trim();
-	if (trailingStatement.length > 0) {
-		statements.push(trailingStatement);
-	}
-
-	return statements;
 }

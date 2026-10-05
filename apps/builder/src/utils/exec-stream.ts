@@ -62,6 +62,40 @@ const stderrWarningPatterns = [
 	/^\(Use `node --trace-deprecation .*` to show where the warning was created\)$/,
 ];
 
+const inheritedEnvironmentKeys = [
+	"PATH",
+	"HOME",
+	"USER",
+	"LOGNAME",
+	"SHELL",
+	"TMPDIR",
+	"TEMP",
+	"TMP",
+	"LANG",
+	"LC_ALL",
+	"LC_CTYPE",
+	"TZ",
+	"CI",
+	"TERM",
+	"NO_COLOR",
+	"FORCE_COLOR",
+	"ASDF_DIR",
+	"ASDF_DATA_DIR",
+	"COREPACK_HOME",
+	"PNPM_HOME",
+] as const;
+
+function getChildEnvironment(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	const inheritedEnvironment = Object.fromEntries(
+		inheritedEnvironmentKeys.flatMap((key) => {
+			const value = process.env[key];
+			return value === undefined ? [] : [[key, value]];
+		}),
+	);
+
+	return { ...inheritedEnvironment, ...env };
+}
+
 function getStderrLogLevel(
 	message: string,
 	commandName?: string,
@@ -153,6 +187,7 @@ export async function execStream(
 ): Promise<ExecStreamResult> {
 	const { cwd, env, deploymentId, command: commandName } = options;
 	const isDevelopment = process.env.NODE_ENV !== "production";
+	const childEnvironment = getChildEnvironment(env);
 
 	return await new Promise((resolve, reject) => {
 		// Array commands are exact argv (no shell). String commands run through
@@ -163,12 +198,12 @@ export async function execStream(
 		const child = Array.isArray(command)
 			? spawn(command[0], command.slice(1), {
 					cwd,
-					env: { ...process.env, ...env },
+					env: childEnvironment,
 					shell: false,
 				})
 			: spawn(command, {
 					cwd,
-					env: { ...process.env, ...env },
+					env: childEnvironment,
 					shell: true,
 				});
 

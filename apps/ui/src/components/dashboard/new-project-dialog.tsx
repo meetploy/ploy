@@ -1,11 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Loader2, Settings, Github } from "lucide-react";
+import { Plus, Loader2, Settings, Github, Triangle } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
 import { MonorepoProjectPicker } from "@/components/repository/monorepo-project-picker";
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
 import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
@@ -77,6 +79,7 @@ export function NewProjectDialog({
 	const config = useAppConfig();
 	const { user } = useUser();
 	const { signIn } = useAuth();
+	const { capture } = useAnalytics();
 	const createRepoMutation = api.useMutation("post", "/github/repositories");
 
 	const createProjectMutation = api.useMutation("post", "/projects", {
@@ -128,6 +131,11 @@ export function NewProjectDialog({
 			});
 
 			if (result.project) {
+				capture("project_created", {
+					context: "new_project_dialog",
+					project_kind: kind,
+					project_id: result.project.id,
+				});
 				onProjectCreated(result.project);
 				setSelectedRepository(null);
 				setIsOpen(false);
@@ -345,7 +353,7 @@ export function NewProjectDialog({
 									</div>
 								</div>
 
-								<div className="flex justify-center">
+								<div className="flex flex-wrap justify-center gap-2">
 									<Button
 										variant="outline"
 										onClick={() => {
@@ -356,6 +364,21 @@ export function NewProjectDialog({
 										<Plus className="h-4 w-4 mr-2" />
 										Create New Repository
 									</Button>
+									{selectedOrganization && (
+										<Button
+											variant="outline"
+											disabled={createProjectMutation.isPending}
+											render={
+												<Link
+													prefetch={true}
+													href={`/dashboard/${selectedOrganization.id}/migrate`}
+												/>
+											}
+										>
+											<Triangle className="h-4 w-4 mr-2 fill-current" />
+											Import from Vercel
+										</Button>
+									)}
 								</div>
 							</>
 						) : (

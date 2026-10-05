@@ -4,14 +4,18 @@ import { apiAuth as auth } from "@/auth/config.js";
 
 import { db } from "@meetploy/db";
 
+import adminInviteCodes from "./admin-invite-codes.js";
+import adminOrganizations from "./admin-organizations.js";
+import adminProcesses from "./admin-processes.js";
+import adminStats from "./admin-stats.js";
 import agent from "./agent.js";
 import analyticsRoutes from "./analytics.js";
-import backupRoutes from "./backup.js";
 import billing from "./billing.js";
 import cacheRoutes from "./cache.js";
 import cronRoutes from "./crons.js";
 import customDomains from "./custom-domains.js";
 import dbRoutes from "./db.js";
+import deployButton from "./deploy-button.js";
 import { deployments } from "./deployments.js";
 import { devAiRoutes } from "./dev-ai.js";
 import dnsRecords from "./dns-records.js";
@@ -19,7 +23,6 @@ import environmentVariables from "./environment-variables.js";
 import fsRoutes from "./fs.js";
 import { github } from "./github.js";
 import { invitations } from "./invitations.js";
-import { inviteCodes } from "./invite-codes.js";
 import orgAnalyticsRoutes from "./org-analytics.js";
 import organizationDomains from "./organization-domains.js";
 import organization from "./organization.js";
@@ -30,6 +33,7 @@ import sandboxRoutes from "./sandboxes.js";
 import stateRoutes from "./state.js";
 import { userInvitations } from "./user-invitations.js";
 import { user } from "./user.js";
+import { vercel } from "./vercel.js";
 import workflowRoutes from "./workflows.js";
 
 import type { ServerTypes } from "@/vars.js";
@@ -95,10 +99,10 @@ routes.route("/projects", projects);
 routes.route("/projects", devAiRoutes);
 routes.route("/repositories", repositories);
 routes.route("/deployments", deployments);
+routes.route("/deploy-button", deployButton);
 routes.route("/github", github);
 routes.route("/orgs", organization);
 routes.route("/orgs", invitations);
-routes.route("/invite-codes", inviteCodes);
 routes.route("/custom-domains", customDomains);
 routes.route("/environment-variables", environmentVariables);
 routes.route("/billing", billing);
@@ -117,6 +121,13 @@ routes.route("/orgs", cacheRoutes);
 routes.route("/orgs", fsRoutes);
 routes.route("/orgs", organizationDomains);
 routes.route("/orgs", dnsRecords);
-routes.route("/orgs", backupRoutes);
 routes.route("/orgs", orgAnalyticsRoutes);
+routes.route("/vercel", vercel);
 routes.route("/agent", agent);
+// Everything under /admin is gated on ADMIN_USER_IDS by `adminMiddleware`,
+// which each of these routers applies to itself. Admin-only endpoints belong
+// here rather than behind a per-route check somewhere else in the tree.
+routes.route("/admin", adminStats);
+routes.route("/admin", adminOrganizations);
+routes.route("/admin", adminProcesses);
+routes.route("/admin", adminInviteCodes);

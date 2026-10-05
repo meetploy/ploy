@@ -279,6 +279,45 @@ exclude:
 
 ---
 
+### `migrations`
+
+**Type:** `string`
+**Required:** No
+**Default:** `migrations/` in the project directory
+
+The directory holding your [database migrations](/features/db#migrations). The path is resolved relative to the directory containing `ploy.yaml`, so it can point outside that directory — useful when several configs (for example, one per region) share the same migrations:
+
+```
+my-app/
+├── deploy/
+│   ├── eu/
+│   │   └── ploy.yaml
+│   └── kr/
+│       └── ploy.yaml
+├── migrations/
+│   └── 001_init.sql
+└── src/
+```
+
+**`deploy/kr/ploy.yaml`:**
+
+```yaml
+kind: worker
+db:
+  DB: kr_db
+migrations: ../../migrations
+```
+
+**Validation rules:**
+
+- Must be a **relative path** (not absolute)
+- Must resolve to a directory inside the repository
+- Trailing slashes are automatically removed
+
+The directory supports the same layouts as the default `migrations/` folder, including per-binding subdirectories.
+
+---
+
 ### `agentSDK`
 
 **Type:** `boolean`
@@ -304,6 +343,22 @@ You can still add extra bindings alongside `agentSDK: true` — they will be mer
 	Running `ploy dev` will warn you if `@meetploy/agent-sdk` is installed but
 	`agentSDK: true` is not set. Running `ploy types` will automatically add it.
 </Callout>
+
+---
+
+### `agentRules`
+
+**Type:** `boolean`
+**Required:** No
+**Default:** `true`
+
+When `ploy dev` detects an AI coding agent, it creates or refreshes version-matched instructions in the project's `AGENTS.md` or `CLAUDE.md`. These instructions direct the agent to documentation bundled with the installed `@meetploy/cli` version.
+
+Disable this behavior for a project with:
+
+```yaml
+agentRules: false
+```
 
 ---
 

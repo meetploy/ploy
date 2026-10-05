@@ -2,9 +2,11 @@
 
 import { CreditCard, Check, Loader2 } from "lucide-react";
 
+import { useAnalytics } from "@/lib/analytics";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Button,
 	Card,
@@ -25,9 +27,13 @@ const PRO_FEATURES = [
 export default function BillingPage() {
 	const { selectedOrganization } = useDashboardContext();
 	const api = useApi();
+	const { capture } = useAnalytics();
 
 	const isPro = selectedOrganization?.plan === "pro";
 	const isFree = selectedOrganization?.plan === "free";
+	const canManageBilling = canManageOrganization(
+		selectedOrganization?.userRole,
+	);
 
 	const checkoutMutation = api.useMutation("post", "/billing/{orgId}/checkout");
 	const portalMutation = api.useMutation("post", "/billing/{orgId}/portal");
@@ -41,6 +47,12 @@ export default function BillingPage() {
 		const currentPath = window.location.pathname;
 		const successUrl = `${baseUrl}${currentPath}?success=true`;
 		const cancelUrl = `${baseUrl}${currentPath}?canceled=true`;
+
+		capture("checkout_started", {
+			plan: "pro",
+			billing_cycle: "monthly",
+			location: "billing_settings",
+		});
 
 		try {
 			const data = await checkoutMutation.mutateAsync({
@@ -59,6 +71,11 @@ export default function BillingPage() {
 				window.location.href = data.url;
 			}
 		} catch (error) {
+			capture("checkout_failed", {
+				plan: "pro",
+				error_type:
+					error instanceof Error ? error.message : "unknown_checkout_error",
+			});
 			console.error("Failed to create checkout session:", error);
 		}
 	};
@@ -71,6 +88,10 @@ export default function BillingPage() {
 		const baseUrl = window.location.origin;
 		const currentPath = window.location.pathname;
 		const returnUrl = `${baseUrl}${currentPath}`;
+
+		capture("billing_portal_opened", {
+			plan: selectedOrganization.plan ?? "free",
+		});
 
 		try {
 			const data = await portalMutation.mutateAsync({
@@ -103,6 +124,11 @@ export default function BillingPage() {
 						</p>
 					</div>
 				</div>
+				{!canManageBilling && (
+					<p className="text-muted-foreground text-sm">
+						Only organization owners and admins can change billing.
+					</p>
+				)}
 
 				<div className="grid gap-6 md:grid-cols-2">
 					<Card>
@@ -127,7 +153,7 @@ export default function BillingPage() {
 										{selectedOrganization?.plan ?? "Free"}
 									</p>
 								</div>
-								{isPro && (
+								{isPro && canManageBilling && (
 									<Button
 										onClick={() => void handleManageSubscription()}
 										variant="outline"
@@ -144,7 +170,7 @@ export default function BillingPage() {
 						</CardContent>
 					</Card>
 
-					{isFree && (
+					{isFree && canManageBilling && (
 						<Card className="border-primary/50">
 							<CardHeader>
 								<CardTitle>Upgrade to Pro</CardTitle>
