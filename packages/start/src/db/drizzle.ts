@@ -2,10 +2,19 @@
  * Drizzle ORM integration for the DB service.
  */
 
+import { defineRelations } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 
 import type { Database } from "@meetploy/types";
+import type {
+	EmptyRelations,
+	ExtractTablesFromSchema,
+	ExtractTablesWithRelations,
+} from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
+
+type SchemaRelations<TSchema extends Record<string, unknown>> =
+	ExtractTablesWithRelations<EmptyRelations, ExtractTablesFromSchema<TSchema>>;
 
 /**
  * Create a Drizzle instance from a database binding.
@@ -25,8 +34,10 @@ import type { DrizzleD1Database } from "drizzle-orm/d1";
  */
 export function createDrizzle<
 	TSchema extends Record<string, unknown> = Record<string, never>,
->(db: Database, schema?: TSchema): DrizzleD1Database<TSchema> {
-	return drizzle(db, { schema });
+>(db: Database, schema?: TSchema): DrizzleD1Database<SchemaRelations<TSchema>> {
+	return drizzle(db, {
+		relations: defineRelations(schema ?? ({} as TSchema)),
+	});
 }
 
 /**
@@ -57,7 +68,7 @@ export function withDrizzle<
 	binding: string,
 	schema?: TSchema,
 ): (ctx: { env: unknown; request: Request }) => {
-	db: DrizzleD1Database<TSchema>;
+	db: DrizzleD1Database<SchemaRelations<TSchema>>;
 } {
 	return (ctx: { env: unknown }) => ({
 		db: createDrizzle((ctx.env as Record<string, Database>)[binding], schema),

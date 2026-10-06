@@ -13,9 +13,9 @@ import {
 	integer,
 	jsonb,
 	pgEnum,
-	pgTable,
 	primaryKey,
 	real,
+	snakeCase,
 	text,
 	timestamp,
 	unique,
@@ -286,7 +286,7 @@ export const storageGroupReplicaRoleEnum = pgEnum(
 	enumToPgEnum(StorageGroupReplicaRole),
 );
 
-export const lock = pgTable("lock", {
+export const lock = snakeCase.table("lock", {
 	id: cText().primaryKey().$defaultFn(shortid),
 	createdAt: timestamp().notNull().defaultNow(),
 	updatedAt: timestamp()
@@ -300,7 +300,7 @@ export const lock = pgTable("lock", {
 	owner: text(),
 });
 
-export const user = pgTable(
+export const user = snakeCase.table(
 	"user",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -322,7 +322,7 @@ export const user = pgTable(
 	],
 );
 
-export const session = pgTable(
+export const session = snakeCase.table(
 	"session",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -342,7 +342,7 @@ export const session = pgTable(
 	(table) => [index("session_user_id_idx").on(table.userId)],
 );
 
-export const account = pgTable(
+export const account = snakeCase.table(
 	"account",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -367,7 +367,7 @@ export const account = pgTable(
 	(table) => [index("account_user_id_idx").on(table.userId)],
 );
 
-export const verification = pgTable("verification", {
+export const verification = snakeCase.table("verification", {
 	id: cText().primaryKey().$defaultFn(shortid),
 	identifier: text().notNull(),
 	value: text().notNull(),
@@ -376,7 +376,7 @@ export const verification = pgTable("verification", {
 	updatedAt: timestamp().$onUpdate(() => new Date()),
 });
 
-export const oauthAuthorizationCode = pgTable(
+export const oauthAuthorizationCode = snakeCase.table(
 	"oauth_authorization_code",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -397,7 +397,7 @@ export const oauthAuthorizationCode = pgTable(
 	],
 );
 
-export const organization = pgTable(
+export const organization = snakeCase.table(
 	"organization",
 	{
 		id: cText().primaryKey().notNull().$defaultFn(shortid),
@@ -423,7 +423,7 @@ export const organization = pgTable(
 	],
 );
 
-export const userOrganization = pgTable(
+export const userOrganization = snakeCase.table(
 	"user_organization",
 	{
 		id: cText().primaryKey().notNull().$defaultFn(shortid),
@@ -446,7 +446,7 @@ export const userOrganization = pgTable(
 	],
 );
 
-export const project = pgTable(
+export const project = snakeCase.table(
 	"project",
 	{
 		id: cText().primaryKey().notNull().$defaultFn(shortid),
@@ -468,7 +468,7 @@ export const project = pgTable(
 			.default(ProjectVisibility.PUBLIC),
 		status: projectStatusEnum().notNull().default(ProjectStatus.ACTIVE),
 		kind: projectKindEnum().notNull().default(ProjectKind.STATIC),
-		deploymentUrl: text().unique().notNull(),
+		deploymentUrl: text().unique("project_deploymentUrl_unique").notNull(),
 		latestDeploymentId: cText(),
 		base: text(),
 		monorepo: boolean().notNull().default(false),
@@ -496,7 +496,7 @@ export const project = pgTable(
 	],
 );
 
-export const passkey = pgTable(
+export const passkey = snakeCase.table(
 	"passkey",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -519,7 +519,7 @@ export const passkey = pgTable(
 	(table) => [index("passkey_user_id_idx").on(table.userId)],
 );
 
-export const repository = pgTable(
+export const repository = snakeCase.table(
 	"repository",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -528,7 +528,7 @@ export const repository = pgTable(
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		githubId: integer().notNull().unique(), // GitHub repository ID
+		githubId: integer().notNull().unique("repository_githubId_unique"), // GitHub repository ID
 		name: text().notNull(), // Repository name (e.g., "my-repo")
 		fullName: text().notNull(), // Full name (e.g., "owner/my-repo")
 		description: text(), // Repository description
@@ -571,7 +571,7 @@ export const repository = pgTable(
  * handler on push when a new ploy.yaml appears, and surfaced in the UI as
  * a "new project detected" banner. Dismissed entries do not re-appear.
  */
-export const repositoryPendingProject = pgTable(
+export const repositoryPendingProject = snakeCase.table(
 	"repository_pending_project",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -596,7 +596,7 @@ export const repositoryPendingProject = pgTable(
 	],
 );
 
-export const deployment = pgTable(
+export const deployment = snakeCase.table(
 	"deployment",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -638,7 +638,7 @@ export const deployment = pgTable(
 	],
 );
 
-export const githubWebhook = pgTable(
+export const githubWebhook = snakeCase.table(
 	"github_webhook",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -653,7 +653,7 @@ export const githubWebhook = pgTable(
 			.references(() => repository.id, { onDelete: "cascade" }),
 		eventType: text().notNull(), // GitHub event type (push, pull_request, etc.)
 		action: text(), // Specific action within event type
-		deliveryId: text().notNull().unique(), // GitHub delivery ID for deduplication
+		deliveryId: text().notNull().unique("github_webhook_deliveryId_unique"), // GitHub delivery ID for deduplication
 		signature: text().notNull(), // GitHub webhook signature
 		payload: jsonb().notNull(), // Full webhook payload
 		processed: boolean().notNull().default(false), // Whether webhook was processed
@@ -668,7 +668,7 @@ export const githubWebhook = pgTable(
 	],
 );
 
-export const installation = pgTable("installation", {
+export const installation = snakeCase.table("installation", {
 	id: cText().primaryKey().$defaultFn(shortid),
 	createdAt: timestamp().notNull().defaultNow(),
 	updatedAt: timestamp()
@@ -679,7 +679,7 @@ export const installation = pgTable("installation", {
 	type: text().notNull(), // e.g., "self-host", "cloud"
 });
 
-export const githubInstallation = pgTable(
+export const githubInstallation = snakeCase.table(
 	"github_installation",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -688,7 +688,9 @@ export const githubInstallation = pgTable(
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		githubInstallationId: integer().notNull().unique(),
+		githubInstallationId: integer()
+			.notNull()
+			.unique("github_installation_githubInstallationId_unique"),
 		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -708,7 +710,7 @@ export const githubInstallation = pgTable(
 	],
 );
 
-export const deployButtonAttempt = pgTable(
+export const deployButtonAttempt = snakeCase.table(
 	"deploy_button_attempt",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -763,7 +765,7 @@ export const deployButtonAttempt = pgTable(
 	],
 );
 
-export const buildLog = pgTable(
+export const buildLog = snakeCase.table(
 	"build_log",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -782,7 +784,7 @@ export const buildLog = pgTable(
 	],
 );
 
-export const inviteCode = pgTable(
+export const inviteCode = snakeCase.table(
 	"invite_code",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -797,7 +799,7 @@ export const inviteCode = pgTable(
 	(table) => [index("invite_code_code_idx").on(table.code)],
 );
 
-export const inviteCodeUsage = pgTable(
+export const inviteCodeUsage = snakeCase.table(
 	"invite_code_usage",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -816,7 +818,7 @@ export const inviteCodeUsage = pgTable(
 	],
 );
 
-export const organizationInvitation = pgTable(
+export const organizationInvitation = snakeCase.table(
 	"organization_invitation",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -849,7 +851,7 @@ export const organizationInvitation = pgTable(
 	],
 );
 
-export const liveLog = pgTable(
+export const liveLog = snakeCase.table(
 	"live_log",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -889,7 +891,7 @@ export const liveLog = pgTable(
 	],
 );
 
-export const requestLog = pgTable(
+export const requestLog = snakeCase.table(
 	"request_log",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -945,7 +947,7 @@ export const requestLog = pgTable(
 	],
 );
 
-export const internalUsageLog = pgTable(
+export const internalUsageLog = snakeCase.table(
 	"internal_usage_log",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -976,7 +978,7 @@ export const internalUsageLog = pgTable(
 	],
 );
 
-export const customDomain = pgTable(
+export const customDomain = snakeCase.table(
 	"custom_domain",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1007,7 +1009,7 @@ export const customDomain = pgTable(
 	],
 );
 
-export const githubPrComment = pgTable(
+export const githubPrComment = snakeCase.table(
 	"github_pr_comment",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1044,7 +1046,7 @@ export const githubPrComment = pgTable(
 	],
 );
 
-export const environmentVariable = pgTable(
+export const environmentVariable = snakeCase.table(
 	"environment_variable",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1065,7 +1067,7 @@ export const environmentVariable = pgTable(
 	(table) => [index("environment_variable_project_id_idx").on(table.projectId)],
 );
 
-export const database = pgTable(
+export const database = snakeCase.table(
 	"database",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1079,7 +1081,10 @@ export const database = pgTable(
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		region: text().notNull().default("us-central1"),
-		tursoCloudId: text().notNull().unique().$defaultFn(lowercaseId),
+		tursoCloudId: text()
+			.notNull()
+			.unique("database_tursoCloudId_unique")
+			.$defaultFn(lowercaseId),
 	},
 	(table) => [
 		index("database_organization_id_idx").on(table.organizationId),
@@ -1087,7 +1092,7 @@ export const database = pgTable(
 	],
 );
 
-export const storageGroup = pgTable(
+export const storageGroup = snakeCase.table(
 	"storage_group",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1107,7 +1112,7 @@ export const storageGroup = pgTable(
 	],
 );
 
-export const storageGroupReplica = pgTable(
+export const storageGroupReplica = snakeCase.table(
 	"storage_group_replica",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1130,7 +1135,7 @@ export const storageGroupReplica = pgTable(
 	],
 );
 
-export const databasePlacement = pgTable(
+export const databasePlacement = snakeCase.table(
 	"database_placement",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1158,7 +1163,7 @@ export const databasePlacement = pgTable(
 	],
 );
 
-export const projectDatabaseBinding = pgTable(
+export const projectDatabaseBinding = snakeCase.table(
 	"project_database_binding",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1185,7 +1190,7 @@ export const projectDatabaseBinding = pgTable(
 	],
 );
 
-export const dbUsageLog = pgTable(
+export const dbUsageLog = snakeCase.table(
 	"db_usage_log",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1219,7 +1224,7 @@ export const dbUsageLog = pgTable(
 );
 
 // Query insights aggregates for analytics dashboard
-export const queryInsightsAggregate = pgTable(
+export const queryInsightsAggregate = snakeCase.table(
 	"query_insights_aggregate",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1256,7 +1261,7 @@ export const queryInsightsAggregate = pgTable(
 );
 
 // Query plan samples for detailed query analysis (rate-limited: 5 samples/min/query)
-export const queryPlanSample = pgTable(
+export const queryPlanSample = snakeCase.table(
 	"query_plan_sample",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1282,7 +1287,7 @@ export const queryPlanSample = pgTable(
 );
 
 // Queue resource (organization-scoped)
-export const queue = pgTable(
+export const queue = snakeCase.table(
 	"queue",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1305,7 +1310,7 @@ export const queue = pgTable(
 );
 
 // Workflow resource (organization-scoped)
-export const workflow = pgTable(
+export const workflow = snakeCase.table(
 	"workflow",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1332,7 +1337,7 @@ export const workflow = pgTable(
 );
 
 // Project queue binding
-export const projectQueueBinding = pgTable(
+export const projectQueueBinding = snakeCase.table(
 	"project_queue_binding",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1360,7 +1365,7 @@ export const projectQueueBinding = pgTable(
 );
 
 // Project workflow binding
-export const projectWorkflowBinding = pgTable(
+export const projectWorkflowBinding = snakeCase.table(
 	"project_workflow_binding",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1388,7 +1393,7 @@ export const projectWorkflowBinding = pgTable(
 );
 
 // Cache resource (organization-scoped)
-export const cache = pgTable(
+export const cache = snakeCase.table(
 	"cache",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1409,7 +1414,7 @@ export const cache = pgTable(
 );
 
 // Project cache binding
-export const projectCacheBinding = pgTable(
+export const projectCacheBinding = snakeCase.table(
 	"project_cache_binding",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1437,7 +1442,7 @@ export const projectCacheBinding = pgTable(
 );
 
 // State resource (organization-scoped) - durable key-value store backed by SQLite
-export const state = pgTable(
+export const state = snakeCase.table(
 	"state",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1458,7 +1463,7 @@ export const state = pgTable(
 );
 
 // Project state binding
-export const projectStateBinding = pgTable(
+export const projectStateBinding = snakeCase.table(
 	"project_state_binding",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1487,7 +1492,7 @@ export const projectStateBinding = pgTable(
 
 // Sandbox instance (organization-scoped) - a long-lived container managed by
 // apps/sandbox. Created on demand by env.<binding>.get(externalId).
-export const sandbox = pgTable(
+export const sandbox = snakeCase.table(
 	"sandbox",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1525,7 +1530,7 @@ export const sandbox = pgTable(
 );
 
 // Project sandbox binding - exposes a sandbox namespace as env.<bindingName>
-export const projectSandboxBinding = pgTable(
+export const projectSandboxBinding = snakeCase.table(
 	"project_sandbox_binding",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1549,7 +1554,7 @@ export const projectSandboxBinding = pgTable(
 );
 
 // File storage resource (organization-scoped) - S3/R2-like file storage
-export const fileStorage = pgTable(
+export const fileStorage = snakeCase.table(
 	"file_storage",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1570,7 +1575,7 @@ export const fileStorage = pgTable(
 );
 
 // Project file storage binding
-export const projectFileStorageBinding = pgTable(
+export const projectFileStorageBinding = snakeCase.table(
 	"project_file_storage_binding",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1598,7 +1603,7 @@ export const projectFileStorageBinding = pgTable(
 );
 
 // Project auth binding - stores auth configuration per project for Ploy Auth
-export const projectAuthBinding = pgTable(
+export const projectAuthBinding = snakeCase.table(
 	"project_auth_binding",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1630,7 +1635,7 @@ export const projectAuthBinding = pgTable(
 );
 
 // Queue messages
-export const queueMessage = pgTable(
+export const queueMessage = snakeCase.table(
 	"queue_message",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1660,7 +1665,7 @@ export const queueMessage = pgTable(
 );
 
 // Message delivery tracking
-export const queueMessageDelivery = pgTable(
+export const queueMessageDelivery = snakeCase.table(
 	"queue_message_delivery",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1677,7 +1682,7 @@ export const queueMessageDelivery = pgTable(
 );
 
 // Workflow executions
-export const workflowExecution = pgTable(
+export const workflowExecution = snakeCase.table(
 	"workflow_execution",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1722,7 +1727,7 @@ export const workflowExecution = pgTable(
 );
 
 // Workflow step execution records
-export const workflowStepExecution = pgTable(
+export const workflowStepExecution = snakeCase.table(
 	"workflow_step_execution",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1739,7 +1744,9 @@ export const workflowStepExecution = pgTable(
 		durationMs: integer(),
 		attempt: integer(),
 		maxRetries: integer(),
-		idempotencyKey: text().notNull().unique(),
+		idempotencyKey: text()
+			.notNull()
+			.unique("workflow_step_execution_idempotencyKey_unique"),
 	},
 	(table) => [
 		index("workflow_step_execution_exec_idx").on(table.workflowExecutionId),
@@ -1754,7 +1761,7 @@ export const workflowStepExecution = pgTable(
 );
 
 // Queue usage logging
-export const queueUsageLog = pgTable(
+export const queueUsageLog = snakeCase.table(
 	"queue_usage_log",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1777,7 +1784,7 @@ export const queueUsageLog = pgTable(
 );
 
 // Workflow usage logging
-export const workflowUsageLog = pgTable(
+export const workflowUsageLog = snakeCase.table(
 	"workflow_usage_log",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1800,7 +1807,7 @@ export const workflowUsageLog = pgTable(
 );
 
 // Organization Domain (apex domains at org level for DNS management)
-export const organizationDomain = pgTable(
+export const organizationDomain = snakeCase.table(
 	"organization_domain",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1836,7 +1843,7 @@ export const organizationDomain = pgTable(
 );
 
 // DNS Record for organization domains
-export const dnsRecord = pgTable(
+export const dnsRecord = snakeCase.table(
 	"dns_record",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1867,7 +1874,7 @@ export const dnsRecord = pgTable(
 );
 
 // Whitelist for invite code requests
-export const whitelist = pgTable(
+export const whitelist = snakeCase.table(
 	"whitelist",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1878,7 +1885,7 @@ export const whitelist = pgTable(
 );
 
 // Project analytics aggregated hourly
-export const projectAnalyticsHourly = pgTable(
+export const projectAnalyticsHourly = snakeCase.table(
 	"project_analytics_hourly",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -1932,7 +1939,7 @@ export const projectAnalyticsHourly = pgTable(
 // job name, holding the highest ingest timestamp already folded into
 // project_analytics_hourly. Advanced in the same transaction as the upserts so
 // the job is exactly-once.
-export const analyticsCursor = pgTable("analytics_cursor", {
+export const analyticsCursor = snakeCase.table("analytics_cursor", {
 	id: cText().primaryKey().$defaultFn(shortid),
 	name: text().notNull().unique(),
 	lastRequestLogAt: timestamp(),
@@ -1947,7 +1954,7 @@ export const analyticsCursor = pgTable("analytics_cursor", {
 // not additive, so instead each hash is recorded once and the number of rows
 // actually inserted becomes the increment applied to
 // project_analytics_hourly.uniqueVisitors. Exact and incremental.
-export const analyticsVisitor = pgTable(
+export const analyticsVisitor = snakeCase.table(
 	"analytics_visitor",
 	{
 		// No FK: follows the high-volume analytics tables.
@@ -1978,7 +1985,7 @@ export type AnalyticsDimension =
 // aggregation, and so the top-N truncation can happen at read time — storing
 // only the top N per hour and then summing hours would not reconcile with
 // totalRequests.
-export const analyticsBreakdown = pgTable(
+export const analyticsBreakdown = snakeCase.table(
 	"analytics_breakdown",
 	{
 		// No FK: follows the high-volume analytics tables.
@@ -2020,7 +2027,7 @@ export const timerEntryStatusEnum = pgEnum(
 	enumToPgEnum(TimerEntryStatus),
 );
 
-export const timer = pgTable(
+export const timer = snakeCase.table(
 	"timer",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -2040,7 +2047,7 @@ export const timer = pgTable(
 	],
 );
 
-export const projectTimerBinding = pgTable(
+export const projectTimerBinding = snakeCase.table(
 	"project_timer_binding",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -2067,7 +2074,7 @@ export const projectTimerBinding = pgTable(
 	],
 );
 
-export const timerEntry = pgTable(
+export const timerEntry = snakeCase.table(
 	"timer_entry",
 	{
 		id: cText().notNull(),
@@ -2110,7 +2117,7 @@ export const cronExecutionStatusEnum = pgEnum(
 	enumToPgEnum(CronExecutionStatus),
 );
 
-export const projectCronBinding = pgTable(
+export const projectCronBinding = snakeCase.table(
 	"project_cron_binding",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
@@ -2139,7 +2146,7 @@ export const projectCronBinding = pgTable(
 	],
 );
 
-export const cronExecution = pgTable(
+export const cronExecution = snakeCase.table(
 	"cron_execution",
 	{
 		id: cText().primaryKey().$defaultFn(shortid),
