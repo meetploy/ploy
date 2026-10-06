@@ -13,6 +13,11 @@
  *    which runs as a Boat detached command.
  *  - Network isolation/hardening are the provider's responsibility, so the
  *    Docker-only network/harden launch fields are ignored, as is the image.
+ *    Preinstalled tooling comes from an optional Boat template (a named
+ *    snapshot, BOAT_TEMPLATE) instead; see boat-template.ts.
+ *  - Sandboxes run customer code, so they never receive the Boat account's own
+ *    environment (GitHub token, secrets, agent logins): every create and resume
+ *    passes noEnv.
  */
 import {
 	BoatApi,
@@ -74,6 +79,11 @@ export interface BoatRuntimeOptions {
 	ttlSeconds?: number | null;
 	/** Machine size for new sandboxes. Defaults to BOAT_MACHINE_TYPE or Boat's default. */
 	machineType?: CreateSandboxRequestTypeEnum;
+	/**
+	 * Named snapshot new sandboxes start from, for preinstalled tooling.
+	 * Defaults to BOAT_TEMPLATE; unset starts from Boat's stock machine.
+	 */
+	template?: string;
 	/** How long to wait for a sandbox to become ready after create/resume. */
 	readyTimeoutMs?: number;
 }
@@ -185,6 +195,69 @@ class BoatExecStream implements RuntimeExecStream {
 	}
 }
 
+type BoatState = Sandbox["state"] | "missing";
+
+/** Boat API client from explicit options or the BOAT_* environment. */
+export function createBoatApi(
+	options: Pick<BoatRuntimeOptions, "apiKey" | "basePath"> = {},
+): BoatApi {
+	const apiKey = options.apiKey ?? process.env.BOAT_API_KEY;
+	if (!apiKey) {
+		throw new Error(
+			"SANDBOX_PROVIDER=boat requires BOAT_API_KEY to be set (get one from the Boat dashboard).",
+		);
+	}
+	return new BoatApi(
+		new Configuration({
+			basePath:
+				options.basePath ?? process.env.BOAT_BASE_URL ?? DEFAULT_BASE_PATH,
+			accessToken: apiKey,
+		}),
+	);
+}
+
+async function getBoatState(api: BoatApi, handle: string): Promise<BoatState> {
+	// Records created by another provider (e.g. a Docker container id from
+	// before switching to boat) aren't Boat sandboxes; provision afresh.
+	if (!isBoatId(handle)) {
+		return "missing";
+	}
+	try {
+		const info = await api.get({ sandboxId: handle });
+		return info.sandbox.state;
+	} catch (error) {
+		if (isNotFound(error)) {
+			return "missing";
+		}
+		throw error;
+	}
+}
+
+/** Poll until the sandbox reaches one of `targets`; fails on a dead state. */
+export async function waitForBoatState(
+	api: BoatApi,
+	handle: string,
+	targets: ReadonlySet<string> = RUNNING_STATES,
+	timeoutMs = DEFAULT_READY_TIMEOUT_MS,
+): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const state = await getBoatState(api, handle);
+		if (targets.has(state)) {
+			return;
+		}
+		if (state === "missing" || state === "error" || state === "cancelled") {
+			throw new Error(`Boat sandbox ${handle} entered state ${state}`);
+		}
+		if (Date.now() > deadline) {
+			throw new Error(
+				`Timed out waiting for Boat sandbox ${handle} (state ${state})`,
+			);
+		}
+		await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+	}
+}
+
 export class BoatRuntime implements SandboxRuntime {
 	readonly name = "boat";
 	// Boat command cwd + file paths are relative to the sandbox work directory.
@@ -196,23 +269,12 @@ export class BoatRuntime implements SandboxRuntime {
 	private readonly logger: SandboxLogger;
 	private readonly ttlSeconds: number | null;
 	private readonly machineType?: CreateSandboxRequestTypeEnum;
+	private readonly template?: string;
 	private readonly readyTimeoutMs: number;
 
 	constructor(options: BoatRuntimeOptions = {}) {
-		const apiKey = options.apiKey ?? process.env.BOAT_API_KEY;
-		if (!apiKey) {
-			throw new Error(
-				"SANDBOX_PROVIDER=boat requires BOAT_API_KEY to be set (get one from the Boat dashboard).",
-			);
-		}
 		this.logger = options.logger ?? defaultLogger;
-		this.api = new BoatApi(
-			new Configuration({
-				basePath:
-					options.basePath ?? process.env.BOAT_BASE_URL ?? DEFAULT_BASE_PATH,
-				accessToken: apiKey,
-			}),
-		);
+		this.api = createBoatApi(options);
 		this.ttlSeconds =
 			options.ttlSeconds ??
 			(process.env.BOAT_TTL_SECONDS
@@ -223,6 +285,8 @@ export class BoatRuntime implements SandboxRuntime {
 			(process.env.BOAT_MACHINE_TYPE as
 				| CreateSandboxRequestTypeEnum
 				| undefined);
+		this.template =
+			options.template ?? (process.env.BOAT_TEMPLATE || undefined);
 		this.readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
 	}
 
@@ -258,7 +322,7 @@ export class BoatRuntime implements SandboxRuntime {
 				}
 				await this.api.resume({
 					sandboxId: prev,
-					resumeRequest: { env: spec.env },
+					resumeRequest: { env: spec.env, noEnv: true },
 				});
 				await this.waitFor(prev, RUNNING_STATES);
 				return prev;
@@ -269,12 +333,18 @@ export class BoatRuntime implements SandboxRuntime {
 			createSandboxRequest: {
 				ttlSeconds: this.ttlSeconds,
 				env: spec.env,
+				noEnv: true,
 				type: this.machineType,
+				from: this.template,
 			},
 		});
 		const sandboxId = created.sandbox.id;
 		await this.waitFor(sandboxId, RUNNING_STATES);
-		this.logger.info("Boat sandbox launched", { sandboxId, id: spec.id });
+		this.logger.info("Boat sandbox launched", {
+			sandboxId,
+			id: spec.id,
+			template: this.template,
+		});
 		return sandboxId;
 	}
 
@@ -290,46 +360,12 @@ export class BoatRuntime implements SandboxRuntime {
 		return "exited";
 	}
 
-	private async boatState(
-		handle: string,
-	): Promise<Sandbox["state"] | "missing"> {
-		// Records created by another provider (e.g. a Docker container id from
-		// before switching to boat) aren't Boat sandboxes; provision afresh.
-		if (!isBoatId(handle)) {
-			return "missing";
-		}
-		try {
-			const info = await this.api.get({ sandboxId: handle });
-			return info.sandbox.state;
-		} catch (error) {
-			if (isNotFound(error)) {
-				return "missing";
-			}
-			throw error;
-		}
+	private boatState(handle: string): Promise<BoatState> {
+		return getBoatState(this.api, handle);
 	}
 
-	/** Poll until the sandbox reaches one of `targets`; fails on a dead state. */
-	private async waitFor(
-		handle: string,
-		targets: ReadonlySet<string>,
-	): Promise<void> {
-		const deadline = Date.now() + this.readyTimeoutMs;
-		for (;;) {
-			const state = await this.boatState(handle);
-			if (targets.has(state)) {
-				return;
-			}
-			if (state === "missing" || state === "error" || state === "cancelled") {
-				throw new Error(`Boat sandbox ${handle} entered state ${state}`);
-			}
-			if (Date.now() > deadline) {
-				throw new Error(
-					`Timed out waiting for Boat sandbox ${handle} (state ${state})`,
-				);
-			}
-			await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-		}
+	private waitFor(handle: string, targets: ReadonlySet<string>): Promise<void> {
+		return waitForBoatState(this.api, handle, targets, this.readyTimeoutMs);
 	}
 
 	async startedAt(handle: string): Promise<Date | null> {

@@ -308,14 +308,33 @@ BOAT_API_KEY=your-boat-api-key
 # BOAT_BASE_URL=https://boat.dev/api/v1   # override the API endpoint
 # BOAT_TTL_SECONDS=3600                    # auto-archive TTL (default: none)
 # BOAT_MACHINE_TYPE=small                  # small | default | large
+# BOAT_TEMPLATE=ploy-sandbox               # start sandboxes from a template
 ```
 
 Ploy's idle sweeper suspends and resumes sandboxes the same way on both
 providers, and a single command is capped at 10 minutes on both (use background
 processes for longer work). A few Boat specifics to be aware of: the sandbox
-image (`SANDBOX_DEFAULT_IMAGE`) is ignored in favour of Boat's preinstalled
-toolchain, Ploy's per-project egress filtering does not apply, and destroying a
-sandbox permanently deletes it on Boat, snapshots included.
+image (`SANDBOX_DEFAULT_IMAGE`) is ignored, Ploy's per-project egress filtering
+does not apply, and destroying a sandbox permanently deletes it on Boat,
+snapshots included. Sandboxes never receive your Boat account's own GitHub
+token, secrets, or agent logins.
+
+### Preinstalled tooling on Boat
+
+Boat sandboxes start from Boat's stock Ubuntu machine, which already includes
+Node.js, Python, Go, Rust, Docker, the GitHub CLI, Claude Code, Codex, and
+OpenCode. To add more, build a **template** (a Boat named snapshot) and point
+`BOAT_TEMPLATE` at it. The bundled template adds the Empryo agent and makes sure
+the other agents are present:
+
+```bash
+BOAT_API_KEY=your-boat-api-key pnpm --filter sandbox boat:template ploy-sandbox
+```
+
+This creates a sandbox, installs the tooling, saves it as the `ploy-sandbox`
+template, and deletes the build sandbox. Re-run it to refresh the tooling;
+saving under the same name replaces the template, and sandboxes already running
+are unaffected. New sandboxes start from it in a few seconds.
 
 ## Production Configuration
 

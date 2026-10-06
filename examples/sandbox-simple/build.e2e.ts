@@ -62,6 +62,21 @@ describe.runIf(enabled)(`sandbox-simple build (${provider})`, () => {
 		});
 	}, 300000);
 
+	test.runIf(Boolean(process.env.BOAT_TEMPLATE))(
+		"starts from the template with the agents preinstalled",
+		async () => {
+			const res = await fetch(
+				url("/exec", {
+					cmd: "empryo --version && claude --version && codex --version && opencode --version",
+				}),
+			);
+			const result = (await res.json()) as { stdout: string; exitCode: number };
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toMatch(/empryo/i);
+		},
+		120000,
+	);
+
 	test("writes and reads a file", async () => {
 		const res = await fetch(url("/file"));
 		expect(await res.json()).toEqual({ content: "written by the worker\n" });
