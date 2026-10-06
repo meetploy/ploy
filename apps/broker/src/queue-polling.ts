@@ -5,6 +5,7 @@ import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { startPollingLoop } from "@meetploy/tools";
 
+import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
@@ -30,17 +31,39 @@ interface ClaimedQueueMessage {
 	visibilityTimeoutSeconds: number;
 }
 
-async function claimPendingQueueMessages(): Promise<ClaimedQueueMessage[]> {
+/**
+ * Claims the next batch of visible messages. Messages of a deleted project or
+ * organization are dead-lettered in the same statement instead of being
+ * claimed, so they are never delivered.
+ */
+export async function claimPendingQueueMessages(): Promise<
+	ClaimedQueueMessage[]
+> {
 	return await db.transaction(async (tx) => {
 		const result = await tx.execute(sql`
-			WITH claimed AS (
-				SELECT ${tables.queueMessage.id} AS id
+			WITH claimed AS MATERIALIZED (
+				SELECT
+					${tables.queueMessage.id} AS id,
+					${activeScopeSql(
+						sql`(SELECT ${tables.queue.organizationId} FROM ${tables.queue} WHERE ${tables.queue.id} = ${tables.queueMessage.queueId})`,
+						sql`${tables.queueMessage.sourceProjectId}`,
+					)} AS active
 				FROM ${tables.queueMessage}
 				WHERE ${tables.queueMessage.status} = ${MessageStatus.PENDING}
 					AND ${tables.queueMessage.visibleAt} <= NOW()
 				ORDER BY ${tables.queueMessage.visibleAt}
 				FOR UPDATE SKIP LOCKED
 				LIMIT ${QUEUE_POLL_BATCH_SIZE}
+			), dead_lettered AS (
+				UPDATE ${tables.queueMessage}
+				SET
+					status = ${MessageStatus.DEAD_LETTER},
+					dead_lettered_at = NOW(),
+					last_error = ${INACTIVE_SCOPE_ERROR},
+					updated_at = NOW()
+				FROM claimed
+				WHERE ${tables.queueMessage.id} = claimed.id
+					AND NOT claimed.active
 			)
 			UPDATE ${tables.queueMessage}
 			SET
@@ -52,6 +75,7 @@ async function claimPendingQueueMessages(): Promise<ClaimedQueueMessage[]> {
 				updated_at = NOW()
 			FROM claimed, ${tables.queue}
 			WHERE ${tables.queueMessage.id} = claimed.id
+				AND claimed.active
 				AND ${tables.queue.id} = ${tables.queueMessage.queueId}
 			RETURNING
 				${tables.queueMessage.id} AS "id",

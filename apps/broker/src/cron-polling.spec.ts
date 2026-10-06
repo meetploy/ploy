@@ -1,8 +1,14 @@
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 
-import { db, eq, tables } from "@meetploy/db";
+import {
+	db,
+	eq,
+	OrganizationStatus,
+	ProjectStatus,
+	tables,
+} from "@meetploy/db";
 
-import { claimDueTicks } from "./cron-polling.js";
+import { claimDueTicks, findActiveCronBindings } from "./cron-polling.js";
 
 const ORG_ID = "cron-claim-org";
 const PROJECT_ID = "cron-claim-project";
@@ -142,5 +148,37 @@ describe("cron tick claim", () => {
 	test("is a no-op for an empty batch", async () => {
 		const claimed = await claimDueTicks([]);
 		expect(claimed.size).toBe(0);
+	});
+
+	test("loads bindings of an active project", async () => {
+		await seedBinding(BINDING_A, null);
+
+		const ids = (await findActiveCronBindings()).map((b) => b.id);
+
+		expect(ids).toContain(BINDING_A);
+	});
+
+	test("skips bindings of a deleted project", async () => {
+		await seedBinding(BINDING_A, null);
+		await db
+			.update(tables.project)
+			.set({ status: ProjectStatus.DELETED })
+			.where(eq(tables.project.id, PROJECT_ID));
+
+		const ids = (await findActiveCronBindings()).map((b) => b.id);
+
+		expect(ids).not.toContain(BINDING_A);
+	});
+
+	test("skips bindings of a deleted organization", async () => {
+		await seedBinding(BINDING_A, null);
+		await db
+			.update(tables.organization)
+			.set({ status: OrganizationStatus.DELETED })
+			.where(eq(tables.organization.id, ORG_ID));
+
+		const ids = (await findActiveCronBindings()).map((b) => b.id);
+
+		expect(ids).not.toContain(BINDING_A);
 	});
 });

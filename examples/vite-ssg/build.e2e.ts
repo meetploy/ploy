@@ -110,7 +110,7 @@ describe("vite-ssg build", () => {
 		// exists before serving requests.
 		await runProjectDbMigrations({
 			deploymentId: ctx.testConfig.deploymentId,
-			sourceDir: ctx.projectDir,
+			migrationsDir: join(ctx.projectDir, "migrations"),
 			organizationId: ctx.testConfig.organizationId,
 			databaseBindings: [
 				{
