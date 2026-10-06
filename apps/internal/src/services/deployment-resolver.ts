@@ -6,6 +6,7 @@ import {
 	DeploymentStatus,
 	DnsManagementMode,
 	eq,
+	OrganizationStatus,
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
@@ -135,10 +136,25 @@ interface BuildingTarget {
 	organizationId: string;
 }
 
+/**
+ * A host whose project or organization has been deleted. Returned rather than
+ * thrown so it replaces the cached target: a factory error would make the SWR
+ * cache keep serving the last good target for the stale-if-error window.
+ */
+interface InactiveTarget {
+	inactive: true;
+}
+
 type ResolvedTargetOrRedirect =
 	| ResolvedTarget
 	| RedirectTarget
 	| BuildingTarget;
+
+function isInactiveTarget(
+	target: ResolvedTargetOrRedirect | InactiveTarget,
+): target is InactiveTarget {
+	return "inactive" in target;
+}
 
 function isRedirectTarget(
 	target: ResolvedTargetOrRedirect,
@@ -521,13 +537,15 @@ export async function resolveRuntimeDeployment(
 					ai: true,
 					logLevel: true,
 				},
+				with: { organization: { columns: { status: true } } },
 			},
 		},
 	});
 
 	if (
 		!deployment?.project ||
-		deployment.project.status !== ProjectStatus.ACTIVE
+		deployment.project.status !== ProjectStatus.ACTIVE ||
+		deployment.project.organization?.status !== OrganizationStatus.ACTIVE
 	) {
 		throw new HTTPException(404, {
 			message: "Runtime deployment not found",
@@ -990,6 +1008,38 @@ async function resolveDeploymentTargetUncached(
 	}
 }
 
+/**
+ * Resolve a host, refusing projects and organizations that have been deleted.
+ *
+ * Deleting only soft-deletes them; the rows (and so the host mapping) stay until
+ * the builder's cleanup hard-deletes them. Every request, cron, queue, timer and
+ * workflow delivery resolves through here, so this is what stops a deleted
+ * project's code from running in the meantime.
+ */
+async function resolveActiveDeploymentTarget(
+	url: string,
+): Promise<ResolvedTargetOrRedirect | InactiveTarget> {
+	const target = await resolveDeploymentTargetUncached(url);
+	const projectId = "project" in target ? target.project.id : target.projectId;
+
+	const activeProject = await db.query.project.findFirst({
+		where: {
+			id: { eq: projectId },
+			status: ProjectStatus.ACTIVE,
+			organization: { status: OrganizationStatus.ACTIVE },
+		},
+		columns: { id: true },
+	});
+
+	return activeProject ? target : { inactive: true };
+}
+
+function throwInactiveTarget(): never {
+	throw new HTTPException(404, {
+		message: "Project not found",
+	});
+}
+
 const DEFAULT_SKEW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -1108,14 +1158,14 @@ export async function resolveDeploymentId(
 
 	const resolved =
 		process.env.E2E_TEST === "true"
-			? await resolveDeploymentTargetUncached(normalizedUrl)
+			? await resolveActiveDeploymentTarget(normalizedUrl)
 			: await getSWRCache(
 					`deployment-resolver-target:${normalizedUrl}`,
-					() => resolveDeploymentTargetUncached(normalizedUrl),
+					() => resolveActiveDeploymentTarget(normalizedUrl),
 					getResolverCacheSeconds(),
 				);
 
-	if (isRedirectTarget(resolved)) {
+	if (isInactiveTarget(resolved) || isRedirectTarget(resolved)) {
 		return undefined;
 	}
 
@@ -1136,7 +1186,10 @@ export async function resolveDeployment(
 
 	// Disable caching in E2E tests to ensure fresh data
 	if (process.env.E2E_TEST === "true") {
-		const resolved = await resolveDeploymentTargetUncached(url);
+		const resolved = await resolveActiveDeploymentTarget(url);
+		if (isInactiveTarget(resolved)) {
+			throwInactiveTarget();
+		}
 		if (isRedirectTarget(resolved)) {
 			return buildRedirectResult(resolved);
 		}
@@ -1155,10 +1208,13 @@ export async function resolveDeployment(
 	const normalizedUrl = url.toLowerCase();
 	const resolved = await getSWRCache(
 		`deployment-resolver-target:${normalizedUrl}`,
-		() => resolveDeploymentTargetUncached(normalizedUrl),
+		() => resolveActiveDeploymentTarget(normalizedUrl),
 		cacheOptions,
 	);
 
+	if (isInactiveTarget(resolved)) {
+		throwInactiveTarget();
+	}
 	// A redirect resolves no deployment, so neither the skew pin nor the
 	// binding cache applies.
 	if (isRedirectTarget(resolved)) {
