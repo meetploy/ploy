@@ -14,6 +14,12 @@ jobs:
     with:
       cmd: pnpm build && pnpm lint
 
+  migrations:
+    uses: ./.github/workflows/run.yml
+    secrets: inherit
+    with:
+      cmd: pnpm migrations:check
+
   generate:
     uses: ./.github/workflows/run.yml
     secrets: inherit

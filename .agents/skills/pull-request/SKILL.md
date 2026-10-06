@@ -125,6 +125,6 @@ To capture the screenshot, drive the local dashboard with Playwright MCP (it can
 
 ## CI
 
-Every PR runs `.github/workflows/ci.yml` (lint, generated-output check, build + stack smoke test, unit tests) and `.github/workflows/e2e.yml` (4 shards). Unlike some sibling repos, **e2e runs automatically here** — there is no `/e2e` comment trigger, and e2e only skips for forks and dependabot.
+Every PR runs `.github/workflows/ci.yml` (lint, migration conflict check, generated-output check, build + stack smoke test, unit tests) and `.github/workflows/e2e.yml` (4 shards). Unlike some sibling repos, **e2e runs automatically here** — there is no `/e2e` comment trigger, and e2e only skips for forks and dependabot.
 
 Local e2e runs dirty `examples/*/package.json`, `examples/*/wrangler.json`, and `pnpm-lock.yaml` via the build-worker step. Never commit those diffs — `git restore` them before pushing.

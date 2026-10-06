@@ -61,9 +61,17 @@ pnpm migrations
 
 3. Review the regenerated SQL, then re-apply any adaptations you captured in step 0. Adapt only the generated `.sql` file.
 
+## Parallel migrations from different PRs
+
+The migrator applies every migration folder whose name is not yet recorded in `drizzle.__drizzle_migrations`, so a migration with an older timestamp that merges after a newer one still runs. Each `snapshot.json` records its parent(s) in `prevIds`, so two PRs branching from the same migration form two branches.
+
+- `pnpm migrations:check` (CI job `migrations`) fails when those branches touch the same table/column (non-commutative), e.g. both add `lock.foo`. Branches touching unrelated entities pass, and the next `pnpm migrations` joins them automatically.
+- Git no longer reports a conflict for this — each migration is its own folder — so the check is the only guard before deploy. On conflict, reset `packages/db/migrations/` to `origin/main` and regenerate as described above.
+
 ## Validation
 
 - Inspect `git diff packages/db/src/schema.ts packages/db/migrations/`.
 - Confirm any snapshot JSON changes came from `pnpm migrations`, not manual edits.
 - Run `pnpm format` after changes.
+- Run `pnpm migrations:check` to catch conflicts with migrations merged from other branches.
 - Run `pnpm build` after schema or migration changes.
