@@ -1,4 +1,5 @@
 import { createServer } from "node:net";
+import { relative } from "node:path";
 
 import {
 	EmulatorServer,
@@ -193,12 +194,27 @@ export async function startWorkspaceDev(
 		workspace?.dashboard?.port ??
 		DEFAULT_DASHBOARD_PORT;
 
+	// A config that `extends` another one builds the app in another directory
+	// (by default its parent's), so it can't run from its own directory and
+	// would start a second copy of an app the workspace already runs.
+	const variants = projects.filter(
+		(p) => p.extends !== undefined && p.appDir !== p.dir,
+	);
+	for (const p of variants) {
+		console.warn(
+			`[workspace] Skipping project '${p.name}' (extends ${relative(options.workspaceRoot, p.extends ?? "")}). ` +
+				`Run it on its own with: ploy dev -c ${relative(p.appDir, p.configPath)} (from ${relative(options.workspaceRoot, p.appDir) || "."})`,
+		);
+	}
+
 	const filtered = projects.filter((p) => {
 		const kind = p.config.kind ?? "worker";
-		return RUNNABLE_KINDS.has(kind);
+		return RUNNABLE_KINDS.has(kind) && !variants.includes(p);
 	});
 
-	const skipped = projects.filter((p) => !filtered.includes(p));
+	const skipped = projects.filter(
+		(p) => !filtered.includes(p) && !variants.includes(p),
+	);
 	for (const p of skipped) {
 		const kind = p.config.kind ?? "?";
 		console.warn(

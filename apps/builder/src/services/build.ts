@@ -24,6 +24,7 @@ import {
 import {
 	normalizePloyConfig,
 	readPloyConfigFromDirectory,
+	resolveBuildPloyConfig,
 } from "./ploy-config.js";
 import {
 	detectNextJsProject,
@@ -102,6 +103,8 @@ export interface BuildResult {
 	sourceDir?: string;
 	/** Directory holding the project's DB migrations */
 	migrationsDir?: string;
+	/** Absolute paths of the merged ploy.yaml files, leaf first. */
+	ployConfigChain?: string[];
 	/** Whether the project has Ploy handlers (queue/workflow) bundled as handlers.js */
 	hasHandlers?: boolean;
 	assetsDir?: string;
@@ -512,6 +515,7 @@ export async function buildProject(
 	installBase?: string,
 	buildCommandInInstallBase?: boolean,
 	projectId?: string,
+	ployConfigPath?: string,
 ): Promise<BuildResult> {
 	const buildDir = process.env.BUILD_DIR ?? "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
@@ -539,22 +543,9 @@ export async function buildProject(
 
 	// Use baseDirectory for the build working directory, fallback to basePath for backward compatibility
 	const effectiveBaseDir = baseDirectory ?? basePath;
-	const workingDir = effectiveBaseDir
+	const configuredWorkingDir = effectiveBaseDir
 		? join(projectDir, effectiveBaseDir)
 		: projectDir;
-
-	// Use installBase for the install directory, fallback to monorepo logic
-	const installDir = installBase
-		? join(projectDir, installBase)
-		: isMonorepo
-			? projectDir
-			: workingDir;
-
-	// Determine the directory for running the build command
-	// If buildCommandInInstallBase is true and there's a custom build command, use installDir
-	// Otherwise use workingDir (default behavior)
-	const buildCommandDir =
-		buildCommandInInstallBase && customBuildCommand ? installDir : workingDir;
 
 	try {
 		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
@@ -563,8 +554,8 @@ export async function buildProject(
 			commitSha,
 			projectKind,
 			basePath,
-			workingDir,
-			installDir,
+			ployConfigPath,
+			workingDir: configuredWorkingDir,
 			isMonorepo,
 		});
 
@@ -619,51 +610,32 @@ export async function buildProject(
 			deploymentId,
 		);
 
-		// Read ploy.yaml from the cloned repository root
-		let ployConfig = normalizePloyConfig(
-			await readPloyConfigFromDirectory(projectDir),
+		const resolution = await resolveBuildPloyConfig(
+			projectDir,
+			configuredWorkingDir,
+			ployConfigPath,
 		);
-		let ployConfigDir = projectDir;
+		const { ployConfig, ployConfigDir, workingDir, chain } = resolution;
 
-		// If there's a working directory different from the project root,
-		// try reading ploy.yaml from there — it takes precedence over root
-		if (workingDir !== projectDir) {
-			const workingDirConfig = normalizePloyConfig(
-				await readPloyConfigFromDirectory(workingDir),
-			);
-			if (workingDirConfig) {
-				logger.info(
-					"Using ploy.yaml from working directory (takes precedence over root)",
-					{ workingDir },
-				);
-				ployConfig = workingDirConfig;
-				ployConfigDir = workingDir;
-			}
-		}
+		// Use installBase for the install directory, fallback to monorepo logic
+		const installDir = installBase
+			? join(projectDir, installBase)
+			: isMonorepo
+				? projectDir
+				: workingDir;
 
-		// Log ploy.yaml details to build logs
+		// Determine the directory for running the build command
+		// If buildCommandInInstallBase is true and there's a custom build command, use installDir
+		// Otherwise use workingDir (default behavior)
+		const buildCommandDir =
+			buildCommandInInstallBase && customBuildCommand ? installDir : workingDir;
+
 		if (deploymentId) {
-			const relConfigDir = relative(projectDir, ployConfigDir) || ".";
-			const relConfigPath = join(relConfigDir, "ploy.yaml");
-
-			if (ployConfig) {
-				await addLogEntry(
-					deploymentId,
-					BuildLogLevel.INFO,
-					`Read ploy.yaml from ${relConfigPath} (directory: ${relConfigDir})\n${JSON.stringify(ployConfig)}`,
-				);
-			} else {
-				const relWorkingDir = relative(projectDir, workingDir) || ".";
-				const searchedPaths =
-					workingDir !== projectDir
-						? `./ploy.yaml and ${join(relWorkingDir, "ploy.yaml")}`
-						: "./ploy.yaml";
-				await addLogEntry(
-					deploymentId,
-					BuildLogLevel.INFO,
-					`No ploy.yaml found (searched: ${searchedPaths})`,
-				);
-			}
+			await addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				resolution.logMessage,
+			);
 
 			// Log environment variable names (never values)
 			const settingsEnvNames = environmentVariables
@@ -680,6 +652,16 @@ export async function buildProject(
 		}
 
 		let mergedEnvironmentVariables = environmentVariables;
+
+		// Tools in the build command that read ploy.yaml themselves (`ploy
+		// build`, the Vite plugin) would otherwise pick up the parent config
+		// sitting in the app directory instead of the variant.
+		if (chain.length > 1) {
+			mergedEnvironmentVariables = {
+				...(mergedEnvironmentVariables ?? {}),
+				PLOY_CONFIG: chain[0],
+			};
+		}
 
 		// Skew protection is on by default; opt out via `skew_protection: false`.
 		// `NEXT_DEPLOYMENT_ID` is read natively by `next build`, so Next.js pins
@@ -709,7 +691,8 @@ export async function buildProject(
 			});
 
 			// Check if a base directory is configured (from project settings or ploy.yaml)
-			const hasBaseConfigured = baseDirectory ?? basePath ?? ployConfig?.base;
+			const hasBaseConfigured =
+				ployConfigPath ?? baseDirectory ?? basePath ?? ployConfig?.base;
 
 			if (!hasBaseConfigured) {
 				const indicatorsList = monorepoInfo.indicators.join(", ");
@@ -832,6 +815,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 			ployConfig,
 			sourceDir: effectiveWorkingDir,
 			migrationsDir,
+			ployConfigChain: chain,
 		};
 	} catch (error) {
 		logger.error(

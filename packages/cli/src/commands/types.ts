@@ -5,7 +5,11 @@ import { join, dirname } from "node:path";
 import { Command } from "commander";
 import { stringify as stringifyYaml } from "yaml";
 
-import { readPloyConfig, resolveAgentSDKBindings } from "@meetploy/tools/cli";
+import {
+	parsePloyConfigContent,
+	readPloyConfig,
+	resolveAgentSDKBindings,
+} from "@meetploy/tools/cli";
 
 import { generateEnvType } from "./types-generator.js";
 
@@ -101,7 +105,8 @@ async function addAgentSDKToPloyYaml(cwd: string): Promise<boolean> {
 			return false;
 		}
 
-		const config = await readPloyConfig(cwd);
+		// Rewrites this file only, so read it without resolving `extends`.
+		const config = parsePloyConfigContent(raw, configPath);
 		if (!config || config.agentSDK) {
 			return false;
 		}
