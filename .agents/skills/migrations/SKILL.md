@@ -13,25 +13,23 @@ Use this workflow for database schema changes and migration conflicts.
 - Make schema changes in `packages/db/src/schema.ts`.
 - Generate Drizzle migration artifacts with `pnpm migrations`.
 - Review the generated diff under `packages/db/migrations/`.
-- Drizzle may generate:
-  - `packages/db/migrations/<timestamp>_<name>.sql`
-  - `packages/db/migrations/meta/<timestamp>_snapshot.json`
-  - `packages/db/migrations/meta/_journal.json`
+- Drizzle generates one folder per migration:
+  - `packages/db/migrations/<YYYYMMDDHHmmss>_<name>/migration.sql`
+  - `packages/db/migrations/<YYYYMMDDHHmmss>_<name>/snapshot.json`
 
 ## Editing generated migrations
 
 - Do not write a migration by hand from scratch. Generate it first with `pnpm migrations`.
 - If the generated migration needs adaptation, edit only the generated `.sql` file.
-- Never manually edit any `*_snapshot.json` file.
-- Never manually edit `packages/db/migrations/meta/_journal.json`.
-- If the TypeScript schema is wrong, fix `packages/db/src/schema.ts` and regenerate instead of patching snapshot or journal metadata.
+- Never manually edit any `snapshot.json` file.
+- If the TypeScript schema is wrong, fix `packages/db/src/schema.ts` and regenerate instead of patching snapshot metadata.
 - Use snake_case column names in SQL because Drizzle maps camelCase TypeScript fields to snake_case database columns.
 
-Appropriate `.sql`-only edits include adding safe data backfills, adjusting a generated type cast, adding a `USING` clause, splitting statements for safer execution, or preserving data during a rename. Keep the generated snapshot and journal exactly as Drizzle wrote them.
+Appropriate `.sql`-only edits include adding safe data backfills, adjusting a generated type cast, adding a `USING` clause, splitting statements for safer execution, or preserving data during a rename. Keep the generated snapshot exactly as Drizzle wrote it.
 
 ## Conflict resolution
 
-Never resolve merge conflicts in migration SQL, snapshot JSON, or journal files manually.
+Never resolve merge conflicts in migration SQL or snapshot JSON manually.
 
 When merging with `main` and migration conflicts appear:
 
@@ -63,9 +61,17 @@ pnpm migrations
 
 3. Review the regenerated SQL, then re-apply any adaptations you captured in step 0. Adapt only the generated `.sql` file.
 
+## Parallel migrations from different PRs
+
+The migrator applies every migration folder whose name is not yet recorded in `drizzle.__drizzle_migrations`, so a migration with an older timestamp that merges after a newer one still runs. Each `snapshot.json` records its parent(s) in `prevIds`, so two PRs branching from the same migration form two branches.
+
+- `pnpm migrations:check` (CI job `migrations`) fails when those branches touch the same table/column (non-commutative), e.g. both add `lock.foo`. Branches touching unrelated entities pass, and the next `pnpm migrations` joins them automatically.
+- Git no longer reports a conflict for this — each migration is its own folder — so the check is the only guard before deploy. On conflict, reset `packages/db/migrations/` to `origin/main` and regenerate as described above.
+
 ## Validation
 
 - Inspect `git diff packages/db/src/schema.ts packages/db/migrations/`.
-- Confirm any snapshot JSON and journal changes came from `pnpm migrations`, not manual edits.
+- Confirm any snapshot JSON changes came from `pnpm migrations`, not manual edits.
 - Run `pnpm format` after changes.
+- Run `pnpm migrations:check` to catch conflicts with migrations merged from other branches.
 - Run `pnpm build` after schema or migration changes.
