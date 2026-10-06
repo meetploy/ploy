@@ -1,17 +1,27 @@
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 
-import { db, eq, sql, tables, TimerEntryStatus } from "@meetploy/db";
+import {
+	db,
+	eq,
+	OrganizationStatus,
+	ProjectStatus,
+	sql,
+	tables,
+	TimerEntryStatus,
+} from "@meetploy/db";
 
 import { claimDueTimerEntries } from "./timer-polling.js";
 
 const ORG_ID = "timer-claim-org";
 const TIMER_ID = "timer-claim-timer";
+const PROJECT_ID = "timer-claim-project";
 
 async function cleanup(): Promise<void> {
 	await db
 		.delete(tables.timerEntry)
 		.where(eq(tables.timerEntry.timerId, TIMER_ID));
 	await db.delete(tables.timer).where(eq(tables.timer.id, TIMER_ID));
+	await db.delete(tables.project).where(eq(tables.project.id, PROJECT_ID));
 	await db
 		.delete(tables.organization)
 		.where(eq(tables.organization.id, ORG_ID));
@@ -23,6 +33,7 @@ async function seedEntry(
 		secondsFromNow?: number;
 		status?: TimerEntryStatus;
 		claimedSecondsAgo?: number;
+		sourceProjectId?: string;
 	} = {},
 ): Promise<void> {
 	const { secondsFromNow = -10, status = TimerEntryStatus.PENDING } = opts;
@@ -33,6 +44,7 @@ async function seedEntry(
 		deploymentHost: "timer.example.test",
 		scheduledTime: new Date(Date.now() + secondsFromNow * 1000),
 		status,
+		sourceProjectId: opts.sourceProjectId,
 	});
 
 	// Set the lease with the database clock so the test never depends on the
@@ -56,6 +68,12 @@ describe("timer entry claim", () => {
 			id: TIMER_ID,
 			name: "timer-claim",
 			organizationId: ORG_ID,
+		});
+		await db.insert(tables.project).values({
+			id: PROJECT_ID,
+			name: "timer claim project",
+			organizationId: ORG_ID,
+			deploymentUrl: `${PROJECT_ID}.example.test`,
 		});
 	});
 
@@ -142,4 +160,39 @@ describe("timer entry claim", () => {
 		expect([...first, ...second].sort()).toEqual(["middle", "oldest"]);
 		expect(await claimDueTimerEntries(1)).toEqual(["newest"]);
 	});
+
+	test("cancels instead of claiming entries of a deleted project", async () => {
+		await seedEntry("deleted-project", { sourceProjectId: PROJECT_ID });
+		await seedEntry("no-project");
+		await db
+			.update(tables.project)
+			.set({ status: ProjectStatus.DELETED })
+			.where(eq(tables.project.id, PROJECT_ID));
+
+		expect(await claimDueTimerEntries()).toEqual(["no-project"]);
+		expect(await statusOf("deleted-project")).toBe(TimerEntryStatus.CANCELLED);
+	});
+
+	test("cancels instead of claiming entries of a deleted organization", async () => {
+		await seedEntry("deleted-org", { sourceProjectId: PROJECT_ID });
+		await seedEntry("deleted-org-no-project");
+		await db
+			.update(tables.organization)
+			.set({ status: OrganizationStatus.DELETED })
+			.where(eq(tables.organization.id, ORG_ID));
+
+		expect(await claimDueTimerEntries()).toEqual([]);
+		expect(await statusOf("deleted-org")).toBe(TimerEntryStatus.CANCELLED);
+		expect(await statusOf("deleted-org-no-project")).toBe(
+			TimerEntryStatus.CANCELLED,
+		);
+	});
 });
+
+async function statusOf(id: string): Promise<TimerEntryStatus | undefined> {
+	const entry = await db.query.timerEntry.findFirst({
+		where: { id: { eq: id }, timerId: { eq: TIMER_ID } },
+		columns: { status: true },
+	});
+	return entry?.status;
+}

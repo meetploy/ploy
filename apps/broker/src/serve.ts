@@ -1,7 +1,12 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
-import { db, setQueryTags } from "@meetploy/db";
+import {
+	db,
+	OrganizationStatus,
+	ProjectStatus,
+	setQueryTags,
+} from "@meetploy/db";
 import {
 	createRequestObservabilityMiddleware,
 	createTracingMiddleware,
@@ -122,10 +127,14 @@ app.all(
 			}
 		}
 
+		// A soft-deleted project or organization keeps its rows until cleanup;
+		// its workers must lose access to their resources immediately.
 		const project = await db.query.project.findFirst({
 			where: {
 				id: projectId,
 				organizationId: c.req.param("organizationId"),
+				status: ProjectStatus.ACTIVE,
+				organization: { status: OrganizationStatus.ACTIVE },
 			},
 			columns: { deploymentUrl: true },
 		});

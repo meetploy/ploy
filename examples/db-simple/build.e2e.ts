@@ -65,7 +65,7 @@ DROP TABLE IF EXISTS ${PLOY_DB_MIGRATIONS_TABLE};
 
 		migrationResult = await runProjectDbMigrations({
 			deploymentId: ctx.testConfig.deploymentId,
-			sourceDir: ctx.projectDir,
+			migrationsDir: join(ctx.projectDir, "migrations"),
 			organizationId: ctx.testConfig.organizationId,
 			databaseBindings: [
 				{
