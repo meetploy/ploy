@@ -140,6 +140,46 @@ describe("ploy-workspace scanner", () => {
 			).rejects.toThrow(/Duplicate project name 'api'/);
 		});
 
+		test("resolves extends and records the variant's app directory", async () => {
+			const root = await makeTempDir();
+			await writePloyYaml(root, "kind: worker\nname: app\ndb:\n  DB: main\n");
+			await writePloyYaml(
+				join(root, "deploy/kr"),
+				"extends: ../../ploy.yaml\ndb:\n  DB: kr\n",
+			);
+
+			const projects = await discoverProjects(root, {
+				files: ["ploy.yaml", "deploy/kr/ploy.yaml"],
+			});
+
+			expect(projects).toHaveLength(2);
+			const [app, kr] = projects;
+			expect(app.extends).toBeUndefined();
+			expect(app.appDir).toBe(root);
+			expect(kr.name).toBe("kr");
+			expect(kr.config).toEqual({ kind: "worker", db: { DB: "kr" } });
+			expect(kr.extends).toBe(join(root, "ploy.yaml"));
+			expect(kr.appDir).toBe(root);
+		});
+
+		test("resolves base and extends against the enclosing git repository", async () => {
+			const repo = await makeTempDir();
+			await mkdir(join(repo, ".git"));
+			const workspaceRoot = join(repo, "platform");
+			await writePloyYaml(repo, "kind: worker\nbase: platform/app\n");
+			await writePloyYaml(
+				join(workspaceRoot, "app/variant"),
+				"extends: ../../../ploy.yaml\n",
+			);
+
+			const [variant] = await discoverProjects(workspaceRoot, {
+				files: ["app/variant/ploy.yaml"],
+			});
+
+			expect(variant.extends).toBe(join(repo, "ploy.yaml"));
+			expect(variant.appDir).toBe(join(repo, "platform/app"));
+		});
+
 		test("rejects ploy.yaml that still has monorepo: true", async () => {
 			const root = await makeTempDir();
 			await writePloyYaml(
@@ -263,6 +303,7 @@ describe("ploy-workspace scanner", () => {
 					configPath: "/r/apps/api/ploy.yaml",
 					relativeDir: "apps/api",
 					config: {},
+					appDir: "/r",
 				},
 				{
 					name: "web",
@@ -270,6 +311,7 @@ describe("ploy-workspace scanner", () => {
 					configPath: "/r/apps/web/ploy.yaml",
 					relativeDir: "apps/web",
 					config: {},
+					appDir: "/r",
 				},
 			];
 
@@ -284,6 +326,7 @@ describe("ploy-workspace scanner", () => {
 					configPath: "/r/a/ploy.yaml",
 					relativeDir: "a",
 					config: {},
+					appDir: "/r",
 				},
 				{
 					name: "api",
@@ -291,6 +334,7 @@ describe("ploy-workspace scanner", () => {
 					configPath: "/r/b/ploy.yaml",
 					relativeDir: "b",
 					config: {},
+					appDir: "/r",
 				},
 			];
 
