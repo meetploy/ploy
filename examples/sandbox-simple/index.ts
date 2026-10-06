@@ -27,19 +27,19 @@ export default {
 			return Response.json({ files: list });
 		}
 
-		// Run the soulforge agent headlessly and stream its output. The AI
+		// Run the Empryo agent headlessly and stream its output. The AI
 		// gateway base URL + API key are injected by the sandbox AI binding
-		// (needs `ai: true` in ploy.yaml). soulforge reaches the Ploy gateway via
+		// (needs `ai: true` in ploy.yaml). Empryo reaches the Ploy gateway via
 		// its OpenAI-compatible provider (OPENAI_BASE_URL/OPENAI_API_KEY are
 		// injected), so a bare model name is routed through it: `?model=gpt-5.5`
 		// becomes `--model openai/gpt-5.5`. Pass a `provider/model` to override.
-		// GET /soulforge?id=...&task=...&model=gpt-5.5
-		if (url.pathname === "/soulforge") {
+		// GET /empryo?id=...&task=...&model=gpt-5.5
+		if (url.pathname === "/empryo") {
 			const task = url.searchParams.get("task") ?? "summarize this repository";
 			const requested = url.searchParams.get("model") ?? "claude-sonnet-4-6";
 			const model = requested.includes("/") ? requested : `openai/${requested}`;
 			const stream = await sandbox.execStream(
-				`soulforge --headless --quiet --model ${JSON.stringify(model)} ${JSON.stringify(task)}`,
+				`empryo --headless --quiet --model ${JSON.stringify(model)} ${JSON.stringify(task)}`,
 			);
 			return new Response(stream, {
 				headers: { "Content-Type": "text/plain; charset=utf-8" },
@@ -113,7 +113,7 @@ export default {
 		}
 
 		return new Response(
-			"Sandbox example - endpoints: /exec, /file, POST /git, /soulforge, /process/start, /process/list, /process/logs, POST /process/kill, /session, POST /destroy",
+			"Sandbox example - endpoints: /exec, /file, POST /git, /empryo, /process/start, /process/list, /process/logs, POST /process/kill, /session, POST /destroy",
 			{ headers: { "Content-Type": "text/plain" } },
 		);
 	},

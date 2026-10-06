@@ -32,7 +32,7 @@ describe("generateEnvType", () => {
 	it("includes sandbox bindings when configured", () => {
 		const output = generateEnvType({
 			sandbox: {
-				SANDBOX: "soulforge",
+				SANDBOX: "default",
 			},
 		});
 

@@ -1,6 +1,6 @@
 /**
  * Build the AI environment injected into a sandbox container so an agent
- * (soulforge / claude-code style) uses the Ploy AI gateway as its model
+ * (Empryo / Claude Code style) uses the Ploy AI gateway as its model
  * provider. Shared by the control plane and the emulator so both inject the
  * same variables.
  */

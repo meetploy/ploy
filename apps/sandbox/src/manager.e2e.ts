@@ -34,7 +34,7 @@ process.env.SANDBOX_NETWORK_ISOLATION = "false";
 const dockerReady = await dockerAvailable();
 
 // A tiny public image is enough to validate launch/exec/file/destroy; the real
-// soulforge image is exercised manually.
+// runtime image is exercised manually.
 const TEST_IMAGE = process.env.SANDBOX_TEST_IMAGE ?? "busybox:latest";
 
 const suffix = String(process.hrtime.bigint());

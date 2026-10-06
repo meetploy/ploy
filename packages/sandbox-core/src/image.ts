@@ -15,7 +15,7 @@ import { defaultLogger, type SandboxLogger } from "./log.js";
 // they never have this repo, so they cannot (and need not) build it. Override
 // via SANDBOX_DEFAULT_IMAGE — set it to LOCAL_IMAGE in this repo to build and
 // test the image locally. Not tied to any specific tool — it currently ships
-// soulforge but more may be added later. A binding may request another image.
+// Empryo but more may be added later. A binding may request another image.
 export const DEFAULT_IMAGE =
 	process.env.SANDBOX_DEFAULT_IMAGE ??
 	"ghcr.io/meetploy/ploy-sandbox-runtime:latest";

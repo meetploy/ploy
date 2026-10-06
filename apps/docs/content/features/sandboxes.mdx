@@ -344,10 +344,10 @@ routed through the Ploy gateway with no extra configuration:
 ```typescript title="src/index.ts"
 const sandbox = env.SANDBOX.get("agent");
 
-// soulforge (the bundled agent) picks up OPENAI_BASE_URL / OPENAI_API_KEY and
+// Empryo (the bundled agent) picks up OPENAI_BASE_URL / OPENAI_API_KEY and
 // streams its work back. No model credentials are passed in by you.
 const stream = await sandbox.execStream(
-	`soulforge --headless --model openai/gpt-5.5 "summarize this repository"`,
+	`empryo --headless --quiet --model openai/gpt-5.5 "summarize this repository"`,
 );
 
 return new Response(stream, {
