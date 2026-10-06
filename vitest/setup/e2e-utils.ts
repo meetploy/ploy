@@ -153,6 +153,7 @@ export interface TestDatabaseConfig {
 	cacheBindings?: CacheBinding[];
 	fileStorageBindings?: FileStorageBinding[];
 	timerBindings?: TimerBinding[];
+	sandboxBindings?: { bindingName: string }[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 	environmentVariables?: EnvironmentVariable[];
@@ -166,6 +167,7 @@ export interface E2ETestContext {
 	dbProcess: ReturnType<typeof spawn> | null;
 	handlerProcess: ReturnType<typeof spawn> | null;
 	queueProcess: ReturnType<typeof spawn> | null;
+	sandboxProcess?: ReturnType<typeof spawn> | null;
 	testConfig: TestDatabaseConfig;
 	/** Extra environment for the handler process (e.g. PUBLIC_PROTOCOL=https). */
 	handlerEnv?: Record<string, string>;
@@ -510,6 +512,19 @@ export async function setupTestDatabase(
 					id: bindingId,
 					projectId: config.projectId,
 					timerId: timerId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
+	if (config.sandboxBindings && config.sandboxBindings.length > 0) {
+		for (const binding of config.sandboxBindings) {
+			await db
+				.insert(tables.projectSandboxBinding)
+				.values({
+					id: `${config.projectId}-${binding.bindingName}`,
+					projectId: config.projectId,
 					bindingName: binding.bindingName,
 				})
 				.onConflictDoNothing();
@@ -977,6 +992,15 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
+	if (ployConfig?.sandbox) {
+		ctx.testConfig.sandboxBindings = Object.keys(ployConfig.sandbox).map(
+			(bindingName) => ({ bindingName }),
+		);
+		console.log(
+			`Found sandbox bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.sandboxBindings)}`,
+		);
+	}
+
 	if (ployConfig?.auth) {
 		ctx.testConfig.authBinding = {
 			bindingName: ployConfig.auth.binding,
@@ -1075,6 +1099,19 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		});
 	}
 
+	// The sandbox control plane runs whichever SANDBOX_PROVIDER the test
+	// environment selects (docker by default, or a hosted provider like boat).
+	if (ctx.testConfig.sandboxBindings?.length) {
+		await killRemainingProcesses([4006]);
+		console.log("Starting sandbox service...");
+		ctx.sandboxProcess = startService({
+			filter: "sandbox",
+			cwd: ctx.repoRoot,
+			env: { NODE_ENV: "test", PORT: "4006", SANDBOX_SWEEP_INTERVAL_S: "0" },
+			logPrefix: "[sandbox]",
+		});
+	}
+
 	console.log("Waiting for internal service...");
 	const internalReady = await waitForService("http://localhost:4003/");
 	expect(internalReady).toBe(true);
@@ -1092,6 +1129,12 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		console.log("Waiting for broker service...");
 		const queueReady = await waitForService("http://localhost:4005/");
 		expect(queueReady).toBe(true);
+	}
+
+	if (ctx.sandboxProcess) {
+		console.log("Waiting for sandbox service...");
+		const sandboxReady = await waitForService("http://localhost:4006/");
+		expect(sandboxReady).toBe(true);
 	}
 
 	console.log("Services are ready!");
@@ -1117,6 +1160,12 @@ export async function teardownE2EServices(ctx: E2ETestContext): Promise<void> {
 	if (ctx.queueProcess) {
 		console.log("Stopping broker service...");
 		await stopService(ctx.queueProcess);
+	}
+
+	if (ctx.sandboxProcess) {
+		console.log("Stopping sandbox service...");
+		await stopService(ctx.sandboxProcess);
+		await killRemainingProcesses([4006]);
 	}
 
 	if (ctx.dbProcess) {
