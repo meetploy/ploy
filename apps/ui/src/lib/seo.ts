@@ -6,10 +6,10 @@ export const SITE_URL = process.env.UI_URL
 
 export const SITE_NAME = "Ploy";
 
-export const SITE_TAGLINE = "Vercel for agents";
+export const SITE_TAGLINE = "The open serverless cloud";
 
 export const SITE_DESCRIPTION =
-	"The deployment platform for AI agents. Git push to ship agents with durable workflows, isolated sandboxes, queues, and built-in model access.";
+	"Ploy is an open-source serverless cloud for apps and AI agents. Git push to deploy, with databases, queues, cron, durable workflows, sandboxes, auth, and model access built in, on infrastructure you control.";
 
 export function canonical(path = "/") {
 	return new URL(path, SITE_URL).toString();

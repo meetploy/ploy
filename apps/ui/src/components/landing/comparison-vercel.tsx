@@ -106,6 +106,53 @@ const comparisonData = [
 			},
 		],
 	},
+	{
+		category: "Built-in platform services",
+		features: [
+			{
+				title: "Databases",
+				description: "SQL storage attached to your project",
+				ploy: "SQLite per project, included",
+				vercel: "Marketplace add-ons",
+			},
+			{
+				title: "Queues",
+				description: "Background jobs and async messaging",
+				ploy: "Included",
+				vercel: "Vercel Queues (beta)",
+			},
+			{
+				title: "Cron jobs",
+				description: "Run code on a schedule",
+				ploy: "Included",
+				vercel: true,
+			},
+			{
+				title: "Durable workflows",
+				description: "Multi-step jobs that survive failures",
+				ploy: "Included, retries + resume",
+				vercel: "Vercel Workflows",
+			},
+			{
+				title: "Sandboxes",
+				description: "Isolated environments for untrusted code",
+				ploy: "Included",
+				vercel: "Vercel Sandbox",
+			},
+			{
+				title: "AI gateway",
+				description: "Model access without provider keys",
+				ploy: "Included, OpenAI-compatible",
+				vercel: "AI Gateway",
+			},
+			{
+				title: "Authentication",
+				description: "User sign-up, sign-in, and sessions",
+				ploy: "Included",
+				vercel: "Marketplace add-ons",
+			},
+		],
+	},
 ];
 
 export function ComparisonVercel() {
@@ -129,7 +176,7 @@ export function ComparisonVercel() {
 						Find the perfect fit
 					</h2>
 					<p className="text-muted-foreground">
-						Compare Ploy and Vercel features side by side
+						Compare Ploy and Vercel side by side
 					</p>
 				</div>
 
@@ -140,7 +187,7 @@ export function ComparisonVercel() {
 							<div className="border-2 border-primary rounded-lg p-4 bg-background shadow-sm h-full">
 								<h3 className="font-bold text-lg mb-1 text-foreground">Ploy</h3>
 								<p className="text-sm text-muted-foreground mb-2">
-									OPEN SOURCE & SELF-HOSTED
+									OPEN SOURCE · BATTERIES INCLUDED
 								</p>
 								<p className="text-2xl font-bold text-primary">From $0</p>
 								<p className="text-xs text-muted-foreground mt-1">
@@ -199,8 +246,8 @@ export function ComparisonVercel() {
 						<div className="flex items-start gap-2">
 							<Check className="h-4 w-4 text-green-600 dark:text-green-400 mt-0.5 flex-shrink-0" />
 							<span className="text-foreground">
-								<strong>Durable workflows</strong> that retry failed steps and
-								resume
+								<strong>Everything included</strong>: databases, queues, cron,
+								workflows, sandboxes, and AI
 							</span>
 						</div>
 						<div className="flex items-start gap-2">
@@ -228,7 +275,7 @@ export function ComparisonVercel() {
 				<div className="text-center mt-8">
 					<div className="flex flex-col sm:flex-row gap-4 justify-center">
 						<Button size="lg" render={<AuthLink href="/signup" />}>
-							Deploy your first agent
+							Deploy for free
 						</Button>
 						<Button
 							size="lg"

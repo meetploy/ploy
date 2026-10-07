@@ -10,9 +10,9 @@ export interface FaqItem {
  */
 export const faqItems: FaqItem[] = [
 	{
-		question: "What makes Ploy different from Vercel?",
+		question: "How is Ploy different from Vercel?",
 		answer:
-			"Vercel is built for request/response apps, and Ploy is built for agents. Agents run long, call tools, hold state, and fail halfway through, so Ploy adds durable workflows that outlive a single request and retry failed steps, sandboxes for executing code an agent wrote, and per-agent state through a SQLite database, cache, and file storage attached to each project. Ploy is also open source and can be self-hosted on your own infrastructure for free.",
+			"Ploy is an open-source serverless cloud with the whole stack included: databases, queues, cron, durable workflows, sandboxes, auth, and model access ship with every project, and you can self-host the entire platform for free. Vercel focuses on hosting request/response frontends on a proprietary platform. That difference matters most for agents, which run long, call tools, hold state, and fail halfway through: Ploy's durable workflows outlive a single request and retry failed steps, sandboxes execute code an agent wrote, and each project gets its own SQLite database, cache, and file storage.",
 	},
 	{
 		question: "Can an agent run longer than a normal serverless function?",
