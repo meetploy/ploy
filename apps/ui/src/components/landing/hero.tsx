@@ -80,16 +80,17 @@ export function Hero({
 
 										<AnimatedGroup variants={transitionVariants}>
 											<h1 className="max-w-4xl mx-auto lg:mx-0 text-balance text-5xl sm:text-6xl font-bold tracking-tight leading-[1.05]">
-												Vercel for agents. <br />
+												Deploy anything. <br />
 												<span className="text-muted-foreground">
-													Own the whole stack.
+													Own everything.
 												</span>
 											</h1>
 											<p className="mx-auto lg:mx-0 mt-8 max-w-xl text-lg text-muted-foreground leading-relaxed">
-												Git push to deploy agents that run for hours, remember
-												what happened, and pick up where they failed. Durable
-												workflows, isolated sandboxes, queues, and built-in
-												model access — on infrastructure you control.
+												Git push to ship apps and agents on one serverless
+												cloud. Databases, queues, cron, durable workflows,
+												sandboxes, and built-in model access are included, and
+												the whole platform is open source, so you can run it
+												yourself or build your own platform on top.
 											</p>
 										</AnimatedGroup>
 

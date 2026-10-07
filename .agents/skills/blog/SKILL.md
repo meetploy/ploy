@@ -15,7 +15,7 @@ Before writing, understand the topic concretely. Never invent prices, limits, ca
 
 - If the post documents a feature, read the relevant docs page under `apps/docs/content/` and inspect the shipping PR/commit (`git show <sha> --stat`, then the changed UI/API/handler files) to confirm exact behavior, `ploy.yaml` keys, field names, error codes, and **plan gating** (free vs Pro vs Enterprise vs self-host).
 - If it's a comparison or guide, gather the concrete facts you'll cite (real numbers, real product names, real endpoints). Comparisons against other platforms must be fair and verifiable — check the competitor's current public docs rather than relying on memory.
-- Decide the **primary SEO keyword/phrase** the post should rank for (e.g. "self-hosted Vercel alternative", "serverless SQLite"). It belongs in the title, the summary, an early paragraph, and at least one `##` header.
+- Decide the **primary SEO keyword/phrase** the post should rank for (e.g. "open-source serverless cloud", "serverless SQLite"). It belongs in the title, the summary, an early paragraph, and at least one `##` header.
 
 ## Where entries live
 
