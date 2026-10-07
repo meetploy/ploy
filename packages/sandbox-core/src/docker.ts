@@ -125,12 +125,30 @@ export function spawnDockerExec(
 }
 
 /**
+ * Kills the command if it outlives its deadline when the image has no
+ * `timeout`: a watcher walks /proc and SIGKILLs the command's whole process
+ * tree. Needs nothing beyond sh and procfs. `$0` is the deadline in seconds,
+ * `$1` the command.
+ */
+export const TIMEOUT_FALLBACK = [
+	'kt() { for _f in /proc/[0-9]*/status; do _c=${_f#/proc/}; _c=${_c%/status}; while read -r _k _v; do if [ "$_k" = PPid: ]; then [ "$_v" = "$1" ] && kt "$_c"; break; fi; done < "$_f" 2>/dev/null; done; kill -9 "$1" 2>/dev/null; }',
+	'sh -c "$1" &',
+	"p=$!",
+	'( sleep "$0"; kt "$p" ) &',
+	"w=$!",
+	'wait "$p"',
+	"rc=$?",
+	'kt "$w"',
+	'exit "$rc"',
+].join("\n");
+
+/**
  * argv that runs `command` in the container's shell. Killing the local
  * `docker exec` client on timeout does not stop the process inside the
- * container, so with a timeout the command also runs under the container's
- * `timeout` (when the image has one), which kills it a second after the
- * caller's own deadline. The command is passed as a positional argument, so it
- * needs no extra quoting.
+ * container, so with a timeout the command is also killed in-container a
+ * second after the caller's own deadline: via the image's `timeout` when it
+ * has one, otherwise via TIMEOUT_FALLBACK. The command is passed as a
+ * positional argument, so it needs no extra quoting.
  */
 export function containerShell(command: string, timeoutMs?: number): string[] {
 	if (!timeoutMs || timeoutMs <= 0) {
@@ -140,7 +158,7 @@ export function containerShell(command: string, timeoutMs?: number): string[] {
 	return [
 		"sh",
 		"-c",
-		'if command -v timeout >/dev/null 2>&1; then exec timeout -s KILL "$0" sh -c "$1"; fi; exec sh -c "$1"',
+		`if command -v timeout >/dev/null 2>&1; then exec timeout -s KILL "$0" sh -c "$1"; fi\n${TIMEOUT_FALLBACK}`,
 		seconds,
 		command,
 	];

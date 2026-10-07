@@ -5,7 +5,7 @@ import { shellQuote } from "./docker.js";
 import { DEFAULT_IMAGE } from "./image.js";
 import { defaultLogger, type SandboxLogger } from "./log.js";
 
-import type { SandboxRuntime } from "./runtime.js";
+import type { RuntimeExecStream, SandboxRuntime } from "./runtime.js";
 import type {
 	ExecOptions,
 	ExecResult,
@@ -541,13 +541,13 @@ export class SandboxManager {
 					sink?.(chunk.toString());
 					controller.enqueue(new Uint8Array(chunk));
 				});
-				stream.onClose(() => {
-					finish();
-					controller.close();
-				});
 				stream.onError((err) => {
 					finish();
 					controller.error(err);
+				});
+				stream.onClose(() => {
+					finish();
+					controller.close();
 				});
 			},
 			cancel() {
@@ -686,8 +686,11 @@ export class SandboxManager {
 
 	/**
 	 * Stream a process's combined output live: replay the log from the top, follow
-	 * it, and stop once the exit file appears. The stream is counted as in-flight
-	 * so the idle sweeper won't suspend the sandbox while a client is attached.
+	 * it, and stop once the exit file appears. A provider may end a single follow
+	 * command early (Boat caps commands at 10 minutes), so the follow resumes from
+	 * the bytes already sent until the process has exited. The stream is counted
+	 * as in-flight so the idle sweeper won't suspend the sandbox while a client is
+	 * attached.
 	 */
 	async streamProcessLogs(
 		scope: SandboxScope,
@@ -697,9 +700,9 @@ export class SandboxManager {
 		if (!record.containerId) {
 			throw new Error("Sandbox container not available");
 		}
+		const containerId = record.containerId;
+		const runtime = this.runtime;
 		const dir = shellQuote(this.procDir(processId));
-		const follow = `d=${dir}; [ -d "$d" ] || exit 0; tail -n +1 -f "$d/log" 2>/dev/null & tp=$!; while [ ! -f "$d/exit" ]; do sleep 0.3; done; sleep 0.3; kill "$tp" 2>/dev/null`;
-		const stream = this.runtime.execStream(record.containerId, follow);
 		await this.store.touch(record.id);
 
 		this.beginOp(record.id);
@@ -713,25 +716,49 @@ export class SandboxManager {
 			void this.store.touch(record.id);
 		};
 
+		let sent = 0;
+		let current: RuntimeExecStream | undefined;
 		return new ReadableStream<Uint8Array>({
 			start(controller) {
-				stream.onStdout((chunk) => {
-					controller.enqueue(new Uint8Array(chunk));
-				});
-				stream.onStderr((chunk) => {
-					controller.enqueue(new Uint8Array(chunk));
-				});
-				stream.onClose(() => {
-					finish();
-					controller.close();
-				});
-				stream.onError((err) => {
+				const fail = (err: unknown) => {
 					finish();
 					controller.error(err);
-				});
+				};
+				const follow = () => {
+					const script = `d=${dir}; [ -d "$d" ] || exit 0; tail -c +${String(sent + 1)} -f "$d/log" 2>/dev/null & tp=$!; while [ ! -f "$d/exit" ]; do sleep 0.3; done; sleep 0.3; kill "$tp" 2>/dev/null`;
+					const stream = runtime.execStream(containerId, script);
+					current = stream;
+					stream.onStdout((chunk) => {
+						sent += chunk.length;
+						controller.enqueue(new Uint8Array(chunk));
+					});
+					stream.onStderr((chunk) => {
+						controller.enqueue(new Uint8Array(chunk));
+					});
+					stream.onError(fail);
+					stream.onClose(() => {
+						if (settled) {
+							return;
+						}
+						runtime
+							.exec(containerId, `[ ! -d ${dir} ] || [ -f ${dir}/exit ]`)
+							.then((done) => {
+								if (settled) {
+									return;
+								}
+								if (done.exitCode === 0) {
+									finish();
+									controller.close();
+								} else {
+									follow();
+								}
+							}, fail);
+					});
+				};
+				follow();
 			},
 			cancel() {
-				stream.kill();
+				current?.kill();
 				finish();
 			},
 		});
