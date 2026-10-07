@@ -10,7 +10,6 @@ import { relations } from "./relations.js";
 // This prevents connection exhaustion from having multiple pools
 export const cdb = drizzle({
 	client: pool,
-	casing: "snake_case",
 	relations,
 	cache: new RedisCache(redisClient),
 });
