@@ -14,6 +14,7 @@ export * from "./libsql-admin.js";
 export * from "./storage-mode.js";
 export * from "./turso.js";
 export * from "./query-tags.js";
+export * from "./encrypt-stored-secrets.js";
 
 export * from "drizzle-orm";
 
