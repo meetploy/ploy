@@ -391,20 +391,58 @@ export class BoatRuntime implements SandboxRuntime {
 		command: string,
 		options?: RuntimeExecOptions,
 	): Promise<RuntimeExecResult> {
-		const res = await this.command(handle, command, options);
 		if (options?.onOutput) {
-			if (res.stdout) {
-				options.onOutput(res.stdout);
-			}
-			if (res.stderr) {
-				options.onOutput(res.stderr);
-			}
+			return await this.execStreaming(
+				handle,
+				command,
+				options.onOutput,
+				options,
+			);
 		}
+		const res = await this.command(handle, command, options);
 		return {
 			stdout: res.stdout,
 			stderr: res.stderr,
 			exitCode: res.timedOut ? 124 : (res.exitCode ?? (res.success ? 0 : 1)),
 		};
+	}
+
+	/** Run to completion over Boat's command stream, forwarding output live. */
+	private async execStreaming(
+		handle: string,
+		command: string,
+		onOutput: (chunk: string) => void,
+		options: RuntimeExecOptions,
+	): Promise<RuntimeExecResult> {
+		let stdout = "";
+		let stderr = "";
+		for await (const frame of streamCommand(
+			this.api,
+			handle,
+			buildShellCommand(command, options),
+			{ timeoutSeconds: commandTimeoutSeconds(options.timeoutMs) },
+		)) {
+			if (frame.type === "stdout" && frame.data) {
+				stdout += frame.data;
+				onOutput(frame.data);
+			} else if (frame.type === "stderr" && frame.data) {
+				stderr += frame.data;
+				onOutput(frame.data);
+			} else if (frame.type === "exit") {
+				return {
+					stdout,
+					stderr,
+					exitCode: frame.timedOut
+						? 124
+						: (frame.exitCode ?? (frame.success ? 0 : 1)),
+				};
+			} else if (frame.type === "error") {
+				throw new Error(
+					`boat command failed: ${frame.message ?? frame.error ?? "unknown error"}`,
+				);
+			}
+		}
+		throw new Error("boat command stream ended without an exit frame");
 	}
 
 	execStream(
