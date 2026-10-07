@@ -21,6 +21,7 @@
 		"lint": "turbo run lint --concurrency=${TURBO_CONCURRENCY:-10}",
 		"migrate": "pnpm --filter @meetploy/db migrate",
 		"migrations": "pnpm --filter @meetploy/db migrations",
+		"migrations:check": "pnpm --filter @meetploy/db migrations:check",
 		"push": "pnpm push-dev && pnpm push-test",
 		"sandbox:image": "docker build -f infra/sandbox/default.dockerfile -t ploy-sandbox-runtime .",
 		"push-dev": "pnpm --filter @meetploy/db push",

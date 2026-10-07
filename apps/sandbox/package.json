@@ -19,7 +19,7 @@
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/sandbox-core": "workspace:*",
 		"@meetploy/shared": "workspace:*",
-		"drizzle-orm": "1.0.0-beta.1-57a367f",
+		"drizzle-orm": "1.0.0-rc.4",
 		"hono": "^4.7.12"
 	},
 	"devDependencies": {

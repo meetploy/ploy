@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,11 +32,12 @@ const MIGRATIONS_DIR = join(
 
 function findMigrationContaining(needle: string): string {
 	const files = readdirSync(MIGRATIONS_DIR)
-		.filter((f) => f.endsWith(".sql"))
+		.map((dir) => join(MIGRATIONS_DIR, dir, "migration.sql"))
+		.filter((file) => existsSync(file))
 		.sort();
 
 	for (const file of files) {
-		const body = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
+		const body = readFileSync(file, "utf8");
 		if (body.includes(needle)) {
 			return body;
 		}
