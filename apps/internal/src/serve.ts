@@ -1,6 +1,10 @@
 import { serve, type ServerType } from "@hono/node-server";
 
-import { closeDatabase, setQueryTags } from "@meetploy/db";
+import {
+	closeDatabase,
+	setQueryTags,
+	validateEncryptionKey,
+} from "@meetploy/db";
 import {
 	initializeInstrumentation,
 	shutdownInstrumentation,
@@ -15,6 +19,7 @@ import type { NodeSDK } from "@opentelemetry/sdk-node";
 let sdk: NodeSDK | null = null;
 
 async function startServer() {
+	validateEncryptionKey();
 	const port = Number(process.env.PORT) || 4003;
 	const hostname = process.env.HOST ?? "127.0.0.1";
 	setQueryTags({

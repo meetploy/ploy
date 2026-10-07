@@ -5,6 +5,7 @@ import React from "react";
 import { AnimatedGroup } from "@/components/landing/animated-group";
 import { Navbar } from "@/components/landing/navbar";
 import { AuthLink } from "@/components/shared/auth-link";
+import { SITE_DESCRIPTION } from "@/lib/seo";
 
 import { Button } from "@meetploy/storybook";
 
@@ -52,16 +53,15 @@ interface HeroCompareProps {
 
 const defaultContent: HeroContent = {
 	heading: "Why Choose Ploy?",
-	description:
-		"A serverless self-hostable deployment platform that gives you Vercel-like features on your own infrastructure.",
-	badges: ["Serverless", "Self-Hosted", "Auto Previews", "Next.js First"],
+	description: SITE_DESCRIPTION,
+	badges: ["Open source", "Self-hostable", "Batteries included", "No lock-in"],
 	cta: {
 		primary: {
 			text: "Start for Free",
 			href: "/signup",
 		},
 		secondary: {
-			text: "View Docomentation",
+			text: "Read the docs",
 			href: "https://docs.meetploy.com",
 			external: true,
 		},

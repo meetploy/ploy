@@ -49,6 +49,7 @@ services:
       - PASSKEY_RP_ID=${PASSKEY_RP_ID:-localhost}
       - PASSKEY_RP_NAME=${PASSKEY_RP_NAME:-Ploy}
       - AUTH_SECRET=${AUTH_SECRET}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - POSTHOG_KEY=${POSTHOG_KEY}
       - POSTHOG_HOST=${POSTHOG_HOST}
       - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
@@ -188,6 +189,7 @@ services:
       - NODE_ENV=production
       - PORT=80
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - EDGE_REDIS_HOST=${EDGE_REDIS_HOST:-redis}
       - EDGE_REDIS_PORT=${EDGE_REDIS_PORT:-6379}
       - EDGE_REDIS_PASSWORD=${EDGE_REDIS_PASSWORD:-redis_dev_password}

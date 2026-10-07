@@ -3,7 +3,7 @@ import { ComparisonVercel } from "@/components/landing/comparison-vercel";
 import Footer from "@/components/landing/footer";
 import { JsonLd } from "@/components/seo/json-ld";
 import { TrackEvent } from "@/components/shared/track-event";
-import { canonical, SITE_NAME } from "@/lib/seo";
+import { canonical, SITE_DESCRIPTION, SITE_NAME } from "@/lib/seo";
 
 export default function CompareVercelPage() {
 	return (
@@ -40,7 +40,7 @@ export default function CompareVercelPage() {
 					"@type": "ItemList",
 					name: "Ploy vs Vercel",
 					description:
-						"Comparison of Ploy and Vercel for deploying and running AI agents.",
+						"Comparison of Ploy, the open serverless cloud, and Vercel.",
 					itemListElement: [
 						{
 							"@type": "ListItem",
@@ -51,8 +51,7 @@ export default function CompareVercelPage() {
 								applicationCategory: "DeveloperApplication",
 								operatingSystem: "Web",
 								url: canonical("/"),
-								description:
-									"Open-source, self-hostable deployment platform for AI agents, with durable workflows, sandboxes, queues, and per-agent state.",
+								description: SITE_DESCRIPTION,
 							},
 						},
 						{
@@ -76,16 +75,16 @@ export default function CompareVercelPage() {
 					content={{
 						heading: "Ploy vs Vercel",
 						description:
-							"Vercel is built for request/response apps. Ploy adds the primitives agents need — durable workflows, sandboxes, queues, and per-agent state — and runs on your own infrastructure if you want it to.",
+							"Ploy is an open-source serverless cloud with databases, queues, cron, durable workflows, sandboxes, and model access built in, and you can run all of it on your own infrastructure. Vercel is a proprietary hosting platform for request/response apps. Here is how they compare.",
 						badges: [
-							"Open Source",
-							"Self-Hosted",
-							"Durable Workflows",
-							"No Lock-in",
+							"Open source",
+							"Self-hostable",
+							"Batteries included",
+							"No lock-in",
 						],
 						cta: {
 							primary: {
-								text: "Deploy your first agent",
+								text: "Deploy for free",
 								href: "/signup",
 							},
 							secondary: {
@@ -105,10 +104,10 @@ export default function CompareVercelPage() {
 
 export async function generateMetadata() {
 	const description =
-		"Compare Ploy and Vercel for agent workloads: durable workflows, sandboxes, queues, and per-agent state — open source and self-hostable, with no lock-in.";
+		"Compare Ploy and Vercel: Ploy is an open-source serverless cloud with databases, queues, cron, durable workflows, sandboxes, and model access included, self-hostable with no lock-in.";
 
 	return {
-		title: "Ploy vs Vercel — comparison for agent workloads | Ploy",
+		title: "Ploy vs Vercel — open serverless cloud vs managed hosting | Ploy",
 		description,
 		alternates: { canonical: canonical("/compare/vercel") },
 		openGraph: {
