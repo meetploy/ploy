@@ -20,3 +20,11 @@ describe("BoatRuntime with a handle from another provider", () => {
 		await expect(runtime.destroy(dockerContainerId)).resolves.toBeUndefined();
 	});
 });
+
+describe("BoatRuntime env handling", () => {
+	test("rejects env names that would be interpolated into the shell", async () => {
+		await expect(
+			runtime.exec("bx_23456789", "true", { env: { "A;rm -rf /": "x" } }),
+		).rejects.toThrow("Invalid environment variable name");
+	});
+});

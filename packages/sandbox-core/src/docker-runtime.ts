@@ -121,12 +121,13 @@ export class DockerRuntime implements SandboxRuntime {
 	execStream(
 		handle: string,
 		command: string,
-		options?: Pick<RuntimeExecOptions, "cwd" | "env">,
+		options?: Pick<RuntimeExecOptions, "cwd" | "env" | "timeoutMs">,
 	): RuntimeExecStream {
 		return new DockerExecStream(
 			spawnDockerExec(handle, command, {
 				cwd: options?.cwd,
 				env: options?.env,
+				timeoutMs: options?.timeoutMs,
 			}),
 		);
 	}

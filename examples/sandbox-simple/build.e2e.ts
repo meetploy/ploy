@@ -14,7 +14,9 @@ import {
 // runtime image (SANDBOX_DEFAULT_IMAGE) that has git and node.
 const provider = process.env.SANDBOX_PROVIDER;
 const enabled =
-	provider === "boat" ? Boolean(process.env.BOAT_API_KEY) : provider === "docker";
+	provider === "boat"
+		? Boolean(process.env.BOAT_API_KEY)
+		: provider === "docker";
 
 interface ProcessInfo {
 	id: string;
@@ -62,7 +64,7 @@ describe.runIf(enabled)(`sandbox-simple build (${provider})`, () => {
 		});
 	}, 300000);
 
-	test.runIf(Boolean(process.env.BOAT_TEMPLATE))(
+	test.runIf(provider === "boat" && Boolean(process.env.BOAT_TEMPLATE))(
 		"starts from the template with the agents preinstalled",
 		async () => {
 			const res = await fetch(

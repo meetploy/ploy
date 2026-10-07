@@ -51,16 +51,17 @@ const MAX_COMMAND_SECONDS = Math.min(600, SANDBOX_MAX_EXEC_MS / 1000);
 const DEFAULT_READY_TIMEOUT_MS = 180_000;
 const STOP_SETTLE_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 1000;
+const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RUNNING_STATES: ReadonlySet<string> = new Set([
 	"ready",
 	"idle",
 	"running",
 ]);
-const STARTING_STATES: ReadonlySet<string> = new Set([
-	"init",
-	"provisioning",
-	"provisioned",
-	"cloning",
+/** States from which a sandbox can't come back; launch provisions a new one. */
+const DEAD_STATES: ReadonlySet<string> = new Set([
+	"missing",
+	"error",
+	"cancelled",
 ]);
 /** Boat's files API only accepts paths under the sandbox user's home. */
 const HOME_DIR = "/home/user";
@@ -100,6 +101,12 @@ function buildShellCommand(
 ): string {
 	let cmd = command;
 	const entries = options?.env ? Object.entries(options.env) : [];
+	for (const [key] of entries) {
+		// Keys are interpolated into the shell command unquoted.
+		if (!ENV_KEY.test(key)) {
+			throw new Error(`Invalid environment variable name: ${key}`);
+		}
+	}
 	if (entries.length > 0) {
 		const exports = entries
 			.map(([key, value]) => `${key}=${shellQuote(value)}`)
@@ -209,8 +216,9 @@ export function createBoatApi(
 	}
 	return new BoatApi(
 		new Configuration({
+			// Compose passes unset optional vars as empty strings; treat those as unset.
 			basePath:
-				options.basePath ?? process.env.BOAT_BASE_URL ?? DEFAULT_BASE_PATH,
+				options.basePath || process.env.BOAT_BASE_URL || DEFAULT_BASE_PATH,
 			accessToken: apiKey,
 		}),
 	);
@@ -246,7 +254,7 @@ export async function waitForBoatState(
 		if (targets.has(state)) {
 			return;
 		}
-		if (state === "missing" || state === "error" || state === "cancelled") {
+		if (DEAD_STATES.has(state)) {
 			throw new Error(`Boat sandbox ${handle} entered state ${state}`);
 		}
 		if (Date.now() > deadline) {
@@ -282,7 +290,7 @@ export class BoatRuntime implements SandboxRuntime {
 				: null);
 		this.machineType =
 			options.machineType ??
-			(process.env.BOAT_MACHINE_TYPE as
+			((process.env.BOAT_MACHINE_TYPE || undefined) as
 				| CreateSandboxRequestTypeEnum
 				| undefined);
 		this.template =
@@ -309,10 +317,6 @@ export class BoatRuntime implements SandboxRuntime {
 			if (RUNNING_STATES.has(state)) {
 				return prev;
 			}
-			if (STARTING_STATES.has(state)) {
-				await this.waitFor(prev, RUNNING_STATES);
-				return prev;
-			}
 			if (state === "archiving" || state === "archived") {
 				// Resuming mid-archive cancels the stop and keeps the old machine with
 				// its original env, so let the archive finish first. Resuming from
@@ -327,7 +331,12 @@ export class BoatRuntime implements SandboxRuntime {
 				await this.waitFor(prev, RUNNING_STATES);
 				return prev;
 			}
-			// missing/error/cancelled → provision a fresh sandbox below.
+			if (!DEAD_STATES.has(state)) {
+				// Starting, or a state this runtime doesn't know: never replace a
+				// sandbox that may still hold the filesystem, wait for it instead.
+				await this.waitFor(prev, RUNNING_STATES);
+				return prev;
+			}
 		}
 		const created = await this.api.create({
 			createSandboxRequest: {
@@ -353,7 +362,7 @@ export class BoatRuntime implements SandboxRuntime {
 		if (RUNNING_STATES.has(state)) {
 			return "running";
 		}
-		if (state === "missing" || state === "error" || state === "cancelled") {
+		if (DEAD_STATES.has(state)) {
 			return "missing";
 		}
 		// Starting/archiving/archived → (re)launch, which resumes or waits it out.

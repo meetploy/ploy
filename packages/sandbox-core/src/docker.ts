@@ -111,7 +111,7 @@ export async function execDetached(
 export function spawnDockerExec(
 	containerId: string,
 	command: string,
-	opts: { cwd?: string; env?: Record<string, string> } = {},
+	opts: { cwd?: string; env?: Record<string, string>; timeoutMs?: number } = {},
 ) {
 	const args = ["exec"];
 	if (opts.cwd) {
@@ -120,8 +120,30 @@ export function spawnDockerExec(
 	for (const [key, value] of Object.entries(opts.env ?? {})) {
 		args.push("-e", `${key}=${value}`);
 	}
-	args.push(containerId, "sh", "-c", command);
+	args.push(containerId, ...containerShell(command, opts.timeoutMs));
 	return spawn("docker", args, { stdio: ["ignore", "pipe", "pipe"] });
+}
+
+/**
+ * argv that runs `command` in the container's shell. Killing the local
+ * `docker exec` client on timeout does not stop the process inside the
+ * container, so with a timeout the command also runs under the container's
+ * `timeout` (when the image has one), which kills it a second after the
+ * caller's own deadline. The command is passed as a positional argument, so it
+ * needs no extra quoting.
+ */
+export function containerShell(command: string, timeoutMs?: number): string[] {
+	if (!timeoutMs || timeoutMs <= 0) {
+		return ["sh", "-c", command];
+	}
+	const seconds = String(Math.ceil(timeoutMs / 1000) + 1);
+	return [
+		"sh",
+		"-c",
+		'if command -v timeout >/dev/null 2>&1; then exec timeout -s KILL "$0" sh -c "$1"; fi; exec sh -c "$1"',
+		seconds,
+		command,
+	];
 }
 
 export async function dockerAvailable(): Promise<boolean> {
@@ -446,7 +468,7 @@ export async function execInContainer(
 	for (const [key, value] of Object.entries(opts.env ?? {})) {
 		args.push("-e", `${key}=${value}`);
 	}
-	args.push(containerId, "sh", "-c", command);
+	args.push(containerId, ...containerShell(command, opts.timeoutMs));
 	return await runDocker(args, {
 		onOutput: opts.onOutput,
 		timeoutMs: opts.timeoutMs,
