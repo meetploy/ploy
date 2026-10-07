@@ -20,7 +20,7 @@ export const metadata: Metadata = {
 	metadataBase: new URL("https://docs.meetploy.com"),
 	title: "Ploy Docs",
 	description:
-		"Documentation for Ploy - Self-hostable Vercel alternative with full serverless powers.",
+		"Documentation for Ploy, the open serverless cloud: deploy apps and agents with databases, queues, cron, durable workflows, sandboxes, and AI built in.",
 	icons: {
 		icon: "/favicon/favicon.ico",
 		apple: "/favicon/apple-touch-icon.png",
@@ -28,7 +28,7 @@ export const metadata: Metadata = {
 	openGraph: {
 		title: "Ploy Docs",
 		description:
-			"Documentation for Ploy - Self-hostable Vercel alternative with full serverless powers.",
+			"Documentation for Ploy, the open serverless cloud: deploy apps and agents with databases, queues, cron, durable workflows, sandboxes, and AI built in.",
 		images: ["/opengraph.png"],
 		type: "website",
 	},

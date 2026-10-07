@@ -1,4 +1,4 @@
-import { setQueryTags } from "@meetploy/db";
+import { setQueryTags, validateEncryptionKey } from "@meetploy/db";
 import {
 	initializeInstrumentation,
 	shutdownInstrumentation,
@@ -10,6 +10,7 @@ import { startWorker, stopWorker } from "./worker.js";
 export { processPendingDeployments } from "./worker.js";
 
 let isShuttingDown = false;
+validateEncryptionKey();
 setQueryTags({ application: "builder", framework: "drizzle", db_driver: "pg" });
 const sdk = initializeInstrumentation({
 	serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-builder",

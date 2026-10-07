@@ -17,6 +17,7 @@ fi
 STARTUP_TIMEOUT=120
 export AUTH_SECRET="${AUTH_SECRET:-unified-smoke-test-auth-secret}"
 export GITHUB_WEBHOOK_SECRET="${GITHUB_WEBHOOK_SECRET:-unified-smoke-test-webhook-secret}"
+export ENCRYPTION_KEY="${ENCRYPTION_KEY:-unified-smoke-test-encryption-key-32bytes}"
 
 # Array of endpoints for testing
 declare -A APP_ENDPOINTS

@@ -114,7 +114,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 		{
 			title: "Ploy vs Vercel",
 			href: "/compare/vercel",
-			description: "How the two platforms differ for agent workloads.",
+			description: "How the open serverless cloud compares to managed hosting.",
 		},
 		{
 			title: "GitHub",

@@ -1,6 +1,12 @@
 /* eslint-disable no-unused-vars */
 
-import { randomBytes } from "node:crypto";
+import {
+	createCipheriv,
+	createDecipheriv,
+	createHash,
+	hkdfSync,
+	randomBytes,
+} from "node:crypto";
 
 import { id } from "@steebchen/id";
 import { sql } from "drizzle-orm";
@@ -34,6 +40,278 @@ export const lowercaseId = () => randomBytes(10).toString("hex");
 const cText = customType<{ data: string; driverData: string }>({
 	dataType: () => 'text COLLATE "C"',
 });
+
+const SECRET_ALGORITHM = "aes-256-gcm";
+const SECRET_IV_BYTES = 12;
+const SECRET_KEY_BYTES = 32;
+const SECRET_TAG_BYTES = 16;
+const SECRET_FORMAT_PREFIX = "ploy:v1:";
+const DEVELOPMENT_ENCRYPTION_KEY =
+	"ploy-development-encryption-key-not-for-production";
+const SECRET_HKDF_INFO = "ploy-secret-envelope-kek:v1";
+
+export const secretEncryptionContexts = {
+	accountAccessToken: "account.access_token",
+	accountRefreshToken: "account.refresh_token",
+	accountIdToken: "account.id_token",
+	environmentVariableValue: "environment_variable.value",
+	projectAuthJwtSecret: "project_auth_binding.jwt_secret",
+} as const;
+
+export type SecretEncryptionContext =
+	(typeof secretEncryptionContexts)[keyof typeof secretEncryptionContexts];
+
+interface SecretCiphertextParts {
+	keyId: string;
+	wrappedKeyIv: Buffer;
+	wrappedKey: Buffer;
+	wrappedKeyTag: Buffer;
+	valueIv: Buffer;
+	value: Buffer;
+	valueTag: Buffer;
+}
+
+function encodeSecretPart(value: Buffer): string {
+	return value.toString("base64url");
+}
+
+function decodeSecretPart(value: string): Buffer {
+	return Buffer.from(value, "base64url");
+}
+
+function getEncryptionKeys(): string[] {
+	const configured = process.env.ENCRYPTION_KEY;
+	if (!configured?.trim()) {
+		if (process.env.NODE_ENV === "production") {
+			throw new Error("ENCRYPTION_KEY must be set in production");
+		}
+		return [DEVELOPMENT_ENCRYPTION_KEY];
+	}
+
+	const keys = configured
+		.split(",")
+		.map((key) => key.trim())
+		.filter(Boolean);
+	if (keys.length === 0) {
+		throw new Error("ENCRYPTION_KEY must contain at least one key");
+	}
+	for (const key of keys) {
+		if (Buffer.byteLength(key, "utf8") < SECRET_KEY_BYTES) {
+			throw new Error("Each ENCRYPTION_KEY entry must be at least 32 bytes");
+		}
+	}
+
+	return keys;
+}
+
+function getEncryptionKeyId(key: string): string {
+	return createHash("sha256")
+		.update(key, "utf8")
+		.digest("base64url")
+		.slice(0, 12);
+}
+
+function getWrappingKey(key: string): Buffer {
+	return Buffer.from(
+		hkdfSync(
+			"sha256",
+			Buffer.from(key, "utf8"),
+			Buffer.alloc(0),
+			Buffer.from(SECRET_HKDF_INFO, "utf8"),
+			SECRET_KEY_BYTES,
+		),
+	);
+}
+
+function getSecretAdditionalData(context: SecretEncryptionContext): Buffer {
+	return Buffer.from(`ploy-secret|v1|${context}`, "utf8");
+}
+
+function encryptSecretPart(
+	plaintext: Buffer,
+	key: Buffer,
+	additionalData: Buffer,
+): { iv: Buffer; ciphertext: Buffer; tag: Buffer } {
+	const iv = randomBytes(SECRET_IV_BYTES);
+	const cipher = createCipheriv(SECRET_ALGORITHM, key, iv);
+	cipher.setAAD(additionalData);
+	const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+	return { iv, ciphertext, tag: cipher.getAuthTag() };
+}
+
+function decryptSecretPart(
+	ciphertext: Buffer,
+	key: Buffer,
+	iv: Buffer,
+	tag: Buffer,
+	additionalData: Buffer,
+): Buffer {
+	const decipher = createDecipheriv(SECRET_ALGORITHM, key, iv);
+	decipher.setAAD(additionalData);
+	decipher.setAuthTag(tag);
+	return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+function parseSecretCiphertext(value: string): SecretCiphertextParts {
+	const parts = value.split(":");
+	if (parts.length !== 9) {
+		throw new Error(
+			`Malformed encrypted secret: expected 9 parts, received ${String(parts.length)}`,
+		);
+	}
+
+	const [
+		namespace,
+		version,
+		keyId,
+		wrappedKeyIv,
+		wrappedKey,
+		wrappedKeyTag,
+		valueIv,
+		ciphertext,
+		valueTag,
+	] = parts;
+	if (`${namespace}:${version}:` !== SECRET_FORMAT_PREFIX) {
+		throw new Error("Unsupported encrypted secret version");
+	}
+
+	const parsed = {
+		keyId,
+		wrappedKeyIv: decodeSecretPart(wrappedKeyIv),
+		wrappedKey: decodeSecretPart(wrappedKey),
+		wrappedKeyTag: decodeSecretPart(wrappedKeyTag),
+		valueIv: decodeSecretPart(valueIv),
+		value: decodeSecretPart(ciphertext),
+		valueTag: decodeSecretPart(valueTag),
+	};
+	if (
+		parsed.wrappedKeyIv.length !== SECRET_IV_BYTES ||
+		parsed.valueIv.length !== SECRET_IV_BYTES
+	) {
+		throw new Error("Encrypted secret contains an invalid IV");
+	}
+	if (
+		parsed.wrappedKeyTag.length !== SECRET_TAG_BYTES ||
+		parsed.valueTag.length !== SECRET_TAG_BYTES
+	) {
+		throw new Error("Encrypted secret contains an invalid authentication tag");
+	}
+
+	return parsed;
+}
+
+export function validateEncryptionKey(): void {
+	getEncryptionKeys();
+}
+
+export function isEncryptedSecret(value: string): boolean {
+	return value.startsWith(SECRET_FORMAT_PREFIX);
+}
+
+export function encryptSecret(
+	plaintext: string,
+	context: SecretEncryptionContext,
+): string {
+	const masterKey = getEncryptionKeys()[0];
+	const dataKey = randomBytes(SECRET_KEY_BYTES);
+	const additionalData = getSecretAdditionalData(context);
+	const encryptedValue = encryptSecretPart(
+		Buffer.from(plaintext, "utf8"),
+		dataKey,
+		additionalData,
+	);
+	const encryptedDataKey = encryptSecretPart(
+		dataKey,
+		getWrappingKey(masterKey),
+		additionalData,
+	);
+
+	return [
+		SECRET_FORMAT_PREFIX.slice(0, -1),
+		getEncryptionKeyId(masterKey),
+		encodeSecretPart(encryptedDataKey.iv),
+		encodeSecretPart(encryptedDataKey.ciphertext),
+		encodeSecretPart(encryptedDataKey.tag),
+		encodeSecretPart(encryptedValue.iv),
+		encodeSecretPart(encryptedValue.ciphertext),
+		encodeSecretPart(encryptedValue.tag),
+	].join(":");
+}
+
+export function decryptSecret(
+	value: string,
+	context: SecretEncryptionContext,
+): string {
+	if (!value.startsWith("ploy:")) {
+		return value;
+	}
+	if (!isEncryptedSecret(value)) {
+		throw new Error("Unsupported encrypted secret version");
+	}
+
+	const parts = parseSecretCiphertext(value);
+	const candidates = getEncryptionKeys().filter(
+		(key) => getEncryptionKeyId(key) === parts.keyId,
+	);
+	if (candidates.length === 0) {
+		throw new Error(
+			`Encrypted secret key ${parts.keyId} is not in the ENCRYPTION_KEY keyring`,
+		);
+	}
+
+	const additionalData = getSecretAdditionalData(context);
+	for (const candidate of candidates) {
+		try {
+			const dataKey = decryptSecretPart(
+				parts.wrappedKey,
+				getWrappingKey(candidate),
+				parts.wrappedKeyIv,
+				parts.wrappedKeyTag,
+				additionalData,
+			);
+			if (dataKey.length !== SECRET_KEY_BYTES) {
+				throw new Error("Encrypted secret contains an invalid data key");
+			}
+			return decryptSecretPart(
+				parts.value,
+				dataKey,
+				parts.valueIv,
+				parts.valueTag,
+				additionalData,
+			).toString("utf8");
+		} catch {
+			// A matching key id can theoretically collide. Try every candidate and
+			// report one non-sensitive error only after all candidates fail.
+		}
+	}
+
+	throw new Error("Encrypted secret authentication failed");
+}
+
+export function secretNeedsReencryption(value: string): boolean {
+	if (!isEncryptedSecret(value)) {
+		return true;
+	}
+	return (
+		parseSecretCiphertext(value).keyId !==
+		getEncryptionKeyId(getEncryptionKeys()[0])
+	);
+}
+
+export function reencryptSecret(
+	value: string,
+	context: SecretEncryptionContext,
+): string {
+	return encryptSecret(decryptSecret(value, context), context);
+}
+
+function encryptedText(context: SecretEncryptionContext) {
+	return customType<{ data: string; driverData: string }>({
+		dataType: () => "text",
+		toDriver: (value) => encryptSecret(value, context),
+		fromDriver: (value) => decryptSecret(value, context),
+	})();
+}
 
 export function enumToPgEnum<T extends Record<string, string>>(
 	myEnum: T,
@@ -351,9 +629,9 @@ export const account = snakeCase.table(
 		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		accessToken: text(),
-		refreshToken: text(),
-		idToken: text(),
+		accessToken: encryptedText(secretEncryptionContexts.accountAccessToken),
+		refreshToken: encryptedText(secretEncryptionContexts.accountRefreshToken),
+		idToken: encryptedText(secretEncryptionContexts.accountIdToken),
 		accessTokenExpiresAt: timestamp(),
 		refreshTokenExpiresAt: timestamp(),
 		scope: text(),
@@ -1059,7 +1337,9 @@ export const environmentVariable = snakeCase.table(
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		key: text().notNull(),
-		value: text().notNull(),
+		value: encryptedText(
+			secretEncryptionContexts.environmentVariableValue,
+		).notNull(),
 		kind: environmentVariableKindEnum()
 			.notNull()
 			.default(EnvironmentVariableKind.PLAINTEXT),
@@ -1619,7 +1899,9 @@ export const projectAuthBinding = snakeCase.table(
 			.notNull()
 			.references(() => database.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
-		jwtSecret: text().notNull(), // Per-project secret for signing JWTs
+		jwtSecret: encryptedText(
+			secretEncryptionContexts.projectAuthJwtSecret,
+		).notNull(), // Per-project secret for signing JWTs
 		// Auth settings
 		accessTokenExpiry: integer().notNull().default(3600), // 1 hour in seconds
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
