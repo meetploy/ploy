@@ -299,10 +299,18 @@ run on a pluggable backend, selected with `SANDBOX_PROVIDER`:
   manages the machines. Set `BOAT_API_KEY` (from the Boat dashboard; a paid
   Boat plan is required to create sandboxes).
 
-To use the hosted provider, set these on the `sandbox` service:
+To use the hosted provider, layer `docker-compose.sandbox-boat.yml` on top of
+your split compose file. It selects `boat` and removes the sandbox service's
+access to the host Docker daemon, which the hosted provider does not need:
 
 ```bash
-SANDBOX_PROVIDER=boat
+docker compose -f docker-compose.split.yml -f docker-compose.sandbox-boat.yml up -d
+```
+
+Outside Docker Compose, set `SANDBOX_PROVIDER=boat` on the sandbox service and
+don't give it a Docker socket. Then set these for the `sandbox` service:
+
+```bash
 BOAT_API_KEY=your-boat-api-key
 # Optional:
 # BOAT_BASE_URL=https://boat.dev/api/v1   # override the API endpoint
@@ -328,8 +336,12 @@ OpenCode. To add more, build a **template** (a Boat named snapshot) and point
 the other agents are present:
 
 ```bash
+pnpm turbo run build --filter=sandbox
 BOAT_API_KEY=your-boat-api-key pnpm --filter sandbox boat:template ploy-sandbox
 ```
+
+From a running sandbox service container, run
+`node dist/boat-template.js ploy-sandbox` instead.
 
 This creates a sandbox, installs the tooling, saves it as the `ploy-sandbox`
 template, and deletes the build sandbox. Re-run it to refresh the tooling;

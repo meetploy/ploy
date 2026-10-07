@@ -4,7 +4,10 @@
  * disk is saved under the template name, and the build sandbox is deleted.
  * Saving under an existing name replaces it; running sandboxes are unaffected.
  *
+ *   pnpm turbo run build --filter=sandbox
  *   BOAT_API_KEY=... pnpm --filter sandbox boat:template [name]
+ *
+ * (or `node dist/boat-template.js [name]` inside the sandbox service image).
  *
  * The name defaults to BOAT_TEMPLATE, then "ploy-sandbox".
  */
