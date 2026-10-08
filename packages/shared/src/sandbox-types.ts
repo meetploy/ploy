@@ -11,6 +11,8 @@ export interface ExecResult {
 	stderr: string;
 	exitCode: number;
 	success: boolean;
+	/** True when the provider cut stdout or stderr short. */
+	truncated?: boolean;
 }
 
 export interface ExecOptions {
@@ -38,6 +40,12 @@ export interface GitCheckoutOptions {
 	depth?: number;
 	/** Directory to clone into, relative to the sandbox home dir */
 	targetDir?: string;
+	/**
+	 * Access token for a private HTTPS repository (e.g. a GitHub token). Sent as
+	 * an HTTP header for this clone only; never written to disk or to the
+	 * repository's git config.
+	 */
+	token?: string;
 }
 
 /**

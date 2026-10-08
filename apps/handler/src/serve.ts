@@ -9,7 +9,7 @@ import {
 	loadModulesFromFiles,
 	MIME_TYPES,
 } from "@/load.js";
-import { createSandboxToken, createToken } from "@/token.js";
+import { createSandboxToken, createToken, sandboxTokenEpoch } from "@/token.js";
 import { userWorkerId } from "@/worker-id.js";
 
 import {
@@ -2653,7 +2653,13 @@ export default {
 				}
 			}
 
-			const worker = env.loader.get(id, async () => {
+			// The worker embeds a sandbox scope token that lives one hour; reload
+			// workers with sandbox bindings each half-lifetime so the loaded copy
+			// never holds an expired token.
+			const loaderId = hasSandboxBindings
+				? `${id}-s${String(sandboxTokenEpoch())}`
+				: id;
+			const worker = env.loader.get(loaderId, async () => {
 				const { modules, hasHandlers, entrypointKey } =
 					await loadModulesFromFiles(fsDir, env, dynamicBuildManifest);
 

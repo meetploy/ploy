@@ -4,26 +4,27 @@
 // control plane verifies it and derives the trusted scope from it instead of
 // trusting the request body — otherwise any worker could forge a projectId and
 // act on another tenant's sandbox. Mirrors ai-token.ts (HMAC-SHA256).
-const DEFAULT_SECRET = "ploy-ai-token-secret-key-change-in-production";
-const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
+import { getPloyTokenSecret } from "./ai-token.js";
+
+/**
+ * Sandbox scope tokens live one hour. The handler embeds one in each loaded
+ * worker and reloads workers with sandbox bindings every half-lifetime (see
+ * sandboxTokenEpoch), so a loaded worker never holds an expired token.
+ */
+export const SANDBOX_TOKEN_TTL_MS = 60 * 60 * 1000;
+
+/** Changes every half token lifetime; part of the worker loader key. */
+export function sandboxTokenEpoch(now = Date.now()): number {
+	return Math.floor(now / (SANDBOX_TOKEN_TTL_MS / 2));
+}
 
 export interface SandboxTokenPayload {
+	/** Token kind; separates sandbox scope tokens from AI tokens. */
+	typ?: "sandbox";
 	organizationId: string;
 	projectId: string;
 	deploymentId?: string;
 	exp: number;
-}
-
-function getSecretKey(): string {
-	// Shared with the AI token so a single secret configures both.
-	const secret = process.env.PLOY_AI_TOKEN_SECRET;
-	if (secret) {
-		return secret;
-	}
-	if (process.env.NODE_ENV === "production") {
-		throw new Error("PLOY_AI_TOKEN_SECRET must be set in production");
-	}
-	return DEFAULT_SECRET;
 }
 
 function isSandboxTokenPayload(value: unknown): value is SandboxTokenPayload {
@@ -31,6 +32,9 @@ function isSandboxTokenPayload(value: unknown): value is SandboxTokenPayload {
 		return false;
 	}
 	const payload = value as Record<string, unknown>;
+	if (payload.typ !== undefined && payload.typ !== "sandbox") {
+		return false;
+	}
 	return (
 		typeof payload.organizationId === "string" &&
 		typeof payload.projectId === "string" &&
@@ -54,9 +58,10 @@ export async function createSandboxToken(
 	organizationId: string,
 	projectId: string,
 	deploymentId?: string,
-	ttlMs = DEFAULT_TTL_MS,
+	ttlMs = SANDBOX_TOKEN_TTL_MS,
 ): Promise<string> {
 	const payload: SandboxTokenPayload = {
+		typ: "sandbox",
 		organizationId,
 		projectId,
 		exp: Date.now() + ttlMs,
@@ -69,7 +74,7 @@ export async function createSandboxToken(
 	const encoder = new TextEncoder();
 	const key = await crypto.subtle.importKey(
 		"raw",
-		encoder.encode(getSecretKey()),
+		encoder.encode(getPloyTokenSecret()),
 		{ name: "HMAC", hash: "SHA-256" },
 		false,
 		["sign"],
@@ -101,7 +106,7 @@ export async function verifySandboxToken(
 		const encoder = new TextEncoder();
 		const key = await crypto.subtle.importKey(
 			"raw",
-			encoder.encode(getSecretKey()),
+			encoder.encode(getPloyTokenSecret()),
 			{ name: "HMAC", hash: "SHA-256" },
 			false,
 			["verify"],
@@ -130,7 +135,7 @@ export async function verifySandboxToken(
 	} catch (error) {
 		if (
 			error instanceof Error &&
-			error.message === "PLOY_AI_TOKEN_SECRET must be set in production"
+			error.message.startsWith("PLOY_AI_TOKEN_SECRET")
 		) {
 			throw error;
 		}
