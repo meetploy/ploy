@@ -497,6 +497,9 @@ importers:
       '@meetploy/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@meetploy/tools':
+        specifier: workspace:*
+        version: link:../../packages/tools
       '@opentelemetry/api':
         specifier: 1.9.0
         version: 1.9.0
@@ -2021,6 +2024,9 @@ importers:
 
   packages/tools:
     dependencies:
+      '@meetploy/cache':
+        specifier: workspace:*
+        version: link:../cache
       '@meetploy/db':
         specifier: workspace:*
         version: link:../db

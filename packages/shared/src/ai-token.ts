@@ -28,6 +28,7 @@ function isAITokenPayload(value: unknown): value is AITokenPayload {
 
 	const payload = value as Record<string, unknown>;
 	return (
+		payload.organizationId === undefined &&
 		typeof payload.projectId === "string" &&
 		typeof payload.exp === "number" &&
 		Number.isFinite(payload.exp) &&
@@ -135,7 +136,7 @@ export function diagnoseAIToken(token: string): AITokenDiagnostics {
 		return {
 			format: "valid",
 			parts: 2,
-			expired: payload.exp < Date.now(),
+			expired: payload.exp <= Date.now(),
 			projectId: payload.projectId,
 			secretConfigured,
 		};
@@ -195,7 +196,7 @@ export async function verifyAIToken(
 			return null;
 		}
 
-		if (payload.exp < Date.now()) {
+		if (payload.exp <= Date.now()) {
 			return null;
 		}
 
