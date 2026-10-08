@@ -78,6 +78,7 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 		timestamp: new Date(entry.timestamp),
 		processedAt,
 		traceId: entry.traceId,
+		price: entry.price ?? null,
 	}));
 
 	// Insert into database with ON CONFLICT DO NOTHING, bounded by a short

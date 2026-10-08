@@ -8,6 +8,7 @@ import {
 	inArray,
 	OrganizationStatus,
 	ProjectStatus,
+	SandboxStatus,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -167,6 +168,20 @@ export async function cleanupDeletedProjects(): Promise<void> {
 			if (
 				deployments.some((deployment) => runningDeployments.has(deployment.id))
 			) {
+				continue;
+			}
+
+			// The sandbox control plane destroys a deleted project's sandboxes
+			// (including the provider's machines and disks). Deleting the project
+			// first would cascade the rows away and orphan them.
+			const liveSandbox = await db.query.sandbox.findFirst({
+				where: {
+					projectId: { eq: project.id },
+					status: { ne: SandboxStatus.DESTROYED },
+				},
+				columns: { id: true },
+			});
+			if (liveSandbox) {
 				continue;
 			}
 

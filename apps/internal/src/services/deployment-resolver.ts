@@ -137,12 +137,16 @@ interface BuildingTarget {
 }
 
 /**
- * A host whose project or organization has been deleted. Returned rather than
- * thrown so it replaces the cached target: a factory error would make the SWR
- * cache keep serving the last good target for the stale-if-error window.
+ * A host that resolves to nothing: unknown, without a servable deployment, or
+ * owned by a deleted project or organization. Returned rather than thrown so it
+ * is cached like any other target: a factory error is never cached, so unknown
+ * hosts (bot scans, stale preview URLs) re-ran the full lookup chain on every
+ * request, and a host that stopped resolving kept serving the last good target
+ * for the stale-if-error window.
  */
 interface InactiveTarget {
 	inactive: true;
+	message?: string;
 }
 
 type ResolvedTargetOrRedirect =
@@ -514,11 +518,14 @@ async function resolveCachedProjectBindings(
 	);
 }
 
-export async function resolveRuntimeDeployment(
+/**
+ * The active project owning a successful deployment, or null. Returns null
+ * rather than throwing so a refused deployment is cached too.
+ */
+async function findActiveRuntimeProject(
 	projectId: string,
 	deploymentId: string,
-	sourceHost?: string,
-): Promise<ResolvedResult> {
+): Promise<ResolvedTarget["project"] | null> {
 	const deployment = await db.query.deployment.findFirst({
 		where: {
 			id: { eq: deploymentId },
@@ -547,16 +554,50 @@ export async function resolveRuntimeDeployment(
 		deployment.project.status !== ProjectStatus.ACTIVE ||
 		deployment.project.organization?.status !== OrganizationStatus.ACTIVE
 	) {
+		return null;
+	}
+
+	return {
+		id: deployment.project.id,
+		kind: deployment.project.kind,
+		organizationId: deployment.project.organizationId,
+		deploymentUrl: deployment.project.deploymentUrl,
+		ai: deployment.project.ai,
+		logLevel: deployment.project.logLevel,
+	};
+}
+
+/**
+ * Every cron, queue, timer and workflow delivery resolves through here, so the
+ * deployment check shares the host resolver's cache window: a deleted project
+ * stops receiving deliveries as quickly as it stops serving requests.
+ */
+export async function resolveRuntimeDeployment(
+	projectId: string,
+	deploymentId: string,
+	sourceHost?: string,
+): Promise<ResolvedResult> {
+	const project =
+		process.env.E2E_TEST === "true"
+			? await findActiveRuntimeProject(projectId, deploymentId)
+			: await getSWRCache(
+					`deployment-resolver-runtime-project:${projectId}:${deploymentId}`,
+					() => findActiveRuntimeProject(projectId, deploymentId),
+					getResolverCacheSeconds(),
+				);
+
+	if (!project) {
 		throw new HTTPException(404, {
 			message: "Runtime deployment not found",
 		});
 	}
 	const sourceTarget = sourceHost
-		? await resolveDeploymentTargetUncached(sourceHost)
+		? await getCachedDeploymentTarget(sourceHost.toLowerCase())
 		: undefined;
 	if (
 		sourceTarget &&
-		(isRedirectTarget(sourceTarget) ||
+		(isInactiveTarget(sourceTarget) ||
+			isRedirectTarget(sourceTarget) ||
 			isBuildingTarget(sourceTarget) ||
 			sourceTarget.project.id !== projectId)
 	) {
@@ -566,14 +607,7 @@ export async function resolveRuntimeDeployment(
 	}
 
 	return await resolveCachedProjectBindings(
-		{
-			id: deployment.project.id,
-			kind: deployment.project.kind,
-			organizationId: deployment.project.organizationId,
-			deploymentUrl: deployment.project.deploymentUrl,
-			ai: deployment.project.ai,
-			logLevel: deployment.project.logLevel,
-		},
+		project,
 		deploymentId,
 		{
 			customDomainId: sourceTarget?.customDomainId,
@@ -1019,7 +1053,15 @@ async function resolveDeploymentTargetUncached(
 async function resolveActiveDeploymentTarget(
 	url: string,
 ): Promise<ResolvedTargetOrRedirect | InactiveTarget> {
-	const target = await resolveDeploymentTargetUncached(url);
+	let target: ResolvedTargetOrRedirect;
+	try {
+		target = await resolveDeploymentTargetUncached(url);
+	} catch (error) {
+		if (error instanceof HTTPException && error.status === 404) {
+			return { inactive: true, message: error.message };
+		}
+		throw error;
+	}
 	const projectId = "project" in target ? target.project.id : target.projectId;
 
 	const activeProject = await db.query.project.findFirst({
@@ -1034,10 +1076,28 @@ async function resolveActiveDeploymentTarget(
 	return activeProject ? target : { inactive: true };
 }
 
-function throwInactiveTarget(): never {
+function throwInactiveTarget(target: InactiveTarget): never {
 	throw new HTTPException(404, {
-		message: "Project not found",
+		message: target.message ?? "Project not found",
 	});
+}
+
+/**
+ * Resolve a host through the shared SWR target cache. Expects a lowercased
+ * host, which is what the cache key (and its invalidation) is built from.
+ */
+async function getCachedDeploymentTarget(
+	normalizedUrl: string,
+): Promise<ResolvedTargetOrRedirect | InactiveTarget> {
+	if (process.env.E2E_TEST === "true") {
+		return await resolveActiveDeploymentTarget(normalizedUrl);
+	}
+
+	return await getSWRCache(
+		`deployment-resolver-target:${normalizedUrl}`,
+		() => resolveActiveDeploymentTarget(normalizedUrl),
+		getResolverCacheSeconds(),
+	);
 }
 
 const DEFAULT_SKEW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -1154,16 +1214,7 @@ function buildRedirectResult(target: RedirectTarget): ResolvedResult {
 export async function resolveDeploymentId(
 	url: string,
 ): Promise<string | undefined> {
-	const normalizedUrl = url.toLowerCase();
-
-	const resolved =
-		process.env.E2E_TEST === "true"
-			? await resolveActiveDeploymentTarget(normalizedUrl)
-			: await getSWRCache(
-					`deployment-resolver-target:${normalizedUrl}`,
-					() => resolveActiveDeploymentTarget(normalizedUrl),
-					getResolverCacheSeconds(),
-				);
+	const resolved = await getCachedDeploymentTarget(url.toLowerCase());
 
 	if (isInactiveTarget(resolved) || isRedirectTarget(resolved)) {
 		return undefined;
@@ -1188,7 +1239,7 @@ export async function resolveDeployment(
 	if (process.env.E2E_TEST === "true") {
 		const resolved = await resolveActiveDeploymentTarget(url);
 		if (isInactiveTarget(resolved)) {
-			throwInactiveTarget();
+			throwInactiveTarget(resolved);
 		}
 		if (isRedirectTarget(resolved)) {
 			return buildRedirectResult(resolved);
@@ -1204,16 +1255,11 @@ export async function resolveDeployment(
 		});
 	}
 
-	const cacheOptions = getResolverCacheSeconds();
 	const normalizedUrl = url.toLowerCase();
-	const resolved = await getSWRCache(
-		`deployment-resolver-target:${normalizedUrl}`,
-		() => resolveActiveDeploymentTarget(normalizedUrl),
-		cacheOptions,
-	);
+	const resolved = await getCachedDeploymentTarget(normalizedUrl);
 
 	if (isInactiveTarget(resolved)) {
-		throwInactiveTarget();
+		throwInactiveTarget(resolved);
 	}
 	// A redirect resolves no deployment, so neither the skew pin nor the
 	// binding cache applies.

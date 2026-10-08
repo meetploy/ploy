@@ -246,6 +246,19 @@ services:
       # runtime image, and the in-container Dockerfile-build fallback can't fire
       # (no repo in /app), so a bare tag would resolve to docker.io and 404.
       - SANDBOX_DEFAULT_IMAGE=${SANDBOX_DEFAULT_IMAGE:-ghcr.io/meetploy/ploy-sandbox-runtime:latest}
+      # Sandbox execution backend: "docker" (default) or "boat" (hosted). For
+      # "boat", add docker-compose.sandbox-boat.yml, which also drops the Docker
+      # socket mount.
+      - SANDBOX_PROVIDER=${SANDBOX_PROVIDER:-docker}
+      - BOAT_API_KEY=${BOAT_API_KEY:-}
+      - BOAT_BASE_URL=${BOAT_BASE_URL:-}
+      - BOAT_TTL_SECONDS=${BOAT_TTL_SECONDS:-}
+      - BOAT_MACHINE_TYPE=${BOAT_MACHINE_TYPE:-}
+      - BOAT_TEMPLATE=${BOAT_TEMPLATE:-}
+      - BOAT_TEMPLATE_SNAPSHOT_ID=${BOAT_TEMPLATE_SNAPSHOT_ID:-}
+      - BOAT_ORG=${BOAT_ORG:-}
+      - BOAT_REQUIRE_SCOPED_KEY=${BOAT_REQUIRE_SCOPED_KEY:-false}
+      - SANDBOX_RETENTION_DAYS=${SANDBOX_RETENTION_DAYS:-30}
 
   # Handler Service
   handler:

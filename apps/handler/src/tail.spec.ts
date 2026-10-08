@@ -204,6 +204,60 @@ describe("handler tail request log deduplication", () => {
 		expect(urls).not.toContain("http://internal/requests/ingest");
 	});
 
+	it("skips the log ingest for an event without logs", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail([{ ...requestEvent("main"), logs: [] }], {
+			internal: { fetch: fetchMock },
+		});
+
+		const urls = fetchMock.mock.calls.map((call) => call[0] as string);
+		expect(urls).not.toContain("http://internal/logs/ingest");
+		expect(urls).toContain("http://internal/requests/ingest");
+	});
+
+	it("ingests exceptions from an event without console logs", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail(
+			[
+				{
+					...requestEvent("main"),
+					logs: [],
+					exceptions: [
+						{ name: "Error", message: "boom", timestamp: Date.now() },
+					],
+				},
+			],
+			{ internal: { fetch: fetchMock } },
+		);
+
+		const urls = fetchMock.mock.calls.map((call) => call[0] as string);
+		expect(urls).toContain("http://internal/logs/ingest");
+	});
+
+	it("bounds both internal ingest calls with a timeout signal", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail([requestEvent("main")], {
+			internal: { fetch: fetchMock },
+		});
+
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		for (const [, init] of fetchMock.mock.calls) {
+			expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
+		}
+
+		const logsCall = fetchMock.mock.calls.find(
+			(call) => call[0] === "http://internal/logs/ingest",
+		);
+		const body = JSON.parse(String((logsCall?.[1] as RequestInit).body)) as {
+			event: { logs: Array<{ message: unknown[] }>; event: unknown };
+		};
+		expect(body.event.logs[0]?.message).toEqual(["hello"]);
+		expect(body.event.event).toEqual(requestEvent("main").event);
+	});
+
 	it("ingests the request log when scriptName is missing", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 

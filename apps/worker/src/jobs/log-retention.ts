@@ -132,28 +132,50 @@ function deploymentIdsFor(
 		.where(inArray(tables.project.organizationId, group.organizationIds));
 }
 
+/**
+ * Expired request logs are found per deployment through a lateral join on the
+ * `(deployment_id, timestamp)` index; the `orderBy` keeps the planner on that
+ * index even when one deployment dominates the table statistics. Filtering the
+ * whole table by age instead made Postgres walk every expired row of other
+ * plans (Pro, Enterprise) looking for matches, which hit the statement timeout
+ * once the plan's own backlog was drained.
+ */
 async function cleanupRequestLogs(group: RetentionGroup): Promise<number> {
 	const { deleted } = await deleteBatched("request_log", async () => {
-		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
-			tx.delete(tables.requestLog).where(
-				inArray(
-					tables.requestLog.id,
-					tx
-						.select({ id: tables.requestLog.id })
-						.from(tables.requestLog)
-						.where(
-							and(
-								inArray(
-									tables.requestLog.deploymentId,
-									deploymentIdsFor(tx, group),
-								),
-								lt(tables.requestLog.createdAt, group.cutoff),
-							),
-						)
-						.limit(DELETE_BATCH_SIZE),
-				),
-			),
-		);
+		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) => {
+			const expired = tx
+				.select({ id: tables.requestLog.id })
+				.from(tables.requestLog)
+				.where(
+					and(
+						eq(tables.requestLog.deploymentId, tables.deployment.id),
+						lt(tables.requestLog.timestamp, group.cutoff),
+					),
+				)
+				.orderBy(tables.requestLog.timestamp)
+				.limit(DELETE_BATCH_SIZE)
+				.as("expired");
+
+			return tx
+				.delete(tables.requestLog)
+				.where(
+					inArray(
+						tables.requestLog.id,
+						tx
+							.select({ id: expired.id })
+							.from(tables.deployment)
+							.innerJoin(
+								tables.project,
+								eq(tables.project.id, tables.deployment.projectId),
+							)
+							.crossJoinLateral(expired)
+							.where(
+								inArray(tables.project.organizationId, group.organizationIds),
+							)
+							.limit(DELETE_BATCH_SIZE),
+					),
+				);
+		});
 		return result.rowCount ?? 0;
 	});
 
@@ -293,13 +315,50 @@ async function cleanupAnalyticsBreakdowns(
  */
 export async function processLogRetentionJob(): Promise<void> {
 	const groups = await getRetentionGroups();
+	const failures: { step: string; error: unknown }[] = [];
+
+	// A failing table (e.g. a statement timeout) must not block cleanup of the
+	// remaining tables; failures are collected and rethrown once at the end.
+	const runStep = async (
+		table: string,
+		group: RetentionGroup,
+		cleanup: (group: RetentionGroup) => Promise<number>,
+	): Promise<number> => {
+		try {
+			return await cleanup(group);
+		} catch (error) {
+			logger.warn("Log retention step failed", {
+				table,
+				plan: group.plan,
+				error,
+			});
+			failures.push({ step: `${group.plan}:${table}`, error });
+			return 0;
+		}
+	};
 
 	for (const group of groups) {
-		const requestLogsDeleted = await cleanupRequestLogs(group);
-		const liveLogsDeleted = await cleanupLiveLogs(group);
-		const dbUsageLogsDeleted = await cleanupDbUsageLogs(group);
-		const visitorsDeleted = await cleanupAnalyticsVisitors(group);
-		const breakdownsDeleted = await cleanupAnalyticsBreakdowns(group);
+		const requestLogsDeleted = await runStep(
+			"request_log",
+			group,
+			cleanupRequestLogs,
+		);
+		const liveLogsDeleted = await runStep("live_log", group, cleanupLiveLogs);
+		const dbUsageLogsDeleted = await runStep(
+			"db_usage_log",
+			group,
+			cleanupDbUsageLogs,
+		);
+		const visitorsDeleted = await runStep(
+			"analytics_visitor",
+			group,
+			cleanupAnalyticsVisitors,
+		);
+		const breakdownsDeleted = await runStep(
+			"analytics_breakdown",
+			group,
+			cleanupAnalyticsBreakdowns,
+		);
 
 		const totalDeleted =
 			requestLogsDeleted +
@@ -318,5 +377,12 @@ export async function processLogRetentionJob(): Promise<void> {
 				breakdownsDeleted,
 			});
 		}
+	}
+
+	if (failures.length > 0) {
+		throw new AggregateError(
+			failures.map((failure) => failure.error),
+			`Log retention steps failed: ${failures.map((failure) => failure.step).join(", ")}`,
+		);
 	}
 }

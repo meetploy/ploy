@@ -13,6 +13,7 @@ describe("ai token", () => {
 		const payload = await verifyAIToken(token);
 
 		expect(payload).toEqual({
+			typ: "ai",
 			projectId: "project-1",
 			deploymentId: "deployment-1",
 			exp: expect.any(Number),
@@ -24,6 +25,7 @@ describe("ai token", () => {
 		const payload = await verifyAIToken(token);
 
 		expect(payload).toEqual({
+			typ: "ai",
 			projectId: "project-1",
 			exp: expect.any(Number),
 		});

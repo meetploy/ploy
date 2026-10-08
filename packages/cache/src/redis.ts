@@ -1,7 +1,10 @@
 import { Redis } from "ioredis";
 
 import { logger } from "@meetploy/logger";
-import { truncateUnifiedLogMessage } from "@meetploy/shared";
+import {
+	resolveMaxLogLineChars,
+	truncateUnifiedLogMessage,
+} from "@meetploy/shared";
 
 import type { UnifiedLogMessage } from "@meetploy/shared";
 
@@ -190,6 +193,7 @@ export interface QueuedLiveLogEntry {
 	metadata?: Record<string, unknown> | null;
 	timestamp: string;
 	traceId?: string;
+	price?: string | null;
 }
 
 export interface StreamLiveLogEntry extends QueuedLiveLogEntry {
@@ -708,7 +712,10 @@ export async function publishLiveLogEntry(
 			"data",
 			JSON.stringify({
 				...entry,
-				message: truncateUnifiedLogMessage(entry.message),
+				message: truncateUnifiedLogMessage(
+					entry.message,
+					resolveMaxLogLineChars(process.env.LOG_LINE_MAX_CHARS),
+				),
 			}),
 		);
 	} catch (error) {

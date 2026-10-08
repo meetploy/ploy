@@ -1,24 +1,16 @@
 import { randomUUID } from "node:crypto";
 
-import {
-	containerStartedAt,
-	containerState,
-	createVolume,
-	execDetached,
-	execInContainer,
-	removeContainer,
-	removeVolume,
-	runContainer,
-	SANDBOX_PROC_DIR,
-	SANDBOX_WORKDIR,
-	shellQuote,
-	spawnDockerExec,
-	stopContainer,
-	writeFileInContainer,
-} from "./docker.js";
+import { DockerRuntime } from "./docker-runtime.js";
+import { shellQuote } from "./docker.js";
 import { DEFAULT_IMAGE } from "./image.js";
-import { defaultLogger, type SandboxLogger } from "./log.js";
+import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
+import {
+	enqueueSandboxOutput,
+	SANDBOX_OUTPUT_LIMIT,
+	SandboxOutputBuffer,
+} from "./output.js";
 
+import type { RuntimeExecStream, SandboxRuntime } from "./runtime.js";
 import type {
 	ExecOptions,
 	ExecResult,
@@ -30,6 +22,56 @@ import type {
 	SandboxProcessInfo,
 	SandboxScope,
 } from "@meetploy/shared";
+
+/**
+ * Hard cap on how long a single synchronous command (exec / execStream /
+ * gitCheckout) may run, in milliseconds. Enforced uniformly across every
+ * provider so a sandbox behaves identically regardless of backend — the hosted
+ * "boat" provider caps synchronous commands at 10 minutes server-side, and
+ * matching that here keeps the contract clear. Longer-running work should use
+ * startProcess() (background), which is not bound by this limit on any provider.
+ */
+export const SANDBOX_MAX_EXEC_MS = 600_000;
+
+const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Git config for an HTTPS clone token, passed through the environment so it
+ * authenticates the clone without being written to .git/config or appearing in
+ * the command. URLs carrying credentials are refused: git would persist them.
+ */
+export function gitAuthEnv(
+	repoUrl: string,
+	token: string | undefined,
+): Record<string, string> {
+	let url: URL | undefined;
+	try {
+		url = new URL(repoUrl);
+	} catch {
+		url = undefined;
+	}
+	if (url && (url.username || url.password)) {
+		throw new Error(
+			"gitCheckout: don't put credentials in the repository URL; pass them with the `token` option",
+		);
+	}
+	if (!token) {
+		return {};
+	}
+	if (url?.protocol !== "https:") {
+		throw new Error("gitCheckout: `token` requires an https:// repository URL");
+	}
+	const basic = btoa(`x-access-token:${token}`);
+	return {
+		GIT_CONFIG_COUNT: "1",
+		GIT_CONFIG_KEY_0: `http.${url.origin}/.extraheader`,
+		GIT_CONFIG_VALUE_0: `Authorization: basic ${basic}`,
+		GIT_TERMINAL_PROMPT: "0",
+	};
+}
+
+/** Exit code of the streamProcessLogs liveness check for a running process. */
+const PROCESS_STILL_RUNNING = 42;
 
 /** Persisted sandbox lifecycle record (DB-backed or in-memory). */
 export interface SandboxRecord {
@@ -46,6 +88,11 @@ export interface SandboxRecord {
 
 /** Persistence + scoping abstraction; provided by the host (DB or memory). */
 export interface SandboxStore {
+	/** Serialize lifecycle changes across service instances when backed by a DB. */
+	withLifecycleLock?: <T>(
+		scope: SandboxScope,
+		run: () => Promise<T>,
+	) => Promise<T>;
 	find: (scope: SandboxScope) => Promise<SandboxRecord | null>;
 	create: (
 		scope: SandboxScope,
@@ -89,6 +136,15 @@ export interface SandboxListItem {
 /** Container env + network settings produced per launch (AI, isolation, …). */
 export interface LaunchPreparation {
 	env: Record<string, string>;
+	/** Launch variables kept in a private file rather than provider metadata. */
+	privateEnv?: Record<string, string>;
+	/**
+	 * Short-lived credentials (e.g. the AI token). Kept out of the instance's
+	 * launch env, which a hosted provider stores: written to the runtime's
+	 * secret env file instead, which every command sources and the control plane
+	 * rewrites before the values expire (see writeSecretEnv).
+	 */
+	secretEnv?: Record<string, string>;
 	network?: string;
 	harden?: boolean;
 }
@@ -100,8 +156,8 @@ export interface SandboxManagerOptions {
 		scope: SandboxScope,
 		launch: SandboxLaunchOptions | undefined,
 	) => Promise<LaunchPreparation>;
-	/** Ensure an image is present (build-or-pull). */
-	ensureImage: (image: string) => Promise<void>;
+	/** Execution backend. Defaults to Docker (DockerRuntime). */
+	runtime?: SandboxRuntime;
 	defaultImage?: string;
 	defaultSleepAfterS?: number;
 	/**
@@ -131,7 +187,7 @@ interface SessionState {
 export class SandboxManager {
 	private readonly store: SandboxStore;
 	private readonly prepareLaunch: SandboxManagerOptions["prepareLaunch"];
-	private readonly ensureImage: SandboxManagerOptions["ensureImage"];
+	private readonly runtime: SandboxRuntime;
 	private readonly defaultImage: string;
 	private readonly defaultSleepAfterS: number;
 	private readonly maxContainerAgeMs: number;
@@ -145,14 +201,13 @@ export class SandboxManager {
 	// keyed by sandbox id. A sandbox is "active" iff this is > 0 — a precise
 	// command-in-flight signal, not a recency guess. Also gates idle-suspend.
 	private readonly inFlight = new Map<string, number>();
-	// Per-scope serialization of ensureRunning so concurrent first-uses of the
-	// same sandbox don't both create/launch it.
-	private readonly ensureLocks = new Map<string, Promise<SandboxRecord>>();
+	private readonly lifecycleLocks = new Map<string, Promise<unknown>>();
 
 	constructor(options: SandboxManagerOptions) {
 		this.store = options.store;
 		this.prepareLaunch = options.prepareLaunch;
-		this.ensureImage = options.ensureImage;
+		this.runtime =
+			options.runtime ?? new DockerRuntime({ logger: options.logger });
 		this.defaultImage = options.defaultImage ?? DEFAULT_IMAGE;
 		this.defaultSleepAfterS = options.defaultSleepAfterS ?? 600;
 		this.maxContainerAgeMs = options.maxContainerAgeMs ?? 0;
@@ -172,11 +227,13 @@ export class SandboxManager {
 			return undefined;
 		}
 		process.stderr.write(`[sandbox ${externalId}] $ ${command}\n`);
-		return (chunk) => process.stderr.write(chunk);
-	}
-
-	private containerName(id: string): string {
-		return `ploy-sbx-${id}`;
+		const output = new SandboxOutputBuffer();
+		return (chunk) => {
+			const accepted = output.append(chunk);
+			if (accepted) {
+				process.stderr.write(accepted);
+			}
+		};
 	}
 
 	private volumeName(id: string): string {
@@ -193,19 +250,30 @@ export class SandboxManager {
 		scope: SandboxScope,
 		launch?: SandboxLaunchOptions,
 	): Promise<SandboxRecord> {
-		const key = `${scope.projectId}:${scope.externalId}`;
-		let prior = this.ensureLocks.get(key);
+		return await this.withLifecycleLock(scope, () =>
+			this.doEnsureRunning(scope, launch),
+		);
+	}
+
+	private async withLifecycleLock<T>(
+		scope: SandboxScope,
+		task: () => Promise<T>,
+	): Promise<T> {
+		const key = JSON.stringify([scope.projectId, scope.externalId]);
+		let prior = this.lifecycleLocks.get(key);
 		while (prior) {
 			await prior.catch(() => undefined);
-			prior = this.ensureLocks.get(key);
+			prior = this.lifecycleLocks.get(key);
 		}
-		const run = this.doEnsureRunning(scope, launch);
-		this.ensureLocks.set(key, run);
+		const run = this.store.withLifecycleLock
+			? this.store.withLifecycleLock(scope, task)
+			: task();
+		this.lifecycleLocks.set(key, run);
 		try {
 			return await run;
 		} finally {
-			if (this.ensureLocks.get(key) === run) {
-				this.ensureLocks.delete(key);
+			if (this.lifecycleLocks.get(key) === run) {
+				this.lifecycleLocks.delete(key);
 			}
 		}
 	}
@@ -219,7 +287,7 @@ export class SandboxManager {
 
 		// Fast path: a live container already exists.
 		if (existing && existing.status !== "destroyed" && existing.containerId) {
-			const state = await containerState(existing.containerId);
+			const state = await this.runtime.state(existing.containerId);
 			if (state === "running") {
 				// Recreate a container that has outlived maxContainerAgeMs so it picks
 				// up a refreshed image — but only when idle, so we never tear down a
@@ -243,14 +311,14 @@ export class SandboxManager {
 
 		const prep = await this.prepareLaunch(scope, launch);
 
-		// Obtain a record + volume (new, revived, or recreated).
+		// Obtain a record with a resolved volume name (new, revived, or recreated).
+		// The runtime creates the backing volume during launch().
 		let record: SandboxRecord;
 		if (existing) {
 			const vol =
 				existing.volumeName && existing.volumeName !== "pending"
 					? existing.volumeName
 					: this.volumeName(existing.id);
-			await createVolume(vol);
 			record = await this.store.update(existing.id, {
 				status: "provisioning",
 				image,
@@ -264,23 +332,26 @@ export class SandboxManager {
 				keepAlive: launch?.keepAlive ?? false,
 			});
 			const vol = this.volumeName(record.id);
-			await createVolume(vol);
 			record = await this.store.update(record.id, { volumeName: vol });
 		}
 
-		// Remove any stale container with the same name before (re)launching.
-		await removeContainer(this.containerName(record.id));
-		await this.ensureImage(image);
-
-		const containerId = await runContainer({
-			name: this.containerName(record.id),
+		const containerId = await this.runtime.launch({
+			id: record.id,
+			projectId: scope.projectId,
 			image,
 			volumeName: record.volumeName,
 			env: prep.env,
-			labels: { "ploy.sandbox": record.id, "ploy.project": scope.projectId },
 			network: prep.network,
 			harden: prep.harden,
+			previousHandle: existing?.containerId ?? null,
 		});
+
+		if (prep.privateEnv) {
+			await this.writeEnvFile(containerId, this.launchEnvFile, prep.privateEnv);
+		}
+		if (prep.secretEnv) {
+			await this.writeSecretEnv(containerId, prep.secretEnv);
+		}
 
 		record = await this.store.update(record.id, {
 			containerId,
@@ -306,7 +377,7 @@ export class SandboxManager {
 		if (this.maxContainerAgeMs <= 0) {
 			return false;
 		}
-		const startedAt = await containerStartedAt(containerId);
+		const startedAt = await this.runtime.startedAt(containerId);
 		if (!startedAt) {
 			return false;
 		}
@@ -413,9 +484,58 @@ export class SandboxManager {
 		scope: SandboxScope,
 		sessionId: string | undefined,
 	): SessionState | undefined {
-		return sessionId
-			? this.sessions.get(this.sessionKey(scope, sessionId))
-			: undefined;
+		if (!sessionId) {
+			return undefined;
+		}
+		const session = this.sessions.get(this.sessionKey(scope, sessionId));
+		// Sessions live in memory; after a control-plane restart they're gone.
+		// Fail rather than silently running with the default cwd and env.
+		if (!session) {
+			throw new Error(`Unknown sandbox session: ${sessionId}`);
+		}
+		return session;
+	}
+
+	/**
+	 * Write the secret env file (see LaunchPreparation.secretEnv). Each value is
+	 * applied only when the command doesn't already set that variable, so
+	 * per-command env still wins. Called at launch and by the control plane to
+	 * refresh short-lived credentials in a running sandbox.
+	 */
+	async writeSecretEnv(
+		containerId: string,
+		env: Record<string, string>,
+	): Promise<void> {
+		await this.writeEnvFile(containerId, this.runtime.secretEnvFile, env);
+	}
+
+	private get launchEnvFile(): string {
+		return `${this.runtime.secretEnvFile}.launch`;
+	}
+
+	private async writeEnvFile(
+		containerId: string,
+		path: string,
+		env: Record<string, string>,
+	): Promise<void> {
+		const lines = Object.entries(env).map(([key, value]) => {
+			if (!ENV_KEY.test(key)) {
+				throw new Error(`Invalid environment variable name: ${key}`);
+			}
+			return `[ -n "\${${key}+x}" ] || export ${key}=${shellQuote(value)}`;
+		});
+		await this.runtime.writeFile(containerId, path, `${lines.join("\n")}\n`);
+	}
+
+	/** Prefix that loads the secret env file, if present, into a command. */
+	private withSecretEnv(command: string): string {
+		const prefix = [this.runtime.secretEnvFile, this.launchEnvFile]
+			.map((path) => {
+				const file = shellQuote(path);
+				return `[ -f ${file} ] && . ${file};`;
+			})
+			.join(" ");
+		return `${prefix} ${command}`;
 	}
 
 	private resolveEnv(
@@ -434,14 +554,26 @@ export class SandboxManager {
 		session: SessionState | undefined,
 		optionCwd?: string,
 	): string {
-		return optionCwd ?? session?.cwd ?? SANDBOX_WORKDIR;
+		return optionCwd ?? session?.cwd ?? this.runtime.workdir;
+	}
+
+	/**
+	 * Clamp a requested command timeout to the platform max, defaulting to it when
+	 * unset. Applied to every synchronous command so no single command can outrun
+	 * SANDBOX_MAX_EXEC_MS on any provider.
+	 */
+	private resolveExecTimeoutMs(requested?: number): number {
+		if (requested && requested > 0) {
+			return Math.min(requested, SANDBOX_MAX_EXEC_MS);
+		}
+		return SANDBOX_MAX_EXEC_MS;
 	}
 
 	private resolvePath(session: SessionState | undefined, path: string): string {
 		if (path.startsWith("/")) {
 			return path;
 		}
-		const cwd = session?.cwd ?? SANDBOX_WORKDIR;
+		const cwd = session?.cwd ?? this.runtime.workdir;
 		return cwd.endsWith("/") ? `${cwd}${path}` : `${cwd}/${path}`;
 	}
 
@@ -474,11 +606,11 @@ export class SandboxManager {
 		const sink = this.execSink(record.externalId, command);
 		const containerId = record.containerId;
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(containerId, command, {
+			this.runtime.exec(containerId, this.withSecretEnv(command), {
 				cwd: this.resolveCwd(session, options?.cwd),
 				env: this.resolveEnv(record.id, session, options?.env),
 				onOutput: sink ? (chunk) => sink(chunk) : undefined,
-				timeoutMs: options?.timeoutMs,
+				timeoutMs: this.resolveExecTimeoutMs(options?.timeoutMs),
 			}),
 		);
 		await this.store.touch(record.id);
@@ -487,6 +619,7 @@ export class SandboxManager {
 			stderr: result.stderr,
 			exitCode: result.exitCode,
 			success: result.exitCode === 0,
+			...(result.truncated ? { truncated: true } : {}),
 		};
 	}
 
@@ -502,10 +635,16 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const session = this.getSession(scope, sessionId);
-		const child = spawnDockerExec(record.containerId, command, {
-			cwd: this.resolveCwd(session, options?.cwd),
-			env: this.resolveEnv(record.id, session, options?.env),
-		});
+		const timeoutMs = this.resolveExecTimeoutMs(options?.timeoutMs);
+		const stream = this.runtime.execStream(
+			record.containerId,
+			this.withSecretEnv(command),
+			{
+				cwd: this.resolveCwd(session, options?.cwd),
+				env: this.resolveEnv(record.id, session, options?.env),
+				timeoutMs,
+			},
+		);
 		await this.store.touch(record.id);
 		const sink = this.execSink(record.externalId, command);
 
@@ -513,54 +652,69 @@ export class SandboxManager {
 		// sweeper won't suspend the sandbox mid-run and the UI shows it active.
 		this.beginOp(record.id);
 		let settled = false;
-		// Honor the hard timeout: kill the command after timeoutMs. The kill fires
-		// 'close', which closes the stream and decrements in-flight via finish().
-		const timeout =
-			options?.timeoutMs && options.timeoutMs > 0
-				? setTimeout(() => child.kill("SIGKILL"), options.timeoutMs)
-				: undefined;
+		// Honor the hard timeout: kill the command after the (clamped) timeout. The
+		// kill fires 'close', which closes the stream and decrements in-flight via
+		// finish(). Always armed, since every command is bound by SANDBOX_MAX_EXEC_MS.
+		const timeout = setTimeout(() => stream.kill("SIGKILL"), timeoutMs);
 		const finish = () => {
 			if (settled) {
 				return;
 			}
 			settled = true;
-			if (timeout) {
-				clearTimeout(timeout);
-			}
+			clearTimeout(timeout);
 			this.endOp(record.id);
 			void this.store.touch(record.id);
 		};
 
-		return new ReadableStream<Uint8Array>({
-			start(controller) {
-				child.stdout.on("data", (chunk: Buffer) => {
-					sink?.(chunk.toString());
-					controller.enqueue(new Uint8Array(chunk));
-				});
-				child.stderr.on("data", (chunk: Buffer) => {
-					sink?.(chunk.toString());
-					controller.enqueue(new Uint8Array(chunk));
-				});
-				child.on("close", () => {
+		// Once settled (closed, errored or cancelled by the client) the controller
+		// must not be touched again: closing a cancelled stream throws, and an
+		// uncaught throw here would take down the whole service.
+		return new ReadableStream<Uint8Array>(
+			{
+				start(controller) {
+					const forward = (chunk: Buffer) => {
+						if (settled) {
+							return;
+						}
+						sink?.(chunk.toString());
+						try {
+							enqueueSandboxOutput(controller, new Uint8Array(chunk));
+						} catch (error) {
+							finish();
+							controller.error(error);
+							stream.kill();
+						}
+					};
+					stream.onStdout(forward);
+					stream.onStderr(forward);
+					stream.onError((err) => {
+						if (settled) {
+							return;
+						}
+						finish();
+						controller.error(err);
+					});
+					stream.onClose(() => {
+						if (settled) {
+							return;
+						}
+						finish();
+						controller.close();
+					});
+				},
+				cancel() {
 					finish();
-					controller.close();
-				});
-				child.on("error", (err) => {
-					finish();
-					controller.error(err);
-				});
+					stream.kill();
+				},
 			},
-			cancel() {
-				child.kill();
-				finish();
-			},
-		});
+			new ByteLengthQueuingStrategy({ highWaterMark: SANDBOX_OUTPUT_LIMIT }),
+		);
 	}
 
 	// --- Background processes: fire-and-forget commands observed later by id. ---
 
 	private procDir(processId: string): string {
-		return `${SANDBOX_PROC_DIR}/${processId}`;
+		return `${this.runtime.procDir}/${processId}`;
 	}
 
 	/**
@@ -588,6 +742,7 @@ export class SandboxManager {
 		const script = [
 			`PROC_DIR=${shellQuote(dir)}`,
 			`echo $$ > "$PROC_DIR/pgid"`,
+			this.withSecretEnv(":"),
 			`{`,
 			command,
 			`} > "$PROC_DIR/log" 2>&1`,
@@ -595,16 +750,16 @@ export class SandboxManager {
 			``,
 		].join("\n");
 		const containerId = record.containerId;
-		// writeFileInContainer creates the parent dir; the run script and the raw
+		// The runtime's writeFile creates the parent dir; the run script and the raw
 		// command file (piped via stdin, so quoting-safe) live there.
-		await writeFileInContainer(containerId, `${dir}/run.sh`, script);
-		await writeFileInContainer(containerId, `${dir}/cmd`, command);
-		await writeFileInContainer(
+		await this.runtime.writeFile(containerId, `${dir}/run.sh`, script);
+		await this.runtime.writeFile(containerId, `${dir}/cmd`, command);
+		await this.runtime.writeFile(
 			containerId,
 			`${dir}/started`,
 			String(startedAt.getTime()),
 		);
-		await execDetached(
+		await this.runtime.execDetached(
 			containerId,
 			`setsid sh ${shellQuote(`${dir}/run.sh`)}`,
 			{
@@ -630,7 +785,7 @@ export class SandboxManager {
 		dir: string,
 	): Promise<number | null> {
 		for (let attempt = 0; attempt < 20; attempt++) {
-			const result = await execInContainer(
+			const result = await this.runtime.exec(
 				containerId,
 				`cat ${shellQuote(`${dir}/pgid`)} 2>/dev/null`,
 			);
@@ -649,9 +804,15 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(record.containerId!, LIST_PROCESSES_SCRIPT),
+			this.runtime.exec(
+				record.containerId!,
+				listProcessesScript(this.runtime.procDir),
+			),
 		);
 		await this.store.touch(record.id);
+		if (result.truncated) {
+			throw new Error("Sandbox process listing exceeded the output limit");
+		}
 		return parseProcessLines(result.stdout);
 	}
 
@@ -672,19 +833,27 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(
+			this.runtime.exec(
 				record.containerId!,
 				`cat ${shellQuote(`${this.procDir(processId)}/log`)} 2>/dev/null`,
 			),
 		);
 		await this.store.touch(record.id);
+		if (result.truncated) {
+			throw new Error(
+				"Sandbox logs exceeded the output limit; use streamProcessLogs",
+			);
+		}
 		return { logs: result.stdout };
 	}
 
 	/**
 	 * Stream a process's combined output live: replay the log from the top, follow
-	 * it, and stop once the exit file appears. The stream is counted as in-flight
-	 * so the idle sweeper won't suspend the sandbox while a client is attached.
+	 * it, and stop once the exit file appears. A provider may end a single follow
+	 * command early (Boat caps commands at 10 minutes), so the follow resumes from
+	 * the bytes already sent until the process has exited. The stream is counted
+	 * as in-flight so the idle sweeper won't suspend the sandbox while a client is
+	 * attached.
 	 */
 	async streamProcessLogs(
 		scope: SandboxScope,
@@ -694,9 +863,9 @@ export class SandboxManager {
 		if (!record.containerId) {
 			throw new Error("Sandbox container not available");
 		}
+		const containerId = record.containerId;
+		const runtime = this.runtime;
 		const dir = shellQuote(this.procDir(processId));
-		const follow = `d=${dir}; [ -d "$d" ] || exit 0; tail -n +1 -f "$d/log" 2>/dev/null & tp=$!; while [ ! -f "$d/exit" ]; do sleep 0.3; done; sleep 0.3; kill "$tp" 2>/dev/null`;
-		const child = spawnDockerExec(record.containerId, follow);
 		await this.store.touch(record.id);
 
 		this.beginOp(record.id);
@@ -710,28 +879,77 @@ export class SandboxManager {
 			void this.store.touch(record.id);
 		};
 
-		return new ReadableStream<Uint8Array>({
-			start(controller) {
-				child.stdout.on("data", (chunk: Buffer) => {
-					controller.enqueue(new Uint8Array(chunk));
-				});
-				child.stderr.on("data", (chunk: Buffer) => {
-					controller.enqueue(new Uint8Array(chunk));
-				});
-				child.on("close", () => {
+		let sent = 0;
+		let current: RuntimeExecStream | undefined;
+		return new ReadableStream<Uint8Array>(
+			{
+				start(controller) {
+					const fail = (err: unknown) => {
+						if (settled) {
+							return;
+						}
+						finish();
+						controller.error(err);
+						current?.kill();
+					};
+					const forward = (chunk: Buffer) => {
+						if (settled) {
+							return;
+						}
+						try {
+							enqueueSandboxOutput(controller, new Uint8Array(chunk));
+						} catch (error) {
+							fail(error);
+						}
+					};
+					const follow = () => {
+						const script = `d=${dir}; [ -d "$d" ] || exit 0; tail -c +${String(sent + 1)} -f "$d/log" 2>/dev/null & tp=$!; while [ ! -f "$d/exit" ]; do sleep 0.3; done; sleep 0.3; kill "$tp" 2>/dev/null`;
+						const stream = runtime.execStream(containerId, script);
+						current = stream;
+						stream.onStdout((chunk) => {
+							if (settled) {
+								return;
+							}
+							sent += chunk.length;
+							forward(chunk);
+						});
+						stream.onStderr(forward);
+						stream.onError(fail);
+						stream.onClose(() => {
+							if (settled) {
+								return;
+							}
+							// Re-follow only on a positive "still running" answer; any other
+							// result (exited, or the sandbox itself is gone) ends the stream.
+							runtime
+								.exec(
+									containerId,
+									`[ -d ${dir} ] && [ ! -f ${dir}/exit ] && exit ${String(PROCESS_STILL_RUNNING)}; exit 0`,
+								)
+								.then((check) => {
+									if (settled) {
+										return;
+									}
+									if (check.exitCode === PROCESS_STILL_RUNNING) {
+										follow();
+									} else {
+										finish();
+										controller.close();
+									}
+								}, fail);
+						});
+					};
+					follow();
+				},
+				cancel() {
+					// Settle first: a provider may fire onClose synchronously from kill(),
+					// which would otherwise run the liveness check for nothing.
 					finish();
-					controller.close();
-				});
-				child.on("error", (err) => {
-					finish();
-					controller.error(err);
-				});
+					current?.kill();
+				},
 			},
-			cancel() {
-				child.kill();
-				finish();
-			},
-		});
+			new ByteLengthQueuingStrategy({ highWaterMark: SANDBOX_OUTPUT_LIMIT }),
+		);
 	}
 
 	async killProcess(scope: SandboxScope, processId: string): Promise<void> {
@@ -745,7 +963,7 @@ export class SandboxManager {
 		// handle reads back as a finished (failed) process rather than "dead".
 		const script = `d=${dir}; pid=$(cat "$d/pgid" 2>/dev/null || echo ""); if [ -n "$pid" ]; then kill -TERM "-$pid" 2>/dev/null; sleep 0.2; kill -KILL "-$pid" 2>/dev/null; fi; [ -f "$d/exit" ] || echo 137 > "$d/exit"`;
 		await this.withInFlight(record.id, () =>
-			execInContainer(record.containerId!, script),
+			this.runtime.exec(record.containerId!, script),
 		);
 		await this.store.touch(record.id);
 	}
@@ -753,9 +971,9 @@ export class SandboxManager {
 	/** True if any background process in the container is still alive. */
 	private async hasLiveProcesses(containerId: string): Promise<boolean> {
 		try {
-			const result = await execInContainer(
+			const result = await this.runtime.exec(
 				containerId,
-				HAS_LIVE_PROCESS_SCRIPT,
+				hasLiveProcessScript(this.runtime.procDir),
 			);
 			return result.stdout.includes("yes");
 		} catch {
@@ -777,7 +995,7 @@ export class SandboxManager {
 		const session = this.getSession(scope, sessionId);
 		const containerId = record.containerId;
 		await this.withInFlight(record.id, () =>
-			writeFileInContainer(
+			this.runtime.writeFile(
 				containerId,
 				this.resolvePath(session, path),
 				content,
@@ -797,14 +1015,24 @@ export class SandboxManager {
 		}
 		const session = this.getSession(scope, sessionId);
 		const containerId = record.containerId;
-		const result = await this.withInFlight(record.id, () =>
-			execInContainer(
-				containerId,
-				`cat ${shellQuote(this.resolvePath(session, path))}`,
-			),
+		const fullPath = this.resolvePath(session, path);
+		const viaApi = await this.withInFlight(record.id, () =>
+			this.runtime.readFile
+				? this.runtime.readFile(containerId, fullPath)
+				: Promise.resolve(undefined),
 		);
+		if (viaApi !== undefined) {
+			await this.store.touch(record.id);
+			return { content: viaApi };
+		}
+		const result = await this.withInFlight(record.id, () =>
+			this.runtime.exec(containerId, `cat ${shellQuote(fullPath)}`),
+		);
+		if (result.truncated) {
+			throw new Error("Sandbox file exceeded the output limit");
+		}
 		if (result.exitCode !== 0) {
-			throw new Error(`readFile failed: ${result.stderr}`);
+			throw new Error(`readFile failed: ${redactCredentials(result.stderr)}`);
 		}
 		await this.store.touch(record.id);
 		return { content: result.stdout };
@@ -822,7 +1050,7 @@ export class SandboxManager {
 		const session = this.getSession(scope, sessionId);
 		const containerId = record.containerId;
 		await this.withInFlight(record.id, () =>
-			execInContainer(
+			this.runtime.exec(
 				containerId,
 				`rm -rf ${shellQuote(this.resolvePath(session, path))}`,
 			),
@@ -844,13 +1072,13 @@ export class SandboxManager {
 		const flag = options?.recursive === false ? "" : "-p ";
 		const containerId = record.containerId;
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(
+			this.runtime.exec(
 				containerId,
 				`mkdir ${flag}${shellQuote(this.resolvePath(session, path))}`,
 			),
 		);
 		if (result.exitCode !== 0) {
-			throw new Error(`mkdir failed: ${result.stderr}`);
+			throw new Error(`mkdir failed: ${redactCredentials(result.stderr)}`);
 		}
 		await this.store.touch(record.id);
 	}
@@ -870,10 +1098,13 @@ export class SandboxManager {
 		// One entry per line: "<type>\t<name>\t<size>"
 		const script = `cd ${shellQuote(resolved)} && for f in * .[!.]*; do [ -e "$f" ] || continue; if [ -d "$f" ]; then printf 'directory\\t%s\\t0\\n' "$f"; else printf 'file\\t%s\\t%s\\n' "$f" "$(wc -c < "$f")"; fi; done`;
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(containerId, script),
+			this.runtime.exec(containerId, script),
 		);
 		if (result.exitCode !== 0) {
-			throw new Error(`listFiles failed: ${result.stderr}`);
+			throw new Error(`listFiles failed: ${redactCredentials(result.stderr)}`);
+		}
+		if (result.truncated) {
+			throw new Error("Sandbox file listing exceeded the output limit");
 		}
 		await this.store.touch(record.id);
 		return result.stdout
@@ -897,6 +1128,7 @@ export class SandboxManager {
 		launch?: SandboxLaunchOptions,
 		sessionId?: string,
 	): Promise<void> {
+		const authEnv = gitAuthEnv(repoUrl, options?.token);
 		const record = await this.ensureRunning(scope, launch);
 		if (!record.containerId) {
 			throw new Error("Sandbox container not available");
@@ -909,7 +1141,7 @@ export class SandboxManager {
 		if (options?.branch) {
 			parts.push(`--branch ${shellQuote(options.branch)}`);
 		}
-		parts.push(shellQuote(repoUrl));
+		parts.push("--", shellQuote(repoUrl));
 		if (options?.targetDir) {
 			parts.push(shellQuote(options.targetDir));
 		}
@@ -917,14 +1149,17 @@ export class SandboxManager {
 		const sink = this.execSink(record.externalId, command);
 		const containerId = record.containerId;
 		const result = await this.withInFlight(record.id, () =>
-			execInContainer(containerId, command, {
+			this.runtime.exec(containerId, this.withSecretEnv(command), {
 				cwd: this.resolveCwd(session),
-				env: this.resolveEnv(record.id, session),
+				env: { ...this.resolveEnv(record.id, session), ...authEnv },
 				onOutput: sink ? (chunk) => sink(chunk) : undefined,
+				timeoutMs: this.resolveExecTimeoutMs(),
 			}),
 		);
 		if (result.exitCode !== 0) {
-			throw new Error(`gitCheckout failed: ${result.stderr}`);
+			throw new Error(
+				`gitCheckout failed: ${redactCredentials(result.stderr)}`,
+			);
 		}
 		await this.store.touch(record.id);
 	}
@@ -953,30 +1188,40 @@ export class SandboxManager {
 		});
 	}
 
-	async destroy(scope: SandboxScope): Promise<void> {
-		const existing = await this.store.find(scope);
-		if (!existing) {
-			return;
-		}
-		if (existing.containerId) {
-			await removeContainer(existing.containerId);
-		}
-		await removeVolume(existing.volumeName);
-		this.runtimeEnv.delete(existing.id);
-		await this.store.update(existing.id, {
-			status: "destroyed",
-			containerId: null,
+	async destroy(scope: SandboxScope, idleBefore?: Date): Promise<boolean> {
+		return await this.withLifecycleLock(scope, async () => {
+			const existing = await this.store.find(scope);
+			if (!existing || existing.status === "destroyed") {
+				return false;
+			}
+			if (
+				idleBefore &&
+				((existing.status !== "sleeping" && existing.status !== "stopped") ||
+					existing.lastActiveAt >= idleBefore ||
+					this.isBusy(existing.id))
+			) {
+				return false;
+			}
+			await this.runtime.destroy(existing.containerId, existing.volumeName);
+			this.runtimeEnv.delete(existing.id);
+			await this.store.update(existing.id, {
+				status: "destroyed",
+				containerId: null,
+			});
+			this.logger.info("Sandbox destroyed", { sandboxId: existing.id });
+			return true;
 		});
-		this.logger.info("Sandbox destroyed", { sandboxId: existing.id });
 	}
 
 	async stop(scope: SandboxScope): Promise<void> {
-		const existing = await this.store.find(scope);
-		if (!existing?.containerId) {
-			return;
-		}
-		await stopContainer(existing.containerId);
-		await this.store.update(existing.id, { status: "stopped" });
+		await this.withLifecycleLock(scope, async () => {
+			const existing = await this.store.find(scope);
+			if (!existing?.containerId) {
+				return;
+			}
+			await this.runtime.stop(existing.containerId);
+			await this.store.update(existing.id, { status: "stopped" });
+		});
 	}
 
 	/**
@@ -1009,7 +1254,7 @@ export class SandboxManager {
 			}
 			try {
 				if (record.containerId) {
-					await stopContainer(record.containerId);
+					await this.runtime.stop(record.containerId);
 				}
 				await this.store.update(record.id, { status: "sleeping" });
 				suspended += 1;
@@ -1036,7 +1281,7 @@ export function generateSandboxId(): string {
 // One tab-separated line per process: id, pgid, started(ms), state, cmd(base64).
 // The command is base64-encoded so a multi-line command can't break the row. The
 // state is "running", "exited:<code>", or "dead" (gone without an exit code).
-const LIST_PROCESSES_SCRIPT = `base=${SANDBOX_PROC_DIR}
+const listProcessesScript = (base: string): string => `base=${base}
 [ -d "$base" ] || exit 0
 for d in "$base"/*/; do
   [ -d "$d" ] || continue
@@ -1062,7 +1307,7 @@ done`;
 // then look for any non-zombie process still in one of those groups. The `exit`
 // file is ignored here on purpose, and we read /proc rather than `kill -0 $pgid`
 // (which only probes the wrapper pid and counts zombies as alive).
-const HAS_LIVE_PROCESS_SCRIPT = `base=${SANDBOX_PROC_DIR}
+const hasLiveProcessScript = (base: string): string => `base=${base}
 [ -d "$base" ] || exit 0
 pgids=""
 for d in "$base"/*/; do

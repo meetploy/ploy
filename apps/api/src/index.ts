@@ -54,9 +54,14 @@ app.use(
 	cors({
 		// The admin dashboard (ee/apps/admin) runs on its own origin and calls the
 		// API straight from the browser, so it needs to be allowed alongside the UI.
+		// Exact ORIGIN_URLS entries cover extra UI hosts (e.g. ui.meetploy.com).
 		origin: [
 			process.env.UI_URL ?? "http://localhost:3002",
 			process.env.ADMIN_URL ?? "http://localhost:3006",
+			...(process.env.ORIGIN_URLS ?? "")
+				.split(",")
+				.map((origin) => origin.trim())
+				.filter((origin) => origin !== "" && !origin.includes("*")),
 		],
 		allowHeaders: ["Content-Type", "Authorization", "Cache-Control"],
 		allowMethods: ["POST", "GET", "OPTIONS", "PUT", "PATCH", "DELETE"],

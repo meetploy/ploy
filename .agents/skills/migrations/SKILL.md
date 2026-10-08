@@ -7,71 +7,68 @@ description: Generate, review, edit, apply, or resolve conflicts for Drizzle dat
 
 Use this workflow for database schema changes and migration conflicts.
 
+## Default: use generated SQL
+
+Assume Drizzle applies migrations cleanly and tracks which have run.
+Generate, review, and commit the migration without adapting its SQL by default.
+
+Do not add `IF NOT EXISTS`, `IF EXISTS`, existence probes, or duplicate-object
+handlers for hypothetical reruns, partial application, or schema drift.
+Regenerating an unmerged migration after syncing with `main` does not justify
+compatibility with its earlier branch version. A speculative review warning is
+not evidence that a migration ran outside the normal workflow.
+
+## How Drizzle tracks migrations
+
+- Each migration is a folder `packages/db/migrations/<YYYYMMDDHHMMSS>_<name>/` holding `migration.sql` and `snapshot.json`.
+- The migrator records each applied folder name in `drizzle.__drizzle_migrations.name` and applies every local folder whose name is missing, regardless of timestamp. A branch migration older than migrations already on `main` still runs after merge.
+- The folder name is the tracking key: never rename or delete a merged migration folder. A renamed folder runs again.
+- Each `snapshot.json` lists its parents in `prevIds`. `drizzle-kit` follows that graph, and an open leaf merges into the next generated diff, so a snapshot with a wrong parent makes `pnpm migrations` emit destructive DROPs.
+
 ## Generate migrations
 
 - Run all commands from the repository root.
-- Make schema changes in `packages/db/src/schema.ts`.
-- Generate Drizzle migration artifacts with `pnpm migrations`.
-- Review the generated diff under `packages/db/migrations/`.
-- Drizzle generates one folder per migration:
-  - `packages/db/migrations/<YYYYMMDDHHmmss>_<name>/migration.sql`
-  - `packages/db/migrations/<YYYYMMDDHHmmss>_<name>/snapshot.json`
+- Make schema changes in `packages/db/src/schema.ts`. Tables use `snakeCase.table`, which maps camelCase fields to snake_case columns.
+- Generate the migration with `pnpm migrations --name <name>`.
+- Name it after the change in snake*case, at most four words: `<table>*<column>`for an added column,`<table>`for a new table,`<index*name>`for an index, and a`drop*`or`rename\_` prefix for destructive changes (`project_description`, `request_log_project_idx`, `drop_deployment_note`). Never keep Drizzle's random default name.
+- If one migration mixes changes, name the destructive one; if that is unclear, split the schema change into separate migrations.
+- `pnpm migrations` asks interactively whether a column was created or renamed when one table gains and loses columns in the same generation. The prompt needs a real TTY and hangs headless. Split it: generate the added columns first (keeping the old ones in the schema), then generate the removal.
+- Review the new `packages/db/migrations/<timestamp>_<name>/` folder; confirm the SQL matches the name.
 
 ## Editing generated migrations
 
-- Do not write a migration by hand from scratch. Generate it first with `pnpm migrations`.
-- If the generated migration needs adaptation, edit only the generated `.sql` file.
-- Never manually edit any `snapshot.json` file.
-- If the TypeScript schema is wrong, fix `packages/db/src/schema.ts` and regenerate instead of patching snapshot metadata.
-- Use snake_case column names in SQL because Drizzle maps camelCase TypeScript fields to snake_case database columns.
+- Do not write a migration by hand from scratch. Generate it first with `pnpm migrations --name <name>`.
+- Adapt the SQL only when the generated statement cannot run or would lock a large table: a `USING` cast Drizzle cannot infer, a backfill before a `NOT NULL` constraint, or a non-blocking index build. Treat high-volume tables such as `request_log`, `build_log`, and `github_webhook` as large when reviewing locking behavior.
+- If that requires adaptation, edit only the generated `migration.sql`.
+- Never manually edit any `snapshot.json`.
+- If the TypeScript schema is wrong, fix `packages/db/src/schema.ts` and regenerate instead of patching snapshots.
+- Use snake_case column names in SQL.
 
-Appropriate `.sql`-only edits include adding safe data backfills, adjusting a generated type cast, adding a `USING` clause, splitting statements for safer execution, or preserving data during a rename. Keep the generated snapshot exactly as Drizzle wrote it.
+For a large-table index change, a staged rollout may require splitting the
+change into two generated migrations and running `CREATE INDEX CONCURRENTLY`
+manually between them, outside a transaction. Document the required order in
+the SQL. Keep the generated snapshots exactly as Drizzle wrote them.
 
-## Conflict resolution
+## Syncing with main
 
-Never resolve merge conflicts in migration SQL or snapshot JSON manually.
-
-When merging with `main` and migration conflicts appear:
-
-0. The reset in step 1 rewrites `packages/db/migrations/` from `origin/main`, and it acts on **tracked files only**. Two consequences:
-
-- An untracked `.sql` (one you just generated but have not committed) survives the reset and then collides with what step 2 regenerates. It is also invisible to `git diff`, so the capture below would miss it.
-- Any hand-adaptation of a generated `.sql` — a `USING` clause, a data backfill, a rename that preserves data — is reverted, and `pnpm migrations` emits vanilla SQL from the schema diff, so it will **not** come back on its own.
-
-Commit (or delete) everything under the directory first, so nothing is untracked and the capture sees all of it:
+Migration folders from different branches do not conflict in git. After merging `main`, run:
 
 ```bash
-git status --porcelain packages/db/migrations/   # must print nothing before continuing
-git diff origin/main -- packages/db/migrations/ > /tmp/migration-adaptations.patch
+pnpm migrations:check
 ```
 
-Keep that patch as your reference and re-apply the adaptations by hand in step 3. Do not use `git stash` for this — lint-staged inserts its own backup stashes at position 0 in this repo, so a bare `git stash pop` can restore the wrong entry.
+It reports non-commutative migrations: branch migrations that touch the same objects as migrations merged to `main` since the branch point (for example, both add `lock.foo`). CI runs it as the `migrations` job, and it is the only guard before deploy. If it passes, keep the branch migration as-is; the next `pnpm migrations` joins the branches automatically. If it fails, regenerate the branch migration on top of `main`:
 
-1. Reset migrations to `origin/main`:
+1. Commit everything under `packages/db/migrations/` and note any adaptation in your branch's `migration.sql`; regeneration emits vanilla SQL and drops it. Do not use `git stash` for this — lint-staged inserts its own backup stashes at position 0 in this repo.
+2. Delete your branch's migration folder, then run `pnpm migrations --name <same name>`.
+3. Re-apply only still-required adaptations. Do not carry speculative fallbacks forward.
 
-```bash
-git restore --source=origin/main packages/db/migrations/
-```
-
-2. Re-run generation from the repository root:
-
-```bash
-pnpm migrations
-```
-
-3. Review the regenerated SQL, then re-apply any adaptations you captured in step 0. Adapt only the generated `.sql` file.
-
-## Parallel migrations from different PRs
-
-The migrator applies every migration folder whose name is not yet recorded in `drizzle.__drizzle_migrations`, so a migration with an older timestamp that merges after a newer one still runs. Each `snapshot.json` records its parent(s) in `prevIds`, so two PRs branching from the same migration form two branches.
-
-- `pnpm migrations:check` (CI job `migrations`) fails when those branches touch the same table/column (non-commutative), e.g. both add `lock.foo`. Branches touching unrelated entities pass, and the next `pnpm migrations` joins them automatically.
-- Git no longer reports a conflict for this — each migration is its own folder — so the check is the only guard before deploy. On conflict, reset `packages/db/migrations/` to `origin/main` and regenerate as described above.
+Never resolve conflicts in migration SQL or snapshot JSON by hand. If git does report a conflict under `packages/db/migrations/`, reset the directory with `git restore --source=origin/main packages/db/migrations/` and regenerate your branch's migrations as above.
 
 ## Validation
 
 - Inspect `git diff packages/db/src/schema.ts packages/db/migrations/`.
-- Confirm any snapshot JSON changes came from `pnpm migrations`, not manual edits.
+- Confirm snapshot changes came from `pnpm migrations`, not manual edits.
+- Run `pnpm migrations:check`.
 - Run `pnpm format` after changes.
-- Run `pnpm migrations:check` to catch conflicts with migrations merged from other branches.
 - Run `pnpm build` after schema or migration changes.

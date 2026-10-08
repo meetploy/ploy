@@ -72,7 +72,7 @@ After a rebase, force-push with `--force-with-lease` (never plain `--force`) to 
 Two conflict cases have fixed recipes:
 
 - **`pnpm-lock.yaml`**: don't hand-resolve — run `pnpm install` and commit the result.
-- **Migrations**: never hand-resolve anything under `packages/db/migrations/`. Reset it to `origin/main` **before** merging, then regenerate with `pnpm migrations` after — see the `migrations` skill for the full procedure, including how to preserve hand-adapted SQL.
+- **Migrations**: never hand-resolve anything under `packages/db/migrations/`. After merging `main`, run `pnpm migrations:check`; if it fails, delete your branch's migration folder and regenerate with `pnpm migrations --name <same name>` — see the `migrations` skill for the full procedure, including how to preserve adapted SQL.
 
 ## Screenshots
 

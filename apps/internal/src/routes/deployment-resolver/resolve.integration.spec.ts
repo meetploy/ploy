@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { db, DeploymentStatus, eq, ProjectKind, tables } from "@meetploy/db";
+import { MAX_LOG_FIELD_CHARS } from "@meetploy/shared";
 
 import { resolveRoutes } from "./resolve.js";
 
@@ -175,6 +176,20 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { deploymentId: string };
 		expect(body.deploymentId).toBe(LATEST_ID);
+	});
+
+	it("returns the platform log line cap, defaulting when unset", async () => {
+		vi.stubEnv("LOG_LINE_MAX_CHARS", undefined);
+		const defaultBody = (await (await resolve()).json()) as {
+			maxLogLineChars: number;
+		};
+		expect(defaultBody.maxLogLineChars).toBe(MAX_LOG_FIELD_CHARS);
+
+		vi.stubEnv("LOG_LINE_MAX_CHARS", "200");
+		const configuredBody = (await (await resolve()).json()) as {
+			maxLogLineChars: number;
+		};
+		expect(configuredBody.maxLogLineChars).toBe(200);
 	});
 
 	it("resolves to a valid recent pinned deployment", async () => {

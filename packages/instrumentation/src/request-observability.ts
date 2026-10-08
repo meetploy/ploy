@@ -64,12 +64,7 @@ export function createRequestObservabilityMiddleware(
 			});
 			c.header("Server-Timing", `app;dur=${durationMs.toFixed(1)}`);
 
-			if (
-				durationMs >= slowRequestThresholdMs ||
-				status >= 500 ||
-				startPool.waiting > 0 ||
-				endPool.waiting > 0
-			) {
+			if (durationMs >= slowRequestThresholdMs || status >= 500) {
 				logger.warn("Slow or failed application request", {
 					method,
 					route: route ?? "unmatched",
