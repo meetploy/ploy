@@ -1,7 +1,9 @@
-import { runInNewContext } from "node:vm";
+import { runInContext, runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { MAX_LOG_FIELD_CHARS } from "@meetploy/shared";
 
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
 import * as serveModule from "./serve.js";
@@ -1119,6 +1121,8 @@ describe("workerd module exports", () => {
 });
 
 describe("buildWorkerConsoleCode", () => {
+	const suffix = "… [truncated]";
+
 	function runConsoleShim(maxLogLineChars?: number) {
 		const log = vi.fn();
 		const stdoutWrite = vi.fn();
@@ -1133,6 +1137,7 @@ describe("buildWorkerConsoleCode", () => {
 				trace: noop,
 			},
 			process: { stdout: { write: stdoutWrite } },
+			TextEncoder,
 			getPloyWorkflowLogContext: () => undefined,
 		};
 		const source = buildWorkerConsoleCode("trace", maxLogLineChars).replace(
@@ -1143,6 +1148,8 @@ describe("buildWorkerConsoleCode", () => {
 		return {
 			console: sandbox.console,
 			stdout: sandbox.process.stdout,
+			// Evaluate in the shim's realm so instanceof checks match.
+			evaluate: (code: string): unknown => runInContext(code, sandbox),
 			log,
 			stdoutWrite,
 		};
@@ -1150,15 +1157,37 @@ describe("buildWorkerConsoleCode", () => {
 
 	it("truncates long string arguments at the source", () => {
 		const shim = runConsoleShim(10);
-		shim.console.log("x".repeat(20), "short");
+		shim.console.log("x".repeat(20));
 		expect(shim.log).toHaveBeenCalledWith(
 			"[__worker__]",
-			"x".repeat(10) + "… [truncated]",
-			"short",
+			"x".repeat(10) + suffix,
 		);
 	});
 
-	it("passes non-string arguments through", () => {
+	it("shares one budget across the arguments of a call", () => {
+		const shim = runConsoleShim(10);
+		shim.console.log("a".repeat(6), "b".repeat(6), "c");
+		expect(shim.log).toHaveBeenCalledWith(
+			"[__worker__]",
+			"a".repeat(6),
+			"b".repeat(4) + suffix,
+			suffix,
+		);
+	});
+
+	it("truncates oversized Error arguments to their stack text", () => {
+		const shim = runConsoleShim(10);
+		shim.console.log(shim.evaluate('new Error("e".repeat(50))'));
+		expect(shim.log.mock.calls[0]?.[1]).toBe("Error: eee" + suffix);
+	});
+
+	it("does not split a surrogate pair", () => {
+		const shim = runConsoleShim(3);
+		shim.console.log("ab😀cd");
+		expect(shim.log).toHaveBeenCalledWith("[__worker__]", "ab" + suffix);
+	});
+
+	it("passes plain objects through", () => {
 		const shim = runConsoleShim(10);
 		const payload = { data: "y".repeat(50) };
 		shim.console.log(payload);
@@ -1171,21 +1200,28 @@ describe("buildWorkerConsoleCode", () => {
 		expect(shim.log).toHaveBeenCalledWith("[__worker__]", "x".repeat(20));
 	});
 
-	it("truncates raw stdout writes", () => {
+	it("truncates raw stdout string writes", () => {
 		const shim = runConsoleShim(10);
 		shim.stdout.write("z".repeat(20));
 		expect(shim.stdoutWrite).toHaveBeenCalledWith(
-			"[__worker__] " + "z".repeat(10) + "… [truncated]",
+			"[__worker__] " + "z".repeat(10) + suffix,
 			undefined,
 			undefined,
 		);
 	});
 
+	it("truncates raw stdout byte writes", () => {
+		const shim = runConsoleShim(10);
+		shim.stdout.write(shim.evaluate("new Uint8Array(20).fill(122)"));
+		const written = shim.stdoutWrite.mock.calls[0]?.[0] as Uint8Array;
+		expect(new TextDecoder().decode(written)).toBe("z".repeat(10) + suffix);
+	});
+
 	it("defaults to MAX_LOG_FIELD_CHARS", () => {
 		const shim = runConsoleShim();
-		shim.console.log("x".repeat(20_000));
+		shim.console.log("x".repeat(MAX_LOG_FIELD_CHARS + 1));
 		expect(shim.log.mock.calls[0]?.[1]).toHaveLength(
-			16_384 + "… [truncated]".length,
+			MAX_LOG_FIELD_CHARS + suffix.length,
 		);
 	});
 });

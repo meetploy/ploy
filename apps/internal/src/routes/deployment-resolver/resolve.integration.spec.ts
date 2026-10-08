@@ -190,7 +190,6 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 			maxLogLineChars: number;
 		};
 		expect(configuredBody.maxLogLineChars).toBe(200);
-		vi.stubEnv("LOG_LINE_MAX_CHARS", undefined);
 	});
 
 	it("resolves to a valid recent pinned deployment", async () => {

@@ -315,7 +315,7 @@ async function cleanupAnalyticsBreakdowns(
  */
 export async function processLogRetentionJob(): Promise<void> {
 	const groups = await getRetentionGroups();
-	const failedSteps: string[] = [];
+	const failures: { step: string; error: unknown }[] = [];
 
 	// A failing table (e.g. a statement timeout) must not block cleanup of the
 	// remaining tables; failures are collected and rethrown once at the end.
@@ -332,7 +332,7 @@ export async function processLogRetentionJob(): Promise<void> {
 				plan: group.plan,
 				error,
 			});
-			failedSteps.push(`${group.plan}:${table}`);
+			failures.push({ step: `${group.plan}:${table}`, error });
 			return 0;
 		}
 	};
@@ -379,7 +379,10 @@ export async function processLogRetentionJob(): Promise<void> {
 		}
 	}
 
-	if (failedSteps.length > 0) {
-		throw new Error(`Log retention steps failed: ${failedSteps.join(", ")}`);
+	if (failures.length > 0) {
+		throw new AggregateError(
+			failures.map((failure) => failure.error),
+			`Log retention steps failed: ${failures.map((failure) => failure.step).join(", ")}`,
+		);
 	}
 }

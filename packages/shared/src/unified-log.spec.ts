@@ -5,6 +5,7 @@ import {
 	MAX_LOG_FIELD_CHARS,
 	normalizeLogMessage,
 	resolveMaxLogLineChars,
+	truncateLogString,
 	truncateUnifiedLogMessage,
 } from "./unified-log.js";
 
@@ -153,5 +154,15 @@ describe("resolveMaxLogLineChars", () => {
 		["200.7", 200],
 	])("resolves %j to %d", (raw, expected) => {
 		expect(resolveMaxLogLineChars(raw)).toBe(expected);
+	});
+});
+
+describe("truncateLogString", () => {
+	it("leaves strings within the limit untouched", () => {
+		expect(truncateLogString("hello", 5)).toBe("hello");
+	});
+
+	it("does not split a surrogate pair at the cut", () => {
+		expect(truncateLogString("ab😀cd", 3)).toBe("ab… [truncated]");
 	});
 });

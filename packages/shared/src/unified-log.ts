@@ -152,6 +152,21 @@ export function resolveMaxLogLineChars(raw: string | undefined): number {
 }
 
 /**
+ * Cut a string to at most maxChars UTF-16 code units plus the truncation
+ * suffix, backing off one unit rather than splitting a surrogate pair (a lone
+ * surrogate is rejected by Postgres jsonb).
+ */
+export function truncateLogString(value: string, maxChars: number): string {
+	if (value.length <= maxChars) {
+		return value;
+	}
+	const lastCode = value.charCodeAt(maxChars - 1);
+	const end =
+		lastCode >= 0xd800 && lastCode <= 0xdbff ? maxChars - 1 : maxChars;
+	return value.slice(0, end) + LOG_TRUNCATION_SUFFIX;
+}
+
+/**
  * Cap the size of a UnifiedLogMessage before it is queued or stored.
  * Oversized `message` strings are cut at maxFieldChars; oversized payloads
  * are replaced by their truncated JSON serialization. A maxFieldChars of 0
@@ -173,7 +188,7 @@ export function truncateUnifiedLogMessage(
 	) {
 		result = {
 			...result,
-			message: result.message.slice(0, maxFieldChars) + LOG_TRUNCATION_SUFFIX,
+			message: truncateLogString(result.message, maxFieldChars),
 		};
 	}
 
@@ -191,7 +206,7 @@ export function truncateUnifiedLogMessage(
 		if (serialized !== undefined && serialized.length > maxFieldChars) {
 			result = {
 				...result,
-				payload: serialized.slice(0, maxFieldChars) + LOG_TRUNCATION_SUFFIX,
+				payload: truncateLogString(serialized, maxFieldChars),
 			};
 		}
 	}
