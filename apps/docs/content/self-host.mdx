@@ -310,8 +310,19 @@ docker compose -f docker-compose.split.yml -f docker-compose.sandbox-boat.yml up
 Outside Docker Compose, set `SANDBOX_PROVIDER=boat` on the sandbox service and
 don't give it a Docker socket. Then set these for the `sandbox` service:
 
+Give the sandbox service a **scoped, expiring** Boat API key rather than an
+admin key. It needs only these actions; notably it cannot write snapshots, so it
+cannot change your templates:
+
 ```bash
-BOAT_API_KEY=your-boat-api-key
+boat api-key create ploy-sandbox --ttl 365d \
+  --actions sandbox.create,sandbox.read,sandbox.resume,sandbox.stop,sandbox.delete,exec,file.read,file.write,snapshot.read,account.read
+```
+
+Rotate it before it expires. Then set:
+
+```bash
+BOAT_API_KEY=your-scoped-boat-api-key
 # Public URL of the AI gateway (the API's /ai route). Boat machines run
 # outside your network, so the compose default (http://internal:80/ai) is
 # unreachable from them.
@@ -343,8 +354,13 @@ the other agents are present:
 
 ```bash
 pnpm turbo run build --filter=sandbox
-BOAT_API_KEY=your-boat-api-key pnpm --filter sandbox boat:template ploy-sandbox
+BOAT_API_KEY=your-template-builder-key pnpm --filter sandbox boat:template ploy-sandbox
 ```
+
+Building a template needs a key that may write snapshots (for example the `ci`
+preset); use it only for this and keep it out of the sandbox service.
+Templates belong to your Boat account, and code running inside a sandbox cannot
+save or replace them.
 
 From a running sandbox service container, run
 `node dist/boat-template.js ploy-sandbox` instead.

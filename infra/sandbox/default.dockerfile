@@ -54,11 +54,16 @@ RUN apt-get update \
 	&& rm -rf /var/lib/apt/lists/*
 
 # Install Empryo (coding agent CLI). It reaches the Ploy AI gateway through the
-# injected OPENAI_BASE_URL / OPENAI_API_KEY. The installer puts it under
+# injected OPENAI_BASE_URL / OPENAI_API_KEY. The version is pinned and the
+# installer is checked against a pinned SHA-256; the installer itself verifies
+# the release's signature and checksum. Bump both together. It installs under
 # ~/.empryo, so link it onto the default PATH.
-ARG EMPRYO_VERSION=
-RUN curl -fsSL https://empryo.com/install.sh \
-		| EMPRYO_VERSION="${EMPRYO_VERSION}" EMPRYO_QUIET=1 EMPRYO_PLAIN=1 bash \
+ARG EMPRYO_VERSION=3.9.3-beta
+ARG EMPRYO_INSTALLER_SHA256=4afa6893a739fc4794dcfb533adeea7b2dc466bb42040bca01779f70c584cb83
+RUN curl -fsSL https://empryo.com/install.sh -o /tmp/empryo-install.sh \
+	&& echo "${EMPRYO_INSTALLER_SHA256}  /tmp/empryo-install.sh" | sha256sum -c - \
+	&& EMPRYO_VERSION="${EMPRYO_VERSION}" EMPRYO_QUIET=1 EMPRYO_PLAIN=1 bash /tmp/empryo-install.sh \
+	&& rm /tmp/empryo-install.sh \
 	&& ln -sf /root/.empryo/bin/empryo /usr/local/bin/empryo \
 	&& empryo --version
 

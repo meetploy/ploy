@@ -18,15 +18,22 @@ import { createBoatApi, waitForBoatState } from "./boat-runtime.js";
 
 /**
  * Tooling baked into the template on top of Boat's stock machine. Claude Code,
- * Codex and OpenCode ship with Boat; they are installed only if missing.
- * Empryo installs into ~/.empryo, so it is linked onto the default PATH for
- * non-login shells.
+ * Codex and OpenCode ship with Boat; pinned versions are installed only if
+ * missing. Empryo is pinned, and its installer is checked against a pinned
+ * SHA-256 (keep in sync with infra/sandbox/default.dockerfile); it installs into
+ * ~/.empryo, so it is linked onto the default PATH for non-login shells.
  */
+const EMPRYO_VERSION = "3.9.3-beta";
+const EMPRYO_INSTALLER_SHA256 =
+	"4afa6893a739fc4794dcfb533adeea7b2dc466bb42040bca01779f70c584cb83";
 const SETUP_SCRIPT = `set -euo pipefail
-command -v claude >/dev/null || npm install -g @anthropic-ai/claude-code
-command -v codex >/dev/null || npm install -g @openai/codex
-command -v opencode >/dev/null || npm install -g opencode-ai
-curl -fsSL https://empryo.com/install.sh | EMPRYO_QUIET=1 EMPRYO_PLAIN=1 bash
+command -v claude >/dev/null || npm install -g @anthropic-ai/claude-code@2.1.291
+command -v codex >/dev/null || npm install -g @openai/codex@0.160.1
+command -v opencode >/dev/null || npm install -g opencode-ai@1.18.34
+curl -fsSL https://empryo.com/install.sh -o /tmp/empryo-install.sh
+echo "${EMPRYO_INSTALLER_SHA256}  /tmp/empryo-install.sh" | sha256sum -c -
+EMPRYO_VERSION=${EMPRYO_VERSION} EMPRYO_QUIET=1 EMPRYO_PLAIN=1 bash /tmp/empryo-install.sh
+rm /tmp/empryo-install.sh
 sudo ln -sf "$HOME/.empryo/bin/empryo" /usr/local/bin/empryo
 for tool in claude codex opencode empryo; do
 	echo "$tool: $("$tool" --version 2>&1 | head -n 1)"
