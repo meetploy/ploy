@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 
 import { gitAuthEnv, SandboxManager, type SandboxRecord } from "./manager.js";
+import { SANDBOX_OUTPUT_LIMIT } from "./output.js";
 
 import type {
 	RuntimeExecResult,
@@ -72,9 +73,11 @@ function fakeRuntime(chunks: string[], checks: number[]) {
 function managerWith(
 	runtime: SandboxRuntime,
 	record: SandboxRecord | null = null,
+	logExec = false,
 ): SandboxManager {
 	return new SandboxManager({
 		runtime,
+		logExec,
 		prepareLaunch: () => Promise.resolve({ env: {} }),
 		store: {
 			find: () => Promise.resolve(record),
@@ -298,7 +301,11 @@ describe("sessions and secret env", () => {
 		const manager = new SandboxManager({
 			runtime,
 			prepareLaunch: () =>
-				Promise.resolve({ env: {}, secretEnv: { OPENAI_API_KEY: "tok'en" } }),
+				Promise.resolve({
+					env: {},
+					privateEnv: { DATABASE_PASSWORD: "launch-secret" },
+					secretEnv: { OPENAI_API_KEY: "tok'en" },
+				}),
 			store: {
 				find: () => Promise.resolve(record),
 				create: (_s, init) => {
@@ -324,14 +331,48 @@ describe("sessions and secret env", () => {
 
 		expect(writes).toEqual([
 			{
+				path: "/secret.env.launch",
+				content: `[ -n "\${DATABASE_PASSWORD+x}" ] || export DATABASE_PASSWORD='launch-secret'\n`,
+			},
+			{
 				path: "/secret.env",
 				content: `[ -n "\${OPENAI_API_KEY+x}" ] || export OPENAI_API_KEY='tok'\\''en'\n`,
 			},
 		]);
 		expect(commands[0]).toBe(
-			"[ -f '/secret.env' ] && . '/secret.env'; agent run",
+			"[ -f '/secret.env' ] && . '/secret.env'; [ -f '/secret.env.launch' ] && . '/secret.env.launch'; agent run",
 		);
+		await manager.writeSecretEnv("handle", { OPENAI_API_KEY: "refreshed" });
+		expect(writes.at(-1)?.path).toBe("/secret.env");
+		expect(
+			writes.filter((write) => write.path === "/secret.env.launch"),
+		).toHaveLength(1);
 	});
+});
+
+describe("truncated structured reads", () => {
+	test.each([
+		"readFile",
+		"listFiles",
+		"listProcesses",
+		"getProcessLogs",
+	] as const)(
+		"rejects incomplete %s results instead of returning corrupted data",
+		async (method) => {
+			const { runtime } = fakeRuntime([], []);
+			runtime.exec = () =>
+				Promise.resolve({
+					stdout: "partial",
+					stderr: "",
+					exitCode: 0,
+					truncated: true,
+				});
+			const manager = managerWith(runtime);
+			await expect(manager[method](scope, "path-or-process")).rejects.toThrow(
+				"output limit",
+			);
+		},
+	);
 });
 
 /** A stream whose close is fired by the test (or synchronously by kill()). */
@@ -361,6 +402,70 @@ function controllableStream(closeOnKill: boolean) {
 }
 
 describe("stream cancellation", () => {
+	test.each(["exec", "logs"] as const)(
+		"stops %s streaming when an unread client exceeds the byte budget",
+		async (kind) => {
+			const { runtime } = fakeRuntime([], []);
+			const child = controllableStream(true);
+			const kill = vi.spyOn(child.stream, "kill");
+			runtime.execStream = () => child.stream;
+			const manager = managerWith(runtime);
+			const stream =
+				kind === "exec"
+					? await manager.execStream(scope, "noisy-command")
+					: await manager.streamProcessLogs(scope, "p1");
+			child.emit("x".repeat(SANDBOX_OUTPUT_LIMIT));
+			expect(kill).not.toHaveBeenCalled();
+			child.emit("overflow");
+			expect(kill).toHaveBeenCalledOnce();
+			expect(manager.isBusy("rec")).toBe(false);
+			await expect(stream.getReader().read()).rejects.toThrow("buffer limit");
+			expect(() => child.emit("late output")).not.toThrow();
+		},
+	);
+
+	test("streams more than the buffer limit when the client keeps reading", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const child = controllableStream(true);
+		const kill = vi.spyOn(child.stream, "kill");
+		runtime.execStream = () => child.stream;
+		const stream = await managerWith(runtime).execStream(scope, "output");
+		const reader = stream.getReader();
+		for (let i = 0; i < 3; i++) {
+			child.emit("x".repeat(SANDBOX_OUTPUT_LIMIT));
+			expect((await reader.read()).value).toHaveLength(SANDBOX_OUTPUT_LIMIT);
+		}
+		expect(kill).not.toHaveBeenCalled();
+		child.close();
+		expect((await reader.read()).done).toBe(true);
+	});
+
+	test("bounds optional service logging even while the client keeps reading", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const child = controllableStream(true);
+		runtime.execStream = () => child.stream;
+		const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		try {
+			const stream = await managerWith(runtime, null, true).execStream(
+				scope,
+				"output",
+			);
+			const reader = stream.getReader();
+			for (let i = 0; i < 3; i++) {
+				child.emit("x".repeat(SANDBOX_OUTPUT_LIMIT));
+				await reader.read();
+			}
+			child.close();
+			const output = write.mock.calls.filter(
+				([chunk]) => typeof chunk === "string" && chunk.startsWith("x"),
+			);
+			expect(output).toHaveLength(1);
+			expect(output[0][0]).toHaveLength(SANDBOX_OUTPUT_LIMIT);
+		} finally {
+			write.mockRestore();
+		}
+	});
+
 	test("a command that closes after the client disconnected doesn't throw", async () => {
 		const { runtime } = fakeRuntime([], []);
 		const child = controllableStream(false);

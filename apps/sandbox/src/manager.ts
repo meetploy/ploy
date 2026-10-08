@@ -17,7 +17,7 @@ import {
 } from "@meetploy/sandbox-core";
 import { createAIToken } from "@meetploy/shared";
 
-import { BoatRuntime } from "./boat-runtime.js";
+import { BoatRuntime, validateBoatEnv } from "./boat-runtime.js";
 import {
 	ensureSandboxNetwork,
 	isolationEnabled,
@@ -174,11 +174,11 @@ const dbStore: SandboxStore = {
  * stores launch env). Includes the egress-proxy env when network isolation is
  * on.
  */
-async function buildContainerEnv(
+export async function buildContainerEnv(
 	scope: SandboxScope,
 	launch: SandboxLaunchOptions | undefined,
 	isolation: SandboxNetwork | null,
-): Promise<{ env: Record<string, string>; secretEnv: Record<string, string> }> {
+): Promise<LaunchPreparation> {
 	const env: Record<string, string> = {
 		PLOY_SANDBOX_ID: scope.externalId,
 		PLOY_PROJECT_ID: scope.projectId,
@@ -201,6 +201,12 @@ async function buildContainerEnv(
 		}
 	}
 
+	// Hosted providers retain launch configuration. Keep customer-supplied env
+	// (which may contain credentials) in private files alongside AI tokens.
+	if (runtime.name === "boat") {
+		validateBoatEnv(env);
+		return { env: {}, privateEnv: env, secretEnv };
+	}
 	return { env, secretEnv };
 }
 
@@ -268,10 +274,9 @@ async function prepareLaunch(
 		runtime.name === "docker" && isolationEnabled()
 			? await ensureSandboxNetwork(scope)
 			: null;
-	const { env, secretEnv } = await buildContainerEnv(scope, launch, isolation);
+	const preparedEnv = await buildContainerEnv(scope, launch, isolation);
 	return {
-		env,
-		secretEnv,
+		...preparedEnv,
 		network: isolation?.network,
 		harden: isolation !== null,
 	};

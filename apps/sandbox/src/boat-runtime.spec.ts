@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 
+import { SANDBOX_OUTPUT_LIMIT } from "@meetploy/sandbox-core";
+
 import { BoatRuntime, isPrivateUrl } from "./boat-runtime.js";
 
 import type { BoatApi } from "@boatdev/sdk";
@@ -24,6 +26,35 @@ describe("BoatRuntime with a handle from another provider", () => {
 });
 
 describe("BoatRuntime env handling", () => {
+	test("caps captured command output without losing the exit result", async () => {
+		const data = "x".repeat(SANDBOX_OUTPUT_LIMIT);
+		const frames = [
+			{ type: "stdout", data },
+			{ type: "stdout", data: "excess" },
+			{ type: "stderr", data },
+			{ type: "stderr", data: "excess" },
+			{ type: "exit", exitCode: 7, success: false },
+		];
+		const { api } = fakeApi({
+			commandRaw: () =>
+				Promise.resolve({
+					raw: new Response(
+						frames.map((frame) => JSON.stringify(frame)).join("\n"),
+					),
+				}),
+		});
+		let forwarded = 0;
+		const result = await new BoatRuntime({ api }).exec("bx_output", "noisy", {
+			onOutput: (chunk) => {
+				forwarded += Buffer.byteLength(chunk);
+			},
+		});
+		expect(result).toMatchObject({ exitCode: 7, truncated: true });
+		expect(result.stdout).toHaveLength(SANDBOX_OUTPUT_LIMIT);
+		expect(result.stderr).toHaveLength(SANDBOX_OUTPUT_LIMIT);
+		expect(forwarded).toBe(2 * SANDBOX_OUTPUT_LIMIT);
+	});
+
 	test("rejects env names that would be interpolated into the shell", async () => {
 		await expect(
 			runtime.exec("bx_23456789", "true", { env: { "A;rm -rf /": "x" } }),

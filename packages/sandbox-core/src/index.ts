@@ -5,5 +5,6 @@ export * from "./idle.js";
 export * from "./image.js";
 export * from "./log.js";
 export * from "./manager.js";
+export * from "./output.js";
 export * from "./routes.js";
 export * from "./runtime.js";

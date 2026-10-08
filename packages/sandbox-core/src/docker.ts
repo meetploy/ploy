@@ -5,6 +5,8 @@
  */
 import { spawn } from "node:child_process";
 
+import { SandboxOutputBuffer } from "./output.js";
+
 export const SANDBOX_WORKDIR = "/sandbox";
 
 /**
@@ -18,6 +20,7 @@ export interface DockerExecResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
+	truncated?: boolean;
 }
 
 export type ExecStream = "stdout" | "stderr";
@@ -37,8 +40,8 @@ function runDocker(
 ): Promise<DockerExecResult> {
 	return new Promise((resolve, reject) => {
 		const child = spawn("docker", args, { stdio: "pipe" });
-		let stdout = "";
-		let stderr = "";
+		const stdout = new SandboxOutputBuffer();
+		const stderr = new SandboxOutputBuffer();
 		let timedOut = false;
 
 		const timer =
@@ -50,12 +53,16 @@ function runDocker(
 				: undefined;
 
 		child.stdout.on("data", (chunk: Buffer) => {
-			stdout += chunk.toString();
-			options.onOutput?.(chunk.toString(), "stdout");
+			const accepted = stdout.append(chunk.toString());
+			if (accepted) {
+				options.onOutput?.(accepted, "stdout");
+			}
 		});
 		child.stderr.on("data", (chunk: Buffer) => {
-			stderr += chunk.toString();
-			options.onOutput?.(chunk.toString(), "stderr");
+			const accepted = stderr.append(chunk.toString());
+			if (accepted) {
+				options.onOutput?.(accepted, "stderr");
+			}
 		});
 		child.on("error", (error) => {
 			if (timer) {
@@ -68,10 +75,11 @@ function runDocker(
 				clearTimeout(timer);
 			}
 			resolve({
-				stdout,
+				stdout: stdout.toString(),
 				stderr: timedOut
-					? `${stderr}\n[sandbox] command timed out after ${String(options.timeoutMs)}ms`
-					: stderr,
+					? `${stderr.toString()}\n[sandbox] command timed out after ${String(options.timeoutMs)}ms`
+					: stderr.toString(),
+				truncated: stdout.truncated || stderr.truncated,
 				exitCode: timedOut ? 124 : (code ?? -1),
 			});
 		});

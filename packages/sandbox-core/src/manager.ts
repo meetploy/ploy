@@ -4,6 +4,11 @@ import { DockerRuntime } from "./docker-runtime.js";
 import { shellQuote } from "./docker.js";
 import { DEFAULT_IMAGE } from "./image.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
+import {
+	enqueueSandboxOutput,
+	SANDBOX_OUTPUT_LIMIT,
+	SandboxOutputBuffer,
+} from "./output.js";
 
 import type { RuntimeExecStream, SandboxRuntime } from "./runtime.js";
 import type {
@@ -131,6 +136,8 @@ export interface SandboxListItem {
 /** Container env + network settings produced per launch (AI, isolation, …). */
 export interface LaunchPreparation {
 	env: Record<string, string>;
+	/** Launch variables kept in a private file rather than provider metadata. */
+	privateEnv?: Record<string, string>;
 	/**
 	 * Short-lived credentials (e.g. the AI token). Kept out of the instance's
 	 * launch env, which a hosted provider stores: written to the runtime's
@@ -220,7 +227,13 @@ export class SandboxManager {
 			return undefined;
 		}
 		process.stderr.write(`[sandbox ${externalId}] $ ${command}\n`);
-		return (chunk) => process.stderr.write(chunk);
+		const output = new SandboxOutputBuffer();
+		return (chunk) => {
+			const accepted = output.append(chunk);
+			if (accepted) {
+				process.stderr.write(accepted);
+			}
+		};
 	}
 
 	private volumeName(id: string): string {
@@ -333,6 +346,9 @@ export class SandboxManager {
 			previousHandle: existing?.containerId ?? null,
 		});
 
+		if (prep.privateEnv) {
+			await this.writeEnvFile(containerId, this.launchEnvFile, prep.privateEnv);
+		}
 		if (prep.secretEnv) {
 			await this.writeSecretEnv(containerId, prep.secretEnv);
 		}
@@ -490,23 +506,36 @@ export class SandboxManager {
 		containerId: string,
 		env: Record<string, string>,
 	): Promise<void> {
+		await this.writeEnvFile(containerId, this.runtime.secretEnvFile, env);
+	}
+
+	private get launchEnvFile(): string {
+		return `${this.runtime.secretEnvFile}.launch`;
+	}
+
+	private async writeEnvFile(
+		containerId: string,
+		path: string,
+		env: Record<string, string>,
+	): Promise<void> {
 		const lines = Object.entries(env).map(([key, value]) => {
 			if (!ENV_KEY.test(key)) {
 				throw new Error(`Invalid environment variable name: ${key}`);
 			}
 			return `[ -n "\${${key}+x}" ] || export ${key}=${shellQuote(value)}`;
 		});
-		await this.runtime.writeFile(
-			containerId,
-			this.runtime.secretEnvFile,
-			`${lines.join("\n")}\n`,
-		);
+		await this.runtime.writeFile(containerId, path, `${lines.join("\n")}\n`);
 	}
 
 	/** Prefix that loads the secret env file, if present, into a command. */
 	private withSecretEnv(command: string): string {
-		const file = shellQuote(this.runtime.secretEnvFile);
-		return `[ -f ${file} ] && . ${file}; ${command}`;
+		const prefix = [this.runtime.secretEnvFile, this.launchEnvFile]
+			.map((path) => {
+				const file = shellQuote(path);
+				return `[ -f ${file} ] && . ${file};`;
+			})
+			.join(" ");
+		return `${prefix} ${command}`;
 	}
 
 	private resolveEnv(
@@ -640,37 +669,46 @@ export class SandboxManager {
 		// Once settled (closed, errored or cancelled by the client) the controller
 		// must not be touched again: closing a cancelled stream throws, and an
 		// uncaught throw here would take down the whole service.
-		return new ReadableStream<Uint8Array>({
-			start(controller) {
-				const forward = (chunk: Buffer) => {
-					if (settled) {
-						return;
-					}
-					sink?.(chunk.toString());
-					controller.enqueue(new Uint8Array(chunk));
-				};
-				stream.onStdout(forward);
-				stream.onStderr(forward);
-				stream.onError((err) => {
-					if (settled) {
-						return;
-					}
+		return new ReadableStream<Uint8Array>(
+			{
+				start(controller) {
+					const forward = (chunk: Buffer) => {
+						if (settled) {
+							return;
+						}
+						sink?.(chunk.toString());
+						try {
+							enqueueSandboxOutput(controller, new Uint8Array(chunk));
+						} catch (error) {
+							finish();
+							controller.error(error);
+							stream.kill();
+						}
+					};
+					stream.onStdout(forward);
+					stream.onStderr(forward);
+					stream.onError((err) => {
+						if (settled) {
+							return;
+						}
+						finish();
+						controller.error(err);
+					});
+					stream.onClose(() => {
+						if (settled) {
+							return;
+						}
+						finish();
+						controller.close();
+					});
+				},
+				cancel() {
 					finish();
-					controller.error(err);
-				});
-				stream.onClose(() => {
-					if (settled) {
-						return;
-					}
-					finish();
-					controller.close();
-				});
+					stream.kill();
+				},
 			},
-			cancel() {
-				finish();
-				stream.kill();
-			},
-		});
+			new ByteLengthQueuingStrategy({ highWaterMark: SANDBOX_OUTPUT_LIMIT }),
+		);
 	}
 
 	// --- Background processes: fire-and-forget commands observed later by id. ---
@@ -772,6 +810,9 @@ export class SandboxManager {
 			),
 		);
 		await this.store.touch(record.id);
+		if (result.truncated) {
+			throw new Error("Sandbox process listing exceeded the output limit");
+		}
 		return parseProcessLines(result.stdout);
 	}
 
@@ -798,6 +839,11 @@ export class SandboxManager {
 			),
 		);
 		await this.store.touch(record.id);
+		if (result.truncated) {
+			throw new Error(
+				"Sandbox logs exceeded the output limit; use streamProcessLogs",
+			);
+		}
 		return { logs: result.stdout };
 	}
 
@@ -835,65 +881,75 @@ export class SandboxManager {
 
 		let sent = 0;
 		let current: RuntimeExecStream | undefined;
-		return new ReadableStream<Uint8Array>({
-			start(controller) {
-				const fail = (err: unknown) => {
-					if (settled) {
-						return;
-					}
+		return new ReadableStream<Uint8Array>(
+			{
+				start(controller) {
+					const fail = (err: unknown) => {
+						if (settled) {
+							return;
+						}
+						finish();
+						controller.error(err);
+						current?.kill();
+					};
+					const forward = (chunk: Buffer) => {
+						if (settled) {
+							return;
+						}
+						try {
+							enqueueSandboxOutput(controller, new Uint8Array(chunk));
+						} catch (error) {
+							fail(error);
+						}
+					};
+					const follow = () => {
+						const script = `d=${dir}; [ -d "$d" ] || exit 0; tail -c +${String(sent + 1)} -f "$d/log" 2>/dev/null & tp=$!; while [ ! -f "$d/exit" ]; do sleep 0.3; done; sleep 0.3; kill "$tp" 2>/dev/null`;
+						const stream = runtime.execStream(containerId, script);
+						current = stream;
+						stream.onStdout((chunk) => {
+							if (settled) {
+								return;
+							}
+							sent += chunk.length;
+							forward(chunk);
+						});
+						stream.onStderr(forward);
+						stream.onError(fail);
+						stream.onClose(() => {
+							if (settled) {
+								return;
+							}
+							// Re-follow only on a positive "still running" answer; any other
+							// result (exited, or the sandbox itself is gone) ends the stream.
+							runtime
+								.exec(
+									containerId,
+									`[ -d ${dir} ] && [ ! -f ${dir}/exit ] && exit ${String(PROCESS_STILL_RUNNING)}; exit 0`,
+								)
+								.then((check) => {
+									if (settled) {
+										return;
+									}
+									if (check.exitCode === PROCESS_STILL_RUNNING) {
+										follow();
+									} else {
+										finish();
+										controller.close();
+									}
+								}, fail);
+						});
+					};
+					follow();
+				},
+				cancel() {
+					// Settle first: a provider may fire onClose synchronously from kill(),
+					// which would otherwise run the liveness check for nothing.
 					finish();
-					controller.error(err);
-				};
-				const follow = () => {
-					const script = `d=${dir}; [ -d "$d" ] || exit 0; tail -c +${String(sent + 1)} -f "$d/log" 2>/dev/null & tp=$!; while [ ! -f "$d/exit" ]; do sleep 0.3; done; sleep 0.3; kill "$tp" 2>/dev/null`;
-					const stream = runtime.execStream(containerId, script);
-					current = stream;
-					stream.onStdout((chunk) => {
-						if (settled) {
-							return;
-						}
-						sent += chunk.length;
-						controller.enqueue(new Uint8Array(chunk));
-					});
-					stream.onStderr((chunk) => {
-						if (!settled) {
-							controller.enqueue(new Uint8Array(chunk));
-						}
-					});
-					stream.onError(fail);
-					stream.onClose(() => {
-						if (settled) {
-							return;
-						}
-						// Re-follow only on a positive "still running" answer; any other
-						// result (exited, or the sandbox itself is gone) ends the stream.
-						runtime
-							.exec(
-								containerId,
-								`[ -d ${dir} ] && [ ! -f ${dir}/exit ] && exit ${String(PROCESS_STILL_RUNNING)}; exit 0`,
-							)
-							.then((check) => {
-								if (settled) {
-									return;
-								}
-								if (check.exitCode === PROCESS_STILL_RUNNING) {
-									follow();
-								} else {
-									finish();
-									controller.close();
-								}
-							}, fail);
-					});
-				};
-				follow();
+					current?.kill();
+				},
 			},
-			cancel() {
-				// Settle first: a provider may fire onClose synchronously from kill(),
-				// which would otherwise run the liveness check for nothing.
-				finish();
-				current?.kill();
-			},
-		});
+			new ByteLengthQueuingStrategy({ highWaterMark: SANDBOX_OUTPUT_LIMIT }),
+		);
 	}
 
 	async killProcess(scope: SandboxScope, processId: string): Promise<void> {
@@ -972,6 +1028,9 @@ export class SandboxManager {
 		const result = await this.withInFlight(record.id, () =>
 			this.runtime.exec(containerId, `cat ${shellQuote(fullPath)}`),
 		);
+		if (result.truncated) {
+			throw new Error("Sandbox file exceeded the output limit");
+		}
 		if (result.exitCode !== 0) {
 			throw new Error(`readFile failed: ${redactCredentials(result.stderr)}`);
 		}
@@ -1043,6 +1102,9 @@ export class SandboxManager {
 		);
 		if (result.exitCode !== 0) {
 			throw new Error(`listFiles failed: ${redactCredentials(result.stderr)}`);
+		}
+		if (result.truncated) {
+			throw new Error("Sandbox file listing exceeded the output limit");
 		}
 		await this.store.touch(record.id);
 		return result.stdout

@@ -35,6 +35,7 @@ import { Agent, fetch as undiciFetch } from "undici";
 import {
 	defaultLogger,
 	SANDBOX_MAX_EXEC_MS,
+	SandboxOutputBuffer,
 	shellQuote,
 	type SandboxLogger,
 } from "@meetploy/sandbox-core";
@@ -581,8 +582,8 @@ export class BoatRuntime implements SandboxRuntime {
 		onOutput: (chunk: string) => void,
 		options: RuntimeExecOptions,
 	): Promise<RuntimeExecResult> {
-		let stdout = "";
-		let stderr = "";
+		const stdout = new SandboxOutputBuffer();
+		const stderr = new SandboxOutputBuffer();
 		const timeoutSeconds = commandTimeoutSeconds(options.timeoutMs);
 		for await (const frame of streamCommand(
 			this.api,
@@ -591,15 +592,20 @@ export class BoatRuntime implements SandboxRuntime {
 			{ timeoutSeconds, signal: commandDeadline(timeoutSeconds) },
 		)) {
 			if (frame.type === "stdout" && frame.data) {
-				stdout += frame.data;
-				onOutput(frame.data);
+				const accepted = stdout.append(frame.data);
+				if (accepted) {
+					onOutput(accepted);
+				}
 			} else if (frame.type === "stderr" && frame.data) {
-				stderr += frame.data;
-				onOutput(frame.data);
+				const accepted = stderr.append(frame.data);
+				if (accepted) {
+					onOutput(accepted);
+				}
 			} else if (frame.type === "exit") {
 				return {
-					stdout,
-					stderr,
+					stdout: stdout.toString(),
+					stderr: stderr.toString(),
+					truncated: stdout.truncated || stderr.truncated,
 					exitCode: frame.timedOut
 						? 124
 						: (frame.exitCode ?? (frame.success ? 0 : 1)),
