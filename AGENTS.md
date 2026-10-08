@@ -219,7 +219,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Always refresh local database state with `pnpm run setup` after table/column changes
 - Commit the generated SQL as-is. Never add `IF NOT EXISTS`/`IF EXISTS` guards or other defensive SQL for hypothetical reruns. Edit only the generated `migration.sql`, and only when the generated statement cannot run or would lock a large table (a `USING` cast, a backfill before `NOT NULL`, a non-blocking index build). Never manually edit a migration's `snapshot.json` — if the SQL is wrong because the schema is wrong, fix `schema.ts` and regenerate.
 - **Migration conflicts**: **NEVER resolve merge conflicts in migration files manually. NEVER manually edit snapshots.** Each migration is its own folder, so git rarely reports a conflict; after merging main, run `pnpm migrations:check`. If it fails, delete your branch's migration folder and regenerate with `pnpm migrations --name <same name>`. Never rename or delete a merged migration folder — the folder name is the migrator's tracking key. See the `migrations` skill for the full procedure.
-- Never write migrations manually. Only edit generated migration files if specifically asked.
+- Never write migrations manually. Edit a generated migration only for the cases above (SQL that cannot run, or a lock on a large table) or when specifically asked.
 
 ### Code Standards
 
