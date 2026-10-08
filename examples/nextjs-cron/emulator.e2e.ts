@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
 const NEXT_PORT = 3015;
 const NEXT_URL = `http://localhost:${NEXT_PORT}`;
@@ -115,18 +115,29 @@ describe("nextjs-cron emulator", () => {
 	}, 60000);
 
 	test("the dashboard records the executions it dispatched", async () => {
-		const response = await fetch(
-			`${EMULATOR_API_URL}/api/cron/EVERY_5_SECONDS/executions`,
-		);
+		const executionsUrl = `${EMULATOR_API_URL}/api/cron/EVERY_5_SECONDS/executions`;
+		const response = await fetch(executionsUrl);
 		expect(response.status).toBe(200);
 
 		const data = (await response.json()) as {
 			cronExpression: string;
-			executions: { status: string }[];
+			executions: { id: string; status: string }[];
 		};
 		expect(data.cronExpression).toBe("*/5 * * * * *");
 		expect(data.executions.length).toBeGreaterThan(0);
-		expect(data.executions[0].status).toBe("COMPLETED");
+		const executionId = data.executions[0].id;
+		await vi.waitFor(
+			async () => {
+				const response = await fetch(executionsUrl);
+				expect(response.status).toBe(200);
+				const result = (await response.json()) as typeof data;
+				expect(
+					result.executions.find((execution) => execution.id === executionId)
+						?.status,
+				).toBe("COMPLETED");
+			},
+			{ timeout: 10000, interval: 100 },
+		);
 	});
 
 	test("a trigger fired from the dashboard reaches the handler", async () => {

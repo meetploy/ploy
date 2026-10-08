@@ -1,18 +1,23 @@
-import { eq } from "drizzle-orm";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import { eq, sql } from "drizzle-orm";
 
 import { db, SandboxStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	aiTokenEnv,
 	buildAiEnv,
 	DEFAULT_IMAGE,
-	ensureSandboxImage,
+	DockerRuntime,
 	SandboxManager,
 	type LaunchPreparation,
 	type SandboxRecord,
+	type SandboxRuntime,
 	type SandboxStore,
 } from "@meetploy/sandbox-core";
 import { createAIToken } from "@meetploy/shared";
 
+import { BoatRuntime, validateBoatEnv } from "./boat-runtime.js";
 import {
 	ensureSandboxNetwork,
 	isolationEnabled,
@@ -27,12 +32,43 @@ import type {
 } from "@meetploy/shared";
 
 const DEFAULT_SLEEP_AFTER_S = Number(process.env.SANDBOX_SLEEP_AFTER_S ?? 600);
-// AI tokens for sandboxes are long-lived since agent sessions can run for a while.
+
+/**
+ * Sandbox execution backend. Defaults to "docker" (the runtime we ship);
+ * admins can override with SANDBOX_PROVIDER=boat to run sandboxes on the hosted
+ * Boat provider instead. "boat" is the only supported alternative for now.
+ */
+function createRuntime(): SandboxRuntime {
+	const provider = (process.env.SANDBOX_PROVIDER ?? "docker").toLowerCase();
+	if (provider === "boat") {
+		logger.info("Sandbox provider: boat (hosted)");
+		return new BoatRuntime({ logger });
+	}
+	if (provider !== "docker") {
+		logger.warn(
+			`Unknown SANDBOX_PROVIDER '${provider}'; falling back to 'docker'`,
+		);
+	}
+	return new DockerRuntime({ logger });
+}
+
+export const runtime = createRuntime();
+
+/** The active sandbox provider name (e.g. "docker" | "boat"). */
+export const provider = runtime.name;
+// AI tokens injected into sandboxes are short-lived; refreshAiTokens rewrites
+// them in running sandboxes before they expire.
 const AI_TOKEN_TTL_MS = Number(
-	process.env.SANDBOX_AI_TOKEN_TTL_MS ?? 24 * 60 * 60 * 1000,
+	process.env.SANDBOX_AI_TOKEN_TTL_MS ?? 60 * 60 * 1000,
 );
+/** When each running sandbox's AI token was issued, keyed by project:externalId. */
+const aiTokenIssuedAt = new Map<string, number>();
 
 type SandboxRow = typeof tables.sandbox.$inferSelect;
+type SandboxTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+// Lifecycle queries share the lock's connection instead of acquiring a second one.
+const lifecycleTransaction = new AsyncLocalStorage<SandboxTransaction>();
+const database = () => lifecycleTransaction.getStore() ?? db;
 
 function toRecord(row: SandboxRow): SandboxRecord {
 	return {
@@ -48,8 +84,20 @@ function toRecord(row: SandboxRow): SandboxRecord {
 
 /** DB-backed persistence for the control plane. */
 const dbStore: SandboxStore = {
+	async withLifecycleLock(scope, run) {
+		const key = JSON.stringify(["sandbox", scope.projectId, scope.externalId]);
+		return await db.transaction(async (tx) => {
+			const result = await tx.execute<{ locked: boolean }>(
+				sql`select pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) as locked`,
+			);
+			if (!result.rows[0]?.locked) {
+				throw new Error("Sandbox lifecycle operation in progress; retry later");
+			}
+			return await lifecycleTransaction.run(tx, run);
+		});
+	},
 	async find(scope) {
-		const row = await db.query.sandbox.findFirst({
+		const row = await database().query.sandbox.findFirst({
 			where: {
 				projectId: { eq: scope.projectId },
 				externalId: { eq: scope.externalId },
@@ -58,7 +106,7 @@ const dbStore: SandboxStore = {
 		return row ? toRecord(row) : null;
 	},
 	async create(scope, init) {
-		const [row] = await db
+		const [row] = await database()
 			.insert(tables.sandbox)
 			.values({
 				organizationId: scope.organizationId,
@@ -88,7 +136,7 @@ const dbStore: SandboxStore = {
 		if (patch.volumeName !== undefined) {
 			set.volumeName = patch.volumeName;
 		}
-		const [row] = await db
+		const [row] = await database()
 			.update(tables.sandbox)
 			.set(set)
 			.where(eq(tables.sandbox.id, id))
@@ -96,7 +144,7 @@ const dbStore: SandboxStore = {
 		return toRecord(row);
 	},
 	async touch(id) {
-		await db
+		await database()
 			.update(tables.sandbox)
 			.set({ lastActiveAt: new Date() })
 			.where(eq(tables.sandbox.id, id));
@@ -105,7 +153,7 @@ const dbStore: SandboxStore = {
 		// The number of running sandboxes is bounded, so fetch them and apply the
 		// per-sandbox `sleepAfterS` cutoff in JS rather than a column-expression
 		// SQL comparison. keepAlive sandboxes are never suspended.
-		const rows = await db.query.sandbox.findMany({
+		const rows = await database().query.sandbox.findMany({
 			where: {
 				status: { eq: SandboxStatus.RUNNING },
 				keepAlive: false,
@@ -121,15 +169,16 @@ const dbStore: SandboxStore = {
 };
 
 /**
- * Build the env injected into the container at launch, including AI binding
- * access (same signed-token mechanism as the AI binding) and the egress-proxy
- * env when network isolation is on.
+ * Build the env injected into the container at launch, and the AI credentials,
+ * which go to the secret env file rather than the launch env (a hosted provider
+ * stores launch env). Includes the egress-proxy env when network isolation is
+ * on.
  */
-async function buildContainerEnv(
+export async function buildContainerEnv(
 	scope: SandboxScope,
 	launch: SandboxLaunchOptions | undefined,
 	isolation: SandboxNetwork | null,
-): Promise<Record<string, string>> {
+): Promise<LaunchPreparation> {
 	const env: Record<string, string> = {
 		PLOY_SANDBOX_ID: scope.externalId,
 		PLOY_PROJECT_ID: scope.projectId,
@@ -137,6 +186,7 @@ async function buildContainerEnv(
 		...(isolation ? proxyEnv(isolation.proxyUrl) : {}),
 		...(launch?.envVars ?? {}),
 	};
+	const secretEnv: Record<string, string> = {};
 
 	const aiUrl = launch?.aiUrl ?? process.env.SANDBOX_AI_URL;
 	if (aiUrl) {
@@ -144,43 +194,98 @@ async function buildContainerEnv(
 		// AI binding) — otherwise a sandbox could reach the gateway for a project
 		// that intentionally omitted `ai: true`. An explicit launch token (from the
 		// authenticated management API) is trusted as-is.
-		let aiToken = launch?.aiToken;
-		if (!aiToken) {
-			const project = await db.query.project.findFirst({
-				where: { id: { eq: scope.projectId } },
-				columns: { ai: true },
-			});
-			if (project?.ai) {
-				aiToken = await createAIToken(
-					scope.projectId,
-					scope.deploymentId,
-					AI_TOKEN_TTL_MS,
-				);
-			}
-		}
+		const aiToken = launch?.aiToken ?? (await mintAiToken(scope));
 		if (aiToken) {
-			Object.assign(env, buildAiEnv(aiUrl, aiToken));
+			Object.assign(env, buildAiEnv(aiUrl));
+			Object.assign(secretEnv, aiTokenEnv(aiToken));
 		}
 	}
 
-	return env;
+	// Hosted providers retain launch configuration. Keep customer-supplied env
+	// (which may contain credentials) in private files alongside AI tokens.
+	if (runtime.name === "boat") {
+		validateBoatEnv(env);
+		return { env: {}, privateEnv: env, secretEnv };
+	}
+	return { env, secretEnv };
+}
+
+/** Mint an AI token for a project that opted into AI, else undefined. */
+async function mintAiToken(
+	scope: Pick<SandboxScope, "projectId" | "externalId" | "deploymentId">,
+): Promise<string | undefined> {
+	const project = await database().query.project.findFirst({
+		where: { id: { eq: scope.projectId } },
+		columns: { ai: true },
+	});
+	if (!project?.ai) {
+		return undefined;
+	}
+	aiTokenIssuedAt.set(`${scope.projectId}:${scope.externalId}`, Date.now());
+	return await createAIToken(
+		scope.projectId,
+		scope.deploymentId,
+		AI_TOKEN_TTL_MS,
+	);
+}
+
+/**
+ * Re-mint AI tokens past half their lifetime in running sandboxes and rewrite
+ * them into each sandbox's secret env file, so agents keep working with
+ * short-lived tokens. Sandboxes that wake later get a fresh token at launch.
+ */
+export async function refreshAiTokens(): Promise<number> {
+	if (!process.env.SANDBOX_AI_URL) {
+		return 0;
+	}
+	const rows = await database().query.sandbox.findMany({
+		where: { status: { eq: SandboxStatus.RUNNING } },
+	});
+	let refreshed = 0;
+	for (const row of rows) {
+		const key = `${row.projectId}:${row.externalId}`;
+		const issuedAt = aiTokenIssuedAt.get(key) ?? 0;
+		if (!row.containerId || Date.now() - issuedAt < AI_TOKEN_TTL_MS / 2) {
+			continue;
+		}
+		try {
+			const token = await mintAiToken(row);
+			if (token) {
+				await manager.writeSecretEnv(row.containerId, aiTokenEnv(token));
+				refreshed++;
+			}
+		} catch (error) {
+			logger.warn("Failed to refresh sandbox AI token", {
+				sandboxId: row.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+	return refreshed;
 }
 
 async function prepareLaunch(
 	scope: SandboxScope,
 	launch: SandboxLaunchOptions | undefined,
 ): Promise<LaunchPreparation> {
-	const isolation = isolationEnabled()
-		? await ensureSandboxNetwork(scope)
-		: null;
-	const env = await buildContainerEnv(scope, launch, isolation);
-	return { env, network: isolation?.network, harden: isolation !== null };
+	// Docker-level network isolation only applies to the Docker runtime; hosted
+	// providers handle isolation themselves.
+	const isolation =
+		runtime.name === "docker" && isolationEnabled()
+			? await ensureSandboxNetwork(scope)
+			: null;
+	const preparedEnv = await buildContainerEnv(scope, launch, isolation);
+	return {
+		...preparedEnv,
+		network: isolation?.network,
+		harden: isolation !== null,
+	};
 }
 
 export const manager = new SandboxManager({
 	store: dbStore,
 	prepareLaunch,
-	ensureImage: (image) => ensureSandboxImage(image, logger),
+	runtime,
 	defaultImage: DEFAULT_IMAGE,
 	defaultSleepAfterS: DEFAULT_SLEEP_AFTER_S,
 	logger,

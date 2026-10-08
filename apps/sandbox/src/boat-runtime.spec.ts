@@ -1,0 +1,273 @@
+import { describe, expect, test } from "vitest";
+
+import { SANDBOX_OUTPUT_LIMIT } from "@meetploy/sandbox-core";
+
+import { BoatRuntime, isPrivateUrl } from "./boat-runtime.js";
+
+import type { BoatApi } from "@boatdev/sdk";
+
+// Unroutable base path: any request that slips past the guard fails loudly.
+const runtime = new BoatRuntime({
+	apiKey: "boat_test",
+	basePath: "http://127.0.0.1:9/api/v1",
+});
+
+describe("BoatRuntime with a handle from another provider", () => {
+	const dockerContainerId = "3f9c2a1b7e5d";
+
+	test("reports it as missing so launch provisions a fresh sandbox", async () => {
+		await expect(runtime.state(dockerContainerId)).resolves.toBe("missing");
+	});
+
+	test("stop and destroy are no-ops", async () => {
+		await expect(runtime.stop(dockerContainerId)).resolves.toBeUndefined();
+		await expect(runtime.destroy(dockerContainerId)).resolves.toBeUndefined();
+	});
+});
+
+describe("BoatRuntime env handling", () => {
+	test("caps captured command output without losing the exit result", async () => {
+		const data = "x".repeat(SANDBOX_OUTPUT_LIMIT);
+		const frames = [
+			{ type: "stdout", data },
+			{ type: "stdout", data: "excess" },
+			{ type: "stderr", data },
+			{ type: "stderr", data: "excess" },
+			{ type: "exit", exitCode: 7, success: false },
+		];
+		const { api } = fakeApi({
+			commandRaw: () =>
+				Promise.resolve({
+					raw: new Response(
+						frames.map((frame) => JSON.stringify(frame)).join("\n"),
+					),
+				}),
+		});
+		let forwarded = 0;
+		const result = await new BoatRuntime({ api }).exec("bx_output", "noisy", {
+			onOutput: (chunk) => {
+				forwarded += Buffer.byteLength(chunk);
+			},
+		});
+		expect(result).toMatchObject({ exitCode: 7, truncated: true });
+		expect(result.stdout).toHaveLength(SANDBOX_OUTPUT_LIMIT);
+		expect(result.stderr).toHaveLength(SANDBOX_OUTPUT_LIMIT);
+		expect(forwarded).toBe(2 * SANDBOX_OUTPUT_LIMIT);
+	});
+
+	test("rejects env names that would be interpolated into the shell", async () => {
+		await expect(
+			runtime.exec("bx_23456789", "true", { env: { "A;rm -rf /": "x" } }),
+		).rejects.toThrow("Invalid environment variable name");
+	});
+});
+
+describe("isPrivateUrl", () => {
+	test("flags URLs only reachable inside the control plane's network", () => {
+		for (const url of [
+			"http://internal:80/ai",
+			"http://localhost:4003/ai",
+			"http://ploy-internal.default.svc.cluster.local/ai",
+			"http://10.0.0.5/ai",
+			"http://172.20.1.1/ai",
+			"http://192.168.1.10/ai",
+			"http://[::1]:4003/ai",
+			"not a url",
+		]) {
+			expect(isPrivateUrl(url), url).toBe(true);
+		}
+	});
+
+	test("accepts public URLs", () => {
+		for (const url of [
+			"https://api.meetploy.com/ai",
+			"https://8.8.8.8/ai",
+			"https://172.32.0.1/ai",
+		]) {
+			expect(isPrivateUrl(url), url).toBe(false);
+		}
+	});
+});
+
+/** Minimal fake of the Boat API surface the runtime uses. */
+function fakeApi(overrides: Record<string, unknown> = {}) {
+	const calls: { method: string; args: unknown }[] = [];
+	const record =
+		(method: string, result: unknown = {}) =>
+		(args: unknown) => {
+			calls.push({ method, args });
+			return Promise.resolve(result);
+		};
+	const api = {
+		command: record("command", {
+			stdout: "out",
+			stderr: "",
+			success: true,
+			exitCode: 0,
+			timedOut: false,
+		}),
+		writeFile: record("writeFile"),
+		get: record("get", { sandbox: { state: "ready" } }),
+		create: record("create", { sandbox: { id: "bx_newnewne" } }),
+		update: record("update"),
+		deleteSandbox: record("deleteSandbox", { operation: { id: "op" } }),
+		getDeletionOperation: record("getDeletionOperation", {
+			operation: { status: "completed" },
+		}),
+		getNamedSnapshot: record("getNamedSnapshot", {
+			snapshot: { snapshotId: "snap-current" },
+		}),
+		...overrides,
+	};
+	return { api: api as unknown as BoatApi, calls };
+}
+
+describe("BoatRuntime keeps env out of command text", () => {
+	test.each(["/tmp/private.env", "/tmp/quote's file"])(
+		"stages contents outside the home directory without logging them: %s",
+		async (path) => {
+			const { api, calls } = fakeApi();
+			const secret = "TOKEN=synthetic-secret\nquotes='\"$()'\n";
+			await new BoatRuntime({ api }).writeFile("bx_23456789", path, secret);
+			const write = calls.find((call) => call.method === "writeFile")?.args as {
+				fileWriteRequest: { path: string; content: string };
+			};
+			expect(write.fileWriteRequest.content).toBe(secret);
+			expect(write.fileWriteRequest.path).toMatch(
+				/^\/home\/user\/\.ploy\/env\/[0-9a-f-]+\.file$/,
+			);
+			const commands = calls.filter((call) => call.method === "command");
+			expect(JSON.stringify(commands)).not.toContain("synthetic-secret");
+			expect(JSON.stringify(commands)).not.toContain(
+				Buffer.from(secret).toString("base64"),
+			);
+			const command = (
+				commands.at(-1)?.args as {
+					commandRequest: { command: string };
+				}
+			).commandRequest.command;
+			expect(command).toContain("trap ");
+			expect(command).toContain("rm -f -- ");
+			expect(command).toContain("cat -- ");
+		},
+	);
+
+	test("writes per-command env to a private file the command sources", async () => {
+		const { api, calls } = fakeApi();
+		const boat = new BoatRuntime({ api });
+		await boat.exec("bx_23456789", "echo $SECRET", {
+			env: { SECRET: "hunter2" },
+			cwd: "/tmp",
+		});
+
+		const write = calls.find((c) => c.method === "writeFile")?.args as {
+			fileWriteRequest: { path: string; content: string };
+		};
+		expect(write.fileWriteRequest.path).toMatch(
+			/^\/home\/user\/\.ploy\/env\/[0-9a-f-]+\.env$/,
+		);
+		expect(write.fileWriteRequest.content).toBe("SECRET='hunter2'\n");
+
+		const commands = calls
+			.filter((c) => c.method === "command")
+			.map(
+				(c) =>
+					(c.args as { commandRequest: { command: string } }).commandRequest
+						.command,
+			);
+		expect(commands[0]).toContain("chmod 700 .ploy .ploy/env");
+		const run = commands.at(-1)!;
+		expect(run).not.toContain("hunter2");
+		expect(run).toBe(
+			`set -a; . '${write.fileWriteRequest.path}'; set +a; rm -f '${write.fileWriteRequest.path}'; cd '/tmp' && echo $SECRET`,
+		);
+	});
+
+	test("runs commands without env directly", async () => {
+		const { api, calls } = fakeApi();
+		await new BoatRuntime({ api }).exec("bx_23456789", "ls");
+		expect(calls.map((c) => c.method)).toEqual(["command"]);
+	});
+});
+
+describe("BoatRuntime launch", () => {
+	const spec = {
+		id: "rec1",
+		projectId: "p",
+		image: "",
+		volumeName: "",
+		env: { PLOY_SANDBOX_ID: "x" },
+	};
+
+	test("preserves an existing errored sandbox and its snapshots", async () => {
+		const { api, calls } = fakeApi({
+			get: () => Promise.resolve({ sandbox: { state: "error" } }),
+		});
+		await expect(
+			new BoatRuntime({ api }).launch({
+				...spec,
+				previousHandle: "bx_existing",
+			}),
+		).rejects.toThrow("preserving its disk and snapshots");
+		expect(calls.some((call) => call.method === "deleteSandbox")).toBe(false);
+		expect(calls.some((call) => call.method === "create")).toBe(false);
+	});
+
+	test("rejects env Boat would refuse", async () => {
+		const { api } = fakeApi();
+		const boat = new BoatRuntime({ api });
+		await expect(
+			boat.launch({ ...spec, env: { BOAT_ID: "x" } }),
+		).rejects.toThrow("reserved by Boat");
+		await expect(
+			boat.launch({
+				...spec,
+				env: Object.fromEntries(
+					Array.from({ length: 101 }, (_, i) => [`V${String(i)}`, "1"]),
+				),
+			}),
+		).rejects.toThrow("at most 100");
+	});
+
+	test("refuses to launch when the template changed", async () => {
+		const { api, calls } = fakeApi();
+		const boat = new BoatRuntime({
+			api,
+			template: "ploy-sandbox",
+			templateSnapshotId: "snap-pinned",
+		});
+		await expect(boat.launch(spec)).rejects.toThrow("changed");
+		expect(calls.some((c) => c.method === "create")).toBe(false);
+	});
+
+	test("creates from a matching template and names the sandbox", async () => {
+		const { api, calls } = fakeApi();
+		const boat = new BoatRuntime({
+			api,
+			template: "ploy-sandbox",
+			templateSnapshotId: "snap-current",
+		});
+		await expect(boat.launch(spec)).resolves.toBe("bx_newnewne");
+		const create = calls.find((c) => c.method === "create")?.args as {
+			createSandboxRequest: { noEnv: boolean; from: string };
+		};
+		expect(create.createSandboxRequest).toMatchObject({
+			noEnv: true,
+			from: "ploy-sandbox",
+		});
+		expect(calls.find((c) => c.method === "update")?.args).toMatchObject({
+			updateSandboxRequest: { name: "ploy-sbx-rec1" },
+		});
+	});
+
+	test("deletes a sandbox that never became ready", async () => {
+		const { api, calls } = fakeApi({
+			get: () => Promise.resolve({ sandbox: { state: "error" } }),
+		});
+		const boat = new BoatRuntime({ api });
+		await expect(boat.launch(spec)).rejects.toThrow("entered state error");
+		expect(calls.find((c) => c.method === "deleteSandbox")?.args).toMatchObject(
+			{ sandboxId: "bx_newnewne" },
+		);
+	});
+});

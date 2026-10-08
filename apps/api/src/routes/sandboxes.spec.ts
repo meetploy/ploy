@@ -1,0 +1,117 @@
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { HTTPException } from "hono/http-exception";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ServerTypes } from "@/vars.js";
+
+const { findMemberships, findMembership, findProject, postToSandbox } =
+	vi.hoisted(() => ({
+		findMemberships: vi.fn(),
+		findMembership: vi.fn(),
+		findProject: vi.fn(),
+		postToSandbox: vi.fn(),
+	}));
+
+vi.mock("@meetploy/db", () => ({
+	db: {
+		query: {
+			project: { findFirst: findProject },
+			userOrganization: {
+				findMany: findMemberships,
+				findFirst: findMembership,
+			},
+			projectSandboxBinding: { findFirst: vi.fn().mockResolvedValue(null) },
+		},
+	},
+	OrganizationStatus: { DELETED: "deleted" },
+	ProjectStatus: { DELETED: "deleted" },
+}));
+
+vi.mock("@/lib/sandbox-service-client.js", () => ({
+	fetchActiveSandboxIds: vi.fn().mockResolvedValue(new Set()),
+	getSandboxAuthToken: () => "static-token",
+	postToSandboxService: postToSandbox,
+}));
+
+const { default: sandboxRoutes } = await import("./sandboxes.js");
+
+const app = new OpenAPIHono<ServerTypes>();
+app.use("*", async (c, next) => {
+	c.set("user", { id: "user-1" } as ServerTypes["Variables"]["user"]);
+	await next();
+});
+app.route("/projects", sandboxRoutes);
+app.onError((error, c) =>
+	error instanceof HTTPException
+		? c.json({ message: error.message }, error.status)
+		: c.json({ message: "error" }, 500),
+);
+
+function asRole(role: string) {
+	findMemberships.mockResolvedValue([{ organizationId: "org-1", role }]);
+	findMembership.mockResolvedValue({
+		role,
+		organization: { id: "org-1", status: "active" },
+	});
+}
+
+function post(path: string, body?: unknown) {
+	return app.request(`/projects/proj-1/sandboxes/box/${path}`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+}
+
+describe("sandbox management routes", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		findProject.mockResolvedValue({
+			id: "proj-1",
+			organizationId: "org-1",
+			status: "active",
+		});
+		postToSandbox.mockImplementation(() =>
+			Promise.resolve(new Response(JSON.stringify({ ok: true }))),
+		);
+	});
+
+	it("refuses destroy for members", async () => {
+		asRole("developer");
+		const res = await post("destroy", { confirm: "DELETE" });
+		expect(res.status).toBe(403);
+		expect(postToSandbox).not.toHaveBeenCalled();
+	});
+
+	it("requires a DELETE confirmation from managers", async () => {
+		asRole("owner");
+		expect((await post("destroy")).status).toBe(400);
+		expect((await post("destroy", { confirm: "yes" })).status).toBe(400);
+		expect(postToSandbox).not.toHaveBeenCalled();
+
+		const res = await post("destroy", { confirm: "DELETE" });
+		expect(res.status).toBe(200);
+		expect(postToSandbox).toHaveBeenCalledWith(
+			"box",
+			"destroy",
+			expect.anything(),
+			"static-token",
+		);
+	});
+
+	it("lets members do plain launches but not choose image or keepAlive", async () => {
+		asRole("developer");
+		expect((await post("launch", {})).status).toBe(200);
+		expect((await post("launch", { image: "x" })).status).toBe(403);
+		expect((await post("launch", { keepAlive: true })).status).toBe(403);
+		expect((await post("resume")).status).toBe(200);
+		expect((await post("stop")).status).toBe(200);
+	});
+
+	it("restricts secrets to managers", async () => {
+		asRole("developer");
+		expect((await post("secrets", { vars: { A: "1" } })).status).toBe(403);
+		asRole("admin");
+		expect((await post("secrets", { vars: { A: "1" } })).status).toBe(200);
+	});
+});
