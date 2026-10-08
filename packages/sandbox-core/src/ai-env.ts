@@ -1,6 +1,6 @@
 /**
  * Build the AI environment injected into a sandbox container so an agent
- * (soulforge / claude-code style) uses the Ploy AI gateway as its model
+ * (Empryo / Claude Code style) uses the Ploy AI gateway as its model
  * provider. Shared by the control plane and the emulator so both inject the
  * same variables.
  */
@@ -13,18 +13,22 @@ export function buildAiEnv(
 	// includes `/v1`; a bare proxy base (e.g. `.../ai`) does not — handle both.
 	const base = aiUrl.replace(/\/$/, "");
 	const v1Base = base.endsWith("/v1") ? base : `${base}/v1`;
-	const env: Record<string, string> = {
+	return {
 		PLOY_AI_URL: aiUrl,
 		ANTHROPIC_BASE_URL: v1Base,
 		OPENAI_BASE_URL: v1Base,
+		...(aiToken ? aiTokenEnv(aiToken) : {}),
 	};
-	if (aiToken) {
-		env.PLOY_AI_TOKEN = aiToken;
-		env.ANTHROPIC_AUTH_TOKEN = aiToken;
-		env.ANTHROPIC_API_KEY = aiToken;
-		env.OPENAI_API_KEY = aiToken;
-	}
-	return env;
+}
+
+/** The credential half of buildAiEnv: every variable that carries the token. */
+export function aiTokenEnv(aiToken: string): Record<string, string> {
+	return {
+		PLOY_AI_TOKEN: aiToken,
+		ANTHROPIC_AUTH_TOKEN: aiToken,
+		ANTHROPIC_API_KEY: aiToken,
+		OPENAI_API_KEY: aiToken,
+	};
 }
 
 /**

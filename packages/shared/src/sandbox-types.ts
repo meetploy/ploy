@@ -11,6 +11,8 @@ export interface ExecResult {
 	stderr: string;
 	exitCode: number;
 	success: boolean;
+	/** True when the provider cut stdout or stderr short. */
+	truncated?: boolean;
 }
 
 export interface ExecOptions {
@@ -18,7 +20,11 @@ export interface ExecOptions {
 	cwd?: string;
 	/** Extra environment variables for this command only */
 	env?: Record<string, string>;
-	/** Hard timeout in milliseconds */
+	/**
+	 * Hard timeout in milliseconds. Capped at (and defaults to) the platform
+	 * maximum of 10 minutes — it can only lower the limit, not raise it. Use a background
+	 * process (startProcess) for work that needs longer.
+	 */
 	timeoutMs?: number;
 }
 
@@ -34,6 +40,12 @@ export interface GitCheckoutOptions {
 	depth?: number;
 	/** Directory to clone into, relative to the sandbox home dir */
 	targetDir?: string;
+	/**
+	 * Access token for a private HTTPS repository (e.g. a GitHub token). Sent as
+	 * an HTTP header for this clone only; never written to disk or to the
+	 * repository's git config.
+	 */
+	token?: string;
 }
 
 /**

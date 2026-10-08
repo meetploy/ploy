@@ -20,3 +20,8 @@ export const defaultLogger: SandboxLogger = {
 	warn: (message, meta) => write("warn", message, meta),
 	error: (message, meta) => write("error", message, meta),
 };
+
+/** Mask credentials embedded in URLs (`https://user:token@host`) in text. */
+export function redactCredentials(text: string): string {
+	return text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, "$1***@");
+}

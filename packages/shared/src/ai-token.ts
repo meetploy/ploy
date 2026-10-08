@@ -1,24 +1,54 @@
 const DEFAULT_SECRET = "ploy-ai-token-secret-key-change-in-production";
 const DEFAULT_TTL_MS = 60 * 60 * 1000;
 
+/** Placeholder values that must never sign tokens in production. */
+const PLACEHOLDER_SECRETS = new Set([
+	DEFAULT_SECRET,
+	"change_this_ai_token_secret",
+]);
+const MIN_PRODUCTION_SECRET_LENGTH = 32;
+
 export interface AITokenPayload {
+	/** Token kind; separates AI tokens from sandbox scope tokens. */
+	typ?: "ai";
 	projectId: string;
 	deploymentId?: string;
 	exp: number;
 }
 
-function getSecretKey(): string {
+/**
+ * The shared secret behind AI tokens, sandbox tokens and derived per-project
+ * keys. In production it must be set, at least 32 characters, and not a known
+ * placeholder, rather than falling back to the well-known development default.
+ */
+export function getPloyTokenSecret(): string {
 	const secret = process.env.PLOY_AI_TOKEN_SECRET;
+	const production = process.env.NODE_ENV === "production";
 
 	if (secret) {
+		if (
+			production &&
+			(secret.length < MIN_PRODUCTION_SECRET_LENGTH ||
+				PLACEHOLDER_SECRETS.has(secret))
+		) {
+			throw new Error(
+				"PLOY_AI_TOKEN_SECRET must be a random value of at least 32 characters in production",
+			);
+		}
 		return secret;
 	}
 
-	if (process.env.NODE_ENV === "production") {
+	if (production) {
 		throw new Error("PLOY_AI_TOKEN_SECRET must be set in production");
 	}
 
 	return DEFAULT_SECRET;
+}
+
+function isSecretConfigError(error: unknown): boolean {
+	return (
+		error instanceof Error && error.message.startsWith("PLOY_AI_TOKEN_SECRET")
+	);
 }
 
 function isAITokenPayload(value: unknown): value is AITokenPayload {
@@ -27,6 +57,15 @@ function isAITokenPayload(value: unknown): value is AITokenPayload {
 	}
 
 	const payload = value as Record<string, unknown>;
+	// A sandbox scope token is signed with the same secret; reject its kind (or,
+	// for tokens issued before `typ`, its organizationId) so it can't be replayed
+	// as an AI token.
+	if (payload.typ !== undefined && payload.typ !== "ai") {
+		return false;
+	}
+	if ("organizationId" in payload) {
+		return false;
+	}
 	return (
 		typeof payload.projectId === "string" &&
 		typeof payload.exp === "number" &&
@@ -51,6 +90,7 @@ export async function createAIToken(
 	ttlMs = DEFAULT_TTL_MS,
 ): Promise<string> {
 	const payload: AITokenPayload = {
+		typ: "ai",
 		projectId,
 		exp: Date.now() + ttlMs,
 	};
@@ -64,7 +104,7 @@ export async function createAIToken(
 	const encoder = new TextEncoder();
 	const key = await crypto.subtle.importKey(
 		"raw",
-		encoder.encode(getSecretKey()),
+		encoder.encode(getPloyTokenSecret()),
 		{ name: "HMAC", hash: "SHA-256" },
 		false,
 		["sign"],
@@ -167,7 +207,7 @@ export async function verifyAIToken(
 		const encoder = new TextEncoder();
 		const key = await crypto.subtle.importKey(
 			"raw",
-			encoder.encode(getSecretKey()),
+			encoder.encode(getPloyTokenSecret()),
 			{ name: "HMAC", hash: "SHA-256" },
 			false,
 			["verify"],
@@ -201,10 +241,7 @@ export async function verifyAIToken(
 
 		return payload;
 	} catch (error) {
-		if (
-			error instanceof Error &&
-			error.message === "PLOY_AI_TOKEN_SECRET must be set in production"
-		) {
+		if (isSecretConfigError(error)) {
 			throw error;
 		}
 

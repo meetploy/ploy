@@ -5,6 +5,7 @@
 	"license": "SEE LICENSE IN ../../LICENSE",
 	"type": "module",
 	"scripts": {
+		"boat:template": "node --no-warnings --enable-source-maps dist/boat-template.js",
 		"build": "tsc && resolve-tspaths && cp src/egress-proxy.cjs dist/egress-proxy.cjs",
 		"dev": "SANDBOX_NETWORK_ISOLATION=${SANDBOX_NETWORK_ISOLATION:-false} SANDBOX_AI_URL=${SANDBOX_AI_URL:-http://host.docker.internal:4003/ai} tsc-watch --onSuccess 'cp src/egress-proxy.cjs dist/egress-proxy.cjs && npm run start'",
 		"format": "eslint --fix . && prettier --write .",
@@ -12,13 +13,15 @@
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
+		"@boatdev/sdk": "1.5.0",
 		"@hono/node-server": "^1.14.4",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/sandbox-core": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"drizzle-orm": "1.0.0-rc.4",
-		"hono": "^4.7.12"
+		"hono": "^4.7.12",
+		"undici": "^8.11.2"
 	},
 	"devDependencies": {
 		"typescript": "^5.7.3"

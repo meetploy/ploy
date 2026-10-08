@@ -14,7 +14,7 @@ schema synced (`pnpm setup` / `pnpm sync`).
 The first sandbox launch **auto-builds** the default sandbox image
 (`infra/sandbox/default.dockerfile`, tagged `ploy-sandbox:latest`) if it is
 missing — no manual step needed. The default image is not tied to a specific
-tool (it currently ships the soulforge coding agent; more may be added later).
+tool (it currently ships the Empryo coding agent; more may be added later).
 To pre-build it (avoids the first-launch delay):
 
 ```bash
@@ -29,7 +29,7 @@ internet access and reach the local AI gateway. Drive it directly:
 ```bash
 SCOPE='"scope":{"organizationId":"<org>","projectId":"<proj>","bindingName":"Sandbox","externalId":"demo"}'
 curl -s -X POST localhost:4006/v1/sandboxes/demo/launch -H 'content-type: application/json' -d "{$SCOPE}"
-curl -s -X POST localhost:4006/v1/sandboxes/demo/exec   -H 'content-type: application/json' -d "{$SCOPE,\"command\":\"soulforge --version\"}"
+curl -s -X POST localhost:4006/v1/sandboxes/demo/exec   -H 'content-type: application/json' -d "{$SCOPE,\"command\":\"empryo --version\"}"
 ```
 
 (The org/project must exist — sandboxes are scoped to a real project.)

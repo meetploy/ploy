@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { db, ProjectKind, SandboxStatus, tables } from "@meetploy/db";
@@ -34,7 +34,7 @@ process.env.SANDBOX_NETWORK_ISOLATION = "false";
 const dockerReady = await dockerAvailable();
 
 // A tiny public image is enough to validate launch/exec/file/destroy; the real
-// soulforge image is exercised manually.
+// runtime image is exercised manually.
 const TEST_IMAGE = process.env.SANDBOX_TEST_IMAGE ?? "busybox:latest";
 
 const suffix = String(process.hrtime.bigint());
@@ -86,6 +86,22 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 		expect(result.externalId).toBe("e2e");
 		expect(result.status).toBe(SandboxStatus.RUNNING);
 	}, 60000);
+
+	test("rejects lifecycle changes while another instance holds the DB lock", async () => {
+		const key = JSON.stringify(["sandbox", scope.projectId, scope.externalId]);
+		await db.transaction(async (tx) => {
+			await tx.execute(
+				sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
+			);
+			await expect(launch(scope)).rejects.toThrow(
+				"lifecycle operation in progress",
+			);
+			await expect(destroy(scope, new Date())).rejects.toThrow(
+				"lifecycle operation in progress",
+			);
+		});
+		await expect(launch(scope)).resolves.toMatchObject({ status: "running" });
+	});
 
 	test("executes a command", async () => {
 		const result = await exec(scope, "echo hello-sandbox", undefined, {
@@ -235,6 +251,23 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 
 		// Clean up the detached worker so it doesn't outlive the test.
 		await killProcess(scope, proc.id);
+	}, 30000);
+
+	test("keeps per-command env out of the process command line", async () => {
+		const result = await exec(
+			scope,
+			"tr '\\0' ' ' < /proc/$$/cmdline; echo; echo \"$SECRET_VALUE\"",
+			{ env: { SECRET_VALUE: "s3cr3t-value" } },
+		);
+		const [cmdline, value] = result.stdout.trim().split("\n");
+		expect(value).toBe("s3cr3t-value");
+		expect(cmdline).not.toContain("s3cr3t-value");
+	}, 30000);
+
+	test("an unknown session is an error, not the default context", async () => {
+		await expect(
+			exec(scope, "pwd", undefined, undefined, "no-such-session"),
+		).rejects.toThrow("Unknown sandbox session");
 	}, 30000);
 
 	test("destroys the sandbox", async () => {

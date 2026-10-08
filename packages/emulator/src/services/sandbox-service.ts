@@ -1,6 +1,5 @@
 import {
 	buildAiEnv,
-	ensureSandboxImage,
 	reachableFromContainer,
 	SandboxManager,
 	type SandboxRecord,
@@ -88,7 +87,6 @@ export function createEmulatorSandboxManager(
 
 	return new SandboxManager({
 		store,
-		ensureImage: ensureSandboxImage,
 		// Recreate an idle sandbox container that has been running longer than this
 		// so `ploy dev` picks up a freshly built/pulled image (e.g. after the CLI
 		// or its default image was upgraded) instead of reusing a stale container.
@@ -96,7 +94,7 @@ export function createEmulatorSandboxManager(
 		// Stream container command output to the `ploy dev` console.
 		logExec: process.env.SANDBOX_LOG_EXEC !== "0",
 		// No isolation locally; forward the dev AI binding into the container so
-		// agents (soulforge) use the same gateway as the worker AI binding.
+		// agents (Empryo) use the same gateway as the worker AI binding.
 		prepareLaunch(scope, launch) {
 			const env: Record<string, string> = {
 				PLOY_SANDBOX_ID: scope.externalId,
