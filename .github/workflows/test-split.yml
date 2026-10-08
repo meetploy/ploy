@@ -81,6 +81,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      # Not awaited: images plus the running stack fit the stock runner's free
+      # disk with ~3 GB to spare; the cleanup only adds headroom.
+      - name: Free up disk space
+        run: nohup .github/free-disk-space.sh > "${{ runner.temp }}/free-disk-space.log" 2>&1 &
+
       - name: Download images
         uses: actions/download-artifact@v5
         with:
@@ -90,7 +95,6 @@ jobs:
 
       - name: Load images
         run: |
-          df -h /
           pids=()
           for image in "${{ runner.temp }}"/images/*.tar; do
             (docker load -i "$image" && rm "$image") &
@@ -100,9 +104,6 @@ jobs:
             wait "$pid"
           done
           df -h /
-          docker system df
 
       - name: Test split Docker images
-        run: |
-          .github/test-split-docker.sh ghcr.io/${{ github.repository }} test
-          df -h /
+        run: .github/test-split-docker.sh ghcr.io/${{ github.repository }} test
