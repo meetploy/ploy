@@ -107,3 +107,11 @@ jobs:
 
       - name: Test split Docker images
         run: .github/test-split-docker.sh ghcr.io/${{ github.repository }} test
+
+      - name: Set up pnpm for shutdown regression
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+
+      - name: Verify handler shutdown and replacement
+        run: pnpm dlx tsx@4.20.6 .github/test-handler-shutdown.mts ghcr.io/${{ github.repository }}-handler:test
