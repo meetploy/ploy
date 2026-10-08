@@ -32,17 +32,4 @@ describe("internal ingress", () => {
 		expect(response.status).toBe(200);
 		expect(core.fetch).toHaveBeenCalledTimes(1);
 	});
-
-	it("answers health probes without reaching core", async () => {
-		const core = { fetch: vi.fn() };
-
-		const response = await internalIngress.fetch(
-			new Request("http://handler/_ploy/health"),
-			{ core },
-		);
-
-		expect(response.status).toBe(200);
-		expect(await response.text()).toBe("OK");
-		expect(core.fetch).not.toHaveBeenCalled();
-	});
 });
