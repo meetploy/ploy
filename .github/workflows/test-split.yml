@@ -81,9 +81,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Free up disk space
-        run: nohup .github/free-disk-space.sh > "${{ runner.temp }}/free-disk-space.log" 2>&1 &
-
       - name: Download images
         uses: actions/download-artifact@v5
         with:
@@ -93,9 +90,7 @@ jobs:
 
       - name: Load images
         run: |
-          while pgrep -f free-disk-space.sh > /dev/null; do sleep 1; done
-          cat "${{ runner.temp }}/free-disk-space.log"
-
+          df -h /
           pids=()
           for image in "${{ runner.temp }}"/images/*.tar; do
             (docker load -i "$image" && rm "$image") &
@@ -104,6 +99,10 @@ jobs:
           for pid in "${pids[@]}"; do
             wait "$pid"
           done
+          df -h /
+          docker system df
 
       - name: Test split Docker images
-        run: .github/test-split-docker.sh ghcr.io/${{ github.repository }} test
+        run: |
+          .github/test-split-docker.sh ghcr.io/${{ github.repository }} test
+          df -h /
