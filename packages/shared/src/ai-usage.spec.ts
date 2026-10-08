@@ -71,6 +71,15 @@ describe("AI usage normalization", () => {
 			observe('{"usage":{"cost":"wrong","cost_usd_total":4}}').usage,
 		).toMatchObject({ cost: null, costStatus: "invalid" });
 	});
+	it.each([
+		{ cost_details: { total_cost: "9".repeat(600) }, cost: 1 },
+		{ cost: "9".repeat(600), cost_usd_total: 1 },
+		{ cost_usd_total: "9".repeat(600) },
+	])("does not fall back from an oversized authoritative cost", (usage) => {
+		const observer = observe(JSON.stringify({ usage }));
+		expect(observer.parserFailed).toBe(false);
+		expect(observer.usage).toMatchObject({ cost: null, costStatus: "invalid" });
+	});
 	it("uses the final cumulative OpenAI event across UTF-8 boundaries", () => {
 		const observer = observe(
 			sse(
@@ -252,6 +261,12 @@ describe("AI usage normalization", () => {
 	it("honors a duplicate usage key that replaces an earlier object", () => {
 		const observer = observe('{"usage":{"cost":1},"usage":null}');
 		expect(observer.usage.cost).toBeNull();
+	});
+	it("honors an oversized duplicate cost without using the earlier value", () => {
+		const observer = observe(
+			`{"usage":{"cost":1,"cost":"${"9".repeat(600)}","cost_usd_total":2}}`,
+		);
+		expect(observer.usage).toMatchObject({ cost: null, costStatus: "invalid" });
 	});
 	it("keeps partial usage priced while flagging missing final usage on disconnect", () => {
 		const observer = new AIUsageObserver("text/event-stream");

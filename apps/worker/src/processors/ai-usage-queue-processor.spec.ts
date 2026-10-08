@@ -48,3 +48,14 @@ it("leaves failed persistence pending for retry", async () => {
 		new Error("AI usage persistence unavailable"),
 	);
 });
+it("retries the same committed event after an ambiguous acknowledgement", async () => {
+	const entry = { streamId: "1-0", event: { id: "request" } };
+	mocks.consume.mockResolvedValueOnce([entry]);
+	mocks.ack.mockRejectedValueOnce(new Error("connection lost"));
+	await processAIUsageQueue();
+	expect(mocks.fail).toHaveBeenCalledOnce();
+	mocks.consume.mockResolvedValueOnce([entry]);
+	await processAIUsageQueue();
+	expect(mocks.persist.mock.calls).toEqual([[entry.event], [entry.event]]);
+	expect(mocks.ack.mock.calls).toEqual([[entry.streamId], [entry.streamId]]);
+});

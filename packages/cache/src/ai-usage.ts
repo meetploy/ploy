@@ -79,6 +79,12 @@ export async function consumeAIUsage(
 }
 
 export async function acknowledgeAIUsage(streamId: string): Promise<void> {
-	await aiUsageRedisClient.xack(AI_USAGE_STREAM, GROUP, streamId);
-	await aiUsageRedisClient.xdel(AI_USAGE_STREAM, streamId);
+	const results = await aiUsageRedisClient
+		.multi()
+		.xack(AI_USAGE_STREAM, GROUP, streamId)
+		.xdel(AI_USAGE_STREAM, streamId)
+		.exec();
+	if (!results || results.some(([error]) => error)) {
+		throw new Error("AI usage acknowledgement failed");
+	}
 }

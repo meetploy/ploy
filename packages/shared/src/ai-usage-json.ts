@@ -180,10 +180,9 @@ export class AIUsageJSON {
 	private endToken(): void {
 		const kind = this.token;
 		const frame = this.stack.at(-1);
+		// Preserve an invalid value's presence so cost precedence cannot fall back.
 		const value: unknown =
-			this.truncated && kind === "string"
-				? undefined
-				: JSON.parse(this.tokenValue);
+			this.truncated && kind === "string" ? null : JSON.parse(this.tokenValue);
 		if (this.truncated && kind !== "string") {
 			this.invalid();
 		}
