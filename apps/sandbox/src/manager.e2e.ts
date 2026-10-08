@@ -237,6 +237,23 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 		await killProcess(scope, proc.id);
 	}, 30000);
 
+	test("keeps per-command env out of the process command line", async () => {
+		const result = await exec(
+			scope,
+			"tr '\\0' ' ' < /proc/$$/cmdline; echo; echo \"$SECRET_VALUE\"",
+			{ env: { SECRET_VALUE: "s3cr3t-value" } },
+		);
+		const [cmdline, value] = result.stdout.trim().split("\n");
+		expect(value).toBe("s3cr3t-value");
+		expect(cmdline).not.toContain("s3cr3t-value");
+	}, 30000);
+
+	test("an unknown session is an error, not the default context", async () => {
+		await expect(
+			exec(scope, "pwd", undefined, undefined, "no-such-session"),
+		).rejects.toThrow("Unknown sandbox session");
+	}, 30000);
+
 	test("destroys the sandbox", async () => {
 		await destroy(scope);
 		const after = await info(scope);

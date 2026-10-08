@@ -196,13 +196,33 @@ export function waitForService(url: string, timeout = 30000): Promise<boolean> {
 	});
 }
 
+/**
+ * Environment every service inherits: the test process's env minus provider
+ * credentials (BOAT_*), which only the sandbox service receives explicitly.
+ */
+function inheritedEnv(): NodeJS.ProcessEnv {
+	return Object.fromEntries(
+		Object.entries(process.env).filter(([key]) => !key.startsWith("BOAT_")),
+	);
+}
+
+/** Provider settings forwarded to the sandbox service only. */
+function boatEnv(): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(process.env).filter(
+			(entry): entry is [string, string] =>
+				entry[0].startsWith("BOAT_") && entry[1] !== undefined,
+		),
+	);
+}
+
 export function startService(config: ServiceConfig): ChildProcess {
 	const childProcess = spawn(
 		"pnpm",
 		["--filter", config.filter, "run", "start"],
 		{
 			cwd: config.cwd,
-			env: { ...process.env, ...config.env },
+			env: { ...inheritedEnv(), ...config.env },
 			stdio: ["ignore", "pipe", "pipe"],
 		},
 	);
@@ -1055,6 +1075,8 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 			S3_REGION: "us-east-1",
 			S3_ACCESS_KEY_ID: "minioadmin",
 			S3_SECRET_ACCESS_KEY: "minioadmin",
+			// The sandbox service binds to loopback IPv4 only.
+			SANDBOX_URL: "127.0.0.1:4006",
 			...ctx.handlerEnv,
 		},
 		logPrefix: "[handler]",
@@ -1107,7 +1129,15 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		ctx.sandboxProcess = startService({
 			filter: "sandbox",
 			cwd: ctx.repoRoot,
-			env: { NODE_ENV: "test", PORT: "4006", SANDBOX_SWEEP_INTERVAL_S: "0" },
+			env: {
+				...boatEnv(),
+				NODE_ENV: "test",
+				PORT: "4006",
+				HOST: "127.0.0.1",
+				SANDBOX_SWEEP_INTERVAL_S: "0",
+				// Backstop so a crashed run can't leave a Boat machine running long.
+				BOAT_TTL_SECONDS: process.env.BOAT_TTL_SECONDS ?? "1800",
+			},
 			logPrefix: "[sandbox]",
 		});
 	}

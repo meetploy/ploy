@@ -64,6 +64,7 @@ export class DockerRuntime implements SandboxRuntime {
 	readonly name = "docker";
 	readonly workdir = SANDBOX_WORKDIR;
 	readonly procDir = SANDBOX_PROC_DIR;
+	readonly secretEnvFile = "/var/run/ploy/secret.env";
 	private readonly logger: SandboxLogger;
 
 	constructor(options: DockerRuntimeOptions = {}) {

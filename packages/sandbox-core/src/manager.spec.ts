@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { SandboxManager, type SandboxRecord } from "./manager.js";
+import { gitAuthEnv, SandboxManager, type SandboxRecord } from "./manager.js";
 
 import type {
 	RuntimeExecResult,
@@ -46,6 +46,7 @@ function fakeRuntime(chunks: string[], checks: number[]) {
 		name: "fake",
 		workdir: "/",
 		procDir: "/proc-dir",
+		secretEnvFile: "/secret.env",
 		isAvailable: () => Promise.resolve(true),
 		launch: () => Promise.resolve("handle"),
 		state: () => Promise.resolve("running"),
@@ -127,5 +128,166 @@ describe("streamProcessLogs", () => {
 
 		expect(await readAll(logs)).toBe("partial\n");
 		expect(follows).toHaveLength(1);
+	});
+});
+
+describe("gitCheckout credentials", () => {
+	test("passes a token as an extraheader through env, never the command", async () => {
+		const execs: { command: string; env?: Record<string, string> }[] = [];
+		const { runtime } = fakeRuntime([], []);
+		runtime.exec = (_handle, command, options) => {
+			execs.push({ command, env: options?.env });
+			return Promise.resolve({ stdout: "", stderr: "", exitCode: 0 });
+		};
+		await managerWith(runtime).gitCheckout(
+			scope,
+			"https://github.com/acme/private.git",
+			{ token: "ghs_secret", depth: 1 },
+		);
+
+		const { command, env } = execs[0];
+		expect(command).not.toContain("ghs_secret");
+		expect(command).toContain(
+			"git clone --depth 1 -- 'https://github.com/acme/private.git'",
+		);
+		expect(env).toMatchObject({
+			GIT_CONFIG_COUNT: "1",
+			GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+			GIT_CONFIG_VALUE_0: `Authorization: basic ${btoa("x-access-token:ghs_secret")}`,
+		});
+	});
+
+	test("refuses credentials embedded in the URL", async () => {
+		const { runtime } = fakeRuntime([], []);
+		await expect(
+			managerWith(runtime).gitCheckout(
+				scope,
+				"https://user:pass@github.com/acme/private.git",
+			),
+		).rejects.toThrow("token");
+	});
+
+	test("refuses a token for a non-https URL", () => {
+		expect(() => gitAuthEnv("git@github.com:acme/repo.git", "t")).toThrow(
+			"https://",
+		);
+	});
+});
+
+describe("sessions and secret env", () => {
+	test("an unknown session id is an error, not the default session", async () => {
+		const { runtime } = fakeRuntime([], []);
+		await expect(
+			managerWith(runtime).exec(scope, "pwd", undefined, undefined, "gone"),
+		).rejects.toThrow("Unknown sandbox session");
+	});
+
+	test("writes secret env at launch and sources it in every command", async () => {
+		const writes: { path: string; content: string }[] = [];
+		const commands: string[] = [];
+		const { runtime } = fakeRuntime([], []);
+		runtime.writeFile = (_handle, path, content) => {
+			writes.push({ path, content });
+			return Promise.resolve();
+		};
+		runtime.exec = (_handle, command) => {
+			commands.push(command);
+			return Promise.resolve({ stdout: "", stderr: "", exitCode: 0 });
+		};
+		let record: SandboxRecord | null = null;
+		const manager = new SandboxManager({
+			runtime,
+			prepareLaunch: () =>
+				Promise.resolve({ env: {}, secretEnv: { OPENAI_API_KEY: "tok'en" } }),
+			store: {
+				find: () => Promise.resolve(record),
+				create: (_s, init) => {
+					record = {
+						id: "rec",
+						externalId: scope.externalId,
+						containerId: null,
+						status: "provisioning",
+						volumeName: init.volumeName,
+						image: init.image,
+						lastActiveAt: new Date(),
+					};
+					return Promise.resolve(record);
+				},
+				update: (_id, patch) => {
+					record = { ...(record as SandboxRecord), ...patch };
+					return Promise.resolve(record);
+				},
+				touch: () => Promise.resolve(),
+			},
+		});
+		await manager.exec(scope, "agent run");
+
+		expect(writes).toEqual([
+			{
+				path: "/secret.env",
+				content: `[ -n "\${OPENAI_API_KEY+x}" ] || export OPENAI_API_KEY='tok'\\''en'\n`,
+			},
+		]);
+		expect(commands[0]).toBe(
+			"[ -f '/secret.env' ] && . '/secret.env'; agent run",
+		);
+	});
+});
+
+/** A stream whose close is fired by the test (or synchronously by kill()). */
+function controllableStream(closeOnKill: boolean) {
+	let close: (() => void) | undefined;
+	let stdout: ((chunk: Buffer) => void) | undefined;
+	const stream: RuntimeExecStream = {
+		onStdout: (cb) => {
+			stdout = cb;
+		},
+		onStderr: () => undefined,
+		onError: () => undefined,
+		onClose: (cb) => {
+			close = cb;
+		},
+		kill: () => {
+			if (closeOnKill) {
+				close?.();
+			}
+		},
+	};
+	return {
+		stream,
+		close: () => close?.(),
+		emit: (text: string) => stdout?.(Buffer.from(text)),
+	};
+}
+
+describe("stream cancellation", () => {
+	test("a command that closes after the client disconnected doesn't throw", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const child = controllableStream(false);
+		runtime.execStream = () => child.stream;
+		const stream = await managerWith(runtime).execStream(scope, "sleep 5");
+
+		await stream.cancel();
+		expect(() => {
+			child.emit("late output");
+			child.close();
+		}).not.toThrow();
+	});
+
+	test("cancelling log streaming doesn't run the liveness check", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const child = controllableStream(true);
+		runtime.execStream = () => child.stream;
+		let execs = 0;
+		runtime.exec = () => {
+			execs++;
+			return Promise.resolve({ stdout: "", stderr: "", exitCode: 0 });
+		};
+		const stream = await managerWith(runtime).streamProcessLogs(scope, "p1");
+		const before = execs;
+
+		await stream.cancel();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(execs).toBe(before);
 	});
 });

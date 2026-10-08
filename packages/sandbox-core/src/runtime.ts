@@ -27,6 +27,8 @@ export interface RuntimeExecResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
+	/** True when the provider cut stdout or stderr short. */
+	truncated?: boolean;
 }
 
 /**
@@ -87,6 +89,11 @@ export interface SandboxRuntime {
 	 * process cannot outlive its instance.
 	 */
 	readonly procDir: string;
+	/**
+	 * File holding short-lived secret env (see LaunchPreparation.secretEnv),
+	 * sourced by every command. Must be writable via writeFile.
+	 */
+	readonly secretEnvFile: string;
 	/** Whether the backend is reachable/usable right now (best-effort). */
 	isAvailable: () => Promise<boolean>;
 	/** Provision or resume a running instance; returns its opaque handle. */
@@ -116,6 +123,11 @@ export interface SandboxRuntime {
 		command: string,
 		options?: Pick<RuntimeExecOptions, "cwd" | "env">,
 	) => Promise<void>;
+	/**
+	 * Read a file through a provider API, if it has one; undefined means the
+	 * caller should fall back to reading it with a command.
+	 */
+	readFile?: (handle: string, path: string) => Promise<string | undefined>;
 	/** Write a file inside the instance. */
 	writeFile: (handle: string, path: string, content: string) => Promise<void>;
 	/** Stop (suspend) an instance; its filesystem survives for a later launch. */

@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db, SandboxStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	aiTokenEnv,
 	buildAiEnv,
 	DEFAULT_IMAGE,
 	DockerRuntime,
@@ -49,14 +50,17 @@ function createRuntime(): SandboxRuntime {
 	return new DockerRuntime({ logger });
 }
 
-const runtime = createRuntime();
+export const runtime = createRuntime();
 
 /** The active sandbox provider name (e.g. "docker" | "boat"). */
 export const provider = runtime.name;
-// AI tokens for sandboxes are long-lived since agent sessions can run for a while.
+// AI tokens injected into sandboxes are short-lived; refreshAiTokens rewrites
+// them in running sandboxes before they expire.
 const AI_TOKEN_TTL_MS = Number(
-	process.env.SANDBOX_AI_TOKEN_TTL_MS ?? 24 * 60 * 60 * 1000,
+	process.env.SANDBOX_AI_TOKEN_TTL_MS ?? 60 * 60 * 1000,
 );
+/** When each running sandbox's AI token was issued, keyed by project:externalId. */
+const aiTokenIssuedAt = new Map<string, number>();
 
 type SandboxRow = typeof tables.sandbox.$inferSelect;
 
@@ -147,15 +151,16 @@ const dbStore: SandboxStore = {
 };
 
 /**
- * Build the env injected into the container at launch, including AI binding
- * access (same signed-token mechanism as the AI binding) and the egress-proxy
- * env when network isolation is on.
+ * Build the env injected into the container at launch, and the AI credentials,
+ * which go to the secret env file rather than the launch env (a hosted provider
+ * stores launch env). Includes the egress-proxy env when network isolation is
+ * on.
  */
 async function buildContainerEnv(
 	scope: SandboxScope,
 	launch: SandboxLaunchOptions | undefined,
 	isolation: SandboxNetwork | null,
-): Promise<Record<string, string>> {
+): Promise<{ env: Record<string, string>; secretEnv: Record<string, string> }> {
 	const env: Record<string, string> = {
 		PLOY_SANDBOX_ID: scope.externalId,
 		PLOY_PROJECT_ID: scope.projectId,
@@ -163,6 +168,7 @@ async function buildContainerEnv(
 		...(isolation ? proxyEnv(isolation.proxyUrl) : {}),
 		...(launch?.envVars ?? {}),
 	};
+	const secretEnv: Record<string, string> = {};
 
 	const aiUrl = launch?.aiUrl ?? process.env.SANDBOX_AI_URL;
 	if (aiUrl) {
@@ -170,26 +176,68 @@ async function buildContainerEnv(
 		// AI binding) — otherwise a sandbox could reach the gateway for a project
 		// that intentionally omitted `ai: true`. An explicit launch token (from the
 		// authenticated management API) is trusted as-is.
-		let aiToken = launch?.aiToken;
-		if (!aiToken) {
-			const project = await db.query.project.findFirst({
-				where: { id: { eq: scope.projectId } },
-				columns: { ai: true },
-			});
-			if (project?.ai) {
-				aiToken = await createAIToken(
-					scope.projectId,
-					scope.deploymentId,
-					AI_TOKEN_TTL_MS,
-				);
-			}
-		}
+		const aiToken = launch?.aiToken ?? (await mintAiToken(scope));
 		if (aiToken) {
-			Object.assign(env, buildAiEnv(aiUrl, aiToken));
+			Object.assign(env, buildAiEnv(aiUrl));
+			Object.assign(secretEnv, aiTokenEnv(aiToken));
 		}
 	}
 
-	return env;
+	return { env, secretEnv };
+}
+
+/** Mint an AI token for a project that opted into AI, else undefined. */
+async function mintAiToken(
+	scope: Pick<SandboxScope, "projectId" | "externalId" | "deploymentId">,
+): Promise<string | undefined> {
+	const project = await db.query.project.findFirst({
+		where: { id: { eq: scope.projectId } },
+		columns: { ai: true },
+	});
+	if (!project?.ai) {
+		return undefined;
+	}
+	aiTokenIssuedAt.set(`${scope.projectId}:${scope.externalId}`, Date.now());
+	return await createAIToken(
+		scope.projectId,
+		scope.deploymentId,
+		AI_TOKEN_TTL_MS,
+	);
+}
+
+/**
+ * Re-mint AI tokens past half their lifetime in running sandboxes and rewrite
+ * them into each sandbox's secret env file, so agents keep working with
+ * short-lived tokens. Sandboxes that wake later get a fresh token at launch.
+ */
+export async function refreshAiTokens(): Promise<number> {
+	if (!process.env.SANDBOX_AI_URL) {
+		return 0;
+	}
+	const rows = await db.query.sandbox.findMany({
+		where: { status: { eq: SandboxStatus.RUNNING } },
+	});
+	let refreshed = 0;
+	for (const row of rows) {
+		const key = `${row.projectId}:${row.externalId}`;
+		const issuedAt = aiTokenIssuedAt.get(key) ?? 0;
+		if (!row.containerId || Date.now() - issuedAt < AI_TOKEN_TTL_MS / 2) {
+			continue;
+		}
+		try {
+			const token = await mintAiToken(row);
+			if (token) {
+				await manager.writeSecretEnv(row.containerId, aiTokenEnv(token));
+				refreshed++;
+			}
+		} catch (error) {
+			logger.warn("Failed to refresh sandbox AI token", {
+				sandboxId: row.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+	return refreshed;
 }
 
 async function prepareLaunch(
@@ -202,8 +250,13 @@ async function prepareLaunch(
 		runtime.name === "docker" && isolationEnabled()
 			? await ensureSandboxNetwork(scope)
 			: null;
-	const env = await buildContainerEnv(scope, launch, isolation);
-	return { env, network: isolation?.network, harden: isolation !== null };
+	const { env, secretEnv } = await buildContainerEnv(scope, launch, isolation);
+	return {
+		env,
+		secretEnv,
+		network: isolation?.network,
+		harden: isolation !== null,
+	};
 }
 
 export const manager = new SandboxManager({

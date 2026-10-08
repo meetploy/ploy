@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { DockerRuntime } from "./docker-runtime.js";
 import { shellQuote } from "./docker.js";
 import { DEFAULT_IMAGE } from "./image.js";
-import { defaultLogger, type SandboxLogger } from "./log.js";
+import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
 
 import type { RuntimeExecStream, SandboxRuntime } from "./runtime.js";
 import type {
@@ -27,6 +27,43 @@ import type {
  * startProcess() (background), which is not bound by this limit on any provider.
  */
 export const SANDBOX_MAX_EXEC_MS = 600_000;
+
+const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Git config for an HTTPS clone token, passed through the environment so it
+ * authenticates the clone without being written to .git/config or appearing in
+ * the command. URLs carrying credentials are refused: git would persist them.
+ */
+export function gitAuthEnv(
+	repoUrl: string,
+	token: string | undefined,
+): Record<string, string> {
+	let url: URL | undefined;
+	try {
+		url = new URL(repoUrl);
+	} catch {
+		url = undefined;
+	}
+	if (url && (url.username || url.password)) {
+		throw new Error(
+			"gitCheckout: don't put credentials in the repository URL; pass them with the `token` option",
+		);
+	}
+	if (!token) {
+		return {};
+	}
+	if (url?.protocol !== "https:") {
+		throw new Error("gitCheckout: `token` requires an https:// repository URL");
+	}
+	const basic = btoa(`x-access-token:${token}`);
+	return {
+		GIT_CONFIG_COUNT: "1",
+		GIT_CONFIG_KEY_0: `http.${url.origin}/.extraheader`,
+		GIT_CONFIG_VALUE_0: `Authorization: basic ${basic}`,
+		GIT_TERMINAL_PROMPT: "0",
+	};
+}
 
 /** Exit code of the streamProcessLogs liveness check for a running process. */
 const PROCESS_STILL_RUNNING = 42;
@@ -89,6 +126,13 @@ export interface SandboxListItem {
 /** Container env + network settings produced per launch (AI, isolation, …). */
 export interface LaunchPreparation {
 	env: Record<string, string>;
+	/**
+	 * Short-lived credentials (e.g. the AI token). Kept out of the instance's
+	 * launch env, which a hosted provider stores: written to the runtime's
+	 * secret env file instead, which every command sources and the control plane
+	 * rewrites before the values expire (see writeSecretEnv).
+	 */
+	secretEnv?: Record<string, string>;
 	network?: string;
 	harden?: boolean;
 }
@@ -275,6 +319,10 @@ export class SandboxManager {
 			previousHandle: existing?.containerId ?? null,
 		});
 
+		if (prep.secretEnv) {
+			await this.writeSecretEnv(containerId, prep.secretEnv);
+		}
+
 		record = await this.store.update(record.id, {
 			containerId,
 			status: "running",
@@ -406,9 +454,45 @@ export class SandboxManager {
 		scope: SandboxScope,
 		sessionId: string | undefined,
 	): SessionState | undefined {
-		return sessionId
-			? this.sessions.get(this.sessionKey(scope, sessionId))
-			: undefined;
+		if (!sessionId) {
+			return undefined;
+		}
+		const session = this.sessions.get(this.sessionKey(scope, sessionId));
+		// Sessions live in memory; after a control-plane restart they're gone.
+		// Fail rather than silently running with the default cwd and env.
+		if (!session) {
+			throw new Error(`Unknown sandbox session: ${sessionId}`);
+		}
+		return session;
+	}
+
+	/**
+	 * Write the secret env file (see LaunchPreparation.secretEnv). Each value is
+	 * applied only when the command doesn't already set that variable, so
+	 * per-command env still wins. Called at launch and by the control plane to
+	 * refresh short-lived credentials in a running sandbox.
+	 */
+	async writeSecretEnv(
+		containerId: string,
+		env: Record<string, string>,
+	): Promise<void> {
+		const lines = Object.entries(env).map(([key, value]) => {
+			if (!ENV_KEY.test(key)) {
+				throw new Error(`Invalid environment variable name: ${key}`);
+			}
+			return `[ -n "\${${key}+x}" ] || export ${key}=${shellQuote(value)}`;
+		});
+		await this.runtime.writeFile(
+			containerId,
+			this.runtime.secretEnvFile,
+			`${lines.join("\n")}\n`,
+		);
+	}
+
+	/** Prefix that loads the secret env file, if present, into a command. */
+	private withSecretEnv(command: string): string {
+		const file = shellQuote(this.runtime.secretEnvFile);
+		return `[ -f ${file} ] && . ${file}; ${command}`;
 	}
 
 	private resolveEnv(
@@ -479,7 +563,7 @@ export class SandboxManager {
 		const sink = this.execSink(record.externalId, command);
 		const containerId = record.containerId;
 		const result = await this.withInFlight(record.id, () =>
-			this.runtime.exec(containerId, command, {
+			this.runtime.exec(containerId, this.withSecretEnv(command), {
 				cwd: this.resolveCwd(session, options?.cwd),
 				env: this.resolveEnv(record.id, session, options?.env),
 				onOutput: sink ? (chunk) => sink(chunk) : undefined,
@@ -492,6 +576,7 @@ export class SandboxManager {
 			stderr: result.stderr,
 			exitCode: result.exitCode,
 			success: result.exitCode === 0,
+			...(result.truncated ? { truncated: true } : {}),
 		};
 	}
 
@@ -508,11 +593,15 @@ export class SandboxManager {
 		}
 		const session = this.getSession(scope, sessionId);
 		const timeoutMs = this.resolveExecTimeoutMs(options?.timeoutMs);
-		const stream = this.runtime.execStream(record.containerId, command, {
-			cwd: this.resolveCwd(session, options?.cwd),
-			env: this.resolveEnv(record.id, session, options?.env),
-			timeoutMs,
-		});
+		const stream = this.runtime.execStream(
+			record.containerId,
+			this.withSecretEnv(command),
+			{
+				cwd: this.resolveCwd(session, options?.cwd),
+				env: this.resolveEnv(record.id, session, options?.env),
+				timeoutMs,
+			},
+		);
 		await this.store.touch(record.id);
 		const sink = this.execSink(record.externalId, command);
 
@@ -534,28 +623,38 @@ export class SandboxManager {
 			void this.store.touch(record.id);
 		};
 
+		// Once settled (closed, errored or cancelled by the client) the controller
+		// must not be touched again: closing a cancelled stream throws, and an
+		// uncaught throw here would take down the whole service.
 		return new ReadableStream<Uint8Array>({
 			start(controller) {
-				stream.onStdout((chunk) => {
+				const forward = (chunk: Buffer) => {
+					if (settled) {
+						return;
+					}
 					sink?.(chunk.toString());
 					controller.enqueue(new Uint8Array(chunk));
-				});
-				stream.onStderr((chunk) => {
-					sink?.(chunk.toString());
-					controller.enqueue(new Uint8Array(chunk));
-				});
+				};
+				stream.onStdout(forward);
+				stream.onStderr(forward);
 				stream.onError((err) => {
+					if (settled) {
+						return;
+					}
 					finish();
 					controller.error(err);
 				});
 				stream.onClose(() => {
+					if (settled) {
+						return;
+					}
 					finish();
 					controller.close();
 				});
 			},
 			cancel() {
-				stream.kill();
 				finish();
+				stream.kill();
 			},
 		});
 	}
@@ -591,6 +690,7 @@ export class SandboxManager {
 		const script = [
 			`PROC_DIR=${shellQuote(dir)}`,
 			`echo $$ > "$PROC_DIR/pgid"`,
+			this.withSecretEnv(":"),
 			`{`,
 			command,
 			`} > "$PROC_DIR/log" 2>&1`,
@@ -724,6 +824,9 @@ export class SandboxManager {
 		return new ReadableStream<Uint8Array>({
 			start(controller) {
 				const fail = (err: unknown) => {
+					if (settled) {
+						return;
+					}
 					finish();
 					controller.error(err);
 				};
@@ -732,11 +835,16 @@ export class SandboxManager {
 					const stream = runtime.execStream(containerId, script);
 					current = stream;
 					stream.onStdout((chunk) => {
+						if (settled) {
+							return;
+						}
 						sent += chunk.length;
 						controller.enqueue(new Uint8Array(chunk));
 					});
 					stream.onStderr((chunk) => {
-						controller.enqueue(new Uint8Array(chunk));
+						if (!settled) {
+							controller.enqueue(new Uint8Array(chunk));
+						}
 					});
 					stream.onError(fail);
 					stream.onClose(() => {
@@ -766,8 +874,10 @@ export class SandboxManager {
 				follow();
 			},
 			cancel() {
-				current?.kill();
+				// Settle first: a provider may fire onClose synchronously from kill(),
+				// which would otherwise run the liveness check for nothing.
 				finish();
+				current?.kill();
 			},
 		});
 	}
@@ -835,14 +945,21 @@ export class SandboxManager {
 		}
 		const session = this.getSession(scope, sessionId);
 		const containerId = record.containerId;
+		const fullPath = this.resolvePath(session, path);
+		const viaApi = await this.withInFlight(record.id, () =>
+			this.runtime.readFile
+				? this.runtime.readFile(containerId, fullPath)
+				: Promise.resolve(undefined),
+		);
+		if (viaApi !== undefined) {
+			await this.store.touch(record.id);
+			return { content: viaApi };
+		}
 		const result = await this.withInFlight(record.id, () =>
-			this.runtime.exec(
-				containerId,
-				`cat ${shellQuote(this.resolvePath(session, path))}`,
-			),
+			this.runtime.exec(containerId, `cat ${shellQuote(fullPath)}`),
 		);
 		if (result.exitCode !== 0) {
-			throw new Error(`readFile failed: ${result.stderr}`);
+			throw new Error(`readFile failed: ${redactCredentials(result.stderr)}`);
 		}
 		await this.store.touch(record.id);
 		return { content: result.stdout };
@@ -888,7 +1005,7 @@ export class SandboxManager {
 			),
 		);
 		if (result.exitCode !== 0) {
-			throw new Error(`mkdir failed: ${result.stderr}`);
+			throw new Error(`mkdir failed: ${redactCredentials(result.stderr)}`);
 		}
 		await this.store.touch(record.id);
 	}
@@ -911,7 +1028,7 @@ export class SandboxManager {
 			this.runtime.exec(containerId, script),
 		);
 		if (result.exitCode !== 0) {
-			throw new Error(`listFiles failed: ${result.stderr}`);
+			throw new Error(`listFiles failed: ${redactCredentials(result.stderr)}`);
 		}
 		await this.store.touch(record.id);
 		return result.stdout
@@ -935,6 +1052,7 @@ export class SandboxManager {
 		launch?: SandboxLaunchOptions,
 		sessionId?: string,
 	): Promise<void> {
+		const authEnv = gitAuthEnv(repoUrl, options?.token);
 		const record = await this.ensureRunning(scope, launch);
 		if (!record.containerId) {
 			throw new Error("Sandbox container not available");
@@ -947,7 +1065,7 @@ export class SandboxManager {
 		if (options?.branch) {
 			parts.push(`--branch ${shellQuote(options.branch)}`);
 		}
-		parts.push(shellQuote(repoUrl));
+		parts.push("--", shellQuote(repoUrl));
 		if (options?.targetDir) {
 			parts.push(shellQuote(options.targetDir));
 		}
@@ -955,15 +1073,17 @@ export class SandboxManager {
 		const sink = this.execSink(record.externalId, command);
 		const containerId = record.containerId;
 		const result = await this.withInFlight(record.id, () =>
-			this.runtime.exec(containerId, command, {
+			this.runtime.exec(containerId, this.withSecretEnv(command), {
 				cwd: this.resolveCwd(session),
-				env: this.resolveEnv(record.id, session),
+				env: { ...this.resolveEnv(record.id, session), ...authEnv },
 				onOutput: sink ? (chunk) => sink(chunk) : undefined,
 				timeoutMs: this.resolveExecTimeoutMs(),
 			}),
 		);
 		if (result.exitCode !== 0) {
-			throw new Error(`gitCheckout failed: ${result.stderr}`);
+			throw new Error(
+				`gitCheckout failed: ${redactCredentials(result.stderr)}`,
+			);
 		}
 		await this.store.touch(record.id);
 	}

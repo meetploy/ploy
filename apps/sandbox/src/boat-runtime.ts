@@ -19,6 +19,8 @@
  *    environment (GitHub token, secrets, agent logins): every create and resume
  *    passes noEnv.
  */
+import { randomUUID } from "node:crypto";
+
 import {
 	BoatApi,
 	Configuration,
@@ -50,6 +52,17 @@ const DEFAULT_BASE_PATH = "https://boat.dev/api/v1";
 /** Boat's server-side cap on a synchronous command. */
 const MAX_COMMAND_SECONDS = Math.min(600, SANDBOX_MAX_EXEC_MS / 1000);
 const DEFAULT_READY_TIMEOUT_MS = 180_000;
+const DEFAULT_TTL_SECONDS = 24 * 60 * 60;
+/** Name prefix marking the Boat sandboxes this control plane created. */
+export const SANDBOX_NAME_PREFIX = "ploy-sbx-";
+const CONTROL_TIMEOUT_MS = 30_000;
+/** Client-side slack on top of Boat's own command timeout before giving up. */
+const COMMAND_GRACE_MS = 30_000;
+const DELETE_SETTLE_TIMEOUT_MS = 60_000;
+const MAX_ENV_VARS = 100;
+const MAX_ENV_BYTES = 64 * 1024;
+const RESERVED_ENV =
+	/^(ASCII_.*|BOAT_ID|AGENT_ID|PRODUCT_MODE|ENVIRONMENT_ID|SERVICE_PREVIEW_TOKEN|BOAT_CLI_TOKEN)$/;
 const STOP_SETTLE_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 1000;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -66,6 +79,8 @@ const DEAD_STATES: ReadonlySet<string> = new Set([
 ]);
 /** Boat's files API only accepts paths under the sandbox user's home. */
 const HOME_DIR = "/home/user";
+/** Holds secret and per-command env files; relative to HOME_DIR. */
+const PRIVATE_DIR = ".ploy";
 
 export interface BoatRuntimeOptions {
 	logger?: SandboxLogger;
@@ -74,11 +89,19 @@ export interface BoatRuntimeOptions {
 	/** API base URL. Defaults to BOAT_BASE_URL or the public endpoint. */
 	basePath?: string;
 	/**
-	 * Auto-archive TTL for created sandboxes. `null` disables Boat's auto-stop and
-	 * lets Ploy's idle sweeper govern the lifecycle. Defaults to BOAT_TTL_SECONDS
-	 * or null.
+	 * Auto-archive TTL for created and resumed sandboxes. Boat counts it from the
+	 * create/resume, not from activity, so it is a backstop for sandboxes Ploy
+	 * lost track of; the idle sweeper governs normal suspends. Defaults to
+	 * BOAT_TTL_SECONDS (0 disables), else 24 hours.
 	 */
 	ttlSeconds?: number | null;
+	/** Boat organization (wallet) sandboxes are created in. Defaults to BOAT_ORG. */
+	org?: string;
+	/**
+	 * Expected snapshot id of BOAT_TEMPLATE. When set, launches are refused if the
+	 * named template no longer points at it. Defaults to BOAT_TEMPLATE_SNAPSHOT_ID.
+	 */
+	templateSnapshotId?: string;
 	/** Machine size for new sandboxes. Defaults to BOAT_MACHINE_TYPE or Boat's default. */
 	machineType?: CreateSandboxRequestTypeEnum;
 	/**
@@ -88,35 +111,29 @@ export interface BoatRuntimeOptions {
 	template?: string;
 	/** How long to wait for a sandbox to become ready after create/resume. */
 	readyTimeoutMs?: number;
+	/** Preconfigured client (tests); defaults to one built from the options. */
+	api?: BoatApi;
 }
 
 /**
- * Build the shell command sent to Boat: apply per-command env inline (Boat has no
- * per-command env param) and cd into the working directory. Boat's command `cwd`
- * param only accepts paths relative to the work directory and rejects absolute
- * ones (e.g. "/tmp"), so cwd is handled with `cd` — which accepts both — instead.
+ * Build the shell command sent to Boat. Boat records command text, so
+ * per-command env never goes into it: it is written to a private file that the
+ * command sources and deletes first (see BoatRuntime.prepare). Boat's command
+ * `cwd` param only accepts paths relative to the work directory, so cwd is
+ * handled with `cd`, which accepts absolute paths too.
  */
 function buildShellCommand(
 	command: string,
-	options?: Pick<RuntimeExecOptions, "cwd" | "env">,
+	cwd: string | undefined,
+	envFile?: string,
 ): string {
 	let cmd = command;
-	const entries = options?.env ? Object.entries(options.env) : [];
-	for (const [key] of entries) {
-		// Keys are interpolated into the shell command unquoted.
-		if (!ENV_KEY.test(key)) {
-			throw new Error(`Invalid environment variable name: ${key}`);
-		}
-	}
-	if (entries.length > 0) {
-		const exports = entries
-			.map(([key, value]) => `${key}=${shellQuote(value)}`)
-			.join(" ");
-		cmd = `env ${exports} sh -c ${shellQuote(cmd)}`;
-	}
-	const cwd = options?.cwd;
 	if (cwd && cwd !== ".") {
 		cmd = `cd ${shellQuote(cwd)} && ${cmd}`;
+	}
+	if (envFile) {
+		const file = shellQuote(envFile);
+		cmd = `set -a; . ${file}; set +a; rm -f ${file}; ${cmd}`;
 	}
 	return cmd;
 }
@@ -137,7 +154,7 @@ class BoatExecStream implements RuntimeExecStream {
 	constructor(
 		private readonly api: BoatApi,
 		private readonly sandboxId: string,
-		private readonly command: string,
+		private readonly command: () => Promise<string>,
 		private readonly timeoutSeconds: number,
 	) {}
 
@@ -165,11 +182,18 @@ class BoatExecStream implements RuntimeExecStream {
 
 	private async start(): Promise<void> {
 		try {
+			const command = await this.command();
 			for await (const frame of streamCommand(
 				this.api,
 				this.sandboxId,
-				this.command,
-				{ timeoutSeconds: this.timeoutSeconds, signal: this.abort.signal },
+				command,
+				{
+					timeoutSeconds: this.timeoutSeconds,
+					signal: AbortSignal.any([
+						this.abort.signal,
+						commandDeadline(this.timeoutSeconds),
+					]),
+				},
 			)) {
 				if (this.finished) {
 					return;
@@ -236,15 +260,66 @@ export function isPrivateUrl(url: string): boolean {
 /**
  * A synchronous Boat command only responds once it finishes, and a streamed one
  * can go quiet for minutes; undici's default 300s header/body timeouts would
- * abort both well before the 10-minute command cap. Boat enforces the cap
- * server-side, so the client waits indefinitely.
+ * abort both well before the 10-minute command cap, which Boat enforces
+ * server-side. Command requests therefore wait indefinitely, while every other
+ * (control) call gets a 30s deadline.
  */
-const boatDispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
-const boatFetch = ((input: string, init?: RequestInit) =>
-	undiciFetch(input, {
+const commandDispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+const COMMAND_PATH = /\/sandboxes\/[^/]+\/commands(\?|$)/;
+const boatFetch = ((input: string, init?: RequestInit) => {
+	const isCommand =
+		COMMAND_PATH.test(new URL(input).pathname) && init?.method === "POST";
+	const signals = [
+		init?.signal ?? undefined,
+		isCommand ? undefined : AbortSignal.timeout(CONTROL_TIMEOUT_MS),
+	].filter((signal): signal is AbortSignal => signal !== undefined);
+	return undiciFetch(input, {
 		...(init as Parameters<typeof undiciFetch>[1]),
-		dispatcher: boatDispatcher,
-	})) as unknown as typeof fetch;
+		signal: signals.length > 0 ? AbortSignal.any(signals) : undefined,
+		...(isCommand ? { dispatcher: commandDispatcher } : {}),
+	});
+}) as unknown as typeof fetch;
+
+/** Short description of a Boat API error: HTTP status and Boat's error code. */
+export async function describeBoatError(error: unknown): Promise<string> {
+	if (!(error instanceof ResponseError)) {
+		return error instanceof Error ? error.message : String(error);
+	}
+	let code = "";
+	try {
+		const body = (await error.response.clone().json()) as { code?: string };
+		code = body.code ?? "";
+	} catch {
+		// Non-JSON error body; the status alone is still useful.
+	}
+	return `HTTP ${String(error.response.status)}${code ? ` ${code}` : ""}`;
+}
+
+/**
+ * Boat rejects launch env with more than 100 variables, over 64 KB, invalid
+ * names or names it reserves; fail with a clear message before the call.
+ */
+export function validateBoatEnv(env: Record<string, string>): void {
+	const entries = Object.entries(env);
+	if (entries.length > MAX_ENV_VARS) {
+		throw new Error(
+			`Boat accepts at most ${String(MAX_ENV_VARS)} environment variables`,
+		);
+	}
+	let bytes = 0;
+	for (const [key, value] of entries) {
+		if (!ENV_KEY.test(key) || key.length > 128) {
+			throw new Error(`Invalid environment variable name: ${key}`);
+		}
+		if (RESERVED_ENV.test(key)) {
+			throw new Error(`Environment variable name is reserved by Boat: ${key}`);
+		}
+		bytes += Buffer.byteLength(key) + Buffer.byteLength(value);
+	}
+	if (bytes > MAX_ENV_BYTES) {
+		throw new Error("Boat accepts at most 64 KB of environment variables");
+	}
+}
 
 /** Boat API client from explicit options or the BOAT_* environment. */
 export function createBoatApi(
@@ -316,21 +391,30 @@ export class BoatRuntime implements SandboxRuntime {
 	// Boat runs commands as a non-root user, so /var/run isn't writable; keep
 	// process bookkeeping under a user-writable tmp dir that isn't snapshotted.
 	readonly procDir = "/tmp/ploy-proc";
+	// Under the user's home (Boat's files API is limited to it), in a 0700 dir.
+	readonly secretEnvFile = `${HOME_DIR}/${PRIVATE_DIR}/secret.env`;
+	private readonly privateDirs = new Set<string>();
 	private readonly api: BoatApi;
 	private readonly logger: SandboxLogger;
 	private readonly ttlSeconds: number | null;
 	private readonly machineType?: CreateSandboxRequestTypeEnum;
 	private readonly template?: string;
+	private readonly templateSnapshotId?: string;
+	private readonly org?: string;
 	private readonly readyTimeoutMs: number;
 
 	constructor(options: BoatRuntimeOptions = {}) {
 		this.logger = options.logger ?? defaultLogger;
-		this.api = createBoatApi(options);
+		this.api = options.api ?? createBoatApi(options);
+		const ttlFromEnv = process.env.BOAT_TTL_SECONDS
+			? Number(process.env.BOAT_TTL_SECONDS)
+			: DEFAULT_TTL_SECONDS;
 		this.ttlSeconds =
-			options.ttlSeconds ??
-			(process.env.BOAT_TTL_SECONDS
-				? Number(process.env.BOAT_TTL_SECONDS)
-				: null);
+			options.ttlSeconds !== undefined
+				? options.ttlSeconds
+				: ttlFromEnv > 0
+					? ttlFromEnv
+					: null;
 		this.machineType =
 			options.machineType ??
 			((process.env.BOAT_MACHINE_TYPE || undefined) as
@@ -338,6 +422,10 @@ export class BoatRuntime implements SandboxRuntime {
 				| undefined);
 		this.template =
 			options.template ?? (process.env.BOAT_TEMPLATE || undefined);
+		this.templateSnapshotId =
+			options.templateSnapshotId ??
+			(process.env.BOAT_TEMPLATE_SNAPSHOT_ID || undefined);
+		this.org = options.org ?? (process.env.BOAT_ORG || undefined);
 		this.readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
 	}
 
@@ -354,6 +442,7 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
+		validateBoatEnv(spec.env);
 		const prev = spec.previousHandle;
 		if (prev) {
 			const state = await this.boatState(prev);
@@ -363,14 +452,20 @@ export class BoatRuntime implements SandboxRuntime {
 			if (state === "archiving" || state === "archived") {
 				// Resuming mid-archive cancels the stop and keeps the old machine with
 				// its original env, so let the archive finish first. Resuming from
-				// archived re-injects env, refreshing short-lived values (AI token).
+				// archived re-injects env.
 				if (state === "archiving") {
 					await this.waitFor(prev, new Set(["archived"]));
 				}
-				await this.api.resume({
-					sandboxId: prev,
-					resumeRequest: { env: spec.env, noEnv: true },
-				});
+				await this.call("resume", () =>
+					this.api.resume({
+						sandboxId: prev,
+						resumeRequest: {
+							env: spec.env,
+							noEnv: true,
+							ttlSeconds: this.ttlSeconds,
+						},
+					}),
+				);
 				await this.waitFor(prev, RUNNING_STATES);
 				return prev;
 			}
@@ -380,18 +475,45 @@ export class BoatRuntime implements SandboxRuntime {
 				await this.waitFor(prev, RUNNING_STATES);
 				return prev;
 			}
+			if (state !== "missing") {
+				// An errored sandbox still holds its disk; don't leave it behind.
+				await this.destroy(prev);
+			}
 		}
-		const created = await this.api.create({
-			createSandboxRequest: {
-				ttlSeconds: this.ttlSeconds,
-				env: spec.env,
-				noEnv: true,
-				type: this.machineType,
-				from: this.template,
-			},
-		});
+		await this.verifyTemplate();
+		const created = await this.call("create", () =>
+			this.api.create({
+				org: this.org,
+				createSandboxRequest: {
+					ttlSeconds: this.ttlSeconds,
+					env: spec.env,
+					noEnv: true,
+					type: this.machineType,
+					from: this.template,
+				},
+			}),
+		);
 		const sandboxId = created.sandbox.id;
-		await this.waitFor(sandboxId, RUNNING_STATES);
+		try {
+			await this.waitFor(sandboxId, RUNNING_STATES);
+		} catch (error) {
+			// Don't strand a machine that already holds this launch's env.
+			await this.destroy(sandboxId).catch(() => undefined);
+			throw error;
+		}
+		// Mark it as Ploy's so the retention sweeper can find orphans. Optional:
+		// a key without sandbox.update just skips this.
+		await this.api
+			.update({
+				sandboxId,
+				updateSandboxRequest: { name: `${SANDBOX_NAME_PREFIX}${spec.id}` },
+			})
+			.catch(async (error: unknown) => {
+				this.logger.warn("Could not name Boat sandbox", {
+					sandboxId,
+					error: await describeBoatError(error),
+				});
+			});
 		this.logger.info("Boat sandbox launched", {
 			sandboxId,
 			id: spec.id,
@@ -447,6 +569,7 @@ export class BoatRuntime implements SandboxRuntime {
 			stdout: res.stdout,
 			stderr: res.stderr,
 			exitCode: res.timedOut ? 124 : (res.exitCode ?? (res.success ? 0 : 1)),
+			truncated: Boolean(res.stdoutTruncated || res.stderrTruncated),
 		};
 	}
 
@@ -459,11 +582,12 @@ export class BoatRuntime implements SandboxRuntime {
 	): Promise<RuntimeExecResult> {
 		let stdout = "";
 		let stderr = "";
+		const timeoutSeconds = commandTimeoutSeconds(options.timeoutMs);
 		for await (const frame of streamCommand(
 			this.api,
 			handle,
-			buildShellCommand(command, options),
-			{ timeoutSeconds: commandTimeoutSeconds(options.timeoutMs) },
+			await this.prepare(handle, command, options),
+			{ timeoutSeconds, signal: commandDeadline(timeoutSeconds) },
 		)) {
 			if (frame.type === "stdout" && frame.data) {
 				stdout += frame.data;
@@ -496,7 +620,7 @@ export class BoatRuntime implements SandboxRuntime {
 		return new BoatExecStream(
 			this.api,
 			handle,
-			buildShellCommand(command, options),
+			() => this.prepare(handle, command, options),
 			commandTimeoutSeconds(options?.timeoutMs),
 		);
 	}
@@ -506,13 +630,17 @@ export class BoatRuntime implements SandboxRuntime {
 		command: string,
 		options?: Pick<RuntimeExecOptions, "cwd" | "env">,
 	): Promise<void> {
-		await this.api.command({
-			sandboxId: handle,
-			commandRequest: {
-				command: buildShellCommand(command, options),
-				detached: true,
-			},
-		});
+		const prepared = await this.prepare(handle, command, options);
+		// A detached start returns immediately; bound it like a control call.
+		await this.call("command", () =>
+			this.api.command(
+				{
+					sandboxId: handle,
+					commandRequest: { command: prepared, detached: true },
+				},
+				{ signal: AbortSignal.timeout(CONTROL_TIMEOUT_MS) },
+			),
+		);
 	}
 
 	async writeFile(
@@ -524,6 +652,9 @@ export class BoatRuntime implements SandboxRuntime {
 		// Use it for those; anything else (e.g. process bookkeeping under /tmp) is
 		// written via a shell command, base64-encoding the content so arbitrary
 		// bytes and quoting survive.
+		if (path.startsWith(`${HOME_DIR}/${PRIVATE_DIR}/`)) {
+			await this.ensurePrivateDir(handle);
+		}
 		if (!path.startsWith("/") || path.startsWith(`${HOME_DIR}/`)) {
 			await this.api.writeFile({
 				sandboxId: handle,
@@ -565,16 +696,188 @@ export class BoatRuntime implements SandboxRuntime {
 		}
 		// Permanent deletion: the machine, its snapshots and content are erased in
 		// the background. Unlike stop(), nothing is retained for a later resume.
+		let operationId: string;
 		try {
-			await this.api.deleteSandbox({
+			const accepted = await this.api.deleteSandbox({
 				sandboxId: handle,
 				xAsciiConfirmDelete: handle,
 			});
+			operationId = accepted.operation.id;
 		} catch (error) {
-			if (!isNotFound(error)) {
-				throw error;
+			if (isNotFound(error)) {
+				return;
+			}
+			throw new Error(`boat delete failed: ${await describeBoatError(error)}`);
+		}
+		this.privateDirs.delete(handle);
+		// Follow the erase briefly so failures show up in logs. Data can legitimately
+		// outlive this (e.g. waiting for upload links to expire), so don't block on it.
+		const deadline = Date.now() + DELETE_SETTLE_TIMEOUT_MS;
+		for (;;) {
+			const { operation } = await this.api
+				.getDeletionOperation({ operationId })
+				.catch(() => ({ operation: undefined }));
+			if (!operation || operation.status === "completed") {
+				return;
+			}
+			if (Date.now() > deadline) {
+				this.logger.info("Boat sandbox deletion still in progress", {
+					sandboxId: handle,
+					status: operation.status,
+					stage: operation.stage,
+				});
+				return;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 2000));
+		}
+	}
+
+	/**
+	 * Read a file through Boat's files API (paths under the user's home only);
+	 * returns undefined for other paths so the caller falls back to `cat`.
+	 */
+	async readFile(handle: string, path: string): Promise<string | undefined> {
+		if (path.startsWith("/") && !path.startsWith(`${HOME_DIR}/`)) {
+			return undefined;
+		}
+		const res = await this.call("readFile", () =>
+			this.api.readFile({ sandboxId: handle, path, encoding: "base64" }),
+		);
+		return Buffer.from(res.content, "base64").toString("utf8");
+	}
+
+	/**
+	 * Verify startup configuration: HTTPS endpoints (credentials travel over
+	 * them), the key's scope, and the template pin. Throws on a misconfiguration
+	 * that must not run; warns on an unrestricted key unless
+	 * BOAT_REQUIRE_SCOPED_KEY=true.
+	 */
+	async checkConfiguration(aiUrl: string | undefined): Promise<void> {
+		const basePath = process.env.BOAT_BASE_URL || DEFAULT_BASE_PATH;
+		if (!basePath.startsWith("https://")) {
+			throw new Error("BOAT_BASE_URL must use https://");
+		}
+		if (!aiUrl) {
+			this.logger.warn(
+				"SANDBOX_AI_URL is not set; sandboxes of projects with `ai: true` get no AI gateway access",
+			);
+		} else if (!aiUrl.startsWith("https://") || isPrivateUrl(aiUrl)) {
+			throw new Error(
+				"SANDBOX_AI_URL must be a public https:// URL for the boat provider (Boat machines can't reach internal hosts)",
+			);
+		}
+		const keys = await this.call("apiKeys", () => this.api.apiKeys());
+		// Only an unrestricted (admin/legacy) key can list the account's keys.
+		if (keys.apiKeys.length > 0) {
+			if (process.env.BOAT_REQUIRE_SCOPED_KEY === "true") {
+				throw new Error(
+					"BOAT_API_KEY is an unrestricted key; use a scoped key (BOAT_REQUIRE_SCOPED_KEY=true)",
+				);
+			}
+			this.logger.warn(
+				"BOAT_API_KEY is an unrestricted Boat key; use a scoped, expiring key with only the sandbox actions Ploy needs",
+			);
+		}
+		await this.verifyTemplate();
+	}
+
+	/** Refuse to launch from a template that no longer matches its pin. */
+	private async verifyTemplate(): Promise<void> {
+		if (!this.template || !this.templateSnapshotId) {
+			return;
+		}
+		const template = this.template;
+		const { snapshot } = await this.call("getNamedSnapshot", () =>
+			this.api.getNamedSnapshot({ name: template }),
+		);
+		if (snapshot.snapshotId !== this.templateSnapshotId) {
+			throw new Error(
+				`Boat template ${template} changed (snapshot ${snapshot.snapshotId ?? "none"}, expected ${this.templateSnapshotId}); refusing to launch`,
+			);
+		}
+	}
+
+	/** Boat sandboxes this control plane created, with their record ids. */
+	async listPloySandboxes(): Promise<
+		{ sandboxId: string; recordId: string; createdAt: Date }[]
+	> {
+		const found: { sandboxId: string; recordId: string; createdAt: Date }[] =
+			[];
+		let cursor: string | null | undefined;
+		do {
+			const page = await this.call("sandboxes", () =>
+				this.api.sandboxes({ org: this.org, limit: 100, cursor }),
+			);
+			for (const sandbox of page.sandboxes) {
+				if (sandbox.name.startsWith(SANDBOX_NAME_PREFIX)) {
+					found.push({
+						sandboxId: sandbox.id,
+						recordId: sandbox.name.slice(SANDBOX_NAME_PREFIX.length),
+						createdAt: sandbox.createdAt ?? new Date(),
+					});
+				}
+			}
+			cursor = page.pageInfo?.nextCursor;
+		} while (cursor);
+		return found;
+	}
+
+	/** Run a Boat API call, turning failures into errors with status and code. */
+	private async call<T>(operation: string, fn: () => Promise<T>): Promise<T> {
+		try {
+			return await fn();
+		} catch (error) {
+			throw new Error(
+				`boat ${operation} failed: ${await describeBoatError(error)}`,
+			);
+		}
+	}
+
+	/**
+	 * Compose the command for Boat. Per-command env goes into a private env file
+	 * (written through the files API, never the command text) that the command
+	 * sources and removes before running.
+	 */
+	private async prepare(
+		handle: string,
+		command: string,
+		options?: Pick<RuntimeExecOptions, "cwd" | "env">,
+	): Promise<string> {
+		const entries = Object.entries(options?.env ?? {});
+		if (entries.length === 0) {
+			return buildShellCommand(command, options?.cwd);
+		}
+		for (const [key] of entries) {
+			if (!ENV_KEY.test(key)) {
+				throw new Error(`Invalid environment variable name: ${key}`);
 			}
 		}
+		await this.ensurePrivateDir(handle);
+		const file = `${HOME_DIR}/${PRIVATE_DIR}/env/${randomUUID()}.env`;
+		await this.api.writeFile({
+			sandboxId: handle,
+			fileWriteRequest: {
+				path: file,
+				content: `${entries.map(([key, value]) => `${key}=${shellQuote(value)}`).join("\n")}\n`,
+				encoding: "utf8",
+			},
+		});
+		return buildShellCommand(command, options?.cwd, file);
+	}
+
+	/** Create the 0700 dir that holds env files, once per sandbox. */
+	private async ensurePrivateDir(handle: string): Promise<void> {
+		if (this.privateDirs.has(handle)) {
+			return;
+		}
+		const res = await this.command(
+			handle,
+			`mkdir -p ${PRIVATE_DIR}/env && chmod 700 ${PRIVATE_DIR} ${PRIVATE_DIR}/env`,
+		);
+		if (!res.success) {
+			throw new Error(`boat: could not create ${PRIVATE_DIR}: ${res.stderr}`);
+		}
+		this.privateDirs.add(handle);
 	}
 
 	private async command(
@@ -582,18 +885,30 @@ export class BoatRuntime implements SandboxRuntime {
 		command: string,
 		options?: RuntimeExecOptions,
 	): Promise<CommandResponse> {
-		const res = await this.api.command({
-			sandboxId: handle,
-			commandRequest: {
-				command: buildShellCommand(command, options),
-				timeoutSeconds: commandTimeoutSeconds(options?.timeoutMs),
-			},
-		});
+		const prepared = await this.prepare(handle, command, options);
+		const timeoutSeconds = commandTimeoutSeconds(options?.timeoutMs);
+		const res = await this.call("command", () =>
+			this.api.command(
+				{
+					sandboxId: handle,
+					commandRequest: { command: prepared, timeoutSeconds },
+				},
+				{ signal: commandDeadline(timeoutSeconds) },
+			),
+		);
 		if (!("stdout" in res)) {
 			throw new Error("boat command returned a detached response");
 		}
 		return res;
 	}
+}
+
+/**
+ * Deadline for a command request: Boat's own command timeout plus slack, so a
+ * stalled API can't hang the caller (and keep the sandbox "in flight") forever.
+ */
+function commandDeadline(timeoutSeconds: number): AbortSignal {
+	return AbortSignal.timeout(timeoutSeconds * 1000 + COMMAND_GRACE_MS);
 }
 
 /** Clamp a millisecond timeout to Boat's command window (default: the max). */

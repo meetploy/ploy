@@ -154,6 +154,17 @@ await sandbox.gitCheckout("https://github.com/owner/repo", {
 });
 ```
 
+For a private repository, pass an access token. It authenticates this clone
+only: it is sent as an HTTP header, never written to disk or to the repository's
+git config, and never part of the command. Don't put credentials in the URL;
+such URLs are rejected because git would store them.
+
+```typescript
+await sandbox.gitCheckout("https://github.com/owner/private-repo", {
+	token: env.vars.GITHUB_TOKEN,
+});
+```
+
 ### setEnvVars(vars) — Set Environment Variables
 
 Sets environment variables that apply to subsequent commands in the sandbox.
@@ -164,7 +175,7 @@ await sandbox.setEnvVars({ NODE_ENV: "production" });
 
 ### destroy() — Tear Down the Sandbox
 
-Destroys the sandbox and its contents.
+Destroys the sandbox and permanently deletes its contents.
 
 ```typescript
 await sandbox.destroy();
@@ -281,7 +292,9 @@ await sandbox.killProcess(id);
 
 A session is a persistent execution context within a sandbox: its working
 directory and environment variables carry across commands and file operations.
-Create one with `createSession()`.
+Create one with `createSession()`. Sessions are kept in memory by the sandbox
+service, so a session id stops working if the service restarts; commands using
+it then fail instead of silently running in the default context.
 
 ```typescript
 const session = await sandbox.createSession({
@@ -330,12 +343,12 @@ sandbox:
 With `ai: true`, every sandbox launched for the project gets these environment
 variables set inside the container:
 
-| Variable                                                        | Purpose                                                                            |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `PLOY_AI_URL`                                                   | Base URL of the Ploy AI gateway.                                                   |
-| `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL`                        | The gateway's `/v1` endpoint, so the Anthropic and OpenAI SDKs route through Ploy. |
-| `PLOY_AI_TOKEN`                                                 | Short-lived token authorizing requests to the gateway.                             |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `OPENAI_API_KEY` | The same token under the names each SDK / agent expects.                           |
+| Variable                                                        | Purpose                                                                                                                  |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `PLOY_AI_URL`                                                   | Base URL of the Ploy AI gateway.                                                                                         |
+| `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL`                        | The gateway's `/v1` endpoint, so the Anthropic and OpenAI SDKs route through Ploy.                                       |
+| `PLOY_AI_TOKEN`                                                 | Token authorizing requests to the gateway. It is valid for one hour and is renewed automatically while the sandbox runs. |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `OPENAI_API_KEY` | The same token under the names each SDK / agent expects.                                                                 |
 
 Because the agent and the SDKs read these standard variables, an
 Anthropic- or OpenAI-compatible tool works out of the box — a bare model name is

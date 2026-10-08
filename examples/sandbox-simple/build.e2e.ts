@@ -50,9 +50,23 @@ describe.runIf(enabled)(`sandbox-simple build (${provider})`, () => {
 	}, 180000);
 
 	afterAll(async () => {
+		// Destroy through the worker, and directly through the control plane in
+		// case setup or the handler failed, so no provider machine is left behind.
 		await fetch(url("/destroy"), { method: "POST" }).catch(() => undefined);
+		await fetch(`http://127.0.0.1:4006/v1/sandboxes/${sandboxId}/destroy`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				scope: {
+					organizationId: ctx.testConfig.organizationId,
+					projectId: ctx.testConfig.projectId,
+					bindingName: "SANDBOX",
+					externalId: sandboxId,
+				},
+			}),
+		}).catch(() => undefined);
 		await teardownE2EServices(ctx);
-	}, 60000);
+	}, 120000);
 
 	test("execs a command", async () => {
 		const res = await fetch(url("/exec"));

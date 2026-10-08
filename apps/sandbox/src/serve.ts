@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
+import { db, SandboxStatus } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	createSandboxRoutes,
@@ -8,9 +9,10 @@ import {
 	startSandboxIdleSweeper,
 } from "@meetploy/sandbox-core";
 
-import { isPrivateUrl } from "./boat-runtime.js";
-import { manager, provider } from "./manager.js";
+import { BoatRuntime } from "./boat-runtime.js";
+import { manager, provider, refreshAiTokens, runtime } from "./manager.js";
 import { ensureEgressProxy, isolationEnabled } from "./network.js";
+import { sweepRetention } from "./retention.js";
 
 const app = new Hono();
 
@@ -52,12 +54,33 @@ if (provider === "docker") {
 	});
 }
 
-if (provider === "boat") {
-	const aiUrl = process.env.SANDBOX_AI_URL;
-	if (!aiUrl || isPrivateUrl(aiUrl)) {
+if (runtime instanceof BoatRuntime) {
+	try {
+		await runtime.checkConfiguration(process.env.SANDBOX_AI_URL);
+	} catch (error) {
+		logger.error("Sandbox service misconfigured for the boat provider", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		process.exit(1);
+	}
+}
+
+// Sandboxes created by the Docker provider can't be managed by Boat: their
+// container and volume (with the customer's files) stay on the old Docker host.
+if (runtime instanceof BoatRuntime) {
+	const leftovers = (
+		await db.query.sandbox.findMany({
+			where: {
+				status: { ne: SandboxStatus.DESTROYED },
+				containerId: { isNotNull: true },
+			},
+			columns: { containerId: true },
+		})
+	).filter((row) => !row.containerId?.startsWith("bx_"));
+	if (leftovers.length > 0) {
 		logger.warn(
-			"SANDBOX_AI_URL must be a public URL for the boat provider; sandboxes of projects with `ai: true` cannot reach the AI gateway",
-			{ aiUrl },
+			"Sandboxes from a previous Docker provider still exist; destroy them on the old Docker host (they are re-created on Boat on next use, but their containers and volumes are not removed)",
+			{ count: leftovers.length },
 		);
 	}
 }
@@ -80,14 +103,54 @@ if (!stopIdleSweeper) {
 	logger.warn("Sandbox idle sweeper disabled (SANDBOX_SWEEP_INTERVAL_S=0)");
 }
 
+/** Run a background task every `intervalMs`, never overlapping itself. */
+function every(name: string, intervalMs: number, task: () => Promise<number>) {
+	let running = false;
+	const timer = setInterval(() => {
+		if (running) {
+			return;
+		}
+		running = true;
+		task()
+			.then((count) => {
+				if (count > 0) {
+					logger.info(`Sandbox ${name}`, { count });
+				}
+			})
+			.catch((error: unknown) => {
+				logger.error(`Sandbox ${name} failed`, {
+					error: error instanceof Error ? error.message : String(error),
+				});
+			})
+			.finally(() => {
+				running = false;
+			});
+	}, intervalMs);
+	timer.unref();
+	return () => clearInterval(timer);
+}
+
+const stopTasks =
+	sweepIntervalS > 0
+		? [
+				every("AI token refresh", 5 * 60_000, refreshAiTokens),
+				every("retention sweep", 60 * 60_000, () => sweepRetention()),
+			]
+		: [];
+
 const server = serve({
 	port,
+	// HOST lets tests bind to loopback only; default is all interfaces.
+	hostname: process.env.HOST || undefined,
 	fetch: app.fetch,
 });
 
 function gracefulShutdown(signal: string) {
 	logger.info(`${signal} received, starting graceful shutdown`);
 	stopIdleSweeper?.();
+	for (const stop of stopTasks) {
+		stop();
+	}
 	server.close();
 	logger.info("Graceful shutdown complete");
 	process.exit(0);

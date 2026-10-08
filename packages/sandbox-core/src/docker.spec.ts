@@ -8,6 +8,7 @@ import {
 	shellQuote,
 	TIMEOUT_FALLBACK,
 } from "./docker.js";
+import { redactCredentials } from "./log.js";
 
 describe("shellQuote", () => {
 	test("wraps plain values in single quotes", () => {
@@ -76,5 +77,15 @@ describe("containerShell", () => {
 		]);
 		expect(result.status).toBe(3);
 		expect(result.stdout.toString()).toBe("out\n");
+	});
+});
+
+describe("redactCredentials", () => {
+	test("masks userinfo in URLs", () => {
+		expect(
+			redactCredentials(
+				"fatal: could not read from https://x-access-token:ghs_abc@github.com/o/r.git",
+			),
+		).toBe("fatal: could not read from https://***@github.com/o/r.git");
 	});
 });

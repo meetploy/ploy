@@ -9,7 +9,9 @@
  *
  * (or `node dist/boat-template.js [name]` inside the sandbox service image).
  *
- * The name defaults to BOAT_TEMPLATE, then "ploy-sandbox".
+ * The name defaults to BOAT_TEMPLATE, then "ploy-sandbox". It prints the new
+ * snapshot id: set BOAT_TEMPLATE_SNAPSHOT_ID to it so the sandbox service
+ * refuses to launch from a template that changed afterwards.
  */
 import { logger } from "@meetploy/logger";
 import { shellQuote } from "@meetploy/sandbox-core";
@@ -17,19 +19,21 @@ import { shellQuote } from "@meetploy/sandbox-core";
 import { createBoatApi, waitForBoatState } from "./boat-runtime.js";
 
 /**
- * Tooling baked into the template on top of Boat's stock machine. Claude Code,
- * Codex and OpenCode ship with Boat; pinned versions are installed only if
- * missing. Empryo is pinned, and its installer is checked against a pinned
- * SHA-256 (keep in sync with infra/sandbox/default.dockerfile); it installs into
- * ~/.empryo, so it is linked onto the default PATH for non-login shells.
+ * Tooling baked into the template on top of Boat's stock machine. The agents
+ * are installed at pinned versions (shadowing Boat's preinstalled copies) so
+ * the template doesn't change with Boat's image. Install scripts are skipped
+ * where the package works without them; Claude Code and OpenCode need theirs
+ * to fetch their native binaries. Empryo is pinned, and its installer is
+ * checked against a pinned SHA-256 (keep in sync with
+ * infra/sandbox/default.dockerfile); it installs into ~/.empryo, so it is
+ * linked onto the default PATH for non-login shells.
  */
 const EMPRYO_VERSION = "3.9.3-beta";
 const EMPRYO_INSTALLER_SHA256 =
 	"4afa6893a739fc4794dcfb533adeea7b2dc466bb42040bca01779f70c584cb83";
 const SETUP_SCRIPT = `set -euo pipefail
-command -v claude >/dev/null || npm install -g @anthropic-ai/claude-code@2.1.291
-command -v codex >/dev/null || npm install -g @openai/codex@0.160.1
-command -v opencode >/dev/null || npm install -g opencode-ai@1.18.34
+npm install -g --ignore-scripts @openai/codex@0.161.0
+npm install -g @anthropic-ai/claude-code@2.1.293 opencode-ai@1.18.35
 curl -fsSL https://empryo.com/install.sh -o /tmp/empryo-install.sh
 echo "${EMPRYO_INSTALLER_SHA256}  /tmp/empryo-install.sh" | sha256sum -c -
 EMPRYO_VERSION=${EMPRYO_VERSION} EMPRYO_QUIET=1 EMPRYO_PLAIN=1 bash /tmp/empryo-install.sh
@@ -74,6 +78,12 @@ async function main(): Promise<void> {
 			versions: setup.stdout.trim().split("\n").slice(-4),
 		});
 
+		const { sandbox } = await api.get({ sandboxId });
+		if (sandbox.holdsCreatorLogins !== false) {
+			throw new Error(
+				"Template sandbox holds account logins; refusing to save it as a template",
+			);
+		}
 		await api.saveNamedSnapshot({
 			namedSnapshotSaveRequest: { sandboxId, name },
 		});
@@ -83,8 +93,12 @@ async function main(): Promise<void> {
 			if (snapshot.status === "ready") {
 				logger.info("Boat template saved", {
 					name,
+					snapshotId: snapshot.snapshotId,
 					sizeBytes: snapshot.sizeBytes,
 				});
+				process.stdout.write(
+					`BOAT_TEMPLATE_SNAPSHOT_ID=${snapshot.snapshotId ?? ""}\n`,
+				);
 				break;
 			}
 			if (snapshot.status === "failed" || Date.now() > deadline) {
