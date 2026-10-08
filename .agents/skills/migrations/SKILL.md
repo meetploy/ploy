@@ -38,7 +38,7 @@ not evidence that a migration ran outside the normal workflow.
 ## Editing generated migrations
 
 - Do not write a migration by hand from scratch. Generate it first with `pnpm migrations --name <name>`.
-- Adapt the SQL only when the generated statement cannot run or would lock a large table: a `USING` cast Drizzle cannot infer, a backfill before a `NOT NULL` constraint, or a non-blocking index build. Treat high-volume tables such as `request_log`, `build_log`, and `github_webhook` as large when reviewing locking behavior.
+- The operational exception is avoiding locks on huge tables, especially when creating indexes. Treat all history tables as large when reviewing locking behavior.
 - If that requires adaptation, edit only the generated `migration.sql`.
 - Never manually edit any `snapshot.json`.
 - If the TypeScript schema is wrong, fix `packages/db/src/schema.ts` and regenerate instead of patching snapshots.
