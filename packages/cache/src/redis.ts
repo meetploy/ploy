@@ -190,6 +190,7 @@ export interface QueuedLiveLogEntry {
 	metadata?: Record<string, unknown> | null;
 	timestamp: string;
 	traceId?: string;
+	price?: string | null;
 }
 
 export interface StreamLiveLogEntry extends QueuedLiveLogEntry {
