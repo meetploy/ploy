@@ -148,75 +148,78 @@ export default {
 					}
 				: null;
 
-			// Send logs to internal API
-			try {
-				// Add exceptions as error-level logs with full stack traces
-				const logs = [
-					...(event.logs ?? []),
-					...(event.exceptions?.map((exception) => ({
-						level: "error",
-						message: exception.stack
-							? [exception.name, exception.message, exception.stack]
-							: [exception.name, exception.message],
-						timestamp: exception.timestamp,
-					})) ?? []),
-				];
+			// Add exceptions as error-level logs with full stack traces
+			const logs = [
+				...(event.logs ?? []),
+				...(event.exceptions?.map((exception) => ({
+					level: "error",
+					message: exception.stack
+						? [exception.name, exception.message, exception.stack]
+						: [exception.name, exception.message],
+					timestamp: exception.timestamp,
+				})) ?? []),
+			];
 
-				// Generate IDs and timestamps at the source (before HTTP latency)
-				// to ensure accurate timing regardless of network delays
-				const now = new Date().toISOString();
-				const logsWithIds = logs.map((log) => {
-					const extractedMetadata = extractInternalLogMetadata(log.message);
-					const metadata: Record<string, unknown> = {
-						source: WORKER_LOG_SOURCE,
-					};
-					if (extractedMetadata.workflowStep) {
-						metadata.workflowStep = extractedMetadata.workflowStep;
-					}
-					return {
-						...log,
-						id: id(),
-						createdAt: now,
-						message: extractedMetadata.message,
-						metadata,
-					};
-				});
+			// Most requests log nothing, and the ingest would only resolve the host
+			// to throw the result away.
+			if (logs.length > 0) {
+				try {
+					// Generate IDs and timestamps at the source (before HTTP latency)
+					// to ensure accurate timing regardless of network delays
+					const now = new Date().toISOString();
+					const logsWithIds = logs.map((log) => {
+						const extractedMetadata = extractInternalLogMetadata(log.message);
+						const metadata: Record<string, unknown> = {
+							source: WORKER_LOG_SOURCE,
+						};
+						if (extractedMetadata.workflowStep) {
+							metadata.workflowStep = extractedMetadata.workflowStep;
+						}
+						return {
+							...log,
+							id: id(),
+							createdAt: now,
+							message: extractedMetadata.message,
+							metadata,
+						};
+					});
 
-				// Create a plain object copy to avoid serialization issues
-				// Parse and stringify to ensure all nested objects are serializable
-				const eventWithExceptions = JSON.parse(
-					JSON.stringify({
-						logs: logsWithIds,
-						eventTimestamp: event.eventTimestamp,
-						event: event.event,
-						outcome: event.outcome,
-						scriptName: event.scriptName,
-						wallTime: event.wallTime,
-						cpuTime: event.cpuTime,
-						truncated: event.truncated,
-						executionModel: event.executionModel,
-					}),
-				) as TraceEvent;
+					// Create a plain object copy to avoid serialization issues
+					// Parse and stringify to ensure all nested objects are serializable
+					const eventWithExceptions = JSON.parse(
+						JSON.stringify({
+							logs: logsWithIds,
+							eventTimestamp: event.eventTimestamp,
+							event: event.event,
+							outcome: event.outcome,
+							scriptName: event.scriptName,
+							wallTime: event.wallTime,
+							cpuTime: event.cpuTime,
+							truncated: event.truncated,
+							executionModel: event.executionModel,
+						}),
+					) as TraceEvent;
 
-				await env.internal.fetch("http://internal/logs/ingest", {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-					},
-					body: JSON.stringify({
-						url: requestUrl,
-						traceId,
-						workflow,
-						event: eventWithExceptions,
-					}),
-				});
-			} catch (error) {
-				const formattedError = formatError(error);
-				// eslint-disable-next-line no-console
-				console.error(
-					"[tail] Failed to send logs to internal API",
-					formattedError,
-				);
+					await env.internal.fetch("http://internal/logs/ingest", {
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+						},
+						body: JSON.stringify({
+							url: requestUrl,
+							traceId,
+							workflow,
+							event: eventWithExceptions,
+						}),
+					});
+				} catch (error) {
+					const formattedError = formatError(error);
+					// eslint-disable-next-line no-console
+					console.error(
+						"[tail] Failed to send logs to internal API",
+						formattedError,
+					);
+				}
 			}
 
 			// Send request log to internal API

@@ -204,6 +204,38 @@ describe("handler tail request log deduplication", () => {
 		expect(urls).not.toContain("http://internal/requests/ingest");
 	});
 
+	it("skips the log ingest for an event without logs", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail([{ ...requestEvent("main"), logs: [] }], {
+			internal: { fetch: fetchMock },
+		});
+
+		const urls = fetchMock.mock.calls.map((call) => call[0] as string);
+		expect(urls).not.toContain("http://internal/logs/ingest");
+		expect(urls).toContain("http://internal/requests/ingest");
+	});
+
+	it("ingests exceptions from an event without console logs", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail(
+			[
+				{
+					...requestEvent("main"),
+					logs: [],
+					exceptions: [
+						{ name: "Error", message: "boom", timestamp: Date.now() },
+					],
+				},
+			],
+			{ internal: { fetch: fetchMock } },
+		);
+
+		const urls = fetchMock.mock.calls.map((call) => call[0] as string);
+		expect(urls).toContain("http://internal/logs/ingest");
+	});
+
 	it("ingests the request log when scriptName is missing", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
