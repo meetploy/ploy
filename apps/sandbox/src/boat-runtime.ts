@@ -71,7 +71,7 @@ const RUNNING_STATES: ReadonlySet<string> = new Set([
 	"idle",
 	"running",
 ]);
-/** States from which a sandbox can't come back; launch provisions a new one. */
+/** States that end readiness polling; an existing errored disk is preserved. */
 const DEAD_STATES: ReadonlySet<string> = new Set([
 	"missing",
 	"error",
@@ -475,9 +475,10 @@ export class BoatRuntime implements SandboxRuntime {
 				await this.waitFor(prev, RUNNING_STATES);
 				return prev;
 			}
-			if (state !== "missing") {
-				// An errored sandbox still holds its disk; don't leave it behind.
-				await this.destroy(prev);
+			if (state !== "missing" && state !== "cancelled") {
+				throw new Error(
+					`Boat sandbox ${prev} is in state ${state}; preserving its disk and snapshots for recovery or explicit destruction`,
+				);
 			}
 		}
 		await this.verifyTemplate();
@@ -649,9 +650,8 @@ export class BoatRuntime implements SandboxRuntime {
 		content: string,
 	): Promise<void> {
 		// Boat's files API only accepts paths that resolve under the user's home.
-		// Use it for those; anything else (e.g. process bookkeeping under /tmp) is
-		// written via a shell command, base64-encoding the content so arbitrary
-		// bytes and quoting survive.
+		// Stage other paths through a private file too: Boat retains command text,
+		// so even encoded contents must never be embedded in a command.
 		if (path.startsWith(`${HOME_DIR}/${PRIVATE_DIR}/`)) {
 			await this.ensurePrivateDir(handle);
 		}
@@ -662,11 +662,17 @@ export class BoatRuntime implements SandboxRuntime {
 			});
 			return;
 		}
-		const b64 = Buffer.from(content, "utf8").toString("base64");
+		await this.ensurePrivateDir(handle);
+		const staged = `${HOME_DIR}/${PRIVATE_DIR}/env/${randomUUID()}.file`;
+		await this.api.writeFile({
+			sandboxId: handle,
+			fileWriteRequest: { path: staged, content, encoding: "utf8" },
+		});
 		const slash = path.lastIndexOf("/");
 		const dir = slash > 0 ? path.slice(0, slash) : "";
-		const mkdir = dir ? `mkdir -p ${shellQuote(dir)} && ` : "";
-		const script = `${mkdir}printf %s ${shellQuote(b64)} | base64 -d > ${shellQuote(path)}`;
+		const mkdir = dir ? `mkdir -p -- ${shellQuote(dir)} && ` : "";
+		const cleanup = shellQuote(`rm -f -- ${shellQuote(staged)}`);
+		const script = `trap ${cleanup} EXIT; ${mkdir}cat -- ${shellQuote(staged)} > ${shellQuote(path)}`;
 		const res = await this.command(handle, script, { timeoutMs: 30_000 });
 		if (!res.success) {
 			throw new Error(`boat writeFile failed: ${res.stderr}`);

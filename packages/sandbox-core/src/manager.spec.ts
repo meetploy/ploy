@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import { gitAuthEnv, SandboxManager, type SandboxRecord } from "./manager.js";
 
@@ -69,8 +69,10 @@ function fakeRuntime(chunks: string[], checks: number[]) {
 	return { runtime, follows };
 }
 
-function managerWith(runtime: SandboxRuntime): SandboxManager {
-	let record: SandboxRecord | null = null;
+function managerWith(
+	runtime: SandboxRuntime,
+	record: SandboxRecord | null = null,
+): SandboxManager {
 	return new SandboxManager({
 		runtime,
 		prepareLaunch: () => Promise.resolve({ env: {} }),
@@ -92,10 +94,108 @@ function managerWith(runtime: SandboxRuntime): SandboxManager {
 				record = { ...(record as SandboxRecord), ...patch };
 				return Promise.resolve(record);
 			},
-			touch: () => Promise.resolve(),
+			touch: () => {
+				if (record) {
+					record.lastActiveAt = new Date();
+				}
+				return Promise.resolve();
+			},
 		},
 	});
 }
+
+describe("retention lifecycle serialization", () => {
+	const cutoff = new Date("2026-01-01");
+	const stoppedRecord = (): SandboxRecord => ({
+		id: "rec",
+		externalId: scope.externalId,
+		containerId: "old-handle",
+		status: "stopped",
+		volumeName: "volume",
+		image: "image",
+		lastActiveAt: new Date("2025-01-01"),
+	});
+
+	test.each(["running", "provisioning", "destroyed"] as const)(
+		"skips a stale candidate now in state %s",
+		async (status) => {
+			const { runtime } = fakeRuntime([], []);
+			runtime.destroy = vi.fn();
+			const manager = managerWith(runtime, { ...stoppedRecord(), status });
+			await expect(manager.destroy(scope, cutoff)).resolves.toBe(false);
+			expect(runtime.destroy).not.toHaveBeenCalled();
+		},
+	);
+
+	test("skips a candidate touched since it was selected", async () => {
+		const { runtime } = fakeRuntime([], []);
+		runtime.destroy = vi.fn();
+		const manager = managerWith(runtime, {
+			...stoppedRecord(),
+			lastActiveAt: cutoff,
+		});
+		await expect(manager.destroy(scope, cutoff)).resolves.toBe(false);
+		expect(runtime.destroy).not.toHaveBeenCalled();
+	});
+
+	test("rechecks eligibility after an in-progress resume finishes", async () => {
+		const { runtime } = fakeRuntime([], []);
+		runtime.state = () => Promise.resolve("exited");
+		let finishResume!: (handle: string) => void;
+		runtime.launch = vi.fn(
+			() =>
+				new Promise<string>((resolve) => {
+					finishResume = resolve;
+				}),
+		);
+		runtime.destroy = vi.fn();
+		const manager = managerWith(runtime, stoppedRecord());
+		const resume = manager.launch(scope);
+		await vi.waitFor(() => expect(runtime.launch).toHaveBeenCalledOnce());
+		const retention = manager.destroy(scope, cutoff);
+		finishResume("resumed-handle");
+		await resume;
+		await expect(retention).resolves.toBe(false);
+		expect(runtime.destroy).not.toHaveBeenCalled();
+	});
+
+	test("a launch waits for an already claimed deletion to finish", async () => {
+		const { runtime } = fakeRuntime([], []);
+		let finishDestroy!: () => void;
+		runtime.destroy = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					finishDestroy = resolve;
+				}),
+		);
+		runtime.launch = vi.fn(() => Promise.resolve("new-handle"));
+		const manager = managerWith(runtime, stoppedRecord());
+		const retention = manager.destroy(scope, cutoff);
+		await vi.waitFor(() => expect(runtime.destroy).toHaveBeenCalledOnce());
+		const resume = manager.launch(scope);
+		expect(runtime.launch).not.toHaveBeenCalled();
+		finishDestroy();
+		await expect(retention).resolves.toBe(true);
+		await resume;
+		expect(runtime.launch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				previousHandle: null,
+			}),
+		);
+	});
+
+	test("failed deletion releases the lifecycle lock for recovery", async () => {
+		const { runtime } = fakeRuntime([], []);
+		runtime.destroy = vi
+			.fn()
+			.mockRejectedValue(new Error("provider unavailable"));
+		const manager = managerWith(runtime, stoppedRecord());
+		await expect(manager.destroy(scope, cutoff)).rejects.toThrow(
+			"provider unavailable",
+		);
+		await expect(manager.launch(scope)).resolves.toMatchObject({ id: "rec" });
+	});
+});
 
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
 	let out = "";

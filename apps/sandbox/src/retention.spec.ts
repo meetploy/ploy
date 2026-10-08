@@ -54,6 +54,7 @@ const row = (id: string, projectId = "p1") => ({
 describe("sweepRetention", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		destroy.mockResolvedValue(true);
 		findProjects.mockResolvedValue([]);
 		listPloySandboxes.mockResolvedValue([]);
 	});
@@ -68,7 +69,14 @@ describe("sweepRetention", () => {
 		expect(Date.now() - cutoff.getTime()).toBeCloseTo(30 * 86_400_000, -4);
 		expect(destroy).toHaveBeenCalledWith(
 			expect.objectContaining({ projectId: "p1", externalId: "ext-old" }),
+			cutoff,
 		);
+	});
+
+	test("does not count candidates that resumed before deletion", async () => {
+		findSandboxes.mockResolvedValueOnce([row("resumed")]);
+		destroy.mockResolvedValueOnce(false);
+		await expect(sweepRetention(30)).resolves.toBe(0);
 	});
 
 	test("skips the window when retention is disabled", async () => {

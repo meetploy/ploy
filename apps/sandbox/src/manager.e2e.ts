@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { db, ProjectKind, SandboxStatus, tables } from "@meetploy/db";
@@ -86,6 +86,22 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 		expect(result.externalId).toBe("e2e");
 		expect(result.status).toBe(SandboxStatus.RUNNING);
 	}, 60000);
+
+	test("rejects lifecycle changes while another instance holds the DB lock", async () => {
+		const key = JSON.stringify(["sandbox", scope.projectId, scope.externalId]);
+		await db.transaction(async (tx) => {
+			await tx.execute(
+				sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
+			);
+			await expect(launch(scope)).rejects.toThrow(
+				"lifecycle operation in progress",
+			);
+			await expect(destroy(scope, new Date())).rejects.toThrow(
+				"lifecycle operation in progress",
+			);
+		});
+		await expect(launch(scope)).resolves.toMatchObject({ status: "running" });
+	});
 
 	test("executes a command", async () => {
 		const result = await exec(scope, "echo hello-sandbox", undefined, {

@@ -19,14 +19,24 @@ const ORPHAN_MIN_AGE_MS = 30 * 60 * 1000;
 
 type SandboxRow = Awaited<ReturnType<typeof db.query.sandbox.findMany>>[number];
 
-async function destroyRow(row: SandboxRow, reason: string): Promise<boolean> {
+async function destroyRow(
+	row: SandboxRow,
+	reason: string,
+	idleBefore?: Date,
+): Promise<boolean> {
 	try {
-		await manager.destroy({
-			organizationId: row.organizationId,
-			projectId: row.projectId,
-			bindingName: "Sandbox",
-			externalId: row.externalId,
-		});
+		const destroyed = await manager.destroy(
+			{
+				organizationId: row.organizationId,
+				projectId: row.projectId,
+				bindingName: "Sandbox",
+				externalId: row.externalId,
+			},
+			idleBefore,
+		);
+		if (!destroyed) {
+			return false;
+		}
 		logger.info("Sandbox destroyed by retention", {
 			sandboxId: row.id,
 			reason,
@@ -56,7 +66,7 @@ export async function sweepRetention(
 			},
 		});
 		for (const row of stale) {
-			destroyed += Number(await destroyRow(row, "retention"));
+			destroyed += Number(await destroyRow(row, "retention", cutoff));
 		}
 	}
 

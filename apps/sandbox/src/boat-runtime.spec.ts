@@ -92,6 +92,35 @@ function fakeApi(overrides: Record<string, unknown> = {}) {
 }
 
 describe("BoatRuntime keeps env out of command text", () => {
+	test.each(["/tmp/private.env", "/tmp/quote's file"])(
+		"stages contents outside the home directory without logging them: %s",
+		async (path) => {
+			const { api, calls } = fakeApi();
+			const secret = "TOKEN=synthetic-secret\nquotes='\"$()'\n";
+			await new BoatRuntime({ api }).writeFile("bx_23456789", path, secret);
+			const write = calls.find((call) => call.method === "writeFile")?.args as {
+				fileWriteRequest: { path: string; content: string };
+			};
+			expect(write.fileWriteRequest.content).toBe(secret);
+			expect(write.fileWriteRequest.path).toMatch(
+				/^\/home\/user\/\.ploy\/env\/[0-9a-f-]+\.file$/,
+			);
+			const commands = calls.filter((call) => call.method === "command");
+			expect(JSON.stringify(commands)).not.toContain("synthetic-secret");
+			expect(JSON.stringify(commands)).not.toContain(
+				Buffer.from(secret).toString("base64"),
+			);
+			const command = (
+				commands.at(-1)?.args as {
+					commandRequest: { command: string };
+				}
+			).commandRequest.command;
+			expect(command).toContain("trap ");
+			expect(command).toContain("rm -f -- ");
+			expect(command).toContain("cat -- ");
+		},
+	);
+
 	test("writes per-command env to a private file the command sources", async () => {
 		const { api, calls } = fakeApi();
 		const boat = new BoatRuntime({ api });
@@ -138,6 +167,20 @@ describe("BoatRuntime launch", () => {
 		volumeName: "",
 		env: { PLOY_SANDBOX_ID: "x" },
 	};
+
+	test("preserves an existing errored sandbox and its snapshots", async () => {
+		const { api, calls } = fakeApi({
+			get: () => Promise.resolve({ sandbox: { state: "error" } }),
+		});
+		await expect(
+			new BoatRuntime({ api }).launch({
+				...spec,
+				previousHandle: "bx_existing",
+			}),
+		).rejects.toThrow("preserving its disk and snapshots");
+		expect(calls.some((call) => call.method === "deleteSandbox")).toBe(false);
+		expect(calls.some((call) => call.method === "create")).toBe(false);
+	});
 
 	test("rejects env Boat would refuse", async () => {
 		const { api } = fakeApi();

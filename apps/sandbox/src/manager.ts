@@ -1,4 +1,6 @@
-import { eq } from "drizzle-orm";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import { eq, sql } from "drizzle-orm";
 
 import { db, SandboxStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -63,6 +65,10 @@ const AI_TOKEN_TTL_MS = Number(
 const aiTokenIssuedAt = new Map<string, number>();
 
 type SandboxRow = typeof tables.sandbox.$inferSelect;
+type SandboxTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+// Lifecycle queries share the lock's connection instead of acquiring a second one.
+const lifecycleTransaction = new AsyncLocalStorage<SandboxTransaction>();
+const database = () => lifecycleTransaction.getStore() ?? db;
 
 function toRecord(row: SandboxRow): SandboxRecord {
 	return {
@@ -78,8 +84,20 @@ function toRecord(row: SandboxRow): SandboxRecord {
 
 /** DB-backed persistence for the control plane. */
 const dbStore: SandboxStore = {
+	async withLifecycleLock(scope, run) {
+		const key = JSON.stringify(["sandbox", scope.projectId, scope.externalId]);
+		return await db.transaction(async (tx) => {
+			const result = await tx.execute<{ locked: boolean }>(
+				sql`select pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) as locked`,
+			);
+			if (!result.rows[0]?.locked) {
+				throw new Error("Sandbox lifecycle operation in progress; retry later");
+			}
+			return await lifecycleTransaction.run(tx, run);
+		});
+	},
 	async find(scope) {
-		const row = await db.query.sandbox.findFirst({
+		const row = await database().query.sandbox.findFirst({
 			where: {
 				projectId: { eq: scope.projectId },
 				externalId: { eq: scope.externalId },
@@ -88,7 +106,7 @@ const dbStore: SandboxStore = {
 		return row ? toRecord(row) : null;
 	},
 	async create(scope, init) {
-		const [row] = await db
+		const [row] = await database()
 			.insert(tables.sandbox)
 			.values({
 				organizationId: scope.organizationId,
@@ -118,7 +136,7 @@ const dbStore: SandboxStore = {
 		if (patch.volumeName !== undefined) {
 			set.volumeName = patch.volumeName;
 		}
-		const [row] = await db
+		const [row] = await database()
 			.update(tables.sandbox)
 			.set(set)
 			.where(eq(tables.sandbox.id, id))
@@ -126,7 +144,7 @@ const dbStore: SandboxStore = {
 		return toRecord(row);
 	},
 	async touch(id) {
-		await db
+		await database()
 			.update(tables.sandbox)
 			.set({ lastActiveAt: new Date() })
 			.where(eq(tables.sandbox.id, id));
@@ -135,7 +153,7 @@ const dbStore: SandboxStore = {
 		// The number of running sandboxes is bounded, so fetch them and apply the
 		// per-sandbox `sleepAfterS` cutoff in JS rather than a column-expression
 		// SQL comparison. keepAlive sandboxes are never suspended.
-		const rows = await db.query.sandbox.findMany({
+		const rows = await database().query.sandbox.findMany({
 			where: {
 				status: { eq: SandboxStatus.RUNNING },
 				keepAlive: false,
@@ -190,7 +208,7 @@ async function buildContainerEnv(
 async function mintAiToken(
 	scope: Pick<SandboxScope, "projectId" | "externalId" | "deploymentId">,
 ): Promise<string | undefined> {
-	const project = await db.query.project.findFirst({
+	const project = await database().query.project.findFirst({
 		where: { id: { eq: scope.projectId } },
 		columns: { ai: true },
 	});
@@ -214,7 +232,7 @@ export async function refreshAiTokens(): Promise<number> {
 	if (!process.env.SANDBOX_AI_URL) {
 		return 0;
 	}
-	const rows = await db.query.sandbox.findMany({
+	const rows = await database().query.sandbox.findMany({
 		where: { status: { eq: SandboxStatus.RUNNING } },
 	});
 	let refreshed = 0;

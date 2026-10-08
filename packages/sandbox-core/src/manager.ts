@@ -83,6 +83,11 @@ export interface SandboxRecord {
 
 /** Persistence + scoping abstraction; provided by the host (DB or memory). */
 export interface SandboxStore {
+	/** Serialize lifecycle changes across service instances when backed by a DB. */
+	withLifecycleLock?: <T>(
+		scope: SandboxScope,
+		run: () => Promise<T>,
+	) => Promise<T>;
 	find: (scope: SandboxScope) => Promise<SandboxRecord | null>;
 	create: (
 		scope: SandboxScope,
@@ -189,9 +194,7 @@ export class SandboxManager {
 	// keyed by sandbox id. A sandbox is "active" iff this is > 0 — a precise
 	// command-in-flight signal, not a recency guess. Also gates idle-suspend.
 	private readonly inFlight = new Map<string, number>();
-	// Per-scope serialization of ensureRunning so concurrent first-uses of the
-	// same sandbox don't both create/launch it.
-	private readonly ensureLocks = new Map<string, Promise<SandboxRecord>>();
+	private readonly lifecycleLocks = new Map<string, Promise<unknown>>();
 
 	constructor(options: SandboxManagerOptions) {
 		this.store = options.store;
@@ -234,19 +237,30 @@ export class SandboxManager {
 		scope: SandboxScope,
 		launch?: SandboxLaunchOptions,
 	): Promise<SandboxRecord> {
-		const key = `${scope.projectId}:${scope.externalId}`;
-		let prior = this.ensureLocks.get(key);
+		return await this.withLifecycleLock(scope, () =>
+			this.doEnsureRunning(scope, launch),
+		);
+	}
+
+	private async withLifecycleLock<T>(
+		scope: SandboxScope,
+		task: () => Promise<T>,
+	): Promise<T> {
+		const key = JSON.stringify([scope.projectId, scope.externalId]);
+		let prior = this.lifecycleLocks.get(key);
 		while (prior) {
 			await prior.catch(() => undefined);
-			prior = this.ensureLocks.get(key);
+			prior = this.lifecycleLocks.get(key);
 		}
-		const run = this.doEnsureRunning(scope, launch);
-		this.ensureLocks.set(key, run);
+		const run = this.store.withLifecycleLock
+			? this.store.withLifecycleLock(scope, task)
+			: task();
+		this.lifecycleLocks.set(key, run);
 		try {
 			return await run;
 		} finally {
-			if (this.ensureLocks.get(key) === run) {
-				this.ensureLocks.delete(key);
+			if (this.lifecycleLocks.get(key) === run) {
+				this.lifecycleLocks.delete(key);
 			}
 		}
 	}
@@ -1112,27 +1126,40 @@ export class SandboxManager {
 		});
 	}
 
-	async destroy(scope: SandboxScope): Promise<void> {
-		const existing = await this.store.find(scope);
-		if (!existing) {
-			return;
-		}
-		await this.runtime.destroy(existing.containerId, existing.volumeName);
-		this.runtimeEnv.delete(existing.id);
-		await this.store.update(existing.id, {
-			status: "destroyed",
-			containerId: null,
+	async destroy(scope: SandboxScope, idleBefore?: Date): Promise<boolean> {
+		return await this.withLifecycleLock(scope, async () => {
+			const existing = await this.store.find(scope);
+			if (!existing || existing.status === "destroyed") {
+				return false;
+			}
+			if (
+				idleBefore &&
+				((existing.status !== "sleeping" && existing.status !== "stopped") ||
+					existing.lastActiveAt >= idleBefore ||
+					this.isBusy(existing.id))
+			) {
+				return false;
+			}
+			await this.runtime.destroy(existing.containerId, existing.volumeName);
+			this.runtimeEnv.delete(existing.id);
+			await this.store.update(existing.id, {
+				status: "destroyed",
+				containerId: null,
+			});
+			this.logger.info("Sandbox destroyed", { sandboxId: existing.id });
+			return true;
 		});
-		this.logger.info("Sandbox destroyed", { sandboxId: existing.id });
 	}
 
 	async stop(scope: SandboxScope): Promise<void> {
-		const existing = await this.store.find(scope);
-		if (!existing?.containerId) {
-			return;
-		}
-		await this.runtime.stop(existing.containerId);
-		await this.store.update(existing.id, { status: "stopped" });
+		await this.withLifecycleLock(scope, async () => {
+			const existing = await this.store.find(scope);
+			if (!existing?.containerId) {
+				return;
+			}
+			await this.runtime.stop(existing.containerId);
+			await this.store.update(existing.id, { status: "stopped" });
+		});
 	}
 
 	/**
