@@ -35,6 +35,8 @@ interface InternalLogMetadataMarker {
 
 const WORKER_LOG_TAG = "[__worker__]";
 const WORKER_LOG_SOURCE = "worker";
+// Timeout for internal log and request ingestion calls (ms)
+const INTERNAL_INGEST_TIMEOUT_MS = 5_000;
 // Per-line prefix written by buildWorkerConsoleCode's __ployPrefixLines into
 // process.stdout/stderr chunks. Strip it from any captured string fragments
 // so the dashboard never shows the raw tag.
@@ -184,24 +186,21 @@ export default {
 						};
 					});
 
-					// Create a plain object copy to avoid serialization issues
-					// Parse and stringify to ensure all nested objects are serializable
-					const eventWithExceptions = JSON.parse(
-						JSON.stringify({
-							logs: logsWithIds,
-							eventTimestamp: event.eventTimestamp,
-							event: event.event,
-							outcome: event.outcome,
-							scriptName: event.scriptName,
-							wallTime: event.wallTime,
-							cpuTime: event.cpuTime,
-							truncated: event.truncated,
-							executionModel: event.executionModel,
-						}),
-					) as TraceEvent;
+					const eventWithExceptions = {
+						logs: logsWithIds,
+						eventTimestamp: event.eventTimestamp,
+						event: event.event,
+						outcome: event.outcome,
+						scriptName: event.scriptName,
+						wallTime: event.wallTime,
+						cpuTime: event.cpuTime,
+						truncated: event.truncated,
+						executionModel: event.executionModel,
+					};
 
 					await env.internal.fetch("http://internal/logs/ingest", {
 						method: "POST",
+						signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
 						headers: {
 							"Content-Type": "application/json",
 						},
@@ -239,6 +238,7 @@ export default {
 
 					await env.internal.fetch("http://internal/requests/ingest", {
 						method: "POST",
+						signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
 						headers: {
 							"Content-Type": "application/json",
 						},

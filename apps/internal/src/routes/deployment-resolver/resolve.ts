@@ -6,6 +6,8 @@ import {
 	resolveRuntimeDeployment,
 } from "@/services/deployment-resolver.js";
 
+import { resolveMaxLogLineChars } from "@meetploy/shared";
+
 import type { ServerTypes } from "@/vars.js";
 
 export const resolveRoutes = new OpenAPIHono<ServerTypes>();
@@ -148,6 +150,7 @@ const resolveDeploymentRoute = createRoute({
 						logLevel: z
 							.enum(["trace", "debug", "info", "warn", "error"])
 							.optional(),
+						maxLogLineChars: z.number().int().nonnegative().optional(),
 					}),
 				},
 			},
@@ -180,5 +183,6 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		sandboxBindings: result.sandboxBindings,
 		ai: result.ai,
 		logLevel: result.logLevel,
+		maxLogLineChars: resolveMaxLogLineChars(process.env.LOG_LINE_MAX_CHARS),
 	});
 });

@@ -137,17 +137,49 @@ export function normalizeLogMessage(message: unknown): UnifiedLogMessage {
  */
 export const MAX_LOG_FIELD_CHARS = 16384;
 
-const TRUNCATION_SUFFIX = "… [truncated]";
+export const LOG_TRUNCATION_SUFFIX = "… [truncated]";
+
+/**
+ * Parse a log line cap from an env var value. Missing, non-numeric, or
+ * negative values fall back to MAX_LOG_FIELD_CHARS; 0 means unlimited.
+ */
+export function resolveMaxLogLineChars(raw: string | undefined): number {
+	const parsed = raw?.trim() ? Number(raw) : Number.NaN;
+	if (!Number.isFinite(parsed) || parsed < 0) {
+		return MAX_LOG_FIELD_CHARS;
+	}
+	return Math.floor(parsed);
+}
+
+/**
+ * Cut a string to at most maxChars UTF-16 code units plus the truncation
+ * suffix, backing off one unit rather than splitting a surrogate pair (a lone
+ * surrogate is rejected by Postgres jsonb).
+ */
+export function truncateLogString(value: string, maxChars: number): string {
+	if (value.length <= maxChars) {
+		return value;
+	}
+	const lastCode = value.charCodeAt(maxChars - 1);
+	const end =
+		lastCode >= 0xd800 && lastCode <= 0xdbff ? maxChars - 1 : maxChars;
+	return value.slice(0, end) + LOG_TRUNCATION_SUFFIX;
+}
 
 /**
  * Cap the size of a UnifiedLogMessage before it is queued or stored.
  * Oversized `message` strings are cut at maxFieldChars; oversized payloads
- * are replaced by their truncated JSON serialization.
+ * are replaced by their truncated JSON serialization. A maxFieldChars of 0
+ * disables truncation.
  */
 export function truncateUnifiedLogMessage(
 	message: UnifiedLogMessage,
 	maxFieldChars = MAX_LOG_FIELD_CHARS,
 ): UnifiedLogMessage {
+	if (maxFieldChars === 0) {
+		return message;
+	}
+
 	let result = message;
 
 	if (
@@ -156,7 +188,7 @@ export function truncateUnifiedLogMessage(
 	) {
 		result = {
 			...result,
-			message: result.message.slice(0, maxFieldChars) + TRUNCATION_SUFFIX,
+			message: truncateLogString(result.message, maxFieldChars),
 		};
 	}
 
@@ -174,7 +206,7 @@ export function truncateUnifiedLogMessage(
 		if (serialized !== undefined && serialized.length > maxFieldChars) {
 			result = {
 				...result,
-				payload: serialized.slice(0, maxFieldChars) + TRUNCATION_SUFFIX,
+				payload: truncateLogString(serialized, maxFieldChars),
 			};
 		}
 	}

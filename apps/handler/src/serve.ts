@@ -15,6 +15,8 @@ import { userWorkerId } from "@/worker-id.js";
 import {
 	buildRedirectUrl,
 	DB_RUNTIME_CODE_PRODUCTION,
+	LOG_TRUNCATION_SUFFIX,
+	MAX_LOG_FIELD_CHARS,
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 } from "@meetploy/shared";
@@ -975,7 +977,15 @@ export function initializeAI(service, baseUrl, token) {
 //
 // This module is imported before the user worker module so the overrides are in place
 // before any user code — including module-level side effects — executes.
-function buildWorkerConsoleCode(logLevel?: string): string {
+// String and Error arguments share a maxLogLineChars budget per console call, and raw
+// stream chunks are capped at it, inside the user isolate, so oversized text never
+// reaches the trace buffer, the tail worker, or log ingestion. Plain objects pass
+// through (measuring them would mean serializing every logged object) and are capped
+// at storage. A limit of 0 disables truncation.
+export function buildWorkerConsoleCode(
+	logLevel?: string,
+	maxLogLineChars: number = MAX_LOG_FIELD_CHARS,
+): string {
 	// Map level names to numeric thresholds for comparison.
 	// Methods at or above the threshold are kept; below are nooped.
 	// debug=0, info=1, log=1, warn=2, error=3
@@ -994,6 +1004,57 @@ import { getPloyWorkflowLogContext } from "./context-runtime.js";
 
 const __ployTag = "[__worker__]";
 const __ployThreshold = ${String(threshold)};
+const __ployMaxLogLineChars = ${String(maxLogLineChars)};
+const __ployTruncationSuffix = ${JSON.stringify(LOG_TRUNCATION_SUFFIX)};
+
+// Never split a surrogate pair: a lone surrogate is rejected by Postgres jsonb.
+const __ploySliceText = (text, max) => {
+  const last = text.charCodeAt(max - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? max - 1 : max;
+  return text.slice(0, end) + __ployTruncationSuffix;
+};
+
+const __ployCapArg = (arg, budget) => {
+  if (typeof arg === "string") {
+    return arg.length > budget ? __ploySliceText(arg, budget) : arg;
+  }
+  if (arg instanceof Error) {
+    const text = arg.stack ?? arg.name + ": " + arg.message;
+    return text.length > budget ? __ploySliceText(text, budget) : arg;
+  }
+  return arg;
+};
+
+const __ployCapArgs = (args) => {
+  if (__ployMaxLogLineChars <= 0) {
+    return args;
+  }
+  let budget = __ployMaxLogLineChars;
+  return args.map((arg) => {
+    const capped = __ployCapArg(arg, budget);
+    if (typeof capped === "string") {
+      budget = Math.max(0, budget - capped.length);
+    }
+    return capped;
+  });
+};
+
+const __ploySuffixBytes = new TextEncoder().encode(__ployTruncationSuffix);
+const __ployCapChunk = (chunk) => {
+  if (__ployMaxLogLineChars <= 0) {
+    return chunk;
+  }
+  if (typeof chunk === "string") {
+    return chunk.length > __ployMaxLogLineChars ? __ploySliceText(chunk, __ployMaxLogLineChars) : chunk;
+  }
+  if (chunk instanceof Uint8Array && chunk.length > __ployMaxLogLineChars) {
+    const capped = new Uint8Array(__ployMaxLogLineChars + __ploySuffixBytes.length);
+    capped.set(chunk.subarray(0, __ployMaxLogLineChars));
+    capped.set(__ploySuffixBytes, __ployMaxLogLineChars);
+    return capped;
+  }
+  return chunk;
+};
 
 const __ployWorkflowLogMarker = "__ployInternalLogMeta";
 const __ployBuildWorkflowLogMarker = () => {
@@ -1005,8 +1066,10 @@ const __ployBuildWorkflowLogMarker = () => {
 };
 
 // Prefix every non-empty line in a string chunk.
-const __ployPrefixLines = (s) =>
-  typeof s === "string" ? s.replace(/^(.+)$/mg, __ployTag + " $1") : s;
+const __ployPrefixLines = (chunk) => {
+  const s = __ployCapChunk(chunk);
+  return typeof s === "string" ? s.replace(/^(.+)$/mg, __ployTag + " $1") : s;
+};
 
 // Guard: true while a console.* call is in flight so the stream interceptor
 // below does not add a second prefix for the same write.
@@ -1019,7 +1082,7 @@ const __ployError = console.error.bind(console);
 const __ployDebug = console.debug.bind(console);
 const __ployTrace = console.trace.bind(console);
 
-const __ployWithWorkflowMarker = (args) => [...args, ...__ployBuildWorkflowLogMarker()];
+const __ployWithWorkflowMarker = (args) => [...__ployCapArgs(args), ...__ployBuildWorkflowLogMarker()];
 
 // Level values: trace=0, debug=1, info/log=2, warn=3, error=4 (always on)
 const __ployNoop = () => {};
@@ -2701,7 +2764,10 @@ export default {
 				// Always inject worker-console and context-runtime for every worker,
 				// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
 				modules["__ploy_runtime/worker-console.js"] = {
-					js: buildWorkerConsoleCode(deployment.logLevel),
+					js: buildWorkerConsoleCode(
+						deployment.logLevel,
+						deployment.maxLogLineChars,
+					),
 				};
 				modules["__ploy_runtime/context-runtime.js"] = {
 					js: PLOY_CONTEXT_RUNTIME_CODE,

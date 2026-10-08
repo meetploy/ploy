@@ -315,13 +315,50 @@ async function cleanupAnalyticsBreakdowns(
  */
 export async function processLogRetentionJob(): Promise<void> {
 	const groups = await getRetentionGroups();
+	const failures: { step: string; error: unknown }[] = [];
+
+	// A failing table (e.g. a statement timeout) must not block cleanup of the
+	// remaining tables; failures are collected and rethrown once at the end.
+	const runStep = async (
+		table: string,
+		group: RetentionGroup,
+		cleanup: (group: RetentionGroup) => Promise<number>,
+	): Promise<number> => {
+		try {
+			return await cleanup(group);
+		} catch (error) {
+			logger.warn("Log retention step failed", {
+				table,
+				plan: group.plan,
+				error,
+			});
+			failures.push({ step: `${group.plan}:${table}`, error });
+			return 0;
+		}
+	};
 
 	for (const group of groups) {
-		const requestLogsDeleted = await cleanupRequestLogs(group);
-		const liveLogsDeleted = await cleanupLiveLogs(group);
-		const dbUsageLogsDeleted = await cleanupDbUsageLogs(group);
-		const visitorsDeleted = await cleanupAnalyticsVisitors(group);
-		const breakdownsDeleted = await cleanupAnalyticsBreakdowns(group);
+		const requestLogsDeleted = await runStep(
+			"request_log",
+			group,
+			cleanupRequestLogs,
+		);
+		const liveLogsDeleted = await runStep("live_log", group, cleanupLiveLogs);
+		const dbUsageLogsDeleted = await runStep(
+			"db_usage_log",
+			group,
+			cleanupDbUsageLogs,
+		);
+		const visitorsDeleted = await runStep(
+			"analytics_visitor",
+			group,
+			cleanupAnalyticsVisitors,
+		);
+		const breakdownsDeleted = await runStep(
+			"analytics_breakdown",
+			group,
+			cleanupAnalyticsBreakdowns,
+		);
 
 		const totalDeleted =
 			requestLogsDeleted +
@@ -340,5 +377,12 @@ export async function processLogRetentionJob(): Promise<void> {
 				breakdownsDeleted,
 			});
 		}
+	}
+
+	if (failures.length > 0) {
+		throw new AggregateError(
+			failures.map((failure) => failure.error),
+			`Log retention steps failed: ${failures.map((failure) => failure.step).join(", ")}`,
+		);
 	}
 }
