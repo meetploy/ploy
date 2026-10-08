@@ -31,6 +31,8 @@ const PLANS = [
 const orgId = (plan: OrganizationPlan) => `rettest-org-${plan}`;
 const projectId = (plan: OrganizationPlan) => `rettest-project-${plan}`;
 const deploymentId = (plan: OrganizationPlan) => `rettest-deployment-${plan}`;
+const extraDeploymentId = "rettest-deployment-free-extra";
+const allDeploymentIds = [...PLANS.map(deploymentId), extraDeploymentId];
 
 async function insertRequestLog(
 	id: string,
@@ -65,13 +67,13 @@ async function insertLiveLog(
 async function cleanup(): Promise<void> {
 	await db
 		.delete(tables.requestLog)
-		.where(inArray(tables.requestLog.deploymentId, PLANS.map(deploymentId)));
+		.where(inArray(tables.requestLog.deploymentId, allDeploymentIds));
 	await db
 		.delete(tables.liveLog)
-		.where(inArray(tables.liveLog.deploymentId, PLANS.map(deploymentId)));
+		.where(inArray(tables.liveLog.deploymentId, allDeploymentIds));
 	await db
 		.delete(tables.deployment)
-		.where(inArray(tables.deployment.id, PLANS.map(deploymentId)));
+		.where(inArray(tables.deployment.id, allDeploymentIds));
 	await db
 		.delete(tables.project)
 		.where(inArray(tables.project.id, PLANS.map(projectId)));
@@ -129,6 +131,79 @@ describe("log retention", () => {
 			"ret-free-recent",
 			"ret-pro-mid",
 		]);
+	});
+
+	test("retains live logs by plan and createdAt, independently of timestamp", async () => {
+		await insertLiveLog("ret-live-free-old", OrganizationPlan.FREE, 5);
+		await insertLiveLog("ret-live-free-recent", OrganizationPlan.FREE, 1);
+		await insertLiveLog("ret-live-pro-mid", OrganizationPlan.PRO, 30);
+		await insertLiveLog("ret-live-pro-old", OrganizationPlan.PRO, 120);
+		await insertLiveLog("ret-live-ent-old", OrganizationPlan.ENTERPRISE, 1000);
+		await db.insert(tables.liveLog).values({
+			id: "ret-live-old-timestamp",
+			deploymentId: deploymentId(OrganizationPlan.FREE),
+			requestUrl: "https://example.test/",
+			message: {},
+			createdAt: new Date(),
+			timestamp: new Date(Date.now() - 100 * DAY_MS),
+		});
+
+		await processLogRetentionJob();
+		// Repeat after draining eligible logs: other plans' older rows must survive.
+		await processLogRetentionJob();
+
+		const remaining = await db.query.liveLog.findMany({
+			where: { deploymentId: { in: allDeploymentIds } },
+			columns: { id: true },
+		});
+		expect(remaining.map((row) => row.id).sort()).toEqual([
+			"ret-live-ent-old",
+			"ret-live-free-recent",
+			"ret-live-old-timestamp",
+			"ret-live-pro-mid",
+		]);
+	});
+
+	test("bounds live-log batches across deployments and drains subsequent batches", async () => {
+		await db.insert(tables.deployment).values({
+			id: extraDeploymentId,
+			projectId: projectId(OrganizationPlan.FREE),
+			commitSha: "def456",
+			commitMessage: "test",
+			branch: "main",
+			sanitizedBranch: "main",
+			url: "rettest-extra.example.test",
+		});
+		for (const id of [deploymentId(OrganizationPlan.FREE), extraDeploymentId]) {
+			await db.insert(tables.liveLog).values(
+				Array.from({ length: 2001 }, (_, index) => ({
+					id: `${id}-${index}`,
+					deploymentId: id,
+					requestUrl: "https://example.test/",
+					message: {},
+					createdAt: new Date(Date.now() - 5 * DAY_MS),
+				})),
+			);
+		}
+		vi.mocked(withStatementTimeout).mockClear();
+
+		await processLogRetentionJob();
+
+		const results = (await Promise.all(
+			vi
+				.mocked(withStatementTimeout)
+				.mock.results.map((result) => result.value),
+		)) as { rowCount: number | null }[];
+		expect(
+			results
+				.map((result) => result.rowCount)
+				.filter((count) => (count ?? 0) > 0),
+		).toEqual([2000, 2000, 2]);
+		const remaining = await db.query.liveLog.findMany({
+			where: { deploymentId: { in: allDeploymentIds } },
+			columns: { id: true },
+		});
+		expect(remaining).toEqual([]);
 	});
 
 	test("keeps cleaning other tables when one step fails", async () => {

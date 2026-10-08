@@ -6,6 +6,7 @@ import {
 	isNotNull,
 	lt,
 	OrganizationPlan,
+	sql,
 	tables,
 	withStatementTimeout,
 } from "@meetploy/db";
@@ -133,77 +134,51 @@ function deploymentIdsFor(
 }
 
 /**
- * Expired request logs are found per deployment through a lateral join on the
- * `(deployment_id, timestamp)` index; the `orderBy` keeps the planner on that
- * index even when one deployment dominates the table statistics. Filtering the
- * whole table by age instead made Postgres walk every expired row of other
- * plans (Pro, Enterprise) looking for matches, which hit the statement timeout
- * once the plan's own backlog was drained.
+ * Probe expired logs per deployment using its time index. Ordering and limiting
+ * inside the lateral subquery avoids scanning other plans' logs after this
+ * plan's backlog is drained; the outer limit bounds the whole delete batch.
  */
-async function cleanupRequestLogs(group: RetentionGroup): Promise<number> {
-	const { deleted } = await deleteBatched("request_log", async () => {
+async function cleanupDeploymentLogs(
+	group: RetentionGroup,
+	label: "request_log" | "live_log",
+): Promise<number> {
+	const table = label === "request_log" ? tables.requestLog : tables.liveLog;
+	const ageColumn =
+		label === "request_log"
+			? tables.requestLog.timestamp
+			: tables.liveLog.createdAt;
+	const { deleted } = await deleteBatched(label, async () => {
 		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) => {
 			const expired = tx
-				.select({ id: tables.requestLog.id })
-				.from(tables.requestLog)
+				.select({ id: table.id })
+				.from(table)
 				.where(
 					and(
-						eq(tables.requestLog.deploymentId, tables.deployment.id),
-						lt(tables.requestLog.timestamp, group.cutoff),
+						eq(table.deploymentId, tables.deployment.id),
+						lt(ageColumn, group.cutoff),
 					),
 				)
-				.orderBy(tables.requestLog.timestamp)
+				.orderBy(ageColumn)
 				.limit(DELETE_BATCH_SIZE)
 				.as("expired");
 
+			const expiredIds = tx
+				.select({ id: expired.id })
+				.from(tables.deployment)
+				.innerJoin(
+					tables.project,
+					eq(tables.project.id, tables.deployment.projectId),
+				)
+				.crossJoinLateral(expired)
+				.where(inArray(tables.project.organizationId, group.organizationIds))
+				.limit(DELETE_BATCH_SIZE);
+
+			// An array makes this a bounded primary-key lookup, rather than a
+			// semi-join that can scan the entire delete target for a small batch.
 			return tx
-				.delete(tables.requestLog)
-				.where(
-					inArray(
-						tables.requestLog.id,
-						tx
-							.select({ id: expired.id })
-							.from(tables.deployment)
-							.innerJoin(
-								tables.project,
-								eq(tables.project.id, tables.deployment.projectId),
-							)
-							.crossJoinLateral(expired)
-							.where(
-								inArray(tables.project.organizationId, group.organizationIds),
-							)
-							.limit(DELETE_BATCH_SIZE),
-					),
-				);
+				.delete(table)
+				.where(sql`${table.id} = ANY(ARRAY(${expiredIds}))`);
 		});
-		return result.rowCount ?? 0;
-	});
-
-	return deleted;
-}
-
-async function cleanupLiveLogs(group: RetentionGroup): Promise<number> {
-	const { deleted } = await deleteBatched("live_log", async () => {
-		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
-			tx.delete(tables.liveLog).where(
-				inArray(
-					tables.liveLog.id,
-					tx
-						.select({ id: tables.liveLog.id })
-						.from(tables.liveLog)
-						.where(
-							and(
-								inArray(
-									tables.liveLog.deploymentId,
-									deploymentIdsFor(tx, group),
-								),
-								lt(tables.liveLog.createdAt, group.cutoff),
-							),
-						)
-						.limit(DELETE_BATCH_SIZE),
-				),
-			),
-		);
 		return result.rowCount ?? 0;
 	});
 
@@ -338,12 +313,12 @@ export async function processLogRetentionJob(): Promise<void> {
 	};
 
 	for (const group of groups) {
-		const requestLogsDeleted = await runStep(
-			"request_log",
-			group,
-			cleanupRequestLogs,
+		const requestLogsDeleted = await runStep("request_log", group, (group) =>
+			cleanupDeploymentLogs(group, "request_log"),
 		);
-		const liveLogsDeleted = await runStep("live_log", group, cleanupLiveLogs);
+		const liveLogsDeleted = await runStep("live_log", group, (group) =>
+			cleanupDeploymentLogs(group, "live_log"),
+		);
 		const dbUsageLogsDeleted = await runStep(
 			"db_usage_log",
 			group,
