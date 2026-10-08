@@ -180,7 +180,7 @@ function describeAuthFailure(c: Context): {
 		reason =
 			exp !== undefined && exp < Date.now()
 				? "signed-token-expired"
-				: "signed-token-signature-mismatch (PLOY_AI_TOKEN_SECRET differs from the signer?)";
+				: "signed-token-signature-or-scope-mismatch";
 	}
 
 	return {
@@ -223,21 +223,6 @@ function isTrustedCaller(c: Context): boolean {
  * a token get 401. Without any token, the body scope is trusted only outside
  * production (the single-tenant emulator).
  */
-async function resolveScope(
-	c: Context,
-	bodyScope: unknown,
-): Promise<ResolvedScope | null> {
-	const resolved = await resolveCallerScope(c, bodyScope);
-	if (
-		resolved &&
-		!resolved.trusted &&
-		resolved.scope.externalId.startsWith(RESERVED_EXTERNAL_ID_PREFIX)
-	) {
-		return null;
-	}
-	return resolved;
-}
-
 async function resolveCallerScope(
 	c: Context,
 	bodyScope: unknown,
@@ -272,12 +257,42 @@ async function resolveCallerScope(
 	return hasScope(bodyScope) ? { scope: bodyScope, trusted: true } : null;
 }
 
+export interface SandboxRouteOptions {
+	/** Revalidate the signed scope against current control-plane ownership. */
+	authorizeScope?: (scope: SandboxScope) => Promise<boolean>;
+}
+
 /**
  * HTTP routes for a sandbox manager, mounted at `/v1/sandboxes`. Used by both
  * the control plane (apps/sandbox) and the emulator's mock server.
  */
-export function createSandboxRoutes(manager: SandboxManager): Hono {
+export function createSandboxRoutes(
+	manager: SandboxManager,
+	options: SandboxRouteOptions = {},
+): Hono {
 	const routes = new Hono();
+
+	async function resolveScope(
+		c: Context,
+		bodyScope: unknown,
+	): Promise<ResolvedScope | null> {
+		const resolved = await resolveCallerScope(c, bodyScope);
+		if (
+			resolved &&
+			!resolved.trusted &&
+			resolved.scope.externalId.startsWith(RESERVED_EXTERNAL_ID_PREFIX)
+		) {
+			return null;
+		}
+		if (
+			resolved &&
+			options.authorizeScope &&
+			!(await options.authorizeScope(resolved.scope))
+		) {
+			return null;
+		}
+		return resolved;
+	}
 
 	// Given candidate sandbox ids, return the subset with a command in flight.
 	// Used by the management API to show a true active/idle state.

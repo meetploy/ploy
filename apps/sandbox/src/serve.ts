@@ -13,6 +13,7 @@ import { BoatRuntime } from "./boat-runtime.js";
 import { manager, provider, refreshAiTokens, runtime } from "./manager.js";
 import { ensureEgressProxy, isolationEnabled } from "./network.js";
 import { sweepRetention } from "./retention.js";
+import { authorizeSandboxScope } from "./scope.js";
 
 const app = new Hono();
 
@@ -20,7 +21,12 @@ const app = new Hono();
 app.get("/", (c) => c.text("Sandbox Service OK"));
 
 // Sandbox API (mirrors a subset of the Cloudflare Sandbox SDK)
-app.route("/v1/sandboxes", createSandboxRoutes(manager));
+app.route(
+	"/v1/sandboxes",
+	createSandboxRoutes(manager, {
+		authorizeScope: authorizeSandboxScope,
+	}),
+);
 
 const port = Number(process.env.PORT) || 4006;
 

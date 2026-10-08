@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createSandboxToken } from "@meetploy/shared";
 
@@ -43,6 +43,68 @@ afterEach(() => {
 });
 
 describe("sandbox HTTP routing", () => {
+	test.each(["launch", "resume", "exec", "files/read", "env", "destroy"])(
+		"rejects a revoked project scope on %s even with an unexpired token",
+		async (action) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const token = await createSandboxToken("org", "proj", "dep");
+			const authorizeScope = vi.fn().mockResolvedValue(false);
+			const guarded = createSandboxRoutes(stubManager, { authorizeScope });
+			const res = await guarded.request(`/demo/${action}`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({
+					scope: { ...scope, organizationId: "new-org" },
+				}),
+			});
+			expect(res.status).toBe(401);
+			expect(authorizeScope).toHaveBeenCalledWith(
+				expect.objectContaining({
+					organizationId: "org",
+					projectId: "proj",
+					deploymentId: "dep",
+				}),
+			);
+			expect(launches).toEqual([]);
+		},
+	);
+
+	test("fails closed if current scope authorization cannot be checked", async () => {
+		const guarded = createSandboxRoutes(stubManager, {
+			authorizeScope: () => Promise.reject(new Error("Database unavailable")),
+		});
+		guarded.onError(() => new Response("Unavailable", { status: 503 }));
+		const res = await guarded.request("/demo/launch", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(503);
+		expect(launches).toEqual([]);
+	});
+
+	test("rechecks project scope even for a trusted API relay", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const guarded = createSandboxRoutes(stubManager, {
+			authorizeScope: () => Promise.resolve(false),
+		});
+		const res = await guarded.request("/demo/launch", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer a-long-static-shared-secret",
+			},
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(401);
+		expect(launches).toEqual([]);
+	});
+
 	test("routes /v1/sandboxes/:externalId/launch (401 on missing scope, not 404)", async () => {
 		const res = await app.request("/v1/sandboxes/demo/launch", {
 			method: "POST",
