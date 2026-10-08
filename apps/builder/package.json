@@ -16,8 +16,8 @@
 		"dist/"
 	],
 	"scripts": {
-		"build": "tsc && resolve-tspaths",
-		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --no-warnings --enable-source-maps --env-file=../../.env dist/index.js\"",
+		"build": "tsc && resolve-tspaths && tsx src/agent/bundle.ts",
+		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths && tsx src/agent/bundle.ts'\" \"nodemon --exec node --no-warnings --enable-source-maps --env-file=../../.env dist/index.js\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
 		"start": "node --no-warnings --enable-source-maps dist/index.js"
@@ -33,5 +33,9 @@
 		"@octokit/rest": "22.0.0",
 		"@octokit/webhooks-types": "7.6.1",
 		"zod": "4.3.5"
+	},
+	"devDependencies": {
+		"@meetploy/sandbox-core": "workspace:*",
+		"esbuild": "^0.25.0"
 	}
 }

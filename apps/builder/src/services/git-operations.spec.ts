@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { afterEach, describe, expect, test } from "vitest";
 
-import { gitAuthEnv } from "./git-operations.js";
+import { cloneOrUpdateRepository, gitAuthEnv } from "./git-operations.js";
 
 const run = promisify(execFile);
 
@@ -49,5 +49,58 @@ describe("gitAuthEnv", () => {
 		expect(stdout).toContain("AUTHORIZATION: basic");
 		expect(config).not.toContain("ghs_secret");
 		expect(config).not.toContain("extraheader");
+	});
+	test("warm builds discard untrusted Git metadata while preserving ignored caches", async () => {
+		const root = await mkdtemp(join(tmpdir(), "ploy-isolated-git-"));
+		dirs.push(root);
+		const source = join(root, "source");
+		const checkout = join(root, "checkout");
+		await run("git", ["init", "-q", source]);
+		await writeFile(join(source, ".gitignore"), ".cache/\n");
+		await run("git", ["add", "."], { cwd: source });
+		await run(
+			"git",
+			[
+				"-c",
+				"user.name=Test",
+				"-c",
+				"user.email=test@example.invalid",
+				"commit",
+				"-qm",
+				"fixture",
+			],
+			{ cwd: source },
+		);
+		const { stdout } = await run("git", ["rev-parse", "HEAD"], { cwd: source });
+		await mkdir(checkout);
+		await cloneOrUpdateRepository(
+			`file://${source}`,
+			"synthetic",
+			checkout,
+			"deleted-branch",
+			stdout.trim(),
+			undefined,
+			true,
+		);
+		await mkdir(join(checkout, ".cache"));
+		await writeFile(join(checkout, ".cache", "sentinel"), "preserved");
+		await run("git", ["config", "core.hooksPath", "/untrusted/hooks"], {
+			cwd: checkout,
+		});
+		await cloneOrUpdateRepository(
+			`file://${source}`,
+			"synthetic",
+			checkout,
+			"deleted-branch",
+			stdout.trim(),
+			undefined,
+			true,
+		);
+		expect(
+			await readFile(join(checkout, ".git", "config"), "utf8"),
+		).not.toContain("/untrusted/hooks");
+		expect(await readFile(join(checkout, ".cache", "sentinel"), "utf8")).toBe(
+			"preserved",
+		);
 	});
 });

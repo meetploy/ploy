@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 /**
  * Builds the Boat template (named snapshot) that sandboxes start from when
  * BOAT_TEMPLATE is set: a fresh sandbox gets the tooling below installed, its
@@ -50,7 +52,25 @@ const SAVE_TIMEOUT_MS = 15 * 60_000;
 async function main(): Promise<void> {
 	// Compose passes unset optional vars as empty strings; treat those as unset.
 	const name = process.argv[2] || process.env.BOAT_TEMPLATE || "ploy-sandbox";
+	const buildProfile =
+		name === (process.env.BUILD_SANDBOX_TEMPLATE || "ploy-build");
 	const api = createBoatApi();
+	let setupScript = SETUP_SCRIPT;
+	if (buildProfile) {
+		const tools = await readFile(
+			new URL("../../../infra/builder-tool-versions", import.meta.url),
+			"utf8",
+		);
+		const script = await readFile(
+			new URL("../../../infra/sandbox/build-tools.sh", import.meta.url),
+			"utf8",
+		);
+		const defaults = await readFile(
+			new URL("../../../.tool-versions", import.meta.url),
+			"utf8",
+		);
+		setupScript = `set -euo pipefail\nsudo apt-get update\nsudo apt-get install -y git rsync python3 build-essential ca-certificates curl xz-utils unzip gpg gpg-agent procps\nprintf %s ${shellQuote(tools + "\n" + defaults)} > /tmp/ploy-build-tool-versions\nprintf %s ${shellQuote(defaults)} > /home/user/.tool-versions\nbash -c ${shellQuote(script)} -- /tmp/ploy-build-tool-versions`;
+	}
 
 	// noEnv keeps the account's own GitHub token, secrets and agent logins out
 	// of the template, since every sandbox started from it runs customer code.
@@ -65,17 +85,38 @@ async function main(): Promise<void> {
 		const setup = await api.command({
 			sandboxId,
 			commandRequest: {
-				command: `bash -c ${shellQuote(SETUP_SCRIPT)}`,
-				timeoutSeconds: SETUP_TIMEOUT_SECONDS,
+				command: `bash -c ${shellQuote(setupScript)}`,
+				...(buildProfile
+					? { detached: true }
+					: { timeoutSeconds: SETUP_TIMEOUT_SECONDS }),
 			},
 		});
-		if (!("stdout" in setup) || !setup.success) {
+		if (buildProfile && "processId" in setup) {
+			const deadline = Date.now() + 50 * 60_000;
+			for (;;) {
+				const status = await api.commandStatus({
+					sandboxId,
+					processId: setup.processId,
+				});
+				if (!status.running) {
+					if (status.exitCode !== 0) {
+						throw new Error("Build toolchain setup failed");
+					}
+					break;
+				}
+				if (Date.now() >= deadline) {
+					throw new Error("Build toolchain setup timed out");
+				}
+				await new Promise((resolve) => setTimeout(resolve, 5000));
+			}
+		} else if (!("stdout" in setup) || !setup.success) {
 			throw new Error(
 				`Template setup failed: ${"stderr" in setup ? setup.stderr : "no output"}`,
 			);
 		}
 		logger.info("Template tooling installed", {
-			versions: setup.stdout.trim().split("\n").slice(-4),
+			versions:
+				"stdout" in setup ? setup.stdout.trim().split("\n").slice(-4) : [],
 		});
 
 		const { sandbox } = await api.get({ sandboxId });
@@ -97,7 +138,7 @@ async function main(): Promise<void> {
 					sizeBytes: snapshot.sizeBytes,
 				});
 				process.stdout.write(
-					`BOAT_TEMPLATE_SNAPSHOT_ID=${snapshot.snapshotId ?? ""}\n`,
+					`${buildProfile ? "BUILD_SANDBOX_TEMPLATE_SNAPSHOT_ID" : "BOAT_TEMPLATE_SNAPSHOT_ID"}=${snapshot.snapshotId ?? ""}\n`,
 				);
 				break;
 			}

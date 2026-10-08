@@ -1,3 +1,5 @@
+export const BUILD_SANDBOX_PREFIX = "ploy-build:";
+
 /**
  * Public Sandbox API surface, modeled on Cloudflare's Sandbox SDK.
  * Shared between the injected worker runtime (sandbox-runtime), the
@@ -164,6 +166,11 @@ export interface SandboxScope {
 }
 
 export interface SandboxLaunchOptions {
+	template?: string;
+	templateSnapshotId?: string;
+	machineType?: string;
+	ttlSeconds?: number;
+	resources?: { memoryMb: number; cpus: number; pids: number };
 	image?: string;
 	sleepAfterS?: number;
 	keepAlive?: boolean;

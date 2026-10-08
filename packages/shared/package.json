@@ -8,6 +8,10 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./build-enums": {
+			"types": "./dist/build-enums.d.ts",
+			"import": "./dist/build-enums.js"
 		}
 	},
 	"module": "./dist/index.js",

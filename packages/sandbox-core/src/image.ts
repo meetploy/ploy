@@ -43,7 +43,7 @@ function findRepoRoot(start: string): string | null {
 }
 
 /** Resolve the default sandbox Dockerfile + build context, if available locally. */
-function resolveDefaultDockerfile(): {
+function resolveDefaultDockerfile(buildRuntime = false): {
 	dockerfile: string;
 	context: string;
 } | null {
@@ -56,7 +56,12 @@ function resolveDefaultDockerfile(): {
 	if (!root) {
 		return null;
 	}
-	const dockerfile = join(root, "infra/sandbox/default.dockerfile");
+	const dockerfile = join(
+		root,
+		buildRuntime
+			? "infra/sandbox/build.dockerfile"
+			: "infra/sandbox/default.dockerfile",
+	);
 	return existsSync(dockerfile) ? { dockerfile, context: root } : null;
 }
 
@@ -90,8 +95,8 @@ export async function ensureSandboxImage(
 ): Promise<void> {
 	const exists = await imageExists(image);
 
-	if (image === LOCAL_IMAGE) {
-		const build = resolveDefaultDockerfile();
+	if (image === LOCAL_IMAGE || image === "ploy-build-runtime") {
+		const build = resolveDefaultDockerfile(image === "ploy-build-runtime");
 		if (build) {
 			if (
 				exists &&

@@ -344,6 +344,11 @@ export class SandboxManager {
 			network: prep.network,
 			harden: prep.harden,
 			previousHandle: existing?.containerId ?? null,
+			template: launch?.template,
+			templateSnapshotId: launch?.templateSnapshotId,
+			machineType: launch?.machineType,
+			ttlSeconds: launch?.ttlSeconds,
+			resources: launch?.resources,
 		});
 
 		if (prep.privateEnv) {
@@ -798,6 +803,130 @@ export class SandboxManager {
 		return null;
 	}
 
+	async peekProcess(
+		scope: SandboxScope,
+		processId: string,
+	): Promise<SandboxProcessInfo | null> {
+		const record = await this.store.find(scope);
+		if (
+			!record?.containerId ||
+			(await this.runtime.state(record.containerId)) !== "running"
+		) {
+			return null;
+		}
+		const result = await this.withInFlight(record.id, () =>
+			this.runtime.exec(
+				record.containerId!,
+				listProcessesScript(this.runtime.procDir),
+			),
+		);
+		if (result.truncated || result.exitCode !== 0) {
+			throw new Error("Cannot inspect sandbox process");
+		}
+		return (
+			parseProcessLines(result.stdout).find((proc) => proc.id === processId) ??
+			null
+		);
+	}
+
+	async processLogChunk(
+		scope: SandboxScope,
+		processId: string,
+		offset: number,
+		maxBytes: number,
+	) {
+		if (
+			!Number.isSafeInteger(offset) ||
+			offset < 0 ||
+			!Number.isSafeInteger(maxBytes) ||
+			maxBytes < 1 ||
+			maxBytes > 65536
+		) {
+			throw new Error("Invalid log range");
+		}
+		const record = await this.store.find(scope);
+		if (
+			!record?.containerId ||
+			(await this.runtime.state(record.containerId)) !== "running"
+		) {
+			throw new Error("Build runtime disappeared");
+		}
+		const path = shellQuote(`${this.procDir(processId)}/log`);
+		const result = await this.withInFlight(record.id, () =>
+			this.runtime.exec(
+				record.containerId!,
+				`dd if=${path} bs=1 skip=${String(offset)} count=${String(maxBytes)} 2>/dev/null | base64`,
+			),
+		);
+		if (result.truncated || result.exitCode !== 0) {
+			throw new Error("Cannot read process logs");
+		}
+		const bytes = Buffer.from(result.stdout.replace(/\s/g, ""), "base64");
+		return {
+			chunk: bytes.toString("base64"),
+			nextOffset: offset + bytes.length,
+		};
+	}
+
+	async download(
+		scope: SandboxScope,
+		path: string,
+		signal?: AbortSignal,
+	): Promise<ReadableStream<Uint8Array>> {
+		const record = await this.store.find(scope);
+		if (
+			!record?.containerId ||
+			(await this.runtime.state(record.containerId)) !== "running" ||
+			!this.runtime.download
+		) {
+			throw new Error("Artifact runtime unavailable");
+		}
+		this.beginOp(record.id);
+		let reader: ReadableStreamDefaultReader<Uint8Array>;
+		try {
+			reader = (
+				await this.runtime.download(
+					record.containerId,
+					this.resolvePath(undefined, path),
+					signal,
+				)
+			).getReader();
+		} catch (error) {
+			this.endOp(record.id);
+			throw error;
+		}
+		let ended = false;
+		const finish = () => {
+			if (!ended) {
+				ended = true;
+				this.endOp(record.id);
+			}
+		};
+		return new ReadableStream<Uint8Array>({
+			pull: async (controller) => {
+				try {
+					const result = await reader.read();
+					if (result.done) {
+						finish();
+						controller.close();
+					} else {
+						controller.enqueue(result.value);
+					}
+				} catch (error) {
+					finish();
+					controller.error(error);
+				}
+			},
+			cancel: async (reason) => {
+				try {
+					await reader.cancel(reason);
+				} finally {
+					finish();
+				}
+			},
+		});
+	}
+
 	async listProcesses(scope: SandboxScope): Promise<SandboxProcessInfo[]> {
 		const record = await this.ensureRunning(scope);
 		if (!record.containerId) {
@@ -1218,6 +1347,24 @@ export class SandboxManager {
 			const existing = await this.store.find(scope);
 			if (!existing?.containerId) {
 				return;
+			}
+			if (
+				scope.externalId.startsWith("ploy-build:") &&
+				(await this.runtime.state(existing.containerId)) === "running"
+			) {
+				const paths = [
+					this.runtime.secretEnvFile,
+					this.launchEnvFile,
+					this.resolvePath(undefined, "job.json"),
+					this.resolvePath(undefined, "result.pack"),
+				];
+				const cleaned = await this.runtime.exec(
+					existing.containerId,
+					`rm -f -- ${paths.map(shellQuote).join(" ")}`,
+				);
+				if (cleaned.exitCode !== 0) {
+					throw new Error("Build credential cleanup failed");
+				}
 			}
 			await this.runtime.stop(existing.containerId);
 			await this.store.update(existing.id, { status: "stopped" });

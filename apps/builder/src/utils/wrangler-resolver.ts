@@ -2,7 +2,7 @@ import { existsSync } from "fs";
 import { createRequire } from "module";
 import { join } from "path";
 
-import { getRunCommand, type PackageManagerName } from "@meetploy/tools";
+import { getRunCommand, type PackageManagerName } from "@meetploy/tools/build";
 
 /**
  * Resolves the wrangler binary that ships with @meetploy/cli in the given

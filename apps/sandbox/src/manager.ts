@@ -187,9 +187,15 @@ export async function buildContainerEnv(
 		...(launch?.envVars ?? {}),
 	};
 	const secretEnv: Record<string, string> = {};
+	if (scope.externalId.startsWith("ploy-build:") && runtime.name === "boat") {
+		Object.assign(env, {
+			ASDF_DATA_DIR: "/home/user/.asdf",
+			PATH: "/home/user/.asdf/bin:/home/user/.asdf/shims:/usr/local/bin:/usr/bin:/bin",
+		});
+	}
 
 	const aiUrl = launch?.aiUrl ?? process.env.SANDBOX_AI_URL;
-	if (aiUrl) {
+	if (aiUrl && !scope.externalId.startsWith("ploy-build:")) {
 		// Only auto-mint AI creds for projects that opted into AI (same gate as the
 		// AI binding) — otherwise a sandbox could reach the gateway for a project
 		// that intentionally omitted `ai: true`. An explicit launch token (from the
@@ -214,6 +220,9 @@ export async function buildContainerEnv(
 async function mintAiToken(
 	scope: Pick<SandboxScope, "projectId" | "externalId" | "deploymentId">,
 ): Promise<string | undefined> {
+	if (scope.externalId.startsWith("ploy-build:")) {
+		return undefined;
+	}
 	const project = await database().query.project.findFirst({
 		where: { id: { eq: scope.projectId } },
 		columns: { ai: true },
@@ -270,6 +279,13 @@ async function prepareLaunch(
 ): Promise<LaunchPreparation> {
 	// Docker-level network isolation only applies to the Docker runtime; hosted
 	// providers handle isolation themselves.
+	const isBuild = scope.externalId.startsWith("ploy-build:");
+	if (isBuild && runtime.name === "boat" && !launch?.templateSnapshotId) {
+		throw new Error("Build template snapshot pin is required");
+	}
+	if (isBuild && runtime.name === "docker" && !isolationEnabled()) {
+		throw new Error("Build sandboxes require network isolation");
+	}
 	const isolation =
 		runtime.name === "docker" && isolationEnabled()
 			? await ensureSandboxNetwork(scope)

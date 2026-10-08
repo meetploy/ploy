@@ -7,7 +7,17 @@ import { promisify } from "util";
 
 import { logger } from "@meetploy/logger";
 
-const execAsync = promisify(exec);
+import { getChildEnvironment } from "./exec-stream.js";
+
+import type { ExecOptions } from "node:child_process";
+
+const rawExec = promisify(exec);
+const execAsync = (command: string, options: ExecOptions = {}) =>
+	rawExec(command, {
+		...options,
+		env: getChildEnvironment(options.env),
+		encoding: "utf8",
+	});
 
 const REPAIR_ATTEMPTS = 3;
 const REPAIR_RETRY_DELAY_MS = 2000;

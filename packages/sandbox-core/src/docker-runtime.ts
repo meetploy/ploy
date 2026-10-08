@@ -1,3 +1,5 @@
+import { Readable } from "node:stream";
+
 /**
  * Default sandbox runtime: one long-lived Docker container per sandbox, backed by
  * a named volume that survives stop/resume. This wraps the `docker.ts` primitives
@@ -16,6 +18,7 @@ import {
 	SANDBOX_PROC_DIR,
 	SANDBOX_WORKDIR,
 	spawnDockerExec,
+	shellQuote,
 	stopContainer,
 	writeFileInContainer,
 } from "./docker.js";
@@ -93,6 +96,7 @@ export class DockerRuntime implements SandboxRuntime {
 			labels: { "ploy.sandbox": spec.id, "ploy.project": spec.projectId },
 			network: spec.network,
 			harden: spec.harden,
+			resources: spec.resources,
 		});
 	}
 
@@ -146,6 +150,33 @@ export class DockerRuntime implements SandboxRuntime {
 
 	writeFile(handle: string, path: string, content: string): Promise<void> {
 		return writeFileInContainer(handle, path, content);
+	}
+
+	async download(
+		handle: string,
+		path: string,
+		signal?: AbortSignal,
+	): Promise<ReadableStream<Uint8Array>> {
+		signal?.throwIfAborted();
+		const child = spawnDockerExec(handle, `cat ${shellQuote(path)}`);
+		const abort = () => {
+			child.kill("SIGKILL");
+			child.stdout.destroy(new Error("Artifact download aborted"));
+		};
+		signal?.addEventListener("abort", abort, { once: true });
+		child.stderr.resume();
+		child.on("error", (error) => child.stdout.destroy(error));
+		child.on("close", (code) => {
+			signal?.removeEventListener("abort", abort);
+			if (code !== 0) {
+				child.stdout.destroy(new Error("Artifact download failed"));
+			}
+		});
+		child.stdout.on("close", () => {
+			child.kill();
+			signal?.removeEventListener("abort", abort);
+		});
+		return Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
 	}
 
 	stop(handle: string): Promise<void> {

@@ -12,7 +12,7 @@ import {
 import { BoatRuntime } from "./boat-runtime.js";
 import { manager, provider, refreshAiTokens, runtime } from "./manager.js";
 import { ensureEgressProxy, isolationEnabled } from "./network.js";
-import { sweepRetention } from "./retention.js";
+import { sweepRetention, sweepAbandonedBuilds } from "./retention.js";
 import { authorizeSandboxScope } from "./scope.js";
 
 const app = new Hono();
@@ -140,6 +140,7 @@ const stopTasks =
 	sweepIntervalS > 0
 		? [
 				every("AI token refresh", 5 * 60_000, refreshAiTokens),
+				every("abandoned builds", 60_000, sweepAbandonedBuilds),
 				every("retention sweep", 60 * 60_000, () => sweepRetention()),
 			]
 		: [];

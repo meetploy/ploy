@@ -443,6 +443,7 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
+		const ttlSeconds = spec.ttlSeconds ?? this.ttlSeconds;
 		validateBoatEnv(spec.env);
 		const prev = spec.previousHandle;
 		if (prev) {
@@ -463,7 +464,7 @@ export class BoatRuntime implements SandboxRuntime {
 						resumeRequest: {
 							env: spec.env,
 							noEnv: true,
-							ttlSeconds: this.ttlSeconds,
+							ttlSeconds,
 						},
 					}),
 				);
@@ -482,16 +483,18 @@ export class BoatRuntime implements SandboxRuntime {
 				);
 			}
 		}
-		await this.verifyTemplate();
+		await this.verifyTemplate(spec.template, spec.templateSnapshotId);
 		const created = await this.call("create", () =>
 			this.api.create({
 				org: this.org,
 				createSandboxRequest: {
-					ttlSeconds: this.ttlSeconds,
+					ttlSeconds,
 					env: spec.env,
 					noEnv: true,
-					type: this.machineType,
-					from: this.template,
+					type: (spec.machineType ?? this.machineType) as
+						| CreateSandboxRequestTypeEnum
+						| undefined,
+					from: spec.template ?? this.template,
 				},
 			}),
 		);
@@ -702,6 +705,21 @@ export class BoatRuntime implements SandboxRuntime {
 		}
 	}
 
+	async download(
+		handle: string,
+		path: string,
+		signal?: AbortSignal,
+	): Promise<ReadableStream<Uint8Array>> {
+		const response = await this.api.artifactRaw(
+			{ sandboxId: handle, path },
+			{ signal },
+		);
+		if (!response.raw.body) {
+			throw new Error("Missing artifact body");
+		}
+		return response.raw.body;
+	}
+
 	async destroy(handle: string | null): Promise<void> {
 		if (!handle || !isBoatId(handle)) {
 			return;
@@ -794,17 +812,20 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	/** Refuse to launch from a template that no longer matches its pin. */
-	private async verifyTemplate(): Promise<void> {
-		if (!this.template || !this.templateSnapshotId) {
+	private async verifyTemplate(
+		name = this.template,
+		pin = this.templateSnapshotId,
+	): Promise<void> {
+		if (!name || !pin) {
 			return;
 		}
-		const template = this.template;
+		const template = name;
 		const { snapshot } = await this.call("getNamedSnapshot", () =>
 			this.api.getNamedSnapshot({ name: template }),
 		);
-		if (snapshot.snapshotId !== this.templateSnapshotId) {
+		if (snapshot.snapshotId !== pin) {
 			throw new Error(
-				`Boat template ${template} changed (snapshot ${snapshot.snapshotId ?? "none"}, expected ${this.templateSnapshotId}); refusing to launch`,
+				`Boat template ${template} changed (snapshot ${snapshot.snapshotId ?? "none"}, expected ${pin}); refusing to launch`,
 			);
 		}
 	}
@@ -839,9 +860,17 @@ export class BoatRuntime implements SandboxRuntime {
 		try {
 			return await fn();
 		} catch (error) {
-			throw new Error(
-				`boat ${operation} failed: ${await describeBoatError(error)}`,
-			);
+			const message = await describeBoatError(error);
+			const failure = new Error(`boat ${operation} failed: ${message}`);
+			if (
+				(operation === "create" || operation === "resume") &&
+				error instanceof ResponseError &&
+				[429, 503].includes(error.response.status) &&
+				/limit_reached|no_ready_machine/.test(message)
+			) {
+				Object.assign(failure, { code: "capacity" });
+			}
+			throw failure;
 		}
 	}
 

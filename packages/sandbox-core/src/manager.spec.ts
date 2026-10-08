@@ -496,3 +496,45 @@ describe("stream cancellation", () => {
 		expect(execs).toBe(before);
 	});
 });
+
+describe("build control operations", () => {
+	test("peek never launches a missing runtime", async () => {
+		const { runtime } = fakeRuntime([], []);
+		runtime.launch = vi.fn();
+		const manager = managerWith(runtime);
+		expect(await manager.peekProcess(scope, "gone")).toBeNull();
+		expect(runtime.launch).not.toHaveBeenCalled();
+	});
+	test("rejects invalid log ranges before any runtime call", async () => {
+		const { runtime } = fakeRuntime([], []);
+		runtime.exec = vi.fn();
+		const manager = managerWith(runtime);
+		await expect(manager.processLogChunk(scope, "p", -1, 20)).rejects.toThrow(
+			"range",
+		);
+		await expect(manager.processLogChunk(scope, "p", 0, 65537)).rejects.toThrow(
+			"range",
+		);
+		expect(runtime.exec).not.toHaveBeenCalled();
+	});
+	test("tracks download activity until cancellation", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const canceled = vi.fn();
+		runtime.download = () =>
+			Promise.resolve(new ReadableStream({ cancel: canceled }));
+		const manager = managerWith(runtime, {
+			id: "rec",
+			externalId: scope.externalId,
+			containerId: "handle",
+			status: "running",
+			volumeName: "volume",
+			image: "image",
+			lastActiveAt: new Date(),
+		});
+		const stream = await manager.download(scope, "result.pack");
+		expect(manager.activeIds(["rec"])).toEqual(["rec"]);
+		await stream.cancel();
+		expect(canceled).toHaveBeenCalled();
+		expect(manager.activeIds(["rec"])).toEqual([]);
+	});
+});

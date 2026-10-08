@@ -221,6 +221,7 @@ export async function containerState(
 }
 
 export interface RunContainerOptions {
+	resources?: { memoryMb: number; cpus: number; pids: number };
 	name: string;
 	image: string;
 	volumeName: string;
@@ -254,7 +255,15 @@ export async function runContainer(opts: RunContainerOptions): Promise<string> {
 			"--security-opt",
 			"no-new-privileges",
 			"--pids-limit",
-			"512",
+			String(opts.resources?.pids ?? 512),
+		);
+	}
+	if (opts.resources) {
+		args.push(
+			"--memory",
+			`${String(opts.resources.memoryMb)}m`,
+			"--cpus",
+			String(opts.resources.cpus),
 		);
 	}
 	for (const [key, value] of Object.entries(opts.env)) {

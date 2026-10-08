@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 
-import { verifySandboxToken } from "@meetploy/shared";
+import { BUILD_SANDBOX_PREFIX, verifySandboxToken } from "@meetploy/shared";
 
 import { defaultLogger, redactCredentials } from "./log.js";
 
@@ -39,6 +39,17 @@ function unauthorized(c: Context) {
  * error text can carry paths, provider responses or command output.
  */
 function serverError(action: string, error: unknown) {
+	if (
+		action === "launch" &&
+		error instanceof Error &&
+		"code" in error &&
+		error.code === "capacity"
+	) {
+		return Response.json(
+			{ error: "Build capacity temporarily unavailable", code: "capacity" },
+			{ status: 503 },
+		);
+	}
 	const message = redactCredentials(
 		error instanceof Error ? error.message : String(error),
 	);
@@ -56,7 +67,7 @@ function serverError(action: string, error: unknown) {
 }
 
 /** Sandbox ids reserved for Ploy itself (e.g. builds); workers can't use them. */
-export const RESERVED_EXTERNAL_ID_PREFIX = "ploy-build:";
+export const RESERVED_EXTERNAL_ID_PREFIX = BUILD_SANDBOX_PREFIX;
 
 interface ResolvedScope {
 	scope: SandboxScope;
@@ -641,8 +652,41 @@ export function createSandboxRoutes(
 		}
 	});
 
-	routes.post("/:externalId/processes/logs", async (c: Context) => {
+	routes.post("/:externalId/files/download", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope; path: string }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved?.trusted) {
+			return unauthorized(c);
+		}
+		if (typeof body.path !== "string") {
+			return badRequest("path is required");
+		}
+		return new Response(
+			await manager.download(resolved.scope, body.path, c.req.raw.signal),
+			{ headers: { "Content-Type": "application/octet-stream" } },
+		);
+	});
+	routes.post("/:externalId/processes/peek", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved?.trusted) {
+			return unauthorized(c);
+		}
+		if (typeof body.processId !== "string") {
+			return badRequest("processId is required");
+		}
+		return Response.json({
+			process: await manager.peekProcess(resolved.scope, body.processId),
+		});
+	});
+
+	routes.post("/:externalId/processes/logs", async (c: Context) => {
+		const body = await c.req.json<{
+			scope: SandboxScope;
+			processId: string;
+			offset?: number;
+			maxBytes?: number;
+		}>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
 			return unauthorized(c);
@@ -652,6 +696,19 @@ export function createSandboxRoutes(
 			return badRequest("processId is required");
 		}
 		try {
+			if (body.offset !== undefined) {
+				if (!resolved.trusted) {
+					return unauthorized(c);
+				}
+				return Response.json(
+					await manager.processLogChunk(
+						scope,
+						body.processId,
+						body.offset,
+						body.maxBytes ?? 65536,
+					),
+				);
+			}
 			return Response.json(await manager.getProcessLogs(scope, body.processId));
 		} catch (error) {
 			return serverError("processes/logs", error);

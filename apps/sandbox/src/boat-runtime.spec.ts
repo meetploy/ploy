@@ -229,6 +229,31 @@ describe("BoatRuntime launch", () => {
 		).rejects.toThrow("at most 100");
 	});
 
+	test("build launch overrides the customer template and TTL", async () => {
+		const { api, calls } = fakeApi();
+		const boat = new BoatRuntime({
+			api,
+			template: "customer",
+			templateSnapshotId: "customer-pin",
+			ttlSeconds: 86400,
+		});
+		await boat.launch({
+			...spec,
+			template: "ploy-build",
+			templateSnapshotId: "snap-current",
+			ttlSeconds: 4200,
+		});
+		expect(
+			calls.find((c) => c.method === "getNamedSnapshot")?.args,
+		).toMatchObject({ name: "ploy-build" });
+		expect(calls.find((c) => c.method === "create")?.args).toMatchObject({
+			createSandboxRequest: {
+				from: "ploy-build",
+				ttlSeconds: 4200,
+				noEnv: true,
+			},
+		});
+	});
 	test("refuses to launch when the template changed", async () => {
 		const { api, calls } = fakeApi();
 		const boat = new BoatRuntime({

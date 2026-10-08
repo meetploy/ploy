@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from "node:crypto";
 
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { db, DeploymentStatus, eq, tables } from "@meetploy/db";
 
@@ -36,6 +36,7 @@ describe("deployment queue", () => {
 	});
 
 	afterEach(async () => {
+		vi.unstubAllEnvs();
 		await db
 			.delete(tables.organization)
 			.where(eq(tables.organization.id, organizationId));
@@ -57,6 +58,21 @@ describe("deployment queue", () => {
 			.returning();
 		return deployment;
 	}
+
+	test("sandbox builds schedule separate branches but keep each branch FIFO", async () => {
+		vi.stubEnv("BUILD_EXECUTOR", "sandbox");
+		vi.stubEnv("BUILD_EXECUTOR_ORGANIZATIONS", organizationId);
+		const first = await enqueue(0, { branch: "one" });
+		const second = await enqueue(1, { branch: "two" });
+		const blocked = await enqueue(2, { branch: "one" });
+		expect((await findPendingDeployments(3)).map((d) => d.id)).toEqual([
+			first.id,
+			second.id,
+		]);
+		expect(await isNextDeployment(blocked.id)).toBe(false);
+		vi.stubEnv("BUILD_EXECUTOR_ORGANIZATIONS", "other");
+		expect(await isNextDeployment(second.id)).toBe(false);
+	});
 
 	test("only schedules the oldest pending deployment per project", async () => {
 		const newest = await enqueue(2);

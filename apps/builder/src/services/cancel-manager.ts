@@ -1,8 +1,7 @@
-import { killActiveProcess } from "@/utils/exec-stream.js";
-
-import { and, db, DeploymentStatus, eq, inArray, tables } from "@meetploy/db";
+import { and, db, DeploymentStatus, inArray, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
+import { cancelBuild } from "./executor/sandbox.js";
 import { runningDeployments } from "./lock-manager.js";
 
 // Detects deployments that were canceled via the API while they are being built
@@ -24,15 +23,17 @@ export async function checkCancelledDeployments(): Promise<void> {
 		.where(
 			and(
 				inArray(tables.deployment.id, runningIds),
-				eq(tables.deployment.status, DeploymentStatus.CANCELED),
+				inArray(tables.deployment.status, [
+					DeploymentStatus.CANCELED,
+					DeploymentStatus.TIMEOUT,
+				]),
 			),
 		);
 
 	for (const { id: deploymentId } of canceledRows) {
-		const killed = killActiveProcess(deploymentId);
-		logger.info("Stopping canceled deployment build", {
+		await cancelBuild(deploymentId);
+		logger.info("Stopping canceled or timed out deployment build", {
 			deploymentId,
-			processKilled: killed,
 		});
 	}
 }
