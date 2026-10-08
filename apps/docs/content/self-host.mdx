@@ -312,6 +312,10 @@ don't give it a Docker socket. Then set these for the `sandbox` service:
 
 ```bash
 BOAT_API_KEY=your-boat-api-key
+# Public URL of the AI gateway (the API's /ai route). Boat machines run
+# outside your network, so the compose default (http://internal:80/ai) is
+# unreachable from them.
+SANDBOX_AI_URL=https://api.your-domain.com/ai
 # Optional:
 # BOAT_BASE_URL=https://boat.dev/api/v1   # override the API endpoint
 # BOAT_TTL_SECONDS=3600                    # auto-archive TTL (default: none)
@@ -325,7 +329,9 @@ processes for longer work). A few Boat specifics to be aware of: the sandbox
 image (`SANDBOX_DEFAULT_IMAGE`) is ignored, Ploy's per-project egress filtering
 does not apply, and destroying a sandbox permanently deletes it on Boat,
 snapshots included. Sandboxes never receive your Boat account's own GitHub
-token, secrets, or agent logins.
+token, secrets, or agent logins. For projects with `ai: true`, sandboxes reach
+the AI gateway at `SANDBOX_AI_URL`, so it must be publicly reachable; the
+sandbox service logs a warning at startup when it is not.
 
 ### Preinstalled tooling on Boat
 

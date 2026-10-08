@@ -28,6 +28,7 @@ import {
 	type CreateSandboxRequestTypeEnum,
 	type Sandbox,
 } from "@boatdev/sdk";
+import { Agent, fetch as undiciFetch } from "undici";
 
 import {
 	defaultLogger,
@@ -204,6 +205,47 @@ class BoatExecStream implements RuntimeExecStream {
 
 type BoatState = Sandbox["state"] | "missing";
 
+const PRIVATE_HOST_SUFFIXES = [".local", ".internal", ".svc", ".lan", ".home"];
+const PRIVATE_IPV4 =
+	/^(10|127)\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./;
+
+/**
+ * Whether a URL is only reachable inside the control plane's own network (a
+ * compose service name, a cluster-local name, a private IP). Boat machines run
+ * on the public internet, so URLs injected into them, such as the AI gateway,
+ * must be publicly reachable.
+ */
+export function isPrivateUrl(url: string): boolean {
+	let hostname: string;
+	try {
+		hostname = new URL(url).hostname.toLowerCase();
+	} catch {
+		return true;
+	}
+	if (hostname.startsWith("[")) {
+		return /^\[(::1|f[cd]|fe80)/.test(hostname);
+	}
+	return (
+		hostname === "localhost" ||
+		!hostname.includes(".") ||
+		PRIVATE_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix)) ||
+		PRIVATE_IPV4.test(hostname)
+	);
+}
+
+/**
+ * A synchronous Boat command only responds once it finishes, and a streamed one
+ * can go quiet for minutes; undici's default 300s header/body timeouts would
+ * abort both well before the 10-minute command cap. Boat enforces the cap
+ * server-side, so the client waits indefinitely.
+ */
+const boatDispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+const boatFetch = ((input: string, init?: RequestInit) =>
+	undiciFetch(input, {
+		...(init as Parameters<typeof undiciFetch>[1]),
+		dispatcher: boatDispatcher,
+	})) as unknown as typeof fetch;
+
 /** Boat API client from explicit options or the BOAT_* environment. */
 export function createBoatApi(
 	options: Pick<BoatRuntimeOptions, "apiKey" | "basePath"> = {},
@@ -220,6 +262,7 @@ export function createBoatApi(
 			basePath:
 				options.basePath || process.env.BOAT_BASE_URL || DEFAULT_BASE_PATH,
 			accessToken: apiKey,
+			fetchApi: boatFetch,
 		}),
 	);
 }

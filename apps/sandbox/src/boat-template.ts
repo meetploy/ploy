@@ -37,7 +37,8 @@ const SETUP_TIMEOUT_SECONDS = 600;
 const SAVE_TIMEOUT_MS = 15 * 60_000;
 
 async function main(): Promise<void> {
-	const name = process.argv[2] ?? process.env.BOAT_TEMPLATE ?? "ploy-sandbox";
+	// Compose passes unset optional vars as empty strings; treat those as unset.
+	const name = process.argv[2] || process.env.BOAT_TEMPLATE || "ploy-sandbox";
 	const api = createBoatApi();
 
 	// noEnv keeps the account's own GitHub token, secrets and agent logins out

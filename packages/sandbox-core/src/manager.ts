@@ -28,6 +28,9 @@ import type {
  */
 export const SANDBOX_MAX_EXEC_MS = 600_000;
 
+/** Exit code of the streamProcessLogs liveness check for a running process. */
+const PROCESS_STILL_RUNNING = 42;
+
 /** Persisted sandbox lifecycle record (DB-backed or in-memory). */
 export interface SandboxRecord {
 	/** Internal id used to name the container + volume. */
@@ -740,17 +743,22 @@ export class SandboxManager {
 						if (settled) {
 							return;
 						}
+						// Re-follow only on a positive "still running" answer; any other
+						// result (exited, or the sandbox itself is gone) ends the stream.
 						runtime
-							.exec(containerId, `[ ! -d ${dir} ] || [ -f ${dir}/exit ]`)
-							.then((done) => {
+							.exec(
+								containerId,
+								`[ -d ${dir} ] && [ ! -f ${dir}/exit ] && exit ${String(PROCESS_STILL_RUNNING)}; exit 0`,
+							)
+							.then((check) => {
 								if (settled) {
 									return;
 								}
-								if (done.exitCode === 0) {
+								if (check.exitCode === PROCESS_STILL_RUNNING) {
+									follow();
+								} else {
 									finish();
 									controller.close();
-								} else {
-									follow();
 								}
 							}, fail);
 					});

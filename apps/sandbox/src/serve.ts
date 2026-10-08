@@ -8,6 +8,7 @@ import {
 	startSandboxIdleSweeper,
 } from "@meetploy/sandbox-core";
 
+import { isPrivateUrl } from "./boat-runtime.js";
 import { manager, provider } from "./manager.js";
 import { ensureEgressProxy, isolationEnabled } from "./network.js";
 
@@ -49,6 +50,16 @@ if (provider === "docker") {
 			});
 		}
 	});
+}
+
+if (provider === "boat") {
+	const aiUrl = process.env.SANDBOX_AI_URL;
+	if (!aiUrl || isPrivateUrl(aiUrl)) {
+		logger.warn(
+			"SANDBOX_AI_URL must be a public URL for the boat provider; sandboxes of projects with `ai: true` cannot reach the AI gateway",
+			{ aiUrl },
+		);
+	}
 }
 
 logger.info("Sandbox service starting", { port, provider });
