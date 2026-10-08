@@ -4,6 +4,7 @@ import {
 	db,
 	inArray,
 	OrganizationPlan,
+	sql,
 	tables,
 	withStatementTimeout,
 } from "@meetploy/db";
@@ -31,8 +32,12 @@ const PLANS = [
 const orgId = (plan: OrganizationPlan) => `rettest-org-${plan}`;
 const projectId = (plan: OrganizationPlan) => `rettest-project-${plan}`;
 const deploymentId = (plan: OrganizationPlan) => `rettest-deployment-${plan}`;
-const extraDeploymentId = "rettest-deployment-free-extra";
-const allDeploymentIds = [...PLANS.map(deploymentId), extraDeploymentId];
+const secondFreeDeploymentId = "rettest-deployment-free-second";
+const freeDeploymentIds = [
+	deploymentId(OrganizationPlan.FREE),
+	secondFreeDeploymentId,
+];
+const allDeploymentIds = [...PLANS.map(deploymentId), secondFreeDeploymentId];
 
 async function insertRequestLog(
 	id: string,
@@ -106,6 +111,15 @@ describe("log retention", () => {
 				url: `rettest-${plan}.example.test`,
 			});
 		}
+		await db.insert(tables.deployment).values({
+			id: secondFreeDeploymentId,
+			projectId: projectId(OrganizationPlan.FREE),
+			commitSha: "abc124",
+			commitMessage: "test",
+			branch: "second",
+			sanitizedBranch: "second",
+			url: "rettest-free-second.example.test",
+		});
 	});
 
 	afterAll(async () => {
@@ -122,7 +136,7 @@ describe("log retention", () => {
 		await processLogRetentionJob();
 
 		const remaining = await db.query.requestLog.findMany({
-			where: { deploymentId: { in: PLANS.map(deploymentId) } },
+			where: { deploymentId: { in: allDeploymentIds } },
 			columns: { id: true },
 		});
 
@@ -133,48 +147,108 @@ describe("log retention", () => {
 		]);
 	});
 
-	test("retains live logs by plan and createdAt, independently of timestamp", async () => {
-		await insertLiveLog("ret-live-free-old", OrganizationPlan.FREE, 5);
-		await insertLiveLog("ret-live-free-recent", OrganizationPlan.FREE, 1);
-		await insertLiveLog("ret-live-pro-mid", OrganizationPlan.PRO, 30);
-		await insertLiveLog("ret-live-pro-old", OrganizationPlan.PRO, 120);
-		await insertLiveLog("ret-live-ent-old", OrganizationPlan.ENTERPRISE, 1000);
-		await db.insert(tables.liveLog).values({
-			id: "ret-live-old-timestamp",
-			deploymentId: deploymentId(OrganizationPlan.FREE),
-			requestUrl: "https://example.test/",
-			message: {},
-			createdAt: new Date(),
-			timestamp: new Date(Date.now() - 100 * DAY_MS),
-		});
+	test("expires live logs by creation time at each plan's cutoff", async () => {
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+		try {
+			await insertLiveLog("ret-live-free-old", OrganizationPlan.FREE, 5);
+			await insertLiveLog("ret-live-free-boundary", OrganizationPlan.FREE, 3);
+			await insertLiveLog("ret-live-pro-mid", OrganizationPlan.PRO, 30);
+			await insertLiveLog("ret-live-pro-old", OrganizationPlan.PRO, 120);
+			await insertLiveLog(
+				"ret-live-ent-old",
+				OrganizationPlan.ENTERPRISE,
+				1000,
+			);
+			await db.insert(tables.liveLog).values({
+				id: "ret-live-old-event-new-creation",
+				deploymentId: deploymentId(OrganizationPlan.FREE),
+				requestUrl: "https://example.test/",
+				message: {},
+				createdAt: new Date(now),
+				timestamp: new Date(now - 1000 * DAY_MS),
+			});
+
+			await processLogRetentionJob();
+			await processLogRetentionJob();
+
+			const remaining = await db.query.liveLog.findMany({
+				where: { deploymentId: { in: allDeploymentIds } },
+				columns: { id: true },
+			});
+			expect(remaining.map((row) => row.id).sort()).toEqual([
+				"ret-live-ent-old",
+				"ret-live-free-boundary",
+				"ret-live-old-event-new-creation",
+				"ret-live-pro-mid",
+			]);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	test("bounds live-log cleanup and drains its backlog across runs", async () => {
+		await db.execute(sql`
+			INSERT INTO live_log (id, deployment_id, request_url, message, created_at)
+			SELECT 'ret-live-batch-' || n, CASE WHEN n % 2 = 0 THEN ${deploymentId(OrganizationPlan.FREE)} ELSE ${secondFreeDeploymentId} END,
+				'https://example.test/', '{}'::jsonb, now() - interval '5 days'
+			FROM generate_series(1, 50005) AS n
+		`);
 
 		await processLogRetentionJob();
-		// Repeat after draining eligible logs: other plans' older rows must survive.
+		const remaining = await db.query.liveLog.findMany({
+			where: { deploymentId: { in: freeDeploymentIds } },
+			columns: { id: true },
+		});
+		expect(remaining).toHaveLength(5);
+
+		await processLogRetentionJob();
+		const drained = await db.query.liveLog.findMany({
+			where: { deploymentId: { in: freeDeploymentIds } },
+			columns: { id: true },
+		});
+		expect(drained).toEqual([]);
+	});
+
+	test("cleans a small plan alongside a dominant retained live-log backlog", async () => {
+		await db.execute(sql`
+			INSERT INTO live_log (id, deployment_id, request_url, message, created_at)
+			SELECT 'ret-live-skew-' || n, ${deploymentId(OrganizationPlan.ENTERPRISE)},
+				'https://example.test/', '{}'::jsonb, now() - interval '1000 days'
+			FROM generate_series(1, 100000) AS n
+		`);
+		await insertLiveLog("ret-live-skew-free-old", OrganizationPlan.FREE, 5);
+		await insertLiveLog("ret-live-skew-free-new", OrganizationPlan.FREE, 1);
+		await insertLiveLog("ret-live-skew-pro-mid", OrganizationPlan.PRO, 30);
+		await db.execute(sql`ANALYZE live_log`);
+
+		await processLogRetentionJob();
 		await processLogRetentionJob();
 
 		const remaining = await db.query.liveLog.findMany({
-			where: { deploymentId: { in: allDeploymentIds } },
+			where: {
+				deploymentId: {
+					in: [
+						deploymentId(OrganizationPlan.FREE),
+						deploymentId(OrganizationPlan.PRO),
+					],
+				},
+			},
 			columns: { id: true },
 		});
 		expect(remaining.map((row) => row.id).sort()).toEqual([
-			"ret-live-ent-old",
-			"ret-live-free-recent",
-			"ret-live-old-timestamp",
-			"ret-live-pro-mid",
+			"ret-live-skew-free-new",
+			"ret-live-skew-pro-mid",
 		]);
+		const retained = await db.query.liveLog.findMany({
+			where: { deploymentId: deploymentId(OrganizationPlan.ENTERPRISE) },
+			columns: { id: true },
+		});
+		expect(retained).toHaveLength(100000);
 	});
 
 	test("bounds live-log batches across deployments and drains subsequent batches", async () => {
-		await db.insert(tables.deployment).values({
-			id: extraDeploymentId,
-			projectId: projectId(OrganizationPlan.FREE),
-			commitSha: "def456",
-			commitMessage: "test",
-			branch: "main",
-			sanitizedBranch: "main",
-			url: "rettest-extra.example.test",
-		});
-		for (const id of [deploymentId(OrganizationPlan.FREE), extraDeploymentId]) {
+		for (const id of freeDeploymentIds) {
 			await db.insert(tables.liveLog).values(
 				Array.from({ length: 2001 }, (_, index) => ({
 					id: `${id}-${index}`,
@@ -221,7 +295,7 @@ describe("log retention", () => {
 		);
 
 		const remainingRequestLogs = await db.query.requestLog.findMany({
-			where: { deploymentId: { in: PLANS.map(deploymentId) } },
+			where: { deploymentId: { in: allDeploymentIds } },
 			columns: { id: true },
 		});
 		expect(remainingRequestLogs.map((r) => r.id)).toEqual([
@@ -229,7 +303,7 @@ describe("log retention", () => {
 		]);
 
 		const remainingLiveLogs = await db.query.liveLog.findMany({
-			where: { deploymentId: { in: PLANS.map(deploymentId) } },
+			where: { deploymentId: { in: allDeploymentIds } },
 			columns: { id: true },
 		});
 		expect(remainingLiveLogs).toEqual([]);

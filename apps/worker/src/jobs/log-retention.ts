@@ -134,19 +134,18 @@ function deploymentIdsFor(
 }
 
 /**
- * Probe expired logs per deployment using its time index. Ordering and limiting
- * inside the lateral subquery avoids scanning other plans' logs after this
- * plan's backlog is drained; the outer limit bounds the whole delete batch.
+ * Probe expired logs per deployment using its retention-time index. Ordering
+ * and limiting inside the lateral subquery avoids scanning retained rows;
+ * the outer limit bounds the whole delete batch.
  */
 async function cleanupDeploymentLogs(
 	group: RetentionGroup,
-	label: "request_log" | "live_log",
+	table: typeof tables.requestLog | typeof tables.liveLog,
+	retentionColumn:
+		| typeof tables.requestLog.timestamp
+		| typeof tables.liveLog.createdAt,
 ): Promise<number> {
-	const table = label === "request_log" ? tables.requestLog : tables.liveLog;
-	const ageColumn =
-		label === "request_log"
-			? tables.requestLog.timestamp
-			: tables.liveLog.createdAt;
+	const label = table === tables.requestLog ? "request_log" : "live_log";
 	const { deleted } = await deleteBatched(label, async () => {
 		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) => {
 			const expired = tx
@@ -155,10 +154,10 @@ async function cleanupDeploymentLogs(
 				.where(
 					and(
 						eq(table.deploymentId, tables.deployment.id),
-						lt(ageColumn, group.cutoff),
+						lt(retentionColumn, group.cutoff),
 					),
 				)
-				.orderBy(ageColumn)
+				.orderBy(retentionColumn)
 				.limit(DELETE_BATCH_SIZE)
 				.as("expired");
 
@@ -183,6 +182,22 @@ async function cleanupDeploymentLogs(
 	});
 
 	return deleted;
+}
+
+async function cleanupRequestLogs(group: RetentionGroup): Promise<number> {
+	return await cleanupDeploymentLogs(
+		group,
+		tables.requestLog,
+		tables.requestLog.timestamp,
+	);
+}
+
+async function cleanupLiveLogs(group: RetentionGroup): Promise<number> {
+	return await cleanupDeploymentLogs(
+		group,
+		tables.liveLog,
+		tables.liveLog.createdAt,
+	);
 }
 
 async function cleanupDbUsageLogs(group: RetentionGroup): Promise<number> {
@@ -313,12 +328,12 @@ export async function processLogRetentionJob(): Promise<void> {
 	};
 
 	for (const group of groups) {
-		const requestLogsDeleted = await runStep("request_log", group, (group) =>
-			cleanupDeploymentLogs(group, "request_log"),
+		const requestLogsDeleted = await runStep(
+			"request_log",
+			group,
+			cleanupRequestLogs,
 		);
-		const liveLogsDeleted = await runStep("live_log", group, (group) =>
-			cleanupDeploymentLogs(group, "live_log"),
-		);
+		const liveLogsDeleted = await runStep("live_log", group, cleanupLiveLogs);
 		const dbUsageLogsDeleted = await runStep(
 			"db_usage_log",
 			group,
