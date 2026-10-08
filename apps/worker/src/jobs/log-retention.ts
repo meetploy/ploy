@@ -315,13 +315,50 @@ async function cleanupAnalyticsBreakdowns(
  */
 export async function processLogRetentionJob(): Promise<void> {
 	const groups = await getRetentionGroups();
+	const failedSteps: string[] = [];
+
+	// A failing table (e.g. a statement timeout) must not block cleanup of the
+	// remaining tables; failures are collected and rethrown once at the end.
+	const runStep = async (
+		table: string,
+		group: RetentionGroup,
+		cleanup: (group: RetentionGroup) => Promise<number>,
+	): Promise<number> => {
+		try {
+			return await cleanup(group);
+		} catch (error) {
+			logger.warn("Log retention step failed", {
+				table,
+				plan: group.plan,
+				error,
+			});
+			failedSteps.push(`${group.plan}:${table}`);
+			return 0;
+		}
+	};
 
 	for (const group of groups) {
-		const requestLogsDeleted = await cleanupRequestLogs(group);
-		const liveLogsDeleted = await cleanupLiveLogs(group);
-		const dbUsageLogsDeleted = await cleanupDbUsageLogs(group);
-		const visitorsDeleted = await cleanupAnalyticsVisitors(group);
-		const breakdownsDeleted = await cleanupAnalyticsBreakdowns(group);
+		const requestLogsDeleted = await runStep(
+			"request_log",
+			group,
+			cleanupRequestLogs,
+		);
+		const liveLogsDeleted = await runStep("live_log", group, cleanupLiveLogs);
+		const dbUsageLogsDeleted = await runStep(
+			"db_usage_log",
+			group,
+			cleanupDbUsageLogs,
+		);
+		const visitorsDeleted = await runStep(
+			"analytics_visitor",
+			group,
+			cleanupAnalyticsVisitors,
+		);
+		const breakdownsDeleted = await runStep(
+			"analytics_breakdown",
+			group,
+			cleanupAnalyticsBreakdowns,
+		);
 
 		const totalDeleted =
 			requestLogsDeleted +
@@ -340,5 +377,9 @@ export async function processLogRetentionJob(): Promise<void> {
 				breakdownsDeleted,
 			});
 		}
+	}
+
+	if (failedSteps.length > 0) {
+		throw new Error(`Log retention steps failed: ${failedSteps.join(", ")}`);
 	}
 }

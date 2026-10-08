@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
 import * as serveModule from "./serve.js";
 import {
+	buildWorkerConsoleCode,
 	compressResponse,
 	generateWrapperCode,
 	resolvePublicProtocol,
@@ -1114,5 +1115,77 @@ describe("workerd module exports", () => {
 			}
 		}
 		expect(serveModule.default).toMatchObject({ fetch: expect.any(Function) });
+	});
+});
+
+describe("buildWorkerConsoleCode", () => {
+	function runConsoleShim(maxLogLineChars?: number) {
+		const log = vi.fn();
+		const stdoutWrite = vi.fn();
+		const noop = () => {};
+		const sandbox = {
+			console: {
+				log,
+				info: noop,
+				warn: noop,
+				error: noop,
+				debug: noop,
+				trace: noop,
+			},
+			process: { stdout: { write: stdoutWrite } },
+			getPloyWorkflowLogContext: () => undefined,
+		};
+		const source = buildWorkerConsoleCode("trace", maxLogLineChars).replace(
+			/^import .*$/m,
+			"",
+		);
+		runInNewContext(source, sandbox);
+		return {
+			console: sandbox.console,
+			stdout: sandbox.process.stdout,
+			log,
+			stdoutWrite,
+		};
+	}
+
+	it("truncates long string arguments at the source", () => {
+		const shim = runConsoleShim(10);
+		shim.console.log("x".repeat(20), "short");
+		expect(shim.log).toHaveBeenCalledWith(
+			"[__worker__]",
+			"x".repeat(10) + "… [truncated]",
+			"short",
+		);
+	});
+
+	it("passes non-string arguments through", () => {
+		const shim = runConsoleShim(10);
+		const payload = { data: "y".repeat(50) };
+		shim.console.log(payload);
+		expect(shim.log).toHaveBeenCalledWith("[__worker__]", payload);
+	});
+
+	it("keeps long strings intact when the limit is 0", () => {
+		const shim = runConsoleShim(0);
+		shim.console.log("x".repeat(20));
+		expect(shim.log).toHaveBeenCalledWith("[__worker__]", "x".repeat(20));
+	});
+
+	it("truncates raw stdout writes", () => {
+		const shim = runConsoleShim(10);
+		shim.stdout.write("z".repeat(20));
+		expect(shim.stdoutWrite).toHaveBeenCalledWith(
+			"[__worker__] " + "z".repeat(10) + "… [truncated]",
+			undefined,
+			undefined,
+		);
+	});
+
+	it("defaults to MAX_LOG_FIELD_CHARS", () => {
+		const shim = runConsoleShim();
+		shim.console.log("x".repeat(20_000));
+		expect(shim.log.mock.calls[0]?.[1]).toHaveLength(
+			16_384 + "… [truncated]".length,
+		);
 	});
 });

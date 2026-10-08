@@ -45,6 +45,7 @@ vi.mock("@meetploy/shared", async () => ({
 			return await factory();
 		}
 	},
+	resolveMaxLogLineChars: () => 16384,
 	substituteEnvVars: (vars: Record<string, string>) => vars,
 }));
 

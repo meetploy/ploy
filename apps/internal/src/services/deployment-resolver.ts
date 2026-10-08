@@ -16,6 +16,7 @@ import {
 	getUiUrl,
 	MemorySWRCache,
 	REDIRECT_STATUS_CODE,
+	resolveMaxLogLineChars,
 	substituteEnvVars,
 } from "@meetploy/shared";
 
@@ -96,6 +97,7 @@ interface ResolvedResult {
 	sandboxBindings?: SandboxBinding[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
+	maxLogLineChars?: number;
 }
 
 interface ResolvedTarget {
@@ -486,6 +488,7 @@ async function resolveProjectBindings(
 		authBinding: authBinding ?? undefined,
 		ai: project.ai ?? undefined,
 		logLevel: project.logLevel ?? undefined,
+		maxLogLineChars: resolveMaxLogLineChars(process.env.LOG_LINE_MAX_CHARS),
 	};
 }
 

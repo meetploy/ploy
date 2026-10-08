@@ -148,6 +148,7 @@ const resolveDeploymentRoute = createRoute({
 						logLevel: z
 							.enum(["trace", "debug", "info", "warn", "error"])
 							.optional(),
+						maxLogLineChars: z.number().int().nonnegative().optional(),
 					}),
 				},
 			},
@@ -180,5 +181,6 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		sandboxBindings: result.sandboxBindings,
 		ai: result.ai,
 		logLevel: result.logLevel,
+		maxLogLineChars: result.maxLogLineChars,
 	});
 });

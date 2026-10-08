@@ -4,6 +4,7 @@ import {
 	formatToUnifiedLog,
 	MAX_LOG_FIELD_CHARS,
 	normalizeLogMessage,
+	resolveMaxLogLineChars,
 	truncateUnifiedLogMessage,
 } from "./unified-log.js";
 
@@ -133,5 +134,24 @@ describe("truncateUnifiedLogMessage", () => {
 		expect(result.message).toBe(
 			"x".repeat(MAX_LOG_FIELD_CHARS) + "… [truncated]",
 		);
+	});
+
+	it("leaves messages untouched when the limit is 0", () => {
+		const message = { message: "x".repeat(20), payload: "y".repeat(20) };
+		expect(truncateUnifiedLogMessage(message, 0)).toBe(message);
+	});
+});
+
+describe("resolveMaxLogLineChars", () => {
+	it.each([
+		[undefined, MAX_LOG_FIELD_CHARS],
+		["", MAX_LOG_FIELD_CHARS],
+		["abc", MAX_LOG_FIELD_CHARS],
+		["-1", MAX_LOG_FIELD_CHARS],
+		["0", 0],
+		["65536", 65536],
+		["200.7", 200],
+	])("resolves %j to %d", (raw, expected) => {
+		expect(resolveMaxLogLineChars(raw)).toBe(expected);
 	});
 });

@@ -74,6 +74,7 @@ export interface ResolvedDeployment {
 	sandboxBindings?: SandboxBinding[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
+	maxLogLineChars?: number;
 }
 
 // Timeout for internal deployment resolution calls (ms)

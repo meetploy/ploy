@@ -1,8 +1,24 @@
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { db, inArray, OrganizationPlan, tables } from "@meetploy/db";
+import {
+	db,
+	inArray,
+	OrganizationPlan,
+	tables,
+	withStatementTimeout,
+} from "@meetploy/db";
 
 import { processLogRetentionJob } from "./log-retention.js";
+
+import type * as MeetployDb from "@meetploy/db";
+
+vi.mock("@meetploy/db", async (importOriginal) => {
+	const actual = await importOriginal<typeof MeetployDb>();
+	return {
+		...actual,
+		withStatementTimeout: vi.fn(actual.withStatementTimeout),
+	};
+});
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -32,10 +48,27 @@ async function insertRequestLog(
 	});
 }
 
+async function insertLiveLog(
+	id: string,
+	plan: OrganizationPlan,
+	ageDays: number,
+): Promise<void> {
+	await db.insert(tables.liveLog).values({
+		id,
+		deploymentId: deploymentId(plan),
+		requestUrl: "https://example.test/",
+		message: { message: "hello" },
+		createdAt: new Date(Date.now() - ageDays * DAY_MS),
+	});
+}
+
 async function cleanup(): Promise<void> {
 	await db
 		.delete(tables.requestLog)
 		.where(inArray(tables.requestLog.deploymentId, PLANS.map(deploymentId)));
+	await db
+		.delete(tables.liveLog)
+		.where(inArray(tables.liveLog.deploymentId, PLANS.map(deploymentId)));
 	await db
 		.delete(tables.deployment)
 		.where(inArray(tables.deployment.id, PLANS.map(deploymentId)));
@@ -96,5 +129,34 @@ describe("log retention", () => {
 			"ret-free-recent",
 			"ret-pro-mid",
 		]);
+	});
+
+	test("keeps cleaning other tables when one step fails", async () => {
+		await insertRequestLog("ret-fail-free-old", OrganizationPlan.FREE, 5);
+		await insertRequestLog("ret-fail-pro-old", OrganizationPlan.PRO, 120);
+		await insertLiveLog("ret-fail-free-live-old", OrganizationPlan.FREE, 5);
+
+		// The first statement is the free plan's request_log delete.
+		vi.mocked(withStatementTimeout).mockRejectedValueOnce(
+			new Error("canceling statement due to statement timeout"),
+		);
+
+		await expect(processLogRetentionJob()).rejects.toThrow(
+			"Log retention steps failed: free:request_log",
+		);
+
+		const remainingRequestLogs = await db.query.requestLog.findMany({
+			where: { deploymentId: { in: PLANS.map(deploymentId) } },
+			columns: { id: true },
+		});
+		expect(remainingRequestLogs.map((r) => r.id)).toEqual([
+			"ret-fail-free-old",
+		]);
+
+		const remainingLiveLogs = await db.query.liveLog.findMany({
+			where: { deploymentId: { in: PLANS.map(deploymentId) } },
+			columns: { id: true },
+		});
+		expect(remainingLiveLogs).toEqual([]);
 	});
 });
