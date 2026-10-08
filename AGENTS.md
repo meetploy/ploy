@@ -10,7 +10,7 @@ You can use the `commit` command to commit changes to the repository. Always com
 
 ### Skills
 
-Skills live in `.agents/skills/` and are symlinked into `.claude/skills/`. Add new ones in `.agents/skills/` and symlink them, so every agent runtime picks them up. Use them instead of improvising the workflow:
+Skills live in `.agents/skills/` and are symlinked into `.claude/skills/`. Add new ones in `.agents/skills/` and symlink them, so every agent runtime picks them up. Use them instead of improvising the workflow, and read the whole `SKILL.md` — never truncate it with `head`, `grep`, or a partial read:
 
 | Skill             | Use it for                                                                                    |
 | ----------------- | --------------------------------------------------------------------------------------------- |
@@ -215,15 +215,10 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - The schema uses camelCase in TypeScript but the actual database columns are snake_case (tables are declared with `snakeCase.table()` from `drizzle-orm/pg-core`). When writing raw SQL, always use snake_case column names (e.g. `user_id`, not `userId`).
 - For reads: Use `db().query.<table>.findMany()` or `db().query.<table>.findFirst()`
 - Schema is defined in `packages/db/src/schema.ts`
-- For schema changes: edit `packages/db/src/schema.ts`, then generate migration artifacts with `pnpm migrations`. `pnpm run setup` pushes the schema to the local databases and reseeds them — it does **not** generate migrations, so run both.
+- For schema changes: edit `packages/db/src/schema.ts`, then generate migration artifacts with `pnpm migrations --name <name>`, naming the migration after the change in snake_case (`project_description`, `drop_deployment_note`) — never keep Drizzle's random default name. `pnpm run setup` pushes the schema to the local databases and reseeds them — it does **not** generate migrations, so run both.
 - Always refresh local database state with `pnpm run setup` after table/column changes
-- If generated migration SQL needs adaptation (a `USING` clause, a data backfill, a rename that preserves data), edit only the generated `.sql` file. Never manually edit a migration's `snapshot.json` — if the SQL is wrong because the schema is wrong, fix `schema.ts` and regenerate.
-- **Migration conflicts**: **NEVER resolve merge conflicts in migration files manually. NEVER manually edit snapshots.** When merging with main, always reset migrations from main first, then regenerate:
-  ```bash
-  git restore --source=origin/main packages/db/migrations/
-  pnpm migrations
-  ```
-  This applies to ALL files under `packages/db/migrations/` — SQL files and snapshots. No exceptions. The reset only touches **tracked** files and discards hand-adaptations, so commit everything under the directory and capture `git diff origin/main -- packages/db/migrations/` to a patch **before** resetting — see the `migrations` skill for the full procedure.
+- Commit the generated SQL as-is. Never add `IF NOT EXISTS`/`IF EXISTS` guards or other defensive SQL for hypothetical reruns. Edit only the generated `migration.sql`, and only when the generated statement cannot run or would lock a large table (a `USING` cast, a backfill before `NOT NULL`, a non-blocking index build). Never manually edit a migration's `snapshot.json` — if the SQL is wrong because the schema is wrong, fix `schema.ts` and regenerate.
+- **Migration conflicts**: **NEVER resolve merge conflicts in migration files manually. NEVER manually edit snapshots.** Each migration is its own folder, so git rarely reports a conflict; after merging main, run `pnpm migrations:check`. If it fails, delete your branch's migration folder and regenerate with `pnpm migrations --name <same name>`. Never rename or delete a merged migration folder — the folder name is the migrator's tracking key. See the `migrations` skill for the full procedure.
 - Never write migrations manually. Only edit generated migration files if specifically asked.
 
 ### Code Standards
