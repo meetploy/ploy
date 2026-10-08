@@ -36,7 +36,7 @@ import {
 	IN_PROGRESS_STATUSES,
 	isNextDeployment,
 } from "./deployment-queue.js";
-import { DEPLOYMENT_TIMEOUT_MINUTES } from "./deployment-timeout.js";
+import { deploymentDeadline } from "./deployment-timeout.js";
 import { usesSandbox, branchBuildLockKey } from "./executor/config.js";
 import {
 	executeBuild,
@@ -126,13 +126,16 @@ async function throwIfCancelled(deploymentId: string): Promise<void> {
 
 	const record = await db.query.deployment.findFirst({
 		where: { id: { eq: deploymentId } },
-		columns: { status: true },
+		columns: { status: true, startedAt: true },
 	});
 	if (record?.status === DeploymentStatus.CANCELED) {
 		throw new DeploymentCancelledError(deploymentId);
 	}
 	if (!record || !IN_PROGRESS_STATUSES.includes(record.status)) {
 		throw new Error("Deployment is no longer active");
+	}
+	if (record.startedAt && Date.now() >= deploymentDeadline(record.startedAt)) {
+		throw new Error("Deployment timed out");
 	}
 }
 
@@ -422,7 +425,9 @@ async function performDeployment(
 	let finalizationOwner: string | null = null;
 	const finalizationKey = getProjectBuildLockKey(projectId);
 	if (usesSandbox(project.organizationId)) {
-		const deadline = Date.now() + DEPLOYMENT_TIMEOUT_MINUTES * 60_000;
+		const deadline = deploymentDeadline(
+			deployment.startedAt ?? deployment.createdAt,
+		);
 		while (!(finalizationOwner = await acquireLock(finalizationKey))) {
 			await throwIfCancelled(deploymentId);
 			if (Date.now() >= deadline) {

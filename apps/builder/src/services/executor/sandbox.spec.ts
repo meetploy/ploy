@@ -106,6 +106,15 @@ test("rejects missing repository credentials without falling back locally", asyn
 	expect(localBuild).not.toHaveBeenCalled();
 	expect(request).not.toHaveBeenCalled();
 });
+test("does not launch after the deployment deadline has elapsed", async () => {
+	findDeployment.mockResolvedValue({
+		...(await findDeployment()),
+		startedAt: new Date(0),
+	});
+	await expect(build()).rejects.toThrow("Deployment timed out");
+	expect(request).not.toHaveBeenCalled();
+	expect(localBuild).not.toHaveBeenCalled();
+});
 test("fails a vanished process and archives the attempt without relaunching", async () => {
 	await expect(build()).rejects.toThrow("disappeared");
 	expect(

@@ -7,7 +7,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_ARTIFACT_LIMITS, unpackArtifact } from "@/agent/artifact.js";
 import { buildJobSchema, logSchema, resultSchema } from "@/agent/protocol.js";
 import { buildProject } from "@/services/build-project.js";
-import { DEPLOYMENT_TIMEOUT_MINUTES } from "@/services/deployment-timeout.js";
+import {
+	deploymentDeadline,
+	DEPLOYMENT_TIMEOUT_MINUTES,
+} from "@/services/deployment-timeout.js";
 import { runningDeployments } from "@/services/lock-manager.js";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { killActiveProcess } from "@/utils/exec-stream.js";
@@ -145,11 +148,11 @@ export async function executeBuild(
 		externalId: buildSandboxId(projectId, deployment.branch),
 	};
 	const deploymentBudgetMs = DEPLOYMENT_TIMEOUT_MINUTES * 60_000;
-	const timeoutMs = Math.max(
-		1,
-		deploymentBudgetMs -
-			(deployment.startedAt ? Date.now() - deployment.startedAt.getTime() : 0),
-	);
+	const timeoutMs =
+		deploymentDeadline(deployment.startedAt ?? new Date()) - Date.now();
+	if (timeoutMs <= 0) {
+		throw new Error("Deployment timed out");
+	}
 	const abort = new AbortController();
 	const signal = AbortSignal.any([
 		abort.signal,

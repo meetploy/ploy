@@ -123,7 +123,7 @@ describe.runIf(available)("standalone build agent in Docker", () => {
 				projectKind: "static",
 				environmentVariables: { FIXTURE_VALUE: "expected" },
 				customBuildCommand:
-					'mkdir -p out; printf \'%s\' "$FIXTURE_VALUE" > out/index.html; test -z "$GIT_CONFIG_VALUE_0$PLOY_AI_TOKEN$DATABASE_URL"',
+					'mkdir -p out .open-next/assets; printf stale > .open-next/assets/old.html; printf \'%s\' "$FIXTURE_VALUE" > out/index.html; test -z "$GIT_CONFIG_VALUE_0$PLOY_AI_TOKEN$DATABASE_URL"',
 			};
 			await manager.writeFile(scope, "job.json", JSON.stringify(job));
 			const proc = await manager.startProcess(
@@ -148,6 +148,9 @@ describe.runIf(available)("standalone build agent in Docker", () => {
 			expect(await readFile(join(output, "output/index.html"), "utf8")).toBe(
 				"expected",
 			);
+			expect(
+				JSON.parse(await readFile(join(output, "result.json"), "utf8")),
+			).not.toHaveProperty("assetsDir");
 			expect(
 				(
 					await manager.exec(

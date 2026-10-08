@@ -41,13 +41,13 @@ async function main(): Promise<void> {
 		throw new Error(result.error ?? "Build failed");
 	}
 	const roots: Record<string, string> = { output: result.outputDir };
-	const assets =
-		result.assetsDir ?? join(result.outputDir, "..", ".open-next", "assets");
+	const assets = result.assetsDir;
 	if (
-		await stat(assets).then(
+		assets &&
+		(await stat(assets).then(
 			(s) => s.isDirectory(),
 			() => false,
-		)
+		))
 	) {
 		roots.assets = assets;
 	}
