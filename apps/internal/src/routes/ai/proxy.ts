@@ -1,7 +1,9 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { id } from "@steebchen/id";
 import { HTTPException } from "hono/http-exception";
 
-import { db, LiveLogKind, LiveLogLevel, tables } from "@meetploy/db";
+import { publishLiveLogEntry } from "@meetploy/cache";
+import { db, LiveLogKind, LiveLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { diagnoseAIToken, isPaidPlan, verifyAIToken } from "@meetploy/shared";
 
@@ -318,16 +320,24 @@ aiRoutes.all("/*", async (c) => {
 				// Extract response metadata without the choices field for privacy
 				const { choices: _choices, ...responseMetadata } = responseData;
 
-				await db.insert(tables.liveLog).values({
+				// Queued like every other live log rather than inserted inline, so
+				// an AI response never waits on (or holds) a pooled connection.
+				const createdAt = new Date().toISOString();
+				await publishLiveLogEntry({
+					id: id(),
+					createdAt,
+					timestamp: createdAt,
 					deploymentId,
 					requestUrl: c.req.url,
 					level: LiveLogLevel.INFO,
 					kind: LiveLogKind.AI,
 					message: {
-						type: "ai-request",
-						method: c.req.method,
-						path,
-						status: response.status,
+						payload: {
+							type: "ai-request",
+							method: c.req.method,
+							path,
+							status: response.status,
+						},
 					},
 					metadata: {
 						organizationId,

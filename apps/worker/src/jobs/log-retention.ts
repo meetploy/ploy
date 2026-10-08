@@ -132,28 +132,50 @@ function deploymentIdsFor(
 		.where(inArray(tables.project.organizationId, group.organizationIds));
 }
 
+/**
+ * Expired request logs are found per deployment through a lateral join on the
+ * `(deployment_id, timestamp)` index; the `orderBy` keeps the planner on that
+ * index even when one deployment dominates the table statistics. Filtering the
+ * whole table by age instead made Postgres walk every expired row of other
+ * plans (Pro, Enterprise) looking for matches, which hit the statement timeout
+ * once the plan's own backlog was drained.
+ */
 async function cleanupRequestLogs(group: RetentionGroup): Promise<number> {
 	const { deleted } = await deleteBatched("request_log", async () => {
-		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
-			tx.delete(tables.requestLog).where(
-				inArray(
-					tables.requestLog.id,
-					tx
-						.select({ id: tables.requestLog.id })
-						.from(tables.requestLog)
-						.where(
-							and(
-								inArray(
-									tables.requestLog.deploymentId,
-									deploymentIdsFor(tx, group),
-								),
-								lt(tables.requestLog.createdAt, group.cutoff),
-							),
-						)
-						.limit(DELETE_BATCH_SIZE),
-				),
-			),
-		);
+		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) => {
+			const expired = tx
+				.select({ id: tables.requestLog.id })
+				.from(tables.requestLog)
+				.where(
+					and(
+						eq(tables.requestLog.deploymentId, tables.deployment.id),
+						lt(tables.requestLog.timestamp, group.cutoff),
+					),
+				)
+				.orderBy(tables.requestLog.timestamp)
+				.limit(DELETE_BATCH_SIZE)
+				.as("expired");
+
+			return tx
+				.delete(tables.requestLog)
+				.where(
+					inArray(
+						tables.requestLog.id,
+						tx
+							.select({ id: expired.id })
+							.from(tables.deployment)
+							.innerJoin(
+								tables.project,
+								eq(tables.project.id, tables.deployment.projectId),
+							)
+							.crossJoinLateral(expired)
+							.where(
+								inArray(tables.project.organizationId, group.organizationIds),
+							)
+							.limit(DELETE_BATCH_SIZE),
+					),
+				);
+		});
 		return result.rowCount ?? 0;
 	});
 

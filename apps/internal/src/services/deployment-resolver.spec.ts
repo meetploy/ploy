@@ -296,6 +296,45 @@ describe("resolveRuntimeDeployment", () => {
 			{ status: 404 },
 		);
 	});
+
+	it("resolves the source host through the shared target cache", async () => {
+		const { getSWRCache } = await import("@meetploy/cache");
+		const getSWRCacheMock = vi.mocked(getSWRCache);
+		getSWRCacheMock.mockClear();
+		(
+			db as unknown as {
+				query: Record<string, { findFirst: ReturnType<typeof vi.fn> }>;
+			}
+		).query = {
+			deployment: {
+				findFirst: vi.fn().mockResolvedValue({
+					id: "dep",
+					project: {
+						id: "proj",
+						kind: "dynamic",
+						organizationId: "org",
+						deploymentUrl: "app",
+						status: "active",
+						ai: false,
+						logLevel: "info",
+						organization: { status: "active" },
+					},
+				}),
+			},
+			organizationDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			customDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			project: { findFirst: vi.fn().mockResolvedValue(undefined) },
+		};
+
+		await expect(
+			resolveRuntimeDeployment("proj", "dep", "Unknown.Example.com"),
+		).rejects.toMatchObject({ status: 404 });
+
+		expect(getSWRCacheMock.mock.calls.map((call) => call[0])).toEqual([
+			"deployment-resolver-runtime-project:proj:dep",
+			"deployment-resolver-target:unknown.example.com",
+		]);
+	});
 });
 
 describe("resolveDeployment", () => {
@@ -331,6 +370,32 @@ describe("resolveDeployment", () => {
 				status: "active",
 				organization: { status: "active" },
 			},
+		});
+	});
+
+	it("caches an unknown host as a not-found target instead of throwing", async () => {
+		const { getSWRCache } = await import("@meetploy/cache");
+		const projectFindFirst = vi.fn().mockResolvedValue(undefined);
+		(
+			db as unknown as {
+				query: Record<string, { findFirst: ReturnType<typeof vi.fn> }>;
+			}
+		).query = {
+			organizationDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			customDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			project: { findFirst: projectFindFirst },
+		};
+		const getSWRCacheMock = vi.mocked(getSWRCache);
+		getSWRCacheMock.mockClear();
+
+		await expect(
+			resolveDeployment("unknown.example.com"),
+		).rejects.toMatchObject({ status: 404, message: "Project not found" });
+
+		const factory = getSWRCacheMock.mock.calls[0]?.[1];
+		await expect(factory?.()).resolves.toEqual({
+			inactive: true,
+			message: "Project not found",
 		});
 	});
 });
