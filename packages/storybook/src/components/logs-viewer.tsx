@@ -607,66 +607,71 @@ export function LogsViewer({
 					{/* Summary Fields */}
 					{summaryFields.map((field) => renderSummaryField(log, field))}
 
-					{/* Message */}
-					<span
-						className={cn(
-							"flex-1 break-all whitespace-pre-wrap",
-							isHttpLog
-								? "text-gray-700 dark:text-gray-300"
-								: getLevelColor(log.level),
-						)}
-					>
-						{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
-					</span>
+					<div className="min-w-0 flex-1">
+						{/* Message */}
+						<span
+							className={cn(
+								"block break-all whitespace-pre-wrap",
+								isHttpLog
+									? "text-gray-700 dark:text-gray-300"
+									: getLevelColor(log.level),
+							)}
+						>
+							{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
+						</span>
 
-					{httpData?.attribution && (
-						<details className="shrink-0 max-w-md text-gray-700 dark:text-gray-300">
-							<summary className="cursor-pointer">
-								{attributionLabel(httpData.attribution)}
-								{httpData.attribution.confidence === "suspected"
-									? " · suspected"
-									: ""}
-							</summary>
-							<div className="p-2 space-y-1 text-xs">
-								<p>
-									Response: {httpData.attribution.responseSource}. Confidence:{" "}
-									{httpData.attribution.confidence}.
-								</p>
-								<p>
-									{httpData.attribution.service
-										? `${httpData.attribution.service}: `
+						{httpData?.attribution && (
+							<details className="mt-1 min-w-0 text-gray-700 dark:text-gray-300">
+								<summary className="cursor-pointer">
+									{attributionLabel(httpData.attribution)}
+									{httpData.attribution.confidence === "suspected"
+										? " · suspected"
 										: ""}
-									{httpData.attribution.code.replaceAll("_", " ")}
-								</p>
-								{httpData.attribution.confidence !== "confirmed" && (
+								</summary>
+								<div className="mt-2 border-l border-gray-200 pl-3 space-y-1 text-xs break-words dark:border-gray-700">
 									<p>
-										The response source does not establish the underlying cause.
+										Response: {httpData.attribution.responseSource}. Confidence:{" "}
+										{httpData.attribution.confidence}.
 									</p>
-								)}
-								{httpData.attribution.missingEvidence && (
 									<p>
-										Unavailable evidence:{" "}
-										{httpData.attribution.missingEvidenceReasons
-											?.map((reason) => reason.replaceAll("_", " "))
-											.join(", ") || "request details"}
-										.
+										{httpData.attribution.service
+											? `${httpData.attribution.service}: `
+											: ""}
+										{httpData.attribution.code.replaceAll("_", " ")}
 									</p>
-								)}
-								{httpData.requestId && (
-									<div className="flex gap-2 items-center">
-										<span>{httpData.requestId}</span>
-										<CopyButton value={httpData.requestId} />
-									</div>
-								)}
-								{httpData.diagnosticTimeline?.map((event) => (
-									<p key={event.eventId}>
-										{formatLogTime(event.timestamp)} · {event.service} ·{" "}
-										{event.code.replaceAll("_", " ")}
-									</p>
-								))}
-							</div>
-						</details>
-					)}
+									{httpData.attribution.confidence !== "confirmed" && (
+										<p>
+											The response source does not establish the underlying
+											cause.
+										</p>
+									)}
+									{httpData.attribution.missingEvidence && (
+										<p>
+											Unavailable evidence:{" "}
+											{httpData.attribution.missingEvidenceReasons
+												?.map((reason) => reason.replaceAll("_", " "))
+												.join(", ") || "request details"}
+											.
+										</p>
+									)}
+									{httpData.requestId && (
+										<div className="flex gap-2 items-center">
+											<span className="min-w-0 break-all">
+												{httpData.requestId}
+											</span>
+											<CopyButton value={httpData.requestId} />
+										</div>
+									)}
+									{httpData.diagnosticTimeline?.map((event) => (
+										<p key={event.eventId}>
+											{formatLogTime(event.timestamp)} · {event.service} ·{" "}
+											{event.code.replaceAll("_", " ")}
+										</p>
+									))}
+								</div>
+							</details>
+						)}
+					</div>
 					{/* Wall Time (optional, typically for HTTP logs) */}
 					{showWallTime && wallTime !== null && wallTime !== undefined && (
 						<span className="text-purple-600 dark:text-purple-400 shrink-0 ml-auto tabular-nums">
