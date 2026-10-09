@@ -9,6 +9,14 @@ import {
 	loadModulesFromFiles,
 	MIME_TYPES,
 } from "@/load.js";
+import {
+	authRuntimePath,
+	brokerRuntimePath,
+	databaseRuntimePath,
+	fetchScopedService,
+	runtimeServiceScopes,
+	type ScopedServiceProps,
+} from "@/scoped-service.js";
 import { createSandboxToken, createToken, sandboxTokenEpoch } from "@/token.js";
 import { userWorkerId } from "@/worker-id.js";
 
@@ -1523,6 +1531,13 @@ interface WorkerConfig {
 	globalOutbound: Fetcher;
 }
 
+interface HandlerContext {
+	exports: {
+		PloyScopedService: (options: { props: ScopedServiceProps }) => Fetcher;
+	};
+	props?: ScopedServiceProps;
+}
+
 interface Worker {
 	getEntrypoint: () => {
 		fetch: (request: Request) => Promise<Response>;
@@ -1762,7 +1777,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		resourceName: string,
 	) =>
 		JSON.stringify(
-			`http://broker/runtime/${encodeURIComponent(config.organizationId)}/${encodeURIComponent(config.projectId)}/${encodeURIComponent(config.deploymentId)}/${resourceType}/${encodeURIComponent(resourceId)}/${encodeURIComponent(resourceName)}/`,
+			`http://broker${brokerRuntimePath(config.organizationId, config.projectId, config.deploymentId, resourceType, resourceId, resourceName)}`,
 		);
 
 	// Always import context runtime for getPloyContext() support
@@ -1777,7 +1792,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.databaseBindings) {
 			initializations.push(
-				`const __PLOY_DB_${String(b.bindingName)} = initializeDB(platformEnv.__ployDb, ${JSON.stringify(`http://db/runtime/${encodeURIComponent(config.organizationId)}/${encodeURIComponent(b.databaseId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
+				`const __PLOY_DB_${String(b.bindingName)} = initializeDB(platformEnv.__ployDb, ${JSON.stringify(`http://db${databaseRuntimePath(config.organizationId, b.databaseId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_DB_${b.bindingName};`,
@@ -1881,7 +1896,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			'import { initializeAuth } from "./__ploy_runtime/auth-runtime.js";',
 		);
 		initializations.push(
-			`const __PLOY_AUTH = initializeAuth(platformEnv.__ployInternalAuth, ${JSON.stringify(`http://internal/runtime/${encodeURIComponent(config.projectId)}/${encodeURIComponent(config.deploymentId)}/auth/`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
+			`const __PLOY_AUTH = initializeAuth(platformEnv.__ployInternalAuth, ${JSON.stringify(`http://internal${authRuntimePath(config.projectId, config.deploymentId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
 		);
 		envInjections.push("userEnv.PLOY_AUTH = __PLOY_AUTH;");
 	}
@@ -2263,6 +2278,7 @@ const coreHandler = {
 		event: Request,
 		env: Env,
 		observation: RequestAttribution,
+		ctx: HandlerContext,
 	): Promise<Response> {
 		const url = new URL(event.url);
 		const pathname = decodeURIComponent(url.pathname);
@@ -2908,6 +2924,49 @@ const coreHandler = {
 				});
 				modules["__ploy_wrapper.js"] = { js: wrapperCode };
 
+				const scopes = runtimeServiceScopes({
+					organizationId: deployment.organizationId,
+					projectId,
+					deploymentId,
+					databaseIds: databaseBindings.map((b) => b.databaseId),
+					brokerResources: [
+						...queueBindings.map((b) => ({
+							type: "queue" as const,
+							id: b.queueId,
+							name: b.queueName,
+						})),
+						...cacheBindings.map((b) => ({
+							type: "cache" as const,
+							id: b.cacheId,
+							name: b.cacheName,
+						})),
+						...stateBindings.map((b) => ({
+							type: "state" as const,
+							id: b.stateId,
+							name: b.stateName,
+						})),
+						...fsBindings.map((b) => ({
+							type: "fs" as const,
+							id: b.fsId,
+							name: b.fsName,
+						})),
+						...workflowBindings.map((b) => ({
+							type: "workflow" as const,
+							id: b.workflowId,
+							name: b.workflowName,
+						})),
+						...timerBindings.map((b) => ({
+							type: "timer" as const,
+							id: b.timerId,
+							name: b.timerName,
+						})),
+					],
+					hasAuthBinding,
+					hasAssetsBinding: !!dynamicBuildManifest?.assets?.binding,
+				});
+				const scopedService = (props: ScopedServiceProps) =>
+					ctx.exports.PloyScopedService({ props });
+
 				return {
 					compatibilityDate: "2025-09-15",
 					// The build side (wrangler's @cloudflare/unenv-preset) keys off the
@@ -2919,6 +2978,10 @@ const coreHandler = {
 					// with the preset's date-gated native modules (see its
 					// get*Overrides functions).
 					compatibilityFlags: [
+						// The wrapper and customer code share this isolate. Without
+						// this flag `import { env } from "cloudflare:workers"` hands
+						// customer code the wrapper's private platform bindings.
+						"disallow_importable_env",
 						"nodejs_compat",
 						"nodejs_als",
 						"enable_nodejs_http_modules",
@@ -2954,20 +3017,17 @@ const coreHandler = {
 					modules,
 
 					env: {
-						...(databaseBindings.length > 0 ? { __ployDb: env.db } : {}),
-						...(queueBindings.length > 0 ||
-						cacheBindings.length > 0 ||
-						stateBindings.length > 0 ||
-						fsBindings.length > 0 ||
-						workflowBindings.length > 0 ||
-						timerBindings.length > 0
-							? { __ployBroker: env.broker }
+						// Platform services reach the isolate only through loopback
+						// entrypoints pinned to this deployment's own resources.
+						...(scopes.db ? { __ployDb: scopedService(scopes.db) } : {}),
+						...(scopes.broker
+							? { __ployBroker: scopedService(scopes.broker) }
 							: {}),
-						...(deployment.authBinding
-							? { __ployInternalAuth: env.internal }
+						...(scopes.internal
+							? { __ployInternalAuth: scopedService(scopes.internal) }
 							: {}),
-						...(dynamicBuildManifest?.assets?.binding
-							? { __ployPrimary: env.primary }
+						...(scopes.primary
+							? { __ployPrimary: scopedService(scopes.primary) }
 							: {}),
 						// Inject AI bindings only if ai: true in ploy.yaml
 						...(hasAI
@@ -3028,8 +3088,24 @@ const platformDependencyFailure: RequestAttribution = {
 	attribution: "confirmed",
 };
 
+// Loopback entrypoint bound into customer workers in place of raw platform
+// services. Its props are set by the handler when the worker is loaded.
+export const PloyScopedService = {
+	async fetch(
+		request: Request,
+		env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> {
+		return await fetchScopedService(request, env, ctx.props);
+	},
+};
+
 export default {
-	async fetch(request: Request, env: Env, _ctx: unknown): Promise<Response> {
+	async fetch(
+		request: Request,
+		env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> {
 		const event = withRequestId(request);
 		const id = event.headers.get(REQUEST_ID_HEADER)!;
 		const observation: RequestAttribution = {
@@ -3039,7 +3115,7 @@ export default {
 			attribution: "unknown",
 		};
 		try {
-			const response = await coreHandler.fetch(event, env, observation);
+			const response = await coreHandler.fetch(event, env, observation, ctx);
 			if (
 				response.status < 500 &&
 				observation.failure_domain !== "application_input"

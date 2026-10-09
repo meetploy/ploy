@@ -1003,7 +1003,7 @@ describe("trusted deployment resolution", () => {
 					}),
 				},
 			} as never,
-			{},
+			{} as never,
 		);
 
 		expect(response.status).toBe(200);
@@ -1036,7 +1036,7 @@ describe("trusted deployment resolution", () => {
 					}),
 				},
 			} as never,
-			{},
+			{} as never,
 		);
 
 		expect(response.status).toBe(404);
@@ -1055,7 +1055,7 @@ describe("trusted deployment resolution", () => {
 					read: vi.fn().mockResolvedValue({ deployment }),
 				},
 			} as never,
-			{},
+			{} as never,
 		);
 
 		expect(response.status).toBe(404);
@@ -1094,7 +1094,7 @@ describe("trusted deployment resolution", () => {
 		const ordinaryResponse = await serveModule.default.fetch(
 			new Request(`https://${host}/`),
 			env as never,
-			{},
+			{} as never,
 		);
 		const trustedResponse = await serveModule.default.fetch(
 			new Request("http://handler-internal/_ploy/queue/message", {
@@ -1107,7 +1107,7 @@ describe("trusted deployment resolution", () => {
 				},
 			}),
 			env as never,
-			{},
+			{} as never,
 		);
 
 		expect(ordinaryResponse.status).toBe(308);
@@ -1122,7 +1122,13 @@ describe("trusted deployment resolution", () => {
 describe("workerd module exports", () => {
 	it("keeps named exports handler-compatible", () => {
 		for (const [name, value] of Object.entries(serveModule)) {
-			if (name !== "default") {
+			if (name === "default") {
+				continue;
+			}
+			// workerd accepts functions and handler objects as named exports.
+			if (typeof value === "object" && value !== null) {
+				expect(value, name).toMatchObject({ fetch: expect.any(Function) });
+			} else {
 				expect(typeof value, name).toBe("function");
 			}
 		}
