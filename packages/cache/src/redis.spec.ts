@@ -6,6 +6,7 @@ const redisMocks = vi.hoisted(() => ({
 	xdel: vi.fn(),
 	on: vi.fn(),
 	constructorOptions: [] as Record<string, unknown>[],
+	disconnects: [] as ReturnType<typeof vi.fn>[],
 }));
 
 vi.mock("ioredis", () => {
@@ -14,9 +15,11 @@ vi.mock("ioredis", () => {
 		public xadd = redisMocks.xadd;
 		public xdel = redisMocks.xdel;
 		public on = redisMocks.on;
+		public disconnect = vi.fn();
 
 		public constructor(options: Record<string, unknown>) {
 			redisMocks.constructorOptions.push(options);
+			redisMocks.disconnects.push(this.disconnect);
 		}
 	}
 
@@ -45,6 +48,7 @@ describe("redis stream retention", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		redisMocks.constructorOptions.length = 0;
+		redisMocks.disconnects.length = 0;
 		delete process.env.REDIS_DEAD_LETTER_STREAM_MAX_LENGTH;
 		delete process.env.REDIS_STREAM_MAX_LENGTH;
 		delete process.env.REDIS_STREAMS_HOST;
@@ -56,6 +60,15 @@ describe("redis stream retention", () => {
 		redisMocks.xack.mockResolvedValue(1);
 		redisMocks.xadd.mockResolvedValue("1-0");
 		redisMocks.xdel.mockResolvedValue(1);
+	});
+
+	it("disconnects cache, stream, and AI usage clients during shutdown", async () => {
+		const { closeRedisClient } = await importRedisModule();
+		closeRedisClient();
+		expect(redisMocks.disconnects).toHaveLength(3);
+		for (const disconnect of redisMocks.disconnects) {
+			expect(disconnect).toHaveBeenCalledOnce();
+		}
 	});
 
 	it("connects streams client to the cache instance by default", async () => {
