@@ -269,3 +269,46 @@ describe("handler tail request log deduplication", () => {
 		expect(urls).toContain("http://internal/requests/ingest");
 	});
 });
+
+it.each([false, true])(
+	"correlates both telemetry endpoints when ingestion fails=%s",
+	async (fails) => {
+		const requestId = "338384dc-f3ce-4356-af5d-d967191aab5c";
+		const fetch = fails
+			? vi.fn().mockRejectedValue(new Error("ingestion unavailable"))
+			: vi.fn().mockResolvedValue(new Response(null));
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		await tailHandler.tail(
+			[
+				{
+					scriptName: "main",
+					event: {
+						request: {
+							url: "https://fixture.example/path",
+							method: "GET",
+							headers: { "X-Request-Id": requestId },
+						},
+						response: { status: 500 },
+					},
+					logs: [
+						{ level: "error", message: ["fixture"], timestamp: Date.now() },
+					],
+				} as TraceEvent,
+			],
+			{ internal: { fetch } },
+		);
+		expect(fetch).toHaveBeenCalledTimes(2);
+		for (const [, init] of fetch.mock.calls) {
+			expect(
+				new Headers((init as RequestInit).headers).get("X-Request-Id"),
+			).toBe(requestId);
+		}
+		if (fails) {
+			expect(log).toHaveBeenCalledTimes(2);
+			for (const [, context] of log.mock.calls) {
+				expect(context).toMatchObject({ request_id: requestId });
+			}
+		}
+		log.mockRestore();
+	},
+);

@@ -18,6 +18,9 @@ import {
 import { logger } from "@meetploy/logger";
 import {
 	DbLimitError,
+	dependencyFailureAttribution,
+	requestId,
+	REQUEST_ID_HEADER,
 	getDbLimits,
 	splitSqlStatements,
 	validateBatch,
@@ -457,6 +460,8 @@ async function handleDbRequest(
 	let req: DBRequest | undefined;
 	let placement: LibsqlPlacement | undefined;
 	const requestStart = performance.now();
+	const correlationId = requestId(c.req.header(REQUEST_ID_HEADER));
+	c.header(REQUEST_ID_HEADER, correlationId);
 	try {
 		req = await c.req.json<DBRequest>();
 		if (runtimeScope) {
@@ -763,6 +768,9 @@ async function handleDbRequest(
 		// service: it belongs in their logs, so record it at warn and without a
 		// stack instead of paging operators with a server error.
 		const logContext = {
+			request_id: correlationId,
+			traceId: c.req.header("X-Trace-Id"),
+			...dependencyFailureAttribution(errorCode, isUserError),
 			databaseId: req?.databaseId,
 			organizationId: req?.organizationId,
 			method: req?.method,
