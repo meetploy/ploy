@@ -175,7 +175,7 @@ export function diagnoseAIToken(token: string): AITokenDiagnostics {
 		return {
 			format: "valid",
 			parts: 2,
-			expired: payload.exp < Date.now(),
+			expired: payload.exp <= Date.now(),
 			projectId: payload.projectId,
 			secretConfigured,
 		};
@@ -235,7 +235,7 @@ export async function verifyAIToken(
 			return null;
 		}
 
-		if (payload.exp < Date.now()) {
+		if (payload.exp <= Date.now()) {
 			return null;
 		}
 

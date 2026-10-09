@@ -1,0 +1,358 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createAIToken, createSandboxToken } from "@meetploy/shared";
+
+import { proxyAIRequest } from "../../../packages/tools/src/ai-gateway.js";
+import { aiRoutes as internalRoutes } from "../../internal/src/routes/ai/proxy.js";
+import { aiRoutes as publicRoutes } from "../src/routes/ai.js";
+
+import type { AIUsageEvent } from "@meetploy/shared";
+
+const mocks = vi.hoisted(() => ({
+	project: vi.fn(),
+	deployment: vi.fn(),
+	record: vi.fn(),
+	fetch: vi.fn(),
+	warn: vi.fn(),
+}));
+vi.mock("@meetploy/db", () => ({
+	db: {
+		query: {
+			project: { findFirst: mocks.project },
+			deployment: { findFirst: mocks.deployment },
+		},
+	},
+	ProjectStatus: { DELETED: "deleted" },
+	OrganizationStatus: { DELETED: "deleted" },
+}));
+vi.mock("@meetploy/logger", () => ({ logger: { warn: mocks.warn } }));
+vi.mock("../../../packages/tools/src/ai-usage.js", () => ({
+	recordAIUsage: mocks.record,
+}));
+vi.mock("@meetploy/tools", () => ({ proxyAIRequest }));
+
+const project = {
+	id: "project",
+	organizationId: "org",
+	status: "active",
+	ai: true,
+	organization: { status: "active", plan: "pro" },
+};
+const body = JSON.stringify({
+	model: "arbitrary/model",
+	messages: [{ role: "user", content: "private prompt" }],
+});
+let token: string;
+
+beforeEach(async () => {
+	vi.resetAllMocks();
+	vi.stubEnv("NODE_ENV", "test");
+	vi.stubEnv("PLOY_AI_TOKEN_SECRET", "test-signing-key-for-ai-gateway-tests");
+	vi.stubEnv("LLM_GATEWAY_API_KEY", " upstream-key \n");
+	vi.stubEnv("LLM_GATEWAY_BASE_URL", "https://upstream.test");
+	vi.stubGlobal("fetch", mocks.fetch);
+	mocks.project.mockResolvedValue(project);
+	mocks.deployment.mockResolvedValue({ id: "deployment" });
+	mocks.record.mockResolvedValue(undefined);
+	mocks.fetch.mockImplementation(() =>
+		Promise.resolve(
+			Response.json({ model: "arbitrary/model", usage: { cost: "0.03" } }),
+		),
+	);
+	token = await createAIToken("project", "deployment");
+});
+afterEach(() => {
+	vi.unstubAllEnvs();
+	vi.unstubAllGlobals();
+});
+
+for (const [name, routes] of [
+	["public", publicRoutes],
+	["internal", internalRoutes],
+] as const) {
+	describe(`${name} AI gateway`, () => {
+		async function request(
+			path = "/v1/chat/completions",
+			init: RequestInit = {},
+		): Promise<Response> {
+			return await routes.request(`https://ploy.test/ai${path}`, {
+				method: "POST",
+				body,
+				headers: { authorization: `Bearer ${token}` },
+				...init,
+			});
+		}
+		it.each(["", "forged.token"])(
+			"rejects missing/forged auth %s",
+			async (credential) => {
+				const response = await request(undefined, {
+					headers: credential ? { authorization: `Bearer ${credential}` } : {},
+				});
+				expect(response.status).toBe(401);
+				expect(mocks.fetch).not.toHaveBeenCalled();
+			},
+		);
+		it("rejects expired and sandbox tokens", async () => {
+			for (const credential of [
+				await createAIToken("project", undefined, -1),
+				await createSandboxToken("org", "project"),
+			]) {
+				expect(
+					(
+						await request(undefined, {
+							headers: { authorization: `Bearer ${credential}` },
+						})
+					).status,
+				).toBe(401);
+			}
+			expect(mocks.fetch).not.toHaveBeenCalled();
+		});
+		it.each([
+			[undefined, 404],
+			[{ ...project, status: "deleted" }, 404],
+			[{ ...project, organization: { status: "deleted", plan: "pro" } }, 404],
+			[{ ...project, ai: false }, 403],
+			[{ ...project, organization: { status: "active", plan: "free" } }, 403],
+		])("rejects ineligible resources", async (value, status) => {
+			mocks.project.mockResolvedValue(value);
+			expect((await request()).status).toBe(status);
+			expect(mocks.fetch).not.toHaveBeenCalled();
+		});
+		it("preserves the free-plan error consumed by AI.run clients", async () => {
+			mocks.project.mockResolvedValue({
+				...project,
+				organization: { status: "active", plan: "free" },
+			});
+			const response = await request();
+			expect(response.status).toBe(403);
+			expect(await response.json()).toEqual({
+				error: "Pro plan required",
+				message:
+					"AI service requires a Pro plan. Please upgrade to use this feature.",
+			});
+		});
+		it("rejects deployment/project mismatches", async () => {
+			mocks.deployment.mockResolvedValue(undefined);
+			expect((await request()).status).toBe(403);
+			expect(mocks.deployment).toHaveBeenCalledWith(
+				expect.objectContaining({
+					where: { id: "deployment", projectId: "project" },
+				}),
+			);
+			expect(mocks.fetch).not.toHaveBeenCalled();
+		});
+		it("accepts project-only Anthropic credentials and records trusted billing identity", async () => {
+			const response = await request("/v1/messages", {
+				headers: { "x-api-key": await createAIToken("project") },
+			});
+			await response.text();
+			expect(response.status).toBe(200);
+			expect(mocks.record).toHaveBeenCalledWith(
+				expect.objectContaining({
+					projectId: "project",
+					organizationId: "org",
+					deploymentId: undefined,
+					cost: "0.03",
+				}),
+			);
+		});
+		it("allows query auth only in development and never forwards the token", async () => {
+			vi.stubEnv("NODE_ENV", "production");
+			expect(
+				(
+					await request(` /v1/models?token=${token}`.trim(), {
+						headers: {},
+						method: "GET",
+						body: undefined,
+					})
+				).status,
+			).toBe(401);
+			vi.stubEnv("NODE_ENV", "development");
+			const response = await request(`/v1/models?token=${token}&format=json`, {
+				headers: {},
+				method: "GET",
+				body: undefined,
+			});
+			await response.text();
+			expect(String(mocks.fetch.mock.calls[0][0])).toBe(
+				"https://upstream.test/v1/models?format=json",
+			);
+		});
+		it("strips credential queries even with production header authentication", async () => {
+			vi.stubEnv("NODE_ENV", "production");
+			await (
+				await request("/v1/chat/completions?token=secret&other=yes")
+			).text();
+			expect(String(mocks.fetch.mock.calls[0][0])).toBe(
+				"https://upstream.test/v1/chat/completions?other=yes",
+			);
+			expect(JSON.stringify(mocks.record.mock.calls)).not.toContain("secret");
+		});
+		it.each([
+			"/run",
+			"/v1/chat/completions",
+			"/v1/messages",
+			"/v1/embeddings",
+			"/v1/images/generations",
+			"/v1/ai/language-model",
+			"/v3/ai/language-model",
+			"/v4/ai/language-model",
+		])("allows POST %s without changing model IDs", async (path) => {
+			const response = await request(path, {
+				headers: {
+					authorization: `Bearer ${token}`,
+					"ai-language-model-id": "auto",
+				},
+			});
+			await response.text();
+			const [target, init] = mocks.fetch.mock.calls[0] as [URL, RequestInit];
+			expect(target.pathname).toBe(
+				path === "/run" ? "/v1/chat/completions" : path,
+			);
+			expect(init.headers).toBeInstanceOf(Headers);
+			expect((init.headers as Headers).get("ai-language-model-id")).toBe(
+				"auto",
+			);
+			expect(await new Response(init.body).text()).toBe(body);
+		});
+		it.each(["/v1/models", "/v1/ai/config", "/v3/ai/config", "/v4/ai/config"])(
+			"allows GET %s",
+			async (path) => {
+				await (await request(path, { method: "GET", body: undefined })).text();
+				expect(mocks.fetch).toHaveBeenCalledOnce();
+			},
+		);
+		it.each([
+			"/v1/credits",
+			"/v1/keys",
+			"/v1/ai/credits",
+			"/v1/accounts",
+			"//evil.test/v1/models",
+			"/v1/messages/extra",
+			"/v2/ai/language-model",
+		])("rejects %s before upstream", async (path) => {
+			expect((await request(path)).status).toBe(404);
+			expect(mocks.fetch).not.toHaveBeenCalled();
+		});
+		it("rejects wrong methods, redirects, and invalid run bodies", async () => {
+			expect((await request("/v1/models")).status).toBe(404);
+			expect((await request("/run", { body: "bad json" })).status).toBe(400);
+			mocks.fetch.mockResolvedValue(
+				new Response(null, {
+					status: 302,
+					headers: { location: "https://evil.test" },
+				}),
+			);
+			expect((await request()).status).toBe(502);
+			expect(mocks.fetch.mock.calls[0][1].redirect).toBe("manual");
+		});
+		it("returns inference errors unchanged without logging bodies", async () => {
+			mocks.fetch.mockResolvedValue(
+				new Response("private error", { status: 429 }),
+			);
+			const response = await request();
+			expect(response.status).toBe(429);
+			expect(await response.text()).toBe("private error");
+			expect(mocks.record).toHaveBeenCalledWith(
+				expect.objectContaining({ outcome: "upstream_error", cost: null }),
+			);
+			expect(
+				JSON.stringify([mocks.record.mock.calls, mocks.warn.mock.calls]),
+			).not.toContain("private error");
+		});
+		it("uses sanitized transport and configuration errors", async () => {
+			mocks.fetch.mockRejectedValue(new Error("sensitive URL and credentials"));
+			expect(await (await request()).text()).not.toContain("sensitive");
+			vi.stubEnv("LLM_GATEWAY_API_KEY", "");
+			expect((await request()).status).toBe(503);
+		});
+	});
+}
+
+describe("stream forwarding", () => {
+	it("delivers the first chunk before upstream completion and preserves every byte", async () => {
+		let upstream!: ReadableStreamDefaultController<Uint8Array>;
+		const first = new TextEncoder().encode(
+			'data: {"choices":[{"delta":{"content":"private 🔒"}}]}\n\n',
+		);
+		const last = new TextEncoder().encode(
+			'data: {"choices":[],"usage":{"cost":0.2}}\n\ndata: [DONE]\n\n',
+		);
+		mocks.fetch.mockResolvedValue(
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						upstream = controller;
+						controller.enqueue(first);
+					},
+				}),
+				{ headers: { "content-type": "text/event-stream" } },
+			),
+		);
+		const response = await proxyAIRequest(
+			new Request("https://ploy.test/ai/v1/messages", {
+				method: "POST",
+				body,
+				headers: { authorization: `Bearer ${token}` },
+			}),
+		);
+		const reader = response.body!.getReader();
+		expect((await reader.read()).value).toEqual(first);
+		expect(mocks.record).not.toHaveBeenCalled();
+		upstream.enqueue(last);
+		upstream.close();
+		expect((await reader.read()).value).toEqual(last);
+		expect((await reader.read()).done).toBe(true);
+		expect(mocks.record).toHaveBeenCalledOnce();
+		expect(mocks.record).toHaveBeenCalledWith(
+			expect.objectContaining({
+				cost: "0.2",
+				outcome: "completed",
+				finalUsageMissing: false,
+			}),
+		);
+	});
+	it.each(["reader", "signal"])(
+		"aborts upstream and finalizes once on %s cancellation",
+		async (mode) => {
+			const cancel = vi.fn();
+			mocks.fetch.mockResolvedValue(
+				new Response(
+					new ReadableStream({
+						start(controller) {
+							controller.enqueue(
+								new TextEncoder().encode(
+									'data: {"choices":[],"usage":{"cost":0.1}}\n\n',
+								),
+							);
+						},
+						cancel,
+					}),
+					{ headers: { "content-type": "text/event-stream" } },
+				),
+			);
+			const controller = new AbortController();
+			const response = await proxyAIRequest(
+				new Request("https://ploy.test/ai/v1/messages", {
+					method: "POST",
+					body,
+					headers: { authorization: `Bearer ${token}` },
+					signal: controller.signal,
+				}),
+			);
+			const reader = response.body!.getReader();
+			await reader.read();
+			if (mode === "reader") {
+				await reader.cancel();
+			} else {
+				controller.abort();
+				await reader.read();
+			}
+			expect(mocks.fetch.mock.calls[0][1].signal.aborted).toBe(true);
+			expect(cancel).toHaveBeenCalledOnce();
+			expect(mocks.record).toHaveBeenCalledOnce();
+			const event = mocks.record.mock.calls[0][0] as AIUsageEvent;
+			expect(event).toMatchObject({ outcome: "cancelled", cost: "0.1" });
+		},
+	);
+});
