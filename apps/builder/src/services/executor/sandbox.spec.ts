@@ -11,7 +11,12 @@ import { runningDeployments } from "@/services/lock-manager.js";
 
 import { SandboxControlError } from "@meetploy/tools/sandbox-control";
 
-import { AGENT_COMMAND, cancelBuild, executeBuild } from "./sandbox.js";
+import {
+	AGENT_COMMAND,
+	cancelBuild,
+	executeBuild,
+	isTransientSandboxError,
+} from "./sandbox.js";
 
 import type * as SandboxControl from "@meetploy/tools/sandbox-control";
 import type * as FileSystem from "node:fs/promises";
@@ -190,6 +195,42 @@ test("only retries recognized capacity failures before starting customer code", 
 	expect(
 		request.mock.calls.filter(([, action]) => action === "processes/start"),
 	).toHaveLength(1);
+});
+
+test("rides out a provider outage on stop without dropping the branch cache", async () => {
+	const implementation = request.getMockImplementation()!;
+	let stops = 0;
+	request.mockImplementation((...args) => {
+		if (args[1] === "stop" && ++stops === 1) {
+			return Promise.reject(
+				new SandboxControlError(503, "unavailable", "Unavailable"),
+			);
+		}
+		return implementation(...args);
+	});
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(request.mock.calls.slice(0, 2).map(([, action]) => action)).toEqual([
+		"stop",
+		"stop",
+	]);
+	expect(
+		request.mock.calls.filter(([, action]) => action === "launch"),
+	).toHaveLength(1);
+});
+
+test("classifies only provider outages as transient", () => {
+	expect(
+		isTransientSandboxError(
+			new SandboxControlError(503, "unavailable", "Unavailable"),
+		),
+	).toBe(true);
+	expect(isTransientSandboxError(new TypeError("fetch failed"))).toBe(true);
+	expect(
+		isTransientSandboxError(
+			new SandboxControlError(500, undefined, "Sandbox stop failed"),
+		),
+	).toBe(false);
+	expect(isTransientSandboxError(new Error("archive failed"))).toBe(false);
 });
 
 test("starts the agent only after the lazy home mount is swapped out", async () => {
