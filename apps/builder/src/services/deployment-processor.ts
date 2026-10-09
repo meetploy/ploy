@@ -30,7 +30,10 @@ import {
 
 import { initializeAuthSchema } from "./auth-schema.js";
 import { cleanupDynamicBuildDirectory } from "./build.js";
-import { runProjectDbMigrations } from "./db-migrations.js";
+import {
+	collectMigrationChecksums,
+	runProjectDbMigrations,
+} from "./db-migrations.js";
 import {
 	findPendingDeployments,
 	IN_PROGRESS_STATUSES,
@@ -57,6 +60,11 @@ import {
 	releaseLock,
 	runningDeployments,
 } from "./lock-manager.js";
+import {
+	migrationExecutor,
+	requestDeploymentMigration,
+	waitForDeploymentMigration,
+} from "./migration-runs.js";
 import {
 	getWorkflowName,
 	getWorkflowStepTimeout,
@@ -1380,8 +1388,15 @@ async function performDeployment(
 						jwtSecret,
 					});
 
+					// With the isolated migrator, it initializes auth schemas for
+					// every deployment of the project instead.
 					const dbServiceUrl = process.env.DB_URL;
-					if (dbServiceUrl) {
+					if (migrationExecutor() === "migrator") {
+						logger.info("Auth schema initialization deferred to migrator", {
+							deploymentId,
+							targetId,
+						});
+					} else if (dbServiceUrl) {
 						try {
 							await initializeAuthSchema(targetId, dbServiceUrl);
 						} catch (error) {
@@ -1427,20 +1442,50 @@ async function performDeployment(
 			);
 		}
 
-		if (isProduction && buildResult.migrationsDir) {
-			const [databaseBindings, authBindings] = await Promise.all([
-				db.query.projectDatabaseBinding.findMany({
-					where: {
-						projectId: { eq: projectId },
-					},
-				}),
-				db.query.projectAuthBinding.findMany({
-					where: {
-						projectId: { eq: projectId },
-					},
-				}),
-			]);
+		const [databaseBindings, authBindings] = await Promise.all([
+			db.query.projectDatabaseBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			db.query.projectAuthBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+		]);
+		const authBindingNames = new Set(
+			authBindings.map((binding) => binding.bindingName),
+		);
+		const hasMigrationTargets = databaseBindings.some(
+			(binding) => !authBindingNames.has(binding.bindingName),
+		);
 
+		if (migrationExecutor() === "migrator") {
+			// The isolated migrator applies database changes from the repository
+			// at this commit; the build output only feeds a mismatch warning.
+			const applyMigrations = isProduction && hasMigrationTargets;
+			if (applyMigrations || authBindings.length > 0) {
+				await requestDeploymentMigration({
+					deploymentId,
+					applyMigrations,
+					artifactChecksums:
+						applyMigrations && buildResult.migrationsDir
+							? await collectMigrationChecksums(buildResult.migrationsDir)
+							: null,
+				});
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					applyMigrations
+						? "Applying DB migrations from the repository in the isolated migrator..."
+						: "Preparing Ploy Auth database in the isolated migrator...",
+				);
+				await waitForDeploymentMigration(deploymentId, {
+					checkpoint: () => throwIfCancelled(deploymentId),
+				});
+			}
+		} else if (isProduction && buildResult.migrationsDir) {
 			await runProjectDbMigrations({
 				deploymentId,
 				migrationsDir: buildResult.migrationsDir,
@@ -1449,8 +1494,20 @@ async function performDeployment(
 					bindingName: binding.bindingName,
 					databaseId: binding.databaseId,
 				})),
-				authBindingNames: authBindings.map((binding) => binding.bindingName),
+				authBindingNames: [...authBindingNames],
 				dbServiceUrl: process.env.DB_URL,
+				onApplied: async (migration) => {
+					await db.insert(tables.databaseMigrationAudit).values({
+						projectId,
+						deploymentId,
+						databaseId: migration.databaseId,
+						bindingName: migration.bindingName,
+						commitSha,
+						filename: migration.filename,
+						checksum: migration.checksum,
+						source: "build",
+					});
+				},
 			});
 		}
 

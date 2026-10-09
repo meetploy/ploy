@@ -1,5 +1,5 @@
 import { readdir, rm } from "fs/promises";
-import { isAbsolute, join, relative } from "path";
+import { join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
@@ -9,13 +9,14 @@ import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
 import { logger } from "@meetploy/logger";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
-import { detectMonorepo, getMigrationsDir } from "@meetploy/tools/build";
+import { detectMonorepo } from "@meetploy/tools/build";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
 import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
 import { buildStaticProject } from "./build-static.js";
 import { buildViteCloudflareProject } from "./build-vite-cloudflare.js";
 import { buildSimpleWorker, setupSimpleWorkerProject } from "./build-worker.js";
+import { migrationsLocation } from "./migration-source.js";
 import {
 	normalizePloyConfig,
 	readPloyConfigFromDirectory,
@@ -537,7 +538,7 @@ export async function buildCheckout(
 		configuredWorkingDir,
 		ployConfigPath,
 	);
-	const { ployConfig, ployConfigDir, workingDir, chain } = resolution;
+	const { ployConfig, workingDir, chain } = resolution;
 
 	// Use installBase for the install directory, fallback to monorepo logic
 	const installDir = installBase
@@ -689,15 +690,9 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 		}
 	}
 
-	const migrationsDir = ployConfig
-		? getMigrationsDir(effectiveWorkingDir, ployConfig, ployConfigDir)
-		: join(effectiveWorkingDir, "migrations");
-	const relMigrationsDir = relative(projectDir, migrationsDir);
-	if (relMigrationsDir.startsWith("..") || isAbsolute(relMigrationsDir)) {
-		throw new Error(
-			`'migrations' in ploy.yaml resolves outside the repository: ${ployConfig?.migrations ?? ""}`,
-		);
-	}
+	// Shared with the migrator, which resolves the same directory from the
+	// repository at this commit.
+	const { migrationsDir } = migrationsLocation(projectDir, resolution);
 
 	// Delegate to buildFromDirectory for the actual build
 	const result = await buildFromDirectory({

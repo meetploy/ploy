@@ -1,10 +1,12 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
+	collectMigrationChecksums,
 	PLOY_DB_MIGRATIONS_TABLE,
 	runProjectDbMigrations,
 } from "./db-migrations.js";
@@ -39,6 +41,29 @@ vi.mock("@meetploy/db", () => ({
 	ensureDatabasePlacement: ensureDatabasePlacementMock,
 }));
 
+function mockDatabase(
+	applied: { filename: string; checksum?: string | null }[],
+	hasChecksumColumn = true,
+) {
+	prepareDatabaseQueryMock.mockImplementation(
+		async ({ query }: { query: string }) => ({
+			results: query.includes("pragma_table_info")
+				? [
+						{ name: "filename" },
+						{ name: "executed_at" },
+						...(hasChecksumColumn ? [{ name: "checksum" }] : []),
+					]
+				: applied.map((row) => ({ checksum: null, ...row })),
+			success: true,
+			meta: { duration: 0, rows_read: applied.length, rows_written: 0 },
+		}),
+	);
+	execDatabaseQueryMock.mockResolvedValue({});
+}
+
+const sha256 = (value: string) =>
+	createHash("sha256").update(value).digest("hex");
+
 describe("runProjectDbMigrations", () => {
 	let sourceDir: string;
 
@@ -68,18 +93,20 @@ describe("runProjectDbMigrations", () => {
 			"CREATE TABLE one(id INTEGER PRIMARY KEY);",
 		);
 
-		prepareDatabaseQueryMock.mockResolvedValue({
-			results: [{ filename: "001_first.sql" }],
-			success: true,
-			meta: { duration: 0, rows_read: 1, rows_written: 0 },
-		});
-		execDatabaseQueryMock.mockResolvedValue({});
+		mockDatabase([
+			{
+				filename: "001_first.sql",
+				checksum: sha256("CREATE TABLE one(id INTEGER PRIMARY KEY);"),
+			},
+		]);
+		const onApplied = vi.fn();
 
 		const result = await runProjectDbMigrations({
 			deploymentId: "dep_123",
 			migrationsDir: join(sourceDir, "migrations"),
 			organizationId: "org_123",
 			databaseBindings: [{ bindingName: "DB", databaseId: "db_123" }],
+			onApplied,
 		});
 
 		expect(result).toEqual({
@@ -110,6 +137,84 @@ describe("runProjectDbMigrations", () => {
 		expect(execDatabaseQueryMock.mock.calls[1]?.[0].query).toContain(
 			"CREATE TABLE two",
 		);
+		expect(execDatabaseQueryMock.mock.calls[1]?.[0].query).toContain(
+			`VALUES ('002_second.sql', '${sha256("CREATE TABLE two(id INTEGER PRIMARY KEY);")}')`,
+		);
+		expect(onApplied).toHaveBeenCalledExactlyOnceWith({
+			bindingName: "DB",
+			databaseId: "db_123",
+			filename: "002_second.sql",
+			checksum: sha256("CREATE TABLE two(id INTEGER PRIMARY KEY);"),
+		});
+	});
+
+	test("refuses to deploy when an applied migration was edited", async () => {
+		const migrationsDir = join(sourceDir, "migrations");
+		await mkdir(migrationsDir, { recursive: true });
+		await writeFile(
+			join(migrationsDir, "001_first.sql"),
+			"CREATE TABLE one(id INTEGER PRIMARY KEY, name TEXT);",
+		);
+		mockDatabase([
+			{
+				filename: "001_first.sql",
+				checksum: sha256("CREATE TABLE one(id INTEGER PRIMARY KEY);"),
+			},
+		]);
+
+		await expect(
+			runProjectDbMigrations({
+				deploymentId: "dep_123",
+				migrationsDir,
+				organizationId: "org_123",
+				databaseBindings: [{ bindingName: "DB", databaseId: "db_123" }],
+			}),
+		).rejects.toThrow("was changed after it was applied");
+		expect(execDatabaseQueryMock).toHaveBeenCalledTimes(1);
+	});
+
+	test("adds the checksum column and backfills legacy rows", async () => {
+		const migrationsDir = join(sourceDir, "migrations");
+		await mkdir(migrationsDir, { recursive: true });
+		await writeFile(join(migrationsDir, "001_first.sql"), "SELECT 1;");
+		mockDatabase([{ filename: "001_first.sql" }], false);
+
+		const result = await runProjectDbMigrations({
+			deploymentId: "dep_123",
+			migrationsDir,
+			organizationId: "org_123",
+			databaseBindings: [{ bindingName: "DB", databaseId: "db_123" }],
+		});
+
+		expect(result).toMatchObject({ appliedCount: 0, skippedCount: 1 });
+		const queries = execDatabaseQueryMock.mock.calls.map(
+			(call) => (call[0] as { query: string }).query,
+		);
+		expect(queries[1]).toContain(
+			`ALTER TABLE ${PLOY_DB_MIGRATIONS_TABLE} ADD COLUMN checksum TEXT`,
+		);
+		expect(queries[2]).toContain(
+			`SET checksum = '${sha256("SELECT 1;")}' WHERE filename = '001_first.sql' AND checksum IS NULL`,
+		);
+	});
+
+	test("rejects Git LFS pointers", async () => {
+		const migrationsDir = join(sourceDir, "migrations");
+		await mkdir(migrationsDir, { recursive: true });
+		await writeFile(
+			join(migrationsDir, "001_first.sql"),
+			"version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 12\n",
+		);
+		mockDatabase([]);
+
+		await expect(
+			runProjectDbMigrations({
+				deploymentId: "dep_123",
+				migrationsDir,
+				organizationId: "org_123",
+				databaseBindings: [{ bindingName: "DB", databaseId: "db_123" }],
+			}),
+		).rejects.toThrow("Git LFS pointer");
 	});
 
 	test("supports binding-specific migration directories", async () => {
@@ -120,12 +225,7 @@ describe("runProjectDbMigrations", () => {
 			"CREATE TABLE users(id INTEGER PRIMARY KEY);",
 		);
 
-		prepareDatabaseQueryMock.mockResolvedValue({
-			results: [],
-			success: true,
-			meta: { duration: 0, rows_read: 0, rows_written: 0 },
-		});
-		execDatabaseQueryMock.mockResolvedValue({});
+		mockDatabase([]);
 
 		const result = await runProjectDbMigrations({
 			deploymentId: "dep_123",
@@ -161,12 +261,7 @@ describe("runProjectDbMigrations", () => {
 		);
 		await writeFile(join(nestedMigrationDir, "snapshot.json"), "{}");
 
-		prepareDatabaseQueryMock.mockResolvedValue({
-			results: [],
-			success: true,
-			meta: { duration: 0, rows_read: 0, rows_written: 0 },
-		});
-		execDatabaseQueryMock.mockResolvedValue({});
+		mockDatabase([]);
 
 		const result = await runProjectDbMigrations({
 			deploymentId: "dep_123",
@@ -204,5 +299,31 @@ describe("runProjectDbMigrations", () => {
 				],
 			}),
 		).rejects.toThrow("root migrations entries but 2 database bindings");
+	});
+});
+
+describe("collectMigrationChecksums", () => {
+	let dir: string;
+
+	beforeEach(async () => {
+		dir = join(tmpdir(), `builder-checksums-${String(Date.now())}`);
+		await mkdir(join(dir, "DB", "20260101_init"), { recursive: true });
+	});
+
+	afterEach(async () => {
+		await rm(dir, { recursive: true, force: true });
+	});
+
+	test("hashes sql files by relative path and ignores symlinks", async () => {
+		await writeFile(join(dir, "001.sql"), "a");
+		await writeFile(join(dir, "DB", "20260101_init", "migration.sql"), "b");
+		await writeFile(join(dir, "DB", "notes.md"), "c");
+		await symlink(join(dir, "001.sql"), join(dir, "002.sql"));
+
+		expect(await collectMigrationChecksums(dir)).toEqual({
+			"001.sql": sha256("a"),
+			"DB/20260101_init/migration.sql": sha256("b"),
+		});
+		expect(await collectMigrationChecksums(join(dir, "missing"))).toEqual({});
 	});
 });

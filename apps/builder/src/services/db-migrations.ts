@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -22,6 +23,14 @@ interface MigrationTarget extends DatabaseBinding {
 
 interface AppliedMigrationRow {
 	filename: string;
+	checksum?: string | null;
+}
+
+export interface AppliedMigration {
+	bindingName: string;
+	databaseId: string;
+	filename: string;
+	checksum: string;
 }
 
 export interface RunProjectDbMigrationsOptions {
@@ -31,6 +40,8 @@ export interface RunProjectDbMigrationsOptions {
 	databaseBindings: DatabaseBinding[];
 	authBindingNames?: string[];
 	dbServiceUrl?: string;
+	/** Called after each migration is committed, e.g. to write an audit row. */
+	onApplied?: (migration: AppliedMigration) => Promise<void>;
 }
 
 export interface RunProjectDbMigrationsResult {
@@ -83,6 +94,40 @@ async function getOrderedMigrationFiles(
 
 function escapeSqlString(value: string): string {
 	return value.replaceAll("'", "''");
+}
+
+export function migrationChecksum(content: Buffer | string): string {
+	return createHash("sha256").update(content).digest("hex");
+}
+
+const LFS_POINTER_PREFIX = "version https://git-lfs.github.com/spec/";
+
+/**
+ * sha256 of every `.sql` file under a migrations directory, keyed by its path
+ * relative to that directory. Symlinks are ignored, matching the runner.
+ */
+export async function collectMigrationChecksums(
+	migrationsDir: string,
+	maxDepth = 3,
+): Promise<Record<string, string>> {
+	const checksums: Record<string, string> = {};
+	async function visit(dir: string, prefix: string, depth: number) {
+		const entries = await readdir(dir, { withFileTypes: true });
+		for (const entry of entries) {
+			const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+			if (entry.isFile() && entry.name.endsWith(".sql")) {
+				checksums[relativePath] = migrationChecksum(
+					await readFile(join(dir, entry.name)),
+				);
+			} else if (entry.isDirectory() && depth < maxDepth) {
+				await visit(join(dir, entry.name), relativePath, depth + 1);
+			}
+		}
+	}
+	if (await directoryExists(migrationsDir)) {
+		await visit(migrationsDir, "", 1);
+	}
+	return checksums;
 }
 
 async function resolveMigrationTargets(
@@ -168,64 +213,112 @@ async function ensureMigrationTable(
 			query: `
 CREATE TABLE IF NOT EXISTS ${PLOY_DB_MIGRATIONS_TABLE} (
   filename TEXT PRIMARY KEY,
-  executed_at TEXT NOT NULL DEFAULT (datetime('now'))
+  executed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  checksum TEXT
 );
 `,
 		},
 		dbServiceUrl,
 	);
+
+	// Tables created before checksums were tracked lack the column.
+	const columns = await prepareDatabaseQuery<{ name: string }>(
+		{
+			databaseId,
+			organizationId,
+			query: `SELECT name FROM pragma_table_info('${PLOY_DB_MIGRATIONS_TABLE}')`,
+		},
+		dbServiceUrl,
+	);
+	if (columns.results.some((column) => column.name === "checksum")) {
+		return;
+	}
+	try {
+		await execDatabaseQuery(
+			{
+				databaseId,
+				organizationId,
+				query: `ALTER TABLE ${PLOY_DB_MIGRATIONS_TABLE} ADD COLUMN checksum TEXT;`,
+			},
+			dbServiceUrl,
+		);
+	} catch (error) {
+		// A concurrent run may have added it first.
+		if (!String(error).includes("duplicate column")) {
+			throw error;
+		}
+	}
 }
 
-async function getAppliedMigrationFilenames(
+async function getAppliedMigrations(
 	databaseId: string,
 	organizationId: string,
 	dbServiceUrl?: string,
-): Promise<Set<string>> {
+): Promise<Map<string, string | null>> {
 	const result = await prepareDatabaseQuery<AppliedMigrationRow>(
 		{
 			databaseId,
 			organizationId,
-			query: `SELECT filename FROM ${PLOY_DB_MIGRATIONS_TABLE} ORDER BY filename ASC`,
+			query: `SELECT filename, checksum FROM ${PLOY_DB_MIGRATIONS_TABLE} ORDER BY filename ASC`,
 		},
 		dbServiceUrl,
 	);
 
-	return new Set(result.results.map((row) => row.filename));
+	return new Map(
+		result.results.map((row) => [row.filename, row.checksum ?? null]),
+	);
+}
+
+async function readMigrationFile(
+	target: MigrationTarget,
+	filename: string,
+): Promise<{ sql: string; checksum: string }> {
+	const content = await readFile(join(target.migrationsDir, filename));
+	const sql = content.toString("utf-8");
+	if (sql.startsWith(LFS_POINTER_PREFIX)) {
+		throw new Error(
+			`DB migration ${target.bindingName}/${filename} is a Git LFS pointer. Commit migrations as regular files.`,
+		);
+	}
+	return { sql, checksum: migrationChecksum(content) };
 }
 
 async function runMigrationFile(
 	target: MigrationTarget,
 	filename: string,
+	rawSql: string,
+	checksum: string,
 	organizationId: string,
 	dbServiceUrl: string | undefined,
-): Promise<void> {
-	const migrationPath = join(target.migrationsDir, filename);
-	const rawSql = await readFile(migrationPath, "utf-8");
+): Promise<boolean> {
 	const sql = rawSql.trim();
 
 	if (sql.length === 0) {
 		logger.warn("Skipping empty DB migration file", {
 			bindingName: target.bindingName,
 			databaseId: target.databaseId,
-			migrationPath,
+			filename,
 		});
-		return;
+		return false;
 	}
 
 	const migrationSql = sql.endsWith(";") ? sql : `${sql};`;
 	const escapedFilename = escapeSqlString(filename);
 
+	// ploy-db runs an exec script in one transaction, so the migration and its
+	// bookkeeping row commit or roll back together.
 	await execDatabaseQuery(
 		{
 			databaseId: target.databaseId,
 			organizationId,
 			query: `${migrationSql}
 
-INSERT INTO ${PLOY_DB_MIGRATIONS_TABLE} (filename)
-VALUES ('${escapedFilename}');`,
+INSERT INTO ${PLOY_DB_MIGRATIONS_TABLE} (filename, checksum)
+VALUES ('${escapedFilename}', '${checksum}');`,
 		},
 		dbServiceUrl,
 	);
+	return true;
 }
 
 export async function runProjectDbMigrations(
@@ -287,14 +380,30 @@ export async function runProjectDbMigrations(
 			options.dbServiceUrl,
 		);
 
-		const appliedFilenames = await getAppliedMigrationFilenames(
+		const appliedMigrations = await getAppliedMigrations(
 			target.databaseId,
 			options.organizationId,
 			options.dbServiceUrl,
 		);
 
 		for (const filename of target.files) {
-			if (appliedFilenames.has(filename)) {
+			const { sql, checksum } = await readMigrationFile(target, filename);
+			if (appliedMigrations.has(filename)) {
+				const appliedChecksum = appliedMigrations.get(filename);
+				if (!appliedChecksum) {
+					await execDatabaseQuery(
+						{
+							databaseId: target.databaseId,
+							organizationId: options.organizationId,
+							query: `UPDATE ${PLOY_DB_MIGRATIONS_TABLE} SET checksum = '${checksum}' WHERE filename = '${escapeSqlString(filename)}' AND checksum IS NULL;`,
+						},
+						options.dbServiceUrl,
+					);
+				} else if (appliedChecksum !== checksum) {
+					const message = `DB migration ${target.bindingName}/${filename} was changed after it was applied. Applied migrations are immutable: restore the original file and add a new migration for the change.`;
+					addLogEntry(options.deploymentId, BuildLogLevel.ERROR, message);
+					throw new Error(message);
+				}
 				skippedCount += 1;
 				addLogEntry(
 					options.deploymentId,
@@ -310,14 +419,16 @@ export async function runProjectDbMigrations(
 				`Applying DB migration for ${target.bindingName}: ${filename}`,
 			);
 
+			let applied: boolean;
 			try {
-				await runMigrationFile(
+				applied = await runMigrationFile(
 					target,
 					filename,
+					sql,
+					checksum,
 					options.organizationId,
 					options.dbServiceUrl,
 				);
-				appliedCount += 1;
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				addLogEntry(
@@ -329,6 +440,16 @@ export async function runProjectDbMigrations(
 					`DB migration failed for ${target.bindingName}/${filename}: ${message}`,
 				);
 			}
+			if (!applied) {
+				continue;
+			}
+			appliedCount += 1;
+			await options.onApplied?.({
+				bindingName: target.bindingName,
+				databaseId: target.databaseId,
+				filename,
+				checksum,
+			});
 
 			addLogEntry(
 				options.deploymentId,
