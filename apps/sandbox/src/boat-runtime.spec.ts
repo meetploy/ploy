@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { ResponseError } from "@boatdev/sdk";
+import { describe, expect, test, vi } from "vitest";
 
 import { SANDBOX_OUTPUT_LIMIT } from "@meetploy/sandbox-core";
 
@@ -190,6 +191,151 @@ describe("BoatRuntime keeps env out of command text", () => {
 	});
 });
 
+describe("BoatRuntime file transport failures", () => {
+	test.each([400, 502])(
+		"normalizes artifact HTTP %s without staging arbitrary errors",
+		async (status) => {
+			const { api, calls } = fakeApi({
+				artifactRaw: () =>
+					Promise.reject(
+						new ResponseError(
+							Response.json(
+								{ code: "artifact_failed", message: "Something else failed" },
+								{ status },
+							),
+						),
+					),
+			});
+			await expect(
+				new BoatRuntime({ api }).download("bx_fixture", "result.pack"),
+			).rejects.toThrow(
+				`boat artifact failed: HTTP ${String(status)} artifact_failed`,
+			);
+			expect(calls.filter((call) => call.method === "command")).toHaveLength(0);
+		},
+	);
+
+	test("stages only the explicit provider artifact size error", async () => {
+		const error = new ResponseError(
+			Response.json(
+				{
+					code: "artifact_failed",
+					message: "Artifact is too large (67108864 bytes > 52428800).",
+				},
+				{ status: 400 },
+			),
+		);
+		const command = vi.fn(
+			async (request: { commandRequest: { command: string } }) => ({
+				stdout: request.commandRequest.command.includes("stat -c")
+					? "67108864"
+					: "",
+				stderr: "",
+				success: true,
+				exitCode: 0,
+			}),
+		);
+		const { api } = fakeApi({
+			artifactRaw: () => Promise.reject(error),
+			command,
+		});
+		await expect(
+			new BoatRuntime({ api }).download(
+				"bx_fixture",
+				"result.pack",
+				undefined,
+				10,
+			),
+		).rejects.toThrow("transfer size limit");
+		expect(command).toHaveBeenCalledTimes(2);
+		expect(command.mock.calls[0]?.[0].commandRequest.command).toContain(
+			"stat -c",
+		);
+		expect(command.mock.calls[1]?.[0].commandRequest.command).toMatch(
+			/^rm -rf/,
+		);
+	});
+
+	function transportError(retryable = true, code = "sandbox_direct_failed") {
+		return new ResponseError(
+			Response.json(
+				{ code, error: { details: { retryable } } },
+				{ status: 502 },
+			),
+		);
+	}
+
+	test.each(["fixture/.tool-versions", "/tmp/staged.env"])(
+		"retries identical file PUTs without replaying commands: %s",
+		async (path) => {
+			const writeFile = vi
+				.fn()
+				.mockRejectedValueOnce(transportError())
+				.mockResolvedValue({});
+			const { api, calls } = fakeApi({ writeFile });
+			await new BoatRuntime({ api }).writeFile("bx_fixture", path, "");
+			expect(writeFile).toHaveBeenCalledTimes(2);
+			expect(writeFile.mock.calls[0]).toEqual(writeFile.mock.calls[1]);
+			expect(calls.filter((call) => call.method === "command")).toHaveLength(
+				path.startsWith("/tmp/") ? 2 : 0,
+			);
+		},
+	);
+
+	test("retries env staging before starting the command once", async () => {
+		const writeFile = vi
+			.fn()
+			.mockRejectedValueOnce(transportError())
+			.mockResolvedValue({});
+		const { api, calls } = fakeApi({ writeFile });
+		await new BoatRuntime({ api }).exec("bx_fixture", "customer-command", {
+			env: { TOKEN: "synthetic-secret" },
+		});
+		expect(writeFile).toHaveBeenCalledTimes(2);
+		expect(writeFile.mock.calls[0]).toEqual(writeFile.mock.calls[1]);
+		const commands = calls.filter((call) => call.method === "command");
+		expect(commands).toHaveLength(2);
+		expect(JSON.stringify(commands)).not.toContain("synthetic-secret");
+	});
+
+	test("bounds retries and captures diagnostics before cleanup", async () => {
+		const writeFile = vi.fn().mockImplementation(() => {
+			throw transportError();
+		});
+		const { api, calls } = fakeApi({ writeFile });
+		await expect(
+			new BoatRuntime({ api }).exec("bx_fixture", "customer-command", {
+				env: { TOKEN: "synthetic-secret" },
+			}),
+		).rejects.toThrow("boat writeFile failed: HTTP 502 sandbox_direct_failed");
+		expect(writeFile).toHaveBeenCalledTimes(3);
+		expect(calls.filter((call) => call.method === "command")).toHaveLength(1);
+	});
+
+	test.each([
+		transportError(false),
+		transportError(true, "unknown_error"),
+		new ResponseError(new Response("not json", { status: 502 })),
+		new DOMException("deadline expired", "TimeoutError"),
+	])("does not replay unrecognized file errors: %s", async (error) => {
+		const writeFile = vi.fn().mockRejectedValue(error);
+		const { api } = fakeApi({ writeFile });
+		await expect(
+			new BoatRuntime({ api }).writeFile("bx_fixture", "fixture/job", "{}"),
+		).rejects.toThrow("boat writeFile failed:");
+		expect(writeFile).toHaveBeenCalledTimes(1);
+	});
+
+	test("does not replay commands on explicitly retryable provider errors", async () => {
+		const command = vi.fn().mockRejectedValue(transportError());
+		const { api } = fakeApi({ command });
+		await expect(
+			new BoatRuntime({ api }).exec("bx_fixture", "customer-command"),
+		).rejects.toThrow("boat command failed: HTTP 502 sandbox_direct_failed");
+		expect(command).toHaveBeenCalledTimes(1);
+	});
+});
+
 describe("BoatRuntime launch", () => {
 	const spec = {
 		id: "rec1",
@@ -229,6 +375,31 @@ describe("BoatRuntime launch", () => {
 		).rejects.toThrow("at most 100");
 	});
 
+	test("build launch overrides the customer template and TTL", async () => {
+		const { api, calls } = fakeApi();
+		const boat = new BoatRuntime({
+			api,
+			template: "customer",
+			templateSnapshotId: "customer-pin",
+			ttlSeconds: 86400,
+		});
+		await boat.launch({
+			...spec,
+			template: "ploy-build",
+			templateSnapshotId: "snap-current",
+			ttlSeconds: 4200,
+		});
+		expect(
+			calls.find((c) => c.method === "getNamedSnapshot")?.args,
+		).toMatchObject({ name: "ploy-build" });
+		expect(calls.find((c) => c.method === "create")?.args).toMatchObject({
+			createSandboxRequest: {
+				from: "ploy-build",
+				ttlSeconds: 4200,
+				noEnv: true,
+			},
+		});
+	});
 	test("refuses to launch when the template changed", async () => {
 		const { api, calls } = fakeApi();
 		const boat = new BoatRuntime({

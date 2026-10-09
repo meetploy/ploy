@@ -1,22 +1,22 @@
 import { closeRedisClient } from "@meetploy/cache";
-import { closeDatabase, db, DeploymentStatus, eq, tables } from "@meetploy/db";
+import { closeDatabase } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { checkCancelledDeployments } from "./services/cancel-manager.js";
 import { processPendingDeployments } from "./services/deployment-processor.js";
-import {
-	releaseLock,
-	runningDeployments,
-	Semaphore,
-} from "./services/lock-manager.js";
+import { cancelAllBuilds } from "./services/executor/sandbox.js";
+import { runningDeployments, Semaphore } from "./services/lock-manager.js";
 import { cleanupDeletedProjects } from "./services/project-cleanup.js";
 import { checkDeploymentTimeouts } from "./services/timeout-manager.js";
+import { setBuildLogSink } from "./utils/add-log-entry.js";
+import { setShutdownProbe } from "./utils/exec-stream.js";
 import { killAllActiveProcesses } from "./utils/exec-stream.js";
 import {
 	startLogQueueProcessor,
 	stopLogQueueProcessor,
 } from "./utils/log-queue-processor.js";
+import { publishBuildLog } from "./utils/publish-build-log.js";
 
 // Re-export functions needed by other modules
 export {
@@ -51,59 +51,17 @@ async function cancelRunningBuilds(): Promise<void> {
 	});
 
 	isShuttingDown = true;
-	killAllActiveProcesses();
-
-	const deploymentsToCancel = Array.from(runningDeployments.values());
-
-	for (const deployment of deploymentsToCancel) {
-		try {
-			logger.info("Cancelling deployment", {
-				deploymentId: deployment.deploymentId,
-			});
-
-			await db
-				.update(tables.deployment)
-				.set({
-					status: DeploymentStatus.PENDING,
-				})
-				.where(eq(tables.deployment.id, deployment.deploymentId));
-
-			if (deployment.buildLockKey && deployment.buildLockOwner) {
-				try {
-					await releaseLock(deployment.buildLockKey, deployment.buildLockOwner);
-					logger.info("Released build lock for cancelled deployment", {
-						deploymentId: deployment.deploymentId,
-						buildLockKey: deployment.buildLockKey,
-					});
-				} catch (error) {
-					logger.error(
-						"Failed to release build lock for cancelled deployment",
-						error instanceof Error ? error : new Error(String(error)),
-					);
-				}
-			}
-
-			try {
-				await releaseLock(deployment.lockKey, deployment.lockOwner);
-				logger.info("Released deployment lock for cancelled deployment", {
-					deploymentId: deployment.deploymentId,
-					lockKey: deployment.lockKey,
-				});
-			} catch (error) {
-				logger.error(
-					"Failed to release deployment lock for cancelled deployment",
-					error instanceof Error ? error : new Error(String(error)),
-				);
-			}
-		} catch (error) {
-			logger.error(
-				"Failed to cancel deployment",
-				error instanceof Error ? error : new Error(String(error)),
-			);
-		}
+	for (const deployment of runningDeployments.values()) {
+		deployment.shutdownRequested = true;
 	}
-
-	runningDeployments.clear();
+	killAllActiveProcesses();
+	await cancelAllBuilds();
+	// Each deployment requeues itself and releases its locks after its own
+	// consumers and cleanup finish. A forced exit leaves leases to expire.
+	const deadline = Date.now() + 15_000;
+	while (runningDeployments.size > 0 && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	}
 
 	logger.info("All running builds cancelled");
 }
@@ -269,3 +227,6 @@ export async function stopWorker(): Promise<void> {
 
 	logger.info("Worker stopped gracefully");
 }
+
+setBuildLogSink(publishBuildLog);
+setShutdownProbe(getIsShuttingDown);

@@ -72,3 +72,31 @@ describe("memory cache utilities", () => {
 		).toBe("first");
 	});
 });
+
+describe("MemorySWRCache.drain", () => {
+	it.each([false, true])(
+		"waits for background refresh (failure: %s)",
+		async (fail) => {
+			vi.useFakeTimers();
+			const cache = new MemorySWRCache<string>();
+			const options = { freshMs: 1_000, staleMs: 5_000 };
+			await cache.get("drain", () => Promise.resolve("old"), options);
+			vi.advanceTimersByTime(1_500);
+			let finish!: () => void;
+			const refresh = new Promise<string>((resolve, reject) => {
+				finish = () =>
+					fail ? reject(new Error("refresh failed")) : resolve("new");
+			});
+			expect(await cache.get("drain", () => refresh, options)).toBe("old");
+			const closed = vi.fn();
+			const shutdown = cache.drain().then(closed);
+			await Promise.resolve();
+			expect(closed).not.toHaveBeenCalled();
+			finish();
+			await shutdown;
+			expect(closed).toHaveBeenCalledOnce();
+			await cache.drain();
+			vi.useRealTimers();
+		},
+	);
+});

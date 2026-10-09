@@ -28,6 +28,10 @@ import {
 	uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+import { ProjectKind, BuildLogLevel } from "@meetploy/shared/build-enums";
+
+export { ProjectKind, BuildLogLevel } from "@meetploy/shared/build-enums";
+
 export const shortid = () => id();
 
 // Lowercase 20-char hex id used for resources (e.g. Turso cloud databases)
@@ -343,11 +347,6 @@ export enum ProjectStatus {
 	DELETED = "deleted",
 }
 
-export enum ProjectKind {
-	STATIC = "static",
-	DYNAMIC = "dynamic",
-}
-
 export enum RepositoryStatus {
 	ACTIVE = "active",
 	ARCHIVED = "archived",
@@ -371,12 +370,6 @@ export enum SandboxStatus {
 	SLEEPING = "sleeping",
 	STOPPED = "stopped",
 	DESTROYED = "destroyed",
-}
-
-export enum BuildLogLevel {
-	INFO = "info",
-	ERROR = "error",
-	WARNING = "warning",
 }
 
 export enum LiveLogLevel {
@@ -469,6 +462,7 @@ export enum StorageGroupReplicaRole {
 }
 
 export const InternalUsageKind = {
+	AI_GATEWAY: "ai_gateway",
 	AI_SQL: "ai_sql",
 	AGENT_CHAT: "agent_chat",
 } as const;
@@ -1157,7 +1151,11 @@ export const liveLog = snakeCase.table(
 			table.deploymentId,
 			table.timestamp,
 		),
-		index("live_log_created_at_idx").on(table.createdAt),
+		// A global created_at index can make retention scan other plans' logs.
+		index("live_log_deployment_id_created_at_idx").on(
+			table.deploymentId,
+			table.createdAt,
+		),
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
 		index("live_log_billed_at_idx").on(table.billedAt),
@@ -1234,7 +1232,7 @@ export const internalUsageLog = snakeCase.table(
 		// that column stays denormalized here rather than being joined in.
 		organizationId: cText().notNull(),
 		projectId: cText(),
-		userId: cText().notNull(),
+		userId: cText(),
 		kind: text().notNull(),
 		model: text(),
 		inputTokens: integer(),

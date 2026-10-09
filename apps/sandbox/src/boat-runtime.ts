@@ -20,6 +20,7 @@
  *    passes noEnv.
  */
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
 	BoatApi,
@@ -39,6 +40,12 @@ import {
 	shellQuote,
 	type SandboxLogger,
 } from "@meetploy/sandbox-core";
+
+import {
+	boundArtifactStream,
+	DEFAULT_TRANSFER_BYTES,
+	downloadChunkedArtifact,
+} from "./boat-artifact.js";
 
 import type {
 	RuntimeExecOptions,
@@ -262,22 +269,30 @@ export function isPrivateUrl(url: string): boolean {
  * A synchronous Boat command only responds once it finishes, and a streamed one
  * can go quiet for minutes; undici's default 300s header/body timeouts would
  * abort both well before the 10-minute command cap, which Boat enforces
- * server-side. Command requests therefore wait indefinitely, while every other
- * (control) call gets a 30s deadline.
+ * server-side. Artifact streams also need to outlive control calls. Commands
+ * and artifacts use their caller's deadline; other calls get a 30s deadline.
  */
-const commandDispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+const streamingDispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 const COMMAND_PATH = /\/sandboxes\/[^/]+\/commands(\?|$)/;
+const ARTIFACT_PATH = /\/sandboxes\/[^/]+\/artifacts$/;
 const boatFetch = ((input: string, init?: RequestInit) => {
-	const isCommand =
-		COMMAND_PATH.test(new URL(input).pathname) && init?.method === "POST";
-	const signals = [
-		init?.signal ?? undefined,
-		isCommand ? undefined : AbortSignal.timeout(CONTROL_TIMEOUT_MS),
-	].filter((signal): signal is AbortSignal => signal !== undefined);
+	const path = new URL(input).pathname;
+	const isCommand = COMMAND_PATH.test(path) && init?.method === "POST";
+	const isArtifact = ARTIFACT_PATH.test(path) && init?.method === "GET";
+	const isStreaming = isCommand || isArtifact;
+	let deadline: AbortSignal | undefined;
+	if (!isStreaming) {
+		deadline = AbortSignal.timeout(CONTROL_TIMEOUT_MS);
+	} else if (isArtifact && !init?.signal) {
+		deadline = AbortSignal.timeout(SANDBOX_MAX_EXEC_MS);
+	}
+	const signals = [init?.signal ?? undefined, deadline].filter(
+		(signal): signal is AbortSignal => signal !== undefined,
+	);
 	return undiciFetch(input, {
 		...(init as Parameters<typeof undiciFetch>[1]),
 		signal: signals.length > 0 ? AbortSignal.any(signals) : undefined,
-		...(isCommand ? { dispatcher: commandDispatcher } : {}),
+		...(isStreaming ? { dispatcher: streamingDispatcher } : {}),
 	});
 }) as unknown as typeof fetch;
 
@@ -443,6 +458,7 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
+		const ttlSeconds = spec.ttlSeconds ?? this.ttlSeconds;
 		validateBoatEnv(spec.env);
 		const prev = spec.previousHandle;
 		if (prev) {
@@ -463,7 +479,7 @@ export class BoatRuntime implements SandboxRuntime {
 						resumeRequest: {
 							env: spec.env,
 							noEnv: true,
-							ttlSeconds: this.ttlSeconds,
+							ttlSeconds,
 						},
 					}),
 				);
@@ -482,16 +498,18 @@ export class BoatRuntime implements SandboxRuntime {
 				);
 			}
 		}
-		await this.verifyTemplate();
+		await this.verifyTemplate(spec.template, spec.templateSnapshotId);
 		const created = await this.call("create", () =>
 			this.api.create({
 				org: this.org,
 				createSandboxRequest: {
-					ttlSeconds: this.ttlSeconds,
+					ttlSeconds,
 					env: spec.env,
 					noEnv: true,
-					type: this.machineType,
-					from: this.template,
+					type: (spec.machineType ?? this.machineType) as
+						| CreateSandboxRequestTypeEnum
+						| undefined,
+					from: spec.template ?? this.template,
 				},
 			}),
 		);
@@ -662,18 +680,12 @@ export class BoatRuntime implements SandboxRuntime {
 			await this.ensurePrivateDir(handle);
 		}
 		if (!path.startsWith("/") || path.startsWith(`${HOME_DIR}/`)) {
-			await this.api.writeFile({
-				sandboxId: handle,
-				fileWriteRequest: { path, content, encoding: "utf8" },
-			});
+			await this.writeApiFile(handle, path, content);
 			return;
 		}
 		await this.ensurePrivateDir(handle);
 		const staged = `${HOME_DIR}/${PRIVATE_DIR}/env/${randomUUID()}.file`;
-		await this.api.writeFile({
-			sandboxId: handle,
-			fileWriteRequest: { path: staged, content, encoding: "utf8" },
-		});
+		await this.writeApiFile(handle, staged, content);
 		const slash = path.lastIndexOf("/");
 		const dir = slash > 0 ? path.slice(0, slash) : "";
 		const mkdir = dir ? `mkdir -p -- ${shellQuote(dir)} && ` : "";
@@ -700,6 +712,80 @@ export class BoatRuntime implements SandboxRuntime {
 		) {
 			await new Promise((resolve) => setTimeout(resolve, 250));
 		}
+	}
+
+	async download(
+		handle: string,
+		path: string,
+		signal?: AbortSignal,
+		maxBytes = DEFAULT_TRANSFER_BYTES,
+	): Promise<ReadableStream<Uint8Array>> {
+		if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+			throw new Error("Invalid artifact transfer limit");
+		}
+		const transferSignal = signal ?? AbortSignal.timeout(SANDBOX_MAX_EXEC_MS);
+		const download = async (file: string, requestSignal: AbortSignal) => {
+			const response = await this.api.artifactRaw(
+				{ sandboxId: handle, path: file },
+				{ signal: requestSignal },
+			);
+			if (!response.raw.body) {
+				throw new Error("Missing artifact body");
+			}
+			return boundArtifactStream(response.raw.body, maxBytes);
+		};
+		return await this.call("artifact", async () => {
+			try {
+				return await download(path, transferSignal);
+			} catch (error) {
+				if (
+					!(error instanceof ResponseError) ||
+					error.response.status !== 400
+				) {
+					throw error;
+				}
+				const body = (await error.response
+					.clone()
+					.json()
+					.catch(() => null)) as {
+					code?: string;
+					message?: string;
+				} | null;
+				if (
+					body?.code !== "artifact_failed" ||
+					typeof body.message !== "string" ||
+					!/^Artifact is too large \(\d+ bytes > \d+\)\.?$/.test(body.message)
+				) {
+					throw error;
+				}
+			}
+			return await downloadChunkedArtifact({
+				path,
+				maxBytes,
+				signal: transferSignal,
+				download: (file, requestSignal) =>
+					this.call("artifact", () => download(file, requestSignal)),
+				command: (script, requestSignal) =>
+					this.call("artifact staging", async () => {
+						const result = await this.api.command(
+							{
+								sandboxId: handle,
+								commandRequest: { command: script, timeoutSeconds: 30 },
+							},
+							{
+								signal: AbortSignal.any([
+									...(requestSignal ? [requestSignal] : []),
+									AbortSignal.timeout(CONTROL_TIMEOUT_MS),
+								]),
+							},
+						);
+						if (!("stdout" in result) || !result.success) {
+							throw new Error("Artifact staging command failed");
+						}
+						return result.stdout;
+					}),
+			});
+		});
 	}
 
 	async destroy(handle: string | null): Promise<void> {
@@ -794,17 +880,20 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	/** Refuse to launch from a template that no longer matches its pin. */
-	private async verifyTemplate(): Promise<void> {
-		if (!this.template || !this.templateSnapshotId) {
+	private async verifyTemplate(
+		name = this.template,
+		pin = this.templateSnapshotId,
+	): Promise<void> {
+		if (!name || !pin) {
 			return;
 		}
-		const template = this.template;
+		const template = name;
 		const { snapshot } = await this.call("getNamedSnapshot", () =>
 			this.api.getNamedSnapshot({ name: template }),
 		);
-		if (snapshot.snapshotId !== this.templateSnapshotId) {
+		if (snapshot.snapshotId !== pin) {
 			throw new Error(
-				`Boat template ${template} changed (snapshot ${snapshot.snapshotId ?? "none"}, expected ${this.templateSnapshotId}); refusing to launch`,
+				`Boat template ${template} changed (snapshot ${snapshot.snapshotId ?? "none"}, expected ${pin}); refusing to launch`,
 			);
 		}
 	}
@@ -834,14 +923,67 @@ export class BoatRuntime implements SandboxRuntime {
 		return found;
 	}
 
+	private async writeApiFile(
+		handle: string,
+		path: string,
+		content: string,
+	): Promise<void> {
+		const signal = AbortSignal.timeout(CONTROL_TIMEOUT_MS);
+		await this.call("writeFile", async () => {
+			for (let attempt = 0; ; attempt++) {
+				try {
+					await this.api.writeFile(
+						{
+							sandboxId: handle,
+							fileWriteRequest: { path, content, encoding: "utf8" },
+						},
+						{ signal },
+					);
+					return;
+				} catch (error) {
+					if (
+						attempt >= 2 ||
+						!(error instanceof ResponseError) ||
+						error.response.status !== 502
+					) {
+						throw error;
+					}
+					const body = (await error.response
+						.clone()
+						.json()
+						.catch(() => null)) as {
+						code?: string;
+						error?: { details?: { retryable?: boolean } };
+					} | null;
+					if (
+						body?.code !== "sandbox_direct_failed" ||
+						body.error?.details?.retryable !== true
+					) {
+						throw error;
+					}
+					// PUT replaces the same file with identical bytes; commands are never retried.
+					await delay(250 * 2 ** attempt, undefined, { signal });
+				}
+			}
+		});
+	}
+
 	/** Run a Boat API call, turning failures into errors with status and code. */
 	private async call<T>(operation: string, fn: () => Promise<T>): Promise<T> {
 		try {
 			return await fn();
 		} catch (error) {
-			throw new Error(
-				`boat ${operation} failed: ${await describeBoatError(error)}`,
-			);
+			const message = await describeBoatError(error);
+			const failure = new Error(`boat ${operation} failed: ${message}`);
+			if (
+				(operation === "create" || operation === "resume") &&
+				error instanceof ResponseError &&
+				[429, 503].includes(error.response.status) &&
+				/limit_reached|no_ready_machine/.test(message)
+			) {
+				Object.assign(failure, { code: "capacity" });
+			}
+			throw failure;
 		}
 	}
 
@@ -866,14 +1008,11 @@ export class BoatRuntime implements SandboxRuntime {
 		}
 		await this.ensurePrivateDir(handle);
 		const file = `${HOME_DIR}/${PRIVATE_DIR}/env/${randomUUID()}.env`;
-		await this.api.writeFile({
-			sandboxId: handle,
-			fileWriteRequest: {
-				path: file,
-				content: `${entries.map(([key, value]) => `${key}=${shellQuote(value)}`).join("\n")}\n`,
-				encoding: "utf8",
-			},
-		});
+		await this.writeApiFile(
+			handle,
+			file,
+			`${entries.map(([key, value]) => `${key}=${shellQuote(value)}`).join("\n")}\n`,
+		);
 		return buildShellCommand(command, options?.cwd, file);
 	}
 

@@ -1,12 +1,21 @@
 import { exec } from "child_process";
 import { promisify } from "util";
 
-import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 import { addLogEntry } from "./add-log-entry.js";
+import { getChildEnvironment } from "./exec-stream.js";
 
-const execAsync = promisify(exec);
+import type { ExecOptions } from "node:child_process";
+
+const rawExec = promisify(exec);
+const execAsync = (command: string, options: ExecOptions = {}) =>
+	rawExec(command, {
+		...options,
+		env: getChildEnvironment(options.env),
+		encoding: "utf8",
+	});
 
 interface ToolVersion {
 	name: string;

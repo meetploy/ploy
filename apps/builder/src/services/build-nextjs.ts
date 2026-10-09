@@ -4,8 +4,8 @@ import { join } from "path";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
-import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 import {
 	describeAiSdkProviderResult,
 	ensureAiSdkProvider,
@@ -13,7 +13,7 @@ import {
 	getRunCommand,
 	isPnpmWorkspace,
 	type PackageManagerName,
-} from "@meetploy/tools";
+} from "@meetploy/tools/build";
 
 import {
 	getCompatibilityFlags,

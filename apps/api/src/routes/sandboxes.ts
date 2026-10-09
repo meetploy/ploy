@@ -10,7 +10,7 @@ import {
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db, ProjectStatus } from "@meetploy/db";
-import { createSandboxToken } from "@meetploy/shared";
+import { BUILD_SANDBOX_PREFIX, createSandboxToken } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -67,6 +67,9 @@ async function buildScope(
 	projectId: string,
 	externalId: string,
 ) {
+	if (externalId.startsWith(BUILD_SANDBOX_PREFIX)) {
+		throw new HTTPException(404, { message: "Sandbox not found" });
+	}
 	return {
 		organizationId,
 		projectId,
@@ -140,9 +143,11 @@ sandboxRoutes.openapi(listSandboxesRoute, async (c) => {
 	const { id } = c.req.param();
 	await verifyProjectAccess(user.id, id);
 
-	const sandboxes = await db.query.sandbox.findMany({
-		where: { projectId: id },
-	});
+	const sandboxes = (
+		await db.query.sandbox.findMany({
+			where: { projectId: id },
+		})
+	).filter((sandbox) => !sandbox.externalId.startsWith(BUILD_SANDBOX_PREFIX));
 
 	// Merge in the live command-in-flight state from the control plane so the
 	// UI can show a true active/idle distinction (best-effort: idle if down).

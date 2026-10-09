@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { deriveNextServerActionsEncryptionKey } from "@/utils/next-encryption-key.js";
 
+import { renewLock } from "@meetploy/db";
 import {
 	and,
 	BuildLogLevel,
@@ -27,13 +29,20 @@ import {
 } from "@meetploy/shared";
 
 import { initializeAuthSchema } from "./auth-schema.js";
-import { buildProject, cleanupDynamicBuildDirectory } from "./build.js";
+import { cleanupDynamicBuildDirectory } from "./build.js";
 import { runProjectDbMigrations } from "./db-migrations.js";
 import {
 	findPendingDeployments,
 	IN_PROGRESS_STATUSES,
 	isNextDeployment,
 } from "./deployment-queue.js";
+import { deploymentDeadline } from "./deployment-timeout.js";
+import { usesSandbox, branchBuildLockKey } from "./executor/config.js";
+import {
+	executeBuild,
+	disposeBuildArtifacts,
+	cancelBuild,
+} from "./executor/sandbox.js";
 import {
 	createGitHubDeployment,
 	createOctokit,
@@ -96,8 +105,37 @@ export async function isDeploymentCancelled(
 
 // Cancellation checkpoint: aborts the job if the deployment was canceled.
 async function throwIfCancelled(deploymentId: string): Promise<void> {
-	if (await isDeploymentCancelled(deploymentId)) {
+	const owner = runningDeployments.get(deploymentId);
+	if (owner?.shutdownRequested) {
+		throw new Error("Builder is shutting down");
+	}
+	if (owner?.leaseLost) {
+		throw new Error("Deployment ownership lost");
+	}
+	if (owner) {
+		for (const [key, token] of [
+			[owner.lockKey, owner.lockOwner],
+			[owner.buildLockKey, owner.buildLockOwner],
+			[owner.finalizationLockKey, owner.finalizationLockOwner],
+		]) {
+			if (key && token && !(await renewLock(key, token))) {
+				throw new Error("Deployment ownership lost");
+			}
+		}
+	}
+
+	const record = await db.query.deployment.findFirst({
+		where: { id: { eq: deploymentId } },
+		columns: { status: true, startedAt: true },
+	});
+	if (record?.status === DeploymentStatus.CANCELED) {
 		throw new DeploymentCancelledError(deploymentId);
+	}
+	if (!record || !IN_PROGRESS_STATUSES.includes(record.status)) {
+		throw new Error("Deployment is no longer active");
+	}
+	if (record.startedAt && Date.now() >= deploymentDeadline(record.startedAt)) {
+		throw new Error("Deployment timed out");
 	}
 }
 
@@ -330,7 +368,7 @@ async function performDeployment(
 		isMonorepo,
 	});
 
-	const buildResult = await buildProject(
+	const buildResult = await executeBuild(
 		repositoryId,
 		deploymentId,
 		commitSha,
@@ -374,158 +412,883 @@ async function performDeployment(
 	// upload) if the deployment was canceled during the build.
 	await throwIfCancelled(deploymentId);
 
-	// Process ploy.yaml config after successful build
-	const ployConfig = normalizePloyConfig(buildResult.ployConfig);
-	let effectiveProjectKind = projectKind;
+	const owner = runningDeployments.get(deploymentId);
+	if (
+		owner &&
+		(!(await renewLock(owner.lockKey, owner.lockOwner)) ||
+			(owner.buildLockKey &&
+				owner.buildLockOwner &&
+				!(await renewLock(owner.buildLockKey, owner.buildLockOwner))))
+	) {
+		throw new Error("Deployment ownership lost");
+	}
+	let finalizationOwner: string | null = null;
+	const finalizationKey = getProjectBuildLockKey(projectId);
+	if (usesSandbox(project.organizationId)) {
+		const deadline = deploymentDeadline(
+			deployment.startedAt ?? deployment.createdAt,
+		);
+		while (!(finalizationOwner = await acquireLock(finalizationKey))) {
+			await throwIfCancelled(deploymentId);
+			if (Date.now() >= deadline) {
+				throw new Error("Deployment finalization timed out");
+			}
+			await sleep(500);
+		}
+		if (owner) {
+			owner.finalizationLockOwner = finalizationOwner;
+			owner.finalizationLockKey = finalizationKey;
+		}
+	}
+	try {
+		await throwIfCancelled(deploymentId);
+		// Process ploy.yaml config after successful build
+		const ployConfig = normalizePloyConfig(buildResult.ployConfig);
+		let effectiveProjectKind = projectKind;
 
-	logger.info("Extracted ployConfig from build result", {
-		projectId,
-		deploymentId,
-		hasPloyConfig: ployConfig !== null && ployConfig !== undefined,
-		ployConfigKeys: ployConfig ? Object.keys(ployConfig) : [],
-	});
-
-	if (ployConfig) {
-		const bindingSummary = [
-			ployConfig.db ? `db(${Object.keys(ployConfig.db).join(",")})` : null,
-			ployConfig.queue
-				? `queue(${Object.keys(ployConfig.queue).join(",")})`
-				: null,
-			ployConfig.workflow
-				? `workflow(${Object.keys(ployConfig.workflow).join(",")})`
-				: null,
-			ployConfig.timer
-				? `timer(${Object.keys(ployConfig.timer).join(",")})`
-				: null,
-			ployConfig.cron
-				? `cron(${Object.keys(ployConfig.cron).join(",")})`
-				: null,
-			ployConfig.cache
-				? `cache(${Object.keys(ployConfig.cache).join(",")})`
-				: null,
-			ployConfig.state
-				? `state(${Object.keys(ployConfig.state).join(",")})`
-				: null,
-			ployConfig.fs ? `fs(${Object.keys(ployConfig.fs).join(",")})` : null,
-			ployConfig.auth ? `auth(${ployConfig.auth.binding})` : null,
-		]
-			.filter(Boolean)
-			.join(", ");
-
-		logger.info("Processing ploy.yaml bindings", {
+		logger.info("Extracted ployConfig from build result", {
 			projectId,
-			hasDb: !!ployConfig.db,
-			hasQueue: !!ployConfig.queue,
-			hasWorkflow: !!ployConfig.workflow,
-			hasTimer: !!ployConfig.timer,
-			hasCron: !!ployConfig.cron,
-			hasCache: !!ployConfig.cache,
-			hasState: !!ployConfig.state,
-			hasFs: !!ployConfig.fs,
-			hasAuth: !!ployConfig.auth,
+			deploymentId,
+			hasPloyConfig: ployConfig !== null && ployConfig !== undefined,
+			ployConfigKeys: ployConfig ? Object.keys(ployConfig) : [],
 		});
 
-		addLogEntry(
-			deploymentId,
-			BuildLogLevel.INFO,
-			bindingSummary
-				? `Processing bindings from ploy.yaml: ${bindingSummary}`
-				: "ploy.yaml found but no bindings declared",
-		);
-		// Update project kind based on ploy.yaml if specified
-		if (ployConfig.kind) {
-			const newProjectKind = mapKindToProjectKind(ployConfig.kind);
-			effectiveProjectKind =
-				newProjectKind === ProjectKind.DYNAMIC ? "dynamic" : "static";
-			logger.info("Updated project kind from ploy.yaml", {
-				originalKind: projectKind,
-				newKind: effectiveProjectKind,
-			});
+		if (ployConfig) {
+			const bindingSummary = [
+				ployConfig.db ? `db(${Object.keys(ployConfig.db).join(",")})` : null,
+				ployConfig.queue
+					? `queue(${Object.keys(ployConfig.queue).join(",")})`
+					: null,
+				ployConfig.workflow
+					? `workflow(${Object.keys(ployConfig.workflow).join(",")})`
+					: null,
+				ployConfig.timer
+					? `timer(${Object.keys(ployConfig.timer).join(",")})`
+					: null,
+				ployConfig.cron
+					? `cron(${Object.keys(ployConfig.cron).join(",")})`
+					: null,
+				ployConfig.cache
+					? `cache(${Object.keys(ployConfig.cache).join(",")})`
+					: null,
+				ployConfig.state
+					? `state(${Object.keys(ployConfig.state).join(",")})`
+					: null,
+				ployConfig.fs ? `fs(${Object.keys(ployConfig.fs).join(",")})` : null,
+				ployConfig.auth ? `auth(${ployConfig.auth.binding})` : null,
+			]
+				.filter(Boolean)
+				.join(", ");
 
-			// Update the project kind in the database
-			await db
-				.update(tables.project)
-				.set({
-					kind: newProjectKind,
-				})
-				.where(eq(tables.project.id, projectId));
-		}
-
-		// Update build command in database if specified in ploy.yaml
-		if (ployConfig.build) {
-			await db
-				.update(tables.project)
-				.set({
-					buildCommand: ployConfig.build,
-				})
-				.where(eq(tables.project.id, projectId));
-		}
-
-		// Mirror ploy.yaml `base` into the project for legacy projects. Skipped
-		// for projects with a ployConfigPath, which resolve their app directory
-		// from the file itself, and for configs using `extends`: an inherited
-		// base would point the next build at the parent config instead.
-		const usesExtends = (buildResult.ployConfigChain?.length ?? 0) > 1;
-		if (ployConfig.base && !project.ployConfigPath && !usesExtends) {
-			await db
-				.update(tables.project)
-				.set({
-					base: ployConfig.base,
-					baseDirectory: ployConfig.base,
-				})
-				.where(eq(tables.project.id, projectId));
-		}
-
-		// Update AI binding flag in database if specified in ploy.yaml
-		if (ployConfig.ai !== undefined) {
-			await db
-				.update(tables.project)
-				.set({
-					ai: ployConfig.ai,
-				})
-				.where(eq(tables.project.id, projectId));
-
-			logger.info("Updated AI binding flag from ploy.yaml", {
+			logger.info("Processing ploy.yaml bindings", {
 				projectId,
-				ai: ployConfig.ai,
+				hasDb: !!ployConfig.db,
+				hasQueue: !!ployConfig.queue,
+				hasWorkflow: !!ployConfig.workflow,
+				hasTimer: !!ployConfig.timer,
+				hasCron: !!ployConfig.cron,
+				hasCache: !!ployConfig.cache,
+				hasState: !!ployConfig.state,
+				hasFs: !!ployConfig.fs,
+				hasAuth: !!ployConfig.auth,
 			});
-		}
 
-		// Update log level in database if specified in ploy.yaml
-		if (ployConfig.log_level !== undefined) {
-			await db
-				.update(tables.project)
-				.set({
-					logLevel: ployConfig.log_level,
-				})
-				.where(eq(tables.project.id, projectId));
-
-			logger.info("Updated log level from ploy.yaml", {
-				projectId,
-				logLevel: ployConfig.log_level,
-			});
-		}
-
-		// Process database bindings from ploy.yaml
-		const desiredDatabaseBindings: DesiredBinding[] = [];
-		if (ployConfig.db) {
 			addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`Creating database bindings: ${Object.entries(ployConfig.db)
-					.map(([k, v]) => `${k} -> ${v}`)
-					.join(", ")}`,
+				bindingSummary
+					? `Processing bindings from ploy.yaml: ${bindingSummary}`
+					: "ploy.yaml found but no bindings declared",
 			);
-			logger.info("Processing database bindings from ploy.yaml", {
-				bindings: Object.keys(ployConfig.db),
-			});
+			// Update project kind based on ploy.yaml if specified
+			if (ployConfig.kind) {
+				const newProjectKind = mapKindToProjectKind(ployConfig.kind);
+				effectiveProjectKind =
+					newProjectKind === ProjectKind.DYNAMIC ? "dynamic" : "static";
+				logger.info("Updated project kind from ploy.yaml", {
+					originalKind: projectKind,
+					newKind: effectiveProjectKind,
+				});
 
-			for (const [bindingName, dbName] of Object.entries(ployConfig.db)) {
-				// Find or create the database in the organization
+				// Update the project kind in the database
+				await db
+					.update(tables.project)
+					.set({
+						kind: newProjectKind,
+					})
+					.where(eq(tables.project.id, projectId));
+			}
+
+			// Update build command in database if specified in ploy.yaml
+			if (ployConfig.build) {
+				await db
+					.update(tables.project)
+					.set({
+						buildCommand: ployConfig.build,
+					})
+					.where(eq(tables.project.id, projectId));
+			}
+
+			// Mirror ploy.yaml `base` into the project for legacy projects. Skipped
+			// for projects with a ployConfigPath, which resolve their app directory
+			// from the file itself, and for configs using `extends`: an inherited
+			// base would point the next build at the parent config instead.
+			const usesExtends = (buildResult.ployConfigChain?.length ?? 0) > 1;
+			if (ployConfig.base && !project.ployConfigPath && !usesExtends) {
+				await db
+					.update(tables.project)
+					.set({
+						base: ployConfig.base,
+						baseDirectory: ployConfig.base,
+					})
+					.where(eq(tables.project.id, projectId));
+			}
+
+			// Update AI binding flag in database if specified in ploy.yaml
+			if (ployConfig.ai !== undefined) {
+				await db
+					.update(tables.project)
+					.set({
+						ai: ployConfig.ai,
+					})
+					.where(eq(tables.project.id, projectId));
+
+				logger.info("Updated AI binding flag from ploy.yaml", {
+					projectId,
+					ai: ployConfig.ai,
+				});
+			}
+
+			// Update log level in database if specified in ploy.yaml
+			if (ployConfig.log_level !== undefined) {
+				await db
+					.update(tables.project)
+					.set({
+						logLevel: ployConfig.log_level,
+					})
+					.where(eq(tables.project.id, projectId));
+
+				logger.info("Updated log level from ploy.yaml", {
+					projectId,
+					logLevel: ployConfig.log_level,
+				});
+			}
+
+			// Process database bindings from ploy.yaml
+			const desiredDatabaseBindings: DesiredBinding[] = [];
+			if (ployConfig.db) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating database bindings: ${Object.entries(ployConfig.db)
+						.map(([k, v]) => `${k} -> ${v}`)
+						.join(", ")}`,
+				);
+				logger.info("Processing database bindings from ploy.yaml", {
+					bindings: Object.keys(ployConfig.db),
+				});
+
+				for (const [bindingName, dbName] of Object.entries(ployConfig.db)) {
+					// Find or create the database in the organization
+					let database = await db.query.database.findFirst({
+						where: {
+							organizationId: { eq: project.organizationId },
+							name: { eq: dbName },
+						},
+					});
+
+					if (!database) {
+						// Auto-create the database
+						const [newDatabase] = await db
+							.insert(tables.database)
+							.values({
+								name: dbName,
+								organizationId: project.organizationId,
+								region: "us-central1",
+							})
+							.returning();
+
+						database = newDatabase;
+						logger.info("Auto-created database from ploy.yaml", {
+							databaseId: database.id,
+							name: dbName,
+							organizationId: project.organizationId,
+						});
+					}
+
+					await ensureDatabasePlacement({
+						databaseId: database.id,
+					});
+
+					desiredDatabaseBindings.push({
+						bindingName,
+						targetId: database.id,
+					});
+				}
+			}
+
+			// Process queue bindings from ploy.yaml
+			const desiredQueueBindings: DesiredBinding[] = [];
+			if (ployConfig.queue) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating queue bindings: ${Object.entries(ployConfig.queue)
+						.map(([k, v]) => `${k} -> ${v}`)
+						.join(", ")}`,
+				);
+				logger.info("Processing queue bindings from ploy.yaml", {
+					bindings: Object.keys(ployConfig.queue),
+				});
+
+				for (const [bindingName, queueName] of Object.entries(
+					ployConfig.queue,
+				)) {
+					// Find or create the queue in the organization
+					let queue = await db.query.queue.findFirst({
+						where: {
+							organizationId: { eq: project.organizationId },
+							name: { eq: queueName },
+						},
+					});
+
+					if (!queue) {
+						// Auto-create the queue
+						const [newQueue] = await db
+							.insert(tables.queue)
+							.values({
+								name: queueName,
+								organizationId: project.organizationId,
+							})
+							.returning();
+
+						queue = newQueue;
+						logger.info("Auto-created queue from ploy.yaml", {
+							queueId: queue.id,
+							name: queueName,
+							organizationId: project.organizationId,
+						});
+					}
+
+					desiredQueueBindings.push({
+						bindingName,
+						targetId: queue.id,
+					});
+				}
+			}
+
+			await syncBindings(
+				deploymentId,
+				projectId,
+				"queue binding",
+				await db.query.projectQueueBinding.findMany({
+					where: {
+						projectId: { eq: projectId },
+					},
+				}),
+				desiredQueueBindings,
+				(binding) =>
+					(binding as typeof tables.projectQueueBinding.$inferSelect).queueId,
+				async (bindingName, targetId) => {
+					await db.insert(tables.projectQueueBinding).values({
+						projectId,
+						queueId: targetId,
+						bindingName,
+					});
+				},
+				async (bindingId, _bindingName, targetId) => {
+					await db
+						.update(tables.projectQueueBinding)
+						.set({ queueId: targetId })
+						.where(eq(tables.projectQueueBinding.id, bindingId));
+				},
+				async (bindingId) => {
+					await db
+						.delete(tables.projectQueueBinding)
+						.where(eq(tables.projectQueueBinding.id, bindingId));
+				},
+			);
+
+			// Process workflow bindings from ploy.yaml
+			const desiredWorkflowBindings: DesiredBinding[] = [];
+			if (ployConfig.workflow) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating workflow bindings: ${Object.entries(ployConfig.workflow)
+						.map(([k, v]) => `${k} -> ${v}`)
+						.join(", ")}`,
+				);
+				logger.info("Processing workflow bindings from ploy.yaml", {
+					bindings: Object.keys(ployConfig.workflow),
+				});
+
+				for (const [bindingName, workflowValue] of Object.entries(
+					ployConfig.workflow,
+				)) {
+					const workflowName = getWorkflowName(workflowValue);
+					const timeoutS = getWorkflowTimeout(workflowValue) ?? null;
+					const stepTimeoutS = getWorkflowStepTimeout(workflowValue) ?? null;
+
+					// Find or create the workflow in the organization
+					let workflow = await db.query.workflow.findFirst({
+						where: {
+							organizationId: { eq: project.organizationId },
+							name: { eq: workflowName },
+						},
+					});
+
+					if (!workflow) {
+						// Auto-create the workflow
+						const [newWorkflow] = await db
+							.insert(tables.workflow)
+							.values({
+								name: workflowName,
+								organizationId: project.organizationId,
+								timeoutS,
+								stepTimeoutS,
+							})
+							.returning();
+
+						workflow = newWorkflow;
+						logger.info("Auto-created workflow from ploy.yaml", {
+							workflowId: workflow.id,
+							name: workflowName,
+							organizationId: project.organizationId,
+							timeoutS,
+							stepTimeoutS,
+						});
+					} else {
+						// Sync timeout settings from ploy.yaml on every deploy
+						await db
+							.update(tables.workflow)
+							.set({ timeoutS, stepTimeoutS })
+							.where(eq(tables.workflow.id, workflow.id));
+					}
+
+					desiredWorkflowBindings.push({
+						bindingName,
+						targetId: workflow.id,
+					});
+				}
+			}
+
+			await syncBindings(
+				deploymentId,
+				projectId,
+				"workflow binding",
+				await db.query.projectWorkflowBinding.findMany({
+					where: {
+						projectId: { eq: projectId },
+					},
+				}),
+				desiredWorkflowBindings,
+				(binding) =>
+					(binding as typeof tables.projectWorkflowBinding.$inferSelect)
+						.workflowId,
+				async (bindingName, targetId) => {
+					await db.insert(tables.projectWorkflowBinding).values({
+						projectId,
+						workflowId: targetId,
+						bindingName,
+					});
+				},
+				async (bindingId, _bindingName, targetId) => {
+					await db
+						.update(tables.projectWorkflowBinding)
+						.set({ workflowId: targetId })
+						.where(eq(tables.projectWorkflowBinding.id, bindingId));
+				},
+				async (bindingId) => {
+					await db
+						.delete(tables.projectWorkflowBinding)
+						.where(eq(tables.projectWorkflowBinding.id, bindingId));
+				},
+			);
+
+			// Process timer bindings from ploy.yaml
+			const desiredTimerBindings: DesiredBinding[] = [];
+			if (ployConfig.timer) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating timer bindings: ${Object.entries(ployConfig.timer)
+						.map(([k, v]) => `${k} -> ${v}`)
+						.join(", ")}`,
+				);
+				logger.info("Processing timer bindings from ploy.yaml", {
+					bindings: Object.keys(ployConfig.timer),
+				});
+
+				for (const [bindingName, timerName] of Object.entries(
+					ployConfig.timer,
+				)) {
+					// Find or create the timer in the organization
+					let timerRecord = await db.query.timer.findFirst({
+						where: {
+							organizationId: { eq: project.organizationId },
+							name: { eq: timerName },
+						},
+					});
+
+					if (!timerRecord) {
+						// Auto-create the timer
+						const [newTimer] = await db
+							.insert(tables.timer)
+							.values({
+								name: timerName,
+								organizationId: project.organizationId,
+							})
+							.returning();
+
+						timerRecord = newTimer;
+						logger.info("Auto-created timer from ploy.yaml", {
+							timerId: timerRecord.id,
+							name: timerName,
+							organizationId: project.organizationId,
+						});
+					}
+
+					desiredTimerBindings.push({
+						bindingName,
+						targetId: timerRecord.id,
+					});
+				}
+			}
+
+			await syncBindings(
+				deploymentId,
+				projectId,
+				"timer binding",
+				await db.query.projectTimerBinding.findMany({
+					where: {
+						projectId: { eq: projectId },
+					},
+				}),
+				desiredTimerBindings,
+				(binding) =>
+					(binding as typeof tables.projectTimerBinding.$inferSelect).timerId,
+				async (bindingName, targetId) => {
+					await db.insert(tables.projectTimerBinding).values({
+						projectId,
+						timerId: targetId,
+						bindingName,
+					});
+				},
+				async (bindingId, _bindingName, targetId) => {
+					await db
+						.update(tables.projectTimerBinding)
+						.set({ timerId: targetId })
+						.where(eq(tables.projectTimerBinding.id, bindingId));
+				},
+				async (bindingId) => {
+					await db
+						.delete(tables.projectTimerBinding)
+						.where(eq(tables.projectTimerBinding.id, bindingId));
+				},
+			);
+
+			// Process cron bindings from ploy.yaml.
+			// Crons run against the project's production deployment, so only
+			// production deploys may mutate `project_cron_binding`. Preview/branch
+			// deploys are skipped to avoid changing prod schedules pre-merge.
+			if (isProduction) {
+				const desiredCronBindings: Array<{
+					bindingName: string;
+					cronExpression: string;
+				}> = [];
+				if (ployConfig.cron) {
+					addLogEntry(
+						deploymentId,
+						BuildLogLevel.INFO,
+						`Creating cron bindings: ${Object.entries(ployConfig.cron)
+							.map(([k, v]) => `${k} -> ${v}`)
+							.join(", ")}`,
+					);
+					logger.info("Processing cron bindings from ploy.yaml", {
+						bindings: Object.keys(ployConfig.cron),
+					});
+
+					for (const [bindingName, cronExpression] of Object.entries(
+						ployConfig.cron,
+					)) {
+						desiredCronBindings.push({
+							bindingName,
+							cronExpression,
+						});
+					}
+				}
+
+				const existingCronBindings = await db.query.projectCronBinding.findMany(
+					{
+						where: {
+							projectId: { eq: projectId },
+						},
+					},
+				);
+
+				const desiredCronByName = new Map(
+					desiredCronBindings.map((b) => [b.bindingName, b]),
+				);
+
+				for (const existing of existingCronBindings) {
+					const desired = desiredCronByName.get(existing.bindingName);
+					if (!desired) {
+						await db
+							.delete(tables.projectCronBinding)
+							.where(eq(tables.projectCronBinding.id, existing.id));
+					} else if (
+						existing.cronExpression !== desired.cronExpression ||
+						existing.deploymentHost !== project.deploymentUrl
+					) {
+						await db
+							.update(tables.projectCronBinding)
+							.set({
+								cronExpression: desired.cronExpression,
+								deploymentHost: project.deploymentUrl,
+							})
+							.where(eq(tables.projectCronBinding.id, existing.id));
+					}
+					desiredCronByName.delete(existing.bindingName);
+				}
+
+				for (const [bindingName, desired] of desiredCronByName) {
+					await db.insert(tables.projectCronBinding).values({
+						projectId,
+						bindingName,
+						cronExpression: desired.cronExpression,
+						deploymentHost: project.deploymentUrl,
+					});
+				}
+			}
+
+			// Process state bindings from ploy.yaml
+			const desiredStateBindings: DesiredBinding[] = [];
+			if (ployConfig.state) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating state bindings: ${Object.entries(ployConfig.state)
+						.map(([k, v]) => `${k} -> ${v}`)
+						.join(", ")}`,
+				);
+				logger.info("Processing state bindings from ploy.yaml", {
+					bindings: Object.keys(ployConfig.state),
+				});
+
+				for (const [bindingName, stateName] of Object.entries(
+					ployConfig.state,
+				)) {
+					// Find or create the state in the organization
+					let stateRecord = await db.query.state.findFirst({
+						where: {
+							organizationId: { eq: project.organizationId },
+							name: { eq: stateName },
+						},
+					});
+
+					if (!stateRecord) {
+						// Auto-create the state
+						const [newState] = await db
+							.insert(tables.state)
+							.values({
+								name: stateName,
+								organizationId: project.organizationId,
+							})
+							.returning();
+
+						stateRecord = newState;
+						logger.info("Auto-created state from ploy.yaml", {
+							stateId: stateRecord.id,
+							name: stateName,
+							organizationId: project.organizationId,
+						});
+					}
+
+					// Ensure a backing database record exists for usage log FK integrity
+					await db
+						.insert(tables.database)
+						.values({
+							id: stateRecord.id,
+							name: stateName,
+							organizationId: project.organizationId,
+						})
+						.onConflictDoNothing();
+
+					await ensureDatabasePlacement({
+						databaseId: stateRecord.id,
+					});
+
+					desiredStateBindings.push({
+						bindingName,
+						targetId: stateRecord.id,
+					});
+				}
+			}
+
+			await syncBindings(
+				deploymentId,
+				projectId,
+				"state binding",
+				await db.query.projectStateBinding.findMany({
+					where: {
+						projectId: { eq: projectId },
+					},
+				}),
+				desiredStateBindings,
+				(binding) =>
+					(binding as typeof tables.projectStateBinding.$inferSelect).stateId,
+				async (bindingName, targetId) => {
+					await db.insert(tables.projectStateBinding).values({
+						projectId,
+						stateId: targetId,
+						bindingName,
+					});
+				},
+				async (bindingId, _bindingName, targetId) => {
+					await db
+						.update(tables.projectStateBinding)
+						.set({ stateId: targetId })
+						.where(eq(tables.projectStateBinding.id, bindingId));
+				},
+				async (bindingId) => {
+					await db
+						.delete(tables.projectStateBinding)
+						.where(eq(tables.projectStateBinding.id, bindingId));
+				},
+			);
+
+			// Process sandbox namespace bindings from ploy.yaml. Unlike other
+			// resources there is no org-scoped record to create — the binding is just
+			// a namespace name, so we use the binding name as its own stable target.
+			const desiredSandboxBindings: DesiredBinding[] = [];
+			if (ployConfig.sandbox) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating sandbox bindings: ${Object.keys(ployConfig.sandbox).join(", ")}`,
+				);
+				for (const bindingName of Object.keys(ployConfig.sandbox)) {
+					desiredSandboxBindings.push({
+						bindingName,
+						targetId: bindingName,
+					});
+				}
+			}
+
+			// Process cache bindings from ploy.yaml
+			const desiredCacheBindings: DesiredBinding[] = [];
+			if (ployConfig.cache) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating cache bindings: ${Object.entries(ployConfig.cache)
+						.map(([k, v]) => `${k} -> ${v}`)
+						.join(", ")}`,
+				);
+				logger.info("Processing cache bindings from ploy.yaml", {
+					bindings: Object.keys(ployConfig.cache),
+				});
+
+				for (const [bindingName, cacheName] of Object.entries(
+					ployConfig.cache,
+				)) {
+					// Find or create the cache resource in the organization
+					let cacheRecord = await db.query.cache.findFirst({
+						where: {
+							organizationId: { eq: project.organizationId },
+							name: { eq: cacheName },
+						},
+					});
+
+					if (!cacheRecord) {
+						const [newCache] = await db
+							.insert(tables.cache)
+							.values({
+								name: cacheName,
+								organizationId: project.organizationId,
+							})
+							.returning();
+
+						cacheRecord = newCache;
+						logger.info("Auto-created cache from ploy.yaml", {
+							cacheId: cacheRecord.id,
+							name: cacheName,
+							organizationId: project.organizationId,
+						});
+					}
+
+					desiredCacheBindings.push({
+						bindingName,
+						targetId: cacheRecord.id,
+					});
+				}
+			}
+
+			await syncBindings(
+				deploymentId,
+				projectId,
+				"sandbox binding",
+				await db.query.projectSandboxBinding.findMany({
+					where: {
+						projectId: { eq: projectId },
+					},
+				}),
+				desiredSandboxBindings,
+				(binding) =>
+					(binding as typeof tables.projectSandboxBinding.$inferSelect)
+						.bindingName,
+				async (bindingName) => {
+					await db.insert(tables.projectSandboxBinding).values({
+						projectId,
+						bindingName,
+					});
+				},
+				async () => {
+					// Nothing mutable beyond the binding name; no-op.
+				},
+				async (bindingId) => {
+					await db
+						.delete(tables.projectSandboxBinding)
+						.where(eq(tables.projectSandboxBinding.id, bindingId));
+				},
+			);
+
+			await syncBindings(
+				deploymentId,
+				projectId,
+				"cache binding",
+				await db.query.projectCacheBinding.findMany({
+					where: {
+						projectId: { eq: projectId },
+					},
+				}),
+				desiredCacheBindings,
+				(binding) =>
+					(binding as typeof tables.projectCacheBinding.$inferSelect).cacheId,
+				async (bindingName, targetId) => {
+					await db.insert(tables.projectCacheBinding).values({
+						projectId,
+						cacheId: targetId,
+						bindingName,
+					});
+				},
+				async (bindingId, _bindingName, targetId) => {
+					await db
+						.update(tables.projectCacheBinding)
+						.set({ cacheId: targetId })
+						.where(eq(tables.projectCacheBinding.id, bindingId));
+				},
+				async (bindingId) => {
+					await db
+						.delete(tables.projectCacheBinding)
+						.where(eq(tables.projectCacheBinding.id, bindingId));
+				},
+			);
+
+			// Process file storage bindings from ploy.yaml
+			const desiredFileStorageBindings: DesiredBinding[] = [];
+			if (ployConfig.fs) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating file storage bindings: ${Object.entries(ployConfig.fs)
+						.map(([k, v]) => `${k} -> ${v}`)
+						.join(", ")}`,
+				);
+				logger.info("Processing file storage bindings from ploy.yaml", {
+					bindings: Object.keys(ployConfig.fs),
+				});
+
+				for (const [bindingName, fsName] of Object.entries(ployConfig.fs)) {
+					// Find or create the file storage in the organization
+					let fsRecord = await db.query.fileStorage.findFirst({
+						where: {
+							organizationId: { eq: project.organizationId },
+							name: { eq: fsName },
+						},
+					});
+
+					if (!fsRecord) {
+						// Auto-create the file storage
+						const [newFs] = await db
+							.insert(tables.fileStorage)
+							.values({
+								name: fsName,
+								organizationId: project.organizationId,
+							})
+							.returning();
+
+						fsRecord = newFs;
+						logger.info("Auto-created file storage from ploy.yaml", {
+							fsId: fsRecord.id,
+							name: fsName,
+							organizationId: project.organizationId,
+						});
+					}
+
+					desiredFileStorageBindings.push({
+						bindingName,
+						targetId: fsRecord.id,
+					});
+				}
+			}
+
+			await syncBindings(
+				deploymentId,
+				projectId,
+				"file storage binding",
+				await db.query.projectFileStorageBinding.findMany({
+					where: {
+						projectId: { eq: projectId },
+					},
+				}),
+				desiredFileStorageBindings,
+				(binding) =>
+					(binding as typeof tables.projectFileStorageBinding.$inferSelect)
+						.fileStorageId,
+				async (bindingName, targetId) => {
+					await db.insert(tables.projectFileStorageBinding).values({
+						projectId,
+						fileStorageId: targetId,
+						bindingName,
+					});
+				},
+				async (bindingId, _bindingName, targetId) => {
+					await db
+						.update(tables.projectFileStorageBinding)
+						.set({ fileStorageId: targetId })
+						.where(eq(tables.projectFileStorageBinding.id, bindingId));
+				},
+				async (bindingId) => {
+					await db
+						.delete(tables.projectFileStorageBinding)
+						.where(eq(tables.projectFileStorageBinding.id, bindingId));
+				},
+			);
+
+			// Process auth configuration from ploy.yaml
+			const desiredAuthBindings: DesiredBinding[] = [];
+			if (ployConfig.auth) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating auth binding: ${ployConfig.auth.binding}`,
+				);
+				const authBindingName = ployConfig.auth.binding;
+				// Derive database name from binding name (e.g., AUTH_DB -> auth_db)
+				const authDbName = authBindingName.toLowerCase();
+
+				logger.info("Processing auth configuration from ploy.yaml", {
+					bindingName: authBindingName,
+					dbName: authDbName,
+				});
+
+				// Find or create the database for auth
 				let database = await db.query.database.findFirst({
 					where: {
 						organizationId: { eq: project.organizationId },
-						name: { eq: dbName },
+						name: { eq: authDbName },
 					},
 				});
 
@@ -534,16 +1297,16 @@ async function performDeployment(
 					const [newDatabase] = await db
 						.insert(tables.database)
 						.values({
-							name: dbName,
+							name: authDbName,
 							organizationId: project.organizationId,
 							region: "us-central1",
 						})
 						.returning();
 
 					database = newDatabase;
-					logger.info("Auto-created database from ploy.yaml", {
+					logger.info("Auto-created database for auth from ploy.yaml", {
 						databaseId: database.id,
-						name: dbName,
+						name: authDbName,
 						organizationId: project.organizationId,
 					});
 				}
@@ -553,867 +1316,220 @@ async function performDeployment(
 				});
 
 				desiredDatabaseBindings.push({
-					bindingName,
+					bindingName: authBindingName,
+					targetId: database.id,
+				});
+				desiredAuthBindings.push({
+					bindingName: authBindingName,
 					targetId: database.id,
 				});
 			}
-		}
 
-		// Process queue bindings from ploy.yaml
-		const desiredQueueBindings: DesiredBinding[] = [];
-		if (ployConfig.queue) {
-			addLogEntry(
+			await syncBindings(
 				deploymentId,
-				BuildLogLevel.INFO,
-				`Creating queue bindings: ${Object.entries(ployConfig.queue)
-					.map(([k, v]) => `${k} -> ${v}`)
-					.join(", ")}`,
-			);
-			logger.info("Processing queue bindings from ploy.yaml", {
-				bindings: Object.keys(ployConfig.queue),
-			});
-
-			for (const [bindingName, queueName] of Object.entries(ployConfig.queue)) {
-				// Find or create the queue in the organization
-				let queue = await db.query.queue.findFirst({
+				projectId,
+				"database binding",
+				await db.query.projectDatabaseBinding.findMany({
 					where: {
-						organizationId: { eq: project.organizationId },
-						name: { eq: queueName },
+						projectId: { eq: projectId },
 					},
-				});
-
-				if (!queue) {
-					// Auto-create the queue
-					const [newQueue] = await db
-						.insert(tables.queue)
-						.values({
-							name: queueName,
-							organizationId: project.organizationId,
-						})
-						.returning();
-
-					queue = newQueue;
-					logger.info("Auto-created queue from ploy.yaml", {
-						queueId: queue.id,
-						name: queueName,
-						organizationId: project.organizationId,
-					});
-				}
-
-				desiredQueueBindings.push({
-					bindingName,
-					targetId: queue.id,
-				});
-			}
-		}
-
-		await syncBindings(
-			deploymentId,
-			projectId,
-			"queue binding",
-			await db.query.projectQueueBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
-				},
-			}),
-			desiredQueueBindings,
-			(binding) =>
-				(binding as typeof tables.projectQueueBinding.$inferSelect).queueId,
-			async (bindingName, targetId) => {
-				await db.insert(tables.projectQueueBinding).values({
-					projectId,
-					queueId: targetId,
-					bindingName,
-				});
-			},
-			async (bindingId, _bindingName, targetId) => {
-				await db
-					.update(tables.projectQueueBinding)
-					.set({ queueId: targetId })
-					.where(eq(tables.projectQueueBinding.id, bindingId));
-			},
-			async (bindingId) => {
-				await db
-					.delete(tables.projectQueueBinding)
-					.where(eq(tables.projectQueueBinding.id, bindingId));
-			},
-		);
-
-		// Process workflow bindings from ploy.yaml
-		const desiredWorkflowBindings: DesiredBinding[] = [];
-		if (ployConfig.workflow) {
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.INFO,
-				`Creating workflow bindings: ${Object.entries(ployConfig.workflow)
-					.map(([k, v]) => `${k} -> ${v}`)
-					.join(", ")}`,
-			);
-			logger.info("Processing workflow bindings from ploy.yaml", {
-				bindings: Object.keys(ployConfig.workflow),
-			});
-
-			for (const [bindingName, workflowValue] of Object.entries(
-				ployConfig.workflow,
-			)) {
-				const workflowName = getWorkflowName(workflowValue);
-				const timeoutS = getWorkflowTimeout(workflowValue) ?? null;
-				const stepTimeoutS = getWorkflowStepTimeout(workflowValue) ?? null;
-
-				// Find or create the workflow in the organization
-				let workflow = await db.query.workflow.findFirst({
-					where: {
-						organizationId: { eq: project.organizationId },
-						name: { eq: workflowName },
-					},
-				});
-
-				if (!workflow) {
-					// Auto-create the workflow
-					const [newWorkflow] = await db
-						.insert(tables.workflow)
-						.values({
-							name: workflowName,
-							organizationId: project.organizationId,
-							timeoutS,
-							stepTimeoutS,
-						})
-						.returning();
-
-					workflow = newWorkflow;
-					logger.info("Auto-created workflow from ploy.yaml", {
-						workflowId: workflow.id,
-						name: workflowName,
-						organizationId: project.organizationId,
-						timeoutS,
-						stepTimeoutS,
-					});
-				} else {
-					// Sync timeout settings from ploy.yaml on every deploy
-					await db
-						.update(tables.workflow)
-						.set({ timeoutS, stepTimeoutS })
-						.where(eq(tables.workflow.id, workflow.id));
-				}
-
-				desiredWorkflowBindings.push({
-					bindingName,
-					targetId: workflow.id,
-				});
-			}
-		}
-
-		await syncBindings(
-			deploymentId,
-			projectId,
-			"workflow binding",
-			await db.query.projectWorkflowBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
-				},
-			}),
-			desiredWorkflowBindings,
-			(binding) =>
-				(binding as typeof tables.projectWorkflowBinding.$inferSelect)
-					.workflowId,
-			async (bindingName, targetId) => {
-				await db.insert(tables.projectWorkflowBinding).values({
-					projectId,
-					workflowId: targetId,
-					bindingName,
-				});
-			},
-			async (bindingId, _bindingName, targetId) => {
-				await db
-					.update(tables.projectWorkflowBinding)
-					.set({ workflowId: targetId })
-					.where(eq(tables.projectWorkflowBinding.id, bindingId));
-			},
-			async (bindingId) => {
-				await db
-					.delete(tables.projectWorkflowBinding)
-					.where(eq(tables.projectWorkflowBinding.id, bindingId));
-			},
-		);
-
-		// Process timer bindings from ploy.yaml
-		const desiredTimerBindings: DesiredBinding[] = [];
-		if (ployConfig.timer) {
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.INFO,
-				`Creating timer bindings: ${Object.entries(ployConfig.timer)
-					.map(([k, v]) => `${k} -> ${v}`)
-					.join(", ")}`,
-			);
-			logger.info("Processing timer bindings from ploy.yaml", {
-				bindings: Object.keys(ployConfig.timer),
-			});
-
-			for (const [bindingName, timerName] of Object.entries(ployConfig.timer)) {
-				// Find or create the timer in the organization
-				let timerRecord = await db.query.timer.findFirst({
-					where: {
-						organizationId: { eq: project.organizationId },
-						name: { eq: timerName },
-					},
-				});
-
-				if (!timerRecord) {
-					// Auto-create the timer
-					const [newTimer] = await db
-						.insert(tables.timer)
-						.values({
-							name: timerName,
-							organizationId: project.organizationId,
-						})
-						.returning();
-
-					timerRecord = newTimer;
-					logger.info("Auto-created timer from ploy.yaml", {
-						timerId: timerRecord.id,
-						name: timerName,
-						organizationId: project.organizationId,
-					});
-				}
-
-				desiredTimerBindings.push({
-					bindingName,
-					targetId: timerRecord.id,
-				});
-			}
-		}
-
-		await syncBindings(
-			deploymentId,
-			projectId,
-			"timer binding",
-			await db.query.projectTimerBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
-				},
-			}),
-			desiredTimerBindings,
-			(binding) =>
-				(binding as typeof tables.projectTimerBinding.$inferSelect).timerId,
-			async (bindingName, targetId) => {
-				await db.insert(tables.projectTimerBinding).values({
-					projectId,
-					timerId: targetId,
-					bindingName,
-				});
-			},
-			async (bindingId, _bindingName, targetId) => {
-				await db
-					.update(tables.projectTimerBinding)
-					.set({ timerId: targetId })
-					.where(eq(tables.projectTimerBinding.id, bindingId));
-			},
-			async (bindingId) => {
-				await db
-					.delete(tables.projectTimerBinding)
-					.where(eq(tables.projectTimerBinding.id, bindingId));
-			},
-		);
-
-		// Process cron bindings from ploy.yaml.
-		// Crons run against the project's production deployment, so only
-		// production deploys may mutate `project_cron_binding`. Preview/branch
-		// deploys are skipped to avoid changing prod schedules pre-merge.
-		if (isProduction) {
-			const desiredCronBindings: Array<{
-				bindingName: string;
-				cronExpression: string;
-			}> = [];
-			if (ployConfig.cron) {
-				addLogEntry(
-					deploymentId,
-					BuildLogLevel.INFO,
-					`Creating cron bindings: ${Object.entries(ployConfig.cron)
-						.map(([k, v]) => `${k} -> ${v}`)
-						.join(", ")}`,
-				);
-				logger.info("Processing cron bindings from ploy.yaml", {
-					bindings: Object.keys(ployConfig.cron),
-				});
-
-				for (const [bindingName, cronExpression] of Object.entries(
-					ployConfig.cron,
-				)) {
-					desiredCronBindings.push({
-						bindingName,
-						cronExpression,
-					});
-				}
-			}
-
-			const existingCronBindings = await db.query.projectCronBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
-				},
-			});
-
-			const desiredCronByName = new Map(
-				desiredCronBindings.map((b) => [b.bindingName, b]),
-			);
-
-			for (const existing of existingCronBindings) {
-				const desired = desiredCronByName.get(existing.bindingName);
-				if (!desired) {
-					await db
-						.delete(tables.projectCronBinding)
-						.where(eq(tables.projectCronBinding.id, existing.id));
-				} else if (
-					existing.cronExpression !== desired.cronExpression ||
-					existing.deploymentHost !== project.deploymentUrl
-				) {
-					await db
-						.update(tables.projectCronBinding)
-						.set({
-							cronExpression: desired.cronExpression,
-							deploymentHost: project.deploymentUrl,
-						})
-						.where(eq(tables.projectCronBinding.id, existing.id));
-				}
-				desiredCronByName.delete(existing.bindingName);
-			}
-
-			for (const [bindingName, desired] of desiredCronByName) {
-				await db.insert(tables.projectCronBinding).values({
-					projectId,
-					bindingName,
-					cronExpression: desired.cronExpression,
-					deploymentHost: project.deploymentUrl,
-				});
-			}
-		}
-
-		// Process state bindings from ploy.yaml
-		const desiredStateBindings: DesiredBinding[] = [];
-		if (ployConfig.state) {
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.INFO,
-				`Creating state bindings: ${Object.entries(ployConfig.state)
-					.map(([k, v]) => `${k} -> ${v}`)
-					.join(", ")}`,
-			);
-			logger.info("Processing state bindings from ploy.yaml", {
-				bindings: Object.keys(ployConfig.state),
-			});
-
-			for (const [bindingName, stateName] of Object.entries(ployConfig.state)) {
-				// Find or create the state in the organization
-				let stateRecord = await db.query.state.findFirst({
-					where: {
-						organizationId: { eq: project.organizationId },
-						name: { eq: stateName },
-					},
-				});
-
-				if (!stateRecord) {
-					// Auto-create the state
-					const [newState] = await db
-						.insert(tables.state)
-						.values({
-							name: stateName,
-							organizationId: project.organizationId,
-						})
-						.returning();
-
-					stateRecord = newState;
-					logger.info("Auto-created state from ploy.yaml", {
-						stateId: stateRecord.id,
-						name: stateName,
-						organizationId: project.organizationId,
-					});
-				}
-
-				// Ensure a backing database record exists for usage log FK integrity
-				await db
-					.insert(tables.database)
-					.values({
-						id: stateRecord.id,
-						name: stateName,
-						organizationId: project.organizationId,
-					})
-					.onConflictDoNothing();
-
-				await ensureDatabasePlacement({
-					databaseId: stateRecord.id,
-				});
-
-				desiredStateBindings.push({
-					bindingName,
-					targetId: stateRecord.id,
-				});
-			}
-		}
-
-		await syncBindings(
-			deploymentId,
-			projectId,
-			"state binding",
-			await db.query.projectStateBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
-				},
-			}),
-			desiredStateBindings,
-			(binding) =>
-				(binding as typeof tables.projectStateBinding.$inferSelect).stateId,
-			async (bindingName, targetId) => {
-				await db.insert(tables.projectStateBinding).values({
-					projectId,
-					stateId: targetId,
-					bindingName,
-				});
-			},
-			async (bindingId, _bindingName, targetId) => {
-				await db
-					.update(tables.projectStateBinding)
-					.set({ stateId: targetId })
-					.where(eq(tables.projectStateBinding.id, bindingId));
-			},
-			async (bindingId) => {
-				await db
-					.delete(tables.projectStateBinding)
-					.where(eq(tables.projectStateBinding.id, bindingId));
-			},
-		);
-
-		// Process sandbox namespace bindings from ploy.yaml. Unlike other
-		// resources there is no org-scoped record to create — the binding is just
-		// a namespace name, so we use the binding name as its own stable target.
-		const desiredSandboxBindings: DesiredBinding[] = [];
-		if (ployConfig.sandbox) {
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.INFO,
-				`Creating sandbox bindings: ${Object.keys(ployConfig.sandbox).join(", ")}`,
-			);
-			for (const bindingName of Object.keys(ployConfig.sandbox)) {
-				desiredSandboxBindings.push({
-					bindingName,
-					targetId: bindingName,
-				});
-			}
-		}
-
-		// Process cache bindings from ploy.yaml
-		const desiredCacheBindings: DesiredBinding[] = [];
-		if (ployConfig.cache) {
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.INFO,
-				`Creating cache bindings: ${Object.entries(ployConfig.cache)
-					.map(([k, v]) => `${k} -> ${v}`)
-					.join(", ")}`,
-			);
-			logger.info("Processing cache bindings from ploy.yaml", {
-				bindings: Object.keys(ployConfig.cache),
-			});
-
-			for (const [bindingName, cacheName] of Object.entries(ployConfig.cache)) {
-				// Find or create the cache resource in the organization
-				let cacheRecord = await db.query.cache.findFirst({
-					where: {
-						organizationId: { eq: project.organizationId },
-						name: { eq: cacheName },
-					},
-				});
-
-				if (!cacheRecord) {
-					const [newCache] = await db
-						.insert(tables.cache)
-						.values({
-							name: cacheName,
-							organizationId: project.organizationId,
-						})
-						.returning();
-
-					cacheRecord = newCache;
-					logger.info("Auto-created cache from ploy.yaml", {
-						cacheId: cacheRecord.id,
-						name: cacheName,
-						organizationId: project.organizationId,
-					});
-				}
-
-				desiredCacheBindings.push({
-					bindingName,
-					targetId: cacheRecord.id,
-				});
-			}
-		}
-
-		await syncBindings(
-			deploymentId,
-			projectId,
-			"sandbox binding",
-			await db.query.projectSandboxBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
-				},
-			}),
-			desiredSandboxBindings,
-			(binding) =>
-				(binding as typeof tables.projectSandboxBinding.$inferSelect)
-					.bindingName,
-			async (bindingName) => {
-				await db.insert(tables.projectSandboxBinding).values({
-					projectId,
-					bindingName,
-				});
-			},
-			async () => {
-				// Nothing mutable beyond the binding name; no-op.
-			},
-			async (bindingId) => {
-				await db
-					.delete(tables.projectSandboxBinding)
-					.where(eq(tables.projectSandboxBinding.id, bindingId));
-			},
-		);
-
-		await syncBindings(
-			deploymentId,
-			projectId,
-			"cache binding",
-			await db.query.projectCacheBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
-				},
-			}),
-			desiredCacheBindings,
-			(binding) =>
-				(binding as typeof tables.projectCacheBinding.$inferSelect).cacheId,
-			async (bindingName, targetId) => {
-				await db.insert(tables.projectCacheBinding).values({
-					projectId,
-					cacheId: targetId,
-					bindingName,
-				});
-			},
-			async (bindingId, _bindingName, targetId) => {
-				await db
-					.update(tables.projectCacheBinding)
-					.set({ cacheId: targetId })
-					.where(eq(tables.projectCacheBinding.id, bindingId));
-			},
-			async (bindingId) => {
-				await db
-					.delete(tables.projectCacheBinding)
-					.where(eq(tables.projectCacheBinding.id, bindingId));
-			},
-		);
-
-		// Process file storage bindings from ploy.yaml
-		const desiredFileStorageBindings: DesiredBinding[] = [];
-		if (ployConfig.fs) {
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.INFO,
-				`Creating file storage bindings: ${Object.entries(ployConfig.fs)
-					.map(([k, v]) => `${k} -> ${v}`)
-					.join(", ")}`,
-			);
-			logger.info("Processing file storage bindings from ploy.yaml", {
-				bindings: Object.keys(ployConfig.fs),
-			});
-
-			for (const [bindingName, fsName] of Object.entries(ployConfig.fs)) {
-				// Find or create the file storage in the organization
-				let fsRecord = await db.query.fileStorage.findFirst({
-					where: {
-						organizationId: { eq: project.organizationId },
-						name: { eq: fsName },
-					},
-				});
-
-				if (!fsRecord) {
-					// Auto-create the file storage
-					const [newFs] = await db
-						.insert(tables.fileStorage)
-						.values({
-							name: fsName,
-							organizationId: project.organizationId,
-						})
-						.returning();
-
-					fsRecord = newFs;
-					logger.info("Auto-created file storage from ploy.yaml", {
-						fsId: fsRecord.id,
-						name: fsName,
-						organizationId: project.organizationId,
-					});
-				}
-
-				desiredFileStorageBindings.push({
-					bindingName,
-					targetId: fsRecord.id,
-				});
-			}
-		}
-
-		await syncBindings(
-			deploymentId,
-			projectId,
-			"file storage binding",
-			await db.query.projectFileStorageBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
-				},
-			}),
-			desiredFileStorageBindings,
-			(binding) =>
-				(binding as typeof tables.projectFileStorageBinding.$inferSelect)
-					.fileStorageId,
-			async (bindingName, targetId) => {
-				await db.insert(tables.projectFileStorageBinding).values({
-					projectId,
-					fileStorageId: targetId,
-					bindingName,
-				});
-			},
-			async (bindingId, _bindingName, targetId) => {
-				await db
-					.update(tables.projectFileStorageBinding)
-					.set({ fileStorageId: targetId })
-					.where(eq(tables.projectFileStorageBinding.id, bindingId));
-			},
-			async (bindingId) => {
-				await db
-					.delete(tables.projectFileStorageBinding)
-					.where(eq(tables.projectFileStorageBinding.id, bindingId));
-			},
-		);
-
-		// Process auth configuration from ploy.yaml
-		const desiredAuthBindings: DesiredBinding[] = [];
-		if (ployConfig.auth) {
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.INFO,
-				`Creating auth binding: ${ployConfig.auth.binding}`,
-			);
-			const authBindingName = ployConfig.auth.binding;
-			// Derive database name from binding name (e.g., AUTH_DB -> auth_db)
-			const authDbName = authBindingName.toLowerCase();
-
-			logger.info("Processing auth configuration from ploy.yaml", {
-				bindingName: authBindingName,
-				dbName: authDbName,
-			});
-
-			// Find or create the database for auth
-			let database = await db.query.database.findFirst({
-				where: {
-					organizationId: { eq: project.organizationId },
-					name: { eq: authDbName },
-				},
-			});
-
-			if (!database) {
-				// Auto-create the database
-				const [newDatabase] = await db
-					.insert(tables.database)
-					.values({
-						name: authDbName,
-						organizationId: project.organizationId,
-						region: "us-central1",
-					})
-					.returning();
-
-				database = newDatabase;
-				logger.info("Auto-created database for auth from ploy.yaml", {
-					databaseId: database.id,
-					name: authDbName,
-					organizationId: project.organizationId,
-				});
-			}
-
-			await ensureDatabasePlacement({
-				databaseId: database.id,
-			});
-
-			desiredDatabaseBindings.push({
-				bindingName: authBindingName,
-				targetId: database.id,
-			});
-			desiredAuthBindings.push({
-				bindingName: authBindingName,
-				targetId: database.id,
-			});
-		}
-
-		await syncBindings(
-			deploymentId,
-			projectId,
-			"database binding",
-			await db.query.projectDatabaseBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
-				},
-			}),
-			desiredDatabaseBindings,
-			(binding) =>
-				(binding as typeof tables.projectDatabaseBinding.$inferSelect)
-					.databaseId,
-			async (bindingName, targetId) => {
-				await db.insert(tables.projectDatabaseBinding).values({
-					projectId,
-					databaseId: targetId,
-					bindingName,
-				});
-			},
-			async (bindingId, _bindingName, targetId) => {
-				await db
-					.update(tables.projectDatabaseBinding)
-					.set({ databaseId: targetId })
-					.where(eq(tables.projectDatabaseBinding.id, bindingId));
-			},
-			async (bindingId) => {
-				await db
-					.delete(tables.projectDatabaseBinding)
-					.where(eq(tables.projectDatabaseBinding.id, bindingId));
-			},
-		);
-
-		await syncBindings(
-			deploymentId,
-			projectId,
-			"auth binding",
-			await db.query.projectAuthBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
-				},
-			}),
-			desiredAuthBindings,
-			(binding) =>
-				(binding as typeof tables.projectAuthBinding.$inferSelect).databaseId,
-			async (bindingName, targetId) => {
-				const jwtSecret = crypto.randomBytes(32).toString("hex");
-
-				await db.insert(tables.projectAuthBinding).values({
-					projectId,
-					databaseId: targetId,
-					bindingName,
-					jwtSecret,
-				});
-
-				const dbServiceUrl = process.env.DB_URL;
-				if (dbServiceUrl) {
-					try {
-						await initializeAuthSchema(targetId, dbServiceUrl);
-					} catch (error) {
-						logger.error(
-							"Failed to initialize auth schema, continuing deployment",
-							error instanceof Error ? error : new Error(String(error)),
-						);
-					}
-				} else {
-					logger.warn(
-						"DB_URL not configured, skipping auth schema initialization",
-					);
-				}
-			},
-			async (bindingId, bindingName, targetId) => {
-				await db
-					.update(tables.projectAuthBinding)
-					.set({
+				}),
+				desiredDatabaseBindings,
+				(binding) =>
+					(binding as typeof tables.projectDatabaseBinding.$inferSelect)
+						.databaseId,
+				async (bindingName, targetId) => {
+					await db.insert(tables.projectDatabaseBinding).values({
+						projectId,
 						databaseId: targetId,
 						bindingName,
-					})
-					.where(eq(tables.projectAuthBinding.id, bindingId));
-			},
-			async (bindingId) => {
-				await db
-					.delete(tables.projectAuthBinding)
-					.where(eq(tables.projectAuthBinding.id, bindingId));
-			},
-		);
-	} else {
-		logger.warn(
-			"No ploy.yaml config found in build result, skipping binding processing",
-			{
-				projectId,
+					});
+				},
+				async (bindingId, _bindingName, targetId) => {
+					await db
+						.update(tables.projectDatabaseBinding)
+						.set({ databaseId: targetId })
+						.where(eq(tables.projectDatabaseBinding.id, bindingId));
+				},
+				async (bindingId) => {
+					await db
+						.delete(tables.projectDatabaseBinding)
+						.where(eq(tables.projectDatabaseBinding.id, bindingId));
+				},
+			);
+
+			await syncBindings(
 				deploymentId,
-			},
-		);
+				projectId,
+				"auth binding",
+				await db.query.projectAuthBinding.findMany({
+					where: {
+						projectId: { eq: projectId },
+					},
+				}),
+				desiredAuthBindings,
+				(binding) =>
+					(binding as typeof tables.projectAuthBinding.$inferSelect).databaseId,
+				async (bindingName, targetId) => {
+					const jwtSecret = crypto.randomBytes(32).toString("hex");
 
-		addLogEntry(
-			deploymentId,
-			BuildLogLevel.WARNING,
-			"No ploy.yaml found - skipping binding processing (state, fs, workflow, timer, etc.)",
-		);
-	}
+					await db.insert(tables.projectAuthBinding).values({
+						projectId,
+						databaseId: targetId,
+						bindingName,
+						jwtSecret,
+					});
 
-	if (isProduction && buildResult.migrationsDir) {
-		const [databaseBindings, authBindings] = await Promise.all([
-			db.query.projectDatabaseBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
+					const dbServiceUrl = process.env.DB_URL;
+					if (dbServiceUrl) {
+						try {
+							await initializeAuthSchema(targetId, dbServiceUrl);
+						} catch (error) {
+							logger.error(
+								"Failed to initialize auth schema, continuing deployment",
+								error instanceof Error ? error : new Error(String(error)),
+							);
+						}
+					} else {
+						logger.warn(
+							"DB_URL not configured, skipping auth schema initialization",
+						);
+					}
 				},
-			}),
-			db.query.projectAuthBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
+				async (bindingId, bindingName, targetId) => {
+					await db
+						.update(tables.projectAuthBinding)
+						.set({
+							databaseId: targetId,
+							bindingName,
+						})
+						.where(eq(tables.projectAuthBinding.id, bindingId));
 				},
-			}),
-		]);
+				async (bindingId) => {
+					await db
+						.delete(tables.projectAuthBinding)
+						.where(eq(tables.projectAuthBinding.id, bindingId));
+				},
+			);
+		} else {
+			logger.warn(
+				"No ploy.yaml config found in build result, skipping binding processing",
+				{
+					projectId,
+					deploymentId,
+				},
+			);
 
-		await runProjectDbMigrations({
-			deploymentId,
-			migrationsDir: buildResult.migrationsDir,
-			organizationId: project.organizationId,
-			databaseBindings: databaseBindings.map((binding) => ({
-				bindingName: binding.bindingName,
-				databaseId: binding.databaseId,
-			})),
-			authBindingNames: authBindings.map((binding) => binding.bindingName),
-			dbServiceUrl: process.env.DB_URL,
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.WARNING,
+				"No ploy.yaml found - skipping binding processing (state, fs, workflow, timer, etc.)",
+			);
+		}
+
+		if (isProduction && buildResult.migrationsDir) {
+			const [databaseBindings, authBindings] = await Promise.all([
+				db.query.projectDatabaseBinding.findMany({
+					where: {
+						projectId: { eq: projectId },
+					},
+				}),
+				db.query.projectAuthBinding.findMany({
+					where: {
+						projectId: { eq: projectId },
+					},
+				}),
+			]);
+
+			await runProjectDbMigrations({
+				deploymentId,
+				migrationsDir: buildResult.migrationsDir,
+				organizationId: project.organizationId,
+				databaseBindings: databaseBindings.map((binding) => ({
+					bindingName: binding.bindingName,
+					databaseId: binding.databaseId,
+				})),
+				authBindingNames: authBindings.map((binding) => binding.bindingName),
+				dbServiceUrl: process.env.DB_URL,
+			});
+		}
+
+		logger.info("Build successful, starting upload", {
+			repositoryId,
+			outputDir: buildResult.outputDir,
 		});
-	}
 
-	logger.info("Build successful, starting upload", {
-		repositoryId,
-		outputDir: buildResult.outputDir,
-	});
+		// Abort before uploading if the deployment was canceled during the build.
+		await throwIfCancelled(deploymentId);
 
-	// Abort before uploading if the deployment was canceled during the build.
-	await throwIfCancelled(deploymentId);
-
-	await db
-		.update(tables.deployment)
-		.set({
-			status: DeploymentStatus.UPLOADING,
-		})
-		.where(
-			and(
-				eq(tables.deployment.id, deploymentId),
-				inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
-			),
-		);
-
-	const uploadResult = await uploadToS3(
-		buildResult.outputDir,
-		projectId,
-		deploymentId,
-		effectiveProjectKind,
-		{
-			assetsDir: buildResult.assetsDir,
-		},
-	);
-
-	await cleanupDynamicBuildDirectory(buildResult.outputDir);
-
-	if (!uploadResult.success) {
 		await db
 			.update(tables.deployment)
 			.set({
-				status: DeploymentStatus.FAILURE,
-				errorMessage: uploadResult.error,
+				status: DeploymentStatus.UPLOADING,
+			})
+			.where(
+				and(
+					eq(tables.deployment.id, deploymentId),
+					inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
+				),
+			);
+
+		const uploadResult = await uploadToS3(
+			buildResult.outputDir,
+			projectId,
+			deploymentId,
+			effectiveProjectKind,
+			{
+				assetsDir: buildResult.assetsDir,
+			},
+		);
+
+		if (!usesSandbox(project.organizationId)) {
+			await cleanupDynamicBuildDirectory(buildResult.outputDir);
+		}
+
+		if (!uploadResult.success) {
+			await db
+				.update(tables.deployment)
+				.set({
+					status: DeploymentStatus.FAILURE,
+					errorMessage: uploadResult.error,
+					completedAt: new Date(),
+				})
+				.where(
+					and(
+						eq(tables.deployment.id, deploymentId),
+						inArray(tables.deployment.status, [
+							DeploymentStatus.PENDING,
+							DeploymentStatus.SYNCING,
+							DeploymentStatus.BUILDING,
+							DeploymentStatus.UPLOADING,
+						]),
+					),
+				);
+
+			throw new Error(`Upload failed: ${String(uploadResult.error)}`);
+		}
+
+		logger.info("Deployment completed", {
+			repositoryId,
+			uploadedFiles: uploadResult.uploadedFiles,
+			uploadDirSize: uploadResult.uploadDirSize,
+			baseUrl: uploadResult.baseUrl,
+		});
+
+		await throwIfCancelled(deploymentId);
+		const completed = await db
+			.update(tables.deployment)
+			.set({
+				status: DeploymentStatus.SUCCESS,
+				uploadedFiles: uploadResult.uploadedFiles,
+				uploadDirSize: uploadResult.uploadDirSize,
+				baseUrl: uploadResult.baseUrl,
+				// Skew protection is on by default; opt out via `skew_protection: false`.
+				// Persisted per-build so the edge can honor deployment pins for this
+				// deployment without re-reading config.
+				skewProtection: ployConfig?.skew_protection !== false,
 				completedAt: new Date(),
 			})
 			.where(
@@ -1426,57 +1542,35 @@ async function performDeployment(
 						DeploymentStatus.UPLOADING,
 					]),
 				),
-			);
+			)
+			.returning({ id: tables.deployment.id });
+		if (!completed.length) {
+			throw new Error("Deployment is no longer active");
+		}
 
-		throw new Error(`Upload failed: ${String(uploadResult.error)}`);
-	}
+		// Only update latestDeploymentId for production deployments (default branch)
+		if (isProduction) {
+			await db
+				.update(tables.project)
+				.set({
+					latestDeploymentId: deploymentId,
+				})
+				.where(eq(tables.project.id, projectId));
+		}
 
-	logger.info("Deployment completed", {
-		repositoryId,
-		uploadedFiles: uploadResult.uploadedFiles,
-		uploadDirSize: uploadResult.uploadDirSize,
-		baseUrl: uploadResult.baseUrl,
-	});
-
-	await db
-		.update(tables.deployment)
-		.set({
-			status: DeploymentStatus.SUCCESS,
+		return {
 			uploadedFiles: uploadResult.uploadedFiles,
-			uploadDirSize: uploadResult.uploadDirSize,
 			baseUrl: uploadResult.baseUrl,
-			// Skew protection is on by default; opt out via `skew_protection: false`.
-			// Persisted per-build so the edge can honor deployment pins for this
-			// deployment without re-reading config.
-			skewProtection: ployConfig?.skew_protection !== false,
-			completedAt: new Date(),
-		})
-		.where(
-			and(
-				eq(tables.deployment.id, deploymentId),
-				inArray(tables.deployment.status, [
-					DeploymentStatus.PENDING,
-					DeploymentStatus.SYNCING,
-					DeploymentStatus.BUILDING,
-					DeploymentStatus.UPLOADING,
-				]),
-			),
-		);
-
-	// Only update latestDeploymentId for production deployments (default branch)
-	if (isProduction) {
-		await db
-			.update(tables.project)
-			.set({
-				latestDeploymentId: deploymentId,
-			})
-			.where(eq(tables.project.id, projectId));
+		};
+	} finally {
+		if (finalizationOwner) {
+			await releaseLock(finalizationKey, finalizationOwner);
+		}
+		if (owner) {
+			owner.finalizationLockOwner = undefined;
+			owner.finalizationLockKey = undefined;
+		}
 	}
-
-	return {
-		uploadedFiles: uploadResult.uploadedFiles,
-		baseUrl: uploadResult.baseUrl,
-	};
 }
 
 async function countRepositoryFiles(
@@ -1620,6 +1714,8 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 	let lockOwner: string | null = null;
 	let buildLockKey: string | null = null;
 	let buildLockOwner: string | null = null;
+	let heartbeat: ReturnType<typeof setInterval> | undefined;
+	let renewing = false;
 
 	try {
 		// Try to acquire lock for this deployment
@@ -1640,6 +1736,39 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			buildLockKey: null,
 			buildLockOwner: null,
 		});
+
+		heartbeat = setInterval(() => {
+			const owner = runningDeployments.get(deploymentId);
+			if (!owner || renewing) {
+				return;
+			}
+			renewing = true;
+			void (async () => {
+				for (const [key, token] of [
+					[owner.lockKey, owner.lockOwner],
+					[owner.buildLockKey, owner.buildLockOwner],
+					[owner.finalizationLockKey, owner.finalizationLockOwner],
+				]) {
+					if (key && token && !(await renewLock(key, token))) {
+						throw new Error("Deployment ownership lost");
+					}
+				}
+			})()
+				.catch(async () => {
+					owner.leaseLost = true;
+					await cancelBuild(deploymentId);
+				})
+				.catch((error) =>
+					logger.warn("Failed to stop build after losing ownership", {
+						deploymentId,
+						error: String(error),
+					}),
+				)
+				.finally(() => {
+					renewing = false;
+				});
+		}, 15_000);
+		heartbeat.unref();
 
 		// Get deployment and project info
 		const [deployment] = await db.query.deployment.findMany({
@@ -1691,7 +1820,9 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		}
 
 		// Serialise builds per project: all branches share one build directory.
-		buildLockKey = getProjectBuildLockKey(deployment.project.id);
+		buildLockKey = usesSandbox(deployment.project.organizationId)
+			? branchBuildLockKey(deployment.project.id, deployment.branch)
+			: getProjectBuildLockKey(deployment.project.id);
 		logger.info("Attempting to acquire build lock", {
 			buildLockKey,
 			branch: deployment.branch,
@@ -1720,7 +1851,10 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		// Clear the shared project build directory now that the lock is held.
 		// Doing this here (rather than inside buildProject) ensures no other
 		// branch build can be using the directory at the same time.
-		if (deployment.clearCache) {
+		if (
+			deployment.clearCache &&
+			!usesSandbox(deployment.project.organizationId)
+		) {
 			const buildDir = process.env.BUILD_DIR ?? "/tmp/build";
 			const isDynamic =
 				deployment.project.kind === ProjectKind.DYNAMIC ||
@@ -1933,6 +2067,33 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			environmentUrl,
 		});
 	} catch (error) {
+		const attempt = runningDeployments.get(deploymentId);
+		if (
+			attempt?.leaseLost ||
+			(lockOwner && !(await renewLock(lockKey, lockOwner)))
+		) {
+			return;
+		}
+		if (
+			attempt?.shutdownRequested &&
+			!attempt.leaseLost &&
+			lockOwner &&
+			(await renewLock(lockKey, lockOwner))
+		) {
+			await db
+				.update(tables.deployment)
+				.set({
+					status: DeploymentStatus.PENDING,
+					startedAt: null,
+				})
+				.where(
+					and(
+						eq(tables.deployment.id, deploymentId),
+						inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
+					),
+				);
+			return;
+		}
 		// If the deployment was canceled, don't mark it as failed. The status is
 		// already CANCELED in the DB (set by the API), and the guarded status
 		// writes above are no-ops for a canceled deployment. The finally block
@@ -2090,7 +2251,19 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		throw error;
 	} finally {
-		if (lockOwner) {
+		if (heartbeat) {
+			clearInterval(heartbeat);
+		}
+		await disposeBuildArtifacts(deploymentId).catch((error) =>
+			logger.warn("Could not dispose build artifacts", {
+				deploymentId,
+				error: error instanceof Error ? error.message : String(error),
+			}),
+		);
+		if (
+			lockOwner &&
+			runningDeployments.get(deploymentId)?.lockOwner === lockOwner
+		) {
 			runningDeployments.delete(deploymentId);
 		}
 

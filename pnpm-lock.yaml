@@ -304,6 +304,13 @@ importers:
       zod:
         specifier: 4.3.5
         version: 4.3.5
+    devDependencies:
+      '@meetploy/sandbox-core':
+        specifier: workspace:*
+        version: link:../../packages/sandbox-core
+      esbuild:
+        specifier: ^0.25.0
+        version: 0.25.10
 
   apps/db:
     dependencies:
@@ -497,6 +504,9 @@ importers:
       '@meetploy/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@meetploy/tools':
+        specifier: workspace:*
+        version: link:../../packages/tools
       '@opentelemetry/api':
         specifier: 1.9.0
         version: 1.9.0
@@ -1701,6 +1711,9 @@ importers:
       '@meetploy/logger':
         specifier: workspace:*
         version: link:../logger
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@octokit/auth-app':
         specifier: 8.1.1
         version: 8.1.1
@@ -2027,6 +2040,9 @@ importers:
 
   packages/tools:
     dependencies:
+      '@meetploy/cache':
+        specifier: workspace:*
+        version: link:../cache
       '@meetploy/db':
         specifier: workspace:*
         version: link:../db

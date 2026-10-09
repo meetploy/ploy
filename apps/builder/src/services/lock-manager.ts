@@ -57,6 +57,10 @@ export interface RunningDeployment {
 	lockOwner: string;
 	buildLockKey: string | null;
 	buildLockOwner: string | null;
+	leaseLost?: boolean;
+	shutdownRequested?: boolean;
+	finalizationLockOwner?: string;
+	finalizationLockKey?: string;
 }
 
 // Store for tracking running deployments
@@ -65,6 +69,12 @@ export const runningDeployments = new Map<string, RunningDeployment>();
 export async function releaseDeploymentLocks(
 	deployment: RunningDeployment,
 ): Promise<void> {
+	if (deployment.finalizationLockOwner && deployment.finalizationLockKey) {
+		await releaseLock(
+			deployment.finalizationLockKey,
+			deployment.finalizationLockOwner,
+		);
+	}
 	if (deployment.buildLockKey && deployment.buildLockOwner) {
 		try {
 			await releaseLock(deployment.buildLockKey, deployment.buildLockOwner);

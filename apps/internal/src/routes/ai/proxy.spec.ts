@@ -76,4 +76,18 @@ describe("buildUpstreamHeaders", () => {
 			).get("content-type"),
 		).toBe("text/event-stream");
 	});
+	test("drops headers nominated by Connection while retaining SDK headers", () => {
+		const headers = buildUpstreamHeaders(
+			new Headers({
+				connection: "x-private, X-Trace",
+				"x-private": "private",
+				"x-trace": "trace",
+				"ai-language-model-id": "arbitrary/model",
+			}),
+			"key",
+		);
+		expect(headers.has("x-private")).toBe(false);
+		expect(headers.has("x-trace")).toBe(false);
+		expect(headers.get("ai-language-model-id")).toBe("arbitrary/model");
+	});
 });
