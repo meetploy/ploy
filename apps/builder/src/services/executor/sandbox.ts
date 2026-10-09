@@ -21,6 +21,7 @@ import { killActiveProcess } from "@/utils/exec-stream.js";
 
 import { redisClient } from "@meetploy/cache";
 import { db, getGitHubAppInstallationToken, renewLock } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 import { validatePloyConfig, type PloyConfig } from "@meetploy/tools/build";
 import {
 	requestSandbox,
@@ -48,6 +49,44 @@ import type { BuildLogLevel } from "@meetploy/shared/build-enums";
  * after this command returns.
  */
 export const AGENT_COMMAND = `deadline=$(($(date +%s) + 180)); while grep -qs " $PWD fuse" /proc/mounts && [ "$(date +%s)" -lt "$deadline" ]; do sleep 0.5; done; cd "$PWD" && node build-agent.cjs job.json`;
+
+/** How long one control step rides out a sandbox provider outage. */
+const TRANSIENT_RETRY_MS = 180_000;
+
+/**
+ * The sandbox provider (or the control plane itself) being briefly
+ * unreachable, as opposed to a request that will keep failing.
+ */
+export function isTransientSandboxError(error: unknown): boolean {
+	if (error instanceof SandboxControlError) {
+		return error.code === "unavailable" || error.code === "capacity";
+	}
+	return error instanceof TypeError && error.message === "fetch failed";
+}
+
+/** Retries idempotent control steps through short provider outages. */
+async function retryTransient<T>(
+	step: () => Promise<T>,
+	signal?: AbortSignal,
+): Promise<T> {
+	const deadline = Date.now() + TRANSIENT_RETRY_MS;
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await step();
+		} catch (error) {
+			if (
+				!isTransientSandboxError(error) ||
+				signal?.aborted ||
+				Date.now() >= deadline
+			) {
+				throw error;
+			}
+			await sleep(Math.min(2000 * 2 ** attempt, 20_000), undefined, {
+				signal,
+			});
+		}
+	}
+}
 
 const active = new Map<
 	string,
@@ -201,22 +240,26 @@ export async function executeBuild(
 		}
 	};
 
+	// Runs after aborts too, so it never takes the deployment signal.
+	const control = (action: string) =>
+		retryTransient(() =>
+			requestSandbox(
+				scope.externalId,
+				action,
+				{ scope },
+				{ timeoutMs: 240_000 },
+			),
+		);
 	const cleanup = async () => {
 		await ownsBranch();
 		try {
-			await requestSandbox(
-				scope.externalId,
-				"stop",
-				{ scope },
-				{ timeoutMs: 240_000 },
-			);
-		} catch {
-			await requestSandbox(
-				scope.externalId,
-				"destroy",
-				{ scope },
-				{ timeoutMs: 240_000 },
-			);
+			await control("stop");
+		} catch (error) {
+			// Keep the branch cache unless the sandbox itself can't be stopped.
+			if (isTransientSandboxError(error)) {
+				throw error;
+			}
+			await control("destroy");
 		}
 	};
 	const launch: SandboxLaunchOptions = {
@@ -244,6 +287,7 @@ export async function executeBuild(
 	}, 15_000);
 	heartbeat.unref();
 	active.set(deploymentId, { abort, finished });
+	let built = false;
 	try {
 		// Branch ownership is held by the caller. Stop any abandoned prior attempt
 		// before touching its workspace, even when the previous cleanup failed.
@@ -252,38 +296,33 @@ export async function executeBuild(
 			deployment.clearCache ||
 			(await redisClient.get(cacheKey)) !== fingerprint
 		) {
-			await call("destroy");
+			await retryTransient(() => call("destroy"), signal);
 			await redisClient.del(cacheKey);
 		}
-		for (let attempt = 0; ; attempt++) {
-			try {
-				await call("launch", { launch }, 240_000);
-				break;
-			} catch (error) {
-				if (
-					!(error instanceof SandboxControlError) ||
-					error.code !== "capacity" ||
-					attempt >= 3
-				) {
-					throw error;
-				}
-				await sleep(2000 * 2 ** attempt, undefined, { signal });
-			}
-		}
+		await retryTransient(() => call("launch", { launch }, 240_000), signal);
 		await redisClient.set(cacheKey, fingerprint);
-		await call("files/write", {
-			path: "build-agent.cjs",
-			content: await readFile(
-				new URL("../../agent/build-agent.cjs", import.meta.url),
-				"utf8",
-			),
-			launch,
-		});
-		await call("files/write", {
-			path: "job.json",
-			content: JSON.stringify(job),
-			launch,
-		});
+		const agent = await readFile(
+			new URL("../../agent/build-agent.cjs", import.meta.url),
+			"utf8",
+		);
+		await retryTransient(
+			() =>
+				call("files/write", {
+					path: "build-agent.cjs",
+					content: agent,
+					launch,
+				}),
+			signal,
+		);
+		await retryTransient(
+			() =>
+				call("files/write", {
+					path: "job.json",
+					content: JSON.stringify(job),
+					launch,
+				}),
+			signal,
+		);
 		job.gitToken = "";
 		const process = (await call("processes/start", {
 			command: AGENT_COMMAND,
@@ -312,18 +351,23 @@ export async function executeBuild(
 			);
 		};
 		for (;;) {
-			const state = (await call("processes/peek", { processId }).then((r) =>
-				r.json(),
+			const state = (await retryTransient(
+				() => call("processes/peek", { processId }).then((r) => r.json()),
+				signal,
 			)) as { process: SandboxProcessInfo | null };
 			if (!state.process) {
 				throw new Error("Build runtime disappeared");
 			}
 			for (;;) {
-				const logs = (await call("processes/logs", {
-					processId,
-					offset,
-					maxBytes: 65536,
-				}).then((r) => r.json())) as { chunk: string; nextOffset: number };
+				const logs = (await retryTransient(
+					() =>
+						call("processes/logs", {
+							processId,
+							offset,
+							maxBytes: 65536,
+						}).then((r) => r.json()),
+					signal,
+				)) as { chunk: string; nextOffset: number };
 				const bytes = Buffer.from(logs.chunk, "base64");
 				if (bytes.length > 65536 || logs.nextOffset !== offset + bytes.length) {
 					throw new Error("Invalid build log offset");
@@ -360,10 +404,17 @@ export async function executeBuild(
 		await mkdir(base, { recursive: true });
 		const directory = await mkdtemp(join(base, "ploy-remote-"));
 		artifacts.set(deploymentId, directory);
-		const response = await call(
-			"files/download",
-			{ path: "result.pack", maxBytes: artifactTransferLimit(artifactLimits) },
-			timeoutMs,
+		const response = await retryTransient(
+			() =>
+				call(
+					"files/download",
+					{
+						path: "result.pack",
+						maxBytes: artifactTransferLimit(artifactLimits),
+					},
+					timeoutMs,
+				),
+			signal,
 		);
 		if (!response.body) {
 			throw new Error("Missing build artifact");
@@ -379,6 +430,7 @@ export async function executeBuild(
 		const ployConfig = result.ployConfig
 			? validatePloyConfig(result.ployConfig as PloyConfig)
 			: null;
+		built = true;
 		return {
 			...result,
 			success: true,
@@ -393,7 +445,17 @@ export async function executeBuild(
 		};
 	} finally {
 		try {
-			await cleanup();
+			await cleanup().catch((error: unknown) => {
+				// The artifact is already local; the next attempt on this branch (or
+				// abandoned-build reconciliation) stops the sandbox instead.
+				if (!built || !isTransientSandboxError(error)) {
+					throw error;
+				}
+				logger.warn("Could not stop build sandbox after a successful build", {
+					deploymentId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
 		} finally {
 			clearInterval(heartbeat);
 			active.delete(deploymentId);
