@@ -1023,6 +1023,41 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	/** Run a Boat API call, turning failures into errors with status and code. */
+	/**
+	 * Classify a start rejected by Boat's plan start limits. A full per-minute
+	 * window clears quickly and is retried like capacity; a full hourly or daily
+	 * window is reported as `start_limit` with the exhausted window.
+	 */
+	private async startLimitFailure(): Promise<{
+		code: "capacity" | "start_limit";
+		startLimit?: { window: string; limit: number; used: number };
+	}> {
+		const limits = (await this.api.limits().catch(() => null)) as {
+			starts?: Record<
+				string,
+				{ limit?: number; used?: number; remaining?: number } | undefined
+			>;
+		} | null;
+		const starts = limits?.starts;
+		for (const window of ["day", "hour"]) {
+			const usage = starts?.[window];
+			if (usage && usage.remaining === 0) {
+				return {
+					code: "start_limit",
+					startLimit: {
+						window,
+						limit: usage.limit ?? 0,
+						used: usage.used ?? 0,
+					},
+				};
+			}
+		}
+		if (starts?.minute?.remaining === 0) {
+			return { code: "capacity" };
+		}
+		return { code: "start_limit" };
+	}
+
 	private async call<T>(operation: string, fn: () => Promise<T>): Promise<T> {
 		try {
 			return await fn();
@@ -1032,6 +1067,13 @@ export class BoatRuntime implements SandboxRuntime {
 				cause: error,
 			});
 			if (
+				(operation === "create" || operation === "resume") &&
+				error instanceof ResponseError &&
+				error.response.status === 429 &&
+				/rate_limited/.test(message)
+			) {
+				Object.assign(failure, await this.startLimitFailure());
+			} else if (
 				(operation === "create" || operation === "resume") &&
 				error instanceof ResponseError &&
 				[429, 503].includes(error.response.status) &&

@@ -25,6 +25,7 @@ app.route(
 	"/v1/sandboxes",
 	createSandboxRoutes(manager, {
 		authorizeScope: authorizeSandboxScope,
+		logger,
 	}),
 );
 

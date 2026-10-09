@@ -2,7 +2,7 @@ import { Hono } from "hono";
 
 import { BUILD_SANDBOX_PREFIX, verifySandboxToken } from "@meetploy/shared";
 
-import { defaultLogger, redactCredentials } from "./log.js";
+import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
 
 import type { SandboxManager } from "./manager.js";
 import type {
@@ -61,7 +61,39 @@ export function isProviderUnavailable(error: unknown): boolean {
  * Log the failure with a request id and, in production, return only that id:
  * error text can carry paths, provider responses or command output.
  */
-function serverError(action: string, error: unknown) {
+function serverError(
+	action: string,
+	error: unknown,
+	logger: SandboxLogger = defaultLogger,
+	isBuild = false,
+) {
+	if (
+		(action === "launch" || action === "resume") &&
+		error instanceof Error &&
+		"code" in error &&
+		error.code === "start_limit"
+	) {
+		const startLimit = (
+			error as { startLimit?: { window: string; limit: number; used: number } }
+		).startLimit;
+		const subject = isBuild ? "Build sandbox" : "Sandbox";
+		const window = startLimit
+			? ` (${String(startLimit.used)}/${String(startLimit.limit)} starts this ${startLimit.window})`
+			: "";
+		// Logged as an error so operators are notified: every launch fails until
+		// the provider's start window resets or the plan is raised.
+		logger.error(`${subject} start limit reached`, {
+			action,
+			...startLimit,
+		});
+		return Response.json(
+			{
+				error: `${subject} start limit reached${window}. The sandbox provider's plan limit on sandbox starts is exhausted; retry after it resets.`,
+				code: "start_limit",
+			},
+			{ status: 429 },
+		);
+	}
 	if (
 		action === "launch" &&
 		error instanceof Error &&
@@ -78,7 +110,7 @@ function serverError(action: string, error: unknown) {
 	);
 	const requestId = crypto.randomUUID();
 	if (isProviderUnavailable(error)) {
-		defaultLogger.warn(`Sandbox ${action} failed: provider unavailable`, {
+		logger.warn(`Sandbox ${action} failed: provider unavailable`, {
 			error: message,
 			requestId,
 		});
@@ -91,7 +123,7 @@ function serverError(action: string, error: unknown) {
 			{ status: 503 },
 		);
 	}
-	defaultLogger.error(`Sandbox ${action} failed`, {
+	logger.error(`Sandbox ${action} failed`, {
 		error: message,
 		requestId,
 	});
@@ -308,6 +340,8 @@ async function resolveCallerScope(
 export interface SandboxRouteOptions {
 	/** Revalidate the signed scope against current control-plane ownership. */
 	authorizeScope?: (scope: SandboxScope) => Promise<boolean>;
+	/** Structured logger for request failures; defaults to stderr. */
+	logger?: SandboxLogger;
 }
 
 /**
@@ -319,6 +353,7 @@ export function createSandboxRoutes(
 	options: SandboxRouteOptions = {},
 ): Hono {
 	const routes = new Hono();
+	const log = options.logger ?? defaultLogger;
 
 	async function resolveScope(
 		c: Context,
@@ -375,7 +410,12 @@ export function createSandboxRoutes(
 				await manager.launch(scope, launchFor(resolved, body.launch)),
 			);
 		} catch (error) {
-			return serverError("launch", error);
+			return serverError(
+				"launch",
+				error,
+				log,
+				scope.externalId.startsWith(RESERVED_EXTERNAL_ID_PREFIX),
+			);
 		}
 	});
 
@@ -389,7 +429,12 @@ export function createSandboxRoutes(
 		try {
 			return Response.json(await manager.launch(scope));
 		} catch (error) {
-			return serverError("resume", error);
+			return serverError(
+				"resume",
+				error,
+				log,
+				scope.externalId.startsWith(RESERVED_EXTERNAL_ID_PREFIX),
+			);
 		}
 	});
 
@@ -403,7 +448,7 @@ export function createSandboxRoutes(
 		try {
 			return Response.json({ sandbox: await manager.info(scope) });
 		} catch (error) {
-			return serverError("info", error);
+			return serverError("info", error, log);
 		}
 	});
 
@@ -420,7 +465,7 @@ export function createSandboxRoutes(
 		try {
 			return Response.json(await manager.createSession(scope, body.options));
 		} catch (error) {
-			return serverError("sessions", error);
+			return serverError("sessions", error, log);
 		}
 	});
 
@@ -445,7 +490,7 @@ export function createSandboxRoutes(
 				),
 			);
 		} catch (error) {
-			return serverError("exec", error);
+			return serverError("exec", error, log);
 		}
 	});
 
@@ -471,7 +516,7 @@ export function createSandboxRoutes(
 				headers: { "Content-Type": "application/octet-stream" },
 			});
 		} catch (error) {
-			return serverError("exec-stream", error);
+			return serverError("exec-stream", error, log);
 		}
 	});
 
@@ -495,7 +540,7 @@ export function createSandboxRoutes(
 			);
 			return Response.json({ ok: true });
 		} catch (error) {
-			return serverError("files/write", error);
+			return serverError("files/write", error, log);
 		}
 	});
 
@@ -514,7 +559,7 @@ export function createSandboxRoutes(
 				await manager.readFile(scope, body.path, body.sessionId),
 			);
 		} catch (error) {
-			return serverError("files/read", error);
+			return serverError("files/read", error, log);
 		}
 	});
 
@@ -532,7 +577,7 @@ export function createSandboxRoutes(
 			await manager.deleteFile(scope, body.path, body.sessionId);
 			return Response.json({ ok: true });
 		} catch (error) {
-			return serverError("files/delete", error);
+			return serverError("files/delete", error, log);
 		}
 	});
 
@@ -557,7 +602,7 @@ export function createSandboxRoutes(
 			);
 			return Response.json({ ok: true });
 		} catch (error) {
-			return serverError("files/mkdir", error);
+			return serverError("files/mkdir", error, log);
 		}
 	});
 
@@ -575,7 +620,7 @@ export function createSandboxRoutes(
 			const entries = await manager.listFiles(scope, body.path, body.sessionId);
 			return Response.json({ entries });
 		} catch (error) {
-			return serverError("files/list", error);
+			return serverError("files/list", error, log);
 		}
 	});
 
@@ -605,7 +650,7 @@ export function createSandboxRoutes(
 			);
 			return Response.json({ ok: true });
 		} catch (error) {
-			return serverError("git-checkout", error);
+			return serverError("git-checkout", error, log);
 		}
 	});
 
@@ -627,7 +672,7 @@ export function createSandboxRoutes(
 			await manager.setEnvVars(scope, body.vars, body.sessionId);
 			return Response.json({ ok: true });
 		} catch (error) {
-			return serverError("env", error);
+			return serverError("env", error, log);
 		}
 	});
 
@@ -652,7 +697,7 @@ export function createSandboxRoutes(
 				),
 			);
 		} catch (error) {
-			return serverError("processes/start", error);
+			return serverError("processes/start", error, log);
 		}
 	});
 
@@ -666,7 +711,7 @@ export function createSandboxRoutes(
 		try {
 			return Response.json({ processes: await manager.listProcesses(scope) });
 		} catch (error) {
-			return serverError("processes/list", error);
+			return serverError("processes/list", error, log);
 		}
 	});
 
@@ -685,7 +730,7 @@ export function createSandboxRoutes(
 				process: await manager.getProcess(scope, body.processId),
 			});
 		} catch (error) {
-			return serverError("processes/get", error);
+			return serverError("processes/get", error, log);
 		}
 	});
 
@@ -763,7 +808,7 @@ export function createSandboxRoutes(
 			}
 			return Response.json(await manager.getProcessLogs(scope, body.processId));
 		} catch (error) {
-			return serverError("processes/logs", error);
+			return serverError("processes/logs", error, log);
 		}
 	});
 
@@ -783,7 +828,7 @@ export function createSandboxRoutes(
 				headers: { "Content-Type": "application/octet-stream" },
 			});
 		} catch (error) {
-			return serverError("processes/logs-stream", error);
+			return serverError("processes/logs-stream", error, log);
 		}
 	});
 
@@ -801,7 +846,7 @@ export function createSandboxRoutes(
 			await manager.killProcess(scope, body.processId);
 			return Response.json({ ok: true });
 		} catch (error) {
-			return serverError("processes/kill", error);
+			return serverError("processes/kill", error, log);
 		}
 	});
 
@@ -816,7 +861,7 @@ export function createSandboxRoutes(
 			await manager.stop(scope);
 			return Response.json({ ok: true });
 		} catch (error) {
-			return serverError("stop", error);
+			return serverError("stop", error, log);
 		}
 	});
 
@@ -831,7 +876,7 @@ export function createSandboxRoutes(
 			await manager.destroy(scope);
 			return Response.json({ ok: true });
 		} catch (error) {
-			return serverError("destroy", error);
+			return serverError("destroy", error, log);
 		}
 	});
 
