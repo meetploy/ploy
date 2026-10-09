@@ -6,6 +6,7 @@ import {
 	isNotNull,
 	lt,
 	OrganizationPlan,
+	sql,
 	tables,
 	withStatementTimeout,
 } from "@meetploy/db";
@@ -133,9 +134,9 @@ function deploymentIdsFor(
 }
 
 /**
- * Find expired logs per deployment using the `(deployment_id, timestamp)`
- * index. Ordering keeps the planner off a table-wide age scan when another
- * plan dominates the expired rows. Live logs still expire by createdAt.
+ * Probe expired logs per deployment using its retention-time index. Ordering
+ * and limiting inside the lateral subquery avoids scanning retained rows;
+ * the outer limit bounds the whole delete batch.
  */
 async function cleanupDeploymentLogs(
 	group: RetentionGroup,
@@ -156,29 +157,26 @@ async function cleanupDeploymentLogs(
 						lt(retentionColumn, group.cutoff),
 					),
 				)
-				.orderBy(table.timestamp)
+				.orderBy(retentionColumn)
 				.limit(DELETE_BATCH_SIZE)
 				.as("expired");
 
+			const expiredIds = tx
+				.select({ id: expired.id })
+				.from(tables.deployment)
+				.innerJoin(
+					tables.project,
+					eq(tables.project.id, tables.deployment.projectId),
+				)
+				.crossJoinLateral(expired)
+				.where(inArray(tables.project.organizationId, group.organizationIds))
+				.limit(DELETE_BATCH_SIZE);
+
+			// An array makes this a bounded primary-key lookup, rather than a
+			// semi-join that can scan the entire delete target for a small batch.
 			return tx
 				.delete(table)
-				.where(
-					inArray(
-						table.id,
-						tx
-							.select({ id: expired.id })
-							.from(tables.deployment)
-							.innerJoin(
-								tables.project,
-								eq(tables.project.id, tables.deployment.projectId),
-							)
-							.crossJoinLateral(expired)
-							.where(
-								inArray(tables.project.organizationId, group.organizationIds),
-							)
-							.limit(DELETE_BATCH_SIZE),
-					),
-				);
+				.where(sql`${table.id} = ANY(ARRAY(${expiredIds}))`);
 		});
 		return result.rowCount ?? 0;
 	});

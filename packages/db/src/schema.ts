@@ -1157,7 +1157,11 @@ export const liveLog = snakeCase.table(
 			table.deploymentId,
 			table.timestamp,
 		),
-		index("live_log_created_at_idx").on(table.createdAt),
+		// A global created_at index can make retention scan other plans' logs.
+		index("live_log_deployment_id_created_at_idx").on(
+			table.deploymentId,
+			table.createdAt,
+		),
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
 		index("live_log_billed_at_idx").on(table.billedAt),

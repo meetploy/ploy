@@ -247,6 +247,39 @@ describe("log retention", () => {
 		expect(retained).toHaveLength(100000);
 	});
 
+	test("bounds live-log batches across deployments and drains subsequent batches", async () => {
+		for (const id of freeDeploymentIds) {
+			await db.insert(tables.liveLog).values(
+				Array.from({ length: 2001 }, (_, index) => ({
+					id: `${id}-${index}`,
+					deploymentId: id,
+					requestUrl: "https://example.test/",
+					message: {},
+					createdAt: new Date(Date.now() - 5 * DAY_MS),
+				})),
+			);
+		}
+		vi.mocked(withStatementTimeout).mockClear();
+
+		await processLogRetentionJob();
+
+		const results = (await Promise.all(
+			vi
+				.mocked(withStatementTimeout)
+				.mock.results.map((result) => result.value),
+		)) as { rowCount: number | null }[];
+		expect(
+			results
+				.map((result) => result.rowCount)
+				.filter((count) => (count ?? 0) > 0),
+		).toEqual([2000, 2000, 2]);
+		const remaining = await db.query.liveLog.findMany({
+			where: { deploymentId: { in: allDeploymentIds } },
+			columns: { id: true },
+		});
+		expect(remaining).toEqual([]);
+	});
+
 	test("keeps cleaning other tables when one step fails", async () => {
 		await insertRequestLog("ret-fail-free-old", OrganizationPlan.FREE, 5);
 		await insertRequestLog("ret-fail-pro-old", OrganizationPlan.PRO, 120);
