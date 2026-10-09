@@ -1,13 +1,15 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { logSchema } from "@/agent/protocol.js";
 import { runningDeployments } from "@/services/lock-manager.js";
+import { addLogEntry } from "@/utils/add-log-entry.js";
 
 import { SandboxControlError } from "@meetploy/tools/sandbox-control";
 
@@ -240,8 +242,50 @@ test("starts the agent only after the lazy home mount is swapped out", async () 
 	);
 	expect((start?.[2] as { command: string }).command).toBe(AGENT_COMMAND);
 	expect(AGENT_COMMAND).toMatch(
-		/^deadline=.*while grep -qs " \$PWD fuse" \/proc\/mounts.*; cd "\$PWD" && node build-agent\.cjs job\.json$/,
+		/while grep -qs " \$PWD fuse" \/proc\/mounts.*; cd "\$PWD" && node build-agent\.cjs job\.json$/,
 	);
+	expect(
+		vi.mocked(addLogEntry).mock.calls.map(([, , message]) => message),
+	).toEqual(
+		expect.arrayContaining([
+			"Preparing build environment...",
+			expect.stringMatching(/^Build environment started in \d+s$/),
+		]),
+	);
+});
+
+test("reports the lazy filesystem wait as agent log lines", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "agent-command-"));
+	try {
+		const bin = join(dir, "bin");
+		await mkdir(bin);
+		// Fake grep: the work directory is a FUSE mount for the first two checks.
+		await writeFile(
+			join(bin, "grep"),
+			`#!/bin/sh\nn=$(cat "${dir}/count" 2>/dev/null || echo 0); echo $((n + 1)) > "${dir}/count"; [ "$n" -lt 2 ]\n`,
+			{ mode: 0o755 },
+		);
+		await writeFile(
+			join(dir, "build-agent.cjs"),
+			'process.stdout.write(JSON.stringify({ type: "log", level: "info", message: "agent" }) + "\\n")',
+		);
+		const { stdout } = await promisify(execFile)("sh", ["-c", AGENT_COMMAND], {
+			cwd: dir,
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PWD: dir },
+			timeout: 10_000,
+		});
+		const lines = stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(lines.map((line) => logSchema.parse(line).message)).toEqual([
+			"Waiting for the build environment files to finish loading...",
+			expect.stringMatching(/^Build environment files loaded in \d+s$/),
+			"agent",
+		]);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 });
 
 test.each([

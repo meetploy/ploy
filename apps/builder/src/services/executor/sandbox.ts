@@ -22,6 +22,7 @@ import { killActiveProcess } from "@/utils/exec-stream.js";
 import { redisClient } from "@meetploy/cache";
 import { db, getGitHubAppInstallationToken, renewLock } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 import { validatePloyConfig, type PloyConfig } from "@meetploy/tools/build";
 import {
 	requestSandbox,
@@ -36,19 +37,29 @@ import type {
 	SandboxProcessInfo,
 	SandboxScope,
 } from "@meetploy/shared";
-import type { BuildLogLevel } from "@meetploy/shared/build-enums";
+
+/** An agent-protocol log line printed by the agent's shell prelude. */
+const preludeLog = (level: "info" | "warning", message: string) =>
+	`printf '%s\\n' '${JSON.stringify({ type: "log", level, message })}'`;
 
 /**
  * Boat serves a fresh or resumed sandbox's home directory from a lazy FUSE
  * mount, then swaps in the hydrated disk after ~10-20s. Any process started
  * from the lazy mount that is still running at the swap (the agent's own
  * node) makes every later exec of that binary fail with ETXTBSY ("Text file
- * busy") until it exits. Wait for the swap, then re-enter the work directory
- * on the real disk before starting the agent. Without a lazy mount this is a
- * no-op. Never `exec` the agent: the process wrapper records the exit code
- * after this command returns.
+ * busy") until it exits. Wait for the swap (reporting it in the build log),
+ * then re-enter the work directory on the real disk before starting the agent.
+ * Without a lazy mount this is a no-op. Never `exec` the agent: the process
+ * wrapper records the exit code after this command returns.
  */
-export const AGENT_COMMAND = `deadline=$(($(date +%s) + 180)); while grep -qs " $PWD fuse" /proc/mounts && [ "$(date +%s)" -lt "$deadline" ]; do sleep 0.5; done; cd "$PWD" && node build-agent.cjs job.json`;
+export const AGENT_COMMAND = [
+	"s=$(date +%s)",
+	`if grep -qs " $PWD fuse" /proc/mounts; then ${preludeLog("info", "Waiting for the build environment files to finish loading...")}`,
+	`while grep -qs " $PWD fuse" /proc/mounts && [ $(($(date +%s) - s)) -lt 180 ]; do sleep 0.5; done`,
+	`if grep -qs " $PWD fuse" /proc/mounts; then ${preludeLog("warning", "Build environment files are still loading after 180s; continuing, the build may be slower")}; else printf '{"type":"log","level":"info","message":"Build environment files loaded in %ss"}\\n' $(($(date +%s) - s)); fi`,
+	"fi",
+	'cd "$PWD" && node build-agent.cjs job.json',
+].join("; ");
 
 /** How long one control step rides out a sandbox provider outage. */
 const TRANSIENT_RETRY_MS = 180_000;
@@ -289,6 +300,12 @@ export async function executeBuild(
 	active.set(deploymentId, { abort, finished });
 	let built = false;
 	try {
+		const preparing = Date.now();
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.INFO,
+			"Preparing build environment...",
+		);
 		// Branch ownership is held by the caller. Stop any abandoned prior attempt
 		// before touching its workspace, even when the previous cleanup failed.
 		await cleanup();
@@ -296,10 +313,28 @@ export async function executeBuild(
 			deployment.clearCache ||
 			(await redisClient.get(cacheKey)) !== fingerprint
 		) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				deployment.clearCache
+					? "Clearing this branch's build cache; creating a fresh build environment..."
+					: "No build cache for this branch yet; creating a fresh build environment...",
+			);
 			await retryTransient(() => call("destroy"), signal);
 			await redisClient.del(cacheKey);
+		} else {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				"Resuming this branch's cached build environment...",
+			);
 		}
 		await retryTransient(() => call("launch", { launch }, 240_000), signal);
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.INFO,
+			`Build environment started in ${Math.round((Date.now() - preparing) / 1000)}s`,
+		);
 		await redisClient.set(cacheKey, fingerprint);
 		const agent = await readFile(
 			new URL("../../agent/build-agent.cjs", import.meta.url),
