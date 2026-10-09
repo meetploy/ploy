@@ -277,10 +277,10 @@ export default {
 				} catch (error) {
 					const formattedError = formatError(error);
 					// eslint-disable-next-line no-console
-					console.error(
-						"[tail] Failed to send logs to internal API",
-						formattedError,
-					);
+					console.error("[tail] Failed to send logs to internal API", {
+						request_id: getHeader(requestHeaders, "X-Request-Id"),
+						error: formattedError,
+					});
 				}
 			}
 
@@ -344,10 +344,10 @@ export default {
 				} catch (error) {
 					const formattedError = formatError(error);
 					// eslint-disable-next-line no-console
-					console.error(
-						"[tail] Failed to send request log to internal API",
-						formattedError,
-					);
+					console.error("[tail] Failed to send request log to internal API", {
+						request_id: getHeader(requestHeaders, "X-Request-Id"),
+						error: formattedError,
+					});
 				}
 			}
 		}

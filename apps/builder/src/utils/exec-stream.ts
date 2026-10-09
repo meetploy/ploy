@@ -93,6 +93,7 @@ const inheritedEnvironmentKeys = [
 	"ASDF_DATA_DIR",
 	"COREPACK_HOME",
 	"PNPM_HOME",
+	"npm_config_store_dir",
 ] as const;
 
 export function getChildEnvironment(

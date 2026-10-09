@@ -1,3 +1,5 @@
+import { REQUEST_ID_HEADER } from "@meetploy/shared";
+
 export interface DatabaseBinding {
 	bindingName: string;
 	databaseId: string;
@@ -134,7 +136,7 @@ export async function resolveDeployment(
 	},
 	pin?: string,
 	trustedScope?: { projectId: string; deploymentId: string },
-	correlationHeaders?: Headers,
+	requestId?: string,
 ): Promise<ResolvedDeployment | null> {
 	// Send the full hostname to support both platform domains and custom domains.
 	// Trusted asynchronous deliveries resolve directly from their persisted
@@ -147,9 +149,7 @@ export async function resolveDeployment(
 	try {
 		resolveResponse = await ployInternalService.fetch(internalUrl, {
 			signal: AbortSignal.timeout(RESOLVE_DEPLOYMENT_TIMEOUT_MS),
-			headers: correlationHeaders
-				? { "X-Request-Id": correlationHeaders.get("X-Request-Id") ?? "" }
-				: undefined,
+			headers: requestId ? { [REQUEST_ID_HEADER]: requestId } : undefined,
 		});
 	} catch (error) {
 		throw createResolveDeploymentError(

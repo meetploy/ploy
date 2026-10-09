@@ -3,7 +3,10 @@ import { gunzipSync } from "node:zlib";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_LOG_FIELD_CHARS } from "@meetploy/shared";
+import {
+	DB_RUNTIME_CODE_PRODUCTION,
+	MAX_LOG_FIELD_CHARS,
+} from "@meetploy/shared";
 
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
 import * as serveModule from "./serve.js";
@@ -405,6 +408,13 @@ function instantiateWrapper(
 		Headers,
 		URL,
 		crypto,
+		initializeDB: runInNewContext(
+			DB_RUNTIME_CODE_PRODUCTION.replace(
+				"export function initializeDB",
+				"function initializeDB",
+			) + "\ninitializeDB",
+			{ AbortSignal, Error },
+		),
 		initializeQueue: (
 			_service: unknown,
 			_endpoint: string,
@@ -1297,5 +1307,50 @@ describe("managed service correlation", () => {
 		const headers = new Headers(fetchMock.mock.calls[0][1].headers);
 		expect(headers.get("X-Request-Id")).toBe("canonical");
 		expect(headers.get("X-Ploy-Attempt-Id")).toBe("private-attempt");
+	});
+});
+
+describe("generated wrapper request correlation", () => {
+	it("closes over DB correlation even when customer code changes its headers and catches the failure", async () => {
+		const requestId = "2e8f321b-a51f-409d-a7f4-9f39c43bfc92";
+		const dbFetch = vi.fn(async (_url: string, init: RequestInit) => {
+			expect(new Headers(init.headers).get("X-Request-Id")).toBe(requestId);
+			expect(new Headers(init.headers).get("X-Trace-Id")).toBe("client-trace");
+			throw new Error("database connection reset");
+		});
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				databaseBindings: [{ bindingName: "DB", databaseId: "db" }],
+			}),
+			{
+				userWorkerModule: {
+					fetch: async (request, environment) => {
+						request.headers.set("X-Request-Id", "customer-forged");
+						const env = environment as {
+							DB: {
+								prepare: (query: string) => { run: () => Promise<unknown> };
+							};
+						};
+						expect(environment).not.toHaveProperty("__ployDb");
+						try {
+							await env.DB.prepare("SELECT 1").run();
+						} catch {
+							return new Response("recovered");
+						}
+						throw new Error("expected fixture DB failure");
+					},
+				},
+			},
+		);
+		const response = await wrapper.fetch(
+			new Request("https://example.test", {
+				headers: { "X-Request-Id": requestId, "X-Trace-Id": "client-trace" },
+			}),
+			{ vars: {}, __ployDb: { fetch: dbFetch } },
+			{},
+		);
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("recovered");
+		expect(dbFetch).toHaveBeenCalledTimes(1);
 	});
 });

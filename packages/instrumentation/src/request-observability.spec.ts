@@ -47,3 +47,15 @@ describe("createRequestObservabilityMiddleware", () => {
 		);
 	});
 });
+
+it("correlates failed internal requests without replacing the incoming trace", async () => {
+	const id = "78213a57-9312-483c-bb62-52432fb9cc9b";
+	const response = await createApp(60_000, 500).request("/", {
+		headers: { "X-Request-Id": id, "X-Trace-Id": "client-trace" },
+	});
+	expect(response.headers.get("X-Request-Id")).toBe(id);
+	expect(logger.warn).toHaveBeenCalledWith(
+		"Slow or failed application request",
+		expect.objectContaining({ request_id: id, status: 500 }),
+	);
+});

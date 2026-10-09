@@ -43,6 +43,7 @@ describe("buildUpstreamHeaders", () => {
 			cookie: "session=1",
 			"cf-connecting-ip": "203.0.113.1",
 			"x-forwarded-for": "203.0.113.1",
+			"x-ploy-attempt-id": "private-attempt",
 			// Forwarding this would let upstream pick an encoding the HTTP client
 			// decodes for us, leaving a stale content-encoding on the streamed
 			// response for the worker to decode a second time.
@@ -58,6 +59,7 @@ describe("buildUpstreamHeaders", () => {
 			"cookie",
 			"cf-connecting-ip",
 			"x-forwarded-for",
+			"x-ploy-attempt-id",
 			"accept-encoding",
 		]) {
 			expect(headers.has(name)).toBe(false);
@@ -75,5 +77,19 @@ describe("buildUpstreamHeaders", () => {
 				"gw-key",
 			).get("content-type"),
 		).toBe("text/event-stream");
+	});
+	test("drops headers nominated by Connection while retaining SDK headers", () => {
+		const headers = buildUpstreamHeaders(
+			new Headers({
+				connection: "x-private, X-Trace",
+				"x-private": "private",
+				"x-trace": "trace",
+				"ai-language-model-id": "arbitrary/model",
+			}),
+			"key",
+		);
+		expect(headers.has("x-private")).toBe(false);
+		expect(headers.has("x-trace")).toBe(false);
+		expect(headers.get("ai-language-model-id")).toBe("arbitrary/model");
 	});
 });

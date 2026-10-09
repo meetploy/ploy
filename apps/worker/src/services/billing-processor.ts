@@ -17,6 +17,12 @@ import type {
 
 type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+// Hold one lock from selection through the billed marker and credit update.
+// The outer Redis job lock can expire; this lock follows transaction lifetime.
+async function lockBillingBatch(tx: DbTransaction): Promise<void> {
+	await tx.execute(sql`select pg_advisory_xact_lock(1819242087)`);
+}
+
 /**
  * Deduct credits in a single statement so concurrent billing runs cannot lose
  * an update.
@@ -60,6 +66,7 @@ export async function processLogBillingBatch(
 	batchSize: number,
 ): Promise<LogBillingStats> {
 	return await db.transaction(async (tx) => {
+		await lockBillingBatch(tx);
 		const now = new Date();
 		const costByOrganization = new Map<string, Decimal>();
 
@@ -180,6 +187,7 @@ export async function processInternalUsageBilling(
 	batchSize: number,
 ): Promise<InternalUsageStats> {
 	return await db.transaction(async (tx) => {
+		await lockBillingBatch(tx);
 		const now = new Date();
 		let totalCost = new Decimal(0);
 
@@ -224,6 +232,7 @@ export async function processDBUsageBilling(
 	batchSize: number,
 ): Promise<DBUsageStats> {
 	return await db.transaction(async (tx) => {
+		await lockBillingBatch(tx);
 		const now = new Date();
 		let totalCost = new Decimal(0);
 

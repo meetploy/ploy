@@ -10,6 +10,10 @@ import { logger } from "@meetploy/logger";
 import { startDiagnostics, stopDiagnostics } from "./diagnostics.js";
 import { executeJob, JOBS } from "./jobs/registry.js";
 import {
+	startAIUsageQueueProcessor,
+	stopAIUsageQueueProcessor,
+} from "./processors/ai-usage-queue-processor.js";
+import {
 	startDbUsageLogQueueProcessor,
 	stopDbUsageLogQueueProcessor,
 } from "./processors/db-usage-log-queue-processor.js";
@@ -204,6 +208,7 @@ export async function startWorker(): Promise<void> {
 			error instanceof Error ? error : new Error(String(error)),
 		);
 	}
+	startAIUsageQueueProcessor();
 
 	const jobPromises = JOBS.map((job) => runJobLoop(job));
 
@@ -246,6 +251,7 @@ export async function stopWorker(): Promise<void> {
 		await stopRequestLogQueueProcessor();
 		await stopDbUsageLogQueueProcessor();
 		await stopDiagnostics();
+		await stopAIUsageQueueProcessor();
 	} catch (error) {
 		logger.error(
 			"Error stopping log stream processors",

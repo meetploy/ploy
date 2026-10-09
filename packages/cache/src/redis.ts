@@ -52,6 +52,16 @@ streamsRedisClient.on("error", (err) => {
 	);
 });
 
+export const aiUsageRedisClient = new Redis({
+	...streamsRedisClient.options,
+	enableOfflineQueue: false,
+	maxRetriesPerRequest: 1,
+	commandTimeout: 2000,
+});
+aiUsageRedisClient.on("error", () => {
+	logger.error("AI usage Redis connection failed");
+});
+
 export const BUILD_LOG_STREAM = "build_log_stream";
 export const BUILD_LOG_CONSUMER_GROUP = "log_processors";
 export const BUILD_LOG_CONSUMER_NAME =
@@ -1865,6 +1875,7 @@ export async function consumeFromQueue(
 }
 
 export function closeRedisClient(): void {
+	aiUsageRedisClient.disconnect();
 	try {
 		redisClient.disconnect();
 		streamsRedisClient.disconnect();

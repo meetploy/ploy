@@ -26,6 +26,33 @@ vi.mock("@meetploy/db", () => ({
 afterAll(() => vi.unstubAllEnvs());
 
 describe("hosted sandbox launch environment", () => {
+	test("overrides stock build tools after shell startup without publishing credentials", async () => {
+		const prep = await buildContainerEnv(
+			{
+				organizationId: "org",
+				projectId: "project",
+				externalId: "ploy-build:project:branch",
+				bindingName: "__ploy_build",
+			},
+			{ envVars: { DATABASE_URL: "synthetic-secret" } },
+			null,
+		);
+		expect(prep.env).toEqual({});
+		expect(prep.privateEnv).toMatchObject({
+			HOME: "/home/user",
+			ASDF_DATA_DIR: "/home/user/.asdf",
+			PATH: "/home/user/.asdf/bin:/home/user/.asdf/shims:/usr/local/bin:/usr/bin:/bin",
+			npm_config_store_dir: "/home/user/.local/share/pnpm/store",
+		});
+		expect(prep.privateEnv).toMatchObject({ DATABASE_URL: "synthetic-secret" });
+		expect(prep.privateEnvOverrides).toEqual([
+			"HOME",
+			"ASDF_DATA_DIR",
+			"PATH",
+			"npm_config_store_dir",
+		]);
+		expect(prep.secretEnv).toEqual({});
+	});
 	test("keeps customer credentials out of the provider launch configuration", async () => {
 		const scope = {
 			organizationId: "org",

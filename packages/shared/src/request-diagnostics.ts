@@ -1,4 +1,3 @@
-export const REQUEST_ID_HEADER = "X-Request-Id";
 export const DIAGNOSTIC_VERSION = 1;
 export const diagnosticKinds = [
 	"scope",
@@ -111,7 +110,7 @@ export interface RequestAttribution {
 export function isRequestId(value: unknown): value is string {
 	return (
 		typeof value === "string" &&
-		/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+		/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
 			value,
 		)
 	);

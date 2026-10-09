@@ -20,6 +20,13 @@ import {
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 } from "@meetploy/shared";
+import {
+	REQUEST_ID_HEADER,
+	withRequestId,
+	withRequestAttribution,
+	trustedResponseAttribution,
+	type ResponseAttribution,
+} from "@meetploy/shared";
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
 
@@ -1773,7 +1780,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.databaseBindings) {
 			initializations.push(
-				`const __PLOY_DB_${String(b.bindingName)} = initializeDB(withDiagnosticContext(platformEnv.__ployDb, request), ${JSON.stringify(`http://db/runtime/${encodeURIComponent(config.organizationId)}/${encodeURIComponent(b.databaseId)}`)});`,
+				`const __PLOY_DB_${String(b.bindingName)} = initializeDB(withDiagnosticContext(platformEnv.__ployDb, request), ${JSON.stringify(`http://db/runtime/${encodeURIComponent(config.organizationId)}/${encodeURIComponent(b.databaseId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_DB_${b.bindingName};`,
@@ -1877,7 +1884,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			'import { initializeAuth } from "./__ploy_runtime/auth-runtime.js";',
 		);
 		initializations.push(
-			`const __PLOY_AUTH = initializeAuth(withDiagnosticContext(platformEnv.__ployInternalAuth, request), ${JSON.stringify(`http://internal/runtime/${encodeURIComponent(config.projectId)}/${encodeURIComponent(config.deploymentId)}/auth/`)});`,
+			`const __PLOY_AUTH = initializeAuth(withDiagnosticContext(platformEnv.__ployInternalAuth, request), ${JSON.stringify(`http://internal/runtime/${encodeURIComponent(config.projectId)}/${encodeURIComponent(config.deploymentId)}/auth/`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
 		);
 		envInjections.push("userEnv.PLOY_AUTH = __PLOY_AUTH;");
 	}
@@ -2256,8 +2263,15 @@ export default {
 
 // noinspection JSUnusedGlobalSymbols
 export default {
-	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
-		const requestId = event.headers.get("X-Request-Id") ?? "";
+	async fetch(request: Request, env: Env, _ctx: unknown): Promise<Response> {
+		const event = withRequestId(request);
+		const requestId = event.headers.get(REQUEST_ID_HEADER)!;
+		const observation: ResponseAttribution = {
+			response_source: "platform",
+			failure_domain: "none",
+			error_code: "none",
+			attribution: "unknown",
+		};
 		const attemptStarted = performance.now();
 		const attemptId = crypto.randomUUID();
 		let responseAttemptId: string = attemptId;
@@ -2420,7 +2434,7 @@ export default {
 							resolverService,
 							pin,
 							trustedScope,
-							event.headers,
+							requestId,
 						);
 						const isNegative = resolved === null;
 						// Never retain a negative result for a user-supplied pin: a stream
@@ -2459,6 +2473,7 @@ export default {
 						hostname: host,
 						error: formattedError,
 					});
+					Object.assign(observation, platformDependencyFailure);
 					emit("platform_failure", "unavailable", resolveFailure);
 					return createServiceUnavailableResponse(
 						createServiceUnavailableError("internal", error),
@@ -2573,6 +2588,7 @@ export default {
 							undefined,
 							"auth",
 						);
+						Object.assign(observation, platformDependencyFailure);
 						emit("platform_failure", "unavailable", cause);
 						return createServiceUnavailableResponse(
 							createServiceUnavailableError("internal", error),
@@ -2581,6 +2597,7 @@ export default {
 					}
 
 					if (response.status >= 500) {
+						Object.assign(observation, platformDependencyFailure);
 						const cause = emit(
 							"dependency_failure",
 							"unavailable",
@@ -2641,6 +2658,7 @@ export default {
 							headers: event.headers,
 							body: event.body,
 						});
+						Object.assign(observation, trustedResponseAttribution(forwarded));
 						const source = forwarded.headers.get("X-Ploy-Response-Source");
 						responseSource =
 							source === "application" || source === "platform"
@@ -2656,6 +2674,7 @@ export default {
 							undefined,
 							"handler",
 						);
+						Object.assign(observation, platformDependencyFailure);
 						emit("platform_failure", "unavailable", cause);
 						return createServiceUnavailableResponse(
 							createServiceUnavailableError("primary handler", error),
@@ -3098,6 +3117,12 @@ export default {
 
 				phase = "invoke";
 				responseSource = "application";
+				Object.assign(observation, {
+					response_source: "application",
+					failure_domain: "unknown",
+					error_code: "application_response",
+					attribution: "unknown",
+				});
 				const defaultEntrypoint = worker.getEntrypoint();
 				try {
 					const headers = new Headers(event.headers);
@@ -3140,7 +3165,38 @@ export default {
 
 			return compressResponse(event, observedResponse);
 		};
-		const response = await handleRequest();
+		let response: Response;
+		try {
+			response = await handleRequest();
+		} catch (error) {
+			// eslint-disable-next-line no-console
+			console.error("[handler] Request failed", {
+				request_id: requestId,
+				response_source: responseSource,
+				failure_domain: "unknown",
+				error_code:
+					observation.response_source === "application"
+						? "worker_invocation_failed"
+						: "platform_request_failed",
+				attribution: "unknown",
+			});
+			throw error;
+		}
+		observation.response_source = responseSource;
+		if (
+			response.status < 500 &&
+			observation.failure_domain !== "application_input"
+		) {
+			observation.failure_domain = "none";
+			observation.error_code = "none";
+		} else if (
+			response.status >= 500 &&
+			observation.failure_domain === "none"
+		) {
+			observation.failure_domain = "unknown";
+			observation.error_code = "unknown";
+		}
+		response = withRequestAttribution(response, requestId, observation);
 		if (response.headers.has("X-Ploy-Attempt-Id")) {
 			return response;
 		}
@@ -3150,4 +3206,11 @@ export default {
 		early.headers.set("X-Request-Id", requestId);
 		return early;
 	},
+};
+
+const platformDependencyFailure: ResponseAttribution = {
+	response_source: "platform",
+	failure_domain: "platform_dependency",
+	error_code: "dependency_unavailable",
+	attribution: "confirmed",
 };

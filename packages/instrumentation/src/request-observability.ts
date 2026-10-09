@@ -3,6 +3,7 @@ import { createMiddleware } from "hono/factory";
 
 import { pool, withQueryTags } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { requestId, REQUEST_ID_HEADER } from "@meetploy/shared";
 
 import { getRouteTemplate } from "./http-route.js";
 
@@ -27,6 +28,8 @@ export function createRequestObservabilityMiddleware(
 
 	return createMiddleware(async (c, next) => {
 		const startedAt = performance.now();
+		const correlationId = requestId(c.req.header(REQUEST_ID_HEADER));
+		c.set("requestId", correlationId);
 		const method = c.req.method;
 		const route = getRouteTemplate(c);
 		const span = trace.getActiveSpan();
@@ -62,10 +65,12 @@ export function createRequestObservabilityMiddleware(
 				...getPoolAttributes("end"),
 				"http.server.application_duration_ms": durationMs,
 			});
+			c.header(REQUEST_ID_HEADER, correlationId);
 			c.header("Server-Timing", `app;dur=${durationMs.toFixed(1)}`);
 
 			if (durationMs >= slowRequestThresholdMs || status >= 500) {
 				logger.warn("Slow or failed application request", {
+					request_id: correlationId,
 					method,
 					route: route ?? "unmatched",
 					status,

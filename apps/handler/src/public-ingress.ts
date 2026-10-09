@@ -1,3 +1,5 @@
+import { withRequestId } from "@meetploy/shared";
+
 interface Env {
 	core: Fetcher;
 }
@@ -14,11 +16,8 @@ export default {
 				headers.delete(name);
 			}
 		}
-		const response = await env.core.fetch(new Request(request, { headers }));
-		const result = new Response(response.body, response);
-		if (!result.headers.has("X-Ploy-Response-Source")) {
-			result.headers.set("X-Ploy-Response-Source", "platform");
-		}
-		return result;
+		return await env.core.fetch(
+			withRequestId(new Request(request, { headers })),
+		);
 	},
 };

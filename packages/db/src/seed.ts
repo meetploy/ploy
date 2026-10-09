@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { redisClient, streamsRedisClient } from "@meetploy/cache";
+import { closeRedisClient } from "@meetploy/cache";
 
 import {
 	closeDatabase,
@@ -117,11 +117,9 @@ async function seed() {
 		.set({ repositoryId: "test-repo-id" })
 		.where(eq(tables.project.id, "test-project-id"));
 
-	// Cleanup all connections. Both redis clients must be quit or their open
-	// sockets keep the process alive and `pnpm seed` never exits (hanging CI).
+	// Open Redis sockets keep the seed process alive after database cleanup.
 	await closeDatabase();
-
-	await Promise.all([redisClient.quit(), streamsRedisClient.quit()]);
+	closeRedisClient();
 }
 
 void seed();

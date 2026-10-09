@@ -75,7 +75,10 @@ app.onError((error, c) => {
 		const status = error.status;
 
 		if (status >= 500) {
-			logger.error("HTTPException", error);
+			logger.error("HTTPException", {
+				request_id: c.get("requestId"),
+				err: error,
+			});
 		}
 
 		return c.json(
@@ -89,10 +92,10 @@ app.onError((error, c) => {
 		);
 	}
 
-	logger.error(
-		"Unhandled error",
-		error instanceof Error ? error : new Error(String(error)),
-	);
+	logger.error("Unhandled error", {
+		request_id: c.get("requestId"),
+		err: error instanceof Error ? error : new Error(String(error)),
+	});
 	return c.json(
 		{
 			error: true,
