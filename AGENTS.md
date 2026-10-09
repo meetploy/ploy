@@ -217,9 +217,12 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Schema is defined in `packages/db/src/schema.ts`
 - For schema changes: edit `packages/db/src/schema.ts`, then generate migration artifacts with `pnpm migrations --name <name>`, naming the migration after the change in snake_case (`project_description`, `drop_deployment_note`) — never keep Drizzle's random default name. `pnpm run setup` pushes the schema to the local databases and reseeds them — it does **not** generate migrations, so run both.
 - Always refresh local database state with `pnpm run setup` after table/column changes
-- Commit the generated SQL as-is. Never add `IF NOT EXISTS`/`IF EXISTS` guards or other defensive SQL for hypothetical reruns. Edit only the generated `migration.sql`, and only when the generated statement cannot run or would lock a large table (a `USING` cast, a backfill before `NOT NULL`, a non-blocking index build). Never manually edit a migration's `snapshot.json` — if the SQL is wrong because the schema is wrong, fix `schema.ts` and regenerate.
+- Commit the generated SQL as-is by default. Do not add guards for hypothetical reruns. For a large-table index pre-created concurrently under its final name, use `CREATE INDEX IF NOT EXISTS` in the generated migration; see the `migrations` skill.
+- The operational exception is avoiding locks on huge tables, especially when creating indexes. Treat all history tables as large when reviewing locking behavior.
+- If that requires adaptation, edit only the generated `migration.sql`.
+- Never manually edit a migration's `snapshot.json` — if the SQL is wrong because the schema is wrong, fix `schema.ts` and regenerate.
 - **Migration conflicts**: **NEVER resolve merge conflicts in migration files manually. NEVER manually edit snapshots.** Each migration is its own folder, so git rarely reports a conflict; after merging main, run `pnpm migrations:check`. If it fails, delete your branch's migration folder and regenerate with `pnpm migrations --name <same name>`. Never rename or delete a merged migration folder — the folder name is the migrator's tracking key. See the `migrations` skill for the full procedure.
-- Never write migrations manually. Edit a generated migration only for the cases above (SQL that cannot run, or a lock on a large table) or when specifically asked.
+- Do not write a migration by hand from scratch. Generate it first with `pnpm migrations --name <name>`.
 
 ### Code Standards
 

@@ -5,3 +5,7 @@
 // still building.
 export const DEPLOYMENT_TIMEOUT_MINUTES =
 	process.env.NODE_ENV === "production" ? 60 : 2;
+
+export function deploymentDeadline(startedAt: Date): number {
+	return startedAt.getTime() + DEPLOYMENT_TIMEOUT_MINUTES * 60_000;
+}

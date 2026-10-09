@@ -717,3 +717,71 @@ Once Ploy is running:
 - **Community**: Join our Discord or discussions
 
 Happy self-hosting! ✨
+
+## Sandboxed builds
+
+Operators can run deployment builds in isolated sandboxes while keeping deployment
+orchestration, database migrations, and artifact uploads in the builder. Customers
+continue using the same deployments and build logs.
+
+Set these variables on the builder:
+
+```bash
+BUILD_EXECUTOR=sandbox
+SANDBOX_URL=http://sandbox:80
+SANDBOX_AUTH_TOKEN=replace-with-your-control-plane-token
+# Optional rollout: comma-separated organization IDs; empty enables all.
+BUILD_EXECUTOR_ORGANIZATIONS=
+```
+
+The sandbox service selects Docker or Boat through `SANDBOX_PROVIDER`. A failed
+sandbox build never falls back to executing customer code inside the builder.
+Sandbox builds require a GitHub App installation that can issue repository-scoped,
+read-only clone credentials.
+
+For Docker, use `BUILD_SANDBOX_IMAGE` to select a pinned build runtime image. The
+published image is `ghcr.io/meetploy/ploy-build-runtime`. For local development,
+build it with `pnpm sandbox:build-image` and set
+`BUILD_SANDBOX_IMAGE=ploy-build-runtime`. The sandbox service must have
+`SANDBOX_NETWORK_ISOLATION=true`. Build sandboxes use a separate network and egress
+proxy, without the private-service exceptions of regular customer sandboxes.
+
+For Boat, create the build template from the repository root after building the
+sandbox service:
+
+```bash
+pnpm turbo run build --filter=sandbox
+pnpm --filter sandbox boat:template ploy-build
+```
+
+Set `BUILD_SANDBOX_TEMPLATE=ploy-build` and the printed
+`BUILD_SANDBOX_TEMPLATE_SNAPSHOT_ID` on the builder. Set
+`BUILD_SANDBOX_MACHINE_TYPE` when an explicit machine size is needed. The template
+contains the build toolchain, without Ploy AI credentials or bindings. Regular
+customer sandboxes retain their existing AI functionality.
+
+Each project and branch reuses its own sandbox. Different branches compile in
+parallel within the builder's concurrency limit; shared project updates and
+migrations remain serialized. Sandboxes stop after each attempt. Clearing a
+build's cache destroys that branch's sandbox before rebuilding.
+
+Stopped sandboxes expire according to `SANDBOX_RETENTION_DAYS` on the sandbox
+service (30 days by default; zero disables inactivity expiry). Deleted projects
+also have their sandboxes removed. Deleting a Git branch does not cancel builds
+or immediately remove its cache. Branch caches use automatic provider snapshots,
+not named templates. Keep the active platform templates; remove superseded
+snapshots only after no deployment configuration references them.
+
+| Builder variable           | Default      | Purpose                            |
+| -------------------------- | ------------ | ---------------------------------- |
+| `BUILD_EXECUTOR`           | `local`      | Select local or sandbox execution. |
+| `BUILD_SANDBOX_MEMORY_MB`  | `8192`       | Docker memory limit.               |
+| `BUILD_SANDBOX_CPUS`       | `2`          | Docker CPU limit.                  |
+| `BUILD_SANDBOX_PIDS`       | `512`        | Docker process limit.              |
+| `BUILD_ARTIFACT_MAX_BYTES` | `2147483648` | Maximum extracted artifact bytes.  |
+| `BUILD_ARTIFACT_MAX_FILES` | `100000`     | Maximum artifact entries.          |
+
+The builder sends project environment variables to the build job, never its own
+platform credentials. Platform-created job and credential files are removed
+before archival. Customer build commands can still write their own environment
+values into generated output or caches.

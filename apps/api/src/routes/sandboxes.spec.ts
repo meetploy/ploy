@@ -4,18 +4,25 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ServerTypes } from "@/vars.js";
 
-const { findMemberships, findMembership, findProject, postToSandbox } =
-	vi.hoisted(() => ({
-		findMemberships: vi.fn(),
-		findMembership: vi.fn(),
-		findProject: vi.fn(),
-		postToSandbox: vi.fn(),
-	}));
+const {
+	findMemberships,
+	findMembership,
+	findProject,
+	postToSandbox,
+	findSandboxes,
+} = vi.hoisted(() => ({
+	findMemberships: vi.fn(),
+	findMembership: vi.fn(),
+	findProject: vi.fn(),
+	findSandboxes: vi.fn(),
+	postToSandbox: vi.fn(),
+}));
 
 vi.mock("@meetploy/db", () => ({
 	db: {
 		query: {
 			project: { findFirst: findProject },
+			sandbox: { findMany: findSandboxes },
 			userOrganization: {
 				findMany: findMemberships,
 				findFirst: findMembership,
@@ -113,5 +120,43 @@ describe("sandbox management routes", () => {
 		expect((await post("secrets", { vars: { A: "1" } })).status).toBe(403);
 		asRole("admin");
 		expect((await post("secrets", { vars: { A: "1" } })).status).toBe(200);
+	});
+	it.each(["launch", "resume", "stop", "destroy", "secrets"])(
+		"refuses %s of internal build sandboxes even for owners",
+		async (action) => {
+			asRole("owner");
+			const res = await app.request(
+				`/projects/proj-1/sandboxes/${encodeURIComponent("ploy-build:proj-1:hash")}/${action}`,
+				{
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(
+						action === "destroy"
+							? { confirm: "DELETE" }
+							: action === "secrets"
+								? { vars: {} }
+								: {},
+					),
+				},
+			);
+			expect(res.status).toBe(404);
+			expect(postToSandbox).not.toHaveBeenCalled();
+		},
+	);
+	it("omits internal build sandboxes from customer listings", async () => {
+		asRole("owner");
+		const common = {
+			status: "running",
+			image: "image",
+			createdAt: new Date(),
+			lastActiveAt: new Date(),
+		};
+		findSandboxes.mockResolvedValue([
+			{ ...common, id: "build", externalId: "ploy-build:proj-1:hash" },
+			{ ...common, id: "customer", externalId: "customer-box" },
+		]);
+		const res = await app.request("/projects/proj-1/sandboxes");
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ sandboxes: [{ id: "customer" }] });
 	});
 });

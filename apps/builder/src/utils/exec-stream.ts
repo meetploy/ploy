@@ -1,12 +1,16 @@
 import { spawn } from "child_process";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
-import { getIsShuttingDown } from "@/worker.js";
 
-import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 import type { ChildProcess } from "child_process";
+
+let getIsShuttingDown = () => false;
+export function setShutdownProbe(probe: () => boolean): void {
+	getIsShuttingDown = probe;
+}
 
 // Git outputs many informational messages to stderr that are not actual errors
 // These patterns match git stderr messages that should be logged as INFO
@@ -63,6 +67,12 @@ const stderrWarningPatterns = [
 ];
 
 const inheritedEnvironmentKeys = [
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"NO_PROXY",
+	"no_proxy",
 	"PATH",
 	"HOME",
 	"USER",
@@ -85,7 +95,9 @@ const inheritedEnvironmentKeys = [
 	"PNPM_HOME",
 ] as const;
 
-function getChildEnvironment(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function getChildEnvironment(
+	env?: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
 	const inheritedEnvironment = Object.fromEntries(
 		inheritedEnvironmentKeys.flatMap((key) => {
 			const value = process.env[key];

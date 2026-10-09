@@ -3,8 +3,8 @@ import { dirname, join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
-import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 function hasPackageDependency(
 	packageJsonContent: string,

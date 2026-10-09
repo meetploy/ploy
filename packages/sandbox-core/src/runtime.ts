@@ -1,3 +1,4 @@
+import type { SandboxLaunchOptions } from "@meetploy/shared";
 /**
  * Provider abstraction for the sandbox runtime. SandboxManager owns all the
  * provider-agnostic orchestration (persistence, scoping, sessions, idle-suspend,
@@ -47,7 +48,15 @@ export interface RuntimeExecStream {
 }
 
 /** Everything a runtime needs to provision (or resume) a running instance. */
-export interface RuntimeLaunchSpec {
+export interface RuntimeLaunchSpec
+	extends Pick<
+		SandboxLaunchOptions,
+		| "template"
+		| "templateSnapshotId"
+		| "machineType"
+		| "ttlSeconds"
+		| "resources"
+	> {
 	/** Stable ploy sandbox record id (Docker derives container/volume names). */
 	id: string;
 	/** Owning project id, for provider labels/scoping. */
@@ -128,6 +137,12 @@ export interface SandboxRuntime {
 	 * caller should fall back to reading it with a command.
 	 */
 	readFile?: (handle: string, path: string) => Promise<string | undefined>;
+	download?: (
+		handle: string,
+		path: string,
+		signal?: AbortSignal,
+		maxBytes?: number,
+	) => Promise<ReadableStream<Uint8Array>>;
 	/** Write a file inside the instance. */
 	writeFile: (handle: string, path: string, content: string) => Promise<void>;
 	/** Stop (suspend) an instance; its filesystem survives for a later launch. */

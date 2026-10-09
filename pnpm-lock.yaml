@@ -304,6 +304,13 @@ importers:
       zod:
         specifier: 4.3.5
         version: 4.3.5
+    devDependencies:
+      '@meetploy/sandbox-core':
+        specifier: workspace:*
+        version: link:../../packages/sandbox-core
+      esbuild:
+        specifier: ^0.25.0
+        version: 0.25.10
 
   apps/db:
     dependencies:
@@ -1701,6 +1708,9 @@ importers:
       '@meetploy/logger':
         specifier: workspace:*
         version: link:../logger
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@octokit/auth-app':
         specifier: 8.1.1
         version: 8.1.1

@@ -1,7 +1,7 @@
 import { join, relative } from "path";
 
-import { ProjectKind } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { ProjectKind } from "@meetploy/shared/build-enums";
 import {
 	type PloyConfig,
 	type PloyAssetsConfig,
@@ -20,7 +20,7 @@ import {
 	resolveAgentSDKBindings,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
-} from "@meetploy/tools";
+} from "@meetploy/tools/build";
 
 export type { PloyConfig, PloyAssetsConfig, PloyConfigKind };
 export {

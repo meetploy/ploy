@@ -1,16 +1,23 @@
 import { afterAll, describe, expect, test, vi } from "vitest";
 
-import { buildContainerEnv } from "./manager.js";
+import { buildContainerEnv, refreshAiTokens } from "./manager.js";
 
-vi.hoisted(() => {
+const { findProjects, findSandboxes } = vi.hoisted(() => {
 	vi.stubEnv("SANDBOX_PROVIDER", "boat");
 	vi.stubEnv("BOAT_API_KEY", "synthetic-test-key");
 	vi.stubEnv("SANDBOX_AI_URL", "");
+	return {
+		findProjects: vi.fn(() => Promise.resolve({ ai: false })),
+		findSandboxes: vi.fn(),
+	};
 });
 
 vi.mock("@meetploy/db", () => ({
 	db: {
-		query: { project: { findFirst: () => Promise.resolve({ ai: false }) } },
+		query: {
+			project: { findFirst: findProjects },
+			sandbox: { findMany: findSandboxes },
+		},
 	},
 	tables: {},
 	SandboxStatus: {},
@@ -47,4 +54,34 @@ describe("hosted sandbox launch environment", () => {
 			PLOY_AI_TOKEN: "synthetic-ai-token",
 		});
 	});
+});
+
+test("build sandboxes ignore even explicitly supplied platform AI credentials", async () => {
+	const prep = await buildContainerEnv(
+		{
+			organizationId: "org",
+			projectId: "project",
+			externalId: "ploy-build:project:branch",
+			bindingName: "__ploy_build",
+		},
+		{ aiUrl: "https://gateway.example.test/ai", aiToken: "synthetic-ai-token" },
+		null,
+	);
+	expect(prep.secretEnv).toEqual({});
+	expect(prep.privateEnv).not.toHaveProperty("OPENAI_BASE_URL");
+	expect(prep.privateEnv).not.toHaveProperty("PLOY_AI_TOKEN");
+});
+
+test("does not mint build credentials during refresh after a control-plane restart", async () => {
+	vi.stubEnv("SANDBOX_AI_URL", "https://gateway.example.test/ai");
+	findProjects.mockClear();
+	findSandboxes.mockResolvedValue([
+		{
+			externalId: "ploy-build:project:branch",
+			projectId: "project",
+			containerId: "build-runtime",
+		},
+	]);
+	expect(await refreshAiTokens()).toBe(0);
+	expect(findProjects).not.toHaveBeenCalled();
 });

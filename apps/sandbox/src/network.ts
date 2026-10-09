@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,26 +57,29 @@ export function isolationEnabled(): boolean {
 /** Per-project internal network name (docker-safe). */
 function networkName(scope: SandboxScope): string {
 	const safe = scope.projectId.replace(/[^a-zA-Z0-9_.-]/g, "-");
-	return `${SANDBOX_NETWORK_PREFIX}-${safe}`;
+	return scope.externalId.startsWith("ploy-build:")
+		? `${SANDBOX_NETWORK_PREFIX}-build-${createHash("sha256").update(scope.externalId).digest("hex").slice(0, 32)}`
+		: `${SANDBOX_NETWORK_PREFIX}-${safe}`;
 }
 
 /** Ensure the singleton egress proxy is running (on the bridge, for internet). */
-export async function ensureEgressProxy(): Promise<void> {
-	const state = await containerState(PROXY_NAME);
+export async function ensureEgressProxy(build = false): Promise<void> {
+	const proxyName = build ? `${PROXY_NAME}-build` : PROXY_NAME;
+	const state = await containerState(proxyName);
 	if (state === "missing") {
 		ensureProxyScript();
 		await runEgressProxy({
-			name: PROXY_NAME,
+			name: proxyName,
 			image: PROXY_IMAGE,
 			network: "bridge",
 			scriptHostPath: PROXY_SCRIPT_PATH,
 			port: PROXY_PORT,
-			allow: process.env.SANDBOX_EGRESS_ALLOW,
-			aiUrl: process.env.SANDBOX_AI_URL,
+			allow: build ? "" : process.env.SANDBOX_EGRESS_ALLOW,
+			aiUrl: build ? "" : process.env.SANDBOX_AI_URL,
 		});
 		logger.info("Started sandbox egress proxy");
 	} else if (state === "exited") {
-		await startContainer(PROXY_NAME);
+		await startContainer(proxyName);
 	}
 }
 
@@ -92,15 +96,17 @@ export interface SandboxNetwork {
 export async function ensureSandboxNetwork(
 	scope: SandboxScope,
 ): Promise<SandboxNetwork> {
-	await ensureEgressProxy();
+	const build = scope.externalId.startsWith("ploy-build:");
+	const proxyName = build ? `${PROXY_NAME}-build` : PROXY_NAME;
+	await ensureEgressProxy(build);
 
 	const network = networkName(scope);
 	await createInternalNetwork(network);
 	// Join the proxy to this project's network (idempotent) so sandboxes on it
 	// can reach the proxy — their only route out.
-	await connectNetwork(network, PROXY_NAME);
+	await connectNetwork(network, proxyName);
 
-	const ip = await getContainerIpOnNetwork(PROXY_NAME, network);
+	const ip = await getContainerIpOnNetwork(proxyName, network);
 	if (!ip) {
 		throw new Error(`Could not determine egress proxy IP on ${network}`);
 	}

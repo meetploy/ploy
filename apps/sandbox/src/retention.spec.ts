@@ -1,23 +1,41 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-const { findSandboxes, findProjects, destroy, listPloySandboxes, boatDestroy } =
-	vi.hoisted(() => ({
-		findSandboxes: vi.fn(),
-		findProjects: vi.fn(),
-		destroy: vi.fn(),
-		listPloySandboxes: vi.fn(),
-		boatDestroy: vi.fn(),
-	}));
+const {
+	findSandboxes,
+	findProjects,
+	destroy,
+	listPloySandboxes,
+	boatDestroy,
+	findLock,
+	acquireLock,
+	releaseLock,
+	stop,
+} = vi.hoisted(() => ({
+	findSandboxes: vi.fn(),
+	findLock: vi.fn(),
+	acquireLock: vi.fn(),
+	releaseLock: vi.fn(),
+	stop: vi.fn(),
+	findProjects: vi.fn(),
+	destroy: vi.fn(),
+	listPloySandboxes: vi.fn(),
+	boatDestroy: vi.fn(),
+}));
 
 vi.mock("@meetploy/db", () => ({
+	acquireLock,
+	releaseLock,
 	db: {
 		query: {
 			sandbox: { findMany: findSandboxes },
+			lock: { findFirst: findLock },
 			project: { findMany: findProjects },
 		},
 	},
 	ProjectStatus: { DELETED: "deleted" },
 	SandboxStatus: {
+		RUNNING: "running",
+		PROVISIONING: "provisioning",
 		SLEEPING: "sleeping",
 		STOPPED: "stopped",
 		DESTROYED: "destroyed",
@@ -38,10 +56,10 @@ vi.mock("./boat-runtime.js", () => {
 
 vi.mock("./manager.js", async () => {
 	const { BoatRuntime } = await import("./boat-runtime.js");
-	return { manager: { destroy }, runtime: new BoatRuntime() };
+	return { manager: { destroy, stop }, runtime: new BoatRuntime() };
 });
 
-const { sweepRetention } = await import("./retention.js");
+const { sweepRetention, sweepAbandonedBuilds } = await import("./retention.js");
 
 const row = (id: string, projectId = "p1") => ({
 	id,
@@ -114,5 +132,52 @@ describe("sweepRetention", () => {
 			"bx_replaced",
 			"bx_untracked",
 		]);
+	});
+});
+
+describe("abandoned build reconciliation", () => {
+	beforeEach(() => {
+		vi.resetAllMocks();
+		findSandboxes.mockResolvedValue([
+			{ ...row("build"), externalId: "ploy-build:p1:hash" },
+		]);
+		findLock.mockResolvedValue(undefined);
+		acquireLock.mockResolvedValue("reconciler-owner");
+		destroy.mockResolvedValue(true);
+	});
+	test("does not touch a branch owned by a live builder", async () => {
+		findLock.mockResolvedValue({ updatedAt: new Date() });
+		await sweepAbandonedBuilds();
+		expect(acquireLock).not.toHaveBeenCalled();
+		expect(stop).not.toHaveBeenCalled();
+	});
+	test("does not stop a branch when another builder wins the lock", async () => {
+		acquireLock.mockResolvedValue(null);
+		await sweepAbandonedBuilds();
+		expect(stop).not.toHaveBeenCalled();
+		expect(destroy).not.toHaveBeenCalled();
+	});
+	test("archives abandoned builds while holding branch ownership", async () => {
+		await sweepAbandonedBuilds();
+		expect(stop).toHaveBeenCalledWith(
+			expect.objectContaining({
+				externalId: "ploy-build:p1:hash",
+				bindingName: "__ploy_build",
+			}),
+		);
+		expect(releaseLock).toHaveBeenCalledWith(
+			"deployment:branch:p1:hash",
+			"reconciler-owner",
+		);
+		expect(destroy).not.toHaveBeenCalled();
+	});
+	test("destroys when archival fails and releases only its own lease", async () => {
+		stop.mockRejectedValue(new Error("archive failed"));
+		expect(await sweepAbandonedBuilds()).toBe(1);
+		expect(destroy).toHaveBeenCalledTimes(1);
+		expect(releaseLock).toHaveBeenCalledWith(
+			"deployment:branch:p1:hash",
+			"reconciler-owner",
+		);
 	});
 });
