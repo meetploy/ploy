@@ -263,22 +263,30 @@ export function isPrivateUrl(url: string): boolean {
  * A synchronous Boat command only responds once it finishes, and a streamed one
  * can go quiet for minutes; undici's default 300s header/body timeouts would
  * abort both well before the 10-minute command cap, which Boat enforces
- * server-side. Command requests therefore wait indefinitely, while every other
- * (control) call gets a 30s deadline.
+ * server-side. Artifact streams also need to outlive control calls. Commands
+ * and artifacts use their caller's deadline; other calls get a 30s deadline.
  */
-const commandDispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+const streamingDispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 const COMMAND_PATH = /\/sandboxes\/[^/]+\/commands(\?|$)/;
+const ARTIFACT_PATH = /\/sandboxes\/[^/]+\/artifacts$/;
 const boatFetch = ((input: string, init?: RequestInit) => {
-	const isCommand =
-		COMMAND_PATH.test(new URL(input).pathname) && init?.method === "POST";
-	const signals = [
-		init?.signal ?? undefined,
-		isCommand ? undefined : AbortSignal.timeout(CONTROL_TIMEOUT_MS),
-	].filter((signal): signal is AbortSignal => signal !== undefined);
+	const path = new URL(input).pathname;
+	const isCommand = COMMAND_PATH.test(path) && init?.method === "POST";
+	const isArtifact = ARTIFACT_PATH.test(path) && init?.method === "GET";
+	const isStreaming = isCommand || isArtifact;
+	let deadline: AbortSignal | undefined;
+	if (!isStreaming) {
+		deadline = AbortSignal.timeout(CONTROL_TIMEOUT_MS);
+	} else if (isArtifact && !init?.signal) {
+		deadline = AbortSignal.timeout(SANDBOX_MAX_EXEC_MS);
+	}
+	const signals = [init?.signal ?? undefined, deadline].filter(
+		(signal): signal is AbortSignal => signal !== undefined,
+	);
 	return undiciFetch(input, {
 		...(init as Parameters<typeof undiciFetch>[1]),
 		signal: signals.length > 0 ? AbortSignal.any(signals) : undefined,
-		...(isCommand ? { dispatcher: commandDispatcher } : {}),
+		...(isStreaming ? { dispatcher: streamingDispatcher } : {}),
 	});
 }) as unknown as typeof fetch;
 
