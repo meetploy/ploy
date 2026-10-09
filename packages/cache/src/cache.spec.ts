@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getSWRCache } from "./cache.js";
+import { drainSWRCache, getSWRCache } from "./cache.js";
 
 const { redisStorage, redisClient } = vi.hoisted(() => {
 	const storage = new Map<string, string>();
@@ -67,6 +67,53 @@ describe("getSWRCache", () => {
 		redisClient.set.mockClear();
 		process.env.NODE_ENV = "development";
 		vi.useRealTimers();
+	});
+
+	it.each([false, true])(
+		"drains a background refresh before closing dependencies (failure: %s)",
+		async (fail) => {
+			vi.useFakeTimers();
+			const key = `drain-refresh-${String(fail)}`;
+			const options = { freshSeconds: 1, staleSeconds: 10 };
+			await getSWRCache(key, () => Promise.resolve("old"), options);
+			vi.advanceTimersByTime(1_500);
+			let finish!: () => void;
+			const refresh = new Promise<string>((resolve, reject) => {
+				finish = () =>
+					fail ? reject(new Error("refresh failed")) : resolve("new");
+			});
+			expect(await getSWRCache(key, () => refresh, options)).toBe("old");
+			const closed = vi.fn();
+			const shutdown = drainSWRCache().then(closed);
+			await Promise.resolve();
+			expect(closed).not.toHaveBeenCalled();
+			finish();
+			await shutdown;
+			expect(closed).toHaveBeenCalledOnce();
+			await drainSWRCache();
+		},
+	);
+
+	it("drains foreground loads through the final cache write", async () => {
+		let finishWrite!: () => void;
+		redisClient.set.mockImplementationOnce(
+			() =>
+				new Promise<string>((resolve) => {
+					finishWrite = () => resolve("OK");
+				}),
+		);
+		const loading = getSWRCache("drain-write", () => Promise.resolve("value"), {
+			freshSeconds: 1,
+			staleSeconds: 10,
+		});
+		await vi.waitFor(() => expect(finishWrite).toBeTypeOf("function"));
+		const closed = vi.fn();
+		const shutdown = drainSWRCache().then(closed);
+		await Promise.resolve();
+		expect(closed).not.toHaveBeenCalled();
+		finishWrite();
+		await Promise.all([loading, shutdown]);
+		expect(closed).toHaveBeenCalledOnce();
 	});
 
 	it("serves stale data when refresh fails inside the outage window", async () => {
