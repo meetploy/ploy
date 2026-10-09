@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -198,27 +199,39 @@ test("starts the agent only after the lazy home mount is swapped out", async () 
 	);
 	expect((start?.[2] as { command: string }).command).toBe(AGENT_COMMAND);
 	expect(AGENT_COMMAND).toMatch(
-		/^deadline=.*while grep -qs " \$PWD fuse" \/proc\/mounts.*; cd "\$PWD" && exec node build-agent\.cjs job\.json$/,
+		/^deadline=.*while grep -qs " \$PWD fuse" \/proc\/mounts.*; cd "\$PWD" && node build-agent\.cjs job\.json$/,
 	);
 });
 
-test("agent command execs the agent from the work directory", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "agent-command-"));
-	try {
-		await writeFile(
-			join(dir, "build-agent.cjs"),
-			"process.stdout.write(JSON.stringify(process.argv.slice(2)))",
-		);
-		const { stdout } = await promisify(execFile)("sh", ["-c", AGENT_COMMAND], {
-			cwd: dir,
-			env: { ...process.env, PWD: dir },
-			timeout: 10_000,
-		});
-		expect(JSON.parse(stdout)).toEqual(["job.json"]);
-	} finally {
-		await rm(dir, { recursive: true, force: true });
-	}
-});
+test.each([
+	["succeeds", "", "0"],
+	["fails", "process.exitCode = 3;", "3"],
+])(
+	"agent command %s inside the process wrapper and reports its exit code",
+	async (_name, extra, exit) => {
+		const dir = await mkdtemp(join(tmpdir(), "agent-command-"));
+		try {
+			await writeFile(
+				join(dir, "build-agent.cjs"),
+				`process.stdout.write(JSON.stringify(process.argv.slice(2)));${extra}`,
+			);
+			// Mirrors the sandbox process wrapper, which writes the exit code
+			// after the command block returns.
+			const wrapper = `{\n${AGENT_COMMAND}\n} > log 2>&1\necho $? > exit\n`;
+			await promisify(execFile)("sh", ["-c", wrapper], {
+				cwd: dir,
+				env: { ...process.env, PWD: dir },
+				timeout: 10_000,
+			});
+			expect(JSON.parse(readFileSync(join(dir, "log"), "utf8"))).toEqual([
+				"job.json",
+			]);
+			expect(readFileSync(join(dir, "exit"), "utf8").trim()).toBe(exit);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	},
+);
 
 test.each([
 	"not json",
