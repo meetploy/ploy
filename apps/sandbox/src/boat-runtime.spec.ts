@@ -192,6 +192,70 @@ describe("BoatRuntime keeps env out of command text", () => {
 });
 
 describe("BoatRuntime file transport failures", () => {
+	test.each([400, 502])(
+		"normalizes artifact HTTP %s without staging arbitrary errors",
+		async (status) => {
+			const { api, calls } = fakeApi({
+				artifactRaw: () =>
+					Promise.reject(
+						new ResponseError(
+							Response.json(
+								{ code: "artifact_failed", message: "Something else failed" },
+								{ status },
+							),
+						),
+					),
+			});
+			await expect(
+				new BoatRuntime({ api }).download("bx_fixture", "result.pack"),
+			).rejects.toThrow(
+				`boat artifact failed: HTTP ${String(status)} artifact_failed`,
+			);
+			expect(calls.filter((call) => call.method === "command")).toHaveLength(0);
+		},
+	);
+
+	test("stages only the explicit provider artifact size error", async () => {
+		const error = new ResponseError(
+			Response.json(
+				{
+					code: "artifact_failed",
+					message: "Artifact is too large (67108864 bytes > 52428800).",
+				},
+				{ status: 400 },
+			),
+		);
+		const command = vi.fn(
+			async (request: { commandRequest: { command: string } }) => ({
+				stdout: request.commandRequest.command.includes("stat -c")
+					? "67108864"
+					: "",
+				stderr: "",
+				success: true,
+				exitCode: 0,
+			}),
+		);
+		const { api } = fakeApi({
+			artifactRaw: () => Promise.reject(error),
+			command,
+		});
+		await expect(
+			new BoatRuntime({ api }).download(
+				"bx_fixture",
+				"result.pack",
+				undefined,
+				10,
+			),
+		).rejects.toThrow("transfer size limit");
+		expect(command).toHaveBeenCalledTimes(2);
+		expect(command.mock.calls[0]?.[0].commandRequest.command).toContain(
+			"stat -c",
+		);
+		expect(command.mock.calls[1]?.[0].commandRequest.command).toMatch(
+			/^rm -rf/,
+		);
+	});
+
 	function transportError(retryable = true, code = "sandbox_direct_failed") {
 		return new ResponseError(
 			Response.json(

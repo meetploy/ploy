@@ -520,8 +520,10 @@ describe("build control operations", () => {
 	test("tracks download activity until cancellation", async () => {
 		const { runtime } = fakeRuntime([], []);
 		const canceled = vi.fn();
-		runtime.download = () =>
-			Promise.resolve(new ReadableStream({ cancel: canceled }));
+		const download = vi.fn(() =>
+			Promise.resolve(new ReadableStream({ cancel: canceled })),
+		);
+		runtime.download = download;
 		const manager = managerWith(runtime, {
 			id: "rec",
 			externalId: scope.externalId,
@@ -531,7 +533,18 @@ describe("build control operations", () => {
 			image: "image",
 			lastActiveAt: new Date(),
 		});
-		const stream = await manager.download(scope, "result.pack");
+		const stream = await manager.download(
+			scope,
+			"result.pack",
+			undefined,
+			1234,
+		);
+		expect(download).toHaveBeenCalledWith(
+			"handle",
+			expect.stringContaining("result.pack"),
+			undefined,
+			1234,
+		);
 		expect(manager.activeIds(["rec"])).toEqual(["rec"]);
 		await stream.cancel();
 		expect(canceled).toHaveBeenCalled();

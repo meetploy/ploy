@@ -653,7 +653,11 @@ export function createSandboxRoutes(
 	});
 
 	routes.post("/:externalId/files/download", async (c: Context) => {
-		const body = await c.req.json<{ scope: SandboxScope; path: string }>();
+		const body = await c.req.json<{
+			scope: SandboxScope;
+			path: string;
+			maxBytes?: number;
+		}>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved?.trusted) {
 			return unauthorized(c);
@@ -661,8 +665,19 @@ export function createSandboxRoutes(
 		if (typeof body.path !== "string") {
 			return badRequest("path is required");
 		}
+		if (
+			body.maxBytes !== undefined &&
+			(!Number.isSafeInteger(body.maxBytes) || body.maxBytes <= 0)
+		) {
+			return badRequest("maxBytes must be a positive safe integer");
+		}
 		return new Response(
-			await manager.download(resolved.scope, body.path, c.req.raw.signal),
+			await manager.download(
+				resolved.scope,
+				body.path,
+				c.req.raw.signal,
+				body.maxBytes,
+			),
 			{ headers: { "Content-Type": "application/octet-stream" } },
 		);
 	});

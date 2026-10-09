@@ -13,7 +13,12 @@ import { Readable } from "node:stream";
 
 import { afterEach, describe, expect, test } from "vitest";
 
-import { packArtifact, unpackArtifact } from "./artifact.js";
+import {
+	artifactTransferLimit,
+	DEFAULT_ARTIFACT_LIMITS,
+	packArtifact,
+	unpackArtifact,
+} from "./artifact.js";
 
 const dirs: string[] = [];
 async function temporary() {
@@ -45,6 +50,17 @@ function archive(
 	});
 }
 describe("build artifacts", () => {
+	test("transfer bounds include maximum metadata and configurable expanded bytes", () => {
+		expect(artifactTransferLimit(DEFAULT_ARTIFACT_LIMITS)).toBe(
+			2 * 1024 ** 3 + 100_000 * 8196 + 4,
+		);
+		expect(
+			artifactTransferLimit({ maxBytes: 4 * 1024 ** 3, maxFiles: 1 }),
+		).toBe(4 * 1024 ** 3 + 8200);
+		expect(() =>
+			artifactTransferLimit({ maxBytes: Number.MAX_SAFE_INTEGER, maxFiles: 1 }),
+		).toThrow("Invalid artifact transfer limit");
+	});
 	test("round trips binary files and materializes checkout-local symlinks", async () => {
 		const root = await temporary();
 		const out = await temporary();

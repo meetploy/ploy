@@ -41,6 +41,12 @@ import {
 	type SandboxLogger,
 } from "@meetploy/sandbox-core";
 
+import {
+	boundArtifactStream,
+	DEFAULT_TRANSFER_BYTES,
+	downloadChunkedArtifact,
+} from "./boat-artifact.js";
+
 import type {
 	RuntimeExecOptions,
 	RuntimeExecResult,
@@ -712,15 +718,74 @@ export class BoatRuntime implements SandboxRuntime {
 		handle: string,
 		path: string,
 		signal?: AbortSignal,
+		maxBytes = DEFAULT_TRANSFER_BYTES,
 	): Promise<ReadableStream<Uint8Array>> {
-		const response = await this.api.artifactRaw(
-			{ sandboxId: handle, path },
-			{ signal },
-		);
-		if (!response.raw.body) {
-			throw new Error("Missing artifact body");
+		if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+			throw new Error("Invalid artifact transfer limit");
 		}
-		return response.raw.body;
+		const transferSignal = signal ?? AbortSignal.timeout(SANDBOX_MAX_EXEC_MS);
+		const download = async (file: string, requestSignal: AbortSignal) => {
+			const response = await this.api.artifactRaw(
+				{ sandboxId: handle, path: file },
+				{ signal: requestSignal },
+			);
+			if (!response.raw.body) {
+				throw new Error("Missing artifact body");
+			}
+			return boundArtifactStream(response.raw.body, maxBytes);
+		};
+		return await this.call("artifact", async () => {
+			try {
+				return await download(path, transferSignal);
+			} catch (error) {
+				if (
+					!(error instanceof ResponseError) ||
+					error.response.status !== 400
+				) {
+					throw error;
+				}
+				const body = (await error.response
+					.clone()
+					.json()
+					.catch(() => null)) as {
+					code?: string;
+					message?: string;
+				} | null;
+				if (
+					body?.code !== "artifact_failed" ||
+					typeof body.message !== "string" ||
+					!/^Artifact is too large \(\d+ bytes > \d+\)\.?$/.test(body.message)
+				) {
+					throw error;
+				}
+			}
+			return await downloadChunkedArtifact({
+				path,
+				maxBytes,
+				signal: transferSignal,
+				download: (file, requestSignal) =>
+					this.call("artifact", () => download(file, requestSignal)),
+				command: (script, requestSignal) =>
+					this.call("artifact staging", async () => {
+						const result = await this.api.command(
+							{
+								sandboxId: handle,
+								commandRequest: { command: script, timeoutSeconds: 30 },
+							},
+							{
+								signal: AbortSignal.any([
+									...(requestSignal ? [requestSignal] : []),
+									AbortSignal.timeout(CONTROL_TIMEOUT_MS),
+								]),
+							},
+						);
+						if (!("stdout" in result) || !result.success) {
+							throw new Error("Artifact staging command failed");
+						}
+						return result.stdout;
+					}),
+			});
+		});
 	}
 
 	async destroy(handle: string | null): Promise<void> {

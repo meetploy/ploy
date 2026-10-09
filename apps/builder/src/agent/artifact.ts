@@ -20,6 +20,20 @@ export const DEFAULT_ARTIFACT_LIMITS: ArtifactLimits = {
 	maxFiles: 100_000,
 };
 
+export function artifactTransferLimit(limits: ArtifactLimits): number {
+	const bytes = limits.maxBytes + limits.maxFiles * (8192 + 4) + 4;
+	if (
+		!Number.isSafeInteger(limits.maxBytes) ||
+		limits.maxBytes <= 0 ||
+		!Number.isSafeInteger(limits.maxFiles) ||
+		limits.maxFiles <= 0 ||
+		!Number.isSafeInteger(bytes)
+	) {
+		throw new Error("Invalid artifact transfer limit");
+	}
+	return bytes;
+}
+
 function safePath(path: string): void {
 	if (
 		isAbsolute(path) ||
