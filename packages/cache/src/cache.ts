@@ -111,6 +111,16 @@ const inflightLoads = new Map<string, Promise<unknown>>();
 const inflightRefreshes = new Map<string, Promise<void>>();
 const localSWRCache = new ExpiringMemoryCache<SWRCacheEntry<unknown>>();
 
+/** Call after stopping new requests and draining caches that call getSWRCache. */
+export async function drainSWRCache(): Promise<void> {
+	while (inflightRefreshes.size > 0 || inflightLoads.size > 0) {
+		await Promise.allSettled([
+			...inflightRefreshes.values(),
+			...inflightLoads.values(),
+		]);
+	}
+}
+
 interface SWRCacheOptions {
 	freshSeconds: number;
 	staleSeconds: number;
@@ -241,13 +251,15 @@ async function getOrCreateInflight<T>(
 		return (await inflightLoads.get(key)) as T;
 	}
 
-	const promise = factory();
+	const promise = (async () => {
+		const freshData = await factory();
+		await setSWRCache(key, freshData, expirationSeconds);
+		return freshData;
+	})();
 	inflightLoads.set(key, promise);
 
 	try {
-		const freshData = await promise;
-		await setSWRCache(key, freshData, expirationSeconds);
-		return freshData;
+		return await promise;
 	} finally {
 		inflightLoads.delete(key);
 	}

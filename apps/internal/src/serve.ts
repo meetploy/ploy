@@ -13,6 +13,7 @@ import { logger } from "@meetploy/logger";
 
 import { app } from "./index.js";
 import { redisClient } from "./redis.js";
+import { drainDeploymentResolver } from "./services/deployment-resolver.js";
 
 import type { NodeSDK } from "@opentelemetry/sdk-node";
 
@@ -74,6 +75,9 @@ const gracefulShutdown = async (signal: string, server: ServerType) => {
 		logger.info("Closing HTTP server");
 		await closeServer(server);
 		logger.info("HTTP server closed");
+
+		logger.info("Draining deployment resolver background work");
+		await drainDeploymentResolver();
 
 		logger.info("Closing Redis connection");
 		await redisClient.quit();

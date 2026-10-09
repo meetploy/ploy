@@ -15,7 +15,10 @@ export async function runMigrations(): Promise<void> {
 
 	// Create a drizzle instance for migrations
 	const migrationDb = drizzle({
-		connection: databaseUrl,
+		connection: {
+			connectionString: databaseUrl,
+			application_name: "ploy-migrations",
+		},
 	});
 
 	try {
@@ -30,5 +33,7 @@ export async function runMigrations(): Promise<void> {
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		throw error;
+	} finally {
+		await migrationDb.$client.end();
 	}
 }
