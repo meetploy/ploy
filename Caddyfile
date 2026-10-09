@@ -1,55 +1,13 @@
-# Upstream connection handling shared by every reverse_proxy below.
-#
-# workerd (the handler, :8080) and @hono/node-server (the internal API, :4003)
-# both drop an idle keep-alive connection after 5s, and workerd resets rather
-# than cleanly closes it. Caddy's default upstream idle timeout is 2m, so a
-# pooled connection can be picked for a new request at the exact moment the
-# upstream tears it down. Go's transport will not replay a request that carries
-# a body (POST /v1/... is not idempotent), so the caller gets a 502 with an
-# empty body — and because the upstream was reset before it ever read the
-# request, it never dispatches or logs it. With passive health checking the
-# same reset also trips the upstream out of rotation, which turns the next few
-# seconds of traffic to *every* host on this proxy into an empty-body 503 that
-# then recovers on its own.
-#
-# Retiring idle upstream connections before the upstream does removes the race.
-# Keep `keepalive` strictly below 5s if these upstreams ever change.
-(ploy_upstream) {
-	transport http {
-		keepalive 3s
-	}
-}
-
-# The upstream cannot log a request it was reset before reading, so this proxy
-# is the only place those failures are observable. Log every request here and
-# answer with an identifiable body instead of Caddy's empty default, so an edge
-# failure is never mistaken for an error from the deployed app.
-(ploy_edge_observability) {
-	log
-
-	handle_errors {
-		respond "Ploy edge error {err.status_code}: the deployment could not be reached. Retry the request." {err.status_code}
-	}
-}
-
 https://*.ploy.localtest.me http://*.ploy.localtest.me {
 	tls internal
 
-	import ploy_edge_observability
-
 	handle /* {
-		reverse_proxy http://localhost:8080 {
-			import ploy_upstream
-		}
+		reverse_proxy http://localhost:8080
 	}
 }
 
 http://ploy-internal.default.svc.cluster.local {
-	import ploy_edge_observability
-
 	handle /* {
-		reverse_proxy http://localhost:4003 {
-			import ploy_upstream
-		}
+		reverse_proxy http://localhost:4003
 	}
 }

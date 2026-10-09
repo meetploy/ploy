@@ -463,14 +463,8 @@ api.yourdomain.com {
 }
 
 *.ploy-deployments.yourdomain.com {
-    log
-
     reverse_proxy localhost:4001 {
         import ploy_upstream
-    }
-
-    handle_errors {
-        respond "Ploy edge error {err.status_code}: the deployment could not be reached. Retry the request." {err.status_code}
     }
 }
 ```
@@ -509,9 +503,6 @@ before recovering on its own.
 
 Retiring idle connections first (`keepalive 3s` in the `ploy_upstream` snippet
 above, or `keepalive_timeout 3s` in an Nginx `upstream` block) closes the race.
-The proxy is also the only place these failures can be recorded, since the
-upstream never sees them — keep `log` enabled and ship the access log wherever
-you collect platform logs.
 
 ### Resource Limits
 
