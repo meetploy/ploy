@@ -857,7 +857,9 @@ export class BoatRuntime implements SandboxRuntime {
 			if (isNotFound(error)) {
 				return;
 			}
-			throw new Error(`boat delete failed: ${await describeBoatError(error)}`);
+			throw new Error(`boat delete failed: ${await describeBoatError(error)}`, {
+				cause: error,
+			});
 		}
 		this.privateDirs.delete(handle);
 		// Follow the erase briefly so failures show up in logs. Data can legitimately
@@ -1026,7 +1028,9 @@ export class BoatRuntime implements SandboxRuntime {
 			return await fn();
 		} catch (error) {
 			const message = await describeBoatError(error);
-			const failure = new Error(`boat ${operation} failed: ${message}`);
+			const failure = new Error(`boat ${operation} failed: ${message}`, {
+				cause: error,
+			});
 			if (
 				(operation === "create" || operation === "resume") &&
 				error instanceof ResponseError &&

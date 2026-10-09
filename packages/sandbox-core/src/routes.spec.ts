@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createSandboxToken } from "@meetploy/shared";
 
-import { createSandboxRoutes } from "./routes.js";
+import { createSandboxRoutes, isProviderUnavailable } from "./routes.js";
 
 import type { SandboxManager } from "./manager.js";
 
@@ -329,5 +329,51 @@ describe("sandbox HTTP routing", () => {
 		const body = (await res.json()) as { error: string; requestId: string };
 		expect(body.error).toBe("Sandbox exec failed");
 		expect(body.requestId).toMatch(/^[0-9a-f-]{36}$/);
+	});
+});
+
+describe("isProviderUnavailable", () => {
+	const httpError = (status: number) =>
+		Object.assign(new Error("Response returned an error code"), {
+			response: { status },
+		});
+
+	test.each([502, 503, 504])(
+		"treats provider HTTP %i as an outage",
+		(status) => {
+			expect(isProviderUnavailable(httpError(status))).toBe(true);
+			expect(
+				isProviderUnavailable(
+					new Error("boat delete failed: HTTP 502", {
+						cause: httpError(status),
+					}),
+				),
+			).toBe(true);
+		},
+	);
+
+	test("treats an unreachable provider as an outage", () => {
+		expect(
+			isProviderUnavailable(
+				new Error("boat get failed", {
+					cause: new Error("request failed", {
+						cause: new TypeError("fetch failed"),
+					}),
+				}),
+			),
+		).toBe(true);
+	});
+
+	test.each([400, 404, 409, 500])(
+		"keeps HTTP %i a request failure",
+		(status) => {
+			expect(isProviderUnavailable(httpError(status))).toBe(false);
+		},
+	);
+
+	test("keeps plain errors request failures", () => {
+		expect(isProviderUnavailable(new Error("Cannot stop Boat sandbox"))).toBe(
+			false,
+		);
 	});
 });
