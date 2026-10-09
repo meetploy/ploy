@@ -37,6 +37,17 @@ import type {
 } from "@meetploy/shared";
 import type { BuildLogLevel } from "@meetploy/shared/build-enums";
 
+/**
+ * Boat serves a fresh or resumed sandbox's home directory from a lazy FUSE
+ * mount, then swaps in the hydrated disk after ~10-20s. Any process started
+ * from the lazy mount that is still running at the swap (the agent's own
+ * node) makes every later exec of that binary fail with ETXTBSY ("Text file
+ * busy") until it exits. Wait for the swap, then re-enter the work directory
+ * on the real disk before starting the agent. Without a lazy mount this is a
+ * no-op.
+ */
+export const AGENT_COMMAND = `deadline=$(($(date +%s) + 180)); while grep -qs " $PWD fuse" /proc/mounts && [ "$(date +%s)" -lt "$deadline" ]; do sleep 0.5; done; cd "$PWD" && exec node build-agent.cjs job.json`;
+
 const active = new Map<
 	string,
 	{ abort: AbortController; finished: Promise<void> }
@@ -274,7 +285,7 @@ export async function executeBuild(
 		});
 		job.gitToken = "";
 		const process = (await call("processes/start", {
-			command: "node build-agent.cjs job.json",
+			command: AGENT_COMMAND,
 			launch,
 		}).then((r) => r.json())) as SandboxProcessInfo;
 		const processId =
