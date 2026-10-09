@@ -1,10 +1,16 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { runningDeployments } from "@/services/lock-manager.js";
 
 import { SandboxControlError } from "@meetploy/tools/sandbox-control";
 
-import { cancelBuild, executeBuild } from "./sandbox.js";
+import { AGENT_COMMAND, cancelBuild, executeBuild } from "./sandbox.js";
 
 import type * as SandboxControl from "@meetploy/tools/sandbox-control";
 import type * as FileSystem from "node:fs/promises";
@@ -183,6 +189,35 @@ test("only retries recognized capacity failures before starting customer code", 
 	expect(
 		request.mock.calls.filter(([, action]) => action === "processes/start"),
 	).toHaveLength(1);
+});
+
+test("starts the agent only after the lazy home mount is swapped out", async () => {
+	await expect(build()).rejects.toThrow();
+	const start = request.mock.calls.find(
+		([, action]) => action === "processes/start",
+	);
+	expect((start?.[2] as { command: string }).command).toBe(AGENT_COMMAND);
+	expect(AGENT_COMMAND).toMatch(
+		/^deadline=.*while grep -qs " \$PWD fuse" \/proc\/mounts.*; cd "\$PWD" && exec node build-agent\.cjs job\.json$/,
+	);
+});
+
+test("agent command execs the agent from the work directory", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "agent-command-"));
+	try {
+		await writeFile(
+			join(dir, "build-agent.cjs"),
+			"process.stdout.write(JSON.stringify(process.argv.slice(2)))",
+		);
+		const { stdout } = await promisify(execFile)("sh", ["-c", AGENT_COMMAND], {
+			cwd: dir,
+			env: { ...process.env, PWD: dir },
+			timeout: 10_000,
+		});
+		expect(JSON.parse(stdout)).toEqual(["job.json"]);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 });
 
 test.each([
