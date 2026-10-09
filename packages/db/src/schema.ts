@@ -462,6 +462,7 @@ export enum StorageGroupReplicaRole {
 }
 
 export const InternalUsageKind = {
+	AI_GATEWAY: "ai_gateway",
 	AI_SQL: "ai_sql",
 	AGENT_CHAT: "agent_chat",
 } as const;
@@ -1231,7 +1232,7 @@ export const internalUsageLog = snakeCase.table(
 		// that column stays denormalized here rather than being joined in.
 		organizationId: cText().notNull(),
 		projectId: cText(),
-		userId: cText().notNull(),
+		userId: cText(),
 		kind: text().notNull(),
 		model: text(),
 		inputTokens: integer(),

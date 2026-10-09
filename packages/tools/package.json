@@ -34,6 +34,7 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
+		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
