@@ -116,6 +116,7 @@ Ploy depends on wrangler today, but we NEVER want to directly reference wrangler
 - Use native workerd service bindings as the security boundary between customer code and platform HTTP services. Register each platform service explicitly and bind it only to the trusted platform workers that need it.
 - Customer workers must use the restricted global outbound worker for ordinary `fetch()` calls. Never route reserved platform hostnames such as `internal`, `db`, `broker`, `sandbox`, or `s3` through global outbound.
 - Never expose raw platform service bindings on the customer worker's public environment. Generated wrappers may close over private bindings only to provide a resource-scoped facade whose project, deployment, or resource identifiers come from trusted wrapper configuration.
+- Treat everything on a dynamic worker's `env` as reachable by customer code: the wrapper and customer modules share one isolate. Bind `db`, `broker`, `internal`, and `primary` into dynamic workers only through the handler's `PloyScopedService` loopback entrypoint (`apps/handler/src/scoped-service.ts`), whose props pin the deployment's own runtime paths, and keep `disallow_importable_env` in the dynamic worker's compatibility flags.
 - Do not add shared handler-to-service authentication secrets when the service can be made unreachable through the workerd binding graph. Fix an overly broad binding or outbound route at the capability boundary instead.
 
 ### Core tools
