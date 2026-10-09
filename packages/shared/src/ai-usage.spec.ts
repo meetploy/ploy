@@ -20,7 +20,7 @@ const sse = (...events: unknown[]): string =>
 	events.map((event) => `data: ${JSON.stringify(event)}\r\n\r\n`).join("");
 
 describe("AI usage normalization", () => {
-	it.each([0, "0", "0.000001", 0.25, "1e-7"])(
+	it.each([0, "0", "0.000001", 0.25, "1e-7", "0e-20000", "5e-324"])(
 		"accepts authoritative cost %s",
 		(cost) => {
 			expect(normalizeAICost(cost)).toBe(String(cost));
@@ -37,11 +37,29 @@ describe("AI usage normalization", () => {
 		-1,
 		"-1",
 		"0x10",
+		"1e-400",
+		"1e-20000",
 		{},
 		true,
 	])("rejects invalid cost %s", (cost) => {
 		expect(normalizeAICost(cost)).toBeNull();
 	});
+	it.each(["application/json", "text/event-stream"])(
+		"records underflowing authoritative costs as unknown in %s",
+		(type) => {
+			const event = {
+				usage: { cost_details: { total_cost: "1e-20000" }, cost: 1 },
+			};
+			const observer = observe(
+				type === "application/json" ? JSON.stringify(event) : sse(event),
+				type,
+			);
+			expect(observer.usage).toMatchObject({
+				cost: null,
+				costStatus: "invalid",
+			});
+		},
+	);
 	it("prefers modern total cost and preserves zero", () => {
 		const observer = observe(
 			JSON.stringify({

@@ -41,6 +41,13 @@ export function normalizeAICost(value: unknown): string | null {
 		return null;
 	}
 	const number = Number(value);
+	if (
+		typeof value === "string" &&
+		number === 0 &&
+		/[1-9]/.test(value.split(/e/i)[0])
+	) {
+		return null;
+	}
 	return Number.isFinite(number) && number >= 0 ? String(value) : null;
 }
 
