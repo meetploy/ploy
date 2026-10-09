@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm } from "fs/promises";
+import { readdir, rm } from "fs/promises";
 import { isAbsolute, join, relative } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
@@ -7,20 +7,15 @@ import { detectPackageManager } from "@/utils/lockfile-detector.js";
 import { logBuildToolVersions } from "@/utils/log-build-tool-versions.js";
 import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
-import { db, BuildLogLevel, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { GITHUB_AUTH_ERROR_MESSAGE } from "@meetploy/shared";
-import { detectMonorepo, getMigrationsDir } from "@meetploy/tools";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
+import { detectMonorepo, getMigrationsDir } from "@meetploy/tools/build";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
 import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
 import { buildStaticProject } from "./build-static.js";
 import { buildViteCloudflareProject } from "./build-vite-cloudflare.js";
 import { buildSimpleWorker, setupSimpleWorkerProject } from "./build-worker.js";
-import {
-	cloneOrUpdateRepository,
-	resolveCloneToken,
-} from "./git-operations.js";
 import {
 	normalizePloyConfig,
 	readPloyConfigFromDirectory,
@@ -411,6 +406,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		);
 		outputDir = nextJsResult.outputDir;
 		hasHandlers = nextJsResult.hasHandlers;
+		assetsDir = join(workingDir, ".open-next", "assets");
 	} else if (isDynamic && isNuxtProject) {
 		outputDir = await buildNuxtProject({
 			workingDir,
@@ -501,351 +497,232 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
  * Builds a project from a GitHub repository.
  * This is the main entry point for deployments that clones the repo and then builds it.
  */
-export async function buildProject(
-	repositoryId: string,
-	deploymentId?: string,
-	commitSha?: string,
-	environmentVariables?: Record<string, string>,
-	projectKind?: "static" | "dynamic",
-	customBuildCommand?: string,
-	customOutDir?: string,
-	basePath?: string,
-	isMonorepo?: boolean,
-	baseDirectory?: string,
-	installBase?: string,
-	buildCommandInInstallBase?: boolean,
-	projectId?: string,
-	ployConfigPath?: string,
+export interface BuildCheckoutOptions {
+	projectDir: string;
+	deploymentId?: string;
+	environmentVariables?: Record<string, string>;
+	projectKind?: "static" | "dynamic";
+	customBuildCommand?: string;
+	customOutDir?: string;
+	basePath?: string;
+	isMonorepo?: boolean;
+	baseDirectory?: string;
+	installBase?: string;
+	buildCommandInInstallBase?: boolean;
+	ployConfigPath?: string;
+}
+export async function buildCheckout(
+	options: BuildCheckoutOptions,
 ): Promise<BuildResult> {
-	const buildDir = process.env.BUILD_DIR ?? "/tmp/build";
-	const isDynamic = projectKind === "dynamic";
+	const {
+		projectDir,
+		deploymentId,
+		environmentVariables,
+		projectKind,
+		customBuildCommand,
+		customOutDir,
+		basePath,
+		isMonorepo,
+		baseDirectory,
+		installBase,
+		buildCommandInInstallBase,
+		ployConfigPath,
+	} = options;
+	const configuredWorkingDir = join(
+		projectDir,
+		baseDirectory ?? basePath ?? "",
+	);
+	const resolution = await resolveBuildPloyConfig(
+		projectDir,
+		configuredWorkingDir,
+		ployConfigPath,
+	);
+	const { ployConfig, ployConfigDir, workingDir, chain } = resolution;
 
-	// Get projectId from deployment if not provided
-	let effectiveProjectId = projectId;
-	if (!effectiveProjectId && deploymentId) {
-		const deployment = await db.query.deployment.findFirst({
-			where: {
-				id: { eq: deploymentId },
-			},
-		});
-		if (deployment) {
-			effectiveProjectId = deployment.projectId;
-		}
-	}
+	// Use installBase for the install directory, fallback to monorepo logic
+	const installDir = installBase
+		? join(projectDir, installBase)
+		: isMonorepo
+			? projectDir
+			: workingDir;
 
-	// Use projectId for directory if available, otherwise fall back to repositoryId with timestamp
-	const dirName = effectiveProjectId
-		? `ploy-${isDynamic ? "dynamic" : "static"}-${effectiveProjectId}`
-		: `ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${String(Date.now())}`;
+	// Determine the directory for running the build command
+	// If buildCommandInInstallBase is true and there's a custom build command, use installDir
+	// Otherwise use workingDir (default behavior)
+	const buildCommandDir =
+		buildCommandInInstallBase && customBuildCommand ? installDir : workingDir;
 
-	const tempDir = join(buildDir, dirName);
-	const projectDir = join(tempDir, "project");
+	if (deploymentId) {
+		await addLogEntry(deploymentId, BuildLogLevel.INFO, resolution.logMessage);
 
-	// Use baseDirectory for the build working directory, fallback to basePath for backward compatibility
-	const effectiveBaseDir = baseDirectory ?? basePath;
-	const configuredWorkingDir = effectiveBaseDir
-		? join(projectDir, effectiveBaseDir)
-		: projectDir;
+		// Log environment variable names (never values)
+		const settingsEnvNames = environmentVariables
+			? Object.keys(environmentVariables)
+			: [];
 
-	try {
-		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
-			repositoryId,
-			tempDir,
-			commitSha,
-			projectKind,
-			basePath,
-			ployConfigPath,
-			workingDir: configuredWorkingDir,
-			isMonorepo,
-		});
-
-		logger.info("Creating temp directory", { tempDir });
-		await mkdir(tempDir, { recursive: true });
-		logger.info("Temp directory created", { tempDir });
-
-		logger.info("Fetching repository from database", { repositoryId });
-		const [repository] = await db
-			.select()
-			.from(tables.repository)
-			.where(eq(tables.repository.id, repositoryId))
-			.limit(1);
-		logger.info("Repository fetched", { repositoryId, found: !!repository });
-
-		if (!repository) {
-			throw new Error(`Repository not found: ${repositoryId}`);
-		}
-
-		const token = await resolveCloneToken(repository);
-		if (!token) {
-			throw new Error(GITHUB_AUTH_ERROR_MESSAGE);
-		}
-
-		// Get the deployment to get the branch and commitSha if not provided
-		let branch = repository.defaultBranch;
-		let finalCommitSha = commitSha;
-
-		if (deploymentId && !commitSha) {
-			const deployment = await db.query.deployment.findFirst({
-				where: {
-					id: { eq: deploymentId },
-				},
-			});
-
-			if (deployment) {
-				branch = deployment.branch;
-				finalCommitSha = deployment.commitSha;
-			}
-		}
-
-		if (!finalCommitSha) {
-			throw new Error("Commit SHA is required for deployment");
-		}
-
-		await cloneOrUpdateRepository(
-			repository.cloneUrl,
-			token,
-			projectDir,
-			branch,
-			finalCommitSha,
-			deploymentId,
-		);
-
-		const resolution = await resolveBuildPloyConfig(
-			projectDir,
-			configuredWorkingDir,
-			ployConfigPath,
-		);
-		const { ployConfig, ployConfigDir, workingDir, chain } = resolution;
-
-		// Use installBase for the install directory, fallback to monorepo logic
-		const installDir = installBase
-			? join(projectDir, installBase)
-			: isMonorepo
-				? projectDir
-				: workingDir;
-
-		// Determine the directory for running the build command
-		// If buildCommandInInstallBase is true and there's a custom build command, use installDir
-		// Otherwise use workingDir (default behavior)
-		const buildCommandDir =
-			buildCommandInInstallBase && customBuildCommand ? installDir : workingDir;
-
-		if (deploymentId) {
+		if (settingsEnvNames.length > 0) {
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				resolution.logMessage,
+				`Environment variables from project settings: ${settingsEnvNames.join(", ")}`,
 			);
-
-			// Log environment variable names (never values)
-			const settingsEnvNames = environmentVariables
-				? Object.keys(environmentVariables)
-				: [];
-
-			if (settingsEnvNames.length > 0) {
-				await addLogEntry(
-					deploymentId,
-					BuildLogLevel.INFO,
-					`Environment variables from project settings: ${settingsEnvNames.join(", ")}`,
-				);
-			}
 		}
+	}
 
-		let mergedEnvironmentVariables = environmentVariables;
+	let mergedEnvironmentVariables = environmentVariables;
 
-		// Tools in the build command that read ploy.yaml themselves (`ploy
-		// build`, the Vite plugin) would otherwise pick up the parent config
-		// sitting in the app directory instead of the variant.
-		if (chain.length > 1) {
-			mergedEnvironmentVariables = {
-				...(mergedEnvironmentVariables ?? {}),
-				PLOY_CONFIG: chain[0],
-			};
-		}
+	// Tools in the build command that read ploy.yaml themselves (`ploy
+	// build`, the Vite plugin) would otherwise pick up the parent config
+	// sitting in the app directory instead of the variant.
+	if (chain.length > 1) {
+		mergedEnvironmentVariables = {
+			...(mergedEnvironmentVariables ?? {}),
+			PLOY_CONFIG: chain[0],
+		};
+	}
 
-		// Skew protection is on by default; opt out via `skew_protection: false`.
-		// `NEXT_DEPLOYMENT_ID` is read natively by `next build`, so Next.js pins
-		// its framework-managed requests to this deployment automatically — no
-		// user config required. `PLOY_SKEW_PROTECTION` / `PLOY_DEPLOYMENT_ID` let
-		// other frameworks opt in manually.
-		if (ployConfig?.skew_protection !== false) {
-			mergedEnvironmentVariables = {
-				...(mergedEnvironmentVariables ?? {}),
-				PLOY_SKEW_PROTECTION: "1",
-				...(deploymentId
-					? {
-							NEXT_DEPLOYMENT_ID: deploymentId,
-							PLOY_DEPLOYMENT_ID: deploymentId,
-						}
-					: {}),
-			};
-		}
+	// Skew protection is on by default; opt out via `skew_protection: false`.
+	// `NEXT_DEPLOYMENT_ID` is read natively by `next build`, so Next.js pins
+	// its framework-managed requests to this deployment automatically — no
+	// user config required. `PLOY_SKEW_PROTECTION` / `PLOY_DEPLOYMENT_ID` let
+	// other frameworks opt in manually.
+	if (ployConfig?.skew_protection !== false) {
+		mergedEnvironmentVariables = {
+			...(mergedEnvironmentVariables ?? {}),
+			PLOY_SKEW_PROTECTION: "1",
+			...(deploymentId
+				? {
+						NEXT_DEPLOYMENT_ID: deploymentId,
+						PLOY_DEPLOYMENT_ID: deploymentId,
+					}
+				: {}),
+		};
+	}
 
-		// Detect if this is a monorepo before trying to detect project type
-		const monorepoInfo = await detectMonorepo(projectDir);
+	// Detect if this is a monorepo before trying to detect project type
+	const monorepoInfo = await detectMonorepo(projectDir);
 
-		if (monorepoInfo.isMonorepo) {
-			logger.info("Detected monorepo", {
-				type: monorepoInfo.type,
-				indicators: monorepoInfo.indicators,
-			});
+	if (monorepoInfo.isMonorepo) {
+		logger.info("Detected monorepo", {
+			type: monorepoInfo.type,
+			indicators: monorepoInfo.indicators,
+		});
 
-			// Check if a base directory is configured (from project settings or ploy.yaml)
-			const hasBaseConfigured =
-				ployConfigPath ?? baseDirectory ?? basePath ?? ployConfig?.base;
+		// Check if a base directory is configured (from project settings or ploy.yaml)
+		const hasBaseConfigured =
+			ployConfigPath ?? baseDirectory ?? basePath ?? ployConfig?.base;
 
-			if (!hasBaseConfigured) {
-				const indicatorsList = monorepoInfo.indicators.join(", ");
-				const warningMessage = `Monorepo detected (found: ${indicatorsList}). If your build fails, you may need to configure which project to build by either:
+		if (!hasBaseConfigured) {
+			const indicatorsList = monorepoInfo.indicators.join(", ");
+			const warningMessage = `Monorepo detected (found: ${indicatorsList}). If your build fails, you may need to configure which project to build by either:
 1. Setting the base directory in project settings, or
 2. Adding a 'base' field in ploy.yaml (e.g., base: apps/my-app)
 
 For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 
-				logger.warn("Monorepo detected but no base directory configured", {
-					type: monorepoInfo.type,
-					indicators: monorepoInfo.indicators,
-				});
+			logger.warn("Monorepo detected but no base directory configured", {
+				type: monorepoInfo.type,
+				indicators: monorepoInfo.indicators,
+			});
 
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						BuildLogLevel.WARNING,
-						warningMessage,
-					);
-				}
+			if (deploymentId) {
+				await addLogEntry(deploymentId, BuildLogLevel.WARNING, warningMessage);
 			}
 		}
-
-		// Apply ploy.yaml settings (override passed parameters)
-		let effectiveProjectKind = projectKind ?? "static";
-		let effectiveBuildCommand = customBuildCommand;
-		let effectiveOutDir = customOutDir;
-		let effectiveWorkingDir = workingDir;
-		let effectiveInstallDir = installDir;
-		let effectiveBuildCommandDir = buildCommandDir;
-
-		if (ployConfig) {
-			// Apply kind from ploy.yaml
-			if (ployConfig.kind) {
-				effectiveProjectKind =
-					ployConfig.kind === "static" ? "static" : "dynamic";
-				logger.info("Using project kind from ploy.yaml", {
-					kind: effectiveProjectKind,
-				});
-			}
-
-			// Apply build command from ploy.yaml
-			if (ployConfig.build) {
-				effectiveBuildCommand = ployConfig.build;
-				logger.info("Using build command from ploy.yaml", {
-					build: effectiveBuildCommand,
-				});
-			}
-
-			// Apply output directory from ploy.yaml
-			if (ployConfig.out) {
-				effectiveOutDir = ployConfig.out;
-				logger.info("Using output directory from ploy.yaml", {
-					out: effectiveOutDir,
-				});
-			}
-
-			// Apply base directory from ploy.yaml (affects working directory)
-			if (ployConfig.base) {
-				effectiveWorkingDir = join(projectDir, ployConfig.base);
-				// Install at the repo root when this is a monorepo, either from
-				// the caller (e.g., a project with ployConfigPath set) or from
-				// workspace indicator files in the cloned tree. Otherwise install
-				// inside the project's base.
-				const monorepoForInstall =
-					(isMonorepo ?? false) || monorepoInfo.isMonorepo;
-				effectiveInstallDir = monorepoForInstall
-					? projectDir
-					: effectiveWorkingDir;
-				effectiveBuildCommandDir =
-					buildCommandInInstallBase && effectiveBuildCommand
-						? effectiveInstallDir
-						: effectiveWorkingDir;
-				logger.info("Using base directory from ploy.yaml", {
-					base: ployConfig.base,
-					workingDir: effectiveWorkingDir,
-					monorepo: monorepoForInstall,
-				});
-			}
-		}
-
-		const migrationsDir = ployConfig
-			? getMigrationsDir(effectiveWorkingDir, ployConfig, ployConfigDir)
-			: join(effectiveWorkingDir, "migrations");
-		const relMigrationsDir = relative(projectDir, migrationsDir);
-		if (relMigrationsDir.startsWith("..") || isAbsolute(relMigrationsDir)) {
-			throw new Error(
-				`'migrations' in ploy.yaml resolves outside the repository: ${ployConfig?.migrations ?? ""}`,
-			);
-		}
-
-		// Delegate to buildFromDirectory for the actual build
-		const result = await buildFromDirectory({
-			projectDir: effectiveWorkingDir,
-			projectKind: effectiveProjectKind,
-			customBuildCommand: effectiveBuildCommand,
-			customOutDir: effectiveOutDir,
-			environmentVariables: mergedEnvironmentVariables,
-			deploymentId,
-			installDir: effectiveInstallDir,
-			buildCommandDir: effectiveBuildCommandDir,
-			ployConfig,
-		});
-
-		if (!result.success) {
-			throw new Error(result.error ?? "Build failed");
-		}
-
-		logger.info(
-			`${isDynamic ? "Dynamic" : "Static"} build completed successfully`,
-			{
-				repositoryId,
-				outputDir: result.outputDir,
-			},
-		);
-
-		return {
-			...result,
-			ployConfig,
-			sourceDir: effectiveWorkingDir,
-			migrationsDir,
-			ployConfigChain: chain,
-		};
-	} catch (error) {
-		logger.error(
-			"Build failed",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-
-		// Only cleanup if we don't have a projectId (temporary build)
-		// For projectId-based builds, preserve the directory for reuse
-		if (!effectiveProjectId) {
-			try {
-				await rm(tempDir, { recursive: true, force: true });
-			} catch (cleanupError) {
-				logger.error(
-					"Failed to cleanup temp directory",
-					cleanupError instanceof Error
-						? cleanupError
-						: new Error(String(cleanupError)),
-				);
-			}
-		} else {
-			logger.info("Preserving build directory for reuse", { tempDir });
-		}
-
-		return {
-			outputDir: "",
-			success: false,
-			error: error instanceof Error ? error.message : String(error),
-		};
 	}
+
+	// Apply ploy.yaml settings (override passed parameters)
+	let effectiveProjectKind = projectKind ?? "static";
+	let effectiveBuildCommand = customBuildCommand;
+	let effectiveOutDir = customOutDir;
+	let effectiveWorkingDir = workingDir;
+	let effectiveInstallDir = installDir;
+	let effectiveBuildCommandDir = buildCommandDir;
+
+	if (ployConfig) {
+		// Apply kind from ploy.yaml
+		if (ployConfig.kind) {
+			effectiveProjectKind =
+				ployConfig.kind === "static" ? "static" : "dynamic";
+			logger.info("Using project kind from ploy.yaml", {
+				kind: effectiveProjectKind,
+			});
+		}
+
+		// Apply build command from ploy.yaml
+		if (ployConfig.build) {
+			effectiveBuildCommand = ployConfig.build;
+			logger.info("Using build command from ploy.yaml", {
+				build: effectiveBuildCommand,
+			});
+		}
+
+		// Apply output directory from ploy.yaml
+		if (ployConfig.out) {
+			effectiveOutDir = ployConfig.out;
+			logger.info("Using output directory from ploy.yaml", {
+				out: effectiveOutDir,
+			});
+		}
+
+		// Apply base directory from ploy.yaml (affects working directory)
+		if (ployConfig.base) {
+			effectiveWorkingDir = join(projectDir, ployConfig.base);
+			// Install at the repo root when this is a monorepo, either from
+			// the caller (e.g., a project with ployConfigPath set) or from
+			// workspace indicator files in the cloned tree. Otherwise install
+			// inside the project's base.
+			const monorepoForInstall =
+				(isMonorepo ?? false) || monorepoInfo.isMonorepo;
+			effectiveInstallDir = monorepoForInstall
+				? projectDir
+				: effectiveWorkingDir;
+			effectiveBuildCommandDir =
+				buildCommandInInstallBase && effectiveBuildCommand
+					? effectiveInstallDir
+					: effectiveWorkingDir;
+			logger.info("Using base directory from ploy.yaml", {
+				base: ployConfig.base,
+				workingDir: effectiveWorkingDir,
+				monorepo: monorepoForInstall,
+			});
+		}
+	}
+
+	const migrationsDir = ployConfig
+		? getMigrationsDir(effectiveWorkingDir, ployConfig, ployConfigDir)
+		: join(effectiveWorkingDir, "migrations");
+	const relMigrationsDir = relative(projectDir, migrationsDir);
+	if (relMigrationsDir.startsWith("..") || isAbsolute(relMigrationsDir)) {
+		throw new Error(
+			`'migrations' in ploy.yaml resolves outside the repository: ${ployConfig?.migrations ?? ""}`,
+		);
+	}
+
+	// Delegate to buildFromDirectory for the actual build
+	const result = await buildFromDirectory({
+		projectDir: effectiveWorkingDir,
+		projectKind: effectiveProjectKind,
+		customBuildCommand: effectiveBuildCommand,
+		customOutDir: effectiveOutDir,
+		environmentVariables: mergedEnvironmentVariables,
+		deploymentId,
+		installDir: effectiveInstallDir,
+		buildCommandDir: effectiveBuildCommandDir,
+		ployConfig,
+	});
+
+	if (!result.success) {
+		throw new Error(result.error ?? "Build failed");
+	}
+
+	return {
+		...result,
+		ployConfig,
+		sourceDir: effectiveWorkingDir,
+		migrationsDir,
+		ployConfigChain: chain,
+	};
 }
 
 export async function cleanupDynamicBuildDirectory(

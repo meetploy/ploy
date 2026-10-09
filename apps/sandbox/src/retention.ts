@@ -7,7 +7,13 @@
  *  - with the boat provider, Boat sandboxes this control plane created whose
  *    record is gone or destroyed (e.g. a crash between create and save).
  */
-import { db, ProjectStatus, SandboxStatus } from "@meetploy/db";
+import {
+	acquireLock,
+	releaseLock,
+	db,
+	ProjectStatus,
+	SandboxStatus,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { BoatRuntime } from "./boat-runtime.js";
@@ -132,4 +138,45 @@ async function reconcileBoat(boat: BoatRuntime): Promise<number> {
 		}
 	}
 	return deleted;
+}
+
+export async function sweepAbandonedBuilds(): Promise<number> {
+	let destroyed = 0;
+	const builds = await db.query.sandbox.findMany({
+		where: {
+			status: { in: [SandboxStatus.RUNNING, SandboxStatus.PROVISIONING] },
+			externalId: { like: "ploy-build:%" },
+		},
+	});
+	for (const row of builds) {
+		const key = row.externalId.replace(/^ploy-build:/, "deployment:branch:");
+		const lock = await db.query.lock.findFirst({ where: { key: { eq: key } } });
+		const timeout = (process.env.NODE_ENV === "production" ? 60 : 2) * 60_000;
+		if (lock && Date.now() - lock.updatedAt.getTime() < timeout) {
+			continue;
+		}
+		// Recheck while holding the branch lock so a new builder cannot launch
+		// between the liveness check and stopping the old runtime.
+		const owner = await acquireLock(key, timeout / 60_000);
+		if (!owner) {
+			continue;
+		}
+		try {
+			const scope = {
+				organizationId: row.organizationId,
+				projectId: row.projectId,
+				bindingName: "__ploy_build",
+				externalId: row.externalId,
+			};
+			try {
+				await manager.stop(scope);
+			} catch {
+				destroyed += Number(await destroyRow(row, "abandoned-build"));
+			}
+		} finally {
+			await releaseLock(key, owner);
+		}
+	}
+
+	return destroyed;
 }

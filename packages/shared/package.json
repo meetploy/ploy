@@ -8,12 +8,18 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./build-enums": {
+			"types": "./dist/build-enums.d.ts",
+			"import": "./dist/build-enums.js",
+			"require": "./src/build-enums.ts"
 		}
 	},
 	"module": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"files": [
-		"dist/"
+		"dist/",
+		"src/build-enums.ts"
 	],
 	"scripts": {
 		"build": "tsc && resolve-tspaths",

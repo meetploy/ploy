@@ -7,11 +7,13 @@ import {
 	getGitHubToken,
 	inArray,
 	lt,
+	sql,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { DEPLOYMENT_TIMEOUT_MINUTES } from "./deployment-timeout.js";
+import { cancelBuild } from "./executor/sandbox.js";
 import {
 	createOctokit,
 	getDeploymentEnvironmentUrl,
@@ -19,12 +21,6 @@ import {
 	updateConsolidatedPrCommentForCommit,
 	updateGitHubDeploymentStatus,
 } from "./github-status.js";
-import {
-	forceReleaseLock,
-	getProjectBuildLockKey,
-	releaseLock,
-	runningDeployments,
-} from "./lock-manager.js";
 
 import type { Deployment } from "@meetploy/db";
 
@@ -131,7 +127,10 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 						DeploymentStatus.BUILDING,
 						DeploymentStatus.UPLOADING,
 					]),
-					lt(tables.deployment.createdAt, basicTimeout),
+					lt(
+						sql`coalesce(${tables.deployment.startedAt}, ${tables.deployment.createdAt})`,
+						basicTimeout,
+					),
 				),
 			);
 
@@ -187,77 +186,10 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 				await reportTimeoutToGitHub(timedOut[0]);
 			}
 
-			// The build lock is project-scoped, so a blind force-release here could
-			// drop the lock of a healthy deployment on another branch and let two
-			// builds share the project directory. Release with the owner token when
-			// this instance holds it; a lock left behind by a dead worker expires on
-			// its own after DEPLOYMENT_TIMEOUT_MINUTES.
-			try {
-				const buildLockKey = getProjectBuildLockKey(deployment.projectId);
-				const running = runningDeployments.get(deployment.id);
-				if (running?.buildLockOwner) {
-					await releaseLock(buildLockKey, running.buildLockOwner);
-					logger.info("Released build lock for timed out deployment", {
-						deploymentId: deployment.id,
-						buildLockKey,
-					});
-				}
-			} catch (error: unknown) {
-				// Lock may not exist, which is fine, but log unexpected errors at warn level
-				const errorMessage =
-					error instanceof Error ? error.message : String(error);
-				const isLockNotFound =
-					errorMessage.includes("lock not found") ||
-					errorMessage.includes("does not exist");
-				if (isLockNotFound) {
-					logger.debug(
-						"Could not release build lock for timed out deployment (lock not found)",
-						{
-							deploymentId: deployment.id,
-						},
-					);
-				} else {
-					logger.warn(
-						"Unexpected error releasing build lock for timed out deployment",
-						{
-							deploymentId: deployment.id,
-							error: error instanceof Error ? error : new Error(String(error)),
-						},
-					);
-				}
-			}
-
-			// Release deployment lock for timed out deployment if it exists
-			try {
-				const deploymentLockKey = `deployment:${deployment.id}`;
-				await forceReleaseLock(deploymentLockKey);
-				logger.info("Released deployment lock for timed out deployment", {
-					deploymentId: deployment.id,
-					deploymentLockKey,
-				});
-			} catch (error: unknown) {
-				// Lock may not exist, which is fine, but log unexpected errors at warn level
-				const errorMessage =
-					error instanceof Error ? error.message : String(error);
-				const isLockNotFound =
-					errorMessage.includes("lock not found") ||
-					errorMessage.includes("does not exist");
-				if (isLockNotFound) {
-					logger.debug(
-						"Could not release deployment lock for timed out deployment (lock not found)",
-						{
-							deploymentId: deployment.id,
-						},
-					);
-				} else {
-					logger.warn(
-						"Unexpected error releasing deployment lock for timed out deployment",
-						{
-							deploymentId: deployment.id,
-							error: error instanceof Error ? error : new Error(String(error)),
-						},
-					);
-				}
+			// The owning processor releases its leases after its consumers and
+			// sandbox cleanup finish. Dead workers leave leases to expire.
+			if (timedOut.length > 0) {
+				await cancelBuild(deployment.id);
 			}
 		}
 	} catch (error) {

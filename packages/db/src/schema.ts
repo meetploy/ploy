@@ -28,6 +28,10 @@ import {
 	uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+import { ProjectKind, BuildLogLevel } from "@meetploy/shared/build-enums";
+
+export { ProjectKind, BuildLogLevel } from "@meetploy/shared/build-enums";
+
 export const shortid = () => id();
 
 // Lowercase 20-char hex id used for resources (e.g. Turso cloud databases)
@@ -343,11 +347,6 @@ export enum ProjectStatus {
 	DELETED = "deleted",
 }
 
-export enum ProjectKind {
-	STATIC = "static",
-	DYNAMIC = "dynamic",
-}
-
 export enum RepositoryStatus {
 	ACTIVE = "active",
 	ARCHIVED = "archived",
@@ -371,12 +370,6 @@ export enum SandboxStatus {
 	SLEEPING = "sleeping",
 	STOPPED = "stopped",
 	DESTROYED = "destroyed",
-}
-
-export enum BuildLogLevel {
-	INFO = "info",
-	ERROR = "error",
-	WARNING = "warning",
 }
 
 export enum LiveLogLevel {
