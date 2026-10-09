@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { ResponseError } from "@boatdev/sdk";
+import { describe, expect, test, vi } from "vitest";
 
 import { SANDBOX_OUTPUT_LIMIT } from "@meetploy/sandbox-core";
 
@@ -187,6 +188,87 @@ describe("BoatRuntime keeps env out of command text", () => {
 		const { api, calls } = fakeApi();
 		await new BoatRuntime({ api }).exec("bx_23456789", "ls");
 		expect(calls.map((c) => c.method)).toEqual(["command"]);
+	});
+});
+
+describe("BoatRuntime file transport failures", () => {
+	function transportError(retryable = true, code = "sandbox_direct_failed") {
+		return new ResponseError(
+			Response.json(
+				{ code, error: { details: { retryable } } },
+				{ status: 502 },
+			),
+		);
+	}
+
+	test.each(["fixture/.tool-versions", "/tmp/staged.env"])(
+		"retries identical file PUTs without replaying commands: %s",
+		async (path) => {
+			const writeFile = vi
+				.fn()
+				.mockRejectedValueOnce(transportError())
+				.mockResolvedValue({});
+			const { api, calls } = fakeApi({ writeFile });
+			await new BoatRuntime({ api }).writeFile("bx_fixture", path, "");
+			expect(writeFile).toHaveBeenCalledTimes(2);
+			expect(writeFile.mock.calls[0]).toEqual(writeFile.mock.calls[1]);
+			expect(calls.filter((call) => call.method === "command")).toHaveLength(
+				path.startsWith("/tmp/") ? 2 : 0,
+			);
+		},
+	);
+
+	test("retries env staging before starting the command once", async () => {
+		const writeFile = vi
+			.fn()
+			.mockRejectedValueOnce(transportError())
+			.mockResolvedValue({});
+		const { api, calls } = fakeApi({ writeFile });
+		await new BoatRuntime({ api }).exec("bx_fixture", "customer-command", {
+			env: { TOKEN: "synthetic-secret" },
+		});
+		expect(writeFile).toHaveBeenCalledTimes(2);
+		expect(writeFile.mock.calls[0]).toEqual(writeFile.mock.calls[1]);
+		const commands = calls.filter((call) => call.method === "command");
+		expect(commands).toHaveLength(2);
+		expect(JSON.stringify(commands)).not.toContain("synthetic-secret");
+	});
+
+	test("bounds retries and captures diagnostics before cleanup", async () => {
+		const writeFile = vi.fn().mockImplementation(() => {
+			throw transportError();
+		});
+		const { api, calls } = fakeApi({ writeFile });
+		await expect(
+			new BoatRuntime({ api }).exec("bx_fixture", "customer-command", {
+				env: { TOKEN: "synthetic-secret" },
+			}),
+		).rejects.toThrow("boat writeFile failed: HTTP 502 sandbox_direct_failed");
+		expect(writeFile).toHaveBeenCalledTimes(3);
+		expect(calls.filter((call) => call.method === "command")).toHaveLength(1);
+	});
+
+	test.each([
+		transportError(false),
+		transportError(true, "unknown_error"),
+		new ResponseError(new Response("not json", { status: 502 })),
+		new DOMException("deadline expired", "TimeoutError"),
+	])("does not replay unrecognized file errors: %s", async (error) => {
+		const writeFile = vi.fn().mockRejectedValue(error);
+		const { api } = fakeApi({ writeFile });
+		await expect(
+			new BoatRuntime({ api }).writeFile("bx_fixture", "fixture/job", "{}"),
+		).rejects.toThrow("boat writeFile failed:");
+		expect(writeFile).toHaveBeenCalledTimes(1);
+	});
+
+	test("does not replay commands on explicitly retryable provider errors", async () => {
+		const command = vi.fn().mockRejectedValue(transportError());
+		const { api } = fakeApi({ command });
+		await expect(
+			new BoatRuntime({ api }).exec("bx_fixture", "customer-command"),
+		).rejects.toThrow("boat command failed: HTTP 502 sandbox_direct_failed");
+		expect(command).toHaveBeenCalledTimes(1);
 	});
 });
 

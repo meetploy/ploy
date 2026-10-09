@@ -20,6 +20,7 @@
  *    passes noEnv.
  */
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
 	BoatApi,
@@ -665,18 +666,12 @@ export class BoatRuntime implements SandboxRuntime {
 			await this.ensurePrivateDir(handle);
 		}
 		if (!path.startsWith("/") || path.startsWith(`${HOME_DIR}/`)) {
-			await this.api.writeFile({
-				sandboxId: handle,
-				fileWriteRequest: { path, content, encoding: "utf8" },
-			});
+			await this.writeApiFile(handle, path, content);
 			return;
 		}
 		await this.ensurePrivateDir(handle);
 		const staged = `${HOME_DIR}/${PRIVATE_DIR}/env/${randomUUID()}.file`;
-		await this.api.writeFile({
-			sandboxId: handle,
-			fileWriteRequest: { path: staged, content, encoding: "utf8" },
-		});
+		await this.writeApiFile(handle, staged, content);
 		const slash = path.lastIndexOf("/");
 		const dir = slash > 0 ? path.slice(0, slash) : "";
 		const mkdir = dir ? `mkdir -p -- ${shellQuote(dir)} && ` : "";
@@ -855,6 +850,51 @@ export class BoatRuntime implements SandboxRuntime {
 		return found;
 	}
 
+	private async writeApiFile(
+		handle: string,
+		path: string,
+		content: string,
+	): Promise<void> {
+		const signal = AbortSignal.timeout(CONTROL_TIMEOUT_MS);
+		await this.call("writeFile", async () => {
+			for (let attempt = 0; ; attempt++) {
+				try {
+					await this.api.writeFile(
+						{
+							sandboxId: handle,
+							fileWriteRequest: { path, content, encoding: "utf8" },
+						},
+						{ signal },
+					);
+					return;
+				} catch (error) {
+					if (
+						attempt >= 2 ||
+						!(error instanceof ResponseError) ||
+						error.response.status !== 502
+					) {
+						throw error;
+					}
+					const body = (await error.response
+						.clone()
+						.json()
+						.catch(() => null)) as {
+						code?: string;
+						error?: { details?: { retryable?: boolean } };
+					} | null;
+					if (
+						body?.code !== "sandbox_direct_failed" ||
+						body.error?.details?.retryable !== true
+					) {
+						throw error;
+					}
+					// PUT replaces the same file with identical bytes; commands are never retried.
+					await delay(250 * 2 ** attempt, undefined, { signal });
+				}
+			}
+		});
+	}
+
 	/** Run a Boat API call, turning failures into errors with status and code. */
 	private async call<T>(operation: string, fn: () => Promise<T>): Promise<T> {
 		try {
@@ -895,14 +935,11 @@ export class BoatRuntime implements SandboxRuntime {
 		}
 		await this.ensurePrivateDir(handle);
 		const file = `${HOME_DIR}/${PRIVATE_DIR}/env/${randomUUID()}.env`;
-		await this.api.writeFile({
-			sandboxId: handle,
-			fileWriteRequest: {
-				path: file,
-				content: `${entries.map(([key, value]) => `${key}=${shellQuote(value)}`).join("\n")}\n`,
-				encoding: "utf8",
-			},
-		});
+		await this.writeApiFile(
+			handle,
+			file,
+			`${entries.map(([key, value]) => `${key}=${shellQuote(value)}`).join("\n")}\n`,
+		);
 		return buildShellCommand(command, options?.cwd, file);
 	}
 

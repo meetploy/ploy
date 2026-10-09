@@ -19,6 +19,7 @@ import { logger } from "@meetploy/logger";
 import { shellQuote } from "@meetploy/sandbox-core";
 
 import { createBoatApi, waitForBoatState } from "./boat-runtime.js";
+import { waitForTemplateSetup } from "./boat-template-setup.js";
 
 /**
  * Tooling baked into the template on top of Boat's stock machine. The agents
@@ -69,7 +70,7 @@ async function main(): Promise<void> {
 			new URL("../../../.tool-versions", import.meta.url),
 			"utf8",
 		);
-		setupScript = `set -euo pipefail\nsudo apt-get update\nsudo apt-get install -y git rsync python3 build-essential ca-certificates curl xz-utils unzip gpg gpg-agent procps\nprintf %s ${shellQuote(tools + "\n" + defaults)} > /tmp/ploy-build-tool-versions\nprintf %s ${shellQuote(defaults)} > /home/user/.tool-versions\nbash -c ${shellQuote(script)} -- /tmp/ploy-build-tool-versions`;
+		setupScript = `set -euo pipefail\nsudo apt-get update\nsudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y git rsync python3 build-essential ca-certificates curl xz-utils unzip gpg gpg-agent procps\nprintf %s ${shellQuote(tools)} > /tmp/ploy-build-tool-versions\nprintf %s ${shellQuote(defaults)} > /home/user/.tool-versions\nbash -c ${shellQuote(script)} -- /tmp/ploy-build-tool-versions /home/user/.tool-versions`;
 	}
 
 	// noEnv keeps the account's own GitHub token, secrets and agent logins out
@@ -82,33 +83,28 @@ async function main(): Promise<void> {
 
 	try {
 		await waitForBoatState(api, sandboxId);
+		const setupPath = "/home/user/ploy-template-setup.sh";
+		await api.writeFile({
+			sandboxId,
+			fileWriteRequest: {
+				path: setupPath,
+				content: setupScript,
+				encoding: "utf8",
+			},
+		});
 		const setup = await api.command({
 			sandboxId,
 			commandRequest: {
-				command: `bash -c ${shellQuote(setupScript)}`,
+				command: `bash ${shellQuote(setupPath)} && rm ${shellQuote(setupPath)}`,
 				...(buildProfile
 					? { detached: true }
 					: { timeoutSeconds: SETUP_TIMEOUT_SECONDS }),
 			},
 		});
 		if (buildProfile && "processId" in setup) {
-			const deadline = Date.now() + 50 * 60_000;
-			for (;;) {
-				const status = await api.commandStatus({
-					sandboxId,
-					processId: setup.processId,
-				});
-				if (!status.running) {
-					if (status.exitCode !== 0) {
-						throw new Error("Build toolchain setup failed");
-					}
-					break;
-				}
-				if (Date.now() >= deadline) {
-					throw new Error("Build toolchain setup timed out");
-				}
-				await new Promise((resolve) => setTimeout(resolve, 5000));
-			}
+			await waitForTemplateSetup(() =>
+				api.commandStatus({ sandboxId, processId: setup.processId }),
+			);
 		} else if (!("stdout" in setup) || !setup.success) {
 			throw new Error(
 				`Template setup failed: ${"stderr" in setup ? setup.stderr : "no output"}`,
