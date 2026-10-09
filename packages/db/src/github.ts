@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { createAppAuth } from "@octokit/auth-app";
 import { and, eq } from "drizzle-orm";
 
@@ -13,6 +15,7 @@ interface GitHubTokenResponse {
 	refresh_token?: string;
 	expires_in?: number;
 	refresh_token_expires_in?: number;
+	error?: string;
 }
 
 export type GitHubConnectionStatus =
@@ -25,6 +28,60 @@ export interface GitHubTokenResult {
 	status: GitHubConnectionStatus;
 }
 
+const REFRESH_SETTLE_ATTEMPTS = 10;
+const REFRESH_SETTLE_DELAY_MS = 300;
+
+type AccountRecord = typeof account.$inferSelect;
+
+/** In-flight refreshes per user, so concurrent callers share one refresh. */
+const refreshes = new Map<string, Promise<GitHubTokenResult>>();
+
+async function loadGitHubAccount(
+	userId: string,
+): Promise<AccountRecord | undefined> {
+	const [accountRecord] = await db
+		.select()
+		.from(account)
+		.where(and(eq(account.userId, userId), eq(account.providerId, "github")))
+		.limit(1);
+	return accountRecord;
+}
+
+/** The stored access token, unless it expires within 5 minutes. */
+function usableToken(record: AccountRecord): string | null {
+	if (!record.accessToken) {
+		return null;
+	}
+	const bufferMs = 5 * 60 * 1000;
+	const isExpired =
+		record.accessTokenExpiresAt &&
+		record.accessTokenExpiresAt.getTime() - bufferMs < Date.now();
+	return isExpired ? null : record.accessToken;
+}
+
+/**
+ * GitHub refresh tokens are single-use. When another API replica refreshed
+ * with the same token first, GitHub rejects ours; wait for that replica to
+ * store its result instead of reporting the account as disconnected.
+ */
+async function awaitConcurrentRefresh(
+	userId: string,
+	usedRefreshToken: string,
+): Promise<string | null> {
+	for (let attempt = 0; attempt < REFRESH_SETTLE_ATTEMPTS; attempt++) {
+		const record = await loadGitHubAccount(userId);
+		if (record && record.refreshToken !== usedRefreshToken) {
+			const token = usableToken(record);
+			if (token) {
+				logger.info("Using GitHub token refreshed concurrently", { userId });
+				return token;
+			}
+		}
+		await sleep(REFRESH_SETTLE_DELAY_MS);
+	}
+	return null;
+}
+
 /**
  * Resolves a usable GitHub access token for the user, refreshing it when
  * needed. Never falls back to a token we know GitHub will reject: callers get
@@ -34,27 +91,16 @@ export interface GitHubTokenResult {
 export async function resolveGitHubToken(
 	userId: string,
 ): Promise<GitHubTokenResult> {
-	const [accountRecord] = await db
-		.select()
-		.from(account)
-		.where(and(eq(account.userId, userId), eq(account.providerId, "github")))
-		.limit(1);
+	const accountRecord = await loadGitHubAccount(userId);
 
 	if (!accountRecord?.accessToken) {
 		logger.error("No GitHub account found for user", { userId });
 		return { token: null, status: "not_connected" };
 	}
 
-	// Check if token is still valid (with 5 minute buffer)
-	const now = new Date();
-	const bufferMs = 5 * 60 * 1000; // 5 minutes
-	const isExpired =
-		accountRecord.accessTokenExpiresAt &&
-		accountRecord.accessTokenExpiresAt.getTime() - bufferMs < now.getTime();
-
-	// If token is not expired, return it
-	if (!isExpired && accountRecord.accessToken) {
-		return { token: accountRecord.accessToken, status: "connected" };
+	const token = usableToken(accountRecord);
+	if (token) {
+		return { token, status: "connected" };
 	}
 
 	// Token is expired or about to expire, try to refresh
@@ -65,6 +111,26 @@ export async function resolveGitHubToken(
 		return { token: null, status: "reconnect_required" };
 	}
 
+	const pending = refreshes.get(userId);
+	if (pending) {
+		return await pending;
+	}
+	const refresh = refreshGitHubToken(
+		userId,
+		accountRecord.id,
+		accountRecord.refreshToken,
+	).finally(() => {
+		refreshes.delete(userId);
+	});
+	refreshes.set(userId, refresh);
+	return await refresh;
+}
+
+async function refreshGitHubToken(
+	userId: string,
+	accountId: string,
+	refreshToken: string,
+): Promise<GitHubTokenResult> {
 	const clientId = process.env.GITHUB_CLIENT_ID;
 	const clientSecret = process.env.GITHUB_CLIENT_SECRET;
 
@@ -95,7 +161,7 @@ export async function resolveGitHubToken(
 				client_id: clientId,
 				client_secret: clientSecret,
 				grant_type: "refresh_token",
-				refresh_token: accountRecord.refreshToken,
+				refresh_token: refreshToken,
 			}),
 			signal: controller.signal,
 		});
@@ -117,6 +183,10 @@ export async function resolveGitHubToken(
 
 	if (!response.ok) {
 		const responseText = await response.text();
+		const concurrent = await awaitConcurrentRefresh(userId, refreshToken);
+		if (concurrent) {
+			return { token: concurrent, status: "connected" };
+		}
 		logger.error("Failed to refresh GitHub token", {
 			userId,
 			status: response.status,
@@ -129,7 +199,14 @@ export async function resolveGitHubToken(
 	const data = (await response.json()) as GitHubTokenResponse;
 
 	if (!data.access_token) {
-		logger.error("No access token in refresh response", { userId });
+		const concurrent = await awaitConcurrentRefresh(userId, refreshToken);
+		if (concurrent) {
+			return { token: concurrent, status: "connected" };
+		}
+		logger.error("No access token in refresh response", {
+			userId,
+			error: data.error,
+		});
 		return { token: null, status: "reconnect_required" };
 	}
 
@@ -145,12 +222,12 @@ export async function resolveGitHubToken(
 		.update(account)
 		.set({
 			accessToken: data.access_token,
-			refreshToken: data.refresh_token ?? accountRecord.refreshToken,
+			refreshToken: data.refresh_token ?? refreshToken,
 			accessTokenExpiresAt: expiresAt,
 			refreshTokenExpiresAt,
 			scope: data.scope,
 		})
-		.where(eq(account.id, accountRecord.id));
+		.where(eq(account.id, accountId));
 
 	logger.info("GitHub token refreshed successfully", { userId });
 
