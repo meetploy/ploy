@@ -444,16 +444,28 @@ Use a reverse proxy like Nginx or Caddy for SSL:
 Create a `Caddyfile`:
 
 ```
+(ploy_upstream) {
+    transport http {
+        keepalive 3s
+    }
+}
+
 ploy.yourdomain.com {
-    reverse_proxy localhost:3002
+    reverse_proxy localhost:3002 {
+        import ploy_upstream
+    }
 }
 
 api.yourdomain.com {
-    reverse_proxy localhost:4002
+    reverse_proxy localhost:4002 {
+        import ploy_upstream
+    }
 }
 
 *.ploy-deployments.yourdomain.com {
-    reverse_proxy localhost:4001
+    reverse_proxy localhost:4001 {
+        import ploy_upstream
+    }
 }
 ```
 
@@ -474,6 +486,23 @@ PUBLIC_PROTOCOL=https
 
 It defaults to `https` when `NODE_ENV=production` and `http` otherwise. Set
 `PUBLIC_PROTOCOL=http` if your deployments are served without TLS.
+
+<Callout type="warn">
+	Keep the proxy's idle upstream timeout below **5 seconds**.
+</Callout>
+
+Every Ploy service closes an idle keep-alive connection after 5 seconds, and the
+deployment runtime resets rather than cleanly closes it. Proxies pool upstream
+connections for much longer by default (Caddy 2m, Nginx 60s), so a pooled
+connection can be reused at the same instant the upstream tears it down. A
+request with a body is never replayed, so the caller gets a `502` with an empty
+body while the upstream — reset before it read the request — never runs or logs
+it. If passive health checks are enabled, that reset also pulls the upstream out
+of rotation and every host behind the proxy serves `503` for a few seconds
+before recovering on its own.
+
+Retiring idle connections first (`keepalive 3s` in the `ploy_upstream` snippet
+above, or `keepalive_timeout 3s` in an Nginx `upstream` block) closes the race.
 
 ### Resource Limits
 
