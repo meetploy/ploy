@@ -217,7 +217,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Schema is defined in `packages/db/src/schema.ts`
 - For schema changes: edit `packages/db/src/schema.ts`, then generate migration artifacts with `pnpm migrations --name <name>`, naming the migration after the change in snake_case (`project_description`, `drop_deployment_note`) — never keep Drizzle's random default name. `pnpm run setup` pushes the schema to the local databases and reseeds them — it does **not** generate migrations, so run both.
 - Always refresh local database state with `pnpm run setup` after table/column changes
-- Commit the generated SQL as-is. Never add `IF NOT EXISTS`/`IF EXISTS` guards or other defensive SQL for hypothetical reruns.
+- Commit the generated SQL as-is by default. Do not add guards for hypothetical reruns. For a large-table index pre-created concurrently under its final name, use `CREATE INDEX IF NOT EXISTS` in the generated migration; see the `migrations` skill.
 - The operational exception is avoiding locks on huge tables, especially when creating indexes. Treat all history tables as large when reviewing locking behavior.
 - If that requires adaptation, edit only the generated `migration.sql`.
 - Never manually edit a migration's `snapshot.json` — if the SQL is wrong because the schema is wrong, fix `schema.ts` and regenerate.
