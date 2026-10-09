@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 
-import { verifySandboxToken } from "@meetploy/shared";
+import { BUILD_SANDBOX_PREFIX, verifySandboxToken } from "@meetploy/shared";
 
-import { defaultLogger } from "./log.js";
+import { defaultLogger, redactCredentials } from "./log.js";
 
 import type { SandboxManager } from "./manager.js";
 import type {
@@ -19,22 +19,85 @@ function badRequest(message: string) {
 	return Response.json({ error: message }, { status: 400 });
 }
 
+const isProduction = () => process.env.NODE_ENV === "production";
+
 function unauthorized(c: Context) {
 	const { reason, detail } = describeAuthFailure(c);
 	defaultLogger.warn("Sandbox request unauthorized", detail);
-	// The reason is returned to the caller (the worker) so the failure is visible
-	// in the worker's error without needing control-plane log access. It exposes
-	// only config state (which env vars are set, token shape), never any secret.
+	// Outside production the reason is returned so a misconfiguration is visible
+	// in the worker's error; in production it only goes to the logs.
 	return Response.json(
-		{ error: "Unauthorized sandbox request", reason },
+		isProduction()
+			? { error: "Unauthorized sandbox request" }
+			: { error: "Unauthorized sandbox request", reason },
 		{ status: 401 },
 	);
 }
 
+/**
+ * Log the failure with a request id and, in production, return only that id:
+ * error text can carry paths, provider responses or command output.
+ */
 function serverError(action: string, error: unknown) {
-	const message = error instanceof Error ? error.message : String(error);
-	defaultLogger.error(`Sandbox ${action} failed`, { error: message });
-	return Response.json({ error: message }, { status: 500 });
+	if (
+		action === "launch" &&
+		error instanceof Error &&
+		"code" in error &&
+		error.code === "capacity"
+	) {
+		return Response.json(
+			{ error: "Build capacity temporarily unavailable", code: "capacity" },
+			{ status: 503 },
+		);
+	}
+	const message = redactCredentials(
+		error instanceof Error ? error.message : String(error),
+	);
+	const requestId = crypto.randomUUID();
+	defaultLogger.error(`Sandbox ${action} failed`, {
+		error: message,
+		requestId,
+	});
+	return Response.json(
+		isProduction()
+			? { error: `Sandbox ${action} failed`, requestId }
+			: { error: message, requestId },
+		{ status: 500 },
+	);
+}
+
+/** Sandbox ids reserved for Ploy itself (e.g. builds); workers can't use them. */
+export const RESERVED_EXTERNAL_ID_PREFIX = BUILD_SANDBOX_PREFIX;
+
+interface ResolvedScope {
+	scope: SandboxScope;
+	/**
+	 * Caller is a trusted Ploy component (static token) or the single-tenant
+	 * emulator, rather than a customer worker holding a signed scope token.
+	 */
+	trusted: boolean;
+}
+
+/**
+ * Launch options a customer worker may set. Image, AI credentials and
+ * keepAlive are reserved for trusted callers, and the idle timeout is clamped
+ * so a worker can't keep a machine (and its billing) alive indefinitely.
+ */
+function launchFor(
+	resolved: ResolvedScope,
+	launch: SandboxLaunchOptions | undefined,
+): SandboxLaunchOptions | undefined {
+	if (!launch || resolved.trusted) {
+		return launch;
+	}
+	const maxSleepAfterS = Number(process.env.SANDBOX_SLEEP_AFTER_S ?? 600);
+	return {
+		envVars: launch.envVars,
+		sleepAfterS:
+			typeof launch.sleepAfterS === "number"
+				? Math.min(Math.max(launch.sleepAfterS, 60), maxSleepAfterS)
+				: undefined,
+	};
 }
 
 function hasScope(scope: unknown): scope is SandboxScope {
@@ -128,7 +191,7 @@ function describeAuthFailure(c: Context): {
 		reason =
 			exp !== undefined && exp < Date.now()
 				? "signed-token-expired"
-				: "signed-token-signature-mismatch (PLOY_AI_TOKEN_SECRET differs from the signer?)";
+				: "signed-token-signature-or-scope-mismatch";
 	}
 
 	return {
@@ -147,18 +210,16 @@ function describeAuthFailure(c: Context): {
 }
 
 /**
- * Whether a request is allowed to touch a scope-less endpoint (e.g. `/active`).
- * Trusted when it carries the static auth token or a valid signed scope token;
- * outside production anything is allowed (the single-tenant emulator).
+ * Whether the caller is a trusted Ploy component: it carries the static auth
+ * token, or this is the single-tenant emulator (no token outside production).
+ * Scope-less endpoints such as `/active` require this.
  */
-async function isAuthorized(c: Context): Promise<boolean> {
+function isTrustedCaller(c: Context): boolean {
 	const token = bearerToken(c);
 	if (token) {
-		return (
-			isStaticAuthToken(token) || (await verifySandboxToken(token)) !== null
-		);
+		return isStaticAuthToken(token);
 	}
-	return process.env.NODE_ENV !== "production";
+	return !isProduction();
 }
 
 /**
@@ -173,15 +234,15 @@ async function isAuthorized(c: Context): Promise<boolean> {
  * a token get 401. Without any token, the body scope is trusted only outside
  * production (the single-tenant emulator).
  */
-async function resolveScope(
+async function resolveCallerScope(
 	c: Context,
 	bodyScope: unknown,
-): Promise<SandboxScope | null> {
+): Promise<ResolvedScope | null> {
 	const token = bearerToken(c);
 
 	if (token) {
 		if (isStaticAuthToken(token)) {
-			return hasScope(bodyScope) ? bodyScope : null;
+			return hasScope(bodyScope) ? { scope: bodyScope, trusted: true } : null;
 		}
 		const payload = await verifySandboxToken(token);
 		if (!payload) {
@@ -189,32 +250,65 @@ async function resolveScope(
 		}
 		const s = (bodyScope ?? {}) as Record<string, unknown>;
 		return {
-			organizationId: payload.organizationId,
-			projectId: payload.projectId,
-			deploymentId: payload.deploymentId,
-			bindingName:
-				typeof s.bindingName === "string" ? s.bindingName : "Sandbox",
-			externalId: c.req.param("externalId") ?? "",
+			scope: {
+				organizationId: payload.organizationId,
+				projectId: payload.projectId,
+				deploymentId: payload.deploymentId,
+				bindingName:
+					typeof s.bindingName === "string" ? s.bindingName : "Sandbox",
+				externalId: c.req.param("externalId") ?? "",
+			},
+			trusted: false,
 		};
 	}
 
-	if (process.env.NODE_ENV === "production") {
+	if (isProduction()) {
 		return null;
 	}
-	return hasScope(bodyScope) ? bodyScope : null;
+	return hasScope(bodyScope) ? { scope: bodyScope, trusted: true } : null;
+}
+
+export interface SandboxRouteOptions {
+	/** Revalidate the signed scope against current control-plane ownership. */
+	authorizeScope?: (scope: SandboxScope) => Promise<boolean>;
 }
 
 /**
  * HTTP routes for a sandbox manager, mounted at `/v1/sandboxes`. Used by both
  * the control plane (apps/sandbox) and the emulator's mock server.
  */
-export function createSandboxRoutes(manager: SandboxManager): Hono {
+export function createSandboxRoutes(
+	manager: SandboxManager,
+	options: SandboxRouteOptions = {},
+): Hono {
 	const routes = new Hono();
+
+	async function resolveScope(
+		c: Context,
+		bodyScope: unknown,
+	): Promise<ResolvedScope | null> {
+		const resolved = await resolveCallerScope(c, bodyScope);
+		if (
+			resolved &&
+			!resolved.trusted &&
+			resolved.scope.externalId.startsWith(RESERVED_EXTERNAL_ID_PREFIX)
+		) {
+			return null;
+		}
+		if (
+			resolved &&
+			options.authorizeScope &&
+			!(await options.authorizeScope(resolved.scope))
+		) {
+			return null;
+		}
+		return resolved;
+	}
 
 	// Given candidate sandbox ids, return the subset with a command in flight.
 	// Used by the management API to show a true active/idle state.
 	routes.post("/active", async (c: Context) => {
-		if (!(await isAuthorized(c))) {
+		if (!isTrustedCaller(c)) {
 			return unauthorized(c);
 		}
 		let ids: string[] = [];
@@ -234,12 +328,15 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 			scope: SandboxScope;
 			launch?: SandboxLaunchOptions;
 		}>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		try {
-			return Response.json(await manager.launch(scope, body.launch));
+			return Response.json(
+				await manager.launch(scope, launchFor(resolved, body.launch)),
+			);
 		} catch (error) {
 			return serverError("launch", error);
 		}
@@ -247,10 +344,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/resume", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		try {
 			return Response.json(await manager.launch(scope));
 		} catch (error) {
@@ -260,10 +358,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/info", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		try {
 			return Response.json({ sandbox: await manager.info(scope) });
 		} catch (error) {
@@ -276,10 +375,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 			scope: SandboxScope;
 			options?: { cwd?: string; env?: Record<string, string> };
 		}>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		try {
 			return Response.json(await manager.createSession(scope, body.options));
 		} catch (error) {
@@ -289,10 +389,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/exec", async (c: Context) => {
 		const body = await c.req.json<SandboxExecRequest>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.command !== "string") {
 			return badRequest("command is required");
 		}
@@ -302,7 +403,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 					scope,
 					body.command,
 					body.options,
-					body.launch,
+					launchFor(resolved, body.launch),
 					body.sessionId,
 				),
 			);
@@ -313,10 +414,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/exec-stream", async (c: Context) => {
 		const body = await c.req.json<SandboxExecRequest>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.command !== "string") {
 			return badRequest("command is required");
 		}
@@ -325,7 +427,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 				scope,
 				body.command,
 				body.options,
-				body.launch,
+				launchFor(resolved, body.launch),
 				body.sessionId,
 			);
 			return new Response(stream, {
@@ -338,10 +440,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/files/write", async (c: Context) => {
 		const body = await c.req.json<SandboxFileWriteRequest>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.path !== "string" || typeof body.content !== "string") {
 			return badRequest("path and content are required");
 		}
@@ -350,7 +453,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 				scope,
 				body.path,
 				body.content,
-				body.launch,
+				launchFor(resolved, body.launch),
 				body.sessionId,
 			);
 			return Response.json({ ok: true });
@@ -361,10 +464,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/files/read", async (c: Context) => {
 		const body = await c.req.json<SandboxFileReadRequest>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.path !== "string") {
 			return badRequest("path is required");
 		}
@@ -379,10 +483,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/files/delete", async (c: Context) => {
 		const body = await c.req.json<SandboxFileReadRequest>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.path !== "string") {
 			return badRequest("path is required");
 		}
@@ -398,10 +503,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		const body = await c.req.json<
 			SandboxFileReadRequest & { recursive?: boolean }
 		>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.path !== "string") {
 			return badRequest("path is required");
 		}
@@ -420,10 +526,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/files/list", async (c: Context) => {
 		const body = await c.req.json<SandboxFileReadRequest>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.path !== "string") {
 			return badRequest("path is required");
 		}
@@ -443,10 +550,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 			launch?: SandboxLaunchOptions;
 			sessionId?: string;
 		}>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.repoUrl !== "string") {
 			return badRequest("repoUrl is required");
 		}
@@ -455,7 +563,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 				scope,
 				body.repoUrl,
 				body.options,
-				body.launch,
+				launchFor(resolved, body.launch),
 				body.sessionId,
 			);
 			return Response.json({ ok: true });
@@ -470,10 +578,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 			vars: Record<string, string>;
 			sessionId?: string;
 		}>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.vars !== "object") {
 			return badRequest("vars are required");
 		}
@@ -487,10 +596,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/processes/start", async (c: Context) => {
 		const body = await c.req.json<SandboxExecRequest>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.command !== "string") {
 			return badRequest("command is required");
 		}
@@ -500,7 +610,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 					scope,
 					body.command,
 					body.options,
-					body.launch,
+					launchFor(resolved, body.launch),
 					body.sessionId,
 				),
 			);
@@ -511,10 +621,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/processes/list", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		try {
 			return Response.json({ processes: await manager.listProcesses(scope) });
 		} catch (error) {
@@ -524,10 +635,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/processes/get", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.processId !== "string") {
 			return badRequest("processId is required");
 		}
@@ -540,16 +652,63 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/processes/logs", async (c: Context) => {
+	routes.post("/:externalId/files/download", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope; path: string }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved?.trusted) {
+			return unauthorized(c);
+		}
+		if (typeof body.path !== "string") {
+			return badRequest("path is required");
+		}
+		return new Response(
+			await manager.download(resolved.scope, body.path, c.req.raw.signal),
+			{ headers: { "Content-Type": "application/octet-stream" } },
+		);
+	});
+	routes.post("/:externalId/processes/peek", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved?.trusted) {
 			return unauthorized(c);
 		}
 		if (typeof body.processId !== "string") {
 			return badRequest("processId is required");
 		}
+		return Response.json({
+			process: await manager.peekProcess(resolved.scope, body.processId),
+		});
+	});
+
+	routes.post("/:externalId/processes/logs", async (c: Context) => {
+		const body = await c.req.json<{
+			scope: SandboxScope;
+			processId: string;
+			offset?: number;
+			maxBytes?: number;
+		}>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
+			return unauthorized(c);
+		}
+		const { scope } = resolved;
+		if (typeof body.processId !== "string") {
+			return badRequest("processId is required");
+		}
 		try {
+			if (body.offset !== undefined) {
+				if (!resolved.trusted) {
+					return unauthorized(c);
+				}
+				return Response.json(
+					await manager.processLogChunk(
+						scope,
+						body.processId,
+						body.offset,
+						body.maxBytes ?? 65536,
+					),
+				);
+			}
 			return Response.json(await manager.getProcessLogs(scope, body.processId));
 		} catch (error) {
 			return serverError("processes/logs", error);
@@ -558,10 +717,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/processes/logs-stream", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.processId !== "string") {
 			return badRequest("processId is required");
 		}
@@ -577,10 +737,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/processes/kill", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		if (typeof body.processId !== "string") {
 			return badRequest("processId is required");
 		}
@@ -594,10 +755,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/stop", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		try {
 			await manager.stop(scope);
 			return Response.json({ ok: true });
@@ -608,10 +770,11 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	routes.post("/:externalId/destroy", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
-		const scope = await resolveScope(c, body.scope);
-		if (!scope) {
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
 			return unauthorized(c);
 		}
+		const { scope } = resolved;
 		try {
 			await manager.destroy(scope);
 			return Response.json({ ok: true });

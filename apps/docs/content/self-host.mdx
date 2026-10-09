@@ -286,6 +286,132 @@ DB_STORAGE_DIR=/data/db-storage
 The older libSQL containers remain available only behind an optional
 `legacy-libsql` compose profile and are no longer started by default.
 
+## Sandbox Provider
+
+Sandboxes (the long-lived compute a worker drives via `env.<binding>.get(id)`)
+run on a pluggable backend, selected with `SANDBOX_PROVIDER`:
+
+- `docker` is the default and the runtime Ploy ships. Each sandbox is a
+  Docker container on the sandbox host, with per-project network isolation.
+  This requires the sandbox service to have access to a Docker daemon.
+- `boat` runs sandboxes on the hosted [Boat](https://docs.boat.dev) provider
+  instead. No local Docker daemon or network-isolation setup is needed — Boat
+  manages the machines. Set `BOAT_API_KEY` (from the Boat dashboard; a paid
+  Boat plan is required to create sandboxes).
+
+To use the hosted provider, layer `docker-compose.sandbox-boat.yml` on top of
+your split compose file. It selects `boat` and removes the sandbox service's
+access to the host Docker daemon, which the hosted provider does not need:
+
+```bash
+docker compose -f docker-compose.split.yml -f docker-compose.sandbox-boat.yml up -d
+```
+
+Outside Docker Compose, set `SANDBOX_PROVIDER=boat` on the sandbox service and
+don't give it a Docker socket.
+
+Switching an existing installation from `docker` to `boat`: Boat can't reach the
+Docker host, so it can't remove sandboxes the Docker provider created. Destroy
+them first (or remove their `ploy-sbx-*` containers and volumes on the old host
+afterwards); otherwise their files and credentials stay there. The sandbox
+service warns at startup while such sandboxes exist.
+
+#### Boat account and API key
+
+Use a **dedicated Boat account or organization per environment**, with no human
+members: everyone in a Boat organization can open, SSH into, fork and download
+its sandboxes. Set `BOAT_ORG` to create sandboxes in that organization.
+
+Give the sandbox service a **scoped, expiring** key, never an admin key:
+
+```bash
+boat api-key create ploy-sandbox --ttl 365d \
+  --actions sandbox.create,sandbox.read,sandbox.update,sandbox.resume,sandbox.stop,sandbox.delete,exec,file.read,file.write,account.read
+```
+
+Add `snapshot.read` only if you use a template (`BOAT_TEMPLATE`); it also lets
+the key read the saved disks of the sandboxes it can access. The key cannot
+write snapshots, so it can't change your templates. Rotate it before it
+expires. The sandbox service logs a warning at startup when the key is
+unrestricted; set `BOAT_REQUIRE_SCOPED_KEY=true` to refuse to start instead.
+Boat may temporarily answer scoped-key creation with a 503 while it rolls out
+credential changes; retry later.
+
+#### Configuration
+
+```bash
+BOAT_API_KEY=your-scoped-boat-api-key
+# Public https URL of the AI gateway (the API's /ai route). Boat machines run
+# outside your network, so the compose default (http://internal:80/ai) can't
+# work; the service refuses to start with an http:// or internal URL.
+SANDBOX_AI_URL=https://api.your-domain.com/ai
+# Optional:
+# BOAT_ORG=ploy-production                 # organization to create sandboxes in
+# BOAT_TEMPLATE=ploy-sandbox               # start sandboxes from a template
+# BOAT_TEMPLATE_SNAPSHOT_ID=...            # refuse launches if the template changed
+# BOAT_MACHINE_TYPE=small                  # small | default | large
+# BOAT_TTL_SECONDS=86400                   # auto-archive backstop (0 disables)
+# BOAT_BASE_URL=https://boat.dev/api/v1    # API endpoint (must be https)
+# BOAT_REQUIRE_SCOPED_KEY=true             # refuse an unrestricted key
+# SANDBOX_RETENTION_DAYS=30                # destroy sandboxes idle this long
+# SANDBOX_LOG_EXEC=1                       # log command output (customer data)
+```
+
+Ploy's idle sweeper suspends and resumes sandboxes the same way on both
+providers, and a single command is capped at 10 minutes on both (use background
+processes for longer work). Boat counts `BOAT_TTL_SECONDS` from when a sandbox
+starts or resumes, not from its last activity, so it is only a backstop for
+sandboxes Ploy lost track of.
+
+#### What Boat stores, and for how long
+
+- **Disks.** A stopped sandbox is archived with its whole filesystem, which
+  includes your customers' code and anything their commands wrote. Boat runs
+  machines in the EU.
+- **Environment and commands.** Boat keeps each sandbox's launch environment
+  and the text of the commands it runs. Ploy keeps credentials out of both:
+  per-command environment variables and git tokens go through short-lived files
+  inside the sandbox, and the AI token (valid for one hour, refreshed while the
+  sandbox runs) lives in a private file rather than the launch environment.
+- **Retention.** Sandboxes suspended or stopped for longer than
+  `SANDBOX_RETENTION_DAYS` (default 30; `0` keeps them) are destroyed, as are
+  all sandboxes of a deleted project. Destroying deletes the machine and its
+  snapshots; Boat erases the data in the background, which can take up to a few
+  hours. The service also deletes Boat sandboxes it created but no longer
+  tracks.
+- **Network.** Sandboxes have unrestricted outbound internet access; Ploy's
+  per-project egress filtering applies only to the Docker provider. The sandbox
+  image (`SANDBOX_DEFAULT_IMAGE`) is ignored.
+
+Sandboxes never receive your Boat account's own GitHub token, secrets, or agent
+logins. Where your setup allows it, give the sandbox service a database role
+that can read and write only the `sandbox` table and read the `project` table.
+
+### Preinstalled tooling on Boat
+
+Boat sandboxes start from Boat's stock Ubuntu machine, which already includes
+Node.js, Python, Go, Rust, Docker, the GitHub CLI, Claude Code, Codex, and
+OpenCode. To add more, build a **template** (a Boat named snapshot) and point
+`BOAT_TEMPLATE` at it. The bundled template adds the Empryo agent and pins the
+other agents' versions:
+
+```bash
+pnpm turbo run build --filter=sandbox
+BOAT_API_KEY=your-template-builder-key pnpm --filter sandbox boat:template ploy-sandbox
+```
+
+From a running sandbox service container, run
+`node dist/boat-template.js ploy-sandbox` instead.
+
+This creates a sandbox, installs the tooling, saves it as the `ploy-sandbox`
+template, deletes the build sandbox, and prints the template's snapshot id. Set
+`BOAT_TEMPLATE_SNAPSHOT_ID` to it: the sandbox service then refuses to launch if
+the template is replaced by anything else. Building a template needs a key that
+may write snapshots (for example the `ci` preset); use it only for this and
+keep it out of the sandbox service. Code running inside a sandbox cannot save or
+replace templates. Re-run the build to refresh the tooling, then update the
+pinned id; sandboxes already running are unaffected.
+
 ## Production Configuration
 
 For production deployments, consider these additional settings:
@@ -591,3 +717,71 @@ Once Ploy is running:
 - **Community**: Join our Discord or discussions
 
 Happy self-hosting! ✨
+
+## Sandboxed builds
+
+Operators can run deployment builds in isolated sandboxes while keeping deployment
+orchestration, database migrations, and artifact uploads in the builder. Customers
+continue using the same deployments and build logs.
+
+Set these variables on the builder:
+
+```bash
+BUILD_EXECUTOR=sandbox
+SANDBOX_URL=http://sandbox:80
+SANDBOX_AUTH_TOKEN=replace-with-your-control-plane-token
+# Optional rollout: comma-separated organization IDs; empty enables all.
+BUILD_EXECUTOR_ORGANIZATIONS=
+```
+
+The sandbox service selects Docker or Boat through `SANDBOX_PROVIDER`. A failed
+sandbox build never falls back to executing customer code inside the builder.
+Sandbox builds require a GitHub App installation that can issue repository-scoped,
+read-only clone credentials.
+
+For Docker, use `BUILD_SANDBOX_IMAGE` to select a pinned build runtime image. The
+published image is `ghcr.io/meetploy/ploy-build-runtime`. For local development,
+build it with `pnpm sandbox:build-image` and set
+`BUILD_SANDBOX_IMAGE=ploy-build-runtime`. The sandbox service must have
+`SANDBOX_NETWORK_ISOLATION=true`. Build sandboxes use a separate network and egress
+proxy, without the private-service exceptions of regular customer sandboxes.
+
+For Boat, create the build template from the repository root after building the
+sandbox service:
+
+```bash
+pnpm turbo run build --filter=sandbox
+pnpm --filter sandbox boat:template ploy-build
+```
+
+Set `BUILD_SANDBOX_TEMPLATE=ploy-build` and the printed
+`BUILD_SANDBOX_TEMPLATE_SNAPSHOT_ID` on the builder. Set
+`BUILD_SANDBOX_MACHINE_TYPE` when an explicit machine size is needed. The template
+contains the build toolchain, without Ploy AI credentials or bindings. Regular
+customer sandboxes retain their existing AI functionality.
+
+Each project and branch reuses its own sandbox. Different branches compile in
+parallel within the builder's concurrency limit; shared project updates and
+migrations remain serialized. Sandboxes stop after each attempt. Clearing a
+build's cache destroys that branch's sandbox before rebuilding.
+
+Stopped sandboxes expire according to `SANDBOX_RETENTION_DAYS` on the sandbox
+service (30 days by default; zero disables inactivity expiry). Deleted projects
+also have their sandboxes removed. Deleting a Git branch does not cancel builds
+or immediately remove its cache. Branch caches use automatic provider snapshots,
+not named templates. Keep the active platform templates; remove superseded
+snapshots only after no deployment configuration references them.
+
+| Builder variable           | Default      | Purpose                            |
+| -------------------------- | ------------ | ---------------------------------- |
+| `BUILD_EXECUTOR`           | `local`      | Select local or sandbox execution. |
+| `BUILD_SANDBOX_MEMORY_MB`  | `8192`       | Docker memory limit.               |
+| `BUILD_SANDBOX_CPUS`       | `2`          | Docker CPU limit.                  |
+| `BUILD_SANDBOX_PIDS`       | `512`        | Docker process limit.              |
+| `BUILD_ARTIFACT_MAX_BYTES` | `2147483648` | Maximum extracted artifact bytes.  |
+| `BUILD_ARTIFACT_MAX_FILES` | `100000`     | Maximum artifact entries.          |
+
+The builder sends project environment variables to the build job, never its own
+platform credentials. Platform-created job and credential files are removed
+before archival. Customer build commands can still write their own environment
+values into generated output or caches.

@@ -80,6 +80,13 @@ export class MemorySWRCache<T> {
 
 	public constructor(private readonly maxEntries = 10_000) {}
 
+	/** Call after stopping new requests, before closing factory dependencies. */
+	public async drain(): Promise<void> {
+		while (this.inflight.size > 0) {
+			await Promise.allSettled(this.inflight.values());
+		}
+	}
+
 	public async get(
 		key: string,
 		factory: () => Promise<T>,

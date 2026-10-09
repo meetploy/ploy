@@ -15,7 +15,7 @@ import { defaultLogger, type SandboxLogger } from "./log.js";
 // they never have this repo, so they cannot (and need not) build it. Override
 // via SANDBOX_DEFAULT_IMAGE — set it to LOCAL_IMAGE in this repo to build and
 // test the image locally. Not tied to any specific tool — it currently ships
-// soulforge but more may be added later. A binding may request another image.
+// Empryo but more may be added later. A binding may request another image.
 export const DEFAULT_IMAGE =
 	process.env.SANDBOX_DEFAULT_IMAGE ??
 	"ghcr.io/meetploy/ploy-sandbox-runtime:latest";
@@ -43,7 +43,7 @@ function findRepoRoot(start: string): string | null {
 }
 
 /** Resolve the default sandbox Dockerfile + build context, if available locally. */
-function resolveDefaultDockerfile(): {
+function resolveDefaultDockerfile(buildRuntime = false): {
 	dockerfile: string;
 	context: string;
 } | null {
@@ -56,7 +56,12 @@ function resolveDefaultDockerfile(): {
 	if (!root) {
 		return null;
 	}
-	const dockerfile = join(root, "infra/sandbox/default.dockerfile");
+	const dockerfile = join(
+		root,
+		buildRuntime
+			? "infra/sandbox/build.dockerfile"
+			: "infra/sandbox/default.dockerfile",
+	);
 	return existsSync(dockerfile) ? { dockerfile, context: root } : null;
 }
 
@@ -90,8 +95,8 @@ export async function ensureSandboxImage(
 ): Promise<void> {
 	const exists = await imageExists(image);
 
-	if (image === LOCAL_IMAGE) {
-		const build = resolveDefaultDockerfile();
+	if (image === LOCAL_IMAGE || image === "ploy-build-runtime") {
+		const build = resolveDefaultDockerfile(image === "ploy-build-runtime");
 		if (build) {
 			if (
 				exists &&

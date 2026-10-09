@@ -3,4 +3,4 @@ build: pnpm build
 out: dist
 ai: true
 sandbox:
-  SANDBOX: soulforge
+  SANDBOX: default

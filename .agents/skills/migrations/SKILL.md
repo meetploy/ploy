@@ -12,8 +12,9 @@ Use this workflow for database schema changes and migration conflicts.
 Assume Drizzle applies migrations cleanly and tracks which have run.
 Generate, review, and commit the migration without adapting its SQL by default.
 
-Do not add `IF NOT EXISTS`, `IF EXISTS`, existence probes, or duplicate-object
-handlers for hypothetical reruns, partial application, or schema drift.
+Do not add guards for hypothetical reruns, partial application, or schema drift.
+The exception is `CREATE INDEX IF NOT EXISTS` for an index pre-created
+concurrently before deployment, as described below.
 Regenerating an unmerged migration after syncing with `main` does not justify
 compatibility with its earlier branch version. A speculative review warning is
 not evidence that a migration ran outside the normal workflow.
@@ -38,16 +39,20 @@ not evidence that a migration ran outside the normal workflow.
 ## Editing generated migrations
 
 - Do not write a migration by hand from scratch. Generate it first with `pnpm migrations --name <name>`.
-- Adapt the SQL only when the generated statement cannot run or would lock a large table: a `USING` cast Drizzle cannot infer, a backfill before a `NOT NULL` constraint, or a non-blocking index build. Treat high-volume tables such as `request_log`, `build_log`, and `github_webhook` as large when reviewing locking behavior.
+- The operational exception is avoiding locks on huge tables, especially when creating indexes. Treat all history tables as large when reviewing locking behavior.
 - If that requires adaptation, edit only the generated `migration.sql`.
 - Never manually edit any `snapshot.json`.
 - If the TypeScript schema is wrong, fix `packages/db/src/schema.ts` and regenerate instead of patching snapshots.
 - Use snake_case column names in SQL.
 
-For a large-table index change, a staged rollout may require splitting the
-change into two generated migrations and running `CREATE INDEX CONCURRENTLY`
-manually between them, outside a transaction. Document the required order in
-the SQL. Keep the generated snapshots exactly as Drizzle wrote them.
+For a large-table index, keep the rollout simple: pre-create it with
+`CREATE INDEX CONCURRENTLY` outside a transaction using its final generated
+name, then use `CREATE INDEX IF NOT EXISTS` in the generated migration. Put the
+pre-creation command in a SQL comment. This reuses the existing index on a live
+database and still creates it on a fresh installation.
+
+Do not introduce staged index names or procedural rollout logic for this
+pattern. Keep the generated snapshot unchanged.
 
 ## Syncing with main
 

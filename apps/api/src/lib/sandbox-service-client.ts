@@ -1,15 +1,11 @@
+import {
+	getSandboxServiceBaseUrl,
+	requestSandbox,
+} from "@meetploy/tools/sandbox-control";
+
 import { httpClient } from "./http-client.js";
 
-const DEFAULT_SANDBOX_SERVICE_URL = "http://localhost:4006";
-
-export function getSandboxServiceBaseUrl(
-	configured = process.env.SANDBOX_URL,
-): string {
-	if (configured && configured.trim().length > 0) {
-		return configured.trim().replace(/\/$/, "");
-	}
-	return DEFAULT_SANDBOX_SERVICE_URL;
-}
+export { getSandboxServiceBaseUrl };
 
 /**
  * Long static shared secret the API presents to the sandbox control plane
@@ -31,13 +27,10 @@ export async function postToSandboxService(
 	body: Record<string, unknown>,
 	token?: string,
 ): Promise<Response> {
-	const url = `${getSandboxServiceBaseUrl()}/v1/sandboxes/${encodeURIComponent(
-		externalId,
-	)}/${action}`;
-	return await httpClient(url, {
-		method: "POST",
-		body,
-		headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+	return await requestSandbox(externalId, action, body, {
+		token: token ?? "",
+		transport: httpClient,
+		throwOnError: false,
 	});
 }
 

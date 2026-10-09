@@ -7,7 +7,6 @@ import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
-import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	encodeModulePack,
@@ -15,6 +14,7 @@ import {
 	MODULE_PACK_OBJECT_NAME,
 	type ModulePackModule,
 } from "@meetploy/shared";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 const gzipAsync = promisify(gzip);
 

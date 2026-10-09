@@ -7,9 +7,10 @@ import {
 	getSandboxAuthToken,
 	postToSandboxService,
 } from "@/lib/sandbox-service-client.js";
+import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db, ProjectStatus } from "@meetploy/db";
-import { createSandboxToken } from "@meetploy/shared";
+import { BUILD_SANDBOX_PREFIX, createSandboxToken } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -66,6 +67,9 @@ async function buildScope(
 	projectId: string,
 	externalId: string,
 ) {
+	if (externalId.startsWith(BUILD_SANDBOX_PREFIX)) {
+		throw new HTTPException(404, { message: "Sandbox not found" });
+	}
 	return {
 		organizationId,
 		projectId,
@@ -139,9 +143,11 @@ sandboxRoutes.openapi(listSandboxesRoute, async (c) => {
 	const { id } = c.req.param();
 	await verifyProjectAccess(user.id, id);
 
-	const sandboxes = await db.query.sandbox.findMany({
-		where: { projectId: id },
-	});
+	const sandboxes = (
+		await db.query.sandbox.findMany({
+			where: { projectId: id },
+		})
+	).filter((sandbox) => !sandbox.externalId.startsWith(BUILD_SANDBOX_PREFIX));
 
 	// Merge in the live command-in-flight state from the control plane so the
 	// UI can show a true active/idle distinction (best-effort: idle if down).
@@ -175,9 +181,17 @@ function actionResponses(description: string) {
 			content: { "application/json": { schema: actionResultSchema } },
 			description,
 		},
+		400: {
+			content: { "application/json": { schema: messageSchema } },
+			description: "Invalid request",
+		},
 		401: {
 			content: { "application/json": { schema: messageSchema } },
 			description: "Unauthorized",
+		},
+		403: {
+			content: { "application/json": { schema: messageSchema } },
+			description: "Requires an organization owner or admin",
 		},
 		404: {
 			content: { "application/json": { schema: messageSchema } },
@@ -222,6 +236,15 @@ sandboxRoutes.openapi(launchRoute, async (c) => {
 	const { id, externalId } = c.req.param();
 	const { organizationId } = await verifyProjectAccess(user.id, id);
 	const launch = c.req.valid("json");
+	// Choosing the image or keeping a sandbox alive changes what runs and what
+	// it costs; plain launches stay open to members.
+	if (
+		launch?.image !== undefined ||
+		launch?.keepAlive !== undefined ||
+		launch?.sleepAfterS !== undefined
+	) {
+		await assertOrganizationManager(user.id, organizationId);
+	}
 
 	const scope = await buildScope(organizationId, id, externalId);
 	const result = await relaySandboxAction("launch", externalId, {
@@ -238,7 +261,7 @@ sandboxRoutes.openapi(launchRoute, async (c) => {
 	return c.json(result as Record<string, unknown>, 200);
 });
 
-function simpleActionRoute(action: "resume" | "stop" | "destroy") {
+function simpleActionRoute(action: "resume" | "stop") {
 	const route = createRoute({
 		method: "post",
 		path: `/{id}/sandboxes/{externalId}/${action}`,
@@ -261,7 +284,45 @@ function simpleActionRoute(action: "resume" | "stop" | "destroy") {
 
 simpleActionRoute("resume");
 simpleActionRoute("stop");
-simpleActionRoute("destroy");
+
+// ---------------------------------------------------------------------------
+// Destroy: permanently deletes the sandbox and its disk. Owners/admins only,
+// confirmed by typing DELETE.
+// ---------------------------------------------------------------------------
+const destroyRoute = createRoute({
+	method: "post",
+	path: "/{id}/sandboxes/{externalId}/destroy",
+	request: {
+		params: actionParams,
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({ confirm: z.string().optional() }).optional(),
+				},
+			},
+			required: false,
+		},
+	},
+	responses: actionResponses("Sandbox destroyed"),
+});
+
+sandboxRoutes.openapi(destroyRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+	const { id, externalId } = c.req.param();
+	const { organizationId } = await verifyProjectAccess(user.id, id);
+	await assertOrganizationManager(user.id, organizationId);
+	if (c.req.valid("json")?.confirm !== "DELETE") {
+		throw new HTTPException(400, {
+			message: 'Destroying a sandbox is permanent; confirm with "DELETE"',
+		});
+	}
+	const scope = await buildScope(organizationId, id, externalId);
+	const result = await relaySandboxAction("destroy", externalId, { scope });
+	return c.json(result as Record<string, unknown>, 200);
+});
 
 // ---------------------------------------------------------------------------
 // Supply secrets to a sandbox
@@ -289,6 +350,7 @@ sandboxRoutes.openapi(secretsRoute, async (c) => {
 	}
 	const { id, externalId } = c.req.param();
 	const { organizationId } = await verifyProjectAccess(user.id, id);
+	await assertOrganizationManager(user.id, organizationId);
 	const { vars } = c.req.valid("json");
 
 	const scope = await buildScope(organizationId, id, externalId);

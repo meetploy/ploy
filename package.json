@@ -32,7 +32,8 @@
 		"test:e2e": "pnpm build --filter=@meetploy/* && E2E_TEST=true vitest run -c vitest/vitest.e2e.config.mts --no-file-parallelism",
 		"test:e2e:merge-reports": "vitest run -c vitest/vitest.e2e.config.mts --merge-reports --reporter=default --reporter=github-actions --reporter=junit --reporter=json --reporter=html --outputFile.junit=./e2e-report/junit.xml --outputFile.json=./e2e-report/report.json --outputFile.html=./e2e-report/index.html",
 		"test:unit": "pnpm build --filter=@meetploy/* && cross-env-shell \"DATABASE_URL=${DATABASE_URL:-postgres://postgres:pw@localhost:5433/ploytest}\" vitest run --no-file-parallelism",
-		"types": "turbo run types"
+		"types": "turbo run types",
+		"sandbox:build-image": "docker build -f infra/sandbox/build.dockerfile -t ploy-build-runtime ."
 	},
 	"commitlint": {
 		"extends": "@steebchen/commitlint-config"

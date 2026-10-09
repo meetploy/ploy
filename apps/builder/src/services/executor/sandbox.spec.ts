@@ -1,0 +1,235 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import { runningDeployments } from "@/services/lock-manager.js";
+
+import { SandboxControlError } from "@meetploy/tools/sandbox-control";
+
+import { cancelBuild, executeBuild } from "./sandbox.js";
+
+import type * as SandboxControl from "@meetploy/tools/sandbox-control";
+import type * as FileSystem from "node:fs/promises";
+
+const {
+	request,
+	localBuild,
+	findDeployment,
+	token,
+	renew,
+	cacheGet,
+	cacheSet,
+} = vi.hoisted(() => ({
+	request: vi.fn(),
+	localBuild: vi.fn(),
+	findDeployment: vi.fn(),
+	token: vi.fn(),
+	renew: vi.fn(),
+	cacheGet: vi.fn(),
+	cacheSet: vi.fn(),
+}));
+vi.mock("@meetploy/cache", () => ({
+	redisClient: { get: cacheGet, set: cacheSet, del: vi.fn() },
+}));
+vi.mock("@meetploy/db", () => ({
+	db: { query: { deployment: { findFirst: findDeployment } } },
+	getGitHubAppInstallationToken: token,
+	renewLock: renew,
+}));
+vi.mock("../lock-manager.js", () => ({ runningDeployments: new Map() }));
+vi.mock("@/services/build-project.js", () => ({ buildProject: localBuild }));
+vi.mock("@/utils/add-log-entry.js", () => ({ addLogEntry: vi.fn() }));
+vi.mock("@/utils/exec-stream.js", () => ({ killActiveProcess: vi.fn() }));
+vi.mock("@meetploy/tools/sandbox-control", async (original) => ({
+	...(await original<typeof SandboxControl>()),
+	requestSandbox: request,
+}));
+vi.mock("node:fs/promises", async (original) => ({
+	...(await original<typeof FileSystem>()),
+	readFile: vi.fn().mockResolvedValue("agent bundle"),
+}));
+const build = () =>
+	executeBuild(
+		"repo",
+		"deployment",
+		"a".repeat(40),
+		{},
+		"static",
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		"project",
+	);
+beforeEach(() => {
+	vi.resetAllMocks();
+	vi.stubEnv("BUILD_EXECUTOR", "sandbox");
+	vi.stubEnv("BUILD_EXECUTOR_ORGANIZATIONS", "");
+	vi.stubEnv("SANDBOX_AUTH_TOKEN", "synthetic-control-token");
+	findDeployment.mockResolvedValue({
+		branch: "preview",
+		commitSha: "a".repeat(40),
+		project: {
+			organizationId: "org",
+			repository: { cloneUrl: "https://github.com/fixture/repo.git" },
+		},
+	});
+	token.mockResolvedValue("synthetic-readonly-token");
+	renew.mockResolvedValue(true);
+	runningDeployments.set("deployment", {
+		deploymentId: "deployment",
+		lockKey: "deployment",
+		lockOwner: "attempt",
+		buildLockKey: "branch",
+		buildLockOwner: "attempt",
+	});
+	request.mockImplementation((_id: string, action: string) => {
+		const data =
+			action === "exec"
+				? { stdout: "" }
+				: action === "processes/start"
+					? { id: "proc" }
+					: action === "processes/peek"
+						? { process: null }
+						: {};
+		return Promise.resolve(Response.json(data));
+	});
+});
+afterEach(() => {
+	runningDeployments.clear();
+	vi.unstubAllEnvs();
+});
+test("rejects missing repository credentials without falling back locally", async () => {
+	token.mockResolvedValue(null);
+	await expect(build()).rejects.toThrow("repository-scoped");
+	expect(localBuild).not.toHaveBeenCalled();
+	expect(request).not.toHaveBeenCalled();
+});
+test("does not launch after the deployment deadline has elapsed", async () => {
+	findDeployment.mockResolvedValue({
+		...(await findDeployment()),
+		startedAt: new Date(0),
+	});
+	await expect(build()).rejects.toThrow("Deployment timed out");
+	expect(request).not.toHaveBeenCalled();
+	expect(localBuild).not.toHaveBeenCalled();
+});
+test("fails a vanished process and archives the attempt without relaunching", async () => {
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(
+		request.mock.calls.filter(([, action]) => action === "launch"),
+	).toHaveLength(1);
+	expect(
+		request.mock.calls.filter(([, action]) => action === "stop"),
+	).toHaveLength(2);
+	expect(localBuild).not.toHaveBeenCalled();
+});
+test("destroys an attempt when archival fails", async () => {
+	const implementation = request.getMockImplementation()!;
+	let stops = 0;
+	request.mockImplementation((...args) => {
+		if (args[1] === "stop" && ++stops === 2) {
+			return Promise.reject(new Error("archive failed"));
+		}
+		return implementation(...args);
+	});
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(request.mock.calls.at(-1)?.[1]).toBe("destroy");
+});
+test("does not clean up a sandbox after another attempt takes ownership", async () => {
+	renew.mockResolvedValue(false);
+	await expect(build()).rejects.toThrow("ownership lost");
+	expect(request).not.toHaveBeenCalled();
+});
+test("cancellation waits for archival and does not reuse an ambiguous launch", async () => {
+	let entered!: () => void;
+	const launching = new Promise<void>((resolve) => {
+		entered = resolve;
+	});
+	const implementation = request.getMockImplementation()!;
+	request.mockImplementation((...args) => {
+		if (args[1] === "launch") {
+			entered();
+			const signal = (args[3] as { signal: AbortSignal }).signal;
+			return new Promise((_resolve, reject) =>
+				signal.addEventListener("abort", () => reject(new Error("aborted")), {
+					once: true,
+				}),
+			);
+		}
+		return implementation(...args);
+	});
+	const result = expect(build()).rejects.toThrow("aborted");
+	await launching;
+	await cancelBuild("deployment");
+	await result;
+	expect(request.mock.calls.at(-1)?.[1]).toBe("stop");
+	expect(localBuild).not.toHaveBeenCalled();
+});
+test("only retries recognized capacity failures before starting customer code", async () => {
+	const implementation = request.getMockImplementation()!;
+	let launches = 0;
+	request.mockImplementation((...args) => {
+		if (args[1] === "launch" && ++launches === 1) {
+			return Promise.reject(
+				new SandboxControlError(503, "capacity", "Unavailable"),
+			);
+		}
+		return implementation(...args);
+	});
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(launches).toBe(2);
+	expect(
+		request.mock.calls.filter(([, action]) => action === "processes/start"),
+	).toHaveLength(1);
+});
+
+test.each([
+	"not json",
+	JSON.stringify({ type: "log", level: "info", message: "x".repeat(16385) }),
+])("rejects malformed or oversized agent logs", async (line) => {
+	const implementation = request.getMockImplementation()!;
+	request.mockImplementation((...args) => {
+		if (args[1] === "processes/peek") {
+			return Promise.resolve(
+				Response.json({ process: { status: "completed", exitCode: 0 } }),
+			);
+		}
+		if (args[1] === "processes/logs") {
+			const bytes = Buffer.from(line + "\n");
+			return Promise.resolve(
+				Response.json({
+					chunk: bytes.toString("base64"),
+					nextOffset: bytes.length,
+				}),
+			);
+		}
+		return implementation(...args);
+	});
+	await expect(build()).rejects.toThrow();
+	expect(request.mock.calls.at(-1)?.[1]).toBe("stop");
+	expect(
+		request.mock.calls.some(([, action]) => action === "files/download"),
+	).toBe(false);
+});
+
+test("uses trusted cache metadata and recreates branches with a changed profile", async () => {
+	await expect(build()).rejects.toThrow("disappeared");
+	const fingerprint = cacheSet.mock.calls[0][1] as string;
+	expect(
+		request.mock.calls.filter(([, action]) => action === "destroy"),
+	).toHaveLength(1);
+	request.mockClear();
+	cacheGet.mockResolvedValue(fingerprint);
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(request.mock.calls.some(([, action]) => action === "destroy")).toBe(
+		false,
+	);
+	request.mockClear();
+	vi.stubEnv("BUILD_SANDBOX_IMAGE", "new-build-image:pin");
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(
+		request.mock.calls.filter(([, action]) => action === "destroy"),
+	).toHaveLength(1);
+});

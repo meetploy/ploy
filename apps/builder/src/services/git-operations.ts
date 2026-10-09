@@ -1,10 +1,31 @@
-import { access, rm } from "fs/promises";
+import { access, mkdtemp, rename, rm } from "fs/promises";
+import { dirname, join } from "node:path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
-import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
+
+/**
+ * Git config passed through the environment so the token authenticates this one
+ * command without being written to .git/config, where later build steps (or a
+ * dependency's install script) in this reused directory could read it.
+ */
+export function gitAuthEnv(
+	cloneUrl: string,
+	token: string,
+): Record<string, string> {
+	const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+	return {
+		GIT_CONFIG_COUNT: "1",
+		GIT_CONFIG_KEY_0: `http.${new URL(cloneUrl).origin}/.extraheader`,
+		GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+		GIT_TERMINAL_PROMPT: "0",
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_CONFIG_GLOBAL: "/dev/null",
+	};
+}
 
 export async function cloneOrUpdateRepository(
 	cloneUrl: string,
@@ -13,16 +34,36 @@ export async function cloneOrUpdateRepository(
 	branch: string,
 	commitSha: string,
 	deploymentId?: string,
+	isolateMetadata = false,
 ): Promise<void> {
 	// Validate commitSha format (40-character hex string)
 	if (!/^[0-9a-f]{40}$/i.test(commitSha)) {
 		throw new Error(`Invalid commit SHA format: ${commitSha}`);
 	}
 
-	const authenticatedUrl = cloneUrl.replace(
-		"https://",
-		`https://x-access-token:${token}@`,
-	);
+	const authEnv = gitAuthEnv(cloneUrl, token);
+	if (isolateMetadata) {
+		// Warm build output is untrusted, including Git hooks and configuration.
+		// Keep dependency caches but replace Git metadata before authenticating.
+		const staging = await mkdtemp(join(dirname(destDir), ".ploy-git-"));
+		try {
+			const cloned = await execStream(
+				["git", "clone", "--no-checkout", cloneUrl, staging],
+				{
+					env: authEnv,
+					deploymentId,
+					command: "git clone",
+				},
+			);
+			if (cloned.exitCode !== 0) {
+				throw new Error(`Failed to clone repository: ${String(cloned.stderr)}`);
+			}
+			await rm(join(destDir, ".git"), { recursive: true, force: true });
+			await rename(join(staging, ".git"), join(destDir, ".git"));
+		} finally {
+			await rm(staging, { recursive: true, force: true });
+		}
+	}
 
 	// Check if directory already exists and is a valid git repository
 	let dirExists = false;
@@ -65,9 +106,10 @@ export async function cloneOrUpdateRepository(
 			);
 		}
 
-		// Update remote URL with fresh token to handle token expiration
+		// Reset the remote to the plain URL, scrubbing any token an older build
+		// persisted into .git/config.
 		const setUrlResult = await execStream(
-			["git", "remote", "set-url", "origin", authenticatedUrl],
+			["git", "remote", "set-url", "origin", cloneUrl],
 			{
 				cwd: destDir,
 			},
@@ -81,6 +123,7 @@ export async function cloneOrUpdateRepository(
 
 		const fetchResult = await execStream(["git", "fetch", "origin"], {
 			cwd: destDir,
+			env: authEnv,
 			deploymentId,
 			command: "git fetch",
 		});
@@ -108,13 +151,14 @@ export async function cloneOrUpdateRepository(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`Cloning repository (commit: ${commitSha.substring(0, 7)})...`,
+				`Cloning repository (branch: ${branch}, commit: ${commitSha.substring(0, 7)})...`,
 			);
 		}
 
 		const cloneResult = await execStream(
-			["git", "clone", "--branch", branch, authenticatedUrl, destDir],
+			["git", "clone", "--no-checkout", cloneUrl, destDir],
 			{
+				env: authEnv,
 				deploymentId,
 				command: "git clone",
 			},

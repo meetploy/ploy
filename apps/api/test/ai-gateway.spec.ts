@@ -47,7 +47,7 @@ let token: string;
 beforeEach(async () => {
 	vi.resetAllMocks();
 	vi.stubEnv("NODE_ENV", "test");
-	vi.stubEnv("PLOY_AI_TOKEN_SECRET", "test-signing-key");
+	vi.stubEnv("PLOY_AI_TOKEN_SECRET", "test-signing-key-for-ai-gateway-tests");
 	vi.stubEnv("LLM_GATEWAY_API_KEY", " upstream-key \n");
 	vi.stubEnv("LLM_GATEWAY_BASE_URL", "https://upstream.test");
 	vi.stubGlobal("fetch", mocks.fetch);

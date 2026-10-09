@@ -1,6 +1,6 @@
 import { HTTPException } from "hono/http-exception";
 
-import { getSWRCache } from "@meetploy/cache";
+import { drainSWRCache, getSWRCache } from "@meetploy/cache";
 import {
 	db,
 	DeploymentStatus,
@@ -240,6 +240,12 @@ function getBindingsCacheSeconds() {
 }
 
 const deploymentResolverCache = new MemorySWRCache<ResolvedResult>();
+
+export async function drainDeploymentResolver(): Promise<void> {
+	// The memory cache can start Redis-backed refreshes, so drain it first.
+	await deploymentResolverCache.drain();
+	await drainSWRCache();
+}
 
 /**
  * Fetch all project bindings and env vars using a single drizzle findFirst

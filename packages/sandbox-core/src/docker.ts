@@ -5,6 +5,8 @@
  */
 import { spawn } from "node:child_process";
 
+import { SandboxOutputBuffer } from "./output.js";
+
 export const SANDBOX_WORKDIR = "/sandbox";
 
 /**
@@ -18,6 +20,7 @@ export interface DockerExecResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
+	truncated?: boolean;
 }
 
 export type ExecStream = "stdout" | "stderr";
@@ -37,8 +40,8 @@ function runDocker(
 ): Promise<DockerExecResult> {
 	return new Promise((resolve, reject) => {
 		const child = spawn("docker", args, { stdio: "pipe" });
-		let stdout = "";
-		let stderr = "";
+		const stdout = new SandboxOutputBuffer();
+		const stderr = new SandboxOutputBuffer();
 		let timedOut = false;
 
 		const timer =
@@ -50,12 +53,16 @@ function runDocker(
 				: undefined;
 
 		child.stdout.on("data", (chunk: Buffer) => {
-			stdout += chunk.toString();
-			options.onOutput?.(chunk.toString(), "stdout");
+			const accepted = stdout.append(chunk.toString());
+			if (accepted) {
+				options.onOutput?.(accepted, "stdout");
+			}
 		});
 		child.stderr.on("data", (chunk: Buffer) => {
-			stderr += chunk.toString();
-			options.onOutput?.(chunk.toString(), "stderr");
+			const accepted = stderr.append(chunk.toString());
+			if (accepted) {
+				options.onOutput?.(accepted, "stderr");
+			}
 		});
 		child.on("error", (error) => {
 			if (timer) {
@@ -68,10 +75,11 @@ function runDocker(
 				clearTimeout(timer);
 			}
 			resolve({
-				stdout,
+				stdout: stdout.toString(),
 				stderr: timedOut
-					? `${stderr}\n[sandbox] command timed out after ${String(options.timeoutMs)}ms`
-					: stderr,
+					? `${stderr.toString()}\n[sandbox] command timed out after ${String(options.timeoutMs)}ms`
+					: stderr.toString(),
+				truncated: stdout.truncated || stderr.truncated,
 				exitCode: timedOut ? 124 : (code ?? -1),
 			});
 		});
@@ -111,7 +119,7 @@ export async function execDetached(
 export function spawnDockerExec(
 	containerId: string,
 	command: string,
-	opts: { cwd?: string; env?: Record<string, string> } = {},
+	opts: { cwd?: string; env?: Record<string, string>; timeoutMs?: number } = {},
 ) {
 	const args = ["exec"];
 	if (opts.cwd) {
@@ -120,8 +128,48 @@ export function spawnDockerExec(
 	for (const [key, value] of Object.entries(opts.env ?? {})) {
 		args.push("-e", `${key}=${value}`);
 	}
-	args.push(containerId, "sh", "-c", command);
+	args.push(containerId, ...containerShell(command, opts.timeoutMs));
 	return spawn("docker", args, { stdio: ["ignore", "pipe", "pipe"] });
+}
+
+/**
+ * Kills the command if it outlives its deadline when the image has no
+ * `timeout`: a watcher walks /proc and SIGKILLs the command's whole process
+ * tree. Needs nothing beyond sh and procfs. `$0` is the deadline in seconds,
+ * `$1` the command.
+ */
+export const TIMEOUT_FALLBACK = [
+	'kt() { for _f in /proc/[0-9]*/status; do _c=${_f#/proc/}; _c=${_c%/status}; while read -r _k _v; do if [ "$_k" = PPid: ]; then [ "$_v" = "$1" ] && kt "$_c"; break; fi; done < "$_f" 2>/dev/null; done; kill -9 "$1" 2>/dev/null; }',
+	'sh -c "$1" &',
+	"p=$!",
+	'( sleep "$0"; kt "$p" ) &',
+	"w=$!",
+	'wait "$p"',
+	"rc=$?",
+	'kt "$w"',
+	'exit "$rc"',
+].join("\n");
+
+/**
+ * argv that runs `command` in the container's shell. Killing the local
+ * `docker exec` client on timeout does not stop the process inside the
+ * container, so with a timeout the command is also killed in-container a
+ * second after the caller's own deadline: via the image's `timeout` when it
+ * has one, otherwise via TIMEOUT_FALLBACK. The command is passed as a
+ * positional argument, so it needs no extra quoting.
+ */
+export function containerShell(command: string, timeoutMs?: number): string[] {
+	if (!timeoutMs || timeoutMs <= 0) {
+		return ["sh", "-c", command];
+	}
+	const seconds = String(Math.ceil(timeoutMs / 1000) + 1);
+	return [
+		"sh",
+		"-c",
+		`if command -v timeout >/dev/null 2>&1; then exec timeout -s KILL "$0" sh -c "$1"; fi\n${TIMEOUT_FALLBACK}`,
+		seconds,
+		command,
+	];
 }
 
 export async function dockerAvailable(): Promise<boolean> {
@@ -173,6 +221,7 @@ export async function containerState(
 }
 
 export interface RunContainerOptions {
+	resources?: { memoryMb: number; cpus: number; pids: number };
 	name: string;
 	image: string;
 	volumeName: string;
@@ -206,7 +255,15 @@ export async function runContainer(opts: RunContainerOptions): Promise<string> {
 			"--security-opt",
 			"no-new-privileges",
 			"--pids-limit",
-			"512",
+			String(opts.resources?.pids ?? 512),
+		);
+	}
+	if (opts.resources) {
+		args.push(
+			"--memory",
+			`${String(opts.resources.memoryMb)}m`,
+			"--cpus",
+			String(opts.resources.cpus),
 		);
 	}
 	for (const [key, value] of Object.entries(opts.env)) {
@@ -446,7 +503,7 @@ export async function execInContainer(
 	for (const [key, value] of Object.entries(opts.env ?? {})) {
 		args.push("-e", `${key}=${value}`);
 	}
-	args.push(containerId, "sh", "-c", command);
+	args.push(containerId, ...containerShell(command, opts.timeoutMs));
 	return await runDocker(args, {
 		onOutput: opts.onOutput,
 		timeoutMs: opts.timeoutMs,

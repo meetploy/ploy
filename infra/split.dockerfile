@@ -297,7 +297,8 @@ COPY --from=handler-prep /app/handler-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 EXPOSE 8080
-CMD sh -c 'resolve() { u="${1#http://}"; u="${u#https://}"; h="${u%%:*}"; p="${u##*:}"; ip=$(getent ahostsv4 "$h" 2>/dev/null | head -n1 | awk "{print \$1}"); if [ -z "$ip" ]; then echo "ERROR: failed to resolve $h" >&2; exit 1; fi; echo "$ip:$p"; }; INTERNAL_ADDR=$(resolve "${INTERNAL_URL:-localhost:4003}") && S3_ADDR=$(resolve "${S3_URL:-localhost:9000}") && DB_ADDR=$(resolve "${DB_URL:-localhost:4004}") && PRIMARY_ADDR=$(resolve "${PRIMARY_HANDLER_URL:-localhost:8081}") && BROKER_ADDR=$(resolve "${BROKER_URL:-localhost:4005}") && { SANDBOX_ADDR=$(resolve "${SANDBOX_URL:-localhost:4006}" 2>/dev/null) || SANDBOX_ADDR="127.0.0.1:4006"; } && echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY_ADDR broker=$BROKER_ADDR sandbox=$SANDBOX_ADDR" && exec node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr "internal=$INTERNAL_ADDR" --external-addr "s3=$S3_ADDR" --external-addr "db=$DB_ADDR" --external-addr "primary=$PRIMARY_ADDR" --external-addr "broker=$BROKER_ADDR" --external-addr "sandbox=$SANDBOX_ADDR"'
+COPY --chmod=755 infra/handler-entrypoint.sh /app/handler-entrypoint.sh
+CMD ["/app/handler-entrypoint.sh"]
 
 # Internal preparation stage
 FROM internal-builder AS internal-prep
@@ -367,6 +368,9 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=sandbo
 
 # Sandbox Control Plane runtime stage
 FROM runtime AS sandbox
+COPY infra/builder-tool-versions /infra/builder-tool-versions
+COPY infra/sandbox/build-tools.sh /infra/sandbox/build-tools.sh
+COPY .tool-versions /.tool-versions
 # The sandbox shells out to the docker CLI against the host's mounted
 # /var/run/docker.sock, so it needs the docker *client* binary (not the daemon).
 # wget is also kept so the compose healthcheck (wget --spider) works.
