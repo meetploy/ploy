@@ -138,6 +138,8 @@ export interface LaunchPreparation {
 	env: Record<string, string>;
 	/** Launch variables kept in a private file rather than provider metadata. */
 	privateEnv?: Record<string, string>;
+	/** Private launch keys that must replace provider command-shell defaults. */
+	privateEnvOverrides?: readonly string[];
 	/**
 	 * Short-lived credentials (e.g. the AI token). Kept out of the instance's
 	 * launch env, which a hosted provider stores: written to the runtime's
@@ -352,7 +354,12 @@ export class SandboxManager {
 		});
 
 		if (prep.privateEnv) {
-			await this.writeEnvFile(containerId, this.launchEnvFile, prep.privateEnv);
+			await this.writeEnvFile(
+				containerId,
+				this.launchEnvFile,
+				prep.privateEnv,
+				prep.privateEnvOverrides,
+			);
 		}
 		if (prep.secretEnv) {
 			await this.writeSecretEnv(containerId, prep.secretEnv);
@@ -522,12 +529,16 @@ export class SandboxManager {
 		containerId: string,
 		path: string,
 		env: Record<string, string>,
+		overrideKeys: readonly string[] = [],
 	): Promise<void> {
 		const lines = Object.entries(env).map(([key, value]) => {
 			if (!ENV_KEY.test(key)) {
 				throw new Error(`Invalid environment variable name: ${key}`);
 			}
-			return `[ -n "\${${key}+x}" ] || export ${key}=${shellQuote(value)}`;
+			const assignment = `export ${key}=${shellQuote(value)}`;
+			return overrideKeys.includes(key)
+				? assignment
+				: `[ -n "\${${key}+x}" ] || ${assignment}`;
 		});
 		await this.runtime.writeFile(containerId, path, `${lines.join("\n")}\n`);
 	}

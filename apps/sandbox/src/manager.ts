@@ -187,11 +187,20 @@ export async function buildContainerEnv(
 		...(launch?.envVars ?? {}),
 	};
 	const secretEnv: Record<string, string> = {};
+	const privateEnvOverrides: string[] = [];
 	if (scope.externalId.startsWith("ploy-build:") && runtime.name === "boat") {
-		Object.assign(env, {
+		// Boat prepends its stock toolchain even to an explicit launch PATH.
+		// Restore build defaults after command-shell initialization instead.
+		const buildEnv = {
+			HOME: "/home/user",
 			ASDF_DATA_DIR: "/home/user/.asdf",
 			PATH: "/home/user/.asdf/bin:/home/user/.asdf/shims:/usr/local/bin:/usr/bin:/bin",
-		});
+			// Boat's lazy filesystem can change pnpm's hard-link-based store probe
+			// between install and add. Use one absolute store across both commands.
+			npm_config_store_dir: "/home/user/.local/share/pnpm/store",
+		};
+		Object.assign(env, buildEnv);
+		privateEnvOverrides.push(...Object.keys(buildEnv));
 	}
 
 	const aiUrl = launch?.aiUrl ?? process.env.SANDBOX_AI_URL;
@@ -211,7 +220,7 @@ export async function buildContainerEnv(
 	// (which may contain credentials) in private files alongside AI tokens.
 	if (runtime.name === "boat") {
 		validateBoatEnv(env);
-		return { env: {}, privateEnv: env, secretEnv };
+		return { env: {}, privateEnv: env, privateEnvOverrides, secretEnv };
 	}
 	return { env, secretEnv };
 }
