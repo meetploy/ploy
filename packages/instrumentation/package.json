@@ -26,6 +26,7 @@
 		"@google-cloud/opentelemetry-cloud-trace-propagator": "0.21.0",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
+		"@meetploy/shared": "workspace:*",
 		"@opentelemetry/api": "1.9.0",
 		"@opentelemetry/auto-instrumentations-node": "0.64.1",
 		"@opentelemetry/core": "2.1.0",

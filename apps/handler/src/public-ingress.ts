@@ -1,3 +1,5 @@
+import { withRequestId } from "@meetploy/shared";
+
 interface Env {
 	core: Fetcher;
 }
@@ -14,6 +16,8 @@ export default {
 				headers.delete(name);
 			}
 		}
-		return await env.core.fetch(new Request(request, { headers }));
+		return await env.core.fetch(
+			withRequestId(new Request(request, { headers })),
+		);
 	},
 };

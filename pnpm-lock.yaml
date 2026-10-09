@@ -1852,6 +1852,9 @@ importers:
       '@meetploy/logger':
         specifier: workspace:*
         version: link:../logger
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@opentelemetry/api':
         specifier: 1.9.0
         version: 1.9.0

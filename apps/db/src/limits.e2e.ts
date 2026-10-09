@@ -48,6 +48,7 @@ interface DbResponse {
 
 const processes: ChildProcess[] = [];
 const storageDirs: string[] = [];
+const serviceOutput: string[] = [];
 
 async function isListening(port: number): Promise<boolean> {
 	try {
@@ -88,12 +89,14 @@ async function startService(
 			...limits,
 			PORT: String(port),
 			DB_STORAGE_MODE: "basic",
+			LOG_PRETTY: "false",
 			DB_STORAGE_DIR: storageDir,
 		},
 	});
 	processes.push(child);
 
 	child.stdout?.on("data", (data: Buffer) => {
+		serviceOutput.push(data.toString());
 		process.stdout.write(`[db:${String(port)}] ${data.toString()}`);
 	});
 	child.stderr?.on("data", (data: Buffer) => {
@@ -187,6 +190,40 @@ describe("db service statement limits", () => {
 		await Promise.all(
 			storageDirs.map((dir) => rm(dir, { recursive: true, force: true })),
 		);
+	});
+
+	test("correlates input rejections in the real DB service", async () => {
+		const requestId = "7879176e-f5e2-4b56-9fef-47054ed53a2d";
+		const response = await fetch(TIGHT_URL, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"X-Request-Id": requestId,
+				"X-Trace-Id": "fixture-trace",
+			},
+			body: JSON.stringify({
+				databaseId: DATABASE_ID,
+				method: "prepare",
+				query: "SELECT 1",
+				params: [1, 2, 3, 4, 5, 6],
+			}),
+		});
+		expect(response.status).toBe(400);
+		expect(response.headers.get("X-Request-Id")).toBe(requestId);
+		await response.arrayBuffer();
+		await expect.poll(() => serviceOutput.join("")).toContain(requestId);
+		const record = serviceOutput
+			.join("")
+			.split("\n")
+			.find((line) => line.startsWith("{") && line.includes(requestId));
+		expect(record).toBeDefined();
+		expect(JSON.parse(record!) as unknown).toMatchObject({
+			request_id: requestId,
+			traceId: "fixture-trace",
+			failure_domain: "application_input",
+			attribution: "confirmed",
+			error_code: "input_rejected",
+		});
 	});
 
 	describe("with tight limits (200 bytes, 5 params, 3 statements)", () => {

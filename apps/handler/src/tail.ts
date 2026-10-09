@@ -3,7 +3,12 @@ import { id } from "@steebchen/id";
 import { formatError } from "@/error.js";
 import { isUserWorkerScriptName } from "@/worker-id.js";
 
-import { extractTraceId, shouldLogRequest } from "@meetploy/shared";
+import {
+	extractTraceId,
+	shouldLogRequest,
+	REQUEST_ID_HEADER,
+	requestId,
+} from "@meetploy/shared";
 
 import type { TraceEvent } from "@meetploy/shared";
 
@@ -142,6 +147,9 @@ export default {
 				continue;
 			}
 			const traceId = extractTraceId(requestHeaders) ?? id();
+			const correlationId = requestId(
+				getHeader(requestHeaders, REQUEST_ID_HEADER),
+			);
 			const workflow: WorkflowLogContext | null = workflowExecutionId
 				? {
 						workflowId: getHeader(requestHeaders, "X-Ploy-Workflow-Id"),
@@ -203,6 +211,7 @@ export default {
 						signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
 						headers: {
 							"Content-Type": "application/json",
+							[REQUEST_ID_HEADER]: correlationId,
 						},
 						body: JSON.stringify({
 							url: requestUrl,
@@ -214,10 +223,10 @@ export default {
 				} catch (error) {
 					const formattedError = formatError(error);
 					// eslint-disable-next-line no-console
-					console.error(
-						"[tail] Failed to send logs to internal API",
-						formattedError,
-					);
+					console.error("[tail] Failed to send logs to internal API", {
+						request_id: correlationId,
+						error: formattedError,
+					});
 				}
 			}
 
@@ -241,6 +250,7 @@ export default {
 						signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
 						headers: {
 							"Content-Type": "application/json",
+							[REQUEST_ID_HEADER]: correlationId,
 						},
 						body: JSON.stringify({
 							id: requestLogId,
@@ -262,10 +272,10 @@ export default {
 				} catch (error) {
 					const formattedError = formatError(error);
 					// eslint-disable-next-line no-console
-					console.error(
-						"[tail] Failed to send request log to internal API",
-						formattedError,
-					);
+					console.error("[tail] Failed to send request log to internal API", {
+						request_id: correlationId,
+						error: formattedError,
+					});
 				}
 			}
 		}
