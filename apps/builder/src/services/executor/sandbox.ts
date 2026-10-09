@@ -44,9 +44,10 @@ import type { BuildLogLevel } from "@meetploy/shared/build-enums";
  * node) makes every later exec of that binary fail with ETXTBSY ("Text file
  * busy") until it exits. Wait for the swap, then re-enter the work directory
  * on the real disk before starting the agent. Without a lazy mount this is a
- * no-op.
+ * no-op. Never `exec` the agent: the process wrapper records the exit code
+ * after this command returns.
  */
-export const AGENT_COMMAND = `deadline=$(($(date +%s) + 180)); while grep -qs " $PWD fuse" /proc/mounts && [ "$(date +%s)" -lt "$deadline" ]; do sleep 0.5; done; cd "$PWD" && exec node build-agent.cjs job.json`;
+export const AGENT_COMMAND = `deadline=$(($(date +%s) + 180)); while grep -qs " $PWD fuse" /proc/mounts && [ "$(date +%s)" -lt "$deadline" ]; do sleep 0.5; done; cd "$PWD" && node build-agent.cjs job.json`;
 
 const active = new Map<
 	string,
