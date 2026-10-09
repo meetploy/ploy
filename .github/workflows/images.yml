@@ -405,7 +405,9 @@ jobs:
     needs:
       - setup
       - merge-split
-    if: github.event_name == 'push' && needs.merge-split.result == 'success'
+      - merge-unified
+      - merge-sandbox-runtime
+    if: github.event_name == 'push' && needs.merge-split.result == 'success' && needs.merge-unified.result == 'success' && needs.merge-sandbox-runtime.result == 'success'
     steps:
       - name: Trigger infra image update
         env:

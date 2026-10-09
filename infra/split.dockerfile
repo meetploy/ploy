@@ -370,6 +370,7 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=sandbo
 FROM runtime AS sandbox
 COPY infra/builder-tool-versions /infra/builder-tool-versions
 COPY infra/sandbox/build-tools.sh /infra/sandbox/build-tools.sh
+COPY infra/sandbox/install-empryo.sh /infra/sandbox/install-empryo.sh
 COPY .tool-versions /.tool-versions
 # The sandbox shells out to the docker CLI against the host's mounted
 # /var/run/docker.sock, so it needs the docker *client* binary (not the daemon).

@@ -21,7 +21,7 @@ ENV PLOY_SANDBOX_RUNTIME_VERSION=$APP_VERSION
 #   git                       - sandbox.gitCheckout() and agent git workflows
 #   ca-certificates           - HTTPS clones / downloads
 #   curl, wget                - HTTP fetching (curl also adds the GitHub CLI repo)
-#   openssl                   - verify the Empryo release signature at install
+#   openssl                   - TLS and cryptographic utilities
 #   gnupg                     - add the GitHub CLI apt repo
 #   ripgrep (rg), fd-find (fd) - fast code/file search
 #   jq                        - JSON processing
@@ -55,15 +55,12 @@ RUN apt-get update \
 
 # Install Empryo (coding agent CLI). It reaches the Ploy AI gateway through the
 # injected OPENAI_BASE_URL / OPENAI_API_KEY. The version is pinned and the
-# installer is checked against a pinned SHA-256; the installer itself verifies
-# the release's signature and checksum. Bump both together. It installs under
+# release bundle (including its installer) is checked against a pinned SHA-256.
+# Keep the version and checksums in install-empryo.sh. It installs under
 # ~/.empryo, so link it onto the default PATH.
-ARG EMPRYO_VERSION=3.9.3-beta
-ARG EMPRYO_INSTALLER_SHA256=4afa6893a739fc4794dcfb533adeea7b2dc466bb42040bca01779f70c584cb83
-RUN curl -fsSL https://empryo.com/install.sh -o /tmp/empryo-install.sh \
-	&& echo "${EMPRYO_INSTALLER_SHA256}  /tmp/empryo-install.sh" | sha256sum -c - \
-	&& EMPRYO_VERSION="${EMPRYO_VERSION}" EMPRYO_QUIET=1 EMPRYO_PLAIN=1 bash /tmp/empryo-install.sh \
-	&& rm /tmp/empryo-install.sh \
+COPY infra/sandbox/install-empryo.sh /tmp/ploy-install-empryo.sh
+RUN bash /tmp/ploy-install-empryo.sh \
+	&& rm /tmp/ploy-install-empryo.sh \
 	&& ln -sf /root/.empryo/bin/empryo /usr/local/bin/empryo \
 	&& empryo --version
 
