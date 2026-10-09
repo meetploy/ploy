@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+
 import { describe, expect, test, vi } from "vitest";
 
 import { gitAuthEnv, SandboxManager, type SandboxRecord } from "./manager.js";
@@ -285,69 +287,92 @@ describe("sessions and secret env", () => {
 		).rejects.toThrow("Unknown sandbox session");
 	});
 
-	test("writes secret env at launch and sources it in every command", async () => {
-		const writes: { path: string; content: string }[] = [];
-		const commands: string[] = [];
-		const { runtime } = fakeRuntime([], []);
-		runtime.writeFile = (_handle, path, content) => {
-			writes.push({ path, content });
-			return Promise.resolve();
-		};
-		runtime.exec = (_handle, command) => {
-			commands.push(command);
-			return Promise.resolve({ stdout: "", stderr: "", exitCode: 0 });
-		};
-		let record: SandboxRecord | null = null;
-		const manager = new SandboxManager({
-			runtime,
-			prepareLaunch: () =>
-				Promise.resolve({
-					env: {},
-					privateEnv: { DATABASE_PASSWORD: "launch-secret" },
-					secretEnv: { OPENAI_API_KEY: "tok'en" },
-				}),
-			store: {
-				find: () => Promise.resolve(record),
-				create: (_s, init) => {
-					record = {
-						id: "rec",
-						externalId: scope.externalId,
-						containerId: null,
-						status: "provisioning",
-						volumeName: init.volumeName,
-						image: init.image,
-						lastActiveAt: new Date(),
-					};
-					return Promise.resolve(record);
+	test.each([false, true])(
+		"persists private env with selective shell overrides: %s",
+		async (override) => {
+			const writes: { path: string; content: string }[] = [];
+			const commands: string[] = [];
+			const { runtime } = fakeRuntime([], []);
+			runtime.writeFile = (_handle, path, content) => {
+				writes.push({ path, content });
+				return Promise.resolve();
+			};
+			runtime.exec = (_handle, command) => {
+				commands.push(command);
+				return Promise.resolve({ stdout: "", stderr: "", exitCode: 0 });
+			};
+			let record: SandboxRecord | null = null;
+			const manager = new SandboxManager({
+				runtime,
+				prepareLaunch: () =>
+					Promise.resolve({
+						env: {},
+						privateEnv: { DATABASE_PASSWORD: "launch-secret" },
+						privateEnvOverrides: override ? ["DATABASE_PASSWORD"] : undefined,
+						secretEnv: { OPENAI_API_KEY: "tok'en" },
+					}),
+				store: {
+					find: () => Promise.resolve(record),
+					create: (_s, init) => {
+						record = {
+							id: "rec",
+							externalId: scope.externalId,
+							containerId: null,
+							status: "provisioning",
+							volumeName: init.volumeName,
+							image: init.image,
+							lastActiveAt: new Date(),
+						};
+						return Promise.resolve(record);
+					},
+					update: (_id, patch) => {
+						record = { ...(record as SandboxRecord), ...patch };
+						return Promise.resolve(record);
+					},
+					touch: () => Promise.resolve(),
 				},
-				update: (_id, patch) => {
-					record = { ...(record as SandboxRecord), ...patch };
-					return Promise.resolve(record);
-				},
-				touch: () => Promise.resolve(),
-			},
-		});
-		await manager.exec(scope, "agent run");
+			});
+			await manager.exec(scope, "agent run");
 
-		expect(writes).toEqual([
-			{
-				path: "/secret.env.launch",
-				content: `[ -n "\${DATABASE_PASSWORD+x}" ] || export DATABASE_PASSWORD='launch-secret'\n`,
-			},
-			{
-				path: "/secret.env",
-				content: `[ -n "\${OPENAI_API_KEY+x}" ] || export OPENAI_API_KEY='tok'\\''en'\n`,
-			},
-		]);
-		expect(commands[0]).toBe(
-			"[ -f '/secret.env' ] && . '/secret.env'; [ -f '/secret.env.launch' ] && . '/secret.env.launch'; agent run",
-		);
-		await manager.writeSecretEnv("handle", { OPENAI_API_KEY: "refreshed" });
-		expect(writes.at(-1)?.path).toBe("/secret.env");
-		expect(
-			writes.filter((write) => write.path === "/secret.env.launch"),
-		).toHaveLength(1);
-	});
+			expect(writes).toEqual([
+				{
+					path: "/secret.env.launch",
+					content: `${override ? "" : '[ -n "${DATABASE_PASSWORD+x}" ] || '}export DATABASE_PASSWORD='launch-secret'\n`,
+				},
+				{
+					path: "/secret.env",
+					content: `[ -n "\${OPENAI_API_KEY+x}" ] || export OPENAI_API_KEY='tok'\\''en'\n`,
+				},
+			]);
+			const persistedEnv = writes.map((write) => write.content).join("\n");
+			expect(
+				execFileSync(
+					"/bin/sh",
+					[
+						"-c",
+						`${persistedEnv}\nprintf '%s|%s' "$DATABASE_PASSWORD" "$OPENAI_API_KEY"`,
+					],
+					{
+						env: {
+							DATABASE_PASSWORD: "shell-default",
+							OPENAI_API_KEY: "explicit-command-value",
+						},
+						encoding: "utf8",
+					},
+				),
+			).toBe(
+				`${override ? "launch-secret" : "shell-default"}|explicit-command-value`,
+			);
+			expect(commands[0]).toBe(
+				"[ -f '/secret.env' ] && . '/secret.env'; [ -f '/secret.env.launch' ] && . '/secret.env.launch'; agent run",
+			);
+			await manager.writeSecretEnv("handle", { OPENAI_API_KEY: "refreshed" });
+			expect(writes.at(-1)?.path).toBe("/secret.env");
+			expect(
+				writes.filter((write) => write.path === "/secret.env.launch"),
+			).toHaveLength(1);
+		},
+	);
 });
 
 describe("truncated structured reads", () => {

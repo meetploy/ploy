@@ -1,8 +1,29 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { execStream } from "./exec-stream.js";
 
+afterEach(() => vi.unstubAllEnvs());
+
 describe("execStream", () => {
+	test("keeps the pnpm store identical across install and dependency add environments", async () => {
+		vi.stubEnv("npm_config_store_dir", "/home/user/.local/share/pnpm/store");
+		vi.stubEnv("npm_config_userconfig", "/platform/private.npmrc");
+		vi.stubEnv("NPM_TOKEN", "platform-secret");
+		for (const env of [{ NODE_ENV: "development" }, undefined]) {
+			const result = await execStream(
+				[
+					process.execPath,
+					"-e",
+					"process.stdout.write(JSON.stringify({ store: process.env.npm_config_store_dir, config: process.env.npm_config_userconfig, token: process.env.NPM_TOKEN }))",
+				],
+				{ env },
+			);
+			expect(result.exitCode).toBe(0);
+			expect(JSON.parse(result.stdout)).toEqual({
+				store: "/home/user/.local/share/pnpm/store",
+			});
+		}
+	});
 	test("does not inherit arbitrary platform environment variables", async () => {
 		const originalDatabaseUrl = process.env.DATABASE_URL;
 		process.env.DATABASE_URL = "platform-database-url";
