@@ -123,6 +123,156 @@ function fakeApi(overrides: Record<string, unknown> = {}) {
 	return { api: api as unknown as BoatApi, calls };
 }
 
+describe("BoatRuntime stop lifecycle", () => {
+	test.each(["archived", "archiving"])(
+		"handles auto-archive racing stop: %s",
+		async (state) => {
+			const failure = new ResponseError(
+				Response.json({ code: "stop_failed" }, { status: 400 }),
+			);
+			const get = vi
+				.fn()
+				.mockResolvedValueOnce({ sandbox: { state: "ready" } })
+				.mockResolvedValueOnce({ sandbox: { state } })
+				.mockResolvedValue({ sandbox: { state: "archived" } });
+			const stop = vi.fn().mockRejectedValue(failure);
+			const { api } = fakeApi({ get, stop });
+			await expect(
+				new BoatRuntime({ api }).stop("bx_race"),
+			).resolves.toBeUndefined();
+			expect(stop).toHaveBeenCalledTimes(1);
+			expect(get).toHaveBeenCalledTimes(state === "archiving" ? 3 : 2);
+			expect(failure.response.bodyUsed).toBe(false);
+		},
+	);
+
+	test.each([
+		{ status: 400, code: "stop_failed", reads: 2 },
+		{ status: 400, code: "other_failure", reads: 1 },
+		{ status: 500, code: "stop_failed", reads: 1 },
+	])(
+		"preserves unconfirmed stop failures: $status $code",
+		async ({ status, code, reads }) => {
+			const failure = new ResponseError(Response.json({ code }, { status }));
+			const get = vi.fn().mockResolvedValue({ sandbox: { state: "ready" } });
+			const stop = vi.fn().mockRejectedValue(failure);
+			const { api } = fakeApi({ get, stop });
+			await expect(new BoatRuntime({ api }).stop("bx_failed")).rejects.toBe(
+				failure,
+			);
+			expect(get).toHaveBeenCalledTimes(reads);
+			expect(stop).toHaveBeenCalledTimes(1);
+			expect(failure.response.bodyUsed).toBe(false);
+		},
+	);
+	test("already archived sandboxes do not receive another stop", async () => {
+		const stop = vi.fn();
+		const { api } = fakeApi({
+			get: async () => ({ sandbox: { state: "archived" } }),
+			stop,
+		});
+		await expect(
+			new BoatRuntime({ api }).stop("bx_archived"),
+		).resolves.toBeUndefined();
+		expect(stop).not.toHaveBeenCalled();
+	});
+
+	test("an existing archival must finish without another stop", async () => {
+		const stop = vi.fn();
+		const get = vi
+			.fn()
+			.mockResolvedValueOnce({ sandbox: { state: "archiving" } })
+			.mockResolvedValue({ sandbox: { state: "archived" } });
+		const { api } = fakeApi({ get, stop });
+		await expect(
+			new BoatRuntime({ api }).stop("bx_archiving"),
+		).resolves.toBeUndefined();
+		expect(get).toHaveBeenCalledTimes(2);
+		expect(stop).not.toHaveBeenCalled();
+	});
+
+	test.each(["archiving", "archived"])(
+		"accepts a new stop reaching %s",
+		async (state) => {
+			const stop = vi.fn().mockResolvedValue({});
+			const get = vi
+				.fn()
+				.mockResolvedValueOnce({ sandbox: { state: "ready" } })
+				.mockResolvedValue({ sandbox: { state } });
+			const { api } = fakeApi({ get, stop });
+			await expect(
+				new BoatRuntime({ api }).stop("bx_ready"),
+			).resolves.toBeUndefined();
+			expect(stop).toHaveBeenCalledExactlyOnceWith({ sandboxId: "bx_ready" });
+		},
+	);
+
+	test.each(["missing", "error", "cancelled", "unknown"])(
+		"does not accept %s after stopping",
+		async (state) => {
+			const get = vi
+				.fn()
+				.mockResolvedValueOnce({ sandbox: { state: "running" } })
+				.mockResolvedValue({ sandbox: { state } });
+			const { api } = fakeApi({ get, stop: async () => ({}) });
+			await expect(new BoatRuntime({ api }).stop("bx_failed")).rejects.toThrow(
+				`state=${state}`,
+			);
+		},
+	);
+
+	test("does not swallow provider stop errors", async () => {
+		const failure = new Error("provider stop rejected");
+		const { api } = fakeApi({
+			stop: async () => {
+				throw failure;
+			},
+		});
+		await expect(new BoatRuntime({ api }).stop("bx_failed")).rejects.toBe(
+			failure,
+		);
+	});
+
+	test.each([false, true])(
+		"does not swallow state read failures afterStop=%s",
+		async (afterStop) => {
+			const failure = new Error("provider state unavailable");
+			const get = vi.fn();
+			if (afterStop) {
+				get.mockResolvedValueOnce({ sandbox: { state: "ready" } });
+			}
+			get.mockRejectedValue(failure);
+			const { api } = fakeApi({ get, stop: async () => ({}) });
+			await expect(new BoatRuntime({ api }).stop("bx_failed")).rejects.toBe(
+				failure,
+			);
+		},
+	);
+
+	test.each(["running", "archiving"])(
+		"times out rather than accepting a stuck %s state",
+		async (state) => {
+			vi.useFakeTimers();
+			try {
+				const stop = vi.fn().mockResolvedValue({});
+				const { api } = fakeApi({
+					get: async () => ({ sandbox: { state } }),
+					stop,
+				});
+				const stopping = new BoatRuntime({ api, readyTimeoutMs: 1000 }).stop(
+					"bx_stuck",
+				);
+				const assertion = expect(stopping).rejects.toThrow("Timed out");
+				await vi.advanceTimersByTimeAsync(11000);
+				await assertion;
+				expect(stop).toHaveBeenCalledTimes(state === "running" ? 1 : 0);
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
+});
+
 describe("BoatRuntime keeps env out of command text", () => {
 	test.each(["/tmp/private.env", "/tmp/quote's file"])(
 		"stages contents outside the home directory without logging them: %s",
