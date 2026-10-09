@@ -33,6 +33,18 @@ export interface WorkerProcess {
  */
 export const WORKER_PROCESSES = [
 	{
+		id: "diagnostic-aggregation",
+		label: "Request attribution metrics",
+		description: "Aggregates deduplicated request diagnostics.",
+		kind: "job",
+	},
+	{
+		id: "diagnostic-retention",
+		label: "Diagnostic retention",
+		description: "Deletes expired diagnostic evidence.",
+		kind: "job",
+	},
+	{
 		id: "billing",
 		label: "Billing",
 		description:

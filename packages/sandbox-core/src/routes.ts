@@ -271,6 +271,7 @@ async function resolveCallerScope(
 export interface SandboxRouteOptions {
 	/** Revalidate the signed scope against current control-plane ownership. */
 	authorizeScope?: (scope: SandboxScope) => Promise<boolean>;
+	onAuthorizedScope?: (context: Context, scope: SandboxScope) => void;
 }
 
 /**
@@ -301,6 +302,9 @@ export function createSandboxRoutes(
 			!(await options.authorizeScope(resolved.scope))
 		) {
 			return null;
+		}
+		if (resolved) {
+			options.onAuthorizedScope?.(c, resolved.scope);
 		}
 		return resolved;
 	}

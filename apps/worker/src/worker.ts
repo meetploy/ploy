@@ -7,6 +7,7 @@ import { closeDatabase } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
+import { startDiagnostics, stopDiagnostics } from "./diagnostics.js";
 import { executeJob, JOBS } from "./jobs/registry.js";
 import {
 	startDbUsageLogQueueProcessor,
@@ -195,6 +196,14 @@ export async function startWorker(): Promise<void> {
 	await startLiveLogQueueProcessor();
 	await startRequestLogQueueProcessor();
 	await startDbUsageLogQueueProcessor();
+	try {
+		await startDiagnostics();
+	} catch (error) {
+		logger.error(
+			"Diagnostic consumer startup failed",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
 
 	const jobPromises = JOBS.map((job) => runJobLoop(job));
 
@@ -236,6 +245,7 @@ export async function stopWorker(): Promise<void> {
 		await stopLiveLogQueueProcessor();
 		await stopRequestLogQueueProcessor();
 		await stopDbUsageLogQueueProcessor();
+		await stopDiagnostics();
 	} catch (error) {
 		logger.error(
 			"Error stopping log stream processors",

@@ -1,3 +1,5 @@
+import { expect, userEvent, within } from "@storybook/test";
+
 import {
 	LogsViewer,
 	httpStatusField,
@@ -342,5 +344,100 @@ export const PayloadFallback: Story = {
 		emptyMessage: "No logs",
 		title: "Payload Logs",
 		className: "h-[300px]",
+	},
+};
+
+export const RequestAttribution: Story = {
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await userEvent.selectOptions(
+			canvas.getByLabelText("Request attribution"),
+			"Cause unknown",
+		);
+		await expect(
+			canvas.queryByText("Application response", { selector: "summary" }),
+		).not.toBeInTheDocument();
+		await userEvent.selectOptions(
+			canvas.getByLabelText("Request attribution"),
+			"all",
+		);
+		await userEvent.click(
+			canvas.getByText("Ploy issue", { selector: "summary" }),
+		);
+		await userEvent.click(
+			canvas.getByText("Cause unknown · suspected", { selector: "summary" }),
+		);
+	},
+	args: {
+		className: "h-[680px]",
+		title: "Request logs",
+		showHeader: true,
+		showWallTime: true,
+		summaryFields: [httpStatusField, httpMethodField],
+		logs: [
+			{
+				category: "platform_dependency",
+				confidence: "confirmed",
+				service: "db",
+				code: "timeout",
+				responseSource: "platform",
+			},
+			{
+				category: "platform_dependency",
+				confidence: "suspected",
+				service: "db",
+				code: "timeout",
+				responseSource: "application",
+			},
+			{
+				category: "application_response",
+				confidence: "unknown",
+				service: null,
+				code: "response_5xx",
+				responseSource: "application",
+			},
+			{
+				category: "application_exception",
+				confidence: "unknown",
+				service: "handler",
+				code: "uncaught_exception",
+				responseSource: "application",
+			},
+			{
+				category: "unknown",
+				confidence: "unknown",
+				service: null,
+				code: "unknown",
+				responseSource: "unknown",
+			},
+		].map((attribution, index) => ({
+			id: `fixture-${index}`,
+			level: "error",
+			createdAt: "2026-10-09T00:00:00Z",
+			message: {
+				http: {
+					method: index === 4 ? null : "GET",
+					path: index === 4 ? null : "/fixture",
+					statusCode: 500,
+					wallTime: null,
+					requestId: `a1000000-0000-4000-8000-00000000000${index}`,
+					attribution: {
+						version: 1,
+						...attribution,
+						evidenceIds: ["fixture-event"],
+						missingEvidence: index === 4,
+						streamState: "complete",
+					},
+					diagnosticTimeline: [
+						{
+							eventId: "fixture-event",
+							timestamp: "2026-10-09T00:00:00Z",
+							service: "edge",
+							code: "none",
+						},
+					],
+				},
+			},
+		})) as LogEntry[],
 	},
 };

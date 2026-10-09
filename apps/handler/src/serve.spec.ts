@@ -397,6 +397,7 @@ function instantiateWrapper(
 		moduleExports: {} as { handler?: unknown },
 		userWorkerModule: modules.userWorkerModule,
 		ployHandlers: modules.ployHandlers,
+		withDiagnosticContext: (service: unknown) => service,
 		runWithPloyContext: (_context: unknown, handler: () => Promise<Response>) =>
 			handler(),
 		Response,
@@ -681,7 +682,7 @@ describe("generateWrapperCode worker boundary", () => {
 			"http://broker/runtime/org/project/deployment/queue/queue-id/orders/",
 		);
 		expect(source).toContain(
-			'initializeQueue(platformEnv.__ployBroker, "http://broker/runtime/org/project/deployment/queue/queue-id/orders/", runtimeHost)',
+			'initializeQueue(withDiagnosticContext(platformEnv.__ployBroker, request), "http://broker/runtime/org/project/deployment/queue/queue-id/orders/", runtimeHost)',
 		);
 		expect(source).not.toContain("project.example");
 		expect(source).not.toContain("userEnv.__ployDb");
@@ -974,6 +975,47 @@ describe("generateWrapperCode worker boundary", () => {
 });
 
 describe("trusted deployment resolution", () => {
+	it("preserves trusted correlation on platform startup failures", async () => {
+		const requestId = crypto.randomUUID();
+		const diagnosticFetch = vi
+			.fn()
+			.mockResolvedValue(new Response(null, { status: 204 }));
+		const tasks: Promise<void>[] = [];
+		const response = await serveModule.default.fetch(
+			new Request("https://startup.example/", {
+				headers: { "X-Request-Id": requestId },
+			}),
+			{
+				PLOY_DIAGNOSTICS_ENABLED: "true",
+				diagnostics: { fetch: diagnosticFetch },
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({
+						deployment: {
+							projectId: "project",
+							organizationId: "org",
+							deploymentId: "deployment",
+							projectKind: "static",
+						},
+					}),
+				},
+			} as never,
+			{ waitUntil: (task: Promise<void>) => tasks.push(task) },
+		);
+		await Promise.all(tasks);
+		expect(response.status).toBe(500);
+		expect(response.headers.get("X-Request-Id")).toBe(requestId);
+		expect(response.headers.get("X-Ploy-Response-Source")).toBe("platform");
+		const events = diagnosticFetch.mock.calls.map((call) =>
+			JSON.parse(call[1].body as string),
+		);
+		expect(events).toContainEqual(
+			expect.objectContaining({
+				kind: "platform_failure",
+				attemptId: response.headers.get("X-Ploy-Attempt-Id"),
+				projectId: "project",
+			}),
+		);
+	});
 	it("serves a refreshing build page for HTML navigation", async () => {
 		const response = await serveModule.default.fetch(
 			new Request("https://preview.example/path?mode=preview", {
@@ -1223,5 +1265,37 @@ describe("buildWorkerConsoleCode", () => {
 		expect(shim.log.mock.calls[0]?.[1]).toHaveLength(
 			MAX_LOG_FIELD_CHARS + suffix.length,
 		);
+	});
+});
+
+describe("managed service correlation", () => {
+	it("captures private context before customer mutations and overwrites forged headers", async () => {
+		const source = PLOY_CONTEXT_RUNTIME_CODE.replace(
+			'import { AsyncLocalStorage } from "node:async_hooks";\n',
+			"",
+		).replaceAll("export function ", "function ");
+		const wrap = runInNewContext(`${source}\nwithDiagnosticContext`, {
+			AsyncLocalStorage: FakeAsyncLocalStorage,
+			Headers,
+			Request,
+		}) as (
+			service: { fetch: typeof fetch },
+			request: Request,
+		) => { fetch: typeof fetch };
+		const original = new Request("https://fixture.invalid", {
+			headers: {
+				"X-Request-Id": "canonical",
+				"X-Ploy-Attempt-Id": "private-attempt",
+			},
+		});
+		const fetchMock = vi.fn().mockResolvedValue(new Response("ok"));
+		const service = wrap({ fetch: fetchMock }, original);
+		original.headers.set("X-Request-Id", "mutated");
+		await service.fetch("http://db/", {
+			headers: { "X-Request-Id": "forged", "X-Ploy-Attempt-Id": "forged" },
+		});
+		const headers = new Headers(fetchMock.mock.calls[0][1].headers);
+		expect(headers.get("X-Request-Id")).toBe("canonical");
+		expect(headers.get("X-Ploy-Attempt-Id")).toBe("private-attempt");
 	});
 });

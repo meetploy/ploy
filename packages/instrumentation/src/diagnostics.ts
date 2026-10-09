@@ -1,0 +1,120 @@
+import { randomUUID } from "node:crypto";
+
+import { createMiddleware } from "hono/factory";
+
+import { logger, withRequestLogContext } from "@meetploy/logger";
+import {
+	diagnosticCodes,
+	isRequestId,
+	parseDiagnosticEvent,
+	REQUEST_ID_HEADER,
+} from "@meetploy/shared";
+
+import type { DiagnosticService, DiagnosticEvent } from "@meetploy/shared";
+import type { Context } from "hono";
+
+const diagnosticCauses = new WeakMap<
+	Error,
+	{ service: DiagnosticService; code: DiagnosticEvent["code"] }
+>();
+export function withDiagnosticCause(
+	error: Error,
+	service: DiagnosticService,
+	code?: string | null,
+): Error {
+	diagnosticCauses.set(error, {
+		service,
+		code: diagnosticCodes.find((value) => value === code) ?? "internal",
+	});
+	return error;
+}
+const responseDependencies = new WeakMap<
+	Context,
+	{ service: DiagnosticService; code: DiagnosticEvent["code"] }
+>();
+export function setDiagnosticDependency(
+	context: Context,
+	service: DiagnosticService,
+	code?: string | null,
+): void {
+	responseDependencies.set(context, {
+		service,
+		code: diagnosticCodes.find((value) => value === code) ?? "internal",
+	});
+}
+const diagnosticScopes = new WeakMap<Context, string>();
+export function setDiagnosticOrganization(
+	context: Context,
+	organizationId: string,
+): void {
+	diagnosticScopes.set(context, organizationId);
+}
+
+export function createDiagnosticMiddleware(service: DiagnosticService) {
+	return createMiddleware(async (c, next) => {
+		const started = performance.now();
+		const candidateId = c.req.header(REQUEST_ID_HEADER);
+		await withRequestLogContext(
+			{
+				requestId: isRequestId(candidateId) ? candidateId : undefined,
+				attemptId: c.req.header("X-Ploy-Attempt-Id"),
+			},
+			next,
+		);
+		if (process.env.PLOY_DIAGNOSTICS_ENABLED !== "true") {
+			return;
+		}
+		const requestId = c.req.header(REQUEST_ID_HEADER);
+		if (!isRequestId(requestId) || c.res.status < 400) {
+			return;
+		}
+		try {
+			const cause =
+				(c.error ? diagnosticCauses.get(c.error) : undefined) ??
+				responseDependencies.get(c);
+			const code = cause?.code ?? c.res.headers.get("X-Ploy-Error-Code");
+			if (
+				c.res.status < 500 &&
+				code !== "invalid_input" &&
+				code !== "resource_limit"
+			) {
+				return;
+			}
+			const event = parseDiagnosticEvent({
+				version: 1,
+				eventId: randomUUID(),
+				requestId,
+				attemptId: c.req.header("X-Ploy-Attempt-Id"),
+				organizationId:
+					diagnosticScopes.get(c) ?? c.req.param("organizationId"),
+				traceId: c.get("traceId"),
+				spanId: c.get("spanId"),
+				kind: "dependency_failure",
+				dependency: cause?.service,
+				service:
+					service === "internal" && c.req.path.startsWith("/ai/")
+						? "ai"
+						: service === "internal" && c.req.path.includes("/auth/")
+							? "auth"
+							: service,
+				phase: c.req.path.endsWith("/ingest") ? "ingest" : "managed_request",
+				code: diagnosticCodes.find((value) => value === code) ?? "internal",
+				timestamp: new Date().toISOString(),
+				durationMs: performance.now() - started,
+				status: c.res.status,
+				responseSource: "platform",
+				streamState: "unknown",
+			});
+			if (event) {
+				logger.info("Request diagnostic", { diagnostic: event });
+				c.header("X-Ploy-Cause-Event-Id", event.eventId);
+				if (cause) {
+					c.header("X-Ploy-Dependency", cause.service);
+					c.header("X-Ploy-Error-Code", cause.code);
+				}
+			}
+		} catch {
+			logger.warn("Service diagnostic delivery failed");
+		}
+	});
+}

@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 
 import { publishLiveLogEntry } from "@meetploy/cache";
 import { db, LiveLogKind, LiveLogLevel } from "@meetploy/db";
+import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { diagnoseAIToken, isPaidPlan, verifyAIToken } from "@meetploy/shared";
 
@@ -62,7 +63,11 @@ export function buildUpstreamHeaders(
 			continue;
 		}
 		// Workers add inbound-connection metadata that means nothing upstream.
-		if (lower.startsWith("cf-") || lower.startsWith("x-forwarded-")) {
+		if (
+			lower.startsWith("cf-") ||
+			lower.startsWith("x-forwarded-") ||
+			lower.startsWith("x-ploy-")
+		) {
 			continue;
 		}
 		headers.set(name, value);
@@ -201,6 +206,9 @@ aiRoutes.all("/*", async (c) => {
 				},
 			});
 			organizationId = project?.organizationId ?? null;
+			if (organizationId) {
+				setDiagnosticOrganization(c, organizationId);
+			}
 			organizationPlan = project?.organization?.plan ?? null;
 		} catch (error) {
 			logger.error("Failed to lookup organization for AI request", {

@@ -23,6 +23,7 @@
 		"start": "node --no-warnings --enable-source-maps dist/index.js"
 	},
 	"dependencies": {
+		"@google-cloud/pubsub": "6.2.0",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/instrumentation": "workspace:*",

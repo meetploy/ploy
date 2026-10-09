@@ -15,6 +15,7 @@ import {
 	getDatabasePlacementWithPrimary,
 	getTursoPitrOldestTimestamp,
 } from "@meetploy/db";
+import { createDiagnosticMiddleware } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	DbLimitError,
@@ -449,6 +450,7 @@ async function executePreparedQuery(
 }
 
 const app = new Hono();
+app.use("*", createDiagnosticMiddleware("db"));
 
 async function handleDbRequest(
 	c: Context,
@@ -747,6 +749,18 @@ async function handleDbRequest(
 		const durationMs = Math.round(performance.now() - requestStart);
 		const errorCode = extractErrorCode(error);
 		const isUserError = error instanceof DbLimitError;
+		const diagnosticCode = isUserError
+			? "resource_limit"
+			: ["SQLITE_ERROR", "SQLITE_CONSTRAINT"].includes(errorCode ?? "")
+				? "invalid_input"
+				: [
+							"UND_ERR_HEADERS_TIMEOUT",
+							"UND_ERR_CONNECT_TIMEOUT",
+							"ETIMEDOUT",
+					  ].includes(errorCode ?? "")
+					? "timeout"
+					: "internal";
+		c.header("X-Ploy-Error-Code", diagnosticCode);
 
 		// User-facing line surfaced in the worker's dashboard logs (the
 		// [__worker__] prefix routes it there and is stripped before display).
@@ -791,6 +805,7 @@ async function handleDbRequest(
 				success: false,
 				meta: emptyMeta(),
 				error: message,
+				errorCode: diagnosticCode,
 			},
 			isUserError ? 400 : 500,
 		);

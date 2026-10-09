@@ -1,4 +1,5 @@
-import { logger } from "@meetploy/logger";
+import { withDiagnosticCause } from "@meetploy/instrumentation";
+import { logger, getRequestLogContext } from "@meetploy/logger";
 
 /**
  * Service for interacting with databases via the DB service.
@@ -21,6 +22,29 @@ interface DBErrorResponse {
 	error: string;
 }
 
+async function requestDatabase(
+	body: Record<string, unknown>,
+): Promise<Response> {
+	const { requestId, attemptId } = getRequestLogContext();
+	try {
+		return await fetch(`${DB_URL}/`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				...(requestId ? { "X-Request-Id": requestId } : {}),
+				...(attemptId ? { "X-Ploy-Attempt-Id": attemptId } : {}),
+			},
+			body: JSON.stringify(body),
+		});
+	} catch (error) {
+		throw withDiagnosticCause(
+			error instanceof Error ? error : new Error(String(error)),
+			"db",
+			"connection_failed",
+		);
+	}
+}
+
 /**
  * Execute a SELECT query and return the results.
  */
@@ -29,21 +53,21 @@ async function query<T>(
 	sql: string,
 	params?: unknown[],
 ): Promise<T[]> {
-	const response = await fetch(`${DB_URL}/`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
-			databaseId,
-			method: "prepare",
-			query: sql,
-			params,
-		}),
+	const response = await requestDatabase({
+		databaseId,
+		method: "prepare",
+		query: sql,
+		params,
 	});
 
 	if (!response.ok) {
 		const errorText = await response.text();
 		logger.error("DB query failed", { databaseId, sql, error: errorText });
-		throw new Error(`DB query failed: ${errorText}`);
+		throw withDiagnosticCause(
+			new Error(`DB query failed: ${errorText}`),
+			"db",
+			response.headers.get("X-Ploy-Error-Code"),
+		);
 	}
 
 	const result = (await response.json()) as DBResult<T> | DBErrorResponse;
@@ -51,7 +75,11 @@ async function query<T>(
 	if (!result.success) {
 		const errorMsg = (result as DBErrorResponse).error;
 		logger.error("DB query error", { databaseId, sql, error: errorMsg });
-		throw new Error(`DB query error: ${errorMsg}`);
+		throw withDiagnosticCause(
+			new Error(`DB query error: ${errorMsg}`),
+			"db",
+			response.headers.get("X-Ploy-Error-Code"),
+		);
 	}
 
 	return result.results;
@@ -65,21 +93,21 @@ async function execute(
 	sql: string,
 	params?: unknown[],
 ): Promise<void> {
-	const response = await fetch(`${DB_URL}/`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
-			databaseId,
-			method: "prepare",
-			query: sql,
-			params,
-		}),
+	const response = await requestDatabase({
+		databaseId,
+		method: "prepare",
+		query: sql,
+		params,
 	});
 
 	if (!response.ok) {
 		const errorText = await response.text();
 		logger.error("DB execute failed", { databaseId, sql, error: errorText });
-		throw new Error(`DB execute failed: ${errorText}`);
+		throw withDiagnosticCause(
+			new Error(`DB execute failed: ${errorText}`),
+			"db",
+			response.headers.get("X-Ploy-Error-Code"),
+		);
 	}
 
 	const result = (await response.json()) as DBResult | DBErrorResponse;
@@ -87,7 +115,11 @@ async function execute(
 	if (!result.success) {
 		const errorMsg = (result as DBErrorResponse).error;
 		logger.error("DB execute error", { databaseId, sql, error: errorMsg });
-		throw new Error(`DB execute error: ${errorMsg}`);
+		throw withDiagnosticCause(
+			new Error(`DB execute error: ${errorMsg}`),
+			"db",
+			response.headers.get("X-Ploy-Error-Code"),
+		);
 	}
 }
 
@@ -95,20 +127,20 @@ async function execute(
  * Execute raw SQL (multiple statements, DDL operations).
  */
 async function exec(databaseId: string, sql: string): Promise<void> {
-	const response = await fetch(`${DB_URL}/`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
-			databaseId,
-			method: "exec",
-			query: sql,
-		}),
+	const response = await requestDatabase({
+		databaseId,
+		method: "exec",
+		query: sql,
 	});
 
 	if (!response.ok) {
 		const errorText = await response.text();
 		logger.error("DB exec failed", { databaseId, error: errorText });
-		throw new Error(`DB exec failed: ${errorText}`);
+		throw withDiagnosticCause(
+			new Error(`DB exec failed: ${errorText}`),
+			"db",
+			response.headers.get("X-Ploy-Error-Code"),
+		);
 	}
 
 	const result = (await response.json()) as DBResult | DBErrorResponse;
@@ -116,7 +148,11 @@ async function exec(databaseId: string, sql: string): Promise<void> {
 	if (!result.success) {
 		const errorMsg = (result as DBErrorResponse).error;
 		logger.error("DB exec error", { databaseId, error: errorMsg });
-		throw new Error(`DB exec error: ${errorMsg}`);
+		throw withDiagnosticCause(
+			new Error(`DB exec error: ${errorMsg}`),
+			"db",
+			response.headers.get("X-Ploy-Error-Code"),
+		);
 	}
 }
 

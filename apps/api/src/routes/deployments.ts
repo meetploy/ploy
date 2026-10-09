@@ -2,6 +2,11 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import {
+	readRequestLogPage,
+	attributionSchema,
+	diagnosticTimelineSchema,
+} from "@/lib/request-diagnostics.js";
 import { getTimeThreshold } from "@/lib/time.js";
 import { assertOrganizationAccess } from "@/services/project-provision.js";
 import {
@@ -350,11 +355,14 @@ const getLiveLogsRoute = createRoute({
 });
 
 const requestLogSchema = z.object({
+	requestId: z.string().nullable(),
+	attribution: attributionSchema.nullable(),
+	diagnosticTimeline: diagnosticTimelineSchema,
 	id: z.string(),
 	createdAt: z.string(),
-	method: z.string(),
-	path: z.string(),
-	url: z.string(),
+	method: z.string().nullable(),
+	path: z.string().nullable(),
+	url: z.string().nullable(),
 	statusCode: z.number().nullable(),
 	clientIp: z.string().nullable(),
 	wallTime: z.number().nullable(),
@@ -965,33 +973,25 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 
 	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 
-	await getAuthorizedDeployment(deploymentId, user!.id);
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
 
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
-	// Build where conditions
-	const conditions = [eq(tables.requestLog.deploymentId, deploymentId)];
-	if (timeThreshold) {
-		conditions.push(gte(tables.requestLog.timestamp, timeThreshold));
-	}
-
-	// Fetch logs
-	const logs = await db
-		.select()
-		.from(tables.requestLog)
-		.where(and(...conditions))
-		.orderBy(asc(tables.requestLog.timestamp))
-		.limit(limit);
-
-	// Get total count
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
-		.from(tables.requestLog)
-		.where(and(...conditions));
+	const page = await readRequestLogPage({
+		projectId: deployment.projectId,
+		deploymentIds: [deploymentId],
+		deploymentId,
+		since: timeThreshold,
+		limit,
+		ascending: true,
+	});
 
 	return c.json({
-		logs: logs.map((log) => ({
+		logs: page.logs.map((log) => ({
 			id: log.id,
+			requestId: log.requestId,
+			attribution: log.attribution,
+			diagnosticTimeline: log.diagnosticTimeline,
 			createdAt: log.createdAt.toISOString(),
 			method: log.method,
 			path: log.path,
@@ -1004,7 +1004,7 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 			timestamp: log.timestamp.toISOString(),
 			traceId: log.traceId,
 		})),
-		total: Number(countResult?.count ?? 0),
+		total: page.total,
 		limit,
 	});
 });

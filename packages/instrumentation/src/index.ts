@@ -123,3 +123,5 @@ export {
 	runBackgroundTask,
 	type BackgroundTaskOptions,
 } from "./background-task.js";
+
+export * from "./diagnostics.js";

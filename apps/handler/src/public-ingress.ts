@@ -14,6 +14,11 @@ export default {
 				headers.delete(name);
 			}
 		}
-		return await env.core.fetch(new Request(request, { headers }));
+		const response = await env.core.fetch(new Request(request, { headers }));
+		const result = new Response(response.body, response);
+		if (!result.headers.has("X-Ploy-Response-Source")) {
+			result.headers.set("X-Ploy-Response-Source", "platform");
+		}
+		return result;
 	},
 };

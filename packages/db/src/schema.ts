@@ -30,6 +30,8 @@ import {
 
 import { ProjectKind, BuildLogLevel } from "@meetploy/shared/build-enums";
 
+import type { RequestAttribution, DiagnosticEvent } from "@meetploy/shared";
+
 export { ProjectKind, BuildLogLevel } from "@meetploy/shared/build-enums";
 
 export const shortid = () => id();
@@ -1202,6 +1204,7 @@ export const requestLog = snakeCase.table(
 		// non-indexable regexes against the headers jsonb for every row.
 		isBrowser: boolean().notNull().default(false),
 		traceId: text(),
+		requestId: text(),
 	},
 	(table) => [
 		index("request_log_deployment_id_timestamp_idx").on(
@@ -1221,6 +1224,62 @@ export const requestLog = snakeCase.table(
 		index("request_log_trace_id_idx").on(table.traceId),
 	],
 );
+
+// Separate index for new traffic: avoids building an index on historical request_log rows.
+export const requestLogCorrelation = snakeCase.table(
+	"request_log_correlation",
+	{
+		requestId: text().primaryKey(),
+		requestLogId: cText().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+);
+
+export const requestDiagnostic = snakeCase.table(
+	"request_diagnostic",
+	{
+		requestId: text().primaryKey(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp().notNull().defaultNow(),
+		timestamp: timestamp().notNull(),
+		organizationId: cText(),
+		projectId: cText(),
+		deploymentId: cText(),
+		statusCode: integer(),
+		edgeObserved: boolean().notNull().default(false),
+		failed: boolean().notNull().default(false),
+		attribution: jsonb().$type<RequestAttribution>().notNull(),
+	},
+	(table) => [
+		index("request_diagnostic_timestamp_idx").on(table.timestamp),
+		index("request_diagnostic_project_timestamp_idx").on(
+			table.projectId,
+			table.timestamp,
+		),
+		index("request_diagnostic_org_timestamp_idx").on(
+			table.organizationId,
+			table.timestamp,
+		),
+	],
+);
+export const requestDiagnosticEvent = snakeCase.table(
+	"request_diagnostic_event",
+	{
+		id: text().primaryKey(),
+		requestId: text().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		event: jsonb().$type<DiagnosticEvent>().notNull(),
+	},
+	(table) => [
+		index("request_diagnostic_event_request_idx").on(table.requestId),
+		index("request_diagnostic_event_created_idx").on(table.createdAt),
+	],
+);
+export const diagnosticDeadLetter = snakeCase.table("diagnostic_dead_letter", {
+	id: text().primaryKey(),
+	createdAt: timestamp().notNull().defaultNow(),
+	reason: text().notNull(),
+});
 
 export const internalUsageLog = snakeCase.table(
 	"internal_usage_log",
