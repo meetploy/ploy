@@ -872,7 +872,14 @@ export class SandboxManager {
 		scope: SandboxScope,
 		path: string,
 		signal?: AbortSignal,
+		maxBytes?: number,
 	): Promise<ReadableStream<Uint8Array>> {
+		if (
+			maxBytes !== undefined &&
+			(!Number.isSafeInteger(maxBytes) || maxBytes <= 0)
+		) {
+			throw new Error("Invalid artifact transfer limit");
+		}
 		const record = await this.store.find(scope);
 		if (
 			!record?.containerId ||
@@ -889,6 +896,7 @@ export class SandboxManager {
 					record.containerId,
 					this.resolvePath(undefined, path),
 					signal,
+					maxBytes,
 				)
 			).getReader();
 		} catch (error) {

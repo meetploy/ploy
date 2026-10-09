@@ -141,6 +141,7 @@ export interface SandboxRuntime {
 		handle: string,
 		path: string,
 		signal?: AbortSignal,
+		maxBytes?: number,
 	) => Promise<ReadableStream<Uint8Array>>;
 	/** Write a file inside the instance. */
 	writeFile: (handle: string, path: string, content: string) => Promise<void>;

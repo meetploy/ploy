@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { DEFAULT_ARTIFACT_LIMITS, unpackArtifact } from "@/agent/artifact.js";
+import {
+	artifactTransferLimit,
+	DEFAULT_ARTIFACT_LIMITS,
+	unpackArtifact,
+} from "@/agent/artifact.js";
 import { buildJobSchema, logSchema, resultSchema } from "@/agent/protocol.js";
 import { buildProject } from "@/services/build-project.js";
 import {
@@ -346,7 +350,7 @@ export async function executeBuild(
 		artifacts.set(deploymentId, directory);
 		const response = await call(
 			"files/download",
-			{ path: "result.pack" },
+			{ path: "result.pack", maxBytes: artifactTransferLimit(artifactLimits) },
 			timeoutMs,
 		);
 		if (!response.body) {

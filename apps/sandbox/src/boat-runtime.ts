@@ -41,6 +41,12 @@ import {
 	type SandboxLogger,
 } from "@meetploy/sandbox-core";
 
+import {
+	boundArtifactStream,
+	DEFAULT_TRANSFER_BYTES,
+	downloadChunkedArtifact,
+} from "./boat-artifact.js";
+
 import type {
 	RuntimeExecOptions,
 	RuntimeExecResult,
@@ -263,22 +269,30 @@ export function isPrivateUrl(url: string): boolean {
  * A synchronous Boat command only responds once it finishes, and a streamed one
  * can go quiet for minutes; undici's default 300s header/body timeouts would
  * abort both well before the 10-minute command cap, which Boat enforces
- * server-side. Command requests therefore wait indefinitely, while every other
- * (control) call gets a 30s deadline.
+ * server-side. Artifact streams also need to outlive control calls. Commands
+ * and artifacts use their caller's deadline; other calls get a 30s deadline.
  */
-const commandDispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+const streamingDispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 const COMMAND_PATH = /\/sandboxes\/[^/]+\/commands(\?|$)/;
+const ARTIFACT_PATH = /\/sandboxes\/[^/]+\/artifacts$/;
 const boatFetch = ((input: string, init?: RequestInit) => {
-	const isCommand =
-		COMMAND_PATH.test(new URL(input).pathname) && init?.method === "POST";
-	const signals = [
-		init?.signal ?? undefined,
-		isCommand ? undefined : AbortSignal.timeout(CONTROL_TIMEOUT_MS),
-	].filter((signal): signal is AbortSignal => signal !== undefined);
+	const path = new URL(input).pathname;
+	const isCommand = COMMAND_PATH.test(path) && init?.method === "POST";
+	const isArtifact = ARTIFACT_PATH.test(path) && init?.method === "GET";
+	const isStreaming = isCommand || isArtifact;
+	let deadline: AbortSignal | undefined;
+	if (!isStreaming) {
+		deadline = AbortSignal.timeout(CONTROL_TIMEOUT_MS);
+	} else if (isArtifact && !init?.signal) {
+		deadline = AbortSignal.timeout(SANDBOX_MAX_EXEC_MS);
+	}
+	const signals = [init?.signal ?? undefined, deadline].filter(
+		(signal): signal is AbortSignal => signal !== undefined,
+	);
 	return undiciFetch(input, {
 		...(init as Parameters<typeof undiciFetch>[1]),
 		signal: signals.length > 0 ? AbortSignal.any(signals) : undefined,
-		...(isCommand ? { dispatcher: commandDispatcher } : {}),
+		...(isStreaming ? { dispatcher: streamingDispatcher } : {}),
 	});
 }) as unknown as typeof fetch;
 
@@ -704,15 +718,74 @@ export class BoatRuntime implements SandboxRuntime {
 		handle: string,
 		path: string,
 		signal?: AbortSignal,
+		maxBytes = DEFAULT_TRANSFER_BYTES,
 	): Promise<ReadableStream<Uint8Array>> {
-		const response = await this.api.artifactRaw(
-			{ sandboxId: handle, path },
-			{ signal },
-		);
-		if (!response.raw.body) {
-			throw new Error("Missing artifact body");
+		if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+			throw new Error("Invalid artifact transfer limit");
 		}
-		return response.raw.body;
+		const transferSignal = signal ?? AbortSignal.timeout(SANDBOX_MAX_EXEC_MS);
+		const download = async (file: string, requestSignal: AbortSignal) => {
+			const response = await this.api.artifactRaw(
+				{ sandboxId: handle, path: file },
+				{ signal: requestSignal },
+			);
+			if (!response.raw.body) {
+				throw new Error("Missing artifact body");
+			}
+			return boundArtifactStream(response.raw.body, maxBytes);
+		};
+		return await this.call("artifact", async () => {
+			try {
+				return await download(path, transferSignal);
+			} catch (error) {
+				if (
+					!(error instanceof ResponseError) ||
+					error.response.status !== 400
+				) {
+					throw error;
+				}
+				const body = (await error.response
+					.clone()
+					.json()
+					.catch(() => null)) as {
+					code?: string;
+					message?: string;
+				} | null;
+				if (
+					body?.code !== "artifact_failed" ||
+					typeof body.message !== "string" ||
+					!/^Artifact is too large \(\d+ bytes > \d+\)\.?$/.test(body.message)
+				) {
+					throw error;
+				}
+			}
+			return await downloadChunkedArtifact({
+				path,
+				maxBytes,
+				signal: transferSignal,
+				download: (file, requestSignal) =>
+					this.call("artifact", () => download(file, requestSignal)),
+				command: (script, requestSignal) =>
+					this.call("artifact staging", async () => {
+						const result = await this.api.command(
+							{
+								sandboxId: handle,
+								commandRequest: { command: script, timeoutSeconds: 30 },
+							},
+							{
+								signal: AbortSignal.any([
+									...(requestSignal ? [requestSignal] : []),
+									AbortSignal.timeout(CONTROL_TIMEOUT_MS),
+								]),
+							},
+						);
+						if (!("stdout" in result) || !result.success) {
+							throw new Error("Artifact staging command failed");
+						}
+						return result.stdout;
+					}),
+			});
+		});
 	}
 
 	async destroy(handle: string | null): Promise<void> {
