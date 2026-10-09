@@ -748,7 +748,8 @@ export function LogsViewer({
 				}}
 			/>
 
-			{logs.some((log) => getHttpData(log.message)?.attribution) && (
+			{(attributionFilter !== "all" ||
+				logs.some((log) => getHttpData(log.message)?.attribution)) && (
 				<label className="relative z-10 px-3 pt-2 text-sm">
 					Filter loaded requests:{" "}
 					<select

@@ -1,4 +1,5 @@
 import { expect, userEvent, within } from "@storybook/test";
+import { useState } from "react";
 
 import {
 	LogsViewer,
@@ -439,5 +440,53 @@ export const RequestAttribution: Story = {
 				},
 			},
 		})) as LogEntry[],
+	},
+};
+
+export const AttributionFilterRefresh: Story = {
+	args: RequestAttribution.args,
+	render: function RefreshFixture(args) {
+		const [logs, setLogs] = useState(args.logs);
+		return (
+			<>
+				<button
+					onClick={() =>
+						setLogs([
+							{
+								id: "legacy",
+								level: "info",
+								message: {
+									http: {
+										method: "GET",
+										path: "/legacy",
+										statusCode: 200,
+										wallTime: null,
+									},
+								},
+							},
+						])
+					}
+				>
+					Load legacy requests
+				</button>
+				<LogsViewer {...args} logs={logs} />
+			</>
+		);
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await userEvent.selectOptions(
+			canvas.getByLabelText("Request attribution"),
+			"Ploy issue",
+		);
+		await userEvent.click(
+			canvas.getByRole("button", { name: "Load legacy requests" }),
+		);
+		await expect(canvas.queryByText("GET 200 /legacy")).not.toBeInTheDocument();
+		await userEvent.selectOptions(
+			canvas.getByLabelText("Request attribution"),
+			"all",
+		);
+		await expect(canvas.getByText("GET 200 /legacy")).toBeVisible();
 	},
 };
