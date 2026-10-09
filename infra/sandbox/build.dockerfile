@@ -11,7 +11,6 @@ COPY ${BUILD_TOOL_VERSIONS} /tmp/builder-tool-versions
 COPY infra/sandbox/build-tools.sh /tmp/build-tools.sh
 COPY --chown=user:user .tool-versions /home/user/.tool-versions
 USER user
-RUN bash /tmp/build-tools.sh /tmp/builder-tool-versions \
- && cd /home/user && asdf install && asdf reshim
+RUN bash /tmp/build-tools.sh /tmp/builder-tool-versions /home/user/.tool-versions
 WORKDIR /sandbox
 CMD ["sleep", "infinity"]
