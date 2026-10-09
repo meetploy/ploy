@@ -1,3 +1,3 @@
 export interface ServerTypes {
-	Variables: Record<string, never>;
+	Variables: { requestId: string };
 }

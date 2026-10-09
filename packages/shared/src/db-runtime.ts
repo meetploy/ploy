@@ -240,7 +240,12 @@ function getFirstValueOrThrow(row, colName) {
 	return row[colName] ?? null;
 }
 
-export function initializeDB(service, endpoint) {
+export function initializeDB(service, endpoint, requestId, traceId) {
+	const correlationHeaders = {
+		"Content-Type": "application/json",
+		...(requestId ? { "X-Request-Id": requestId } : {}),
+		...(traceId ? { "X-Trace-Id": traceId } : {}),
+	};
 	const db = {
 		prepare(query) {
 			let boundParams = [];
@@ -254,7 +259,7 @@ export function initializeDB(service, endpoint) {
 				async run() {
 					const response = await fetchBoundService("database", service, endpoint, {
 						method: "POST",
-						headers: { "Content-Type": "application/json" },
+						headers: correlationHeaders,
 						body: JSON.stringify({
 							method: "prepare",
 							query,
@@ -299,7 +304,7 @@ export function initializeDB(service, endpoint) {
 		async dump() {
 			const response = await fetchBoundService("database", service, endpoint, {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: correlationHeaders,
 				body: JSON.stringify({
 					method: "dump",
 				}),
@@ -320,7 +325,7 @@ export function initializeDB(service, endpoint) {
 			}
 			const response = await fetchBoundService("database", service, endpoint, {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: correlationHeaders,
 				body: JSON.stringify({
 					method: "batch",
 					statements: stmts,
@@ -334,7 +339,7 @@ export function initializeDB(service, endpoint) {
 		async exec(query) {
 			const response = await fetchBoundService("database", service, endpoint, {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: correlationHeaders,
 				body: JSON.stringify({
 					method: "exec",
 					query,

@@ -14,6 +14,11 @@ import { userWorkerId } from "@/worker-id.js";
 
 import {
 	buildRedirectUrl,
+	withRequestId,
+	withRequestAttribution,
+	trustedResponseAttribution,
+	REQUEST_ID_HEADER,
+	type RequestAttribution,
 	DB_RUNTIME_CODE_PRODUCTION,
 	LOG_TRUNCATION_SUFFIX,
 	MAX_LOG_FIELD_CHARS,
@@ -356,10 +361,12 @@ const AUTH_RUNTIME_CODE = `
 var AUTH_FETCH_TIMEOUT_MS = 10000;
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
-export function initializeAuth(service, endpoint) {
+export function initializeAuth(service, endpoint, requestId, traceId) {
 	async function makeAuthRequest(path, method, body, authToken) {
 		const headers = {
 			"Content-Type": "application/json",
+			...(requestId ? { "X-Request-Id": requestId } : {}),
+			...(traceId ? { "X-Trace-Id": traceId } : {}),
 		};
 		if (authToken) {
 			headers["Authorization"] = "Bearer " + authToken;
@@ -1770,7 +1777,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.databaseBindings) {
 			initializations.push(
-				`const __PLOY_DB_${String(b.bindingName)} = initializeDB(platformEnv.__ployDb, ${JSON.stringify(`http://db/runtime/${encodeURIComponent(config.organizationId)}/${encodeURIComponent(b.databaseId)}`)});`,
+				`const __PLOY_DB_${String(b.bindingName)} = initializeDB(platformEnv.__ployDb, ${JSON.stringify(`http://db/runtime/${encodeURIComponent(config.organizationId)}/${encodeURIComponent(b.databaseId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_DB_${b.bindingName};`,
@@ -1874,7 +1881,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			'import { initializeAuth } from "./__ploy_runtime/auth-runtime.js";',
 		);
 		initializations.push(
-			`const __PLOY_AUTH = initializeAuth(platformEnv.__ployInternalAuth, ${JSON.stringify(`http://internal/runtime/${encodeURIComponent(config.projectId)}/${encodeURIComponent(config.deploymentId)}/auth/`)});`,
+			`const __PLOY_AUTH = initializeAuth(platformEnv.__ployInternalAuth, ${JSON.stringify(`http://internal/runtime/${encodeURIComponent(config.projectId)}/${encodeURIComponent(config.deploymentId)}/auth/`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
 		);
 		envInjections.push("userEnv.PLOY_AUTH = __PLOY_AUTH;");
 	}
@@ -2251,9 +2258,12 @@ export default {
 `.trim();
 }
 
-// noinspection JSUnusedGlobalSymbols
-export default {
-	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
+const coreHandler = {
+	async fetch(
+		event: Request,
+		env: Env,
+		observation: RequestAttribution,
+	): Promise<Response> {
 		const url = new URL(event.url);
 		const pathname = decodeURIComponent(url.pathname);
 		const trustedInternal =
@@ -2348,6 +2358,7 @@ export default {
 						env.internal,
 						pin,
 						trustedScope,
+						event.headers.get(REQUEST_ID_HEADER) ?? undefined,
 					);
 					const isNegative = resolved === null;
 					// Never retain a negative result for a user-supplied pin: a stream
@@ -2374,6 +2385,7 @@ export default {
 			if (fallback.hit) {
 				// eslint-disable-next-line no-console
 				console.warn("[handler] Serving stale deployment fallback", {
+					request_id: event.headers.get(REQUEST_ID_HEADER),
 					hostname: host,
 					hasDeployment: fallback.deployment !== null,
 					error: formatError(error),
@@ -2383,9 +2395,11 @@ export default {
 				const formattedError = formatError(error);
 				// eslint-disable-next-line no-console
 				console.error("[handler] Failed to resolve deployment", {
+					request_id: event.headers.get(REQUEST_ID_HEADER),
 					hostname: host,
 					error: formattedError,
 				});
+				Object.assign(observation, platformDependencyFailure);
 				return createServiceUnavailableResponse(
 					createServiceUnavailableError("internal", error),
 					event,
@@ -2476,15 +2490,21 @@ export default {
 									event.headers.get("Content-Type") ?? "application/json",
 								Authorization: event.headers.get("Authorization") ?? "",
 								Cookie: event.headers.get("Cookie") ?? "",
+								[REQUEST_ID_HEADER]: event.headers.get(REQUEST_ID_HEADER) ?? "",
 							},
 							body: event.method !== "GET" ? event.body : undefined,
 						},
 					);
 				} catch (error) {
+					Object.assign(observation, platformDependencyFailure);
 					return createServiceUnavailableResponse(
 						createServiceUnavailableError("internal", error),
 						event,
 					);
+				}
+
+				if (response.status >= 500) {
+					Object.assign(observation, platformDependencyFailure);
 				}
 
 				// Return the response from auth service
@@ -2530,12 +2550,15 @@ export default {
 			if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
 				// Forward entire request to primary region
 				try {
-					return await env.primary.fetch(event.url, {
+					const response = await env.primary.fetch(event.url, {
 						method: event.method,
 						headers: event.headers,
 						body: event.body,
 					});
+					Object.assign(observation, trustedResponseAttribution(response));
+					return response;
 				} catch (error) {
+					Object.assign(observation, platformDependencyFailure);
 					return createServiceUnavailableResponse(
 						createServiceUnavailableError("primary handler", error),
 						event,
@@ -2973,10 +2996,17 @@ export default {
 				};
 			});
 
+			Object.assign(observation, {
+				response_source: "application",
+				failure_domain: "unknown",
+				error_code: "application_response",
+				attribution: "unknown",
+			});
 			const defaultEntrypoint = worker.getEntrypoint();
 			try {
 				return await defaultEntrypoint.fetch(event);
 			} catch (error) {
+				observation.error_code = "worker_invocation_failed";
 				if (isServiceUnavailableError(error)) {
 					return createServiceUnavailableResponse(error, event);
 				}
@@ -2988,5 +3018,56 @@ export default {
 			event,
 			withTraceHeaders(response, projectId, deploymentId),
 		);
+	},
+};
+
+const platformDependencyFailure: RequestAttribution = {
+	response_source: "platform",
+	failure_domain: "platform_dependency",
+	error_code: "dependency_unavailable",
+	attribution: "confirmed",
+};
+
+export default {
+	async fetch(request: Request, env: Env, _ctx: unknown): Promise<Response> {
+		const event = withRequestId(request);
+		const id = event.headers.get(REQUEST_ID_HEADER)!;
+		const observation: RequestAttribution = {
+			response_source: "platform",
+			failure_domain: "none",
+			error_code: "none",
+			attribution: "unknown",
+		};
+		try {
+			const response = await coreHandler.fetch(event, env, observation);
+			if (
+				response.status < 500 &&
+				observation.failure_domain !== "application_input"
+			) {
+				observation.failure_domain = "none";
+				observation.error_code = "none";
+			} else if (
+				response.status >= 500 &&
+				observation.failure_domain === "none"
+			) {
+				observation.failure_domain = "unknown";
+				observation.error_code = "unknown";
+			}
+			return withRequestAttribution(response, id, observation);
+		} catch (error) {
+			// Retain runtime exception behavior; the edge still records the outcome.
+			// eslint-disable-next-line no-console
+			console.error("[handler] Request failed", {
+				request_id: id,
+				response_source: observation.response_source,
+				failure_domain: "unknown",
+				error_code:
+					observation.response_source === "application"
+						? "worker_invocation_failed"
+						: "platform_request_failed",
+				attribution: "unknown",
+			});
+			throw error;
+		}
 	},
 };

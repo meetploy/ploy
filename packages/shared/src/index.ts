@@ -31,3 +31,4 @@ export * from "./user-agent.js";
 export * from "./workflow-runtime.js";
 export * from "./ai-usage.js";
 export * from "./build-enums.js";
+export * from "./request-attribution.js";

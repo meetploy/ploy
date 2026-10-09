@@ -46,3 +46,20 @@ describe("resolveDeployment", () => {
 		);
 	});
 });
+
+it("forwards the request ID to deployment resolution", async () => {
+	const fetch = vi
+		.fn()
+		.mockResolvedValue(Response.json({ projectId: "project" }));
+	await resolveDeployment(
+		"example.test",
+		{ fetch },
+		undefined,
+		undefined,
+		"request-id",
+	);
+	expect(fetch).toHaveBeenCalledWith(
+		expect.any(String),
+		expect.objectContaining({ headers: { "X-Request-Id": "request-id" } }),
+	);
+});
