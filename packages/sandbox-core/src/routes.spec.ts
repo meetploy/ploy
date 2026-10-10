@@ -377,3 +377,44 @@ describe("isProviderUnavailable", () => {
 		);
 	});
 });
+
+describe("sandbox start limits", () => {
+	test("reports a provider start limit as a 429 and logs an error", async () => {
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const error = vi.fn();
+		const failure = Object.assign(new Error("boat resume failed: HTTP 429"), {
+			code: "start_limit",
+			startLimit: { window: "day", limit: 200, used: 200 },
+		});
+		const limited = new Hono().route(
+			"/v1/sandboxes",
+			createSandboxRoutes(
+				{ launch: () => Promise.reject(failure) } as unknown as SandboxManager,
+				{ logger: { info: vi.fn(), warn: vi.fn(), error } },
+			),
+		);
+		const res = await limited.request("/v1/sandboxes/ploy-build:p:b/launch", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				authorization: "Bearer a-long-static-shared-secret",
+			},
+			body: JSON.stringify({
+				scope: { ...scope, externalId: "ploy-build:p:b" },
+			}),
+		});
+		expect(res.status).toBe(429);
+		await expect(res.json()).resolves.toMatchObject({
+			code: "start_limit",
+			error: expect.stringMatching(
+				/^Build sandbox start limit reached \(200\/200 starts this day\)/,
+			),
+		});
+		expect(error).toHaveBeenCalledWith("Build sandbox start limit reached", {
+			action: "launch",
+			window: "day",
+			limit: 200,
+			used: 200,
+		});
+	});
+});

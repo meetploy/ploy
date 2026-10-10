@@ -631,3 +631,46 @@ describe("BoatRuntime launch", () => {
 		);
 	});
 });
+
+describe("BoatRuntime start limits", () => {
+	const rateLimited = () =>
+		new ResponseError(Response.json({ code: "rate_limited" }, { status: 429 }));
+	const starts = (minute: number, hour: number, day: number) => ({
+		starts: {
+			minute: { limit: 12, used: 12 - minute, remaining: minute },
+			hour: { limit: 60, used: 60 - hour, remaining: hour },
+			day: { limit: 200, used: 200 - day, remaining: day },
+		},
+	});
+	const resume = (limits: unknown) => {
+		const { api } = fakeApi({
+			get: vi.fn().mockResolvedValue({ sandbox: { state: "archived" } }),
+			resume: vi.fn().mockRejectedValue(rateLimited()),
+			limits: vi.fn().mockResolvedValue(limits),
+		});
+		return new BoatRuntime({ api }).launch({
+			env: {},
+			previousHandle: "bx_cached",
+		} as never);
+	};
+
+	test("reports an exhausted daily window as start_limit", async () => {
+		await expect(resume(starts(0, 40, 0))).rejects.toMatchObject({
+			code: "start_limit",
+			startLimit: { window: "day", limit: 200, used: 200 },
+		});
+	});
+
+	test("reports an exhausted hourly window as start_limit", async () => {
+		await expect(resume(starts(3, 0, 120))).rejects.toMatchObject({
+			code: "start_limit",
+			startLimit: { window: "hour", limit: 60, used: 60 },
+		});
+	});
+
+	test("treats a full per-minute window as retryable capacity", async () => {
+		await expect(resume(starts(0, 30, 120))).rejects.toMatchObject({
+			code: "capacity",
+		});
+	});
+});
