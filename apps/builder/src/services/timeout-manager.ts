@@ -26,10 +26,14 @@ import type { Deployment } from "@meetploy/db";
 
 const PENDING_DEPLOYMENT_TIMEOUT_HOURS = 24;
 
-// A timed out deployment never reaches the deployment processor's failure
-// handler, so without this the commit status stays stuck on "pending" and the
-// PR comment keeps claiming the build is still running.
-async function reportTimeoutToGitHub(deployment: Deployment): Promise<void> {
+// A deployment failed outside the deployment processor's failure handler (timed
+// out, or interrupted by a builder shutdown) needs this, or the commit status
+// stays stuck on "pending" and the PR comment keeps claiming the build is
+// still running.
+export async function reportDeploymentFailureToGitHub(
+	deployment: Deployment,
+	description: string,
+): Promise<void> {
 	try {
 		const [project] = await db
 			.select()
@@ -53,7 +57,7 @@ async function reportTimeoutToGitHub(deployment: Deployment): Promise<void> {
 
 		const token = await getGitHubToken(repository.userId);
 		if (!token) {
-			logger.warn("No GitHub token to report timed out deployment", {
+			logger.warn("No GitHub token to report failed deployment", {
 				deploymentId: deployment.id,
 				repositoryId: repository.id,
 			});
@@ -88,7 +92,7 @@ async function reportTimeoutToGitHub(deployment: Deployment): Promise<void> {
 				deployment.githubDeploymentId,
 				"failure",
 				environmentUrl,
-				"Deployment timed out",
+				description,
 			);
 		}
 
@@ -101,7 +105,7 @@ async function reportTimeoutToGitHub(deployment: Deployment): Promise<void> {
 		);
 	} catch (error) {
 		logger.error(
-			"Failed to report timed out deployment to GitHub",
+			"Failed to report failed deployment to GitHub",
 			error instanceof Error ? error : new Error(String(error)),
 		);
 	}
@@ -183,7 +187,10 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 					status: deployment.status,
 				});
 
-				await reportTimeoutToGitHub(timedOut[0]);
+				await reportDeploymentFailureToGitHub(
+					timedOut[0],
+					"Deployment timed out",
+				);
 			}
 
 			// The owning processor releases its leases after its consumers and

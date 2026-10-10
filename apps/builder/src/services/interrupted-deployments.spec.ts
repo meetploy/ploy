@@ -1,0 +1,113 @@
+import { beforeEach, expect, test, vi } from "vitest";
+
+import {
+	BUILDER_SHUTDOWN_MESSAGE,
+	failInterruptedDeployments,
+} from "./interrupted-deployments.js";
+import { runningDeployments } from "./lock-manager.js";
+
+const { renew, release, returning, set, report, log } = vi.hoisted(() => ({
+	renew: vi.fn(),
+	release: vi.fn(),
+	returning: vi.fn(),
+	set: vi.fn(),
+	report: vi.fn(),
+	log: vi.fn(),
+}));
+
+vi.mock("@meetploy/db", () => ({
+	and: vi.fn(),
+	eq: vi.fn(),
+	inArray: vi.fn(),
+	db: {
+		update: () => ({
+			set: (values: unknown) => {
+				set(values);
+				return { where: () => ({ returning }) };
+			},
+		}),
+	},
+	tables: { deployment: {} },
+	DeploymentStatus: {
+		PENDING: "pending",
+		SYNCING: "syncing",
+		BUILDING: "building",
+		UPLOADING: "uploading",
+		FAILURE: "failure",
+	},
+	acquireLock: vi.fn(),
+	renewLock: renew,
+	releaseLock: release,
+	forceReleaseLock: vi.fn(),
+	hasErrorCode: vi.fn(),
+}));
+vi.mock("./timeout-manager.js", () => ({
+	reportDeploymentFailureToGitHub: report,
+}));
+vi.mock("../utils/add-log-entry.js", () => ({ addLogEntry: log }));
+
+beforeEach(() => {
+	vi.resetAllMocks();
+	runningDeployments.clear();
+	runningDeployments.set("deployment", {
+		deploymentId: "deployment",
+		lockKey: "deployment:deployment",
+		lockOwner: "owner",
+		buildLockKey: "deployment:branch:project:main",
+		buildLockOwner: "owner",
+		shutdownRequested: true,
+	});
+	renew.mockResolvedValue(true);
+	release.mockResolvedValue(undefined);
+	returning.mockResolvedValue([{ id: "deployment" }]);
+	report.mockResolvedValue(undefined);
+});
+
+test("fails a deployment still running at exit and releases its branch lock", async () => {
+	expect(await failInterruptedDeployments()).toBe(1);
+	expect(set).toHaveBeenCalledWith(
+		expect.objectContaining({
+			status: "failure",
+			errorMessage: BUILDER_SHUTDOWN_MESSAGE,
+		}),
+	);
+	expect(log).toHaveBeenCalledWith(
+		"deployment",
+		"error",
+		`Deployment failed: ${BUILDER_SHUTDOWN_MESSAGE}`,
+	);
+	expect(report).toHaveBeenCalledWith(
+		{ id: "deployment" },
+		"Builder restarted mid-deploy",
+	);
+	expect(release.mock.calls).toEqual([
+		["deployment:branch:project:main", "owner"],
+		["deployment:deployment", "owner"],
+	]);
+	expect(runningDeployments.size).toBe(0);
+});
+
+test("leaves a deployment another builder took over alone", async () => {
+	renew.mockResolvedValue(false);
+	expect(await failInterruptedDeployments()).toBe(0);
+	expect(set).not.toHaveBeenCalled();
+	// Owner-scoped releases are no-ops for locks this builder no longer holds.
+	expect(release).toHaveBeenCalledWith("deployment:deployment", "owner");
+});
+
+test("releases locks even when the deployment can't be marked failed", async () => {
+	returning.mockRejectedValue(new Error("database unavailable"));
+	expect(await failInterruptedDeployments()).toBe(0);
+	expect(release).toHaveBeenCalledWith(
+		"deployment:branch:project:main",
+		"owner",
+	);
+	expect(release).toHaveBeenCalledWith("deployment:deployment", "owner");
+});
+
+test("does not report a deployment that already finished", async () => {
+	returning.mockResolvedValue([]);
+	expect(await failInterruptedDeployments()).toBe(0);
+	expect(report).not.toHaveBeenCalled();
+	expect(release).toHaveBeenCalledTimes(2);
+});
