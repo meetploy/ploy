@@ -366,6 +366,13 @@ export enum DeploymentStatus {
 	CANCELED = "canceled",
 }
 
+export enum DeploymentMigrationStatus {
+	PENDING = "pending",
+	RUNNING = "running",
+	SUCCESS = "success",
+	FAILURE = "failure",
+}
+
 export enum SandboxStatus {
 	PROVISIONING = "provisioning",
 	RUNNING = "running",
@@ -498,6 +505,10 @@ export const repositoryStatusEnum = pgEnum(
 export const deploymentStatusEnum = pgEnum(
 	"deployment_status",
 	enumToPgEnum(DeploymentStatus),
+);
+export const deploymentMigrationStatusEnum = pgEnum(
+	"deployment_migration_status",
+	enumToPgEnum(DeploymentMigrationStatus),
 );
 export const sandboxStatusEnum = pgEnum(
 	"sandbox_status",
@@ -1055,6 +1066,67 @@ export const buildLog = snakeCase.table(
 	(table) => [
 		index("build_log_deployment_id_idx").on(table.deploymentId),
 		index("build_log_created_at_idx").on(table.createdAt),
+	],
+);
+
+// A deployment's database work (Ploy Auth schema and, on the production branch,
+// customer migrations) handed from the builder to the isolated migrator. The
+// migrator derives everything else from the deployment and reads migration SQL
+// from the repository at the deployment's commit, never from build output.
+export const deploymentMigration = snakeCase.table(
+	"deployment_migration",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		deploymentId: cText()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		status: deploymentMigrationStatusEnum()
+			.notNull()
+			.default(DeploymentMigrationStatus.PENDING),
+		applyMigrations: boolean().notNull(),
+		// sha256 per migration file the build produced, keyed by path relative to
+		// the migrations directory. Only compared against the repository to warn
+		// about files the build generated or changed; never executed.
+		artifactChecksums: jsonb().$type<Record<string, string>>(),
+		error: text(),
+		attempts: integer().notNull().default(0),
+		leaseOwner: text(),
+		leaseExpiresAt: timestamp(),
+		startedAt: timestamp(),
+		completedAt: timestamp(),
+	},
+	(table) => [
+		unique("deployment_migration_deployment_unique").on(table.deploymentId),
+		index("deployment_migration_status_idx").on(table.status),
+	],
+);
+
+// Append-only record of every customer migration Ploy applied.
+export const databaseMigrationAudit = snakeCase.table(
+	"database_migration_audit",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// Plain references: the audit outlives deployments and databases.
+		deploymentId: cText().notNull(),
+		databaseId: cText().notNull(),
+		bindingName: text().notNull(),
+		commitSha: text(),
+		filename: text().notNull(),
+		checksum: text().notNull(),
+		source: text().notNull(),
+	},
+	(table) => [
+		index("database_migration_audit_project_id_idx").on(table.projectId),
+		index("database_migration_audit_database_id_idx").on(table.databaseId),
 	],
 );
 

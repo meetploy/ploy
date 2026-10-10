@@ -814,3 +814,32 @@ The builder sends project environment variables to the build job, never its own
 platform credentials. Platform-created job and credential files are removed
 before archival. Customer build commands can still write their own environment
 values into generated output or caches.
+
+## Isolated database migrations
+
+By default the builder applies customer migrations from the build output. To keep
+customer database access out of the process that orchestrates untrusted builds,
+run the migrator and set `DB_MIGRATIONS_EXECUTOR=migrator` on the builder:
+
+```bash
+# Same image as the builder, different command.
+node --no-warnings --enable-source-maps dist/migrator.js
+```
+
+The builder then only records a request per deployment and waits for the result.
+The migrator verifies that the deployment's commit is on the repository's default
+branch, checks out only `ploy.yaml` and `.sql` files at that commit (no hooks,
+filters, submodules, or symlinks), applies pending migrations, prepares Ploy Auth
+databases, and writes an audit row per applied migration to
+`database_migration_audit`. It needs `DATABASE_URL`, `ENCRYPTION_KEY`, the
+GitHub App credentials, Redis (for build logs), and `DB_URL`; once it runs, the
+builder no longer needs `DB_URL`, so restrict the DB service to the platform
+services that use it.
+
+| Migrator variable       | Default | Purpose                                        |
+| ----------------------- | ------- | ---------------------------------------------- |
+| `DB_URL`                | —       | DB service URL (required).                     |
+| `MIGRATOR_CONCURRENCY`  | `4`     | Deployments processed in parallel per replica. |
+| `MIGRATOR_LEASE_MS`     | `60000` | Lease after which another replica takes over.  |
+| `MIGRATOR_MAX_ATTEMPTS` | `3`     | Interrupted attempts before a run fails.       |
+| `MIGRATOR_WORK_DIR`     | tmpdir  | Parent directory for temporary checkouts.      |
