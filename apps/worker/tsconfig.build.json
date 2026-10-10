@@ -1,0 +1,9 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"rootDir": "./src"
+	},
+	// Integration specs import other apps' sources; the worker image only
+	// contains the worker and its packages.
+	"include": ["./src/**/*.ts"]
+}

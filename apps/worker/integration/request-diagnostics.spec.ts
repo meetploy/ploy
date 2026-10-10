@@ -1,22 +1,25 @@
+// Cross-app integration test (worker consumer, handler producer, API reader).
+// Kept outside src/ so the worker image build, which only contains the worker
+// and its packages, does not compile the other apps.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { redisClient } from "@meetploy/cache";
 import { db, sql, tables, DeploymentStatus } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
+import { readRequestLogPage } from "../../api/src/lib/request-diagnostics.js";
+import { sendDiagnostic } from "../../handler/src/diagnostics.js";
 import {
 	startDiagnostics,
 	stopDiagnostics,
 	persistDiagnostic,
 	consumeDiagnosticMessage,
 	DIAGNOSTIC_SNAPSHOT_KEY,
-} from "./diagnostics.js";
+} from "../src/diagnostics.js";
 import {
 	processDiagnosticAggregation,
 	processDiagnosticRetention,
-} from "./jobs/diagnostic-aggregation.js";
-import { readRequestLogPage } from "../../api/src/lib/request-diagnostics.js";
-import { sendDiagnostic } from "../../handler/src/diagnostics.js";
+} from "../src/jobs/diagnostic-aggregation.js";
 
 import type { DiagnosticEvent } from "@meetploy/shared";
 
