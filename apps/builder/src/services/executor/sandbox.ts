@@ -70,37 +70,111 @@ export const AGENT_COMMAND = [
 	'cd "$PWD" && node build-agent.cjs job.json',
 ].join("; ");
 
-/** How long one control step rides out a sandbox provider outage. */
+/**
+ * How long one control step rides out a sandbox provider outage or a restart
+ * of the sandbox control plane, counted from the first failure.
+ */
 const TRANSIENT_RETRY_MS = 180_000;
+
+/** Socket-level failures seen while the control plane restarts. */
+const CONNECTION_ERROR_CODES = new Set([
+	"ECONNREFUSED",
+	"ECONNRESET",
+	"EPIPE",
+	"ETIMEDOUT",
+	"EHOSTUNREACH",
+	"ENETUNREACH",
+	"EAI_AGAIN",
+	"UND_ERR_SOCKET",
+	"UND_ERR_CLOSED",
+	"UND_ERR_CONNECT_TIMEOUT",
+	"UND_ERR_HEADERS_TIMEOUT",
+	"UND_ERR_BODY_TIMEOUT",
+]);
+
+/** No artifact bytes arrived for too long; the transfer is presumed dead. */
+export class TransferStalledError extends Error {
+	public constructor(ms: number) {
+		super(
+			`Build output transfer stalled (no data for ${String(Math.round(ms / 1000))}s)`,
+		);
+		this.name = "TransferStalledError";
+	}
+}
+
+function hasConnectionErrorCode(error: unknown): boolean {
+	let current: unknown = error;
+	for (let depth = 0; current instanceof Error && depth < 5; depth++) {
+		const code = (current as { code?: unknown }).code;
+		if (typeof code === "string" && CONNECTION_ERROR_CODES.has(code)) {
+			return true;
+		}
+		current = current.cause;
+	}
+	return false;
+}
 
 /**
  * The sandbox provider (or the control plane itself) being briefly
- * unreachable, as opposed to a request that will keep failing.
+ * unreachable, as opposed to a request that will keep failing. For idempotent
+ * reads (status checks, logs, the finished artifact) a server error or an
+ * unanswered request is retried too: a restarting control plane produces both,
+ * and repeating the read is harmless.
  */
-export function isTransientSandboxError(error: unknown): boolean {
+export function isTransientSandboxError(
+	error: unknown,
+	{ idempotentRead = false }: { idempotentRead?: boolean } = {},
+): boolean {
 	if (error instanceof SandboxControlError) {
-		return error.code === "unavailable" || error.code === "capacity";
+		return (
+			error.code === "unavailable" ||
+			error.code === "capacity" ||
+			(idempotentRead && error.status >= 500)
+		);
 	}
-	return error instanceof TypeError && error.message === "fetch failed";
+	if (error instanceof TransferStalledError) {
+		return true;
+	}
+	if (
+		error instanceof TypeError &&
+		// "terminated": the response was cut off mid-body.
+		(error.message === "fetch failed" || error.message === "terminated")
+	) {
+		return true;
+	}
+	if (
+		idempotentRead &&
+		error instanceof Error &&
+		error.name === "TimeoutError"
+	) {
+		return true;
+	}
+	return hasConnectionErrorCode(error);
 }
 
 /** Retries idempotent control steps through short provider outages. */
 async function retryTransient<T>(
 	step: () => Promise<T>,
 	signal?: AbortSignal,
+	{
+		idempotentRead = false,
+		onRetry,
+	}: { idempotentRead?: boolean; onRetry?: (error: unknown) => void } = {},
 ): Promise<T> {
-	const deadline = Date.now() + TRANSIENT_RETRY_MS;
+	let deadline: number | undefined;
 	for (let attempt = 0; ; attempt++) {
 		try {
 			return await step();
 		} catch (error) {
+			deadline ??= Date.now() + TRANSIENT_RETRY_MS;
 			if (
-				!isTransientSandboxError(error) ||
+				!isTransientSandboxError(error, { idempotentRead }) ||
 				signal?.aborted ||
 				Date.now() >= deadline
 			) {
 				throw error;
 			}
+			onRetry?.(error);
 			await sleep(Math.min(2000 * 2 ** attempt, 20_000), undefined, {
 				signal,
 			});
@@ -398,6 +472,7 @@ export async function executeBuild(
 			const state = (await retryTransient(
 				() => call("processes/peek", { processId }).then((r) => r.json()),
 				signal,
+				{ idempotentRead: true },
 			)) as { process: SandboxProcessInfo | null };
 			if (!state.process) {
 				throw new Error("Build runtime disappeared");
@@ -411,6 +486,7 @@ export async function executeBuild(
 							maxBytes: 65536,
 						}).then((r) => r.json()),
 					signal,
+					{ idempotentRead: true },
 				)) as { chunk: string; nextOffset: number };
 				const bytes = Buffer.from(logs.chunk, "base64");
 				if (bytes.length > 65536 || logs.nextOffset !== offset + bytes.length) {
@@ -448,22 +524,47 @@ export async function executeBuild(
 		await mkdir(base, { recursive: true });
 		const directory = await mkdtemp(join(base, "ploy-remote-"));
 		artifacts.set(deploymentId, directory);
-		const response = await retryTransient(
-			() =>
-				call(
-					"files/download",
-					{
-						path: "result.pack",
-						maxBytes: artifactTransferLimit(artifactLimits),
-					},
-					timeoutMs,
-				),
+		const stallMs = positive("BUILD_ARTIFACT_STALL_MS", 120_000);
+		// result.pack stays in the sandbox, so a transfer cut off (e.g. by a
+		// control-plane restart) or stalled starts over into a clean directory.
+		await retryTransient(
+			async () => {
+				await rm(directory, { recursive: true, force: true });
+				const stall = stallGuard(stallMs);
+				try {
+					const response = await requestSandbox(
+						scope.externalId,
+						"files/download",
+						{
+							scope,
+							path: "result.pack",
+							maxBytes: artifactTransferLimit(artifactLimits),
+						},
+						{ signal: AbortSignal.any([signal, stall.signal]), timeoutMs },
+					);
+					if (!response.body) {
+						throw new Error("Missing build artifact");
+					}
+					await unpackArtifact(
+						stall.watch(response.body),
+						directory,
+						artifactLimits,
+					);
+				} finally {
+					stall.dispose();
+				}
+			},
 			signal,
+			{
+				idempotentRead: true,
+				onRetry: (error) =>
+					addLogEntry(
+						deploymentId,
+						BuildLogLevel.WARNING,
+						`Build output transfer interrupted (${error instanceof Error ? error.message : String(error)}); retrying...`,
+					),
+			},
 		);
-		if (!response.body) {
-			throw new Error("Missing build artifact");
-		}
-		await unpackArtifact(response.body, directory, artifactLimits);
 		const manifestPath = join(directory, "result.json");
 		if ((await stat(manifestPath)).size > 1024 * 1024) {
 			throw new Error("Build manifest too large");
@@ -507,6 +608,43 @@ export async function executeBuild(
 		}
 	}
 }
+/**
+ * Aborts a transfer once no data has arrived for `ms`. The per-request
+ * deadline is the whole remaining deployment budget, so without this a
+ * connection that silently died holds the build until the deployment times
+ * out.
+ */
+function stallGuard(ms: number) {
+	const abort = new AbortController();
+	let timer: NodeJS.Timeout | undefined;
+	const arm = () => {
+		clearTimeout(timer);
+		timer = setTimeout(() => abort.abort(new TransferStalledError(ms)), ms);
+	};
+	arm();
+	return {
+		signal: abort.signal,
+		watch: (stream: ReadableStream<Uint8Array>) =>
+			stream.pipeThrough(
+				new TransformStream<Uint8Array, Uint8Array>({
+					// Fail the read even if the source ignores the abort.
+					start(controller) {
+						abort.signal.addEventListener(
+							"abort",
+							() => controller.error(abort.signal.reason),
+							{ once: true },
+						);
+					},
+					transform(chunk, controller) {
+						arm();
+						controller.enqueue(chunk);
+					},
+				}),
+			),
+		dispose: () => clearTimeout(timer),
+	};
+}
+
 function processEnvBuildDir(): string {
 	return process.env.BUILD_DIR || "/tmp/build";
 }
