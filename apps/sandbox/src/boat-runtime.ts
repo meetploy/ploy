@@ -312,6 +312,29 @@ export async function describeBoatError(error: unknown): Promise<string> {
 }
 
 /**
+ * Boat's explicit transient failure of a direct sandbox transfer
+ * (HTTP 502 `sandbox_direct_failed` with `retryable: true`).
+ */
+export async function isRetryableDirectFailure(
+	error: unknown,
+): Promise<boolean> {
+	if (!(error instanceof ResponseError) || error.response.status !== 502) {
+		return false;
+	}
+	const body = (await error.response
+		.clone()
+		.json()
+		.catch(() => null)) as {
+		code?: string;
+		error?: { details?: { retryable?: boolean } };
+	} | null;
+	return (
+		body?.code === "sandbox_direct_failed" &&
+		body.error?.details?.retryable === true
+	);
+}
+
+/**
  * Boat rejects launch env with more than 100 variables, over 64 KB, invalid
  * names or names it reserves; fail with a clear message before the call.
  */
@@ -777,10 +800,23 @@ export class BoatRuntime implements SandboxRuntime {
 		}
 		const transferSignal = signal ?? AbortSignal.timeout(SANDBOX_MAX_EXEC_MS);
 		const download = async (file: string, requestSignal: AbortSignal) => {
-			const response = await this.api.artifactRaw(
-				{ sandboxId: handle, path: file },
-				{ signal: requestSignal },
-			);
+			// Reading a finished artifact (or a staged chunk) is idempotent, so a
+			// transient direct-transfer failure before the body starts is retried.
+			let response: Awaited<ReturnType<BoatApi["artifactRaw"]>>;
+			for (let attempt = 0; ; attempt++) {
+				try {
+					response = await this.api.artifactRaw(
+						{ sandboxId: handle, path: file },
+						{ signal: requestSignal },
+					);
+					break;
+				} catch (error) {
+					if (attempt >= 2 || !(await isRetryableDirectFailure(error))) {
+						throw error;
+					}
+					await delay(500 * 2 ** attempt, undefined, { signal: requestSignal });
+				}
+			}
 			if (!response.raw.body) {
 				throw new Error("Missing artifact body");
 			}
@@ -995,24 +1031,7 @@ export class BoatRuntime implements SandboxRuntime {
 					);
 					return;
 				} catch (error) {
-					if (
-						attempt >= 2 ||
-						!(error instanceof ResponseError) ||
-						error.response.status !== 502
-					) {
-						throw error;
-					}
-					const body = (await error.response
-						.clone()
-						.json()
-						.catch(() => null)) as {
-						code?: string;
-						error?: { details?: { retryable?: boolean } };
-					} | null;
-					if (
-						body?.code !== "sandbox_direct_failed" ||
-						body.error?.details?.retryable !== true
-					) {
+					if (attempt >= 2 || !(await isRetryableDirectFailure(error))) {
 						throw error;
 					}
 					// PUT replaces the same file with identical bytes; commands are never retried.
