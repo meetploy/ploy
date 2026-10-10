@@ -52,11 +52,20 @@ const preludeLog = (level: "info" | "warning", message: string) =>
  * Without a lazy mount this is a no-op. Never `exec` the agent: the process
  * wrapper records the exit code after this command returns.
  */
+/**
+ * Upper bound on waiting for the lazy home mount. A cached multi-GB
+ * node_modules hydrated in ~55s idle but exceeded 180s in production; writing
+ * into the lazy mount instead fails installs with EIO.
+ */
+const HYDRATION_WAIT_SECONDS = 600;
+
 export const AGENT_COMMAND = [
-	"s=$(date +%s)",
+	"s=$(date +%s); n=60",
 	`if grep -qs " $PWD fuse" /proc/mounts; then ${preludeLog("info", "Waiting for the build environment files to finish loading...")}`,
-	`while grep -qs " $PWD fuse" /proc/mounts && [ $(($(date +%s) - s)) -lt 180 ]; do sleep 0.5; done`,
-	`if grep -qs " $PWD fuse" /proc/mounts; then ${preludeLog("warning", "Build environment files are still loading after 180s; continuing, the build may be slower")}; else printf '{"type":"log","level":"info","message":"Build environment files loaded in %ss"}\\n' $(($(date +%s) - s)); fi`,
+	// Large branch caches (e.g. multi-GB node_modules) can take minutes; report
+	// progress each minute so the wait never looks stalled.
+	`while grep -qs " $PWD fuse" /proc/mounts && [ $(($(date +%s) - s)) -lt ${String(HYDRATION_WAIT_SECONDS)} ]; do sleep 1; if [ $(($(date +%s) - s)) -ge $n ]; then printf '{"type":"log","level":"info","message":"Still loading build environment files (%ss)..."}\\n' $n; n=$((n + 60)); fi; done`,
+	`if grep -qs " $PWD fuse" /proc/mounts; then ${preludeLog("warning", `Build environment files are still loading after ${String(HYDRATION_WAIT_SECONDS)}s; continuing, the build may be slower`)}; else printf '{"type":"log","level":"info","message":"Build environment files loaded in %ss"}\\n' $(($(date +%s) - s)); fi`,
 	"fi",
 	'cd "$PWD" && node build-agent.cjs job.json',
 ].join("; ");
