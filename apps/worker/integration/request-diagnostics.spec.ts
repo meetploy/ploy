@@ -345,7 +345,7 @@ describe("durable request diagnostics", () => {
 		vi.stubEnv("PLOY_DIAGNOSTICS_ENABLED", "true");
 		vi.stubEnv("PLOY_DIAGNOSTICS_UI_ENABLED", "true");
 		vi.stubEnv("PLOY_DIAGNOSTICS_SUBSCRIPTION", "");
-		vi.stubEnv("PLOY_DIAGNOSTICS_PORT", "19191");
+		vi.stubEnv("PLOY_DIAGNOSTICS_LISTEN_PORT", "19191");
 		vi.stubEnv("GOOGLE_CLOUD_PROJECT", "fixture");
 		const logged = vi.spyOn(logger, "info").mockImplementation(() => {});
 		try {
