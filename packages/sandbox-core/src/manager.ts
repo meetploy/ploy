@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { BUILD_SANDBOX_PREFIX } from "@meetploy/shared";
+
 import { DockerRuntime } from "./docker-runtime.js";
 import { shellQuote } from "./docker.js";
 import { DEFAULT_IMAGE } from "./image.js";
@@ -84,6 +86,13 @@ export interface SandboxRecord {
 	image: string;
 	/** Last time a command/file op ran; used to tell active from idle. */
 	lastActiveAt: Date;
+	/** Owning project/org, so the idle sweeper can take the lifecycle lock. */
+	projectId?: string;
+	organizationId?: string;
+	/** Idle seconds before the sweeper suspends it (see `listIdle`). */
+	sleepAfterS?: number;
+	/** Never suspended by the idle sweeper. */
+	keepAlive?: boolean;
 }
 
 /** Persistence + scoping abstraction; provided by the host (DB or memory). */
@@ -325,6 +334,7 @@ export class SandboxManager {
 				status: "provisioning",
 				image,
 				volumeName: vol,
+				...idleSettings(launch),
 			});
 		} else {
 			record = await this.store.create(scope, {
@@ -353,17 +363,7 @@ export class SandboxManager {
 			resources: launch?.resources,
 		});
 
-		if (prep.privateEnv) {
-			await this.writeEnvFile(
-				containerId,
-				this.launchEnvFile,
-				prep.privateEnv,
-				prep.privateEnvOverrides,
-			);
-		}
-		if (prep.secretEnv) {
-			await this.writeSecretEnv(containerId, prep.secretEnv);
-		}
+		await this.writeLaunchEnv(containerId, prep);
 
 		record = await this.store.update(record.id, {
 			containerId,
@@ -1368,22 +1368,10 @@ export class SandboxManager {
 				return;
 			}
 			if (
-				scope.externalId.startsWith("ploy-build:") &&
+				scope.externalId.startsWith(BUILD_SANDBOX_PREFIX) &&
 				(await this.runtime.state(existing.containerId)) === "running"
 			) {
-				const paths = [
-					this.runtime.secretEnvFile,
-					this.launchEnvFile,
-					this.resolvePath(undefined, "job.json"),
-					this.resolvePath(undefined, "result.pack"),
-				];
-				const cleaned = await this.runtime.exec(
-					existing.containerId,
-					`rm -f -- ${paths.map(shellQuote).join(" ")}`,
-				);
-				if (cleaned.exitCode !== 0) {
-					throw new Error("Build credential cleanup failed");
-				}
+				await this.scrubBuildFiles(existing.containerId);
 			}
 			await this.runtime.stop(existing.containerId);
 			await this.store.update(existing.id, { status: "stopped" });
@@ -1405,29 +1393,14 @@ export class SandboxManager {
 		const idle = await this.store.listIdle();
 		let suspended = 0;
 		for (const record of idle) {
-			// Never suspend a sandbox with a command in flight, even if its
-			// lastActiveAt looks stale (e.g. a long streamed run).
-			if (this.isBusy(record.id)) {
-				continue;
-			}
-			// Likewise keep it alive while a background process is still running —
-			// suspending would stop the container and kill the process.
-			if (
-				record.containerId &&
-				(await this.hasLiveProcesses(record.containerId))
-			) {
-				continue;
-			}
 			try {
-				if (record.containerId) {
-					await this.runtime.stop(record.containerId);
+				if (await this.suspendIfIdle(record)) {
+					suspended += 1;
+					this.logger.info("Sandbox suspended (idle)", {
+						sandboxId: record.id,
+						externalId: record.externalId,
+					});
 				}
-				await this.store.update(record.id, { status: "sleeping" });
-				suspended += 1;
-				this.logger.info("Sandbox suspended (idle)", {
-					sandboxId: record.id,
-					externalId: record.externalId,
-				});
 			} catch (error) {
 				this.logger.error("Failed to suspend idle sandbox", {
 					sandboxId: record.id,
@@ -1436,6 +1409,168 @@ export class SandboxManager {
 			}
 		}
 		return suspended;
+	}
+
+	/** Write the launch env files that every command sources. */
+	private async writeLaunchEnv(
+		containerId: string,
+		prep: LaunchPreparation,
+	): Promise<void> {
+		if (prep.privateEnv) {
+			await this.writeEnvFile(
+				containerId,
+				this.launchEnvFile,
+				prep.privateEnv,
+				prep.privateEnvOverrides,
+			);
+		}
+		if (prep.secretEnv) {
+			await this.writeSecretEnv(containerId, prep.secretEnv);
+		}
+	}
+
+	/**
+	 * Remove a build's credentials and inputs (launch env, secret env, job,
+	 * packed artifact) so they never outlive the build or reach a snapshot.
+	 */
+	private async scrubBuildFiles(containerId: string): Promise<void> {
+		const paths = [
+			this.runtime.secretEnvFile,
+			this.launchEnvFile,
+			this.resolvePath(undefined, "job.json"),
+			this.resolvePath(undefined, "result.pack"),
+		];
+		const cleaned = await this.runtime.exec(
+			containerId,
+			`rm -f -- ${paths.map(shellQuote).join(" ")}`,
+		);
+		if (cleaned.exitCode !== 0) {
+			throw new Error("Build credential cleanup failed");
+		}
+	}
+
+	/**
+	 * Prepare a still-running build sandbox for the next build instead of
+	 * stopping and resuming it: kill whatever the last attempt left running,
+	 * scrub its files and re-apply a freshly prepared launch env. Returns false,
+	 * changing nothing, when the sandbox isn't running and idle, or when its
+	 * launch env is baked into the container and can't be refreshed in place;
+	 * the caller then stops and relaunches it as before.
+	 */
+	async reuseBuild(
+		scope: SandboxScope,
+		launch?: SandboxLaunchOptions,
+	): Promise<boolean> {
+		if (!scope.externalId.startsWith(BUILD_SANDBOX_PREFIX)) {
+			throw new Error("Only build sandboxes can be reused");
+		}
+		return await this.withLifecycleLock(scope, async () => {
+			const existing = await this.store.find(scope);
+			if (
+				!existing?.containerId ||
+				existing.status !== "running" ||
+				this.isBusy(existing.id) ||
+				(await this.runtime.state(existing.containerId)) !== "running" ||
+				(await this.isStale(existing.containerId))
+			) {
+				return false;
+			}
+			const prep = await this.prepareLaunch(scope, launch);
+			if (Object.keys(prep.env).length > 0) {
+				return false;
+			}
+			const containerId = existing.containerId;
+			await this.withInFlight(existing.id, async () => {
+				const killed = await this.runtime.exec(
+					containerId,
+					killAllProcessesScript(this.runtime.procDir),
+				);
+				if (killed.exitCode !== 0) {
+					throw new Error("Could not stop the previous build's processes");
+				}
+				await this.scrubBuildFiles(containerId);
+				await this.writeLaunchEnv(containerId, prep);
+			});
+			await this.store.update(existing.id, idleSettings(launch));
+			this.logger.info("Build sandbox reused", {
+				sandboxId: existing.id,
+				externalId: scope.externalId,
+			});
+			return true;
+		});
+	}
+
+	/**
+	 * Finish a build but keep its sandbox running for the next one: scrub the
+	 * build's files now (a stop would), and restart the idle clock so the sweeper
+	 * suspends it once it has sat unused for its `sleepAfterS`.
+	 */
+	async releaseBuild(scope: SandboxScope): Promise<void> {
+		if (!scope.externalId.startsWith(BUILD_SANDBOX_PREFIX)) {
+			throw new Error("Only build sandboxes can be released");
+		}
+		await this.withLifecycleLock(scope, async () => {
+			const existing = await this.store.find(scope);
+			if (
+				!existing?.containerId ||
+				(await this.runtime.state(existing.containerId)) !== "running"
+			) {
+				return;
+			}
+			await this.scrubBuildFiles(existing.containerId);
+			await this.store.touch(existing.id);
+		});
+	}
+
+	/**
+	 * Suspend one idle candidate. With its owning project known, this runs under
+	 * the lifecycle lock and re-reads the record, so a build reusing the sandbox
+	 * meanwhile (which touches it) is never stopped underneath.
+	 */
+	private async suspendIfIdle(candidate: SandboxRecord): Promise<boolean> {
+		const suspend = async (record: SandboxRecord): Promise<boolean> => {
+			// Never suspend a sandbox with a command in flight, even if its
+			// lastActiveAt looks stale (e.g. a long streamed run).
+			if (this.isBusy(record.id)) {
+				return false;
+			}
+			// Likewise keep it alive while a background process is still running —
+			// suspending would stop the container and kill the process.
+			if (
+				record.containerId &&
+				(await this.hasLiveProcesses(record.containerId))
+			) {
+				return false;
+			}
+			if (record.containerId) {
+				if (record.externalId.startsWith(BUILD_SANDBOX_PREFIX)) {
+					await this.scrubBuildFiles(record.containerId);
+				}
+				await this.runtime.stop(record.containerId);
+			}
+			await this.store.update(record.id, { status: "sleeping" });
+			return true;
+		};
+		if (!candidate.projectId) {
+			return await suspend(candidate);
+		}
+		const scope: SandboxScope = {
+			organizationId: candidate.organizationId ?? "",
+			projectId: candidate.projectId,
+			bindingName: "",
+			externalId: candidate.externalId,
+		};
+		return await this.withLifecycleLock(scope, async () => {
+			const current = await this.store.find(scope);
+			if (
+				!current ||
+				current.status !== "running" ||
+				current.lastActiveAt.getTime() !== candidate.lastActiveAt.getTime()
+			) {
+				return false;
+			}
+			return await suspend(current);
+		});
 	}
 }
 
@@ -1522,3 +1657,24 @@ function parseProcessLines(stdout: string): SandboxProcessInfo[] {
 			} satisfies SandboxProcessInfo;
 		});
 }
+/** Idle-sweeper settings a launch asks for, applied to new and reused records. */
+function idleSettings(
+	launch: SandboxLaunchOptions | undefined,
+): Pick<SandboxRecord, "sleepAfterS" | "keepAlive"> {
+	return {
+		...(launch?.sleepAfterS === undefined
+			? {}
+			: { sleepAfterS: launch.sleepAfterS }),
+		...(launch?.keepAlive === undefined ? {} : { keepAlive: launch.keepAlive }),
+	};
+}
+// Kill every background process group and forget their records.
+const killAllProcessesScript = (base: string): string => `base=${base}
+[ -d "$base" ] || exit 0
+for d in "$base"/*/; do
+  [ -d "$d" ] || continue
+  pg=$(cat "$d/pgid" 2>/dev/null || echo "")
+  [ -n "$pg" ] && kill -KILL "-$pg" 2>/dev/null
+  rm -rf "$d"
+done
+exit 0`;

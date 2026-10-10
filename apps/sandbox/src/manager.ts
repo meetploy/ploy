@@ -79,6 +79,10 @@ function toRecord(row: SandboxRow): SandboxRecord {
 		volumeName: row.volumeName,
 		image: row.image,
 		lastActiveAt: row.lastActiveAt,
+		projectId: row.projectId,
+		organizationId: row.organizationId,
+		sleepAfterS: row.sleepAfterS,
+		keepAlive: row.keepAlive,
 	};
 }
 
@@ -135,6 +139,12 @@ const dbStore: SandboxStore = {
 		}
 		if (patch.volumeName !== undefined) {
 			set.volumeName = patch.volumeName;
+		}
+		if (patch.sleepAfterS !== undefined) {
+			set.sleepAfterS = patch.sleepAfterS;
+		}
+		if (patch.keepAlive !== undefined) {
+			set.keepAlive = patch.keepAlive;
 		}
 		const [row] = await database()
 			.update(tables.sandbox)

@@ -21,6 +21,11 @@ const stubManager = {
 	},
 	exec: () => Promise.reject(new Error("docker exec failed: /internal/path")),
 	activeIds: (ids: string[]) => ids,
+	reuseBuild: (_scope: unknown, launch?: unknown) => {
+		launches.push(launch);
+		return Promise.resolve(true);
+	},
+	releaseBuild: () => Promise.resolve(),
 } as unknown as SandboxManager;
 
 const app = new Hono();
@@ -312,6 +317,35 @@ describe("sandbox HTTP routing", () => {
 		);
 		expect(res.status).toBe(401);
 	});
+
+	test.each(["build/reuse", "build/release"])(
+		"%s is only for the trusted builder and build sandboxes",
+		async (action) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+			const build = encodeURIComponent("ploy-build:abc");
+			const post = (id: string, authorization: string, externalId = id) =>
+				app.request(`/v1/sandboxes/${id}/${action}`, {
+					method: "POST",
+					headers: { "content-type": "application/json", authorization },
+					body: JSON.stringify({
+						scope: { ...scope, externalId: decodeURIComponent(externalId) },
+						launch: { keepAlive: false },
+					}),
+				});
+			const worker = `Bearer ${await createSandboxToken("org", "proj")}`;
+			const trusted = "Bearer a-long-static-shared-secret";
+			expect((await post("demo", worker)).status).toBe(401);
+			expect((await post("demo", trusted)).status).toBe(400);
+			const ok = await post(build, trusted);
+			expect(ok.status).toBe(200);
+			if (action === "build/reuse") {
+				expect(await ok.json()).toEqual({ reused: true });
+				expect(launches[0]).toEqual({ keepAlive: false });
+			}
+		},
+	);
 
 	test("production errors return only a request id", async () => {
 		process.env.NODE_ENV = "production";
