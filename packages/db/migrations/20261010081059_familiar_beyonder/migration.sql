@@ -25,6 +25,12 @@ CREATE TABLE "request_diagnostic_event" (
 	"event" jsonb NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "request_log_correlation" (
+	"request_id" text PRIMARY KEY,
+	"request_log_id" text COLLATE "C" NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 ALTER TABLE "request_log" ADD COLUMN "request_id" text;--> statement-breakpoint
 CREATE INDEX "request_diagnostic_timestamp_idx" ON "request_diagnostic" ("timestamp");--> statement-breakpoint
 CREATE INDEX "request_diagnostic_project_timestamp_idx" ON "request_diagnostic" ("project_id","timestamp");--> statement-breakpoint

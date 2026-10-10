@@ -1,9 +1,10 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "39693d8a-6e7d-4ee9-8b36-dba4913820ab",
+  "id": "659d228b-cea0-4ae9-8bf7-f8cb22bc9a8f",
   "prevIds": [
-    "b5f68753-4dde-4062-838b-f63f967578f3"
+    "4ae93155-ccc9-4e2c-9783-ec7bc4f973f8",
+    "c754b1b6-1f7d-4052-bfa3-a6ed04ec6125"
   ],
   "ddl": [
     {
@@ -3286,7 +3287,7 @@
     {
       "type": "text COLLATE \"C\"",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
