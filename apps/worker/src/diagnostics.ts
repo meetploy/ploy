@@ -13,6 +13,21 @@ import type { Message, Subscription } from "@google-cloud/pubsub";
 import type { DiagnosticEvent } from "@meetploy/shared";
 
 export const DIAGNOSTIC_SNAPSHOT_KEY = "diagnostics:metrics:v1";
+
+// Not PLOY_DIAGNOSTICS_PORT: Kubernetes injects that name as a service link
+// (`tcp://<ip>:9191`) for the `ploy-diagnostics` Service.
+export function diagnosticsListenPort(
+	value = process.env.PLOY_DIAGNOSTICS_LISTEN_PORT,
+): number {
+	if (!value) {
+		return 9191;
+	}
+	const port = Number(value);
+	if (!Number.isInteger(port) || port <= 0 || port >= 65536) {
+		throw new Error(`Invalid PLOY_DIAGNOSTICS_LISTEN_PORT: ${value}`);
+	}
+	return port;
+}
 let subscription: Subscription | undefined;
 let pubsub: PubSub | undefined;
 let server: ReturnType<typeof createServer> | undefined;
@@ -229,11 +244,7 @@ export async function startDiagnostics(): Promise<void> {
 	server.keepAliveTimeout = 1000;
 	await new Promise<void>((resolve, reject) => {
 		server!.once("error", reject);
-		server!.listen(
-			Number(process.env.PLOY_DIAGNOSTICS_PORT ?? "9191"),
-			"0.0.0.0",
-			resolve,
-		);
+		server!.listen(diagnosticsListenPort(), "0.0.0.0", resolve);
 	});
 	if (process.env.PLOY_DIAGNOSTICS_SUBSCRIPTION) {
 		pubsub = new PubSub();
