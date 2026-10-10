@@ -14,6 +14,7 @@ import {
 } from "@meetploy/sandbox-core";
 
 import { BoatRuntime } from "./boat-runtime.js";
+import { trackInFlightRequests } from "./drain.js";
 import { manager, provider, refreshAiTokens, runtime } from "./manager.js";
 import { ensureEgressProxy, isolationEnabled } from "./network.js";
 import { sweepRetention, sweepAbandonedBuilds } from "./retention.js";
@@ -160,16 +161,43 @@ const server = serve({
 	fetch: app.fetch,
 });
 
-function gracefulShutdown(signal: string) {
+const inFlight = trackInFlightRequests(server);
+// Keep below the pod's terminationGracePeriodSeconds so the drain ends before
+// the kubelet's SIGKILL does.
+const shutdownDrainMs =
+	Number(process.env.SANDBOX_SHUTDOWN_DRAIN_S ?? 150) * 1000;
+let shuttingDown = false;
+
+/**
+ * Stop background work, then keep serving until in-flight requests finish (a
+ * build artifact still streaming to the builder would otherwise be cut off
+ * mid-transfer) or the drain budget runs out.
+ */
+async function gracefulShutdown(signal: string) {
+	if (shuttingDown) {
+		return;
+	}
+	shuttingDown = true;
 	logger.info(`${signal} received, starting graceful shutdown`);
 	stopIdleSweeper?.();
 	for (const stop of stopTasks) {
 		stop();
+	}
+	if (inFlight.count > 0) {
+		logger.info("Waiting for in-flight sandbox requests to finish", {
+			count: inFlight.count,
+			timeoutMs: shutdownDrainMs,
+		});
+		if (!(await inFlight.idle(shutdownDrainMs))) {
+			logger.warn("Shutdown drain timed out; in-flight requests are cut off", {
+				count: inFlight.count,
+			});
+		}
 	}
 	server.close();
 	logger.info("Graceful shutdown complete");
 	process.exit(0);
 }
 
-process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
-process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+process.on("SIGTERM", () => void gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => void gracefulShutdown("SIGINT"));
