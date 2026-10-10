@@ -362,6 +362,9 @@ export default function DeploymentDetailPage() {
 			level: "info" as const,
 			message: {
 				http: {
+					requestId: log.requestId,
+					attribution: log.attribution,
+					diagnosticTimeline: log.diagnosticTimeline,
 					method: log.method,
 					path: log.path,
 					statusCode: log.statusCode,

@@ -2,6 +2,10 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
 import { db, SandboxStatus } from "@meetploy/db";
+import {
+	createDiagnosticMiddleware,
+	setDiagnosticOrganization,
+} from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	createSandboxRoutes,
@@ -16,6 +20,7 @@ import { sweepRetention, sweepAbandonedBuilds } from "./retention.js";
 import { authorizeSandboxScope } from "./scope.js";
 
 const app = new Hono();
+app.use("*", createDiagnosticMiddleware("sandbox"));
 
 // Health check
 app.get("/", (c) => c.text("Sandbox Service OK"));
@@ -25,6 +30,8 @@ app.route(
 	"/v1/sandboxes",
 	createSandboxRoutes(manager, {
 		authorizeScope: authorizeSandboxScope,
+		onAuthorizedScope: (context, scope) =>
+			setDiagnosticOrganization(context, scope.organizationId),
 		logger,
 	}),
 );

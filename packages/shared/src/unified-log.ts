@@ -1,20 +1,30 @@
+import type {
+	DiagnosticEvent,
+	RequestAttribution,
+} from "./request-diagnostics.js";
 /**
  * HTTP request log data for unified log format
  */
 export interface HttpLogData {
-	method: string;
-	path: string;
+	requestId?: string | null;
+	attribution?: RequestAttribution | null;
+	diagnosticTimeline?: Pick<
+		DiagnosticEvent,
+		"eventId" | "timestamp" | "service" | "code"
+	>[];
+	method: string | null;
+	path: string | null;
 	statusCode: number | null;
 	wallTime: number | null;
 	cpuTime?: number | null;
 	headers?: Record<string, string>;
-	clientIp?: string;
-	url?: string;
-	outcome?: string;
-	responseContentType?: string;
-	origin?: string;
-	requestSize?: number;
-	responseSize?: number;
+	clientIp?: string | null;
+	url?: string | null;
+	outcome?: string | null;
+	responseContentType?: string | null;
+	origin?: string | null;
+	requestSize?: number | null;
+	responseSize?: number | null;
 }
 
 /**

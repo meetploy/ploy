@@ -108,14 +108,26 @@ async function processEntries(
 		// against the headers jsonb.
 		isBrowser: isBrowserUserAgent(readUserAgent(entry.headers)),
 		traceId: entry.traceId,
+		requestId: entry.requestId,
 	}));
 
 	try {
 		// Insert into database with ON CONFLICT DO NOTHING, bounded by a short
 		// statement timeout so a slow batch fails fast instead of pinning a connection.
-		await withStatementTimeout(LOG_INSERT_TIMEOUT_MS, (tx) =>
-			tx.insert(tables.requestLog).values(values).onConflictDoNothing(),
-		);
+		await withStatementTimeout(LOG_INSERT_TIMEOUT_MS, async (tx) => {
+			await tx.insert(tables.requestLog).values(values).onConflictDoNothing();
+			const correlations = values.flatMap((value) =>
+				value.requestId
+					? [{ requestId: value.requestId, requestLogId: value.id }]
+					: [],
+			);
+			if (correlations.length) {
+				await tx
+					.insert(tables.requestLogCorrelation)
+					.values(correlations)
+					.onConflictDoNothing();
+			}
+		});
 	} catch (error) {
 		logger.error("Failed to insert request log entries", {
 			err: error,

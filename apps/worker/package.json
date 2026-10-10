@@ -16,13 +16,14 @@
 		"dist/"
 	],
 	"scripts": {
-		"build": "tsc && resolve-tspaths",
-		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --no-warnings --enable-source-maps --env-file=../../.env dist/index.js\"",
+		"build": "tsc -p tsconfig.build.json && resolve-tspaths -p tsconfig.build.json",
+		"dev": "concurrently \"tsc-watch -p tsconfig.build.json --onSuccess 'resolve-tspaths -p tsconfig.build.json'\" \"nodemon --exec node --no-warnings --enable-source-maps --env-file=../../.env dist/index.js\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
 		"start": "node --no-warnings --enable-source-maps dist/index.js"
 	},
 	"dependencies": {
+		"@google-cloud/pubsub": "6.2.0",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/instrumentation": "workspace:*",

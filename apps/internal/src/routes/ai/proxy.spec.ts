@@ -43,6 +43,7 @@ describe("buildUpstreamHeaders", () => {
 			cookie: "session=1",
 			"cf-connecting-ip": "203.0.113.1",
 			"x-forwarded-for": "203.0.113.1",
+			"x-ploy-attempt-id": "private-attempt",
 			// Forwarding this would let upstream pick an encoding the HTTP client
 			// decodes for us, leaving a stale content-encoding on the streamed
 			// response for the worker to decode a second time.
@@ -58,6 +59,7 @@ describe("buildUpstreamHeaders", () => {
 			"cookie",
 			"cf-connecting-ip",
 			"x-forwarded-for",
+			"x-ploy-attempt-id",
 			"accept-encoding",
 		]) {
 			expect(headers.has(name)).toBe(false);

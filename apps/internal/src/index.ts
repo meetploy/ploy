@@ -10,6 +10,9 @@ import { z } from "zod";
 import { db } from "@meetploy/db";
 import {
 	createHonoRequestLogger,
+	createDiagnosticMiddleware,
+	setDiagnosticOrganization,
+	setDiagnosticDependency,
 	createRequestObservabilityMiddleware,
 	createTracingMiddleware,
 } from "@meetploy/instrumentation";
@@ -45,6 +48,7 @@ const honoRequestLogger = createHonoRequestLogger({
 	service: "internal",
 });
 
+app.use("*", createDiagnosticMiddleware("internal"));
 const tracingMiddleware = createTracingMiddleware({
 	serviceName: "ploy-internal",
 	ignoredPaths: ["/livez", "/readyz"],
@@ -201,11 +205,13 @@ app.all("/runtime/:projectId/:deploymentId/auth/:authPath", async (c) => {
 	const deployment = await db.query.deployment.findFirst({
 		where: { id: deploymentId, projectId },
 		columns: { id: true },
+		with: { project: { columns: { organizationId: true } } },
 	});
-	if (!deployment) {
+	if (!deployment?.project) {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
 
+	setDiagnosticOrganization(c, deployment.project.organizationId);
 	const binding = await db.query.projectAuthBinding.findFirst({
 		where: { projectId },
 		columns: { databaseId: true, jwtSecret: true },
@@ -225,13 +231,17 @@ app.all("/runtime/:projectId/:deploymentId/auth/:authPath", async (c) => {
 		c.req.method === "GET" || c.req.method === "HEAD"
 			? undefined
 			: await c.req.arrayBuffer();
-	return await app.fetch(
+	const response = await app.fetch(
 		new Request(url, {
 			method: c.req.method,
 			headers,
 			body,
 		}),
 	);
+	if (response.headers.get("X-Ploy-Dependency") === "db") {
+		setDiagnosticDependency(c, "db", response.headers.get("X-Ploy-Error-Code"));
+	}
+	return response;
 });
 
 app.route("/", caddyRoutes);

@@ -233,6 +233,7 @@ export interface QueuedRequestLogEntry {
 	responseSize?: number;
 	visitorHash?: string;
 	traceId?: string;
+	requestId?: string;
 }
 
 export interface StreamRequestLogEntry extends QueuedRequestLogEntry {

@@ -17,6 +17,7 @@
 		"@libsql/client": "^0.17.3",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
+		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"better-sqlite3": "^12.6.2",

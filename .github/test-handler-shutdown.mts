@@ -266,7 +266,15 @@ export default {
     return new Response(String(active));
   }
 };`;
-	const services = ["internal", "s3", "db", "primary", "broker", "sandbox"]
+	const services = [
+		"internal",
+		"s3",
+		"db",
+		"primary",
+		"broker",
+		"sandbox",
+		"diagnostics",
+	]
 		.map((name) => `(name = "${name}", external = (http = ()))`)
 		.join(",\n");
 	await writeFile(

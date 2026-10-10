@@ -78,6 +78,20 @@ if (existingRequestContext) {
 	});
 }
 
+export function withDiagnosticContext(service, request) {
+	if (!service) return service;
+	const correlation = new Headers(request?.headers);
+	return { fetch(input, init) {
+		const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+		for (const name of ["X-Request-Id", "X-Ploy-Attempt-Id", "X-Trace-Id", "traceparent", "tracestate"]) {
+			const value = correlation.get(name);
+			if (value) headers.set(name, value);
+			else headers.delete(name);
+		}
+		return service.fetch(input, { ...init, headers });
+	} };
+}
+
 export function runWithPloyContext(context, handler) {
 	return ployContextALS.run(context, handler);
 }

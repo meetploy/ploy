@@ -21,7 +21,9 @@ PRIMARY_ADDR=$(resolve "${PRIMARY_HANDLER_URL:-localhost:8081}")
 BROKER_ADDR=$(resolve "${BROKER_URL:-localhost:4005}")
 SANDBOX_ADDR=$(resolve "${SANDBOX_URL:-localhost:4006}" 2>/dev/null) || SANDBOX_ADDR="127.0.0.1:4006"
 
-echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY_ADDR broker=$BROKER_ADDR sandbox=$SANDBOX_ADDR"
+DIAGNOSTICS_ADDR=$(resolve "${PLOY_DIAGNOSTICS_URL:-localhost:9191}" 2>/dev/null) || DIAGNOSTICS_ADDR="127.0.0.1:9191"
+
+echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY_ADDR broker=$BROKER_ADDR sandbox=$SANDBOX_ADDR diagnostics=$DIAGNOSTICS_ADDR"
 
 # Bypass pnpm's shell launcher so tini delivers SIGTERM to the draining server.
 exec /app/node_modules/workerd/bin/workerd serve --experimental workerd.capnp \
@@ -30,4 +32,5 @@ exec /app/node_modules/workerd/bin/workerd serve --experimental workerd.capnp \
 	--external-addr "db=$DB_ADDR" \
 	--external-addr "primary=$PRIMARY_ADDR" \
 	--external-addr "broker=$BROKER_ADDR" \
-	--external-addr "sandbox=$SANDBOX_ADDR"
+	--external-addr "sandbox=$SANDBOX_ADDR" \
+	--external-addr "diagnostics=$DIAGNOSTICS_ADDR"

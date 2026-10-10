@@ -1,3 +1,5 @@
+import { isRequestId } from "./request-diagnostics.js";
+
 export const REQUEST_ID_HEADER = "X-Request-Id";
 
 export const ATTRIBUTION_HEADERS = {
@@ -30,22 +32,22 @@ const ATTRIBUTION_VALUES = {
 	attribution: ["confirmed", "unknown"],
 } as const;
 
-export type RequestAttribution = {
+export type ResponseAttribution = {
 	-readonly [Key in keyof typeof ATTRIBUTION_VALUES]: (typeof ATTRIBUTION_VALUES)[Key][number];
 };
 
 // Only use on responses from another trusted dispatcher, never customer code.
 export function trustedResponseAttribution(
 	response: Response,
-): RequestAttribution {
-	const result: RequestAttribution = {
+): ResponseAttribution {
+	const result: ResponseAttribution = {
 		response_source: "unknown",
 		failure_domain: "unknown",
 		error_code: "unknown",
 		attribution: "unknown",
 	};
 	for (const key of Object.keys(ATTRIBUTION_HEADERS) as Array<
-		keyof RequestAttribution
+		keyof ResponseAttribution
 	>) {
 		const value = response.headers.get(ATTRIBUTION_HEADERS[key]);
 		if (
@@ -59,12 +61,7 @@ export function trustedResponseAttribution(
 }
 
 export function requestId(value: string | null | undefined): string {
-	return value &&
-		/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-			value,
-		)
-		? value
-		: crypto.randomUUID();
+	return isRequestId(value) ? value : crypto.randomUUID();
 }
 
 export function withRequestId(request: Request): Request {
@@ -76,7 +73,7 @@ export function withRequestId(request: Request): Request {
 export function withRequestAttribution(
 	response: Response,
 	id: string,
-	attribution: RequestAttribution,
+	attribution: ResponseAttribution,
 ): Response {
 	const result = new Response(response.body, response);
 	result.headers.set(REQUEST_ID_HEADER, id);
@@ -91,7 +88,7 @@ export function withRequestAttribution(
 export function dependencyFailureAttribution(
 	errorCode: string | undefined,
 	inputRejected = false,
-): RequestAttribution {
+): ResponseAttribution {
 	if (inputRejected) {
 		return {
 			response_source: "platform",

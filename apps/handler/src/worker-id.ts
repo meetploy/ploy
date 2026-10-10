@@ -17,3 +17,9 @@ export function isUserWorkerScriptName(
 ): boolean {
 	return scriptName?.startsWith(USER_WORKER_ID_PREFIX) === true;
 }
+
+export function userWorkerDeploymentId(
+	scriptName: string | null | undefined,
+): string | undefined {
+	return scriptName?.match(/^d-[A-Za-z0-9_]+-([A-Za-z0-9_]+)$/)?.[1];
+}

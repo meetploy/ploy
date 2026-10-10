@@ -129,7 +129,8 @@ export function isScopedPathAllowed(
 	);
 }
 
-const PRESERVED_PRIMARY_HEADERS = new Set(["x-ploy-host"]);
+// Correlation IDs only; they convey no access rights.
+const PRESERVED_PRIMARY_HEADERS = new Set(["x-ploy-host", "x-ploy-attempt-id"]);
 
 export function scopeServiceRequest(
 	request: Request,

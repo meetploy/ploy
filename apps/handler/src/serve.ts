@@ -22,17 +22,21 @@ import { userWorkerId } from "@/worker-id.js";
 
 import {
 	buildRedirectUrl,
-	withRequestId,
-	withRequestAttribution,
-	trustedResponseAttribution,
-	REQUEST_ID_HEADER,
-	type RequestAttribution,
 	DB_RUNTIME_CODE_PRODUCTION,
 	LOG_TRUNCATION_SUFFIX,
 	MAX_LOG_FIELD_CHARS,
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 } from "@meetploy/shared";
+import {
+	REQUEST_ID_HEADER,
+	withRequestId,
+	withRequestAttribution,
+	trustedResponseAttribution,
+	type ResponseAttribution,
+} from "@meetploy/shared";
+
+import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
 
 import type {
 	TimerBinding,
@@ -46,6 +50,7 @@ import type {
 	WorkflowBinding,
 } from "@/api.js";
 import type { BuildManifest } from "@/load.js";
+import type { DiagnosticEvent } from "@meetploy/shared";
 import type { S3mini } from "@steebchen/s3mini";
 
 // Shared JS snippet for formatErrorForStorage - injected into both the workflow
@@ -369,12 +374,10 @@ const AUTH_RUNTIME_CODE = `
 var AUTH_FETCH_TIMEOUT_MS = 10000;
 ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
-export function initializeAuth(service, endpoint, requestId, traceId) {
+export function initializeAuth(service, endpoint) {
 	async function makeAuthRequest(path, method, body, authToken) {
 		const headers = {
 			"Content-Type": "application/json",
-			...(requestId ? { "X-Request-Id": requestId } : {}),
-			...(traceId ? { "X-Trace-Id": traceId } : {}),
 		};
 		if (authToken) {
 			headers["Authorization"] = "Bearer " + authToken;
@@ -1347,7 +1350,7 @@ interface Fetcher {
 	fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 }
 
-interface Env {
+interface Env extends DiagnosticEnv {
 	loader: {
 		get: (id: string, factory: () => Promise<WorkerConfig>) => Worker;
 	};
@@ -1536,6 +1539,7 @@ interface HandlerContext {
 		PloyScopedService: (options: { props: ScopedServiceProps }) => Fetcher;
 	};
 	props?: ScopedServiceProps;
+	waitUntil?: (promise: Promise<void>) => void;
 }
 
 interface Worker {
@@ -1782,7 +1786,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 
 	// Always import context runtime for getPloyContext() support
 	imports.push(
-		'import { runWithPloyContext, runWithWorkflowLogContext } from "./__ploy_runtime/context-runtime.js";',
+		'import { runWithPloyContext, runWithWorkflowLogContext, withDiagnosticContext } from "./__ploy_runtime/context-runtime.js";',
 	);
 
 	// DB bindings
@@ -1792,7 +1796,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.databaseBindings) {
 			initializations.push(
-				`const __PLOY_DB_${String(b.bindingName)} = initializeDB(platformEnv.__ployDb, ${JSON.stringify(`http://db${databaseRuntimePath(config.organizationId, b.databaseId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
+				`const __PLOY_DB_${String(b.bindingName)} = initializeDB(withDiagnosticContext(platformEnv.__ployDb, request), ${JSON.stringify(`http://db${databaseRuntimePath(config.organizationId, b.databaseId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_DB_${b.bindingName};`,
@@ -1807,7 +1811,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.queueBindings) {
 			initializations.push(
-				`const __PLOY_QUEUE_${b.bindingName} = initializeQueue(platformEnv.__ployBroker, ${brokerEndpoint("queue", b.queueId, b.queueName)}, runtimeHost);`,
+				`const __PLOY_QUEUE_${b.bindingName} = initializeQueue(withDiagnosticContext(platformEnv.__ployBroker, request), ${brokerEndpoint("queue", b.queueId, b.queueName)}, runtimeHost);`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_QUEUE_${b.bindingName};`,
@@ -1822,7 +1826,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.cacheBindings) {
 			initializations.push(
-				`const __PLOY_CACHE_${b.bindingName} = initializeCache(platformEnv.__ployBroker, ${brokerEndpoint("cache", b.cacheId, b.cacheName)});`,
+				`const __PLOY_CACHE_${b.bindingName} = initializeCache(withDiagnosticContext(platformEnv.__ployBroker, request), ${brokerEndpoint("cache", b.cacheId, b.cacheName)});`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_CACHE_${b.bindingName};`,
@@ -1837,7 +1841,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.stateBindings) {
 			initializations.push(
-				`const __PLOY_STATE_${b.bindingName} = initializeState(platformEnv.__ployBroker, ${brokerEndpoint("state", b.stateId, b.stateName)});`,
+				`const __PLOY_STATE_${b.bindingName} = initializeState(withDiagnosticContext(platformEnv.__ployBroker, request), ${brokerEndpoint("state", b.stateId, b.stateName)});`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_STATE_${b.bindingName};`,
@@ -1852,7 +1856,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.fsBindings) {
 			initializations.push(
-				`const __PLOY_FS_${b.bindingName} = initializeFileStorage(platformEnv.__ployBroker, ${brokerEndpoint("fs", b.fsId, b.fsName)});`,
+				`const __PLOY_FS_${b.bindingName} = initializeFileStorage(withDiagnosticContext(platformEnv.__ployBroker, request), ${brokerEndpoint("fs", b.fsId, b.fsName)});`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_FS_${b.bindingName};`,
@@ -1867,7 +1871,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.workflowBindings) {
 			initializations.push(
-				`const __PLOY_WORKFLOW_${b.bindingName} = initializeWorkflow(platformEnv.__ployBroker, ${brokerEndpoint("workflow", b.workflowId, b.workflowName)}, runtimeHost);`,
+				`const __PLOY_WORKFLOW_${b.bindingName} = initializeWorkflow(withDiagnosticContext(platformEnv.__ployBroker, request), ${brokerEndpoint("workflow", b.workflowId, b.workflowName)}, runtimeHost);`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_WORKFLOW_${b.bindingName};`,
@@ -1882,7 +1886,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.timerBindings) {
 			initializations.push(
-				`const __PLOY_TIMER_${b.bindingName} = initializeTimer(platformEnv.__ployBroker, ${brokerEndpoint("timer", b.timerId, b.timerName)}, runtimeHost);`,
+				`const __PLOY_TIMER_${b.bindingName} = initializeTimer(withDiagnosticContext(platformEnv.__ployBroker, request), ${brokerEndpoint("timer", b.timerId, b.timerName)}, runtimeHost);`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_TIMER_${b.bindingName};`,
@@ -1896,7 +1900,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			'import { initializeAuth } from "./__ploy_runtime/auth-runtime.js";',
 		);
 		initializations.push(
-			`const __PLOY_AUTH = initializeAuth(platformEnv.__ployInternalAuth, ${JSON.stringify(`http://internal${authRuntimePath(config.projectId, config.deploymentId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
+			`const __PLOY_AUTH = initializeAuth(withDiagnosticContext(platformEnv.__ployInternalAuth, request), ${JSON.stringify(`http://internal${authRuntimePath(config.projectId, config.deploymentId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
 		);
 		envInjections.push("userEnv.PLOY_AUTH = __PLOY_AUTH;");
 	}
@@ -1913,7 +1917,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				}
 				headers.set("X-Ploy-Asset-Fetch", ${JSON.stringify(config.deploymentId)});
 				headers.set("X-Ploy-Host", runtimeHost);
-				return platformEnv.__ployPrimary.fetch(__ployInternalRequest(new Request(assetRequest, { headers })));
+				return withDiagnosticContext(platformEnv.__ployPrimary, request).fetch(__ployInternalRequest(new Request(assetRequest, { headers })));
 			} };`,
 		);
 	}
@@ -1923,7 +1927,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			'import { initializeAI } from "./__ploy_runtime/ai-runtime.js";',
 		);
 		envInjections.push(
-			`userEnv.AI = initializeAI(platformEnv.__ployAi, "http://ai/v1", ${JSON.stringify(config.aiToken)});`,
+			`userEnv.AI = initializeAI(withDiagnosticContext(platformEnv.__ployAi, request), "http://ai/v1", ${JSON.stringify(config.aiToken)});`,
 			'userEnv.PLOY_AI_URL = "http://ai/v1";',
 			`userEnv.PLOY_AI_TOKEN = ${JSON.stringify(config.aiToken)};`,
 		);
@@ -1944,7 +1948,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			envInjections.push(
 				`userEnv.${b.bindingName} = initializeSandbox(${JSON.stringify(
 					b.bindingName,
-				)}, platformEnv.__ploySandbox, "http://sandbox/", ${scopeLiteral}, ${JSON.stringify(config.sandboxToken)});`,
+				)}, withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", ${scopeLiteral}, ${JSON.stringify(config.sandboxToken)});`,
 			);
 		}
 	}
@@ -2019,7 +2023,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				const body = await request.json();
 				const input = body.input;
 				const workflowEndpoint = ${brokerEndpoint("workflow", "__runtime__", "__runtime__")}.replace("__runtime__/__runtime__", encodeURIComponent(request.headers.get("X-Ploy-Workflow-Id") || "") + "/" + encodeURIComponent(workflowName));
-				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, platformEnv.__ployBroker, workflowEndpoint, undefined, onErrorFn);
+				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, userEnv, withDiagnosticContext(platformEnv.__ployBroker, request), workflowEndpoint, undefined, onErrorFn);
 				return new Response(JSON.stringify({ success: true, output }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -2273,821 +2277,7 @@ export default {
 `.trim();
 }
 
-const coreHandler = {
-	async fetch(
-		event: Request,
-		env: Env,
-		observation: RequestAttribution,
-		ctx: HandlerContext,
-	): Promise<Response> {
-		const url = new URL(event.url);
-		const pathname = decodeURIComponent(url.pathname);
-		const trustedInternal =
-			event.headers.get("X-Ploy-Trusted-Internal") === "true";
-		// For internal routing (e.g., workflow execution), use X-Ploy-Host header
-		// This is needed because Node.js fetch may not allow setting the Host header
-		const ployHostHeader = trustedInternal
-			? event.headers.get("X-Ploy-Host")
-			: null;
-		const hostHeader = event.headers.get("Host");
-		const urlHost = url.hostname;
-		const host = ployHostHeader
-			? ployHostHeader.split(":")[0]
-			: urlHost.startsWith("localhost") && hostHeader
-				? hostHeader.split(":")[0]
-				: urlHost;
-
-		if (host.startsWith("localhost")) {
-			if (pathname === "/") {
-				return new Response("OK");
-			}
-			return new Response("Not Found", { status: 404 });
-		}
-
-		// Skew protection: pin this request to a specific deployment when the
-		// client supplies one via the `?dpl=` query param or `x-deployment-id`
-		// header. Framework-managed requests (e.g. Next.js chunk/RSC fetches) carry
-		// this so they resolve to the deployment that served the page. Internal
-		// asset fetches from a pinned dynamic worker carry `X-Ploy-Asset-Fetch`
-		// (the worker's own deployment id), which must pin too so those assets come
-		// from that same deployment rather than the latest.
-		//
-		// The pin is user-controlled, so it is bounded to a deployment-id shape
-		// (short alphanumeric id) before use; malformed pins are ignored.
-		const rawPin =
-			url.searchParams.get("dpl") ||
-			event.headers.get("x-deployment-id") ||
-			(trustedInternal ? event.headers.get("X-Ploy-Asset-Fetch") : null) ||
-			undefined;
-		const pin =
-			rawPin && /^[A-Za-z0-9_-]{1,64}$/.test(rawPin) ? rawPin : undefined;
-		const rawTrustedProjectId = trustedInternal
-			? event.headers.get("X-Ploy-Project-Id")
-			: null;
-		const rawTrustedDeploymentId = trustedInternal
-			? event.headers.get("X-Ploy-Deployment-Id")
-			: null;
-		const hasTrustedScopeHeader =
-			rawTrustedProjectId !== null || rawTrustedDeploymentId !== null;
-		const validTrustedScope =
-			rawTrustedProjectId &&
-			rawTrustedDeploymentId &&
-			/^[A-Za-z0-9_-]{1,64}$/.test(rawTrustedProjectId) &&
-			/^[A-Za-z0-9_-]{1,64}$/.test(rawTrustedDeploymentId);
-		if (hasTrustedScopeHeader && !validTrustedScope) {
-			return new Response("Invalid trusted deployment scope", { status: 400 });
-		}
-		const trustedScope = validTrustedScope
-			? {
-					projectId: rawTrustedProjectId,
-					deploymentId: rawTrustedDeploymentId,
-				}
-			: undefined;
-		const canUseHostFallback = !pin && !trustedScope;
-		// Pinned and unpinned traffic to the same host use distinct cache keys.
-		const cacheKey = trustedScope
-			? `runtime:${trustedScope.projectId}:${trustedScope.deploymentId}:${host}`
-			: pin
-				? `${host}:${pin}`
-				: host;
-
-		let deployment: ResolvedDeployment | null;
-		const staleIfErrorMs = env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS
-			? Number(env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS)
-			: 60 * 60 * 1000;
-		try {
-			// Cache TTL configuration (in milliseconds)
-			// Positive cache (found deployments): default 5 seconds
-			// Negative cache (404s): default 30 seconds to prevent repeated lookups
-			const positiveTtlMs = env.DEPLOYMENT_CACHE_TTL_MS
-				? Number(env.DEPLOYMENT_CACHE_TTL_MS)
-				: 5000;
-			const negativeTtlMs = env.DEPLOYMENT_CACHE_NEGATIVE_TTL_MS
-				? Number(env.DEPLOYMENT_CACHE_NEGATIVE_TTL_MS)
-				: 30000;
-
-			const cached = await env.memoryCache.read<CachedDeployment>(
-				`deployment:${cacheKey}`,
-				async () => {
-					const resolved = await resolveDeployment(
-						host,
-						env.internal,
-						pin,
-						trustedScope,
-						event.headers.get(REQUEST_ID_HEADER) ?? undefined,
-					);
-					const isNegative = resolved === null;
-					// Never retain a negative result for a user-supplied pin: a stream
-					// of random valid-shaped pins would otherwise fill the cache and
-					// evict hot unpinned host entries. A 0ms TTL is pruned on the next
-					// cache write and is never served.
-					const ttl = isNegative ? (pin ? 0 : negativeTtlMs) : positiveTtlMs;
-					return {
-						value: { deployment: resolved },
-						expiration: Date.now() + ttl,
-					};
-				},
-			);
-			deployment = cached.deployment;
-			// Only ordinary host resolutions seed the bounded stale-if-error fallback
-			// map. Exact browser pins and trusted delivery scopes must fail closed.
-			if (canUseHostFallback) {
-				setDeploymentFallback(host, deployment, staleIfErrorMs);
-			}
-		} catch (error) {
-			const fallback = canUseHostFallback
-				? getDeploymentFallback(host)
-				: { hit: false as const, deployment: null };
-			if (fallback.hit) {
-				// eslint-disable-next-line no-console
-				console.warn("[handler] Serving stale deployment fallback", {
-					request_id: event.headers.get(REQUEST_ID_HEADER),
-					hostname: host,
-					hasDeployment: fallback.deployment !== null,
-					error: formatError(error),
-				});
-				deployment = fallback.deployment;
-			} else {
-				const formattedError = formatError(error);
-				// eslint-disable-next-line no-console
-				console.error("[handler] Failed to resolve deployment", {
-					request_id: event.headers.get(REQUEST_ID_HEADER),
-					hostname: host,
-					error: formattedError,
-				});
-				Object.assign(observation, platformDependencyFailure);
-				return createServiceUnavailableResponse(
-					createServiceUnavailableError("internal", error),
-					event,
-				);
-			}
-		}
-
-		if (!deployment) {
-			return new Response("Deployment not found", {
-				status: 404,
-				headers: { "Cache-Control": "no-store" },
-			});
-		}
-
-		// A redirecting custom domain (e.g. www -> apex) serves nothing: answer
-		// before any auth proxying, region forwarding or asset lookup.
-		if (deployment.redirect) {
-			return new Response(null, {
-				status: deployment.redirect.statusCode,
-				headers: {
-					// `url.pathname` rather than the decoded `pathname`: the Location
-					// header must stay percent-encoded.
-					Location: buildRedirectUrl(
-						deployment.redirect.url,
-						url.pathname,
-						url.search,
-					),
-				},
-			});
-		}
-
-		if (deployment.building) {
-			if (
-				(event.method === "GET" || event.method === "HEAD") &&
-				event.headers.get("Accept")?.includes("text/html")
-			) {
-				return createBuildingPageResponse(
-					deployment.building.buildUrl,
-					event.method,
-				);
-			}
-			return new Response("Deployment not found", {
-				status: 404,
-				headers: { "Cache-Control": "no-store" },
-			});
-		}
-
-		const { projectId, deploymentId, projectKind, environmentVariables, ai } =
-			deployment;
-
-		if (!deploymentId || !projectKind) {
-			return new Response("Deployment not found", {
-				status: 404,
-				headers: { "Cache-Control": "no-store" },
-			});
-		}
-
-		const id = userWorkerId(projectId, deploymentId);
-		const fsDir = `sites/${projectId}/${deploymentId}/`;
-
-		const response = await (async (): Promise<Response> => {
-			// Handle Ploy Auth routes (/_ploy/auth/*)
-			if (pathname.startsWith("/_ploy/auth/")) {
-				const authBinding = deployment.authBinding;
-				if (!authBinding) {
-					return new Response(
-						JSON.stringify({
-							error: "Auth is not configured for this project",
-						}),
-						{
-							status: 404,
-							headers: { "Content-Type": "application/json" },
-						},
-					);
-				}
-
-				// Forward through the deployment-scoped auth proxy. The internal
-				// service looks up the signing key and never returns it to the handler.
-				const authPath = pathname.replace("/_ploy/auth", "/auth");
-				let response: Response;
-				try {
-					response = await env.internal.fetch(
-						`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
-						{
-							method: event.method,
-							headers: {
-								"Content-Type":
-									event.headers.get("Content-Type") ?? "application/json",
-								Authorization: event.headers.get("Authorization") ?? "",
-								Cookie: event.headers.get("Cookie") ?? "",
-								[REQUEST_ID_HEADER]: event.headers.get(REQUEST_ID_HEADER) ?? "",
-							},
-							body: event.method !== "GET" ? event.body : undefined,
-						},
-					);
-				} catch (error) {
-					Object.assign(observation, platformDependencyFailure);
-					return createServiceUnavailableResponse(
-						createServiceUnavailableError("internal", error),
-						event,
-					);
-				}
-
-				if (response.status >= 500) {
-					Object.assign(observation, platformDependencyFailure);
-				}
-
-				// Return the response from auth service
-				return new Response(response.body, {
-					status: response.status,
-					headers: response.headers,
-				});
-			}
-
-			// Region-based routing for databases
-			const currentRegion = env.REGION ?? "us-central1";
-			const dbPrimaryRegion = env.DB_PRIMARY_REGION ?? "us-central1";
-
-			// Check if this deployment uses bindings
-			const databaseBindings = deployment.databaseBindings ?? [];
-			const queueBindings = deployment.queueBindings ?? [];
-			const cacheBindings = deployment.cacheBindings ?? [];
-			const stateBindings = deployment.stateBindings ?? [];
-			const fsBindings = deployment.fsBindings ?? [];
-			const workflowBindings = deployment.workflowBindings ?? [];
-			const timerBindings = deployment.timerBindings ?? [];
-			const sandboxBindings = deployment.sandboxBindings ?? [];
-			const hasDBBindings = databaseBindings.length > 0;
-			const hasQueueBindings = queueBindings.length > 0;
-			const hasCacheBindings = cacheBindings.length > 0;
-			const hasStateBindings = stateBindings.length > 0;
-			const hasFsBindings = fsBindings.length > 0;
-			const hasWorkflowBindings = workflowBindings.length > 0;
-			const hasTimerBindings = timerBindings.length > 0;
-			const hasSandboxBindings = sandboxBindings.length > 0;
-			const hasAI = ai === true;
-			const _hasAnyBindings =
-				hasDBBindings ||
-				hasQueueBindings ||
-				hasCacheBindings ||
-				hasStateBindings ||
-				hasFsBindings ||
-				hasWorkflowBindings ||
-				hasTimerBindings ||
-				hasSandboxBindings;
-
-			// Forward to primary region if deployment uses databases and we're not in primary region
-			if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
-				// Forward entire request to primary region
-				try {
-					const response = await env.primary.fetch(event.url, {
-						method: event.method,
-						headers: event.headers,
-						body: event.body,
-					});
-					Object.assign(observation, trustedResponseAttribution(response));
-					return response;
-				} catch (error) {
-					Object.assign(observation, platformDependencyFailure);
-					return createServiceUnavailableResponse(
-						createServiceUnavailableError("primary handler", error),
-						event,
-					);
-				}
-			}
-
-			let dynamicBuildManifest: BuildManifest | null = null;
-			if (projectKind === "dynamic") {
-				const cachedBuildManifest =
-					await env.memoryCache.read<CachedBuildManifest>(
-						`build-manifest:${deploymentId}`,
-						async () => ({
-							value: {
-								manifest: await loadBuildManifest(fsDir, env),
-							},
-							expiration: Date.now() + 5000,
-						}),
-					);
-				dynamicBuildManifest = cachedBuildManifest.manifest;
-			}
-
-			if (
-				projectKind === "dynamic" &&
-				dynamicBuildManifest?.assets &&
-				trustedInternal &&
-				event.headers.get("X-Ploy-Asset-Fetch") === deploymentId
-			) {
-				const s3Config = getS3Config(env);
-				if (!s3Config) {
-					throw new Error("S3 configuration is required");
-				}
-
-				const s3Client = createS3Client(s3Config, env.s3);
-				const assetResponse = await tryServeDynamicAsset(
-					s3Client,
-					fsDir,
-					pathname,
-					event,
-					dynamicBuildManifest,
-				);
-				return assetResponse ?? new Response("Not Found", { status: 404 });
-			}
-
-			// For static projects, serve files directly from the assets directory
-			if (projectKind === "static") {
-				// Try to serve the requested file
-				let filePath = pathname;
-
-				// If no extension, try index.html
-				const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
-				if (!hasExtension) {
-					filePath = pathname.endsWith("/")
-						? pathname + "index.html"
-						: pathname + "/index.html";
-				}
-
-				const s3Config = getS3Config(env);
-				if (!s3Config) {
-					throw new Error("S3 configuration is required");
-				}
-
-				const s3Client = createS3Client(s3Config, env.s3);
-				const assetPath = fsDir + "assets" + filePath;
-				const asset = await fetchAssetFromS3(s3Client, assetPath);
-
-				if (asset) {
-					const ext = filePath.substring(filePath.lastIndexOf("."));
-					const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
-
-					const headers: Record<string, string> = {
-						"Content-Type": contentType,
-					};
-
-					if (asset.contentEncoding) {
-						headers["Content-Encoding"] = asset.contentEncoding;
-					}
-
-					return new Response(asset.content, {
-						status: 200,
-						headers,
-					});
-				}
-
-				// If the file is not found and no extension, fallback to root index.html (for SPAs)
-				if (!hasExtension) {
-					const fallbackAssetPath = fsDir + "assets/index.html";
-					const fallbackAsset = await fetchAssetFromS3(
-						s3Client,
-						fallbackAssetPath,
-					);
-
-					if (fallbackAsset) {
-						const headers: Record<string, string> = {
-							"Content-Type": "text/html",
-						};
-
-						if (fallbackAsset.contentEncoding) {
-							headers["Content-Encoding"] = fallbackAsset.contentEncoding;
-						}
-
-						return new Response(fallbackAsset.content, {
-							status: 200,
-							headers,
-						});
-					}
-				}
-
-				return new Response("Not Found", { status: 404 });
-			}
-
-			if (
-				dynamicBuildManifest?.assets &&
-				!shouldRunWorkerFirst(
-					pathname,
-					dynamicBuildManifest.assets.runWorkerFirst,
-				)
-			) {
-				const s3Config = getS3Config(env);
-				if (!s3Config) {
-					throw new Error("S3 configuration is required");
-				}
-
-				const s3Client = createS3Client(s3Config, env.s3);
-				const assetResponse = await tryServeDynamicAsset(
-					s3Client,
-					fsDir,
-					pathname,
-					event,
-					dynamicBuildManifest,
-				);
-				if (assetResponse) {
-					return assetResponse;
-				}
-			}
-
-			// For dynamic projects, serve assets if they match specific patterns
-			// Handle Next.js image optimization requests with pass-through proxy
-			if (pathname === "/_next/image") {
-				const imageUrl = url.searchParams.get("url");
-				if (!imageUrl) {
-					return new Response("Missing url parameter", { status: 400 });
-				}
-
-				return await handleImageProxy({
-					imageUrl,
-					fsDir,
-					env,
-				});
-			}
-
-			if (shouldUseLegacyAssetFallback(dynamicBuildManifest, pathname)) {
-				const s3Config = getS3Config(env);
-				if (!s3Config) {
-					throw new Error("S3 configuration is required");
-				}
-
-				const s3Client = createS3Client(s3Config, env.s3);
-				const assetPath = fsDir + "assets" + pathname;
-				const asset = await fetchAssetFromS3(s3Client, assetPath);
-
-				if (asset) {
-					const ext = pathname.substring(pathname.lastIndexOf("."));
-					const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
-
-					const headers: Record<string, string> = {
-						"Content-Type": contentType,
-					};
-
-					if (asset.contentEncoding) {
-						headers["Content-Encoding"] = asset.contentEncoding;
-					}
-
-					return new Response(asset.content, {
-						status: 200,
-						headers,
-					});
-				}
-			}
-
-			// The worker embeds a sandbox scope token that lives one hour; reload
-			// workers with sandbox bindings each half-lifetime so the loaded copy
-			// never holds an expired token.
-			const loaderId = hasSandboxBindings
-				? `${id}-s${String(sandboxTokenEpoch())}`
-				: id;
-			const worker = env.loader.get(loaderId, async () => {
-				const { modules, hasHandlers, entrypointKey } =
-					await loadModulesFromFiles(fsDir, env, dynamicBuildManifest);
-
-				const workerKey = entrypointKey;
-
-				if (!workerKey) {
-					throw new Error("Bundled worker entrypoint not found in modules");
-				}
-
-				// Find handlers.js key if present (for Next.js queue/workflow handlers)
-				const handlersKey = hasHandlers
-					? Object.keys(modules).find((key) => key.endsWith("handlers.js"))
-					: undefined;
-
-				// Only inject runtimes if in primary region (for DB) or we have any bindings
-				const shouldInjectDB =
-					currentRegion === dbPrimaryRegion && hasDBBindings;
-				const hasAuthBinding = !!deployment.authBinding;
-				const aiToken = hasAI
-					? await createToken(projectId, deploymentId)
-					: undefined;
-				const moduleEnvironmentVariables = {
-					...(environmentVariables ?? {}),
-					...(hasAI
-						? {
-								PLOY_AI_URL: "http://ai/v1",
-								PLOY_AI_TOKEN: aiToken!,
-							}
-						: {}),
-				};
-				const hasEnvVars = Object.keys(moduleEnvironmentVariables).length > 0;
-				const shouldInjectBindings =
-					shouldInjectDB ||
-					hasQueueBindings ||
-					hasCacheBindings ||
-					hasStateBindings ||
-					hasFsBindings ||
-					hasWorkflowBindings ||
-					hasTimerBindings ||
-					hasSandboxBindings ||
-					hasAI ||
-					hasAuthBinding ||
-					hasEnvVars;
-
-				// Always inject worker-console and context-runtime for every worker,
-				// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
-				modules["__ploy_runtime/worker-console.js"] = {
-					js: buildWorkerConsoleCode(
-						deployment.logLevel,
-						deployment.maxLogLineChars,
-					),
-				};
-				modules["__ploy_runtime/context-runtime.js"] = {
-					js: PLOY_CONTEXT_RUNTIME_CODE,
-				};
-
-				if (shouldInjectBindings) {
-					// Add runtime modules as needed (worker-console and context-runtime always injected above)
-					if (shouldInjectDB) {
-						modules["__ploy_runtime/db-runtime.js"] = {
-							js: DB_RUNTIME_CODE_PRODUCTION,
-						};
-					}
-					if (hasQueueBindings) {
-						modules["__ploy_runtime/queue-runtime.js"] = {
-							js: QUEUE_RUNTIME_CODE,
-						};
-					}
-					if (hasCacheBindings || hasStateBindings || hasFsBindings) {
-						modules["__ploy_runtime/broker-retry.js"] = {
-							js: BROKER_RETRY_CODE,
-						};
-					}
-					if (hasCacheBindings) {
-						modules["__ploy_runtime/cache-runtime.js"] = {
-							js: CACHE_RUNTIME_CODE,
-						};
-					}
-					if (hasStateBindings) {
-						modules["__ploy_runtime/state-runtime.js"] = {
-							js: STATE_RUNTIME_CODE,
-						};
-					}
-					if (hasFsBindings) {
-						modules["__ploy_runtime/fs-runtime.js"] = {
-							js: FS_RUNTIME_CODE,
-						};
-					}
-					if (hasWorkflowBindings) {
-						modules["__ploy_runtime/workflow-runtime.js"] = {
-							js: WORKFLOW_RUNTIME_CODE,
-						};
-					}
-					if (hasTimerBindings) {
-						modules["__ploy_runtime/timer-runtime.js"] = {
-							js: TIMER_RUNTIME_CODE,
-						};
-					}
-					if (hasAI) {
-						modules["__ploy_runtime/ai-runtime.js"] = {
-							js: AI_RUNTIME_CODE,
-						};
-					}
-					if (hasSandboxBindings) {
-						modules["__ploy_runtime/sandbox-runtime.js"] = {
-							js: SANDBOX_RUNTIME_CODE,
-						};
-					}
-					if (hasAuthBinding) {
-						modules["__ploy_runtime/auth-runtime.js"] = {
-							js: AUTH_RUNTIME_CODE,
-						};
-					}
-					if (hasEnvVars) {
-						// Generate env-inject module that sets process.env before user code.
-						// This is a separate module so ESM import ordering guarantees
-						// it runs before the user worker module is evaluated.
-						const envInjectCode = `if (typeof process !== "undefined" && process.env) {\n${Object.entries(
-							moduleEnvironmentVariables,
-						)
-							.map(
-								([key, value]) =>
-									`\tprocess.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
-							)
-							.join("\n")}\n}`;
-						modules["__ploy_runtime/env-inject.js"] = {
-							js: envInjectCode,
-						};
-					}
-				}
-
-				// Always create wrapper (even without bindings) so worker-console is applied to all workers
-				const wrapperCode = generateWrapperCode({
-					workerKey,
-					projectId,
-					deploymentId,
-					organizationId: deployment.organizationId,
-					hasAI,
-					aiToken,
-					sandboxToken: hasSandboxBindings
-						? await createSandboxToken(
-								deployment.organizationId,
-								projectId,
-								deploymentId,
-							)
-						: undefined,
-					databaseBindings: shouldInjectDB ? databaseBindings : [],
-					queueBindings,
-					cacheBindings,
-					stateBindings,
-					fsBindings,
-					workflowBindings,
-					timerBindings,
-					sandboxBindings,
-					authBinding: deployment.authBinding,
-					handlersKey,
-					assetsBinding: dynamicBuildManifest?.assets?.binding,
-					environmentVariables: moduleEnvironmentVariables,
-					publicProtocol: resolvePublicProtocol(env),
-				});
-				modules["__ploy_wrapper.js"] = { js: wrapperCode };
-
-				const scopes = runtimeServiceScopes({
-					organizationId: deployment.organizationId,
-					projectId,
-					deploymentId,
-					databaseIds: databaseBindings.map((b) => b.databaseId),
-					brokerResources: [
-						...queueBindings.map((b) => ({
-							type: "queue" as const,
-							id: b.queueId,
-							name: b.queueName,
-						})),
-						...cacheBindings.map((b) => ({
-							type: "cache" as const,
-							id: b.cacheId,
-							name: b.cacheName,
-						})),
-						...stateBindings.map((b) => ({
-							type: "state" as const,
-							id: b.stateId,
-							name: b.stateName,
-						})),
-						...fsBindings.map((b) => ({
-							type: "fs" as const,
-							id: b.fsId,
-							name: b.fsName,
-						})),
-						...workflowBindings.map((b) => ({
-							type: "workflow" as const,
-							id: b.workflowId,
-							name: b.workflowName,
-						})),
-						...timerBindings.map((b) => ({
-							type: "timer" as const,
-							id: b.timerId,
-							name: b.timerName,
-						})),
-					],
-					hasAuthBinding,
-					hasAssetsBinding: !!dynamicBuildManifest?.assets?.binding,
-				});
-				const scopedService = (props: ScopedServiceProps) =>
-					ctx.exports.PloyScopedService({ props });
-
-				return {
-					compatibilityDate: "2025-09-15",
-					// The build side (wrangler's @cloudflare/unenv-preset) keys off the
-					// project's own compatibility date and leaves every node module it
-					// considers runtime-provided as a bare import in the bundle. Since
-					// the date here is pinned, each of those modules must be enabled
-					// explicitly or workers built with a newer project date fail to
-					// start with `No such module "node:x"`. Keep this list in sync
-					// with the preset's date-gated native modules (see its
-					// get*Overrides functions).
-					compatibilityFlags: [
-						// The wrapper and customer code share this isolate. Without
-						// this flag `import { env } from "cloudflare:workers"` hands
-						// customer code the wrapper's private platform bindings.
-						"disallow_importable_env",
-						"nodejs_compat",
-						"nodejs_als",
-						"enable_nodejs_http_modules",
-						"enable_nodejs_http_server_modules",
-						"enable_nodejs_http2_module",
-						"enable_nodejs_fs_module",
-						"enable_nodejs_os_module",
-						"enable_nodejs_vm_module",
-						"enable_nodejs_process_v2",
-						"enable_nodejs_tty_module",
-						"enable_nodejs_punycode_module",
-						"enable_nodejs_console_module",
-						"enable_nodejs_cluster_module",
-						"enable_nodejs_domain_module",
-						"enable_nodejs_wasi_module",
-						"enable_nodejs_trace_events_module",
-						"enable_nodejs_inspector_module",
-						"enable_nodejs_sqlite_module",
-						"enable_nodejs_dgram_module",
-						"enable_nodejs_stream_wrap_module",
-						"enable_nodejs_repl_module",
-						"enable_nodejs_v8_module",
-						"enable_nodejs_child_process_module",
-						"enable_nodejs_worker_threads_module",
-						"enable_nodejs_readline_module",
-						"enable_nodejs_perf_hooks_module",
-						"experimental",
-					],
-
-					allowExperimental: true,
-					mainModule: "__ploy_wrapper.js",
-
-					modules,
-
-					env: {
-						// Platform services reach the isolate only through loopback
-						// entrypoints pinned to this deployment's own resources.
-						...(scopes.db ? { __ployDb: scopedService(scopes.db) } : {}),
-						...(scopes.broker
-							? { __ployBroker: scopedService(scopes.broker) }
-							: {}),
-						...(scopes.internal
-							? { __ployInternalAuth: scopedService(scopes.internal) }
-							: {}),
-						...(scopes.primary
-							? { __ployPrimary: scopedService(scopes.primary) }
-							: {}),
-						// Inject AI bindings only if ai: true in ploy.yaml
-						...(hasAI
-							? {
-									__ployAi: env.ai,
-								}
-							: {}),
-						// Signed scope token the sandbox binding sends so the control
-						// plane can trust the scope (org/project) instead of the body.
-						...(hasSandboxBindings
-							? {
-									__ploySandbox: env.sandbox,
-								}
-							: {}),
-						// Environment variables are injected under env.vars. Always
-						// bound, even when empty: the generated types declare `vars`
-						// unconditionally, since a variable can reach the worker
-						// without being declared in ploy.yaml.
-						vars: environmentVariables ?? {},
-					},
-
-					// Outbound worker handles AI routing and internet access
-					globalOutbound: env.outbound,
-
-					tails: [env.tail],
-				};
-			});
-
-			Object.assign(observation, {
-				response_source: "application",
-				failure_domain: "unknown",
-				error_code: "application_response",
-				attribution: "unknown",
-			});
-			const defaultEntrypoint = worker.getEntrypoint();
-			try {
-				return await defaultEntrypoint.fetch(event);
-			} catch (error) {
-				observation.error_code = "worker_invocation_failed";
-				if (isServiceUnavailableError(error)) {
-					return createServiceUnavailableResponse(error, event);
-				}
-				throw error;
-			}
-		})();
-
-		return compressResponse(
-			event,
-			withTraceHeaders(response, projectId, deploymentId),
-		);
-	},
-};
-
-const platformDependencyFailure: RequestAttribution = {
-	response_source: "platform",
-	failure_domain: "platform_dependency",
-	error_code: "dependency_unavailable",
-	attribution: "confirmed",
-};
-
+// noinspection JSUnusedGlobalSymbols
 // Loopback entrypoint bound into customer workers in place of raw platform
 // services. Its props are set by the handler when the worker is loaded.
 export const PloyScopedService = {
@@ -3107,35 +2297,955 @@ export default {
 		ctx: HandlerContext,
 	): Promise<Response> {
 		const event = withRequestId(request);
-		const id = event.headers.get(REQUEST_ID_HEADER)!;
-		const observation: RequestAttribution = {
+		const requestId = event.headers.get(REQUEST_ID_HEADER)!;
+		const observation: ResponseAttribution = {
 			response_source: "platform",
 			failure_domain: "none",
 			error_code: "none",
 			attribution: "unknown",
 		};
-		try {
-			const response = await coreHandler.fetch(event, env, observation, ctx);
-			if (
-				response.status < 500 &&
-				observation.failure_domain !== "application_input"
-			) {
-				observation.failure_domain = "none";
-				observation.error_code = "none";
-			} else if (
-				response.status >= 500 &&
-				observation.failure_domain === "none"
-			) {
-				observation.failure_domain = "unknown";
-				observation.error_code = "unknown";
+		const attemptStarted = performance.now();
+		const attemptId = crypto.randomUUID();
+		let responseAttemptId: string = attemptId;
+		let responseSource: DiagnosticEvent["responseSource"] = "platform";
+		let phase: DiagnosticEvent["phase"] = "resolve";
+		let scope: Pick<
+			DiagnosticEvent,
+			"projectId" | "deploymentId" | "organizationId"
+		> = {};
+		const emit = (
+			kind: DiagnosticEvent["kind"],
+			code: DiagnosticEvent["code"],
+			causeEventId?: string,
+			dependency?: DiagnosticEvent["service"],
+		) => {
+			const eventId = crypto.randomUUID();
+			const task = sendDiagnostic(env, {
+				version: 1,
+				eventId,
+				dependency,
+				requestId,
+				traceId: event.headers.get("X-Trace-Id") ?? undefined,
+				attemptId,
+				...scope,
+				kind,
+				code,
+				causeEventId,
+				service: "handler",
+				phase,
+				responseSource,
+				timestamp: new Date().toISOString(),
+				durationMs: performance.now() - attemptStarted,
+				streamState: "unknown",
+			});
+			ctx.waitUntil?.(task);
+			return eventId;
+		};
+		let resolveFailure: string | undefined;
+		const resolverService: Fetcher = {
+			fetch: async (input, init) => {
+				try {
+					const response = await env.internal.fetch(input, init);
+					if (response.status >= 500) {
+						resolveFailure = emit(
+							"dependency_failure",
+							"unavailable",
+							undefined,
+							"internal",
+						);
+					}
+					return response;
+				} catch (error) {
+					resolveFailure = emit(
+						"dependency_failure",
+						"connection_failed",
+						undefined,
+						"internal",
+					);
+					throw error;
+				}
+			},
+		};
+		const handleRequest = async (): Promise<Response> => {
+			const url = new URL(event.url);
+			const pathname = decodeURIComponent(url.pathname);
+			const trustedInternal =
+				event.headers.get("X-Ploy-Trusted-Internal") === "true";
+			// For internal routing (e.g., workflow execution), use X-Ploy-Host header
+			// This is needed because Node.js fetch may not allow setting the Host header
+			const ployHostHeader = trustedInternal
+				? event.headers.get("X-Ploy-Host")
+				: null;
+			const hostHeader = event.headers.get("Host");
+			const urlHost = url.hostname;
+			const host = ployHostHeader
+				? ployHostHeader.split(":")[0]
+				: urlHost.startsWith("localhost") && hostHeader
+					? hostHeader.split(":")[0]
+					: urlHost;
+
+			if (host.startsWith("localhost")) {
+				if (pathname === "/") {
+					return new Response("OK");
+				}
+				return new Response("Not Found", { status: 404 });
 			}
-			return withRequestAttribution(response, id, observation);
+
+			// Skew protection: pin this request to a specific deployment when the
+			// client supplies one via the `?dpl=` query param or `x-deployment-id`
+			// header. Framework-managed requests (e.g. Next.js chunk/RSC fetches) carry
+			// this so they resolve to the deployment that served the page. Internal
+			// asset fetches from a pinned dynamic worker carry `X-Ploy-Asset-Fetch`
+			// (the worker's own deployment id), which must pin too so those assets come
+			// from that same deployment rather than the latest.
+			//
+			// The pin is user-controlled, so it is bounded to a deployment-id shape
+			// (short alphanumeric id) before use; malformed pins are ignored.
+			const rawPin =
+				url.searchParams.get("dpl") ||
+				event.headers.get("x-deployment-id") ||
+				(trustedInternal ? event.headers.get("X-Ploy-Asset-Fetch") : null) ||
+				undefined;
+			const pin =
+				rawPin && /^[A-Za-z0-9_-]{1,64}$/.test(rawPin) ? rawPin : undefined;
+			const rawTrustedProjectId = trustedInternal
+				? event.headers.get("X-Ploy-Project-Id")
+				: null;
+			const rawTrustedDeploymentId = trustedInternal
+				? event.headers.get("X-Ploy-Deployment-Id")
+				: null;
+			const hasTrustedScopeHeader =
+				rawTrustedProjectId !== null || rawTrustedDeploymentId !== null;
+			const validTrustedScope =
+				rawTrustedProjectId &&
+				rawTrustedDeploymentId &&
+				/^[A-Za-z0-9_-]{1,64}$/.test(rawTrustedProjectId) &&
+				/^[A-Za-z0-9_-]{1,64}$/.test(rawTrustedDeploymentId);
+			if (hasTrustedScopeHeader && !validTrustedScope) {
+				return new Response("Invalid trusted deployment scope", {
+					status: 400,
+				});
+			}
+			const trustedScope = validTrustedScope
+				? {
+						projectId: rawTrustedProjectId,
+						deploymentId: rawTrustedDeploymentId,
+					}
+				: undefined;
+			const canUseHostFallback = !pin && !trustedScope;
+			// Pinned and unpinned traffic to the same host use distinct cache keys.
+			const cacheKey = trustedScope
+				? `runtime:${trustedScope.projectId}:${trustedScope.deploymentId}:${host}`
+				: pin
+					? `${host}:${pin}`
+					: host;
+
+			let deployment: ResolvedDeployment | null;
+			const staleIfErrorMs = env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS
+				? Number(env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS)
+				: 60 * 60 * 1000;
+			try {
+				// Cache TTL configuration (in milliseconds)
+				// Positive cache (found deployments): default 5 seconds
+				// Negative cache (404s): default 30 seconds to prevent repeated lookups
+				const positiveTtlMs = env.DEPLOYMENT_CACHE_TTL_MS
+					? Number(env.DEPLOYMENT_CACHE_TTL_MS)
+					: 5000;
+				const negativeTtlMs = env.DEPLOYMENT_CACHE_NEGATIVE_TTL_MS
+					? Number(env.DEPLOYMENT_CACHE_NEGATIVE_TTL_MS)
+					: 30000;
+
+				const cached = await env.memoryCache.read<CachedDeployment>(
+					`deployment:${cacheKey}`,
+					async () => {
+						const resolved = await resolveDeployment(
+							host,
+							resolverService,
+							pin,
+							trustedScope,
+							requestId,
+						);
+						const isNegative = resolved === null;
+						// Never retain a negative result for a user-supplied pin: a stream
+						// of random valid-shaped pins would otherwise fill the cache and
+						// evict hot unpinned host entries. A 0ms TTL is pruned on the next
+						// cache write and is never served.
+						const ttl = isNegative ? (pin ? 0 : negativeTtlMs) : positiveTtlMs;
+						return {
+							value: { deployment: resolved },
+							expiration: Date.now() + ttl,
+						};
+					},
+				);
+				deployment = cached.deployment;
+				// Only ordinary host resolutions seed the bounded stale-if-error fallback
+				// map. Exact browser pins and trusted delivery scopes must fail closed.
+				if (canUseHostFallback) {
+					setDeploymentFallback(host, deployment, staleIfErrorMs);
+				}
+			} catch (error) {
+				const fallback = canUseHostFallback
+					? getDeploymentFallback(host)
+					: { hit: false as const, deployment: null };
+				if (fallback.hit) {
+					// eslint-disable-next-line no-console
+					console.warn("[handler] Serving stale deployment fallback", {
+						hostname: host,
+						hasDeployment: fallback.deployment !== null,
+						error: formatError(error),
+					});
+					deployment = fallback.deployment;
+				} else {
+					const formattedError = formatError(error);
+					// eslint-disable-next-line no-console
+					console.error("[handler] Failed to resolve deployment", {
+						hostname: host,
+						error: formattedError,
+					});
+					Object.assign(observation, platformDependencyFailure);
+					emit("platform_failure", "unavailable", resolveFailure);
+					return createServiceUnavailableResponse(
+						createServiceUnavailableError("internal", error),
+						event,
+					);
+				}
+			}
+
+			if (!deployment) {
+				return new Response("Deployment not found", {
+					status: 404,
+					headers: { "Cache-Control": "no-store" },
+				});
+			}
+
+			// A redirecting custom domain (e.g. www -> apex) serves nothing: answer
+			// before any auth proxying, region forwarding or asset lookup.
+			if (deployment.redirect) {
+				return new Response(null, {
+					status: deployment.redirect.statusCode,
+					headers: {
+						// `url.pathname` rather than the decoded `pathname`: the Location
+						// header must stay percent-encoded.
+						Location: buildRedirectUrl(
+							deployment.redirect.url,
+							url.pathname,
+							url.search,
+						),
+					},
+				});
+			}
+
+			if (deployment.building) {
+				if (
+					(event.method === "GET" || event.method === "HEAD") &&
+					event.headers.get("Accept")?.includes("text/html")
+				) {
+					return createBuildingPageResponse(
+						deployment.building.buildUrl,
+						event.method,
+					);
+				}
+				return new Response("Deployment not found", {
+					status: 404,
+					headers: { "Cache-Control": "no-store" },
+				});
+			}
+
+			const { projectId, deploymentId, projectKind, environmentVariables, ai } =
+				deployment;
+
+			if (!deploymentId || !projectKind) {
+				return new Response("Deployment not found", {
+					status: 404,
+					headers: { "Cache-Control": "no-store" },
+				});
+			}
+
+			scope = {
+				projectId,
+				deploymentId,
+				organizationId: deployment.organizationId,
+			};
+			emit("scope", "none");
+			// Native dispatcher identity lets the tail distinguish this from customer logs.
+			// eslint-disable-next-line no-console
+			console.info({ __ployRequestScope: { requestId, deploymentId } });
+			phase = "assets";
+			const id = userWorkerId(projectId, deploymentId);
+			const fsDir = `sites/${projectId}/${deploymentId}/`;
+
+			const response = await (async (): Promise<Response> => {
+				// Handle Ploy Auth routes (/_ploy/auth/*)
+				if (pathname.startsWith("/_ploy/auth/")) {
+					const authBinding = deployment.authBinding;
+					if (!authBinding) {
+						return new Response(
+							JSON.stringify({
+								error: "Auth is not configured for this project",
+							}),
+							{
+								status: 404,
+								headers: { "Content-Type": "application/json" },
+							},
+						);
+					}
+
+					// Forward through the deployment-scoped auth proxy. The internal
+					// service looks up the signing key and never returns it to the handler.
+					const authPath = pathname.replace("/_ploy/auth", "/auth");
+					let response: Response;
+					try {
+						response = await env.internal.fetch(
+							`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
+							{
+								method: event.method,
+								headers: {
+									"X-Request-Id": requestId,
+									"X-Ploy-Attempt-Id": attemptId,
+									"Content-Type":
+										event.headers.get("Content-Type") ?? "application/json",
+									Authorization: event.headers.get("Authorization") ?? "",
+									Cookie: event.headers.get("Cookie") ?? "",
+								},
+								body: event.method !== "GET" ? event.body : undefined,
+							},
+						);
+					} catch (error) {
+						const cause = emit(
+							"dependency_failure",
+							"connection_failed",
+							undefined,
+							"auth",
+						);
+						Object.assign(observation, platformDependencyFailure);
+						emit("platform_failure", "unavailable", cause);
+						return createServiceUnavailableResponse(
+							createServiceUnavailableError("internal", error),
+							event,
+						);
+					}
+
+					if (response.status >= 500) {
+						Object.assign(observation, platformDependencyFailure);
+						const cause = emit(
+							"dependency_failure",
+							"unavailable",
+							undefined,
+							"auth",
+						);
+						emit(
+							"platform_failure",
+							"unavailable",
+							response.headers.get("X-Ploy-Cause-Event-Id") ?? cause,
+						);
+					}
+					// Return the response from auth service
+					return new Response(response.body, {
+						status: response.status,
+						headers: response.headers,
+					});
+				}
+
+				// Region-based routing for databases
+				const currentRegion = env.REGION ?? "us-central1";
+				const dbPrimaryRegion = env.DB_PRIMARY_REGION ?? "us-central1";
+
+				// Check if this deployment uses bindings
+				const databaseBindings = deployment.databaseBindings ?? [];
+				const queueBindings = deployment.queueBindings ?? [];
+				const cacheBindings = deployment.cacheBindings ?? [];
+				const stateBindings = deployment.stateBindings ?? [];
+				const fsBindings = deployment.fsBindings ?? [];
+				const workflowBindings = deployment.workflowBindings ?? [];
+				const timerBindings = deployment.timerBindings ?? [];
+				const sandboxBindings = deployment.sandboxBindings ?? [];
+				const hasDBBindings = databaseBindings.length > 0;
+				const hasQueueBindings = queueBindings.length > 0;
+				const hasCacheBindings = cacheBindings.length > 0;
+				const hasStateBindings = stateBindings.length > 0;
+				const hasFsBindings = fsBindings.length > 0;
+				const hasWorkflowBindings = workflowBindings.length > 0;
+				const hasTimerBindings = timerBindings.length > 0;
+				const hasSandboxBindings = sandboxBindings.length > 0;
+				const hasAI = ai === true;
+				const _hasAnyBindings =
+					hasDBBindings ||
+					hasQueueBindings ||
+					hasCacheBindings ||
+					hasStateBindings ||
+					hasFsBindings ||
+					hasWorkflowBindings ||
+					hasTimerBindings ||
+					hasSandboxBindings;
+
+				// Forward to primary region if deployment uses databases and we're not in primary region
+				if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
+					// Forward entire request to primary region
+					try {
+						const forwarded = await env.primary.fetch(event.url, {
+							method: event.method,
+							headers: event.headers,
+							body: event.body,
+						});
+						Object.assign(observation, trustedResponseAttribution(forwarded));
+						const source = forwarded.headers.get("X-Ploy-Response-Source");
+						responseSource =
+							source === "application" || source === "platform"
+								? source
+								: "unknown";
+						responseAttemptId =
+							forwarded.headers.get("X-Ploy-Attempt-Id") ?? attemptId;
+						return forwarded;
+					} catch (error) {
+						const cause = emit(
+							"dependency_failure",
+							"connection_failed",
+							undefined,
+							"handler",
+						);
+						Object.assign(observation, platformDependencyFailure);
+						emit("platform_failure", "unavailable", cause);
+						return createServiceUnavailableResponse(
+							createServiceUnavailableError("primary handler", error),
+							event,
+						);
+					}
+				}
+
+				let dynamicBuildManifest: BuildManifest | null = null;
+				if (projectKind === "dynamic") {
+					const cachedBuildManifest =
+						await env.memoryCache.read<CachedBuildManifest>(
+							`build-manifest:${deploymentId}`,
+							async () => ({
+								value: {
+									manifest: await loadBuildManifest(fsDir, env),
+								},
+								expiration: Date.now() + 5000,
+							}),
+						);
+					dynamicBuildManifest = cachedBuildManifest.manifest;
+				}
+
+				if (
+					projectKind === "dynamic" &&
+					dynamicBuildManifest?.assets &&
+					trustedInternal &&
+					event.headers.get("X-Ploy-Asset-Fetch") === deploymentId
+				) {
+					const s3Config = getS3Config(env);
+					if (!s3Config) {
+						throw new Error("S3 configuration is required");
+					}
+
+					const s3Client = createS3Client(s3Config, env.s3);
+					const assetResponse = await tryServeDynamicAsset(
+						s3Client,
+						fsDir,
+						pathname,
+						event,
+						dynamicBuildManifest,
+					);
+					return assetResponse ?? new Response("Not Found", { status: 404 });
+				}
+
+				// For static projects, serve files directly from the assets directory
+				if (projectKind === "static") {
+					// Try to serve the requested file
+					let filePath = pathname;
+
+					// If no extension, try index.html
+					const hasExtension =
+						pathname.includes(".") && !pathname.endsWith("/");
+					if (!hasExtension) {
+						filePath = pathname.endsWith("/")
+							? pathname + "index.html"
+							: pathname + "/index.html";
+					}
+
+					const s3Config = getS3Config(env);
+					if (!s3Config) {
+						throw new Error("S3 configuration is required");
+					}
+
+					const s3Client = createS3Client(s3Config, env.s3);
+					const assetPath = fsDir + "assets" + filePath;
+					const asset = await fetchAssetFromS3(s3Client, assetPath);
+
+					if (asset) {
+						const ext = filePath.substring(filePath.lastIndexOf("."));
+						const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+
+						const headers: Record<string, string> = {
+							"Content-Type": contentType,
+						};
+
+						if (asset.contentEncoding) {
+							headers["Content-Encoding"] = asset.contentEncoding;
+						}
+
+						return new Response(asset.content, {
+							status: 200,
+							headers,
+						});
+					}
+
+					// If the file is not found and no extension, fallback to root index.html (for SPAs)
+					if (!hasExtension) {
+						const fallbackAssetPath = fsDir + "assets/index.html";
+						const fallbackAsset = await fetchAssetFromS3(
+							s3Client,
+							fallbackAssetPath,
+						);
+
+						if (fallbackAsset) {
+							const headers: Record<string, string> = {
+								"Content-Type": "text/html",
+							};
+
+							if (fallbackAsset.contentEncoding) {
+								headers["Content-Encoding"] = fallbackAsset.contentEncoding;
+							}
+
+							return new Response(fallbackAsset.content, {
+								status: 200,
+								headers,
+							});
+						}
+					}
+
+					return new Response("Not Found", { status: 404 });
+				}
+
+				if (
+					dynamicBuildManifest?.assets &&
+					!shouldRunWorkerFirst(
+						pathname,
+						dynamicBuildManifest.assets.runWorkerFirst,
+					)
+				) {
+					const s3Config = getS3Config(env);
+					if (!s3Config) {
+						throw new Error("S3 configuration is required");
+					}
+
+					const s3Client = createS3Client(s3Config, env.s3);
+					const assetResponse = await tryServeDynamicAsset(
+						s3Client,
+						fsDir,
+						pathname,
+						event,
+						dynamicBuildManifest,
+					);
+					if (assetResponse) {
+						return assetResponse;
+					}
+				}
+
+				// For dynamic projects, serve assets if they match specific patterns
+				// Handle Next.js image optimization requests with pass-through proxy
+				if (pathname === "/_next/image") {
+					const imageUrl = url.searchParams.get("url");
+					if (!imageUrl) {
+						return new Response("Missing url parameter", { status: 400 });
+					}
+
+					return await handleImageProxy({
+						imageUrl,
+						fsDir,
+						env,
+					});
+				}
+
+				if (shouldUseLegacyAssetFallback(dynamicBuildManifest, pathname)) {
+					const s3Config = getS3Config(env);
+					if (!s3Config) {
+						throw new Error("S3 configuration is required");
+					}
+
+					const s3Client = createS3Client(s3Config, env.s3);
+					const assetPath = fsDir + "assets" + pathname;
+					const asset = await fetchAssetFromS3(s3Client, assetPath);
+
+					if (asset) {
+						const ext = pathname.substring(pathname.lastIndexOf("."));
+						const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+
+						const headers: Record<string, string> = {
+							"Content-Type": contentType,
+						};
+
+						if (asset.contentEncoding) {
+							headers["Content-Encoding"] = asset.contentEncoding;
+						}
+
+						return new Response(asset.content, {
+							status: 200,
+							headers,
+						});
+					}
+				}
+
+				// The worker embeds a sandbox scope token that lives one hour; reload
+				// workers with sandbox bindings each half-lifetime so the loaded copy
+				// never holds an expired token.
+				const loaderId = hasSandboxBindings
+					? `${id}-s${String(sandboxTokenEpoch())}`
+					: id;
+				phase = "load";
+				const worker = env.loader.get(loaderId, async () => {
+					const { modules, hasHandlers, entrypointKey } =
+						await loadModulesFromFiles(fsDir, env, dynamicBuildManifest);
+
+					const workerKey = entrypointKey;
+
+					if (!workerKey) {
+						throw new Error("Bundled worker entrypoint not found in modules");
+					}
+
+					// Find handlers.js key if present (for Next.js queue/workflow handlers)
+					const handlersKey = hasHandlers
+						? Object.keys(modules).find((key) => key.endsWith("handlers.js"))
+						: undefined;
+
+					// Only inject runtimes if in primary region (for DB) or we have any bindings
+					const shouldInjectDB =
+						currentRegion === dbPrimaryRegion && hasDBBindings;
+					const hasAuthBinding = !!deployment.authBinding;
+					const aiToken = hasAI
+						? await createToken(projectId, deploymentId)
+						: undefined;
+					const moduleEnvironmentVariables = {
+						...(environmentVariables ?? {}),
+						...(hasAI
+							? {
+									PLOY_AI_URL: "http://ai/v1",
+									PLOY_AI_TOKEN: aiToken!,
+								}
+							: {}),
+					};
+					const hasEnvVars = Object.keys(moduleEnvironmentVariables).length > 0;
+					const shouldInjectBindings =
+						shouldInjectDB ||
+						hasQueueBindings ||
+						hasCacheBindings ||
+						hasStateBindings ||
+						hasFsBindings ||
+						hasWorkflowBindings ||
+						hasTimerBindings ||
+						hasSandboxBindings ||
+						hasAI ||
+						hasAuthBinding ||
+						hasEnvVars;
+
+					// Always inject worker-console and context-runtime for every worker,
+					// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
+					modules["__ploy_runtime/worker-console.js"] = {
+						js: buildWorkerConsoleCode(
+							deployment.logLevel,
+							deployment.maxLogLineChars,
+						),
+					};
+					modules["__ploy_runtime/context-runtime.js"] = {
+						js: PLOY_CONTEXT_RUNTIME_CODE,
+					};
+
+					if (shouldInjectBindings) {
+						// Add runtime modules as needed (worker-console and context-runtime always injected above)
+						if (shouldInjectDB) {
+							modules["__ploy_runtime/db-runtime.js"] = {
+								js: DB_RUNTIME_CODE_PRODUCTION,
+							};
+						}
+						if (hasQueueBindings) {
+							modules["__ploy_runtime/queue-runtime.js"] = {
+								js: QUEUE_RUNTIME_CODE,
+							};
+						}
+						if (hasCacheBindings || hasStateBindings || hasFsBindings) {
+							modules["__ploy_runtime/broker-retry.js"] = {
+								js: BROKER_RETRY_CODE,
+							};
+						}
+						if (hasCacheBindings) {
+							modules["__ploy_runtime/cache-runtime.js"] = {
+								js: CACHE_RUNTIME_CODE,
+							};
+						}
+						if (hasStateBindings) {
+							modules["__ploy_runtime/state-runtime.js"] = {
+								js: STATE_RUNTIME_CODE,
+							};
+						}
+						if (hasFsBindings) {
+							modules["__ploy_runtime/fs-runtime.js"] = {
+								js: FS_RUNTIME_CODE,
+							};
+						}
+						if (hasWorkflowBindings) {
+							modules["__ploy_runtime/workflow-runtime.js"] = {
+								js: WORKFLOW_RUNTIME_CODE,
+							};
+						}
+						if (hasTimerBindings) {
+							modules["__ploy_runtime/timer-runtime.js"] = {
+								js: TIMER_RUNTIME_CODE,
+							};
+						}
+						if (hasAI) {
+							modules["__ploy_runtime/ai-runtime.js"] = {
+								js: AI_RUNTIME_CODE,
+							};
+						}
+						if (hasSandboxBindings) {
+							modules["__ploy_runtime/sandbox-runtime.js"] = {
+								js: SANDBOX_RUNTIME_CODE,
+							};
+						}
+						if (hasAuthBinding) {
+							modules["__ploy_runtime/auth-runtime.js"] = {
+								js: AUTH_RUNTIME_CODE,
+							};
+						}
+						if (hasEnvVars) {
+							// Generate env-inject module that sets process.env before user code.
+							// This is a separate module so ESM import ordering guarantees
+							// it runs before the user worker module is evaluated.
+							const envInjectCode = `if (typeof process !== "undefined" && process.env) {\n${Object.entries(
+								moduleEnvironmentVariables,
+							)
+								.map(
+									([key, value]) =>
+										`\tprocess.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
+								)
+								.join("\n")}\n}`;
+							modules["__ploy_runtime/env-inject.js"] = {
+								js: envInjectCode,
+							};
+						}
+					}
+
+					// Always create wrapper (even without bindings) so worker-console is applied to all workers
+					const wrapperCode = generateWrapperCode({
+						workerKey,
+						projectId,
+						deploymentId,
+						organizationId: deployment.organizationId,
+						hasAI,
+						aiToken,
+						sandboxToken: hasSandboxBindings
+							? await createSandboxToken(
+									deployment.organizationId,
+									projectId,
+									deploymentId,
+								)
+							: undefined,
+						databaseBindings: shouldInjectDB ? databaseBindings : [],
+						queueBindings,
+						cacheBindings,
+						stateBindings,
+						fsBindings,
+						workflowBindings,
+						timerBindings,
+						sandboxBindings,
+						authBinding: deployment.authBinding,
+						handlersKey,
+						assetsBinding: dynamicBuildManifest?.assets?.binding,
+						environmentVariables: moduleEnvironmentVariables,
+						publicProtocol: resolvePublicProtocol(env),
+					});
+					modules["__ploy_wrapper.js"] = { js: wrapperCode };
+
+					const scopes = runtimeServiceScopes({
+						organizationId: deployment.organizationId,
+						projectId,
+						deploymentId,
+						databaseIds: databaseBindings.map((b) => b.databaseId),
+						brokerResources: [
+							...queueBindings.map((b) => ({
+								type: "queue" as const,
+								id: b.queueId,
+								name: b.queueName,
+							})),
+							...cacheBindings.map((b) => ({
+								type: "cache" as const,
+								id: b.cacheId,
+								name: b.cacheName,
+							})),
+							...stateBindings.map((b) => ({
+								type: "state" as const,
+								id: b.stateId,
+								name: b.stateName,
+							})),
+							...fsBindings.map((b) => ({
+								type: "fs" as const,
+								id: b.fsId,
+								name: b.fsName,
+							})),
+							...workflowBindings.map((b) => ({
+								type: "workflow" as const,
+								id: b.workflowId,
+								name: b.workflowName,
+							})),
+							...timerBindings.map((b) => ({
+								type: "timer" as const,
+								id: b.timerId,
+								name: b.timerName,
+							})),
+						],
+						hasAuthBinding,
+						hasAssetsBinding: !!dynamicBuildManifest?.assets?.binding,
+					});
+					const scopedService = (props: ScopedServiceProps) =>
+						ctx.exports.PloyScopedService({ props });
+
+					return {
+						compatibilityDate: "2025-09-15",
+						// The build side (wrangler's @cloudflare/unenv-preset) keys off the
+						// project's own compatibility date and leaves every node module it
+						// considers runtime-provided as a bare import in the bundle. Since
+						// the date here is pinned, each of those modules must be enabled
+						// explicitly or workers built with a newer project date fail to
+						// start with `No such module "node:x"`. Keep this list in sync
+						// with the preset's date-gated native modules (see its
+						// get*Overrides functions).
+						compatibilityFlags: [
+							// The wrapper and customer code share this isolate. Without
+							// this flag `import { env } from "cloudflare:workers"` hands
+							// customer code the wrapper's private platform bindings.
+							"disallow_importable_env",
+							"nodejs_compat",
+							"nodejs_als",
+							"enable_nodejs_http_modules",
+							"enable_nodejs_http_server_modules",
+							"enable_nodejs_http2_module",
+							"enable_nodejs_fs_module",
+							"enable_nodejs_os_module",
+							"enable_nodejs_vm_module",
+							"enable_nodejs_process_v2",
+							"enable_nodejs_tty_module",
+							"enable_nodejs_punycode_module",
+							"enable_nodejs_console_module",
+							"enable_nodejs_cluster_module",
+							"enable_nodejs_domain_module",
+							"enable_nodejs_wasi_module",
+							"enable_nodejs_trace_events_module",
+							"enable_nodejs_inspector_module",
+							"enable_nodejs_sqlite_module",
+							"enable_nodejs_dgram_module",
+							"enable_nodejs_stream_wrap_module",
+							"enable_nodejs_repl_module",
+							"enable_nodejs_v8_module",
+							"enable_nodejs_child_process_module",
+							"enable_nodejs_worker_threads_module",
+							"enable_nodejs_readline_module",
+							"enable_nodejs_perf_hooks_module",
+							"experimental",
+						],
+
+						allowExperimental: true,
+						mainModule: "__ploy_wrapper.js",
+
+						modules,
+
+						env: {
+							// Platform services reach the isolate only through loopback
+							// entrypoints pinned to this deployment's own resources.
+							...(scopes.db ? { __ployDb: scopedService(scopes.db) } : {}),
+							...(scopes.broker
+								? { __ployBroker: scopedService(scopes.broker) }
+								: {}),
+							...(scopes.internal
+								? { __ployInternalAuth: scopedService(scopes.internal) }
+								: {}),
+							...(scopes.primary
+								? { __ployPrimary: scopedService(scopes.primary) }
+								: {}),
+							// Inject AI bindings only if ai: true in ploy.yaml
+							...(hasAI
+								? {
+										__ployAi: env.ai,
+									}
+								: {}),
+							// Signed scope token the sandbox binding sends so the control
+							// plane can trust the scope (org/project) instead of the body.
+							...(hasSandboxBindings
+								? {
+										__ploySandbox: env.sandbox,
+									}
+								: {}),
+							// Environment variables are injected under env.vars. Always
+							// bound, even when empty: the generated types declare `vars`
+							// unconditionally, since a variable can reach the worker
+							// without being declared in ploy.yaml.
+							vars: environmentVariables ?? {},
+						},
+
+						// Outbound worker handles AI routing and internet access
+						globalOutbound: env.outbound,
+
+						tails: [env.tail],
+					};
+				});
+
+				phase = "invoke";
+				responseSource = "application";
+				Object.assign(observation, {
+					response_source: "application",
+					failure_domain: "unknown",
+					error_code: "application_response",
+					attribution: "unknown",
+				});
+				const defaultEntrypoint = worker.getEntrypoint();
+				try {
+					const headers = new Headers(event.headers);
+					headers.set("X-Ploy-Attempt-Id", attemptId);
+					return await defaultEntrypoint.fetch(new Request(event, { headers }));
+				} catch (error) {
+					if (isServiceUnavailableError(error)) {
+						return createServiceUnavailableResponse(error, event);
+					}
+					throw error;
+				}
+			})().catch((error: unknown) => {
+				if (phase !== "invoke") {
+					// eslint-disable-next-line no-console
+					console.error(
+						"[handler] Platform request failed",
+						formatError(error),
+					);
+					emit("platform_failure", "internal");
+					return new Response("Internal Server Error", { status: 500 });
+				}
+				throw error;
+			});
+			const observedResponse = withTraceHeaders(
+				response,
+				projectId,
+				deploymentId,
+			);
+			for (const key of Array.from(observedResponse.headers.keys())) {
+				if (
+					key.startsWith("x-ploy-") &&
+					!["x-ploy-project-id", "x-ploy-deployment-id"].includes(key)
+				) {
+					observedResponse.headers.delete(key);
+				}
+			}
+			observedResponse.headers.set("X-Ploy-Response-Source", responseSource);
+			observedResponse.headers.set("X-Ploy-Attempt-Id", responseAttemptId);
+			observedResponse.headers.set("X-Request-Id", requestId);
+
+			return compressResponse(event, observedResponse);
+		};
+		let response: Response;
+		try {
+			response = await handleRequest();
 		} catch (error) {
-			// Retain runtime exception behavior; the edge still records the outcome.
 			// eslint-disable-next-line no-console
 			console.error("[handler] Request failed", {
-				request_id: id,
-				response_source: observation.response_source,
+				request_id: requestId,
+				response_source: responseSource,
 				failure_domain: "unknown",
 				error_code:
 					observation.response_source === "application"
@@ -3145,5 +3255,35 @@ export default {
 			});
 			throw error;
 		}
+		observation.response_source = responseSource;
+		if (
+			response.status < 500 &&
+			observation.failure_domain !== "application_input"
+		) {
+			observation.failure_domain = "none";
+			observation.error_code = "none";
+		} else if (
+			response.status >= 500 &&
+			observation.failure_domain === "none"
+		) {
+			observation.failure_domain = "unknown";
+			observation.error_code = "unknown";
+		}
+		response = withRequestAttribution(response, requestId, observation);
+		if (response.headers.has("X-Ploy-Attempt-Id")) {
+			return response;
+		}
+		const early = new Response(response.body, response);
+		early.headers.set("X-Ploy-Attempt-Id", attemptId);
+		early.headers.set("X-Ploy-Response-Source", responseSource);
+		early.headers.set("X-Request-Id", requestId);
+		return early;
 	},
+};
+
+const platformDependencyFailure: ResponseAttribution = {
+	response_source: "platform",
+	failure_domain: "platform_dependency",
+	error_code: "dependency_unavailable",
+	attribution: "confirmed",
 };

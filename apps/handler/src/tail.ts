@@ -1,18 +1,19 @@
 import { id } from "@steebchen/id";
 
 import { formatError } from "@/error.js";
-import { isUserWorkerScriptName } from "@/worker-id.js";
+import { isUserWorkerScriptName, userWorkerDeploymentId } from "@/worker-id.js";
 
 import {
 	extractTraceId,
 	shouldLogRequest,
-	REQUEST_ID_HEADER,
-	requestId,
+	isRequestId,
 } from "@meetploy/shared";
+
+import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
 
 import type { TraceEvent } from "@meetploy/shared";
 
-interface Env {
+interface Env extends DiagnosticEnv {
 	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
@@ -39,7 +40,7 @@ interface InternalLogMetadataMarker {
 }
 
 const WORKER_LOG_TAG = "[__worker__]";
-const WORKER_LOG_SOURCE = "worker";
+
 // Timeout for internal log and request ingestion calls (ms)
 const INTERNAL_INGEST_TIMEOUT_MS = 5_000;
 // Per-line prefix written by buildWorkerConsoleCode's __ployPrefixLines into
@@ -137,6 +138,21 @@ export default {
 			// for every request, including static projects that never reach a user
 			// worker — while user-worker events still contribute their console logs.
 			const isUserWorkerEvent = isUserWorkerScriptName(event.scriptName);
+			if (isUserWorkerEvent && event.exceptions?.length) {
+				await sendDiagnostic(env, {
+					version: 1,
+					eventId: crypto.randomUUID(),
+					requestId: getHeader(requestHeaders, "X-Request-Id") ?? "",
+					attemptId: getHeader(requestHeaders, "X-Ploy-Attempt-Id"),
+					kind: "application_exception",
+					service: "handler",
+					phase: "invoke",
+					code: "uncaught_exception",
+					responseSource: "application",
+					streamState: "unknown",
+					timestamp: new Date(event.eventTimestamp ?? Date.now()).toISOString(),
+				});
+			}
 			const shouldIngestRequestLog =
 				!workflowExecutionId &&
 				!isUserWorkerEvent &&
@@ -147,9 +163,6 @@ export default {
 				continue;
 			}
 			const traceId = extractTraceId(requestHeaders) ?? id();
-			const correlationId = requestId(
-				getHeader(requestHeaders, REQUEST_ID_HEADER),
-			);
 			const workflow: WorkflowLogContext | null = workflowExecutionId
 				? {
 						workflowId: getHeader(requestHeaders, "X-Ploy-Workflow-Id"),
@@ -158,9 +171,36 @@ export default {
 					}
 				: null;
 
+			const scopeMarker =
+				event.scriptName === "main" ||
+				event.scriptName === null ||
+				event.scriptName === undefined
+					? event.logs
+							?.flatMap((log) => log.message)
+							.find(
+								(value) =>
+									typeof value === "object" &&
+									value !== null &&
+									"__ployRequestScope" in value,
+							)
+					: undefined;
+			const scope =
+				scopeMarker && typeof scopeMarker === "object"
+					? (
+							scopeMarker as {
+								__ployRequestScope: {
+									requestId?: string;
+									deploymentId?: string;
+								};
+							}
+						).__ployRequestScope
+					: undefined;
 			// Add exceptions as error-level logs with full stack traces
 			const logs = [
-				...(event.logs ?? []),
+				...(event.logs ?? []).filter(
+					(log) =>
+						scopeMarker === undefined || !log.message.includes(scopeMarker),
+				),
 				...(event.exceptions?.map((exception) => ({
 					level: "error",
 					message: exception.stack
@@ -180,7 +220,7 @@ export default {
 					const logsWithIds = logs.map((log) => {
 						const extractedMetadata = extractInternalLogMetadata(log.message);
 						const metadata: Record<string, unknown> = {
-							source: WORKER_LOG_SOURCE,
+							source: isUserWorkerEvent ? "worker" : "dispatcher",
 						};
 						if (extractedMetadata.workflowStep) {
 							metadata.workflowStep = extractedMetadata.workflowStep;
@@ -206,25 +246,39 @@ export default {
 						executionModel: event.executionModel,
 					};
 
-					await env.internal.fetch("http://internal/logs/ingest", {
-						method: "POST",
-						signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
-						headers: {
-							"Content-Type": "application/json",
-							[REQUEST_ID_HEADER]: correlationId,
+					const ingestResponse = await env.internal.fetch(
+						"http://internal/logs/ingest",
+						{
+							method: "POST",
+							signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
+							headers: {
+								"Content-Type": "application/json",
+								"X-Request-Id": getHeader(requestHeaders, "X-Request-Id") ?? "",
+							},
+							body: JSON.stringify({
+								url: requestUrl,
+								deploymentId:
+									userWorkerDeploymentId(event.scriptName) ??
+									(scope?.requestId ===
+									getHeader(requestHeaders, "X-Request-Id")
+										? scope?.deploymentId
+										: undefined),
+								traceId,
+								workflow,
+								event: eventWithExceptions,
+							}),
 						},
-						body: JSON.stringify({
-							url: requestUrl,
-							traceId,
-							workflow,
-							event: eventWithExceptions,
-						}),
-					});
+					);
+					if (!ingestResponse.ok) {
+						throw new Error(
+							`Internal ingestion returned ${ingestResponse.status}`,
+						);
+					}
 				} catch (error) {
 					const formattedError = formatError(error);
 					// eslint-disable-next-line no-console
 					console.error("[tail] Failed to send logs to internal API", {
-						request_id: correlationId,
+						request_id: getHeader(requestHeaders, "X-Request-Id"),
 						error: formattedError,
 					});
 				}
@@ -245,35 +299,53 @@ export default {
 					const requestLogId = id();
 					const requestLogCreatedAt = new Date().toISOString();
 
-					await env.internal.fetch("http://internal/requests/ingest", {
-						method: "POST",
-						signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
-						headers: {
-							"Content-Type": "application/json",
-							[REQUEST_ID_HEADER]: correlationId,
+					const ingestResponse = await env.internal.fetch(
+						"http://internal/requests/ingest",
+						{
+							method: "POST",
+							signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
+							headers: {
+								"Content-Type": "application/json",
+								"X-Request-Id": getHeader(requestHeaders, "X-Request-Id") ?? "",
+							},
+							body: JSON.stringify({
+								id: requestLogId,
+								createdAt: requestLogCreatedAt,
+								url: requestUrl,
+								traceId,
+								requestId: isRequestId(
+									getHeader(requestHeaders, "X-Request-Id"),
+								)
+									? getHeader(requestHeaders, "X-Request-Id")
+									: undefined,
+								deploymentId:
+									scope?.requestId ===
+									(getHeader(requestHeaders, "X-Request-Id") ?? "")
+										? scope?.deploymentId
+										: undefined,
+								method: event.event.request.method,
+								headers: event.event.request.headers,
+								statusCode: event.event.response?.status,
+								clientIp: event.event.request.cf?.clientIp,
+								wallTime: event.wallTime,
+								cpuTime: event.cpuTime,
+								outcome: event.outcome,
+								eventTimestamp: event.eventTimestamp,
+								origin,
+								userAgent,
+							}),
 						},
-						body: JSON.stringify({
-							id: requestLogId,
-							createdAt: requestLogCreatedAt,
-							url: requestUrl,
-							traceId,
-							method: event.event.request.method,
-							headers: event.event.request.headers,
-							statusCode: event.event.response?.status,
-							clientIp: event.event.request.cf?.clientIp,
-							wallTime: event.wallTime,
-							cpuTime: event.cpuTime,
-							outcome: event.outcome,
-							eventTimestamp: event.eventTimestamp,
-							origin,
-							userAgent,
-						}),
-					});
+					);
+					if (!ingestResponse.ok) {
+						throw new Error(
+							`Internal ingestion returned ${ingestResponse.status}`,
+						);
+					}
 				} catch (error) {
 					const formattedError = formatError(error);
 					// eslint-disable-next-line no-console
 					console.error("[tail] Failed to send request log to internal API", {
-						request_id: correlationId,
+						request_id: getHeader(requestHeaders, "X-Request-Id"),
 						error: formattedError,
 					});
 				}
