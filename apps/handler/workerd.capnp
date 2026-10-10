@@ -3,7 +3,11 @@ using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
-    (name = "diagnostics", external = (address = "127.0.0.1:9191", http = ())),
+    (name = "diagnostics",
+      external = (
+        http = ()
+      )
+    ),
     (name = "publicIngress", worker = .publicIngressWorker),
     (name = "internalIngress", worker = .internalIngressWorker),
     (name = "log", worker = .logWorker),
