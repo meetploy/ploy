@@ -76,6 +76,7 @@ const ingestRoute = createRoute({
 					schema: z.object({
 						url: z.string(),
 						traceId: z.string().optional(),
+						deploymentId: z.string().optional(),
 						workflow: z
 							.object({
 								workflowId: z.string().optional(),
@@ -159,9 +160,16 @@ function mergeLogMetadata(
 }
 
 logsRoutes.openapi(ingestRoute, async (c) => {
-	const { url, traceId, workflow, event } = c.req.valid("json") as {
+	const {
+		url,
+		traceId,
+		workflow,
+		event,
+		deploymentId: requestDeploymentId,
+	} = c.req.valid("json") as {
 		url: string;
 		traceId?: string;
+		deploymentId?: string;
 		workflow?: IngestWorkflowContext | null;
 		event: IngestEvent;
 	};
@@ -169,7 +177,8 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 	try {
 		// Resolve deployment from URL
 		const host = new URL(url).hostname;
-		const deploymentId = await resolveDeploymentId(host);
+		const deploymentId =
+			requestDeploymentId ?? (await resolveDeploymentId(host));
 
 		// A redirecting host serves no deployment, so there is nothing to
 		// attribute the logs to. Publishing them would poison the batch insert
@@ -201,7 +210,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 				trace: LiveLogLevel.TRACE,
 			};
 
-			// Publish each log entry to Redis stream (fire-and-forget)
+			// Acknowledge only after every entry reaches the stream.
 			// Use pre-generated id and createdAt from handler to ensure accurate timing
 			for (const log of event.logs) {
 				const combinedMetadata = mergeLogMetadata(metadata, log.metadata);
@@ -218,8 +227,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 						: log.createdAt,
 					traceId,
 				};
-				// Fire-and-forget: don't await to avoid blocking the response
-				void publishLiveLogEntry(entry);
+				await publishLiveLogEntry(entry);
 			}
 		}
 

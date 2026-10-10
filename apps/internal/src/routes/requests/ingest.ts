@@ -24,6 +24,11 @@ const ingestRoute = createRoute({
 						createdAt: z.string(),
 						url: z.string(),
 						traceId: z.string().optional(),
+						requestId: z.string().uuid().optional(),
+						deploymentId: z
+							.string()
+							.regex(/^[A-Za-z0-9_-]{1,64}$/)
+							.optional(),
 						method: z.string(),
 						headers: z.record(z.string(), z.string()).optional(),
 						statusCode: z.number().optional(),
@@ -59,6 +64,9 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		createdAt: string;
 		url: string;
 		traceId?: string;
+		requestId?: string;
+		deploymentId?: string;
+
 		method: string;
 		headers?: Record<string, string>;
 		statusCode?: number;
@@ -74,7 +82,8 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 	try {
 		// Resolve deployment from URL
 		const host = new URL(payload.url).host;
-		const deploymentId = await resolveDeploymentId(host);
+		const deploymentId =
+			payload.deploymentId ?? (await resolveDeploymentId(host));
 
 		// A redirecting host serves no deployment, so there is nothing to
 		// attribute the request to. Publishing it would poison the batch insert
@@ -124,9 +133,9 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			origin: payload.origin,
 			visitorHash,
 			traceId: payload.traceId,
+			requestId: payload.requestId,
 		};
-		// Fire-and-forget: don't await to avoid blocking the response
-		void publishRequestLogEntry(entry);
+		await publishRequestLogEntry(entry);
 
 		return c.json({ success: true });
 	} catch (error) {

@@ -25,7 +25,10 @@ vi.mock("@meetploy/db", () => ({
 	ProjectStatus: { DELETED: "deleted" },
 	OrganizationStatus: { DELETED: "deleted" },
 }));
-vi.mock("@meetploy/logger", () => ({ logger: { warn: mocks.warn } }));
+vi.mock("@meetploy/logger", async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	logger: { warn: mocks.warn },
+}));
 vi.mock("../../../packages/tools/src/ai-usage.js", () => ({
 	recordAIUsage: mocks.record,
 }));

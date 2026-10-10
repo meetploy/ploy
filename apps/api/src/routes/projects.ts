@@ -3,6 +3,11 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import {
+	readRequestLogPage,
+	attributionSchema,
+	diagnosticTimelineSchema,
+} from "@/lib/request-diagnostics.js";
 import { getTimeThreshold } from "@/lib/time.js";
 import { requireProjectOrgRoleForMutations } from "@/middleware/organization-role.js";
 import { createPendingDeployment } from "@/services/deployment.js";
@@ -1698,14 +1703,17 @@ projects.openapi(deployProject, async (c) => {
 });
 
 const httpLogDataSchema = z.object({
-	method: z.string(),
-	path: z.string(),
+	requestId: z.string().nullable().optional(),
+	attribution: attributionSchema.nullable().optional(),
+	diagnosticTimeline: diagnosticTimelineSchema.optional(),
+	method: z.string().nullable(),
+	path: z.string().nullable(),
 	statusCode: z.number().nullable(),
 	wallTime: z.number().nullable(),
 	cpuTime: z.number().nullable().optional(),
 	headers: z.record(z.string(), z.string()).optional(),
 	clientIp: z.string().nullable().optional(),
-	url: z.string().optional(),
+	url: z.string().nullable().optional(),
 	outcome: z.string().nullable().optional(),
 	responseContentType: z.string().nullable().optional(),
 	origin: z.string().nullable().optional(),
@@ -1735,7 +1743,7 @@ const requestLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	timestamp: z.string(),
-	deploymentId: z.string(),
+	deploymentId: z.string().nullable(),
 	level: z.enum(["log", "warn", "error", "info", "debug", "trace"]),
 	message: unifiedLogMessageSchema,
 	traceId: z.string().nullable().optional(),
@@ -2018,41 +2026,23 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 		return c.json({ logs: [], total: 0, limit });
 	}
 
+	if (targetDeploymentId && !deploymentIds.includes(targetDeploymentId)) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
-	const conditions = [];
-	if (targetDeploymentId) {
-		conditions.push(eq(tables.requestLog.deploymentId, targetDeploymentId));
-	} else {
-		conditions.push(inArray(tables.requestLog.deploymentId, deploymentIds));
-	}
-	if (timeThreshold) {
-		conditions.push(gte(tables.requestLog.timestamp, timeThreshold));
-	}
-	if (filterTraceId) {
-		conditions.push(eq(tables.requestLog.traceId, filterTraceId));
-	}
-
-	const logs = await db
-		.select()
-		.from(tables.requestLog)
-		.where(and(...conditions))
-		.orderBy(
-			timeRange
-				? asc(tables.requestLog.timestamp)
-				: desc(tables.requestLog.timestamp),
-		)
-		.limit(limit);
-
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
-		.from(tables.requestLog)
-		.where(and(...conditions));
-
-	const orderedLogs = timeRange ? logs : logs.reverse();
+	const page = await readRequestLogPage({
+		projectId,
+		deploymentIds,
+		deploymentId: targetDeploymentId,
+		since: timeThreshold,
+		traceId: filterTraceId,
+		limit,
+		ascending: !!timeRange,
+	});
 
 	return c.json({
-		logs: orderedLogs.map((log) => ({
+		logs: page.logs.map((log) => ({
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			timestamp: log.timestamp.toISOString(),
@@ -2060,6 +2050,9 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 			level: "log" as const,
 			message: {
 				http: {
+					requestId: log.requestId,
+					attribution: log.attribution,
+					diagnosticTimeline: log.diagnosticTimeline,
 					method: log.method,
 					path: log.path,
 					url: log.url,
@@ -2076,7 +2069,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 			},
 			traceId: log.traceId,
 		})),
-		total: Number(countResult?.count || 0),
+		total: page.total,
 		limit,
 	});
 });

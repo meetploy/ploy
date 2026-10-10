@@ -4,8 +4,10 @@ import publicIngress from "./public-ingress.js";
 
 describe("public ingress", () => {
 	it("strips reserved platform headers before core", async () => {
+		const requestId = crypto.randomUUID();
 		const core = {
 			fetch: vi.fn(async (request: Request) => {
+				expect(request.headers.get("X-Request-Id")).toBe(requestId);
 				expect(request.headers.get("X-Ploy-Host")).toBeNull();
 				expect(request.headers.get("X-Ploy-Queue-Message")).toBeNull();
 				expect(request.headers.get("X-Ploy-Workflow-Execute")).toBeNull();
@@ -22,6 +24,7 @@ describe("public ingress", () => {
 		};
 		const request = new Request("https://example.com", {
 			headers: {
+				"X-Request-Id": requestId,
 				"X-Ploy-Host": "forged.example",
 				"X-Ploy-Queue-Message": "message-id",
 				"X-Ploy-Workflow-Execute": "execution-id",

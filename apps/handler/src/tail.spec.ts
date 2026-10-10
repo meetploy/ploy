@@ -93,7 +93,7 @@ describe("handler tail workflow log ingestion", () => {
 		});
 		expect(body.event.logs[0]?.message).toEqual(["workflow log line"]);
 		expect(body.event.logs[0]?.metadata).toEqual({
-			source: "worker",
+			source: "dispatcher",
 			workflowStep: {
 				workflowExecutionId: "exec_123",
 				stepName: "fetchOrders",
@@ -151,8 +151,8 @@ describe("handler tail workflow log ingestion", () => {
 			"loaded 194 entries",
 		]);
 		expect(body.event.logs[1]?.message).toEqual(["direct stdout write\n"]);
-		expect(body.event.logs[0]?.metadata?.source).toBe("worker");
-		expect(body.event.logs[1]?.metadata?.source).toBe("worker");
+		expect(body.event.logs[0]?.metadata?.source).toBe("dispatcher");
+		expect(body.event.logs[1]?.metadata?.source).toBe("dispatcher");
 	});
 });
 
@@ -267,6 +267,53 @@ describe("handler tail request log deduplication", () => {
 
 		const urls = fetchMock.mock.calls.map((call) => call[0] as string);
 		expect(urls).toContain("http://internal/requests/ingest");
+	});
+});
+
+describe("trusted request diagnostics", () => {
+	it("observes ingestion errors and preserves native dispatcher ownership", async () => {
+		const failure = vi.spyOn(console, "error").mockImplementation(() => {});
+		const fetch = vi
+			.fn()
+			.mockResolvedValue(new Response("unavailable", { status: 500 }));
+		const requestId = crypto.randomUUID();
+		await tailHandler.tail(
+			[
+				{
+					scriptName: null,
+					logs: [
+						{
+							level: "info",
+							timestamp: Date.now(),
+							message: [
+								{
+									__ployRequestScope: {
+										requestId,
+										deploymentId: "fixture-deployment",
+									},
+								},
+							],
+						},
+					],
+					event: {
+						request: {
+							url: "https://fixture.ploy.dev/",
+							method: "GET",
+							headers: { "X-Request-Id": requestId },
+						},
+						response: { status: 500 },
+					},
+				},
+			],
+			{ internal: { fetch } },
+		);
+		expect(fetch).toHaveBeenCalledOnce();
+		expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toMatchObject({
+			deploymentId: "fixture-deployment",
+			requestId,
+		});
+		expect(failure).toHaveBeenCalled();
+		failure.mockRestore();
 	});
 });
 

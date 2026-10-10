@@ -21,6 +21,12 @@ import {
 import { prettyPrintEmbeddedJson } from "@/components/json-aware-text";
 import { cn, formatLogTime } from "@/lib/utils";
 
+import { attributionLabel } from "@meetploy/shared";
+
+import type { HttpLogData, UnifiedLogMessage } from "@meetploy/shared";
+
+export type { HttpLogData, UnifiedLogMessage } from "@meetploy/shared";
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -33,28 +39,6 @@ export type LogLevel =
 	| "warn"
 	| "debug"
 	| "trace";
-
-export interface HttpLogData {
-	method: string;
-	path: string;
-	statusCode: number | null;
-	wallTime: number | null;
-	cpuTime?: number | null;
-	headers?: Record<string, string>;
-	clientIp?: string | null;
-	url?: string;
-	outcome?: string | null;
-	responseContentType?: string | null;
-	origin?: string | null;
-	requestSize?: number | null;
-	responseSize?: number | null;
-}
-
-export interface UnifiedLogMessage {
-	message?: string;
-	payload?: unknown;
-	http?: HttpLogData;
-}
 
 export interface LogEntry {
 	id: string;
@@ -256,7 +240,7 @@ function formatMessage(logMessage?: UnifiedLogMessage | string): string {
 	if (logMessage.http) {
 		const { method, statusCode, path } = logMessage.http;
 		const status = statusCode ?? "---";
-		return `${method} ${String(status)} ${path}`;
+		return `${method ?? "Unavailable"} ${String(status)} ${path ?? "Path unavailable"}`;
 	}
 
 	const parts: string[] = [];
@@ -623,18 +607,71 @@ export function LogsViewer({
 					{/* Summary Fields */}
 					{summaryFields.map((field) => renderSummaryField(log, field))}
 
-					{/* Message */}
-					<span
-						className={cn(
-							"flex-1 break-all whitespace-pre-wrap",
-							isHttpLog
-								? "text-gray-700 dark:text-gray-300"
-								: getLevelColor(log.level),
-						)}
-					>
-						{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
-					</span>
+					<div className="min-w-0 flex-1">
+						{/* Message */}
+						<span
+							className={cn(
+								"block break-all whitespace-pre-wrap",
+								isHttpLog
+									? "text-gray-700 dark:text-gray-300"
+									: getLevelColor(log.level),
+							)}
+						>
+							{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
+						</span>
 
+						{httpData?.attribution && (
+							<details className="mt-1 min-w-0 text-gray-700 dark:text-gray-300">
+								<summary className="cursor-pointer">
+									{attributionLabel(httpData.attribution)}
+									{httpData.attribution.confidence === "suspected"
+										? " · suspected"
+										: ""}
+								</summary>
+								<div className="mt-2 border-l border-gray-200 pl-3 space-y-1 text-xs break-words dark:border-gray-700">
+									<p>
+										Response: {httpData.attribution.responseSource}. Confidence:{" "}
+										{httpData.attribution.confidence}.
+									</p>
+									<p>
+										{httpData.attribution.service
+											? `${httpData.attribution.service}: `
+											: ""}
+										{httpData.attribution.code.replaceAll("_", " ")}
+									</p>
+									{httpData.attribution.confidence !== "confirmed" && (
+										<p>
+											The response source does not establish the underlying
+											cause.
+										</p>
+									)}
+									{httpData.attribution.missingEvidence && (
+										<p>
+											Unavailable evidence:{" "}
+											{httpData.attribution.missingEvidenceReasons
+												?.map((reason) => reason.replaceAll("_", " "))
+												.join(", ") || "request details"}
+											.
+										</p>
+									)}
+									{httpData.requestId && (
+										<div className="flex gap-2 items-center">
+											<span className="min-w-0 break-all">
+												{httpData.requestId}
+											</span>
+											<CopyButton value={httpData.requestId} />
+										</div>
+									)}
+									{httpData.diagnosticTimeline?.map((event) => (
+										<p key={event.eventId}>
+											{formatLogTime(event.timestamp)} · {event.service} ·{" "}
+											{event.code.replaceAll("_", " ")}
+										</p>
+									))}
+								</div>
+							</details>
+						)}
+					</div>
 					{/* Wall Time (optional, typically for HTTP logs) */}
 					{showWallTime && wallTime !== null && wallTime !== undefined && (
 						<span className="text-purple-600 dark:text-purple-400 shrink-0 ml-auto tabular-nums">
@@ -653,6 +690,19 @@ export function LogsViewer({
 		],
 	);
 
+	const [attributionFilter, setAttributionFilter] = useState("all");
+	const filteredLogs = useMemo(
+		() =>
+			attributionFilter === "all"
+				? logs
+				: logs.filter((log) => {
+						const data = getHttpData(log.message);
+						return data?.attribution
+							? attributionLabel(data.attribution) === attributionFilter
+							: attributionFilter === "Cause unknown";
+					}),
+		[logs, attributionFilter],
+	);
 	const content = useMemo(() => {
 		if (isLoading && logs.length === 0) {
 			return (
@@ -674,8 +724,10 @@ export function LogsViewer({
 			);
 		}
 
-		return <div className="space-y-0.5 p-3">{logs.map(renderLogEntry)}</div>;
-	}, [isLoading, logs, emptyMessage, renderLogEntry]);
+		return (
+			<div className="space-y-0.5 p-3">{filteredLogs.map(renderLogEntry)}</div>
+		);
+	}, [isLoading, logs, filteredLogs, emptyMessage, renderLogEntry]);
 
 	return (
 		<div className={cn(glassContainerStyles, "flex flex-col", className)}>
@@ -696,13 +748,40 @@ export function LogsViewer({
 				}}
 			/>
 
+			{(attributionFilter !== "all" ||
+				logs.some((log) => getHttpData(log.message)?.attribution)) && (
+				<label className="relative z-10 px-3 pt-2 text-sm">
+					Filter loaded requests:{" "}
+					<select
+						aria-label="Request attribution"
+						value={attributionFilter}
+						onChange={(event) => setAttributionFilter(event.target.value)}
+						className="bg-transparent border rounded px-2 py-1"
+					>
+						{[
+							"all",
+							"Ploy issue",
+							"Application response",
+							"Application exception",
+							"Application input / limit",
+							"Cause unknown",
+							"Client connection closed",
+						].map((value) => (
+							<option key={value} value={value}>
+								{value === "all" ? "All causes" : value}
+							</option>
+						))}
+					</select>
+				</label>
+			)}
 			{/* Header */}
 			{showHeader && (
 				<div className="relative z-10 px-6 py-4 border-b dark:border-white/[0.08] border-gray-200 dark:bg-white/[0.02] bg-gray-50/50">
 					<h2 className="font-semibold text-sm tracking-wide text-gray-900 dark:text-white">
 						{title ?? "Logs"}
 						<span className="text-gray-500 dark:text-gray-500 ml-2 font-normal">
-							({logs.length})
+							({filteredLogs.length}
+							{filteredLogs.length !== logs.length ? ` of ${logs.length}` : ""})
 						</span>
 					</h2>
 				</div>

@@ -44,7 +44,7 @@ describe("dispatcher attribution boundary", () => {
 				},
 			});
 		});
-		const response = await handler.fetch(request(), env as never, {});
+		const response = await handler.fetch(request(), env as never, {} as never);
 		expect(response.status).toBe(500);
 		expect(await response.text()).toBe("customer error");
 		expect(response.headers.get("X-Ploy-Response-Source")).toBe("application");
@@ -63,7 +63,7 @@ describe("dispatcher attribution boundary", () => {
 					},
 				},
 			} as never,
-			{},
+			{} as never,
 		);
 		expect(response.status).toBe(503);
 		expect(response.headers.get("X-Ploy-Failure-Domain")).toBe(
@@ -80,7 +80,7 @@ describe("dispatcher attribution boundary", () => {
 				status: 503,
 			});
 		});
-		const response = await handler.fetch(request(), env as never, {});
+		const response = await handler.fetch(request(), env as never, {} as never);
 		expect(response.status).toBe(503);
 		expect(response.headers.get("X-Ploy-Response-Source")).toBe("application");
 		expect(response.headers.get("X-Ploy-Attribution")).toBe("unknown");
@@ -96,7 +96,7 @@ describe("dispatcher attribution boundary", () => {
 					dynamicEnv(async () => {
 						throw error;
 					}) as never,
-					{},
+					{} as never,
 				),
 			).rejects.toBe(error);
 			expect(log).toHaveBeenCalledWith(
@@ -123,12 +123,12 @@ describe("dispatcher attribution boundary", () => {
 			handler.fetch(
 				new Request("https://correlation.example/failure"),
 				env as never,
-				{},
+				{} as never,
 			),
 			handler.fetch(
 				new Request("https://correlation.example/success"),
 				env as never,
-				{},
+				{} as never,
 			),
 		]);
 		expect(failed.headers.get("X-Ploy-Failure-Domain")).toBe("unknown");
@@ -171,7 +171,7 @@ it("preserves attribution from the trusted primary dispatcher", async () => {
 				},
 			},
 		} as never,
-		{},
+		{} as never,
 	);
 	expect(response.status).toBe(500);
 	expect(response.headers.get("X-Ploy-Response-Source")).toBe("application");

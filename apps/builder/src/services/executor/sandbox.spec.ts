@@ -1,10 +1,24 @@
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { logSchema } from "@/agent/protocol.js";
 import { runningDeployments } from "@/services/lock-manager.js";
+import { addLogEntry } from "@/utils/add-log-entry.js";
 
 import { SandboxControlError } from "@meetploy/tools/sandbox-control";
 
-import { cancelBuild, executeBuild } from "./sandbox.js";
+import {
+	AGENT_COMMAND,
+	cancelBuild,
+	executeBuild,
+	isTransientSandboxError,
+} from "./sandbox.js";
 
 import type * as SandboxControl from "@meetploy/tools/sandbox-control";
 import type * as FileSystem from "node:fs/promises";
@@ -184,6 +198,163 @@ test("only retries recognized capacity failures before starting customer code", 
 		request.mock.calls.filter(([, action]) => action === "processes/start"),
 	).toHaveLength(1);
 });
+
+test("rides out a provider outage on stop without dropping the branch cache", async () => {
+	const implementation = request.getMockImplementation()!;
+	let stops = 0;
+	request.mockImplementation((...args) => {
+		if (args[1] === "stop" && ++stops === 1) {
+			return Promise.reject(
+				new SandboxControlError(503, "unavailable", "Unavailable"),
+			);
+		}
+		return implementation(...args);
+	});
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(request.mock.calls.slice(0, 2).map(([, action]) => action)).toEqual([
+		"stop",
+		"stop",
+	]);
+	expect(
+		request.mock.calls.filter(([, action]) => action === "launch"),
+	).toHaveLength(1);
+});
+
+test("classifies only provider outages as transient", () => {
+	expect(
+		isTransientSandboxError(
+			new SandboxControlError(503, "unavailable", "Unavailable"),
+		),
+	).toBe(true);
+	expect(isTransientSandboxError(new TypeError("fetch failed"))).toBe(true);
+	expect(
+		isTransientSandboxError(
+			new SandboxControlError(500, undefined, "Sandbox stop failed"),
+		),
+	).toBe(false);
+	expect(isTransientSandboxError(new Error("archive failed"))).toBe(false);
+});
+
+test("starts the agent only after the lazy home mount is swapped out", async () => {
+	await expect(build()).rejects.toThrow();
+	const start = request.mock.calls.find(
+		([, action]) => action === "processes/start",
+	);
+	expect((start?.[2] as { command: string }).command).toBe(AGENT_COMMAND);
+	expect(AGENT_COMMAND).toMatch(
+		/while grep -qs " \$PWD fuse" \/proc\/mounts.*; cd "\$PWD" && node build-agent\.cjs job\.json$/,
+	);
+	expect(
+		vi.mocked(addLogEntry).mock.calls.map(([, , message]) => message),
+	).toEqual(
+		expect.arrayContaining([
+			"Preparing build environment...",
+			expect.stringMatching(/^Build environment started in \d+s$/),
+		]),
+	);
+});
+
+test("reports the lazy filesystem wait as agent log lines", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "agent-command-"));
+	try {
+		const bin = join(dir, "bin");
+		await mkdir(bin);
+		// Fake grep: the work directory is a FUSE mount for the first two checks.
+		await writeFile(
+			join(bin, "grep"),
+			`#!/bin/sh\nn=$(cat "${dir}/count" 2>/dev/null || echo 0); echo $((n + 1)) > "${dir}/count"; [ "$n" -lt 2 ]\n`,
+			{ mode: 0o755 },
+		);
+		await writeFile(
+			join(dir, "build-agent.cjs"),
+			'process.stdout.write(JSON.stringify({ type: "log", level: "info", message: "agent" }) + "\\n")',
+		);
+		const { stdout } = await promisify(execFile)("sh", ["-c", AGENT_COMMAND], {
+			cwd: dir,
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PWD: dir },
+			timeout: 10_000,
+		});
+		const lines = stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(lines.map((line) => logSchema.parse(line).message)).toEqual([
+			"Waiting for the build environment files to finish loading...",
+			expect.stringMatching(/^Build environment files loaded in \d+s$/),
+			"agent",
+		]);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("reports progress while large build environments keep loading", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "agent-command-"));
+	try {
+		const bin = join(dir, "bin");
+		await mkdir(bin);
+		// Fake grep: still a FUSE mount for the first two checks. Fake date: each
+		// call advances 40s. Fake sleep: instant.
+		await writeFile(
+			join(bin, "grep"),
+			`#!/bin/sh\nn=$(cat "${dir}/g" 2>/dev/null || echo 0); echo $((n + 1)) > "${dir}/g"; [ "$n" -lt 2 ]\n`,
+			{ mode: 0o755 },
+		);
+		await writeFile(
+			join(bin, "date"),
+			`#!/bin/sh\nn=$(cat "${dir}/d" 2>/dev/null || echo 0); echo $((n + 40)) > "${dir}/d"; echo $n\n`,
+			{ mode: 0o755 },
+		);
+		await writeFile(join(bin, "sleep"), "#!/bin/sh\n", { mode: 0o755 });
+		await writeFile(join(dir, "build-agent.cjs"), "");
+		const { stdout } = await promisify(execFile)("sh", ["-c", AGENT_COMMAND], {
+			cwd: dir,
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PWD: dir },
+			timeout: 10_000,
+		});
+		const messages = stdout
+			.trim()
+			.split("\n")
+			.map((line) => logSchema.parse(JSON.parse(line)).message);
+		expect(messages).toEqual([
+			"Waiting for the build environment files to finish loading...",
+			"Still loading build environment files (60s)...",
+			"Build environment files loaded in 120s",
+		]);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test.each([
+	["succeeds", "", "0"],
+	["fails", "process.exitCode = 3;", "3"],
+])(
+	"agent command %s inside the process wrapper and reports its exit code",
+	async (_name, extra, exit) => {
+		const dir = await mkdtemp(join(tmpdir(), "agent-command-"));
+		try {
+			await writeFile(
+				join(dir, "build-agent.cjs"),
+				`process.stdout.write(JSON.stringify(process.argv.slice(2)));${extra}`,
+			);
+			// Mirrors the sandbox process wrapper, which writes the exit code
+			// after the command block returns.
+			const wrapper = `{\n${AGENT_COMMAND}\n} > log 2>&1\necho $? > exit\n`;
+			await promisify(execFile)("sh", ["-c", wrapper], {
+				cwd: dir,
+				env: { ...process.env, PWD: dir },
+				timeout: 10_000,
+			});
+			expect(JSON.parse(readFileSync(join(dir, "log"), "utf8"))).toEqual([
+				"job.json",
+			]);
+			expect(readFileSync(join(dir, "exit"), "utf8").trim()).toBe(exit);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	},
+);
 
 test.each([
 	"not json",

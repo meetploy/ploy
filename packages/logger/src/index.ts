@@ -1,7 +1,25 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { isSpanContextValid, trace, TraceFlags } from "@opentelemetry/api";
 import pino, { type Logger } from "pino";
 
 export * from "./throttle.js";
+const requestLogContext = new AsyncLocalStorage<{
+	requestId?: string;
+	attemptId?: string;
+}>();
+export function getRequestLogContext(): {
+	requestId?: string;
+	attemptId?: string;
+} {
+	return { ...requestLogContext.getStore() };
+}
+export function withRequestLogContext<T>(
+	context: { requestId?: string; attemptId?: string },
+	callback: () => T,
+): T {
+	return requestLogContext.run(context, callback);
+}
 
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error" | "fatal";
 
@@ -98,12 +116,12 @@ class LLMGatewayLogger {
 	private getTraceContext(): object {
 		const span = trace.getActiveSpan();
 		if (!span) {
-			return {};
+			return requestLogContext.getStore() ?? {};
 		}
 
 		const spanContext = span.spanContext();
 		if (!isSpanContextValid(spanContext)) {
-			return {};
+			return requestLogContext.getStore() ?? {};
 		}
 
 		const projectId = process.env.GOOGLE_CLOUD_PROJECT;
@@ -113,6 +131,7 @@ class LLMGatewayLogger {
 		// Only include Google Cloud Logging fields in production
 		if (isProduction) {
 			return {
+				...requestLogContext.getStore(),
 				// Google Cloud Logging trace correlation
 				"logging.googleapis.com/trace": projectId
 					? `projects/${projectId}/traces/${traceId}`
@@ -128,7 +147,7 @@ class LLMGatewayLogger {
 			};
 		}
 
-		return {};
+		return requestLogContext.getStore() ?? {};
 	}
 
 	private serializeErrors(obj: object): object {

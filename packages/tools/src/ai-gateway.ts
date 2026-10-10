@@ -46,7 +46,8 @@ export function buildUpstreamHeaders(
 			REQUEST_HEADERS.has(name) ||
 			nominated.has(name) ||
 			name.startsWith("cf-") ||
-			name.startsWith("x-forwarded-")
+			name.startsWith("x-forwarded-") ||
+			name.startsWith("x-ploy-")
 		) {
 			continue;
 		}
@@ -101,7 +102,10 @@ function failure(status: number, message: string): Response {
 	return Response.json({ error: true, status, message }, { status });
 }
 
-export async function proxyAIRequest(request: Request): Promise<Response> {
+export async function proxyAIRequest(
+	request: Request,
+	onAuthorizedScope?: (organizationId: string) => void,
+): Promise<Response> {
 	const url = new URL(request.url);
 	const queryToken = url.searchParams.get("token");
 	url.searchParams.delete("token");
@@ -139,6 +143,7 @@ export async function proxyAIRequest(request: Request): Promise<Response> {
 	) {
 		return failure(404, "Project not found");
 	}
+	onAuthorizedScope?.(project.organizationId);
 	if (!project.ai) {
 		return failure(403, "AI is not enabled for this project");
 	}

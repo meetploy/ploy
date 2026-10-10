@@ -312,6 +312,29 @@ export async function describeBoatError(error: unknown): Promise<string> {
 }
 
 /**
+ * Boat's explicit transient failure of a direct sandbox transfer
+ * (HTTP 502 `sandbox_direct_failed` with `retryable: true`).
+ */
+export async function isRetryableDirectFailure(
+	error: unknown,
+): Promise<boolean> {
+	if (!(error instanceof ResponseError) || error.response.status !== 502) {
+		return false;
+	}
+	const body = (await error.response
+		.clone()
+		.json()
+		.catch(() => null)) as {
+		code?: string;
+		error?: { details?: { retryable?: boolean } };
+	} | null;
+	return (
+		body?.code === "sandbox_direct_failed" &&
+		body.error?.details?.retryable === true
+	);
+}
+
+/**
  * Boat rejects launch env with more than 100 variables, over 64 KB, invalid
  * names or names it reserves; fail with a clear message before the call.
  */
@@ -777,10 +800,23 @@ export class BoatRuntime implements SandboxRuntime {
 		}
 		const transferSignal = signal ?? AbortSignal.timeout(SANDBOX_MAX_EXEC_MS);
 		const download = async (file: string, requestSignal: AbortSignal) => {
-			const response = await this.api.artifactRaw(
-				{ sandboxId: handle, path: file },
-				{ signal: requestSignal },
-			);
+			// Reading a finished artifact (or a staged chunk) is idempotent, so a
+			// transient direct-transfer failure before the body starts is retried.
+			let response: Awaited<ReturnType<BoatApi["artifactRaw"]>>;
+			for (let attempt = 0; ; attempt++) {
+				try {
+					response = await this.api.artifactRaw(
+						{ sandboxId: handle, path: file },
+						{ signal: requestSignal },
+					);
+					break;
+				} catch (error) {
+					if (attempt >= 2 || !(await isRetryableDirectFailure(error))) {
+						throw error;
+					}
+					await delay(500 * 2 ** attempt, undefined, { signal: requestSignal });
+				}
+			}
 			if (!response.raw.body) {
 				throw new Error("Missing artifact body");
 			}
@@ -857,7 +893,9 @@ export class BoatRuntime implements SandboxRuntime {
 			if (isNotFound(error)) {
 				return;
 			}
-			throw new Error(`boat delete failed: ${await describeBoatError(error)}`);
+			throw new Error(`boat delete failed: ${await describeBoatError(error)}`, {
+				cause: error,
+			});
 		}
 		this.privateDirs.delete(handle);
 		// Follow the erase briefly so failures show up in logs. Data can legitimately
@@ -993,24 +1031,7 @@ export class BoatRuntime implements SandboxRuntime {
 					);
 					return;
 				} catch (error) {
-					if (
-						attempt >= 2 ||
-						!(error instanceof ResponseError) ||
-						error.response.status !== 502
-					) {
-						throw error;
-					}
-					const body = (await error.response
-						.clone()
-						.json()
-						.catch(() => null)) as {
-						code?: string;
-						error?: { details?: { retryable?: boolean } };
-					} | null;
-					if (
-						body?.code !== "sandbox_direct_failed" ||
-						body.error?.details?.retryable !== true
-					) {
+					if (attempt >= 2 || !(await isRetryableDirectFailure(error))) {
 						throw error;
 					}
 					// PUT replaces the same file with identical bytes; commands are never retried.
@@ -1021,13 +1042,57 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	/** Run a Boat API call, turning failures into errors with status and code. */
+	/**
+	 * Classify a start rejected by Boat's plan start limits. A full per-minute
+	 * window clears quickly and is retried like capacity; a full hourly or daily
+	 * window is reported as `start_limit` with the exhausted window.
+	 */
+	private async startLimitFailure(): Promise<{
+		code: "capacity" | "start_limit";
+		startLimit?: { window: string; limit: number; used: number };
+	}> {
+		const limits = (await this.api.limits().catch(() => null)) as {
+			starts?: Record<
+				string,
+				{ limit?: number; used?: number; remaining?: number } | undefined
+			>;
+		} | null;
+		const starts = limits?.starts;
+		for (const window of ["day", "hour"]) {
+			const usage = starts?.[window];
+			if (usage && usage.remaining === 0) {
+				return {
+					code: "start_limit",
+					startLimit: {
+						window,
+						limit: usage.limit ?? 0,
+						used: usage.used ?? 0,
+					},
+				};
+			}
+		}
+		if (starts?.minute?.remaining === 0) {
+			return { code: "capacity" };
+		}
+		return { code: "start_limit" };
+	}
+
 	private async call<T>(operation: string, fn: () => Promise<T>): Promise<T> {
 		try {
 			return await fn();
 		} catch (error) {
 			const message = await describeBoatError(error);
-			const failure = new Error(`boat ${operation} failed: ${message}`);
+			const failure = new Error(`boat ${operation} failed: ${message}`, {
+				cause: error,
+			});
 			if (
+				(operation === "create" || operation === "resume") &&
+				error instanceof ResponseError &&
+				error.response.status === 429 &&
+				/rate_limited/.test(message)
+			) {
+				Object.assign(failure, await this.startLimitFailure());
+			} else if (
 				(operation === "create" || operation === "resume") &&
 				error instanceof ResponseError &&
 				[429, 503].includes(error.response.status) &&

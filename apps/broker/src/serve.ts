@@ -7,6 +7,7 @@ import {
 	ProjectStatus,
 	setQueryTags,
 } from "@meetploy/db";
+import { createDiagnosticMiddleware } from "@meetploy/instrumentation";
 import {
 	createRequestObservabilityMiddleware,
 	createTracingMiddleware,
@@ -32,6 +33,7 @@ import { startTimerPolling } from "./timer-polling.js";
 import { startWorkflowPolling } from "./workflow-polling.js";
 
 const app = new Hono();
+app.use("*", createDiagnosticMiddleware("broker"));
 setQueryTags({ application: "broker", framework: "drizzle", db_driver: "pg" });
 const sdk = initializeInstrumentation({
 	serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-broker",

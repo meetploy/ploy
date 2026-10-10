@@ -3,6 +3,11 @@ using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
+    (name = "diagnostics",
+      external = (
+        http = ()
+      )
+    ),
     (name = "publicIngress", worker = .publicIngressWorker),
     (name = "internalIngress", worker = .internalIngressWorker),
     (name = "log", worker = .logWorker),
@@ -81,6 +86,7 @@ const worker :Workerd.Worker = (
   compatibilityDate = "2025-09-15",
   compatibilityFlags = [
     "experimental",
+    "enable_ctx_exports",
     "nodejs_compat",
     "nodejs_als",
     "enable_nodejs_http_modules",
@@ -91,6 +97,8 @@ const worker :Workerd.Worker = (
   ],
   globalOutbound = "internet",
   bindings = [
+    (name = "diagnostics", service = "diagnostics"),
+    (name = "PLOY_DIAGNOSTICS_ENABLED", fromEnvironment = "PLOY_DIAGNOSTICS_ENABLED"),
     (name = "loader", workerLoader = ()),
     (name = "internal", service = "internal"),
     (name = "ai", service = "ai"),
@@ -137,6 +145,8 @@ const logWorker :Workerd.Worker = (
     "enable_nodejs_process_v2"
   ],
   bindings = [
+    (name = "diagnostics", service = "diagnostics"),
+    (name = "PLOY_DIAGNOSTICS_ENABLED", fromEnvironment = "PLOY_DIAGNOSTICS_ENABLED"),
     (name = "internal", service = "internal")
   ]
 );
