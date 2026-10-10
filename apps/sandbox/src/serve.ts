@@ -32,6 +32,7 @@ app.route(
 		authorizeScope: authorizeSandboxScope,
 		onAuthorizedScope: (context, scope) =>
 			setDiagnosticOrganization(context, scope.organizationId),
+		logger,
 	}),
 );
 

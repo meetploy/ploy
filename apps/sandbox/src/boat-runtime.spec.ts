@@ -415,6 +415,45 @@ describe("BoatRuntime file transport failures", () => {
 		);
 	}
 
+	test("retries an artifact download after a transient direct failure", async () => {
+		const artifactRaw = vi
+			.fn()
+			.mockRejectedValueOnce(transportError())
+			.mockResolvedValue({ raw: new Response("artifact") });
+		const { api, calls } = fakeApi({ artifactRaw });
+		const stream = await new BoatRuntime({ api }).download(
+			"bx_fixture",
+			"result.pack",
+		);
+		await expect(new Response(stream).text()).resolves.toBe("artifact");
+		expect(artifactRaw).toHaveBeenCalledTimes(2);
+		expect(calls.filter((call) => call.method === "command")).toHaveLength(0);
+	});
+
+	test.each([
+		["non-retryable", () => transportError(false)],
+		["other code", () => transportError(true, "artifact_failed")],
+	])(
+		"does not retry artifact downloads for %s 502s",
+		async (_name, failure) => {
+			const artifactRaw = vi.fn().mockRejectedValue(failure());
+			const { api } = fakeApi({ artifactRaw });
+			await expect(
+				new BoatRuntime({ api }).download("bx_fixture", "result.pack"),
+			).rejects.toThrow("boat artifact failed: HTTP 502");
+			expect(artifactRaw).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	test("gives up after three transient artifact failures", async () => {
+		const artifactRaw = vi.fn().mockRejectedValue(transportError());
+		const { api } = fakeApi({ artifactRaw });
+		await expect(
+			new BoatRuntime({ api }).download("bx_fixture", "result.pack"),
+		).rejects.toThrow("boat artifact failed: HTTP 502 sandbox_direct_failed");
+		expect(artifactRaw).toHaveBeenCalledTimes(3);
+	});
+
 	test.each(["fixture/.tool-versions", "/tmp/staged.env"])(
 		"retries identical file PUTs without replaying commands: %s",
 		async (path) => {
@@ -590,5 +629,48 @@ describe("BoatRuntime launch", () => {
 		expect(calls.find((c) => c.method === "deleteSandbox")?.args).toMatchObject(
 			{ sandboxId: "bx_newnewne" },
 		);
+	});
+});
+
+describe("BoatRuntime start limits", () => {
+	const rateLimited = () =>
+		new ResponseError(Response.json({ code: "rate_limited" }, { status: 429 }));
+	const starts = (minute: number, hour: number, day: number) => ({
+		starts: {
+			minute: { limit: 12, used: 12 - minute, remaining: minute },
+			hour: { limit: 60, used: 60 - hour, remaining: hour },
+			day: { limit: 200, used: 200 - day, remaining: day },
+		},
+	});
+	const resume = (limits: unknown) => {
+		const { api } = fakeApi({
+			get: vi.fn().mockResolvedValue({ sandbox: { state: "archived" } }),
+			resume: vi.fn().mockRejectedValue(rateLimited()),
+			limits: vi.fn().mockResolvedValue(limits),
+		});
+		return new BoatRuntime({ api }).launch({
+			env: {},
+			previousHandle: "bx_cached",
+		} as never);
+	};
+
+	test("reports an exhausted daily window as start_limit", async () => {
+		await expect(resume(starts(0, 40, 0))).rejects.toMatchObject({
+			code: "start_limit",
+			startLimit: { window: "day", limit: 200, used: 200 },
+		});
+	});
+
+	test("reports an exhausted hourly window as start_limit", async () => {
+		await expect(resume(starts(3, 0, 120))).rejects.toMatchObject({
+			code: "start_limit",
+			startLimit: { window: "hour", limit: 60, used: 60 },
+		});
+	});
+
+	test("treats a full per-minute window as retryable capacity", async () => {
+		await expect(resume(starts(0, 30, 120))).rejects.toMatchObject({
+			code: "capacity",
+		});
 	});
 });

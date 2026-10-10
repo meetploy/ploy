@@ -288,6 +288,44 @@ test("reports the lazy filesystem wait as agent log lines", async () => {
 	}
 });
 
+test("reports progress while large build environments keep loading", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "agent-command-"));
+	try {
+		const bin = join(dir, "bin");
+		await mkdir(bin);
+		// Fake grep: still a FUSE mount for the first two checks. Fake date: each
+		// call advances 40s. Fake sleep: instant.
+		await writeFile(
+			join(bin, "grep"),
+			`#!/bin/sh\nn=$(cat "${dir}/g" 2>/dev/null || echo 0); echo $((n + 1)) > "${dir}/g"; [ "$n" -lt 2 ]\n`,
+			{ mode: 0o755 },
+		);
+		await writeFile(
+			join(bin, "date"),
+			`#!/bin/sh\nn=$(cat "${dir}/d" 2>/dev/null || echo 0); echo $((n + 40)) > "${dir}/d"; echo $n\n`,
+			{ mode: 0o755 },
+		);
+		await writeFile(join(bin, "sleep"), "#!/bin/sh\n", { mode: 0o755 });
+		await writeFile(join(dir, "build-agent.cjs"), "");
+		const { stdout } = await promisify(execFile)("sh", ["-c", AGENT_COMMAND], {
+			cwd: dir,
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PWD: dir },
+			timeout: 10_000,
+		});
+		const messages = stdout
+			.trim()
+			.split("\n")
+			.map((line) => logSchema.parse(JSON.parse(line)).message);
+		expect(messages).toEqual([
+			"Waiting for the build environment files to finish loading...",
+			"Still loading build environment files (60s)...",
+			"Build environment files loaded in 120s",
+		]);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
 test.each([
 	["succeeds", "", "0"],
 	["fails", "process.exitCode = 3;", "3"],

@@ -41,6 +41,10 @@ jobs:
       - name: Setup and run e2e shard ${{ matrix.shard }}
         run: |
           set -eux
+          # Sandbox egress e2e needs node:22-bookworm-slim; Docker Hub's anonymous
+          # pull limit on shared runners fails it, so pull via Google's mirror.
+          for attempt in 1 2 3; do docker pull mirror.gcr.io/library/node:22-bookworm-slim && break; sleep $((attempt * 10)); done
+          docker tag mirror.gcr.io/library/node:22-bookworm-slim node:22-bookworm-slim
           pnpm run setup
           pnpm build:core
           docker build -f infra/sandbox/build.dockerfile --build-arg BUILD_TOOL_VERSIONS=.tool-versions -t ploy-build-runtime .
