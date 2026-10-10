@@ -6,7 +6,12 @@ import { logger } from "@meetploy/logger";
 import { checkCancelledDeployments } from "./services/cancel-manager.js";
 import { processPendingDeployments } from "./services/deployment-processor.js";
 import { cancelAllBuilds } from "./services/executor/sandbox.js";
-import { runningDeployments, Semaphore } from "./services/lock-manager.js";
+import { failInterruptedDeployments } from "./services/interrupted-deployments.js";
+import {
+	requestShutdown,
+	runningDeployments,
+	Semaphore,
+} from "./services/lock-manager.js";
 import { cleanupDeletedProjects } from "./services/project-cleanup.js";
 import { checkDeploymentTimeouts } from "./services/timeout-manager.js";
 import { setBuildLogSink } from "./utils/add-log-entry.js";
@@ -32,6 +37,13 @@ const MAX_CONCURRENT_DEPLOYMENTS = process.env.MAX_CONCURRENT_DEPLOYMENTS
 	? parseInt(process.env.MAX_CONCURRENT_DEPLOYMENTS, 10)
 	: 3;
 
+// How long aborted jobs get to stop their sandboxes and fail themselves before
+// the worker fails whatever is left. Keep well below the pod's
+// terminationGracePeriodSeconds.
+const SHUTDOWN_DRAIN_MS = Number(
+	process.env.BUILDER_SHUTDOWN_DRAIN_MS ?? 60_000,
+);
+
 let isWorkerRunning = false;
 let shouldStop = false;
 let isShuttingDown = false;
@@ -51,19 +63,26 @@ async function cancelRunningBuilds(): Promise<void> {
 	});
 
 	isShuttingDown = true;
-	for (const deployment of runningDeployments.values()) {
-		deployment.shutdownRequested = true;
-	}
+	requestShutdown();
 	killAllActiveProcesses();
-	await cancelAllBuilds();
-	// Each deployment requeues itself and releases its locks after its own
-	// consumers and cleanup finish. A forced exit leaves leases to expire.
-	const deadline = Date.now() + 15_000;
+	// Each aborted job stops its build sandbox, fails its deployment and
+	// releases its locks. Stopping a sandbox can take minutes when the sandbox
+	// service is itself restarting, so don't wait for it past the drain budget.
+	void cancelAllBuilds().catch((error: unknown) =>
+		logger.error(
+			"Error aborting running builds",
+			error instanceof Error ? error : new Error(String(error)),
+		),
+	);
+	const deadline = Date.now() + SHUTDOWN_DRAIN_MS;
 	while (runningDeployments.size > 0 && Date.now() < deadline) {
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
+	// Exiting with a deployment still registered would leave it "building" and
+	// its branch locked until the lease expires with the deployment timeout.
+	const failed = await failInterruptedDeployments();
 
-	logger.info("All running builds cancelled");
+	logger.info("All running builds cancelled", { failed });
 }
 
 export async function startWorker() {

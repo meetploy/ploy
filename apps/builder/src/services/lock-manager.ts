@@ -66,6 +66,20 @@ export interface RunningDeployment {
 // Store for tracking running deployments
 export const runningDeployments = new Map<string, RunningDeployment>();
 
+let shutdownRequested = false;
+
+/** Stops new deployment jobs and flags every running one to abort. */
+export function requestShutdown(): void {
+	shutdownRequested = true;
+	for (const deployment of runningDeployments.values()) {
+		deployment.shutdownRequested = true;
+	}
+}
+
+export function isShutdownRequested(): boolean {
+	return shutdownRequested;
+}
+
 export async function releaseDeploymentLocks(
 	deployment: RunningDeployment,
 ): Promise<void> {

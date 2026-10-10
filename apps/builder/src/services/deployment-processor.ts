@@ -51,9 +51,11 @@ import {
 	updateConsolidatedPrCommentForCommit,
 	updateGitHubDeploymentStatus,
 } from "./github-status.js";
+import { BUILDER_SHUTDOWN_MESSAGE } from "./interrupted-deployments.js";
 import {
 	acquireLock,
 	getProjectBuildLockKey,
+	isShutdownRequested,
 	releaseLock,
 	runningDeployments,
 } from "./lock-manager.js";
@@ -1736,6 +1738,11 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			buildLockKey: null,
 			buildLockOwner: null,
 		});
+		// Picked up while the builder began shutting down: leave it pending for
+		// the next builder instead of starting work that will be interrupted.
+		if (isShutdownRequested()) {
+			return;
+		}
 
 		heartbeat = setInterval(() => {
 			const owner = runningDeployments.get(deploymentId);
@@ -2074,26 +2081,6 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		) {
 			return;
 		}
-		if (
-			attempt?.shutdownRequested &&
-			!attempt.leaseLost &&
-			lockOwner &&
-			(await renewLock(lockKey, lockOwner))
-		) {
-			await db
-				.update(tables.deployment)
-				.set({
-					status: DeploymentStatus.PENDING,
-					startedAt: null,
-				})
-				.where(
-					and(
-						eq(tables.deployment.id, deploymentId),
-						inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
-					),
-				);
-			return;
-		}
 		// If the deployment was canceled, don't mark it as failed. The status is
 		// already CANCELED in the DB (set by the API), and the guarded status
 		// writes above are no-ops for a canceled deployment. The finally block
@@ -2111,8 +2098,16 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			return;
 		}
 
-		const errorMessage = error instanceof Error ? error.message : String(error);
-		const errorStack = error instanceof Error ? error.stack : undefined;
+		// A builder shutdown aborted the job: report why instead of the abort
+		// error. Jobs that don't unwind in time are failed by the worker.
+		const interrupted = attempt?.shutdownRequested === true;
+		const errorMessage = interrupted
+			? BUILDER_SHUTDOWN_MESSAGE
+			: error instanceof Error
+				? error.message
+				: String(error);
+		const errorStack =
+			!interrupted && error instanceof Error ? error.stack : undefined;
 
 		logger.error(
 			"Deployment job processing failed",
