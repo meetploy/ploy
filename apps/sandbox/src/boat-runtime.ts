@@ -537,7 +537,7 @@ export class BoatRuntime implements SandboxRuntime {
 		this.logger.info("Boat sandbox launched", {
 			sandboxId,
 			id: spec.id,
-			template: this.template,
+			template: spec.template ?? this.template,
 		});
 		return sandboxId;
 	}
@@ -701,15 +701,67 @@ export class BoatRuntime implements SandboxRuntime {
 		if (!isBoatId(handle)) {
 			return;
 		}
-		await this.api.stop({ sandboxId: handle });
+		const initialState = await this.boatState(handle);
+		if (initialState === "archived") {
+			return;
+		}
+		if (initialState === "archiving") {
+			await this.waitFor(handle, new Set(["archived"]));
+			return;
+		}
+		if (DEAD_STATES.has(initialState)) {
+			throw new Error(
+				`Cannot stop Boat sandbox ${handle} (state=${initialState})`,
+			);
+		}
+		try {
+			await this.api.stop({ sandboxId: handle });
+		} catch (error) {
+			if (!(error instanceof ResponseError) || error.response.status !== 400) {
+				throw error;
+			}
+			const body: unknown = await error.response
+				.clone()
+				.json()
+				.catch(() => null);
+			if (
+				!body ||
+				typeof body !== "object" ||
+				!("code" in body) ||
+				body.code !== "stop_failed"
+			) {
+				throw error;
+			}
+			// A provider TTL can archive the sandbox between our read and stop.
+			const state = await this.boatState(handle);
+			if (state === "archived") {
+				return;
+			}
+			if (state === "archiving") {
+				await this.waitFor(handle, new Set(["archived"]));
+				return;
+			}
+			throw error;
+		}
 		// Boat keeps reporting the sandbox as ready for a moment after accepting the
 		// stop; wait for it to leave that state so the next launch() resumes it
 		// instead of reusing a machine that is about to be archived.
 		const deadline = Date.now() + STOP_SETTLE_TIMEOUT_MS;
-		while (
-			Date.now() < deadline &&
-			RUNNING_STATES.has(await this.boatState(handle))
-		) {
+		while (true) {
+			const state = await this.boatState(handle);
+			if (state === "archiving" || state === "archived") {
+				return;
+			}
+			if (!RUNNING_STATES.has(state)) {
+				throw new Error(
+					`Boat sandbox ${handle} failed to stop (state=${state})`,
+				);
+			}
+			if (Date.now() >= deadline) {
+				throw new Error(
+					`Timed out stopping Boat sandbox ${handle} (state=${state})`,
+				);
+			}
 			await new Promise((resolve) => setTimeout(resolve, 250));
 		}
 	}
@@ -805,7 +857,9 @@ export class BoatRuntime implements SandboxRuntime {
 			if (isNotFound(error)) {
 				return;
 			}
-			throw new Error(`boat delete failed: ${await describeBoatError(error)}`);
+			throw new Error(`boat delete failed: ${await describeBoatError(error)}`, {
+				cause: error,
+			});
 		}
 		this.privateDirs.delete(handle);
 		// Follow the erase briefly so failures show up in logs. Data can legitimately
@@ -974,7 +1028,9 @@ export class BoatRuntime implements SandboxRuntime {
 			return await fn();
 		} catch (error) {
 			const message = await describeBoatError(error);
-			const failure = new Error(`boat ${operation} failed: ${message}`);
+			const failure = new Error(`boat ${operation} failed: ${message}`, {
+				cause: error,
+			});
 			if (
 				(operation === "create" || operation === "resume") &&
 				error instanceof ResponseError &&

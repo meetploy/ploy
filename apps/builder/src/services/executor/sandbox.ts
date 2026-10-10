@@ -21,6 +21,8 @@ import { killActiveProcess } from "@/utils/exec-stream.js";
 
 import { redisClient } from "@meetploy/cache";
 import { db, getGitHubAppInstallationToken, renewLock } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 import { validatePloyConfig, type PloyConfig } from "@meetploy/tools/build";
 import {
 	requestSandbox,
@@ -35,7 +37,67 @@ import type {
 	SandboxProcessInfo,
 	SandboxScope,
 } from "@meetploy/shared";
-import type { BuildLogLevel } from "@meetploy/shared/build-enums";
+
+/** An agent-protocol log line printed by the agent's shell prelude. */
+const preludeLog = (level: "info" | "warning", message: string) =>
+	`printf '%s\\n' '${JSON.stringify({ type: "log", level, message })}'`;
+
+/**
+ * Boat serves a fresh or resumed sandbox's home directory from a lazy FUSE
+ * mount, then swaps in the hydrated disk after ~10-20s. Any process started
+ * from the lazy mount that is still running at the swap (the agent's own
+ * node) makes every later exec of that binary fail with ETXTBSY ("Text file
+ * busy") until it exits. Wait for the swap (reporting it in the build log),
+ * then re-enter the work directory on the real disk before starting the agent.
+ * Without a lazy mount this is a no-op. Never `exec` the agent: the process
+ * wrapper records the exit code after this command returns.
+ */
+export const AGENT_COMMAND = [
+	"s=$(date +%s)",
+	`if grep -qs " $PWD fuse" /proc/mounts; then ${preludeLog("info", "Waiting for the build environment files to finish loading...")}`,
+	`while grep -qs " $PWD fuse" /proc/mounts && [ $(($(date +%s) - s)) -lt 180 ]; do sleep 0.5; done`,
+	`if grep -qs " $PWD fuse" /proc/mounts; then ${preludeLog("warning", "Build environment files are still loading after 180s; continuing, the build may be slower")}; else printf '{"type":"log","level":"info","message":"Build environment files loaded in %ss"}\\n' $(($(date +%s) - s)); fi`,
+	"fi",
+	'cd "$PWD" && node build-agent.cjs job.json',
+].join("; ");
+
+/** How long one control step rides out a sandbox provider outage. */
+const TRANSIENT_RETRY_MS = 180_000;
+
+/**
+ * The sandbox provider (or the control plane itself) being briefly
+ * unreachable, as opposed to a request that will keep failing.
+ */
+export function isTransientSandboxError(error: unknown): boolean {
+	if (error instanceof SandboxControlError) {
+		return error.code === "unavailable" || error.code === "capacity";
+	}
+	return error instanceof TypeError && error.message === "fetch failed";
+}
+
+/** Retries idempotent control steps through short provider outages. */
+async function retryTransient<T>(
+	step: () => Promise<T>,
+	signal?: AbortSignal,
+): Promise<T> {
+	const deadline = Date.now() + TRANSIENT_RETRY_MS;
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await step();
+		} catch (error) {
+			if (
+				!isTransientSandboxError(error) ||
+				signal?.aborted ||
+				Date.now() >= deadline
+			) {
+				throw error;
+			}
+			await sleep(Math.min(2000 * 2 ** attempt, 20_000), undefined, {
+				signal,
+			});
+		}
+	}
+}
 
 const active = new Map<
 	string,
@@ -189,22 +251,26 @@ export async function executeBuild(
 		}
 	};
 
+	// Runs after aborts too, so it never takes the deployment signal.
+	const control = (action: string) =>
+		retryTransient(() =>
+			requestSandbox(
+				scope.externalId,
+				action,
+				{ scope },
+				{ timeoutMs: 240_000 },
+			),
+		);
 	const cleanup = async () => {
 		await ownsBranch();
 		try {
-			await requestSandbox(
-				scope.externalId,
-				"stop",
-				{ scope },
-				{ timeoutMs: 240_000 },
-			);
-		} catch {
-			await requestSandbox(
-				scope.externalId,
-				"destroy",
-				{ scope },
-				{ timeoutMs: 240_000 },
-			);
+			await control("stop");
+		} catch (error) {
+			// Keep the branch cache unless the sandbox itself can't be stopped.
+			if (isTransientSandboxError(error)) {
+				throw error;
+			}
+			await control("destroy");
 		}
 	};
 	const launch: SandboxLaunchOptions = {
@@ -232,7 +298,14 @@ export async function executeBuild(
 	}, 15_000);
 	heartbeat.unref();
 	active.set(deploymentId, { abort, finished });
+	let built = false;
 	try {
+		const preparing = Date.now();
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.INFO,
+			"Preparing build environment...",
+		);
 		// Branch ownership is held by the caller. Stop any abandoned prior attempt
 		// before touching its workspace, even when the previous cleanup failed.
 		await cleanup();
@@ -240,41 +313,54 @@ export async function executeBuild(
 			deployment.clearCache ||
 			(await redisClient.get(cacheKey)) !== fingerprint
 		) {
-			await call("destroy");
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				deployment.clearCache
+					? "Clearing this branch's build cache; creating a fresh build environment..."
+					: "No build cache for this branch yet; creating a fresh build environment...",
+			);
+			await retryTransient(() => call("destroy"), signal);
 			await redisClient.del(cacheKey);
+		} else {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				"Resuming this branch's cached build environment...",
+			);
 		}
-		for (let attempt = 0; ; attempt++) {
-			try {
-				await call("launch", { launch }, 240_000);
-				break;
-			} catch (error) {
-				if (
-					!(error instanceof SandboxControlError) ||
-					error.code !== "capacity" ||
-					attempt >= 3
-				) {
-					throw error;
-				}
-				await sleep(2000 * 2 ** attempt, undefined, { signal });
-			}
-		}
+		await retryTransient(() => call("launch", { launch }, 240_000), signal);
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.INFO,
+			`Build environment started in ${Math.round((Date.now() - preparing) / 1000)}s`,
+		);
 		await redisClient.set(cacheKey, fingerprint);
-		await call("files/write", {
-			path: "build-agent.cjs",
-			content: await readFile(
-				new URL("../../agent/build-agent.cjs", import.meta.url),
-				"utf8",
-			),
-			launch,
-		});
-		await call("files/write", {
-			path: "job.json",
-			content: JSON.stringify(job),
-			launch,
-		});
+		const agent = await readFile(
+			new URL("../../agent/build-agent.cjs", import.meta.url),
+			"utf8",
+		);
+		await retryTransient(
+			() =>
+				call("files/write", {
+					path: "build-agent.cjs",
+					content: agent,
+					launch,
+				}),
+			signal,
+		);
+		await retryTransient(
+			() =>
+				call("files/write", {
+					path: "job.json",
+					content: JSON.stringify(job),
+					launch,
+				}),
+			signal,
+		);
 		job.gitToken = "";
 		const process = (await call("processes/start", {
-			command: "node build-agent.cjs job.json",
+			command: AGENT_COMMAND,
 			launch,
 		}).then((r) => r.json())) as SandboxProcessInfo;
 		const processId =
@@ -300,18 +386,23 @@ export async function executeBuild(
 			);
 		};
 		for (;;) {
-			const state = (await call("processes/peek", { processId }).then((r) =>
-				r.json(),
+			const state = (await retryTransient(
+				() => call("processes/peek", { processId }).then((r) => r.json()),
+				signal,
 			)) as { process: SandboxProcessInfo | null };
 			if (!state.process) {
 				throw new Error("Build runtime disappeared");
 			}
 			for (;;) {
-				const logs = (await call("processes/logs", {
-					processId,
-					offset,
-					maxBytes: 65536,
-				}).then((r) => r.json())) as { chunk: string; nextOffset: number };
+				const logs = (await retryTransient(
+					() =>
+						call("processes/logs", {
+							processId,
+							offset,
+							maxBytes: 65536,
+						}).then((r) => r.json()),
+					signal,
+				)) as { chunk: string; nextOffset: number };
 				const bytes = Buffer.from(logs.chunk, "base64");
 				if (bytes.length > 65536 || logs.nextOffset !== offset + bytes.length) {
 					throw new Error("Invalid build log offset");
@@ -348,10 +439,17 @@ export async function executeBuild(
 		await mkdir(base, { recursive: true });
 		const directory = await mkdtemp(join(base, "ploy-remote-"));
 		artifacts.set(deploymentId, directory);
-		const response = await call(
-			"files/download",
-			{ path: "result.pack", maxBytes: artifactTransferLimit(artifactLimits) },
-			timeoutMs,
+		const response = await retryTransient(
+			() =>
+				call(
+					"files/download",
+					{
+						path: "result.pack",
+						maxBytes: artifactTransferLimit(artifactLimits),
+					},
+					timeoutMs,
+				),
+			signal,
 		);
 		if (!response.body) {
 			throw new Error("Missing build artifact");
@@ -367,6 +465,7 @@ export async function executeBuild(
 		const ployConfig = result.ployConfig
 			? validatePloyConfig(result.ployConfig as PloyConfig)
 			: null;
+		built = true;
 		return {
 			...result,
 			success: true,
@@ -381,7 +480,17 @@ export async function executeBuild(
 		};
 	} finally {
 		try {
-			await cleanup();
+			await cleanup().catch((error: unknown) => {
+				// The artifact is already local; the next attempt on this branch (or
+				// abandoned-build reconciliation) stops the sandbox instead.
+				if (!built || !isTransientSandboxError(error)) {
+					throw error;
+				}
+				logger.warn("Could not stop build sandbox after a successful build", {
+					deploymentId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
 		} finally {
 			clearInterval(heartbeat);
 			active.delete(deploymentId);

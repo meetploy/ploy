@@ -35,6 +35,29 @@ function unauthorized(c: Context) {
 }
 
 /**
+ * A provider outage (gateway error or unreachable API) rather than a request
+ * that will keep failing. Callers may retry these.
+ */
+export function isProviderUnavailable(error: unknown): boolean {
+	let current: unknown = error;
+	for (let depth = 0; current instanceof Error && depth < 5; depth++) {
+		if ("code" in current && current.code === "unavailable") {
+			return true;
+		}
+		const status = (current as { response?: { status?: unknown } }).response
+			?.status;
+		if (status === 502 || status === 503 || status === 504) {
+			return true;
+		}
+		if (current instanceof TypeError && current.message === "fetch failed") {
+			return true;
+		}
+		current = current.cause;
+	}
+	return false;
+}
+
+/**
  * Log the failure with a request id and, in production, return only that id:
  * error text can carry paths, provider responses or command output.
  */
@@ -54,6 +77,20 @@ function serverError(action: string, error: unknown) {
 		error instanceof Error ? error.message : String(error),
 	);
 	const requestId = crypto.randomUUID();
+	if (isProviderUnavailable(error)) {
+		defaultLogger.warn(`Sandbox ${action} failed: provider unavailable`, {
+			error: message,
+			requestId,
+		});
+		return Response.json(
+			{
+				error: "Sandbox provider temporarily unavailable",
+				code: "unavailable",
+				requestId,
+			},
+			{ status: 503 },
+		);
+	}
 	defaultLogger.error(`Sandbox ${action} failed`, {
 		error: message,
 		requestId,

@@ -82,6 +82,7 @@ const worker :Workerd.Worker = (
   compatibilityDate = "2025-09-15",
   compatibilityFlags = [
     "experimental",
+    "enable_ctx_exports",
     "nodejs_compat",
     "nodejs_als",
     "enable_nodejs_http_modules",
