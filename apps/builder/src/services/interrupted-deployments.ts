@@ -11,6 +11,7 @@ import {
 	gt,
 	inArray,
 	like,
+	ne,
 	renewLock,
 	tables,
 } from "@meetploy/db";
@@ -62,7 +63,13 @@ export async function redeployInterrupted(
 		.select({ n: count() })
 		.from(tables.deployment)
 		.where(
-			and(sameBranch, gt(tables.deployment.createdAt, deployment.createdAt)),
+			and(
+				sameBranch,
+				// JS dates drop Postgres' microseconds, so the attempt itself would
+				// otherwise count as newer than its own truncated timestamp.
+				ne(tables.deployment.id, deployment.id),
+				gt(tables.deployment.createdAt, deployment.createdAt),
+			),
 		);
 	if ((newer?.n ?? 0) > 0) {
 		logger.info("Interrupted deployment superseded; not redeploying", {
