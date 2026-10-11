@@ -533,6 +533,14 @@ export async function executeBuild(
 			BuildLogLevel.INFO,
 			"Preparing build environment...",
 		);
+		if (machineOverride) {
+			const spec = BUILD_MACHINE_SPECS[machineOverride];
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Build machine: ${spec.label} (${String(spec.vcpu)} vCPU, ${String(spec.memoryGb)} GB RAM), set in organization settings`,
+			);
+		}
 		const cached =
 			!deployment.clearCache &&
 			(await redisClient.get(cacheKey)) === fingerprint;
