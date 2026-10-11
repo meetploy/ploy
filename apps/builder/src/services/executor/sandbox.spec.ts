@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { packArtifact } from "@/agent/artifact.js";
 import { DEPLOYMENT_TIMEOUT_MINUTES } from "@/services/deployment-timeout.js";
 import { runningDeployments } from "@/services/lock-manager.js";
 import { addLogEntry } from "@/utils/add-log-entry.js";
@@ -20,9 +21,9 @@ import {
 	disposeBuildArtifacts,
 	executeBuild,
 	isTransientSandboxError,
+	TransferStalledError,
 } from "./sandbox.js";
 
-import type * as Artifact from "@/agent/artifact.js";
 import type * as SandboxControl from "@meetploy/tools/sandbox-control";
 import type * as FileSystem from "node:fs/promises";
 
@@ -61,19 +62,11 @@ vi.mock("@meetploy/tools/sandbox-control", async (original) => ({
 }));
 vi.mock("node:fs/promises", async (original) => ({
 	...(await original<typeof FileSystem>()),
-	readFile: vi.fn((path: unknown) =>
-		Promise.resolve(
-			String(path).endsWith("result.json")
-				? JSON.stringify({ version: 1, outputDir: "output", ployConfig: null })
-				: "agent bundle",
-		),
-	),
-	stat: vi.fn(() => Promise.resolve({ size: 64 })),
+	readFile: vi.fn().mockResolvedValue("agent bundle"),
 }));
-vi.mock("@/agent/artifact.js", async (original) => ({
-	...(await original<typeof Artifact>()),
-	unpackArtifact: vi.fn(() => Promise.resolve()),
-}));
+const actualReadFile = (
+	await vi.importActual<typeof FileSystem>("node:fs/promises")
+).readFile;
 const build = () =>
 	executeBuild(
 		"repo",
@@ -249,6 +242,175 @@ test("classifies only provider outages as transient", () => {
 	expect(isTransientSandboxError(new Error("archive failed"))).toBe(false);
 });
 
+test("retries idempotent reads through a control-plane restart", () => {
+	const refused = new TypeError("fetch failed", {
+		cause: Object.assign(new Error("connect ECONNREFUSED"), {
+			code: "ECONNREFUSED",
+		}),
+	});
+	const reset = Object.assign(new Error("read ECONNRESET"), {
+		code: "ECONNRESET",
+	});
+	const timeout = new DOMException("timed out", "TimeoutError");
+	const serverError = new SandboxControlError(500, undefined, "failed");
+	for (const error of [refused, reset, new TypeError("terminated")]) {
+		expect(isTransientSandboxError(error)).toBe(true);
+	}
+	expect(isTransientSandboxError(new TransferStalledError(1000))).toBe(true);
+	expect(isTransientSandboxError(serverError)).toBe(false);
+	expect(isTransientSandboxError(timeout)).toBe(false);
+	expect(isTransientSandboxError(serverError, { idempotentRead: true })).toBe(
+		true,
+	);
+	expect(isTransientSandboxError(timeout, { idempotentRead: true })).toBe(true);
+	expect(
+		isTransientSandboxError(new SandboxControlError(400, undefined, "bad"), {
+			idempotentRead: true,
+		}),
+	).toBe(false);
+});
+
+const actions = () => request.mock.calls.map(([, action]) => action as string);
+
+describe("finished builds", () => {
+	let dir: string;
+	let pack: Buffer;
+	beforeEach(async () => {
+		dir = await mkdtemp(join(tmpdir(), "sandbox-artifact-"));
+		const checkout = join(dir, "checkout");
+		await mkdir(join(checkout, "output"), { recursive: true });
+		await writeFile(join(checkout, "output", "index.html"), "<h1>ok</h1>");
+		await writeFile(
+			join(checkout, "result.json"),
+			JSON.stringify({ version: 1, outputDir: "output", ployConfig: null }),
+		);
+		await packArtifact(
+			join(dir, "result.pack"),
+			{
+				"result.json": join(checkout, "result.json"),
+				output: join(checkout, "output"),
+			},
+			checkout,
+		);
+		pack = await actualReadFile(join(dir, "result.pack"));
+		vi.stubEnv("BUILD_DIR", join(dir, "builds"));
+		vi.mocked(readFile).mockImplementation(((path: string) =>
+			String(path).endsWith("result.json")
+				? actualReadFile(path, "utf8")
+				: Promise.resolve("agent bundle")) as typeof readFile);
+	});
+	afterEach(async () => {
+		await rm(dir, { recursive: true, force: true });
+	});
+
+	function sandbox(download: (attempt: number) => Response) {
+		const implementation = request.getMockImplementation()!;
+		let downloads = 0;
+		let peeks = 0;
+		request.mockImplementation((...args) => {
+			switch (args[1]) {
+				case "processes/peek": {
+					// The control plane restarts during the first status check.
+					if (++peeks === 1) {
+						return Promise.reject(
+							new SandboxControlError(500, undefined, "failed"),
+						);
+					}
+					return Promise.resolve(
+						Response.json({ process: { status: "completed", exitCode: 0 } }),
+					);
+				}
+				case "processes/logs":
+					return Promise.resolve(Response.json({ chunk: "", nextOffset: 0 }));
+				case "files/download":
+					return Promise.resolve(download(++downloads));
+				default:
+					return implementation(...args);
+			}
+		});
+		return () => downloads;
+	}
+
+	const body = (bytes: Uint8Array, end: "close" | "error" | "hang") =>
+		new Response(
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(bytes);
+					if (end === "close") {
+						controller.close();
+					} else if (end === "error") {
+						controller.error(new TypeError("terminated"));
+					}
+				},
+			}),
+		);
+
+	test("restarts a download cut off by a control-plane restart", async () => {
+		const downloads = sandbox((attempt) =>
+			attempt === 1
+				? body(pack.subarray(0, pack.length - 5), "error")
+				: body(pack, "close"),
+		);
+		const result = await build();
+		expect(result.success).toBe(true);
+		expect(
+			await actualReadFile(join(result.outputDir, "index.html"), "utf8"),
+		).toBe("<h1>ok</h1>");
+		expect(downloads()).toBe(2);
+		expect(request.mock.calls.at(-1)?.[1]).toBe("build/release");
+	}, 15_000);
+
+	test("abandons a stalled download instead of waiting for the deployment timeout", async () => {
+		vi.stubEnv("BUILD_ARTIFACT_STALL_MS", "100");
+		const downloads = sandbox((attempt) =>
+			attempt === 1 ? body(pack.subarray(0, 10), "hang") : body(pack, "close"),
+		);
+		const result = await build();
+		expect(result.success).toBe(true);
+		expect(downloads()).toBe(2);
+		expect(
+			vi.mocked(addLogEntry).mock.calls.map(([, , message]) => message),
+		).toContain(
+			"Build output transfer interrupted (Build output transfer stalled (no data for 0s)); retrying...",
+		);
+	}, 15_000);
+
+	test("keeps a successfully built sandbox running for the next push", async () => {
+		sandbox(() => body(pack, "close"));
+		await expect(build()).resolves.toMatchObject({ success: true });
+		await disposeBuildArtifacts("deployment");
+		expect(actions().at(-1)).toBe("build/release");
+		expect(actions().filter((action) => action === "stop")).toHaveLength(1);
+	}, 15_000);
+
+	test("stops a successful build's sandbox when reuse is disabled", async () => {
+		vi.stubEnv("BUILD_SANDBOX_IDLE_SECONDS", "0");
+		sandbox(() => body(pack, "close"));
+		await expect(build()).resolves.toMatchObject({ success: true });
+		await disposeBuildArtifacts("deployment");
+		expect(actions()).not.toContain("build/release");
+		expect(actions().at(-1)).toBe("stop");
+		expect(
+			request.mock.calls.find(([, action]) => action === "launch")?.[2],
+		).toMatchObject({ launch: { keepAlive: true } });
+	}, 15_000);
+
+	test("falls back to stopping when the sandbox can't be kept running", async () => {
+		sandbox(() => body(pack, "close"));
+		const implementation = request.getMockImplementation()!;
+		request.mockImplementation((...args) =>
+			args[1] === "build/release"
+				? Promise.reject(
+						new SandboxControlError(500, undefined, "release failed"),
+					)
+				: implementation(...args),
+		);
+		await expect(build()).resolves.toMatchObject({ success: true });
+		await disposeBuildArtifacts("deployment");
+		expect(actions().slice(-2)).toEqual(["build/release", "stop"]);
+	}, 15_000);
+});
+
 test("starts the agent right away and reports the environment start", async () => {
 	await expect(build()).rejects.toThrow();
 	const start = request.mock.calls.find(
@@ -347,27 +509,6 @@ test("uses trusted cache metadata and recreates branches with a changed profile"
 	).toHaveLength(1);
 });
 
-const actions = () => request.mock.calls.map(([, action]) => action as string);
-
-/** Lets the agent finish successfully and serves its (empty) artifact. */
-function succeedBuild() {
-	const implementation = request.getMockImplementation()!;
-	request.mockImplementation((...args) => {
-		if (args[1] === "processes/peek") {
-			return Promise.resolve(
-				Response.json({ process: { status: "completed", exitCode: 0 } }),
-			);
-		}
-		if (args[1] === "processes/logs") {
-			return Promise.resolve(Response.json({ chunk: "", nextOffset: 0 }));
-		}
-		if (args[1] === "files/download") {
-			return Promise.resolve(new Response("pack"));
-		}
-		return implementation(...args);
-	});
-}
-
 /** The branch profile hash as computed before build sandboxes were reused. */
 const legacyFingerprint = () =>
 	createHash("sha256")
@@ -423,44 +564,6 @@ test("records the launch time used to bound reuse", async () => {
 		"EX",
 		DEPLOYMENT_TIMEOUT_MINUTES * 60 + 600 + 3600,
 	]);
-});
-
-test("keeps a successfully built sandbox running for the next push", async () => {
-	vi.stubEnv("BUILD_DIR", await mkdtemp(join(tmpdir(), "sandbox-build-")));
-	succeedBuild();
-	await expect(build()).resolves.toMatchObject({ success: true });
-	await disposeBuildArtifacts("deployment");
-	expect(actions().at(-1)).toBe("build/release");
-	expect(actions().filter((action) => action === "stop")).toHaveLength(1);
-});
-
-test("stops a successful build's sandbox when reuse is disabled", async () => {
-	vi.stubEnv("BUILD_DIR", await mkdtemp(join(tmpdir(), "sandbox-build-")));
-	vi.stubEnv("BUILD_SANDBOX_IDLE_SECONDS", "0");
-	succeedBuild();
-	await expect(build()).resolves.toMatchObject({ success: true });
-	await disposeBuildArtifacts("deployment");
-	expect(actions()).not.toContain("build/release");
-	expect(actions().at(-1)).toBe("stop");
-	expect(
-		request.mock.calls.find(([, action]) => action === "launch")?.[2],
-	).toMatchObject({ launch: { keepAlive: true } });
-});
-
-test("falls back to stopping when the sandbox can't be kept running", async () => {
-	vi.stubEnv("BUILD_DIR", await mkdtemp(join(tmpdir(), "sandbox-build-")));
-	succeedBuild();
-	const implementation = request.getMockImplementation()!;
-	request.mockImplementation((...args) =>
-		args[1] === "build/release"
-			? Promise.reject(
-					new SandboxControlError(500, undefined, "release failed"),
-				)
-			: implementation(...args),
-	);
-	await expect(build()).resolves.toMatchObject({ success: true });
-	await disposeBuildArtifacts("deployment");
-	expect(actions().slice(-2)).toEqual(["build/release", "stop"]);
 });
 
 test("reuses the branch's running sandbox instead of stopping and resuming it", async () => {
