@@ -12,6 +12,7 @@ import {
 	db,
 	eq,
 	sql,
+	BuildMachineType,
 	CronExecutionStatus,
 	MessageStatus,
 	OrganizationPlan,
@@ -39,6 +40,10 @@ const organizationSchema = z.object({
 	plan: z.nativeEnum(OrganizationPlan),
 	credits: z.string(),
 	assignedNameservers: z.array(z.string()).nullable(),
+	buildMachineType: z.nativeEnum(BuildMachineType).nullable().openapi({
+		description:
+			"Build sandbox size for the organization's deployments. null uses the platform default.",
+	}),
 	userRole: z.nativeEnum(OrganizationRole),
 });
 
@@ -108,6 +113,7 @@ const createOrganizationSchema = z.object({
 
 const updateOrganizationSchema = z.object({
 	name: z.string().min(1).max(255).optional(),
+	buildMachineType: z.nativeEnum(BuildMachineType).nullable().optional(),
 });
 
 const getOrganizations = createRoute({
@@ -223,6 +229,7 @@ organization.openapi(getOrganization, async (c) => {
 			plan: userOrganization.organization.plan,
 			credits: userOrganization.organization.credits,
 			assignedNameservers: userOrganization.organization.assignedNameservers,
+			buildMachineType: userOrganization.organization.buildMachineType,
 			userRole: userOrganization.role,
 		},
 	});
@@ -558,7 +565,7 @@ organization.openapi(updateOrganization, async (c) => {
 	}
 
 	const { id } = c.req.param();
-	const { name } = c.req.valid("json");
+	const { name, buildMachineType } = c.req.valid("json");
 
 	const userOrganization = await db.query.userOrganization.findFirst({
 		where: {
@@ -592,9 +599,12 @@ organization.openapi(updateOrganization, async (c) => {
 		});
 	}
 
-	const updateData: any = {};
+	const updateData: Partial<typeof tables.organization.$inferInsert> = {};
 	if (name !== undefined) {
 		updateData.name = name;
+	}
+	if (buildMachineType !== undefined) {
+		updateData.buildMachineType = buildMachineType;
 	}
 
 	const [updatedOrganization] = await db

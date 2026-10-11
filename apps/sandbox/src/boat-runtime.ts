@@ -29,6 +29,7 @@ import {
 	streamCommand,
 	type CommandResponse,
 	type CreateSandboxRequestTypeEnum,
+	type ResumeRequestTypeEnum,
 	type Sandbox,
 } from "@boatdev/sdk";
 import { Agent, fetch as undiciFetch } from "undici";
@@ -496,16 +497,41 @@ export class BoatRuntime implements SandboxRuntime {
 				if (state === "archiving") {
 					await this.waitFor(prev, new Set(["archived"]));
 				}
-				await this.call("resume", () =>
-					this.api.resume({
-						sandboxId: prev,
-						resumeRequest: {
-							env: spec.env,
-							noEnv: true,
-							ttlSeconds,
+				const resume = (type?: string) =>
+					this.call("resume", () =>
+						this.api.resume({
+							sandboxId: prev,
+							resumeRequest: {
+								env: spec.env,
+								noEnv: true,
+								ttlSeconds,
+								// Resume restores onto a fresh machine, so a requested size
+								// change costs nothing extra.
+								type: type as ResumeRequestTypeEnum | undefined,
+							},
+						}),
+					);
+				try {
+					await resume(spec.machineType);
+				} catch (error) {
+					// Boat refuses to shrink a sandbox whose data won't fit the smaller
+					// disk; keep its current size rather than losing the filesystem.
+					if (
+						!spec.machineType ||
+						!(error instanceof Error) ||
+						!/type_too_small/.test(error.message)
+					) {
+						throw error;
+					}
+					this.logger.warn(
+						"Boat sandbox too large to shrink; keeping its size",
+						{
+							sandboxId: prev,
+							machineType: spec.machineType,
 						},
-					}),
-				);
+					);
+					await resume();
+				}
 				await this.waitFor(prev, RUNNING_STATES);
 				return prev;
 			}

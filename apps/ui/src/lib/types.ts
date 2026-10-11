@@ -1,4 +1,5 @@
 import type {
+	BuildMachineType,
 	Organization as DbOrganization,
 	OrganizationStatus,
 	OrganizationPlan,
@@ -24,7 +25,9 @@ type SerializeEnum<T> = T extends OrganizationStatus
 					? `${ProjectKind}`
 					: T extends RepositoryStatus
 						? `${RepositoryStatus}`
-						: T;
+						: T extends BuildMachineType
+							? `${BuildMachineType}`
+							: T;
 
 type Serialize<T> = T extends Date
 	? string

@@ -638,3 +638,72 @@ test("treats a lost build runtime or unreachable sandbox as a platform interrupt
 		),
 	).toBe(false);
 });
+
+/** Gives the fixture organization a build machine override. */
+async function sizeOrganization(buildMachineType: string | null) {
+	const deployment = await findDeployment();
+	findDeployment.mockResolvedValue({
+		...deployment,
+		project: {
+			...deployment.project,
+			organization: { id: "org", buildMachineType },
+		},
+	});
+}
+
+test("launches the platform default size explicitly without an override", async () => {
+	await expect(build()).rejects.toThrow("disappeared");
+	const launch = request.mock.calls.find(([, action]) => action === "launch");
+	expect(launch?.[2]).toMatchObject({
+		launch: {
+			machineType: "default",
+			resources: { memoryMb: 8192, cpus: 2, pids: 512 },
+		},
+	});
+});
+
+test("sizes the build sandbox from the organization and keeps its branch cache", async () => {
+	await sizeOrganization("xlarge");
+	cachedBranch(61 * 60_000);
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(actions()).not.toContain("destroy");
+	const launch = request.mock.calls.find(([, action]) => action === "launch");
+	expect(launch?.[2]).toMatchObject({
+		launch: {
+			machineType: "xlarge",
+			resources: { memoryMb: 32768, cpus: 16, pids: 512 },
+		},
+	});
+	const launched = cacheSet.mock.calls.find(([key]) =>
+		String(key).startsWith("build-launched:"),
+	);
+	expect(String(launched?.[1])).toMatch(/^\d+\|xlarge$/);
+});
+
+test("does not reuse a running sandbox launched at another size", async () => {
+	await sizeOrganization("large");
+	cachedBranch(5 * 60_000);
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(actions()).not.toContain("build/reuse");
+	expect(actions().slice(0, 2)).toEqual(["stop", "launch"]);
+});
+
+test("reuses a running sandbox launched at the same size", async () => {
+	await sizeOrganization("large");
+	cacheGet.mockImplementation((key: string) =>
+		Promise.resolve(
+			key.startsWith("build-launched:")
+				? `${String(Date.now() - 5 * 60_000)}|large`
+				: legacyFingerprint(),
+		),
+	);
+	const implementation = request.getMockImplementation()!;
+	request.mockImplementation((...args) =>
+		args[1] === "build/reuse"
+			? Promise.resolve(Response.json({ reused: true }))
+			: implementation(...args),
+	);
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(actions()).not.toContain("launch");
+	expect(actions()[0]).toBe("build/reuse");
+});
