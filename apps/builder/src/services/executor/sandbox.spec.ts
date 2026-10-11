@@ -19,6 +19,7 @@ import {
 	cancelBuild,
 	executeBuild,
 	isTransientSandboxError,
+	PROCESS_START_TIMEOUT_MS,
 	TransferStalledError,
 } from "./sandbox.js";
 
@@ -143,6 +144,38 @@ test("fails a vanished process and archives the attempt without relaunching", as
 		request.mock.calls.filter(([, action]) => action === "stop"),
 	).toHaveLength(2);
 	expect(localBuild).not.toHaveBeenCalled();
+});
+// Regression: starting the agent takes the sandbox service several sequential
+// provider round trips, each with its own 30s deadline. A 30s budget for the
+// whole start aborted fresh builds ("The operation was aborted due to
+// timeout") while the agent still started in the sandbox.
+test("gives the agent start a budget covering the sandbox's start sequence", async () => {
+	await expect(build()).rejects.toThrow("disappeared");
+	const starts = request.mock.calls.filter(
+		([, action]) => action === "processes/start",
+	);
+	expect(starts).toHaveLength(1);
+	expect(starts[0]?.[3]).toMatchObject({
+		timeoutMs: PROCESS_START_TIMEOUT_MS,
+	});
+	expect(PROCESS_START_TIMEOUT_MS).toBeGreaterThanOrEqual(4 * 30_000);
+});
+test("never retries starting the agent after it timed out", async () => {
+	const implementation = request.getMockImplementation()!;
+	request.mockImplementation((...args) =>
+		args[1] === "processes/start"
+			? Promise.reject(
+					new DOMException(
+						"The operation was aborted due to timeout",
+						"TimeoutError",
+					),
+				)
+			: implementation(...args),
+	);
+	await expect(build()).rejects.toThrow("aborted due to timeout");
+	expect(
+		request.mock.calls.filter(([, action]) => action === "processes/start"),
+	).toHaveLength(1);
 });
 test("destroys an attempt when archival fails", async () => {
 	const implementation = request.getMockImplementation()!;
