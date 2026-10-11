@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 /**
  * Project subcommand for API
  */
@@ -45,6 +46,9 @@ export interface ProjectDeployOptions {
 
 export interface ProjectCreateOptions {
 	org: string;
+	source?: "github" | "ploy";
+	repositoryId?: string;
+	defaultBranch?: string;
 	name?: string;
 	description?: string;
 	visibility?: "public" | "private";
@@ -63,9 +67,24 @@ export function createProjectCommand(): Command {
 		.description("Manage projects via the Ploy API");
 
 	project
-		.command("create <repository>")
-		.description("Create a project from a GitHub repository (owner/name)")
+		.command("create [repository]")
+		.description(
+			"Create a project from a GitHub repository (owner/name) or a Ploy Git repository",
+		)
 		.requiredOption("--org <id>", "Organization ID")
+		.addOption(
+			new Option("--source <source>", "Where the code lives")
+				.choices(["github", "ploy"])
+				.default("github"),
+		)
+		.option(
+			"--repository-id <id>",
+			"Existing Ploy Git repository ID (with --source ploy)",
+		)
+		.option(
+			"--default-branch <branch>",
+			"Production branch of a new Ploy Git repository",
+		)
 		.option("--name <name>", "Project name (default: repository name)")
 		.option("--description <text>", "Project description")
 		.addOption(
@@ -92,11 +111,25 @@ export function createProjectCommand(): Command {
 				"  ploy api project create owner/repo --org org123",
 				"  ploy api project create owner/repo --org org123 --kind static",
 				"  ploy api project create owner/repo --org org123 --name web --json",
+				"  ploy api project create my-app --source ploy --org org123",
+				"  ploy api project create --source ploy --repository-id repo123 --org org123",
 			].join("\n"),
 		)
-		.action(async (repository: string, options: ProjectCreateOptions) => {
-			await createProject(repository, options);
-		});
+		.action(
+			async (repository: string | undefined, options: ProjectCreateOptions) => {
+				if (options.source === "ploy") {
+					await createPloyProject(repository, options);
+					return;
+				}
+				if (!repository) {
+					console.error(
+						"Error: Pass the GitHub repository as owner/name, or use --source ploy.",
+					);
+					process.exit(1);
+				}
+				await createProject(repository, options);
+			},
+		);
 
 	project
 		.command("list")
@@ -277,6 +310,88 @@ export async function createProject(
 			throw error;
 		}
 		process.exit(1);
+	}
+}
+
+export async function createPloyProject(
+	repositoryName: string | undefined,
+	options: ProjectCreateOptions,
+): Promise<void> {
+	try {
+		const name = options.name ?? repositoryName;
+		if (!options.repositoryId && !repositoryName) {
+			throw new ApiClientError(
+				"Pass a name for the new Ploy Git repository, or --repository-id for an existing one.",
+				400,
+			);
+		}
+		const client = await getApiClient();
+		const { data, error, response } = (await client.POST("/projects", {
+			body: {
+				name: name ?? "app",
+				organizationId: options.org,
+				source: "ploy",
+				kind: options.kind,
+				visibility: options.visibility ?? "private",
+				...(options.description ? { description: options.description } : {}),
+				...(options.ployConfig ? { ployConfigPath: options.ployConfig } : {}),
+				...(options.repositoryId
+					? { repositoryId: options.repositoryId }
+					: {
+							newRepository: {
+								name: repositoryName ?? "",
+								...(options.defaultBranch
+									? { defaultBranch: options.defaultBranch }
+									: {}),
+							},
+						}),
+			},
+		})) as {
+			data?: CreateProjectResponse;
+			error?: { message?: string };
+			response: Response;
+		};
+
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message ?? "Failed to create project",
+				response.status,
+			);
+		}
+
+		if (options.json) {
+			console.log(
+				JSON.stringify(
+					{ project: data.project, repository: data.repository },
+					null,
+					2,
+				),
+			);
+			return;
+		}
+
+		const branch = data.repository?.defaultBranch ?? "main";
+		console.log("");
+		console.log("Project created");
+		console.log("");
+		console.log(`  Project ID:   ${data.project.id}`);
+		console.log(`  Name:         ${data.project.name}`);
+		console.log(`  Repository:   ${data.repository?.name ?? "-"} (Ploy Git)`);
+		console.log(`  Branch:       ${branch}`);
+		console.log("");
+		console.log("Next steps:");
+		console.log(`  ploy git remote --project ${data.project.id} --add`);
+		console.log(`  git push -u ploy ${branch}`);
+		console.log("");
+		console.log("Or push without configuring a remote:");
+		console.log(`  ploy push --project ${data.project.id}`);
+		console.log("");
+	} catch (error) {
+		if (error instanceof ApiClientError) {
+			console.error(`Error: ${error.message}`);
+			process.exit(1);
+		}
+		throw error;
 	}
 }
 

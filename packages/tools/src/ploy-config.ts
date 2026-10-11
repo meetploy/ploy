@@ -158,6 +158,9 @@ export interface PloyConfig {
 	extends?: string;
 	kind?: PloyConfigKind;
 	name?: string;
+	// Ploy project ID that `ploy push` and `ploy git remote` target when no
+	// --project flag is given.
+	project?: string;
 	build?: string;
 	out?: string;
 	main?: string;
@@ -690,6 +693,15 @@ export function validatePloyConfig(
 				`Invalid kind '${config.kind}' in ${configFile}. Must be one of: ${allowedKinds.join(", ")}`,
 			);
 		}
+	}
+
+	if (
+		config.project !== undefined &&
+		(typeof config.project !== "string" || config.project.trim() === "")
+	) {
+		throw new Error(
+			`Invalid 'project' in ${configFile}. It must be a non-empty project ID.`,
+		);
 	}
 
 	// Validate that build command is provided for static kind

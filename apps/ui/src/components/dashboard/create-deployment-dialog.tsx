@@ -7,6 +7,7 @@ import { toast } from "@/components/ui/use-toast";
 import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
+import { isPloyRepository } from "@meetploy/shared";
 import {
 	Button,
 	Dialog,
@@ -94,6 +95,7 @@ export function CreateDeploymentDialog({
 	);
 
 	const defaultBranch = repositoryData?.repository?.defaultBranch;
+	const isPloy = isPloyRepository(repositoryData?.repository);
 
 	// Until the user types, the default branch is pre-selected so deploying it
 	// takes a single click.
@@ -196,7 +198,11 @@ export function CreateDeploymentDialog({
 						)}
 						<Input
 							id="ref"
-							placeholder="main, v1.0.0, abc1234, or GitHub URL"
+							placeholder={
+								isPloy
+									? "main, v1.0.0, or abc1234"
+									: "main, v1.0.0, abc1234, or GitHub URL"
+							}
 							value={ref}
 							onChange={(e) => {
 								setEditedRef(e.target.value);
@@ -246,10 +252,12 @@ export function CreateDeploymentDialog({
 								<code className="bg-background px-1 rounded">abc1234</code> or
 								full 40-char SHA
 							</li>
-							<li className="flex items-center gap-2">
-								<Link className="h-3 w-3" />
-								GitHub URL: paste any commit/branch/tag URL
-							</li>
+							{!isPloy && (
+								<li className="flex items-center gap-2">
+									<Link className="h-3 w-3" />
+									GitHub URL: paste any commit/branch/tag URL
+								</li>
+							)}
 						</ul>
 					</div>
 

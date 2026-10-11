@@ -4,6 +4,7 @@ import { Octokit } from "@octokit/rest";
 import { getSWRCache } from "@meetploy/cache";
 import { db, eq, RepositoryStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isPloyRepository } from "@meetploy/shared";
 
 type Repository = typeof tables.repository.$inferSelect;
 type GitHubInstallation = typeof tables.githubInstallation.$inferSelect;
@@ -124,6 +125,9 @@ async function findRepositoryInstallation(
 export async function reconcileGitHubInstallation(
 	repository: Repository,
 ): Promise<GitHubInstallation | null> {
+	if (isPloyRepository(repository)) {
+		return null;
+	}
 	const [owner, repo] = repository.fullName.split("/");
 	if (!owner || !repo) {
 		return null;

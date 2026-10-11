@@ -1702,6 +1702,9 @@ importers:
       '@meetploy/emulator':
         specifier: workspace:*
         version: link:../emulator
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@meetploy/tools':
         specifier: workspace:*
         version: link:../tools

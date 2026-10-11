@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { ProjectKindRadio } from "@/components/repository/project-kind-radio";
 import {
 	RepositorySelector,
 	type TemplateType,
@@ -12,9 +13,6 @@ import {
 	AccordionContent,
 	AccordionItem,
 	AccordionTrigger,
-	Label,
-	RadioGroup,
-	RadioGroupItem,
 	Separator,
 } from "@meetploy/storybook";
 
@@ -79,39 +77,10 @@ export function RepositoryProjectCreator({
 				<AccordionItem value="advanced">
 					<AccordionTrigger>Advanced Options</AccordionTrigger>
 					<AccordionContent>
-						<div className="space-y-3">
-							<Label>Project Type</Label>
-							<RadioGroup
-								value={deploymentKind}
-								onValueChange={(value) => {
-									setDeploymentKind(value as "static" | "dynamic");
-								}}
-								className="flex flex-col space-y-2"
-							>
-								<div className="flex items-start space-x-3 space-y-0">
-									<RadioGroupItem value="dynamic" id="dynamic" />
-									<div className="space-y-1 leading-none">
-										<Label htmlFor="dynamic" className="cursor-pointer">
-											Dynamic Application
-										</Label>
-										<p className="text-sm text-muted-foreground">
-											Deploy Next.js applications with full SSR support
-										</p>
-									</div>
-								</div>
-								<div className="flex items-start space-x-3 space-y-0">
-									<RadioGroupItem value="static" id="static" />
-									<div className="space-y-1 leading-none">
-										<Label htmlFor="static" className="cursor-pointer">
-											Static
-										</Label>
-										<p className="text-sm text-muted-foreground">
-											Build static docs from .mdx files in your repository
-										</p>
-									</div>
-								</div>
-							</RadioGroup>
-						</div>
+						<ProjectKindRadio
+							value={deploymentKind}
+							onChange={setDeploymentKind}
+						/>
 					</AccordionContent>
 				</AccordionItem>
 			</Accordion>

@@ -20,7 +20,11 @@ import { GitHubReconnectActions } from "@/components/github/github-reconnect";
 import { useAppConfig } from "@/lib/config";
 import { isDeploymentInProgress } from "@/lib/status-utils";
 
-import { isGitHubAuthError } from "@meetploy/shared";
+import {
+	getPullRequestUrl,
+	isGitHubAuthError,
+	isPloyRepository,
+} from "@meetploy/shared";
 import {
 	Button,
 	Duration,
@@ -152,6 +156,9 @@ export function DeploymentCard({
 	onCancel,
 }: DeploymentCardProps) {
 	const config = useAppConfig();
+	const pullRequestUrl = deployment.prNumber
+		? getPullRequestUrl(deployment.repository, deployment.prNumber)
+		: null;
 	const protocol =
 		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
 
@@ -242,9 +249,9 @@ export function DeploymentCard({
 							</span>
 						</div>
 
-						{deployment.prNumber && deployment.repository && (
+						{deployment.prNumber && pullRequestUrl && (
 							<a
-								href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
+								href={pullRequestUrl}
 								target="_blank"
 								rel="noopener noreferrer"
 								className="inline-flex"
@@ -278,9 +285,10 @@ export function DeploymentCard({
 							<pre className="whitespace-pre-wrap overflow-auto max-h-32">
 								{deployment.errorMessage}
 							</pre>
-							{isGitHubAuthError(deployment.errorMessage) && (
-								<GitHubReconnectActions className="mt-3 font-sans" />
-							)}
+							{isGitHubAuthError(deployment.errorMessage) &&
+								!isPloyRepository(deployment.repository) && (
+									<GitHubReconnectActions className="mt-3 font-sans" />
+								)}
 						</div>
 					)}
 				</div>

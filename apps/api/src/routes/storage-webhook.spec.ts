@@ -163,7 +163,7 @@ describe("storage webhook", () => {
 
 		const unknown = await deliver({
 			...pushPayload("refs/heads/main", "d".repeat(40)),
-			repository: { id: "nobody/nothing" },
+			repository: { id: `nobody-${key}/nothing` },
 		});
 		await expect(unknown.json()).resolves.toEqual({ status: "ignored" });
 	});

@@ -21,10 +21,16 @@ import { useState } from "react";
 
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
 import { GitHubConnectionAlerts } from "@/components/github/github-connection-alerts";
+import { PushToDeployEmptyState } from "@/components/repository/push-to-deploy-empty-state";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay, isDeploymentInProgress } from "@/lib/status-utils";
 
+import {
+	getCommitUrl,
+	getRepositoryWebUrl,
+	isPloyRepository,
+} from "@meetploy/shared";
 import {
 	Alert,
 	AlertDescription,
@@ -101,6 +107,8 @@ export function DashboardContent({
 	);
 
 	const repository = repositoryData?.repository ?? initialRepository;
+	const isPloyRepo = isPloyRepository(repository);
+	const repositoryWebUrl = getRepositoryWebUrl(repository);
 
 	const { data: deploymentsData, refetch: refetchDeployments } = api.useQuery(
 		"get",
@@ -190,12 +198,12 @@ export function DashboardContent({
 					},
 				]
 			: []),
-		...(repository?.url
+		...(repositoryWebUrl
 			? [
 					{
 						icon: Github,
 						label: "View Repository",
-						href: repository.url,
+						href: repositoryWebUrl,
 						external: true,
 					},
 				]
@@ -267,7 +275,7 @@ export function DashboardContent({
 						<AlertTriangle className="h-4 w-4" />
 						<AlertTitle>No Repository Connected</AlertTitle>
 						<AlertDescription>
-							This project is not connected to a GitHub repository. Connect a
+							This project is not connected to a repository. Connect a
 							repository to enable syncing.
 						</AlertDescription>
 					</Alert>
@@ -276,6 +284,7 @@ export function DashboardContent({
 				<GitHubConnectionAlerts
 					repositoryId={repositoryId}
 					repositoryStatus={repository?.status}
+					repositoryProvider={repository?.provider}
 					initialHasInstallation={initialHasInstallation}
 				/>
 			</div>
@@ -373,9 +382,12 @@ export function DashboardContent({
 
 								<div className="flex items-center gap-2 text-sm">
 									<GitCommit className="w-4 h-4 text-muted-foreground" />
-									{repository?.url ? (
+									{getCommitUrl(repository, currentDeployment.commitSha) ? (
 										<a
-											href={`${repository.url}/commit/${currentDeployment.commitSha}`}
+											href={
+												getCommitUrl(repository, currentDeployment.commitSha) ??
+												undefined
+											}
 											target="_blank"
 											rel="noopener noreferrer"
 											className="text-teal-500 font-mono hover:underline"
@@ -554,7 +566,13 @@ export function DashboardContent({
 						</div>
 					</CardHeader>
 					<CardContent>
-						{deployments.length === 0 ? (
+						{deployments.length === 0 && isPloyRepo && repository ? (
+							<PushToDeployEmptyState
+								repositoryId={repository.id}
+								defaultBranch={repository.defaultBranch}
+								projectId={projectId}
+							/>
+						) : deployments.length === 0 ? (
 							<div className="flex items-center justify-center h-32 text-muted-foreground">
 								No deployments yet
 							</div>

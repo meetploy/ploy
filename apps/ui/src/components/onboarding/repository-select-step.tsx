@@ -6,9 +6,9 @@ import { useState } from "react";
 
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
 import { toast } from "@/components/ui/use-toast";
+import { useEnsureOrganization } from "@/hooks/useEnsureOrganization";
 import { useAnalytics } from "@/lib/analytics";
 import { useAppConfig } from "@/lib/config";
-import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -54,14 +54,9 @@ export function RepositorySelectStep() {
 	const { capture } = useAnalytics();
 	const api = useApi();
 	const config = useAppConfig();
-	const { selectedOrganization } = useDashboardContext();
+	const { ensureOrganization } = useEnsureOrganization();
 	const router = useRouter();
 
-	const { data: organizationsData } = api.useQuery("get", "/orgs", {});
-	const fallbackOrganization = organizationsData?.organizations?.[0] ?? null;
-	const currentOrganization = selectedOrganization ?? fallbackOrganization;
-
-	const createOrgMutation = api.useMutation("post", "/orgs");
 	const createProjectMutation = api.useMutation("post", "/projects");
 	const completeOnboardingMutation = api.useMutation(
 		"post",
@@ -90,31 +85,9 @@ export function RepositorySelectStep() {
 		repo: Repository,
 		kind: "static" | "dynamic",
 	) => {
-		let organizationToUse = currentOrganization;
-
-		// If no organization exists, create a default one
+		const organizationToUse = await ensureOrganization();
 		if (!organizationToUse) {
-			try {
-				const orgResult = await createOrgMutation.mutateAsync({
-					body: {
-						name: "Default Organization",
-					},
-				});
-				organizationToUse = orgResult.organization;
-
-				toast({
-					title: "Organization created",
-					description: "A default organization has been created for you.",
-				});
-			} catch (error) {
-				toast({
-					title: "Failed to create organization",
-					description:
-						error instanceof Error ? error.message : "Unknown error occurred",
-					variant: "destructive",
-				});
-				return;
-			}
+			return;
 		}
 
 		try {

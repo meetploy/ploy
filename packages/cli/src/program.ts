@@ -4,6 +4,8 @@ import { createApiCommand } from "./commands/api/index.js";
 import { createAuthCommand } from "./commands/auth/index.js";
 import { createBuildCommand } from "./commands/build.js";
 import { createDevCommand } from "./commands/dev.js";
+import { createGitCommand } from "./commands/git.js";
+import { createPushCommand } from "./commands/push.js";
 import { createTypesCommand } from "./commands/types.js";
 import { createViteCommand } from "./commands/vite.js";
 
@@ -31,6 +33,8 @@ export function createProgram(): Command {
 			.addCommand(createAuthCommand())
 			.addCommand(createBuildCommand())
 			.addCommand(createDevCommand())
+			.addCommand(createGitCommand())
+			.addCommand(createPushCommand())
 			.addCommand(createViteCommand())
 			.addCommand(createTypesCommand())
 	);

@@ -166,6 +166,10 @@ const PROJECT_SETTINGS = [
 		label: "Preferences",
 	},
 	{
+		href: "settings/source",
+		label: "Source",
+	},
+	{
 		href: "settings/domains",
 		label: "Custom Domains",
 	},
@@ -468,6 +472,7 @@ function ProjectSettingsSection({
 	const { buildUrl } = useDashboardNavigation();
 	const settingsActive =
 		isActive("settings/preferences") ||
+		isActive("settings/source") ||
 		isActive("settings/domains") ||
 		isActive("settings/variables");
 
