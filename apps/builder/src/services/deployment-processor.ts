@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
+import { describeGitHubTokenFailure } from "@/utils/github-oauth-config.js";
 import { deriveNextServerActionsEncryptionKey } from "@/utils/next-encryption-key.js";
 
 import { renewLock } from "@meetploy/db";
@@ -1673,7 +1674,7 @@ async function countRepositoryFiles(
 			addLogEntry(
 				deploymentId,
 				BuildLogLevel.ERROR,
-				"No GitHub token found. Please reconnect your GitHub account.",
+				describeGitHubTokenFailure(),
 			);
 			return 0;
 		}
@@ -1960,7 +1961,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			addLogEntry(
 				deploymentId,
 				BuildLogLevel.ERROR,
-				"No GitHub token found. Please reconnect your GitHub account to continue deployments.",
+				describeGitHubTokenFailure(),
 			);
 
 			// Mark deployment as failed
