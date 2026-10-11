@@ -1,5 +1,3 @@
-import { Octokit } from "@octokit/rest";
-
 import {
 	and,
 	count,
@@ -11,7 +9,6 @@ import {
 	tables,
 	ProjectStatus,
 	DeploymentStatus,
-	getGitHubToken,
 	type BuildLogLevel,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -20,6 +17,7 @@ import {
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
 } from "@meetploy/shared";
+import { getSourceProvider, SourceAuthError } from "@meetploy/source";
 
 import type {
 	ListProjectsInput,
@@ -85,6 +83,7 @@ export function createMcpTools(context: McpToolContext) {
 						id: true,
 						name: true,
 						fullName: true,
+						provider: true,
 					},
 				},
 			},
@@ -105,6 +104,7 @@ export function createMcpTools(context: McpToolContext) {
 							id: p.repository.id,
 							name: p.repository.name,
 							fullName: p.repository.fullName,
+							provider: p.repository.provider,
 						}
 					: null,
 				createdAt: p.createdAt.toISOString(),
@@ -623,199 +623,17 @@ export function createMcpTools(context: McpToolContext) {
 			throw new Error("Project has no connected repository");
 		}
 
-		// Get GitHub token for the user
-		const token = await getGitHubToken(userId);
-		if (!token) {
-			throw new Error("GitHub account not connected");
+		let resolvedRef;
+		try {
+			resolvedRef = await getSourceProvider(project.repository, {
+				userId,
+			}).resolveRef(input.ref);
+		} catch (error) {
+			if (error instanceof SourceAuthError) {
+				throw new Error("GitHub account not connected");
+			}
+			throw error;
 		}
-
-		const octokit = new Octokit({ auth: token });
-		const [owner, repo] = project.repository.fullName.split("/");
-
-		// Resolve ref to commit
-		interface ResolvedRef {
-			sha: string;
-			branch: string;
-			message: string | null;
-			refType: "sha" | "branch" | "tag" | "url";
-		}
-
-		async function resolveRefToCommit(ref: string): Promise<ResolvedRef> {
-			// Check if GitHub URL - extract ref from URL
-			const urlPatterns = [
-				/github\.com\/[^/]+\/[^/]+\/commit\/([a-f0-9]+)/i,
-				/github\.com\/[^/]+\/[^/]+\/tree\/(.+?)(?:\/|$)/i,
-				/github\.com\/[^/]+\/[^/]+\/releases\/tag\/(.+?)(?:\/|$)/i,
-			];
-
-			for (let i = 0; i < urlPatterns.length; i++) {
-				const match = ref.match(urlPatterns[i]);
-				if (match) {
-					const extractedRef = match[1];
-					if (i === 0) {
-						const result = await resolveRefToCommit(extractedRef);
-						return { ...result, refType: "url" };
-					} else if (i === 1) {
-						try {
-							const { data: branchData } = await octokit.rest.repos.getBranch({
-								owner,
-								repo,
-								branch: extractedRef,
-							});
-							return {
-								sha: branchData.commit.sha,
-								branch: extractedRef,
-								message: branchData.commit.commit.message,
-								refType: "url",
-							};
-						} catch {
-							const { data: tagRef } = await octokit.rest.git.getRef({
-								owner,
-								repo,
-								ref: `tags/${extractedRef}`,
-							});
-							const sha =
-								tagRef.object.type === "tag"
-									? (
-											await octokit.rest.git.getTag({
-												owner,
-												repo,
-												tag_sha: tagRef.object.sha,
-											})
-										).data.object.sha
-									: tagRef.object.sha;
-							const { data: commit } = await octokit.rest.repos.getCommit({
-								owner,
-								repo,
-								ref: sha,
-							});
-							return {
-								sha,
-								branch: extractedRef,
-								message: commit.commit.message,
-								refType: "url",
-							};
-						}
-					} else {
-						const { data: tagRef } = await octokit.rest.git.getRef({
-							owner,
-							repo,
-							ref: `tags/${extractedRef}`,
-						});
-						const sha =
-							tagRef.object.type === "tag"
-								? (
-										await octokit.rest.git.getTag({
-											owner,
-											repo,
-											tag_sha: tagRef.object.sha,
-										})
-									).data.object.sha
-								: tagRef.object.sha;
-						const { data: commit } = await octokit.rest.repos.getCommit({
-							owner,
-							repo,
-							ref: sha,
-						});
-						return {
-							sha,
-							branch: extractedRef,
-							message: commit.commit.message,
-							refType: "url",
-						};
-					}
-				}
-			}
-
-			// Check if full SHA (40 hex chars)
-			if (/^[a-f0-9]{40}$/i.test(ref)) {
-				const { data: commit } = await octokit.rest.repos.getCommit({
-					owner,
-					repo,
-					ref,
-				});
-				return {
-					sha: ref,
-					branch: "manual",
-					message: commit.commit.message,
-					refType: "sha",
-				};
-			}
-
-			// Check if short SHA (7-12 hex chars)
-			if (/^[a-f0-9]{7,12}$/i.test(ref)) {
-				try {
-					const { data: commit } = await octokit.rest.repos.getCommit({
-						owner,
-						repo,
-						ref,
-					});
-					return {
-						sha: commit.sha,
-						branch: "manual",
-						message: commit.commit.message,
-						refType: "sha",
-					};
-				} catch {
-					// Not a valid SHA, continue to branch/tag resolution
-				}
-			}
-
-			// Try as branch first
-			try {
-				const { data: branchData } = await octokit.rest.repos.getBranch({
-					owner,
-					repo,
-					branch: ref,
-				});
-				return {
-					sha: branchData.commit.sha,
-					branch: ref,
-					message: branchData.commit.commit.message,
-					refType: "branch",
-				};
-			} catch {
-				// Not a branch, try as tag
-			}
-
-			// Try as tag
-			try {
-				const { data: tagRef } = await octokit.rest.git.getRef({
-					owner,
-					repo,
-					ref: `tags/${ref}`,
-				});
-				const sha =
-					tagRef.object.type === "tag"
-						? (
-								await octokit.rest.git.getTag({
-									owner,
-									repo,
-									tag_sha: tagRef.object.sha,
-								})
-							).data.object.sha
-						: tagRef.object.sha;
-				const { data: commit } = await octokit.rest.repos.getCommit({
-					owner,
-					repo,
-					ref: sha,
-				});
-				return {
-					sha,
-					branch: ref,
-					message: commit.commit.message,
-					refType: "tag",
-				};
-			} catch {
-				// Not a tag either
-			}
-
-			throw new Error(
-				`Could not resolve ref "${ref}". Make sure it's a valid commit SHA, branch name, tag name, or GitHub URL.`,
-			);
-		}
-
-		const resolvedRef = await resolveRefToCommit(input.ref);
 
 		// Check if a deployment already exists for this project + commit + branch
 		const existingDeployment = await database.query.deployment.findFirst({

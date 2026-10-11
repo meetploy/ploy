@@ -1,6 +1,11 @@
 import { HTTPException } from "hono/http-exception";
 
-import { db, OrganizationStatus, ProjectStatus } from "@meetploy/db";
+import {
+	db,
+	OrganizationRole,
+	OrganizationStatus,
+	ProjectStatus,
+} from "@meetploy/db";
 import { canManageOrganization } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
@@ -31,6 +36,38 @@ export async function assertOrganizationManager(
 
 	if (!canManageOrganization(membership.role)) {
 		throw new HTTPException(403, { message: MANAGER_REQUIRED_MESSAGE });
+	}
+
+	return membership;
+}
+
+/**
+ * Any member who can change code (everyone except viewers): creating Ploy Git
+ * repositories and minting push credentials.
+ */
+export async function assertOrganizationMember(
+	userId: string,
+	organizationId: string,
+) {
+	const membership = await db.query.userOrganization.findFirst({
+		where: {
+			userId: { eq: userId },
+			organizationId: { eq: organizationId },
+		},
+		with: { organization: true },
+	});
+
+	if (
+		!membership?.organization ||
+		membership.organization.status === OrganizationStatus.DELETED
+	) {
+		throw new HTTPException(404, { message: "Organization not found" });
+	}
+
+	if (membership.role === OrganizationRole.VIEWER) {
+		throw new HTTPException(403, {
+			message: "Viewers cannot change this organization's repositories",
+		});
 	}
 
 	return membership;

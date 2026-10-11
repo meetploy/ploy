@@ -1,13 +1,30 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import { db } from "@meetploy/db";
+import { execStream } from "@/utils/exec-stream.js";
+
+import { db, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { GITHUB_AUTH_ERROR_MESSAGE } from "@meetploy/shared";
 
 import { buildCheckout, type BuildResult } from "./build.js";
-import { resolveCloneToken } from "./clone-credentials.js";
+import { resolveCloneCredentials } from "./clone-credentials.js";
 import { cloneOrUpdateRepository } from "./git-operations.js";
+
+async function recordFilesProcessed(
+	projectDir: string,
+	deploymentId: string,
+): Promise<void> {
+	const result = await execStream(["git", "ls-files"], { cwd: projectDir });
+	if (result.exitCode !== 0) {
+		return;
+	}
+	const filesProcessed = result.stdout.split("\n").filter(Boolean).length;
+	await db
+		.update(tables.deployment)
+		.set({ filesProcessed })
+		.where(eq(tables.deployment.id, deploymentId));
+}
 
 export async function buildProject(
 	repositoryId: string,
@@ -76,8 +93,8 @@ export async function buildProject(
 			throw new Error(`Repository not found: ${repositoryId}`);
 		}
 
-		const token = await resolveCloneToken(repository);
-		if (!token) {
+		const credentials = await resolveCloneCredentials(repository);
+		if (!credentials) {
 			throw new Error(GITHUB_AUTH_ERROR_MESSAGE);
 		}
 
@@ -103,13 +120,17 @@ export async function buildProject(
 		}
 
 		await cloneOrUpdateRepository(
-			repository.cloneUrl,
-			token,
+			credentials.cloneUrl,
+			credentials.auth,
 			projectDir,
 			branch,
 			finalCommitSha,
 			deploymentId,
 		);
+
+		if (deploymentId) {
+			await recordFilesProcessed(projectDir, deploymentId);
+		}
 
 		return await buildCheckout({
 			projectDir,

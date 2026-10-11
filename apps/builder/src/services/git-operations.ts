@@ -7,6 +7,17 @@ import { execStream } from "@/utils/exec-stream.js";
 import { logger } from "@meetploy/logger";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
+/** A bare token (GitHub style, `x-access-token` user) or explicit credentials. */
+export type GitAuth = string | { username: string; token: string };
+
+export function gitBasicCredentials(auth: GitAuth): string {
+	const credentials =
+		typeof auth === "string"
+			? `x-access-token:${auth}`
+			: `${auth.username}:${auth.token}`;
+	return Buffer.from(credentials).toString("base64");
+}
+
 /**
  * Git config passed through the environment so the token authenticates this one
  * command without being written to .git/config, where later build steps (or a
@@ -14,9 +25,9 @@ import { BuildLogLevel } from "@meetploy/shared/build-enums";
  */
 export function gitAuthEnv(
 	cloneUrl: string,
-	token: string,
+	token: GitAuth,
 ): Record<string, string> {
-	const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+	const basic = gitBasicCredentials(token);
 	return {
 		GIT_CONFIG_COUNT: "1",
 		GIT_CONFIG_KEY_0: `http.${new URL(cloneUrl).origin}/.extraheader`,
@@ -29,7 +40,7 @@ export function gitAuthEnv(
 
 export async function cloneOrUpdateRepository(
 	cloneUrl: string,
-	token: string,
+	token: GitAuth,
 	destDir: string,
 	branch: string,
 	commitSha: string,

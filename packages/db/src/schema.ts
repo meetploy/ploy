@@ -355,6 +355,37 @@ export enum RepositoryStatus {
 	REMOVED = "removed",
 }
 
+export enum RepositoryProvider {
+	GITHUB = "github",
+	PLOY = "ploy",
+}
+
+export enum StorageSyncStatus {
+	PENDING = "pending",
+	SYNCING = "syncing",
+	SYNCED = "synced",
+	FAILED = "failed",
+}
+
+export enum SourceMigrationKind {
+	GITHUB_TO_PLOY = "github_to_ploy",
+	PLOY_TO_GITHUB = "ploy_to_github",
+	ENABLE_GITHUB_SYNC = "enable_github_sync",
+}
+
+export enum SourceMigrationStatus {
+	PENDING = "pending",
+	RUNNING = "running",
+	SUCCESS = "success",
+	FAILURE = "failure",
+}
+
+export interface StorageUpstream {
+	owner: string;
+	name: string;
+	defaultBranch?: string;
+}
+
 export enum DeploymentStatus {
 	PENDING = "pending",
 	SYNCING = "syncing",
@@ -501,6 +532,22 @@ export const projectKindEnum = pgEnum(
 export const repositoryStatusEnum = pgEnum(
 	"repository_status",
 	enumToPgEnum(RepositoryStatus),
+);
+export const repositoryProviderEnum = pgEnum(
+	"repository_provider",
+	enumToPgEnum(RepositoryProvider),
+);
+export const storageSyncStatusEnum = pgEnum(
+	"storage_sync_status",
+	enumToPgEnum(StorageSyncStatus),
+);
+export const sourceMigrationKindEnum = pgEnum(
+	"source_migration_kind",
+	enumToPgEnum(SourceMigrationKind),
+);
+export const sourceMigrationStatusEnum = pgEnum(
+	"source_migration_status",
+	enumToPgEnum(SourceMigrationStatus),
 );
 export const deploymentStatusEnum = pgEnum(
 	"deployment_status",
@@ -813,7 +860,10 @@ export const repository = snakeCase.table(
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		githubId: integer().notNull().unique("repository_githubId_unique"), // GitHub repository ID
+		provider: repositoryProviderEnum()
+			.notNull()
+			.default(RepositoryProvider.GITHUB),
+		githubId: integer().unique("repository_githubId_unique"), // GitHub repository ID (GitHub only)
 		name: text().notNull(), // Repository name (e.g., "my-repo")
 		fullName: text().notNull(), // Full name (e.g., "owner/my-repo")
 		description: text(), // Repository description
@@ -823,9 +873,9 @@ export const repository = snakeCase.table(
 		stargazersCount: integer().notNull().default(0),
 		forksCount: integer().notNull().default(0),
 		openIssuesCount: integer().notNull().default(0),
-		url: text().notNull(), // GitHub repository URL
-		cloneUrl: text().notNull(), // Git clone URL
-		sshUrl: text().notNull(), // SSH clone URL
+		url: text().notNull(), // Repository URL
+		cloneUrl: text().notNull(), // Git clone URL (without credentials)
+		sshUrl: text(), // SSH clone URL (GitHub only)
 		pushedAt: timestamp(), // Last push time
 		userId: cText()
 			.notNull()
@@ -839,6 +889,18 @@ export const repository = snakeCase.table(
 		// Path of an optional ploy-workspace.yaml relative to the repo root
 		// (e.g., "ploy-workspace.yaml"). Null means none was found.
 		ployWorkspacePath: text("ploy_workspace_path"),
+		// Ploy Git repositories belong to an organization; access is granted by
+		// organization membership. Null for GitHub repositories.
+		organizationId: cText().references(() => organization.id, {
+			onDelete: "cascade",
+		}),
+		// Hosted repository id, "<organizationId>/<slug>". Ploy Git only.
+		storageRepoId: text().unique("repository_storage_repo_id_unique"),
+		// GitHub repository mirrored by a Ploy Git repository (GitHub sync).
+		storageUpstream: jsonb().$type<StorageUpstream>(),
+		storageSyncStatus: storageSyncStatusEnum(),
+		storageSyncError: text(),
+		storageSyncedAt: timestamp(),
 	},
 	(table) => [
 		index("repository_user_id_idx").on(table.userId),
@@ -846,6 +908,77 @@ export const repository = snakeCase.table(
 		index("repository_full_name_idx").on(table.fullName),
 		index("repository_github_installation_id_idx").on(
 			table.githubInstallationId,
+		),
+		index("repository_organization_id_idx").on(table.organizationId),
+		check(
+			"repository_provider_identity",
+			sql`(${table.provider} = 'github' AND ${table.githubId} IS NOT NULL) OR (${table.provider} = 'ploy' AND ${table.storageRepoId} IS NOT NULL AND ${table.organizationId} IS NOT NULL)`,
+		),
+	],
+);
+
+export const storageWebhook = snakeCase.table(
+	"storage_webhook",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		repositoryId: cText().references(() => repository.id, {
+			onDelete: "cascade",
+		}),
+		eventType: text().notNull(),
+		dedupeKey: text().notNull().unique("storage_webhook_dedupe_key_unique"),
+		payload: jsonb().notNull(),
+		processed: boolean().notNull().default(false),
+		processedAt: timestamp(),
+		errorMessage: text(),
+	},
+	(table) => [
+		index("storage_webhook_repository_id_idx").on(table.repositoryId),
+		index("storage_webhook_created_at_idx").on(table.createdAt),
+	],
+);
+
+export const sourceMigration = snakeCase.table(
+	"source_migration",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		requestedByUserId: cText().references(() => user.id, {
+			onDelete: "set null",
+		}),
+		kind: sourceMigrationKindEnum().notNull(),
+		status: sourceMigrationStatusEnum()
+			.notNull()
+			.default(SourceMigrationStatus.PENDING),
+		fromRepositoryId: cText().references(() => repository.id, {
+			onDelete: "set null",
+		}),
+		toRepositoryId: cText().references(() => repository.id, {
+			onDelete: "set null",
+		}),
+		errorMessage: text(),
+		startedAt: timestamp(),
+		completedAt: timestamp(),
+	},
+	(table) => [
+		index("source_migration_project_id_idx").on(table.projectId),
+		index("source_migration_status_created_at_idx").on(
+			table.status,
+			table.createdAt,
 		),
 	],
 );

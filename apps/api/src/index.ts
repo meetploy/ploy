@@ -22,7 +22,9 @@ import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
 import { invitationsPublic } from "./routes/invitations-public.js";
 import { inviteCodesPublic } from "./routes/invite-codes-public.js";
+import { localGit } from "./routes/local-git.js";
 import { oauth } from "./routes/oauth.js";
+import { storageWebhook } from "./routes/storage-webhook.js";
 import { whitelistPublic } from "./routes/whitelist-public.js";
 
 import type { ServerTypes } from "./vars.js";
@@ -185,6 +187,8 @@ app.openapi(root, async (c) => {
 });
 
 app.route("/github", githubWebhook);
+app.route("/storage", storageWebhook);
+app.route("/git", localGit);
 
 app.route("/", beacon);
 

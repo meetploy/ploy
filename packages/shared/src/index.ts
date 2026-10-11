@@ -9,6 +9,7 @@ export * from "./db-runtime.js";
 export * from "./domain-redirect.js";
 export * from "./error.js";
 export * from "./fs-runtime.js";
+export * from "./git-provider.js";
 export * from "./github-auth.js";
 export * from "./health-check.js";
 export * from "./memory-cache.js";

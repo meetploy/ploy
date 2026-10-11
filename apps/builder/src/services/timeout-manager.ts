@@ -3,8 +3,6 @@ import {
 	db,
 	DeploymentStatus,
 	eq,
-	getGitHubAppInstallationToken,
-	getGitHubToken,
 	inArray,
 	lt,
 	sql,
@@ -14,13 +12,8 @@ import { logger } from "@meetploy/logger";
 
 import { DEPLOYMENT_TIMEOUT_MINUTES } from "./deployment-timeout.js";
 import { cancelBuild } from "./executor/sandbox.js";
-import {
-	createOctokit,
-	getDeploymentEnvironmentUrl,
-	updateAggregatedCommitStatus,
-	updateConsolidatedPrCommentForCommit,
-	updateGitHubDeploymentStatus,
-} from "./github-status.js";
+import { createStatusReporter } from "./github-status-reporter.js";
+import { checkSourceMigrationTimeouts } from "./source-migration-processor.js";
 
 import type { Deployment } from "@meetploy/db";
 
@@ -30,88 +23,45 @@ const PENDING_DEPLOYMENT_TIMEOUT_HOURS = 24;
 // out, or interrupted by a builder shutdown) needs this, or the commit status
 // stays stuck on "pending" and the PR comment keeps claiming the build is
 // still running.
-export async function reportDeploymentFailureToGitHub(
+export async function reportDeploymentFailure(
 	deployment: Deployment,
 	description: string,
 ): Promise<void> {
 	try {
-		const [project] = await db
-			.select()
-			.from(tables.project)
-			.where(eq(tables.project.id, deployment.projectId))
-			.limit(1);
+		const project = await db.query.project.findFirst({
+			where: { id: { eq: deployment.projectId } },
+			with: { repository: true },
+		});
 
-		if (!project?.repositoryId) {
+		if (!project?.repository) {
 			return;
 		}
 
-		const [repository] = await db
-			.select()
-			.from(tables.repository)
-			.where(eq(tables.repository.id, project.repositoryId))
-			.limit(1);
-
-		if (!repository) {
-			return;
-		}
-
-		const token = await getGitHubToken(repository.userId);
-		if (!token) {
-			logger.warn("No GitHub token to report failed deployment", {
+		await createStatusReporter(project.repository).onFailure(
+			{
 				deploymentId: deployment.id,
-				repositoryId: repository.id,
-			});
-			return;
-		}
-
-		const octokit = createOctokit(token);
-		const [owner, repo] = repository.fullName.split("/");
-
-		await updateAggregatedCommitStatus(
-			octokit,
-			owner,
-			repo,
-			repository.id,
-			deployment.commitSha,
-			deployment.branch,
-		);
-
-		if (deployment.githubDeploymentId) {
-			const environmentUrl = await getDeploymentEnvironmentUrl(
-				project.id,
-				deployment.commitSha,
-				deployment.branch,
-				repository.defaultBranch,
-				project.deploymentUrl,
-			);
-
-			await updateGitHubDeploymentStatus(
-				octokit,
-				owner,
-				repo,
-				deployment.githubDeploymentId,
-				"failure",
-				environmentUrl,
-				description,
-			);
-		}
-
-		const appToken = await getGitHubAppInstallationToken(project.repositoryId);
-		await updateConsolidatedPrCommentForCommit(
-			appToken ? createOctokit(appToken) : octokit,
-			project.repositoryId,
-			deployment.commitSha,
-			deployment.branch,
+				projectId: project.id,
+				commitSha: deployment.commitSha,
+				branch: deployment.branch,
+			},
+			description,
 		);
 	} catch (error) {
 		logger.error(
-			"Failed to report failed deployment to GitHub",
+			"Failed to report failed deployment to the source provider",
 			error instanceof Error ? error : new Error(String(error)),
 		);
 	}
 }
 
 export async function checkDeploymentTimeouts(): Promise<void> {
+	await checkSourceMigrationTimeouts().catch((error: unknown) => {
+		logger.error(
+			"Error checking source move timeouts",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	});
+
 	try {
 		const now = new Date();
 		const basicTimeout = new Date(
@@ -187,10 +137,7 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 					status: deployment.status,
 				});
 
-				await reportDeploymentFailureToGitHub(
-					timedOut[0],
-					"Deployment timed out",
-				);
+				await reportDeploymentFailure(timedOut[0], "Deployment timed out");
 			}
 
 			// The owning processor releases its leases after its consumers and

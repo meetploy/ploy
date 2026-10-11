@@ -14,6 +14,10 @@ import {
 	deploymentUrlsSchema,
 	getVerifiedDomains,
 } from "@/utils/deployment-urls.js";
+import {
+	repositoryRefSchema,
+	serializeRepositoryRef,
+} from "@/utils/repository-dto.js";
 
 import {
 	and,
@@ -71,11 +75,7 @@ const deploymentStatusSchema = z.enum([
 	"canceled",
 ]);
 
-const deploymentRepositorySchema = z.object({
-	id: z.string(),
-	name: z.string(),
-	fullName: z.string(),
-});
+const deploymentRepositorySchema = repositoryRefSchema;
 
 const deploymentProjectSchema = z.object({
 	id: z.string(),
@@ -476,11 +476,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 				deploymentUrl: deployment.project.deploymentUrl,
 			},
 			repository: deployment.project.repository
-				? {
-						id: deployment.project.repository.id,
-						name: deployment.project.repository.name,
-						fullName: deployment.project.repository.fullName,
-					}
+				? serializeRepositoryRef(deployment.project.repository)
 				: null,
 			previewUrls: {
 				production: productionUrl,
@@ -589,13 +585,7 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 				name: d.project.name,
 				deploymentUrl: d.project.deploymentUrl,
 			},
-			repository: d.repository
-				? {
-						id: d.repository.id,
-						name: d.repository.name,
-						fullName: d.repository.fullName,
-					}
-				: null,
+			repository: d.repository ? serializeRepositoryRef(d.repository) : null,
 		})),
 		total: deploymentsResult.length,
 		limit,
@@ -735,13 +725,7 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 				name: d.project.name,
 				deploymentUrl: d.project.deploymentUrl,
 			},
-			repository: d.repository
-				? {
-						id: d.repository.id,
-						name: d.repository.name,
-						fullName: d.repository.fullName,
-					}
-				: null,
+			repository: d.repository ? serializeRepositoryRef(d.repository) : null,
 		})),
 		total: Number(countResult?.count ?? 0),
 	});

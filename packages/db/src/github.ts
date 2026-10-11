@@ -304,7 +304,7 @@ export async function getGitHubAppInstallationToken(
 		},
 	});
 
-	if (!repository?.githubInstallationId) {
+	if (!repository?.githubInstallationId || repository.githubId === null) {
 		logger.error("No GitHub installation found for repository", {
 			repositoryId,
 		});

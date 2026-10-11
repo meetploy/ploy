@@ -7,7 +7,7 @@ import {
 	reconcileGitHubInstallation,
 	upsertGitHubInstallation,
 } from "@/services/github-installation.js";
-import { scanRepositoryForPloyProjects } from "@/services/repo-scan.js";
+import { reconcilePendingProjects } from "@/services/pending-projects.js";
 
 import {
 	and,
@@ -26,6 +26,7 @@ import {
 	getUiUrl,
 	sanitizeBranchForUrl,
 } from "@meetploy/shared";
+import { createGitHubFileReader } from "@meetploy/source";
 import { createOrUpdateConsolidatedPrComment } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
@@ -790,74 +791,11 @@ githubWebhook.post("/webhook", async (c) => {
 					// Diff detected ploy.yaml files against existing projects so the
 					// dashboard can surface new ones as "pending" without auto-deploying.
 					if (branch === repository.defaultBranch) {
-						try {
-							const scan = await scanRepositoryForPloyProjects(
-								appOctokit,
-								owner,
-								repo,
-								commitSha,
-							);
-
-							const allRepoProjects = await db.query.project.findMany({
-								where: {
-									repositoryId: { eq: repositoryId },
-								},
-							});
-							const enabledByPath = new Set<string>();
-							for (const project of allRepoProjects) {
-								if (project.ployConfigPath) {
-									enabledByPath.add(project.ployConfigPath);
-								} else {
-									// Legacy projects predate ployConfigPath; they implicitly
-									// own the repo-root ploy.yaml. Don't surface it as new.
-									enabledByPath.add("ploy.yaml");
-								}
-							}
-
-							const existingPending =
-								await db.query.repositoryPendingProject.findMany({
-									where: {
-										repositoryId: { eq: repositoryId },
-									},
-								});
-							const pendingByPath = new Map(
-								existingPending.map((row) => [row.ployConfigPath, row]),
-							);
-
-							for (const detected of scan.projects) {
-								if (enabledByPath.has(detected.configPath)) {
-									continue;
-								}
-								if (pendingByPath.has(detected.configPath)) {
-									continue;
-								}
-
-								await db.insert(tables.repositoryPendingProject).values({
-									repositoryId,
-									ployConfigPath: detected.configPath,
-									defaultName: detected.name,
-								});
-
-								logger.info("New ploy.yaml detected — pending project added", {
-									repositoryId,
-									ployConfigPath: detected.configPath,
-									defaultName: detected.name,
-								});
-							}
-
-							await db
-								.update(tables.repository)
-								.set({ ployWorkspacePath: scan.workspacePath })
-								.where(eq(tables.repository.id, repositoryId));
-						} catch (scanError) {
-							logger.warn("Failed to scan repository on push", {
-								repositoryId,
-								error:
-									scanError instanceof Error
-										? scanError.message
-										: String(scanError),
-							});
-						}
+						await reconcilePendingProjects(
+							repository,
+							createGitHubFileReader(appOctokit, owner, repo),
+							commitSha,
+						);
 					}
 				}
 				break;

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { createGitHubFileReader } from "@meetploy/source";
+
 import { scanRepositoryForPloyProjects } from "./repo-scan.js";
 
 import type { Octokit } from "@octokit/rest";
@@ -31,7 +33,10 @@ function fakeOctokit(files: Record<string, string>) {
 			repos: { getContent },
 		},
 	} as unknown as Octokit;
-	return { octokit, getContent };
+	return {
+		octokit: createGitHubFileReader(octokit, "acme", "inferray"),
+		getContent,
+	};
 }
 
 describe("scanRepositoryForPloyProjects", () => {
@@ -44,7 +49,6 @@ describe("scanRepositoryForPloyProjects", () => {
 
 		const scan = await scanRepositoryForPloyProjects(
 			octokit,
-			"acme",
 			"inferray",
 			"main",
 		);
@@ -76,7 +80,6 @@ describe("scanRepositoryForPloyProjects", () => {
 
 		const scan = await scanRepositoryForPloyProjects(
 			octokit,
-			"acme",
 			"inferray",
 			"main",
 		);
@@ -94,7 +97,6 @@ describe("scanRepositoryForPloyProjects", () => {
 
 		const scan = await scanRepositoryForPloyProjects(
 			octokit,
-			"acme",
 			"inferray",
 			"main",
 		);

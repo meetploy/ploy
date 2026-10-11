@@ -4,7 +4,7 @@ import { BuildLogLevel, db, DeploymentStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { initializeAuthSchema } from "./auth-schema.js";
-import { resolveCloneToken } from "./clone-credentials.js";
+import { resolveCloneCredentials } from "./clone-credentials.js";
 import {
 	collectMigrationChecksums,
 	runProjectDbMigrations,
@@ -105,10 +105,10 @@ export async function processDeploymentMigration(
 		BuildLogLevel.INFO,
 		`Reading DB migrations from ${repository.fullName}@${deployment.commitSha.slice(0, 7)} (verified on ${repository.defaultBranch})`,
 	);
-	const token = await resolveCloneToken(repository);
+	const credentials = await resolveCloneCredentials(repository);
 	const checkout = await checkoutVerifiedCommit({
-		cloneUrl: repository.cloneUrl,
-		token,
+		cloneUrl: credentials?.cloneUrl ?? repository.cloneUrl,
+		token: credentials?.auth ?? null,
 		branch: repository.defaultBranch,
 		commitSha: deployment.commitSha,
 		baseDir: options.workDir,

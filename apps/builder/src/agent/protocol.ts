@@ -14,6 +14,7 @@ export const buildJobSchema = z.object({
 	branch: z.string().min(1),
 	commitSha: z.string().regex(/^[a-f0-9]{40}$/i),
 	gitToken: z.string().min(1),
+	gitUsername: z.string().min(1).optional(),
 	environmentVariables: z.record(z.string(), z.string()),
 	projectKind: z.enum(["static", "dynamic"]),
 	customBuildCommand: z.string().optional(),

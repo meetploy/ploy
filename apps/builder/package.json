@@ -30,6 +30,7 @@
 		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
+		"@meetploy/source": "workspace:*",
 		"@meetploy/tools": "workspace:*",
 		"@octokit/rest": "22.0.0",
 		"@octokit/webhooks-types": "7.6.1",

@@ -28,7 +28,9 @@ async function main(): Promise<void> {
 	await mkdir(projectDir, { recursive: true });
 	await cloneOrUpdateRepository(
 		job.cloneUrl,
-		job.gitToken,
+		job.gitUsername
+			? { username: job.gitUsername, token: job.gitToken }
+			: job.gitToken,
 		projectDir,
 		job.branch,
 		job.commitSha,

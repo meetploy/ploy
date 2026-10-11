@@ -13,6 +13,7 @@ import {
 	Semaphore,
 } from "./services/lock-manager.js";
 import { cleanupDeletedProjects } from "./services/project-cleanup.js";
+import { processPendingSourceMigrations } from "./services/source-migration-processor.js";
 import { checkDeploymentTimeouts } from "./services/timeout-manager.js";
 import { setBuildLogSink } from "./utils/add-log-entry.js";
 import { setShutdownProbe } from "./utils/exec-stream.js";
@@ -144,6 +145,12 @@ export async function startWorker() {
 			await runBackgroundTask(
 				{ serviceName: "ploy-builder", action: "cleanup-projects" },
 				cleanupDeletedProjects,
+			);
+
+			// Copy repository history for queued source moves.
+			await runBackgroundTask(
+				{ serviceName: "ploy-builder", action: "source-migrations" },
+				processPendingSourceMigrations,
 			);
 
 			if (!shouldStop) {
