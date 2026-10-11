@@ -11,14 +11,54 @@ interface SelectProps
 	onValueChange?: (value: string) => void;
 }
 
-function Select({ onValueChange, ...props }: SelectProps) {
+interface SelectItemEntry {
+	value: unknown;
+	label: React.ReactNode;
+}
+
+// Base UI's Select.Value renders the raw value unless `items` is provided.
+// Derive value → label pairs from the <SelectItem> children so the trigger
+// shows the item's label by default.
+function collectSelectItems(
+	children: React.ReactNode,
+	items: SelectItemEntry[] = [],
+): SelectItemEntry[] {
+	if (Array.isArray(children)) {
+		for (const child of children as React.ReactNode[]) {
+			collectSelectItems(child, items);
+		}
+		return items;
+	}
+	if (
+		!React.isValidElement<{ children?: React.ReactNode; value?: unknown }>(
+			children,
+		)
+	) {
+		return items;
+	}
+	if (children.type === SelectItem) {
+		items.push({ value: children.props.value, label: children.props.children });
+		return items;
+	}
+	return collectSelectItems(children.props.children, items);
+}
+
+function Select({ onValueChange, items, children, ...props }: SelectProps) {
+	const derivedItems = React.useMemo(
+		() => items ?? collectSelectItems(children),
+		[items, children],
+	);
+
 	return (
 		<SelectPrimitive.Root
 			{...props}
+			items={derivedItems}
 			onValueChange={(value) => {
 				onValueChange?.(value ?? "");
 			}}
-		/>
+		>
+			{children}
+		</SelectPrimitive.Root>
 	);
 }
 
