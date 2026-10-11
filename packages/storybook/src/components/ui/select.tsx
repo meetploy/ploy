@@ -23,24 +23,24 @@ function collectSelectItems(
 	children: React.ReactNode,
 	items: SelectItemEntry[] = [],
 ): SelectItemEntry[] {
-    if (Array.isArray(children)) {
-    	for (const child of children as React.ReactNode[]) {
-    		collectSelectItems(child, items);
-    	}
-    	return items;
-    }
-    if (
-    	!React.isValidElement<{ children?: React.ReactNode; value?: unknown }>(
-    		children,
-    	)
-    ) {
-    	return items;
-    }
-    if (children.type === SelectItem) {
-    	items.push({ value: children.props.value, label: children.props.children });
-    	return items;
-    }
-    return collectSelectItems(children.props.children, items);
+	if (Array.isArray(children)) {
+		for (const child of children as React.ReactNode[]) {
+			collectSelectItems(child, items);
+		}
+		return items;
+	}
+	if (
+		!React.isValidElement<{ children?: React.ReactNode; value?: unknown }>(
+			children,
+		)
+	) {
+		return items;
+	}
+	if (children.type === SelectItem) {
+		items.push({ value: children.props.value, label: children.props.children });
+		return items;
+	}
+	return collectSelectItems(children.props.children, items);
 }
 
 function Select({ onValueChange, items, children, ...props }: SelectProps) {
