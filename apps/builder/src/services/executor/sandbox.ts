@@ -98,6 +98,29 @@ function hasConnectionErrorCode(error: unknown): boolean {
 }
 
 /**
+ * The build sandbox or its process vanished mid-build (sandbox service or
+ * provider restart), so the attempt says nothing about the project.
+ */
+export class BuildRuntimeLostError extends Error {
+	public constructor() {
+		super("Build runtime disappeared");
+		this.name = "BuildRuntimeLostError";
+	}
+}
+
+/**
+ * Whether a build failed because the platform interrupted it (lost build
+ * runtime, sandbox provider or control plane unreachable after retries) rather
+ * than because of the project.
+ */
+export function isPlatformInterruption(error: unknown): boolean {
+	return (
+		error instanceof BuildRuntimeLostError ||
+		isTransientSandboxError(error, { idempotentRead: true })
+	);
+}
+
+/**
  * The sandbox provider (or the control plane itself) being briefly
  * unreachable, as opposed to a request that will keep failing. For idempotent
  * reads (status checks, logs, the finished artifact) a server error or an
@@ -551,7 +574,7 @@ export async function executeBuild(
 				{ idempotentRead: true },
 			)) as { process: SandboxProcessInfo | null };
 			if (!state.process) {
-				throw new Error("Build runtime disappeared");
+				throw new BuildRuntimeLostError();
 			}
 			for (;;) {
 				const logs = (await retryTransient(

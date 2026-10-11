@@ -45,6 +45,7 @@ import {
 	executeBuild,
 	disposeBuildArtifacts,
 	cancelBuild,
+	isPlatformInterruption,
 } from "./executor/sandbox.js";
 import {
 	createGitHubDeployment,
@@ -54,7 +55,12 @@ import {
 	updateConsolidatedPrCommentForCommit,
 	updateGitHubDeploymentStatus,
 } from "./github-status.js";
-import { BUILDER_SHUTDOWN_MESSAGE } from "./interrupted-deployments.js";
+import {
+	BUILDER_RESTART_REASON,
+	BUILDER_SHUTDOWN_MESSAGE,
+	redeployedMessage,
+	tryRedeployInterrupted,
+} from "./interrupted-deployments.js";
 import {
 	acquireLock,
 	getProjectBuildLockKey,
@@ -2158,13 +2164,25 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		// A builder shutdown aborted the job: report why instead of the abort
 		// error. Jobs that don't unwind in time are failed by the worker.
 		const interrupted = attempt?.shutdownRequested === true;
-		const errorMessage = interrupted
-			? BUILDER_SHUTDOWN_MESSAGE
-			: error instanceof Error
-				? error.message
-				: String(error);
+		// Builder restarts and lost build sandboxes are platform faults, not the
+		// project's: queue a fresh attempt of the same commit automatically.
+		const redeployed =
+			(interrupted || isPlatformInterruption(error)) &&
+			(await tryRedeployInterrupted(deploymentId));
+		const reason = error instanceof Error ? error.message : String(error);
+		const errorMessage = redeployed
+			? redeployedMessage(
+					interrupted
+						? BUILDER_RESTART_REASON
+						: `The build environment was interrupted (${reason}).`,
+				)
+			: interrupted
+				? BUILDER_SHUTDOWN_MESSAGE
+				: reason;
 		const errorStack =
-			!interrupted && error instanceof Error ? error.stack : undefined;
+			!interrupted && !redeployed && error instanceof Error
+				? error.stack
+				: undefined;
 
 		logger.error(
 			"Deployment job processing failed",

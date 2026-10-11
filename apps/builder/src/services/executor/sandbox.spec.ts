@@ -17,9 +17,11 @@ import { SandboxControlError } from "@meetploy/tools/sandbox-control";
 
 import {
 	AGENT_COMMAND,
+	BuildRuntimeLostError,
 	cancelBuild,
 	disposeBuildArtifacts,
 	executeBuild,
+	isPlatformInterruption,
 	isTransientSandboxError,
 	TransferStalledError,
 } from "./sandbox.js";
@@ -618,4 +620,21 @@ test.each([
 	await expect(build()).rejects.toThrow("disappeared");
 	expect(actions()).not.toContain("build/reuse");
 	expect(actions().slice(0, 2)).toEqual(["stop", "launch"]);
+});
+
+test("treats a lost build runtime or unreachable sandbox as a platform interruption", async () => {
+	await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+	expect(isPlatformInterruption(new BuildRuntimeLostError())).toBe(true);
+	expect(
+		isPlatformInterruption(
+			new SandboxControlError(503, "unavailable", "Unavailable"),
+		),
+	).toBe(true);
+	expect(isPlatformInterruption(new TypeError("fetch failed"))).toBe(true);
+	expect(isPlatformInterruption(new Error("Build process failed"))).toBe(false);
+	expect(
+		isPlatformInterruption(
+			new SandboxControlError(429, "start_limit", "limit reached"),
+		),
+	).toBe(false);
 });
