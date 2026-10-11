@@ -28,11 +28,20 @@ import {
 	uniqueIndex,
 } from "drizzle-orm/pg-core";
 
-import { ProjectKind, BuildLogLevel } from "@meetploy/shared/build-enums";
+import {
+	ProjectKind,
+	BuildLogLevel,
+	BuildMachineType,
+} from "@meetploy/shared/build-enums";
 
 import type { RequestAttribution, DiagnosticEvent } from "@meetploy/shared";
 
-export { ProjectKind, BuildLogLevel } from "@meetploy/shared/build-enums";
+export {
+	ProjectKind,
+	BuildLogLevel,
+	BuildMachineType,
+	BUILD_MACHINE_SPECS,
+} from "@meetploy/shared/build-enums";
 
 export const shortid = () => id();
 
@@ -498,6 +507,10 @@ export const projectKindEnum = pgEnum(
 	"project_kind",
 	enumToPgEnum(ProjectKind),
 );
+export const buildMachineTypeEnum = pgEnum(
+	"build_machine_type",
+	enumToPgEnum(BuildMachineType),
+);
 export const repositoryStatusEnum = pgEnum(
 	"repository_status",
 	enumToPgEnum(RepositoryStatus),
@@ -699,6 +712,8 @@ export const organization = snakeCase.table(
 		credits: text().notNull().default("0"),
 		// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
 		assignedNameservers: text().array(),
+		// Build sandbox size; null uses the platform default.
+		buildMachineType: buildMachineTypeEnum(),
 	},
 	(table) => [
 		// The builder scans for soft-deleted organizations once a second, and log

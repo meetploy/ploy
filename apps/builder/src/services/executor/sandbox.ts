@@ -22,7 +22,11 @@ import { killActiveProcess } from "@/utils/exec-stream.js";
 import { redisClient } from "@meetploy/cache";
 import { db, getGitHubAppInstallationToken, renewLock } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { BuildLogLevel } from "@meetploy/shared/build-enums";
+import {
+	BUILD_MACHINE_SPECS,
+	BuildLogLevel,
+	type BuildMachineType,
+} from "@meetploy/shared/build-enums";
 import { validatePloyConfig, type PloyConfig } from "@meetploy/tools/build";
 import {
 	requestSandbox,
@@ -241,6 +245,48 @@ function positive(name: string, fallback: number): number {
 	return value;
 }
 
+type BuildSandboxSizing = Pick<SandboxLaunchOptions, "machineType"> & {
+	resources: NonNullable<SandboxLaunchOptions["resources"]>;
+};
+
+/**
+ * Size of an organization's build sandboxes. `cache` is the operator default
+ * the branch cache fingerprint is hashed at, so resizing keeps the cache;
+ * `launch` is what the sandbox starts with. Boat uses the machine type and
+ * Docker the resources. Without an override the launch names the default
+ * type explicitly so a resume moves a previously resized sandbox back.
+ */
+export function buildSandboxSizing(
+	override: BuildMachineType | null | undefined,
+): { cache: BuildSandboxSizing; launch: BuildSandboxSizing } {
+	const cache = {
+		machineType: process.env.BUILD_SANDBOX_MACHINE_TYPE || undefined,
+		resources: {
+			memoryMb: positive("BUILD_SANDBOX_MEMORY_MB", 8192),
+			cpus: positive("BUILD_SANDBOX_CPUS", 2),
+			pids: positive("BUILD_SANDBOX_PIDS", 512),
+		},
+	};
+	if (!override) {
+		return {
+			cache,
+			launch: { ...cache, machineType: cache.machineType ?? "default" },
+		};
+	}
+	const spec = BUILD_MACHINE_SPECS[override];
+	return {
+		cache,
+		launch: {
+			machineType: override,
+			resources: {
+				memoryMb: spec.memoryGb * 1024,
+				cpus: spec.vcpu,
+				pids: cache.resources.pids,
+			},
+		},
+	};
+}
+
 export async function executeBuild(
 	...args: Parameters<typeof buildProject>
 ): Promise<BuildResult> {
@@ -265,7 +311,7 @@ export async function executeBuild(
 	}
 	const deployment = await db.query.deployment.findFirst({
 		where: { id: { eq: deploymentId } },
-		with: { project: { with: { repository: true } } },
+		with: { project: { with: { repository: true, organization: true } } },
 	});
 	if (!deployment?.project?.repository) {
 		throw new Error("Build repository unavailable");
@@ -389,6 +435,10 @@ export async function executeBuild(
 	// covers this window plus a full deployment.
 	const reuseWindowMs = idleSeconds > 0 ? REUSE_WINDOW_MS : 0;
 	const baseTtlSeconds = deploymentBudgetMs / 1000 + 600;
+	const machineOverride = deployment.project.organization?.buildMachineType;
+	const sizing = buildSandboxSizing(machineOverride);
+	// Tags the launch time so a running sandbox of another size isn't reused.
+	const sizeTag = machineOverride ?? "";
 	const { sleepAfterS, ...launch } = {
 		keepAlive: idleSeconds === 0,
 		image:
@@ -397,16 +447,17 @@ export async function executeBuild(
 		template: process.env.BUILD_SANDBOX_TEMPLATE || "ploy-build",
 		templateSnapshotId:
 			process.env.BUILD_SANDBOX_TEMPLATE_SNAPSHOT_ID || undefined,
-		machineType: process.env.BUILD_SANDBOX_MACHINE_TYPE || undefined,
+		// Key order is part of the cache fingerprint; keep it stable.
+		machineType: sizing.cache.machineType,
 		ttlSeconds: baseTtlSeconds + reuseWindowMs / 1000,
-		resources: {
-			memoryMb: positive("BUILD_SANDBOX_MEMORY_MB", 8192),
-			cpus: positive("BUILD_SANDBOX_CPUS", 2),
-			pids: positive("BUILD_SANDBOX_PIDS", 512),
-		},
+		resources: sizing.cache.resources,
 		sleepAfterS: idleSeconds > 0 ? idleSeconds : undefined,
 	} satisfies SandboxLaunchOptions;
-	const sandboxLaunch: SandboxLaunchOptions = { ...launch, sleepAfterS };
+	const sandboxLaunch: SandboxLaunchOptions = {
+		...launch,
+		...sizing.launch,
+		sleepAfterS,
+	};
 	// Lifecycle settings don't change the cached filesystem. Hash them at their
 	// original values so existing branch caches stay valid.
 	const fingerprint = createHash("sha256")
@@ -422,9 +473,12 @@ export async function executeBuild(
 	const launchedKey = `build-launched:${scope.externalId}`;
 	/** Reuse the branch's still-running sandbox when one is safely usable. */
 	const reuseRunning = async (): Promise<boolean> => {
-		const launchedAt = Number(await redisClient.get(launchedKey));
+		const [launched = "", launchedSize = ""] =
+			(await redisClient.get(launchedKey))?.split("|") ?? [];
+		const launchedAt = Number(launched);
 		if (
 			!reuseWindowMs ||
+			launchedSize !== sizeTag ||
 			!Number.isFinite(launchedAt) ||
 			launchedAt <= 0 ||
 			Date.now() - launchedAt > reuseWindowMs
@@ -518,7 +572,7 @@ export async function executeBuild(
 			);
 			await redisClient.set(
 				launchedKey,
-				String(launching),
+				sizeTag ? `${launching}|${sizeTag}` : String(launching),
 				"EX",
 				launch.ttlSeconds,
 			);

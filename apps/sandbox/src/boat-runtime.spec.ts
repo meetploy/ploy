@@ -632,6 +632,47 @@ describe("BoatRuntime launch", () => {
 	});
 });
 
+describe("BoatRuntime resume size", () => {
+	const resumeWith = (resume: ReturnType<typeof vi.fn>) => {
+		const { api } = fakeApi({
+			get: vi
+				.fn()
+				.mockResolvedValueOnce({ sandbox: { state: "archived" } })
+				.mockResolvedValue({ sandbox: { state: "running" } }),
+			resume,
+		});
+		return new BoatRuntime({ api }).launch({
+			env: {},
+			previousHandle: "bx_cached",
+			machineType: "large",
+		} as never);
+	};
+
+	test("resumes onto the requested machine type", async () => {
+		const resume = vi.fn().mockResolvedValue({});
+		await expect(resumeWith(resume)).resolves.toBe("bx_cached");
+		expect(resume).toHaveBeenCalledOnce();
+		expect(resume.mock.calls[0][0]).toMatchObject({
+			sandboxId: "bx_cached",
+			resumeRequest: { type: "large", noEnv: true },
+		});
+	});
+
+	test("keeps the current size when Boat refuses to shrink", async () => {
+		const resume = vi
+			.fn()
+			.mockRejectedValueOnce(
+				new ResponseError(
+					Response.json({ code: "type_too_small" }, { status: 409 }),
+				),
+			)
+			.mockResolvedValue({});
+		await expect(resumeWith(resume)).resolves.toBe("bx_cached");
+		expect(resume).toHaveBeenCalledTimes(2);
+		expect(resume.mock.calls[1][0].resumeRequest.type).toBeUndefined();
+	});
+});
+
 describe("BoatRuntime start limits", () => {
 	const rateLimited = () =>
 		new ResponseError(Response.json({ code: "rate_limited" }, { status: 429 }));
