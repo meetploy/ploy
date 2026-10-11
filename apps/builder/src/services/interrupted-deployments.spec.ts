@@ -8,7 +8,7 @@ import {
 } from "./interrupted-deployments.js";
 import { runningDeployments } from "./lock-manager.js";
 
-const { renew, release, returning, set, report, log, selects, insert } =
+const { renew, release, returning, set, report, log, selects, insert, neMock } =
 	vi.hoisted(() => ({
 		renew: vi.fn(),
 		release: vi.fn(),
@@ -18,6 +18,7 @@ const { renew, release, returning, set, report, log, selects, insert } =
 		log: vi.fn(),
 		selects: [] as unknown[][],
 		insert: vi.fn(),
+		neMock: vi.fn(),
 	}));
 
 vi.mock("@meetploy/db", () => ({
@@ -27,6 +28,7 @@ vi.mock("@meetploy/db", () => ({
 	gt: vi.fn(),
 	inArray: vi.fn(),
 	like: vi.fn(),
+	ne: neMock,
 	db: {
 		update: () => ({
 			set: (values: unknown) => {
@@ -163,6 +165,8 @@ test("queues a fresh deployment of the same commit after a builder restart", asy
 		url: "app--abc1234",
 		clearCache: false,
 	});
+	// The superseded check excludes the interrupted attempt itself.
+	expect(neMock).toHaveBeenCalledWith(undefined, "deployment");
 	const message = `${BUILDER_RESTART_REASON} ${AUTO_REDEPLOY_NOTICE}`;
 	expect(set).toHaveBeenLastCalledWith({ errorMessage: message });
 	expect(log).toHaveBeenCalledWith(
