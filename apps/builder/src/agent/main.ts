@@ -3,9 +3,14 @@ import { join, resolve } from "node:path";
 
 import { buildCheckout } from "@/services/build.js";
 import { cloneOrUpdateRepository } from "@/services/git-operations.js";
-import { setBuildLogSink } from "@/utils/add-log-entry.js";
+import { setBuildLogSink, addLogEntry } from "@/utils/add-log-entry.js";
+import { execStream } from "@/utils/exec-stream.js";
+
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 import { packArtifact } from "./artifact.js";
+import { boxIgnoreFile, boxIgnoreRules } from "./boxignore.js";
+import { isLazyMount, readMounts, waitForHydration } from "./hydration.js";
 import { buildJobSchema, resultSchema } from "./protocol.js";
 
 async function main(): Promise<void> {
@@ -24,22 +29,65 @@ async function main(): Promise<void> {
 	const raw = await readFile(path, "utf8");
 	await rm(path);
 	const job = buildJobSchema.parse(JSON.parse(raw));
-	const projectDir = resolve("project");
-	await mkdir(projectDir, { recursive: true });
-	await cloneOrUpdateRepository(
-		job.cloneUrl,
-		job.gitToken,
-		projectDir,
-		job.branch,
-		job.commitSha,
-		job.deploymentId,
-		true,
-	);
+	// Captured before Boat may swap the lazy home mount: afterwards this
+	// process's own working directory is the retired mount, not the real disk.
+	const home = process.cwd();
+	const projectDir = resolve(home, "project");
+	const log = (level: "info" | "warning", message: string) =>
+		addLogEntry(
+			job.deploymentId,
+			level === "warning" ? BuildLogLevel.WARNING : BuildLogLevel.INFO,
+			message,
+		);
+	const loading = isLazyMount(home, await readMounts());
+	const fetchRepository = async () => {
+		await mkdir(projectDir, { recursive: true });
+		await cloneOrUpdateRepository(
+			job.cloneUrl,
+			job.gitToken,
+			projectDir,
+			job.branch,
+			job.commitSha,
+			job.deploymentId,
+			true,
+		);
+	};
+	try {
+		// Fetch while the build environment files are still loading.
+		await fetchRepository();
+	} catch (error) {
+		if (!loading) {
+			throw error;
+		}
+		// A rename racing Boat's disk swap fails; retry on the loaded disk.
+		log(
+			"warning",
+			`Fetching the repository failed while build environment files were loading; retrying once they have loaded (${error instanceof Error ? error.message : String(error)})`,
+		);
+		await waitForHydration(home, log);
+		process.chdir(home);
+		await fetchRepository();
+	}
 	job.gitToken = "";
+	if (await waitForHydration(home, log)) {
+		// Re-enter home on the real disk (child processes inherit the working
+		// directory), and redo the checkout in case a write raced the swap.
+		process.chdir(home);
+		const reset = await execStream(["git", "reset", "--hard", job.commitSha], {
+			cwd: projectDir,
+		});
+		if (reset.exitCode !== 0) {
+			throw new Error(`Failed to reset repository: ${String(reset.stderr)}`);
+		}
+	}
 	const result = await buildCheckout({ ...job, projectDir });
 	if (!result.success) {
 		throw new Error(result.error ?? "Build failed");
 	}
+	await writeFile(
+		join(home, ".boxignore"),
+		boxIgnoreFile(boxIgnoreRules(home, projectDir, result)),
+	);
 	const roots: Record<string, string> = { output: result.outputDir };
 	const assets = result.assetsDir;
 	if (
