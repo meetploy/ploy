@@ -711,6 +711,11 @@ test("sizes the build sandbox from the organization and keeps its branch cache",
 		String(key).startsWith("build-launched:"),
 	);
 	expect(String(launched?.[1])).toMatch(/^\d+\|xlarge$/);
+	expect(
+		vi.mocked(addLogEntry).mock.calls.map(([, , message]) => message),
+	).toContain(
+		"Build machine: Extra large (16 vCPU, 32 GB RAM), set in organization settings",
+	);
 });
 
 test("does not reuse a running sandbox launched at another size", async () => {
