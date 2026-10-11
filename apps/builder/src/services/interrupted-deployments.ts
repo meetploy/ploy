@@ -4,10 +4,14 @@ import { addLogEntry } from "@/utils/add-log-entry.js";
 
 import {
 	and,
+	count,
 	db,
 	DeploymentStatus,
 	eq,
+	gt,
 	inArray,
+	like,
+	ne,
 	renewLock,
 	tables,
 } from "@meetploy/db";
@@ -18,8 +22,120 @@ import { IN_PROGRESS_STATUSES } from "./deployment-queue.js";
 import { releaseDeploymentLocks, runningDeployments } from "./lock-manager.js";
 import { reportDeploymentFailure } from "./timeout-manager.js";
 
-export const BUILDER_SHUTDOWN_MESSAGE =
-	"The builder restarted while this deployment was in progress. Redeploy to try again.";
+export const BUILDER_RESTART_REASON =
+	"The builder restarted while this deployment was in progress.";
+
+export const BUILDER_SHUTDOWN_MESSAGE = `${BUILDER_RESTART_REASON} Redeploy to try again.`;
+
+/** Appended to the failure when a replacement deployment was queued. */
+export const AUTO_REDEPLOY_NOTICE =
+	"A new deployment was started automatically.";
+
+/**
+ * Interrupted attempts of one commit on one branch that are redeployed
+ * automatically; later interruptions fail normally so a deployment that keeps
+ * crashing the platform can't loop.
+ */
+const MAX_AUTO_REDEPLOYS = 2;
+
+/**
+ * Queues a fresh deployment of the same commit after an attempt was cut short
+ * by the platform (builder restart, build sandbox lost) rather than by the
+ * project. Skipped when a newer deployment of the branch already exists or the
+ * commit already used its automatic redeploys. Returns the new deployment id.
+ */
+export async function redeployInterrupted(
+	deploymentId: string,
+): Promise<string | null> {
+	const [deployment] = await db
+		.select()
+		.from(tables.deployment)
+		.where(eq(tables.deployment.id, deploymentId))
+		.limit(1);
+	if (!deployment) {
+		return null;
+	}
+	const sameBranch = and(
+		eq(tables.deployment.projectId, deployment.projectId),
+		eq(tables.deployment.branch, deployment.branch),
+	);
+	const [newer] = await db
+		.select({ n: count() })
+		.from(tables.deployment)
+		.where(
+			and(
+				sameBranch,
+				// JS dates drop Postgres' microseconds, so the attempt itself would
+				// otherwise count as newer than its own truncated timestamp.
+				ne(tables.deployment.id, deployment.id),
+				gt(tables.deployment.createdAt, deployment.createdAt),
+			),
+		);
+	if ((newer?.n ?? 0) > 0) {
+		logger.info("Interrupted deployment superseded; not redeploying", {
+			deploymentId,
+		});
+		return null;
+	}
+	const [previous] = await db
+		.select({ n: count() })
+		.from(tables.deployment)
+		.where(
+			and(
+				sameBranch,
+				eq(tables.deployment.commitSha, deployment.commitSha),
+				like(tables.deployment.errorMessage, `%${AUTO_REDEPLOY_NOTICE}`),
+			),
+		);
+	if ((previous?.n ?? 0) >= MAX_AUTO_REDEPLOYS) {
+		logger.warn("Interrupted deployment used its automatic redeploys", {
+			deploymentId,
+		});
+		return null;
+	}
+	const [created] = await db
+		.insert(tables.deployment)
+		.values({
+			projectId: deployment.projectId,
+			commitSha: deployment.commitSha,
+			commitMessage: deployment.commitMessage,
+			branch: deployment.branch,
+			sanitizedBranch: deployment.sanitizedBranch,
+			prNumber: deployment.prNumber,
+			status: DeploymentStatus.PENDING,
+			url: deployment.url,
+			clearCache: deployment.clearCache,
+		})
+		.returning({ id: tables.deployment.id });
+	if (!created) {
+		return null;
+	}
+	logger.info("Redeploying interrupted deployment", {
+		deploymentId,
+		newDeploymentId: created.id,
+	});
+	return created.id;
+}
+
+/** Failure message for an interrupted attempt that was redeployed. */
+export function redeployedMessage(reason: string): string {
+	return `${reason} ${AUTO_REDEPLOY_NOTICE}`;
+}
+
+/** Redeploys an interrupted attempt; errors only mean no automatic redeploy. */
+export async function tryRedeployInterrupted(
+	deploymentId: string,
+): Promise<boolean> {
+	try {
+		return (await redeployInterrupted(deploymentId)) !== null;
+	} catch (error) {
+		logger.error("Could not redeploy interrupted deployment", {
+			deploymentId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return false;
+	}
+}
 
 /** Upper bound on reporting one interrupted deployment to GitHub. */
 const GITHUB_REPORT_TIMEOUT_MS = 15_000;
@@ -59,13 +175,24 @@ export async function failInterruptedDeployments(): Promise<number> {
 				continue;
 			}
 			failed++;
+			const redeployed = await tryRedeployInterrupted(deployment.deploymentId);
+			const message = redeployed
+				? redeployedMessage(BUILDER_RESTART_REASON)
+				: BUILDER_SHUTDOWN_MESSAGE;
+			if (redeployed) {
+				await db
+					.update(tables.deployment)
+					.set({ errorMessage: message })
+					.where(eq(tables.deployment.id, deployment.deploymentId));
+			}
 			logger.warn("Failed deployment interrupted by builder shutdown", {
 				deploymentId: deployment.deploymentId,
+				redeployed,
 			});
 			addLogEntry(
 				deployment.deploymentId,
 				BuildLogLevel.ERROR,
-				`Deployment failed: ${BUILDER_SHUTDOWN_MESSAGE}`,
+				`Deployment failed: ${message}`,
 			);
 			await Promise.race([
 				reportDeploymentFailure(row, "Builder restarted mid-deploy"),

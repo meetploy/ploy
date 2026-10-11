@@ -392,6 +392,44 @@ describe("project command", () => {
 			expect(consoleOutput.join("\n")).toBe("Created API_URL (plaintext).");
 		});
 
+		// Regression: values starting with a dash (NODE_OPTIONS flags) were
+		// rejected as unknown options, and "--" is stripped for pnpm scripts.
+		it.each([
+			[["NODE_OPTIONS", "--max-old-space-size=6144", "--plaintext"]],
+			[["--plaintext", "NODE_OPTIONS", "--max-old-space-size=6144"]],
+			[["NODE_OPTIONS", "--plaintext", "--max-old-space-size=6144"]],
+		])("sets a value that starts with a dash (%j)", async (args) => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: { variables: [] },
+				error: undefined,
+				response: { status: 200 },
+			});
+			mockClient.POST.mockResolvedValueOnce({
+				data: { id: "v1", key: "NODE_OPTIONS", kind: "plaintext" },
+				error: undefined,
+				response: { status: 201 },
+			});
+
+			const [first, ...rest] = args;
+			await runProject(
+				first === "--plaintext"
+					? ["env", "set", "--plaintext", "proj1", ...rest]
+					: ["env", "set", "proj1", ...args],
+			);
+
+			expect(mockClient.POST).toHaveBeenCalledWith(
+				"/environment-variables/{projectId}",
+				{
+					params: { path: { projectId: "proj1" } },
+					body: {
+						key: "NODE_OPTIONS",
+						value: "--max-old-space-size=6144",
+						kind: "plaintext",
+					},
+				},
+			);
+		});
+
 		it("updates an existing variable with env set", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: {

@@ -785,7 +785,12 @@ pnpm --filter sandbox boat:template ploy-build
 
 Set `BUILD_SANDBOX_TEMPLATE=ploy-build` and the printed
 `BUILD_SANDBOX_TEMPLATE_SNAPSHOT_ID` on the builder. Set
-`BUILD_SANDBOX_MACHINE_TYPE` when an explicit machine size is needed. The template
+`BUILD_SANDBOX_MACHINE_TYPE` when an explicit machine size is needed. Organization
+owners and admins can override the size under **Settings → Preferences → Build
+Machine** (`small`, `default`, `large` or `xlarge`; Boat's `xlarge` needs its
+$100 plan or higher). On Docker the override sets the CPU and memory limits to
+the same sizes, so the sandbox host needs that capacity. Changing the size keeps
+each branch's build cache; the next build resumes on the new size. The template
 contains the build toolchain, without Ploy AI credentials or bindings. Regular
 customer sandboxes retain their existing AI functionality.
 

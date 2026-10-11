@@ -29,6 +29,7 @@ import {
 	streamCommand,
 	type CommandResponse,
 	type CreateSandboxRequestTypeEnum,
+	type ResumeRequestTypeEnum,
 	type Sandbox,
 } from "@boatdev/sdk";
 import { Agent, fetch as undiciFetch } from "undici";
@@ -64,6 +65,13 @@ const DEFAULT_TTL_SECONDS = 24 * 60 * 60;
 /** Name prefix marking the Boat sandboxes this control plane created. */
 export const SANDBOX_NAME_PREFIX = "ploy-sbx-";
 const CONTROL_TIMEOUT_MS = 30_000;
+/**
+ * Creating or resuming a sandbox from the multi-GB build template can take Boat
+ * longer than a control call, especially with several builds starting at once.
+ * Aborting at the control deadline failed those launches while Boat kept
+ * creating the machine.
+ */
+export const PROVISION_TIMEOUT_MS = 120_000;
 /** Client-side slack on top of Boat's own command timeout before giving up. */
 const COMMAND_GRACE_MS = 30_000;
 const DELETE_SETTLE_TIMEOUT_MS = 60_000;
@@ -270,19 +278,25 @@ export function isPrivateUrl(url: string): boolean {
  * can go quiet for minutes; undici's default 300s header/body timeouts would
  * abort both well before the 10-minute command cap, which Boat enforces
  * server-side. Artifact streams also need to outlive control calls. Commands
- * and artifacts use their caller's deadline; other calls get a 30s deadline.
+ * and artifacts use their caller's deadline; creating or resuming a sandbox
+ * gets the provisioning deadline; other calls get a 30s deadline.
  */
 const streamingDispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 const COMMAND_PATH = /\/sandboxes\/[^/]+\/commands(\?|$)/;
 const ARTIFACT_PATH = /\/sandboxes\/[^/]+\/artifacts$/;
+/** `POST /sandboxes` (create) and `POST /sandboxes/{id}/resume`. */
+const PROVISION_PATH = /\/sandboxes(\/[^/]+\/resume)?$/;
 const boatFetch = ((input: string, init?: RequestInit) => {
 	const path = new URL(input).pathname;
 	const isCommand = COMMAND_PATH.test(path) && init?.method === "POST";
 	const isArtifact = ARTIFACT_PATH.test(path) && init?.method === "GET";
 	const isStreaming = isCommand || isArtifact;
+	const isProvision = PROVISION_PATH.test(path) && init?.method === "POST";
 	let deadline: AbortSignal | undefined;
 	if (!isStreaming) {
-		deadline = AbortSignal.timeout(CONTROL_TIMEOUT_MS);
+		deadline = AbortSignal.timeout(
+			isProvision ? PROVISION_TIMEOUT_MS : CONTROL_TIMEOUT_MS,
+		);
 	} else if (isArtifact && !init?.signal) {
 		deadline = AbortSignal.timeout(SANDBOX_MAX_EXEC_MS);
 	}
@@ -296,10 +310,28 @@ const boatFetch = ((input: string, init?: RequestInit) => {
 	});
 }) as unknown as typeof fetch;
 
-/** Short description of a Boat API error: HTTP status and Boat's error code. */
+/**
+ * Short description of a Boat API error: HTTP status and Boat's error code, or
+ * for a request that never got a response (the SDK's opaque FetchError) its
+ * underlying cause, such as a timeout or a connection reset.
+ */
 export async function describeBoatError(error: unknown): Promise<string> {
 	if (!(error instanceof ResponseError)) {
-		return error instanceof Error ? error.message : String(error);
+		const parts: string[] = [];
+		let current: unknown = error;
+		for (let depth = 0; depth < 4 && current !== undefined; depth++) {
+			if (!(current instanceof Error)) {
+				parts.push(String(current));
+				break;
+			}
+			parts.push(
+				depth > 0 && current.name !== "Error"
+					? `${current.name}: ${current.message}`
+					: current.message,
+			);
+			current = current.cause;
+		}
+		return parts.join(": ");
 	}
 	let code = "";
 	try {
@@ -496,16 +528,41 @@ export class BoatRuntime implements SandboxRuntime {
 				if (state === "archiving") {
 					await this.waitFor(prev, new Set(["archived"]));
 				}
-				await this.call("resume", () =>
-					this.api.resume({
-						sandboxId: prev,
-						resumeRequest: {
-							env: spec.env,
-							noEnv: true,
-							ttlSeconds,
+				const resume = (type?: string) =>
+					this.call("resume", () =>
+						this.api.resume({
+							sandboxId: prev,
+							resumeRequest: {
+								env: spec.env,
+								noEnv: true,
+								ttlSeconds,
+								// Resume restores onto a fresh machine, so a requested size
+								// change costs nothing extra.
+								type: type as ResumeRequestTypeEnum | undefined,
+							},
+						}),
+					);
+				try {
+					await resume(spec.machineType);
+				} catch (error) {
+					// Boat refuses to shrink a sandbox whose data won't fit the smaller
+					// disk; keep its current size rather than losing the filesystem.
+					if (
+						!spec.machineType ||
+						!(error instanceof Error) ||
+						!/type_too_small/.test(error.message)
+					) {
+						throw error;
+					}
+					this.logger.warn(
+						"Boat sandbox too large to shrink; keeping its size",
+						{
+							sandboxId: prev,
+							machineType: spec.machineType,
 						},
-					}),
-				);
+					);
+					await resume();
+				}
 				await this.waitFor(prev, RUNNING_STATES);
 				return prev;
 			}

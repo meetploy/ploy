@@ -1,30 +1,54 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
 import {
+	AUTO_REDEPLOY_NOTICE,
+	BUILDER_RESTART_REASON,
 	BUILDER_SHUTDOWN_MESSAGE,
 	failInterruptedDeployments,
 } from "./interrupted-deployments.js";
 import { runningDeployments } from "./lock-manager.js";
 
-const { renew, release, returning, set, report, log } = vi.hoisted(() => ({
-	renew: vi.fn(),
-	release: vi.fn(),
-	returning: vi.fn(),
-	set: vi.fn(),
-	report: vi.fn(),
-	log: vi.fn(),
-}));
+const { renew, release, returning, set, report, log, selects, insert, neMock } =
+	vi.hoisted(() => ({
+		renew: vi.fn(),
+		release: vi.fn(),
+		returning: vi.fn(),
+		set: vi.fn(),
+		report: vi.fn(),
+		log: vi.fn(),
+		selects: [] as unknown[][],
+		insert: vi.fn(),
+		neMock: vi.fn(),
+	}));
 
 vi.mock("@meetploy/db", () => ({
 	and: vi.fn(),
+	count: vi.fn(),
 	eq: vi.fn(),
+	gt: vi.fn(),
 	inArray: vi.fn(),
+	like: vi.fn(),
+	ne: neMock,
 	db: {
 		update: () => ({
 			set: (values: unknown) => {
 				set(values);
-				return { where: () => ({ returning }) };
+				const result = Promise.resolve();
+				return { where: () => Object.assign(result, { returning }) };
 			},
+		}),
+		select: () => ({
+			from: () => ({
+				where: () => {
+					const result = Promise.resolve(selects.shift() ?? []);
+					return Object.assign(result, { limit: () => result });
+				},
+			}),
+		}),
+		insert: () => ({
+			values: (values: unknown) => ({
+				returning: () => Promise.resolve(insert(values) ?? []),
+			}),
 		}),
 	},
 	tables: { deployment: {} },
@@ -48,6 +72,7 @@ vi.mock("../utils/add-log-entry.js", () => ({ addLogEntry: log }));
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	selects.length = 0;
 	runningDeployments.clear();
 	runningDeployments.set("deployment", {
 		deploymentId: "deployment",
@@ -110,4 +135,60 @@ test("does not report a deployment that already finished", async () => {
 	expect(await failInterruptedDeployments()).toBe(0);
 	expect(report).not.toHaveBeenCalled();
 	expect(release).toHaveBeenCalledTimes(2);
+});
+
+const interrupted = {
+	id: "deployment",
+	projectId: "project",
+	commitSha: "abc1234",
+	commitMessage: "feat: x",
+	branch: "main",
+	sanitizedBranch: "main",
+	prNumber: null,
+	url: "app--abc1234",
+	clearCache: false,
+	createdAt: new Date("2026-10-10T10:00:00Z"),
+};
+
+test("queues a fresh deployment of the same commit after a builder restart", async () => {
+	selects.push([interrupted], [{ n: 0 }], [{ n: 0 }]);
+	insert.mockReturnValue([{ id: "retry" }]);
+	expect(await failInterruptedDeployments()).toBe(1);
+	expect(insert).toHaveBeenCalledWith({
+		projectId: "project",
+		commitSha: "abc1234",
+		commitMessage: "feat: x",
+		branch: "main",
+		sanitizedBranch: "main",
+		prNumber: null,
+		status: "pending",
+		url: "app--abc1234",
+		clearCache: false,
+	});
+	// The superseded check excludes the interrupted attempt itself.
+	expect(neMock).toHaveBeenCalledWith(undefined, "deployment");
+	const message = `${BUILDER_RESTART_REASON} ${AUTO_REDEPLOY_NOTICE}`;
+	expect(set).toHaveBeenLastCalledWith({ errorMessage: message });
+	expect(log).toHaveBeenCalledWith(
+		"deployment",
+		"error",
+		`Deployment failed: ${message}`,
+	);
+});
+
+test("does not redeploy when a newer deployment of the branch exists", async () => {
+	selects.push([interrupted], [{ n: 1 }]);
+	expect(await failInterruptedDeployments()).toBe(1);
+	expect(insert).not.toHaveBeenCalled();
+	expect(log).toHaveBeenCalledWith(
+		"deployment",
+		"error",
+		`Deployment failed: ${BUILDER_SHUTDOWN_MESSAGE}`,
+	);
+});
+
+test("stops redeploying a commit after its automatic redeploys", async () => {
+	selects.push([interrupted], [{ n: 0 }], [{ n: 2 }]);
+	expect(await failInterruptedDeployments()).toBe(1);
+	expect(insert).not.toHaveBeenCalled();
 });

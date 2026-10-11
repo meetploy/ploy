@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Button,
 	Card,
@@ -18,6 +19,8 @@ import {
 	Input,
 	Label,
 } from "@meetploy/storybook";
+
+import { BuildMachineSettings } from "./_components/build-machine-settings";
 
 export default function PreferencesPage() {
 	const { selectedOrganization } = useDashboardContext();
@@ -111,6 +114,14 @@ export default function PreferencesPage() {
 							</div>
 						</CardContent>
 					</Card>
+					{selectedOrganization && (
+						<BuildMachineSettings
+							key={`${selectedOrganization.id}:${selectedOrganization.buildMachineType ?? ""}`}
+							organizationId={selectedOrganization.id}
+							current={selectedOrganization.buildMachineType}
+							canManage={canManageOrganization(selectedOrganization.userRole)}
+						/>
+					)}
 				</div>
 			</div>
 		</div>

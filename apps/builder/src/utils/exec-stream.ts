@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import { constants } from "os";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
@@ -155,6 +156,38 @@ export interface ExecStreamResult {
 
 const activeProcesses = new Map<string, ChildProcess>();
 
+/** Shell convention for a process killed by a signal: 128 + signal number. */
+export function exitCodeFor(
+	code: number | null,
+	signal: NodeJS.Signals | null,
+): number {
+	if (code !== null) {
+		return code;
+	}
+	return signal ? 128 + (constants.signals[signal] ?? 0) : 0;
+}
+
+/**
+ * Explain a failed step that ran out of memory. The kernel OOM killer only
+ * leaves "killed with SIGKILL"/exit 137 behind, and a V8 heap limit only a
+ * stack dump, neither of which says what to change.
+ */
+export function describeMemoryFailure(
+	exitCode: number,
+	output: string,
+): string | undefined {
+	if (/JavaScript heap out of memory/.test(output)) {
+		return "Node.js ran out of heap memory. Raise the limit with the NODE_OPTIONS environment variable, e.g. NODE_OPTIONS=--max-old-space-size=6144.";
+	}
+	if (
+		exitCode === 137 ||
+		/killed with SIGKILL|signal: SIGKILL|exited \(137\)|^Killed$/m.test(output)
+	) {
+		return "A build process was killed (SIGKILL). This usually means the build ran out of memory in the build environment; reduce the memory the build needs (e.g. build fewer things in parallel).";
+	}
+	return undefined;
+}
+
 export function killActiveProcess(deploymentId: string): boolean {
 	const process = activeProcesses.get(deploymentId);
 	if (!process) {
@@ -263,9 +296,25 @@ export async function execStream(
 			}
 		});
 
-		child.on("close", (code) => {
+		child.on("close", (code, signal) => {
 			if (deploymentId) {
 				activeProcesses.delete(deploymentId);
+			}
+			const exitCode = exitCodeFor(code, signal);
+			const memoryFailure =
+				exitCode !== 0
+					? describeMemoryFailure(exitCode, `${stdout}\n${stderr}`)
+					: undefined;
+			if (memoryFailure) {
+				stderr += `${stderr.endsWith("\n") || !stderr ? "" : "\n"}${memoryFailure}\n`;
+				if (deploymentId) {
+					addLogEntry(
+						deploymentId,
+						BuildLogLevel.ERROR,
+						memoryFailure,
+						commandName,
+					);
+				}
 			}
 
 			const isRsyncShutdownError =
@@ -280,7 +329,7 @@ export async function execStream(
 			resolve({
 				stdout,
 				stderr,
-				exitCode: code ?? 0,
+				exitCode,
 				isShutdown,
 			});
 		});

@@ -50,11 +50,19 @@ export async function requestSandbox(
 		const error = (await response.json().catch(() => ({}))) as {
 			error?: string;
 			code?: string;
+			requestId?: string;
 		};
+		const message =
+			error.error ?? `Sandbox ${action} failed (${String(response.status)})`;
+		// Production redacts the cause to a request id; keep it so the failure
+		// can be matched to the sandbox service's log entry.
 		throw new SandboxControlError(
 			response.status,
 			error.code,
-			error.error ?? `Sandbox ${action} failed (${String(response.status)})`,
+			typeof error.requestId === "string" &&
+			/^[\w-]{1,64}$/.test(error.requestId)
+				? `${message} (request ${error.requestId})`
+				: message,
 		);
 	}
 	return response;

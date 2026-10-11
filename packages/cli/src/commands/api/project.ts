@@ -194,6 +194,10 @@ export function createProjectCommand(): Command {
 		.alias("add")
 		.description("Create or update an environment variable")
 		.option("--plaintext", "Store the value as plaintext instead of a secret")
+		// Values such as NODE_OPTIONS="--max-old-space-size=6144" start with a
+		// dash; take them as the value instead of rejecting an unknown option.
+		// (A "--" separator can't be used: the CLI strips it for pnpm scripts.)
+		.allowUnknownOption()
 		.action(
 			async (
 				projectId: string,

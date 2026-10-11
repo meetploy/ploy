@@ -869,6 +869,48 @@ export function createSandboxRoutes(
 		}
 	});
 
+	// Build-sandbox reuse (trusted builder only): keep a finished build's
+	// sandbox running for the next build on the branch instead of resuming it.
+	routes.post("/:externalId/build/reuse", async (c: Context) => {
+		const body = await c.req.json<{
+			scope: SandboxScope;
+			launch?: SandboxLaunchOptions;
+		}>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved?.trusted) {
+			return unauthorized(c);
+		}
+		const { scope } = resolved;
+		if (!scope.externalId.startsWith(BUILD_SANDBOX_PREFIX)) {
+			return badRequest("not a build sandbox");
+		}
+		try {
+			return Response.json({
+				reused: await manager.reuseBuild(scope, body.launch),
+			});
+		} catch (error) {
+			return serverError("build/reuse", error, log, true);
+		}
+	});
+
+	routes.post("/:externalId/build/release", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope }>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved?.trusted) {
+			return unauthorized(c);
+		}
+		const { scope } = resolved;
+		if (!scope.externalId.startsWith(BUILD_SANDBOX_PREFIX)) {
+			return badRequest("not a build sandbox");
+		}
+		try {
+			await manager.releaseBuild(scope);
+			return Response.json({ ok: true });
+		} catch (error) {
+			return serverError("build/release", error, log, true);
+		}
+	});
+
 	routes.post("/:externalId/destroy", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
 		const resolved = await resolveScope(c, body.scope);

@@ -1,8 +1,62 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { execStream } from "./exec-stream.js";
+import { addLogEntry } from "@/utils/add-log-entry.js";
+
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
+
+import { describeMemoryFailure, execStream } from "./exec-stream.js";
+
+vi.mock("@/utils/add-log-entry.js", () => ({ addLogEntry: vi.fn() }));
 
 afterEach(() => vi.unstubAllEnvs());
+
+// Regression: a Next.js build step killed by the OOM killer only logged
+// "Command was killed with SIGKILL", and a step whose own shell was killed
+// resolved with exit code 0 because the signal was ignored.
+describe("execStream processes killed for memory", () => {
+	test("reports a signal-killed command as failed with 128 + signal", async () => {
+		const result = await execStream("kill -9 $$");
+
+		expect(result.exitCode).toBe(137);
+		expect(result.stderr).toContain("ran out of memory");
+	});
+
+	test("explains a child killed with SIGKILL in the build log", async () => {
+		vi.mocked(addLogEntry).mockClear();
+		const result = await execStream(
+			"echo ' ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL  Command was killed with SIGKILL (Forced termination): opennextjs-cloudflare build' >&2; exit 1",
+			{
+				deploymentId: "deployment",
+				command: "pnpm opennextjs-cloudflare build",
+			},
+		);
+
+		expect(result.exitCode).toBe(1);
+		expect(addLogEntry).toHaveBeenCalledWith(
+			"deployment",
+			BuildLogLevel.ERROR,
+			expect.stringContaining("ran out of memory"),
+			"pnpm opennextjs-cloudflare build",
+		);
+	});
+
+	test("points a V8 heap limit at NODE_OPTIONS", () => {
+		expect(
+			describeMemoryFailure(
+				134,
+				"FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory",
+			),
+		).toContain("NODE_OPTIONS=--max-old-space-size");
+	});
+
+	test("leaves ordinary failures alone", async () => {
+		const result = await execStream("echo 'Type error' >&2; exit 1");
+
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr).toBe("Type error\n");
+		expect(describeMemoryFailure(2, "compiled")).toBeUndefined();
+	});
+});
 
 describe("execStream", () => {
 	test("keeps the pnpm store identical across install and dependency add environments", async () => {

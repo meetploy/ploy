@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,7 +9,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { packArtifact } from "@/agent/artifact.js";
-import { logSchema } from "@/agent/protocol.js";
+import { DEPLOYMENT_TIMEOUT_MINUTES } from "@/services/deployment-timeout.js";
 import { runningDeployments } from "@/services/lock-manager.js";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
@@ -16,9 +17,13 @@ import { SandboxControlError } from "@meetploy/tools/sandbox-control";
 
 import {
 	AGENT_COMMAND,
+	BuildRuntimeLostError,
 	cancelBuild,
+	disposeBuildArtifacts,
 	executeBuild,
+	isPlatformInterruption,
 	isTransientSandboxError,
+	PROCESS_START_TIMEOUT_MS,
 	TransferStalledError,
 } from "./sandbox.js";
 
@@ -144,6 +149,38 @@ test("fails a vanished process and archives the attempt without relaunching", as
 	).toHaveLength(2);
 	expect(localBuild).not.toHaveBeenCalled();
 });
+// Regression: starting the agent takes the sandbox service several sequential
+// provider round trips, each with its own 30s deadline. A 30s budget for the
+// whole start aborted fresh builds ("The operation was aborted due to
+// timeout") while the agent still started in the sandbox.
+test("gives the agent start a budget covering the sandbox's start sequence", async () => {
+	await expect(build()).rejects.toThrow("disappeared");
+	const starts = request.mock.calls.filter(
+		([, action]) => action === "processes/start",
+	);
+	expect(starts).toHaveLength(1);
+	expect(starts[0]?.[3]).toMatchObject({
+		timeoutMs: PROCESS_START_TIMEOUT_MS,
+	});
+	expect(PROCESS_START_TIMEOUT_MS).toBeGreaterThanOrEqual(4 * 30_000);
+});
+test("never retries starting the agent after it timed out", async () => {
+	const implementation = request.getMockImplementation()!;
+	request.mockImplementation((...args) =>
+		args[1] === "processes/start"
+			? Promise.reject(
+					new DOMException(
+						"The operation was aborted due to timeout",
+						"TimeoutError",
+					),
+				)
+			: implementation(...args),
+	);
+	await expect(build()).rejects.toThrow("aborted due to timeout");
+	expect(
+		request.mock.calls.filter(([, action]) => action === "processes/start"),
+	).toHaveLength(1);
+});
 test("destroys an attempt when archival fails", async () => {
 	const implementation = request.getMockImplementation()!;
 	let stops = 0;
@@ -268,6 +305,8 @@ test("retries idempotent reads through a control-plane restart", () => {
 	).toBe(false);
 });
 
+const actions = () => request.mock.calls.map(([, action]) => action as string);
+
 describe("finished builds", () => {
 	let dir: string;
 	let pack: Buffer;
@@ -353,7 +392,7 @@ describe("finished builds", () => {
 			await actualReadFile(join(result.outputDir, "index.html"), "utf8"),
 		).toBe("<h1>ok</h1>");
 		expect(downloads()).toBe(2);
-		expect(request.mock.calls.at(-1)?.[1]).toBe("stop");
+		expect(request.mock.calls.at(-1)?.[1]).toBe("build/release");
 	}, 15_000);
 
 	test("abandons a stalled download instead of waiting for the deployment timeout", async () => {
@@ -370,17 +409,50 @@ describe("finished builds", () => {
 			"Build output transfer interrupted (Build output transfer stalled (no data for 0s)); retrying...",
 		);
 	}, 15_000);
+
+	test("keeps a successfully built sandbox running for the next push", async () => {
+		sandbox(() => body(pack, "close"));
+		await expect(build()).resolves.toMatchObject({ success: true });
+		await disposeBuildArtifacts("deployment");
+		expect(actions().at(-1)).toBe("build/release");
+		expect(actions().filter((action) => action === "stop")).toHaveLength(1);
+	}, 15_000);
+
+	test("stops a successful build's sandbox when reuse is disabled", async () => {
+		vi.stubEnv("BUILD_SANDBOX_IDLE_SECONDS", "0");
+		sandbox(() => body(pack, "close"));
+		await expect(build()).resolves.toMatchObject({ success: true });
+		await disposeBuildArtifacts("deployment");
+		expect(actions()).not.toContain("build/release");
+		expect(actions().at(-1)).toBe("stop");
+		expect(
+			request.mock.calls.find(([, action]) => action === "launch")?.[2],
+		).toMatchObject({ launch: { keepAlive: true } });
+	}, 15_000);
+
+	test("falls back to stopping when the sandbox can't be kept running", async () => {
+		sandbox(() => body(pack, "close"));
+		const implementation = request.getMockImplementation()!;
+		request.mockImplementation((...args) =>
+			args[1] === "build/release"
+				? Promise.reject(
+						new SandboxControlError(500, undefined, "release failed"),
+					)
+				: implementation(...args),
+		);
+		await expect(build()).resolves.toMatchObject({ success: true });
+		await disposeBuildArtifacts("deployment");
+		expect(actions().slice(-2)).toEqual(["build/release", "stop"]);
+	}, 15_000);
 });
 
-test("starts the agent only after the lazy home mount is swapped out", async () => {
+test("starts the agent right away and reports the environment start", async () => {
 	await expect(build()).rejects.toThrow();
 	const start = request.mock.calls.find(
 		([, action]) => action === "processes/start",
 	);
 	expect((start?.[2] as { command: string }).command).toBe(AGENT_COMMAND);
-	expect(AGENT_COMMAND).toMatch(
-		/while grep -qs " \$PWD fuse" \/proc\/mounts.*; cd "\$PWD" && node build-agent\.cjs job\.json$/,
-	);
+	expect(AGENT_COMMAND).toBe("node build-agent.cjs job.json");
 	expect(
 		vi.mocked(addLogEntry).mock.calls.map(([, , message]) => message),
 	).toEqual(
@@ -389,78 +461,6 @@ test("starts the agent only after the lazy home mount is swapped out", async () 
 			expect.stringMatching(/^Build environment started in \d+s$/),
 		]),
 	);
-});
-
-test("reports the lazy filesystem wait as agent log lines", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "agent-command-"));
-	try {
-		const bin = join(dir, "bin");
-		await mkdir(bin);
-		// Fake grep: the work directory is a FUSE mount for the first two checks.
-		await writeFile(
-			join(bin, "grep"),
-			`#!/bin/sh\nn=$(cat "${dir}/count" 2>/dev/null || echo 0); echo $((n + 1)) > "${dir}/count"; [ "$n" -lt 2 ]\n`,
-			{ mode: 0o755 },
-		);
-		await writeFile(
-			join(dir, "build-agent.cjs"),
-			'process.stdout.write(JSON.stringify({ type: "log", level: "info", message: "agent" }) + "\\n")',
-		);
-		const { stdout } = await promisify(execFile)("sh", ["-c", AGENT_COMMAND], {
-			cwd: dir,
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PWD: dir },
-			timeout: 10_000,
-		});
-		const lines = stdout
-			.trim()
-			.split("\n")
-			.map((line) => JSON.parse(line));
-		expect(lines.map((line) => logSchema.parse(line).message)).toEqual([
-			"Waiting for the build environment files to finish loading...",
-			expect.stringMatching(/^Build environment files loaded in \d+s$/),
-			"agent",
-		]);
-	} finally {
-		await rm(dir, { recursive: true, force: true });
-	}
-});
-
-test("reports progress while large build environments keep loading", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "agent-command-"));
-	try {
-		const bin = join(dir, "bin");
-		await mkdir(bin);
-		// Fake grep: still a FUSE mount for the first two checks. Fake date: each
-		// call advances 40s. Fake sleep: instant.
-		await writeFile(
-			join(bin, "grep"),
-			`#!/bin/sh\nn=$(cat "${dir}/g" 2>/dev/null || echo 0); echo $((n + 1)) > "${dir}/g"; [ "$n" -lt 2 ]\n`,
-			{ mode: 0o755 },
-		);
-		await writeFile(
-			join(bin, "date"),
-			`#!/bin/sh\nn=$(cat "${dir}/d" 2>/dev/null || echo 0); echo $((n + 40)) > "${dir}/d"; echo $n\n`,
-			{ mode: 0o755 },
-		);
-		await writeFile(join(bin, "sleep"), "#!/bin/sh\n", { mode: 0o755 });
-		await writeFile(join(dir, "build-agent.cjs"), "");
-		const { stdout } = await promisify(execFile)("sh", ["-c", AGENT_COMMAND], {
-			cwd: dir,
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PWD: dir },
-			timeout: 10_000,
-		});
-		const messages = stdout
-			.trim()
-			.split("\n")
-			.map((line) => logSchema.parse(JSON.parse(line)).message);
-		expect(messages).toEqual([
-			"Waiting for the build environment files to finish loading...",
-			"Still loading build environment files (60s)...",
-			"Build environment files loaded in 120s",
-		]);
-	} finally {
-		await rm(dir, { recursive: true, force: true });
-	}
 });
 
 test.each([
@@ -524,7 +524,9 @@ test.each([
 
 test("uses trusted cache metadata and recreates branches with a changed profile", async () => {
 	await expect(build()).rejects.toThrow("disappeared");
-	const fingerprint = cacheSet.mock.calls[0][1] as string;
+	const fingerprint = cacheSet.mock.calls.find(([key]) =>
+		String(key).startsWith("build-profile:"),
+	)?.[1] as string;
 	expect(
 		request.mock.calls.filter(([, action]) => action === "destroy"),
 	).toHaveLength(1);
@@ -540,4 +542,201 @@ test("uses trusted cache metadata and recreates branches with a changed profile"
 	expect(
 		request.mock.calls.filter(([, action]) => action === "destroy"),
 	).toHaveLength(1);
+});
+
+/** The branch profile hash as computed before build sandboxes were reused. */
+const legacyFingerprint = () =>
+	createHash("sha256")
+		.update(
+			JSON.stringify({
+				repositoryId: "repo",
+				cloneUrl: "https://github.com/fixture/repo.git",
+				launch: {
+					keepAlive: true,
+					image: "ghcr.io/meetploy/ploy-build-runtime:latest",
+					template: "ploy-build",
+					ttlSeconds: DEPLOYMENT_TIMEOUT_MINUTES * 60 + 600,
+					resources: { memoryMb: 8192, cpus: 2, pids: 512 },
+				},
+			}),
+		)
+		.digest("hex");
+
+/** Redis with a matching branch cache, launched `launchedAgoMs` ago. */
+function cachedBranch(launchedAgoMs: number) {
+	cacheGet.mockImplementation((key: string) =>
+		Promise.resolve(
+			key.startsWith("build-launched:")
+				? String(Date.now() - launchedAgoMs)
+				: legacyFingerprint(),
+		),
+	);
+}
+
+test("keeps existing branch caches valid when only lifecycle settings change", async () => {
+	await expect(build()).rejects.toThrow("disappeared");
+	const fingerprint = cacheSet.mock.calls.find(([key]) =>
+		String(key).startsWith("build-profile:"),
+	)?.[1];
+	expect(fingerprint).toBe(legacyFingerprint());
+	const launch = request.mock.calls.find(([, action]) => action === "launch");
+	expect(launch?.[2]).toMatchObject({
+		launch: {
+			keepAlive: false,
+			sleepAfterS: 600,
+			ttlSeconds: DEPLOYMENT_TIMEOUT_MINUTES * 60 + 600 + 3600,
+		},
+	});
+});
+
+test("records the launch time used to bound reuse", async () => {
+	await expect(build()).rejects.toThrow("disappeared");
+	const launched = cacheSet.mock.calls.find(([key]) =>
+		String(key).startsWith("build-launched:"),
+	);
+	expect(Number(launched?.[1])).toBeGreaterThan(Date.now() - 60_000);
+	expect(launched?.slice(2)).toEqual([
+		"EX",
+		DEPLOYMENT_TIMEOUT_MINUTES * 60 + 600 + 3600,
+	]);
+});
+
+test("reuses the branch's running sandbox instead of stopping and resuming it", async () => {
+	cachedBranch(5 * 60_000);
+	const implementation = request.getMockImplementation()!;
+	request.mockImplementation((...args) =>
+		args[1] === "build/reuse"
+			? Promise.resolve(Response.json({ reused: true }))
+			: implementation(...args),
+	);
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(actions().slice(0, 2)).toEqual(["build/reuse", "files/write"]);
+	expect(actions()).not.toContain("launch");
+	expect(request.mock.calls[0][2]).toMatchObject({
+		launch: { keepAlive: false, sleepAfterS: 600 },
+	});
+	expect(
+		vi.mocked(addLogEntry).mock.calls.map(([, , message]) => message),
+	).toContainEqual(
+		expect.stringMatching(
+			/^Reused this branch's running build environment in \d+s$/,
+		),
+	);
+});
+
+test.each([
+	["the sandbox is no longer running", { reused: false }],
+	["reuse fails", new SandboxControlError(500, undefined, "reuse failed")],
+])("stops and resumes as before when %s", async (_name, outcome) => {
+	cachedBranch(5 * 60_000);
+	const implementation = request.getMockImplementation()!;
+	request.mockImplementation((...args) =>
+		args[1] === "build/reuse"
+			? outcome instanceof Error
+				? Promise.reject(outcome)
+				: Promise.resolve(Response.json(outcome))
+			: implementation(...args),
+	);
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(actions().slice(0, 3)).toEqual(["build/reuse", "stop", "launch"]);
+	expect(actions()).not.toContain("destroy");
+});
+
+test.each([
+	["launched outside the reuse window", 61 * 60_000, undefined],
+	["reuse is disabled", 60_000, "0"],
+])("does not try to reuse a sandbox %s", async (_name, launchedAgoMs, idle) => {
+	if (idle) {
+		vi.stubEnv("BUILD_SANDBOX_IDLE_SECONDS", idle);
+	}
+	cachedBranch(launchedAgoMs);
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(actions()).not.toContain("build/reuse");
+	expect(actions().slice(0, 2)).toEqual(["stop", "launch"]);
+});
+
+test("treats a lost build runtime or unreachable sandbox as a platform interruption", async () => {
+	await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+	expect(isPlatformInterruption(new BuildRuntimeLostError())).toBe(true);
+	expect(
+		isPlatformInterruption(
+			new SandboxControlError(503, "unavailable", "Unavailable"),
+		),
+	).toBe(true);
+	expect(isPlatformInterruption(new TypeError("fetch failed"))).toBe(true);
+	expect(isPlatformInterruption(new Error("Build process failed"))).toBe(false);
+	expect(
+		isPlatformInterruption(
+			new SandboxControlError(429, "start_limit", "limit reached"),
+		),
+	).toBe(false);
+});
+
+/** Gives the fixture organization a build machine override. */
+async function sizeOrganization(buildMachineType: string | null) {
+	const deployment = await findDeployment();
+	findDeployment.mockResolvedValue({
+		...deployment,
+		project: {
+			...deployment.project,
+			organization: { id: "org", buildMachineType },
+		},
+	});
+}
+
+test("launches the platform default size explicitly without an override", async () => {
+	await expect(build()).rejects.toThrow("disappeared");
+	const launch = request.mock.calls.find(([, action]) => action === "launch");
+	expect(launch?.[2]).toMatchObject({
+		launch: {
+			machineType: "default",
+			resources: { memoryMb: 8192, cpus: 2, pids: 512 },
+		},
+	});
+});
+
+test("sizes the build sandbox from the organization and keeps its branch cache", async () => {
+	await sizeOrganization("xlarge");
+	cachedBranch(61 * 60_000);
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(actions()).not.toContain("destroy");
+	const launch = request.mock.calls.find(([, action]) => action === "launch");
+	expect(launch?.[2]).toMatchObject({
+		launch: {
+			machineType: "xlarge",
+			resources: { memoryMb: 32768, cpus: 16, pids: 512 },
+		},
+	});
+	const launched = cacheSet.mock.calls.find(([key]) =>
+		String(key).startsWith("build-launched:"),
+	);
+	expect(String(launched?.[1])).toMatch(/^\d+\|xlarge$/);
+});
+
+test("does not reuse a running sandbox launched at another size", async () => {
+	await sizeOrganization("large");
+	cachedBranch(5 * 60_000);
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(actions()).not.toContain("build/reuse");
+	expect(actions().slice(0, 2)).toEqual(["stop", "launch"]);
+});
+
+test("reuses a running sandbox launched at the same size", async () => {
+	await sizeOrganization("large");
+	cacheGet.mockImplementation((key: string) =>
+		Promise.resolve(
+			key.startsWith("build-launched:")
+				? `${String(Date.now() - 5 * 60_000)}|large`
+				: legacyFingerprint(),
+		),
+	);
+	const implementation = request.getMockImplementation()!;
+	request.mockImplementation((...args) =>
+		args[1] === "build/reuse"
+			? Promise.resolve(Response.json({ reused: true }))
+			: implementation(...args),
+	);
+	await expect(build()).rejects.toThrow("disappeared");
+	expect(actions()).not.toContain("launch");
+	expect(actions()[0]).toBe("build/reuse");
 });
