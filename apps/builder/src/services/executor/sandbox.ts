@@ -59,6 +59,17 @@ const REUSE_WINDOW_MS = 60 * 60_000;
  */
 const TRANSIENT_RETRY_MS = 180_000;
 
+/**
+ * Starting the agent is several sequential provider round trips in the sandbox
+ * service (staging the run script, env and command, starting it detached, then
+ * polling for its pid), each bounded by the provider's 30s control deadline.
+ * Right after launch, while the home directory is still hydrating, these took
+ * longer than a single control call, so a 30s budget aborted the build even
+ * though the agent then started. The start is never retried (it would run a
+ * second agent), so it gets a budget that covers the whole sequence.
+ */
+export const PROCESS_START_TIMEOUT_MS = 240_000;
+
 /** Socket-level failures seen while the control plane restarts. */
 const CONNECTION_ERROR_CODES = new Set([
 	"ECONNREFUSED",
@@ -541,10 +552,11 @@ export async function executeBuild(
 			signal,
 		);
 		job.gitToken = "";
-		const process = (await call("processes/start", {
-			command: AGENT_COMMAND,
-			launch: sandboxLaunch,
-		}).then((r) => r.json())) as SandboxProcessInfo;
+		const process = (await call(
+			"processes/start",
+			{ command: AGENT_COMMAND, launch: sandboxLaunch },
+			PROCESS_START_TIMEOUT_MS,
+		).then((r) => r.json())) as SandboxProcessInfo;
 		const processId =
 			"process" in process
 				? (process as { process: SandboxProcessInfo }).process.id

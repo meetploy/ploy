@@ -4,7 +4,12 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { SANDBOX_MAX_EXEC_MS } from "@meetploy/sandbox-core";
 
-import { BoatRuntime, createBoatApi } from "./boat-runtime.js";
+import {
+	BoatRuntime,
+	createBoatApi,
+	describeBoatError,
+	PROVISION_TIMEOUT_MS,
+} from "./boat-runtime.js";
 
 let server: Server | undefined;
 const timers: ReturnType<typeof setTimeout>[] = [];
@@ -91,4 +96,70 @@ test("ordinary control calls still time out while consuming their body", async (
 		name: "TimeoutError",
 	});
 	expect(timeout).toHaveBeenCalledWith(30_000);
+});
+
+async function delayedApi(delayMs: number) {
+	server = createServer((_request, response) => {
+		timers.push(
+			setTimeout(() => {
+				response.writeHead(200, { "Content-Type": "application/json" });
+				response.end(JSON.stringify({ ok: true, sandbox: { id: "bx_new" } }));
+			}, delayMs),
+		);
+	});
+	await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (!address || typeof address === "string") {
+		throw new Error("Missing test server address");
+	}
+	return createBoatApi({
+		apiKey: "synthetic-test-key",
+		basePath: `http://127.0.0.1:${String(address.port)}`,
+	});
+}
+
+// Regression: Boat took longer than the 30s control deadline to create build
+// sandboxes from the template while several builds started at once, so every
+// launch failed with "Sandbox launch failed".
+test("sandbox creation outlives the control deadline", async () => {
+	const api = await delayedApi(150);
+	const timeout = shortControlDeadline();
+	await expect(
+		api.create({ org: "org_fixture", createSandboxRequest: {} }),
+	).resolves.toMatchObject({ sandbox: { id: "bx_new" } });
+	expect(timeout).toHaveBeenCalledWith(PROVISION_TIMEOUT_MS);
+	expect(timeout).not.toHaveBeenCalledWith(30_000);
+});
+
+test("sandbox resume outlives the control deadline", async () => {
+	const api = await delayedApi(150);
+	const timeout = shortControlDeadline();
+	await expect(
+		api.resume({ sandboxId: "bx_fixture", resumeRequest: {} }),
+	).resolves.toBeDefined();
+	expect(timeout).toHaveBeenCalledWith(PROVISION_TIMEOUT_MS);
+	expect(timeout).not.toHaveBeenCalledWith(30_000);
+});
+
+test("sandbox creation stays bounded by the provisioning deadline", async () => {
+	const api = await delayedApi(150);
+	const timeout = AbortSignal.timeout.bind(AbortSignal);
+	vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+		timeout(ms === PROVISION_TIMEOUT_MS ? 50 : ms),
+	);
+	await expect(
+		api.create({ org: "org_fixture", createSandboxRequest: {} }),
+	).rejects.toThrow();
+});
+
+// Regression: a Boat call that never got a response was logged only as the
+// SDK's opaque "The request failed and the interceptors did not return an
+// alternative response", hiding that it had timed out.
+test("describes why a Boat request got no response", async () => {
+	const api = await delayedApi(150);
+	shortControlDeadline();
+	const error = await api.get({ sandboxId: "bx_fixture" }).catch((e) => e);
+	await expect(describeBoatError(error)).resolves.toMatch(
+		/did not return an alternative response: TimeoutError: /,
+	);
 });
