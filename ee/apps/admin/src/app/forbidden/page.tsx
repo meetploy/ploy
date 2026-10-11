@@ -10,7 +10,7 @@ export default function ForbiddenPage() {
 			</h1>
 			<p className="text-muted-foreground max-w-md text-sm">
 				This account is not an instance admin. Admins are configured through the
-				<code className="mx-1 font-mono text-xs">ADMIN_USER_IDS</code>
+				<code className="mx-1 font-mono text-xs">ADMIN_FULL_ACCESS_EMAILS</code>
 				environment variable on the API.
 			</p>
 			<Button variant="outline" render={<Link prefetch={true} href="/login" />}>

@@ -9,7 +9,7 @@ import {
 	vi,
 } from "vitest";
 
-import { adminMiddleware, isAdminUserId } from "@/middleware/admin.js";
+import { adminMiddleware, hasAdminFullAccess } from "@/middleware/admin.js";
 import { sendEmail } from "@/utils/email.js";
 
 import { db, eq, inArray, tables } from "@meetploy/db";
@@ -72,8 +72,7 @@ describe("profile email security", () => {
 	beforeEach(async () => {
 		await cleanup();
 		vi.clearAllMocks();
-		vi.stubEnv("ADMIN_USER_IDS", adminId);
-		vi.stubEnv("ADMIN_EMAILS", "admin-security@example.com");
+		vi.stubEnv("ADMIN_FULL_ACCESS_EMAILS", "admin-security@example.com");
 		vi.mocked(sendEmail).mockResolvedValue(true);
 		signedInUserId = attackerId;
 		await db.insert(tables.user).values([
@@ -104,34 +103,70 @@ describe("profile email security", () => {
 		},
 	);
 
-	it("ignores the legacy email allowlist even after mailbox verification", async () => {
-		vi.stubEnv("ADMIN_EMAILS", "new-security@example.com");
-		expect((await patch({ email: "new-security@example.com" })).status).toBe(
-			200,
-		);
-		expect((await app.request(verificationUrl())).status).toBe(302);
+	it("ignores the legacy ADMIN_USER_IDS and ADMIN_EMAILS settings", async () => {
+		vi.stubEnv("ADMIN_FULL_ACCESS_EMAILS", "");
+		vi.stubEnv("ADMIN_USER_IDS", attackerId);
+		vi.stubEnv("ADMIN_EMAILS", "member-security@example.com");
 		expect((await app.request("/admin/test")).status).toBe(403);
 		await expect((await app.request("/user/me")).json()).resolves.toMatchObject(
 			{ user: { isAdmin: false } },
 		);
 	});
 
-	it("grants access only to exact configured IDs and fails closed", async () => {
-		vi.stubEnv("ADMIN_USER_IDS", ` , ${adminId}, , `);
-		expect(isAdminUserId(adminId)).toBe(true);
-		expect(isAdminUserId(adminId.toUpperCase())).toBe(false);
-		expect(isAdminUserId(undefined)).toBe(false);
-		signedInUserId = adminId;
+	it("grants access to a listed email only once the mailbox is verified", async () => {
+		vi.stubEnv("ADMIN_FULL_ACCESS_EMAILS", "new-security@example.com");
+		expect((await patch({ email: "new-security@example.com" })).status).toBe(
+			200,
+		);
+		expect((await app.request("/admin/test")).status).toBe(403);
+		expect((await app.request(verificationUrl())).status).toBe(302);
 		expect((await app.request("/admin/test")).status).toBe(200);
-		await db
-			.update(tables.user)
-			.set({ email: "renamed-admin@example.com" })
-			.where(eq(tables.user.id, adminId));
+	});
+
+	it("grants access only to verified configured emails and fails closed", async () => {
+		vi.stubEnv(
+			"ADMIN_FULL_ACCESS_EMAILS",
+			` , ADMIN-Security@Example.com , , `,
+		);
+		const adminEmail = "admin-security@example.com";
+		expect(hasAdminFullAccess({ email: adminEmail, emailVerified: true })).toBe(
+			true,
+		);
+		expect(
+			hasAdminFullAccess({
+				email: ` ${adminEmail.toUpperCase()} `,
+				emailVerified: true,
+			}),
+		).toBe(true);
+		expect(
+			hasAdminFullAccess({ email: adminEmail, emailVerified: false }),
+		).toBe(false);
+		expect(
+			hasAdminFullAccess({
+				email: "admin-security@example.co",
+				emailVerified: true,
+			}),
+		).toBe(false);
+		expect(hasAdminFullAccess(undefined)).toBe(false);
+		signedInUserId = adminId;
 		expect((await app.request("/admin/test")).status).toBe(200);
 		await expect((await app.request("/user/me")).json()).resolves.toMatchObject(
 			{ user: { isAdmin: true } },
 		);
-		vi.stubEnv("ADMIN_USER_IDS", "");
+		await db
+			.update(tables.user)
+			.set({ emailVerified: false })
+			.where(eq(tables.user.id, adminId));
+		expect((await app.request("/admin/test")).status).toBe(403);
+		await db
+			.update(tables.user)
+			.set({ email: "renamed-admin@example.com", emailVerified: true })
+			.where(eq(tables.user.id, adminId));
+		expect((await app.request("/admin/test")).status).toBe(403);
+		await expect((await app.request("/user/me")).json()).resolves.toMatchObject(
+			{ user: { isAdmin: false } },
+		);
+		vi.stubEnv("ADMIN_FULL_ACCESS_EMAILS", "");
 		expect((await app.request("/admin/test")).status).toBe(403);
 		signedInUserId = null;
 		expect((await app.request("/admin/test")).status).toBe(401);
