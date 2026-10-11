@@ -4,36 +4,63 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { Stepper } from "@/components/ui/stepper";
+import { useSourceProviderPreference } from "@/hooks/useSourceProviderPreference";
+import { useUser } from "@/hooks/useUser";
 import { useAnalytics } from "@/lib/analytics";
+import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 
 import { Card, CardContent } from "@meetploy/storybook";
 
 import { GitHubConnectStep } from "./github-connect-step";
+import { PloyRepositoryStep } from "./ploy-repository-step";
 import { RepositorySelectStep } from "./repository-select-step";
+import { SourceSelectStep } from "./source-select-step";
 import { WelcomeStep } from "./welcome-step";
 
-const getSteps = () => [
-	{
-		id: "welcome",
-		title: "Welcome",
-	},
-	{
-		id: "github-auth",
-		title: "GitHub Login",
-		optional: true,
-	},
-	{
-		id: "github-app",
-		title: "Install App",
-		optional: true,
-	},
-	{
-		id: "repository",
-		title: "Select Repository",
-		optional: true,
-	},
-];
+import type { CreatedPloyProject } from "@/components/repository/ploy-project-creator";
+import type { SourceProviderChoice } from "@/lib/source-provider";
+
+type StepId =
+	| "welcome"
+	| "source"
+	| "github-auth"
+	| "github-app"
+	| "repository"
+	| "ploy-repository";
+
+interface OnboardingStep {
+	id: StepId;
+	title: string;
+	optional?: boolean;
+}
+
+export function getOnboardingSteps({
+	codeStorageEnabled,
+	source,
+}: {
+	codeStorageEnabled: boolean;
+	source: SourceProviderChoice;
+}): OnboardingStep[] {
+	const welcome: OnboardingStep = { id: "welcome", title: "Welcome" };
+	const github: OnboardingStep[] = [
+		{ id: "github-auth", title: "GitHub Login", optional: true },
+		{ id: "github-app", title: "Install App", optional: true },
+		{ id: "repository", title: "Select Repository", optional: true },
+	];
+	if (!codeStorageEnabled) {
+		return [welcome, ...github];
+	}
+	const sourceStep: OnboardingStep = { id: "source", title: "Source" };
+	if (source === "ploy") {
+		return [
+			welcome,
+			sourceStep,
+			{ id: "ploy-repository", title: "Create Repository", optional: true },
+		];
+	}
+	return [welcome, sourceStep, ...github];
+}
 
 export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 	const [activeStep, setActiveStep] = useState(0);
@@ -41,13 +68,23 @@ export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 	const { capture } = useAnalytics();
 	const queryClient = useQueryClient();
 	const api = useApi();
-	// Note: /user/me/complete-onboarding endpoint not implemented yet
+	const config = useAppConfig();
+	const { user } = useUser();
+	const { source, setSource } = useSourceProviderPreference(
+		!!user?.hasGitHubAccount,
+	);
+	const [ployProjectCreated, setPloyProjectCreated] = useState(false);
 	const completeOnboarding = api.useMutation(
 		"post",
 		"/user/me/complete-onboarding",
 	);
 
-	const STEPS = getSteps();
+	const STEPS = getOnboardingSteps({
+		codeStorageEnabled: config.codeStorageEnabled,
+		source,
+	});
+	const currentStepId = STEPS[activeStep]?.id;
+	const firstStepId = STEPS[0]?.id ?? "welcome";
 	const hasTrackedStart = useRef(false);
 
 	useEffect(() => {
@@ -55,14 +92,24 @@ export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 			return;
 		}
 		hasTrackedStart.current = true;
-		capture("onboarding_started", { step_name: STEPS[0]?.id ?? "welcome" });
-		// Runs once on mount; STEPS is rebuilt each render but is a static list.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [capture]);
+		capture("onboarding_started", { step_name: firstStepId });
+	}, [capture, firstStepId]);
+
+	const finishOnboarding = async (destination: string) => {
+		capture("onboarding_completed", {
+			steps_completed: STEPS.length,
+		});
+
+		await completeOnboarding.mutateAsync({});
+		const queryKey = api.queryOptions("get", "/user/me").queryKey;
+		await queryClient.invalidateQueries({ queryKey });
+		await queryClient.refetchQueries({ queryKey });
+		router.push(destination);
+	};
 
 	const handleStepChange = async (step: number) => {
 		const completedStep = STEPS[step - 1];
-		if (completedStep) {
+		if (completedStep && step > activeStep) {
 			capture("onboarding_step_completed", {
 				step_number: step,
 				step_name: completedStep.id,
@@ -70,70 +117,56 @@ export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 		}
 
 		if (step >= STEPS.length) {
-			capture("onboarding_completed", {
-				steps_completed: STEPS.length,
-			});
-
-			await completeOnboarding.mutateAsync({});
-			const queryKey = api.queryOptions("get", "/user/me").queryKey;
-			await queryClient.invalidateQueries({ queryKey });
-			await queryClient.refetchQueries({ queryKey });
-			router.push(callbackUrl);
+			await finishOnboarding(callbackUrl);
 			return;
 		}
-		setActiveStep(step);
+		setActiveStep(Math.max(0, step));
 	};
 
-	const handleGitHubAuthComplete = async () => {
-		await handleStepChange(activeStep + 1);
-	};
+	const next = () => void handleStepChange(activeStep + 1);
 
-	const handleGitHubAppComplete = async () => {
-		await handleStepChange(activeStep + 1);
-	};
-
-	const handleSkipGitHubAuth = async () => {
-		await handleStepChange(activeStep + 1);
-	};
-
-	const handleSkipGitHubApp = async () => {
-		await handleStepChange(activeStep + 1);
+	const handlePloyDone = (created: CreatedPloyProject) => {
+		void finishOnboarding(
+			`/dashboard/${created.organizationId}/${created.project.id}`,
+		);
 	};
 
 	const renderCurrentStep = () => {
-		if (activeStep === 0) {
-			return <WelcomeStep />;
+		switch (currentStepId) {
+			case "welcome":
+				return <WelcomeStep />;
+			case "source":
+				return <SourceSelectStep value={source} onChange={setSource} />;
+			case "github-auth":
+				return (
+					<GitHubConnectStep
+						showAuthOnly={true}
+						onComplete={next}
+						onSkip={next}
+					/>
+				);
+			case "github-app":
+				return (
+					<GitHubConnectStep
+						showAuthOnly={false}
+						onComplete={next}
+						onSkip={next}
+					/>
+				);
+			case "repository":
+				return <RepositorySelectStep />;
+			case "ploy-repository":
+				return (
+					<PloyRepositoryStep
+						onProjectCreated={() => {
+							setPloyProjectCreated(true);
+						}}
+						onDone={handlePloyDone}
+					/>
+				);
+			default:
+				return null;
 		}
-
-		if (activeStep === 1) {
-			return (
-				<GitHubConnectStep
-					showAuthOnly={true}
-					onComplete={() => void handleGitHubAuthComplete()}
-					onSkip={() => void handleSkipGitHubAuth()}
-				/>
-			);
-		}
-
-		if (activeStep === 2) {
-			return (
-				<GitHubConnectStep
-					showAuthOnly={false}
-					onComplete={() => void handleGitHubAppComplete()}
-					onSkip={() => void handleSkipGitHubApp()}
-				/>
-			);
-		}
-
-		if (activeStep === 3) {
-			return <RepositorySelectStep />;
-		}
-
-		return null;
-	};
-
-	const getStepperSteps = () => {
-		return STEPS;
 	};
 
 	return (
@@ -141,7 +174,11 @@ export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 			<Card>
 				<CardContent className="p-6 sm:p-8">
 					<Stepper
-						steps={getStepperSteps()}
+						steps={STEPS.map((step) =>
+							step.id === "ploy-repository" && ployProjectCreated
+								? { ...step, optional: false }
+								: step,
+						)}
 						activeStep={activeStep}
 						onStepChange={(step: number) => void handleStepChange(step)}
 						className="mb-6"

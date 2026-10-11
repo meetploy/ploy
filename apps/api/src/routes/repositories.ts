@@ -1,50 +1,41 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
-import { Octokit } from "@octokit/rest";
+import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { assertOrganizationMember } from "@/middleware/organization-role.js";
 import { getGitHubInstallationForStatus } from "@/services/github-installation.js";
 import { scanRepositoryForPloyProjects } from "@/services/repo-scan.js";
+import {
+	assertPloyGitEnabled,
+	findAuthorizedRepository,
+	getAuthorizedRepository,
+} from "@/services/repository-access.js";
+import {
+	repositorySchema,
+	serializeRepository,
+} from "@/utils/repository-dto.js";
 
 import {
 	db,
 	eq,
 	and,
 	desc,
-	getGitHubAppInstallationToken,
 	getGitHubConnectionStatus,
-	getGitHubToken,
+	RepositoryProvider,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import {
+	buildPloyPushCommands,
+	DEFAULT_REMOTE_URL_TTL_SECONDS,
+	MAX_REMOTE_URL_TTL_SECONDS,
+} from "@meetploy/shared";
+import { getSourceProvider, SourceAuthError } from "@meetploy/source";
 
 import type { ServerTypes } from "@/vars.js";
 import type { RepositoryStatus } from "@meetploy/db";
 
 export const repositories = new OpenAPIHono<ServerTypes>();
-
-const repositorySchema = z.object({
-	id: z.string(),
-	createdAt: z.string(),
-	updatedAt: z.string(),
-	githubId: z.number(),
-	name: z.string(),
-	fullName: z.string(),
-	description: z.string().nullable(),
-	private: z.boolean(),
-	defaultBranch: z.string(),
-	language: z.string().nullable(),
-	stargazersCount: z.number(),
-	forksCount: z.number(),
-	openIssuesCount: z.number(),
-	url: z.string(),
-	cloneUrl: z.string(),
-	sshUrl: z.string(),
-	pushedAt: z.string().nullable(),
-	userId: z.string(),
-	status: z.enum(["active", "archived", "removed"]),
-	syncEnabled: z.boolean(),
-	lastSyncAt: z.string().nullable(),
-});
 
 const getRepository = createRoute({
 	method: "get",
@@ -117,13 +108,7 @@ repositories.get("/", async (c) => {
 		]);
 
 		return c.json({
-			repositories: repositories.map((repo) => ({
-				...repo,
-				createdAt: repo.createdAt.toISOString(),
-				updatedAt: repo.updatedAt.toISOString(),
-				pushedAt: repo.pushedAt?.toISOString() ?? null,
-				lastSyncAt: repo.lastSyncAt?.toISOString() ?? null,
-			})),
+			repositories: repositories.map(serializeRepository),
 			total: countResult.length,
 			limit,
 			offset,
@@ -142,33 +127,13 @@ repositories.openapi(getRepository, async (c) => {
 	const { repositoryId } = c.req.valid("param");
 
 	try {
-		const [repository] = await db
-			.select()
-			.from(tables.repository)
-			.where(
-				and(
-					eq(tables.repository.id, repositoryId),
-					eq(tables.repository.userId, user.id),
-				),
-			)
-			.limit(1);
+		const repository = await findAuthorizedRepository(user.id, repositoryId);
 
 		if (!repository) {
 			return c.json({ error: "Repository not found" }, 404);
 		}
 
-		return c.json(
-			{
-				repository: {
-					...repository,
-					createdAt: repository.createdAt.toISOString(),
-					updatedAt: repository.updatedAt.toISOString(),
-					pushedAt: repository.pushedAt?.toISOString() ?? null,
-					lastSyncAt: repository.lastSyncAt?.toISOString() ?? null,
-				},
-			},
-			200,
-		);
+		return c.json({ repository: serializeRepository(repository) }, 200);
 	} catch (error) {
 		logger.error(
 			"Failed to get repository",
@@ -192,6 +157,7 @@ repositories.patch("/:repositoryId", async (c) => {
 				and(
 					eq(tables.repository.id, repositoryId),
 					eq(tables.repository.userId, user.id),
+					eq(tables.repository.provider, RepositoryProvider.GITHUB),
 				),
 			)
 			.limit(1);
@@ -207,13 +173,7 @@ repositories.patch("/:repositoryId", async (c) => {
 			.where(eq(tables.repository.id, repositoryId))
 			.returning();
 
-		return c.json({
-			...updatedRepository,
-			createdAt: updatedRepository.createdAt.toISOString(),
-			updatedAt: updatedRepository.updatedAt.toISOString(),
-			pushedAt: updatedRepository.pushedAt?.toISOString() ?? null,
-			lastSyncAt: updatedRepository.lastSyncAt?.toISOString() ?? null,
-		});
+		return c.json(serializeRepository(updatedRepository));
 	} catch (error) {
 		logger.error(
 			"Failed to update repository",
@@ -280,40 +240,42 @@ repositories.openapi(updateDefaultBranchRoute, async (c) => {
 	const { defaultBranch } = c.req.valid("json");
 
 	try {
-		const [existingRepository] = await db
-			.select()
-			.from(tables.repository)
-			.where(
-				and(
-					eq(tables.repository.id, repositoryId),
-					eq(tables.repository.userId, user.id),
-				),
-			)
-			.limit(1);
+		const existingRepository = await findAuthorizedRepository(
+			user.id,
+			repositoryId,
+		);
 
 		if (!existingRepository) {
 			return c.json({ error: "Repository not found" }, 404);
 		}
 
+		if (existingRepository.organizationId) {
+			await assertOrganizationMember(
+				user.id,
+				existingRepository.organizationId,
+			);
+		}
+
 		const [updatedRepository] = await db
 			.update(tables.repository)
 			.set({ defaultBranch })
-			.where(eq(tables.repository.id, repositoryId))
+			.where(eq(tables.repository.id, existingRepository.id))
 			.returning();
 
-		return c.json(
-			{
-				repository: {
-					...updatedRepository,
-					createdAt: updatedRepository.createdAt.toISOString(),
-					updatedAt: updatedRepository.updatedAt.toISOString(),
-					pushedAt: updatedRepository.pushedAt?.toISOString() ?? null,
-					lastSyncAt: updatedRepository.lastSyncAt?.toISOString() ?? null,
-				},
-			},
-			200,
-		);
+		await getSourceProvider(updatedRepository, { userId: user.id })
+			.setDefaultBranch(defaultBranch)
+			.catch((error: unknown) => {
+				logger.warn("Could not update the hosted default branch", {
+					repositoryId: updatedRepository.id,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
+
+		return c.json({ repository: serializeRepository(updatedRepository) }, 200);
 	} catch (error) {
+		if (error instanceof HTTPException) {
+			throw error;
+		}
 		logger.error(
 			"Failed to update default branch",
 			error instanceof Error ? error : new Error(String(error)),
@@ -336,6 +298,7 @@ const getInstallationStatus = createRoute({
 				"application/json": {
 					schema: z.object({
 						repositoryId: z.string(),
+						provider: z.enum(["github", "ploy"]),
 						hasInstallation: z.boolean(),
 						installationActive: z.boolean(),
 						installation: z
@@ -394,19 +357,24 @@ repositories.openapi(getInstallationStatus, async (c) => {
 	const { repositoryId } = c.req.valid("param");
 
 	try {
-		const [repository] = await db
-			.select()
-			.from(tables.repository)
-			.where(
-				and(
-					eq(tables.repository.id, repositoryId),
-					eq(tables.repository.userId, user.id),
-				),
-			)
-			.limit(1);
+		const repository = await findAuthorizedRepository(user.id, repositoryId);
 
 		if (!repository) {
 			return c.json({ error: "Repository not found" }, 404);
+		}
+
+		if (repository.provider === RepositoryProvider.PLOY) {
+			return c.json(
+				{
+					repositoryId: repository.id,
+					provider: "ploy" as const,
+					hasInstallation: true,
+					installationActive: true,
+					installation: null,
+					accountStatus: "connected" as const,
+				},
+				200,
+			);
 		}
 
 		const installation =
@@ -421,6 +389,7 @@ repositories.openapi(getInstallationStatus, async (c) => {
 		return c.json(
 			{
 				repositoryId: repository.id,
+				provider: "github" as const,
 				hasInstallation,
 				installationActive,
 				installation: installation
@@ -504,37 +473,35 @@ repositories.openapi(getDetectedProjects, async (c) => {
 	const { repositoryId } = c.req.valid("param");
 
 	try {
-		const isGithubId = /^\d+$/.test(repositoryId);
-		const [repository] = await db
-			.select()
-			.from(tables.repository)
-			.where(
-				and(
-					isGithubId
-						? eq(tables.repository.githubId, parseInt(repositoryId))
-						: eq(tables.repository.id, repositoryId),
-					eq(tables.repository.userId, user.id),
-				),
-			)
-			.limit(1);
+		const repository = await findAuthorizedRepository(user.id, repositoryId);
 
 		if (!repository) {
 			return c.json({ error: "Repository not found" }, 404);
 		}
 
-		const appToken = await getGitHubAppInstallationToken(repository.id);
-		const userToken = appToken ? null : await getGitHubToken(user.id);
-		const token = appToken ?? userToken;
-
-		if (!token) {
-			return c.json({ error: "GitHub access not configured" }, 500);
-		}
-
-		const octokit = new Octokit({ auth: token });
-		const [owner, repo] = repository.fullName.split("/");
+		const provider = getSourceProvider(repository, { userId: user.id });
 		const ref = repository.defaultBranch;
 
-		const scan = await scanRepositoryForPloyProjects(octokit, owner, repo, ref);
+		if (
+			repository.provider === RepositoryProvider.PLOY &&
+			!(await provider.getHeadCommit(ref))
+		) {
+			return c.json({ workspacePath: null, projects: [], invalid: [] }, 200);
+		}
+
+		let scan;
+		try {
+			scan = await scanRepositoryForPloyProjects(
+				provider.getFileReader(),
+				repository.name,
+				ref,
+			);
+		} catch (error) {
+			if (error instanceof SourceAuthError) {
+				return c.json({ error: "GitHub access not configured" }, 500);
+			}
+			throw error;
+		}
 
 		const allRepoProjects = await db.query.project.findMany({
 			where: {
@@ -590,4 +557,130 @@ repositories.openapi(getDetectedProjects, async (c) => {
 		);
 		return c.json({ error: "Internal server error" }, 500);
 	}
+});
+
+const remoteUrlRoute = createRoute({
+	method: "post",
+	path: "/{repositoryId}/remote-url",
+	request: {
+		params: z.object({
+			repositoryId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						permissions: z
+							.union([
+								z.tuple([z.literal("read")]),
+								z.tuple([z.literal("read"), z.literal("write")]),
+							])
+							.optional(),
+						ttlSeconds: z
+							.number()
+							.int()
+							.min(60)
+							.max(MAX_REMOTE_URL_TTL_SECONDS)
+							.optional(),
+					}),
+				},
+			},
+			required: false,
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						remoteUrl: z.string(),
+						expiresAt: z.string(),
+						permissions: z.array(z.enum(["read", "write"])),
+						instructions: z.object({
+							addRemote: z.string(),
+							setUrl: z.string(),
+							push: z.string(),
+						}),
+					}),
+				},
+			},
+			description:
+				"A git remote URL with an embedded short-lived credential. It is minted on every call and never stored.",
+		},
+		400: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "The repository is not a Ploy Git repository.",
+		},
+		403: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Viewers cannot mint push credentials.",
+		},
+		404: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Repository not found.",
+		},
+		503: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Ploy Git is not enabled.",
+		},
+	},
+});
+
+repositories.openapi(remoteUrlRoute, async (c) => {
+	const user = c.get("user")!;
+	const { repositoryId } = c.req.valid("param");
+	const body = c.req.valid("json") as
+		| {
+				permissions?: ["read"] | ["read", "write"];
+				ttlSeconds?: number;
+		  }
+		| undefined;
+
+	assertPloyGitEnabled();
+	const repository = await getAuthorizedRepository(user.id, repositoryId);
+	if (
+		repository.provider !== RepositoryProvider.PLOY ||
+		!repository.organizationId
+	) {
+		throw new HTTPException(400, {
+			message: "Push URLs are only available for Ploy Git repositories",
+		});
+	}
+
+	const permissions: ("read" | "write")[] = body?.permissions ?? [
+		"read",
+		"write",
+	];
+	if (permissions.includes("write")) {
+		await assertOrganizationMember(user.id, repository.organizationId);
+	}
+	const ttlSeconds = body?.ttlSeconds ?? DEFAULT_REMOTE_URL_TTL_SECONDS;
+	const remoteUrl = await getSourceProvider(
+		repository,
+	).getAuthenticatedCloneUrl({ permissions, ttlSeconds });
+
+	logger.info("Minted Ploy Git remote URL", {
+		repositoryId: repository.id,
+		userId: user.id,
+		permissions,
+		ttlSeconds,
+	});
+
+	return c.json(
+		{
+			remoteUrl,
+			expiresAt: new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+			permissions,
+			instructions: buildPloyPushCommands(remoteUrl, repository.defaultBranch),
+		},
+		200,
+	);
 });

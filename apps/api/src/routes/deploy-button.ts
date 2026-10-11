@@ -36,6 +36,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { createGitHubFileReader } from "@meetploy/source";
 
 import type { GitHubRepoPayload } from "@/services/project-provision.js";
 import type { ScannedRepository } from "@/services/repo-scan.js";
@@ -200,8 +201,7 @@ async function loadTemplate(
 	}
 
 	const scan = await scanRepositoryForPloyProjects(
-		octokit,
-		owner,
+		createGitHubFileReader(octokit, owner, repository),
 		repository,
 		githubRepository.default_branch,
 	);
@@ -390,8 +390,7 @@ async function scanTargetRepository(
 	const [owner, repo] = repository.fullName.split("/");
 	try {
 		return await scanRepositoryForPloyProjects(
-			octokit,
-			owner,
+			createGitHubFileReader(octokit, owner, repo),
 			repo,
 			repository.defaultBranch,
 		);
@@ -516,14 +515,15 @@ async function serializeAttempt(
 		environmentKeys: attempt.environmentKeys,
 		environmentDescription: attempt.environmentDescription,
 		environmentLink: attempt.environmentLink,
-		installUrl: repository
-			? buildGitHubAppInstallUrl({
-					appName: process.env.GITHUB_APP_NAME ?? "ploy-test",
-					attemptId: attempt.id,
-					targetAccountId: attempt.targetAccountId,
-					repositoryId: repository.githubId,
-				})
-			: null,
+		installUrl:
+			repository?.githubId !== undefined && repository.githubId !== null
+				? buildGitHubAppInstallUrl({
+						appName: process.env.GITHUB_APP_NAME ?? "ploy-test",
+						attemptId: attempt.id,
+						targetAccountId: attempt.targetAccountId,
+						repositoryId: repository.githubId,
+					})
+				: null,
 		projectId: project?.id ?? null,
 		deploymentId: attempt.deploymentId ?? project?.latestDeploymentId ?? null,
 	};
@@ -921,10 +921,7 @@ deployButton.openapi(finalizeAttemptRoute, async (c) => {
 		const { project, deploymentId } = await createProjectWithInitialDeployment({
 			userId: user.id,
 			organizationId: attempt.organizationId,
-			repositoryId: repository.id,
-			repositoryName: repository.name,
-			repositoryFullName: repository.fullName,
-			repositoryDefaultBranch: repository.defaultBranch,
+			repository,
 			name: attempt.projectName,
 			description: `Deployed from ${attempt.sourceOwner}/${attempt.sourceRepository}`,
 			visibility: attempt.visibility,

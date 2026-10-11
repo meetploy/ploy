@@ -1,6 +1,6 @@
 ---
 title: Introduction to Ploy
-description: Ploy is an open-source, self-hostable serverless deployment platform. Deploy from GitHub, run serverless workers with databases, queues, and durable workflows, and host it all on your own infrastructure.
+description: Ploy is an open-source, self-hostable serverless deployment platform. Deploy from GitHub or Ploy Git, run serverless workers with databases, queues, and durable workflows, and host it all on your own infrastructure.
 icon: Notebook
 ---
 
@@ -8,7 +8,7 @@ import { AIToolingCards } from "@/components/ai-tooling-cards";
 import { FeatureCards } from "@/components/feature-cards";
 import { GettingStartedCards } from "@/components/getting-started-cards";
 
-Connect a GitHub repository and every push builds and deploys automatically, with its own URL for each branch. Your workers get SQLite databases, message queues, durable workflows, file storage, and managed user auth out of the box — with no servers to manage and nothing running when there is no traffic.
+Connect a GitHub repository, or push to a Ploy Git repository with no GitHub account, and every push builds and deploys automatically, with its own URL for each branch. Your workers get SQLite databases, message queues, durable workflows, file storage, and managed user auth out of the box — with no servers to manage and nothing running when there is no traffic.
 
 ## Get started
 
@@ -26,7 +26,7 @@ Ploy is built to be read and driven by AI agents as well as people.
 
 ## How deployments work
 
-1. **Connect GitHub** — authenticate and pick the repositories Ploy may access.
+1. **Choose a source** — connect GitHub, or create a [Ploy Git](/features/ploy-git) repository and push to it.
 2. **Configure the project** — set the build command and bindings in [`ploy.yaml`](/configuration), and environment variables in the dashboard.
 3. **Push** — every push builds and deploys; each branch gets its own URL.
 4. **Monitor** — follow real-time build logs and deployment status in the dashboard.

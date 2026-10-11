@@ -48,7 +48,7 @@ vi.mock("./db-service.js", () => ({
 	prepareDatabaseQuery: prepareDatabaseQueryMock,
 }));
 vi.mock("./clone-credentials.js", () => ({
-	resolveCloneToken: async () => null,
+	resolveCloneCredentials: async () => null,
 }));
 vi.mock("@/utils/add-log-entry.js", () => ({
 	addLogEntry: (_id: string, level: string, message: string) => {

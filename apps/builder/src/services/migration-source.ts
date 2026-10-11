@@ -6,6 +6,7 @@ import { execStream } from "@/utils/exec-stream.js";
 
 import { getMigrationsDir } from "@meetploy/tools/build";
 
+import { gitBasicCredentials, type GitAuth } from "./git-operations.js";
 import { resolveBuildPloyConfig } from "./ploy-config.js";
 
 import type { BuildPloyConfigResolution, PloyConfig } from "./ploy-config.js";
@@ -74,7 +75,7 @@ export async function resolveCheckoutMigrations(
 export interface RepositoryCheckoutOptions {
 	cloneUrl: string;
 	/** Token with read access to the repository; never written to disk. */
-	token: string | null;
+	token: GitAuth | null;
 	/** Branch the commit must be reachable from (the production branch). */
 	branch: string;
 	commitSha: string;
@@ -104,7 +105,7 @@ const HARDENED_GIT_CONFIG = [
 
 function gitEnv(
 	cloneUrl: string,
-	token: string | null,
+	token: GitAuth | null,
 ): Record<string, string> {
 	const env: Record<string, string> = {
 		GIT_TERMINAL_PROMPT: "0",
@@ -113,7 +114,7 @@ function gitEnv(
 		GIT_LFS_SKIP_SMUDGE: "1",
 	};
 	if (token && /^https?:/.test(cloneUrl)) {
-		const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+		const basic = gitBasicCredentials(token);
 		env.GIT_CONFIG_COUNT = "1";
 		env.GIT_CONFIG_KEY_0 = `http.${new URL(cloneUrl).origin}/.extraheader`;
 		env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${basic}`;

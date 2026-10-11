@@ -15,8 +15,6 @@ import {
 	DeploymentStatus,
 	ensureDatabasePlacement,
 	eq,
-	getGitHubAppInstallationToken,
-	getGitHubToken,
 	inArray,
 	ProjectKind,
 	tables,
@@ -28,6 +26,7 @@ import {
 	isGitHubAuthError,
 	substituteEnvVars,
 } from "@meetploy/shared";
+import { SourceAuthError } from "@meetploy/source";
 
 import { initializeAuthSchema } from "./auth-schema.js";
 import { cleanupDynamicBuildDirectory } from "./build.js";
@@ -49,13 +48,9 @@ import {
 	isPlatformInterruption,
 } from "./executor/sandbox.js";
 import {
-	createGitHubDeployment,
-	createOctokit,
-	getDeploymentEnvironmentUrl,
-	updateAggregatedCommitStatus,
-	updateConsolidatedPrCommentForCommit,
-	updateGitHubDeploymentStatus,
-} from "./github-status.js";
+	createStatusReporter,
+	formatFailureDescription,
+} from "./github-status-reporter.js";
 import {
 	BUILDER_RESTART_REASON,
 	BUILDER_SHUTDOWN_MESSAGE,
@@ -244,7 +239,6 @@ async function performDeployment(
 ): Promise<{ uploadedFiles: number; baseUrl: string }> {
 	logger.info("Starting deployment", { repositoryId, commitSha });
 
-	// Fetch repository info to get GitHub token
 	const [repository] = await db
 		.select()
 		.from(tables.repository)
@@ -253,12 +247,6 @@ async function performDeployment(
 
 	if (!repository) {
 		throw new Error(`Repository not found: ${repositoryId}`);
-	}
-
-	// Get GitHub token for the user
-	const token = await getGitHubToken(repository.userId);
-	if (!token) {
-		throw new Error(GITHUB_AUTH_ERROR_MESSAGE);
 	}
 
 	// Fetch the project to get the base path, base directories, and monorepo flag
@@ -1639,132 +1627,24 @@ async function performDeployment(
 	}
 }
 
-async function countRepositoryFiles(
+async function markDeploymentBuilding(
 	repositoryId: string,
 	deploymentId: string,
-	commitSha: string,
-): Promise<number> {
-	try {
-		logger.info("Counting repository files", { repositoryId, commitSha });
+): Promise<void> {
+	await db
+		.update(tables.repository)
+		.set({ lastSyncAt: new Date() })
+		.where(eq(tables.repository.id, repositoryId));
 
-		// Get repository info
-		const [repository] = await db
-			.select()
-			.from(tables.repository)
-			.where(eq(tables.repository.id, repositoryId))
-			.limit(1);
-
-		if (!repository) {
-			logger.error("Repository not found", { repositoryId });
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.ERROR,
-				`Repository not found: ${repositoryId}`,
-			);
-			return 0;
-		}
-
-		// Get GitHub token for the user
-		const token = await getGitHubToken(repository.userId);
-		if (!token) {
-			logger.error("No GitHub token found for user", {
-				userId: repository.userId,
-				repositoryId,
-			});
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.ERROR,
-				describeGitHubTokenFailure(),
-			);
-			return 0;
-		}
-
-		const octokit = createOctokit(token);
-
-		// Parse owner and repo name from full name (e.g., "owner/repo")
-		const [owner, repo] = repository.fullName.split("/");
-
-		// Get all .mdx files from the repository at the specific commit
-		const { data: tree } = await octokit.rest.git.getTree({
-			owner,
-			repo,
-			tree_sha: commitSha,
-			recursive: "true",
-		});
-
-		// Filter for .mdx and .md files only, excluding README.md
-		const mdxFiles = tree.tree.filter(
-			(file) =>
-				file.type === "blob" &&
-				file.path &&
-				(file.path.endsWith(".mdx") || file.path.endsWith(".md")) &&
-				!file.path.toLowerCase().endsWith("readme.md"),
+	await db
+		.update(tables.deployment)
+		.set({ status: DeploymentStatus.BUILDING })
+		.where(
+			and(
+				eq(tables.deployment.id, deploymentId),
+				inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
+			),
 		);
-
-		logger.info("Found files", {
-			repositoryId,
-			fileCount: mdxFiles.length,
-		});
-
-		// Update repository lastSyncAt timestamp
-		await db
-			.update(tables.repository)
-			.set({ lastSyncAt: new Date() })
-			.where(eq(tables.repository.id, repositoryId));
-
-		// Update deployment record
-		await db
-			.update(tables.deployment)
-			.set({
-				filesProcessed: mdxFiles.length,
-				status: DeploymentStatus.BUILDING,
-			})
-			.where(
-				and(
-					eq(tables.deployment.id, deploymentId),
-					inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
-				),
-			);
-
-		return mdxFiles.length;
-	} catch (error) {
-		const errorMessage = error instanceof Error ? error.message : String(error);
-		const errorStack = error instanceof Error ? error.stack : undefined;
-
-		logger.error(
-			`Failed to count files for repository ${repositoryId}`,
-			error instanceof Error ? error : new Error(String(error)),
-		);
-
-		// Add build log entry with full error details
-		addLogEntry(
-			deploymentId,
-			BuildLogLevel.ERROR,
-			`Failed to sync repository: ${errorMessage}${errorStack ? `\n\nStack trace:\n${errorStack}` : ""}`,
-		);
-
-		// Update deployment with error
-		await db
-			.update(tables.deployment)
-			.set({
-				status: DeploymentStatus.FAILURE,
-				errorMessage: toDeploymentErrorMessage(errorMessage),
-				completedAt: new Date(),
-			})
-			.where(
-				and(
-					eq(tables.deployment.id, deploymentId),
-					inArray(tables.deployment.status, [
-						DeploymentStatus.PENDING,
-						DeploymentStatus.SYNCING,
-						DeploymentStatus.BUILDING,
-						DeploymentStatus.UPLOADING,
-					]),
-				),
-			);
-
-		throw error;
-	}
 }
 
 export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
@@ -1950,9 +1830,20 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			}
 		}
 
-		// Get GitHub token for the user
-		const token = await getGitHubToken(repository.userId);
-		if (!token) {
+		const reporter = createStatusReporter(repository);
+		const statusContext = {
+			deploymentId,
+			projectId: deployment.project.id,
+			commitSha,
+			branch: deployment.branch,
+		};
+
+		try {
+			await reporter.onStart(statusContext);
+		} catch (reportError) {
+			if (!(reportError instanceof SourceAuthError)) {
+				throw reportError;
+			}
 			logger.error("No GitHub token found for deployment", {
 				userId: repository.userId,
 				repositoryId,
@@ -1987,71 +1878,17 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			return;
 		}
 
-		const octokit = createOctokit(token);
-		const [owner, repo] = repository.fullName.split("/");
-
-		const appToken = await getGitHubAppInstallationToken(repositoryId);
-		const appOctokit = appToken ? createOctokit(appToken) : octokit;
-
-		// Determine if this is a production deployment
 		const isProduction = deployment.branch === repository.defaultBranch;
 
-		// Create GitHub deployment
-		const githubDeploymentId = await createGitHubDeployment(
-			octokit,
-			owner,
-			repo,
-			commitSha,
-			deployment.branch,
-			isProduction,
-			deployment.project.deploymentUrl,
-		);
-
-		// Update deployment status to syncing and save GitHub deployment ID
 		await db
 			.update(tables.deployment)
-			.set({
-				status: DeploymentStatus.SYNCING,
-				...(githubDeploymentId && { githubDeploymentId }),
-			})
+			.set({ status: DeploymentStatus.SYNCING })
 			.where(
 				and(
 					eq(tables.deployment.id, deploymentId),
 					inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
 				),
 			);
-
-		// Get the deployment environment URL (custom domain or preview URL)
-		const environmentUrl = await getDeploymentEnvironmentUrl(
-			deployment.project.id,
-			commitSha,
-			deployment.branch,
-			repository.defaultBranch,
-			deployment.project.deploymentUrl,
-		);
-
-		// Update aggregated commit status (considers all projects for this commit)
-		await updateAggregatedCommitStatus(
-			octokit,
-			owner,
-			repo,
-			repositoryId,
-			commitSha,
-			deployment.branch,
-		);
-
-		// Update GitHub deployment status to pending with environment URL
-		if (githubDeploymentId) {
-			await updateGitHubDeploymentStatus(
-				octokit,
-				owner,
-				repo,
-				githubDeploymentId,
-				"pending",
-				environmentUrl,
-				"Building...",
-			);
-		}
 
 		// Log deployment start
 		addLogEntry(
@@ -2063,11 +1900,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		// Abort if the deployment was canceled before the build started.
 		await throwIfCancelled(deploymentId);
 
-		// Count files
-		await countRepositoryFiles(repositoryId, deploymentId, commitSha);
-
-		// Abort if the deployment was canceled during file counting.
-		await throwIfCancelled(deploymentId);
+		await markDeploymentBuilding(repositoryId, deploymentId);
 
 		// Perform deployment
 		await performDeployment(
@@ -2100,42 +1933,12 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			}
 		}
 
-		// Update aggregated commit status (considers all projects for this commit)
-		await updateAggregatedCommitStatus(
-			octokit,
-			owner,
-			repo,
-			repositoryId,
-			commitSha,
-			deployment.branch,
-		);
-
-		// Update GitHub deployment status to success
-		if (githubDeploymentId) {
-			await updateGitHubDeploymentStatus(
-				octokit,
-				owner,
-				repo,
-				githubDeploymentId,
-				"success",
-				environmentUrl,
-				"Project deployed successfully",
-			);
-		}
-
-		// Update consolidated PR comment with all deployments for this commit
-		await updateConsolidatedPrCommentForCommit(
-			appOctokit,
-			repositoryId,
-			commitSha,
-			deployment.branch,
-		);
+		await reporter.onSuccess(statusContext);
 
 		logger.info("Deployment job completed successfully", {
 			repositoryId,
 			commitSha,
 			deploymentId,
-			environmentUrl,
 		});
 	} catch (error) {
 		const attempt = runningDeployments.get(deploymentId);
@@ -2234,82 +2037,22 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				.where(eq(tables.repository.id, repositoryId))
 				.limit(1);
 
-			if (repository) {
-				const token = await getGitHubToken(repository.userId);
-				if (token) {
-					const octokit = createOctokit(token);
-					const [owner, repo] = repository.fullName.split("/");
+			const [failedDeployment] = await db
+				.select()
+				.from(tables.deployment)
+				.where(eq(tables.deployment.id, deploymentId))
+				.limit(1);
 
-					const appToken = await getGitHubAppInstallationToken(repositoryId);
-					const appOctokit = appToken ? createOctokit(appToken) : octokit;
-
-					// Truncate error message for GitHub (limit is 140 chars)
-					const truncatedError =
-						errorMessage.length > 100
-							? `${errorMessage.substring(0, 97)}...`
-							: errorMessage;
-
-					// Get deployment details to construct environment URL
-					const [failedDeployment] = await db
-						.select()
-						.from(tables.deployment)
-						.where(eq(tables.deployment.id, deploymentId))
-						.limit(1);
-
-					let environmentUrl: string | undefined;
-					if (failedDeployment) {
-						const [project] = await db
-							.select()
-							.from(tables.project)
-							.where(eq(tables.project.id, failedDeployment.projectId))
-							.limit(1);
-
-						if (project) {
-							environmentUrl = await getDeploymentEnvironmentUrl(
-								project.id,
-								commitSha,
-								failedDeployment.branch,
-								repository.defaultBranch,
-								project.deploymentUrl,
-							);
-						}
-					}
-
-					// Update aggregated commit status (considers all projects for this commit)
-					if (failedDeployment) {
-						await updateAggregatedCommitStatus(
-							octokit,
-							owner,
-							repo,
-							repositoryId,
-							commitSha,
-							failedDeployment.branch,
-						);
-					}
-
-					// Update GitHub deployment status to failure
-					if (failedDeployment?.githubDeploymentId) {
-						await updateGitHubDeploymentStatus(
-							octokit,
-							owner,
-							repo,
-							failedDeployment.githubDeploymentId,
-							"failure",
-							environmentUrl,
-							`Deployment failed: ${truncatedError}`,
-						);
-					}
-
-					// Update consolidated PR comment with all deployments for this commit
-					if (failedDeployment) {
-						await updateConsolidatedPrCommentForCommit(
-							appOctokit,
-							repositoryId,
-							commitSha,
-							failedDeployment.branch,
-						);
-					}
-				}
+			if (repository && failedDeployment) {
+				await createStatusReporter(repository).onFailure(
+					{
+						deploymentId,
+						projectId: failedDeployment.projectId,
+						commitSha,
+						branch: failedDeployment.branch,
+					},
+					formatFailureDescription(errorMessage),
+				);
 			}
 		} catch (statusError) {
 			logger.error(

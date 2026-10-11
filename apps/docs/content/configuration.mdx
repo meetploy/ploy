@@ -74,6 +74,18 @@ out: dist
 
 ---
 
+### `project`
+
+**Type:** `string`
+**Required:** No
+
+The ID of the Ploy project this directory deploys to. [`ploy push`](/cli/git) and `ploy git remote` use it when you don't pass `--project`.
+
+```yaml
+kind: worker
+project: proj_abc123
+```
+
 ### `build`
 
 **Type:** `string`

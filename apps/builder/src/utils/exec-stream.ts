@@ -4,6 +4,7 @@ import { constants } from "os";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
 import { logger } from "@meetploy/logger";
+import { redactUrlCredentials } from "@meetploy/shared";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 import type { ChildProcess } from "child_process";
@@ -262,7 +263,7 @@ export async function execStream(
 
 		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		child.stdout?.on("data", (data: Buffer) => {
-			const text = data.toString();
+			const text = redactUrlCredentials(data.toString());
 			stdout += text;
 
 			if (isDevelopment) {
@@ -279,7 +280,7 @@ export async function execStream(
 
 		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		child.stderr?.on("data", (data: Buffer) => {
-			const text = data.toString();
+			const text = redactUrlCredentials(data.toString());
 			stderr += text;
 
 			if (isDevelopment) {

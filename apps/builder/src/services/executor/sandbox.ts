@@ -11,6 +11,7 @@ import {
 } from "@/agent/artifact.js";
 import { buildJobSchema, logSchema, resultSchema } from "@/agent/protocol.js";
 import { buildProject } from "@/services/build-project.js";
+import { resolveCloneCredentials } from "@/services/clone-credentials.js";
 import {
 	deploymentDeadline,
 	DEPLOYMENT_TIMEOUT_MINUTES,
@@ -22,6 +23,7 @@ import { killActiveProcess } from "@/utils/exec-stream.js";
 import { redisClient } from "@meetploy/cache";
 import { db, getGitHubAppInstallationToken, renewLock } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isPloyRepository } from "@meetploy/shared";
 import {
 	BUILD_MACHINE_SPECS,
 	BuildLogLevel,
@@ -322,9 +324,23 @@ export async function executeBuild(
 	if (!process.env.SANDBOX_AUTH_TOKEN) {
 		throw new Error("Sandbox build control authentication is not configured");
 	}
-	const token = await getGitHubAppInstallationToken(repositoryId, {
-		readOnly: true,
-	});
+	const repository = deployment.project.repository;
+	let cloneUrl = repository.cloneUrl;
+	let gitUsername: string | undefined;
+	let token: string | null;
+	if (isPloyRepository(repository)) {
+		const credentials = await resolveCloneCredentials(repository);
+		if (!credentials || typeof credentials.auth === "string") {
+			throw new Error("Could not mint a read-only Ploy Git clone token");
+		}
+		cloneUrl = credentials.cloneUrl;
+		gitUsername = credentials.auth.username;
+		token = credentials.auth.token;
+	} else {
+		token = await getGitHubAppInstallationToken(repositoryId, {
+			readOnly: true,
+		});
+	}
 	if (!token) {
 		throw new Error(
 			"Sandbox builds require a repository-scoped GitHub installation token",
@@ -345,10 +361,11 @@ export async function executeBuild(
 		version: 1,
 		deploymentId,
 		projectId,
-		cloneUrl: deployment.project.repository.cloneUrl,
+		cloneUrl,
 		branch: deployment.branch,
 		commitSha: deployment.commitSha,
 		gitToken: token,
+		...(gitUsername ? { gitUsername } : {}),
 		environmentVariables: environmentVariables ?? {},
 		projectKind: projectKind ?? "static",
 		customBuildCommand,

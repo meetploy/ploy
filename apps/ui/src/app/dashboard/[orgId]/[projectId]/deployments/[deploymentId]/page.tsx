@@ -39,7 +39,12 @@ import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
 
-import { isGitHubAuthError } from "@meetploy/shared";
+import {
+	getPullRequestUrl,
+	isGitHubAuthError,
+	isPloyRepository,
+	PLOY_GIT_LABEL,
+} from "@meetploy/shared";
 import { Button, Card, GlassContainer, Tag, Time } from "@meetploy/storybook";
 
 type TimeRange = "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
@@ -598,9 +603,13 @@ export default function DeploymentDetailPage() {
 					{deployment.repository && (
 						<div className="flex items-center gap-2 text-sm text-muted-foreground">
 							<GitBranch className="w-4 h-4" />
-							<span>{deployment.repository.fullName.split("/")[0]}</span>
+							<span>
+								{isPloyRepository(deployment.repository)
+									? PLOY_GIT_LABEL
+									: deployment.repository.fullName.split("/")[0]}
+							</span>
 							<span className="text-muted-foreground/50">/</span>
-							<span>{deployment.repository.fullName.split("/")[1]}</span>
+							<span>{deployment.repository.name}</span>
 						</div>
 					)}
 					<h1 className="text-3xl font-bold tracking-tight dark:text-white text-gray-900">
@@ -704,21 +713,30 @@ export default function DeploymentDetailPage() {
 										</div>
 									)}
 
-									{deployment.prNumber && deployment.repository && (
-										<div>
-											<div className="text-xs text-muted-foreground mb-2">
-												Pull Request
+									{deployment.prNumber &&
+										getPullRequestUrl(
+											deployment.repository,
+											deployment.prNumber,
+										) && (
+											<div>
+												<div className="text-xs text-muted-foreground mb-2">
+													Pull Request
+												</div>
+												<a
+													href={
+														getPullRequestUrl(
+															deployment.repository,
+															deployment.prNumber,
+														) ?? undefined
+													}
+													target="_blank"
+													rel="noopener noreferrer"
+													className="text-sm text-purple-500 hover:underline"
+												>
+													#{deployment.prNumber}
+												</a>
 											</div>
-											<a
-												href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
-												target="_blank"
-												rel="noopener noreferrer"
-												className="text-sm text-purple-500 hover:underline"
-											>
-												#{deployment.prNumber}
-											</a>
-										</div>
-									)}
+										)}
 								</div>
 
 								{/* Right Column */}
@@ -817,9 +835,10 @@ export default function DeploymentDetailPage() {
 								<pre className="text-sm text-red-900 dark:text-red-100 font-mono whitespace-pre-wrap overflow-auto max-h-96">
 									{deployment.errorMessage}
 								</pre>
-								{isGitHubAuthError(deployment.errorMessage) && (
-									<GitHubReconnectActions />
-								)}
+								{isGitHubAuthError(deployment.errorMessage) &&
+									!isPloyRepository(deployment.repository) && (
+										<GitHubReconnectActions />
+									)}
 							</div>
 						</Card>
 					</div>

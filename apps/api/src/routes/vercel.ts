@@ -421,10 +421,7 @@ vercel.openapi(migrateRoute, async (c) => {
 	const { project, deploymentId } = await createProjectWithInitialDeployment({
 		userId: user.id,
 		organizationId,
-		repositoryId: repository.id,
-		repositoryName: repository.name,
-		repositoryFullName: repository.fullName,
-		repositoryDefaultBranch: repository.defaultBranch,
+		repository,
 		name: name ?? vercelProject.name,
 		description: `Migrated from Vercel (${vercelProject.name})`,
 		visibility: repository.private

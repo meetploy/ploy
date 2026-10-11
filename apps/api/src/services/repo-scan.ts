@@ -12,7 +12,7 @@ import {
 	type WorkspaceConfig,
 } from "@meetploy/tools";
 
-import type { Octokit } from "@octokit/rest";
+import type { SourceFileReader } from "@meetploy/source";
 
 const PLOY_WORKSPACE_FILE = "ploy-workspace.yaml";
 const PLOY_PROJECT_FILE = "ploy.yaml";
@@ -41,90 +41,22 @@ export interface ScannedRepository {
 	invalid: Array<{ path: string; reason: string }>;
 }
 
-interface OctokitTreeFile {
-	path?: string;
-	type?: string;
-}
-
-async function fetchTreeFiles(
-	octokit: Octokit,
-	owner: string,
-	repo: string,
-	ref: string,
-): Promise<string[]> {
-	const { data: tree } = await octokit.rest.git.getTree({
-		owner,
-		repo,
-		tree_sha: ref,
-		recursive: "true",
-	});
-	if (tree.truncated) {
-		// We need a complete file list to know which ploy.yamls exist; a
-		// partial list would silently miss projects. Surface this so the
-		// caller can decide (e.g., fall back to a clone-based scan).
-		throw new Error(
-			`GitHub tree response was truncated for ${owner}/${repo}@${ref}; cannot reliably detect ploy.yaml files.`,
-		);
-	}
-	return (tree.tree as OctokitTreeFile[])
-		.filter((entry) => entry.type === "blob" && typeof entry.path === "string")
-		.map((entry) => entry.path as string);
-}
-
-async function fetchFileContent(
-	octokit: Octokit,
-	owner: string,
-	repo: string,
-	path: string,
-	ref: string,
-): Promise<string | null> {
-	try {
-		const { data } = await octokit.rest.repos.getContent({
-			owner,
-			repo,
-			path,
-			ref,
-		});
-		if (Array.isArray(data) || data.type !== "file" || !("content" in data)) {
-			return null;
-		}
-		const buf = Buffer.from(data.content, data.encoding as BufferEncoding);
-		return buf.toString("utf-8");
-	} catch (err) {
-		logger.warn("Failed to fetch file content from GitHub", {
-			owner,
-			repo,
-			path,
-			ref,
-			error: err instanceof Error ? err.message : String(err),
-		});
-		return null;
-	}
-}
-
 /**
- * Scans a connected GitHub repository for ploy.yaml files using the
- * GitHub tree + getContent APIs (no clone required) and returns the
- * detected workspace + project list.
+ * Scans a repository for ploy.yaml files through the source provider's file
+ * reader (no clone required) and returns the detected workspace + project
+ * list. `repo` is the repository name, used to name a root-level project.
  */
 export async function scanRepositoryForPloyProjects(
-	octokit: Octokit,
-	owner: string,
+	reader: SourceFileReader,
 	repo: string,
 	ref: string,
 ): Promise<ScannedRepository> {
-	const files = await fetchTreeFiles(octokit, owner, repo, ref);
+	const files = await reader.listFiles(ref);
 
 	let workspacePath: string | null = null;
 	let workspace: WorkspaceConfig | null = null;
 	if (files.includes(PLOY_WORKSPACE_FILE)) {
-		const content = await fetchFileContent(
-			octokit,
-			owner,
-			repo,
-			PLOY_WORKSPACE_FILE,
-			ref,
-		);
+		const content = await reader.readFile(PLOY_WORKSPACE_FILE, ref);
 		if (content !== null) {
 			try {
 				const parsed = (parseYaml(content) ?? {}) as WorkspaceConfig;
@@ -133,7 +65,6 @@ export async function scanRepositoryForPloyProjects(
 				workspacePath = PLOY_WORKSPACE_FILE;
 			} catch (err) {
 				logger.warn("Invalid ploy-workspace.yaml; ignoring excludes", {
-					owner,
 					repo,
 					ref,
 					error: err instanceof Error ? err.message : String(err),
@@ -154,7 +85,7 @@ export async function scanRepositoryForPloyProjects(
 		}
 		let content = contentCache.get(path);
 		if (!content) {
-			content = fetchFileContent(octokit, owner, repo, path, ref);
+			content = reader.readFile(path, ref);
 			contentCache.set(path, content);
 		}
 		return content;

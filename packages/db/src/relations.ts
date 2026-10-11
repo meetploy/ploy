@@ -57,6 +57,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.organizationDomain.organizationId,
 		}),
+		repositories: r.many.repository({
+			from: r.organization.id,
+			to: r.repository.organizationId,
+		}),
 	},
 	userOrganization: {
 		user: r.one.user({
@@ -137,6 +141,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.projectAuthBinding.projectId,
 		}),
+		sourceMigrations: r.many.sourceMigration({
+			from: r.project.id,
+			to: r.sourceMigration.projectId,
+		}),
 	},
 	passkey: {
 		user: r.one.user({
@@ -160,6 +168,42 @@ export const relations = defineRelations(schema, (r) => ({
 		webhooks: r.many.githubWebhook({
 			from: r.repository.id,
 			to: r.githubWebhook.repositoryId,
+		}),
+		organization: r.one.organization({
+			from: r.repository.organizationId,
+			to: r.organization.id,
+		}),
+		storageWebhooks: r.many.storageWebhook({
+			from: r.repository.id,
+			to: r.storageWebhook.repositoryId,
+		}),
+	},
+	storageWebhook: {
+		repository: r.one.repository({
+			from: r.storageWebhook.repositoryId,
+			to: r.repository.id,
+		}),
+	},
+	sourceMigration: {
+		project: r.one.project({
+			from: r.sourceMigration.projectId,
+			to: r.project.id,
+		}),
+		organization: r.one.organization({
+			from: r.sourceMigration.organizationId,
+			to: r.organization.id,
+		}),
+		requestedBy: r.one.user({
+			from: r.sourceMigration.requestedByUserId,
+			to: r.user.id,
+		}),
+		fromRepository: r.one.repository({
+			from: r.sourceMigration.fromRepositoryId,
+			to: r.repository.id,
+		}),
+		toRepository: r.one.repository({
+			from: r.sourceMigration.toRepositoryId,
+			to: r.repository.id,
 		}),
 	},
 	githubInstallation: {

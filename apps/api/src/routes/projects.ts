@@ -9,7 +9,10 @@ import {
 	diagnosticTimelineSchema,
 } from "@/lib/request-diagnostics.js";
 import { getTimeThreshold } from "@/lib/time.js";
-import { requireProjectOrgRoleForMutations } from "@/middleware/organization-role.js";
+import {
+	assertOrganizationMember,
+	requireProjectOrgRoleForMutations,
+} from "@/middleware/organization-role.js";
 import { createPendingDeployment } from "@/services/deployment.js";
 import { reconcileGitHubInstallation } from "@/services/github-installation.js";
 import {
@@ -18,6 +21,8 @@ import {
 	createProjectWithInitialDeployment,
 	upsertRepositoryFromGitHub,
 } from "@/services/project-provision.js";
+import { assertPloyGitEnabled } from "@/services/repository-access.js";
+import { createPloyRepository } from "@/services/storage-repository.js";
 import {
 	buildDeploymentUrls,
 	buildProjectUrls,
@@ -38,6 +43,7 @@ import {
 	inArray,
 	OrganizationStatus,
 	ProjectStatus,
+	RepositoryProvider,
 	sql,
 	tables,
 } from "@meetploy/db";
@@ -48,6 +54,11 @@ import {
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
 } from "@meetploy/shared";
+import {
+	getSourceProvider,
+	SourceAuthError,
+	type ResolvedRef,
+} from "@meetploy/source";
 import { isSafePloyConfigPath } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
@@ -57,6 +68,7 @@ import type {
 	BuildLogLevel,
 	LiveLogLevel,
 } from "@meetploy/db";
+import type { Context } from "hono";
 
 export const projects = new OpenAPIHono<ServerTypes>();
 projects.use(
@@ -94,7 +106,19 @@ const projectSchema = z.object({
 const createProjectSchema = z.object({
 	name: z.string().min(1).max(255),
 	organizationId: z.string().min(1),
-	repositoryId: z.string().min(1),
+	/**
+	 * Where the code lives. Defaults to "github" for existing clients. With
+	 * "ploy", pass `repositoryId` of a Ploy Git repository in the organization
+	 * or `newRepository` to create one.
+	 */
+	source: z.enum(["github", "ploy"]).optional(),
+	repositoryId: z.string().min(1).optional(),
+	newRepository: z
+		.object({
+			name: z.string().min(1).max(100),
+			defaultBranch: z.string().min(1).max(200).optional(),
+		})
+		.optional(),
 	description: z.string().optional(),
 	visibility: z.enum(["public", "private"]).optional(),
 	kind: z.enum(["static", "dynamic"]).optional(),
@@ -873,6 +897,51 @@ projects.openapi(updateProjectKind, async (c) => {
 	});
 });
 
+const createdProjectRepositorySchema = z.object({
+	id: z.string(),
+	provider: z.enum(["github", "ploy"]),
+	name: z.string(),
+	fullName: z.string(),
+	defaultBranch: z.string(),
+});
+
+async function resolvePloyRepositoryForProject(
+	userId: string,
+	organizationId: string,
+	repositoryId: string | undefined,
+	newRepository: { name: string; defaultBranch?: string } | undefined,
+) {
+	assertPloyGitEnabled();
+	await assertOrganizationMember(userId, organizationId);
+
+	if (repositoryId) {
+		const repository = await db.query.repository.findFirst({
+			where: {
+				id: { eq: repositoryId },
+				provider: { eq: RepositoryProvider.PLOY },
+				organizationId: { eq: organizationId },
+			},
+		});
+		if (!repository) {
+			throw new HTTPException(404, { message: "Repository not found" });
+		}
+		return repository;
+	}
+
+	if (!newRepository) {
+		throw new HTTPException(400, {
+			message: "Pass repositoryId or newRepository for a Ploy Git project",
+		});
+	}
+
+	return await createPloyRepository({
+		organizationId,
+		userId,
+		name: newRepository.name,
+		defaultBranch: newRepository.defaultBranch,
+	});
+}
+
 const createProject = createRoute({
 	method: "post",
 	path: "/",
@@ -891,10 +960,41 @@ const createProject = createRoute({
 				"application/json": {
 					schema: z.object({
 						project: projectSchema.openapi({}),
+						repository: createdProjectRepositorySchema.optional(),
 					}),
 				},
 			},
 			description: "Project created successfully.",
+		},
+		400: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Invalid request.",
+		},
+		409: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "A repository with this name already exists.",
+		},
+		503: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Ploy Git is not enabled.",
 		},
 		401: {
 			content: {
@@ -941,7 +1041,9 @@ projects.openapi(createProject, async (c) => {
 	const {
 		name,
 		organizationId,
+		source = "github",
 		repositoryId,
+		newRepository,
 		description,
 		visibility = "public",
 		kind = "static",
@@ -957,6 +1059,33 @@ projects.openapi(createProject, async (c) => {
 		});
 	}
 
+	if (source === "ploy") {
+		await assertProjectLimit(organizationId, organization.plan);
+		const repository = await resolvePloyRepositoryForProject(
+			user.id,
+			organizationId,
+			repositoryId,
+			newRepository,
+		);
+		return await finishProjectCreation(c, {
+			userId: user.id,
+			organizationId,
+			plan: organization.plan,
+			repository,
+			name,
+			description,
+			visibility: visibility as ProjectVisibility,
+			kind: kind as ProjectKind,
+			ployConfigPath,
+		});
+	}
+
+	if (!repositoryId) {
+		throw new HTTPException(400, {
+			message: "repositoryId is required for GitHub projects",
+		});
+	}
+
 	// `repositoryId` may be either our internal short id (non-numeric, used by
 	// the cloud detected-projects flow) or the GitHub numeric repo id (used by
 	// the legacy connect flow). Try the internal id first, then fall back to
@@ -968,6 +1097,9 @@ projects.openapi(createProject, async (c) => {
 			},
 			userId: {
 				eq: user.id,
+			},
+			provider: {
+				eq: RepositoryProvider.GITHUB,
 			},
 		},
 	});
@@ -1065,7 +1197,43 @@ projects.openapi(createProject, async (c) => {
 		}
 	}
 
-	await assertProjectLimit(organizationId, organization.plan);
+	return await finishProjectCreation(c, {
+		userId: user.id,
+		organizationId,
+		plan: organization.plan,
+		repository,
+		name,
+		description,
+		visibility: visibility as ProjectVisibility,
+		kind: kind as ProjectKind,
+		ployConfigPath,
+	});
+});
+
+async function finishProjectCreation(
+	c: Context<ServerTypes>,
+	options: {
+		userId: string;
+		organizationId: string;
+		plan: string | null;
+		repository: typeof tables.repository.$inferSelect;
+		name: string;
+		description?: string;
+		visibility: ProjectVisibility;
+		kind: ProjectKind;
+		ployConfigPath?: string;
+	},
+) {
+	const { repository, organizationId, ployConfigPath } = options;
+	const repositoryRef = {
+		id: repository.id,
+		provider: repository.provider,
+		name: repository.name,
+		fullName: repository.fullName,
+		defaultBranch: repository.defaultBranch,
+	};
+
+	await assertProjectLimit(organizationId, options.plan);
 
 	// Idempotency: if a non-deleted project already exists for this
 	// repository + ployConfigPath, return it instead of creating a duplicate.
@@ -1087,21 +1255,18 @@ projects.openapi(createProject, async (c) => {
 						eq(tables.repositoryPendingProject.ployConfigPath, ployConfigPath),
 					),
 				);
-			return c.json({ project: existing }, 201);
+			return c.json({ project: existing, repository: repositoryRef }, 201);
 		}
 	}
 
 	const { project: newProject } = await createProjectWithInitialDeployment({
-		userId: user.id,
+		userId: options.userId,
 		organizationId,
-		repositoryId: repository.id, // Use our internal repository ID
-		repositoryName: repository.name,
-		repositoryFullName: repository.fullName,
-		repositoryDefaultBranch: repository.defaultBranch,
-		name,
-		description: description || null,
-		visibility: visibility as ProjectVisibility,
-		kind: kind as ProjectKind,
+		repository,
+		name: options.name,
+		description: options.description || null,
+		visibility: options.visibility,
+		kind: options.kind,
 		ployConfigPath,
 	});
 
@@ -1122,10 +1287,11 @@ projects.openapi(createProject, async (c) => {
 				...newProject,
 				urls: buildProjectUrls(newProject.deploymentUrl, []),
 			},
+			repository: repositoryRef,
 		},
 		201,
 	);
-});
+}
 
 const deleteProject = createRoute({
 	method: "delete",
@@ -1306,206 +1472,6 @@ const deployProject = createRoute({
 	},
 });
 
-interface ResolvedRef {
-	sha: string;
-	branch: string;
-	message: string | null;
-	refType: "sha" | "branch" | "tag" | "url";
-}
-
-async function resolveRefToCommit(
-	octokit: Octokit,
-	owner: string,
-	repo: string,
-	ref: string,
-): Promise<ResolvedRef> {
-	// Check if GitHub URL - extract ref from URL
-	const urlPatterns = [
-		// https://github.com/owner/repo/commit/sha
-		/github\.com\/[^/]+\/[^/]+\/commit\/([a-f0-9]+)/i,
-		// https://github.com/owner/repo/tree/branch
-		/github\.com\/[^/]+\/[^/]+\/tree\/(.+?)(?:\/|$)/i,
-		// https://github.com/owner/repo/releases/tag/tagname
-		/github\.com\/[^/]+\/[^/]+\/releases\/tag\/(.+?)(?:\/|$)/i,
-	];
-
-	for (let i = 0; i < urlPatterns.length; i++) {
-		const match = ref.match(urlPatterns[i]);
-		if (match) {
-			const extractedRef = match[1];
-			if (i === 0) {
-				// Commit URL - resolve the SHA
-				const result = await resolveRefToCommit(
-					octokit,
-					owner,
-					repo,
-					extractedRef,
-				);
-				return { ...result, refType: "url" };
-			} else if (i === 1) {
-				// Tree URL (branch) - resolve branch
-				try {
-					const { data: branchData } = await octokit.rest.repos.getBranch({
-						owner,
-						repo,
-						branch: extractedRef,
-					});
-					return {
-						sha: branchData.commit.sha,
-						branch: extractedRef,
-						message: branchData.commit.commit.message,
-						refType: "url",
-					};
-				} catch {
-					// May be a tag, try that next
-					const { data: tagRef } = await octokit.rest.git.getRef({
-						owner,
-						repo,
-						ref: `tags/${extractedRef}`,
-					});
-					const sha =
-						tagRef.object.type === "tag"
-							? (
-									await octokit.rest.git.getTag({
-										owner,
-										repo,
-										tag_sha: tagRef.object.sha,
-									})
-								).data.object.sha
-							: tagRef.object.sha;
-					const { data: commit } = await octokit.rest.repos.getCommit({
-						owner,
-						repo,
-						ref: sha,
-					});
-					return {
-						sha,
-						branch: extractedRef,
-						message: commit.commit.message,
-						refType: "url",
-					};
-				}
-			} else {
-				// Tag URL - resolve tag
-				const { data: tagRef } = await octokit.rest.git.getRef({
-					owner,
-					repo,
-					ref: `tags/${extractedRef}`,
-				});
-				const sha =
-					tagRef.object.type === "tag"
-						? (
-								await octokit.rest.git.getTag({
-									owner,
-									repo,
-									tag_sha: tagRef.object.sha,
-								})
-							).data.object.sha
-						: tagRef.object.sha;
-				const { data: commit } = await octokit.rest.repos.getCommit({
-					owner,
-					repo,
-					ref: sha,
-				});
-				return {
-					sha,
-					branch: extractedRef,
-					message: commit.commit.message,
-					refType: "url",
-				};
-			}
-		}
-	}
-
-	// Check if full SHA (40 hex chars)
-	if (/^[a-f0-9]{40}$/i.test(ref)) {
-		const { data: commit } = await octokit.rest.repos.getCommit({
-			owner,
-			repo,
-			ref,
-		});
-		return {
-			sha: ref,
-			branch: "manual",
-			message: commit.commit.message,
-			refType: "sha",
-		};
-	}
-
-	// Check if short SHA (7-12 hex chars)
-	if (/^[a-f0-9]{7,12}$/i.test(ref)) {
-		try {
-			const { data: commit } = await octokit.rest.repos.getCommit({
-				owner,
-				repo,
-				ref,
-			});
-			return {
-				sha: commit.sha,
-				branch: "manual",
-				message: commit.commit.message,
-				refType: "sha",
-			};
-		} catch {
-			// Not a valid SHA, continue to branch/tag resolution
-		}
-	}
-
-	// Try as branch first
-	try {
-		const { data: branchData } = await octokit.rest.repos.getBranch({
-			owner,
-			repo,
-			branch: ref,
-		});
-		return {
-			sha: branchData.commit.sha,
-			branch: ref,
-			message: branchData.commit.commit.message,
-			refType: "branch",
-		};
-	} catch {
-		// Not a branch, try as tag
-	}
-
-	// Try as tag
-	try {
-		const { data: tagRef } = await octokit.rest.git.getRef({
-			owner,
-			repo,
-			ref: `tags/${ref}`,
-		});
-		// Tags can be lightweight (pointing directly to commit) or annotated (pointing to tag object)
-		const sha =
-			tagRef.object.type === "tag"
-				? (
-						await octokit.rest.git.getTag({
-							owner,
-							repo,
-							tag_sha: tagRef.object.sha,
-						})
-					).data.object.sha
-				: tagRef.object.sha;
-		const { data: commit } = await octokit.rest.repos.getCommit({
-			owner,
-			repo,
-			ref: sha,
-		});
-		return {
-			sha,
-			branch: ref,
-			message: commit.commit.message,
-			refType: "tag",
-		};
-	} catch {
-		// Not a tag either
-	}
-
-	throw new Error(
-		`Could not resolve ref "${ref}". Make sure it's a valid commit SHA, branch name, tag name, or GitHub URL.`,
-	);
-}
-
 projects.openapi(deployProject, async (c) => {
 	const user = c.get("user");
 	if (!user) {
@@ -1558,22 +1524,17 @@ projects.openapi(deployProject, async (c) => {
 		});
 	}
 
-	// Get GitHub token
-	const token = await getGitHubToken(user.id);
-	if (!token) {
-		throw new HTTPException(401, {
-			message: "GitHub account not connected",
-		});
-	}
-
-	const octokit = new Octokit({ auth: token });
-	const [owner, repo] = project.repository.fullName.split("/");
-
-	// Resolve ref to commit
 	let resolvedRef: ResolvedRef;
 	try {
-		resolvedRef = await resolveRefToCommit(octokit, owner, repo, ref);
+		resolvedRef = await getSourceProvider(project.repository, {
+			userId: user.id,
+		}).resolveRef(ref);
 	} catch (error) {
+		if (error instanceof SourceAuthError) {
+			throw new HTTPException(401, {
+				message: "GitHub account not connected",
+			});
+		}
 		throw new HTTPException(400, {
 			message: error instanceof Error ? error.message : "Failed to resolve ref",
 		});

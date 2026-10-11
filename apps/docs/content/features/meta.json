@@ -4,6 +4,8 @@
 	"icon": "Sparkles",
 	"pages": [
 		"workers",
+		"ploy-git",
+		"move-source",
 		"env-vars",
 		"db",
 		"auth",

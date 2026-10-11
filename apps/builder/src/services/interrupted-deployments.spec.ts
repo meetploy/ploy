@@ -66,7 +66,7 @@ vi.mock("@meetploy/db", () => ({
 	hasErrorCode: vi.fn(),
 }));
 vi.mock("./timeout-manager.js", () => ({
-	reportDeploymentFailureToGitHub: report,
+	reportDeploymentFailure: report,
 }));
 vi.mock("../utils/add-log-entry.js", () => ({ addLogEntry: log }));
 

@@ -1,27 +1,38 @@
-import { getGitHubAppInstallationToken, getGitHubToken } from "@meetploy/db";
-import { logger } from "@meetploy/logger";
+import { getSourceProvider, SourceAuthError } from "@meetploy/source";
+
+import type { GitAuth } from "./git-operations.js";
+import type { tables } from "@meetploy/db";
+
+type Repository = typeof tables.repository.$inferSelect;
+
+const CLONE_TOKEN_TTL_SECONDS = 60 * 60;
+
+export interface ResolvedCloneCredentials {
+	cloneUrl: string;
+	auth: GitAuth;
+}
+
 /**
- * Token used to clone a repository for a build. Prefers a short-lived GitHub App
- * installation token narrowed to this one repository with read-only contents, so
- * code running in the build can't push or reach other repositories. Falls back
- * to the owner's OAuth token when the App can't mint one (e.g. not configured).
+ * Read-only credentials to clone a repository for a build. GitHub prefers a
+ * repository-scoped App installation token and falls back to the owner's OAuth
+ * token; Ploy Git mints a short-lived read-only token. Returns null when no
+ * credential is available.
  */
-export async function resolveCloneToken(repository: {
-	id: string;
-	userId: string;
-}): Promise<string | null> {
+export async function resolveCloneCredentials(
+	repository: Repository,
+): Promise<ResolvedCloneCredentials | null> {
 	try {
-		const appToken = await getGitHubAppInstallationToken(repository.id, {
-			readOnly: true,
-		});
-		if (appToken) {
-			return appToken;
-		}
+		const credentials = await getSourceProvider(repository).getCloneCredentials(
+			{ ttlSeconds: CLONE_TOKEN_TTL_SECONDS },
+		);
+		return {
+			cloneUrl: credentials.cloneUrl,
+			auth: { username: credentials.username, token: credentials.token },
+		};
 	} catch (error) {
-		logger.warn("Could not mint a scoped clone token, using OAuth token", {
-			repositoryId: repository.id,
-			error: error instanceof Error ? error.message : String(error),
-		});
+		if (error instanceof SourceAuthError) {
+			return null;
+		}
+		throw error;
 	}
-	return await getGitHubToken(repository.userId);
 }

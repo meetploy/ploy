@@ -21,6 +21,8 @@ import {
 interface GitHubConnectionAlertsProps {
 	repositoryId: string | null | undefined;
 	repositoryStatus?: string | null;
+	/** Ploy Git repositories have no GitHub connection to check. */
+	repositoryProvider?: string | null;
 	/** Server-rendered value used until the client query resolves. */
 	initialHasInstallation?: boolean | null;
 	className?: string;
@@ -34,9 +36,11 @@ interface GitHubConnectionAlertsProps {
 export function GitHubConnectionAlerts({
 	repositoryId,
 	repositoryStatus,
+	repositoryProvider,
 	initialHasInstallation = null,
 	className,
 }: GitHubConnectionAlertsProps) {
+	const isPloy = repositoryProvider === "ploy";
 	const api = useApi();
 	const config = useAppConfig();
 
@@ -51,7 +55,7 @@ export function GitHubConnectionAlerts({
 			},
 		},
 		{
-			enabled: !!repositoryId,
+			enabled: !!repositoryId && !isPloy,
 			staleTime: 60_000,
 		},
 	);
@@ -62,7 +66,7 @@ export function GitHubConnectionAlerts({
 	const needsReconnect = data?.accountStatus === "reconnect_required";
 	const installUrl = `https://github.com/apps/${config.githubAppName}/installations/new`;
 
-	if (!repositoryId) {
+	if (!repositoryId || isPloy || data?.provider === "ploy") {
 		return null;
 	}
 

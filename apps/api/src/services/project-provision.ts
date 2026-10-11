@@ -1,4 +1,3 @@
-import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 
 import { PROJECT_LIMITS } from "@/constants.js";
@@ -13,14 +12,15 @@ import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 import {
 	db,
 	EnvironmentVariableKind,
-	getGitHubToken,
 	OrganizationStatus,
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { getSourceProvider, SourceAuthError } from "@meetploy/source";
 
 import type { ProjectKind, ProjectVisibility } from "@meetploy/db";
+import type { Octokit } from "@octokit/rest";
 
 /** Structural subset of the GitHub REST repository payload we persist. */
 export interface GitHubRepoPayload {
@@ -167,10 +167,7 @@ export async function connectRepositoryByFullName(
 export interface CreateProjectOptions {
 	userId: string;
 	organizationId: string;
-	repositoryId: string;
-	repositoryName: string;
-	repositoryFullName: string;
-	repositoryDefaultBranch: string;
+	repository: typeof tables.repository.$inferSelect;
 	name: string;
 	description?: string | null;
 	visibility?: ProjectVisibility;
@@ -200,10 +197,7 @@ export async function createProjectWithInitialDeployment(
 	const {
 		userId,
 		organizationId,
-		repositoryId,
-		repositoryName,
-		repositoryFullName,
-		repositoryDefaultBranch,
+		repository,
 		description,
 		visibility,
 		kind,
@@ -216,9 +210,10 @@ export async function createProjectWithInitialDeployment(
 
 	// Monorepo projects get the app directory appended so the generated URL
 	// matches the inferred project name.
+	const repositoryId = repository.id;
 	const appDirName = ployConfigPath?.split("/").at(-2);
 	const deploymentUrl = await generateProjectDeploymentUrl(
-		appDirName ? `${repositoryName}-${appDirName}` : repositoryName,
+		appDirName ? `${repository.name}-${appDirName}` : repository.name,
 	);
 
 	const name = await generateUniqueProjectName(options.name, organizationId);
@@ -258,45 +253,44 @@ export async function createProjectWithInitialDeployment(
 	let deploymentId: string | null = null;
 
 	try {
-		const token = await getGitHubToken(userId);
-		if (!token) {
+		const headCommit = await getSourceProvider(repository, {
+			userId,
+		}).getHeadCommit(repository.defaultBranch);
+
+		if (headCommit) {
+			deploymentId = await createPendingDeployment(
+				project.id,
+				headCommit.sha,
+				repository.defaultBranch,
+				deploymentUrl,
+				headCommit.message,
+			);
+
+			logger.info("Initial deployment created for project", {
+				projectId: project.id,
+				repositoryId,
+				commitSha: headCommit.sha,
+				deploymentId,
+			});
+		} else {
+			logger.info("Repository is empty; waiting for the first push", {
+				projectId: project.id,
+				repositoryId,
+			});
+		}
+	} catch (deployError) {
+		if (deployError instanceof SourceAuthError) {
 			logger.warn("No GitHub token found for initial deployment", {
 				userId,
 				repositoryId,
 			});
 		} else {
-			const octokit = new Octokit({ auth: token });
-			const [owner, repo] = repositoryFullName.split("/");
-
-			const { data: commits } = await octokit.rest.repos.listCommits({
-				owner,
-				repo,
-				per_page: 1,
+			logger.warn("Failed to trigger initial deployment for project", {
+				projectId: project.id,
+				repositoryId,
+				error: deployError,
 			});
-
-			if (commits.length > 0) {
-				deploymentId = await createPendingDeployment(
-					project.id,
-					commits[0].sha,
-					repositoryDefaultBranch,
-					deploymentUrl,
-					commits[0].commit.message,
-				);
-
-				logger.info("Initial deployment created for project", {
-					projectId: project.id,
-					repositoryId,
-					commitSha: commits[0].sha,
-					deploymentId,
-				});
-			}
 		}
-	} catch (deployError) {
-		logger.warn("Failed to trigger initial deployment for project", {
-			projectId: project.id,
-			repositoryId,
-			error: deployError,
-		});
 	}
 
 	return { project, deploymentId };

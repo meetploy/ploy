@@ -9,12 +9,14 @@ import { createDeploymentCommand } from "./deployment.js";
 import { createLogsCommand } from "./logs.js";
 import { createOrgCommand } from "./org.js";
 import { createProjectCommand } from "./project.js";
+import { createRepositoryCommand } from "./repository.js";
 
 export function createApiCommand(): Command {
 	return new Command("api")
 		.description("Interact with the Ploy API from the command line")
 		.addCommand(createOrgCommand())
 		.addCommand(createProjectCommand())
+		.addCommand(createRepositoryCommand())
 		.addCommand(createDeploymentCommand())
 		.addCommand(createLogsCommand())
 		.addCommand(createDbCommand())

@@ -3,6 +3,7 @@ import * as React from "react";
 
 import { Step } from "@/components/ui/stepper";
 import { useAuth } from "@/lib/auth-client";
+import { useAppConfig } from "@/lib/config";
 
 import {
 	Card,
@@ -16,6 +17,7 @@ export function WelcomeStep() {
 	const { useSession } = useAuth();
 	const session = useSession();
 	const user = session.data?.user;
+	const { codeStorageEnabled } = useAppConfig();
 	const organization = { name: "Your Organization" };
 
 	return (
@@ -62,14 +64,18 @@ export function WelcomeStep() {
 								In this onboarding process, we'll help you:
 							</p>
 							<ul className="mt-2 list-inside list-disc text-sm">
-								<li>Connect your GitHub account and install the Ploy app</li>
+								{codeStorageEnabled ? (
+									<li>Choose where your code lives: Ploy Git or GitHub</li>
+								) : (
+									<li>Connect your GitHub account and install the Ploy app</li>
+								)}
 								<li>Select or create a repository for your first project</li>
 								<li>Get you ready to start deploying</li>
 							</ul>
 							<p className="mt-3 text-xs text-muted-foreground">
-								GitHub connection is required to create and deploy projects. You
-								can skip this step and connect GitHub later from your dashboard
-								settings.
+								{codeStorageEnabled
+									? "With Ploy Git you can deploy without a GitHub account. You can connect GitHub later from your dashboard settings."
+									: "GitHub connection is required to create and deploy projects. You can skip this step and connect GitHub later from your dashboard settings."}
 							</p>
 						</div>
 					</CardContent>

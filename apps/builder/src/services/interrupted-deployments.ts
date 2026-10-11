@@ -20,7 +20,7 @@ import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 import { IN_PROGRESS_STATUSES } from "./deployment-queue.js";
 import { releaseDeploymentLocks, runningDeployments } from "./lock-manager.js";
-import { reportDeploymentFailureToGitHub } from "./timeout-manager.js";
+import { reportDeploymentFailure } from "./timeout-manager.js";
 
 export const BUILDER_RESTART_REASON =
 	"The builder restarted while this deployment was in progress.";
@@ -195,7 +195,7 @@ export async function failInterruptedDeployments(): Promise<number> {
 				`Deployment failed: ${message}`,
 			);
 			await Promise.race([
-				reportDeploymentFailureToGitHub(row, "Builder restarted mid-deploy"),
+				reportDeploymentFailure(row, "Builder restarted mid-deploy"),
 				sleep(GITHUB_REPORT_TIMEOUT_MS, undefined, { ref: false }),
 			]);
 		} catch (error) {

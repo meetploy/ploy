@@ -12,6 +12,7 @@ import {
 	getGitHubToken,
 	ProjectStatus,
 	tables,
+	RepositoryProvider,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -92,6 +93,7 @@ github.openapi(listGithubRepositories, async (c) => {
 			const connectedRepos = await db.query.repository.findMany({
 				where: {
 					userId: user!.id,
+					provider: RepositoryProvider.GITHUB,
 				},
 				orderBy: (repository, { desc }) => [desc(repository.updatedAt)],
 				with: {
@@ -110,7 +112,7 @@ github.openapi(listGithubRepositories, async (c) => {
 			return c.json(
 				{
 					repositories: filteredRepos.map((repo) => ({
-						id: repo.githubId,
+						id: repo.githubId ?? 0,
 						name: repo.name,
 						full_name: repo.fullName,
 						description: repo.description,
@@ -236,7 +238,7 @@ const createGithubRepository = createRoute({
 						id: z.string(),
 						createdAt: z.string(),
 						updatedAt: z.string(),
-						githubId: z.number(),
+						githubId: z.number().nullable(),
 						name: z.string(),
 						fullName: z.string(),
 						description: z.string().nullable(),
@@ -248,7 +250,7 @@ const createGithubRepository = createRoute({
 						openIssuesCount: z.number(),
 						url: z.string(),
 						cloneUrl: z.string(),
-						sshUrl: z.string(),
+						sshUrl: z.string().nullable(),
 						pushedAt: z.string().nullable(),
 						userId: z.string(),
 						status: z.enum(["active", "archived", "removed"]),
