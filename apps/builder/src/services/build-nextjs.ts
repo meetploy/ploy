@@ -1,4 +1,12 @@
-import { access, copyFile, readdir, writeFile } from "fs/promises";
+import {
+	access,
+	copyFile,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	writeFile,
+} from "fs/promises";
 import { join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
@@ -25,6 +33,86 @@ import {
 import { modifyNextConfigForStandalone } from "./project-detector.js";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
+
+/**
+ * OpenNext adapter installed for Next.js apps that don't bring their own.
+ * Must support Node.js middleware (Next.js 16 `proxy.ts`, since 1.20.3) and
+ * current Next.js releases. `examples/nextjs-proxy` pins the same versions so
+ * its e2e test exercises them.
+ */
+export const OPENNEXT_CLOUDFLARE_VERSION = "1.20.10";
+/** Wrangler installed alongside OpenNext; satisfies its peer range. */
+export const NEXTJS_WRANGLER_VERSION = "4.149.0";
+
+const OPENNEXT_LOAD_MANIFEST_PLUGIN = join(
+	"dist",
+	"cli",
+	"build",
+	"patches",
+	"plugins",
+	"load-manifest.js",
+);
+const SERVER_MANIFEST_GLOB =
+	"{*-manifest,required-server-files,prefetch-hints}.json";
+const SERVER_MANIFEST_GLOB_WITH_PREVIEW_PROPS =
+	"{*-manifest,required-server-files,prefetch-hints,preview-props}.json";
+
+/**
+ * Next.js 16.4 moved the draft-mode keys out of `prerender-manifest.json` into
+ * `.next/server/preview-props.json`, which `NextNodeServer` loads on every
+ * request. OpenNext (through at least 1.20.10) inlines only manifests matching
+ * `*-manifest.json` and a few named files into the worker, so every request
+ * failed with "Unexpected loadManifest(/.next/server/preview-props.json)
+ * call!". Apply the upstream fix (opennextjs/opennextjs-cloudflare#1356) to the
+ * installed adapter until a release includes it; adapters that already match
+ * the file, or whose patch no longer has this shape, are left alone.
+ *
+ * Returns the adapter files that were patched.
+ */
+export async function patchOpenNextPreviewProps(
+	dirs: string[],
+): Promise<string[]> {
+	const patched: string[] = [];
+	const seen = new Set<string>();
+	for (const dir of dirs) {
+		let file: string;
+		try {
+			file = await realpath(
+				join(
+					dir,
+					"node_modules",
+					"@opennextjs",
+					"cloudflare",
+					OPENNEXT_LOAD_MANIFEST_PLUGIN,
+				),
+			);
+		} catch {
+			continue;
+		}
+		if (seen.has(file)) {
+			continue;
+		}
+		seen.add(file);
+		const contents = await readFile(file, "utf-8");
+		if (!contents.includes(SERVER_MANIFEST_GLOB)) {
+			continue;
+		}
+		// Swap in a new file instead of writing in place: package managers
+		// hard-link node_modules files to their shared content store.
+		const staged = `${file}.ploy-${String(process.pid)}`;
+		await writeFile(
+			staged,
+			contents.replaceAll(
+				SERVER_MANIFEST_GLOB,
+				SERVER_MANIFEST_GLOB_WITH_PREVIEW_PROPS,
+			),
+			"utf-8",
+		);
+		await rename(staged, file);
+		patched.push(file);
+	}
+	return patched;
+}
 
 /**
  * Paths to check for Ploy handlers file (queue/workflow/cron handlers).
@@ -186,7 +274,7 @@ export default defineCloudflareConfig({});
 			);
 		}
 	} catch {
-		packagesToAdd.push("@opennextjs/cloudflare@1.17.3");
+		packagesToAdd.push(`@opennextjs/cloudflare@${OPENNEXT_CLOUDFLARE_VERSION}`);
 	}
 
 	// Check if wrangler is already installed (peer dependency of @opennextjs/cloudflare)
@@ -202,7 +290,7 @@ export default defineCloudflareConfig({});
 			);
 		}
 	} catch {
-		packagesToAdd.push("wrangler@4.77.0");
+		packagesToAdd.push(`wrangler@${NEXTJS_WRANGLER_VERSION}`);
 	}
 
 	if (packagesToAdd.length > 0) {
@@ -254,6 +342,16 @@ export default defineCloudflareConfig({});
 				`${packagesStr} added in ${addDuration}ms`,
 				addCommand,
 			);
+		}
+	}
+
+	const patched = await patchOpenNextPreviewProps([projectDir, workingDir]);
+	if (patched.length > 0) {
+		const message =
+			"Patched @opennextjs/cloudflare to bundle Next.js 16.4 preview props (opennextjs/opennextjs-cloudflare#1356)";
+		logger.info(message, { files: patched });
+		if (deploymentId) {
+			await addLogEntry(deploymentId, BuildLogLevel.INFO, message);
 		}
 	}
 }
