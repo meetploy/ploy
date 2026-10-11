@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { apiAuth as auth } from "@/auth/config.js";
-import { isAdminUserId } from "@/middleware/admin.js";
+import { hasAdminFullAccess } from "@/middleware/admin.js";
 import {
 	requestEmailChange,
 	verifyEmailChange,
@@ -92,7 +92,7 @@ user.openapi(get, async (c) => {
 			emailVerified: user.emailVerified,
 			hasOrganization: !!userOrg,
 			hasGitHubAccount: !!githubAccount,
-			isAdmin: isAdminUserId(user.id),
+			isAdmin: hasAdminFullAccess(user),
 			createdAt: user.createdAt,
 			updatedAt: user.updatedAt,
 		},
@@ -274,7 +274,7 @@ user.openapi(updateUser, async (c) => {
 			emailVerified: updatedUser.emailVerified,
 			hasOrganization: !!userOrg,
 			hasGitHubAccount: !!githubAccount,
-			isAdmin: isAdminUserId(updatedUser.id),
+			isAdmin: hasAdminFullAccess(updatedUser),
 			createdAt: updatedUser.createdAt,
 			updatedAt: updatedUser.updatedAt,
 		},
@@ -606,7 +606,7 @@ user.openapi(completeOnboarding, async (c) => {
 			emailVerified: updatedUser.emailVerified,
 			hasOrganization: !!userOrg,
 			hasGitHubAccount: !!githubAccount,
-			isAdmin: isAdminUserId(updatedUser.id),
+			isAdmin: hasAdminFullAccess(updatedUser),
 			createdAt: updatedUser.createdAt,
 			updatedAt: updatedUser.updatedAt,
 		},
