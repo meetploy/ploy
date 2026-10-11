@@ -576,3 +576,165 @@ describe("build control operations", () => {
 		expect(manager.activeIds(["rec"])).toEqual([]);
 	});
 });
+
+describe("build sandbox reuse", () => {
+	const buildScope = { ...scope, externalId: "ploy-build:proj:branch" };
+	const running = (patch: Partial<SandboxRecord> = {}): SandboxRecord => ({
+		id: "rec",
+		externalId: buildScope.externalId,
+		containerId: "handle",
+		status: "running",
+		volumeName: "volume",
+		image: "image",
+		lastActiveAt: new Date("2026-01-01"),
+		projectId: "proj",
+		organizationId: "org",
+		...patch,
+	});
+
+	function setup(
+		record: SandboxRecord | null,
+		options: {
+			state?: "running" | "exited";
+			env?: Record<string, string>;
+			liveProcesses?: boolean;
+		} = {},
+	) {
+		const { runtime } = fakeRuntime([], []);
+		const commands: string[] = [];
+		const written: string[] = [];
+		const updates: Partial<SandboxRecord>[] = [];
+		runtime.state = () => Promise.resolve(options.state ?? "running");
+		runtime.exec = (_handle, command) => {
+			commands.push(command);
+			return Promise.resolve({
+				stdout: options.liveProcesses ? "yes" : "",
+				stderr: "",
+				exitCode: 0,
+			});
+		};
+		runtime.writeFile = (_handle, path) => {
+			written.push(path);
+			return Promise.resolve();
+		};
+		runtime.stop = vi.fn(() => Promise.resolve());
+		runtime.launch = vi.fn(() => Promise.resolve("handle"));
+		let current = record;
+		const manager = new SandboxManager({
+			runtime,
+			prepareLaunch: () =>
+				Promise.resolve({
+					env: options.env ?? {},
+					privateEnv: { PATH: "/build/bin" },
+					secretEnv: {},
+				}),
+			store: {
+				find: () => Promise.resolve(current),
+				create: () => Promise.reject(new Error("unexpected create")),
+				update: (_id, patch) => {
+					updates.push(patch);
+					current = { ...(current as SandboxRecord), ...patch };
+					return Promise.resolve(current);
+				},
+				touch: () => {
+					if (current) {
+						current = { ...current, lastActiveAt: new Date() };
+					}
+					return Promise.resolve();
+				},
+				listIdle: () => Promise.resolve(record ? [record] : []),
+			},
+		});
+		return {
+			manager,
+			runtime,
+			commands,
+			written,
+			updates,
+			touch: () => {
+				current = { ...(current as SandboxRecord), lastActiveAt: new Date() };
+			},
+		};
+	}
+
+	const launch = { keepAlive: false, sleepAfterS: 600 };
+
+	test("kills leftovers, scrubs files and re-applies the launch env", async () => {
+		const { manager, runtime, commands, written, updates } = setup(running());
+		expect(await manager.reuseBuild(buildScope, launch)).toBe(true);
+		expect(commands[0]).toContain('kill -KILL "-$pg"');
+		expect(commands[1]).toMatch(
+			/rm -f -- .*secret\.env.*job\.json.*result\.pack/,
+		);
+		expect(written).toEqual(["/secret.env.launch", "/secret.env"]);
+		expect(updates).toEqual([{ keepAlive: false, sleepAfterS: 600 }]);
+		expect(runtime.launch).not.toHaveBeenCalled();
+		expect(runtime.stop).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		["has no record", null, {}],
+		["is suspended", running({ status: "sleeping" }), {}],
+		["was stopped by its provider", running(), { state: "exited" as const }],
+		["bakes its env into the container", running(), { env: { A: "1" } }],
+	])("declines when the sandbox %s", async (_name, record, options) => {
+		const { manager, commands, written } = setup(record, options);
+		expect(await manager.reuseBuild(buildScope, launch)).toBe(false);
+		expect(commands).toEqual([]);
+		expect(written).toEqual([]);
+	});
+
+	test("only build sandboxes can be reused or released", async () => {
+		const { manager } = setup(running());
+		await expect(manager.reuseBuild(scope, launch)).rejects.toThrow(
+			"Only build sandboxes",
+		);
+		await expect(manager.releaseBuild(scope)).rejects.toThrow(
+			"Only build sandboxes",
+		);
+	});
+
+	test("release scrubs the build's files and restarts the idle clock", async () => {
+		const record = running();
+		const { manager, commands, runtime } = setup(record);
+		await manager.releaseBuild(buildScope);
+		expect(commands).toHaveLength(1);
+		expect(commands[0]).toMatch(/rm -f -- .*result\.pack/);
+		expect(runtime.stop).not.toHaveBeenCalled();
+		const after = await manager.info(buildScope);
+		expect(after?.status).toBe("running");
+	});
+
+	test("the idle sweeper scrubs a build sandbox before suspending it", async () => {
+		const { manager, commands, runtime, updates } = setup(running());
+		expect(await manager.suspendIdle()).toBe(1);
+		expect(commands.at(-1)).toMatch(/rm -f -- .*secret\.env/);
+		expect(runtime.stop).toHaveBeenCalledWith("handle");
+		expect(updates).toEqual([{ status: "sleeping" }]);
+	});
+
+	test("the idle sweeper skips a sandbox reused since it was selected", async () => {
+		const { manager, runtime, touch } = setup(running());
+		touch();
+		expect(await manager.suspendIdle()).toBe(0);
+		expect(runtime.stop).not.toHaveBeenCalled();
+	});
+
+	test("the idle sweeper keeps a sandbox with a live process", async () => {
+		const { manager, runtime } = setup(running(), { liveProcesses: true });
+		expect(await manager.suspendIdle()).toBe(0);
+		expect(runtime.stop).not.toHaveBeenCalled();
+	});
+
+	test("a relaunch applies the requested idle settings to an existing record", async () => {
+		const { manager, updates } = setup(running({ status: "sleeping" }), {
+			state: "exited",
+		});
+		await manager.launch(buildScope, launch);
+		expect(updates[0]).toMatchObject({
+			status: "provisioning",
+			keepAlive: false,
+			sleepAfterS: 600,
+		});
+	});
+});

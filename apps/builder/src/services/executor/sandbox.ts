@@ -38,37 +38,20 @@ import type {
 	SandboxScope,
 } from "@meetploy/shared";
 
-/** An agent-protocol log line printed by the agent's shell prelude. */
-const preludeLog = (level: "info" | "warning", message: string) =>
-	`printf '%s\\n' '${JSON.stringify({ type: "log", level, message })}'`;
+/**
+ * Starts the build agent right away, even while Boat is still loading a
+ * resumed sandbox's home directory: the agent fetches the repository during
+ * the load and waits for it to finish only before installing (see
+ * agent/hydration.ts). Never `exec` the agent: the process wrapper records the
+ * exit code after this command returns.
+ */
+export const AGENT_COMMAND = "node build-agent.cjs job.json";
 
 /**
- * Boat serves a fresh or resumed sandbox's home directory from a lazy FUSE
- * mount, then swaps in the hydrated disk after ~10-20s. Any process started
- * from the lazy mount that is still running at the swap (the agent's own
- * node) makes every later exec of that binary fail with ETXTBSY ("Text file
- * busy") until it exits. Wait for the swap (reporting it in the build log),
- * then re-enter the work directory on the real disk before starting the agent.
- * Without a lazy mount this is a no-op. Never `exec` the agent: the process
- * wrapper records the exit code after this command returns.
+ * How long after a build sandbox's launch later builds may still start on it.
+ * Bounds Boat's auto-stop backstop, which counts from the launch.
  */
-/**
- * Upper bound on waiting for the lazy home mount. A cached multi-GB
- * node_modules hydrated in ~55s idle but exceeded 180s in production; writing
- * into the lazy mount instead fails installs with EIO.
- */
-const HYDRATION_WAIT_SECONDS = 600;
-
-export const AGENT_COMMAND = [
-	"s=$(date +%s); n=60",
-	`if grep -qs " $PWD fuse" /proc/mounts; then ${preludeLog("info", "Waiting for the build environment files to finish loading...")}`,
-	// Large branch caches (e.g. multi-GB node_modules) can take minutes; report
-	// progress each minute so the wait never looks stalled.
-	`while grep -qs " $PWD fuse" /proc/mounts && [ $(($(date +%s) - s)) -lt ${String(HYDRATION_WAIT_SECONDS)} ]; do sleep 1; if [ $(($(date +%s) - s)) -ge $n ]; then printf '{"type":"log","level":"info","message":"Still loading build environment files (%ss)..."}\\n' $n; n=$((n + 60)); fi; done`,
-	`if grep -qs " $PWD fuse" /proc/mounts; then ${preludeLog("warning", `Build environment files are still loading after ${String(HYDRATION_WAIT_SECONDS)}s; continuing, the build may be slower`)}; else printf '{"type":"log","level":"info","message":"Build environment files loaded in %ss"}\\n' $(($(date +%s) - s)); fi`,
-	"fi",
-	'cd "$PWD" && node build-agent.cjs job.json',
-].join("; ");
+const REUSE_WINDOW_MS = 60 * 60_000;
 
 /**
  * How long one control step rides out a sandbox provider outage or a restart
@@ -206,6 +189,14 @@ export async function cancelBuild(deploymentId: string): Promise<void> {
 }
 export async function cancelAllBuilds(): Promise<void> {
 	await Promise.all([...active.keys()].map(cancelBuild));
+}
+
+function nonNegative(name: string, fallback: number): number {
+	const value = Number(process.env[name] || fallback);
+	if (!Number.isSafeInteger(value) || value < 0) {
+		throw new Error(`Invalid ${name}`);
+	}
+	return value;
 }
 
 function positive(name: string, fallback: number): number {
@@ -356,8 +347,16 @@ export async function executeBuild(
 			await control("destroy");
 		}
 	};
-	const launch: SandboxLaunchOptions = {
-		keepAlive: true,
+	// A finished build leaves its sandbox running this long so the next push on
+	// the branch skips the stop, resume and file loading. 0 stops it right away.
+	const idleSeconds = nonNegative("BUILD_SANDBOX_IDLE_SECONDS", 600);
+	// Builds may start on a running sandbox until this long after its launch.
+	// Boat's auto-stop counts from the launch, not from activity, so its TTL
+	// covers this window plus a full deployment.
+	const reuseWindowMs = idleSeconds > 0 ? REUSE_WINDOW_MS : 0;
+	const baseTtlSeconds = deploymentBudgetMs / 1000 + 600;
+	const { sleepAfterS, ...launch } = {
+		keepAlive: idleSeconds === 0,
 		image:
 			process.env.BUILD_SANDBOX_IMAGE ||
 			"ghcr.io/meetploy/ploy-build-runtime:latest",
@@ -365,23 +364,80 @@ export async function executeBuild(
 		templateSnapshotId:
 			process.env.BUILD_SANDBOX_TEMPLATE_SNAPSHOT_ID || undefined,
 		machineType: process.env.BUILD_SANDBOX_MACHINE_TYPE || undefined,
-		ttlSeconds: deploymentBudgetMs / 1000 + 600,
+		ttlSeconds: baseTtlSeconds + reuseWindowMs / 1000,
 		resources: {
 			memoryMb: positive("BUILD_SANDBOX_MEMORY_MB", 8192),
 			cpus: positive("BUILD_SANDBOX_CPUS", 2),
 			pids: positive("BUILD_SANDBOX_PIDS", 512),
 		},
-	};
+		sleepAfterS: idleSeconds > 0 ? idleSeconds : undefined,
+	} satisfies SandboxLaunchOptions;
+	const sandboxLaunch: SandboxLaunchOptions = { ...launch, sleepAfterS };
+	// Lifecycle settings don't change the cached filesystem. Hash them at their
+	// original values so existing branch caches stay valid.
 	const fingerprint = createHash("sha256")
-		.update(JSON.stringify({ repositoryId, cloneUrl: job.cloneUrl, launch }))
+		.update(
+			JSON.stringify({
+				repositoryId,
+				cloneUrl: job.cloneUrl,
+				launch: { ...launch, keepAlive: true, ttlSeconds: baseTtlSeconds },
+			}),
+		)
 		.digest("hex");
 	const cacheKey = `build-profile:${scope.externalId}`;
+	const launchedKey = `build-launched:${scope.externalId}`;
+	/** Reuse the branch's still-running sandbox when one is safely usable. */
+	const reuseRunning = async (): Promise<boolean> => {
+		const launchedAt = Number(await redisClient.get(launchedKey));
+		if (
+			!reuseWindowMs ||
+			!Number.isFinite(launchedAt) ||
+			launchedAt <= 0 ||
+			Date.now() - launchedAt > reuseWindowMs
+		) {
+			return false;
+		}
+		try {
+			await ownsBranch();
+			const response = await call(
+				"build/reuse",
+				{ launch: sandboxLaunch },
+				120_000,
+			);
+			return ((await response.json()) as { reused?: boolean }).reused === true;
+		} catch (error) {
+			if (signal.aborted) {
+				throw error;
+			}
+			logger.warn("Could not reuse the running build sandbox", {
+				deploymentId,
+				error: error instanceof Error ? error.message : String(error),
+			});
+			return false;
+		}
+	};
 	const heartbeat = setInterval(() => {
 		void ownsBranch().catch(() => abort.abort());
 	}, 15_000);
 	heartbeat.unref();
 	active.set(deploymentId, { abort, finished });
 	let built = false;
+	/** Keep a successfully built sandbox for the next push; otherwise stop it. */
+	const finishSandbox = async () => {
+		if (built && idleSeconds > 0) {
+			try {
+				await ownsBranch();
+				await control("build/release");
+				return;
+			} catch (error) {
+				logger.warn("Could not keep the build sandbox running; stopping it", {
+					deploymentId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
+		await cleanup();
+	};
 	try {
 		const preparing = Date.now();
 		addLogEntry(
@@ -389,35 +445,55 @@ export async function executeBuild(
 			BuildLogLevel.INFO,
 			"Preparing build environment...",
 		);
-		// Branch ownership is held by the caller. Stop any abandoned prior attempt
-		// before touching its workspace, even when the previous cleanup failed.
-		await cleanup();
-		if (
-			deployment.clearCache ||
-			(await redisClient.get(cacheKey)) !== fingerprint
-		) {
+		const cached =
+			!deployment.clearCache &&
+			(await redisClient.get(cacheKey)) === fingerprint;
+		// Reuse kills whatever an abandoned prior attempt left running.
+		if (cached && (await reuseRunning())) {
 			addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				deployment.clearCache
-					? "Clearing this branch's build cache; creating a fresh build environment..."
-					: "No build cache for this branch yet; creating a fresh build environment...",
+				`Reused this branch's running build environment in ${Math.round((Date.now() - preparing) / 1000)}s`,
 			);
-			await retryTransient(() => call("destroy"), signal);
-			await redisClient.del(cacheKey);
 		} else {
+			// Branch ownership is held by the caller. Stop any abandoned prior
+			// attempt before touching its workspace, even when the previous cleanup
+			// failed.
+			await cleanup();
+			if (!cached) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					deployment.clearCache
+						? "Clearing this branch's build cache; creating a fresh build environment..."
+						: "No build cache for this branch yet; creating a fresh build environment...",
+				);
+				await retryTransient(() => call("destroy"), signal);
+				await redisClient.del(cacheKey);
+			} else {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					"Resuming this branch's cached build environment...",
+				);
+			}
+			const launching = Date.now();
+			await retryTransient(
+				() => call("launch", { launch: sandboxLaunch }, 240_000),
+				signal,
+			);
+			await redisClient.set(
+				launchedKey,
+				String(launching),
+				"EX",
+				launch.ttlSeconds,
+			);
 			addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				"Resuming this branch's cached build environment...",
+				`Build environment started in ${Math.round((Date.now() - preparing) / 1000)}s`,
 			);
 		}
-		await retryTransient(() => call("launch", { launch }, 240_000), signal);
-		addLogEntry(
-			deploymentId,
-			BuildLogLevel.INFO,
-			`Build environment started in ${Math.round((Date.now() - preparing) / 1000)}s`,
-		);
 		await redisClient.set(cacheKey, fingerprint);
 		const agent = await readFile(
 			new URL("../../agent/build-agent.cjs", import.meta.url),
@@ -428,7 +504,7 @@ export async function executeBuild(
 				call("files/write", {
 					path: "build-agent.cjs",
 					content: agent,
-					launch,
+					launch: sandboxLaunch,
 				}),
 			signal,
 		);
@@ -437,14 +513,14 @@ export async function executeBuild(
 				call("files/write", {
 					path: "job.json",
 					content: JSON.stringify(job),
-					launch,
+					launch: sandboxLaunch,
 				}),
 			signal,
 		);
 		job.gitToken = "";
 		const process = (await call("processes/start", {
 			command: AGENT_COMMAND,
-			launch,
+			launch: sandboxLaunch,
 		}).then((r) => r.json())) as SandboxProcessInfo;
 		const processId =
 			"process" in process
@@ -590,7 +666,7 @@ export async function executeBuild(
 		};
 	} finally {
 		try {
-			await cleanup().catch((error: unknown) => {
+			await finishSandbox().catch((error: unknown) => {
 				// The artifact is already local; the next attempt on this branch (or
 				// abandoned-build reconciliation) stops the sandbox instead.
 				if (!built || !isTransientSandboxError(error)) {
