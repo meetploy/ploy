@@ -1,4 +1,10 @@
-import { EDGE_HEADER, GATEWAY_EDGE, withRequestId } from "@meetploy/shared";
+import {
+	EDGE_HEADER,
+	GATEWAY_EDGE,
+	getTrustedClientIpHeader,
+	normalizeClientIp,
+	withRequestId,
+} from "@meetploy/shared";
 
 interface Env {
 	core: Fetcher;
@@ -8,6 +14,11 @@ interface Env {
 	 * would let clients choose their own client IP.
 	 */
 	PLOY_EDGE_GATEWAY_ENABLED?: string;
+	/**
+	 * Header the edge sets to the client address it observed (normally
+	 * `X-Ploy-Client-IP`). Unset keeps whatever client IP headers the proxy sent.
+	 */
+	PLOY_CLIENT_IP_HEADER?: string;
 }
 
 interface Fetcher {
@@ -24,22 +35,6 @@ const EDGE_ONLY_RESPONSE_HEADERS = [
 const NEXT_STATIC_PATH = /^\/_next\/static\//;
 const STATIC_ASSET_PATH =
 	/\.(?:js|css|jpg|jpeg|png|gif|webp|svg|ico|woff|woff2|ttf|eot|pdf)$/i;
-
-/**
- * The client address the Google load balancer observed. It appends
- * `<client>, <load balancer>` to whatever the client sent, so only the
- * second-to-last entry is trustworthy.
- */
-export function gatewayClientIp(forwardedFor: string | null): string | null {
-	const hops = (forwardedFor ?? "")
-		.split(",")
-		.map((hop) => hop.trim())
-		.filter(Boolean);
-	if (hops.length < 2) {
-		return null;
-	}
-	return hops[hops.length - 2] ?? null;
-}
 
 /** The Cache-Control the Caddy edge sets on successful static responses. */
 export function staticCacheControl(pathname: string): string | null {
@@ -78,6 +73,10 @@ export default {
 		const viaGateway =
 			env.PLOY_EDGE_GATEWAY_ENABLED === "true" &&
 			headers.get(EDGE_HEADER) === GATEWAY_EDGE;
+		const clientIpHeader = getTrustedClientIpHeader(env);
+		const clientIp = clientIpHeader
+			? normalizeClientIp(headers.get(clientIpHeader))
+			: null;
 
 		for (const name of Array.from(headers.keys())) {
 			if (name.toLowerCase().startsWith("x-ploy-")) {
@@ -85,18 +84,23 @@ export default {
 			}
 		}
 
+		if (clientIpHeader) {
+			// Customer code and request logs read the conventional headers; give
+			// them exactly the address the edge observed and nothing a client or
+			// an intermediate proxy appended.
+			headers.delete(clientIpHeader);
+			headers.delete("X-Real-IP");
+			headers.delete("X-Forwarded-For");
+			if (clientIp) {
+				headers.set("X-Real-IP", clientIp);
+				headers.set("X-Forwarded-For", clientIp);
+			}
+		}
+
 		if (viaGateway) {
 			// Caddy mints a fresh request ID per request; behind the Gateway a
 			// client-supplied one would otherwise be trusted.
 			headers.delete("X-Request-Id");
-			const clientIp = gatewayClientIp(headers.get("X-Forwarded-For"));
-			if (clientIp) {
-				headers.set("X-Real-IP", clientIp);
-				headers.set("X-Forwarded-For", clientIp);
-			} else {
-				headers.delete("X-Real-IP");
-				headers.delete("X-Forwarded-For");
-			}
 		}
 
 		const response = await env.core.fetch(

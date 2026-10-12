@@ -2,6 +2,7 @@ export * from "./ai-runtime.js";
 export * from "./ai-sdk-provider.js";
 export * from "./ai-token.js";
 export * from "./cache-runtime.js";
+export * from "./client-ip.js";
 export * from "./cron.js";
 export * from "./db-error.js";
 export * from "./db-limits.js";

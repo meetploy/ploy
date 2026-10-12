@@ -66,7 +66,8 @@ const publicIngressWorker :Workerd.Worker = (
   compatibilityDate = "2025-09-15",
   bindings = [
     (name = "core", service = "main"),
-    (name = "PLOY_EDGE_GATEWAY_ENABLED", fromEnvironment = "PLOY_EDGE_GATEWAY_ENABLED")
+    (name = "PLOY_EDGE_GATEWAY_ENABLED", fromEnvironment = "PLOY_EDGE_GATEWAY_ENABLED"),
+    (name = "PLOY_CLIENT_IP_HEADER", fromEnvironment = "PLOY_CLIENT_IP_HEADER")
   ]
 );
 

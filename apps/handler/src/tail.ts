@@ -326,7 +326,11 @@ export default {
 								method: event.event.request.method,
 								headers: event.event.request.headers,
 								statusCode: event.event.response?.status,
-								clientIp: event.event.request.cf?.clientIp,
+								// workerd only knows the edge's address; public ingress puts
+								// the client's in X-Real-IP.
+								clientIp:
+									event.event.request.cf?.clientIp ??
+									getHeader(requestHeaders, "X-Real-IP"),
 								wallTime: event.wallTime,
 								cpuTime: event.cpuTime,
 								outcome: event.outcome,

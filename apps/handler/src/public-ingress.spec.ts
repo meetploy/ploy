@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import publicIngress, {
-	gatewayClientIp,
-	staticCacheControl,
-} from "./public-ingress.js";
+import publicIngress, { staticCacheControl } from "./public-ingress.js";
 
 describe("public ingress", () => {
 	it("strips reserved platform headers before core", async () => {
@@ -50,7 +47,7 @@ describe("public ingress", () => {
 });
 
 describe("public ingress behind the Google load balancer", () => {
-	it("rewrites client address and request id from Gateway headers", async () => {
+	it("rewrites client address and request id from edge headers", async () => {
 		const forgedRequestId = crypto.randomUUID();
 		const core = {
 			fetch: vi.fn(async (request: Request) => {
@@ -72,6 +69,8 @@ describe("public ingress behind the Google load balancer", () => {
 			headers: {
 				"X-Ploy-Edge": "gclb",
 				"X-Request-Id": forgedRequestId,
+				"X-Ploy-Client-IP": "203.0.113.7",
+				"X-Real-IP": "198.51.100.1",
 				"X-Forwarded-For": "198.51.100.1, 203.0.113.7, 35.191.0.1",
 			},
 		});
@@ -79,6 +78,7 @@ describe("public ingress behind the Google load balancer", () => {
 		const response = await publicIngress.fetch(request, {
 			core,
 			PLOY_EDGE_GATEWAY_ENABLED: "true",
+			PLOY_CLIENT_IP_HEADER: "X-Ploy-Client-IP",
 		});
 
 		expect(response.headers.get("X-Ploy-Response-Source")).toBeNull();
@@ -145,17 +145,6 @@ describe("public ingress without the Gateway edge enabled", () => {
 	});
 });
 
-describe("gatewayClientIp", () => {
-	it("takes the address the load balancer observed", () => {
-		expect(gatewayClientIp("203.0.113.7, 35.191.0.1")).toBe("203.0.113.7");
-		expect(gatewayClientIp("1.2.3.4, 203.0.113.7, 35.191.0.1")).toBe(
-			"203.0.113.7",
-		);
-		expect(gatewayClientIp("203.0.113.7")).toBeNull();
-		expect(gatewayClientIp(null)).toBeNull();
-	});
-});
-
 describe("staticCacheControl", () => {
 	it("matches the Caddy static rules", () => {
 		expect(staticCacheControl("/_next/static/chunk.js")).toContain("immutable");
@@ -163,5 +152,49 @@ describe("staticCacheControl", () => {
 			"public, max-age=3600, s-maxage=14400",
 		);
 		expect(staticCacheControl("/api/data")).toBeNull();
+	});
+});
+
+describe("trusted client IP header", () => {
+	const env = { PLOY_CLIENT_IP_HEADER: "X-Ploy-Client-IP" };
+
+	it("applies to Caddy traffic too", async () => {
+		const core = {
+			fetch: vi.fn(async (request: Request) => {
+				expect(request.headers.get("X-Ploy-Client-IP")).toBeNull();
+				expect(request.headers.get("X-Real-IP")).toBe("2001:db8::7");
+				expect(request.headers.get("X-Forwarded-For")).toBe("2001:db8::7");
+				return new Response("ok");
+			}),
+		};
+		const request = new Request("https://example.com/", {
+			headers: {
+				"X-Ploy-Client-IP": "2001:DB8::7",
+				"X-Forwarded-For": "198.51.100.1",
+			},
+		});
+
+		await publicIngress.fetch(request, { core, ...env });
+		expect(core.fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("drops client-supplied addresses when the edge sent none", async () => {
+		const core = {
+			fetch: vi.fn(async (request: Request) => {
+				expect(request.headers.get("X-Real-IP")).toBeNull();
+				expect(request.headers.get("X-Forwarded-For")).toBeNull();
+				return new Response("ok");
+			}),
+		};
+		const request = new Request("https://example.com/", {
+			headers: {
+				"X-Ploy-Client-IP": "198.51.100.1, 203.0.113.7",
+				"X-Real-IP": "198.51.100.1",
+				"X-Forwarded-For": "198.51.100.1",
+			},
+		});
+
+		await publicIngress.fetch(request, { core, ...env });
+		expect(core.fetch).toHaveBeenCalledTimes(1);
 	});
 });
