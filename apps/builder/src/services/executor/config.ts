@@ -24,3 +24,20 @@ export function buildSandboxId(projectId: string, branch: string): string {
 export function branchBuildLockKey(projectId: string, branch: string): string {
 	return `deployment:branch:${projectId}:${createHash("sha256").update(branch).digest("hex")}`;
 }
+
+/**
+ * Builds run on a hosted sandbox provider (Boat), not on hardware we run. The
+ * sandbox service refuses Boat builds without a template snapshot pin and the
+ * Docker provider ignores it, so the pin marks a hosted build fleet.
+ */
+export function hostedBuildsEnabled(): boolean {
+	return (
+		executorConfig().mode === "sandbox" &&
+		Boolean(process.env.BUILD_SANDBOX_TEMPLATE_SNAPSHOT_ID)
+	);
+}
+
+/** Whether this organization's builds run on the hosted sandbox provider. */
+export function runsOnHostedSandbox(organizationId: string): boolean {
+	return hostedBuildsEnabled() && usesSandbox(organizationId);
+}

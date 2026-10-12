@@ -33,7 +33,8 @@ export {
 export { checkDeploymentTimeouts } from "./services/timeout-manager.js";
 export { processPendingDeployments } from "./services/deployment-processor.js";
 
-// Max concurrent deployments configuration
+// Max concurrent builds on hardware we run (the builder host, or self-hosted
+// Docker sandboxes). Builds on a hosted provider (Boat) are not capped.
 const MAX_CONCURRENT_DEPLOYMENTS = process.env.MAX_CONCURRENT_DEPLOYMENTS
 	? parseInt(process.env.MAX_CONCURRENT_DEPLOYMENTS, 10)
 	: 3;

@@ -34,13 +34,19 @@ import {
 	collectMigrationChecksums,
 	runProjectDbMigrations,
 } from "./db-migrations.js";
+import { dispatchDeployments } from "./deployment-dispatch.js";
 import {
 	findPendingDeployments,
 	IN_PROGRESS_STATUSES,
 	isNextDeployment,
 } from "./deployment-queue.js";
 import { deploymentDeadline } from "./deployment-timeout.js";
-import { usesSandbox, branchBuildLockKey } from "./executor/config.js";
+import {
+	usesSandbox,
+	branchBuildLockKey,
+	hostedBuildsEnabled,
+	runsOnHostedSandbox,
+} from "./executor/config.js";
 import {
 	executeBuild,
 	disposeBuildArtifacts,
@@ -79,6 +85,23 @@ import {
 import { uploadToS3 } from "./upload.js";
 
 import type { Semaphore } from "./lock-manager.js";
+
+/** Queue waits shorter than this are normal polling latency, not worth logging. */
+const QUEUE_WAIT_LOG_THRESHOLD_MS = 5_000;
+
+/** Pending deployments fetched per poll when hosted builds aren't capped. */
+const PENDING_BATCH_SIZE = 50;
+
+/** Deployments this builder has started and not finished, so polls skip them. */
+const dispatchedDeployments = new Set<string>();
+
+/** "42s" or "5m 53s". */
+function formatQueueWait(ms: number): string {
+	const seconds = Math.round(ms / 1000);
+	return seconds < 60
+		? `${String(seconds)}s`
+		: `${String(Math.floor(seconds / 60))}m ${String(seconds % 60)}s`;
+}
 
 export interface DeploymentJob {
 	repositoryId: string;
@@ -1896,6 +1919,20 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			BuildLogLevel.INFO,
 			`Starting deployment for ${repository.fullName}@${commitSha.substring(0, 7)} on branch ${deployment.branch}`,
 		);
+		// Time spent pending before a build runner slot picked this up; the build
+		// log otherwise starts here and hides the queue.
+		const queuedMs = Date.now() - deployment.createdAt.getTime();
+		logger.info("Deployment picked up by build runner", {
+			deploymentId,
+			queuedMs,
+		});
+		if (queuedMs >= QUEUE_WAIT_LOG_THRESHOLD_MS) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Waited ${formatQueueWait(queuedMs)} for a free build runner`,
+			);
+		}
 
 		// Abort if the deployment was canceled before the build started.
 		await throwIfCancelled(deploymentId);
@@ -2110,79 +2147,66 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 }
 
 export async function processPendingDeployments(
-	deploymentSemaphore: Semaphore | null,
+	localSlots: Semaphore | null,
 ): Promise<void> {
 	try {
-		if (!deploymentSemaphore) {
+		if (!localSlots) {
 			logger.warn(
 				"Deployment semaphore not initialized, skipping pending deployments",
 			);
 			return;
 		}
 
-		// Check if we have available slots
-		if (deploymentSemaphore.getAvailablePermits() === 0) {
+		// Hosted builds are not capped; local builds use the free local slots.
+		const hosted = hostedBuildsEnabled();
+		const localFree = localSlots.getAvailablePermits();
+		if (!hosted && localFree === 0) {
 			return;
 		}
+		const deployments = await findPendingDeployments(
+			hosted ? PENDING_BATCH_SIZE : localFree,
+		);
 
-		// Fetch pending deployments up to the number of available slots
-		const availableSlots = deploymentSemaphore.getAvailablePermits();
-		const deployments = await findPendingDeployments(availableSlots);
-
-		if (deployments.length === 0) {
-			return;
-		}
-
-		logger.info("Found pending deployments to process", {
-			count: deployments.length,
-			availableSlots,
-		});
-
-		// Process each deployment concurrently
-		const promises = deployments.map(async (deployment) => {
-			// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-			if (!deploymentSemaphore) {
-				return;
-			}
-
-			// Validate deployment before acquiring semaphore
-			if (
-				!deployment.project ||
-				!deployment.project.repositoryId ||
-				!deployment.project.repository
-			) {
+		const runnable = deployments.flatMap((deployment) => {
+			const { project } = deployment;
+			if (!project?.repositoryId || !project.repository) {
 				logger.error("Deployment has no project or repository", {
 					deploymentId: deployment.id,
 					projectId: deployment.projectId,
 				});
-				return;
+				return [];
 			}
-
-			// Acquire semaphore slot
-			await deploymentSemaphore.acquire();
-
-			try {
-				const job: DeploymentJob = {
-					repositoryId: deployment.project.repositoryId,
-					commitSha: deployment.commitSha,
-					deploymentId: deployment.id,
-				};
-
-				await processDeploymentJob(job);
-			} catch (error) {
-				logger.error(
-					`Failed to process deployment: ${deployment.id}`,
-					error instanceof Error ? error : new Error(String(error)),
-				);
-			} finally {
-				// Release semaphore slot
-				deploymentSemaphore.release();
-			}
+			const job: DeploymentJob = {
+				repositoryId: project.repositoryId,
+				commitSha: deployment.commitSha,
+				deploymentId: deployment.id,
+			};
+			return [
+				{ id: deployment.id, organizationId: project.organizationId, job },
+			];
 		});
 
-		// Don't await here - let deployments run in background
-		// The semaphore will control concurrency
-		void Promise.all(promises);
+		const started = dispatchDeployments(runnable, {
+			localSlots,
+			inFlight: dispatchedDeployments,
+			isHosted: (deployment) => runsOnHostedSandbox(deployment.organizationId),
+			run: async (deployment) => {
+				try {
+					await processDeploymentJob(deployment.job);
+				} catch (error) {
+					logger.error(
+						`Failed to process deployment: ${deployment.id}`,
+						error instanceof Error ? error : new Error(String(error)),
+					);
+				}
+			},
+		});
+		if (started > 0) {
+			logger.info("Found pending deployments to process", {
+				count: started,
+				localSlotsFree: localSlots.getAvailablePermits(),
+			});
+		}
 	} catch (error) {
 		logger.error(
 			"Error in processPendingDeployments",

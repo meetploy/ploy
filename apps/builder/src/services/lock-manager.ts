@@ -18,32 +18,25 @@ export function getProjectBuildLockKey(projectId: string): string {
 	return `deployment:project:${projectId}`;
 }
 
+/** Counts free local build slots; callers never wait for one. */
 export class Semaphore {
 	private permits: number;
-	private waiting: Array<() => void> = [];
 
 	public constructor(permits: number) {
 		this.permits = permits;
 	}
 
-	public async acquire(): Promise<void> {
-		if (this.permits > 0) {
-			this.permits--;
-			return;
+	/** Take a slot if one is free right now. */
+	public tryAcquire(): boolean {
+		if (this.permits <= 0) {
+			return false;
 		}
-
-		await new Promise<void>((resolve) => {
-			this.waiting.push(resolve);
-		});
+		this.permits--;
+		return true;
 	}
 
 	public release(): void {
-		const nextResolve = this.waiting.shift();
-		if (nextResolve) {
-			nextResolve();
-		} else {
-			this.permits++;
-		}
+		this.permits++;
 	}
 
 	public getAvailablePermits(): number {
