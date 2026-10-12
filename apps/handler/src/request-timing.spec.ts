@@ -21,6 +21,8 @@ function clock(...values: number[]) {
 describe("timingSampleRate", () => {
 	it("defaults to one percent", () => {
 		expect(timingSampleRate(undefined)).toBe(DEFAULT_TIMING_SAMPLE_RATE);
+		// workerd binds an unset environment variable as null.
+		expect(timingSampleRate(null)).toBe(DEFAULT_TIMING_SAMPLE_RATE);
 		expect(timingSampleRate("")).toBe(DEFAULT_TIMING_SAMPLE_RATE);
 		expect(timingSampleRate("nope")).toBe(DEFAULT_TIMING_SAMPLE_RATE);
 	});
