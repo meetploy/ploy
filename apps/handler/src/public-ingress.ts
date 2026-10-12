@@ -2,6 +2,12 @@ import { EDGE_HEADER, GATEWAY_EDGE, withRequestId } from "@meetploy/shared";
 
 interface Env {
 	core: Fetcher;
+	/**
+	 * Opt-in for installations that run the Google load balancer edge. Off by
+	 * default: a self-hosted Caddy does not strip X-Ploy-Edge, so trusting it
+	 * would let clients choose their own client IP.
+	 */
+	PLOY_EDGE_GATEWAY_ENABLED?: string;
 }
 
 interface Fetcher {
@@ -66,9 +72,12 @@ function finalizeGatewayResponse(
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const headers = new Headers(request.headers);
-		// Read before the reserved-header strip below. The Gateway route always
-		// overwrites this header and Caddy removes it, so it cannot be forged.
-		const viaGateway = headers.get(EDGE_HEADER) === GATEWAY_EDGE;
+		// Read before the reserved-header strip below. Where the Gateway edge is
+		// enabled, its route always overwrites this header and the platform Caddy
+		// removes it, so it cannot be forged.
+		const viaGateway =
+			env.PLOY_EDGE_GATEWAY_ENABLED === "true" &&
+			headers.get(EDGE_HEADER) === GATEWAY_EDGE;
 
 		for (const name of Array.from(headers.keys())) {
 			if (name.toLowerCase().startsWith("x-ploy-")) {

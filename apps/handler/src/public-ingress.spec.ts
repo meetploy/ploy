@@ -76,7 +76,10 @@ describe("public ingress behind the Google load balancer", () => {
 			},
 		});
 
-		const response = await publicIngress.fetch(request, { core });
+		const response = await publicIngress.fetch(request, {
+			core,
+			PLOY_EDGE_GATEWAY_ENABLED: "true",
+		});
 
 		expect(response.headers.get("X-Ploy-Response-Source")).toBeNull();
 		expect(response.headers.get("X-Ploy-Attempt-Id")).toBeNull();
@@ -103,10 +106,42 @@ describe("public ingress behind the Google load balancer", () => {
 			},
 		});
 
-		const response = await publicIngress.fetch(request, { core });
+		const response = await publicIngress.fetch(request, {
+			core,
+			PLOY_EDGE_GATEWAY_ENABLED: "true",
+		});
 
 		expect(response.headers.get("X-Ploy-Response-Source")).toBe("application");
 		expect(response.headers.get("Cache-Control")).toBeNull();
+	});
+});
+
+describe("public ingress without the Gateway edge enabled", () => {
+	it("ignores a client-supplied Gateway marker", async () => {
+		const requestId = crypto.randomUUID();
+		const core = {
+			fetch: vi.fn(async (request: Request) => {
+				expect(request.headers.get("X-Ploy-Edge")).toBeNull();
+				expect(request.headers.get("X-Request-Id")).toBe(requestId);
+				expect(request.headers.get("X-Forwarded-For")).toBe(
+					"198.51.100.1, 203.0.113.7",
+				);
+				return new Response("ok", {
+					headers: { "X-Ploy-Response-Source": "application" },
+				});
+			}),
+		};
+		const request = new Request("https://example.com/app.js", {
+			headers: {
+				"X-Ploy-Edge": "gclb",
+				"X-Request-Id": requestId,
+				"X-Forwarded-For": "198.51.100.1, 203.0.113.7",
+			},
+		});
+
+		const response = await publicIngress.fetch(request, { core });
+
+		expect(response.headers.get("X-Ploy-Response-Source")).toBe("application");
 	});
 });
 
