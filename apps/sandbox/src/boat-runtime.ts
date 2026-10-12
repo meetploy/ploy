@@ -516,67 +516,8 @@ export class BoatRuntime implements SandboxRuntime {
 		const ttlSeconds = spec.ttlSeconds ?? this.ttlSeconds;
 		validateBoatEnv(spec.env);
 		const prev = spec.previousHandle;
-		if (prev) {
-			const state = await this.boatState(prev);
-			if (RUNNING_STATES.has(state)) {
-				return prev;
-			}
-			if (state === "archiving" || state === "archived") {
-				// Resuming mid-archive cancels the stop and keeps the old machine with
-				// its original env, so let the archive finish first. Resuming from
-				// archived re-injects env.
-				if (state === "archiving") {
-					await this.waitFor(prev, new Set(["archived"]));
-				}
-				const resume = (type?: string) =>
-					this.call("resume", () =>
-						this.api.resume({
-							sandboxId: prev,
-							resumeRequest: {
-								env: spec.env,
-								noEnv: true,
-								ttlSeconds,
-								// Resume restores onto a fresh machine, so a requested size
-								// change costs nothing extra.
-								type: type as ResumeRequestTypeEnum | undefined,
-							},
-						}),
-					);
-				try {
-					await resume(spec.machineType);
-				} catch (error) {
-					// Boat refuses to shrink a sandbox whose data won't fit the smaller
-					// disk; keep its current size rather than losing the filesystem.
-					if (
-						!spec.machineType ||
-						!(error instanceof Error) ||
-						!/type_too_small/.test(error.message)
-					) {
-						throw error;
-					}
-					this.logger.warn(
-						"Boat sandbox too large to shrink; keeping its size",
-						{
-							sandboxId: prev,
-							machineType: spec.machineType,
-						},
-					);
-					await resume();
-				}
-				await this.waitFor(prev, RUNNING_STATES);
-				return prev;
-			}
-			if (!DEAD_STATES.has(state)) {
-				// Starting, or a state this runtime doesn't know: never replace a
-				// sandbox that may still hold the filesystem, wait for it instead.
-				await this.waitFor(prev, RUNNING_STATES);
-				return prev;
-			}
-			if (state !== "missing" && state !== "cancelled") {
-				throw new Error(
-					`Boat sandbox ${prev} is in state ${state}; preserving its disk and snapshots for recovery or explicit destruction`,
-				);
-			}
+		if (prev && (await this.reusePrevious(prev, spec, ttlSeconds))) {
+			return prev;
 		}
 		await this.verifyTemplate(spec.template, spec.templateSnapshotId);
 		const created = await this.call("create", () =>
@@ -1225,6 +1166,123 @@ export class BoatRuntime implements SandboxRuntime {
 			throw new Error("boat command returned a detached response");
 		}
 		return res;
+	}
+
+	/**
+	 * Bring back the sandbox's previous Boat instance. False means it is gone
+	 * for good (deleted, or stopped with its snapshots expired), so the caller
+	 * provisions a fresh one; the retention sweeper reaps the old record.
+	 */
+	private async reusePrevious(
+		prev: string,
+		spec: RuntimeLaunchSpec,
+		ttlSeconds: number | null | undefined,
+	): Promise<boolean> {
+		const state = await this.boatState(prev);
+		if (RUNNING_STATES.has(state)) {
+			return true;
+		}
+		if (state === "archiving" || state === "archived") {
+			// Resuming mid-archive cancels the stop and keeps the old machine with
+			// its original env, so let the archive finish first. Resuming from
+			// archived re-injects env.
+			if (state === "archiving") {
+				await this.waitFor(prev, new Set(["archived"]));
+			}
+			return await this.resumeArchived(prev, spec, ttlSeconds);
+		}
+		if (!DEAD_STATES.has(state)) {
+			// Starting, or a state this runtime doesn't know: never replace a
+			// sandbox that may still hold the filesystem, wait for it instead.
+			await this.waitFor(prev, RUNNING_STATES);
+			return true;
+		}
+		if (state !== "missing" && state !== "cancelled") {
+			throw new Error(
+				`Boat sandbox ${prev} is in state ${state}; preserving its disk and snapshots for recovery or explicit destruction`,
+			);
+		}
+		return false;
+	}
+
+	/**
+	 * Resume an archived sandbox. False when Boat no longer has a snapshot to
+	 * resume from: it deletes a stopped sandbox's automatic snapshots after its
+	 * retention period, and that can happen between the check and the resume.
+	 */
+	private async resumeArchived(
+		handle: string,
+		spec: RuntimeLaunchSpec,
+		ttlSeconds: number | null | undefined,
+	): Promise<boolean> {
+		if (!(await this.canResume(handle))) {
+			return false;
+		}
+		const resume = (type?: string) =>
+			this.call("resume", () =>
+				this.api.resume({
+					sandboxId: handle,
+					resumeRequest: {
+						env: spec.env,
+						noEnv: true,
+						ttlSeconds,
+						// Resume restores onto a fresh machine, so a requested size
+						// change costs nothing extra.
+						type: type as ResumeRequestTypeEnum | undefined,
+					},
+				}),
+			);
+		try {
+			try {
+				await resume(spec.machineType);
+			} catch (error) {
+				// Boat refuses to shrink a sandbox whose data won't fit the smaller
+				// disk; keep its current size rather than losing the filesystem.
+				if (
+					!spec.machineType ||
+					!(error instanceof Error) ||
+					!/type_too_small/.test(error.message)
+				) {
+					throw error;
+				}
+				this.logger.warn("Boat sandbox too large to shrink; keeping its size", {
+					sandboxId: handle,
+					machineType: spec.machineType,
+				});
+				await resume();
+			}
+			await this.waitFor(handle, RUNNING_STATES);
+			return true;
+		} catch (error) {
+			if (await this.canResume(handle).catch(() => true)) {
+				throw error;
+			}
+			return false;
+		}
+	}
+
+	/** Whether Boat still holds a snapshot of the sandbox to resume from. */
+	private async canResume(handle: string): Promise<boolean> {
+		let sandbox: Sandbox;
+		try {
+			({ sandbox } = await this.api.get({ sandboxId: handle }));
+		} catch (error) {
+			if (isNotFound(error)) {
+				this.logger.warn("Boat sandbox is gone; provisioning a new one", {
+					sandboxId: handle,
+				});
+				return false;
+			}
+			throw error;
+		}
+		if (!sandbox.snapshotAvailable) {
+			this.logger.warn(
+				"Boat sandbox has no snapshot to resume (expired or deleted); provisioning a new one",
+				{ sandboxId: handle, state: sandbox.state },
+			);
+			return false;
+		}
+		return true;
 	}
 }
 
