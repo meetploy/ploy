@@ -37,6 +37,12 @@ import {
 } from "@meetploy/shared";
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import {
+	createRequestTimer,
+	shouldRecordTiming,
+	timeWorkerLoad,
+	timingSampleRate,
+} from "./request-timing.js";
 
 import type {
 	TimerBinding,
@@ -1383,6 +1389,7 @@ interface Env extends DiagnosticEnv {
 	DEPLOYMENT_CACHE_STALE_IF_ERROR_MS?: string;
 	PUBLIC_PROTOCOL?: string;
 	NODE_ENV?: string;
+	PLOY_TIMING_SAMPLE_RATE?: string;
 }
 
 function createBuildingPageResponse(
@@ -2305,6 +2312,12 @@ export default {
 			attribution: "unknown",
 		};
 		const attemptStarted = performance.now();
+		const timer = shouldRecordTiming(
+			event,
+			timingSampleRate(env.PLOY_TIMING_SAMPLE_RATE),
+		)
+			? createRequestTimer()
+			: undefined;
 		const attemptId = crypto.randomUUID();
 		let responseAttemptId: string = attemptId;
 		let responseSource: DiagnosticEvent["responseSource"] = "platform";
@@ -2455,9 +2468,11 @@ export default {
 					? Number(env.DEPLOYMENT_CACHE_NEGATIVE_TTL_MS)
 					: 30000;
 
+				timer?.describe("resolve", "hit");
 				const cached = await env.memoryCache.read<CachedDeployment>(
 					`deployment:${cacheKey}`,
 					async () => {
+						timer?.describe("resolve", "miss");
 						const resolved = await resolveDeployment(
 							host,
 							resolverService,
@@ -2571,6 +2586,7 @@ export default {
 			// eslint-disable-next-line no-console
 			console.info({ __ployRequestScope: { requestId, deploymentId } });
 			phase = "assets";
+			timer?.enter("assets");
 			const id = userWorkerId(projectId, deploymentId);
 			const fsDir = `sites/${projectId}/${deploymentId}/`;
 
@@ -2894,8 +2910,10 @@ export default {
 					: id;
 				phase = "load";
 				const worker = env.loader.get(loaderId, async () => {
-					const { modules, hasHandlers, entrypointKey } =
-						await loadModulesFromFiles(fsDir, env, dynamicBuildManifest);
+					const { modules, hasHandlers, entrypointKey } = await timeWorkerLoad(
+						timer,
+						() => loadModulesFromFiles(fsDir, env, dynamicBuildManifest),
+					)();
 
 					const workerKey = entrypointKey;
 
@@ -3189,6 +3207,7 @@ export default {
 				});
 
 				phase = "invoke";
+				timer?.enter("invoke");
 				responseSource = "application";
 				Object.assign(observation, {
 					response_source: "application",
@@ -3270,6 +3289,9 @@ export default {
 			observation.error_code = "unknown";
 		}
 		response = withRequestAttribution(response, requestId, observation);
+		if (timer) {
+			response.headers.append("Server-Timing", timer.serverTiming());
+		}
 		if (response.headers.has("X-Ploy-Attempt-Id")) {
 			return response;
 		}
