@@ -1316,6 +1316,21 @@ export function compressResponse(
 	);
 }
 
+/**
+ * `RESPONSE_COMPRESSION=edge` leaves compression to the edge proxy, which
+ * compresses on many cores instead of the handler's single isolate thread.
+ */
+export function compressHandlerResponse(
+	request: Request,
+	response: Response,
+	mode: string | undefined,
+): Response {
+	if (mode?.trim().toLowerCase() === "edge") {
+		return response;
+	}
+	return compressResponse(request, response);
+}
+
 function createServiceUnavailableResponse(
 	error: Error & { serviceName?: string },
 	request?: Request,
@@ -1390,6 +1405,7 @@ interface Env extends DiagnosticEnv {
 	PUBLIC_PROTOCOL?: string;
 	NODE_ENV?: string;
 	PLOY_TIMING_SAMPLE_RATE?: string;
+	RESPONSE_COMPRESSION?: string;
 }
 
 function createBuildingPageResponse(
@@ -1556,7 +1572,7 @@ interface Worker {
 }
 
 interface AssetResponse {
-	content: ArrayBuffer;
+	body: ReadableStream<Uint8Array> | null;
 	contentEncoding?: string;
 }
 
@@ -1569,10 +1585,12 @@ async function fetchAssetFromS3(
 		if (!response) {
 			return null;
 		}
-		const content = await response.arrayBuffer();
+		// Stream the stored bytes instead of buffering them. Assets are uploaded
+		// gzipped; buffering decodes them and workerd re-gzips them on the way out,
+		// both on the single isolate thread. A streamed body keeps its encoding.
 		const contentEncoding = response.headers.get("content-encoding");
 		return {
-			content,
+			body: response.body,
 			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
@@ -1598,7 +1616,7 @@ function buildAssetResponse(
 		headers["Content-Encoding"] = asset.contentEncoding;
 	}
 
-	return new Response(asset.content, {
+	return new Response(asset.body, {
 		status,
 		headers,
 	});
@@ -2800,7 +2818,7 @@ export default {
 							headers["Content-Encoding"] = asset.contentEncoding;
 						}
 
-						return new Response(asset.content, {
+						return new Response(asset.body, {
 							status: 200,
 							headers,
 						});
@@ -2823,7 +2841,7 @@ export default {
 								headers["Content-Encoding"] = fallbackAsset.contentEncoding;
 							}
 
-							return new Response(fallbackAsset.content, {
+							return new Response(fallbackAsset.body, {
 								status: 200,
 								headers,
 							});
@@ -2895,7 +2913,7 @@ export default {
 							headers["Content-Encoding"] = asset.contentEncoding;
 						}
 
-						return new Response(asset.content, {
+						return new Response(asset.body, {
 							status: 200,
 							headers,
 						});
@@ -3255,7 +3273,11 @@ export default {
 			observedResponse.headers.set("X-Ploy-Attempt-Id", responseAttemptId);
 			observedResponse.headers.set("X-Request-Id", requestId);
 
-			return compressResponse(event, observedResponse);
+			return compressHandlerResponse(
+				event,
+				observedResponse,
+				env.RESPONSE_COMPRESSION,
+			);
 		};
 		let response: Response;
 		try {
