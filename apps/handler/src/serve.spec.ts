@@ -13,6 +13,7 @@ import * as serveModule from "./serve.js";
 import {
 	buildWorkerConsoleCode,
 	compressResponse,
+	entrypointOptions,
 	generateWrapperCode,
 	resolvePublicProtocol,
 	shouldUseLegacyAssetFallback,
@@ -259,6 +260,16 @@ describe("compressResponse", () => {
 
 		expect(response).toBe(original);
 		expect(response.headers.get("Content-Encoding")).toBeNull();
+	});
+});
+
+describe("entrypointOptions", () => {
+	it("passes a deployment's CPU limit to the worker loader", () => {
+		expect(entrypointOptions(1000)).toEqual({ limits: { cpuMs: 1000 } });
+	});
+
+	it.each([undefined, 0, -1, 1.5])("sets no limit for %j", (cpuLimitMs) => {
+		expect(entrypointOptions(cpuLimitMs)).toBeUndefined();
 	});
 });
 

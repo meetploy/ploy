@@ -1316,6 +1316,23 @@ export function compressResponse(
 	);
 }
 
+/**
+ * Options for a deployment's entrypoint. `cpuMs` caps the JavaScript time of
+ * each request so one request cannot hold the isolate thread indefinitely.
+ */
+export function entrypointOptions(
+	cpuLimitMs: number | undefined,
+): { limits: { cpuMs: number } } | undefined {
+	if (
+		cpuLimitMs === undefined ||
+		!Number.isInteger(cpuLimitMs) ||
+		cpuLimitMs <= 0
+	) {
+		return undefined;
+	}
+	return { limits: { cpuMs: cpuLimitMs } };
+}
+
 function createServiceUnavailableResponse(
 	error: Error & { serviceName?: string },
 	request?: Request,
@@ -1550,7 +1567,10 @@ interface HandlerContext {
 }
 
 interface Worker {
-	getEntrypoint: () => {
+	getEntrypoint: (
+		name?: string,
+		options?: { limits?: { cpuMs?: number } },
+	) => {
 		fetch: (request: Request) => Promise<Response>;
 	};
 }
@@ -3215,7 +3235,10 @@ export default {
 					error_code: "application_response",
 					attribution: "unknown",
 				});
-				const defaultEntrypoint = worker.getEntrypoint();
+				const defaultEntrypoint = worker.getEntrypoint(
+					undefined,
+					entrypointOptions(deployment.cpuLimitMs),
+				);
 				try {
 					const headers = new Headers(event.headers);
 					headers.set("X-Ploy-Attempt-Id", attemptId);

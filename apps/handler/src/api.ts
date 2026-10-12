@@ -77,6 +77,9 @@ export interface ResolvedDeployment {
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 	maxLogLineChars?: number;
+	// CPU time one request may spend in the deployment's JavaScript. Enforced by
+	// Ploy's workerd build; upstream workerd ignores it.
+	cpuLimitMs?: number;
 }
 
 // Timeout for internal deployment resolution calls (ms)
