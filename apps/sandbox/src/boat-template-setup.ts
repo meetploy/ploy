@@ -45,3 +45,18 @@ export async function waitForTemplateSetup(
 	}
 	throw new Error("Build toolchain setup timed out");
 }
+
+/**
+ * Every file in the template is restored into each new build sandbox, and a
+ * branch sandbox resumes with all of it, so the build template carries only
+ * what a typical build runs. Only the default Node.js (from .tool-versions) is
+ * preinstalled: the builder image's list of ~15 Node.js versions is 2.5 GB, and
+ * a project pinning another version gets it installed on demand once, then
+ * kept in its branch sandbox. Package managers are small and stay.
+ */
+export function templateToolVersions(builderToolVersions: string): string {
+	return builderToolVersions
+		.split("\n")
+		.filter((line) => !/^\s*nodejs\s/.test(line))
+		.join("\n");
+}

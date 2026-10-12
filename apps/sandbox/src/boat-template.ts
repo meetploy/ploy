@@ -21,7 +21,10 @@ import { logger } from "@meetploy/logger";
 import { shellQuote } from "@meetploy/sandbox-core";
 
 import { createBoatApi, waitForBoatState } from "./boat-runtime.js";
-import { waitForTemplateSetup } from "./boat-template-setup.js";
+import {
+	templateToolVersions,
+	waitForTemplateSetup,
+} from "./boat-template-setup.js";
 
 import type { BoatApi } from "@boatdev/sdk";
 
@@ -67,6 +70,10 @@ done
 for i in $(seq 1 30); do [ -s .ascii/playbook.json ] && break; sleep 1; done
 echo "playbook: $(wc -c < .ascii/playbook.json) bytes"`;
 
+/** Boat's stock nvm (437 MB of Node.js) is unused: builds run asdf's Node.js. */
+const SLIM_SCRIPT = `rm -rf /home/user/.nvm
+du -sh /home/user`;
+
 const SETUP_TIMEOUT_SECONDS = 600;
 const SAVE_TIMEOUT_MS = 15 * 60_000;
 
@@ -90,7 +97,7 @@ async function main(): Promise<void> {
 			new URL("../../../.tool-versions", import.meta.url),
 			"utf8",
 		);
-		setupScript = `set -euo pipefail\nsudo apt-get update\nsudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y git rsync python3 build-essential ca-certificates curl xz-utils unzip gpg gpg-agent procps\nprintf %s ${shellQuote(tools)} > /tmp/ploy-build-tool-versions\nprintf %s ${shellQuote(defaults)} > /home/user/.tool-versions\nbash -c ${shellQuote(script)} -- /tmp/ploy-build-tool-versions /home/user/.tool-versions`;
+		setupScript = `set -euo pipefail\nsudo apt-get update\nsudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y git rsync python3 build-essential ca-certificates curl xz-utils unzip gpg gpg-agent procps\nprintf %s ${shellQuote(templateToolVersions(tools))} > /tmp/ploy-build-tool-versions\nprintf %s ${shellQuote(defaults)} > /home/user/.tool-versions\nbash -c ${shellQuote(script)} -- /tmp/ploy-build-tool-versions /home/user/.tool-versions\n${SLIM_SCRIPT}`;
 	} else {
 		const installer = await readFile(
 			new URL("../../../infra/sandbox/install-empryo.sh", import.meta.url),
