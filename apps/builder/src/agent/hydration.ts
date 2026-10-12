@@ -7,9 +7,10 @@ import { setTimeout as delay } from "node:timers/promises";
  * for a typical branch cache, minutes for a multi-GB node_modules. Reads, new
  * files and running binaries work across the swap, so the agent starts right
  * away (which also lets Boat record which files a build opens first and fetch
- * those first next time). But renaming existing directories can fail with
- * EXDEV at the swap, and heavy writes into the lazy layer have failed with EIO,
- * so dependency installs and builds wait for the swap. Without a lazy mount
+ * those first next time), and so do the install and build: Boat handles
+ * writes, renames and deletes during loading like a local disk. A rename that
+ * races the swap itself can still fail with EXDEV, so a build failing that way
+ * waits for the swap and retries once (see isSwapRace). Without a lazy mount
  * (Docker, an already loaded or reused sandbox) none of this applies.
  */
 export const HYDRATION_WAIT_SECONDS = 600;
@@ -75,4 +76,12 @@ export async function waitForHydration(
 	}
 	log("info", `Build environment files loaded in ${String(elapsed())}s`);
 	return true;
+}
+/**
+ * Whether a build failure looks like a file operation that raced Boat's disk
+ * swap (`EXDEV` on a rename) or a write into the lazy layer (`EIO`), which a
+ * retry on the loaded disk fixes.
+ */
+export function isSwapRace(failure: string): boolean {
+	return /\b(EXDEV|EIO)\b/.test(failure);
 }
