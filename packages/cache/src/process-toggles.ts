@@ -71,6 +71,20 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "edge-tls-issuance",
+		label: "Edge certificate issuance",
+		description:
+			"Checks custom domain DNS and asks Caddy to issue or renew their certificates (edge TLS worker only).",
+		kind: "job",
+	},
+	{
+		id: "edge-tls-sync",
+		label: "Edge certificate sync",
+		description:
+			"Uploads Caddy's certificates to the Google load balancer certificate map (edge TLS worker only).",
+		kind: "job",
+	},
+	{
 		id: "live-log-queue",
 		label: "Live log queue",
 		description:

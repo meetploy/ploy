@@ -6,6 +6,7 @@ import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
 
 import { db, DnsManagementMode, DnsRecordType, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { getEdgeCnameTarget } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -454,8 +455,8 @@ dnsRecords.openapi(createPloyRouteRoute, async (c) => {
 		throw new HTTPException(404, { message: "Project not found" });
 	}
 
-	// Get the custom domain target (handler address)
-	const customDomainTarget = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
+	// Route through the dedicated edge hostname, not the platform apex.
+	const customDomainTarget = getEdgeCnameTarget(process.env);
 
 	// Create CNAME record pointing to Ploy handler
 	const [newRecord] = await db

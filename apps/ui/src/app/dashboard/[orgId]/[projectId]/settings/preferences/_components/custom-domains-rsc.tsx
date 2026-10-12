@@ -12,6 +12,7 @@ interface ProjectData {
 
 interface CustomDomainsData {
 	domains: CustomDomain[];
+	cnameTarget: string;
 }
 
 interface Repository {
@@ -129,7 +130,7 @@ export const CustomDomainsSettingsRsc = async ({
 			orgId={orgId}
 			initialDomains={domains}
 			defaultBranch={defaultBranch}
-			customDomainTarget={config.customDomain}
+			customDomainTarget={domainsData?.cnameTarget ?? config.customDomain}
 			organizationPlan={organizationPlan}
 		/>
 	);

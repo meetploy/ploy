@@ -837,9 +837,14 @@ async function resolveDeploymentTargetUncached(
 	});
 
 	if (customDomainRecord) {
-		// This is a custom domain request
-		// Verify the custom domain if not already verified
-		if (!customDomainRecord.verified) {
+		// Behind Caddy a request only arrives here once a certificate for the
+		// domain exists, so the first request proves DNS points at Ploy. The
+		// Google load balancer forwards any Host header over its fallback
+		// certificate, so there the certificate sync verifies domains instead.
+		if (
+			!customDomainRecord.verified &&
+			process.env.CUSTOM_DOMAIN_VERIFY_ON_REQUEST !== "false"
+		) {
 			try {
 				await db
 					.update(tables.customDomain)

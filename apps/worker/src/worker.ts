@@ -8,7 +8,7 @@ import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { startDiagnostics, stopDiagnostics } from "./diagnostics.js";
-import { executeJob, JOBS } from "./jobs/registry.js";
+import { EDGE_TLS_JOBS, executeJob, JOBS } from "./jobs/registry.js";
 import {
 	startAIUsageQueueProcessor,
 	stopAIUsageQueueProcessor,
@@ -33,6 +33,12 @@ let isWorkerRunning = false;
 let shouldStop = false;
 let isShuttingDown = false;
 let activeJobCount = 0;
+
+/**
+ * `edge-tls` runs only the edge certificate jobs, with credentials the general
+ * worker does not get; anything else is the general worker.
+ */
+const EDGE_TLS_MODE = process.env.WORKER_MODE === "edge-tls";
 
 const MAX_CONCURRENT_JOBS = parseInt(
 	process.env.MAX_CONCURRENT_JOBS ?? "3",
@@ -188,29 +194,34 @@ export async function startWorker(): Promise<void> {
 	shouldStop = false;
 	jobSemaphore = new Semaphore(MAX_CONCURRENT_JOBS);
 
+	const jobs = EDGE_TLS_MODE ? EDGE_TLS_JOBS : JOBS;
+
 	logger.info("Starting worker application...", {
+		mode: EDGE_TLS_MODE ? "edge-tls" : "default",
 		maxConcurrentJobs: MAX_CONCURRENT_JOBS,
-		jobCount: JOBS.length,
-		jobs: JOBS.map((j) => j.name),
+		jobCount: jobs.length,
+		jobs: jobs.map((j) => j.name),
 	});
 
-	// Start the log stream processors. These consume Redis stream consumer
-	// groups, which already distribute entries safely across instances, so
-	// they run outside the lock-based job loops.
-	await startLiveLogQueueProcessor();
-	await startRequestLogQueueProcessor();
-	await startDbUsageLogQueueProcessor();
-	try {
-		await startDiagnostics();
-	} catch (error) {
-		logger.error(
-			"Diagnostic consumer startup failed",
-			error instanceof Error ? error : new Error(String(error)),
-		);
+	if (!EDGE_TLS_MODE) {
+		// Start the log stream processors. These consume Redis stream consumer
+		// groups, which already distribute entries safely across instances, so
+		// they run outside the lock-based job loops.
+		await startLiveLogQueueProcessor();
+		await startRequestLogQueueProcessor();
+		await startDbUsageLogQueueProcessor();
+		try {
+			await startDiagnostics();
+		} catch (error) {
+			logger.error(
+				"Diagnostic consumer startup failed",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+		}
+		startAIUsageQueueProcessor();
 	}
-	startAIUsageQueueProcessor();
 
-	const jobPromises = JOBS.map((job) => runJobLoop(job));
+	const jobPromises = jobs.map((job) => runJobLoop(job));
 
 	await Promise.all(jobPromises);
 
@@ -247,11 +258,13 @@ export async function stopWorker(): Promise<void> {
 	// Stop the log stream processors and flush remaining entries before
 	// closing connections.
 	try {
-		await stopLiveLogQueueProcessor();
-		await stopRequestLogQueueProcessor();
-		await stopDbUsageLogQueueProcessor();
-		await stopDiagnostics();
-		await stopAIUsageQueueProcessor();
+		if (!EDGE_TLS_MODE) {
+			await stopLiveLogQueueProcessor();
+			await stopRequestLogQueueProcessor();
+			await stopDbUsageLogQueueProcessor();
+			await stopDiagnostics();
+			await stopAIUsageQueueProcessor();
+		}
 	} catch (error) {
 		logger.error(
 			"Error stopping log stream processors",

@@ -8,6 +8,7 @@ import {
 	AlertCircle,
 	ArrowRight,
 	Pencil,
+	RefreshCw,
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -39,6 +40,38 @@ import type { paths } from "@/lib/api/v1";
 
 export type CustomDomain =
 	paths["/custom-domains/{projectId}"]["get"]["responses"][200]["content"]["application/json"]["domains"][number];
+
+type DomainTls = NonNullable<CustomDomain["tls"]>;
+
+/** Status pill for a domain, preferring the edge certificate state when known. */
+function domainStatus(domain: CustomDomain): {
+	label: string;
+	tone: "green" | "yellow" | "red";
+} {
+	const tls: DomainTls | null = domain.tls;
+	if (!tls) {
+		return domain.verified
+			? { label: "Verified", tone: "green" }
+			: { label: "Pending", tone: "yellow" };
+	}
+	switch (tls.state) {
+		case "synced":
+			return { label: "Verified", tone: "green" };
+		case "issuing":
+			return { label: "Issuing certificate", tone: "yellow" };
+		case "failed":
+			return { label: "Certificate error", tone: "red" };
+		case "waiting_dns":
+			return { label: "Waiting for DNS", tone: "yellow" };
+	}
+}
+
+const STATUS_CLASSES = {
+	green: "bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300",
+	yellow:
+		"bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300",
+	red: "bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300",
+} as const;
 
 /** Which half of an apex/www pair serves the deployment. */
 type PairPrimary = "apex" | "www";
@@ -128,11 +161,16 @@ export function CustomDomainsSettings({
 			params: { path: { projectId } },
 		},
 		{
-			initialData: { domains: initialDomains },
+			initialData: {
+				domains: initialDomains,
+				cnameTarget: customDomainTarget,
+			},
 		},
 	);
 
 	const domains = domainsQuery.data?.domains ?? [];
+	// The API knows the current edge target; the prop is only the first paint.
+	const cnameTarget = domainsQuery.data?.cnameTarget ?? customDomainTarget;
 
 	/** Domains of this project that already serve `branch`, excluding one row. */
 	const domainsServingBranch = (branch: string, ignoreDomainId?: string) =>
@@ -173,6 +211,11 @@ export function CustomDomainsSettings({
 	const deleteDomainMutation = api.useMutation(
 		"delete",
 		"/custom-domains/{projectId}/{domainId}",
+		{ onSuccess: invalidateDomains },
+	);
+	const checkDomainMutation = api.useMutation(
+		"post",
+		"/custom-domains/{projectId}/{domainId}/check",
 		{ onSuccess: invalidateDomains },
 	);
 
@@ -230,7 +273,7 @@ export function CustomDomainsSettings({
 		});
 
 		if (response.domain) {
-			setSelectedDomain(response.domain);
+			setSelectedDomain({ ...response.domain, tls: null });
 			resetForm();
 			toast.success("Custom domain added successfully");
 		}
@@ -401,6 +444,22 @@ export function CustomDomainsSettings({
 		}
 	};
 
+	const handleCheckDomain = async (domainId: string) => {
+		try {
+			await checkDomainMutation.mutateAsync({
+				params: {
+					path: {
+						projectId,
+						domainId,
+					},
+				},
+			});
+			toast.success("DNS check scheduled — this usually takes a minute");
+		} catch {
+			// Error toast is handled by the global mutation error handler
+		}
+	};
+
 	const isProPlan = isPaidPlan(organizationPlan);
 
 	const servingDomain =
@@ -453,15 +512,11 @@ export function CustomDomainsSettings({
 											{domain.domain}
 										</p>
 										{domain.redirectTo && <Tag variant="blue">Redirect</Tag>}
-										{domain.verified ? (
-											<span className="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700 dark:bg-green-900 dark:text-green-300">
-												Verified
-											</span>
-										) : (
-											<span className="rounded-full bg-yellow-100 px-2 py-0.5 text-xs text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300">
-												Pending
-											</span>
-										)}
+										<span
+											className={`rounded-full px-2 py-0.5 text-xs ${STATUS_CLASSES[domainStatus(domain).tone]}`}
+										>
+											{domainStatus(domain).label}
+										</span>
 									</div>
 									{domain.redirectTo ? (
 										<p className="text-muted-foreground flex items-center gap-1 text-xs">
@@ -480,6 +535,19 @@ export function CustomDomainsSettings({
 									)}
 								</div>
 								<div className="flex items-center gap-2">
+									{canManageDomains &&
+										domain.tls &&
+										domain.tls.state !== "synced" && (
+											<Button
+												variant="outline"
+												size="sm"
+												onClick={() => handleCheckDomain(domain.id)}
+												disabled={checkDomainMutation.isPending}
+												aria-label="Check DNS again"
+											>
+												<RefreshCw className="h-4 w-4" />
+											</Button>
+										)}
 									{canManageDomains && (
 										<Button
 											variant="outline"
@@ -530,6 +598,11 @@ export function CustomDomainsSettings({
 												Add this CNAME record to your DNS provider to verify
 												your domain:
 											</p>
+											{domain.tls?.lastError && (
+												<p className="mt-1 text-xs text-red-600 dark:text-red-400">
+													{domain.tls.lastError}
+												</p>
+											)}
 										</div>
 									</div>
 									<div className="mt-3 space-y-1.5 rounded-md bg-muted p-3 font-mono text-xs">
@@ -549,7 +622,7 @@ export function CustomDomainsSettings({
 											<span className="text-muted-foreground w-16 shrink-0 font-semibold">
 												VALUE:
 											</span>
-											<span className="break-all">{customDomainTarget}</span>
+											<span className="break-all">{cnameTarget}</span>
 										</div>
 										<div className="flex gap-2">
 											<span className="text-muted-foreground w-16 shrink-0 font-semibold">
@@ -751,9 +824,8 @@ export function CustomDomainsSettings({
 							<AlertCircle className="h-4 w-4" />
 							<AlertTitle>Both domains need DNS records</AlertTitle>
 							<AlertDescription>
-								Point {servingDomain} and {redirectingDomain} at{" "}
-								{customDomainTarget}. Certificates are issued automatically once
-								they resolve.
+								Point {servingDomain} and {redirectingDomain} at {cnameTarget}.
+								Certificates are issued automatically once they resolve.
 							</AlertDescription>
 						</Alert>
 					)}
@@ -941,7 +1013,7 @@ export function CustomDomainsSettings({
 										<p className="text-muted-foreground mb-1 text-xs font-semibold">
 											VALUE
 										</p>
-										<p className="break-all">{customDomainTarget}</p>
+										<p className="break-all">{cnameTarget}</p>
 									</div>
 									<div>
 										<p className="text-muted-foreground mb-1 text-xs font-semibold">
