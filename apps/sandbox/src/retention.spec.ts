@@ -10,7 +10,9 @@ const {
 	acquireLock,
 	releaseLock,
 	stop,
+	hasRunningProcesses,
 } = vi.hoisted(() => ({
+	hasRunningProcesses: vi.fn(),
 	findSandboxes: vi.fn(),
 	findLock: vi.fn(),
 	acquireLock: vi.fn(),
@@ -56,7 +58,10 @@ vi.mock("./boat-runtime.js", () => {
 
 vi.mock("./manager.js", async () => {
 	const { BoatRuntime } = await import("./boat-runtime.js");
-	return { manager: { destroy, stop }, runtime: new BoatRuntime() };
+	return {
+		manager: { destroy, stop, hasRunningProcesses },
+		runtime: new BoatRuntime(),
+	};
 });
 
 const { sweepRetention, sweepAbandonedBuilds } = await import("./retention.js");
@@ -144,6 +149,7 @@ describe("abandoned build reconciliation", () => {
 		findLock.mockResolvedValue(undefined);
 		acquireLock.mockResolvedValue("reconciler-owner");
 		destroy.mockResolvedValue(true);
+		hasRunningProcesses.mockResolvedValue(true);
 	});
 	test("does not touch a branch owned by a live builder", async () => {
 		findLock.mockResolvedValue({ updatedAt: new Date() });
@@ -179,5 +185,28 @@ describe("abandoned build reconciliation", () => {
 			"deployment:branch:p1:hash",
 			"reconciler-owner",
 		);
+	});
+	test("leaves a finished build's kept-warm sandbox to the idle sweeper", async () => {
+		findSandboxes.mockResolvedValue([
+			{ ...row("build"), externalId: "ploy-build:p1:hash", keepAlive: false },
+		]);
+		hasRunningProcesses.mockResolvedValue(false);
+		await sweepAbandonedBuilds();
+		expect(hasRunningProcesses).toHaveBeenCalledWith(
+			expect.objectContaining({ externalId: "ploy-build:p1:hash" }),
+		);
+		expect(stop).not.toHaveBeenCalled();
+		expect(destroy).not.toHaveBeenCalled();
+		expect(releaseLock).toHaveBeenCalledWith(
+			"deployment:branch:p1:hash",
+			"reconciler-owner",
+		);
+	});
+	test("stops a kept-warm sandbox whose build is still running unowned", async () => {
+		findSandboxes.mockResolvedValue([
+			{ ...row("build"), externalId: "ploy-build:p1:hash", keepAlive: false },
+		]);
+		await sweepAbandonedBuilds();
+		expect(stop).toHaveBeenCalledTimes(1);
 	});
 });

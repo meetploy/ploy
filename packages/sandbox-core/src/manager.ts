@@ -1572,6 +1572,22 @@ export class SandboxManager {
 			return await suspend(current);
 		});
 	}
+
+	/**
+	 * Whether the scope's running sandbox still has a live background process,
+	 * without launching or resuming it. A released build sandbox has none: its
+	 * agent exited and it now waits for the next build or the idle sweeper.
+	 */
+	async hasRunningProcesses(scope: SandboxScope): Promise<boolean> {
+		const existing = await this.store.find(scope);
+		if (
+			!existing?.containerId ||
+			(await this.runtime.state(existing.containerId)) !== "running"
+		) {
+			return false;
+		}
+		return await this.hasLiveProcesses(existing.containerId);
+	}
 }
 
 /** Convenience id generator for in-memory stores. */

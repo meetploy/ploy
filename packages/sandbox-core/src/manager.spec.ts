@@ -726,6 +726,20 @@ describe("build sandbox reuse", () => {
 		expect(runtime.stop).not.toHaveBeenCalled();
 	});
 
+	test.each([
+		["a live build process", running(), { liveProcesses: true }, true],
+		["an exited build", running(), {}, false],
+		["a stopped sandbox", running(), { state: "exited" as const }, false],
+		["no record", null, {}, false],
+	])(
+		"reports running processes for %s without launching",
+		async (_name, record, options, expected) => {
+			const { manager, runtime } = setup(record, options);
+			expect(await manager.hasRunningProcesses(buildScope)).toBe(expected);
+			expect(runtime.launch).not.toHaveBeenCalled();
+		},
+	);
+
 	test("a relaunch applies the requested idle settings to an existing record", async () => {
 		const { manager, updates } = setup(running({ status: "sleeping" }), {
 			state: "exited",

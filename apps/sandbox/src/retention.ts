@@ -168,6 +168,12 @@ export async function sweepAbandonedBuilds(): Promise<number> {
 				bindingName: "__ploy_build",
 				externalId: row.externalId,
 			};
+			// A finished build keeps its sandbox running for the next push on the
+			// branch (keepAlive off, idle sweeper on). With no build process left
+			// it is idle, not abandoned: the idle sweeper suspends it later.
+			if (!row.keepAlive && !(await manager.hasRunningProcesses(scope))) {
+				continue;
+			}
 			try {
 				await manager.stop(scope);
 			} catch {
