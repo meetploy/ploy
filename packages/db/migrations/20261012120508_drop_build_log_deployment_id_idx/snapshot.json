@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "0137fe08-2286-4089-bd9c-6780be5ecab3",
+  "id": "c4725cb9-2fd0-42a5-a80b-d03c10f0ff06",
   "prevIds": [
     "0873250f-46be-43c9-9fbb-50dfcf919808",
     "9f36e4a6-5a43-4945-af19-118ba9e86b48"
@@ -2626,6 +2626,19 @@
       "generated": null,
       "identity": null,
       "name": "artifact_checksums",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "deployment_migration"
+    },
+    {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'[]'",
+      "generated": null,
+      "identity": null,
+      "name": "logs",
       "entityType": "columns",
       "schema": "public",
       "table": "deployment_migration"

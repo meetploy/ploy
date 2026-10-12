@@ -1,1 +1,0 @@
-ALTER TABLE "deployment_migration" ADD COLUMN "logs" jsonb DEFAULT '[]' NOT NULL;
