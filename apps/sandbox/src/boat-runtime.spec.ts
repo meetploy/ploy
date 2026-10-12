@@ -865,3 +865,45 @@ describe("BoatRuntime start limits", () => {
 		});
 	});
 });
+
+describe("BoatRuntime destroy", () => {
+	test("archives a sandbox this key may not delete instead of failing", async () => {
+		const deleteSandbox = vi
+			.fn()
+			.mockRejectedValue(
+				new ResponseError(
+					Response.json({ code: "api_key_action_forbidden" }, { status: 403 }),
+				),
+			);
+		const stop = vi.fn();
+		const { api } = fakeApi({
+			deleteSandbox,
+			stop,
+			get: async () => ({ sandbox: { state: "ready" } }),
+		});
+		const get = vi
+			.fn()
+			.mockResolvedValueOnce({ sandbox: { state: "ready" } })
+			.mockResolvedValue({ sandbox: { state: "archived" } });
+		(api as unknown as { get: typeof get }).get = get;
+		await expect(
+			new BoatRuntime({ api }).destroy("bx_otherkey"),
+		).resolves.toBeUndefined();
+		expect(stop).toHaveBeenCalledWith({ sandboxId: "bx_otherkey" });
+	});
+
+	test("still fails on other delete errors", async () => {
+		const { api } = fakeApi({
+			deleteSandbox: vi
+				.fn()
+				.mockRejectedValue(
+					new ResponseError(
+						Response.json({ code: "forbidden" }, { status: 403 }),
+					),
+				),
+		});
+		await expect(
+			new BoatRuntime({ api }).destroy("bx_23456789"),
+		).rejects.toThrow("boat delete failed");
+	});
+});

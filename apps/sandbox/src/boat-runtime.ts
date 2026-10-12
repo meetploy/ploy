@@ -891,6 +891,20 @@ export class BoatRuntime implements SandboxRuntime {
 			if (isNotFound(error)) {
 				return;
 			}
+			// A scoped key with sandbox.delete-own cannot delete sandboxes that an
+			// earlier key created. Archive it instead and let the caller replace it;
+			// an account owner has to delete it (reported below).
+			if (await isActionForbidden(error)) {
+				await this.stop(handle).catch(() => {
+					throw error;
+				});
+				this.privateDirs.delete(handle);
+				this.logger.warn(
+					"Boat sandbox could not be deleted with this API key; left archived for an account owner to delete",
+					{ sandboxId: handle },
+				);
+				return;
+			}
 			throw new Error(`boat delete failed: ${await describeBoatError(error)}`, {
 				cause: error,
 			});
@@ -1311,4 +1325,20 @@ function isBoatId(handle: string): boolean {
 
 function isNotFound(error: unknown): boolean {
 	return error instanceof ResponseError && error.response.status === 404;
+}
+/** A 403 because this API key's scope doesn't include the action. */
+async function isActionForbidden(error: unknown): Promise<boolean> {
+	if (!(error instanceof ResponseError) || error.response.status !== 403) {
+		return false;
+	}
+	const body: unknown = await error.response
+		.clone()
+		.json()
+		.catch(() => null);
+	return (
+		typeof body === "object" &&
+		body !== null &&
+		"code" in body &&
+		body.code === "api_key_action_forbidden"
+	);
 }
