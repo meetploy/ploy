@@ -1503,6 +1503,8 @@ async function performDeployment(
 				);
 				await waitForDeploymentMigration(deploymentId, {
 					checkpoint: () => throwIfCancelled(deploymentId),
+					onLog: (line) =>
+						addLogEntry(deploymentId, line.level, line.message, line.command),
 				});
 			}
 		} else if (isProduction && buildResult.migrationsDir) {

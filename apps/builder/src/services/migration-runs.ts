@@ -37,6 +37,7 @@ export async function requestDeploymentMigration(input: {
 		status: DeploymentMigrationStatus.PENDING,
 		applyMigrations: input.applyMigrations,
 		artifactChecksums: input.artifactChecksums,
+		logs: [],
 		error: null,
 		leaseOwner: null,
 		leaseExpiresAt: null,
@@ -55,6 +56,8 @@ export async function requestDeploymentMigration(input: {
 export interface WaitForMigrationOptions {
 	/** Throws to abandon waiting, e.g. on cancellation or lost ownership. */
 	checkpoint: () => Promise<void>;
+	/** Receives the migrator's log lines once each, in the order it wrote them. */
+	onLog?: (line: MigrationLogLine) => void;
 	pollIntervalMs?: number;
 	checkpointIntervalMs?: number;
 }
@@ -67,14 +70,21 @@ export async function waitForDeploymentMigration(
 	const pollIntervalMs = options.pollIntervalMs ?? 1000;
 	const checkpointIntervalMs = options.checkpointIntervalMs ?? 5000;
 	let lastCheckpoint = 0;
+	let relayed = 0;
 	for (;;) {
 		const run = await db.query.deploymentMigration.findFirst({
 			where: { deploymentId: { eq: deploymentId } },
-			columns: { status: true, error: true },
+			columns: { status: true, error: true, logs: true },
 		});
 		if (!run) {
 			throw new Error("Database migration request disappeared");
 		}
+		// The migrator appends every line before completing the run, so the read
+		// that sees the final status also holds all of its lines.
+		for (const line of run.logs.slice(relayed)) {
+			options.onLog?.(line);
+		}
+		relayed = Math.max(relayed, run.logs.length);
 		if (run.status === DeploymentMigrationStatus.SUCCESS) {
 			return;
 		}
@@ -175,3 +185,19 @@ export async function completeDeploymentMigration(
 		.returning({ id: t.id });
 	return completed.length > 0;
 }
+/**
+ * Appends one of the migrator's log lines to its run. The builder relays these
+ * into the build log (see waitForDeploymentMigration) instead of the migrator
+ * publishing them itself.
+ */
+export async function appendDeploymentMigrationLog(
+	deploymentId: string,
+	line: MigrationLogLine,
+): Promise<void> {
+	const t = tables.deploymentMigration;
+	await db
+		.update(t)
+		.set({ logs: sql`${t.logs} || ${JSON.stringify([line])}::jsonb` })
+		.where(eq(t.deploymentId, deploymentId));
+}
+export type MigrationLogLine = DeploymentMigrationRow["logs"][number];
