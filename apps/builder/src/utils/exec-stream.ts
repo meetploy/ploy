@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import { StringDecoder } from "node:string_decoder";
 import { constants } from "os";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
@@ -167,6 +168,45 @@ export function exitCodeFor(
 	return signal ? 128 + (constants.signals[signal] ?? 0) : 0;
 }
 
+/** Longest partial line held back while waiting for its newline. */
+const MAX_PENDING_LINE_CHARS = 65536;
+
+/**
+ * Re-chunks a child's output stream on line boundaries. Pipe chunks split
+ * lines (and multi-byte characters) at arbitrary points; logging each chunk's
+ * fragments separately turned one line into several entries, interleaved
+ * with the other stream's output, and let credentials spanning a chunk
+ * boundary escape redaction.
+ */
+function createLineReader(onText: (text: string) => void): {
+	write: (data: Buffer) => void;
+	end: () => void;
+} {
+	const decoder = new StringDecoder("utf8");
+	let pending = "";
+	return {
+		write(data) {
+			pending += decoder.write(data);
+			const complete = pending.lastIndexOf("\n") + 1;
+			if (complete > 0) {
+				onText(pending.slice(0, complete));
+				pending = pending.slice(complete);
+			}
+			if (pending.length > MAX_PENDING_LINE_CHARS) {
+				onText(pending);
+				pending = "";
+			}
+		},
+		end() {
+			pending += decoder.end();
+			if (pending) {
+				onText(pending);
+				pending = "";
+			}
+		},
+	};
+}
+
 /**
  * Explain a failed step that ran out of memory. The kernel OOM killer only
  * leaves "killed with SIGKILL"/exit 137 behind, and a V8 heap limit only a
@@ -261,9 +301,8 @@ export async function execStream(
 		let stdout = "";
 		let stderr = "";
 
-		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-		child.stdout?.on("data", (data: Buffer) => {
-			const text = redactUrlCredentials(data.toString());
+		const stdoutLines = createLineReader((chunk) => {
+			const text = redactUrlCredentials(chunk);
 			stdout += text;
 
 			if (isDevelopment) {
@@ -277,10 +316,8 @@ export async function execStream(
 				}
 			}
 		});
-
-		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-		child.stderr?.on("data", (data: Buffer) => {
-			const text = redactUrlCredentials(data.toString());
+		const stderrLines = createLineReader((chunk) => {
+			const text = redactUrlCredentials(chunk);
 			stderr += text;
 
 			if (isDevelopment) {
@@ -296,7 +333,14 @@ export async function execStream(
 			}
 		});
 
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+		child.stdout?.on("data", (data: Buffer) => stdoutLines.write(data));
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+		child.stderr?.on("data", (data: Buffer) => stderrLines.write(data));
+
 		child.on("close", (code, signal) => {
+			stdoutLines.end();
+			stderrLines.end();
 			if (deploymentId) {
 				activeProcesses.delete(deploymentId);
 			}

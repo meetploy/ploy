@@ -340,7 +340,7 @@ export function createMcpTools(context: McpToolContext) {
 			.select()
 			.from(tables.buildLog)
 			.where(and(...conditions))
-			.orderBy(tables.buildLog.createdAt)
+			.orderBy(tables.buildLog.id)
 			.limit(input.limit || 20);
 
 		return {

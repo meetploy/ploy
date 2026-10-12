@@ -1212,7 +1212,9 @@ export const buildLog = snakeCase.table(
 		command: text(),
 	},
 	(table) => [
-		index("build_log_deployment_id_idx").on(table.deploymentId),
+		// Serves every build log read: one deployment's entries in id order. Ids
+		// come from a single builder process, so id order is emission order.
+		index("build_log_deployment_id_id_idx").on(table.deploymentId, table.id),
 		index("build_log_created_at_idx").on(table.createdAt),
 	],
 );
@@ -1241,6 +1243,14 @@ export const deploymentMigration = snakeCase.table(
 		// the migrations directory. Only compared against the repository to warn
 		// about files the build generated or changed; never executed.
 		artifactChecksums: jsonb().$type<Record<string, string>>(),
+		// The migrator's build log lines, in order. The builder relays them into the
+		// build log while it waits, so every build_log id for a deployment comes
+		// from the one builder process and id order is emission order; ids minted
+		// by another pod depend on its clock and could sort before the builder's.
+		logs: jsonb()
+			.$type<{ level: BuildLogLevel; message: string; command?: string }[]>()
+			.notNull()
+			.default(sql`'[]'::jsonb`),
 		error: text(),
 		attempts: integer().notNull().default(0),
 		leaseOwner: text(),
