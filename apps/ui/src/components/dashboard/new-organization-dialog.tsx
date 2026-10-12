@@ -107,17 +107,14 @@ export function NewOrganizationDialog({
 				</DialogHeader>
 				<form onSubmit={(e) => void handleSubmit(e)}>
 					<div className="grid gap-4 py-4">
-						<div className="grid grid-cols-4 items-center gap-4">
-							<Label htmlFor="org-name" className="text-right">
-								Name
-							</Label>
+						<div className="grid gap-2">
+							<Label htmlFor="org-name">Name</Label>
 							<Input
 								id="org-name"
 								value={orgName}
 								onChange={(e) => {
 									setOrgName(e.target.value);
 								}}
-								className="col-span-3"
 								placeholder="Acme Inc."
 								disabled={createOrgMutation.isPending}
 							/>
