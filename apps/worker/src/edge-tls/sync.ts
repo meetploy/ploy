@@ -28,6 +28,8 @@ const EXPIRY_WARNING_MS = 14 * 24 * 60 * 60 * 1000;
 const EXPIRY_REPORT_INTERVAL_MS = 60 * 60 * 1000;
 
 let lastExpiryReportAt = 0;
+let lastQuotaReportAt = 0;
+const QUOTA_WARNING_RATIO = 0.8;
 
 interface DesiredHostname {
 	hostname: string;
@@ -326,6 +328,29 @@ async function reportExpiringCertificates(now: Date): Promise<void> {
 }
 
 /**
+ * Logs an error (routed to Slack) once the edge uses most of its certificate
+ * quota: past it, Certificate Manager rejects new certificates and new custom
+ * domains only work through Caddy. Reported at most hourly.
+ */
+function reportQuotaUsage(
+	config: EdgeTlsConfig,
+	desiredCount: number,
+	now: Date,
+): void {
+	if (
+		desiredCount < config.certificateQuota * QUOTA_WARNING_RATIO ||
+		now.getTime() - lastQuotaReportAt < EXPIRY_REPORT_INTERVAL_MS
+	) {
+		return;
+	}
+	lastQuotaReportAt = now.getTime();
+	logger.error("Edge certificate quota nearly exhausted", {
+		hostnames: desiredCount,
+		quota: config.certificateQuota,
+	});
+}
+
+/**
  * Mirrors Caddy's certificates into Certificate Manager: uploads new and
  * renewed certificates, maps them to their hostname and removes certificates
  * for hostnames that are no longer served.
@@ -402,6 +427,7 @@ export async function runEdgeCertificateSync(
 	);
 
 	await reportExpiringCertificates(now);
+	reportQuotaUsage(config, desired.length, now);
 
 	logger.info("Edge certificate sync finished", { ...context.result });
 	return context.result;

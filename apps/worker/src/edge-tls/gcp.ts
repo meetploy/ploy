@@ -48,6 +48,9 @@ export interface EdgeTlsGcp {
 const CERTIFICATE_MANAGER = "https://certificatemanager.googleapis.com/v1";
 const STORAGE = "https://storage.googleapis.com/storage/v1";
 const OPERATION_POLL_MS = 2000;
+// The API maximum; the default of 50 would need 20+ calls per list at 1000
+// hostnames.
+const LIST_PAGE_SIZE = "1000";
 const OPERATION_TIMEOUT_MS = 5 * 60 * 1000;
 
 interface Operation {
@@ -199,6 +202,7 @@ export function createEdgeTlsGcp(options: {
 					id: lastSegment(item.name),
 					labels: item.labels ?? {},
 				}),
+				{ pageSize: LIST_PAGE_SIZE },
 			);
 			return certificates.filter(
 				(certificate) =>
@@ -246,6 +250,7 @@ export function createEdgeTlsGcp(options: {
 					hostname: item.hostname?.toLowerCase() ?? null,
 					certificateIds: (item.certificates ?? []).map(lastSegment),
 				}),
+				{ pageSize: LIST_PAGE_SIZE },
 			);
 		},
 

@@ -20,6 +20,11 @@ export interface EdgeTlsConfig {
 	maxUploadsPerRun: number;
 	/** How long a removed hostname keeps its certificate before deletion. */
 	removalGraceMs: number;
+	/**
+	 * Granted Certificate Manager quota for self-managed certificates (one per
+	 * hostname). Used to warn before new domains stop getting certificates.
+	 */
+	certificateQuota: number;
 }
 
 function list(value: string | undefined): string[] {
@@ -67,6 +72,7 @@ export function loadEdgeTlsConfig(
 				: ["8.8.8.8", "1.1.1.1"],
 		maxUploadsPerRun: Number(env.PLOY_EDGE_TLS_MAX_UPLOADS_PER_RUN ?? "60"),
 		removalGraceMs: Number(env.PLOY_EDGE_TLS_REMOVAL_GRACE_MS ?? "600000"),
+		certificateQuota: Number(env.PLOY_EDGE_TLS_CERTIFICATE_QUOTA ?? "1000"),
 	};
 }
 

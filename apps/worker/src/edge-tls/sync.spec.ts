@@ -55,6 +55,7 @@ const config: EdgeTlsConfig = {
 	dnsResolvers: ["127.0.0.1"],
 	maxUploadsPerRun: 60,
 	removalGraceMs: 10 * 60 * 1000,
+	certificateQuota: 1000,
 };
 
 function directory(hostname: string): string {
