@@ -15,8 +15,9 @@ export interface RequestTimer {
 	serverTiming: () => string;
 }
 
-export function timingSampleRate(raw: string | undefined): number {
-	if (raw === undefined || raw.trim() === "") {
+// workerd passes an unset `fromEnvironment` binding as null, not undefined.
+export function timingSampleRate(raw: string | null | undefined): number {
+	if (!raw?.trim()) {
 		return DEFAULT_TIMING_SAMPLE_RATE;
 	}
 	const rate = Number(raw);
