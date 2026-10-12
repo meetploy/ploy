@@ -19,7 +19,7 @@ case "$(uname -m)" in
 		;;
 esac
 
-curl -fsSL --retry 5 -o /tmp/workerd.gz \
+curl -fsSL --retry 5 --retry-all-errors -o /tmp/workerd.gz \
 	"https://github.com/steebchen/workerd/releases/download/${WORKERD_RELEASE}/workerd-${asset}.gz"
 echo "${sha}  /tmp/workerd.gz" | sha256sum -c -
 gunzip -c /tmp/workerd.gz >"$target"
