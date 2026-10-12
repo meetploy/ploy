@@ -117,7 +117,7 @@ function gitEnv(
 		const basic = gitBasicCredentials(token);
 		env.GIT_CONFIG_COUNT = "1";
 		env.GIT_CONFIG_KEY_0 = `http.${new URL(cloneUrl).origin}/.extraheader`;
-		env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${basic}`;
+		env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: Basic ${basic}`;
 	}
 	return env;
 }

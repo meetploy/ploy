@@ -26,7 +26,7 @@ describe("gitAuthEnv", () => {
 		expect(env).toMatchObject({
 			GIT_CONFIG_COUNT: "1",
 			GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
-			GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${header}`,
+			GIT_CONFIG_VALUE_0: `AUTHORIZATION: Basic ${header}`,
 		});
 	});
 
@@ -46,7 +46,7 @@ describe("gitAuthEnv", () => {
 		);
 		const config = await readFile(join(dir, ".git", "config"), "utf8");
 
-		expect(stdout).toContain("AUTHORIZATION: basic");
+		expect(stdout).toContain("AUTHORIZATION: Basic");
 		expect(config).not.toContain("ghs_secret");
 		expect(config).not.toContain("extraheader");
 	});
