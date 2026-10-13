@@ -52,7 +52,7 @@ async function ensureCursor(): Promise<void> {
  * hour is no longer lost — nothing is keyed to "the current hour" any more.
  *
  * Every counter is additive, so the upsert adds this batch's contribution to
- * whatever is already stored, and `maxWallTime` merges with `greatest`. Unique
+ * whatever is already stored, and `maxWallTime`/`maxCpuTime` merge with `greatest`. Unique
  * visitors are made additive by recording each hash once in `analytics_visitor`
  * and counting only the rows actually inserted. Nothing rescans rows a previous
  * run already accounted for, which is what makes the cost proportional to new
@@ -79,6 +79,7 @@ async function aggregateRequestLogs(): Promise<number> {
 				rl.request_size,
 				rl.response_size,
 				rl.wall_time,
+				rl.cpu_time,
 				rl.is_browser,
 				rl.visitor_hash
 			from request_log as rl
@@ -108,6 +109,7 @@ async function aggregateRequestLogs(): Promise<number> {
 				r.request_size,
 				r.response_size,
 				r.wall_time,
+				r.cpu_time,
 				r.is_browser,
 				r.visitor_hash
 			from raw as r
@@ -140,8 +142,11 @@ async function aggregateRequestLogs(): Promise<number> {
 				count(*) filter (where b.status_code >= 500)::int as request_errors,
 				coalesce(sum(b.request_size), 0)::bigint as total_request_size,
 				coalesce(sum(b.response_size), 0)::bigint as total_response_size,
+				count(*) filter (where b.wall_time > 0 or b.cpu_time > 0)::int as timed_requests,
 				coalesce(sum(b.wall_time), 0)::real as sum_wall_time,
-				max(b.wall_time)::real as max_wall_time
+				max(b.wall_time)::real as max_wall_time,
+				coalesce(sum(b.cpu_time), 0)::real as sum_cpu_time,
+				max(b.cpu_time)::real as max_cpu_time
 			from batch as b
 			group by b.project_id, b.deployment_id, b.period_start
 		),
@@ -151,7 +156,8 @@ async function aggregateRequestLogs(): Promise<number> {
 				total_requests, unique_visitors, pageviews,
 				errors, request_errors, live_log_errors,
 				total_request_size, total_response_size,
-				sum_wall_time, max_wall_time, processed_at
+				timed_requests, sum_wall_time, max_wall_time,
+				sum_cpu_time, max_cpu_time, processed_at
 			)
 			select
 				gen_random_uuid()::text,
@@ -159,7 +165,8 @@ async function aggregateRequestLogs(): Promise<number> {
 				t.total_requests, coalesce(v.new_visitors, 0), t.pageviews,
 				t.request_errors, t.request_errors, 0,
 				t.total_request_size, t.total_response_size,
-				t.sum_wall_time, t.max_wall_time, now()
+				t.timed_requests, t.sum_wall_time, t.max_wall_time,
+				t.sum_cpu_time, t.max_cpu_time, now()
 			from totals as t
 			left join visitor_counts as v
 				on v.deployment_id = t.deployment_id and v.period_start = t.period_start
@@ -172,7 +179,10 @@ async function aggregateRequestLogs(): Promise<number> {
 				total_request_size = project_analytics_hourly.total_request_size + excluded.total_request_size,
 				total_response_size = project_analytics_hourly.total_response_size + excluded.total_response_size,
 				sum_wall_time = project_analytics_hourly.sum_wall_time + excluded.sum_wall_time,
+				timed_requests = project_analytics_hourly.timed_requests + excluded.timed_requests,
 				max_wall_time = greatest(project_analytics_hourly.max_wall_time, excluded.max_wall_time),
+				sum_cpu_time = project_analytics_hourly.sum_cpu_time + excluded.sum_cpu_time,
+				max_cpu_time = greatest(project_analytics_hourly.max_cpu_time, excluded.max_cpu_time),
 				processed_at = now(),
 				updated_at = now()
 			returning 1

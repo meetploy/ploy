@@ -2478,11 +2478,16 @@ export const projectAnalyticsHourly = snakeCase.table(
 		// Bandwidth
 		totalRequestSize: bigint({ mode: "number" }).notNull().default(0),
 		totalResponseSize: bigint({ mode: "number" }).notNull().default(0),
-		// Performance. `sumWallTime` is stored rather than an average so buckets
-		// stay additive under incremental aggregation; readers derive the mean as
-		// sumWallTime / totalRequests.
+		// Performance and compute usage, in milliseconds. Sums are stored rather
+		// than averages so buckets stay additive under incremental aggregation;
+		// readers derive means as sum / timedRequests. `timedRequests` counts the
+		// requests that reported timings: the runtime reported 0 for both before
+		// it measured them, so dividing by totalRequests would understate them.
+		timedRequests: integer().notNull().default(0),
 		sumWallTime: real().notNull().default(0),
 		maxWallTime: real(),
+		sumCpuTime: real().notNull().default(0),
+		maxCpuTime: real(),
 		processedAt: timestamp(),
 	},
 	(table) => [
