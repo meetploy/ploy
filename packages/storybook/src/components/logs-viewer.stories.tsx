@@ -23,10 +23,10 @@ const meta: Meta<typeof LogsViewer> = {
 			control: "boolean",
 			description: "Whether to parse ANSI escape codes in messages",
 		},
-		showWallTime: {
+		showTimings: {
 			control: "boolean",
 			description:
-				"Whether to show wall time after the message (for HTTP logs)",
+				"Whether to show wall and CPU time after the message (for HTTP logs)",
 		},
 		autoScroll: {
 			control: "boolean",
@@ -122,6 +122,7 @@ const requestLogs: LogEntry[] = [
 				path: "/api/users",
 				statusCode: 200,
 				wallTime: 45.32,
+				cpuTime: 3,
 			},
 		},
 	},
@@ -135,6 +136,7 @@ const requestLogs: LogEntry[] = [
 				path: "/api/auth/login",
 				statusCode: 201,
 				wallTime: 123.45,
+				cpuTime: 41,
 			},
 		},
 	},
@@ -148,6 +150,7 @@ const requestLogs: LogEntry[] = [
 				path: "/api/redirect",
 				statusCode: 301,
 				wallTime: 12.1,
+				cpuTime: 0.4,
 			},
 		},
 	},
@@ -161,6 +164,7 @@ const requestLogs: LogEntry[] = [
 				path: "/api/not-found",
 				statusCode: 404,
 				wallTime: 5.67,
+				cpuTime: 2,
 			},
 		},
 	},
@@ -174,6 +178,7 @@ const requestLogs: LogEntry[] = [
 				path: "/api/error",
 				statusCode: 500,
 				wallTime: 250.0,
+				cpuTime: 180,
 			},
 		},
 	},
@@ -241,7 +246,7 @@ export const RequestLogs: Story = {
 	args: {
 		logs: requestLogs,
 		summaryFields: [httpStatusField, httpMethodField],
-		showWallTime: true,
+		showTimings: true,
 		emptyMessage: "No requests yet",
 		title: "Request Logs",
 		className: "h-[350px]",
@@ -373,7 +378,7 @@ export const RequestAttribution: Story = {
 		className: "h-[680px]",
 		title: "Request logs",
 		showHeader: true,
-		showWallTime: true,
+		showTimings: true,
 		summaryFields: [httpStatusField, httpMethodField],
 		logs: [
 			{
