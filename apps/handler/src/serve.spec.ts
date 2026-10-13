@@ -12,6 +12,7 @@ import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
 import * as serveModule from "./serve.js";
 import {
 	buildWorkerConsoleCode,
+	compressHandlerResponse,
 	compressResponse,
 	generateWrapperCode,
 	resolvePublicProtocol,
@@ -259,6 +260,34 @@ describe("compressResponse", () => {
 
 		expect(response).toBe(original);
 		expect(response.headers.get("Content-Encoding")).toBeNull();
+	});
+});
+
+describe("compressHandlerResponse", () => {
+	const body = `<!doctype html>${"Ploy response compression ".repeat(100)}`;
+	const request = () =>
+		new Request("https://example.com", {
+			headers: { "Accept-Encoding": "gzip" },
+		});
+	const html = () =>
+		new Response(body, { headers: { "Content-Type": "text/html" } });
+
+	it.each([undefined, "", "handler"])(
+		"compresses in the handler when RESPONSE_COMPRESSION is %j",
+		(mode) => {
+			const response = compressHandlerResponse(request(), html(), mode);
+
+			expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		},
+	);
+
+	it("leaves compression to the edge when RESPONSE_COMPRESSION is edge", async () => {
+		const original = html();
+		const response = compressHandlerResponse(request(), original, " Edge ");
+
+		expect(response).toBe(original);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(await response.text()).toBe(body);
 	});
 });
 
