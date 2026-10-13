@@ -303,6 +303,17 @@ This ensures consistent linting and formatting across all packages.
 - Run `cd apps/ui && pnpm generate` after API route changes to update OpenAPI TypeScript types. CI runs `pnpm build && git diff --exit-code`, so a stale generated client fails the build with a dirty-tree error rather than a useful message
 - Both `ci.yml` (lint, migration conflict check, generated-output check, build + stack smoke test, unit tests) and `e2e.yml` (4 shards) run automatically on every pull request — there is no on-demand comment trigger; e2e only skips for forks and dependabot
 
+### Clean Up After Yourself
+
+When a task is done, remove everything you created to do it. Leave the machine and any shared environment as you found them.
+
+- Stop dev servers, builders, watchers, and other background processes you started.
+- Remove Docker containers, volumes, and networks you created (e.g. a throwaway Postgres or Redis on another port). Never touch the shared `docker compose` stack or containers you didn't start.
+- Delete temporary directories and files, such as scratch repos, recordings, and helper scripts in `/tmp` or `.context/`.
+- Remove git worktrees you created, along with their local branches once merged. Delete remote branches you pushed for the task, including `assets/*` screenshot branches, once their PR has merged.
+- Remove test resources you created in production or staging (test projects, repositories, organizations), unless the user asked to keep them.
+- In your final summary, list anything you deliberately left in place and why.
+
 ### Public Content
 
 Changelog entries, blog posts, and docs pages are public and permanent. Use the `changelog`, `blog`, and `knowledge-base` skills rather than improvising the format.

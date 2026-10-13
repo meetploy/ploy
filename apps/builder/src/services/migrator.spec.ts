@@ -15,6 +15,7 @@ import {
 } from "vitest";
 
 import {
+	BuildLogLevel,
 	db,
 	DeploymentMigrationStatus,
 	DeploymentStatus,
@@ -24,6 +25,7 @@ import {
 } from "@meetploy/db";
 
 import {
+	appendDeploymentMigrationLog,
 	claimDeploymentMigration,
 	completeDeploymentMigration,
 	renewDeploymentMigration,
@@ -259,6 +261,43 @@ describe("deployment migration runs", () => {
 				pollIntervalMs: 10,
 			}),
 		).resolves.toBeUndefined();
+	});
+
+	test("relays the migrator's log lines to the builder once each, in order", async () => {
+		const deploymentId = await createDeployment("main", productionSha);
+		await requestDeploymentMigration({
+			deploymentId,
+			applyMigrations: true,
+			artifactChecksums: null,
+		});
+		const run = await db.query.deploymentMigration.findFirst({
+			where: { deploymentId: { eq: deploymentId } },
+		});
+		const relayed: string[] = [];
+		let polls = 0;
+		const lines = ["reading", "applying", "applied"];
+		await waitForDeploymentMigration(deploymentId, {
+			pollIntervalMs: 1,
+			onLog: (line) => relayed.push(line.message),
+			checkpoint: async () => {
+				polls++;
+				const line = lines.shift();
+				if (line) {
+					await appendDeploymentMigrationLog(deploymentId, {
+						level: BuildLogLevel.INFO,
+						message: line,
+					});
+				} else {
+					await db
+						.update(tables.deploymentMigration)
+						.set({ status: DeploymentMigrationStatus.SUCCESS })
+						.where(eq(tables.deploymentMigration.id, run!.id));
+				}
+			},
+			checkpointIntervalMs: 0,
+		});
+		expect(polls).toBeGreaterThan(3);
+		expect(relayed).toEqual(["reading", "applying", "applied"]);
 	});
 
 	test("reports failures and lets a re-request start over", async () => {

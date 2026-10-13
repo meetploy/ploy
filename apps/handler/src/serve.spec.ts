@@ -1360,3 +1360,41 @@ describe("generated wrapper request correlation", () => {
 		expect(dbFetch).toHaveBeenCalledTimes(1);
 	});
 });
+
+describe("request timing", () => {
+	const env = () => ({
+		memoryCache: {
+			read: vi.fn().mockResolvedValue({
+				deployment: {
+					projectId: "project",
+					organizationId: "org",
+					building: { buildUrl: "https://ui.example/build" },
+				},
+			}),
+		},
+	});
+
+	it("adds Server-Timing when the client opts in", async () => {
+		const response = await serveModule.default.fetch(
+			new Request("https://timed.example/", {
+				headers: { "Ploy-Timing": "1" },
+			}),
+			{ ...env(), PLOY_TIMING_SAMPLE_RATE: "0" } as never,
+			{} as never,
+		);
+
+		expect(response.headers.get("Server-Timing")).toMatch(
+			/^ploy-resolve;dur=\d+\.\d;desc=hit, ploy-handler;dur=\d+\.\d$/,
+		);
+	});
+
+	it("omits Server-Timing for unsampled requests", async () => {
+		const response = await serveModule.default.fetch(
+			new Request("https://untimed.example/"),
+			{ ...env(), PLOY_TIMING_SAMPLE_RATE: "0" } as never,
+			{} as never,
+		);
+
+		expect(response.headers.has("Server-Timing")).toBe(false);
+	});
+});

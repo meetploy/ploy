@@ -132,7 +132,8 @@ const worker :Workerd.Worker = (
     (name = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS"),
     (name = "PLOY_AI_TOKEN_SECRET", fromEnvironment = "PLOY_AI_TOKEN_SECRET"),
     (name = "PUBLIC_PROTOCOL", fromEnvironment = "PUBLIC_PROTOCOL"),
-    (name = "NODE_ENV", fromEnvironment = "NODE_ENV")
+    (name = "NODE_ENV", fromEnvironment = "NODE_ENV"),
+    (name = "PLOY_TIMING_SAMPLE_RATE", fromEnvironment = "PLOY_TIMING_SAMPLE_RATE")
   ],
   tails = ["log"]
 );
