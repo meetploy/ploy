@@ -76,12 +76,12 @@ export async function handleImageProxy(
 	const s3Client = createS3Client(s3Config, env.s3);
 	const assetPath = fsDir + "assets" + imageUrl;
 
-	let content: ArrayBuffer | null = null;
+	let body: ReadableStream<Uint8Array> | null = null;
 	let contentEncoding: string | null = null;
 	try {
 		const response = await s3Client.getObjectResponse(assetPath);
 		if (response) {
-			content = await response.arrayBuffer();
+			body = response.body;
 			contentEncoding = response.headers.get("content-encoding");
 		}
 	} catch (error) {
@@ -90,7 +90,7 @@ export async function handleImageProxy(
 		console.error("Failed to fetch image from S3:", formattedError);
 	}
 
-	if (!content) {
+	if (!body) {
 		return new Response("Image not found", { status: 404 });
 	}
 
@@ -106,7 +106,7 @@ export async function handleImageProxy(
 		headers["Content-Encoding"] = contentEncoding;
 	}
 
-	return new Response(content, {
+	return new Response(body, {
 		status: 200,
 		headers,
 	});
