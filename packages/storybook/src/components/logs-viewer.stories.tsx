@@ -315,6 +315,33 @@ export const LightAndDark: Story = {
 	),
 };
 
+export const RequestLogsLightAndDark: Story = {
+	render: () => (
+		<div className="flex gap-8">
+			<div className="flex-1 p-6 rounded-xl bg-gray-100">
+				<p className="text-sm text-gray-600 mb-4 font-medium">Light Mode</p>
+				<LogsViewer
+					logs={requestLogs}
+					summaryFields={[httpStatusField, httpMethodField]}
+					showTimings
+					title="Request Logs"
+					className="h-[350px]"
+				/>
+			</div>
+			<div className="flex-1 dark p-6 rounded-xl bg-[#0a0a0a]">
+				<p className="text-sm text-gray-400 mb-4 font-medium">Dark Mode</p>
+				<LogsViewer
+					logs={requestLogs}
+					summaryFields={[httpStatusField, httpMethodField]}
+					showTimings
+					title="Request Logs"
+					className="h-[350px]"
+				/>
+			</div>
+		</div>
+	),
+};
+
 export const PayloadFallback: Story = {
 	args: {
 		logs: [
