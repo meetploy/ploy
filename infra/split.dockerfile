@@ -289,13 +289,17 @@ FROM handler-builder AS handler-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handler --prod deploy --legacy /app/handler-dist
 
+RUN sh infra/install-workerd.sh /app/workerd
+
 # Handler runtime stage
 FROM runtime AS handler
 RUN apt-get update && apt-get install -y --no-install-recommends dnsutils ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=handler-prep /app/handler-dist ./
+COPY --from=handler-prep /app/workerd /usr/local/bin/workerd
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
+ENV WORKERD_BIN=/usr/local/bin/workerd
 EXPOSE 8080
 COPY --chmod=755 infra/handler-entrypoint.sh /app/handler-entrypoint.sh
 CMD ["/app/handler-entrypoint.sh"]

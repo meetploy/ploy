@@ -151,6 +151,7 @@ const resolveDeploymentRoute = createRoute({
 							.enum(["trace", "debug", "info", "warn", "error"])
 							.optional(),
 						maxLogLineChars: z.number().int().nonnegative().optional(),
+						cpuLimitMs: z.number().int().positive().optional(),
 					}),
 				},
 			},
@@ -184,5 +185,6 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		ai: result.ai,
 		logLevel: result.logLevel,
 		maxLogLineChars: resolveMaxLogLineChars(process.env.LOG_LINE_MAX_CHARS),
+		cpuLimitMs: result.cpuLimitMs,
 	});
 });
