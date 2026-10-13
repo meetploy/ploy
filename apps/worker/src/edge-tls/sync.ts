@@ -29,6 +29,7 @@ const EXPIRY_REPORT_INTERVAL_MS = 60 * 60 * 1000;
 
 let lastExpiryReportAt = 0;
 let lastQuotaReportAt = 0;
+let lastUnservedReportAt = 0;
 const QUOTA_WARNING_RATIO = 0.8;
 
 interface DesiredHostname {
@@ -328,6 +329,43 @@ async function reportExpiringCertificates(now: Date): Promise<void> {
 }
 
 /**
+ * Logs an error (routed to Slack) for every hostname that resolves to Ploy but
+ * the Gateway cannot serve: issuance or upload failed, or a platform
+ * certificate is missing. Caddy may still serve these, so this is the signal to
+ * keep (or move back) DNS on Caddy. Reported at most hourly.
+ */
+async function reportUnservedHostnames(
+	config: EdgeTlsConfig,
+	now: Date,
+): Promise<void> {
+	if (now.getTime() - lastUnservedReportAt < EXPIRY_REPORT_INTERVAL_MS) {
+		return;
+	}
+	lastUnservedReportAt = now.getTime();
+
+	const platform = new Set(platformHostnames(config));
+	const rows = await db.query.edgeCertificate.findMany({
+		where: {
+			dnsPointsToEdge: true,
+			state: { ne: EdgeCertificateState.SYNCED },
+			removalRequestedAt: { isNull: true },
+		},
+		columns: { hostname: true, state: true, lastError: true },
+	});
+	const unserved = rows.filter(
+		(row) => platform.has(row.hostname) || row.lastError !== null,
+	);
+
+	for (const row of unserved.slice(0, 50)) {
+		logger.error("Edge certificate not served by the Gateway", {
+			hostname: row.hostname,
+			state: row.state,
+			lastError: row.lastError,
+		});
+	}
+}
+
+/**
  * Logs an error (routed to Slack) once the edge uses most of its certificate
  * quota: past it, Certificate Manager rejects new certificates and new custom
  * domains only work through Caddy. Reported at most hourly.
@@ -427,6 +465,7 @@ export async function runEdgeCertificateSync(
 	);
 
 	await reportExpiringCertificates(now);
+	await reportUnservedHostnames(config, now);
 	reportQuotaUsage(config, desired.length, now);
 
 	logger.info("Edge certificate sync finished", { ...context.result });

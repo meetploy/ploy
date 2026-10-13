@@ -1,10 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "734ed021-94ff-469e-b1c6-059e93c24a26",
+  "id": "149bc92b-744a-4c89-a37e-acc60c64098c",
   "prevIds": [
-    "0873250f-46be-43c9-9fbb-50dfcf919808",
-    "9f36e4a6-5a43-4945-af19-118ba9e86b48"
+    "c4725cb9-2fd0-42a5-a80b-d03c10f0ff06"
   ],
   "ddl": [
     {
@@ -2643,6 +2642,19 @@
       "generated": null,
       "identity": null,
       "name": "artifact_checksums",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "deployment_migration"
+    },
+    {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'[]'",
+      "generated": null,
+      "identity": null,
+      "name": "logs",
       "entityType": "columns",
       "schema": "public",
       "table": "deployment_migration"
@@ -10274,6 +10286,13 @@
           "asc": true,
           "nullsFirst": false,
           "opclass": null
+        },
+        {
+          "value": "id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
         }
       ],
       "isUnique": false,
@@ -10281,7 +10300,7 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "build_log_deployment_id_idx",
+      "name": "build_log_deployment_id_id_idx",
       "entityType": "indexes",
       "schema": "public",
       "table": "build_log"

@@ -129,6 +129,7 @@ export async function runEdgeDnsCheck(
 					dnsPointsToEdge: true,
 					dnsCheckedAt: now,
 					dnsFailures: 0,
+					lastError: null,
 					nextDnsCheckAt: new Date(now.getTime() + RECHECK_POINTED_MS),
 					// Issuance retries start over once DNS is (still) correct.
 					state:
