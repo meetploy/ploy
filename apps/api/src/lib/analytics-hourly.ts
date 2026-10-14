@@ -37,6 +37,8 @@ export const analyticsSummarySchema = z.object({
 	avgCpuTime: z.number().nullable(),
 	// CPU time spent across all requests, in milliseconds.
 	totalCpuTime: z.number(),
+	// Wall time spent across all requests, in milliseconds.
+	totalWallTime: z.number(),
 });
 
 export type AnalyticsSummary = z.infer<typeof analyticsSummarySchema>;
@@ -68,6 +70,7 @@ export const EMPTY_ANALYTICS_SUMMARY: AnalyticsSummary = {
 	avgResponseTime: null,
 	avgCpuTime: null,
 	totalCpuTime: 0,
+	totalWallTime: 0,
 };
 
 /**
@@ -107,6 +110,7 @@ export function summarizeAnalyticsHours(
 		avgResponseTime: timedRequests > 0 ? sumWallTime / timedRequests : null,
 		avgCpuTime: timedRequests > 0 ? sumCpuTime / timedRequests : null,
 		totalCpuTime: sumCpuTime,
+		totalWallTime: sumWallTime,
 	};
 }
 

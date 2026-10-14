@@ -8,4 +8,12 @@ export {
 	AnalyticsTopPaths,
 	type AnalyticsTopPathsProps,
 	type PathData,
+	AnalyticsSeriesChart,
+	type AnalyticsSeriesChartProps,
+	type ChartSeries,
+	type SeriesDataPoint,
+	AnalyticsProjectsTable,
+	type AnalyticsProjectsTableProps,
+	type ProjectUsageRow,
+	type ProjectUsageSortKey,
 } from "@meetploy/storybook/analytics";

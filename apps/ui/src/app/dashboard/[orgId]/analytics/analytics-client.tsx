@@ -30,6 +30,11 @@ import {
 	SelectValue,
 } from "@meetploy/storybook";
 
+import {
+	ProjectBreakdown,
+	type ProjectsBreakdownResponse,
+} from "./project-breakdown";
+
 import type { paths } from "@/lib/api/v1";
 
 export type SummaryResponse =
@@ -51,6 +56,7 @@ interface Props {
 	initialPageviews: TimeseriesResponse | null;
 	initialErrors: TimeseriesResponse | null;
 	initialTopPaths: TopPathsResponse | null;
+	initialProjects: ProjectsBreakdownResponse | null;
 }
 
 export function OrgAnalyticsClient({
@@ -61,6 +67,7 @@ export function OrgAnalyticsClient({
 	initialPageviews,
 	initialErrors,
 	initialTopPaths,
+	initialProjects,
 }: Props) {
 	const [timeRange, setTimeRange] = useState<TimeRange>(DEFAULT_TIME_RANGE);
 	const api = useApi();
@@ -344,6 +351,13 @@ export function OrgAnalyticsClient({
 			<AnalyticsTopPaths
 				paths={topPathsData?.paths ?? []}
 				isLoading={topPathsLoading}
+			/>
+
+			<ProjectBreakdown
+				orgId={orgId}
+				timeRange={timeRange}
+				initialData={initialProjects}
+				isDefaultTimeRange={isDefaultTimeRange}
 			/>
 		</div>
 	);
