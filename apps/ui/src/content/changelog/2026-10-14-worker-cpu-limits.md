@@ -19,14 +19,14 @@ Only time your JavaScript spends running counts. Waiting on `fetch()`, database 
 
 | Invocation                            | Free | Pro   | Enterprise |
 | ------------------------------------- | ---- | ----- | ---------- |
-| HTTP request                          | 1 s  | 5 s   | 10 min     |
+| HTTP request                          | 1 s  | 5 s   | 30 s       |
 | Queue message                         | 5 s  | 30 s  | 60 s       |
 | Timer fire                            | 5 s  | 30 s  | 60 s       |
 | Cron run                              | 10 s | 60 s  | 120 s      |
 | Workflow execution (all of its steps) | 15 s | 120 s | 300 s      |
 | Startup (top-level code)              | 5 s  | 5 s   | 5 s        |
 
-On Free and Pro, background jobs get larger budgets than requests, because nobody is waiting on them and they usually do batch work. Enterprise requests get 10 minutes so long-running server work keeps working.
+Background jobs get larger budgets than requests, because nobody is waiting on them and they usually do batch work.
 
 ## What happens at the limit
 

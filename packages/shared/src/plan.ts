@@ -25,7 +25,7 @@ export const DEFAULT_WORKER_CPU_LIMIT_MS: Record<OrganizationPlanName, number> =
 	{
 		free: 1_000,
 		pro: 5_000,
-		enterprise: 600_000,
+		enterprise: 30_000,
 	};
 
 /**

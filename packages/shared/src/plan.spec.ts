@@ -48,22 +48,12 @@ describe("resolveWorkerCpuLimitMs", () => {
 
 describe("job CPU limits", () => {
 	it.each(["free", "pro", "enterprise"] as const)(
-		"uses the %s job defaults",
+		"gives every %s job more than a request",
 		(plan) => {
 			for (const kind of WORKER_JOB_KINDS) {
 				expect(resolveWorkerCpuLimitMs(plan, {}, kind)).toBe(
 					DEFAULT_WORKER_JOB_CPU_LIMIT_MS[kind][plan],
 				);
-			}
-		},
-	);
-
-	// Enterprise requests get a long budget for server-side work, so only the
-	// smaller plans keep jobs strictly above requests.
-	it.each(["free", "pro"] as const)(
-		"gives every %s job more than a request",
-		(plan) => {
-			for (const kind of WORKER_JOB_KINDS) {
 				expect(DEFAULT_WORKER_JOB_CPU_LIMIT_MS[kind][plan]).toBeGreaterThan(
 					DEFAULT_WORKER_CPU_LIMIT_MS[plan],
 				);
