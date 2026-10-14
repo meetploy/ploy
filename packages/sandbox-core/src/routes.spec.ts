@@ -193,6 +193,36 @@ describe("sandbox HTTP routing", () => {
 		expect(res.status).toBe(200);
 	});
 
+	test.each([
+		["processes/peek", { scope, processId: "p" }],
+		["files/download", { scope, path: "out.tar" }],
+	])(
+		"%s reports a provider outage as unavailable instead of throwing",
+		async (action, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+			const outage = new Error("boat command failed: HTTP 502", {
+				cause: Object.assign(new Error("Response returned an error code"), {
+					response: { status: 502 },
+				}),
+			});
+			const failing = createSandboxRoutes({
+				peekProcess: () => Promise.reject(outage),
+				download: () => Promise.reject(outage),
+			} as unknown as SandboxManager);
+			const res = await failing.request(`/demo/${action}`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: "Bearer a-long-static-shared-secret",
+				},
+				body: JSON.stringify(body),
+			});
+			expect(res.status).toBe(503);
+			expect(await res.json()).toMatchObject({ code: "unavailable" });
+		},
+	);
+
 	test("production rejects a wrong static auth token", async () => {
 		process.env.NODE_ENV = "production";
 		process.env.PLOY_AI_TOKEN_SECRET = SECRET;

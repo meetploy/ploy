@@ -757,15 +757,19 @@ export function createSandboxRoutes(
 		) {
 			return badRequest("maxBytes must be a positive safe integer");
 		}
-		return new Response(
-			await manager.download(
-				resolved.scope,
-				body.path,
-				c.req.raw.signal,
-				body.maxBytes,
-			),
-			{ headers: { "Content-Type": "application/octet-stream" } },
-		);
+		try {
+			return new Response(
+				await manager.download(
+					resolved.scope,
+					body.path,
+					c.req.raw.signal,
+					body.maxBytes,
+				),
+				{ headers: { "Content-Type": "application/octet-stream" } },
+			);
+		} catch (error) {
+			return serverError("files/download", error, log);
+		}
 	});
 	routes.post("/:externalId/processes/peek", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
@@ -776,9 +780,13 @@ export function createSandboxRoutes(
 		if (typeof body.processId !== "string") {
 			return badRequest("processId is required");
 		}
-		return Response.json({
-			process: await manager.peekProcess(resolved.scope, body.processId),
-		});
+		try {
+			return Response.json({
+				process: await manager.peekProcess(resolved.scope, body.processId),
+			});
+		} catch (error) {
+			return serverError("processes/peek", error, log);
+		}
 	});
 
 	routes.post("/:externalId/processes/logs", async (c: Context) => {
