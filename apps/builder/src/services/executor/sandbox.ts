@@ -125,6 +125,14 @@ export class BuildRuntimeLostError extends Error {
 	}
 }
 
+/** The build agent exited unsuccessfully: the build itself failed. */
+export class BuildProcessFailedError extends Error {
+	public constructor() {
+		super("Build process failed");
+		this.name = "BuildProcessFailedError";
+	}
+}
+
 /**
  * Whether a build failed because the platform interrupted it (lost build
  * runtime, sandbox provider or control plane unreachable after retries) rather
@@ -544,7 +552,6 @@ export async function executeBuild(
 		await cleanup();
 	};
 	try {
-		const preparing = Date.now();
 		addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
@@ -558,157 +565,193 @@ export async function executeBuild(
 				`Build machine: ${spec.label} (${String(spec.vcpu)} vCPU, ${String(spec.memoryGb)} GB RAM), set in organization settings`,
 			);
 		}
-		const cached =
-			!deployment.clearCache &&
-			(await redisClient.get(cacheKey)) === fingerprint;
-		// Reuse kills whatever an abandoned prior attempt left running.
-		if (cached && (await reuseRunning())) {
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.INFO,
-				`Reused this branch's running build environment in ${Math.round((Date.now() - preparing) / 1000)}s`,
-			);
-		} else {
-			// Branch ownership is held by the caller. Stop any abandoned prior
-			// attempt before touching its workspace, even when the previous cleanup
-			// failed.
-			await cleanup();
-			if (!cached) {
+		/**
+		 * Starts the branch's build environment, from its cache unless `fresh`
+		 * gives the reason to start a new one. Returns whether the cache was used.
+		 */
+		const prepare = async (fresh?: string): Promise<boolean> => {
+			const preparing = Date.now();
+			const cached =
+				!fresh &&
+				!deployment.clearCache &&
+				(await redisClient.get(cacheKey)) === fingerprint;
+			// Reuse kills whatever an abandoned prior attempt left running.
+			if (cached && (await reuseRunning())) {
 				addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
-					deployment.clearCache
-						? "Clearing this branch's build cache; creating a fresh build environment..."
-						: "No build cache for this branch yet; creating a fresh build environment...",
+					`Reused this branch's running build environment in ${Math.round((Date.now() - preparing) / 1000)}s`,
 				);
-				await retryTransient(() => call("destroy"), signal);
-				await redisClient.del(cacheKey);
 			} else {
+				// Branch ownership is held by the caller. Stop any abandoned prior
+				// attempt before touching its workspace, even when the previous
+				// cleanup failed.
+				await cleanup();
+				if (!cached) {
+					addLogEntry(
+						deploymentId,
+						BuildLogLevel.INFO,
+						fresh ??
+							(deployment.clearCache
+								? "Clearing this branch's build cache; creating a fresh build environment..."
+								: "No build cache for this branch yet; creating a fresh build environment..."),
+					);
+					await retryTransient(() => call("destroy"), signal);
+					await redisClient.del(cacheKey);
+				} else {
+					addLogEntry(
+						deploymentId,
+						BuildLogLevel.INFO,
+						"Resuming this branch's cached build environment...",
+					);
+				}
+				const launching = Date.now();
+				await retryTransient(
+					() => call("launch", { launch: sandboxLaunch }, 240_000),
+					signal,
+				);
+				await redisClient.set(
+					launchedKey,
+					sizeTag ? `${launching}|${sizeTag}` : String(launching),
+					"EX",
+					launch.ttlSeconds,
+				);
 				addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
-					"Resuming this branch's cached build environment...",
+					`Build environment started in ${Math.round((Date.now() - preparing) / 1000)}s`,
 				);
 			}
-			const launching = Date.now();
-			await retryTransient(
-				() => call("launch", { launch: sandboxLaunch }, 240_000),
-				signal,
-			);
-			await redisClient.set(
-				launchedKey,
-				sizeTag ? `${launching}|${sizeTag}` : String(launching),
-				"EX",
-				launch.ttlSeconds,
-			);
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.INFO,
-				`Build environment started in ${Math.round((Date.now() - preparing) / 1000)}s`,
-			);
-		}
-		await redisClient.set(cacheKey, fingerprint);
+			await redisClient.set(cacheKey, fingerprint);
+			return cached;
+		};
 		const agent = await readFile(
 			new URL("../../agent/build-agent.cjs", import.meta.url),
 			"utf8",
 		);
-		await retryTransient(
-			() =>
-				call("files/write", {
-					path: "build-agent.cjs",
-					content: agent,
-					launch: sandboxLaunch,
-				}),
-			signal,
-		);
-		await retryTransient(
-			() =>
-				call("files/write", {
-					path: "job.json",
-					content: JSON.stringify(job),
-					launch: sandboxLaunch,
-				}),
-			signal,
-		);
+		const jobFile = JSON.stringify(job);
 		job.gitToken = "";
-		const process = (await call(
-			"processes/start",
-			{ command: AGENT_COMMAND, launch: sandboxLaunch },
-			PROCESS_START_TIMEOUT_MS,
-		).then((r) => r.json())) as SandboxProcessInfo;
-		const processId =
-			"process" in process
-				? (process as { process: SandboxProcessInfo }).process.id
-				: process.id;
-		if (!processId) {
-			throw new Error("Missing build process identity");
-		}
-		let offset = 0;
-		let pending = "";
-		const decoder = new StringDecoder("utf8");
-		const relay = (line: string) => {
-			const parsed = logSchema.safeParse(JSON.parse(line));
-			if (!parsed.success) {
-				throw new Error("Invalid build log");
+		/** Runs the build agent in the prepared environment until it exits. */
+		const runAgent = async () => {
+			await retryTransient(
+				() =>
+					call("files/write", {
+						path: "build-agent.cjs",
+						content: agent,
+						launch: sandboxLaunch,
+					}),
+				signal,
+			);
+			await retryTransient(
+				() =>
+					call("files/write", {
+						path: "job.json",
+						content: jobFile,
+						launch: sandboxLaunch,
+					}),
+				signal,
+			);
+			const process = (await call(
+				"processes/start",
+				{ command: AGENT_COMMAND, launch: sandboxLaunch },
+				PROCESS_START_TIMEOUT_MS,
+			).then((r) => r.json())) as SandboxProcessInfo;
+			const processId =
+				"process" in process
+					? (process as { process: SandboxProcessInfo }).process.id
+					: process.id;
+			if (!processId) {
+				throw new Error("Missing build process identity");
+			}
+			let offset = 0;
+			let pending = "";
+			const decoder = new StringDecoder("utf8");
+			const relay = (line: string) => {
+				const parsed = logSchema.safeParse(JSON.parse(line));
+				if (!parsed.success) {
+					throw new Error("Invalid build log");
+				}
+				addLogEntry(
+					deploymentId,
+					parsed.data.level as BuildLogLevel,
+					parsed.data.message,
+					parsed.data.command,
+				);
+			};
+			for (;;) {
+				const state = (await retryTransient(
+					() => call("processes/peek", { processId }).then((r) => r.json()),
+					signal,
+					{ idempotentRead: true },
+				)) as { process: SandboxProcessInfo | null };
+				if (!state.process) {
+					throw new BuildRuntimeLostError();
+				}
+				for (;;) {
+					const logs = (await retryTransient(
+						() =>
+							call("processes/logs", {
+								processId,
+								offset,
+								maxBytes: 65536,
+							}).then((r) => r.json()),
+						signal,
+						{ idempotentRead: true },
+					)) as { chunk: string; nextOffset: number };
+					const bytes = Buffer.from(logs.chunk, "base64");
+					if (
+						bytes.length > 65536 ||
+						logs.nextOffset !== offset + bytes.length
+					) {
+						throw new Error("Invalid build log offset");
+					}
+					offset = logs.nextOffset;
+					pending += decoder.write(bytes);
+					let newline: number;
+					while ((newline = pending.indexOf("\n")) >= 0) {
+						const line = pending.slice(0, newline);
+						pending = pending.slice(newline + 1);
+						if (line) {
+							relay(line);
+						}
+					}
+					if (Buffer.byteLength(pending) > 128 * 1024) {
+						throw new Error("Build log line too large");
+					}
+					if (bytes.length < 65536) {
+						break;
+					}
+				}
+				if (state.process.status !== "running") {
+					if (state.process.exitCode !== 0) {
+						throw new BuildProcessFailedError();
+					}
+					if (pending) {
+						throw new Error("Incomplete build log");
+					}
+					return;
+				}
+				await sleep(2000, undefined, { signal });
+			}
+		};
+		const cached = await prepare();
+		try {
+			await runAgent();
+		} catch (error) {
+			// A cached environment can carry damage from an earlier build, such as
+			// files missing from node_modules that the package manager still
+			// considers installed, and then fails every later build on the branch.
+			// Retry once from scratch so one broken cache can't block a branch.
+			if (!cached || !(error instanceof BuildProcessFailedError)) {
+				throw error;
 			}
 			addLogEntry(
 				deploymentId,
-				parsed.data.level as BuildLogLevel,
-				parsed.data.message,
-				parsed.data.command,
+				BuildLogLevel.WARNING,
+				"The build failed in this branch's cached build environment; retrying once in a fresh build environment in case the cache is broken...",
 			);
-		};
-		for (;;) {
-			const state = (await retryTransient(
-				() => call("processes/peek", { processId }).then((r) => r.json()),
-				signal,
-				{ idempotentRead: true },
-			)) as { process: SandboxProcessInfo | null };
-			if (!state.process) {
-				throw new BuildRuntimeLostError();
-			}
-			for (;;) {
-				const logs = (await retryTransient(
-					() =>
-						call("processes/logs", {
-							processId,
-							offset,
-							maxBytes: 65536,
-						}).then((r) => r.json()),
-					signal,
-					{ idempotentRead: true },
-				)) as { chunk: string; nextOffset: number };
-				const bytes = Buffer.from(logs.chunk, "base64");
-				if (bytes.length > 65536 || logs.nextOffset !== offset + bytes.length) {
-					throw new Error("Invalid build log offset");
-				}
-				offset = logs.nextOffset;
-				pending += decoder.write(bytes);
-				let newline: number;
-				while ((newline = pending.indexOf("\n")) >= 0) {
-					const line = pending.slice(0, newline);
-					pending = pending.slice(newline + 1);
-					if (line) {
-						relay(line);
-					}
-				}
-				if (Buffer.byteLength(pending) > 128 * 1024) {
-					throw new Error("Build log line too large");
-				}
-				if (bytes.length < 65536) {
-					break;
-				}
-			}
-			if (state.process.status !== "running") {
-				if (state.process.exitCode !== 0) {
-					throw new Error("Build process failed");
-				}
-				if (pending) {
-					throw new Error("Incomplete build log");
-				}
-				break;
-			}
-			await sleep(2000, undefined, { signal });
+			await prepare("Creating a fresh build environment...");
+			await runAgent();
 		}
 		const base = processEnvBuildDir();
 		await mkdir(base, { recursive: true });
