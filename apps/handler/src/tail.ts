@@ -10,7 +10,11 @@ import {
 } from "@meetploy/shared";
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
-import { WorkerUsageCorrelator } from "./worker-usage.js";
+import {
+	USER_WORKER_ATTEMPT_MARKER,
+	USER_WORKER_USAGE_WAIT_MS,
+	WorkerUsageCorrelator,
+} from "./worker-usage.js";
 
 import type { TraceEvent } from "@meetploy/shared";
 
@@ -43,14 +47,6 @@ interface InternalLogMetadataMarker {
 }
 
 const WORKER_LOG_TAG = "[__worker__]";
-
-// Logged by the dispatcher right before it invokes a user worker, with the
-// attempt ID it passes along in X-Ploy-Attempt-Id. See worker-usage.ts.
-export const USER_WORKER_ATTEMPT_MARKER = "__ployUserWorkerAttempt";
-// How long a dispatcher event waits for its user worker's event. The user
-// worker's event normally arrives first; it can trail the dispatcher's while
-// the user worker's waitUntil() tasks finish.
-export const USER_WORKER_USAGE_WAIT_MS = 30_000;
 
 const workerUsage = new WorkerUsageCorrelator();
 

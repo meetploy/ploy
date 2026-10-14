@@ -22,6 +22,16 @@ interface Entry {
 	recordedAt: number;
 }
 
+// Logged by the dispatcher right before it invokes a user worker, with the
+// attempt ID it passes along in X-Ploy-Attempt-Id.
+export const USER_WORKER_ATTEMPT_MARKER = "__ployUserWorkerAttempt";
+// How long a dispatcher event waits for its user worker's event. The user
+// worker's event normally arrives first; it can trail the dispatcher's while
+// the user worker's waitUntil() tasks finish.
+export const USER_WORKER_USAGE_WAIT_MS = 30_000;
+
+// workerd only accepts handlers as named exports of a worker module, so
+// constants the tail worker shares live here rather than in tail.ts.
 export const USAGE_TTL_MS = 120_000;
 export const MAX_USAGE_ENTRIES = 10_000;
 

@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import tailHandler, {
+import tailHandler from "./tail.js";
+import {
 	USER_WORKER_ATTEMPT_MARKER,
 	USER_WORKER_USAGE_WAIT_MS,
-} from "./tail.js";
+} from "./worker-usage.js";
 
 import type { TraceEvent } from "@meetploy/shared";
 
