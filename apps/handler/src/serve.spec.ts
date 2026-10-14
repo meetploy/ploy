@@ -14,6 +14,8 @@ import {
 	buildWorkerConsoleCode,
 	compressHandlerResponse,
 	compressResponse,
+	cpuLimitExceededResponse,
+	isCpuLimitExceededError,
 	entrypointOptions,
 	invocationCpuLimitMs,
 	invocationKind,
@@ -326,6 +328,46 @@ describe("invocationCpuLimitMs", () => {
 
 	it("falls back to the request limit when the resolver sends no job limits", () => {
 		expect(invocationCpuLimitMs({ cpuLimitMs: 1_000 }, "queue")).toBe(1_000);
+	});
+});
+
+describe("CPU limit errors", () => {
+	it.each([
+		"Worker exceeded CPU time limit.",
+		"Worker exceeded CPU time limit during startup.",
+	])("recognizes %j", (message) => {
+		expect(isCpuLimitExceededError(new Error(message))).toBe(true);
+	});
+
+	it.each([new Error("boom"), "Worker exceeded CPU time limit.", undefined])(
+		"ignores %j",
+		(error) => {
+			expect(isCpuLimitExceededError(error)).toBe(false);
+		},
+	);
+
+	it("answers 503 and says whether startup or the request ran out", async () => {
+		const request = cpuLimitExceededResponse(
+			new Error("Worker exceeded CPU time limit."),
+			false,
+		);
+		const startup = cpuLimitExceededResponse(
+			new Error("Worker exceeded CPU time limit during startup."),
+			false,
+		);
+		expect(request.status).toBe(503);
+		expect(request.headers.get("Cache-Control")).toBe("no-store");
+		expect(await request.text()).toBe("Worker exceeded its CPU time limit.\n");
+		expect(await startup.text()).toContain("while starting up");
+	});
+
+	it("answers platform job delivery with a non-retryable 500", () => {
+		expect(
+			cpuLimitExceededResponse(
+				new Error("Worker exceeded CPU time limit."),
+				true,
+			).status,
+		).toBe(500);
 	});
 });
 

@@ -1152,6 +1152,52 @@ function isServiceUnavailableError(
 	);
 }
 
+/**
+ * The runtime stopped the deployment's JavaScript for spending its CPU limit,
+ * either in a request or while the worker started up.
+ */
+export function isCpuLimitExceededError(error: unknown): error is Error {
+	return (
+		error instanceof Error && /exceeded CPU time limit/.test(error.message)
+	);
+}
+
+/**
+ * Attribution for a request the runtime cut off at the deployment's CPU limit:
+ * the application's own work hit a platform limit, which the runtime confirms.
+ */
+const CPU_LIMIT_EXCEEDED_ATTRIBUTION: ResponseAttribution = {
+	response_source: "application",
+	failure_domain: "application_input",
+	error_code: "cpu_limit_exceeded",
+	attribution: "confirmed",
+};
+
+/**
+ * A request answers 503, like other runtime resource limits. Platform callers
+ * (queue, timer, cron, and workflow delivery) get a 500 instead: they retry
+ * 502-504 as transient, and running the same over-budget job again would only
+ * hit the limit again.
+ */
+export function cpuLimitExceededResponse(
+	error: Error,
+	trustedInternal: boolean,
+): Response {
+	const startup = /during startup/.test(error.message);
+	return new Response(
+		startup
+			? "Worker exceeded its CPU time limit while starting up.\n"
+			: "Worker exceeded its CPU time limit.\n",
+		{
+			status: trustedInternal ? 500 : 503,
+			headers: {
+				"Content-Type": "text/plain; charset=utf-8",
+				"Cache-Control": "no-store",
+			},
+		},
+	);
+}
+
 function createServiceUnavailableError(
 	serviceName: string,
 	error?: unknown,
@@ -3306,6 +3352,14 @@ export default {
 				} catch (error) {
 					if (isServiceUnavailableError(error)) {
 						return createServiceUnavailableResponse(error, event);
+					}
+					if (isCpuLimitExceededError(error)) {
+						Object.assign(observation, CPU_LIMIT_EXCEEDED_ATTRIBUTION);
+						emit("application_exception", "resource_limit");
+						return cpuLimitExceededResponse(
+							error,
+							event.headers.get("X-Ploy-Trusted-Internal") === "true",
+						);
 					}
 					throw error;
 				}
