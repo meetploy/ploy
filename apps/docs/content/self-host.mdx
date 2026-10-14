@@ -548,6 +548,31 @@ services:
           memory: 512M
 ```
 
+### Worker CPU Limits
+
+Each invocation of a deployed worker gets a CPU time budget from its
+organization's plan. Organizations on a self-hosted instance use the
+**Free** limits unless you assign a plan or override them. Set these on the
+`internal` service (or the unified container); `0` turns a limit off:
+
+| Variable                              | Default (Free / Pro / Enterprise) |
+| ------------------------------------- | --------------------------------- |
+| `WORKER_CPU_LIMIT_MS_<PLAN>`          | `1000` / `5000` / `30000`         |
+| `WORKER_CPU_LIMIT_MS_QUEUE_<PLAN>`    | `5000` / `30000` / `60000`        |
+| `WORKER_CPU_LIMIT_MS_TIMER_<PLAN>`    | `5000` / `30000` / `60000`        |
+| `WORKER_CPU_LIMIT_MS_CRON_<PLAN>`     | `10000` / `60000` / `120000`      |
+| `WORKER_CPU_LIMIT_MS_WORKFLOW_<PLAN>` | `15000` / `120000` / `300000`     |
+
+`<PLAN>` is `FREE`, `PRO`, or `ENTERPRISE`, for example
+`WORKER_CPU_LIMIT_MS_CRON_FREE=60000`. The first row applies to HTTP requests.
+
+The startup limit for a worker's top-level code is set on the `handler`
+service with `WORKER_STARTUP_CPU_LIMIT_MS` (default `5000`, `0` turns it off).
+
+All deployments on a handler share one JavaScript thread, so these limits are
+what stop one runaway deployment from stalling the others. Raise them rather
+than turning them off.
+
 ### Monitoring
 
 Enable logging and monitoring:

@@ -9,6 +9,8 @@ import type { LucideIcon } from "lucide-react";
 export interface AnalyticsMetricCardProps {
 	title: string;
 	value: string | number;
+	/** Secondary line under the value, e.g. a per-request average. */
+	description?: string;
 	icon: LucideIcon;
 	trend?: {
 		value: number;
@@ -22,6 +24,7 @@ export interface AnalyticsMetricCardProps {
 export function AnalyticsMetricCard({
 	title,
 	value,
+	description,
 	icon: Icon,
 	trend,
 	isLoading,
@@ -40,6 +43,9 @@ export function AnalyticsMetricCard({
 				) : (
 					<>
 						<div className="text-2xl font-bold">{value}</div>
+						{description && (
+							<p className="text-muted-foreground text-xs">{description}</p>
+						)}
 						{trend && (
 							<p
 								className={cn(

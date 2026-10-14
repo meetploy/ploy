@@ -12,10 +12,17 @@ import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
 import * as serveModule from "./serve.js";
 import {
 	buildWorkerConsoleCode,
+	compressHandlerResponse,
 	compressResponse,
+	cpuLimitExceededResponse,
+	isCpuLimitExceededError,
+	entrypointOptions,
+	invocationCpuLimitMs,
+	invocationKind,
 	generateWrapperCode,
 	resolvePublicProtocol,
 	shouldUseLegacyAssetFallback,
+	workerStartupLimits,
 	type WrapperConfig,
 } from "./serve.js";
 
@@ -259,6 +266,161 @@ describe("compressResponse", () => {
 
 		expect(response).toBe(original);
 		expect(response.headers.get("Content-Encoding")).toBeNull();
+	});
+});
+
+describe("entrypointOptions", () => {
+	it("passes a deployment's CPU limit to the worker loader", () => {
+		expect(entrypointOptions(1000)).toEqual({ limits: { cpuMs: 1000 } });
+	});
+
+	it.each([undefined, 0, -1, 1.5])("sets no limit for %j", (cpuLimitMs) => {
+		expect(entrypointOptions(cpuLimitMs)).toBeUndefined();
+	});
+});
+
+describe("workerStartupLimits", () => {
+	it("limits startup to 5 s by default", () => {
+		expect(workerStartupLimits(undefined)).toEqual({
+			limits: { startupCpuMs: 5_000 },
+		});
+	});
+
+	it("takes an override", () => {
+		expect(workerStartupLimits(" 2000 ")).toEqual({
+			limits: { startupCpuMs: 2_000 },
+		});
+	});
+
+	it("turns the limit off with 0", () => {
+		expect(workerStartupLimits("0")).toEqual({});
+	});
+
+	it.each(["-1", "1.5", "abc"])("ignores an invalid override %j", (raw) => {
+		expect(workerStartupLimits(raw)).toEqual({
+			limits: { startupCpuMs: 5_000 },
+		});
+	});
+});
+
+describe("invocationKind", () => {
+	const request = (headers: Record<string, string>) =>
+		new Request("http://handler/", { headers });
+
+	it.each([
+		["X-Ploy-Cron-Trigger", "true", "cron"],
+		["X-Ploy-Queue-Message", "msg_1", "queue"],
+		["X-Ploy-Workflow-Execute", "exec_1", "workflow"],
+		["X-Ploy-Timer-Fire", "true", "timer"],
+	])("classifies a trusted %s request", (header, value, kind) => {
+		expect(
+			invocationKind(
+				request({ "X-Ploy-Trusted-Internal": "true", [header]: value }),
+			),
+		).toBe(kind);
+	});
+
+	it("treats job headers without the trusted marker as a request", () => {
+		expect(invocationKind(request({ "X-Ploy-Cron-Trigger": "true" }))).toBe(
+			"request",
+		);
+	});
+
+	it("treats a plain trusted request as a request", () => {
+		expect(invocationKind(request({ "X-Ploy-Trusted-Internal": "true" }))).toBe(
+			"request",
+		);
+	});
+});
+
+describe("invocationCpuLimitMs", () => {
+	const deployment = {
+		cpuLimitMs: 1_000,
+		jobCpuLimitsMs: { cron: 10_000, queue: 5_000 },
+	};
+
+	it("uses the request limit for requests", () => {
+		expect(invocationCpuLimitMs(deployment, "request")).toBe(1_000);
+	});
+
+	it("uses a job's own limit", () => {
+		expect(invocationCpuLimitMs(deployment, "cron")).toBe(10_000);
+	});
+
+	it("leaves a job without a limit unlimited", () => {
+		expect(invocationCpuLimitMs(deployment, "workflow")).toBeUndefined();
+	});
+
+	it("falls back to the request limit when the resolver sends no job limits", () => {
+		expect(invocationCpuLimitMs({ cpuLimitMs: 1_000 }, "queue")).toBe(1_000);
+	});
+});
+
+describe("CPU limit errors", () => {
+	it.each([
+		"Worker exceeded CPU time limit.",
+		"Worker exceeded CPU time limit during startup.",
+	])("recognizes %j", (message) => {
+		expect(isCpuLimitExceededError(new Error(message))).toBe(true);
+	});
+
+	it.each([new Error("boom"), "Worker exceeded CPU time limit.", undefined])(
+		"ignores %j",
+		(error) => {
+			expect(isCpuLimitExceededError(error)).toBe(false);
+		},
+	);
+
+	it("answers 503 and says whether startup or the request ran out", async () => {
+		const request = cpuLimitExceededResponse(
+			new Error("Worker exceeded CPU time limit."),
+			false,
+		);
+		const startup = cpuLimitExceededResponse(
+			new Error("Worker exceeded CPU time limit during startup."),
+			false,
+		);
+		expect(request.status).toBe(503);
+		expect(request.headers.get("Cache-Control")).toBe("no-store");
+		expect(await request.text()).toBe("Worker exceeded its CPU time limit.\n");
+		expect(await startup.text()).toContain("while starting up");
+	});
+
+	it("answers platform job delivery with a non-retryable 500", () => {
+		expect(
+			cpuLimitExceededResponse(
+				new Error("Worker exceeded CPU time limit."),
+				true,
+			).status,
+		).toBe(500);
+	});
+});
+
+describe("compressHandlerResponse", () => {
+	const body = `<!doctype html>${"Ploy response compression ".repeat(100)}`;
+	const request = () =>
+		new Request("https://example.com", {
+			headers: { "Accept-Encoding": "gzip" },
+		});
+	const html = () =>
+		new Response(body, { headers: { "Content-Type": "text/html" } });
+
+	it.each([undefined, "", "handler"])(
+		"compresses in the handler when RESPONSE_COMPRESSION is %j",
+		(mode) => {
+			const response = compressHandlerResponse(request(), html(), mode);
+
+			expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		},
+	);
+
+	it("leaves compression to the edge when RESPONSE_COMPRESSION is edge", async () => {
+		const original = html();
+		const response = compressHandlerResponse(request(), original, " Edge ");
+
+		expect(response).toBe(original);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(await response.text()).toBe(body);
 	});
 });
 

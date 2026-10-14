@@ -17,6 +17,7 @@ import { SandboxControlError } from "@meetploy/tools/sandbox-control";
 
 import {
 	AGENT_COMMAND,
+	BuildProcessFailedError,
 	BuildRuntimeLostError,
 	cancelBuild,
 	disposeBuildArtifacts,
@@ -744,4 +745,114 @@ test("reuses a running sandbox launched at the same size", async () => {
 	await expect(build()).rejects.toThrow("disappeared");
 	expect(actions()).not.toContain("launch");
 	expect(actions()[0]).toBe("build/reuse");
+});
+
+describe("build failures in a cached environment", () => {
+	/** The agent exits with `exitCodes[n]` on its n-th start, else vanishes. */
+	function agentExits(...exitCodes: number[]) {
+		const implementation = request.getMockImplementation()!;
+		let starts = 0;
+		request.mockImplementation((...args) => {
+			if (args[1] === "processes/start") {
+				starts++;
+			}
+			if (args[1] === "processes/peek") {
+				const exitCode = exitCodes[starts - 1];
+				return Promise.resolve(
+					Response.json({
+						process:
+							exitCode === undefined ? null : { status: "completed", exitCode },
+					}),
+				);
+			}
+			if (args[1] === "processes/logs") {
+				return Promise.resolve(Response.json({ chunk: "", nextOffset: 0 }));
+			}
+			return implementation(...args);
+		});
+	}
+	const messages = () =>
+		vi.mocked(addLogEntry).mock.calls.map(([, , message]) => message);
+
+	test("retries once in a fresh environment after a cached build fails", async () => {
+		cachedBranch(61 * 60_000);
+		agentExits(1);
+		await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+		expect(actions()).toEqual([
+			"stop",
+			"launch",
+			"files/write",
+			"files/write",
+			"processes/start",
+			"processes/peek",
+			"processes/logs",
+			"stop",
+			"destroy",
+			"launch",
+			"files/write",
+			"files/write",
+			"processes/start",
+			"processes/peek",
+			"stop",
+		]);
+		expect(messages()).toEqual(
+			expect.arrayContaining([
+				"Resuming this branch's cached build environment...",
+				"The build failed in this branch's cached build environment; retrying once in a fresh build environment in case the cache is broken...",
+				"Creating a fresh build environment...",
+			]),
+		);
+		const jobs = request.mock.calls
+			.filter(
+				([, action, body]) =>
+					action === "files/write" &&
+					(body as { path: string }).path === "job.json",
+			)
+			.map(([, , body]) => JSON.parse((body as { content: string }).content));
+		expect(jobs).toHaveLength(2);
+		expect(jobs[1]).toEqual(jobs[0]);
+		expect(jobs[1].gitToken).toBe("synthetic-readonly-token");
+	});
+
+	test("retries a failed build in a reused running environment", async () => {
+		cachedBranch(5 * 60_000);
+		agentExits(1);
+		const implementation = request.getMockImplementation()!;
+		request.mockImplementation((...args) =>
+			args[1] === "build/reuse"
+				? Promise.resolve(Response.json({ reused: true }))
+				: implementation(...args),
+		);
+		await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+		expect(actions().filter((action) => action === "destroy")).toHaveLength(1);
+		expect(
+			actions().filter((action) => action === "processes/start"),
+		).toHaveLength(2);
+	});
+
+	test("fails without retrying when the fresh environment fails too", async () => {
+		cachedBranch(61 * 60_000);
+		agentExits(1, 1);
+		await expect(build()).rejects.toBeInstanceOf(BuildProcessFailedError);
+		expect(
+			actions().filter((action) => action === "processes/start"),
+		).toHaveLength(2);
+	});
+
+	test("does not retry a build that failed in a fresh environment", async () => {
+		agentExits(1);
+		await expect(build()).rejects.toBeInstanceOf(BuildProcessFailedError);
+		expect(
+			actions().filter((action) => action === "processes/start"),
+		).toHaveLength(1);
+		expect(messages()).not.toContain("Creating a fresh build environment...");
+	});
+
+	test("does not retry a platform interruption in a cached environment", async () => {
+		cachedBranch(61 * 60_000);
+		await expect(build()).rejects.toBeInstanceOf(BuildRuntimeLostError);
+		expect(
+			actions().filter((action) => action === "processes/start"),
+		).toHaveLength(1);
+	});
 });

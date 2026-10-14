@@ -26,7 +26,9 @@ DIAGNOSTICS_ADDR=$(resolve "${PLOY_DIAGNOSTICS_URL:-localhost:9191}" 2>/dev/null
 echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY_ADDR broker=$BROKER_ADDR sandbox=$SANDBOX_ADDR diagnostics=$DIAGNOSTICS_ADDR"
 
 # Bypass pnpm's shell launcher so tini delivers SIGTERM to the draining server.
-exec /app/node_modules/workerd/bin/workerd serve --experimental workerd.capnp \
+# The image sets WORKERD_BIN to Ploy's workerd build, which enforces per-request
+# CPU limits; the npm binary is the fallback for other images.
+exec "${WORKERD_BIN:-/app/node_modules/workerd/bin/workerd}" serve --experimental workerd.capnp \
 	--external-addr "internal=$INTERNAL_ADDR" \
 	--external-addr "s3=$S3_ADDR" \
 	--external-addr "db=$DB_ADDR" \

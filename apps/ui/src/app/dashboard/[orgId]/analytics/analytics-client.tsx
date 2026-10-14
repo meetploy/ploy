@@ -3,9 +3,11 @@
 import {
 	Activity,
 	AlertTriangle,
+	Cpu,
 	Eye,
 	HardDrive,
 	RefreshCw,
+	Timer,
 	Users,
 } from "lucide-react";
 import { useState } from "react";
@@ -15,6 +17,7 @@ import {
 	AnalyticsMetricCard,
 	AnalyticsTopPaths,
 } from "@/components/analytics";
+import { formatBytes, formatMilliseconds } from "@/lib/analytics-format";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
@@ -48,26 +51,6 @@ interface Props {
 	initialPageviews: TimeseriesResponse | null;
 	initialErrors: TimeseriesResponse | null;
 	initialTopPaths: TopPathsResponse | null;
-}
-
-function formatBytes(bytes: number): string {
-	if (bytes === 0) {
-		return "0 B";
-	}
-	const k = 1024;
-	const sizes = ["B", "KB", "MB", "GB", "TB"];
-	const i = Math.floor(Math.log(bytes) / Math.log(k));
-	return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
-}
-
-function formatResponseTime(ms: number | null): string {
-	if (ms === null) {
-		return "N/A";
-	}
-	if (ms < 1000) {
-		return `${ms.toFixed(0)}ms`;
-	}
-	return `${(ms / 1000).toFixed(2)}s`;
 }
 
 export function OrgAnalyticsClient({
@@ -169,6 +152,25 @@ export function OrgAnalyticsClient({
 		},
 	);
 
+	const { data: responseTimeData, isLoading: responseTimeLoading } =
+		api.useQuery("get", "/orgs/{orgId}/analytics/timeseries", {
+			params: {
+				path: { orgId },
+				query: { timeRange, metric: "responseTime" },
+			},
+		});
+
+	const { data: cpuTimeData, isLoading: cpuTimeLoading } = api.useQuery(
+		"get",
+		"/orgs/{orgId}/analytics/timeseries",
+		{
+			params: {
+				path: { orgId },
+				query: { timeRange, metric: "cpuTime" },
+			},
+		},
+	);
+
 	const { data: topPathsData, isLoading: topPathsLoading } = api.useQuery(
 		"get",
 		"/orgs/{orgId}/analytics/top-paths",
@@ -267,6 +269,34 @@ export function OrgAnalyticsClient({
 				/>
 			</div>
 
+			{/* Performance and compute */}
+			<div className="grid gap-4 md:grid-cols-3">
+				<AnalyticsMetricCard
+					title="Avg Response Time"
+					value={formatMilliseconds(summary?.avgResponseTime)}
+					description="Wall time per request"
+					icon={Timer}
+					iconColor="text-amber-500"
+					isLoading={summaryLoading}
+				/>
+				<AnalyticsMetricCard
+					title="Avg CPU Time"
+					value={formatMilliseconds(summary?.avgCpuTime)}
+					description="CPU time per request"
+					icon={Cpu}
+					iconColor="text-cyan-500"
+					isLoading={summaryLoading}
+				/>
+				<AnalyticsMetricCard
+					title="Total CPU Time"
+					value={formatMilliseconds(summary?.totalCpuTime ?? 0)}
+					description="Across all requests in this period"
+					icon={Cpu}
+					iconColor="text-cyan-500"
+					isLoading={summaryLoading}
+				/>
+			</div>
+
 			{/* Charts */}
 			<div className="grid gap-4 md:grid-cols-2">
 				<AnalyticsChart
@@ -293,6 +323,20 @@ export function OrgAnalyticsClient({
 					isLoading={errorsLoading}
 					color="var(--color-chart-5)"
 				/>
+				<AnalyticsChart
+					title="Response Time Over Time"
+					data={responseTimeData?.data ?? []}
+					isLoading={responseTimeLoading}
+					color="var(--color-chart-4)"
+					formatValue={formatMilliseconds}
+				/>
+				<AnalyticsChart
+					title="CPU Time Over Time"
+					data={cpuTimeData?.data ?? []}
+					isLoading={cpuTimeLoading}
+					color="var(--color-chart-2)"
+					formatValue={formatMilliseconds}
+				/>
 			</div>
 
 			{/* Top Paths */}
@@ -300,14 +344,6 @@ export function OrgAnalyticsClient({
 				paths={topPathsData?.paths ?? []}
 				isLoading={topPathsLoading}
 			/>
-
-			{/* Summary Stats */}
-			{summary?.avgResponseTime !== undefined &&
-				summary?.avgResponseTime !== null && (
-					<div className="text-muted-foreground text-sm">
-						Average response time: {formatResponseTime(summary.avgResponseTime)}
-					</div>
-				)}
 		</div>
 	);
 }

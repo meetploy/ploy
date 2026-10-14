@@ -133,7 +133,9 @@ const worker :Workerd.Worker = (
     (name = "PLOY_AI_TOKEN_SECRET", fromEnvironment = "PLOY_AI_TOKEN_SECRET"),
     (name = "PUBLIC_PROTOCOL", fromEnvironment = "PUBLIC_PROTOCOL"),
     (name = "NODE_ENV", fromEnvironment = "NODE_ENV"),
-    (name = "PLOY_TIMING_SAMPLE_RATE", fromEnvironment = "PLOY_TIMING_SAMPLE_RATE")
+    (name = "PLOY_TIMING_SAMPLE_RATE", fromEnvironment = "PLOY_TIMING_SAMPLE_RATE"),
+    (name = "RESPONSE_COMPRESSION", fromEnvironment = "RESPONSE_COMPRESSION"),
+    (name = "WORKER_STARTUP_CPU_LIMIT_MS", fromEnvironment = "WORKER_STARTUP_CPU_LIMIT_MS")
   ],
   tails = ["log"]
 );

@@ -12,18 +12,15 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { getS3Config } from "@meetploy/shared";
 
 import { IN_PROGRESS_STATUSES } from "./deployment-processor.js";
 import { runningDeployments } from "./lock-manager.js";
 import { getS3Client } from "./upload.js";
 
 async function deleteProjectStorage(projectId: string): Promise<void> {
-	const bucket = process.env.S3_BUCKET;
-	if (
-		!bucket ||
-		!process.env.S3_ACCESS_KEY_ID ||
-		!process.env.S3_SECRET_ACCESS_KEY
-	) {
+	const { bucket, accessKeyId, secretAccessKey } = getS3Config();
+	if (!bucket || !accessKeyId || !secretAccessKey) {
 		logger.warn("S3 not configured, skipping storage cleanup for project", {
 			projectId,
 		});

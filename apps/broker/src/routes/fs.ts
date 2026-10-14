@@ -8,6 +8,7 @@ import {
 import { Hono } from "hono";
 
 import { logger } from "@meetploy/logger";
+import { getS3Config } from "@meetploy/shared";
 
 interface FsPutRequest {
 	fsId: string;
@@ -48,14 +49,15 @@ function makeS3Key(
 	return `fs/${organizationId}/${fsName}/${key}`;
 }
 
-const S3_BUCKET = process.env.S3_BUCKET || "";
+const s3Config = getS3Config();
+const S3_BUCKET = s3Config.bucket || "";
 
 const s3 = new S3Client({
-	endpoint: process.env.S3_ENDPOINT,
-	region: process.env.S3_REGION || "auto",
+	endpoint: s3Config.endpoint,
+	region: s3Config.region || "auto",
 	credentials: {
-		accessKeyId: process.env.S3_ACCESS_KEY_ID || "",
-		secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || "",
+		accessKeyId: s3Config.accessKeyId || "",
+		secretAccessKey: s3Config.secretAccessKey || "",
 	},
 	forcePathStyle: true,
 });

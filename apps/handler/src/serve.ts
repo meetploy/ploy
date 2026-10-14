@@ -27,6 +27,7 @@ import {
 	MAX_LOG_FIELD_CHARS,
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
+	type WorkerInvocationKind,
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
@@ -1151,6 +1152,52 @@ function isServiceUnavailableError(
 	);
 }
 
+/**
+ * The runtime stopped the deployment's JavaScript for spending its CPU limit,
+ * either in a request or while the worker started up.
+ */
+export function isCpuLimitExceededError(error: unknown): error is Error {
+	return (
+		error instanceof Error && /exceeded CPU time limit/.test(error.message)
+	);
+}
+
+/**
+ * Attribution for a request the runtime cut off at the deployment's CPU limit:
+ * the application's own work hit a platform limit, which the runtime confirms.
+ */
+const CPU_LIMIT_EXCEEDED_ATTRIBUTION: ResponseAttribution = {
+	response_source: "application",
+	failure_domain: "application_input",
+	error_code: "cpu_limit_exceeded",
+	attribution: "confirmed",
+};
+
+/**
+ * A request answers 503, like other runtime resource limits. Platform callers
+ * (queue, timer, cron, and workflow delivery) get a 500 instead: they retry
+ * 502-504 as transient, and running the same over-budget job again would only
+ * hit the limit again.
+ */
+export function cpuLimitExceededResponse(
+	error: Error,
+	trustedInternal: boolean,
+): Response {
+	const startup = /during startup/.test(error.message);
+	return new Response(
+		startup
+			? "Worker exceeded its CPU time limit while starting up.\n"
+			: "Worker exceeded its CPU time limit.\n",
+		{
+			status: trustedInternal ? 500 : 503,
+			headers: {
+				"Content-Type": "text/plain; charset=utf-8",
+				"Cache-Control": "no-store",
+			},
+		},
+	);
+}
+
 function createServiceUnavailableError(
 	serviceName: string,
 	error?: unknown,
@@ -1316,6 +1363,99 @@ export function compressResponse(
 	);
 }
 
+/**
+ * What a trusted internal request invokes. The public ingress strips every
+ * `X-Ploy-*` header, so only the platform's own job dispatchers can select a
+ * job's larger CPU budget.
+ */
+export function invocationKind(request: Request): WorkerInvocationKind {
+	const headers = request.headers;
+	if (headers.get("X-Ploy-Trusted-Internal") !== "true") {
+		return "request";
+	}
+	if (headers.get("X-Ploy-Cron-Trigger") === "true") {
+		return "cron";
+	}
+	if (headers.get("X-Ploy-Queue-Message")) {
+		return "queue";
+	}
+	if (headers.get("X-Ploy-Workflow-Execute")) {
+		return "workflow";
+	}
+	if (headers.get("X-Ploy-Timer-Fire")) {
+		return "timer";
+	}
+	return "request";
+}
+
+/**
+ * CPU limit for one invocation. Jobs use their own limit; a resolver that
+ * predates job limits leaves them on the request limit.
+ */
+export function invocationCpuLimitMs(
+	deployment: Pick<ResolvedDeployment, "cpuLimitMs" | "jobCpuLimitsMs">,
+	kind: WorkerInvocationKind,
+): number | undefined {
+	if (kind === "request" || !deployment.jobCpuLimitsMs) {
+		return deployment.cpuLimitMs;
+	}
+	return deployment.jobCpuLimitsMs[kind];
+}
+
+/**
+ * Options for a deployment's entrypoint. `cpuMs` caps the JavaScript time of
+ * each request so one request cannot hold the isolate thread indefinitely.
+ */
+export function entrypointOptions(
+	cpuLimitMs: number | undefined,
+): { limits: { cpuMs: number } } | undefined {
+	if (
+		cpuLimitMs === undefined ||
+		!Number.isInteger(cpuLimitMs) ||
+		cpuLimitMs <= 0
+	) {
+		return undefined;
+	}
+	return { limits: { cpuMs: cpuLimitMs } };
+}
+
+const DEFAULT_STARTUP_CPU_LIMIT_MS = 5_000;
+
+/**
+ * Limits on a deployment's startup: its top-level code, run when the worker
+ * loads outside any request, and modules it loads with `import()`. The
+ * per-request limit cannot cover this. `WORKER_STARTUP_CPU_LIMIT_MS` overrides
+ * the default; `0` turns it off.
+ */
+export function workerStartupLimits(
+	raw: string | undefined,
+): { limits: { startupCpuMs: number } } | Record<string, never> {
+	let limitMs = DEFAULT_STARTUP_CPU_LIMIT_MS;
+	const value = raw?.trim();
+	if (value) {
+		const parsed = Number(value);
+		if (Number.isInteger(parsed) && parsed >= 0) {
+			limitMs = parsed;
+		}
+	}
+	return limitMs > 0 ? { limits: { startupCpuMs: limitMs } } : {};
+}
+
+/**
+ * `RESPONSE_COMPRESSION=edge` leaves compression to the edge proxy, which
+ * compresses on many cores instead of the handler's single isolate thread.
+ */
+export function compressHandlerResponse(
+	request: Request,
+	response: Response,
+	mode: string | undefined,
+): Response {
+	if (mode?.trim().toLowerCase() === "edge") {
+		return response;
+	}
+	return compressResponse(request, response);
+}
+
 function createServiceUnavailableResponse(
 	error: Error & { serviceName?: string },
 	request?: Request,
@@ -1390,6 +1530,8 @@ interface Env extends DiagnosticEnv {
 	PUBLIC_PROTOCOL?: string;
 	NODE_ENV?: string;
 	PLOY_TIMING_SAMPLE_RATE?: string;
+	RESPONSE_COMPRESSION?: string;
+	WORKER_STARTUP_CPU_LIMIT_MS?: string;
 }
 
 function createBuildingPageResponse(
@@ -1539,6 +1681,8 @@ interface WorkerConfig {
 	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
 	env: Record<string, unknown>;
 	globalOutbound: Fetcher;
+	// Enforced by Ploy's workerd build; upstream workerd ignores it.
+	limits?: { startupCpuMs?: number };
 }
 
 interface HandlerContext {
@@ -1550,13 +1694,16 @@ interface HandlerContext {
 }
 
 interface Worker {
-	getEntrypoint: () => {
+	getEntrypoint: (
+		name?: string,
+		options?: { limits?: { cpuMs?: number } },
+	) => {
 		fetch: (request: Request) => Promise<Response>;
 	};
 }
 
 interface AssetResponse {
-	content: ArrayBuffer;
+	body: ReadableStream<Uint8Array> | null;
 	contentEncoding?: string;
 }
 
@@ -1569,10 +1716,12 @@ async function fetchAssetFromS3(
 		if (!response) {
 			return null;
 		}
-		const content = await response.arrayBuffer();
+		// Stream the stored bytes instead of buffering them. Assets are uploaded
+		// gzipped; buffering decodes them and workerd re-gzips them on the way out,
+		// both on the single isolate thread. A streamed body keeps its encoding.
 		const contentEncoding = response.headers.get("content-encoding");
 		return {
-			content,
+			body: response.body,
 			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
@@ -1598,7 +1747,7 @@ function buildAssetResponse(
 		headers["Content-Encoding"] = asset.contentEncoding;
 	}
 
-	return new Response(asset.content, {
+	return new Response(asset.body, {
 		status,
 		headers,
 	});
@@ -2800,7 +2949,7 @@ export default {
 							headers["Content-Encoding"] = asset.contentEncoding;
 						}
 
-						return new Response(asset.content, {
+						return new Response(asset.body, {
 							status: 200,
 							headers,
 						});
@@ -2823,7 +2972,7 @@ export default {
 								headers["Content-Encoding"] = fallbackAsset.contentEncoding;
 							}
 
-							return new Response(fallbackAsset.content, {
+							return new Response(fallbackAsset.body, {
 								status: 200,
 								headers,
 							});
@@ -2895,7 +3044,7 @@ export default {
 							headers["Content-Encoding"] = asset.contentEncoding;
 						}
 
-						return new Response(asset.content, {
+						return new Response(asset.body, {
 							status: 200,
 							headers,
 						});
@@ -3164,6 +3313,8 @@ export default {
 						allowExperimental: true,
 						mainModule: "__ploy_wrapper.js",
 
+						...workerStartupLimits(env.WORKER_STARTUP_CPU_LIMIT_MS),
+
 						modules,
 
 						env: {
@@ -3215,7 +3366,12 @@ export default {
 					error_code: "application_response",
 					attribution: "unknown",
 				});
-				const defaultEntrypoint = worker.getEntrypoint();
+				const defaultEntrypoint = worker.getEntrypoint(
+					undefined,
+					entrypointOptions(
+						invocationCpuLimitMs(deployment, invocationKind(event)),
+					),
+				);
 				try {
 					const headers = new Headers(event.headers);
 					headers.set("X-Ploy-Attempt-Id", attemptId);
@@ -3223,6 +3379,14 @@ export default {
 				} catch (error) {
 					if (isServiceUnavailableError(error)) {
 						return createServiceUnavailableResponse(error, event);
+					}
+					if (isCpuLimitExceededError(error)) {
+						Object.assign(observation, CPU_LIMIT_EXCEEDED_ATTRIBUTION);
+						emit("application_exception", "resource_limit");
+						return cpuLimitExceededResponse(
+							error,
+							event.headers.get("X-Ploy-Trusted-Internal") === "true",
+						);
 					}
 					throw error;
 				}
@@ -3255,7 +3419,11 @@ export default {
 			observedResponse.headers.set("X-Ploy-Attempt-Id", responseAttemptId);
 			observedResponse.headers.set("X-Request-Id", requestId);
 
-			return compressResponse(event, observedResponse);
+			return compressHandlerResponse(
+				event,
+				observedResponse,
+				env.RESPONSE_COMPRESSION,
+			);
 		};
 		let response: Response;
 		try {

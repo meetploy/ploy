@@ -1,4 +1,12 @@
-import { Activity, AlertTriangle, Eye, HardDrive, Users } from "lucide-react";
+import {
+	Activity,
+	AlertTriangle,
+	Cpu,
+	Eye,
+	HardDrive,
+	Timer,
+	Users,
+} from "lucide-react";
 
 import { AnalyticsMetricCard } from "./analytics-metric-card";
 
@@ -67,6 +75,44 @@ export const Bandwidth: Story = {
 		icon: HardDrive,
 		iconColor: "text-purple-500",
 	},
+};
+
+export const WithDescription: Story = {
+	args: {
+		title: "Avg CPU Time",
+		value: "12ms",
+		description: "CPU time per request",
+		icon: Cpu,
+		iconColor: "text-cyan-500",
+	},
+};
+
+export const Performance: Story = {
+	render: () => (
+		<div className="grid gap-4 md:grid-cols-3">
+			<AnalyticsMetricCard
+				title="Avg Response Time"
+				value="184ms"
+				description="Wall time per request"
+				icon={Timer}
+				iconColor="text-amber-500"
+			/>
+			<AnalyticsMetricCard
+				title="Avg CPU Time"
+				value="12ms"
+				description="CPU time per request"
+				icon={Cpu}
+				iconColor="text-cyan-500"
+			/>
+			<AnalyticsMetricCard
+				title="Total CPU Time"
+				value="2.5m"
+				description="Across all requests in this period"
+				icon={Cpu}
+				iconColor="text-cyan-500"
+			/>
+		</div>
+	),
 };
 
 export const AllMetrics: Story = {

@@ -19,7 +19,7 @@ import {
 } from "react";
 
 import { prettyPrintEmbeddedJson } from "@/components/json-aware-text";
-import { cn, formatLogTime } from "@/lib/utils";
+import { cn, formatDuration, formatLogTime } from "@/lib/utils";
 
 import { attributionLabel } from "@meetploy/shared";
 
@@ -88,12 +88,15 @@ export interface LogsViewerProps {
 	parseAnsi?: boolean;
 	/** Summary fields to display before the message */
 	summaryFields?: SummaryField[];
-	/** Whether to show wall time after the message (for HTTP logs) */
-	showWallTime?: boolean;
+	/** Whether to show wall and CPU time after the message (for HTTP logs) */
+	showTimings?: boolean;
 	/** Optional title for the header */
 	title?: string;
 	/** Whether to show the header */
 	showHeader?: boolean;
+	/** Controlled request cause filter; "all" shows every request */
+	attributionFilter?: string;
+	onAttributionFilterChange?: (value: string) => void;
 }
 
 // ============================================================================
@@ -343,6 +346,14 @@ function getHttpData(
 	return message.http;
 }
 
+/** Formats a request timing in milliseconds, e.g. "<1ms", "42ms", "1.3s". */
+function formatTiming(ms: number): string {
+	if (ms > 0 && ms < 1) {
+		return "<1ms";
+	}
+	return formatDuration(Math.round(ms));
+}
+
 /** Summary field for HTTP status code */
 export const httpStatusField: SummaryField = {
 	key: "http-status",
@@ -492,9 +503,11 @@ export function LogsViewer({
 	className = "h-[400px]",
 	parseAnsi = false,
 	summaryFields = [],
-	showWallTime = false,
+	showTimings = false,
 	title,
 	showHeader = true,
+	attributionFilter: controlledAttributionFilter,
+	onAttributionFilterChange,
 }: LogsViewerProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 
@@ -580,7 +593,10 @@ export function LogsViewer({
 			const messageText = prettyPrintEmbeddedJson(formatMessage(log.message));
 			const httpData = getHttpData(log.message);
 			const isHttpLog = !!httpData;
-			const wallTime = httpData?.wallTime;
+			const wallTime = httpData?.wallTime ?? null;
+			const cpuTime = httpData?.cpuTime ?? null;
+			// Rows logged before the runtime reported timings carry 0 for both.
+			const hasTimings = (wallTime ?? 0) > 0 || (cpuTime ?? 0) > 0;
 
 			return (
 				<div
@@ -672,10 +688,25 @@ export function LogsViewer({
 							</details>
 						)}
 					</div>
-					{/* Wall Time (optional, typically for HTTP logs) */}
-					{showWallTime && wallTime !== null && wallTime !== undefined && (
-						<span className="text-purple-600 dark:text-purple-400 shrink-0 ml-auto tabular-nums">
-							{wallTime.toFixed(2)}ms
+					{/* Wall and CPU time (optional, typically for HTTP logs) */}
+					{showTimings && hasTimings && (
+						<span className="flex shrink-0 gap-3 ml-auto tabular-nums">
+							{wallTime !== null && (
+								<span
+									title="Wall time: how long the request took, including waiting on I/O"
+									className="w-16 text-right text-purple-600 dark:text-purple-400"
+								>
+									{formatTiming(wallTime)}
+								</span>
+							)}
+							{cpuTime !== null && (
+								<span
+									title="CPU time: time spent running your code"
+									className="w-20 text-right text-gray-500 dark:text-gray-400"
+								>
+									CPU {formatTiming(cpuTime)}
+								</span>
+							)}
 						</span>
 					)}
 				</div>
@@ -686,18 +717,25 @@ export function LogsViewer({
 			summaryFields,
 			renderSummaryField,
 			parseAnsi,
-			showWallTime,
+			showTimings,
 		],
 	);
 
-	const [attributionFilter, setAttributionFilter] = useState("all");
+	const [localAttributionFilter, setLocalAttributionFilter] = useState("all");
+	const attributionFilter =
+		controlledAttributionFilter ?? localAttributionFilter;
+	const setAttributionFilter =
+		onAttributionFilterChange ?? setLocalAttributionFilter;
 	const filteredLogs = useMemo(
 		() =>
 			attributionFilter === "all"
 				? logs
 				: logs.filter((log) => {
 						const data = getHttpData(log.message);
-						return data?.attribution
+						if (!data) {
+							return false;
+						}
+						return data.attribution
 							? attributionLabel(data.attribution) === attributionFilter
 							: attributionFilter === "Cause unknown";
 					}),

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type * as shared from "@meetploy/shared";
+
 vi.mock("@meetploy/cache", () => ({
 	getSWRCache: vi.fn(
 		async (_key: string, factory: () => Promise<unknown>) => await factory(),
@@ -28,7 +30,11 @@ vi.mock("@meetploy/logger", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock("@meetploy/shared", async () => ({
+vi.mock("@meetploy/shared", async (importOriginal) => ({
+	resolveWorkerCpuLimitMs: (await importOriginal<typeof shared>())
+		.resolveWorkerCpuLimitMs,
+	resolveWorkerJobCpuLimitsMs: (await importOriginal<typeof shared>())
+		.resolveWorkerJobCpuLimitsMs,
 	constructPloyUrls: () => ({
 		url: "https://app.example.com",
 		shaUrl: "https://sha.example.com",
@@ -260,6 +266,7 @@ describe("resolveRuntimeDeployment", () => {
 			projectId: "preview-project",
 			deploymentId: "preview-deployment",
 			organizationId: "org",
+			cpuLimitMs: 1_000,
 		});
 		expect(deploymentFindFirst.mock.calls[0]?.[0]).toMatchObject({
 			where: {
@@ -267,6 +274,52 @@ describe("resolveRuntimeDeployment", () => {
 				projectId: { eq: "preview-project" },
 				status: { eq: "success" },
 			},
+		});
+	});
+
+	it("limits CPU time by the organization's plan", async () => {
+		const deploymentFindFirst = vi
+			.fn()
+			.mockResolvedValueOnce({
+				id: "deployment",
+				project: {
+					id: "project",
+					kind: "dynamic",
+					organizationId: "org",
+					deploymentUrl: "app.example.com",
+					status: "active",
+					ai: false,
+					logLevel: null,
+					organization: { status: "active" },
+				},
+			})
+			.mockResolvedValueOnce({ id: "deployment" });
+		const projectFindFirst = vi
+			.fn()
+			.mockResolvedValue({ id: "project", organization: { plan: "pro" } });
+		(
+			db as unknown as {
+				query: {
+					deployment: { findFirst: typeof deploymentFindFirst };
+					project: { findFirst: typeof projectFindFirst };
+				};
+			}
+		).query = {
+			deployment: { findFirst: deploymentFindFirst },
+			project: { findFirst: projectFindFirst },
+		};
+
+		const result = await resolveRuntimeDeployment("project", "deployment");
+
+		expect(result.cpuLimitMs).toBe(5_000);
+		expect(result.jobCpuLimitsMs).toEqual({
+			cron: 60_000,
+			queue: 30_000,
+			timer: 30_000,
+			workflow: 120_000,
+		});
+		expect(projectFindFirst.mock.calls[0]?.[0]).toMatchObject({
+			with: { organization: { columns: { plan: true } } },
 		});
 	});
 

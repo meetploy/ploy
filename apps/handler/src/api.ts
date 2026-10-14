@@ -1,4 +1,4 @@
-import { REQUEST_ID_HEADER } from "@meetploy/shared";
+import { REQUEST_ID_HEADER, type WorkerJobCpuLimitsMs } from "@meetploy/shared";
 
 export interface DatabaseBinding {
 	bindingName: string;
@@ -77,6 +77,12 @@ export interface ResolvedDeployment {
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 	maxLogLineChars?: number;
+	// CPU time one request may spend in the deployment's JavaScript. Enforced by
+	// Ploy's workerd build; upstream workerd ignores it.
+	cpuLimitMs?: number;
+	// CPU time per background invocation. Absent from older resolvers, in which
+	// case jobs fall back to the request limit; an absent kind has no limit.
+	jobCpuLimitsMs?: WorkerJobCpuLimitsMs;
 }
 
 // Timeout for internal deployment resolution calls (ms)

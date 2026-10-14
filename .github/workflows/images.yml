@@ -8,6 +8,8 @@ on:
       - main
       - hotfix
 
+# A running build/deploy is never cancelled. A newer push only replaces the
+# run still waiting in the queue, so the latest commit ships next.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false

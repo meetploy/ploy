@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { serve } from "@hono/node-server";
@@ -27,6 +28,7 @@ import {
 	validateBatch,
 	validateExec,
 	validateStatement,
+	isLocalDevelopment,
 } from "@meetploy/shared";
 
 import {
@@ -256,7 +258,9 @@ const placementCache = new Map<string, LibsqlPlacement>();
 const dbCache = new Map<string, Database.Database>();
 
 function getStorageDir(): string {
-	const dir = process.env.DB_STORAGE_DIR;
+	const dir =
+		process.env.DB_STORAGE_DIR ||
+		(isLocalDevelopment() ? join(tmpdir(), "ploy-db-storage") : undefined);
 	if (!dir) {
 		throw new Error("DB_STORAGE_DIR environment variable is required");
 	}

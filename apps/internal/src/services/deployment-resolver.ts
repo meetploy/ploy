@@ -16,7 +16,10 @@ import {
 	getUiUrl,
 	MemorySWRCache,
 	REDIRECT_STATUS_CODE,
+	resolveWorkerCpuLimitMs,
+	resolveWorkerJobCpuLimitsMs,
 	substituteEnvVars,
+	type WorkerJobCpuLimitsMs,
 } from "@meetploy/shared";
 
 interface DatabaseBinding {
@@ -96,6 +99,12 @@ interface ResolvedResult {
 	sandboxBindings?: SandboxBinding[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
+	// CPU time one request may spend in the deployment's JavaScript, from the
+	// organization's plan. Absent means no limit.
+	cpuLimitMs?: number;
+	// CPU time per background invocation (cron run, queue message, timer fire,
+	// workflow execution), from the organization's plan.
+	jobCpuLimitsMs?: WorkerJobCpuLimitsMs;
 }
 
 interface ResolvedTarget {
@@ -262,6 +271,7 @@ async function getProjectWithBindings(projectId: string) {
 		where: { id: { eq: projectId } },
 		columns: { id: true },
 		with: {
+			organization: { columns: { plan: true } },
 			environmentVariables: { columns: { key: true, value: true } },
 			databaseBindings: {
 				columns: { bindingName: true, databaseId: true },
@@ -492,6 +502,14 @@ async function resolveProjectBindings(
 		authBinding: authBinding ?? undefined,
 		ai: project.ai ?? undefined,
 		logLevel: project.logLevel ?? undefined,
+		cpuLimitMs: resolveWorkerCpuLimitMs(
+			projectWithBindings?.organization?.plan,
+			process.env,
+		),
+		jobCpuLimitsMs: resolveWorkerJobCpuLimitsMs(
+			projectWithBindings?.organization?.plan,
+			process.env,
+		),
 	};
 }
 

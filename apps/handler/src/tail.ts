@@ -116,6 +116,28 @@ function extractInternalLogMetadata(message: unknown[]): {
 	};
 }
 
+/**
+ * The runtime stops a deployment that spends its CPU limit without logging
+ * anything, so the deployment's logs say why its request failed.
+ */
+export function cpuLimitExceededLog(event: TraceEvent): {
+	level: string;
+	message: string[];
+	timestamp: number;
+} {
+	const used =
+		typeof event.cpuTime === "number" && event.cpuTime > 0
+			? ` after ${Math.round(event.cpuTime)} ms of CPU time`
+			: "";
+	return {
+		level: "error",
+		message: [
+			`Worker exceeded its CPU time limit and was stopped${used}. Move heavy work out of the request, or split it into smaller pieces.`,
+		],
+		timestamp: event.eventTimestamp ?? Date.now(),
+	};
+}
+
 export default {
 	async tail(events: TraceEvent[], env: Env) {
 		for (const event of events) {
@@ -208,6 +230,9 @@ export default {
 						: [exception.name, exception.message],
 					timestamp: exception.timestamp,
 				})) ?? []),
+				...(isUserWorkerEvent && event.outcome === "exceededCpu"
+					? [cpuLimitExceededLog(event)]
+					: []),
 			];
 
 			// Most requests log nothing, and the ingest would only resolve the host

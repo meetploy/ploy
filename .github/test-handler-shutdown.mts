@@ -98,10 +98,10 @@ async function handler(name: string, env: string[] = []) {
 		"-c",
 		'read child < /proc/1/task/1/children; readlink "/proc/$child/exe"',
 	);
-	assert.match(
+	assert.equal(
 		executable,
-		/\/workerd\/bin\/workerd$/,
-		"tini must supervise the native runtime directly",
+		"/usr/local/bin/workerd",
+		"tini must supervise Ploy's workerd build directly",
 	);
 	return url;
 }

@@ -235,7 +235,9 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Always open pull requests as normal ready-for-review PRs, not draft PRs, unless the user explicitly asks for a draft
 - Screenshots in a PR description are for changes to the dashboard UI (`apps/ui`) and the admin UI (`ee/`). For a change to an existing screen, show a before/after pair; for anything with light and dark styling, include both themes. NEVER screenshot `apps/docs`, and do not screenshot content-only changes elsewhere (marketing copy, changelog entries, MDX prose) — prose always renders fine, so the screenshot proves nothing
 - When checking out an existing PR or remote branch, always set its upstream (`gh pr checkout <n>`, or `git checkout -B <branch> FETCH_HEAD && git branch --set-upstream-to=origin/<branch>`) so plain `git pull` and `git push` work afterwards
+- **Create git worktrees under `/tmp`, never inside the repository.** Use `git worktree add /tmp/ploy-<topic> -b <branch> origin/main` — not `.worktrees/` or any other directory in the checkout. A worktree inside the repo gets crawled by editors, file watchers, search indexes, linters, and Turbo/pnpm, multiplies the size of the project directory with its own `node_modules` and build output, and is easy to forget. A worktree needs its own `pnpm install` before you build or test in it
 - When syncing a feature branch with main, default to a merge commit; only rebase when it is required or clearly the better choice, and say why
+- When pulling remote changes into a branch that has local commits (especially `main` before a direct push), use `git pull --rebase`, never a plain `git pull`. `main` must not contain merge commits
 - Do not --amend commits after pushing to remote
 - **Never force push on main/master**: Force pushing is only allowed on feature branches, never on the default branch
 - **Lock file conflicts**: When resolving conflicts involving `pnpm-lock.yaml`, just run `pnpm install` to automatically resolve them
@@ -310,7 +312,7 @@ When a task is done, remove everything you created to do it. Leave the machine a
 - Stop dev servers, builders, watchers, and other background processes you started.
 - Remove Docker containers, volumes, and networks you created (e.g. a throwaway Postgres or Redis on another port). Never touch the shared `docker compose` stack or containers you didn't start.
 - Delete temporary directories and files, such as scratch repos, recordings, and helper scripts in `/tmp` or `.context/`.
-- Remove git worktrees you created, along with their local branches once merged. Delete remote branches you pushed for the task, including `assets/*` screenshot branches, once their PR has merged.
+- Remove git worktrees you created (`git worktree remove /tmp/ploy-<topic>`), along with their local branches once merged. Delete remote branches you pushed for the task, including `assets/*` screenshot branches, once their PR has merged.
 - Remove test resources you created in production or staging (test projects, repositories, organizations), unless the user asked to keep them.
 - In your final summary, list anything you deliberately left in place and why.
 
