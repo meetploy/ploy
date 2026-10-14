@@ -13,6 +13,7 @@ import {
 	isWorkerJavaScriptModulePath,
 	MODULE_PACK_OBJECT_NAME,
 	type ModulePackModule,
+	getS3Config,
 } from "@meetploy/shared";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
@@ -63,10 +64,12 @@ async function getDirectorySize(dirPath: string): Promise<number> {
 }
 
 export function getS3Client(): S3Client {
-	const endpoint = process.env.S3_ENDPOINT;
-	const region = process.env.S3_REGION || "us-east-1";
-	const accessKeyId = process.env.S3_ACCESS_KEY_ID;
-	const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY;
+	const {
+		endpoint,
+		region = "us-east-1",
+		accessKeyId,
+		secretAccessKey,
+	} = getS3Config();
 
 	if (!accessKeyId || !secretAccessKey) {
 		throw new Error("S3 credentials not configured");
@@ -427,8 +430,8 @@ export async function uploadToS3(
 	},
 ): Promise<UploadResult> {
 	try {
-		const bucket = process.env.S3_BUCKET;
-		const cdnUrl = process.env.CDN_URL || process.env.S3_ENDPOINT;
+		const { bucket, endpoint } = getS3Config();
+		const cdnUrl = process.env.CDN_URL || endpoint;
 
 		if (!bucket) {
 			throw new Error("S3_BUCKET environment variable not set");
