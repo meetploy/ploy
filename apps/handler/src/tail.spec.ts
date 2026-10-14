@@ -291,6 +291,42 @@ describe("handler tail request log deduplication", () => {
 		expect(body.event.event).toEqual(requestEvent("main").event);
 	});
 
+	it("forwards body sizes and the response content type to the request log", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+		const event = requestEvent("main");
+
+		await tailHandler.tail(
+			[
+				{
+					...event,
+					event: {
+						request: { ...event.event?.request, bodySize: 512 } as NonNullable<
+							NonNullable<TraceEvent["event"]>["request"]
+						>,
+						response: {
+							status: 200,
+							bodySize: 18_432,
+							contentType: "text/html; charset=utf-8",
+						},
+					},
+				},
+			],
+			{ internal: { fetch: fetchMock } },
+		);
+
+		const requestCall = fetchMock.mock.calls.find(
+			(call) => call[0] === "http://internal/requests/ingest",
+		);
+		const body = JSON.parse(String((requestCall?.[1] as RequestInit).body)) as {
+			requestSize?: number;
+			responseSize?: number;
+			responseContentType?: string;
+		};
+		expect(body.requestSize).toBe(512);
+		expect(body.responseSize).toBe(18_432);
+		expect(body.responseContentType).toBe("text/html; charset=utf-8");
+	});
+
 	it("ingests the request log when scriptName is missing", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
