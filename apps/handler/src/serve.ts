@@ -3401,6 +3401,9 @@ export default {
 				try {
 					const headers = new Headers(event.headers);
 					headers.set("X-Ploy-Attempt-Id", attemptId);
+					// Lets the tail join the user worker's CPU time onto this request.
+					// eslint-disable-next-line no-console
+					console.info({ __ployUserWorkerAttempt: attemptId });
 					return await defaultEntrypoint.fetch(new Request(event, { headers }));
 				} catch (error) {
 					if (isServiceUnavailableError(error)) {

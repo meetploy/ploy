@@ -150,6 +150,7 @@ const logWorker :Workerd.Worker = (
   bindings = [
     (name = "diagnostics", service = "diagnostics"),
     (name = "PLOY_DIAGNOSTICS_ENABLED", fromEnvironment = "PLOY_DIAGNOSTICS_ENABLED"),
+    (name = "HANDLER_POD", fromEnvironment = "HOSTNAME"),
     (name = "internal", service = "internal")
   ]
 );

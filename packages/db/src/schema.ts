@@ -1441,6 +1441,8 @@ export const requestLog = snakeCase.table(
 		isBrowser: boolean().notNull().default(false),
 		traceId: text(),
 		requestId: text(),
+		// Handler pod that served the request, for per-pod load analysis.
+		handlerPod: text(),
 	},
 	(table) => [
 		index("request_log_deployment_id_timestamp_idx").on(

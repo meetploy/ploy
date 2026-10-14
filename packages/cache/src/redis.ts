@@ -234,6 +234,7 @@ export interface QueuedRequestLogEntry {
 	visitorHash?: string;
 	traceId?: string;
 	requestId?: string;
+	handlerPod?: string;
 }
 
 export interface StreamRequestLogEntry extends QueuedRequestLogEntry {
