@@ -8,12 +8,11 @@ on:
       - main
       - hotfix
 
-# queue: max keeps every pending run instead of replacing the older pending one,
-# so a burst of merges deploys each commit in order rather than cancelling them.
+# A running build/deploy is never cancelled. A newer push only replaces the
+# run still waiting in the queue, so the latest commit ships next.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
-  queue: max
 
 jobs:
   setup:
