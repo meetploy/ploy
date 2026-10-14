@@ -794,7 +794,7 @@ export function validatePloyConfig(
 			`'env' in ${configFile} is no longer supported. ` +
 				`Environment variables no longer need to be declared: every variable set in your project settings ` +
 				`is available as \`env.vars.*\`, and a local \`.env\` file is used during development. ` +
-				`Remove this field. See https://docs.meetploy.com/features/env-vars.`,
+				`Remove this field. See https://docs.meetploy.com/platform/env-vars.`,
 		);
 	}
 
@@ -838,7 +838,7 @@ export function validatePloyConfig(
 		throw new Error(
 			`'monorepo' in ${configFile} is no longer supported. ` +
 				`Ploy auto-detects monorepos from the presence of multiple ploy.yaml files. ` +
-				`Remove this field. See https://docs.meetploy.com/configuration#monorepos.`,
+				`Remove this field. See https://docs.meetploy.com/platform/configuration#monorepos.`,
 		);
 	}
 

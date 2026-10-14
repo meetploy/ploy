@@ -213,7 +213,7 @@ binding names.
 ## Documentation
 
 - [CLI Reference](https://docs.meetploy.com/cli)
-- [Workers](https://docs.meetploy.com/features/workers)
+- [Workers](https://docs.meetploy.com/workers)
 - [Ploy Start Framework](https://docs.meetploy.com/start)
 - [Next.js Integration](https://docs.meetploy.com/nextjs)
 - [Full Docs](https://docs.meetploy.com)

@@ -40,4 +40,4 @@ Self-hosted instances can change every limit with environment variables.
 
 ---
 
-**[CPU limits docs →](https://docs.meetploy.com/features/workers#cpu-limits)** | **[Self-hosting limits →](https://docs.meetploy.com/self-host#worker-cpu-limits)**
+**[CPU limits docs →](https://docs.meetploy.com/workers#cpu-limits)** | **[Self-hosting limits →](https://docs.meetploy.com/self-host#worker-cpu-limits)**
