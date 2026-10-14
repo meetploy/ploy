@@ -1198,6 +1198,32 @@ export function cpuLimitExceededResponse(
 	);
 }
 
+const INVOCATION_LABELS: Record<WorkerInvocationKind, string> = {
+	request: "Request",
+	cron: "Cron run",
+	queue: "Queue message",
+	timer: "Timer",
+	workflow: "Workflow execution",
+};
+
+/**
+ * The runtime log line for a deployment the runtime stopped at its CPU limit,
+ * naming the limit it ran into. The runtime itself logs nothing, so without it
+ * the deployment's logs would not say why the invocation failed.
+ */
+export function cpuLimitExceededLogMessage(
+	error: Error,
+	kind: WorkerInvocationKind,
+	limitsMs: { invocation?: number; startup?: number },
+): string {
+	if (/during startup/.test(error.message)) {
+		const limit = limitsMs.startup ? ` of ${limitsMs.startup} ms` : "";
+		return `Worker used more than its startup CPU time limit${limit} running top-level code and was stopped. Defer heavy initialization until a request needs it.`;
+	}
+	const limit = limitsMs.invocation ? ` of ${limitsMs.invocation} ms` : "";
+	return `${INVOCATION_LABELS[kind]} used more than its CPU time limit${limit} and was stopped.`;
+}
+
 function createServiceUnavailableError(
 	serviceName: string,
 	error?: unknown,
@@ -3381,6 +3407,20 @@ export default {
 						return createServiceUnavailableResponse(error, event);
 					}
 					if (isCpuLimitExceededError(error)) {
+						const kind = invocationKind(event);
+						const startupLimits = workerStartupLimits(
+							env.WORKER_STARTUP_CPU_LIMIT_MS,
+						);
+						// eslint-disable-next-line no-console
+						console.error(
+							cpuLimitExceededLogMessage(error, kind, {
+								invocation: invocationCpuLimitMs(deployment, kind),
+								startup:
+									"limits" in startupLimits
+										? startupLimits.limits.startupCpuMs
+										: undefined,
+							}),
+						);
 						Object.assign(observation, CPU_LIMIT_EXCEEDED_ATTRIBUTION);
 						emit("application_exception", "resource_limit");
 						return cpuLimitExceededResponse(
