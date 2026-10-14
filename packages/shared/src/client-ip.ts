@@ -32,6 +32,34 @@ const IPV4 =
 const IPV6 =
 	/^[0-9a-f:]+(?:%[0-9a-z]+)?$|^[0-9a-f:]+:(?:\d{1,3}\.){3}\d{1,3}$/i;
 
+/** Structural IPv6 check: hex groups of ≤ 4 digits, at most one `::`. */
+function isIpv6Shape(address: string): boolean {
+	const [body] = address.split("%", 1);
+	const text = body ?? "";
+	if (!/[0-9a-f]/i.test(text) || /:::/.test(text)) {
+		return false;
+	}
+	const halves = text.split("::");
+	if (halves.length > 2) {
+		return false;
+	}
+	const groups = halves
+		.flatMap((half) => (half === "" ? [] : half.split(":")))
+		.filter((group) => group !== "");
+	const embeddedIpv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(groups.at(-1) ?? "");
+	const groupCount = groups.length + (embeddedIpv4 ? 1 : 0);
+	const valid = groups.every(
+		(group, index) =>
+			/^[0-9a-f]{1,4}$/i.test(group) ||
+			(embeddedIpv4 && index === groups.length - 1),
+	);
+	return (
+		valid &&
+		(halves.length === 2 ? groupCount < 8 : groupCount === 8) &&
+		(halves.length === 2 || !text.startsWith(":"))
+	);
+}
+
 /**
  * A single IPv4 or IPv6 address, or null. Lists, ports and anything else are
  * rejected so a malformed header never becomes a rate-limit key or log value.
@@ -49,7 +77,8 @@ export function normalizeClientIp(
 	if (
 		candidate.includes(":") &&
 		candidate.length <= 45 &&
-		IPV6.test(candidate)
+		IPV6.test(candidate) &&
+		isIpv6Shape(candidate)
 	) {
 		return candidate.toLowerCase();
 	}

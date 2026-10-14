@@ -250,7 +250,13 @@ async function removeStale(
 	const { gcp, config, now, result } = context;
 
 	for (const mapEntry of mapEntries) {
-		if (!mapEntry.hostname || desired.has(mapEntry.hostname)) {
+		// Entries someone created by hand or with Terraform are not ours to
+		// remove, even when their hostname is unknown.
+		if (
+			!mapEntry.managed ||
+			!mapEntry.hostname ||
+			desired.has(mapEntry.hostname)
+		) {
 			continue;
 		}
 

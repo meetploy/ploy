@@ -130,6 +130,7 @@ class FakeGcp implements EdgeTlsGcp {
 		this.writes.push(`create-entry:${id}`);
 		this.entries.set(id, {
 			id,
+			managed: true,
 			hostname: "hostname" in target ? target.hostname : null,
 			certificateIds: [certificateId],
 		});
@@ -231,6 +232,26 @@ describe.skipIf(!hasOpenssl())("runEdgeCertificateSync", () => {
 		expect(result.failed).toBe(1);
 		expect(gcp.writes).toEqual([]);
 		expect((await row(CUSTOMER))?.lastError).toMatch(/Certificate covers/);
+	});
+
+	it("leaves map entries it did not create alone", async () => {
+		gcp.entries.set("manual", {
+			id: "manual",
+			managed: false,
+			hostname: "manual.example",
+			certificateIds: ["manual-cert"],
+		});
+		gcp.certificates.set("manual-cert", "pem");
+
+		await runEdgeCertificateSync(config, gcp);
+		await runEdgeCertificateSync(
+			config,
+			gcp,
+			new Date(Date.now() + config.removalGraceMs + 1000),
+		);
+
+		expect(gcp.entries.has("manual")).toBe(true);
+		expect(gcp.writes).not.toContain("delete-entry:manual");
 	});
 
 	it("removes a hostname's certificate after the grace period", async () => {

@@ -13,6 +13,8 @@ export interface ManagedCertificate {
 
 export interface MapEntry {
 	id: string;
+	/** Created by the sync (labelled managed-by=ploy-edge-tls). */
+	managed: boolean;
 	/** Null for the PRIMARY entry. */
 	hostname: string | null;
 	/** Short IDs of the referenced certificates. */
@@ -227,7 +229,7 @@ export function createEdgeTlsGcp(options: {
 			await mutate({
 				url: `${CERTIFICATE_MANAGER}/${location}/certificates/${id}`,
 				method: "PATCH",
-				params: { updateMask: "self_managed" },
+				params: { updateMask: "selfManaged" },
 				data: { selfManaged: { pemCertificate, pemPrivateKey } },
 			});
 		},
@@ -240,13 +242,19 @@ export function createEdgeTlsGcp(options: {
 
 		async listMapEntries() {
 			return await paginate<
-				{ name: string; hostname?: string; certificates?: string[] },
+				{
+					name: string;
+					hostname?: string;
+					certificates?: string[];
+					labels?: Record<string, string>;
+				},
 				MapEntry
 			>(
 				`${CERTIFICATE_MANAGER}/${mapName}/certificateMapEntries`,
 				"certificateMapEntries",
 				(item) => ({
 					id: lastSegment(item.name),
+					managed: item.labels?.[MANAGED_BY_LABEL] === MANAGED_BY_VALUE,
 					hostname: item.hostname?.toLowerCase() ?? null,
 					certificateIds: (item.certificates ?? []).map(lastSegment),
 				}),

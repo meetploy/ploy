@@ -9,6 +9,11 @@ describe("normalizeClientIp", () => {
 		expect(normalizeClientIp(" 203.0.113.7 ")).toBe("203.0.113.7");
 		expect(normalizeClientIp("2001:DB8::1")).toBe("2001:db8::1");
 		expect(normalizeClientIp("::ffff:192.0.2.1")).toBe("::ffff:192.0.2.1");
+		expect(normalizeClientIp("::1")).toBe("::1");
+		expect(normalizeClientIp("fe80::1%eth0")).toBe("fe80::1%eth0");
+		expect(normalizeClientIp("2001:db8:0:0:0:0:0:1")).toBe(
+			"2001:db8:0:0:0:0:0:1",
+		);
 	});
 
 	it("rejects lists, ports and garbage", () => {
@@ -17,6 +22,11 @@ describe("normalizeClientIp", () => {
 			"203.0.113.7:443",
 			"256.1.1.1",
 			"unknown",
+			":",
+			"::::",
+			"1:2:3:4:5:6:7:8:9",
+			"12345::1",
+			"1::2::3",
 			"",
 			undefined,
 		]) {
