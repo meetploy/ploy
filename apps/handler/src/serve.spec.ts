@@ -22,6 +22,7 @@ import {
 	generateWrapperCode,
 	resolvePublicProtocol,
 	shouldUseLegacyAssetFallback,
+	workerStartupLimits,
 	type WrapperConfig,
 } from "./serve.js";
 
@@ -275,6 +276,30 @@ describe("entrypointOptions", () => {
 
 	it.each([undefined, 0, -1, 1.5])("sets no limit for %j", (cpuLimitMs) => {
 		expect(entrypointOptions(cpuLimitMs)).toBeUndefined();
+	});
+});
+
+describe("workerStartupLimits", () => {
+	it("limits startup to 5 s by default", () => {
+		expect(workerStartupLimits(undefined)).toEqual({
+			limits: { startupCpuMs: 5_000 },
+		});
+	});
+
+	it("takes an override", () => {
+		expect(workerStartupLimits(" 2000 ")).toEqual({
+			limits: { startupCpuMs: 2_000 },
+		});
+	});
+
+	it("turns the limit off with 0", () => {
+		expect(workerStartupLimits("0")).toEqual({});
+	});
+
+	it.each(["-1", "1.5", "abc"])("ignores an invalid override %j", (raw) => {
+		expect(workerStartupLimits(raw)).toEqual({
+			limits: { startupCpuMs: 5_000 },
+		});
 	});
 });
 
