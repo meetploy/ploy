@@ -13,7 +13,7 @@ For longer SEO/marketing content — guides, comparisons, engineering deep-dives
 
 Before writing, make sure you understand the feature concretely. If the user only gave a feature name, find the facts — don't guess:
 
-- Read the relevant docs page under `apps/docs/content/` (e.g. `features/<feature>.mdx`, `cli/`, `start/`).
+- Read the relevant docs page under `apps/docs/content/` (e.g. `workers/`, `databases/`, `platform/`, `cli/`, `start/`).
 - Inspect the shipping commit/PR if one is referenced: `git show <sha> --stat`, then read the changed UI/API/handler files for the exact user-facing behavior.
 - Confirm plan gating (free vs Pro vs Enterprise vs self-host), exact `ploy.yaml` keys, field names, error codes, and any limits. The changelog must be accurate — never invent prices, limits, or capabilities.
 

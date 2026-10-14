@@ -8,7 +8,7 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
+import { handlerInternalFetch } from "./handler-affinity.js";
 
 const MAX_ERROR_CAUSE_DEPTH = 5;
 
@@ -98,18 +98,22 @@ export async function triggerCronBinding(
 		// the worker handler from leaving an unread request stream open after
 		// it returns its response (workerd: "Can't read from request stream
 		// after response has been sent.").
-		const response = await fetch(`${HANDLER_URL}/_ploy/cron/trigger`, {
-			method: "POST",
-			headers: {
-				"X-Ploy-Cron-Trigger": "true",
-				"X-Ploy-Cron-Name": binding.bindingName,
-				"X-Ploy-Cron-Expression": binding.cronExpression,
-				"X-Ploy-Cron-Execution-Id": execution.id,
-				"X-Ploy-Cron-Scheduled-Time": String(scheduledTime.getTime()),
-				"X-Ploy-Host": deploymentHost,
-				"X-Trace-Id": execution.id,
+		const response = await handlerInternalFetch(
+			deploymentHost,
+			"/_ploy/cron/trigger",
+			{
+				method: "POST",
+				headers: {
+					"X-Ploy-Cron-Trigger": "true",
+					"X-Ploy-Cron-Name": binding.bindingName,
+					"X-Ploy-Cron-Expression": binding.cronExpression,
+					"X-Ploy-Cron-Execution-Id": execution.id,
+					"X-Ploy-Cron-Scheduled-Time": String(scheduledTime.getTime()),
+					"X-Ploy-Host": deploymentHost,
+					"X-Trace-Id": execution.id,
+				},
 			},
-		});
+		);
 
 		const durationMs = Date.now() - startedAt;
 
@@ -167,7 +171,6 @@ export async function triggerCronBinding(
 
 		logger.warn("Cron execution error", {
 			bindingName: binding.bindingName,
-			handlerUrl: HANDLER_URL,
 			deploymentHost,
 			err: err instanceof Error ? err : new Error(String(err)),
 			error: errorMessage,

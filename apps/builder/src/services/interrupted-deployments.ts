@@ -12,6 +12,7 @@ import {
 	inArray,
 	like,
 	ne,
+	notLike,
 	renewLock,
 	tables,
 } from "@meetploy/db";
@@ -19,22 +20,43 @@ import { logger } from "@meetploy/logger";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 import { IN_PROGRESS_STATUSES } from "./deployment-queue.js";
-import { releaseDeploymentLocks, runningDeployments } from "./lock-manager.js";
+import {
+	getShutdownCause,
+	releaseDeploymentLocks,
+	runningDeployments,
+} from "./lock-manager.js";
 import { reportDeploymentFailure } from "./timeout-manager.js";
 
+/** The builder was told to stop (rollout, scale-down): never the project's fault. */
 export const BUILDER_RESTART_REASON =
 	"The builder restarted while this deployment was in progress.";
 
-export const BUILDER_SHUTDOWN_MESSAGE = `${BUILDER_RESTART_REASON} Redeploy to try again.`;
+/** The builder crashed: possibly provoked by the deployment itself. */
+export const BUILDER_CRASH_REASON =
+	"The builder crashed while this deployment was in progress.";
+
+export function builderInterruptionReason(): string {
+	return getShutdownCause() === "crash"
+		? BUILDER_CRASH_REASON
+		: BUILDER_RESTART_REASON;
+}
+
+/** Failure message for an interrupted attempt that was not redeployed. */
+export function builderShutdownMessage(): string {
+	return `${builderInterruptionReason()} Redeploy to try again.`;
+}
 
 /** Appended to the failure when a replacement deployment was queued. */
 export const AUTO_REDEPLOY_NOTICE =
 	"A new deployment was started automatically.";
 
 /**
- * Interrupted attempts of one commit on one branch that are redeployed
- * automatically; later interruptions fail normally so a deployment that keeps
- * crashing the platform can't loop.
+ * Attempts of one commit on one branch cut short by a builder crash or a lost
+ * build sandbox that are redeployed automatically; later such interruptions
+ * fail normally so a deployment that keeps crashing the platform can't loop.
+ * Attempts interrupted by a builder restart (a rollout) don't count: the
+ * deployment can't cause those, and several rollouts in a row would otherwise
+ * use up its redeploys.
  */
 const MAX_AUTO_REDEPLOYS = 2;
 
@@ -85,6 +107,7 @@ export async function redeployInterrupted(
 				sameBranch,
 				eq(tables.deployment.commitSha, deployment.commitSha),
 				like(tables.deployment.errorMessage, `%${AUTO_REDEPLOY_NOTICE}`),
+				notLike(tables.deployment.errorMessage, `${BUILDER_RESTART_REASON}%`),
 			),
 		);
 	if ((previous?.n ?? 0) >= MAX_AUTO_REDEPLOYS) {
@@ -148,6 +171,8 @@ const GITHUB_REPORT_TIMEOUT_MS = 15_000;
  */
 export async function failInterruptedDeployments(): Promise<number> {
 	let failed = 0;
+	const reason = builderInterruptionReason();
+	const shutdownMessage = builderShutdownMessage();
 	for (const deployment of [...runningDeployments.values()]) {
 		// The job may still unwind later; once removed it no longer owns the
 		// deployment and leaves its status alone.
@@ -161,7 +186,7 @@ export async function failInterruptedDeployments(): Promise<number> {
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.FAILURE,
-					errorMessage: BUILDER_SHUTDOWN_MESSAGE,
+					errorMessage: shutdownMessage,
 					completedAt: new Date(),
 				})
 				.where(
@@ -176,9 +201,7 @@ export async function failInterruptedDeployments(): Promise<number> {
 			}
 			failed++;
 			const redeployed = await tryRedeployInterrupted(deployment.deploymentId);
-			const message = redeployed
-				? redeployedMessage(BUILDER_RESTART_REASON)
-				: BUILDER_SHUTDOWN_MESSAGE;
+			const message = redeployed ? redeployedMessage(reason) : shutdownMessage;
 			if (redeployed) {
 				await db
 					.update(tables.deployment)

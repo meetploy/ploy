@@ -3,12 +3,11 @@ import { eq, sql } from "drizzle-orm";
 import { db, MessageStatus, tables } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
-import { startPollingLoop } from "@meetploy/tools";
+import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 
-const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
 const QUEUE_POLL_INTERVAL = Number(process.env.QUEUE_POLL_INTERVAL) || 1000;
 const QUEUE_POLL_BATCH_SIZE = Math.max(
 	1,
@@ -123,21 +122,25 @@ async function processQueueMessage(
 
 	try {
 		// Call the handler to deliver the message
-		const response = await fetch(`${HANDLER_URL}/_ploy/queue/message`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				"X-Ploy-Queue-Message": message.id,
-				"X-Ploy-Queue-Name": message.queueName,
-				"X-Ploy-Host": message.deploymentHost,
-				...buildTrustedDeploymentHeaders(message),
+		const response = await handlerInternalFetch(
+			message.deploymentHost,
+			"/_ploy/queue/message",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Queue-Message": message.id,
+					"X-Ploy-Queue-Name": message.queueName,
+					"X-Ploy-Host": message.deploymentHost,
+					...buildTrustedDeploymentHeaders(message),
+				},
+				body: JSON.stringify({
+					payload: message.payload,
+					attempt: message.attempt,
+					timestamp: createdAt.toISOString(),
+				}),
 			},
-			body: JSON.stringify({
-				payload: message.payload,
-				attempt: message.attempt,
-				timestamp: createdAt.toISOString(),
-			}),
-		});
+		);
 
 		if (!response.ok) {
 			const errorText = await response.text();

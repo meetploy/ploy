@@ -58,10 +58,10 @@ import {
 	formatFailureDescription,
 } from "./github-status-reporter.js";
 import {
-	BUILDER_RESTART_REASON,
-	BUILDER_SHUTDOWN_MESSAGE,
 	redeployedMessage,
 	tryRedeployInterrupted,
+	builderInterruptionReason,
+	builderShutdownMessage,
 } from "./interrupted-deployments.js";
 import {
 	acquireLock,
@@ -2016,11 +2016,11 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		const errorMessage = redeployed
 			? redeployedMessage(
 					interrupted
-						? BUILDER_RESTART_REASON
+						? builderInterruptionReason()
 						: `The build environment was interrupted (${reason}).`,
 				)
 			: interrupted
-				? BUILDER_SHUTDOWN_MESSAGE
+				? builderShutdownMessage()
 				: reason;
 		const errorStack =
 			!interrupted && !redeployed && error instanceof Error

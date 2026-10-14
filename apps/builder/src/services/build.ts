@@ -619,7 +619,7 @@ export async function buildCheckout(
 1. Setting the base directory in project settings, or
 2. Adding a 'base' field in ploy.yaml (e.g., base: apps/my-app)
 
-For more information, see: https://docs.meetploy.com/configuration#monorepo`;
+For more information, see: https://docs.meetploy.com/platform/configuration#monorepo`;
 
 			logger.warn("Monorepo detected but no base directory configured", {
 				type: monorepoInfo.type,

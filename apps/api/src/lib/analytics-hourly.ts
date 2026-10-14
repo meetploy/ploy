@@ -25,13 +25,20 @@ export const analyticsSummarySchema = z.object({
 	uniqueVisitors: z.number(),
 	pageviews: z.number(),
 	errors: z.number(),
+	// Request plus response body bytes, as a decimal string (may exceed 2^53).
 	totalBandwidth: z.string(),
+	// Bytes received in request bodies.
+	totalRequestBytes: z.string(),
+	// Bytes sent in response bodies.
+	totalResponseBytes: z.string(),
 	// Mean wall time of requests that reported timings, in milliseconds.
 	avgResponseTime: z.number().nullable(),
 	// Mean CPU time of requests that reported timings, in milliseconds.
 	avgCpuTime: z.number().nullable(),
 	// CPU time spent across all requests, in milliseconds.
 	totalCpuTime: z.number(),
+	// Wall time spent across all requests, in milliseconds.
+	totalWallTime: z.number(),
 });
 
 export type AnalyticsSummary = z.infer<typeof analyticsSummarySchema>;
@@ -58,9 +65,12 @@ export const EMPTY_ANALYTICS_SUMMARY: AnalyticsSummary = {
 	pageviews: 0,
 	errors: 0,
 	totalBandwidth: "0",
+	totalRequestBytes: "0",
+	totalResponseBytes: "0",
 	avgResponseTime: null,
 	avgCpuTime: null,
 	totalCpuTime: 0,
+	totalWallTime: 0,
 };
 
 /**
@@ -73,7 +83,8 @@ export const EMPTY_ANALYTICS_SUMMARY: AnalyticsSummary = {
 export function summarizeAnalyticsHours(
 	hours: AnalyticsHour[],
 ): AnalyticsSummary {
-	let totalBandwidth = BigInt(0);
+	let totalRequestBytes = BigInt(0);
+	let totalResponseBytes = BigInt(0);
 	let timedRequests = 0;
 	let sumWallTime = 0;
 	let sumCpuTime = 0;
@@ -84,8 +95,8 @@ export function summarizeAnalyticsHours(
 		summary.uniqueVisitors += hour.uniqueVisitors;
 		summary.pageviews += hour.pageviews;
 		summary.errors += hour.errors;
-		totalBandwidth +=
-			BigInt(hour.totalRequestSize || 0) + BigInt(hour.totalResponseSize || 0);
+		totalRequestBytes += BigInt(hour.totalRequestSize || 0);
+		totalResponseBytes += BigInt(hour.totalResponseSize || 0);
 		timedRequests += hour.timedRequests;
 		sumWallTime += hour.sumWallTime;
 		sumCpuTime += hour.sumCpuTime;
@@ -93,10 +104,13 @@ export function summarizeAnalyticsHours(
 
 	return {
 		...summary,
-		totalBandwidth: totalBandwidth.toString(),
+		totalBandwidth: (totalRequestBytes + totalResponseBytes).toString(),
+		totalRequestBytes: totalRequestBytes.toString(),
+		totalResponseBytes: totalResponseBytes.toString(),
 		avgResponseTime: timedRequests > 0 ? sumWallTime / timedRequests : null,
 		avgCpuTime: timedRequests > 0 ? sumCpuTime / timedRequests : null,
 		totalCpuTime: sumCpuTime,
+		totalWallTime: sumWallTime,
 	};
 }
 

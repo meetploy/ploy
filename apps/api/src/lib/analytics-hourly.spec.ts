@@ -59,9 +59,12 @@ describe("summarizeAnalyticsHours", () => {
 			pageviews: 0,
 			errors: 1,
 			totalBandwidth: "150",
+			totalRequestBytes: "100",
+			totalResponseBytes: "50",
 			avgResponseTime: 100,
 			avgCpuTime: 10,
 			totalCpuTime: 50,
+			totalWallTime: 500,
 		});
 	});
 

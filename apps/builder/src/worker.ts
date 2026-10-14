@@ -11,6 +11,7 @@ import {
 	requestShutdown,
 	runningDeployments,
 	Semaphore,
+	type ShutdownCause,
 } from "./services/lock-manager.js";
 import { cleanupDeletedProjects } from "./services/project-cleanup.js";
 import { processPendingSourceMigrations } from "./services/source-migration-processor.js";
@@ -59,13 +60,13 @@ let aggregatedIntervalId: NodeJS.Timeout | null = null;
 let timeoutCheckIntervalId: NodeJS.Timeout | null = null;
 let deploymentSemaphore: Semaphore | null = null;
 
-async function cancelRunningBuilds(): Promise<void> {
+async function cancelRunningBuilds(cause: ShutdownCause): Promise<void> {
 	logger.info("Cancelling all running builds", {
 		count: runningDeployments.size,
 	});
 
 	isShuttingDown = true;
-	requestShutdown();
+	requestShutdown(cause);
 	killAllActiveProcesses();
 	// Each aborted job stops its build sandbox, fails its deployment and
 	// releases its locks. Stopping a sandbox can take minutes when the sandbox
@@ -176,7 +177,9 @@ export async function startWorker() {
 	logger.info("Worker stopped");
 }
 
-export async function stopWorker(): Promise<void> {
+export async function stopWorker(
+	cause: ShutdownCause = "signal",
+): Promise<void> {
 	if (!isWorkerRunning) {
 		logger.info("Worker is not running");
 		return;
@@ -205,7 +208,7 @@ export async function stopWorker(): Promise<void> {
 	}
 
 	try {
-		await cancelRunningBuilds();
+		await cancelRunningBuilds(cause);
 	} catch (error) {
 		logger.error(
 			"Error cancelling running builds",
