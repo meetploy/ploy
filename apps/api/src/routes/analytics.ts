@@ -6,57 +6,18 @@ import { sumBreakdown } from "@/lib/analytics-breakdown.js";
 import {
 	analyticsMetricSchema,
 	analyticsSummarySchema,
+	analyticsTimeRangeSchema,
 	analyticsTimeSeries,
 	summarizeAnalyticsHours,
 } from "@/lib/analytics-hourly.js";
+import { verifyProjectAccess } from "@/lib/project-access.js";
 import { generateHourlyBuckets, getTimeThreshold } from "@/lib/time.js";
 
-import { AnalyticsDimension, db, ProjectStatus } from "@meetploy/db";
+import { AnalyticsDimension, db } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const analyticsRoutes = new OpenAPIHono<ServerTypes>();
-
-/**
- * Verify user has access to the project
- */
-async function verifyProjectAccess(
-	userId: string,
-	projectId: string,
-): Promise<{ projectId: string; organizationId: string }> {
-	const userOrgs = await db.query.userOrganization.findMany({
-		where: { userId },
-		with: { organization: true },
-	});
-
-	const orgIds = userOrgs
-		.filter(
-			(
-				uo,
-			): uo is typeof uo & {
-				organization: NonNullable<typeof uo.organization>;
-			} => uo.organization !== null,
-		)
-		.map((uo) => uo.organization.id);
-
-	const project = await db.query.project.findFirst({
-		where: {
-			id: projectId,
-			organizationId: { in: orgIds },
-		},
-	});
-
-	if (!project || project.status === ProjectStatus.DELETED) {
-		throw new HTTPException(404, { message: "Project not found" });
-	}
-
-	return { projectId: project.id, organizationId: project.organizationId };
-}
-
-// Schema for analytics time range
-const analyticsTimeRangeSchema = z
-	.enum(["6h", "24h", "7d", "30d"])
-	.default("24h");
 
 // Schema for time series data point
 const timeSeriesDataPointSchema = z.object({
