@@ -10,7 +10,7 @@ import {
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { TRACE_ID_HEADER } from "@meetploy/shared";
-import { startPollingLoop } from "@meetploy/tools";
+import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
@@ -21,7 +21,6 @@ const DEFAULT_WORKFLOW_TIMEOUT_S =
 const DEFAULT_STEP_TIMEOUT_S =
 	Number(process.env.DEFAULT_STEP_TIMEOUT_S) || 2 * 60; // 2 minutes
 
-const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
 const WORKFLOW_POLL_INTERVAL =
 	Number(process.env.WORKFLOW_POLL_INTERVAL) || 1000;
 // Internal stall timeout — emergency fallback for when a worker is killed unexpectedly.
@@ -167,12 +166,16 @@ async function processWorkflowExecution(
 			}
 
 			try {
-				response = await fetch(`${HANDLER_URL}/_ploy/workflow/execute`, {
-					method: "POST",
-					headers: buildWorkflowExecutionHeaders(execution),
-					body: JSON.stringify({ input: execution.input }),
-					signal: AbortSignal.timeout(HANDLER_FETCH_TIMEOUT_MS),
-				});
+				response = await handlerInternalFetch(
+					execution.deploymentHost,
+					"/_ploy/workflow/execute",
+					{
+						method: "POST",
+						headers: buildWorkflowExecutionHeaders(execution),
+						body: JSON.stringify({ input: execution.input }),
+						signal: AbortSignal.timeout(HANDLER_FETCH_TIMEOUT_MS),
+					},
+				);
 			} catch (error) {
 				// Network-level failure (DNS, connection refused, etc.)
 				if (attempt < FETCH_MAX_RETRIES - 1) {

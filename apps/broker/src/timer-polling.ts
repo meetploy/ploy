@@ -3,12 +3,11 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, TimerEntryStatus, tables } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
-import { startPollingLoop } from "@meetploy/tools";
+import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql } from "./active-scope.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 
-const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
 const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
 
 /**
@@ -42,22 +41,26 @@ async function processTimerEntry(
 	}
 
 	try {
-		const response = await fetch(`${HANDLER_URL}/_ploy/timer/fire`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				"X-Ploy-Timer-Fire": "true",
-				"X-Ploy-Timer-Id": entry.id,
-				"X-Ploy-Timer-Name": entry.timer?.name ?? "",
-				"X-Ploy-Host": entry.deploymentHost,
-				...buildTrustedDeploymentHeaders(entry),
+		const response = await handlerInternalFetch(
+			entry.deploymentHost,
+			"/_ploy/timer/fire",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Timer-Fire": "true",
+					"X-Ploy-Timer-Id": entry.id,
+					"X-Ploy-Timer-Name": entry.timer?.name ?? "",
+					"X-Ploy-Host": entry.deploymentHost,
+					...buildTrustedDeploymentHeaders(entry),
+				},
+				body: JSON.stringify({
+					scheduledTime: entry.scheduledTime.getTime(),
+					payload: entry.payload,
+					intervalMs: entry.intervalMs ?? undefined,
+				}),
 			},
-			body: JSON.stringify({
-				scheduledTime: entry.scheduledTime.getTime(),
-				payload: entry.payload,
-				intervalMs: entry.intervalMs ?? undefined,
-			}),
-		});
+		);
 
 		if (!response.ok) {
 			const errorText = await response.text();
