@@ -61,12 +61,25 @@ export const runningDeployments = new Map<string, RunningDeployment>();
 
 let shutdownRequested = false;
 
+/**
+ * Why the builder is stopping: a signal (rollout, scale-down) or a crash
+ * (uncaught exception, unhandled rejection).
+ */
+export type ShutdownCause = "signal" | "crash";
+
+let shutdownCause: ShutdownCause | null = null;
+
 /** Stops new deployment jobs and flags every running one to abort. */
-export function requestShutdown(): void {
+export function requestShutdown(cause: ShutdownCause = "signal"): void {
 	shutdownRequested = true;
+	shutdownCause ??= cause;
 	for (const deployment of runningDeployments.values()) {
 		deployment.shutdownRequested = true;
 	}
+}
+
+export function getShutdownCause(): ShutdownCause | null {
+	return shutdownCause;
 }
 
 export function isShutdownRequested(): boolean {
