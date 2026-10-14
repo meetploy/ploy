@@ -326,15 +326,15 @@ export function DashboardContent({
 							<ExternalLink className="h-4 w-4" />
 						</Button>
 					</CardHeader>
-					<CardContent className="flex-1 flex items-center">
+					<CardContent className="flex-1 flex items-center min-w-0">
 						{fullDeploymentUrl || verifiedCustomDomain ? (
-							<div className="space-y-2">
+							<div className="space-y-2 min-w-0 w-full">
 								{fullDeploymentUrl && (
 									<a
 										href={fullDeploymentUrl}
 										target="_blank"
 										rel="noopener noreferrer"
-										className="text-blue-500 hover:text-blue-400 transition-colors text-sm break-all block"
+										className="text-blue-500 hover:text-blue-400 transition-colors text-sm truncate block"
 									>
 										{fullDeploymentUrl}
 									</a>
@@ -344,7 +344,7 @@ export function DashboardContent({
 										href={`${protocol}://${verifiedCustomDomain.domain}`}
 										target="_blank"
 										rel="noopener noreferrer"
-										className="text-blue-500 hover:text-blue-400 transition-colors text-sm break-all block"
+										className="text-blue-500 hover:text-blue-400 transition-colors text-sm truncate block"
 									>
 										{protocol}://{verifiedCustomDomain.domain}
 									</a>
@@ -380,10 +380,6 @@ export function DashboardContent({
 					orgId={orgId}
 					projectId={projectId}
 					deployment={lastDeployment}
-					isProduction={
-						!!lastDeployment &&
-						lastDeployment.id === project?.latestDeploymentId
-					}
 				/>
 
 				{/* Row 2 - Quick Actions and Recent Deployments */}
