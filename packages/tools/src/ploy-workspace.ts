@@ -7,8 +7,10 @@ import { parse as parseYaml } from "yaml";
 import {
 	findLocalConfigRoot,
 	loadPloyConfigFile,
+	validateDeployConfig,
 	validatePloyConfig,
 	type PloyConfig,
+	type PloyDeployConfig,
 } from "./ploy-config.js";
 
 export const PROJECT_CONFIG_FILE = "ploy.yaml";
@@ -87,6 +89,9 @@ export interface WorkspaceConfig {
 		http?: { from?: number };
 	};
 	dashboard?: { port?: number };
+	// Deploy rules that apply to every project in the repository, in addition
+	// to each project's own `deploy` section.
+	deploy?: PloyDeployConfig;
 }
 
 export interface DiscoveredProject {
@@ -357,6 +362,7 @@ export function validateWorkspaceConfig(config: unknown, path: string): void {
 			throw new Error(`'env' in ${path} must be a map of KEY: value`);
 		}
 	}
+	validateDeployConfig(workspace.deploy as PloyDeployConfig | undefined, path);
 	if (workspace.dashboard !== undefined) {
 		const dashboard = workspace.dashboard as Record<string, unknown>;
 		validatePortNumber(dashboard.port, "dashboard.port", path);

@@ -208,8 +208,8 @@ export interface PloyDeployConfig {
 	skip_markers?: string[];
 }
 
-function validateDeployConfig(
-	deploy: PloyConfig["deploy"],
+export function validateDeployConfig(
+	deploy: PloyDeployConfig | undefined,
 	configFile: string,
 ): void {
 	if (deploy === undefined) {

@@ -114,4 +114,51 @@ describe("createDeploySkipChecker", () => {
 			check({ ...project, ployConfigPath: "nope/ploy.yaml" }),
 		).resolves.toBeNull();
 	});
+
+	it("applies workspace rules to every project, read once", async () => {
+		const { reader, readFile } = fakeReader({
+			"ploy-workspace.yaml":
+				"exclude: [examples/**]\ndeploy:\n  ignored_branches: ^assets/\n",
+			"apps/ui/ploy.yaml": "kind: nextjs\n",
+		});
+		const check = createDeploySkipChecker({
+			branch: "assets/pr-1",
+			commitSha: "abc",
+			commitMessage: "chore: screenshots",
+			reader,
+		});
+
+		await expect(
+			check({ ...project, ployConfigPath: "apps/ui/ploy.yaml" }),
+		).resolves.toBe(
+			"branch matches ignored branches pattern ^assets/ (ploy-workspace.yaml)",
+		);
+		await expect(check({ ...project, id: "p2" })).resolves.toMatch(
+			/ploy-workspace\.yaml/,
+		);
+		expect(
+			readFile.mock.calls.filter(([path]) => path === "ploy-workspace.yaml"),
+		).toHaveLength(1);
+	});
+
+	it("falls back to the default branch when the pushed commit has no config", async () => {
+		const readFile = vi.fn(
+			async (path: string, ref: string): Promise<string | null> =>
+				ref === "main" && path === "ploy-workspace.yaml"
+					? "deploy:\n  ignored_branches: ^assets/\n"
+					: null,
+		);
+		const reader: SourceFileReader = { listFiles: async () => [], readFile };
+		const check = createDeploySkipChecker({
+			branch: "assets/pr-1",
+			commitSha: "orphan",
+			commitMessage: "chore: screenshots",
+			defaultBranch: "main",
+			reader,
+		});
+
+		await expect(check(project)).resolves.toMatch(/\^assets\//);
+		expect(readFile).toHaveBeenCalledWith("ploy-workspace.yaml", "orphan");
+		expect(readFile).toHaveBeenCalledWith("ploy-workspace.yaml", "main");
+	});
 });

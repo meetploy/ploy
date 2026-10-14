@@ -495,7 +495,7 @@ These markers skip a deployment even without any configuration: `[skip deploy]`,
 git commit -m "docs: fix typo [skip deploy]"
 ```
 
-Ploy reads `deploy` from the `ploy.yaml` at the pushed commit. You can also set both rules in **Project Settings** → **Preferences** → **Deploy Rules**, and the settings and `ploy.yaml` rules both apply. Settings rules also cover branches that have no `ploy.yaml`. A deployment you start manually from the dashboard ignores these rules.
+Ploy reads `deploy` from the `ploy.yaml` at the pushed commit. To apply one set of rules to every project in a repository, put `deploy` in [`ploy-workspace.yaml`](/features/monorepos#ploy-workspaceyaml) instead. When the pushed commit has no such file, for example on a branch that only holds assets, Ploy reads it from the production branch. You can also set both rules in **Project Settings** → **Preferences** → **Deploy Rules**; all three sources apply. A deployment you start manually from the dashboard ignores these rules.
 
 ---
 

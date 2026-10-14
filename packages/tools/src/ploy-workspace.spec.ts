@@ -9,6 +9,7 @@ import {
 	discoverProjects,
 	findPloyRoot,
 	loadWorkspaceConfig,
+	validateWorkspaceConfig,
 	validateWorkspaceProjectNames,
 	type DiscoveredProject,
 } from "./ploy-workspace.js";
@@ -390,5 +391,27 @@ describe("PloyConfig schema changes", () => {
 		expect(() =>
 			validatePloyConfig({ kind: "worker", dev: { port: 0 } }, "ploy.yaml"),
 		).toThrow(/dev.port/);
+	});
+});
+
+describe("validateWorkspaceConfig deploy", () => {
+	test("accepts deploy rules", () => {
+		expect(() =>
+			validateWorkspaceConfig(
+				{ deploy: { ignored_branches: "^assets/", skip_markers: ["[wip]"] } },
+				"ploy-workspace.yaml",
+			),
+		).not.toThrow();
+	});
+
+	test("rejects an unsafe ignored branches pattern", () => {
+		expect(() =>
+			validateWorkspaceConfig(
+				{ deploy: { ignored_branches: "^(a+)+$" } },
+				"ploy-workspace.yaml",
+			),
+		).toThrow(
+			/'deploy.ignored_branches' in ploy-workspace.yaml: .*too complex/,
+		);
 	});
 });

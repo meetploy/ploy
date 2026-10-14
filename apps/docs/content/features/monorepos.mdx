@@ -122,6 +122,7 @@ $ ploy dev -c deploy/kr/ploy.yaml
 A workspace config at the repo root is **optional**. Add one when you need to:
 
 - Exclude `ploy.yaml` files that aren't deployable (e.g., examples, fixtures, templates)
+- Skip deployments for some branches or commits across every project
 - Set workspace-level dev port ranges
 - Pin the local dashboard port
 
@@ -129,6 +130,8 @@ A workspace config at the repo root is **optional**. Add one when you need to:
 exclude:
   - examples/**
   - templates/**
+deploy:
+  ignored_branches: ^(assets|dependabot)/
 ports:
   worker:
     from: 8800 # auto-allocate worker ports starting here
@@ -137,6 +140,8 @@ dashboard:
 ```
 
 `node_modules/` is always excluded by default.
+
+`deploy` takes the same fields as a project's [`deploy`](/configuration#deploy) section and applies to every project in the repository, on top of each project's own rules.
 
 ## Local development
 
