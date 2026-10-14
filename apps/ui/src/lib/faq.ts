@@ -10,9 +10,19 @@ export interface FaqItem {
  */
 export const faqItems: FaqItem[] = [
 	{
-		question: "How is Ploy different from Vercel?",
+		question: "How is Ploy different from Vercel or Netlify?",
 		answer:
-			"Ploy is an open-source serverless cloud with the whole stack included: databases, queues, cron, durable workflows, sandboxes, auth, and model access ship with every project, and you can self-host the entire platform for free. Vercel focuses on hosting request/response frontends on a proprietary platform. That difference matters most for agents, which run long, call tools, hold state, and fail halfway through: Ploy's durable workflows outlive a single request and retry failed steps, sandboxes execute code an agent wrote, and each project gets its own SQLite database, cache, and file storage.",
+			"Ploy is an open-source serverless cloud with the whole stack included: databases, queues, cron, durable workflows, state, file storage, sandboxes, auth, and model access ship with every project, and you can self-host the entire platform for free. Vercel and Netlify focus on hosting request/response frontends on proprietary platforms, with the backend left to add-ons. That difference matters most for apps with real backends and for agents, which run long, call tools, hold state, and fail halfway through: Ploy's durable workflows outlive a single request and retry failed steps, sandboxes execute code an agent wrote, and each project gets its own SQLite database.",
+	},
+	{
+		question: "What can I deploy on Ploy?",
+		answer:
+			"Next.js, Vite, and TanStack Start apps, static sites, and plain serverless workers written in TypeScript. A ploy.yaml in the repository describes the build and the resources the project needs, and every push builds and deploys it: the production branch goes live, every other branch gets its own preview URL.",
+	},
+	{
+		question: "Do I need a GitHub account?",
+		answer:
+			"No. Connect a GitHub repository, or create a Ploy Git repository hosted by Ploy and push to it with any git client from a laptop, a CI job, or an AI agent. Both sources get production and preview deployments, and you can move a project between them with its history intact.",
 	},
 	{
 		question: "Can an agent run longer than a normal serverless function?",
