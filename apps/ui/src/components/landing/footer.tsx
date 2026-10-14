@@ -2,6 +2,7 @@
 import { GithubIcon, TwitterIcon } from "lucide-react";
 import Link from "next/link";
 
+import { comparisons } from "@/lib/comparisons";
 import { useAppConfig } from "@/lib/config";
 import Discord from "@/lib/icons/Discord";
 import Logo from "@/lib/icons/Logo";
@@ -16,16 +17,22 @@ export default function Footer() {
 		{
 			heading: "Product",
 			links: [
-				{ label: "Features", href: "/#features" },
+				{ label: "Features", href: "/features" },
 				{ label: "Pricing", href: "/#pricing" },
 				{ label: "Changelog", href: "/changelog" },
 				{ label: "Blog", href: "/blog" },
+				{ label: "Self-hosting", href: "/features/self-hosting" },
 			],
 		},
 		{
 			heading: "Resources",
 			links: [
 				{ label: "Docs", href: config.docsUrl ?? "", external: true },
+				{
+					label: "Self-host guide",
+					href: `${config.docsUrl ?? ""}/self-host`,
+					external: true,
+				},
 				{ label: "GitHub", href: config.githubUrl ?? "", external: true },
 				{ label: "Contact Us", href: "mailto:contact@meetploy.com" },
 			],
@@ -48,7 +55,13 @@ export default function Footer() {
 		},
 		{
 			heading: "Compare",
-			links: [{ label: "Ploy vs Vercel", href: "/compare/vercel" }],
+			links: [
+				{ label: "All comparisons", href: "/compare" },
+				...comparisons.map((comparison) => ({
+					label: `Ploy vs ${comparison.competitor}`,
+					href: `/compare/${comparison.slug}`,
+				})),
+			],
 		},
 	];
 
@@ -62,7 +75,7 @@ export default function Footer() {
 							<span className="text-lg font-bold tracking-tight">Ploy</span>
 						</div>
 						<p className="mt-2 max-w-xs text-sm text-muted-foreground">
-							The deployment platform for AI agents.
+							The open serverless cloud for apps and AI agents.
 						</p>
 						<p className="mt-2 text-sm text-muted-foreground">
 							© {new Date().getFullYear()} Ploy. All rights reserved.
