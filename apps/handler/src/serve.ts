@@ -27,6 +27,7 @@ import {
 	MAX_LOG_FIELD_CHARS,
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
+	type WorkerInvocationKind,
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
@@ -1314,6 +1315,45 @@ export function compressResponse(
 		response.body.pipeThrough(new CompressionStream("gzip")),
 		responseInit,
 	);
+}
+
+/**
+ * What a trusted internal request invokes. The public ingress strips every
+ * `X-Ploy-*` header, so only the platform's own job dispatchers can select a
+ * job's larger CPU budget.
+ */
+export function invocationKind(request: Request): WorkerInvocationKind {
+	const headers = request.headers;
+	if (headers.get("X-Ploy-Trusted-Internal") !== "true") {
+		return "request";
+	}
+	if (headers.get("X-Ploy-Cron-Trigger") === "true") {
+		return "cron";
+	}
+	if (headers.get("X-Ploy-Queue-Message")) {
+		return "queue";
+	}
+	if (headers.get("X-Ploy-Workflow-Execute")) {
+		return "workflow";
+	}
+	if (headers.get("X-Ploy-Timer-Fire")) {
+		return "timer";
+	}
+	return "request";
+}
+
+/**
+ * CPU limit for one invocation. Jobs use their own limit; a resolver that
+ * predates job limits leaves them on the request limit.
+ */
+export function invocationCpuLimitMs(
+	deployment: Pick<ResolvedDeployment, "cpuLimitMs" | "jobCpuLimitsMs">,
+	kind: WorkerInvocationKind,
+): number | undefined {
+	if (kind === "request" || !deployment.jobCpuLimitsMs) {
+		return deployment.cpuLimitMs;
+	}
+	return deployment.jobCpuLimitsMs[kind];
 }
 
 /**
@@ -3255,7 +3295,9 @@ export default {
 				});
 				const defaultEntrypoint = worker.getEntrypoint(
 					undefined,
-					entrypointOptions(deployment.cpuLimitMs),
+					entrypointOptions(
+						invocationCpuLimitMs(deployment, invocationKind(event)),
+					),
 				);
 				try {
 					const headers = new Headers(event.headers);

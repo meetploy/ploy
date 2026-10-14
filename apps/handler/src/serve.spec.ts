@@ -15,6 +15,8 @@ import {
 	compressHandlerResponse,
 	compressResponse,
 	entrypointOptions,
+	invocationCpuLimitMs,
+	invocationKind,
 	generateWrapperCode,
 	resolvePublicProtocol,
 	shouldUseLegacyAssetFallback,
@@ -271,6 +273,59 @@ describe("entrypointOptions", () => {
 
 	it.each([undefined, 0, -1, 1.5])("sets no limit for %j", (cpuLimitMs) => {
 		expect(entrypointOptions(cpuLimitMs)).toBeUndefined();
+	});
+});
+
+describe("invocationKind", () => {
+	const request = (headers: Record<string, string>) =>
+		new Request("http://handler/", { headers });
+
+	it.each([
+		["X-Ploy-Cron-Trigger", "true", "cron"],
+		["X-Ploy-Queue-Message", "msg_1", "queue"],
+		["X-Ploy-Workflow-Execute", "exec_1", "workflow"],
+		["X-Ploy-Timer-Fire", "true", "timer"],
+	])("classifies a trusted %s request", (header, value, kind) => {
+		expect(
+			invocationKind(
+				request({ "X-Ploy-Trusted-Internal": "true", [header]: value }),
+			),
+		).toBe(kind);
+	});
+
+	it("treats job headers without the trusted marker as a request", () => {
+		expect(invocationKind(request({ "X-Ploy-Cron-Trigger": "true" }))).toBe(
+			"request",
+		);
+	});
+
+	it("treats a plain trusted request as a request", () => {
+		expect(invocationKind(request({ "X-Ploy-Trusted-Internal": "true" }))).toBe(
+			"request",
+		);
+	});
+});
+
+describe("invocationCpuLimitMs", () => {
+	const deployment = {
+		cpuLimitMs: 1_000,
+		jobCpuLimitsMs: { cron: 10_000, queue: 5_000 },
+	};
+
+	it("uses the request limit for requests", () => {
+		expect(invocationCpuLimitMs(deployment, "request")).toBe(1_000);
+	});
+
+	it("uses a job's own limit", () => {
+		expect(invocationCpuLimitMs(deployment, "cron")).toBe(10_000);
+	});
+
+	it("leaves a job without a limit unlimited", () => {
+		expect(invocationCpuLimitMs(deployment, "workflow")).toBeUndefined();
+	});
+
+	it("falls back to the request limit when the resolver sends no job limits", () => {
+		expect(invocationCpuLimitMs({ cpuLimitMs: 1_000 }, "queue")).toBe(1_000);
 	});
 });
 

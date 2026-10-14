@@ -152,6 +152,14 @@ const resolveDeploymentRoute = createRoute({
 							.optional(),
 						maxLogLineChars: z.number().int().nonnegative().optional(),
 						cpuLimitMs: z.number().int().positive().optional(),
+						jobCpuLimitsMs: z
+							.object({
+								cron: z.number().int().positive().optional(),
+								queue: z.number().int().positive().optional(),
+								timer: z.number().int().positive().optional(),
+								workflow: z.number().int().positive().optional(),
+							})
+							.optional(),
 					}),
 				},
 			},
@@ -186,5 +194,6 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		logLevel: result.logLevel,
 		maxLogLineChars: resolveMaxLogLineChars(process.env.LOG_LINE_MAX_CHARS),
 		cpuLimitMs: result.cpuLimitMs,
+		jobCpuLimitsMs: result.jobCpuLimitsMs,
 	});
 });
