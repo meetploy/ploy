@@ -1539,6 +1539,13 @@ const deployProjectSchema = z.object({
 		.describe(
 			"Git reference: commit SHA (full or short), branch name, tag name, or GitHub URL",
 		),
+	clearCache: z
+		.boolean()
+		.optional()
+		.default(false)
+		.describe(
+			"Build in a fresh environment instead of reusing the branch's build cache",
+		),
 });
 
 const deployProjectResponseSchema = z.object({
@@ -1625,7 +1632,7 @@ projects.openapi(deployProject, async (c) => {
 	}
 
 	const { id } = c.req.param();
-	const { ref } = c.req.valid("json");
+	const { ref, clearCache } = c.req.valid("json");
 
 	// Get user's organizations
 	const userOrgs = await db.query.userOrganization.findMany({
@@ -1737,6 +1744,7 @@ projects.openapi(deployProject, async (c) => {
 					status: DeploymentStatus.PENDING,
 					url: deploymentUrl,
 					startedAt: new Date(),
+					clearCache,
 				})
 				.returning();
 
@@ -1759,6 +1767,8 @@ projects.openapi(deployProject, async (c) => {
 			resolvedRef.branch,
 			project.deploymentUrl,
 			resolvedRef.message,
+			null,
+			clearCache,
 		);
 
 		deployment = await db.query.deployment.findFirst({
