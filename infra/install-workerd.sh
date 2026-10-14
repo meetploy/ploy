@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs Ploy's workerd build to $1: upstream release + CPU limits for
-# dynamic workers (requests and startup) + real cpuTime/wallTime in tail events.
+# dynamic workers (requests and startup) + real cpuTime/wallTime in tail events
+# + a memory budget for the Worker Loader cache (configure-workerd-loader.sh).
 # Release notes: https://github.com/steebchen/workerd/blob/ploy/main/PLOY.md
 # Keep the npm `workerd` version in apps/handler/package.json on the same
 # upstream release so local runs match production.
