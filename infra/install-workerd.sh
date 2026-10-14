@@ -6,6 +6,10 @@
 # Release notes: https://github.com/steebchen/workerd/blob/ploy/main/PLOY.md
 # Keep the npm `workerd` version in apps/handler/package.json on the same
 # upstream release so local runs match production.
+#
+# CI installs this build and sets WORKERD_BIN so the handler's `pnpm start`
+# (ci.yml smoke boot, e2e.yml shards) runs the same binary as the images.
+# A PR that bumps WORKERD_RELEASE must link the fork's CI run for the tag.
 set -eu
 
 WORKERD_RELEASE=v1.20261012.1-ploy.10
