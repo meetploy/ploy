@@ -63,7 +63,7 @@ describe.skipIf(!process.env.WORKERD_BIN)("worker CPU limit (e2e)", () => {
 	const ctx = createE2EContext({
 		testSuiteName: "cpu-limit",
 		projectDirname: import.meta.dirname,
-		internalEnv: { WORKER_CPU_LIMIT_MS_FREE: String(CPU_LIMIT_MS) },
+		internalEnv: { WORKER_CPU_LIMIT_MS_PRO: String(CPU_LIMIT_MS) },
 	});
 
 	beforeAll(async () => {

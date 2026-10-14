@@ -171,7 +171,7 @@ export interface E2ETestContext {
 	testConfig: TestDatabaseConfig;
 	/** Extra environment for the handler process (e.g. PUBLIC_PROTOCOL=https). */
 	handlerEnv?: Record<string, string>;
-	/** Extra environment for the internal process (e.g. WORKER_CPU_LIMIT_MS_FREE). */
+	/** Extra environment for the internal process (e.g. WORKER_CPU_LIMIT_MS_PRO). */
 	internalEnv?: Record<string, string>;
 }
 
