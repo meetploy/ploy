@@ -9,7 +9,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 # Cache
 
 Ploy Cache provides a fast, ephemeral key-value store backed by Redis. Unlike
-[State](/features/state), which is durable, Cache is meant for transient data
+[State](/workers/state), which is durable, Cache is meant for transient data
 such as computed results, rate-limit counters, or short-lived session data. Each
 entry can optionally expire after a TTL.
 
@@ -18,7 +18,7 @@ entry can optionally expire after a TTL.
 	may be evicted at any time — for example under memory pressure — even before
 	their TTL elapses. Always handle a `null` result from `get()`, and never rely
 	on cached data being present. For data that must persist, use
-	[State](/features/state).
+	[State](/workers/state).
 </Callout>
 
 ## Configuration
@@ -157,6 +157,6 @@ await env.SESSION_CACHE.set(`user:${id}`, sessionData, { ttl: 3600 });
 
 ## Next Steps
 
-- [State](/features/state) - Durable key-value storage
-- [Databases](/features/db) - Add persistent SQLite databases
-- [Workers](/features/workers) - Learn about Ploy workers
+- [State](/workers/state) - Durable key-value storage
+- [Databases](/databases) - Add persistent SQLite databases
+- [Workers](/workers) - Learn about Ploy workers

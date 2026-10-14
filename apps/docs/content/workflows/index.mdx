@@ -10,6 +10,10 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Ploy Workflows let you define long-running, multi-step processes that survive failures. Each step is durably persisted and automatically retried on errors.
 
+Use a workflow for anything with several dependent steps where a failure halfway through must not lose progress: order processing, onboarding sequences, data pipelines, or agent runs. For fire-and-forget background work, a [Queue](/queues) is simpler.
+
+This page covers the binding and its runtime API. For framework-specific setup, see the [Next.js workflows guide](/nextjs/workflows) and the [Ploy Start workflows guide](/start/workflows).
+
 ## Configuration
 
 Add a workflow binding in your `ploy.yaml`:
@@ -240,10 +244,13 @@ That example now exposes both `/trigger` for a successful execution and `/trigge
 <Callout type="info">
 	Each workflow execution, across all of its steps, can spend 15 s (Free), 120 s
 	(Pro), or 300 s (Enterprise) of CPU time, depending on your plan. See [CPU
-	limits](/features/workers#cpu-limits).
+	limits](/workers#cpu-limits).
 </Callout>
 
 ## Next Steps
 
-- [Queues](/features/queues) - Send messages for async processing
-- [Workers](/features/workers) - Learn about Ploy workers
+- [Next.js workflows guide](/nextjs/workflows) - Start and observe workflows from a Next.js app
+- [Ploy Start workflows guide](/start/workflows) - Typed workflow handlers with step functions
+- [Agent SDK workflows](/agent-sdk/workflows) - Run AI agents as durable workflows
+- [Queues](/queues) - Send messages for async processing
+- [Workers](/workers) - Learn about Ploy workers

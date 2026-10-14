@@ -57,7 +57,7 @@ ploy git remote --project <project-id> --ttl 30d --add
 git push -u ploy main
 ```
 
-Add `project: <project-id>` to your [`ploy.yaml`](/configuration#project) to drop the `--project` flag. See [`ploy git`](/cli/git) for every option.
+Add `project: <project-id>` to your [`ploy.yaml`](/platform/configuration#project) to drop the `--project` flag. See [`ploy git`](/cli/git) for every option.
 
 ## Branches and deployments
 
@@ -70,8 +70,8 @@ A project created from an empty repository waits for the first push before it de
 
 ## Multiple projects
 
-Several projects can deploy from one Ploy Git repository, for example one per `ploy.yaml` in a monorepo. When a push to the production branch adds a new `ploy.yaml`, the dashboard offers to create a project for it. See [Monorepos](/features/monorepos).
+Several projects can deploy from one Ploy Git repository, for example one per `ploy.yaml` in a monorepo. When a push to the production branch adds a new `ploy.yaml`, the dashboard offers to create a project for it. See [Monorepos](/platform/monorepos).
 
 ## Move between GitHub and Ploy Git
 
-You can move an existing project from GitHub to Ploy Git, or back to GitHub, with its full history. See [Move a project's source](/features/move-source).
+You can move an existing project from GitHub to Ploy Git, or back to GitHub, with its full history. See [Move a project's source](/platform/move-source).

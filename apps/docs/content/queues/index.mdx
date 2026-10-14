@@ -10,6 +10,10 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Ploy Queues let you send messages to be processed asynchronously by your worker. Messages are durably stored and delivered at least once.
 
+Use a queue when a request should return before the work is done: sending email, processing uploads, syncing with third-party APIs, or fanning out notifications. If the work has several dependent steps that must survive failures, use a [Workflow](/workflows) instead.
+
+This page covers the binding and its runtime API. For framework-specific setup, see the [Next.js queues guide](/nextjs/queues) and the [Ploy Start queues guide](/start/queues).
+
 ## Configuration
 
 Add a queue binding in your `ploy.yaml`:
@@ -104,10 +108,12 @@ async message(event) {
 
 <Callout type="info">
 	Each message can spend 5 s (Free), 30 s (Pro), or 60 s (Enterprise) of CPU
-	time, depending on your plan. See [CPU limits](/features/workers#cpu-limits).
+	time, depending on your plan. See [CPU limits](/workers#cpu-limits).
 </Callout>
 
 ## Next Steps
 
-- [Workflows](/features/workflows) - Orchestrate multi-step processes
-- [Workers](/features/workers) - Learn about Ploy workers
+- [Next.js queues guide](/nextjs/queues) - Send and process messages from a Next.js app
+- [Ploy Start queues guide](/start/queues) - Type-safe message handlers with Zod validation
+- [Workflows](/workflows) - Orchestrate multi-step processes
+- [Workers](/workers) - Learn about Ploy workers

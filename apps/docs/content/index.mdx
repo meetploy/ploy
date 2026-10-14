@@ -5,18 +5,30 @@ icon: Notebook
 ---
 
 import { AIToolingCards } from "@/components/ai-tooling-cards";
-import { FeatureCards } from "@/components/feature-cards";
 import { GettingStartedCards } from "@/components/getting-started-cards";
+import { ProductCards } from "@/components/product-cards";
 
-Connect a GitHub repository, or push to a Ploy Git repository with no GitHub account, and every push builds and deploys automatically, with its own URL for each branch. Your workers get SQLite databases, message queues, durable workflows, file storage, and managed user auth out of the box — with no servers to manage and nothing running when there is no traffic.
+Ploy is an open serverless cloud. Connect a GitHub repository, or push to a [Ploy Git](/platform/ploy-git) repository with no GitHub account, and every push builds and deploys automatically, with a preview URL for each branch. Your code runs as serverless [workers](/workers) that get SQLite [databases](/databases), message [queues](/queues), durable [workflows](/workflows), [cron triggers](/workers/cron), an [AI gateway](/ai), managed [user auth](/auth), and [sandboxes](/sandboxes) out of the box — with no servers to manage and nothing running when there is no traffic. The whole platform is open source and [self-hostable](/self-host).
+
+## How it works
+
+1. **Choose a source** — connect GitHub, or create a [Ploy Git](/platform/ploy-git) repository and push to it.
+2. **Describe the project** — a [`ploy.yaml`](/platform/configuration) in your repository sets the build command and declares the bindings your code needs: databases, queues, workflows, cron triggers, AI, auth, and more.
+3. **Push** — every push builds and deploys. The production branch goes live; every other branch gets its own preview URL.
+4. **Run** — your code runs as a worker with the declared bindings on `env`. Run the same thing locally with [`ploy dev`](/cli/dev).
+5. **Operate** — follow build logs and deployment status in the dashboard, set [environment variables](/platform/env-vars), and roll back to any previous deployment in one step.
+
+## Products
+
+Each product has its own section in the sidebar with an overview, `ploy.yaml` configuration, and the runtime API.
+
+<ProductCards />
 
 ## Get started
 
+Pick the framework you are building with. Each guide covers installation, `ploy.yaml`, local development, and how to use Ploy bindings from that framework.
+
 <GettingStartedCards />
-
-## Features
-
-<FeatureCards />
 
 ## AI tooling
 
@@ -24,21 +36,31 @@ Ploy is built to be read and driven by AI agents as well as people.
 
 <AIToolingCards />
 
-## How deployments work
-
-1. **Choose a source** — connect GitHub, or create a [Ploy Git](/features/ploy-git) repository and push to it.
-2. **Configure the project** — set the build command and bindings in [`ploy.yaml`](/configuration), and environment variables in the dashboard.
-3. **Push** — every push builds and deploys; each branch gets its own URL.
-4. **Monitor** — follow real-time build logs and deployment status in the dashboard.
-5. **Roll back** — redeploy any previous deployment in one step.
-
 ## Hosted or self-hosted
 
 Ploy runs the same either way. Use the hosted platform at [meetploy.com](https://meetploy.com) to skip setup entirely, or [self-host](/self-host) it so your code, environment variables, and databases never leave your own infrastructure.
 
-## Next steps
+## Related
 
-- [**CLI**](/cli) — develop locally with `ploy dev`
-- [**Ploy Start**](/start) — the type-safe framework for building workers
-- [**Configuration**](/configuration) — every `ploy.yaml` option
-- [**Self-Hosting Quickstart**](/self-host-quickstart) — get an instance running in minutes
+<Cards>
+	<Card
+		title="CLI"
+		href="/cli"
+		description="Develop locally with ploy dev, generate types with ploy types, and push with ploy push."
+	/>
+	<Card
+		title="Configuration"
+		href="/platform/configuration"
+		description="Every ploy.yaml option: build settings, bindings, assets, and deploy rules."
+	/>
+	<Card
+		title="Self-Hosting Quickstart"
+		href="/self-host-quickstart"
+		description="Get your own Ploy instance running in minutes with Docker."
+	/>
+	<Card
+		title="AI Skills"
+		href="/ai-skills"
+		description="Packaged instructions that teach AI coding agents how to build on Ploy."
+	/>
+</Cards>

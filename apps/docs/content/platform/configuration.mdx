@@ -297,7 +297,7 @@ exclude:
 **Required:** No
 **Default:** `migrations/` in the project directory
 
-The directory holding your [database migrations](/features/db#migrations). The path is resolved relative to the directory containing `ploy.yaml`, so it can point outside that directory — useful when several configs (for example, one per region) share the same migrations:
+The directory holding your [database migrations](/databases#migrations). The path is resolved relative to the directory containing `ploy.yaml`, so it can point outside that directory — useful when several configs (for example, one per region) share the same migrations:
 
 ```
 my-app/
@@ -461,7 +461,7 @@ agentRules: false
 **Required:** No
 **Default:** `true`
 
-Controls [Skew Protection](/features/skew-protection), which pins a client's
+Controls [Skew Protection](/platform/skew-protection), which pins a client's
 framework-managed requests to the deployment that served its page. Enabled by
 default; set to `false` to opt out.
 
@@ -673,6 +673,6 @@ build: npm run build
 
 ## Next Steps
 
-- Review the [Quick Start Guide](/quick-start) for deployment basics
+- Review the [Platform overview](/platform) for how deployments work
 - Learn about [Self-Hosting](/self-host) to deploy Ploy on your infrastructure
-- Check out [example projects](/quick-start#8--example-projects) for inspiration
+- Check out the [example projects](https://github.com/meetploy/ploy/tree/main/examples) for inspiration

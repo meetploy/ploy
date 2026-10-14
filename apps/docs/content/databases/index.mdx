@@ -10,6 +10,10 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Ploy supports SQLite databases for workers and applies project migrations automatically. Each project gets its own isolated database that persists across deployments.
 
+Use a database when your app needs relational data that outlives a request: users, orders, content, anything you would otherwise put in Postgres or MySQL. For simple key-value data, [State](/workers/state) is lighter; for files, use [File Storage](/workers/file-storage).
+
+This page covers the binding and its runtime API. For framework-specific setup, see the [Next.js database guide](/nextjs/database) and the [Ploy Start database guide](/start/database), which adds Drizzle ORM.
+
 ## Configuration
 
 Add a database binding in your `ploy.yaml`:
@@ -90,7 +94,7 @@ Ploy reads migrations from your repository at the deployed commit, after checkin
 
 Each migration runs in a transaction together with its bookkeeping row, and Ploy records a checksum of every applied file. Applied migrations are immutable: if an applied file changes, the deploy fails. Restore the original file and add a new migration for the change.
 
-To keep migrations somewhere else, set [`migrations`](/configuration#migrations) in `ploy.yaml` to a path relative to the config file:
+To keep migrations somewhere else, set [`migrations`](/platform/configuration#migrations) in `ploy.yaml` to a path relative to the config file:
 
 ```yaml title="deploy/kr/ploy.yaml"
 db:
@@ -231,5 +235,8 @@ Self-hosted deployments can raise or lower each cap with the `DB_MAX_SQL_LENGTH_
 
 ## Next Steps
 
-- [Workers](/features/workers) - Learn about Ploy workers
-- [Queues](/features/queues) - Add background job processing
+- [Next.js database guide](/nextjs/database) - Query the database from server components and route handlers
+- [Ploy Start database guide](/start/database) - Use Drizzle ORM with Ploy Start
+- [Authentication](/auth) - Store users in a database binding
+- [Workers](/workers) - Learn about Ploy workers
+- [Queues](/queues) - Add background job processing
