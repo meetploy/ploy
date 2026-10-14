@@ -1,7 +1,7 @@
 ---
 title: Authentication
 description: Add managed user authentication to your applications with Ploy Auth.
-icon: Lock
+icon: KeyRound
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,6 +9,10 @@ import { Callout } from "fumadocs-ui/components/callout";
 # Authentication
 
 Ploy Auth provides managed user authentication for your deployed applications. Add email/password authentication with a single configuration option.
+
+Use it when your app needs its own user accounts and sessions without running an auth server: Ploy stores users in one of your [database](/databases) bindings, exposes sign-up, sign-in, sign-out, and session endpoints, and ships React components through `@meetploy/auth-react`.
+
+This page covers the binding, the endpoints, and server-side session checks. For a step-by-step Next.js integration with the React components, see the [Next.js auth guide](/start/auth).
 
 ## Configuration
 
@@ -207,5 +211,5 @@ See the [Next.js Auth Guide](/start/auth) for detailed integration instructions.
 ## Next Steps
 
 - [Next.js Auth Guide](/start/auth) - Integrate auth in Next.js with React components
-- [Databases](/features/db) - Learn about database bindings
-- [Workers](/features/workers) - Understand Ploy workers
+- [Databases](/databases) - The database binding that stores your users
+- [Workers](/workers) - Understand Ploy workers

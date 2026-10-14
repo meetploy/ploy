@@ -1,14 +1,16 @@
 ---
-title: AI Integration
-description: Build AI-powered applications with OpenAI-compatible models in your Ploy workers.
+title: AI
+description: Call OpenAI-compatible models from your workers through the built-in Ploy AI gateway.
 icon: Bot
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 
-# AI Integration
+# AI
 
-Ploy provides built-in AI integration for workers, allowing you to build AI-powered applications with `env.AI.run()` and with direct OpenAI-compatible SDK calls when needed.
+Ploy provides a built-in AI gateway for workers, allowing you to build AI-powered applications with `env.AI.run()` and with direct OpenAI-compatible SDK calls when needed. One `ai: true` line in `ploy.yaml` gives your worker a model endpoint and a per-deployment token — no provider keys to manage.
+
+Use it for chat features, summarisation, extraction, embeddings, or as the model backend for an agent. To build full agents with tools, hooks, and durable state, see the [Agent SDK](/agent-sdk); to let agents run code, pair it with [Sandboxes](/sandboxes).
 
 ## Enabling AI
 
@@ -492,6 +494,8 @@ export default {
 
 ## Next Steps
 
-- [Workers Guide](/features/workers) - Learn more about building workers
-- [Configuration](/configuration) - Configure your Ploy project
+- [Agent SDK](/agent-sdk) - Build AI agents with tools, hooks, and durable workflows
+- [Sandboxes](/sandboxes) - Give agents an isolated environment to run code
+- [Workers Guide](/workers) - Learn more about building workers
+- [Configuration](/platform/configuration) - Configure your Ploy project
 - [LangChain Documentation](https://js.langchain.com/) - Explore LangChain features

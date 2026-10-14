@@ -97,7 +97,7 @@ export {};
 
 `vars` is always present and typed as `Record<string, string>`. Environment
 variables are not declared in `ploy.yaml`, so their keys are not known when the
-types are generated — see [Environment Variables](/features/env-vars).
+types are generated — see [Environment Variables](/platform/env-vars).
 
 With `ai: true`, the generated types expose `env.AI.run()` first, and also
 include `PLOY_AI_URL` / `PLOY_AI_TOKEN` for direct gateway calls when needed.

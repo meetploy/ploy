@@ -1,6 +1,6 @@
 ---
 title: Workers
-description: Deploy serverless workers on Ploy with Cloudflare's workerd runtime.
+description: Deploy serverless workers on Ploy — HTTP handlers with fast cold starts, plus cron triggers, timers, state, cache, and file storage.
 icon: Zap
 ---
 
@@ -8,11 +8,45 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Workers
 
-Ploy supports deploying serverless workers using [Cloudflare's workerd runtime](https://github.com/cloudflare/workerd). Workers are lightweight, fast, and scale automatically to handle incoming requests.
+Workers are the compute layer of Ploy. Every `dynamic` project — a plain worker, a [Vite](/vite) or [TanStack Start](/tanstack-start) app, or a [Next.js](/nextjs) app through its adapter — runs as a worker. Workers are lightweight, fast, and scale automatically to handle incoming requests.
 
 If you're migrating an existing Cloudflare Worker, Ploy is designed to let you
 keep the same D1 and KV calling patterns. Match the binding names in
 `ploy.yaml`, run `ploy types`, and most worker code can move over unchanged.
+
+## In this section
+
+This page covers the worker runtime: the `fetch` handler, project structure, environment variables, routing, and limits. The other pages in this section cover the bindings that are scoped to a worker:
+
+<Cards>
+	<Card
+		title="Cron Triggers"
+		href="/workers/cron"
+		description="Run a scheduled handler on a cron expression."
+	/>
+	<Card
+		title="Timers"
+		href="/workers/timers"
+		description="Durable one-shot and recurring timers that fire your worker later."
+	/>
+	<Card
+		title="State"
+		href="/workers/state"
+		description="Durable key-value storage with a KV-compatible API."
+	/>
+	<Card
+		title="Cache"
+		href="/workers/cache"
+		description="Ephemeral Redis-backed cache with optional TTLs."
+	/>
+	<Card
+		title="File Storage"
+		href="/workers/file-storage"
+		description="Store and retrieve files through an S3-compatible API."
+	/>
+</Cards>
+
+Databases, queues, workflows, AI, auth, and sandboxes are bindings too, but each is a product of its own: see [Databases](/databases), [Queues](/queues), [Workflows](/workflows), [AI](/ai), [Authentication](/auth), and [Sandboxes](/sandboxes).
 
 ## What are Workers?
 
@@ -198,7 +232,7 @@ export default {
 <Callout type="info">
 	Set environment variables in your Ploy project settings, or in a `.env` file
 	for local development. They are injected at runtime with nothing to declare.
-	See [Environment Variables](/features/env-vars) for the details.
+	See [Environment Variables](/platform/env-vars) for the details.
 </Callout>
 
 ## Cloudflare Compatibility
@@ -431,8 +465,8 @@ Other requests to your worker keep running normally.
 </Callout>
 
 To stay under the limit, move heavy work out of the request path: send it to a
-[queue](/features/queues), break long jobs into
-[workflow steps](/features/workflows), and cache expensive results instead of
+[queue](/queues), break long jobs into
+[workflow steps](/workflows), and cache expensive results instead of
 recomputing them on every request.
 
 ## TypeScript Support
@@ -492,6 +526,8 @@ To deploy your worker to Ploy:
 
 ## Next Steps
 
-- [AI Examples](/features/ai) - Learn how to integrate AI models in your workers
-- [Configuration](/configuration) - Configure your Ploy project
+- [Ploy Start](/start) - Type-safe routing, validation, and OpenAPI for workers
+- [Databases](/databases) - Attach a SQLite database to your worker
+- [AI](/ai) - Call AI models from your workers
+- [Configuration](/platform/configuration) - Configure your Ploy project
 - [Self-Host](/self-host) - Deploy Ploy on your own infrastructure
