@@ -17,6 +17,13 @@ import {
 	getLiveLogsInput,
 	getRequestLogsInput,
 	createDeploymentInput,
+	searchResourcesInput,
+	listOrganizationsInput,
+	listResourcesInput,
+	getDeploymentDetailsInput,
+	listDomainsInput,
+	listWorkflowExecutionsInput,
+	getQueueStatsInput,
 } from "@meetploy/mcp";
 
 import type { ServerTypes } from "@/vars.js";
@@ -39,22 +46,51 @@ function getLLMGateway() {
 	return llmGateway;
 }
 
+interface AgentContext {
+	organizationId: string;
+	projectId?: string;
+	currentPath?: string;
+}
+
 // System prompt for the AI agent
-function getSystemPrompt(organizationId: string): string {
+function getSystemPrompt(context: AgentContext): string {
+	const projectContext = context.projectId
+		? `The user is currently viewing project ID: ${context.projectId}. Prefer this project when the user says "this project", "here", or does not name a project.`
+		: "The user is not currently inside a specific project.";
+	const pathContext = context.currentPath
+		? `Current dashboard path: ${context.currentPath}`
+		: "";
+
 	return `You are a helpful AI assistant for Ploy, a serverless deployment platform. You help users understand their deployments, analyze logs, troubleshoot issues, and get insights about their projects.
 
-IMPORTANT: The user is currently viewing organization ID: ${organizationId}
+IMPORTANT: The user is currently viewing organization ID: ${context.organizationId}
 Always use this organization ID when calling tools that require an organizationId parameter. Do not ask the user for their organization ID.
+${projectContext}
+${pathContext}
 
 You have access to the following tools to query and interact with the Ploy platform:
+- search_resources: Find any resource (organization, project, deployment, database, queue, workflow, cache, state, file storage, domain) by name or exact ID. Use this FIRST whenever the user refers to something by name.
+- list_organizations: List the organizations the user belongs to
 - list_projects: List all projects in an organization
 - get_project_details: Get detailed information about a specific project
 - list_deployments: List deployments for a project or organization
+- get_deployment_details: Get full details for one deployment
 - get_deployment_logs: Get build/deployment logs for troubleshooting
 - get_analytics: Get analytics and metrics
 - get_live_logs: Get runtime console logs from deployed applications
 - get_request_logs: Get HTTP request logs
+- list_resources: List databases, queues, workflows, caches, states, or file storages with their project bindings
+- get_queue_stats: Message counts by status for a queue
+- list_workflow_executions: Recent executions of a workflow
+- list_domains: Organization domains and project custom domains
 - create_deployment: Create a new deployment for a project from a git reference (commit SHA, branch, tag, or GitHub URL)
+
+LINKING:
+Tool results that include a "path" field are dashboard paths. When you mention such a resource, link to it with markdown using that path, e.g. [my-project](/dashboard/org123/proj456). Other useful paths:
+- Project: /dashboard/{organizationId}/{projectId}
+- Deployment: /dashboard/{organizationId}/{projectId}/deployments/{deploymentId}
+- Project logs: /dashboard/{organizationId}/{projectId}/logs
+- Organization databases/queues/workflows: /dashboard/{organizationId}/databases, /queues, /workflows
 
 CRITICAL - LOG QUERY GUIDELINES:
 When querying logs (get_deployment_logs, get_live_logs, get_request_logs), you MUST:
@@ -129,12 +165,83 @@ function createAITools(mcpTools: ReturnType<typeof createMcpTools>) {
 			inputSchema: createDeploymentInput,
 			execute: async (args) => await mcpTools.createDeployment(args),
 		}),
+		search_resources: tool({
+			description:
+				"Find organizations, projects, deployments, databases, queues, workflows, caches, states, file storages, and domains by name or exact ID. Use this first when the user mentions something by name and you need its ID. Results include a dashboard path.",
+			inputSchema: searchResourcesInput,
+			execute: async (args) => await mcpTools.searchResources(args),
+		}),
+		list_organizations: tool({
+			description:
+				"List the organizations the current user belongs to, with plan and role.",
+			inputSchema: listOrganizationsInput,
+			execute: async () => await mcpTools.listOrganizations(),
+		}),
+		list_resources: tool({
+			description:
+				"List platform resources (databases, queues, workflows, caches, states, file storages) in an organization, including which projects they are bound to and the binding names.",
+			inputSchema: listResourcesInput,
+			execute: async (args) => await mcpTools.listResources(args),
+		}),
+		get_deployment_details: tool({
+			description:
+				"Get full details for a single deployment: status, commit, branch, URL, timing, error message, and the project it belongs to.",
+			inputSchema: getDeploymentDetailsInput,
+			execute: async (args) => await mcpTools.getDeploymentDetails(args),
+		}),
+		list_domains: tool({
+			description:
+				"List organization domains (with DNS management mode and verification) and project custom domains (with branch/redirect targets).",
+			inputSchema: listDomainsInput,
+			execute: async (args) => await mcpTools.listDomains(args),
+		}),
+		list_workflow_executions: tool({
+			description:
+				"List recent executions of a workflow with status, timing, and error messages. Useful for debugging failed or stuck workflows.",
+			inputSchema: listWorkflowExecutionsInput,
+			execute: async (args) => await mcpTools.listWorkflowExecutions(args),
+		}),
+		get_queue_stats: tool({
+			description:
+				"Get message counts by status (pending, processing, acknowledged, failed, dead_letter) for a queue, plus its configuration.",
+			inputSchema: getQueueStatsInput,
+			execute: async (args) => await mcpTools.getQueueStats(args),
+		}),
 	};
+}
+
+function describeStreamError(error: unknown): string {
+	if (typeof error === "object" && error !== null && "message" in error) {
+		const message = (error as { message: unknown }).message;
+		if (typeof message === "string" && message) {
+			return message;
+		}
+	}
+	return "The AI provider failed to generate a response";
+}
+
+async function getAccessibleOrganizationIds(
+	userId: string,
+	organizationId: string,
+): Promise<string[]> {
+	const memberships = await db.query.userOrganization.findMany({
+		where: { userId },
+		columns: { organizationId: true },
+	});
+	const orgIds = memberships.map((m) => m.organizationId);
+	if (!orgIds.includes(organizationId)) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+	return orgIds;
 }
 
 const chatRequestSchema = z.object({
 	message: z.string().min(1).max(2000),
 	organizationId: z.string().min(1),
+	projectId: z.string().optional(),
+	currentPath: z.string().max(500).optional(),
 	conversationHistory: z
 		.array(
 			z.object({
@@ -190,32 +297,15 @@ agent.openapi(chatRoute, async (c) => {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
 
-	const { message, organizationId, conversationHistory } = c.req.valid("json");
+	const {
+		message,
+		organizationId,
+		projectId,
+		currentPath,
+		conversationHistory,
+	} = c.req.valid("json");
 
-	// Verify user has access to this organization
-	const userOrgs = await db.query.userOrganization.findMany({
-		where: {
-			userId: user.id,
-		},
-		with: {
-			organization: true,
-		},
-	});
-
-	const orgIds = userOrgs
-		.filter(
-			(
-				uo,
-			): uo is typeof uo & {
-				organization: NonNullable<typeof uo.organization>;
-			} => uo.organization !== null,
-		)
-		.map((uo) => uo.organization.id);
-	if (!orgIds.includes(organizationId)) {
-		throw new HTTPException(403, {
-			message: "You do not have access to this organization",
-		});
-	}
+	const orgIds = await getAccessibleOrganizationIds(user.id, organizationId);
 
 	// Create MCP tools context and AI SDK tools
 	const mcpTools = createMcpTools({
@@ -244,7 +334,7 @@ agent.openapi(chatRoute, async (c) => {
 		// Use streamText with stopWhen for agentic loop
 		const result = await streamText({
 			model: getLLMGateway()("gpt-5.2"),
-			system: getSystemPrompt(organizationId),
+			system: getSystemPrompt({ organizationId, projectId, currentPath }),
 			messages,
 			tools,
 			stopWhen: stepCountIs(10), // Allow up to 10 tool call rounds
@@ -341,32 +431,15 @@ agent.openapi(streamChatRoute, async (c) => {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
 
-	const { message, organizationId, conversationHistory } = c.req.valid("json");
+	const {
+		message,
+		organizationId,
+		projectId,
+		currentPath,
+		conversationHistory,
+	} = c.req.valid("json");
 
-	// Verify user has access to this organization
-	const userOrgs = await db.query.userOrganization.findMany({
-		where: {
-			userId: user.id,
-		},
-		with: {
-			organization: true,
-		},
-	});
-
-	const orgIds = userOrgs
-		.filter(
-			(
-				uo,
-			): uo is typeof uo & {
-				organization: NonNullable<typeof uo.organization>;
-			} => uo.organization !== null,
-		)
-		.map((uo) => uo.organization.id);
-	if (!orgIds.includes(organizationId)) {
-		throw new HTTPException(403, {
-			message: "You do not have access to this organization",
-		});
-	}
+	const orgIds = await getAccessibleOrganizationIds(user.id, organizationId);
 
 	return streamSSE(c, async (stream) => {
 		// Create MCP tools context and AI SDK tools
@@ -394,15 +467,21 @@ agent.openapi(streamChatRoute, async (c) => {
 		}> = [];
 
 		let roundNumber = 0;
+		let streamError: unknown = null;
 
 		try {
 			// Use streamText with stopWhen for agentic loop
 			const result = await streamText({
 				model: getLLMGateway()("gpt-5.2"),
-				system: getSystemPrompt(organizationId),
+				system: getSystemPrompt({ organizationId, projectId, currentPath }),
 				messages,
 				tools,
 				stopWhen: stepCountIs(10), // Allow up to 10 tool call rounds
+				// streamText never rejects; model/provider failures arrive here and
+				// would otherwise surface as an empty response.
+				onError: ({ error }) => {
+					streamError = error;
+				},
 				onStepFinish: async (step) => {
 					// Stream tool calls as they complete
 					if (step.toolCalls && step.toolCalls.length > 0) {
@@ -440,6 +519,12 @@ agent.openapi(streamChatRoute, async (c) => {
 			// Consume the full response
 			const finalResponse = await result.text;
 			const usage = await result.usage;
+
+			if (!finalResponse && streamError) {
+				throw streamError instanceof Error
+					? streamError
+					: new Error(describeStreamError(streamError));
+			}
 
 			logger.info("AI agent response generated (streaming)", {
 				userId: user.id,

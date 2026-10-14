@@ -32,6 +32,7 @@ import projects from "./projects.js";
 import queueRoutes from "./queues.js";
 import { repositories } from "./repositories.js";
 import sandboxRoutes from "./sandboxes.js";
+import search from "./search.js";
 import stateRoutes from "./state.js";
 import { storageRepositories } from "./storage-repositories.js";
 import { userInvitations } from "./user-invitations.js";
@@ -130,6 +131,7 @@ routes.route("/orgs", dnsRecords);
 routes.route("/orgs", orgAnalyticsRoutes);
 routes.route("/vercel", vercel);
 routes.route("/agent", agent);
+routes.route("/search", search);
 // Everything under /admin is gated on ADMIN_FULL_ACCESS_EMAILS by `adminMiddleware`,
 // which each of these routers applies to itself. Admin-only endpoints belong
 // here rather than behind a per-route check somewhere else in the tree.

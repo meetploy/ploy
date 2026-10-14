@@ -138,8 +138,8 @@ importers:
         specifier: ^0.7.2
         version: 0.7.2(hono@4.9.7)(zod@4.3.5)
       '@llmgateway/ai-sdk-provider':
-        specifier: 3.1.0
-        version: 3.1.0(ai@6.0.49(zod@4.3.5))(zod@4.3.5)
+        specifier: 3.8.1
+        version: 3.8.1(ai@6.0.49(zod@4.3.5))(zod@4.3.5)
       '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
@@ -5344,8 +5344,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@llmgateway/ai-sdk-provider@3.1.0':
-    resolution: {integrity: sha512-Pzxu/v77uRgBagyV8F2AH1RorEdubItY2Deli2p92VSUBNp/LkN1eHMOdIdpmMM2WXI3INDhrLkC+as5qOat6w==}
+  '@llmgateway/ai-sdk-provider@3.8.1':
+    resolution: {integrity: sha512-w8wfKrcC/anKosQHbGd4jHp2sKkJpGk+FG85qaUVIgsuQW6KVu9OVLcnZuHURs8A385viyjgLQ8D+pHEBDieBg==}
     engines: {node: '>=18'}
     peerDependencies:
       ai: ^6.0.0
@@ -20458,7 +20458,7 @@ snapshots:
   '@libsql/win32-x64-msvc@0.5.29':
     optional: true
 
-  '@llmgateway/ai-sdk-provider@3.1.0(ai@6.0.49(zod@4.3.5))(zod@4.3.5)':
+  '@llmgateway/ai-sdk-provider@3.8.1(ai@6.0.49(zod@4.3.5))(zod@4.3.5)':
     dependencies:
       '@llmgateway/models': 1.0.1
       ai: 6.0.49(zod@4.3.5)

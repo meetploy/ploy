@@ -1,4 +1,4 @@
-const DEV_AI_SANDBOX_DEPLOYMENT_URL_PREFIX = "ploy-dev-ai-";
+import { DEV_AI_SANDBOX_DEPLOYMENT_URL_PREFIX } from "@meetploy/shared";
 
 export const DEV_AI_SANDBOX_NAME = "Ploy Local Dev AI";
 export const DEV_AI_SANDBOX_DESCRIPTION =
@@ -16,13 +16,4 @@ export function getDevAiSandboxDeploymentInstanceUrl(
 	projectDeploymentUrl: string,
 ): string {
 	return `${projectDeploymentUrl}--${DEV_AI_SANDBOX_BRANCH}`;
-}
-
-export function isDevAiSandboxProject(project: {
-	deploymentUrl: string | null;
-}): boolean {
-	return (
-		typeof project.deploymentUrl === "string" &&
-		project.deploymentUrl.startsWith(DEV_AI_SANDBOX_DEPLOYMENT_URL_PREFIX)
-	);
 }
