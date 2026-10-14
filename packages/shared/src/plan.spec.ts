@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
 	DEFAULT_WORKER_CPU_LIMIT_MS,
+	DEFAULT_WORKER_JOB_CPU_LIMIT_MS,
 	resolveWorkerCpuLimitMs,
+	resolveWorkerJobCpuLimitsMs,
+	WORKER_JOB_KINDS,
+	workerCpuLimitEnvName,
 } from "./plan.js";
 
 describe("resolveWorkerCpuLimitMs", () => {
@@ -39,5 +43,51 @@ describe("resolveWorkerCpuLimitMs", () => {
 		expect(
 			resolveWorkerCpuLimitMs("free", { WORKER_CPU_LIMIT_MS_FREE: value }),
 		).toBe(DEFAULT_WORKER_CPU_LIMIT_MS.free);
+	});
+});
+
+describe("job CPU limits", () => {
+	it.each(["free", "pro", "enterprise"] as const)(
+		"gives every %s job more than a request",
+		(plan) => {
+			for (const kind of WORKER_JOB_KINDS) {
+				expect(resolveWorkerCpuLimitMs(plan, {}, kind)).toBe(
+					DEFAULT_WORKER_JOB_CPU_LIMIT_MS[kind][plan],
+				);
+				expect(DEFAULT_WORKER_JOB_CPU_LIMIT_MS[kind][plan]).toBeGreaterThan(
+					DEFAULT_WORKER_CPU_LIMIT_MS[plan],
+				);
+			}
+		},
+	);
+
+	it("names the overrides per kind and plan", () => {
+		expect(workerCpuLimitEnvName("request", "free")).toBe(
+			"WORKER_CPU_LIMIT_MS_FREE",
+		);
+		expect(workerCpuLimitEnvName("cron", "enterprise")).toBe(
+			"WORKER_CPU_LIMIT_MS_CRON_ENTERPRISE",
+		);
+	});
+
+	it("overrides one kind without touching the others", () => {
+		const env = { WORKER_CPU_LIMIT_MS_QUEUE_PRO: "9000" };
+		expect(resolveWorkerJobCpuLimitsMs("pro", env)).toEqual({
+			cron: DEFAULT_WORKER_JOB_CPU_LIMIT_MS.cron.pro,
+			queue: 9000,
+			timer: DEFAULT_WORKER_JOB_CPU_LIMIT_MS.timer.pro,
+			workflow: DEFAULT_WORKER_JOB_CPU_LIMIT_MS.workflow.pro,
+		});
+		expect(resolveWorkerCpuLimitMs("pro", env)).toBe(
+			DEFAULT_WORKER_CPU_LIMIT_MS.pro,
+		);
+	});
+
+	it("turns a job limit off with 0", () => {
+		expect(
+			resolveWorkerJobCpuLimitsMs("free", {
+				WORKER_CPU_LIMIT_MS_WORKFLOW_FREE: "0",
+			}).workflow,
+		).toBeUndefined();
 	});
 });

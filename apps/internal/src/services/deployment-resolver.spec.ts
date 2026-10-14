@@ -33,6 +33,8 @@ vi.mock("@meetploy/logger", () => ({
 vi.mock("@meetploy/shared", async (importOriginal) => ({
 	resolveWorkerCpuLimitMs: (await importOriginal<typeof shared>())
 		.resolveWorkerCpuLimitMs,
+	resolveWorkerJobCpuLimitsMs: (await importOriginal<typeof shared>())
+		.resolveWorkerJobCpuLimitsMs,
 	constructPloyUrls: () => ({
 		url: "https://app.example.com",
 		shaUrl: "https://sha.example.com",
@@ -310,6 +312,12 @@ describe("resolveRuntimeDeployment", () => {
 		const result = await resolveRuntimeDeployment("project", "deployment");
 
 		expect(result.cpuLimitMs).toBe(5_000);
+		expect(result.jobCpuLimitsMs).toEqual({
+			cron: 60_000,
+			queue: 30_000,
+			timer: 30_000,
+			workflow: 120_000,
+		});
 		expect(projectFindFirst.mock.calls[0]?.[0]).toMatchObject({
 			with: { organization: { columns: { plan: true } } },
 		});
