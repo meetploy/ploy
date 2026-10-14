@@ -237,6 +237,11 @@ await env.NOTIFICATIONS.set("reminder", Date.now() + 60_000, {
 });
 ```
 
+<Callout type="info">
+	Each timer fire can spend 5 s (Free), 30 s (Pro), or 60 s (Enterprise) of CPU
+	time, depending on your plan. See [CPU limits](/features/workers#cpu-limits).
+</Callout>
+
 ## Next Steps
 
 - [Queues](/features/queues) - Send messages for async processing
