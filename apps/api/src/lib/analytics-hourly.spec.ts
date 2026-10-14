@@ -64,6 +64,7 @@ describe("summarizeAnalyticsHours", () => {
 			avgResponseTime: 100,
 			avgCpuTime: 10,
 			totalCpuTime: 50,
+			totalWallTime: 500,
 		});
 	});
 

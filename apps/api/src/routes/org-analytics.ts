@@ -14,6 +14,7 @@ import { generateHourlyBuckets, getTimeThreshold } from "@/lib/time.js";
 
 import { AnalyticsDimension, db, ProjectStatus } from "@meetploy/db";
 
+import type { AnalyticsMetric } from "@/lib/analytics-hourly.js";
 import type { ServerTypes } from "@/vars.js";
 
 export const orgAnalyticsRoutes = new OpenAPIHono<ServerTypes>();
@@ -47,6 +48,36 @@ async function verifyOrgAccessAndGetProjects(
 	});
 
 	return projects.map((p) => p.id);
+}
+
+/**
+ * Verify user has access to the organization and get all its projects
+ */
+async function verifyOrgAccessAndListProjects(
+	userId: string,
+	orgId: string,
+): Promise<{ id: string; name: string }[]> {
+	const userOrg = await db.query.userOrganization.findFirst({
+		where: {
+			userId,
+			organizationId: orgId,
+		},
+	});
+
+	if (!userOrg) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	return await db.query.project.findMany({
+		where: {
+			organizationId: orgId,
+			status: { ne: ProjectStatus.DELETED },
+		},
+		columns: { id: true, name: true },
+		orderBy: { name: "asc" },
+	});
 }
 
 // Schema for analytics time range
@@ -394,6 +425,120 @@ orgAnalyticsRoutes.openapi(getOrgStatusCodesRoute, async (c) => {
 		.sort((a, b) => a.statusCode.localeCompare(b.statusCode));
 
 	return c.json({ statusCodes });
+});
+
+// ============================================================================
+// GET /orgs/{orgId}/analytics/projects
+// ============================================================================
+
+// Metrics worth comparing between projects. Visitors are left out: unique
+// visitors are counted per deployment, so they cannot be summed across time.
+const PROJECT_BREAKDOWN_METRICS = [
+	"requests",
+	"errors",
+	"bandwidth",
+	"cpuTime",
+	"responseTime",
+] as const satisfies readonly AnalyticsMetric[];
+
+const projectBreakdownSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	summary: analyticsSummarySchema,
+	// One value per entry of `buckets`, per metric.
+	series: z.object({
+		requests: z.array(z.number()),
+		errors: z.array(z.number()),
+		bandwidth: z.array(z.number()),
+		cpuTime: z.array(z.number()),
+		responseTime: z.array(z.number()),
+	}),
+});
+
+const getOrgProjectsBreakdownRoute = createRoute({
+	method: "get",
+	path: "/{orgId}/analytics/projects",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+		}),
+		query: z.object({
+			timeRange: analyticsTimeRangeSchema,
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						buckets: z.array(z.string()),
+						projects: z.array(projectBreakdownSchema),
+					}),
+				},
+			},
+			description:
+				"Per-project totals and hourly time series for every project in the organization",
+		},
+	},
+});
+
+orgAnalyticsRoutes.openapi(getOrgProjectsBreakdownRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId } = c.req.param();
+	const { timeRange } = c.req.valid("query");
+
+	const projects = await verifyOrgAccessAndListProjects(user.id, orgId);
+	const buckets = generateHourlyBuckets(timeRange);
+
+	if (projects.length === 0) {
+		return c.json({ buckets, projects: [] });
+	}
+
+	const threshold = getTimeThreshold(timeRange);
+	if (!threshold) {
+		throw new HTTPException(400, { message: "Invalid time range" });
+	}
+
+	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
+		where: {
+			projectId: { in: projects.map((p) => p.id) },
+			periodStart: { gte: threshold },
+			processedAt: { isNotNull: true },
+		},
+		orderBy: { periodStart: "asc" },
+	});
+
+	const hoursByProject = new Map<string, typeof hourlyData>();
+	for (const hour of hourlyData) {
+		const hours = hoursByProject.get(hour.projectId);
+		if (hours) {
+			hours.push(hour);
+		} else {
+			hoursByProject.set(hour.projectId, [hour]);
+		}
+	}
+
+	const breakdown = projects.map((project) => {
+		const hours = hoursByProject.get(project.id) ?? [];
+		const series = Object.fromEntries(
+			PROJECT_BREAKDOWN_METRICS.map((metric) => [
+				metric,
+				analyticsTimeSeries(buckets, hours, metric).map((point) => point.value),
+			]),
+		) as Record<(typeof PROJECT_BREAKDOWN_METRICS)[number], number[]>;
+		return {
+			id: project.id,
+			name: project.name,
+			summary: summarizeAnalyticsHours(hours),
+			series,
+		};
+	});
+
+	return c.json({ buckets, projects: breakdown });
 });
 
 export default orgAnalyticsRoutes;

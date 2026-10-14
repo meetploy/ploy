@@ -14,3 +14,17 @@ export {
 	type AnalyticsTopPathsProps,
 	type PathData,
 } from "./components/analytics-top-paths";
+
+export {
+	AnalyticsSeriesChart,
+	type AnalyticsSeriesChartProps,
+	type ChartSeries,
+	type SeriesDataPoint,
+} from "./components/analytics-series-chart";
+
+export {
+	AnalyticsProjectsTable,
+	type AnalyticsProjectsTableProps,
+	type ProjectUsageRow,
+	type ProjectUsageSortKey,
+} from "./components/analytics-projects-table";
