@@ -91,7 +91,7 @@ Instead push the image as a throwaway orphan commit, reference it **by commit SH
 ```bash
 BLOB=$(git hash-object -w shot.png)
 TREE=$(printf '100644 blob %s\tshot.png\n' "$BLOB" | git mktree)
-COMMIT=$(git commit-tree "$TREE" -m "chore: screenshot asset for PR #<n>")
+COMMIT=$(git commit-tree "$TREE" -m "chore: screenshot asset for PR #<n> [skip deploy]")
 
 # Use the literal SHA here — "$COMMIT:refs/heads/..." mangles the refspec in zsh.
 git -c credential.helper='!gh auth git-credential' \
@@ -119,6 +119,7 @@ Why it is shaped this way:
   ```
 
 - Caveat: the commit is unreachable once the branch is gone, so GitHub _may_ eventually garbage-collect it. Fine for a PR that merges within days; if the image must live indefinitely, keep the `assets/*` branch instead of deleting it.
+- Keep `[skip deploy]` in the commit message. Ploy deploys every pushed branch, and an `assets/*` commit holds only images, so without the marker it shows up as a failed deployment.
 - Clean up after yourself — a stray `assets/*` branch left on the remote is litter.
 
 To capture the screenshot, drive the local dashboard with Playwright MCP (it can only write under the repo's `.playwright-mcp/`, which is gitignored) — see the `knowledge-base` skill for the viewport/dev-chrome recipe.

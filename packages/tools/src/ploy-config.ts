@@ -15,7 +15,11 @@ import {
 } from "node:path";
 import { promisify } from "node:util";
 
-import { parseCronExpression } from "@meetploy/shared";
+import {
+	parseCronExpression,
+	validateDeploySkipMarkers,
+	validateIgnoredBranchesPattern,
+} from "@meetploy/shared";
 
 import {
 	parsePloyConfigContent,
@@ -193,6 +197,52 @@ export interface PloyConfig {
 	assets?: PloyAssetsConfig;
 	compatibility_flags?: string[];
 	compatibility_date?: string;
+	deploy?: PloyDeployConfig;
+}
+
+export interface PloyDeployConfig {
+	// Regular expression; pushes to a matching branch are not deployed.
+	ignored_branches?: string;
+	// Commit message markers that skip a deployment, in addition to the
+	// built-in [skip deploy], [skip ci] and [skip].
+	skip_markers?: string[];
+}
+
+function validateDeployConfig(
+	deploy: PloyConfig["deploy"],
+	configFile: string,
+): void {
+	if (deploy === undefined) {
+		return;
+	}
+	if (deploy === null || typeof deploy !== "object" || Array.isArray(deploy)) {
+		throw new Error(`'deploy' in ${configFile} must be a mapping`);
+	}
+	if (deploy.ignored_branches !== undefined) {
+		if (typeof deploy.ignored_branches !== "string") {
+			throw new Error(
+				`'deploy.ignored_branches' in ${configFile} must be a string`,
+			);
+		}
+		const error = validateIgnoredBranchesPattern(deploy.ignored_branches);
+		if (error) {
+			throw new Error(`'deploy.ignored_branches' in ${configFile}: ${error}`);
+		}
+	}
+	if (deploy.skip_markers !== undefined) {
+		if (
+			!Array.isArray(deploy.skip_markers) ||
+			deploy.skip_markers.some((marker) => typeof marker !== "string")
+		) {
+			throw new Error(
+				`'deploy.skip_markers' in ${configFile} must be a list of strings`,
+			);
+		}
+		const error = validateDeploySkipMarkers(deploy.skip_markers);
+		if (error) {
+			throw new Error(`'deploy.skip_markers' in ${configFile}: ${error}`);
+		}
+	}
 }
 
 /**
@@ -781,6 +831,8 @@ export function validatePloyConfig(
 	) {
 		throw new Error(`'skew_protection' in ${configFile} must be a boolean`);
 	}
+
+	validateDeployConfig(config.deploy, configFile);
 
 	if ("monorepo" in (config as Record<string, unknown>)) {
 		throw new Error(

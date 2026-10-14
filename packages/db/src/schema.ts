@@ -832,6 +832,11 @@ export const project = snakeCase.table(
 		// (e.g., "apps/api/ploy.yaml"). Null for legacy projects that use the
 		// repo-root ploy.yaml plus the project's `base` setting.
 		ployConfigPath: text("ploy_config_path"),
+		// Regular expression; pushes to a matching branch are not deployed.
+		deployIgnoredBranches: text(),
+		// Commit message markers that skip a deployment, on top of the
+		// built-in [skip deploy], [skip ci] and [skip].
+		deploySkipMarkers: text().array().notNull().default([]),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
