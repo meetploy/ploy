@@ -1173,14 +1173,23 @@ const CPU_LIMIT_EXCEEDED_ATTRIBUTION: ResponseAttribution = {
 	attribution: "confirmed",
 };
 
-export function cpuLimitExceededResponse(error: Error): Response {
+/**
+ * A request answers 503, like other runtime resource limits. Platform callers
+ * (queue, timer, cron, and workflow delivery) get a 500 instead: they retry
+ * 502-504 as transient, and running the same over-budget job again would only
+ * hit the limit again.
+ */
+export function cpuLimitExceededResponse(
+	error: Error,
+	trustedInternal: boolean,
+): Response {
 	const startup = /during startup/.test(error.message);
 	return new Response(
 		startup
 			? "Worker exceeded its CPU time limit while starting up.\n"
 			: "Worker exceeded its CPU time limit.\n",
 		{
-			status: 503,
+			status: trustedInternal ? 500 : 503,
 			headers: {
 				"Content-Type": "text/plain; charset=utf-8",
 				"Cache-Control": "no-store",
@@ -3347,7 +3356,10 @@ export default {
 					if (isCpuLimitExceededError(error)) {
 						Object.assign(observation, CPU_LIMIT_EXCEEDED_ATTRIBUTION);
 						emit("application_exception", "resource_limit");
-						return cpuLimitExceededResponse(error);
+						return cpuLimitExceededResponse(
+							error,
+							event.headers.get("X-Ploy-Trusted-Internal") === "true",
+						);
 					}
 					throw error;
 				}
