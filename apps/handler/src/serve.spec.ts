@@ -15,6 +15,7 @@ import {
 	compressHandlerResponse,
 	compressResponse,
 	entrypointOptions,
+	workerStartupLimits,
 	invocationCpuLimitMs,
 	invocationKind,
 	generateWrapperCode,
@@ -326,6 +327,30 @@ describe("invocationCpuLimitMs", () => {
 
 	it("falls back to the request limit when the resolver sends no job limits", () => {
 		expect(invocationCpuLimitMs({ cpuLimitMs: 1_000 }, "queue")).toBe(1_000);
+	});
+});
+
+describe("workerStartupLimits", () => {
+	it("limits startup to 5 s by default", () => {
+		expect(workerStartupLimits(undefined)).toEqual({
+			limits: { startupCpuMs: 5_000 },
+		});
+	});
+
+	it("takes an override", () => {
+		expect(workerStartupLimits(" 2000 ")).toEqual({
+			limits: { startupCpuMs: 2_000 },
+		});
+	});
+
+	it("turns the limit off with 0", () => {
+		expect(workerStartupLimits("0")).toEqual({});
+	});
+
+	it.each(["-1", "1.5", "abc"])("ignores an invalid override %j", (raw) => {
+		expect(workerStartupLimits(raw)).toEqual({
+			limits: { startupCpuMs: 5_000 },
+		});
 	});
 });
 

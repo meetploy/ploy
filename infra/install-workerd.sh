@@ -1,14 +1,14 @@
 #!/bin/sh
 # Installs Ploy's workerd build to $1: upstream release + CPU limits for
-# dynamic workers + real cpuTime/wallTime in tail events.
+# dynamic workers (requests and startup) + real cpuTime/wallTime in tail events.
 # Release notes: https://github.com/steebchen/workerd/blob/ploy/main/PLOY.md
 # Keep the npm `workerd` version in apps/handler/package.json on the same
 # upstream release so local runs match production.
 set -eu
 
-WORKERD_RELEASE=v1.20261012.1-ploy.6
-WORKERD_SHA256_LINUX_64=a6c9c5b42e483017f72282dd9e2975bccf71359e42d5f79ebcbd2e28b54de360
-WORKERD_SHA256_LINUX_ARM64=660ce4ea360746a6b30e594966bd919a056b917b753439e4291e457057180e20
+WORKERD_RELEASE=v1.20261012.1-ploy.7
+WORKERD_SHA256_LINUX_64=03bbd6b1f3c856605ff3e3cf27e8f0e14b83d73d3d92d72141e7a4b0fd39ab07
+WORKERD_SHA256_LINUX_ARM64=5773c1e961cba5f3a63aef3103dafb94b2b4e0e0bad9e75580c1357e377f9aea
 
 target=$1
 case "$(uname -m)" in

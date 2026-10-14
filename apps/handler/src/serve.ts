@@ -1373,6 +1373,28 @@ export function entrypointOptions(
 	return { limits: { cpuMs: cpuLimitMs } };
 }
 
+const DEFAULT_STARTUP_CPU_LIMIT_MS = 5_000;
+
+/**
+ * Limits on a deployment's startup: its top-level code, run when the worker
+ * loads outside any request, and modules it loads with `import()`. The
+ * per-request limit cannot cover this. `WORKER_STARTUP_CPU_LIMIT_MS` overrides
+ * the default; `0` turns it off.
+ */
+export function workerStartupLimits(
+	raw: string | undefined,
+): { limits: { startupCpuMs: number } } | Record<string, never> {
+	let limitMs = DEFAULT_STARTUP_CPU_LIMIT_MS;
+	const value = raw?.trim();
+	if (value) {
+		const parsed = Number(value);
+		if (Number.isInteger(parsed) && parsed >= 0) {
+			limitMs = parsed;
+		}
+	}
+	return limitMs > 0 ? { limits: { startupCpuMs: limitMs } } : {};
+}
+
 /**
  * `RESPONSE_COMPRESSION=edge` leaves compression to the edge proxy, which
  * compresses on many cores instead of the handler's single isolate thread.
@@ -1463,6 +1485,7 @@ interface Env extends DiagnosticEnv {
 	NODE_ENV?: string;
 	PLOY_TIMING_SAMPLE_RATE?: string;
 	RESPONSE_COMPRESSION?: string;
+	WORKER_STARTUP_CPU_LIMIT_MS?: string;
 }
 
 function createBuildingPageResponse(
@@ -1612,6 +1635,8 @@ interface WorkerConfig {
 	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
 	env: Record<string, unknown>;
 	globalOutbound: Fetcher;
+	// Enforced by Ploy's workerd build; upstream workerd ignores it.
+	limits?: { startupCpuMs?: number };
 }
 
 interface HandlerContext {
@@ -3241,6 +3266,8 @@ export default {
 
 						allowExperimental: true,
 						mainModule: "__ploy_wrapper.js",
+
+						...workerStartupLimits(env.WORKER_STARTUP_CPU_LIMIT_MS),
 
 						modules,
 
