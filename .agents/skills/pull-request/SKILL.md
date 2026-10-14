@@ -32,6 +32,7 @@ EOF
 ```
 
 - Title uses conventional-commit format and is **max 50 characters**. A bot (`.github/workflows/pr.yml`) validates and can rewrite it, but get it right yourself.
+- Never write a bracketed skip marker (`[skip ci]`, `[ci skip]`, `[skip deploy]`, …) anywhere in the title or body, not even in backticks. The squash merge copies the PR body into the commit message on `main`, and GitHub Actions then skips every push workflow, so the merge never builds or deploys. Describe the marker in words instead ("the skip-ci marker").
 - Always **ready-for-review**, never a draft, unless the user explicitly asks for a draft.
 - Always write both a title **and** a description. If later commits change the scope, update both before handing the PR off — a stale description is worse than none.
 - A good description states the problem first, then the approach, then anything a reviewer would otherwise have to reverse-engineer (non-obvious constraints, deliberate omissions, verification performed).
