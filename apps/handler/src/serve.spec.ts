@@ -14,6 +14,7 @@ import {
 	buildWorkerConsoleCode,
 	compressHandlerResponse,
 	compressResponse,
+	cpuLimitExceededLogMessage,
 	cpuLimitExceededResponse,
 	isCpuLimitExceededError,
 	entrypointOptions,
@@ -384,6 +385,37 @@ describe("CPU limit errors", () => {
 		expect(request.headers.get("Cache-Control")).toBe("no-store");
 		expect(await request.text()).toBe("Worker exceeded its CPU time limit.\n");
 		expect(await startup.text()).toContain("while starting up");
+	});
+
+	it("logs the request limit the deployment ran into", () => {
+		expect(
+			cpuLimitExceededLogMessage(
+				new Error("Worker exceeded CPU time limit."),
+				"request",
+				{ invocation: 1_000, startup: 5_000 },
+			),
+		).toBe(
+			"Request used more than its CPU time limit of 1000 ms and was stopped.",
+		);
+		expect(
+			cpuLimitExceededLogMessage(
+				new Error("Worker exceeded CPU time limit."),
+				"cron",
+				{ invocation: 10_000 },
+			),
+		).toBe(
+			"Cron run used more than its CPU time limit of 10000 ms and was stopped.",
+		);
+	});
+
+	it("logs the startup limit for top-level code", () => {
+		expect(
+			cpuLimitExceededLogMessage(
+				new Error("Worker exceeded CPU time limit during startup."),
+				"request",
+				{ invocation: 1_000, startup: 5_000 },
+			),
+		).toContain("startup CPU time limit of 5000 ms");
 	});
 
 	it("answers platform job delivery with a non-retryable 500", () => {

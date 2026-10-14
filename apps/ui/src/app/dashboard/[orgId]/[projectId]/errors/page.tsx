@@ -46,7 +46,7 @@ export default function ErrorsPage({
 		params: { path: { id: projectId }, query: { timeRange } },
 	});
 	const recent = api.useQuery("get", "/projects/{id}/errors/recent", {
-		params: { path: { id: projectId }, query: { timeRange, limit: 50 } },
+		params: { path: { id: projectId }, query: { timeRange, limit: 25 } },
 	});
 
 	const summary = errors.data?.summary;
