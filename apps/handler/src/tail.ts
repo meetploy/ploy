@@ -244,15 +244,18 @@ export default {
 					timestamp: new Date(event.eventTimestamp ?? Date.now()).toISOString(),
 				});
 			}
-			const shouldIngestRequestLog =
-				!workflowExecutionId &&
-				!isUserWorkerEvent &&
-				shouldLogRequest(rawRequestUrl);
 			const requestUrl = resolveLogRequestUrl(rawRequestUrl, requestHeaders);
 			if (!requestUrl) {
 				// Skip internal requests unless they are workflow execution requests
 				continue;
 			}
+			// Judge the resolved URL, not the raw one: cron, queue and timer
+			// invocations are dialed on the handler pod's IP, so their raw URL
+			// looks internal while X-Ploy-Host names the deployment they ran for.
+			const shouldIngestRequestLog =
+				!workflowExecutionId &&
+				!isUserWorkerEvent &&
+				shouldLogRequest(requestUrl);
 			const traceId = extractTraceId(requestHeaders) ?? id();
 			const workflow: WorkflowLogContext | null = workflowExecutionId
 				? {
