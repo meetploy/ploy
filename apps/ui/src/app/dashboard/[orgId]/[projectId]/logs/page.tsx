@@ -388,7 +388,7 @@ export default function LogsPage() {
 					className="max-h-[600px]"
 					parseAnsi={logType === "build"}
 					summaryFields={summaryFields}
-					showWallTime={logType === "request"}
+					showTimings={logType === "request"}
 				/>
 			</div>
 		</div>
