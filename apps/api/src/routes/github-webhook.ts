@@ -670,6 +670,7 @@ githubWebhook.post("/webhook", async (c) => {
 						branch,
 						commitSha,
 						commitMessage,
+						defaultBranch: repository.defaultBranch,
 						reader: createGitHubFileReader(appOctokit, owner, repo),
 					});
 

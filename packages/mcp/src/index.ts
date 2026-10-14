@@ -1,5 +1,10 @@
 export { createMcpTools, type McpToolContext } from "./tools.js";
 export {
+	searchResources,
+	type SearchResourcesOptions,
+	type SearchResourceResult,
+} from "./search.js";
+export {
 	listProjectsTool,
 	getProjectDetailsTool,
 	listDeploymentsTool,
@@ -8,6 +13,14 @@ export {
 	getLiveLogsTool,
 	getRequestLogsTool,
 	createDeploymentTool,
+	searchResourcesTool,
+	listOrganizationsTool,
+	listResourcesTool,
+	getDeploymentDetailsTool,
+	listDomainsTool,
+	listWorkflowExecutionsTool,
+	getQueueStatsTool,
+	allTools,
 	// Input schemas for AI SDK tools
 	listProjectsInput,
 	getProjectDetailsInput,
@@ -17,4 +30,11 @@ export {
 	getLiveLogsInput,
 	getRequestLogsInput,
 	createDeploymentInput,
+	searchResourcesInput,
+	listOrganizationsInput,
+	listResourcesInput,
+	getDeploymentDetailsInput,
+	listDomainsInput,
+	listWorkflowExecutionsInput,
+	getQueueStatsInput,
 } from "./tool-definitions.js";

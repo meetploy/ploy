@@ -1,5 +1,7 @@
 import { posix } from "node:path";
 
+import { parse as parseYaml } from "yaml";
+
 import { logger } from "@meetploy/logger";
 import {
 	describeDeploySkipReason,
@@ -9,6 +11,8 @@ import {
 import {
 	parsePloyConfigContent,
 	resolvePloyConfigExtends,
+	type PloyDeployConfig,
+	type WorkspaceConfig,
 } from "@meetploy/tools";
 
 import type { tables } from "@meetploy/db";
@@ -28,7 +32,34 @@ export interface DeployPush {
 	branch: string;
 	commitSha: string;
 	commitMessage: string | null;
+	/**
+	 * Config files missing at the pushed commit are read from this branch
+	 * instead, so rules on the production branch also cover branches that
+	 * carry no ploy.yaml (for example a branch holding only assets).
+	 */
+	defaultBranch?: string | null;
 	reader: SourceFileReader;
+}
+
+const WORKSPACE_CONFIG_PATH = "ploy-workspace.yaml";
+
+function rulesFromDeployConfig(
+	deploy: PloyDeployConfig | undefined,
+): DeploySkipRules | null {
+	if (!deploy || typeof deploy !== "object") {
+		return null;
+	}
+	return {
+		ignoredBranches:
+			typeof deploy.ignored_branches === "string"
+				? deploy.ignored_branches
+				: null,
+		skipMarkers: Array.isArray(deploy.skip_markers)
+			? deploy.skip_markers.filter(
+					(marker): marker is string => typeof marker === "string",
+				)
+			: null,
+	};
 }
 
 /**
@@ -48,12 +79,6 @@ function ployConfigCandidates(project: Project): string[] {
 		: ["ploy.yaml"];
 }
 
-/**
- * Returns a checker that tells, per project, why a push should not be
- * deployed (or null to deploy it). Rules come from the built-in commit
- * markers, the project's settings and the `deploy` section of the project's
- * ploy.yaml at the pushed commit. Files are read once per push.
- */
 export function createDeploySkipChecker(
 	push: DeployPush,
 ): (project: Project) => Promise<string | null> {
@@ -61,13 +86,42 @@ export function createDeploySkipChecker(
 	const load = (path: string): Promise<string | null> => {
 		let content = files.get(path);
 		if (!content) {
-			content = push.reader.readFile(path, push.commitSha).catch(() => null);
+			content = push.reader
+				.readFile(path, push.commitSha)
+				.catch(() => null)
+				.then((atCommit) =>
+					atCommit === null &&
+					push.defaultBranch &&
+					push.defaultBranch !== push.branch
+						? push.reader.readFile(path, push.defaultBranch).catch(() => null)
+						: atCommit,
+				);
 			files.set(path, content);
 		}
 		return content;
 	};
 
-	const loadConfigRules = async (
+	const workspaceRules = async (): Promise<DeploySkipRules | null> => {
+		const content = await load(WORKSPACE_CONFIG_PATH);
+		if (content === null) {
+			return null;
+		}
+		try {
+			const parsed: unknown = parseYaml(content);
+			if (typeof parsed !== "object" || parsed === null) {
+				return null;
+			}
+			return rulesFromDeployConfig((parsed as WorkspaceConfig).deploy);
+		} catch (error) {
+			logger.warn("Could not read deploy rules from ploy-workspace.yaml", {
+				error: error instanceof Error ? error.message : String(error),
+			});
+			return null;
+		}
+	};
+	let workspace: Promise<DeploySkipRules | null> | undefined;
+
+	const projectRules = async (
 		project: Project,
 	): Promise<DeploySkipRules | null> => {
 		for (const path of ployConfigCandidates(project)) {
@@ -83,14 +137,7 @@ export function createDeploySkipChecker(
 				}
 				// eslint-disable-next-line no-await-in-loop
 				const { config } = await resolvePloyConfigExtends(parsed, path, load);
-				return {
-					ignoredBranches: config.deploy?.ignored_branches,
-					skipMarkers: Array.isArray(config.deploy?.skip_markers)
-						? config.deploy.skip_markers.filter(
-								(marker): marker is string => typeof marker === "string",
-							)
-						: null,
-				};
+				return rulesFromDeployConfig(config.deploy);
 			} catch (error) {
 				// The build reports config errors; never block a push on them.
 				logger.warn("Could not read deploy rules from ploy.yaml", {
@@ -105,32 +152,38 @@ export function createDeploySkipChecker(
 	};
 
 	return async (project) => {
-		const rules: DeploySkipRules[] = [
-			{
-				ignoredBranches: project.deployIgnoredBranches,
-				skipMarkers: project.deploySkipMarkers,
-			},
-		];
 		const input = {
 			branch: push.branch,
 			commitMessage: push.commitMessage,
 		};
 
-		const settingsReason = getDeploySkipReason({ ...input, rules });
+		const settingsReason = getDeploySkipReason({
+			...input,
+			rules: [
+				{
+					ignoredBranches: project.deployIgnoredBranches,
+					skipMarkers: project.deploySkipMarkers,
+				},
+			],
+		});
 		if (settingsReason) {
 			return describeDeploySkipReason(settingsReason);
 		}
 
-		const configRules = await loadConfigRules(project);
-		if (!configRules) {
-			return null;
+		workspace ??= workspaceRules();
+		const sources: Array<[string, DeploySkipRules | null]> = [
+			[WORKSPACE_CONFIG_PATH, await workspace],
+			["ploy.yaml", await projectRules(project)],
+		];
+		for (const [source, rules] of sources) {
+			if (!rules) {
+				continue;
+			}
+			const reason = getDeploySkipReason({ ...input, rules: [rules] });
+			if (reason) {
+				return `${describeDeploySkipReason(reason)} (${source})`;
+			}
 		}
-		const configReason = getDeploySkipReason({
-			...input,
-			rules: [configRules],
-		});
-		return configReason
-			? `${describeDeploySkipReason(configReason)} (ploy.yaml)`
-			: null;
+		return null;
 	};
 }

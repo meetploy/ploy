@@ -210,6 +210,7 @@ export interface AnalyticsEventMap {
 		project_id: string;
 		branch?: string;
 		source: "manual" | "redeploy";
+		clear_cache?: boolean;
 	};
 	deployment_cancelled: {
 		project_id: string;

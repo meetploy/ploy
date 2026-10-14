@@ -87,6 +87,7 @@ export async function handlePloyPush(
 		branch,
 		commitSha: push.after,
 		commitMessage,
+		defaultBranch: repository.defaultBranch,
 		reader,
 	});
 

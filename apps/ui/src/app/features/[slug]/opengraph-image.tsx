@@ -14,7 +14,7 @@ interface IconConfig {
 	icon: React.ReactNode;
 }
 
-function getIconForFeature(slug: string): IconConfig {
+function getIconForFeature(slug: string, fallbackColor: string): IconConfig {
 	const configs: Record<string, IconConfig> = {
 		"auto-deploys": {
 			color: "#10b981",
@@ -160,14 +160,14 @@ function getIconForFeature(slug: string): IconConfig {
 
 	return (
 		configs[slug] || {
-			color: "#71717a",
+			color: fallbackColor,
 			icon: (
 				<svg
 					width="48"
 					height="48"
 					viewBox="0 0 24 24"
 					fill="none"
-					stroke="#71717a"
+					stroke={fallbackColor}
 					strokeWidth="2"
 					strokeLinecap="round"
 					strokeLinejoin="round"
@@ -207,7 +207,7 @@ export default async function Image({
 		);
 	}
 
-	const { color, icon } = getIconForFeature(slug);
+	const { color, icon } = getIconForFeature(slug, feature.hex);
 
 	return new ImageResponse(
 		(

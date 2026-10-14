@@ -1,94 +1,34 @@
 "use client";
 
-import {
-	ArrowRight,
-	Bot,
-	Database,
-	FileCode,
-	GitBranch,
-	ListTodo,
-	Lock,
-	Rocket,
-	Workflow,
-} from "lucide-react";
+import { ArrowRight, LayoutGrid } from "lucide-react";
 import Link from "next/link";
 
-import type { LucideIcon } from "lucide-react";
+import { featureData } from "@/app/features/[slug]/_data/features";
 
-export interface Feature {
-	slug: string;
-	icon: LucideIcon;
-	iconColor: string;
-	title: string;
-	description: string;
-}
+import type { FeatureInfo } from "@/app/features/[slug]/_data/features";
 
-export const features: Feature[] = [
-	{
-		slug: "auto-deploys",
-		icon: GitBranch,
-		iconColor: "text-emerald-500",
-		title: "Push to Deploy",
-		description:
-			"Every push ships your agent. Every pull request gets a full preview environment to test prompts and tools against.",
-	},
-	{
-		slug: "workflows",
-		icon: Workflow,
-		iconColor: "text-pink-500",
-		title: "Durable Workflows",
-		description:
-			"Agent runs that survive failure. Each step is durably persisted, and failed steps retry on their own instead of replaying the whole run.",
-	},
-	{
-		slug: "workers",
-		icon: Rocket,
-		iconColor: "text-orange-500",
-		title: "Agent Runtime",
-		description:
-			"Run agent code close to your users on an isolate-based runtime. Scales to zero between runs, cold starts in milliseconds.",
-	},
-	{
-		slug: "queues",
-		icon: ListTodo,
-		iconColor: "text-amber-500",
-		title: "Queues",
-		description:
-			"Fan out tool calls and background jobs across workers, with retry policies and dead letter handling built in.",
-	},
-	{
-		slug: "database",
-		icon: Database,
-		iconColor: "text-purple-500",
-		title: "Memory & State",
-		description:
-			"Give every agent a durable SQLite database for memory and context, with a built-in SQL editor to inspect it.",
-	},
-	{
-		slug: "ai",
-		icon: Bot,
-		iconColor: "text-cyan-500",
-		title: "AI Integration",
-		description:
-			"Call models straight from your worker with env.AI.run(). Tokens are scoped per deployment, so agents never ship their own provider keys.",
-	},
-	{
-		slug: "static-sites",
-		icon: FileCode,
-		iconColor: "text-blue-500",
-		title: "Agent Frontends",
-		description:
-			"Ship the chat UI, dashboard, or docs that sit in front of your agent, distributed and cached globally.",
-	},
-	{
-		slug: "auth",
-		icon: Lock,
-		iconColor: "text-rose-500",
-		title: "Auth",
-		description:
-			"Managed user authentication with sessions and React components, so agents act on behalf of a real signed-in user.",
-	},
+/** Landing grid order: deploy first, then runtime, then everything attached to it. */
+const landingSlugs = [
+	"auto-deploys",
+	"workers",
+	"database",
+	"queues",
+	"workflows",
+	"cron",
+	"ai",
+	"auth",
+	"sandboxes",
+	"storage",
+	"file-storage",
+	"static-sites",
+	"ploy-git",
+	"self-hosting",
 ];
+
+export const features: FeatureInfo[] = landingSlugs.flatMap((slug) => {
+	const feature = featureData[slug];
+	return feature ? [feature] : [];
+});
 
 export default function Features() {
 	return (
@@ -101,19 +41,38 @@ export default function Features() {
 					Platform
 				</p>
 				<h2 className="mb-6 text-4xl font-bold tracking-tight md:text-5xl">
-					Everything an agent needs to run in production
+					Everything an app or agent needs to run in production
 				</h2>
 				<p className="text-lg leading-relaxed text-muted-foreground">
-					Agents are not request/response apps. They run long, call tools, hold
-					state, and fail halfway through. Ploy ships the primitives for that —
-					no glue infrastructure to assemble yourself.
+					Push to deploy, and attach databases, queues, workflows, schedules,
+					storage, sandboxes, model access, and auth with a line of ploy.yaml.
+					No glue infrastructure to assemble yourself, and the whole platform is
+					open source.
 				</p>
 			</div>
 
-			<div className="grid grid-cols-1 border-l border-t border-border md:grid-cols-2 lg:grid-cols-4">
+			<div className="grid grid-cols-1 border-l border-t border-border md:grid-cols-2 lg:grid-cols-3">
 				{features.map((feature) => (
 					<FeatureCard key={feature.slug} {...feature} />
 				))}
+				<Link
+					prefetch={true}
+					href="/features"
+					className="group flex h-full flex-col justify-between border-b border-r border-border bg-muted/30 p-8 transition-colors hover:bg-muted/60"
+				>
+					<LayoutGrid className="mb-6 size-5 text-muted-foreground" />
+					<div>
+						<div className="mb-3 flex items-start justify-between gap-2">
+							<h3 className="text-xs font-semibold uppercase tracking-widest">
+								All features
+							</h3>
+							<ArrowRight className="mt-0.5 size-3.5 flex-shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-1" />
+						</div>
+						<p className="text-sm leading-relaxed text-muted-foreground">
+							Browse every product with code examples and links to the docs.
+						</p>
+					</div>
+				</Link>
 			</div>
 		</section>
 	);
@@ -122,17 +81,17 @@ export default function Features() {
 const FeatureCard = ({
 	slug,
 	icon: Icon,
-	iconColor,
+	color,
 	title,
-	description,
-}: Feature) => {
+	summary,
+}: FeatureInfo) => {
 	return (
 		<Link
 			prefetch={true}
 			href={`/features/${slug}`}
 			className="group flex h-full flex-col border-b border-r border-border p-8 transition-colors hover:bg-muted/50"
 		>
-			<Icon className={`mb-6 size-5 ${iconColor}`} />
+			<Icon className={`mb-6 size-5 ${color}`} />
 
 			<div className="mb-3 flex items-start justify-between gap-2">
 				<h3 className="text-xs font-semibold uppercase tracking-widest">
@@ -141,9 +100,7 @@ const FeatureCard = ({
 				<ArrowRight className="mt-0.5 size-3.5 flex-shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-1" />
 			</div>
 
-			<p className="text-sm leading-relaxed text-muted-foreground">
-				{description}
-			</p>
+			<p className="text-sm leading-relaxed text-muted-foreground">{summary}</p>
 		</Link>
 	);
 };

@@ -7,7 +7,6 @@ import {
 	generateUniqueProjectName,
 } from "@/services/deployment.js";
 import { reconcileGitHubInstallation } from "@/services/github-installation.js";
-import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 
 import {
 	db,
@@ -17,6 +16,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isDevAiSandboxProject } from "@meetploy/shared";
 import { getSourceProvider, SourceAuthError } from "@meetploy/source";
 
 import type { ProjectKind, ProjectVisibility } from "@meetploy/db";
