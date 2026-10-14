@@ -93,7 +93,7 @@ Instead push the image as an orphan commit on an `assets/pr-<n>` branch and refe
 ```bash
 BLOB=$(git hash-object -w shot.png)
 TREE=$(printf '100644 blob %s\tshot.png\n' "$BLOB" | git mktree)
-COMMIT=$(git commit-tree "$TREE" -m "chore: screenshot asset for PR #<n>")
+COMMIT=$(git commit-tree "$TREE" -m "chore: screenshot asset for PR #<n> [skip deploy]")
 
 # Use the literal SHA here — "$COMMIT:refs/heads/..." mangles the refspec in zsh.
 git -c credential.helper='!gh auth git-credential' \
@@ -118,6 +118,7 @@ Why it is shaped this way:
   gh api "repos/meetploy/ploy/contents/shot.png?ref=<COMMIT>" --jq .size   # size on success
   ```
 
+- Keep `[skip deploy]` in the commit message. Ploy deploys every pushed branch, and an `assets/*` commit holds only images, so without the marker it shows up as a failed deployment.
 - Clean up after yourself: once the PR has merged (or been closed), delete the assets branch — a stray `assets/*` branch left on the remote is litter.
 
   ```bash
