@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 
 import { Button } from "@meetploy/storybook";
 
-import { AISearchBar } from "./ai-search-bar";
+import { CommandPalette } from "./command-palette/command-palette";
 import { ProjectSwitcher } from "./project-switcher";
 
 import type { Organization, Project } from "@/lib/types";
@@ -59,8 +59,8 @@ export function TopBar({
 					onProjectCreated={onProjectCreated}
 				/>
 			)}
-			<div className="ml-auto flex items-center gap-4">
-				<AISearchBar />
+			<div className="order-last flex w-full items-center sm:order-none sm:ml-auto sm:w-auto sm:flex-1 sm:justify-center">
+				<CommandPalette className="sm:max-w-md lg:max-w-lg" />
 			</div>
 		</header>
 	);
