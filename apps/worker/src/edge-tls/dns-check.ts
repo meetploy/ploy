@@ -1,6 +1,6 @@
 import { Resolver } from "node:dns/promises";
 
-import { db, EdgeCertificateState, eq, tables } from "@meetploy/db";
+import { and, db, EdgeCertificateState, eq, ne, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { forEachWithConcurrency } from "./concurrency.js";
@@ -131,13 +131,20 @@ export async function runEdgeDnsCheck(
 					dnsFailures: 0,
 					lastError: null,
 					nextDnsCheckAt: new Date(now.getTime() + RECHECK_POINTED_MS),
-					// Issuance retries start over once DNS is (still) correct.
-					state:
-						row.state === EdgeCertificateState.SYNCED
-							? EdgeCertificateState.SYNCED
-							: EdgeCertificateState.ISSUING,
 				})
 				.where(eq(tables.edgeCertificate.id, row.id));
+			// Issuance retries start over once DNS is (still) correct. The sync job
+			// may have marked the row synced since it was read, so the condition
+			// lives in the statement rather than on the stale row.
+			await db
+				.update(tables.edgeCertificate)
+				.set({ state: EdgeCertificateState.ISSUING })
+				.where(
+					and(
+						eq(tables.edgeCertificate.id, row.id),
+						ne(tables.edgeCertificate.state, EdgeCertificateState.SYNCED),
+					),
+				);
 			return;
 		}
 

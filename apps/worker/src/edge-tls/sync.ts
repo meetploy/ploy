@@ -85,7 +85,7 @@ async function ensureRows(
 		return;
 	}
 
-	const inserted = await db
+	await db
 		.insert(tables.edgeCertificate)
 		.values(
 			missing.map((entry) =>
@@ -100,9 +100,14 @@ async function ensureRows(
 					: { hostname: entry.hostname, nextDnsCheckAt: now },
 			),
 		)
-		.onConflictDoNothing()
-		.returning();
+		.onConflictDoNothing();
 
+	// Re-read instead of using RETURNING: a row inserted concurrently by the
+	// API's check endpoint is skipped by the conflict clause but must still be
+	// known here, or its hostname would be treated as never synced.
+	const inserted = await db.query.edgeCertificate.findMany({
+		where: { hostname: { in: missing.map((entry) => entry.hostname) } },
+	});
 	for (const row of inserted) {
 		rows.set(row.hostname, row);
 	}

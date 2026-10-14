@@ -81,6 +81,7 @@ export function getClientIp(
 	return (
 		normalizeClientIp(headers.get("cf-connecting-ip")) ??
 		normalizeClientIp(headers.get("x-forwarded-for")?.split(",")[0]) ??
-		normalizeClientIp(headers.get("x-real-ip"))
+		normalizeClientIp(headers.get("x-real-ip")) ??
+		normalizeClientIp(headers.get("x-client-ip"))
 	);
 }
