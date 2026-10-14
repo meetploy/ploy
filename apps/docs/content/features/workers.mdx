@@ -394,6 +394,47 @@ export default {
 };
 ```
 
+## CPU Limits
+
+Each invocation of a worker can spend a limited amount of CPU time running
+your JavaScript. Time spent waiting on I/O — `fetch()`, database queries,
+queue sends, timers — does not count. Only time your code is actually running.
+
+| Invocation                             | Free | Pro   | Enterprise |
+| -------------------------------------- | ---- | ----- | ---------- |
+| HTTP request                           | 1 s  | 5 s   | 30 s       |
+| Queue message                          | 5 s  | 30 s  | 60 s       |
+| Timer fire                             | 5 s  | 30 s  | 60 s       |
+| Cron run                               | 10 s | 60 s  | 120 s      |
+| Workflow execution (all of its steps)  | 15 s | 120 s | 300 s      |
+| Startup (top-level code, per instance) | 5 s  | 5 s   | 5 s        |
+
+The limit covers everything the invocation runs, including code after an
+`await` and work scheduled with `ctx.waitUntil()`. Startup covers your
+module's top-level code when an instance of your worker loads, and the
+evaluation of modules loaded with `import()`.
+
+When an invocation reaches its limit, Ploy stops it:
+
+- An HTTP request gets a `503` response with the body
+  `Worker exceeded its CPU time limit.` (or `...while starting up.`).
+- A queue message, timer fire, cron run, or workflow execution fails the same
+  way an uncaught exception in your handler would. Queue messages are retried
+  up to their attempt limit.
+- Your deployment's logs show an error line with how much CPU time was used.
+
+Other requests to your worker keep running normally.
+
+<Callout type="info">
+	`ploy dev` does not enforce CPU limits. To check how close you are, look at
+	the CPU time reported for each request in your deployment's logs.
+</Callout>
+
+To stay under the limit, move heavy work out of the request path: send it to a
+[queue](/features/queues), break long jobs into
+[workflow steps](/features/workflows), and cache expensive results instead of
+recomputing them on every request.
+
 ## TypeScript Support
 
 Add TypeScript types for better development experience:
