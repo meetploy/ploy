@@ -2,11 +2,9 @@
 
 import {
 	Github,
-	GitCommit,
 	Settings,
 	ExternalLink,
 	AlertTriangle,
-	GitBranch,
 	Activity,
 	Users,
 	Eye,
@@ -20,17 +18,18 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
+import {
+	CurrentDeploymentCard,
+	getDeploymentStatusStyle,
+	LastBuildCard,
+} from "@/components/dashboard/deployment-status-cards";
 import { GitHubConnectionAlerts } from "@/components/github/github-connection-alerts";
 import { PushToDeployEmptyState } from "@/components/repository/push-to-deploy-empty-state";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay, isDeploymentInProgress } from "@/lib/status-utils";
 
-import {
-	getCommitUrl,
-	getRepositoryWebUrl,
-	isPloyRepository,
-} from "@meetploy/shared";
+import { getRepositoryWebUrl, isPloyRepository } from "@meetploy/shared";
 import {
 	Alert,
 	AlertDescription,
@@ -170,15 +169,33 @@ export function DashboardContent({
 
 	const deployments = deploymentsData?.deployments ?? initialDeployments ?? [];
 	const lastDeployment = deployments[0];
-	const lastBuildTime = lastDeployment?.createdAt ?? null;
-	const lastBuildStatus = lastDeployment?.status ?? "N/A";
+	const latestDeploymentId = project?.latestDeploymentId ?? null;
+	const listedProductionDeployment = latestDeploymentId
+		? deployments.find((d) => d.id === latestDeploymentId)
+		: undefined;
 
-	const currentDeployment = project?.latestDeploymentId
-		? (deployments.find((d) => d.id === project.latestDeploymentId) ??
-			lastDeployment)
-		: lastDeployment;
+	const { data: productionDeploymentData } = api.useQuery(
+		"get",
+		"/deployments/{deploymentId}",
+		{
+			params: {
+				path: {
+					deploymentId: latestDeploymentId ?? "",
+				},
+			},
+		},
+		{
+			enabled: !!latestDeploymentId && !listedProductionDeployment,
+		},
+	);
 
-	const isProduction = currentDeployment?.id === project?.latestDeploymentId;
+	const currentDeployment =
+		listedProductionDeployment ??
+		productionDeploymentData?.deployment ??
+		lastDeployment;
+
+	const isProduction =
+		!!currentDeployment && currentDeployment.id === latestDeploymentId;
 
 	const quickActions = [
 		{
@@ -341,154 +358,33 @@ export function DashboardContent({
 					</CardContent>
 				</Card>
 
-				<Card className="h-48 flex flex-col">
-					<CardHeader>
-						<div className="flex items-center gap-3">
-							<CardTitle>Current Deployment</CardTitle>
-							{isProduction && <Tag variant="success">Production</Tag>}
-						</div>
-						<Button
-							variant="ghost"
-							size="icon"
-							render={
-								<Link
-									prefetch={true}
-									href={`/dashboard/${orgId}/${projectId}/deployments/${currentDeployment?.id ?? ""}`}
-								/>
-							}
-						>
-							<GitBranch className="h-4 w-4" />
-						</Button>
-					</CardHeader>
-					<CardContent className="flex-1">
-						{currentDeployment ? (
-							<div className="space-y-3">
-								<div className="flex items-center gap-2 text-sm">
-									<GitBranch className="w-4 h-4 text-muted-foreground" />
-									<span className="dark:text-white text-gray-900 font-medium">
-										{currentDeployment.branch}
-									</span>
-									{deploymentUrl && (
-										<a
-											href={`${protocol}://${deploymentUrl}---${currentDeployment.sanitizedBranch}.${config.customDomain}`}
-											target="_blank"
-											rel="noopener noreferrer"
-											className="text-muted-foreground hover:text-blue-500 transition-colors"
-										>
-											<ExternalLink className="w-3 h-3" />
-										</a>
-									)}
-								</div>
+				<CurrentDeploymentCard
+					orgId={orgId}
+					projectId={projectId}
+					deployment={currentDeployment}
+					isProduction={isProduction}
+					repository={repository}
+					branchUrl={
+						currentDeployment && deploymentUrl
+							? `${protocol}://${deploymentUrl}---${currentDeployment.sanitizedBranch}.${config.customDomain}`
+							: null
+					}
+					commitPreviewUrl={
+						currentDeployment && deploymentUrl
+							? `${protocol}://${deploymentUrl}--${currentDeployment.commitSha.substring(0, 7)}.${config.customDomain}`
+							: null
+					}
+				/>
 
-								<div className="flex items-center gap-2 text-sm">
-									<GitCommit className="w-4 h-4 text-muted-foreground" />
-									{getCommitUrl(repository, currentDeployment.commitSha) ? (
-										<a
-											href={
-												getCommitUrl(repository, currentDeployment.commitSha) ??
-												undefined
-											}
-											target="_blank"
-											rel="noopener noreferrer"
-											className="text-teal-500 font-mono hover:underline"
-										>
-											{currentDeployment.commitSha.substring(0, 7)}
-										</a>
-									) : (
-										<span className="text-muted-foreground font-mono">
-											{currentDeployment.commitSha.substring(0, 7)}
-										</span>
-									)}
-									{deploymentUrl && (
-										<a
-											href={`${protocol}://${deploymentUrl}--${currentDeployment.commitSha.substring(0, 7)}.${config.customDomain}`}
-											target="_blank"
-											rel="noopener noreferrer"
-											className="text-muted-foreground hover:text-blue-500 transition-colors"
-										>
-											<ExternalLink className="w-3 h-3" />
-										</a>
-									)}
-								</div>
-
-								{currentDeployment.commitMessage && (
-									<p
-										className="text-sm text-muted-foreground line-clamp-2"
-										title={currentDeployment.commitMessage}
-									>
-										{currentDeployment.commitMessage}
-									</p>
-								)}
-							</div>
-						) : (
-							<p className="text-muted-foreground text-sm">
-								No deployments yet
-							</p>
-						)}
-					</CardContent>
-				</Card>
-
-				<Card className="h-48 flex flex-col">
-					<CardHeader>
-						<CardTitle>Last Build</CardTitle>
-						<Button
-							variant="ghost"
-							size="icon"
-							render={
-								<Link
-									prefetch={true}
-									href={`/dashboard/${orgId}/${projectId}/deployments`}
-								/>
-							}
-						>
-							<Settings className="h-4 w-4" />
-						</Button>
-					</CardHeader>
-					<CardContent className="flex-1 flex flex-col justify-center">
-						{lastDeployment ? (
-							<>
-								<div className="flex items-center gap-3 mb-2">
-									<div
-										className={`w-8 h-8 rounded-full flex items-center justify-center ${
-											lastBuildStatus === "success"
-												? "bg-green-500/20"
-												: lastBuildStatus === "failed"
-													? "bg-red-500/20"
-													: "bg-yellow-500/20"
-										}`}
-									>
-										{lastBuildStatus === "success" ? (
-											<Check className="w-5 h-5 text-green-500" />
-										) : lastBuildStatus === "failed" ? (
-											<X className="w-5 h-5 text-red-500" />
-										) : (
-											<Activity className="w-5 h-5 text-yellow-500" />
-										)}
-									</div>
-									<span
-										className={`text-xl font-bold ${
-											lastBuildStatus === "success"
-												? "text-green-500"
-												: lastBuildStatus === "failed"
-													? "text-red-500"
-													: "text-yellow-500"
-										}`}
-									>
-										{getStatusDisplay(lastBuildStatus).label}
-									</span>
-								</div>
-								{lastBuildTime && (
-									<Time
-										timestamp={lastBuildTime}
-										className="text-sm text-muted-foreground pl-11"
-									/>
-								)}
-							</>
-						) : (
-							<p className="text-muted-foreground text-sm">No builds yet</p>
-						)}
-					</CardContent>
-				</Card>
+				<LastBuildCard
+					orgId={orgId}
+					projectId={projectId}
+					deployment={lastDeployment}
+					isProduction={
+						!!lastDeployment &&
+						lastDeployment.id === project?.latestDeploymentId
+					}
+				/>
 
 				{/* Row 2 - Quick Actions and Recent Deployments */}
 				<Card>
@@ -602,16 +498,13 @@ export function DashboardContent({
 																icon={
 																	deployment.status === "success" ? (
 																		<Check />
-																	) : deployment.status === "failed" ? (
+																	) : deployment.status === "failure" ? (
 																		<X />
 																	) : undefined
 																}
 																variant={
-																	deployment.status === "success"
-																		? "success"
-																		: deployment.status === "failed"
-																			? "error"
-																			: "default"
+																	getDeploymentStatusStyle(deployment.status)
+																		.tag
 																}
 															>
 																{statusDisplay.label}
