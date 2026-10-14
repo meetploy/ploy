@@ -2,24 +2,37 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 import {
 	AUTO_REDEPLOY_NOTICE,
+	BUILDER_CRASH_REASON,
 	BUILDER_RESTART_REASON,
-	BUILDER_SHUTDOWN_MESSAGE,
 	failInterruptedDeployments,
 } from "./interrupted-deployments.js";
-import { runningDeployments } from "./lock-manager.js";
+import { requestShutdown, runningDeployments } from "./lock-manager.js";
 
-const { renew, release, returning, set, report, log, selects, insert, neMock } =
-	vi.hoisted(() => ({
-		renew: vi.fn(),
-		release: vi.fn(),
-		returning: vi.fn(),
-		set: vi.fn(),
-		report: vi.fn(),
-		log: vi.fn(),
-		selects: [] as unknown[][],
-		insert: vi.fn(),
-		neMock: vi.fn(),
-	}));
+const BUILDER_SHUTDOWN_MESSAGE = `${BUILDER_RESTART_REASON} Redeploy to try again.`;
+
+const {
+	renew,
+	release,
+	returning,
+	set,
+	report,
+	log,
+	selects,
+	insert,
+	neMock,
+	notLikeMock,
+} = vi.hoisted(() => ({
+	renew: vi.fn(),
+	release: vi.fn(),
+	returning: vi.fn(),
+	set: vi.fn(),
+	report: vi.fn(),
+	log: vi.fn(),
+	selects: [] as unknown[][],
+	insert: vi.fn(),
+	neMock: vi.fn(),
+	notLikeMock: vi.fn(),
+}));
 
 vi.mock("@meetploy/db", () => ({
 	and: vi.fn(),
@@ -29,6 +42,7 @@ vi.mock("@meetploy/db", () => ({
 	inArray: vi.fn(),
 	like: vi.fn(),
 	ne: neMock,
+	notLike: notLikeMock,
 	db: {
 		update: () => ({
 			set: (values: unknown) => {
@@ -191,4 +205,20 @@ test("stops redeploying a commit after its automatic redeploys", async () => {
 	selects.push([interrupted], [{ n: 0 }], [{ n: 2 }]);
 	expect(await failInterruptedDeployments()).toBe(1);
 	expect(insert).not.toHaveBeenCalled();
+	// Attempts interrupted by a rollout never count against the limit.
+	expect(notLikeMock).toHaveBeenCalledWith(
+		undefined,
+		`${BUILDER_RESTART_REASON}%`,
+	);
+});
+
+// Last: the shutdown cause is sticky for the builder's lifetime.
+test("reports a builder crash as such", async () => {
+	requestShutdown("crash");
+	selects.push([interrupted], [{ n: 0 }], [{ n: 0 }]);
+	insert.mockReturnValue([{ id: "retry" }]);
+	expect(await failInterruptedDeployments()).toBe(1);
+	expect(set).toHaveBeenLastCalledWith({
+		errorMessage: `${BUILDER_CRASH_REASON} ${AUTO_REDEPLOY_NOTICE}`,
+	});
 });
