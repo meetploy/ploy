@@ -10,6 +10,11 @@ import {
 } from "@meetploy/shared";
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import {
+	USER_WORKER_ATTEMPT_MARKER,
+	USER_WORKER_USAGE_WAIT_MS,
+	WorkerUsageCorrelator,
+} from "./worker-usage.js";
 
 import type { TraceEvent } from "@meetploy/shared";
 
@@ -17,6 +22,8 @@ interface Env extends DiagnosticEnv {
 	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
+	// Name of the handler pod (its HOSTNAME), recorded on each request log.
+	HANDLER_POD?: string | null;
 }
 
 interface WorkflowLogContext {
@@ -40,6 +47,8 @@ interface InternalLogMetadataMarker {
 }
 
 const WORKER_LOG_TAG = "[__worker__]";
+
+const workerUsage = new WorkerUsageCorrelator();
 
 // Timeout for internal log and request ingestion calls (ms)
 const INTERNAL_INGEST_TIMEOUT_MS = 5_000;
@@ -83,6 +92,33 @@ function resolveLogRequestUrl(
 	}
 
 	return null;
+}
+
+function findLogMarker(
+	event: TraceEvent,
+	key: string,
+): Record<string, unknown> | undefined {
+	return event.logs
+		?.flatMap((log) => log.message)
+		.find(
+			(value): value is Record<string, unknown> =>
+				typeof value === "object" && value !== null && key in value,
+		);
+}
+
+function recordUserWorkerUsage(event: TraceEvent): void {
+	const attemptId = getHeader(
+		event.event?.request?.headers ?? {},
+		"X-Ploy-Attempt-Id",
+	);
+	if (!attemptId) {
+		return;
+	}
+	workerUsage.record(attemptId, {
+		cpuTime: event.cpuTime ?? 0,
+		wallTime: event.wallTime ?? 0,
+		outcome: event.outcome,
+	});
 }
 
 function extractInternalLogMetadata(message: unknown[]): {
@@ -140,6 +176,11 @@ export function cpuLimitExceededLog(event: TraceEvent): {
 
 export default {
 	async tail(events: TraceEvent[], env: Env) {
+		// Record user worker usage first, so a dispatcher event never waits on a
+		// user worker event that is queued behind it in the same batch.
+		for (const event of events) {
+			recordUserWorkerUsage(event);
+		}
 		for (const event of events) {
 			// Extract request URL if available
 			const rawRequestUrl = event.event?.request?.url;
@@ -154,12 +195,40 @@ export default {
 				requestHeaders,
 				"X-Ploy-Workflow-Execute",
 			);
+			const isDispatcherCandidate =
+				event.scriptName === "main" ||
+				event.scriptName === null ||
+				event.scriptName === undefined;
+			const scopeMarker = isDispatcherCandidate
+				? findLogMarker(event, "__ployRequestScope")
+				: undefined;
+			const attemptMarker = isDispatcherCandidate
+				? findLogMarker(event, USER_WORKER_ATTEMPT_MARKER)
+				: undefined;
+			const attemptHeader = getHeader(requestHeaders, "X-Ploy-Attempt-Id");
+			const announcedAttemptId = attemptMarker?.[USER_WORKER_ATTEMPT_MARKER];
+			// The dispatcher's attempt ID is generated per request, so it never
+			// equals an X-Ploy-Attempt-Id the client sent. A user worker's request
+			// carries the header, and only a user worker can log a marker that
+			// matches its own header.
+			const invokedAttemptId =
+				typeof announcedAttemptId === "string" &&
+				announcedAttemptId !== attemptHeader
+					? announcedAttemptId
+					: undefined;
 			// Both the main dispatcher worker and dynamically loaded user workers
 			// are tailed, so a request served by a user worker produces two trace
 			// events. Only the dispatcher event ingests the request log — it exists
 			// for every request, including static projects that never reach a user
-			// worker — while user-worker events still contribute their console logs.
-			const isUserWorkerEvent = isUserWorkerScriptName(event.scriptName);
+			// worker — and takes the user worker's CPU time from its event. User
+			// worker events still contribute their console logs. workerd reports
+			// no script name for either, so a user worker event is recognized by
+			// the attempt ID the dispatcher passes to it.
+			const isUserWorkerEvent =
+				isUserWorkerScriptName(event.scriptName) ||
+				(attemptHeader !== undefined &&
+					scopeMarker === undefined &&
+					invokedAttemptId === undefined);
 			if (isUserWorkerEvent && event.exceptions?.length) {
 				await sendDiagnostic(env, {
 					version: 1,
@@ -193,21 +262,8 @@ export default {
 					}
 				: null;
 
-			const scopeMarker =
-				event.scriptName === "main" ||
-				event.scriptName === null ||
-				event.scriptName === undefined
-					? event.logs
-							?.flatMap((log) => log.message)
-							.find(
-								(value) =>
-									typeof value === "object" &&
-									value !== null &&
-									"__ployRequestScope" in value,
-							)
-					: undefined;
 			const scope =
-				scopeMarker && typeof scopeMarker === "object"
+				scopeMarker !== undefined
 					? (
 							scopeMarker as {
 								__ployRequestScope: {
@@ -221,7 +277,9 @@ export default {
 			const logs = [
 				...(event.logs ?? []).filter(
 					(log) =>
-						scopeMarker === undefined || !log.message.includes(scopeMarker),
+						(scopeMarker === undefined || !log.message.includes(scopeMarker)) &&
+						(attemptMarker === undefined ||
+							!log.message.includes(attemptMarker)),
 				),
 				...(event.exceptions?.map((exception) => ({
 					level: "error",
@@ -320,6 +378,19 @@ export default {
 					const userAgent =
 						requestHeaders["user-agent"] || requestHeaders["User-Agent"];
 
+					const userWorkerUsage = invokedAttemptId
+						? await workerUsage.take(
+								invokedAttemptId,
+								USER_WORKER_USAGE_WAIT_MS,
+							)
+						: undefined;
+					if (invokedAttemptId && !userWorkerUsage) {
+						// eslint-disable-next-line no-console
+						console.warn("[tail] User worker usage missing", {
+							request_id: getHeader(requestHeaders, "X-Request-Id"),
+						});
+					}
+
 					// Generate ID and timestamp at the source (before HTTP latency)
 					const requestLogId = id();
 					const requestLogCreatedAt = new Date().toISOString();
@@ -353,11 +424,18 @@ export default {
 								statusCode: event.event.response?.status,
 								clientIp: event.event.request.cf?.clientIp,
 								wallTime: event.wallTime,
-								cpuTime: event.cpuTime,
-								outcome: event.outcome,
+								cpuTime: userWorkerUsage?.cpuTime ?? event.cpuTime,
+								requestSize: event.event.request.bodySize,
+								responseSize: event.event.response?.bodySize,
+								responseContentType: event.event.response?.contentType,
+								outcome:
+									userWorkerUsage?.outcome && userWorkerUsage.outcome !== "ok"
+										? userWorkerUsage.outcome
+										: event.outcome,
 								eventTimestamp: event.eventTimestamp,
 								origin,
 								userAgent,
+								handlerPod: env.HANDLER_POD || undefined,
 							}),
 						},
 					);

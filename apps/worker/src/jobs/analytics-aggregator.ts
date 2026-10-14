@@ -1,4 +1,10 @@
-import { db, LiveLogLevel, sql, tables } from "@meetploy/db";
+import {
+	db,
+	LiveLogLevel,
+	requestFailureCauseSql,
+	sql,
+	tables,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 const CURSOR_NAME = "analytics-hourly";
@@ -81,7 +87,8 @@ async function aggregateRequestLogs(): Promise<number> {
 				rl.wall_time,
 				rl.cpu_time,
 				rl.is_browser,
-				rl.visitor_hash
+				rl.visitor_hash,
+				rl.outcome
 			from request_log as rl
 			where rl.processed_at > coalesce(
 					(select last_request_log_at from analytics_cursor where name = ${CURSOR_NAME}),
@@ -111,7 +118,8 @@ async function aggregateRequestLogs(): Promise<number> {
 				r.wall_time,
 				r.cpu_time,
 				r.is_browser,
-				r.visitor_hash
+				r.visitor_hash,
+				${requestFailureCauseSql(sql`r.outcome`, sql`r.status_code`)} as failure_cause
 			from raw as r
 			join deployment as d on d.id = r.deployment_id
 		),
@@ -146,7 +154,14 @@ async function aggregateRequestLogs(): Promise<number> {
 				coalesce(sum(b.wall_time), 0)::real as sum_wall_time,
 				max(b.wall_time)::real as max_wall_time,
 				coalesce(sum(b.cpu_time), 0)::real as sum_cpu_time,
-				max(b.cpu_time)::real as max_cpu_time
+				max(b.cpu_time)::real as max_cpu_time,
+				count(b.failure_cause)::int as failed_requests,
+				count(*) filter (where b.failure_cause = 'cpuLimit')::int as failed_cpu_limit,
+				count(*) filter (where b.failure_cause = 'memoryLimit')::int as failed_memory_limit,
+				count(*) filter (where b.failure_cause = 'exception')::int as failed_exception,
+				count(*) filter (where b.failure_cause = 'timeout')::int as failed_timeout,
+				count(*) filter (where b.failure_cause = 'application')::int as failed_application,
+				count(*) filter (where b.failure_cause = 'platform')::int as failed_platform
 			from batch as b
 			group by b.project_id, b.deployment_id, b.period_start
 		),
@@ -157,7 +172,10 @@ async function aggregateRequestLogs(): Promise<number> {
 				errors, request_errors, live_log_errors,
 				total_request_size, total_response_size,
 				timed_requests, sum_wall_time, max_wall_time,
-				sum_cpu_time, max_cpu_time, processed_at
+				sum_cpu_time, max_cpu_time,
+				failed_requests, failed_cpu_limit, failed_memory_limit,
+				failed_exception, failed_timeout, failed_application,
+				failed_platform, processed_at
 			)
 			select
 				gen_random_uuid()::text,
@@ -166,7 +184,10 @@ async function aggregateRequestLogs(): Promise<number> {
 				t.request_errors, t.request_errors, 0,
 				t.total_request_size, t.total_response_size,
 				t.timed_requests, t.sum_wall_time, t.max_wall_time,
-				t.sum_cpu_time, t.max_cpu_time, now()
+				t.sum_cpu_time, t.max_cpu_time,
+				t.failed_requests, t.failed_cpu_limit, t.failed_memory_limit,
+				t.failed_exception, t.failed_timeout, t.failed_application,
+				t.failed_platform, now()
 			from totals as t
 			left join visitor_counts as v
 				on v.deployment_id = t.deployment_id and v.period_start = t.period_start
@@ -183,6 +204,13 @@ async function aggregateRequestLogs(): Promise<number> {
 				max_wall_time = greatest(project_analytics_hourly.max_wall_time, excluded.max_wall_time),
 				sum_cpu_time = project_analytics_hourly.sum_cpu_time + excluded.sum_cpu_time,
 				max_cpu_time = greatest(project_analytics_hourly.max_cpu_time, excluded.max_cpu_time),
+				failed_requests = project_analytics_hourly.failed_requests + excluded.failed_requests,
+				failed_cpu_limit = project_analytics_hourly.failed_cpu_limit + excluded.failed_cpu_limit,
+				failed_memory_limit = project_analytics_hourly.failed_memory_limit + excluded.failed_memory_limit,
+				failed_exception = project_analytics_hourly.failed_exception + excluded.failed_exception,
+				failed_timeout = project_analytics_hourly.failed_timeout + excluded.failed_timeout,
+				failed_application = project_analytics_hourly.failed_application + excluded.failed_application,
+				failed_platform = project_analytics_hourly.failed_platform + excluded.failed_platform,
 				processed_at = now(),
 				updated_at = now()
 			returning 1

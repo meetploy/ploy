@@ -385,7 +385,7 @@ The `kr` project builds the same app from the repository root, keeps the `CLEANU
     CLEANUP: null # this variant runs no cleanup cron
   ```
 
-- **Objects and lists** (`auth`, `assets`, `compatibility_flags`) are replaced as a whole.
+- **Objects and lists** (`auth`, `assets`, `compatibility_flags`, `deploy`) are replaced as a whole.
 - **`name` and `dev` are not inherited**, so a variant never clashes with its parent's project name or local dev port. The name defaults to the variant's directory (`kr` above).
 - An inherited **`migrations`** path keeps pointing at the same directory.
 
@@ -469,6 +469,33 @@ default; set to `false` to opt out.
 kind: nextjs
 skew_protection: false
 ```
+
+---
+
+### `deploy`
+
+**Type:** `object`
+**Required:** No
+
+Skips deployments for some pushes. Ploy normally deploys every push to every branch.
+
+```yaml
+deploy:
+  ignored_branches: ^(assets|dependabot)/
+  skip_markers:
+    - "[no deploy]"
+```
+
+- **`ignored_branches`**: a regular expression. Pushes to a branch that matches it are not deployed. Patterns with nested repetition such as `(a+)+`, back-references, or more than two unbounded quantifiers (`*`, `+`, `{n,}`) are rejected.
+- **`skip_markers`**: extra commit message markers. A push is not deployed when its latest commit message contains one of them, ignoring case.
+
+These markers skip a deployment even without any configuration: `[skip deploy]`, `[deploy skip]`, `[skip ci]`, `[ci skip]` and `[skip]`.
+
+```bash
+git commit -m "docs: fix typo [skip deploy]"
+```
+
+Ploy reads `deploy` from the `ploy.yaml` at the pushed commit. You can also set both rules in **Project Settings** → **Preferences** → **Deploy Rules**, and the settings and `ploy.yaml` rules both apply. Settings rules also cover branches that have no `ploy.yaml`. A deployment you start manually from the dashboard ignores these rules.
 
 ---
 

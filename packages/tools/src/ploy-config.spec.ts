@@ -48,6 +48,29 @@ describe("validatePloyConfig env", () => {
 	});
 });
 
+describe("validatePloyConfig deploy", () => {
+	test("accepts ignored branches and skip markers", () => {
+		const config: PloyConfig = {
+			kind: "worker",
+			deploy: { ignored_branches: "^assets/", skip_markers: ["[wip]"] },
+		};
+
+		expect(validatePloyConfig(config).deploy).toEqual(config.deploy);
+	});
+
+	test.each([
+		[{ deploy: "^assets/" }, /'deploy' in ploy.yaml must be a mapping/],
+		[{ deploy: { ignored_branches: 1 } }, /must be a string/],
+		[{ deploy: { ignored_branches: "^(a+)+$" } }, /too complex/],
+		[{ deploy: { skip_markers: "[wip]" } }, /must be a list of strings/],
+		[{ deploy: { skip_markers: [""] } }, /must not be empty/],
+	])("rejects %j", (partial, error) => {
+		const config = { kind: "worker", ...partial } as unknown as PloyConfig;
+
+		expect(() => validatePloyConfig(config)).toThrow(error);
+	});
+});
+
 describe("validatePloyConfig assets.directory", () => {
 	test("accepts a relative assets directory and normalizes trailing slashes", () => {
 		const config: PloyConfig = {

@@ -832,6 +832,11 @@ export const project = snakeCase.table(
 		// (e.g., "apps/api/ploy.yaml"). Null for legacy projects that use the
 		// repo-root ploy.yaml plus the project's `base` setting.
 		ployConfigPath: text("ploy_config_path"),
+		// Regular expression; pushes to a matching branch are not deployed.
+		deployIgnoredBranches: text(),
+		// Commit message markers that skip a deployment, on top of the
+		// built-in [skip deploy], [skip ci] and [skip].
+		deploySkipMarkers: text().array().notNull().default([]),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -1436,6 +1441,8 @@ export const requestLog = snakeCase.table(
 		isBrowser: boolean().notNull().default(false),
 		traceId: text(),
 		requestId: text(),
+		// Handler pod that served the request, for per-pod load analysis.
+		handlerPod: text(),
 	},
 	(table) => [
 		index("request_log_deployment_id_timestamp_idx").on(
@@ -2488,6 +2495,15 @@ export const projectAnalyticsHourly = snakeCase.table(
 		maxWallTime: real(),
 		sumCpuTime: real().notNull().default(0),
 		maxCpuTime: real(),
+		// Failed requests by cause; see requestFailureCause() in @meetploy/shared.
+		// failedRequests is the sum of the per-cause counts.
+		failedRequests: integer().notNull().default(0),
+		failedCpuLimit: integer().notNull().default(0),
+		failedMemoryLimit: integer().notNull().default(0),
+		failedException: integer().notNull().default(0),
+		failedTimeout: integer().notNull().default(0),
+		failedApplication: integer().notNull().default(0),
+		failedPlatform: integer().notNull().default(0),
 		processedAt: timestamp(),
 	},
 	(table) => [

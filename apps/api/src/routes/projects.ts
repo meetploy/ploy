@@ -53,6 +53,8 @@ import {
 	getMaxBranchLength,
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
+	validateDeploySkipMarkers,
+	validateIgnoredBranchesPattern,
 } from "@meetploy/shared";
 import {
 	getSourceProvider,
@@ -100,6 +102,8 @@ const projectSchema = z.object({
 	ai: z.boolean(),
 	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
 	ployConfigPath: z.string().nullable(),
+	deployIgnoredBranches: z.string().nullable(),
+	deploySkipMarkers: z.array(z.string()),
 	urls: projectUrlsSchema.optional(),
 });
 
@@ -842,6 +846,146 @@ projects.openapi(updateProjectBuildCommand, async (c) => {
 		message: "Build command updated successfully",
 		project: updatedProject,
 	});
+});
+
+const updateProjectDeployRules = createRoute({
+	method: "patch",
+	path: "/{id}/deploy-rules",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						/** Regular expression; pushes to a matching branch are not deployed. Null clears it. */
+						ignoredBranches: z.string().nullable().optional(),
+						/** Commit message markers that skip a deployment, on top of the built-in ones. */
+						skipMarkers: z.array(z.string()).optional(),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						project: projectSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Deploy rules updated successfully.",
+		},
+		400: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Invalid deploy rules.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Unauthorized.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project not found.",
+		},
+	},
+});
+
+projects.openapi(updateProjectDeployRules, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { ignoredBranches, skipMarkers } = c.req.valid("json");
+
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+		},
+	});
+
+	const project = await db.query.project.findFirst({
+		where: {
+			id: {
+				eq: id,
+			},
+			organizationId: {
+				in: userOrgs.map((uo) => uo.organizationId),
+			},
+		},
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, {
+			message: "Project not found",
+		});
+	}
+
+	const updateData: Partial<typeof tables.project.$inferInsert> = {};
+
+	if (ignoredBranches !== undefined) {
+		const pattern = ignoredBranches?.trim() ?? "";
+		if (pattern) {
+			const error = validateIgnoredBranchesPattern(pattern);
+			if (error) {
+				throw new HTTPException(400, { message: error });
+			}
+		}
+		updateData.deployIgnoredBranches = pattern || null;
+	}
+
+	if (skipMarkers !== undefined) {
+		const markers = [
+			...new Set(skipMarkers.map((marker) => marker.trim()).filter(Boolean)),
+		];
+		const error = validateDeploySkipMarkers(markers);
+		if (error) {
+			throw new HTTPException(400, { message: error });
+		}
+		updateData.deploySkipMarkers = markers;
+	}
+
+	const [updatedProject] = await db
+		.update(tables.project)
+		.set(updateData)
+		.where(eq(tables.project.id, id))
+		.returning();
+
+	return c.json(
+		{
+			message: "Deploy rules updated successfully",
+			project: updatedProject,
+		},
+		200,
+	);
 });
 
 projects.openapi(updateProjectKind, async (c) => {
