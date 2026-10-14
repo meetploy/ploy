@@ -94,6 +94,9 @@ export interface LogsViewerProps {
 	title?: string;
 	/** Whether to show the header */
 	showHeader?: boolean;
+	/** Controlled request cause filter; "all" shows every request */
+	attributionFilter?: string;
+	onAttributionFilterChange?: (value: string) => void;
 }
 
 // ============================================================================
@@ -503,6 +506,8 @@ export function LogsViewer({
 	showTimings = false,
 	title,
 	showHeader = true,
+	attributionFilter: controlledAttributionFilter,
+	onAttributionFilterChange,
 }: LogsViewerProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 
@@ -716,14 +721,21 @@ export function LogsViewer({
 		],
 	);
 
-	const [attributionFilter, setAttributionFilter] = useState("all");
+	const [localAttributionFilter, setLocalAttributionFilter] = useState("all");
+	const attributionFilter =
+		controlledAttributionFilter ?? localAttributionFilter;
+	const setAttributionFilter =
+		onAttributionFilterChange ?? setLocalAttributionFilter;
 	const filteredLogs = useMemo(
 		() =>
 			attributionFilter === "all"
 				? logs
 				: logs.filter((log) => {
 						const data = getHttpData(log.message);
-						return data?.attribution
+						if (!data) {
+							return false;
+						}
+						return data.attribution
 							? attributionLabel(data.attribution) === attributionFilter
 							: attributionFilter === "Cause unknown";
 					}),
