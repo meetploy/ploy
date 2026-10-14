@@ -6,7 +6,6 @@ import {
 	buildProjectUrls,
 	projectUrlsSchema,
 } from "@/utils/deployment-urls.js";
-import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 
 import {
 	db,
@@ -23,6 +22,7 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
+import { isDevAiSandboxProject } from "@meetploy/shared";
 import { triggerCronBinding } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
@@ -85,6 +85,8 @@ const projectSchema = z.object({
 	ai: z.boolean(),
 	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
 	ployConfigPath: z.string().nullable(),
+	deployIgnoredBranches: z.string().nullable(),
+	deploySkipMarkers: z.array(z.string()),
 	latestDeployment: z
 		.object({
 			id: z.string(),

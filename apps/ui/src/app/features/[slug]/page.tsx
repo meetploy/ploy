@@ -1,4 +1,4 @@
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -6,6 +6,7 @@ import Footer from "@/components/landing/footer";
 import { Navbar } from "@/components/landing/navbar";
 import { JsonLd } from "@/components/seo/json-ld";
 import { TrackEvent } from "@/components/shared/track-event";
+import { getConfig } from "@/lib/config-server";
 import { canonical, SITE_NAME } from "@/lib/seo";
 
 import { Button } from "@meetploy/storybook";
@@ -17,10 +18,16 @@ import {
 	DatabaseDemo,
 	QueuesDemo,
 	WorkflowsDemo,
+	CronDemo,
+	StorageDemo,
+	FileStorageDemo,
+	SandboxesDemo,
 	AIDemo,
 	AuthDemo,
+	PloyGitDemo,
+	SelfHostingDemo,
 } from "./_components/feature-demos";
-import { featureData } from "./_data/features";
+import { featureData, featureList } from "./_data/features";
 
 import type { Metadata } from "next";
 
@@ -71,8 +78,14 @@ const demoComponents: Record<string, React.ComponentType> = {
 	database: DatabaseDemo,
 	queues: QueuesDemo,
 	workflows: WorkflowsDemo,
+	cron: CronDemo,
+	storage: StorageDemo,
+	"file-storage": FileStorageDemo,
+	sandboxes: SandboxesDemo,
 	ai: AIDemo,
 	auth: AuthDemo,
+	"ploy-git": PloyGitDemo,
+	"self-hosting": SelfHostingDemo,
 };
 
 export default async function FeaturePage({ params }: FeaturePageProps) {
@@ -84,6 +97,13 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 	}
 
 	const DemoComponent = demoComponents[slug];
+	const { docsUrl } = getConfig();
+	const docsHref = feature.docsPath ? `${docsUrl}${feature.docsPath}` : null;
+	const related = featureList
+		.filter((entry) => entry.slug !== slug)
+		.filter((entry) => entry.category === feature.category)
+		.slice(0, 3);
+	const Icon = feature.icon;
 
 	return (
 		<>
@@ -104,7 +124,7 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 							"@type": "ListItem",
 							position: 2,
 							name: "Features",
-							item: canonical("/#features"),
+							item: canonical("/features"),
 						},
 						{
 							"@type": "ListItem",
@@ -121,7 +141,7 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 					<div className="max-w-4xl mx-auto">
 						<div className="flex items-center gap-4 mb-6">
 							<div className="w-fit rounded-xl border border-border bg-muted p-3">
-								{feature.icon}
+								<Icon className={`h-10 w-10 ${feature.color}`} />
 							</div>
 							<div>
 								<h1 className="text-4xl font-bold tracking-tight text-foreground">
@@ -137,7 +157,7 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 							{feature.description}
 						</p>
 
-						<div className="flex gap-4 mb-12">
+						<div className="flex flex-wrap gap-4 mb-12">
 							<Button
 								size="lg"
 								render={<Link prefetch={true} href="/signup" />}
@@ -145,12 +165,28 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 								Get Started
 								<ArrowRight className="ml-2 h-4 w-4" />
 							</Button>
+							{docsHref && (
+								<Button
+									variant="outline"
+									size="lg"
+									render={
+										<a
+											href={docsHref}
+											target="_blank"
+											rel="noopener noreferrer"
+										/>
+									}
+								>
+									Read the docs
+									<ArrowUpRight className="ml-2 h-4 w-4" />
+								</Button>
+							)}
 							<Button
-								variant="outline"
+								variant="ghost"
 								size="lg"
-								render={<Link prefetch={true} href="/#features" />}
+								render={<Link prefetch={true} href="/features" />}
 							>
-								View All Features
+								All features
 							</Button>
 						</div>
 					</div>
@@ -216,6 +252,38 @@ export default async function FeaturePage({ params }: FeaturePageProps) {
 										{feature.codeExample.code}
 									</code>
 								</pre>
+							</div>
+						</div>
+					</section>
+				)}
+
+				{related.length > 0 && (
+					<section className="container mx-auto px-4 py-16 border-t border-border">
+						<div className="max-w-4xl mx-auto">
+							<h2 className="text-2xl font-bold mb-8 text-foreground">
+								Works well with
+							</h2>
+							<div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+								{related.map((entry) => {
+									const RelatedIcon = entry.icon;
+									return (
+										<Link
+											key={entry.slug}
+											prefetch={true}
+											href={`/features/${entry.slug}`}
+											className="group p-6 rounded-xl border border-border bg-card transition-colors hover:bg-muted/50"
+										>
+											<RelatedIcon className={`mb-4 h-5 w-5 ${entry.color}`} />
+											<h3 className="font-semibold text-foreground mb-2 flex items-center gap-2">
+												{entry.title}
+												<ArrowRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-hover:translate-x-1" />
+											</h3>
+											<p className="text-sm text-muted-foreground">
+												{entry.tagline}
+											</p>
+										</Link>
+									);
+								})}
 							</div>
 						</div>
 					</section>

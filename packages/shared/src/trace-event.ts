@@ -19,9 +19,15 @@ export interface TraceEvent {
 			cf?: {
 				clientIp?: string;
 			};
+			/** Bytes the worker read from the request body (Ploy's workerd build). */
+			bodySize?: number;
 		};
 		response?: {
 			status?: number;
+			/** Bytes the worker wrote to the response body (Ploy's workerd build). */
+			bodySize?: number;
+			/** The response's Content-Type header (Ploy's workerd build). */
+			contentType?: string;
 		};
 	};
 	outcome?: string;

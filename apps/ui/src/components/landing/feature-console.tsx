@@ -7,7 +7,9 @@ import {
 	Code,
 	Copy,
 	Loader2,
+	Sparkles,
 } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { toast } from "@/components/ui/use-toast";
@@ -16,7 +18,14 @@ import { Button, GlassContainer, TabButton } from "@meetploy/storybook";
 
 const AUTO_CYCLE_INTERVAL = 5000;
 
-type TabKey = "workers" | "static" | "db" | "queue" | "workflows";
+type TabKey =
+	| "workers"
+	| "static"
+	| "db"
+	| "queue"
+	| "workflows"
+	| "cron"
+	| "ai";
 
 const codeSnippets: Record<TabKey, string> = {
 	workers: `export default {
@@ -59,24 +68,56 @@ async function processTask(task) {
 }`,
 	workflows: `export default {
   async fetch(request, env) {
-    const workflow = await env.WORKFLOWS
-      .create('onboarding');
+    const { executionId } = await env.ONBOARDING
+      .trigger({ userId: "123" });
+    return Response.json({ executionId });
+  },
 
-    await workflow.run({
-      steps: ['welcome', 'send-email', 'notify-team']
+  workflows: {
+    onboarding: {
+      handler: async ({ input, step }) => {
+        await step.run("welcome", () => sendWelcome(input));
+        await step.run("notify-team", () => notify(input));
+      },
+    },
+  },
+};`,
+	cron: `# ploy.yaml
+cron:
+  HOURLY_CLEANUP: "0 * * * *"
+  DAILY_REPORT: "0 9 * * *"
+
+# src/index.ts
+export default {
+  async scheduled(event, env) {
+    if (event.cron === "0 9 * * *") {
+      await env.TASKS.send({ job: "daily-report" });
+    }
+  },
+};`,
+	ai: `# ploy.yaml
+ai: true
+
+# src/index.ts
+export default {
+  async fetch(request, env) {
+    const { prompt } = await request.json();
+    const result = await env.AI.run("glm-4.6v-flash", {
+      prompt,
     });
-
-    return Response.json({ status: 'running' });
+    return Response.json(result);
   },
 };`,
 };
 
-const tabs: { key: TabKey; label: string }[] = [
-	{ key: "workers", label: "Workers" },
-	{ key: "static", label: "Static" },
-	{ key: "db", label: "DB" },
-	{ key: "queue", label: "Queue" },
-	{ key: "workflows", label: "Workflows" },
+const tabs: { key: TabKey; label: string; href: string }[] = [
+	{ key: "workers", label: "Workers", href: "/features/workers" },
+	{ key: "static", label: "Static", href: "/features/static-sites" },
+	{ key: "db", label: "DB", href: "/features/database" },
+	{ key: "queue", label: "Queue", href: "/features/queues" },
+	{ key: "workflows", label: "Workflows", href: "/features/workflows" },
+	{ key: "cron", label: "Cron", href: "/features/cron" },
+	{ key: "ai", label: "AI", href: "/features/ai" },
 ];
 
 function WorkersPreview() {
@@ -323,6 +364,83 @@ function WorkflowsPreview() {
 	);
 }
 
+function CronPreview() {
+	const runs = [
+		{ name: "HOURLY_CLEANUP", cron: "0 * * * *", when: "14 min ago" },
+		{ name: "DAILY_REPORT", cron: "0 9 * * *", when: "3 h ago" },
+		{ name: "EVERY_10_SECONDS", cron: "*/10 * * * * *", when: "8 s ago" },
+	];
+
+	return (
+		<div className="p-6">
+			<h3 className="text-gray-500 dark:text-gray-400 text-sm mb-4">
+				Scheduled Runs
+			</h3>
+
+			<div className="space-y-3">
+				{runs.map((run) => (
+					<div
+						key={run.name}
+						className="p-4 rounded-lg bg-white dark:bg-white/[0.02] border border-gray-200 dark:border-white/5 flex items-center justify-between"
+					>
+						<div className="flex items-center gap-3">
+							<Clock className="w-5 h-5 text-teal-500" />
+							<div>
+								<div className="text-gray-700 dark:text-gray-300">
+									{run.name}
+								</div>
+								<div className="text-xs text-gray-500">{run.cron}</div>
+							</div>
+						</div>
+						<div className="flex items-center gap-2 text-xs">
+							<CheckCircle className="w-4 h-4 text-green-500" />
+							<span className="text-gray-500">{run.when}</span>
+						</div>
+					</div>
+				))}
+			</div>
+		</div>
+	);
+}
+
+function AiPreview() {
+	return (
+		<div className="p-6">
+			<div className="mb-6">
+				<div className="inline-flex items-center gap-2 px-2 py-1 rounded bg-cyan-500/20 border border-cyan-500/30 text-cyan-600 dark:text-cyan-400 text-xs mb-4">
+					<Sparkles className="w-3 h-3" />
+					env.AI.run
+				</div>
+				<span className="text-gray-400 ml-2">glm-4.6v-flash</span>
+			</div>
+
+			<div className="mb-4">
+				<div className="text-gray-500 text-xs mb-2">Prompt</div>
+				<div className="p-4 rounded-lg bg-white/[0.02] dark:bg-white/[0.02] border border-gray-200 dark:border-white/5 text-gray-700 dark:text-gray-300">
+					Summarize this support ticket in one sentence.
+				</div>
+			</div>
+
+			<div className="mb-4">
+				<div className="text-gray-500 text-xs mb-2">Response</div>
+				<div className="p-4 rounded-lg bg-white/[0.02] dark:bg-white/[0.02] border border-gray-200 dark:border-white/5 text-gray-700 dark:text-gray-300">
+					Customer cannot reset their password because the email link expires
+					before it arrives.
+				</div>
+			</div>
+
+			<div className="flex items-center gap-3 text-sm">
+				<CheckCircle className="w-4 h-4 text-green-500" />
+				<span className="text-green-600 dark:text-green-400">
+					No provider keys
+				</span>
+				<span className="text-gray-400">•</span>
+				<span className="text-gray-500">token scoped to deployment</span>
+			</div>
+		</div>
+	);
+}
+
 function CodeView({ code }: { code: string }) {
 	const copyToClipboard = async () => {
 		try {
@@ -461,6 +579,10 @@ export function FeatureConsole({ autoLoop = false }: FeatureConsoleProps) {
 				return <QueuePreview />;
 			case "workflows":
 				return <WorkflowsPreview />;
+			case "cron":
+				return <CronPreview />;
+			case "ai":
+				return <AiPreview />;
 		}
 	};
 
@@ -508,7 +630,7 @@ export function FeatureConsole({ autoLoop = false }: FeatureConsoleProps) {
 						variant="ghost"
 						size="sm"
 						className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white group"
-						render={<a href="/features/workers" />}
+						render={<Link prefetch={true} href={tabs[activeIndex].href} />}
 					>
 						Learn more{" "}
 						<ArrowRight className="w-4 h-4 ml-1 group-hover:translate-x-0.5 transition-transform" />

@@ -17,19 +17,14 @@ import {
 	AnalyticsMetricCard,
 	AnalyticsTopPaths,
 } from "@/components/analytics";
+import {
+	AnalyticsTimeRangeSelect,
+	type AnalyticsTimeRange,
+} from "@/components/analytics/time-range-select";
 import { formatBytes, formatMilliseconds } from "@/lib/analytics-format";
 import { useApi } from "@/lib/fetch-client";
 
-import {
-	Button,
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@meetploy/storybook";
-
-type TimeRange = "6h" | "24h" | "7d" | "30d";
+import { Button } from "@meetploy/storybook";
 
 export default function AnalyticsPage({
 	params,
@@ -37,7 +32,7 @@ export default function AnalyticsPage({
 	params: Promise<{ orgId: string; projectId: string }>;
 }) {
 	const { projectId } = use(params);
-	const [timeRange, setTimeRange] = useState<TimeRange>("24h");
+	const [timeRange, setTimeRange] = useState<AnalyticsTimeRange>("24h");
 	const api = useApi();
 
 	const {
@@ -145,22 +140,7 @@ export default function AnalyticsPage({
 						<RefreshCw className="mr-2 h-4 w-4" />
 						Refresh
 					</Button>
-					<Select
-						value={timeRange}
-						onValueChange={(v) => {
-							setTimeRange(v as TimeRange);
-						}}
-					>
-						<SelectTrigger className="w-[140px]">
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							<SelectItem value="6h">Last 6 hours</SelectItem>
-							<SelectItem value="24h">Last 24 hours</SelectItem>
-							<SelectItem value="7d">Last 7 days</SelectItem>
-							<SelectItem value="30d">Last 30 days</SelectItem>
-						</SelectContent>
-					</Select>
+					<AnalyticsTimeRangeSelect value={timeRange} onChange={setTimeRange} />
 				</div>
 			</div>
 

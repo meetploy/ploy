@@ -75,14 +75,15 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 	const config = useAppConfig();
 
 	const menuItems = [
+		{ name: "Features", href: "/features", external: false },
 		{ name: "Pricing", href: "/#pricing", external: false },
 		{ name: "Docs", href: config.docsUrl ?? "", external: true },
-		{ name: "Changelog", href: "/changelog", external: false },
+		{ name: "Blog", href: "/blog", external: false },
 	];
 
 	const resourcesItems = [
-		{ name: "Blog", href: "/blog" },
-		{ name: "Compare", href: "/compare/vercel" },
+		{ name: "Compare", href: "/compare" },
+		{ name: "Changelog", href: "/changelog" },
 		{ name: "Docs", href: config.docsUrl ?? "", external: true },
 		{ name: "GitHub", href: config.githubUrl ?? "", external: true },
 		{ name: "Contact Us", href: "mailto:contact@meetploy.com" },
@@ -102,19 +103,20 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 			external: true,
 		},
 		{
-			title: "Blog",
-			href: "/blog",
-			description: "Product updates, tutorials, and engineering write-ups.",
+			title: "Features",
+			href: "/features",
+			description:
+				"Deploys, workers, databases, queues, workflows, cron, storage, sandboxes, AI, and auth.",
+		},
+		{
+			title: "Compare",
+			href: "/compare",
+			description: "Ploy vs Vercel, Netlify, and Lovable, feature by feature.",
 		},
 		{
 			title: "Changelog",
 			href: "/changelog",
 			description: "What's new in Ploy across releases.",
-		},
-		{
-			title: "Ploy vs Vercel",
-			href: "/compare/vercel",
-			description: "How the open serverless cloud compares to managed hosting.",
 		},
 		{
 			title: "GitHub",

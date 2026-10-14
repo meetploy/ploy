@@ -1,4 +1,5 @@
 import { featureData } from "@/app/features/[slug]/_data/features";
+import { comparisons } from "@/lib/comparisons";
 import { canonical } from "@/lib/seo";
 
 import type { MetadataRoute } from "next";
@@ -8,6 +9,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
 	const staticRoutes: MetadataRoute.Sitemap = [
 		{ url: canonical("/"), changeFrequency: "weekly", priority: 1 },
+		{ url: canonical("/features"), changeFrequency: "monthly", priority: 0.9 },
+		{ url: canonical("/compare"), changeFrequency: "monthly", priority: 0.8 },
 		{ url: canonical("/blog"), changeFrequency: "weekly", priority: 0.7 },
 		{ url: canonical("/changelog"), changeFrequency: "weekly", priority: 0.7 },
 		{ url: canonical("/legal"), changeFrequency: "yearly", priority: 0.4 },
@@ -26,12 +29,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 			changeFrequency: "monthly",
 			priority: 0.3,
 		},
-		{
-			url: canonical("/compare/vercel"),
-			changeFrequency: "monthly",
-			priority: 0.8,
-		},
 	];
+
+	const compare: MetadataRoute.Sitemap = comparisons.map((comparison) => ({
+		url: canonical(`/compare/${comparison.slug}`),
+		changeFrequency: "monthly",
+		priority: 0.8,
+	}));
 
 	const features: MetadataRoute.Sitemap = Object.keys(featureData).map(
 		(slug) => ({
@@ -59,5 +63,5 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 			priority: 0.5,
 		}));
 
-	return [...staticRoutes, ...features, ...posts, ...changelogs];
+	return [...staticRoutes, ...features, ...compare, ...posts, ...changelogs];
 }

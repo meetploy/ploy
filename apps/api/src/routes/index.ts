@@ -26,11 +26,13 @@ import { invitations } from "./invitations.js";
 import orgAnalyticsRoutes from "./org-analytics.js";
 import organizationDomains from "./organization-domains.js";
 import organization from "./organization.js";
+import projectErrorsRoutes from "./project-errors.js";
 import { projectSource } from "./project-source.js";
 import projects from "./projects.js";
 import queueRoutes from "./queues.js";
 import { repositories } from "./repositories.js";
 import sandboxRoutes from "./sandboxes.js";
+import search from "./search.js";
 import stateRoutes from "./state.js";
 import { storageRepositories } from "./storage-repositories.js";
 import { userInvitations } from "./user-invitations.js";
@@ -119,6 +121,7 @@ routes.route("/projects", sandboxRoutes);
 routes.route("/projects", cacheRoutes);
 routes.route("/projects", fsRoutes);
 routes.route("/projects", analyticsRoutes);
+routes.route("/projects", projectErrorsRoutes);
 routes.route("/orgs", dbRoutes);
 routes.route("/orgs", stateRoutes);
 routes.route("/orgs", cacheRoutes);
@@ -128,6 +131,7 @@ routes.route("/orgs", dnsRecords);
 routes.route("/orgs", orgAnalyticsRoutes);
 routes.route("/vercel", vercel);
 routes.route("/agent", agent);
+routes.route("/search", search);
 // Everything under /admin is gated on ADMIN_FULL_ACCESS_EMAILS by `adminMiddleware`,
 // which each of these routers applies to itself. Admin-only endpoints belong
 // here rather than behind a per-route check somewhere else in the tree.

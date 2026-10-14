@@ -16,6 +16,10 @@ type AnalyticsHour = Pick<
 	| "sumCpuTime"
 >;
 
+export const analyticsTimeRangeSchema = z
+	.enum(["6h", "24h", "7d", "30d"])
+	.default("24h");
+
 export const analyticsSummarySchema = z.object({
 	totalRequests: z.number(),
 	uniqueVisitors: z.number(),

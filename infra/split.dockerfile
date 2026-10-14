@@ -290,6 +290,7 @@ WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handler --prod deploy --legacy /app/handler-dist
 
 RUN sh infra/install-workerd.sh /app/workerd
+RUN sh infra/configure-workerd-loader.sh /app/handler-dist/workerd.capnp
 
 # Handler runtime stage
 FROM runtime AS handler

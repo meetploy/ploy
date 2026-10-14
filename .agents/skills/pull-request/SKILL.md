@@ -32,6 +32,7 @@ EOF
 ```
 
 - Title uses conventional-commit format and is **max 50 characters**. A bot (`.github/workflows/pr.yml`) validates and can rewrite it, but get it right yourself.
+- Never write a bracketed skip marker (`[skip ci]`, `[ci skip]`, `[skip deploy]`, …) anywhere in the title or body, not even in backticks. The squash merge copies the PR body into the commit message on `main`, and GitHub Actions then skips every push workflow, so the merge never builds or deploys. Describe the marker in words instead ("the skip-ci marker").
 - Always **ready-for-review**, never a draft, unless the user explicitly asks for a draft.
 - Always write both a title **and** a description. If later commits change the scope, update both before handing the PR off — a stale description is worse than none.
 - A good description states the problem first, then the approach, then anything a reviewer would otherwise have to reverse-engineer (non-obvious constraints, deliberate omissions, verification performed).
@@ -93,7 +94,7 @@ Instead push the image as an orphan commit on an `assets/pr-<n>` branch and refe
 ```bash
 BLOB=$(git hash-object -w shot.png)
 TREE=$(printf '100644 blob %s\tshot.png\n' "$BLOB" | git mktree)
-COMMIT=$(git commit-tree "$TREE" -m "chore: screenshot asset for PR #<n>")
+COMMIT=$(git commit-tree "$TREE" -m "chore: screenshot asset for PR #<n> [skip deploy]")
 
 # Use the literal SHA here — "$COMMIT:refs/heads/..." mangles the refspec in zsh.
 git -c credential.helper='!gh auth git-credential' \
@@ -118,6 +119,7 @@ Why it is shaped this way:
   gh api "repos/meetploy/ploy/contents/shot.png?ref=<COMMIT>" --jq .size   # size on success
   ```
 
+- Keep `[skip deploy]` in the commit message. Ploy deploys every pushed branch, and an `assets/*` commit holds only images, so without the marker it shows up as a failed deployment.
 - Clean up after yourself: once the PR has merged (or been closed), delete the assets branch — a stray `assets/*` branch left on the remote is litter.
 
   ```bash
