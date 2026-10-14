@@ -166,7 +166,7 @@ cron:
 		color: "text-orange-500",
 		hex: "#f97316",
 		category: "compute",
-		docsPath: "/features/workers",
+		docsPath: "/workers",
 		highlights: [
 			{
 				icon: <Zap className="h-5 w-5 text-orange-500" />,
@@ -277,7 +277,7 @@ out: dist`,
 		color: "text-purple-500",
 		hex: "#a855f7",
 		category: "data",
-		docsPath: "/features/db",
+		docsPath: "/databases",
 		highlights: [
 			{
 				icon: <History className="h-5 w-5 text-purple-500" />,
@@ -345,7 +345,7 @@ out: dist`,
 		color: "text-amber-500",
 		hex: "#f59e0b",
 		category: "compute",
-		docsPath: "/features/queues",
+		docsPath: "/queues",
 		highlights: [
 			{
 				icon: <RefreshCw className="h-5 w-5 text-amber-500" />,
@@ -404,7 +404,7 @@ out: dist`,
 		color: "text-pink-500",
 		hex: "#ec4899",
 		category: "compute",
-		docsPath: "/features/workflows",
+		docsPath: "/workflows",
 		highlights: [
 			{
 				icon: <CheckCircle2 className="h-5 w-5 text-pink-500" />,
@@ -469,7 +469,7 @@ out: dist`,
 		color: "text-teal-500",
 		hex: "#14b8a6",
 		category: "compute",
-		docsPath: "/features/cron",
+		docsPath: "/workers/cron",
 		highlights: [
 			{
 				icon: <Clock className="h-5 w-5 text-teal-500" />,
@@ -523,7 +523,7 @@ cron:
 		color: "text-indigo-500",
 		hex: "#6366f1",
 		category: "data",
-		docsPath: "/features/state",
+		docsPath: "/workers/state",
 		highlights: [
 			{
 				icon: <KeyRound className="h-5 w-5 text-indigo-500" />,
@@ -584,7 +584,7 @@ cron:
 		color: "text-sky-500",
 		hex: "#0ea5e9",
 		category: "data",
-		docsPath: "/features/file-storage",
+		docsPath: "/workers/file-storage",
 		highlights: [
 			{
 				icon: <Upload className="h-5 w-5 text-sky-500" />,
@@ -652,7 +652,7 @@ cron:
 		color: "text-lime-500",
 		hex: "#84cc16",
 		category: "ai",
-		docsPath: "/features/sandboxes",
+		docsPath: "/sandboxes",
 		highlights: [
 			{
 				icon: <Terminal className="h-5 w-5 text-lime-500" />,
@@ -715,7 +715,7 @@ cron:
 		color: "text-cyan-500",
 		hex: "#06b6d4",
 		category: "ai",
-		docsPath: "/features/ai",
+		docsPath: "/ai",
 		highlights: [
 			{
 				icon: <Sparkles className="h-5 w-5 text-cyan-500" />,
@@ -770,7 +770,7 @@ cron:
 		color: "text-rose-500",
 		hex: "#f43f5e",
 		category: "platform",
-		docsPath: "/features/auth",
+		docsPath: "/auth",
 		highlights: [
 			{
 				icon: <ShieldCheck className="h-5 w-5 text-rose-500" />,
@@ -821,7 +821,7 @@ auth:
 		color: "text-fuchsia-500",
 		hex: "#d946ef",
 		category: "deploy",
-		docsPath: "/features/ploy-git",
+		docsPath: "/platform/ploy-git",
 		highlights: [
 			{
 				icon: <GitBranch className="h-5 w-5 text-fuchsia-500" />,
