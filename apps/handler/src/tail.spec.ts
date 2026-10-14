@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import tailHandler from "./tail.js";
+import tailHandler, {
+	USER_WORKER_ATTEMPT_MARKER,
+	USER_WORKER_USAGE_WAIT_MS,
+} from "./tail.js";
 
 import type { TraceEvent } from "@meetploy/shared";
 
@@ -359,3 +362,195 @@ it.each([false, true])(
 		log.mockRestore();
 	},
 );
+
+describe("joining user worker usage onto the request log", () => {
+	const requestUrl = "https://fixture.ploy.dev/page";
+
+	function dispatcherEvent(
+		attemptId: string | undefined,
+		overrides: Partial<TraceEvent> = {},
+		headers: Record<string, string> = {},
+	): TraceEvent {
+		const requestId = crypto.randomUUID();
+		return {
+			scriptName: null,
+			cpuTime: 2,
+			wallTime: 900,
+			outcome: "ok",
+			logs: [
+				{
+					level: "info",
+					timestamp: Date.now(),
+					message: [
+						{
+							__ployRequestScope: {
+								requestId,
+								deploymentId: "fixture-deployment",
+							},
+						},
+					],
+				},
+				...(attemptId
+					? [
+							{
+								level: "info",
+								timestamp: Date.now(),
+								message: [{ [USER_WORKER_ATTEMPT_MARKER]: attemptId }],
+							},
+						]
+					: []),
+			],
+			event: {
+				request: {
+					url: requestUrl,
+					method: "GET",
+					headers: { "X-Request-Id": requestId, ...headers },
+				},
+				response: { status: 200 },
+			},
+			...overrides,
+		};
+	}
+
+	function userWorkerEvent(
+		attemptId: string,
+		overrides: Partial<TraceEvent> = {},
+	): TraceEvent {
+		return {
+			scriptName: null,
+			cpuTime: 340,
+			wallTime: 880,
+			outcome: "ok",
+			logs: [{ level: "log", message: ["rendered"], timestamp: Date.now() }],
+			event: {
+				request: {
+					url: requestUrl,
+					method: "GET",
+					headers: { "X-Ploy-Attempt-Id": attemptId },
+				},
+				response: { status: 200 },
+			},
+			...overrides,
+		};
+	}
+
+	function requestLogBodies(fetch: ReturnType<typeof vi.fn>) {
+		return fetch.mock.calls
+			.filter((call) => call[0] === "http://internal/requests/ingest")
+			.map(
+				(call) =>
+					JSON.parse(String((call[1] as RequestInit).body)) as Record<
+						string,
+						unknown
+					>,
+			);
+	}
+
+	it("writes one request log carrying the user worker's CPU time", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const attemptId = crypto.randomUUID();
+
+		await tailHandler.tail(
+			[dispatcherEvent(attemptId), userWorkerEvent(attemptId)],
+			{ internal: { fetch }, HANDLER_POD: "ploy-handler-shard-0-abc" },
+		);
+
+		const bodies = requestLogBodies(fetch);
+		expect(bodies).toHaveLength(1);
+		expect(bodies[0]).toMatchObject({
+			cpuTime: 340,
+			wallTime: 900,
+			outcome: "ok",
+			statusCode: 200,
+			deploymentId: "fixture-deployment",
+			handlerPod: "ploy-handler-shard-0-abc",
+		});
+		const logs = fetch.mock.calls.filter(
+			(call) => call[0] === "http://internal/logs/ingest",
+		);
+		expect(logs).toHaveLength(1);
+		expect(String((logs[0]?.[1] as RequestInit).body)).toContain("rendered");
+	});
+
+	it("waits for a user worker event that arrives in a later batch", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const attemptId = crypto.randomUUID();
+		const env = { internal: { fetch } };
+
+		const dispatcher = tailHandler.tail([dispatcherEvent(attemptId)], env);
+		await tailHandler.tail(
+			[userWorkerEvent(attemptId, { outcome: "exceededCpu" })],
+			env,
+		);
+		await dispatcher;
+
+		expect(requestLogBodies(fetch)).toEqual([
+			expect.objectContaining({ cpuTime: 340, outcome: "exceededCpu" }),
+		]);
+	});
+
+	it("falls back to the dispatcher's CPU time when the user worker event never arrives", async () => {
+		vi.useFakeTimers();
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+
+		const pending = tailHandler.tail([dispatcherEvent(crypto.randomUUID())], {
+			internal: { fetch },
+		});
+		await vi.advanceTimersByTimeAsync(USER_WORKER_USAGE_WAIT_MS);
+		await pending;
+
+		expect(requestLogBodies(fetch)).toEqual([
+			expect.objectContaining({ cpuTime: 2 }),
+		]);
+		expect(warn).toHaveBeenCalledWith(
+			"[tail] User worker usage missing",
+			expect.any(Object),
+		);
+		warn.mockRestore();
+		vi.useRealTimers();
+	});
+
+	it("still logs a dispatcher request whose client sent X-Ploy-Attempt-Id", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail(
+			[
+				dispatcherEvent(
+					undefined,
+					{},
+					{
+						"X-Ploy-Attempt-Id": crypto.randomUUID(),
+					},
+				),
+			],
+			{ internal: { fetch } },
+		);
+
+		expect(requestLogBodies(fetch)).toEqual([
+			expect.objectContaining({ cpuTime: 2 }),
+		]);
+	});
+
+	it("does not let a user worker pose as the dispatcher with its own attempt ID", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const attemptId = crypto.randomUUID();
+		const spoofing = userWorkerEvent(attemptId, {
+			logs: [
+				{
+					level: "log",
+					timestamp: Date.now(),
+					message: [{ [USER_WORKER_ATTEMPT_MARKER]: attemptId }],
+				},
+			],
+		});
+
+		await tailHandler.tail([dispatcherEvent(attemptId), spoofing], {
+			internal: { fetch },
+		});
+
+		expect(requestLogBodies(fetch)).toEqual([
+			expect.objectContaining({ cpuTime: 340 }),
+		]);
+	});
+});

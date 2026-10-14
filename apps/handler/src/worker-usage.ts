@@ -1,0 +1,112 @@
+/**
+ * Joins a user worker's resource usage onto the dispatcher request that
+ * invoked it.
+ *
+ * A request served by a user worker produces two tail events: one for the
+ * dispatcher and one for the user worker. workerd reports neither with a
+ * script name, so they can only be told apart by the attempt ID the dispatcher
+ * passes to the user worker in `X-Ploy-Attempt-Id` and announces in its own
+ * logs. The user worker's event carries the customer's CPU time; the
+ * dispatcher's event carries the request as the client saw it. Both events are
+ * delivered to the same tail worker isolate, in either order.
+ */
+
+export interface WorkerUsage {
+	cpuTime: number;
+	wallTime: number;
+	outcome?: string;
+}
+
+interface Entry {
+	usage: WorkerUsage;
+	recordedAt: number;
+}
+
+export const USAGE_TTL_MS = 120_000;
+export const MAX_USAGE_ENTRIES = 10_000;
+
+export class WorkerUsageCorrelator {
+	private readonly entries = new Map<string, Entry>();
+	private readonly waiters = new Map<
+		string,
+		((usage: WorkerUsage) => void)[]
+	>();
+
+	public constructor(private readonly now: () => number = Date.now) {}
+
+	/** Adds usage reported for `attemptId`; several reports are summed. */
+	public record(attemptId: string, usage: WorkerUsage): void {
+		const pending = this.waiters.get(attemptId);
+		if (pending) {
+			this.waiters.delete(attemptId);
+			for (const resolve of pending) {
+				resolve(usage);
+			}
+			return;
+		}
+		this.prune();
+		const existing = this.entries.get(attemptId);
+		this.entries.set(attemptId, {
+			usage: existing ? mergeUsage(existing.usage, usage) : usage,
+			recordedAt: this.now(),
+		});
+	}
+
+	/**
+	 * Returns and forgets the usage for `attemptId`, waiting up to `timeoutMs`
+	 * for it to be recorded. Resolves undefined on timeout.
+	 */
+	public take(
+		attemptId: string,
+		timeoutMs: number,
+	): Promise<WorkerUsage | undefined> {
+		const entry = this.entries.get(attemptId);
+		if (entry) {
+			this.entries.delete(attemptId);
+			return Promise.resolve(entry.usage);
+		}
+		return new Promise((resolve) => {
+			const waiter = (usage: WorkerUsage) => {
+				clearTimeout(timer);
+				resolve(usage);
+			};
+			const timer = setTimeout(() => {
+				const remaining = this.waiters
+					.get(attemptId)
+					?.filter((candidate) => candidate !== waiter);
+				if (remaining?.length) {
+					this.waiters.set(attemptId, remaining);
+				} else {
+					this.waiters.delete(attemptId);
+				}
+				resolve(undefined);
+			}, timeoutMs);
+			this.waiters.set(attemptId, [
+				...(this.waiters.get(attemptId) ?? []),
+				waiter,
+			]);
+		});
+	}
+
+	public get size(): number {
+		return this.entries.size;
+	}
+
+	private prune(): void {
+		const cutoff = this.now() - USAGE_TTL_MS;
+		for (const [attemptId, entry] of this.entries) {
+			if (entry.recordedAt >= cutoff && this.entries.size < MAX_USAGE_ENTRIES) {
+				break;
+			}
+			this.entries.delete(attemptId);
+		}
+	}
+}
+
+function mergeUsage(a: WorkerUsage, b: WorkerUsage): WorkerUsage {
+	return {
+		cpuTime: a.cpuTime + b.cpuTime,
+		wallTime: Math.max(a.wallTime, b.wallTime),
+		outcome: a.outcome && a.outcome !== "ok" ? a.outcome : b.outcome,
+	};
+}
