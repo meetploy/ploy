@@ -241,4 +241,4 @@ export type {
 export { prettyPrintEmbeddedJson } from "./components/json-aware-text";
 
 // Utils
-export { cn, formatLogTime, formatDuration } from "./lib/utils";
+export { cn, formatBytes, formatLogTime, formatDuration } from "./lib/utils";

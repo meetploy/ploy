@@ -1152,6 +1152,78 @@ function isServiceUnavailableError(
 	);
 }
 
+/**
+ * The runtime stopped the deployment's JavaScript for spending its CPU limit,
+ * either in a request or while the worker started up.
+ */
+export function isCpuLimitExceededError(error: unknown): error is Error {
+	return (
+		error instanceof Error && /exceeded CPU time limit/.test(error.message)
+	);
+}
+
+/**
+ * Attribution for a request the runtime cut off at the deployment's CPU limit:
+ * the application's own work hit a platform limit, which the runtime confirms.
+ */
+const CPU_LIMIT_EXCEEDED_ATTRIBUTION: ResponseAttribution = {
+	response_source: "application",
+	failure_domain: "application_input",
+	error_code: "cpu_limit_exceeded",
+	attribution: "confirmed",
+};
+
+/**
+ * A request answers 503, like other runtime resource limits. Platform callers
+ * (queue, timer, cron, and workflow delivery) get a 500 instead: they retry
+ * 502-504 as transient, and running the same over-budget job again would only
+ * hit the limit again.
+ */
+export function cpuLimitExceededResponse(
+	error: Error,
+	trustedInternal: boolean,
+): Response {
+	const startup = /during startup/.test(error.message);
+	return new Response(
+		startup
+			? "Worker exceeded its CPU time limit while starting up.\n"
+			: "Worker exceeded its CPU time limit.\n",
+		{
+			status: trustedInternal ? 500 : 503,
+			headers: {
+				"Content-Type": "text/plain; charset=utf-8",
+				"Cache-Control": "no-store",
+			},
+		},
+	);
+}
+
+const INVOCATION_LABELS: Record<WorkerInvocationKind, string> = {
+	request: "Request",
+	cron: "Cron run",
+	queue: "Queue message",
+	timer: "Timer",
+	workflow: "Workflow execution",
+};
+
+/**
+ * The runtime log line for a deployment the runtime stopped at its CPU limit,
+ * naming the limit it ran into. The runtime itself logs nothing, so without it
+ * the deployment's logs would not say why the invocation failed.
+ */
+export function cpuLimitExceededLogMessage(
+	error: Error,
+	kind: WorkerInvocationKind,
+	limitsMs: { invocation?: number; startup?: number },
+): string {
+	if (/during startup/.test(error.message)) {
+		const limit = limitsMs.startup ? ` of ${limitsMs.startup} ms` : "";
+		return `Worker used more than its startup CPU time limit${limit} running top-level code and was stopped. Defer heavy initialization until a request needs it.`;
+	}
+	const limit = limitsMs.invocation ? ` of ${limitsMs.invocation} ms` : "";
+	return `${INVOCATION_LABELS[kind]} used more than its CPU time limit${limit} and was stopped.`;
+}
+
 function createServiceUnavailableError(
 	serviceName: string,
 	error?: unknown,
@@ -1373,6 +1445,28 @@ export function entrypointOptions(
 	return { limits: { cpuMs: cpuLimitMs } };
 }
 
+const DEFAULT_STARTUP_CPU_LIMIT_MS = 5_000;
+
+/**
+ * Limits on a deployment's startup: its top-level code, run when the worker
+ * loads outside any request, and modules it loads with `import()`. The
+ * per-request limit cannot cover this. `WORKER_STARTUP_CPU_LIMIT_MS` overrides
+ * the default; `0` turns it off.
+ */
+export function workerStartupLimits(
+	raw: string | undefined,
+): { limits: { startupCpuMs: number } } | Record<string, never> {
+	let limitMs = DEFAULT_STARTUP_CPU_LIMIT_MS;
+	const value = raw?.trim();
+	if (value) {
+		const parsed = Number(value);
+		if (Number.isInteger(parsed) && parsed >= 0) {
+			limitMs = parsed;
+		}
+	}
+	return limitMs > 0 ? { limits: { startupCpuMs: limitMs } } : {};
+}
+
 /**
  * `RESPONSE_COMPRESSION=edge` leaves compression to the edge proxy, which
  * compresses on many cores instead of the handler's single isolate thread.
@@ -1463,6 +1557,7 @@ interface Env extends DiagnosticEnv {
 	NODE_ENV?: string;
 	PLOY_TIMING_SAMPLE_RATE?: string;
 	RESPONSE_COMPRESSION?: string;
+	WORKER_STARTUP_CPU_LIMIT_MS?: string;
 }
 
 function createBuildingPageResponse(
@@ -1612,6 +1707,8 @@ interface WorkerConfig {
 	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
 	env: Record<string, unknown>;
 	globalOutbound: Fetcher;
+	// Enforced by Ploy's workerd build; upstream workerd ignores it.
+	limits?: { startupCpuMs?: number };
 }
 
 interface HandlerContext {
@@ -3242,6 +3339,8 @@ export default {
 						allowExperimental: true,
 						mainModule: "__ploy_wrapper.js",
 
+						...workerStartupLimits(env.WORKER_STARTUP_CPU_LIMIT_MS),
+
 						modules,
 
 						env: {
@@ -3309,6 +3408,28 @@ export default {
 				} catch (error) {
 					if (isServiceUnavailableError(error)) {
 						return createServiceUnavailableResponse(error, event);
+					}
+					if (isCpuLimitExceededError(error)) {
+						const kind = invocationKind(event);
+						const startupLimits = workerStartupLimits(
+							env.WORKER_STARTUP_CPU_LIMIT_MS,
+						);
+						// eslint-disable-next-line no-console
+						console.error(
+							cpuLimitExceededLogMessage(error, kind, {
+								invocation: invocationCpuLimitMs(deployment, kind),
+								startup:
+									"limits" in startupLimits
+										? startupLimits.limits.startupCpuMs
+										: undefined,
+							}),
+						);
+						Object.assign(observation, CPU_LIMIT_EXCEEDED_ATTRIBUTION);
+						emit("application_exception", "resource_limit");
+						return cpuLimitExceededResponse(
+							error,
+							event.headers.get("X-Ploy-Trusted-Internal") === "true",
+						);
 					}
 					throw error;
 				}

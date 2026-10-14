@@ -19,7 +19,7 @@ import {
 } from "react";
 
 import { prettyPrintEmbeddedJson } from "@/components/json-aware-text";
-import { cn, formatDuration, formatLogTime } from "@/lib/utils";
+import { cn, formatBytes, formatDuration, formatLogTime } from "@/lib/utils";
 
 import { attributionLabel } from "@meetploy/shared";
 
@@ -88,12 +88,15 @@ export interface LogsViewerProps {
 	parseAnsi?: boolean;
 	/** Summary fields to display before the message */
 	summaryFields?: SummaryField[];
-	/** Whether to show wall and CPU time after the message (for HTTP logs) */
+	/** Whether to show wall time, CPU time and bandwidth after the message (for HTTP logs) */
 	showTimings?: boolean;
 	/** Optional title for the header */
 	title?: string;
 	/** Whether to show the header */
 	showHeader?: boolean;
+	/** Controlled request cause filter; "all" shows every request */
+	attributionFilter?: string;
+	onAttributionFilterChange?: (value: string) => void;
 }
 
 // ============================================================================
@@ -503,6 +506,8 @@ export function LogsViewer({
 	showTimings = false,
 	title,
 	showHeader = true,
+	attributionFilter: controlledAttributionFilter,
+	onAttributionFilterChange,
 }: LogsViewerProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 
@@ -592,6 +597,11 @@ export function LogsViewer({
 			const cpuTime = httpData?.cpuTime ?? null;
 			// Rows logged before the runtime reported timings carry 0 for both.
 			const hasTimings = (wallTime ?? 0) > 0 || (cpuTime ?? 0) > 0;
+			// Rows logged before the runtime reported body sizes have neither.
+			const requestSize = httpData?.requestSize ?? null;
+			const responseSize = httpData?.responseSize ?? null;
+			const hasBandwidth = requestSize !== null || responseSize !== null;
+			const bandwidth = (requestSize ?? 0) + (responseSize ?? 0);
 
 			return (
 				<div
@@ -683,25 +693,34 @@ export function LogsViewer({
 							</details>
 						)}
 					</div>
-					{/* Wall and CPU time (optional, typically for HTTP logs) */}
-					{showTimings && hasTimings && (
+					{/* Wall time, CPU time and bandwidth (optional, typically for HTTP logs).
+					    Every column renders, empty if unknown, so the columns line up. */}
+					{showTimings && (hasTimings || hasBandwidth) && (
 						<span className="flex shrink-0 gap-3 ml-auto tabular-nums">
-							{wallTime !== null && (
-								<span
-									title="Wall time: how long the request took, including waiting on I/O"
-									className="w-16 text-right text-purple-600 dark:text-purple-400"
-								>
-									{formatTiming(wallTime)}
-								</span>
-							)}
-							{cpuTime !== null && (
-								<span
-									title="CPU time: time spent running your code"
-									className="w-20 text-right text-gray-500 dark:text-gray-400"
-								>
-									CPU {formatTiming(cpuTime)}
-								</span>
-							)}
+							<span
+								title="Wall time: how long the request took, including waiting on I/O"
+								className="w-16 text-right text-purple-600 dark:text-purple-400"
+							>
+								{hasTimings && wallTime !== null && formatTiming(wallTime)}
+							</span>
+							<span
+								title="CPU time: time spent running your code"
+								className="w-20 text-right text-gray-500 dark:text-gray-400"
+							>
+								{hasTimings &&
+									cpuTime !== null &&
+									`CPU ${formatTiming(cpuTime)}`}
+							</span>
+							<span
+								title={
+									hasBandwidth
+										? `Bandwidth: ${formatBytes(requestSize ?? 0)} received in the request body, ${formatBytes(responseSize ?? 0)} sent in the response body`
+										: undefined
+								}
+								className="w-20 text-right text-sky-600 dark:text-sky-400"
+							>
+								{hasBandwidth && formatBytes(bandwidth)}
+							</span>
 						</span>
 					)}
 				</div>
@@ -716,14 +735,21 @@ export function LogsViewer({
 		],
 	);
 
-	const [attributionFilter, setAttributionFilter] = useState("all");
+	const [localAttributionFilter, setLocalAttributionFilter] = useState("all");
+	const attributionFilter =
+		controlledAttributionFilter ?? localAttributionFilter;
+	const setAttributionFilter =
+		onAttributionFilterChange ?? setLocalAttributionFilter;
 	const filteredLogs = useMemo(
 		() =>
 			attributionFilter === "all"
 				? logs
 				: logs.filter((log) => {
 						const data = getHttpData(log.message);
-						return data?.attribution
+						if (!data) {
+							return false;
+						}
+						return data.attribution
 							? attributionLabel(data.attribution) === attributionFilter
 							: attributionFilter === "Cause unknown";
 					}),

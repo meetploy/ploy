@@ -85,6 +85,8 @@ const projectSchema = z.object({
 	ai: z.boolean(),
 	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
 	ployConfigPath: z.string().nullable(),
+	deployIgnoredBranches: z.string().nullable(),
+	deploySkipMarkers: z.array(z.string()),
 	latestDeployment: z
 		.object({
 			id: z.string(),

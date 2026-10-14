@@ -375,6 +375,8 @@ export default function DeploymentDetailPage() {
 					statusCode: log.statusCode,
 					wallTime: log.wallTime,
 					cpuTime: log.cpuTime,
+					requestSize: log.requestSize,
+					responseSize: log.responseSize,
 				},
 			},
 		}));

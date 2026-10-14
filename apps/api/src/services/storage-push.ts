@@ -1,3 +1,4 @@
+import { createDeploySkipChecker } from "@/services/deploy-skip.js";
 import { createPendingDeployment } from "@/services/deployment.js";
 import { reconcilePendingProjects } from "@/services/pending-projects.js";
 
@@ -81,9 +82,28 @@ export async function handlePloyPush(
 		},
 	});
 
+	const reader = getSourceProvider(repository).getFileReader();
+	const getSkipReason = createDeploySkipChecker({
+		branch,
+		commitSha: push.after,
+		commitMessage,
+		reader,
+	});
+
 	const deploymentIds: string[] = [];
 	for (const project of projects) {
 		try {
+			const skipReason = await getSkipReason(project);
+			if (skipReason) {
+				logger.info("Skipping deployment for Ploy Git push", {
+					repositoryId: repository.id,
+					projectId: project.id,
+					commitSha: push.after,
+					branch,
+					reason: skipReason,
+				});
+				continue;
+			}
 			deploymentIds.push(
 				await createPendingDeployment(
 					project.id,
@@ -109,11 +129,7 @@ export async function handlePloyPush(
 	});
 
 	if (branch === repository.defaultBranch) {
-		await reconcilePendingProjects(
-			repository,
-			getSourceProvider(repository).getFileReader(),
-			push.after,
-		);
+		await reconcilePendingProjects(repository, reader, push.after);
 	}
 
 	return { handled: true, deploymentIds };

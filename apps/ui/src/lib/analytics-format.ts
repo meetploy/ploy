@@ -1,12 +1,4 @@
-export function formatBytes(bytes: number): string {
-	if (bytes === 0) {
-		return "0 B";
-	}
-	const k = 1024;
-	const sizes = ["B", "KB", "MB", "GB", "TB"];
-	const i = Math.floor(Math.log(bytes) / Math.log(k));
-	return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
-}
+export { formatBytes } from "@meetploy/storybook";
 
 /** Formats a duration in milliseconds, e.g. "<1ms", "42ms", "1.25s", "3.4h". */
 export function formatMilliseconds(ms: number | null | undefined): string {

@@ -90,6 +90,24 @@ describe("request attribution", () => {
 			missingEvidence: true,
 		});
 	});
+	it("blames the application when the runtime stops it at its CPU limit", () => {
+		expect(
+			classifyRequest([
+				event({
+					kind: "application_exception",
+					service: "handler",
+					phase: "invoke",
+					code: "resource_limit",
+					status: 503,
+				}),
+				event({ eventId: "edge", status: 503 }),
+			]),
+		).toMatchObject({
+			category: "application_input",
+			confidence: "confirmed",
+			code: "resource_limit",
+		});
+	});
 	it("counts proxy failure independently of handler delivery", () => {
 		expect(classifyRequest([event({ kind: "edge_error" })])).toMatchObject({
 			category: "transport",

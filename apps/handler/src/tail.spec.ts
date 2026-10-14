@@ -240,6 +240,39 @@ describe("handler tail request log deduplication", () => {
 		expect(urls).toContain("http://internal/logs/ingest");
 	});
 
+	it("logs why a user worker stopped at its CPU limit", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail(
+			[
+				{
+					...requestEvent("d-project123-deployment456"),
+					logs: [],
+					outcome: "exceededCpu",
+					cpuTime: 1003,
+				},
+			],
+			{ internal: { fetch: fetchMock } },
+		);
+
+		const call = fetchMock.mock.calls.find(
+			(c) => c[0] === "http://internal/logs/ingest",
+		);
+		const body = JSON.parse((call?.[1] as RequestInit).body as string) as {
+			event: { logs: { level: string; message: string[] }[] };
+		};
+		expect(body.event.logs).toEqual([
+			expect.objectContaining({
+				level: "error",
+				message: [
+					expect.stringContaining(
+						"exceeded its CPU time limit and was stopped after 1003 ms",
+					),
+				],
+			}),
+		]);
+	});
+
 	it("bounds both internal ingest calls with a timeout signal", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
@@ -260,6 +293,42 @@ describe("handler tail request log deduplication", () => {
 		};
 		expect(body.event.logs[0]?.message).toEqual(["hello"]);
 		expect(body.event.event).toEqual(requestEvent("main").event);
+	});
+
+	it("forwards body sizes and the response content type to the request log", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+		const event = requestEvent("main");
+
+		await tailHandler.tail(
+			[
+				{
+					...event,
+					event: {
+						request: { ...event.event?.request, bodySize: 512 } as NonNullable<
+							NonNullable<TraceEvent["event"]>["request"]
+						>,
+						response: {
+							status: 200,
+							bodySize: 18_432,
+							contentType: "text/html; charset=utf-8",
+						},
+					},
+				},
+			],
+			{ internal: { fetch: fetchMock } },
+		);
+
+		const requestCall = fetchMock.mock.calls.find(
+			(call) => call[0] === "http://internal/requests/ingest",
+		);
+		const body = JSON.parse(String((requestCall?.[1] as RequestInit).body)) as {
+			requestSize?: number;
+			responseSize?: number;
+			responseContentType?: string;
+		};
+		expect(body.requestSize).toBe(512);
+		expect(body.responseSize).toBe(18_432);
+		expect(body.responseContentType).toBe("text/html; charset=utf-8");
 	});
 
 	it("ingests the request log when scriptName is missing", async () => {

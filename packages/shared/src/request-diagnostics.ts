@@ -385,7 +385,11 @@ export function classifyRequest(
 				(!terminal?.attemptId || e.attemptId === terminal.attemptId),
 		);
 	if (exception) {
-		return set(exception, "application_exception", "unknown");
+		// The runtime stopped the deployment for exceeding its CPU limit: the
+		// application's own work, confirmed by the runtime.
+		return exception.code === "resource_limit"
+			? set(exception, "application_input", "confirmed")
+			: set(exception, "application_exception", "unknown");
 	}
 	if (
 		terminal?.responseSource === "application" &&

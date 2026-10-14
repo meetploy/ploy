@@ -1,0 +1,162 @@
+import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+
+import { analyticsTimeRangeSchema } from "@/lib/analytics-hourly.js";
+import { verifyProjectAccess } from "@/lib/project-access.js";
+import {
+	failureTimeSeries,
+	readRecentFailures,
+	recentFailureSchema,
+	requestFailureSummarySchema,
+	requestFailureTimeSeriesPointSchema,
+	summarizeFailureHours,
+} from "@/lib/request-failures.js";
+import { generateHourlyBuckets, getTimeThreshold } from "@/lib/time.js";
+
+import { db } from "@meetploy/db";
+import { resolveWorkerCpuLimitMs } from "@meetploy/shared";
+
+import type { ServerTypes } from "@/vars.js";
+
+export const projectErrorsRoutes = new OpenAPIHono<ServerTypes>();
+
+/** Deployments that served traffic this recently may have unaggregated logs. */
+const RECENT_TRAFFIC_MS = 2 * 60 * 60 * 1000;
+
+async function readFailureHours(projectId: string, since: Date) {
+	return await db.query.projectAnalyticsHourly.findMany({
+		columns: {
+			periodStart: true,
+			deploymentId: true,
+			totalRequests: true,
+			failedRequests: true,
+			failedCpuLimit: true,
+			failedMemoryLimit: true,
+			failedException: true,
+			failedTimeout: true,
+			failedApplication: true,
+			failedPlatform: true,
+		},
+		where: {
+			projectId,
+			periodStart: { gte: since },
+			processedAt: { isNotNull: true },
+		},
+		orderBy: { periodStart: "asc" },
+	});
+}
+
+function requireUser(user: { id: string } | null | undefined) {
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+	return user;
+}
+
+function requireThreshold(timeRange: string) {
+	const threshold = getTimeThreshold(timeRange);
+	if (!threshold) {
+		throw new HTTPException(400, { message: "Invalid time range" });
+	}
+	return threshold;
+}
+
+const getErrorsRoute = createRoute({
+	method: "get",
+	path: "/{id}/errors",
+	request: {
+		params: z.object({ id: z.string() }),
+		query: z.object({ timeRange: analyticsTimeRangeSchema }),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						summary: requestFailureSummarySchema,
+						timeseries: z.array(requestFailureTimeSeriesPointSchema),
+						plan: z.enum(["free", "pro", "enterprise"]),
+						// CPU time one request may use before it is stopped; null when
+						// unlimited.
+						cpuLimitMs: z.number().nullable(),
+					}),
+				},
+			},
+			description:
+				"Failed requests by cause, per hour and in total, for the time range",
+		},
+	},
+});
+
+projectErrorsRoutes.openapi(getErrorsRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { id } = c.req.valid("param");
+	const { timeRange } = c.req.valid("query");
+
+	const access = await verifyProjectAccess(user.id, id);
+	const threshold = requireThreshold(timeRange);
+
+	const hours = await readFailureHours(id, threshold);
+	const plan = access.organizationPlan ?? "free";
+
+	return c.json({
+		summary: summarizeFailureHours(hours),
+		timeseries: failureTimeSeries(generateHourlyBuckets(timeRange), hours),
+		plan,
+		cpuLimitMs: resolveWorkerCpuLimitMs(plan, process.env) ?? null,
+	});
+});
+
+const getRecentErrorsRoute = createRoute({
+	method: "get",
+	path: "/{id}/errors/recent",
+	request: {
+		params: z.object({ id: z.string() }),
+		query: z.object({
+			timeRange: analyticsTimeRangeSchema,
+			limit: z.coerce.number().int().min(1).max(100).default(50),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({ failures: z.array(recentFailureSchema) }),
+				},
+			},
+			description: "The most recent failed requests, newest first",
+		},
+	},
+});
+
+projectErrorsRoutes.openapi(getRecentErrorsRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { id } = c.req.valid("param");
+	const { timeRange, limit } = c.req.valid("query");
+
+	const access = await verifyProjectAccess(user.id, id);
+	const threshold = requireThreshold(timeRange);
+
+	const hours = await readFailureHours(id, threshold);
+	const recentSince = Date.now() - RECENT_TRAFFIC_MS;
+	const recentDeploymentIds = new Set(
+		hours
+			.filter((hour) => hour.periodStart.getTime() >= recentSince)
+			.map((hour) => hour.deploymentId),
+	);
+	if (access.latestDeploymentId) {
+		recentDeploymentIds.add(access.latestDeploymentId);
+	}
+
+	const failures = await readRecentFailures({
+		hours,
+		recentDeploymentIds: [...recentDeploymentIds],
+		since: threshold,
+		limit,
+	});
+
+	return c.json({ failures });
+});
+
+export default projectErrorsRoutes;

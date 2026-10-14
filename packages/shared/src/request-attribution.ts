@@ -26,6 +26,7 @@ const ATTRIBUTION_VALUES = {
 		"input_rejected",
 		"application_response",
 		"worker_invocation_failed",
+		"cpu_limit_exceeded",
 		"platform_request_failed",
 		"unknown",
 	],

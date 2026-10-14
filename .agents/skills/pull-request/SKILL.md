@@ -32,6 +32,7 @@ EOF
 ```
 
 - Title uses conventional-commit format and is **max 50 characters**. A bot (`.github/workflows/pr.yml`) validates and can rewrite it, but get it right yourself.
+- Never write a bracketed skip marker (`[skip ci]`, `[ci skip]`, `[skip deploy]`, …) anywhere in the title or body, not even in backticks. The squash merge copies the PR body into the commit message on `main`, and GitHub Actions then skips every push workflow, so the merge never builds or deploys. Describe the marker in words instead ("the skip-ci marker").
 - Always **ready-for-review**, never a draft, unless the user explicitly asks for a draft.
 - Always write both a title **and** a description. If later commits change the scope, update both before handing the PR off — a stale description is worse than none.
 - A good description states the problem first, then the approach, then anything a reviewer would otherwise have to reverse-engineer (non-obvious constraints, deliberate omissions, verification performed).
@@ -84,42 +85,46 @@ Screenshots must never contain real user data, tokens, API keys, or third-party 
 
 ### Embedding a screenshot in the PR body
 
+**`meetploy/ploy` is a private repository.** Every image URL in a PR body is fetched by the reviewer's browser, so it has to be one GitHub serves to a logged-in member — and the asset it points at has to stay reachable.
+
 GitHub's drag-and-drop uploader (`user-images.githubusercontent.com`) is browser-session-only and unreachable with an API token, so it cannot be used here. Do **not** commit the image into the PR branch either — that adds a binary to the diff.
 
-Instead push the image as a throwaway orphan commit, reference it **by commit SHA**, then delete the branch:
+Instead push the image as an orphan commit on an `assets/pr-<n>` branch and reference it **by commit SHA**:
 
 ```bash
 BLOB=$(git hash-object -w shot.png)
 TREE=$(printf '100644 blob %s\tshot.png\n' "$BLOB" | git mktree)
-COMMIT=$(git commit-tree "$TREE" -m "chore: screenshot asset for PR #<n>")
+COMMIT=$(git commit-tree "$TREE" -m "chore: screenshot asset for PR #<n> [skip deploy]")
 
 # Use the literal SHA here — "$COMMIT:refs/heads/..." mangles the refspec in zsh.
 git -c credential.helper='!gh auth git-credential' \
   push origin <COMMIT>:refs/heads/assets/pr-<n>
 ```
 
-Then put this in the PR body and delete the branch:
+Then put this in the PR body — note the `github.com/<repo>/raw/` form:
 
 ```markdown
-<img width="1440" alt="<what it shows>" src="https://raw.githubusercontent.com/meetploy/ploy/<COMMIT>/shot.png" />
-```
-
-```bash
-git -c credential.helper='!gh auth git-credential' push origin --delete assets/pr-<n>
+<img width="1440" alt="<what it shows>" src="https://github.com/meetploy/ploy/raw/<COMMIT>/shot.png" />
 ```
 
 Why it is shaped this way:
 
 - The plumbing (`hash-object` / `mktree` / `commit-tree`) builds the commit without ever touching the working tree or switching branches, so it is safe to run mid-task on a dirty tree.
-- **Pin the URL to the commit SHA, never the branch name.** After the branch is deleted the blob stays retrievable by SHA; a branch-name URL only _appears_ to keep working because `raw.githubusercontent.com` is CDN-cached, and it 404s once that expires.
-- Verify retention with the Git object API, which is not CDN-fronted — a `200` from `raw.githubusercontent.com` alone proves nothing:
+- **Use `github.com/meetploy/ploy/raw/<COMMIT>/…`, never `raw.githubusercontent.com/…`.** Because the repo is private, `raw.githubusercontent.com` only serves files with a short-lived `?token=` and returns `404` to a plain `<img>` request — the image renders broken for every reviewer. The `github.com/…/raw/…` URL is authorized with the viewer's GitHub session and redirects to a freshly tokenized raw URL.
+- **Keep the `assets/pr-<n>` branch until the PR is merged or closed.** In a private repo an orphan commit that no ref points at is not served, so deleting the branch right after pushing breaks every image in the PR immediately.
+- **Pin the URL to the commit SHA, never the branch name**, so a later push to the assets branch can't change what an already-reviewed PR shows.
+- Verify with the API — an anonymous `curl` of the image URL always `404`s on a private repo and proves nothing:
 
   ```bash
-  gh api repos/meetploy/ploy/git/blobs/<BLOB>   # .size on success
+  gh api "repos/meetploy/ploy/contents/shot.png?ref=<COMMIT>" --jq .size   # size on success
   ```
 
-- Caveat: the commit is unreachable once the branch is gone, so GitHub _may_ eventually garbage-collect it. Fine for a PR that merges within days; if the image must live indefinitely, keep the `assets/*` branch instead of deleting it.
-- Clean up after yourself — a stray `assets/*` branch left on the remote is litter.
+- Keep `[skip deploy]` in the commit message. Ploy deploys every pushed branch, and an `assets/*` commit holds only images, so without the marker it shows up as a failed deployment.
+- Clean up after yourself: once the PR has merged (or been closed), delete the assets branch — a stray `assets/*` branch left on the remote is litter.
+
+  ```bash
+  git -c credential.helper='!gh auth git-credential' push origin --delete assets/pr-<n>
+  ```
 
 To capture the screenshot, drive the local dashboard with Playwright MCP (it can only write under the repo's `.playwright-mcp/`, which is gitignored) — see the `knowledge-base` skill for the viewport/dev-chrome recipe.
 
