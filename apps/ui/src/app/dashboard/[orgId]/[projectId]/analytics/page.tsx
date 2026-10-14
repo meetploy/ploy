@@ -180,6 +180,7 @@ export default function AnalyticsPage({
 							? formatBytes(Number(summary.totalBandwidth))
 							: "0 B"
 					}
+					description={`${formatBytes(Number(summary?.totalRequestBytes ?? 0))} in · ${formatBytes(Number(summary?.totalResponseBytes ?? 0))} out`}
 					icon={HardDrive}
 					iconColor="text-purple-500"
 					isLoading={summaryLoading}
