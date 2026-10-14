@@ -624,3 +624,62 @@ describe("joining user worker usage onto the request log", () => {
 		]);
 	});
 });
+
+describe("internal invocations dialed on a pod IP", () => {
+	it("logs a cron trigger whose raw URL is the handler pod's IP", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const event: TraceEvent = {
+			scriptName: null,
+			cpuTime: 12,
+			wallTime: 40,
+			outcome: "ok",
+			logs: [],
+			event: {
+				request: {
+					url: "http://10.64.1.212:8081/_ploy/cron/trigger",
+					method: "POST",
+					headers: {
+						"X-Ploy-Host": "granite.meetploy.app",
+						"X-Ploy-Trusted-Internal": "1",
+					},
+				},
+				response: { status: 200 },
+			},
+		};
+
+		await tailHandler.tail([event], { internal: { fetch } });
+
+		const calls = fetch.mock.calls.filter(
+			(call) => call[0] === "http://internal/requests/ingest",
+		);
+		expect(calls).toHaveLength(1);
+		expect(
+			JSON.parse(String((calls[0]?.[1] as RequestInit).body)),
+		).toMatchObject({
+			url: "https://granite.meetploy.app/_ploy/cron/trigger",
+			cpuTime: 12,
+		});
+	});
+
+	it("still skips a direct request to the pod IP without X-Ploy-Host", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				{
+					scriptName: null,
+					logs: [],
+					event: {
+						request: {
+							url: "http://10.64.1.212:8080/",
+							method: "GET",
+							headers: { Host: "10.64.1.212:8080" },
+						},
+						response: { status: 200 },
+					},
+				},
+			],
+			{ internal: { fetch } },
+		);
+		expect(fetch).not.toHaveBeenCalled();
+	});
+});
