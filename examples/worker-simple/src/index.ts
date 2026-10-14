@@ -16,6 +16,18 @@ export default {
 			});
 		}
 
+		if (url.pathname === "/burn-cpu") {
+			// Bounded busy work that outlasts any sub-second CPU limit. Date.now()
+			// does not advance inside synchronous code, so count iterations instead.
+			let state = 0x9e3779b9;
+			for (let i = 0; i < 400_000_000; i++) {
+				state ^= state << 13;
+				state ^= state >>> 17;
+				state ^= state << 5;
+			}
+			return Response.json({ state, burned: true });
+		}
+
 		if (url.pathname === "/wait-until") {
 			const callbackUrl = url.searchParams.get("url");
 			if (!callbackUrl) {

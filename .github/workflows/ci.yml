@@ -30,7 +30,8 @@ jobs:
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
-      cmd: pnpm build && pnpm run setup && bash .github/start.sh
+      # The handler boots on Ploy's workerd build, the binary the images ship.
+      cmd: sudo sh infra/install-workerd.sh /usr/local/bin/workerd && export WORKERD_BIN=/usr/local/bin/workerd && pnpm build && pnpm run setup && bash .github/start.sh
 
   test:
     uses: ./.github/workflows/run.yml

@@ -7,17 +7,17 @@ import { promisify } from "util";
 import { expect } from "vitest";
 
 import {
-	loadDotEnvSync,
-	readAndValidatePloyConfig,
-	resolveAgentSDKBindings,
-} from "../../packages/tools/src/ploy-config.js";
-import {
 	db,
 	EnvironmentVariableKind,
 	eq,
 	OrganizationPlan,
 	tables,
 } from "../../packages/db/src/index.js";
+import {
+	loadDotEnvSync,
+	readAndValidatePloyConfig,
+	resolveAgentSDKBindings,
+} from "../../packages/tools/src/ploy-config.js";
 
 const execAsync = promisify(exec);
 
@@ -171,6 +171,8 @@ export interface E2ETestContext {
 	testConfig: TestDatabaseConfig;
 	/** Extra environment for the handler process (e.g. PUBLIC_PROTOCOL=https). */
 	handlerEnv?: Record<string, string>;
+	/** Extra environment for the internal process (e.g. WORKER_CPU_LIMIT_MS_PRO). */
+	internalEnv?: Record<string, string>;
 }
 
 export function waitForService(url: string, timeout = 30000): Promise<boolean> {
@@ -866,6 +868,7 @@ export function createE2EContext(options: {
 	testSuiteName: string;
 	projectDirname: string;
 	handlerEnv?: Record<string, string>;
+	internalEnv?: Record<string, string>;
 }): E2ETestContext {
 	const projectDir = options.projectDirname;
 	const distDir = join(projectDir, "dist");
@@ -898,6 +901,7 @@ export function createE2EContext(options: {
 		queueProcess: null,
 		testConfig,
 		handlerEnv: options.handlerEnv,
+		internalEnv: options.internalEnv,
 	};
 }
 
@@ -993,7 +997,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 
 	if (ployConfig?.fs) {
 		ctx.testConfig.fileStorageBindings = Object.entries(ployConfig.fs).map(
-			([bindingName, fsName]) => ({ bindingName, fsName: fsName as string }),
+			([bindingName, fsName]) => ({ bindingName, fsName: fsName }),
 		);
 		console.log(
 			`Found file storage bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.fileStorageBindings)}`,
@@ -1004,7 +1008,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		ctx.testConfig.timerBindings = Object.entries(ployConfig.timer).map(
 			([bindingName, timerName]) => ({
 				bindingName,
-				timerName: timerName as string,
+				timerName: timerName,
 			}),
 		);
 		console.log(
@@ -1052,7 +1056,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	ctx.internalProcess = startService({
 		filter: "internal",
 		cwd: ctx.repoRoot,
-		env: { NODE_ENV: "test" },
+		env: { NODE_ENV: "test", ...ctx.internalEnv },
 		logPrefix: "[internal]",
 	});
 
