@@ -70,17 +70,3 @@ export function generateHourlyBuckets(
 
 	return buckets;
 }
-
-/**
- * Fill a time series with zeros for missing buckets.
- * Takes existing data points and fills gaps with zero values.
- */
-export function fillTimeSeriesWithZeros(
-	buckets: string[],
-	data: Map<string, { timestamp: string; value: number }>,
-): { timestamp: string; value: number }[] {
-	return buckets.map((timestamp) => {
-		const existing = data.get(timestamp);
-		return existing ?? { timestamp, value: 0 };
-	});
-}

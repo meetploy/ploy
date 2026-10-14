@@ -35,6 +35,7 @@ interface LogInput {
 	statusCode?: number;
 	path?: string;
 	wallTime?: number;
+	cpuTime?: number;
 	isBrowser?: boolean;
 	responseContentType?: string;
 }
@@ -51,6 +52,7 @@ async function insertRequestLog(input: LogInput): Promise<void> {
 		timestamp: input.timestamp,
 		processedAt: input.processedAt,
 		wallTime: input.wallTime ?? 10,
+		cpuTime: input.cpuTime ?? 2,
 		visitorHash: input.visitorHash,
 		isBrowser: input.isBrowser ?? true,
 		responseContentType: input.responseContentType ?? "text/html",
@@ -136,6 +138,7 @@ describe("analytics aggregator", () => {
 			processedAt: ingestAt(0),
 			visitorHash: "visitor-a",
 			wallTime: 30,
+			cpuTime: 4,
 		});
 		await insertRequestLog({
 			id: "agg-2",
@@ -144,6 +147,7 @@ describe("analytics aggregator", () => {
 			visitorHash: "visitor-b",
 			statusCode: 500,
 			wallTime: 10,
+			cpuTime: 1,
 		});
 
 		await processAnalyticsAggregationJob();
@@ -156,8 +160,38 @@ describe("analytics aggregator", () => {
 		expect(bucket?.errors).toBe(1);
 		expect(bucket?.sumWallTime).toBe(40);
 		expect(bucket?.maxWallTime).toBe(30);
+		expect(bucket?.timedRequests).toBe(2);
+		expect(bucket?.sumCpuTime).toBe(5);
+		expect(bucket?.maxCpuTime).toBe(4);
 		// One 2xx text/html browser request.
 		expect(bucket?.pageviews).toBe(1);
+	});
+
+	test("leaves requests without timings out of the timed count", async () => {
+		await setCursor(ingestAt(-1));
+
+		await insertRequestLog({
+			id: "agg-untimed",
+			timestamp: HOUR,
+			processedAt: ingestAt(0),
+			wallTime: 0,
+			cpuTime: 0,
+		});
+		await insertRequestLog({
+			id: "agg-timed",
+			timestamp: HOUR,
+			processedAt: ingestAt(1),
+			wallTime: 20,
+			cpuTime: 0,
+		});
+
+		await processAnalyticsAggregationJob();
+
+		const bucket = await getBucket(HOUR);
+		expect(bucket?.totalRequests).toBe(2);
+		expect(bucket?.timedRequests).toBe(1);
+		expect(bucket?.sumWallTime).toBe(20);
+		expect(bucket?.sumCpuTime).toBe(0);
 	});
 
 	test("does not double count when the same rows are seen again", async () => {
