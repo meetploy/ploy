@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import publicIngress, { staticCacheControl } from "./public-ingress.js";
+import publicIngress from "./public-ingress.js";
 
 describe("public ingress", () => {
 	it("strips reserved platform headers before core", async () => {
@@ -46,112 +46,26 @@ describe("public ingress", () => {
 	});
 });
 
-describe("public ingress behind the Google load balancer", () => {
-	it("rewrites client address and request id from edge headers", async () => {
-		const forgedRequestId = crypto.randomUUID();
+describe("public ingress without a trusted client IP header", () => {
+	it("passes the proxy's client address headers through", async () => {
 		const core = {
 			fetch: vi.fn(async (request: Request) => {
-				expect(request.headers.get("X-Ploy-Edge")).toBeNull();
-				expect(request.headers.get("X-Request-Id")).not.toBe(forgedRequestId);
-				expect(request.headers.get("X-Request-Id")).toBeTruthy();
-				expect(request.headers.get("X-Real-IP")).toBe("203.0.113.7");
-				expect(request.headers.get("X-Forwarded-For")).toBe("203.0.113.7");
-				return new Response("ok", {
-					headers: {
-						"X-Ploy-Response-Source": "application",
-						"X-Ploy-Attempt-Id": "attempt",
-						"Cache-Control": "no-store",
-					},
-				});
-			}),
-		};
-		const request = new Request("https://example.com/_next/static/app.js", {
-			headers: {
-				"X-Ploy-Edge": "gclb",
-				"X-Request-Id": forgedRequestId,
-				"X-Ploy-Client-IP": "203.0.113.7",
-				"X-Real-IP": "198.51.100.1",
-				"X-Forwarded-For": "198.51.100.1, 203.0.113.7, 35.191.0.1",
-			},
-		});
-
-		const response = await publicIngress.fetch(request, {
-			core,
-			PLOY_EDGE_GATEWAY_ENABLED: "true",
-			PLOY_CLIENT_IP_HEADER: "X-Ploy-Client-IP",
-		});
-
-		expect(response.headers.get("X-Ploy-Response-Source")).toBeNull();
-		expect(response.headers.get("X-Ploy-Attempt-Id")).toBeNull();
-		expect(response.headers.get("Cache-Control")).toBe(
-			"public, max-age=3600, s-maxage=14400, immutable",
-		);
-	});
-
-	it("leaves Caddy requests and responses untouched", async () => {
-		const requestId = crypto.randomUUID();
-		const core = {
-			fetch: vi.fn(async (request: Request) => {
-				expect(request.headers.get("X-Request-Id")).toBe(requestId);
-				expect(request.headers.get("X-Forwarded-For")).toBe("203.0.113.7");
-				return new Response("ok", {
-					headers: { "X-Ploy-Response-Source": "application" },
-				});
-			}),
-		};
-		const request = new Request("https://example.com/app.js", {
-			headers: {
-				"X-Request-Id": requestId,
-				"X-Forwarded-For": "203.0.113.7",
-			},
-		});
-
-		const response = await publicIngress.fetch(request, {
-			core,
-			PLOY_EDGE_GATEWAY_ENABLED: "true",
-		});
-
-		expect(response.headers.get("X-Ploy-Response-Source")).toBe("application");
-		expect(response.headers.get("Cache-Control")).toBeNull();
-	});
-});
-
-describe("public ingress without the Gateway edge enabled", () => {
-	it("ignores a client-supplied Gateway marker", async () => {
-		const requestId = crypto.randomUUID();
-		const core = {
-			fetch: vi.fn(async (request: Request) => {
-				expect(request.headers.get("X-Ploy-Edge")).toBeNull();
-				expect(request.headers.get("X-Request-Id")).toBe(requestId);
+				expect(request.headers.get("X-Ploy-Client-IP")).toBeNull();
 				expect(request.headers.get("X-Forwarded-For")).toBe(
 					"198.51.100.1, 203.0.113.7",
 				);
-				return new Response("ok", {
-					headers: { "X-Ploy-Response-Source": "application" },
-				});
+				return new Response("ok");
 			}),
 		};
-		const request = new Request("https://example.com/app.js", {
+		const request = new Request("https://example.com/", {
 			headers: {
-				"X-Ploy-Edge": "gclb",
-				"X-Request-Id": requestId,
+				"X-Ploy-Client-IP": "192.0.2.1",
 				"X-Forwarded-For": "198.51.100.1, 203.0.113.7",
 			},
 		});
 
-		const response = await publicIngress.fetch(request, { core });
-
-		expect(response.headers.get("X-Ploy-Response-Source")).toBe("application");
-	});
-});
-
-describe("staticCacheControl", () => {
-	it("matches the Caddy static rules", () => {
-		expect(staticCacheControl("/_next/static/chunk.js")).toContain("immutable");
-		expect(staticCacheControl("/logo.PNG")).toBe(
-			"public, max-age=3600, s-maxage=14400",
-		);
-		expect(staticCacheControl("/api/data")).toBeNull();
+		await publicIngress.fetch(request, { core });
+		expect(core.fetch).toHaveBeenCalledTimes(1);
 	});
 });
 

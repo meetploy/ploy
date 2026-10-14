@@ -7,16 +7,6 @@
  * the apex and of platform deployment subdomains.
  */
 
-/**
- * Request header the edge sets to identify itself to the handler. The Gateway
- * route always overwrites it with {@link GATEWAY_EDGE}; Caddy strips it, so a
- * missing header means the request came through Caddy.
- */
-export const EDGE_HEADER = "X-Ploy-Edge";
-
-/** {@link EDGE_HEADER} value for requests from the Google load balancer. */
-export const GATEWAY_EDGE = "gclb";
-
 export interface EdgeEnv {
 	CUSTOM_DOMAIN?: string;
 	PLOY_EDGE_CNAME_TARGET?: string;
