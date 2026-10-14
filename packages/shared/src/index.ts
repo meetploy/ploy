@@ -17,6 +17,7 @@ export * from "./module-pack.js";
 export * from "./org-role.js";
 export * from "./plan.js";
 export * from "./queue-runtime.js";
+export * from "./s3-config.js";
 export * from "./sandbox-runtime.js";
 export * from "./sandbox-token.js";
 export * from "./sandbox-types.js";
