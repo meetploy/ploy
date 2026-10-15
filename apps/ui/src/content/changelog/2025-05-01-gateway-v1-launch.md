@@ -7,8 +7,8 @@ summary: "The complete serverless deployment platform is here! Self-hostable Ver
 image:
   src: "/opengraph.png"
   alt: "Ploy v1.0 launch with serverless deployment platform"
-  width: 1768
-  height: 677
+  width: 2400
+  height: 1260
 ---
 
 🎉 **Welcome to Ploy v1.0!**
@@ -22,7 +22,7 @@ Today we're launching Ploy v1.0, a complete serverless deployment platform that 
 - **Serverless by Default** - Automatic scaling with scale to zero capabilities
 - **Instant Rollbacks** - One-click rollback to any previous deployment
 - **Edge Network** - Global deployment with low latency
-- **Self-Hosted** - MIT-licensed, deploy on your infrastructure for free
+- **Self-Hosted** - Open source and free to self-host on your own infrastructure
 
 ## Pricing
 
