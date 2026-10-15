@@ -111,7 +111,8 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 		{
 			title: "Compare",
 			href: "/compare",
-			description: "Ploy vs Vercel, Netlify, and Lovable, feature by feature.",
+			description:
+				"Ploy vs Vercel, Netlify, Render, Railway, Fly.io, Cloudflare, and more.",
 		},
 		{
 			title: "Changelog",

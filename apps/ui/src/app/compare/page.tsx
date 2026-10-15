@@ -14,7 +14,7 @@ import type { Metadata } from "next";
 
 const title = "Compare Ploy — the open serverless cloud vs the alternatives";
 const description =
-	"Side-by-side comparisons of Ploy against Vercel, Netlify, and Lovable: what is included, what is an add-on, and what you can run on your own infrastructure.";
+	"Side-by-side comparisons of Ploy against Vercel, Netlify, Lovable, Render, Railway, Fly.io, and Cloudflare: what is included, what is an add-on, and what you can run on your own infrastructure.";
 
 export const metadata: Metadata = {
 	title: `${title} | ${SITE_NAME}`,

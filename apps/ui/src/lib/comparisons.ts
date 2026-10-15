@@ -687,6 +687,796 @@ export const comparisons: Comparison[] = [
 			},
 		],
 	},
+	{
+		slug: "render",
+		competitor: "Render",
+		competitorUrl: "https://render.com",
+		competitorDescription:
+			"Proprietary hosted cloud for web services, background workers, cron jobs, and managed Postgres and Key Value.",
+		competitorLabel: "Proprietary & hosted",
+		competitorPrice: "From $0",
+		competitorPriceNote: "Workspace plan plus compute",
+		summary:
+			"Render runs services on instances you size and pay for while they run. Ploy runs workers that scale to zero, with queues, workflows, and auth built in, and you can self-host it.",
+		heading: "Ploy vs Render",
+		description:
+			"Render is a hosted cloud for long-running web services, background workers, and managed Postgres, billed per instance. Ploy is an open-source serverless cloud: workers that scale to zero, with SQLite databases, queues, cron, durable workflows, sandboxes, auth, and model access built in, on our cloud or your own infrastructure.",
+		badges: [
+			"Open source",
+			"Self-hostable",
+			"Scales to zero",
+			"Batteries included",
+		],
+		metaTitle: "Ploy vs Render — open serverless cloud vs managed services",
+		metaDescription:
+			"Compare Ploy and Render: Render runs instance-based services and managed Postgres; Ploy is an open-source serverless cloud with workers, SQLite databases, queues, cron, workflows, and auth included, self-hostable.",
+		angle: {
+			title: "Instances you size, or workers that scale",
+			paragraphs: [
+				"On Render you pick an instance type for each web service, worker, and database, and pay for it while it runs. That model fits long-running servers in any language: a Django app, a Go API, a Rails monolith with Sidekiq, packaged natively or as a Docker image.",
+				"Ploy runs JavaScript and TypeScript workers and full-stack frameworks that scale with traffic and down to zero when idle. Instead of provisioning a separate service for each piece of backend, you declare a database, a queue, cron triggers, or a workflow in ploy.yaml and they arrive on env in your worker. If your stack is TypeScript, there is less to size and less to run; if it is a Python or Ruby server, Render is the more natural fit.",
+			],
+		},
+		categories: [
+			{
+				category: "Deployment & infrastructure",
+				rows: [
+					{
+						title: "Self-hosting option",
+						description: "Deploy on your own infrastructure",
+						ploy: "Run the full platform yourself",
+						competitor: false,
+					},
+					{
+						title: "Open source",
+						description: "Full access to source code",
+						ploy: "AGPLv3",
+						competitor: false,
+					},
+					{
+						title: "Compute model",
+						description: "How your code is run and billed",
+						ploy: "Isolate-based workers, scale to zero",
+						competitor: "Instances you size, billed while running",
+					},
+					{
+						title: "Languages",
+						description: "What you can deploy",
+						ploy: "JavaScript and TypeScript",
+						competitor: "Native runtimes and Docker images",
+					},
+					{
+						title: "Preview deployments",
+						description: "A URL for every branch",
+						ploy: true,
+						competitor: "Full-stack previews on Pro",
+					},
+					{
+						title: "Git sources",
+						description: "Where your code can live",
+						ploy: "GitHub, or Ploy Git with no GitHub account",
+						competitor: "GitHub, GitLab, Bitbucket",
+					},
+				],
+			},
+			{
+				category: "Pricing",
+				rows: [
+					{
+						title: "Free self-hosting",
+						description: "Host unlimited projects for free",
+						ploy: "Forever free",
+						competitor: false,
+					},
+					{
+						title: "Free managed tier",
+						description: "What the free plan includes",
+						ploy: "3 repositories, unlimited previews",
+						competitor: "Free instances that spin down when idle",
+					},
+					{
+						title: "Paid plan",
+						description: "First paid tier",
+						ploy: "Pro at $10/month per organization",
+						competitor: "Pro at $25/month, plus compute",
+					},
+					{
+						title: "Build minutes",
+						description: "Free tier build time",
+						ploy: "Unlimited when self-hosted",
+						competitor: "500 min/month (Hobby)",
+					},
+					{
+						title: "Bandwidth",
+						description: "Free tier data transfer",
+						ploy: "Unlimited when self-hosted",
+						competitor: "5 GB/month (Hobby)",
+					},
+				],
+			},
+			{
+				category: "Developer experience",
+				rows: [
+					{
+						title: "Frameworks",
+						description: "First-class framework support",
+						ploy: "Next.js, Vite, TanStack Start, static sites, workers",
+						competitor: "Web services and static sites",
+					},
+					{
+						title: "Custom domains",
+						description: "Use your own domain names",
+						ploy: "Pro plan",
+						competitor: true,
+					},
+					{
+						title: "Environment variables",
+						description: "Manage secrets and configuration",
+						ploy: true,
+						competitor: true,
+					},
+					{
+						title: "Background work",
+						description: "Jobs that outlive a request",
+						ploy: "Queues and durable workflows",
+						competitor: "Background Workers, Render Workflows",
+					},
+					{
+						title: "Monorepos",
+						description: "Several projects from one repository",
+						ploy: "Every ploy.yaml is a project",
+						competitor: true,
+					},
+					{
+						title: "Config as code",
+						description: "Declare the project in the repository",
+						ploy: "ploy.yaml",
+						competitor: "render.yaml Blueprints",
+					},
+				],
+			},
+			platformServices({
+				databases: "Render Postgres",
+				queues: "Key Value plus a background worker",
+				cron: "Cron Jobs",
+				workflows: "Render Workflows",
+				storage: "Key Value, persistent disks",
+				sandboxes: "Sandboxes (early access)",
+				ai: "Bring your own provider",
+				auth: "Bring your own",
+			}),
+		],
+		reasons: [
+			{
+				title: "Nothing to size",
+				body: "Workers scale with traffic and down to zero, so there is no instance type to pick for each service.",
+			},
+			{
+				title: "The backend is declared, not provisioned",
+				body: "Databases, queues, cron, workflows, storage, and auth come from ploy.yaml instead of a separate service each.",
+			},
+			{
+				title: "Open source and self-hostable",
+				body: "Run the platform on your own infrastructure under AGPLv3 with no licence fee.",
+			},
+			{
+				title: "Built for agents",
+				body: "Sandboxes, durable workflows, and an OpenAI-compatible AI gateway are part of the platform.",
+			},
+		],
+		fit: {
+			ploy: [
+				"Your app is TypeScript and you would rather not pay for instances that sit idle.",
+				"You want queues, workflows, cron, and auth without running a worker process and a Redis for each.",
+				"You need to self-host, or want the option to later without changing your code.",
+				"You are building agents and want sandboxes and model access next to the app.",
+			],
+			competitor: [
+				"Your backend is a long-running server in Python, Ruby, Go, Elixir, or a custom Docker image.",
+				"You need managed Postgres with point-in-time recovery or a Redis-compatible store.",
+				"You deploy from GitLab or Bitbucket, or rely on persistent disks and private services.",
+			],
+		},
+		faq: [
+			{
+				question: "Can I move a Render app to Ploy?",
+				answer:
+					"If it is a Node.js or TypeScript app, usually yes: connect the repository and add a ploy.yaml with the build command. Background workers become queue consumers or durable workflows, and Render Cron Jobs become cron triggers in ploy.yaml. Servers in other languages, or anything that depends on a persistent disk, are a better fit for Render.",
+			},
+			{
+				question: "Does Ploy have a free tier that spins down like Render's?",
+				answer:
+					"Ploy workers scale to zero, so an idle project is not holding an instance. The free managed plan covers up to 3 repositories with unlimited preview deployments, and self-hosting is free with no usage limits.",
+			},
+			{
+				question: "Does Ploy offer Postgres?",
+				answer:
+					"Ploy databases are SQLite, one per project, with migrations from your repository applied automatically. If your app needs Postgres-specific features, you can keep a managed Postgres and connect to it from a Ploy worker.",
+			},
+		],
+	},
+	{
+		slug: "railway",
+		competitor: "Railway",
+		competitorUrl: "https://railway.com",
+		competitorDescription:
+			"Proprietary hosted platform for deploying containers, databases, and services with usage-based billing.",
+		competitorLabel: "Proprietary & hosted",
+		competitorPrice: "From $0",
+		competitorPriceNote: "Trial credit, then usage-based",
+		summary:
+			"Railway runs any container and bills for the CPU and memory it uses. Ploy runs workers that scale to zero, with queues, workflows, and auth built in, open source and self-hostable.",
+		heading: "Ploy vs Railway",
+		description:
+			"Railway deploys services and databases from a project canvas and bills by the second for the resources they use. Ploy is an open-source serverless cloud: workers that scale to zero, with SQLite databases, queues, cron, durable workflows, sandboxes, auth, and model access built in, and you can run all of it on your own infrastructure.",
+		badges: ["Open source", "Self-hostable", "Scales to zero", "No lock-in"],
+		metaTitle:
+			"Ploy vs Railway — open serverless cloud vs usage-based containers",
+		metaDescription:
+			"Compare Ploy and Railway: Railway runs containers and databases with usage-based billing; Ploy is an open-source serverless cloud with workers, SQLite databases, queues, cron, workflows, and auth included, self-hostable.",
+		angle: {
+			title: "Containers you compose, or a backend you declare",
+			paragraphs: [
+				"Railway is a fast way to run almost anything: point it at a repository or a Docker image, add Postgres, Redis, or another database from a template, and wire the services together on a canvas. Services keep running, and you pay for the CPU, memory, and egress they use.",
+				"Ploy takes a narrower, more opinionated route. Your code runs as JavaScript or TypeScript workers that scale with traffic and down to zero, and the backend pieces — a database, queues, cron, durable workflows, auth — are declared in ploy.yaml rather than deployed as separate services. You get fewer moving parts to operate, and the whole platform is open source if you want to run it yourself.",
+			],
+		},
+		categories: [
+			{
+				category: "Deployment & infrastructure",
+				rows: [
+					{
+						title: "Self-hosting option",
+						description: "Deploy on your own infrastructure",
+						ploy: "Run the full platform yourself",
+						competitor: "Bring your own cloud (Enterprise)",
+					},
+					{
+						title: "Open source",
+						description: "Full access to source code",
+						ploy: "AGPLv3",
+						competitor: false,
+					},
+					{
+						title: "Compute model",
+						description: "How your code is run and billed",
+						ploy: "Isolate-based workers, scale to zero",
+						competitor: "Containers billed per second of use",
+					},
+					{
+						title: "Idle services",
+						description: "What happens with no traffic",
+						ploy: "Scale to zero by default",
+						competitor: "Opt-in Serverless sleeping",
+					},
+					{
+						title: "Preview deployments",
+						description: "A URL for every branch",
+						ploy: true,
+						competitor: "Preview environments",
+					},
+					{
+						title: "Git sources",
+						description: "Where your code can live",
+						ploy: "GitHub, or Ploy Git with no GitHub account",
+						competitor: "GitHub, CLI, or a Docker image",
+					},
+				],
+			},
+			{
+				category: "Pricing",
+				rows: [
+					{
+						title: "Free self-hosting",
+						description: "Host unlimited projects for free",
+						ploy: "Forever free",
+						competitor: false,
+					},
+					{
+						title: "Free managed tier",
+						description: "What the free plan includes",
+						ploy: "3 repositories, unlimited previews",
+						competitor: "30-day trial credit, then a limited free plan",
+					},
+					{
+						title: "Paid plan",
+						description: "First paid tier",
+						ploy: "Pro at $10/month per organization",
+						competitor: "Hobby at $5/month minimum usage",
+					},
+					{
+						title: "Bandwidth",
+						description: "Data transfer",
+						ploy: "Unlimited when self-hosted",
+						competitor: "Egress billed per GB",
+					},
+				],
+			},
+			{
+				category: "Developer experience",
+				rows: [
+					{
+						title: "Frameworks",
+						description: "First-class framework support",
+						ploy: "Next.js, Vite, TanStack Start, static sites, workers",
+						competitor: "Most languages, or any Dockerfile",
+					},
+					{
+						title: "Custom domains",
+						description: "Use your own domain names",
+						ploy: "Pro plan",
+						competitor: "Hobby and Pro",
+					},
+					{
+						title: "Environment variables",
+						description: "Manage secrets and configuration",
+						ploy: true,
+						competitor: true,
+					},
+					{
+						title: "Monorepos",
+						description: "Several projects from one repository",
+						ploy: "Every ploy.yaml is a project",
+						competitor: true,
+					},
+					{
+						title: "Config as code",
+						description: "Declare the project in the repository",
+						ploy: "ploy.yaml",
+						competitor: "railway.toml or railway.json",
+					},
+				],
+			},
+			platformServices({
+				databases: "Any open-source database, from templates",
+				queues: "Bring your own",
+				cron: "Cron jobs",
+				workflows: "Bring your own",
+				storage: "Volumes and buckets",
+				sandboxes: "Railway Sandboxes",
+				ai: "Bring your own provider",
+				auth: "Bring your own",
+			}),
+		],
+		reasons: [
+			{
+				title: "Nothing idling",
+				body: "Workers scale to zero by default, so a quiet project is not holding a running container.",
+			},
+			{
+				title: "The backend is included",
+				body: "Queues, durable workflows, cron, storage, and auth are part of the platform, not services you deploy and maintain.",
+			},
+			{
+				title: "Open source and self-hostable",
+				body: "Run the whole platform on your own infrastructure under AGPLv3 with no licence fee.",
+			},
+			{
+				title: "Built for agents",
+				body: "Sandboxes, durable workflows, and an OpenAI-compatible AI gateway sit next to your app.",
+			},
+		],
+		fit: {
+			ploy: [
+				"Your app is TypeScript and you want queues, workflows, and auth without deploying a service for each.",
+				"You would rather not keep containers running between requests.",
+				"You need to self-host on infrastructure you control, not only bring a cloud account.",
+				"You want to deploy without a GitHub account, from a laptop, CI, or an agent.",
+			],
+			competitor: [
+				"You run services in many languages, or anything that ships as a Docker image.",
+				"You want Postgres, MySQL, Redis, or another open-source database next to your app in one click.",
+				"Your workload is long-running and always on, such as a game server, a bot, or a websocket backend.",
+			],
+		},
+		faq: [
+			{
+				question: "Can I move a Railway service to Ploy?",
+				answer:
+					"Node.js and TypeScript apps usually can: connect the repository and add a ploy.yaml with the build command. Railway cron jobs become cron triggers, and a worker service that drains a Redis queue becomes a Ploy queue consumer. Services in other languages, or that need a persistent volume, are a better fit for Railway.",
+			},
+			{
+				question: "How is pricing different?",
+				answer:
+					"Railway charges for the CPU, memory, volume storage, and egress your services use, with a monthly minimum on paid plans. Ploy's managed cloud has a free plan and a Pro plan at $10/month per organization, and self-hosting is free with no usage limits.",
+			},
+			{
+				question: "Does Ploy run databases like Railway?",
+				answer:
+					"Ploy gives every project its own SQLite database with migrations applied from git on deploy, plus key-value state, a cache, and file storage. It does not host arbitrary database servers; if you need Postgres or MySQL, you can keep a managed instance and connect to it from a worker.",
+			},
+		],
+	},
+	{
+		slug: "fly",
+		competitor: "Fly.io",
+		competitorUrl: "https://fly.io",
+		competitorDescription:
+			"Proprietary cloud that runs container images as fast-booting virtual machines in regions worldwide.",
+		competitorLabel: "Proprietary & hosted",
+		competitorPrice: "Usage-based",
+		competitorPriceNote: "Machines billed by the second",
+		summary:
+			"Fly.io gives you virtual machines you place in regions and assemble a stack on. Ploy gives you a serverless platform with the database, queues, workflows, and auth already there.",
+		heading: "Ploy vs Fly.io",
+		description:
+			"Fly.io runs your container images as Machines, fast-booting virtual machines you place in the regions you choose. Ploy is an open-source serverless cloud: workers that scale to zero, with SQLite databases, queues, cron, durable workflows, sandboxes, auth, and model access built in, on our cloud or your own infrastructure.",
+		badges: [
+			"Open source",
+			"Self-hostable",
+			"Batteries included",
+			"No servers to run",
+		],
+		metaTitle: "Ploy vs Fly.io — open serverless cloud vs virtual machines",
+		metaDescription:
+			"Compare Ploy and Fly.io: Fly.io runs container images as virtual machines you manage; Ploy is an open-source serverless cloud with workers, SQLite databases, queues, cron, workflows, and auth included, self-hostable.",
+		angle: {
+			title: "Machines you run, or a platform you deploy to",
+			paragraphs: [
+				"Fly.io is infrastructure with good ergonomics: you hand it a Docker image, it boots it as a Machine in the regions you pick, and you decide how many run, how big they are, and when they stop. Anything that runs in a container runs there, and you build the rest of the stack — queues, schedulers, object storage — out of more Machines or partner extensions.",
+				"Ploy sits a level higher. You push JavaScript or TypeScript code, and it runs as workers that scale with traffic, with a database, queues, cron, durable workflows, storage, and auth declared in ploy.yaml. There are no Machines to size, no health checks to tune, and the platform itself is open source, so you can run it on your own servers.",
+			],
+		},
+		categories: [
+			{
+				category: "Deployment & infrastructure",
+				rows: [
+					{
+						title: "Self-hosting option",
+						description: "Deploy on your own infrastructure",
+						ploy: "Run the full platform yourself",
+						competitor: false,
+					},
+					{
+						title: "Open source",
+						description: "Full access to the platform's source",
+						ploy: "AGPLv3",
+						competitor: false,
+					},
+					{
+						title: "Compute model",
+						description: "How your code is run and billed",
+						ploy: "Isolate-based workers, scale to zero",
+						competitor: "Virtual machines from container images",
+					},
+					{
+						title: "Idle apps",
+						description: "What happens with no traffic",
+						ploy: "Scale to zero by default",
+						competitor: "Machines can auto-stop and auto-start",
+					},
+					{
+						title: "Preview deployments",
+						description: "A URL for every branch",
+						ploy: true,
+						competitor: "Review apps via GitHub Actions",
+					},
+					{
+						title: "Deploy workflow",
+						description: "How code reaches production",
+						ploy: "Git push, CLI, or Ploy Git",
+						competitor: "flyctl from your machine or CI",
+					},
+				],
+			},
+			{
+				category: "Pricing",
+				rows: [
+					{
+						title: "Free self-hosting",
+						description: "Host unlimited projects for free",
+						ploy: "Forever free",
+						competitor: false,
+					},
+					{
+						title: "Managed plan",
+						description: "How the managed service is billed",
+						ploy: "Free plan, or Pro at $10/month per organization",
+						competitor: "Pay as you go, billed by the second",
+					},
+					{
+						title: "Managed database",
+						description: "A hosted SQL database",
+						ploy: "SQLite per project, included",
+						competitor: "Managed Postgres from $38/month",
+					},
+					{
+						title: "Bandwidth",
+						description: "Data transfer",
+						ploy: "Unlimited when self-hosted",
+						competitor: "Egress billed per GB by region",
+					},
+					{
+						title: "Support",
+						description: "Getting help",
+						ploy: "Community support, priority on Pro",
+						competitor: "Community, paid plans from $29/month",
+					},
+				],
+			},
+			{
+				category: "Developer experience",
+				rows: [
+					{
+						title: "Frameworks",
+						description: "First-class framework support",
+						ploy: "Next.js, Vite, TanStack Start, static sites, workers",
+						competitor: "Anything that runs in a container",
+					},
+					{
+						title: "Custom domains",
+						description: "Use your own domain names",
+						ploy: "Pro plan",
+						competitor: true,
+					},
+					{
+						title: "Environment variables",
+						description: "Manage secrets and configuration",
+						ploy: true,
+						competitor: true,
+					},
+					{
+						title: "Operations",
+						description: "What you manage yourself",
+						ploy: "Code and ploy.yaml",
+						competitor: "Machines, regions, scaling, and volumes",
+					},
+					{
+						title: "Config as code",
+						description: "Declare the project in the repository",
+						ploy: "ploy.yaml",
+						competitor: "fly.toml",
+					},
+				],
+			},
+			platformServices({
+				databases: "Managed Postgres",
+				queues: "Bring your own",
+				cron: "Cron Manager or scheduled Machines",
+				workflows: "Bring your own",
+				storage: "Volumes, partner object storage",
+				sandboxes: "Sprites",
+				ai: "Bring your own provider",
+				auth: "Bring your own",
+			}),
+		],
+		reasons: [
+			{
+				title: "No servers to run",
+				body: "There are no Machines to size, place, or restart; workers scale with traffic and down to zero.",
+			},
+			{
+				title: "The backend is included",
+				body: "Databases, queues, cron, workflows, storage, and auth are declared in ploy.yaml, not assembled from extra apps.",
+			},
+			{
+				title: "Open source and self-hostable",
+				body: "Run the whole platform on your own infrastructure under AGPLv3 with no licence fee.",
+			},
+			{
+				title: "Git-native previews",
+				body: "Every branch gets its own deployment URL without writing a CI workflow.",
+			},
+		],
+		fit: {
+			ploy: [
+				"Your app is TypeScript and you want to ship features, not operate virtual machines.",
+				"You want a database, queues, workflows, and auth without deploying a separate app for each.",
+				"You want preview URLs per branch out of the box, from GitHub or Ploy Git.",
+				"You need the platform itself to run on your own infrastructure.",
+			],
+			competitor: [
+				"You need to run arbitrary containers, in any language, close to users in specific regions.",
+				"You want low-level control over VM size, placement, volumes, and private networking.",
+				"Your workload is a long-running process such as a database, a game server, or a websocket hub.",
+			],
+		},
+		faq: [
+			{
+				question: "Is Ploy a replacement for Fly.io?",
+				answer:
+					"For JavaScript and TypeScript web apps and APIs, often yes: connect the repository, add a ploy.yaml, and the app runs as a worker with its database and background jobs attached. For arbitrary containers, other languages, or software that needs a full VM, Fly.io is the better tool.",
+			},
+			{
+				question:
+					"Does Ploy have something like Fly.io Sprites for running code?",
+				answer:
+					"Yes. Ploy Sandboxes give a worker an isolated, long-lived environment to run shell commands, read and write files, clone repositories, and stream output. Each sandbox keeps its state between requests, which suits build steps, code execution, and AI agents.",
+			},
+			{
+				question: "How do scheduled jobs compare?",
+				answer:
+					"On Fly.io, scheduled work usually means running a scheduler app or scheduled Machines. On Ploy, you add cron triggers to ploy.yaml and implement a scheduled handler; schedules can run down to the second, and durable timers can fire a worker later.",
+			},
+		],
+	},
+	{
+		slug: "cloudflare",
+		competitor: "Cloudflare",
+		competitorUrl: "https://workers.cloudflare.com",
+		competitorDescription:
+			"Proprietary serverless platform for Workers and Pages, with storage, database, and queue products billed separately.",
+		competitorLabel: "Proprietary & hosted",
+		competitorPrice: "From $0",
+		competitorPriceNote: "Workers Paid from $5/month",
+		summary:
+			"Both run serverless code with databases, queues, and workflows. The difference is ownership: an open platform you can self-host, or a proprietary network with each product metered on its own.",
+		heading: "Ploy vs Cloudflare",
+		description:
+			"Cloudflare Workers and Pages run serverless code on Cloudflare's network, with storage, databases, queues, and workflows offered as separate products. Ploy is an open-source serverless cloud with SQLite databases, queues, cron, durable workflows, sandboxes, auth, and model access in one platform, and you can run all of it on your own infrastructure.",
+		badges: ["Open source", "Self-hostable", "Auth included", "No lock-in"],
+		metaTitle:
+			"Ploy vs Cloudflare Workers — open serverless cloud vs proprietary edge",
+		metaDescription:
+			"Compare Ploy and Cloudflare Workers and Pages: Ploy is an open-source serverless cloud with databases, queues, cron, durable workflows, sandboxes, and auth included, self-hostable with no lock-in.",
+		angle: {
+			title: "Similar building blocks, different ownership",
+			paragraphs: [
+				"Cloudflare's developer platform is a broad set of products: Workers and Pages for code, and separate services for key-value storage, object storage, SQL, queues, workflows, containers, and AI, each with its own limits and pricing. It all runs on Cloudflare's network, and that is the only place it runs.",
+				"Ploy covers much of the same ground as one platform. Databases, queues, cron, durable workflows, storage, sandboxes, auth, and model access are declared in ploy.yaml next to your code. The platform is open source under AGPLv3, so you can run it on our managed cloud today and on your own infrastructure tomorrow without rewriting the app.",
+			],
+		},
+		categories: [
+			{
+				category: "Deployment & infrastructure",
+				rows: [
+					{
+						title: "Self-hosting option",
+						description: "Run the whole platform on your own infrastructure",
+						ploy: "Run the full platform yourself",
+						competitor: false,
+					},
+					{
+						title: "Open source",
+						description: "Full access to the platform's source",
+						ploy: "AGPLv3",
+						competitor: false,
+					},
+					{
+						title: "Vendor lock-in",
+						description: "Freedom to migrate",
+						ploy: "Same code runs self-hosted",
+						competitor: "Tied to Cloudflare's network",
+					},
+					{
+						title: "Runtime",
+						description: "Where your code executes",
+						ploy: "Isolate-based serverless runtime",
+						competitor: "Workers on Cloudflare's network",
+					},
+					{
+						title: "Preview deployments",
+						description: "A URL for every branch",
+						ploy: true,
+						competitor: true,
+					},
+					{
+						title: "Git sources",
+						description: "Where your code can live",
+						ploy: "GitHub, or Ploy Git with no GitHub account",
+						competitor: "GitHub, GitLab",
+					},
+				],
+			},
+			{
+				category: "Pricing",
+				rows: [
+					{
+						title: "Free self-hosting",
+						description: "Host unlimited projects for free",
+						ploy: "Forever free",
+						competitor: false,
+					},
+					{
+						title: "Free managed tier",
+						description: "What the free plan includes",
+						ploy: "3 repositories, unlimited previews",
+						competitor: "100,000 requests/day (Workers Free)",
+					},
+					{
+						title: "Paid plan",
+						description: "First paid tier",
+						ploy: "Pro at $10/month per organization",
+						competitor: "Workers Paid from $5/month, plus usage",
+					},
+				],
+			},
+			{
+				category: "Developer experience",
+				rows: [
+					{
+						title: "Frameworks",
+						description: "First-class framework support",
+						ploy: "Next.js, Vite, TanStack Start, static sites, workers",
+						competitor: "Most frontend frameworks",
+					},
+					{
+						title: "Custom domains",
+						description: "Use your own domain names",
+						ploy: "Pro plan",
+						competitor: true,
+					},
+					{
+						title: "Environment variables",
+						description: "Manage secrets and configuration",
+						ploy: true,
+						competitor: true,
+					},
+					{
+						title: "Monorepos",
+						description: "Several projects from one repository",
+						ploy: "Every ploy.yaml is a project",
+						competitor: true,
+					},
+					{
+						title: "API access",
+						description: "Programmatic deployment management",
+						ploy: "REST API and CLI",
+						competitor: "REST API and CLI",
+					},
+				],
+			},
+			platformServices({
+				databases: "D1",
+				queues: "Cloudflare Queues",
+				cron: "Cron Triggers",
+				workflows: "Cloudflare Workflows",
+				storage: "KV, R2, Durable Objects",
+				sandboxes: "Sandboxes (Workers Paid)",
+				ai: "AI Gateway, Workers AI",
+				auth: "Bring your own",
+			}),
+		],
+		reasons: [
+			{
+				title: "Open source",
+				body: "The core platform, including the dashboard, builder, runtime, databases, and queues, is AGPLv3, so you can read how every primitive works.",
+			},
+			{
+				title: "Self-host on your terms",
+				body: "Run the same platform on bare metal or any cloud when data residency or procurement requires it.",
+			},
+			{
+				title: "Auth is built in",
+				body: "User sign-up, sign-in, and sessions are part of the platform and stored in your own database.",
+			},
+			{
+				title: "One platform, one config",
+				body: "Databases, queues, cron, workflows, storage, sandboxes, and AI are declared in a single ploy.yaml.",
+			},
+		],
+		fit: {
+			ploy: [
+				"You want serverless with databases, queues, and workflows, but on a platform you can inspect and run yourself.",
+				"Data residency or procurement means the platform has to run inside your own infrastructure.",
+				"You want authentication included instead of adding a separate identity provider.",
+				"You want to deploy without a GitHub account, from a laptop, CI, or an agent.",
+			],
+			competitor: [
+				"You already use Cloudflare for DNS, CDN, and security and want compute on the same network.",
+				"You serve mostly static assets and want free, unlimited static requests.",
+				"You need Cloudflare-specific products such as its browser automation, zero-trust access, or CDN and security features.",
+			],
+		},
+		faq: [
+			{
+				question:
+					"Can I self-host Ploy the way I cannot self-host Cloudflare's platform?",
+				answer:
+					"Yes. Ploy is open source under AGPLv3 and the entire platform, including the dashboard, builder, runtime, databases, and queues, runs with Docker on your own infrastructure. There is no licence fee and no usage limit when self-hosting.",
+			},
+			{
+				question: "Does Ploy include authentication?",
+				answer:
+					"Yes. Ploy Auth handles user sign-up, sign-in, and sessions, and stores users in your project's own database. You enable it in ploy.yaml rather than integrating a separate identity provider.",
+			},
+			{
+				question: "How do the platform services compare?",
+				answer:
+					"Both platforms offer SQL databases, queues, cron, durable workflows, key-value and object storage, sandboxes, and AI model access. On Ploy they are part of one platform and declared in ploy.yaml; on Cloudflare they are separate products, each with its own limits and pricing, some of which require the Workers Paid plan.",
+			},
+		],
+	},
 ];
 
 export const comparisonBySlug: Record<string, Comparison> = Object.fromEntries(
