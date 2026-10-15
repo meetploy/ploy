@@ -165,6 +165,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends bash && rm -rf 
 COPY --from=base-builder /root/.asdf /root/.asdf
 COPY --from=base-builder /usr/bin/tini /tini
 COPY --from=base-builder /app/.tool-versions ./.tool-versions
+# Node lives under /root/.asdf. Let a non-root UID traverse /root so
+# Kubernetes can run these images with runAsNonRoot / runAsUser.
+RUN chmod 0755 /root
 ENV ASDF_DIR=/root/.asdf
 ENV ASDF_DATA_DIR=${ASDF_DIR}
 
