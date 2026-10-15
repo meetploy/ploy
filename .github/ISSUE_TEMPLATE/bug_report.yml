@@ -1,0 +1,56 @@
+name: Bug report
+description: Report something that isn't working as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please don't include secrets, tokens, environment variable values, or private data — issues are public.
+        To report a security vulnerability, follow [SECURITY.md](https://github.com/meetploy/ploy/blob/main/SECURITY.md) instead.
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Where does this happen?
+      options:
+        - Hosted platform (meetploy.com)
+        - Self-hosted Ploy
+        - Local development (ploy dev / CLI)
+        - npm package (@meetploy/*)
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug, including any error messages.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: A minimal `ploy.yaml` and code snippet, or a link to a public repository, helps a lot.
+      placeholder: |
+        1. Create a project with this ploy.yaml ...
+        2. Run ...
+        3. See error ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: CLI or package version (`npm ls @meetploy/cli`), or the self-hosted release / commit.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Paste relevant log output. Redact tokens, keys, and connection strings.
+      render: shell

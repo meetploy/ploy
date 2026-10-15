@@ -1,175 +1,141 @@
+<div align="center">
+
+<img src="apps/ui/public/logo.png" alt="Ploy" width="96" height="96" />
+
 # Ploy
 
-Ploy is an open-source serverless platform for building and deploying workers,
-Next.js apps, and full-stack applications. It provides a complete runtime with
-Cloudflare-compatible D1 and KV bindings, queues, workflows, authentication,
-caching, and more, all deployable to your own infrastructure or via the hosted
-version at [meetploy.com](https://meetploy.com).
+**The open serverless cloud.**
 
-**[Documentation](https://docs.meetploy.com)** · [meetploy.com](https://meetploy.com) · [GitHub](https://github.com/meetploy/ploy)
+Deploy anything. Own everything. Git push to ship apps and agents on one serverless cloud — with databases, queues, cron, durable workflows, sandboxes, auth, and model access built in. Run it on our cloud or on your own infrastructure.
 
-## Features
+[![License: AGPLv3 + Enterprise](https://img.shields.io/badge/license-AGPLv3%20%2B%20Enterprise-blue)](LICENSE)
+[![npm @meetploy/cli](https://img.shields.io/npm/v/@meetploy/cli?label=%40meetploy%2Fcli)](https://www.npmjs.com/package/@meetploy/cli)
+[![GitHub stars](https://img.shields.io/github/stars/meetploy/ploy?style=flat)](https://github.com/meetploy/ploy/stargazers)
+[![Docs](https://img.shields.io/badge/docs-docs.meetploy.com-black)](https://docs.meetploy.com)
 
-### Workers
+[Website](https://meetploy.com) · [Documentation](https://docs.meetploy.com) · [Self-host](https://docs.meetploy.com/self-host-quickstart) · [Discord](https://meetploy.com/discord)
 
-Deploy serverless functions using Cloudflare's workerd runtime with fast cold starts. Write standard `fetch`-handler workers or use `@meetploy/start` for a type-safe framework with Zod validation, Drizzle ORM, and auto-generated OpenAPI docs.
+<img src="apps/ui/public/opengraph.png" alt="Ploy — the open serverless cloud" width="800" />
+
+</div>
+
+## Get started
+
+- **Use the hosted cloud** — [sign up at meetploy.com](https://meetploy.com/signup), connect a GitHub repository, and push.
+- **Self-host it** — run the whole platform on your own server with the [self-hosting quickstart](https://docs.meetploy.com/self-host-quickstart).
+- **Star the repo** — [⭐ meetploy/ploy](https://github.com/meetploy/ploy) helps more people find Ploy.
+- **Join the community** — ask questions and share what you're building on [Discord](https://meetploy.com/discord).
+
+## Quickstart
+
+Install the CLI:
+
+```bash
+npm install -g @meetploy/cli
+```
+
+Write a worker in `src/index.ts`:
 
 ```typescript
-// Minimal worker
 export default {
-  fetch() {
-    return new Response("hi!");
+  async fetch(request, env) {
+    const { results } = await env.DB.prepare("SELECT * FROM users").all();
+    return Response.json(results);
   },
 };
 ```
 
-### Ploy Start — Type-Safe Worker Framework
+Declare the bindings it needs in `ploy.yaml` (the `build` script in `package.json` runs `ploy build`):
 
-`@meetploy/start` is a batteries-included framework for building workers with full TypeScript inference, Zod validation, and built-in support for databases, queues, and workflows.
-
-```typescript
-import { ploy, z } from "@meetploy/start";
-
-const worker = ploy<PloyEnv>()
-  .get("/", { response: z.object({ message: z.string() }) }, async () => {
-    return { message: "Hello from Ploy!" };
-  })
-  .build();
-
-export default worker;
+```yaml
+kind: dynamic
+build: pnpm build
+out: dist
+db:
+  DB: default
 ```
 
-### SQLite Databases (D1)
-
-D1-compatible SQLite databases that persist across deployments. Use Drizzle ORM for type-safe queries.
-
-### Durable KV State
-
-KV-compatible durable state bindings backed by SQLite, with metadata, bulk
-reads, listing, binary values, and Ploy's atomic JSON `update()` API.
-
-### Message Queues
-
-Durable message queues for background job processing with automatic retries.
-
-### Workflows
-
-Multi-step durable workflows with state persistence and automatic recovery from failures.
-
-### Authentication
-
-Managed user authentication with email/password, sessions, and React components via `@meetploy/auth-react`.
-
-### Caching
-
-Redis-compatible caching layer for fast key-value storage.
-
-### File Storage
-
-Object storage for files and assets, compatible with the S3 API.
-
-### Timers
-
-Durable timers for delayed execution and scheduling.
-
-### Scheduled Jobs (Cron)
-
-Run workers on a schedule using cron expressions.
-
-### AI Integration
-
-Built-in OpenAI-compatible AI gateway for building AI-powered applications.
-
-### Next.js Integration
-
-Deep integration with Next.js App Router via `@meetploy/nextjs`. Use all Ploy features (databases, queues, auth) directly from Next.js server components and actions.
-
-### CLI
-
-`@meetploy/cli` provides `ploy dev` for local development with hot reloading, `ploy types` for generating TypeScript types from `ploy.yaml`, and `ploy build` for building workers.
-
-### Local Emulator
-
-Full-featured local emulator for databases, queues, workflows, and all other Ploy services. Everything works locally without any cloud connection.
-
-### GitHub Integration
-
-Connect repositories and deploy automatically on every push. Branch deployments, preview URLs, real-time build logs.
-
-## Getting Started
-
-Install the CLI and scaffold a new worker:
+Run it locally with every binding emulated, then generate types for `env`:
 
 ```bash
-npm install -g @meetploy/cli
-ploy dev
+ploy dev    # worker on http://localhost:3000, dev dashboard on http://localhost:4000
+ploy types  # writes env.d.ts from ploy.yaml
 ```
 
-See the [docs](https://docs.meetploy.com) for full guides on building workers, Next.js integration, databases, queues, workflows, and more.
+To deploy, connect the repository at [meetploy.com](https://meetploy.com) (or your self-hosted instance) and push. Production deploys from your main branch; every other branch gets its own preview URL. You can also push straight to a [Ploy Git](https://docs.meetploy.com/platform/ploy-git) repository with `ploy push`, no GitHub account needed.
+
+See the [CLI docs](https://docs.meetploy.com/cli) and the framework guides for [Next.js](https://docs.meetploy.com/nextjs), [Vite](https://docs.meetploy.com/vite), and [TanStack Start](https://docs.meetploy.com/tanstack-start).
+
+## Features
+
+Everything an app or agent needs to run in production, attached with a line of `ploy.yaml`:
+
+| Feature                                                                                                 | What you get                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Push to deploy**                                                                                      | GitHub or Ploy Git sources, preview URLs for every branch, one-step rollbacks, [skew protection](https://docs.meetploy.com/platform/skew-protection), and [monorepos](https://docs.meetploy.com/platform/monorepos). |
+| **[Workers](https://docs.meetploy.com/workers)**                                                        | TypeScript on an isolate-based serverless runtime that starts in milliseconds and scales to zero when idle.                                                                                                          |
+| **[Databases](https://docs.meetploy.com/databases)**                                                    | SQLite databases per project with migrations from git, a SQL editor, and a table browser. Works with Drizzle ORM.                                                                                                    |
+| **[Queues](https://docs.meetploy.com/queues)**                                                          | Durable message queues with automatic retries, consumed by the same worker.                                                                                                                                          |
+| **[Workflows](https://docs.meetploy.com/workflows)**                                                    | Multi-step durable workflows with per-step retries and step tracking.                                                                                                                                                |
+| **[Cron](https://docs.meetploy.com/workers/cron) & [timers](https://docs.meetploy.com/workers/timers)** | Scheduled handlers on cron expressions, plus durable one-shot and recurring timers.                                                                                                                                  |
+| **[State](https://docs.meetploy.com/workers/state) & [cache](https://docs.meetploy.com/workers/cache)** | Durable key-value state with atomic JSON updates, and a Redis-backed cache with TTLs.                                                                                                                                |
+| **[File storage](https://docs.meetploy.com/workers/file-storage)**                                      | Store and serve files through an S3-compatible API.                                                                                                                                                                  |
+| **[AI](https://docs.meetploy.com/ai)**                                                                  | Add `ai: true` and call models through `env.AI` or any OpenAI-compatible SDK, with credentials managed per deployment.                                                                                               |
+| **[Auth](https://docs.meetploy.com/auth)**                                                              | Email and password sign-up, sessions, and React components via `@meetploy/auth-react`, stored in your own database.                                                                                                  |
+| **[Sandboxes](https://docs.meetploy.com/sandboxes)**                                                    | Run shell commands, clone repositories, and execute generated code in isolated, long-lived sandboxes from a worker.                                                                                                  |
+| **Static sites & frameworks**                                                                           | Static sites, Vite, Next.js via `@meetploy/nextjs`, and TanStack Start.                                                                                                                                              |
+| **[Local development](https://docs.meetploy.com/cli/dev)**                                              | `ploy dev` emulates databases, queues, workflows, and every other binding locally, with a dev dashboard.                                                                                                             |
+
+Building a template? Add a [Deploy to Ploy button](https://docs.meetploy.com/platform/deploy-to-ploy) to its README so others can clone and deploy it in one flow.
 
 ## Packages
 
-| Package                | Description                                   |
-| ---------------------- | --------------------------------------------- |
-| `@meetploy/cli`        | CLI: `ploy dev`, `ploy types`, `ploy build`   |
-| `@meetploy/start`      | Type-safe worker framework with Zod + Drizzle |
-| `@meetploy/nextjs`     | Next.js App Router integration                |
-| `@meetploy/types`      | TypeScript type definitions for workers       |
-| `@meetploy/auth-react` | React components for Ploy Auth                |
-| `@meetploy/emulator`   | Local development emulator                    |
+| Package                                                                      | Description                                              |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------- |
+| [`@meetploy/cli`](https://www.npmjs.com/package/@meetploy/cli)               | `ploy dev`, `ploy types`, `ploy build`, `ploy push`, API |
+| [`@meetploy/start`](https://www.npmjs.com/package/@meetploy/start)           | Type-safe worker framework with Zod and Drizzle          |
+| [`@meetploy/nextjs`](https://www.npmjs.com/package/@meetploy/nextjs)         | Next.js App Router integration                           |
+| [`@meetploy/types`](https://www.npmjs.com/package/@meetploy/types)           | TypeScript types for worker bindings                     |
+| [`@meetploy/auth-react`](https://www.npmjs.com/package/@meetploy/auth-react) | React components for Ploy Auth                           |
+| [`@meetploy/emulator`](https://www.npmjs.com/package/@meetploy/emulator)     | Local emulator for all Ploy services                     |
 
-## Development Setup
+## Self-hosting
 
-1. Install dependencies:
-
-   ```bash
-   pnpm install
-   ```
-
-2. Start development servers:
-
-   ```bash
-   pnpm dev
-   ```
-
-3. Build for production:
-
-   ```bash
-   pnpm build
-   ```
-
-4. Run tests:
-   ```bash
-   pnpm test:unit
-   pnpm test:e2e
-   ```
-
-## Folder Structure
-
-- `apps/api` - Backend API (GitHub integration, auth, webhooks)
-- `apps/ui` - Dashboard frontend (Next.js)
-- `apps/docs` - Documentation site (Fumadocs)
-- `apps/handler` - Edge handler using workerd runtime
-- `apps/builder` - Repository syncing and build runner
-- `apps/worker` - Background job processor
-- `apps/broker` - Message broker for queues and workflows
-- `apps/db` - SQLite database service (D1 compatibility)
-- `packages/` - Shared packages (see table above)
-- `examples/` - Example projects
-- `templates/` - Project templates for `ploy init`
-- `ee/` - Enterprise edition features
-
-## Self-Hosting
-
-Deploy Ploy on your own infrastructure using Docker Compose:
+Ploy runs the same on your hardware as on the hosted cloud. On a Linux server:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/meetploy/ploy/main/scripts/install.sh | sudo bash -s -- prod
 ```
 
-See the [Self-Hosting Guide](https://docs.meetploy.com/self-host) for full instructions.
+The script installs Docker if needed, writes a sample `/opt/ploy/.env`, and starts every service; the dashboard is then on port `3002`. Use `simple` instead of `prod` for a single all-in-one container. See the [self-hosting quickstart](https://docs.meetploy.com/self-host-quickstart) and the full [self-hosting guide](https://docs.meetploy.com/self-host).
+
+## Repository layout
+
+| Path                      | Contents                                          |
+| ------------------------- | ------------------------------------------------- |
+| `apps/api`                | Backend API: GitHub integration, auth, webhooks   |
+| `apps/ui`                 | Dashboard and marketing site (Next.js)            |
+| `apps/docs`               | Documentation site                                |
+| `apps/handler`            | Request handler that runs deployed workers        |
+| `apps/builder`            | Repository syncing and build runner               |
+| `apps/worker`             | Background job processor                          |
+| `apps/broker`, `apps/db`  | Queue/workflow broker and SQLite database service |
+| `packages/`               | Public npm packages and shared internal libraries |
+| `examples/`, `templates/` | Example projects and starter templates            |
+| `ee/`                     | Enterprise edition features (commercial license)  |
+
+## Contributing
+
+Contributions are welcome. Local development needs Node.js, pnpm, and Docker:
+
+```bash
+pnpm install
+pnpm setup   # starts Postgres and Redis, syncs the schema, seeds data
+pnpm dev     # UI on :3002, API on :4002, docs on :3005
+```
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow and our [Code of Conduct](CODE_OF_CONDUCT.md). Please report security issues privately as described in [SECURITY.md](SECURITY.md), not in public issues.
 
 ## License
 
-- **Open Source**: AGPLv3 — see [LICENSE](LICENSE)
-- **Enterprise**: Commercial license for features in `ee/` — see [ee/LICENSE](ee/LICENSE) and contact contact@meetploy.com
+Ploy is open source under the [GNU AGPLv3](LICENSE), except for the contents of the `ee/` directory, which are under the commercial [Ploy Enterprise License](ee/LICENSE). For enterprise licensing, contact [contact@meetploy.com](mailto:contact@meetploy.com).

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://docs.meetploy.com
+    about: Guides and reference for building, deploying, and self-hosting Ploy.
+  - name: Discord
+    url: https://meetploy.com/discord
+    about: Ask questions and get help from the community.
+  - name: Report a security vulnerability
+    url: https://github.com/meetploy/ploy/blob/main/SECURITY.md
+    about: Please report vulnerabilities privately, not in a public issue.

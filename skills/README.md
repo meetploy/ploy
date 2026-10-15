@@ -242,4 +242,4 @@ To add a new skill:
 
 ## License
 
-MIT License - see [LICENSE](../LICENSE) for details.
+These skills are part of the Ploy repository and are licensed under the GNU AGPLv3 — see [LICENSE](../LICENSE) for details.
