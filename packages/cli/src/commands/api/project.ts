@@ -3,6 +3,8 @@
  * Project subcommand for API
  */
 
+import { createInterface } from "node:readline/promises";
+
 import { Command, Option } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
@@ -32,6 +34,10 @@ type DeleteEnvResponse =
 	paths["/environment-variables/{projectId}/{variableId}"]["delete"]["responses"]["200"]["content"]["application/json"];
 type DeployResponse =
 	paths["/projects/{id}/deploy"]["post"]["responses"]["201"]["content"]["application/json"];
+type GetProjectResponse =
+	paths["/projects/{id}"]["get"]["responses"]["200"]["content"]["application/json"];
+type DeleteProjectResponse =
+	paths["/projects/{id}"]["delete"]["responses"]["200"]["content"]["application/json"];
 
 export interface ProjectListOptions {
 	org?: string;
@@ -41,6 +47,11 @@ export interface ProjectListOptions {
 }
 
 export interface ProjectDeployOptions {
+	json?: boolean;
+}
+
+export interface ProjectDeleteOptions {
+	yes?: boolean;
 	json?: boolean;
 }
 
@@ -166,6 +177,31 @@ export function createProjectCommand(): Command {
 				await deployProject(projectId, ref, options);
 			},
 		);
+
+	project
+		.command("delete <projectId>")
+		.aliases(["rm", "remove"])
+		.description(
+			"Delete a project (organization owners and admins only, irreversible)",
+		)
+		.option("--yes", "Skip the interactive confirmation")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Deleting a project stops its builds and removes its deployments.",
+				"This cannot be undone.",
+				"",
+				"Examples:",
+				"  ploy api project delete proj123",
+				"  ploy api project delete proj123 --yes",
+				"  ploy api project delete proj123 --yes --json",
+			].join("\n"),
+		)
+		.action(async (projectId: string, options: ProjectDeleteOptions) => {
+			await deleteProject(projectId, options);
+		});
 
 	project.addCommand(createLogsCommand());
 
@@ -836,6 +872,116 @@ export async function deployProject(
 			} else if (error.status === 400) {
 				console.error(
 					"The git reference could not be resolved. Check the branch, tag, or commit SHA.",
+				);
+			}
+		} else {
+			throw error;
+		}
+		process.exit(1);
+	}
+}
+async function fetchProject(
+	projectId: string,
+): Promise<GetProjectResponse["project"]> {
+	const client = await getApiClient();
+	const { data, error, response } = (await client.GET("/projects/{id}", {
+		params: { path: { id: projectId } },
+	})) as {
+		data?: GetProjectResponse;
+		error?: { message?: string };
+		response: Response;
+	};
+
+	if (error || !data) {
+		throw new ApiClientError(
+			error?.message ?? "Failed to fetch project",
+			response.status,
+		);
+	}
+
+	return data.project;
+}
+async function confirmProjectName(expected: string): Promise<boolean> {
+	const rl = createInterface({
+		input: process.stdin,
+		output: process.stdout,
+	});
+	try {
+		const answer = await rl.question(
+			`Type the project name '${expected}' to confirm deletion: `,
+		);
+		return answer.trim() === expected;
+	} finally {
+		rl.close();
+	}
+}
+export async function deleteProject(
+	projectId: string,
+	options: ProjectDeleteOptions,
+): Promise<void> {
+	try {
+		const project = await fetchProject(projectId);
+
+		if (!options.yes) {
+			if (!process.stdin.isTTY) {
+				console.error(
+					`Error: Deleting '${project.name}' is irreversible. Re-run with --yes to confirm.`,
+				);
+				process.exit(1);
+			}
+
+			console.log("");
+			console.log(`This permanently deletes '${project.name}' (${project.id})`);
+			console.log(
+				"along with its deployments and settings. This cannot be undone.",
+			);
+			console.log("");
+
+			const confirmed = await confirmProjectName(project.name);
+			if (!confirmed) {
+				console.error("Error: The name did not match. Nothing was deleted.");
+				process.exit(1);
+			}
+		}
+
+		const client = await getApiClient();
+		const { data, error, response } = (await client.DELETE("/projects/{id}", {
+			params: { path: { id: projectId } },
+		})) as {
+			data?: DeleteProjectResponse;
+			error?: { message?: string };
+			response: Response;
+		};
+
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message ?? "Failed to delete project",
+				response.status,
+			);
+		}
+
+		if (options.json) {
+			console.log(
+				JSON.stringify(
+					{ id: project.id, name: project.name, deleted: true },
+					null,
+					2,
+				),
+			);
+			return;
+		}
+
+		console.log(`Deleted project ${project.name} (${project.id}).`);
+	} catch (error) {
+		if (error instanceof ApiClientError) {
+			console.error(`Error: ${error.message}`);
+			if (error.status === 403) {
+				console.error(
+					"Only organization owners and admins can delete a project.",
+				);
+			} else if (error.status === 404) {
+				console.error(
+					"The project was not found. Run 'ploy api project list' to see available project IDs.",
 				);
 			}
 		} else {

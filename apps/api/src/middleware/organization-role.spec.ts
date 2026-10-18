@@ -126,4 +126,38 @@ describe("organization role authorization", () => {
 		expect(findProject).toHaveBeenCalledOnce();
 		expect(findMembership).toHaveBeenCalledOnce();
 	});
+
+	it("guards deletion on the bare project path", async () => {
+		findProject.mockResolvedValue({ organizationId: "org-1" });
+		const app = new Hono<ServerTypes>();
+		app.use("*", async (c, next) => {
+			c.set("user", {
+				id: "user-1",
+				name: "Test User",
+				email: "test@example.com",
+				emailVerified: true,
+				createdAt: new Date(),
+				updatedAt: new Date(),
+				image: null,
+			});
+			await next();
+		});
+		app.use(
+			"/:id/*",
+			requireProjectOrgRoleForMutations("id", ["PATCH", "DELETE"]),
+		);
+		app.delete("/:id", (c) => c.text("deleted"));
+
+		findMembership.mockResolvedValue(membership("developer"));
+		const memberResponse = await app.request("/project-1", {
+			method: "DELETE",
+		});
+		expect(memberResponse.status).toBe(403);
+
+		findMembership.mockResolvedValue(membership("owner"));
+		const ownerResponse = await app.request("/project-1", {
+			method: "DELETE",
+		});
+		expect(ownerResponse.status).toBe(200);
+	});
 });

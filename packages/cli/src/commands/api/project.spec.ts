@@ -494,4 +494,91 @@ describe("project command", () => {
 			expect(consoleErrorOutput.join("\n")).toContain("ploy api project list");
 		});
 	});
+
+	describe("project delete", () => {
+		const project = {
+			id: "proj1",
+			name: "web",
+			kind: "dynamic",
+			deploymentUrl: "web.ploy.app",
+		};
+
+		it("deletes a project with --yes", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: { project },
+				error: undefined,
+				response: { status: 200 },
+			});
+			mockClient.DELETE.mockResolvedValueOnce({
+				data: { message: "Project deleted successfully" },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runProject(["delete", "proj1", "--yes"]);
+
+			expect(mockClient.DELETE).toHaveBeenCalledWith("/projects/{id}", {
+				params: { path: { id: "proj1" } },
+			});
+			expect(consoleOutput.join("\n")).toBe("Deleted project web (proj1).");
+		});
+
+		it("outputs JSON with --json", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: { project },
+				error: undefined,
+				response: { status: 200 },
+			});
+			mockClient.DELETE.mockResolvedValueOnce({
+				data: { message: "Project deleted successfully" },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runProject(["rm", "proj1", "--yes", "--json"]);
+
+			expect(JSON.parse(consoleOutput.join("\n"))).toEqual({
+				id: "proj1",
+				name: "web",
+				deleted: true,
+			});
+		});
+
+		it("refuses to delete without confirmation in a non-interactive shell", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: { project },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await expect(runProject(["delete", "proj1"])).rejects.toThrow(
+				"process.exit(1)",
+			);
+			expect(mockClient.DELETE).not.toHaveBeenCalled();
+			expect(consoleErrorOutput.join("\n")).toContain("--yes");
+		});
+
+		it("explains that only owners and admins can delete", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: { project },
+				error: undefined,
+				response: { status: 200 },
+			});
+			mockClient.DELETE.mockResolvedValueOnce({
+				data: undefined,
+				error: {
+					message:
+						"You must be an owner or admin of this organization to perform this action",
+				},
+				response: { status: 403 },
+			});
+
+			await expect(runProject(["delete", "proj1", "--yes"])).rejects.toThrow(
+				"process.exit(1)",
+			);
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"Only organization owners and admins can delete a project.",
+			);
+		});
+	});
 });

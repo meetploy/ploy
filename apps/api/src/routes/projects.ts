@@ -1466,6 +1466,16 @@ const deleteProject = createRoute({
 			},
 			description: "Unauthorized.",
 		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Only organization owners and admins can delete projects.",
+		},
 		404: {
 			content: {
 				"application/json": {
