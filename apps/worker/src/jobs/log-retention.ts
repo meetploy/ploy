@@ -147,7 +147,7 @@ async function cleanupDeploymentLogs(
 ): Promise<number> {
 	const label = table === tables.requestLog ? "request_log" : "live_log";
 	const { deleted } = await deleteBatched(label, async () => {
-		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) => {
+		return await withStatementTimeout(DELETE_TIMEOUT_MS, async (tx) => {
 			const expired = tx
 				.select({ id: table.id })
 				.from(table)
@@ -172,13 +172,34 @@ async function cleanupDeploymentLogs(
 				.where(inArray(tables.project.organizationId, group.organizationIds))
 				.limit(DELETE_BATCH_SIZE);
 
+			if (table === tables.requestLog) {
+				// A diagnostics correlation link only means something while the log
+				// row it points at exists, so it expires with it. Deleting both in
+				// one statement — by primary key, from the ids this batch actually
+				// removed — keeps orphans from accumulating at the rate logs expire,
+				// which no after-the-fact orphan scan can keep up with.
+				const result = await tx.execute<{ count: number }>(sql`
+					with deleted as (
+						delete from ${tables.requestLog}
+						where ${tables.requestLog.id} = ANY(ARRAY(${expiredIds}))
+						returning ${tables.requestLog.requestId}
+					), links as (
+						delete from ${tables.requestLogCorrelation}
+						where ${tables.requestLogCorrelation.requestId} = ANY(ARRAY(
+							select request_id from deleted where request_id is not null
+						))
+					)
+					select count(*)::int as count from deleted`);
+				return result.rows[0]?.count ?? 0;
+			}
+
 			// An array makes this a bounded primary-key lookup, rather than a
 			// semi-join that can scan the entire delete target for a small batch.
-			return tx
+			const result = await tx
 				.delete(table)
 				.where(sql`${table.id} = ANY(ARRAY(${expiredIds}))`);
+			return result.rowCount ?? 0;
 		});
-		return result.rowCount ?? 0;
 	});
 
 	return deleted;
