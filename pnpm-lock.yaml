@@ -1631,6 +1631,19 @@ importers:
         specifier: 2.2.10
         version: 2.2.10(typescript@5.8.3)
 
+  examples/worker-service-binding:
+    dependencies:
+      '@meetploy/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@meetploy/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+    devDependencies:
+      typescript:
+        specifier: 5.9.2
+        version: 5.9.2
+
   examples/worker-simple:
     dependencies:
       '@meetploy/cli':

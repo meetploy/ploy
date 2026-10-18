@@ -154,6 +154,9 @@ export interface TestDatabaseConfig {
 	fileStorageBindings?: FileStorageBinding[];
 	timerBindings?: TimerBinding[];
 	sandboxBindings?: { bindingName: string }[];
+	// Service bindings always target the single project the harness seeds, so an
+	// example's `service` entries resolve to itself.
+	serviceBindings?: { bindingName: string }[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 	environmentVariables?: EnvironmentVariable[];
@@ -547,6 +550,20 @@ export async function setupTestDatabase(
 				.values({
 					id: `${config.projectId}-${binding.bindingName}`,
 					projectId: config.projectId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
+	if (config.serviceBindings && config.serviceBindings.length > 0) {
+		for (const binding of config.serviceBindings) {
+			await db
+				.insert(tables.projectServiceBinding)
+				.values({
+					id: `${config.projectId}-${binding.bindingName}`,
+					projectId: config.projectId,
+					targetProjectId: config.projectId,
 					bindingName: binding.bindingName,
 				})
 				.onConflictDoNothing();
@@ -1022,6 +1039,15 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 		console.log(
 			`Found sandbox bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.sandboxBindings)}`,
+		);
+	}
+
+	if (ployConfig?.service) {
+		ctx.testConfig.serviceBindings = Object.keys(ployConfig.service).map(
+			(bindingName) => ({ bindingName }),
+		);
+		console.log(
+			`Found service bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.serviceBindings)}`,
 		);
 	}
 

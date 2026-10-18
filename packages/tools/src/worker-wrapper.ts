@@ -5,6 +5,7 @@ import {
 	FS_RUNTIME_CODE,
 	QUEUE_RUNTIME_CODE,
 	SANDBOX_RUNTIME_CODE,
+	SERVICE_RUNTIME_CODE,
 	STATE_RUNTIME_CODE,
 	TIMER_RUNTIME_CODE,
 	WORKFLOW_RUNTIME_CODE,
@@ -12,6 +13,7 @@ import {
 
 import {
 	DEFAULT_RETRIES,
+	getServiceProject,
 	getWorkflowName,
 	getWorkflowRetries,
 	type PloyConfig,
@@ -48,6 +50,7 @@ export const PLOY_RUNTIME_MODULES: Record<string, string> = {
 	__ploy_timer_runtime__: TIMER_RUNTIME_CODE,
 	__ploy_ai_runtime__: AI_RUNTIME_CODE,
 	__ploy_sandbox_runtime__: SANDBOX_RUNTIME_CODE,
+	__ploy_service_runtime__: SERVICE_RUNTIME_CODE,
 };
 
 /**
@@ -173,6 +176,37 @@ export function generateWorkerWrapperCode(
 		for (const bindingName of Object.keys(config.sandbox)) {
 			bindings.push(
 				`  ${bindingName}: initializeSandbox(${JSON.stringify(bindingName)}, ${serviceUrl}, { organizationId: "dev", projectId: "dev" }),`,
+			);
+		}
+	}
+
+	// Service bindings have no local counterpart to emulate: point the binding
+	// at another running dev server with PLOY_SERVICE_<NAME>_URL, otherwise the
+	// binding fails loudly instead of silently reaching the deployed project.
+	if (config.service) {
+		const hasOverride = Object.keys(config.service).some(
+			(bindingName) => !!envVars?.[`PLOY_SERVICE_${bindingName}_URL`],
+		);
+		if (hasOverride) {
+			imports.push(
+				'import { initializeService } from "__ploy_service_runtime__";',
+			);
+		}
+		for (const [bindingName, value] of Object.entries(config.service)) {
+			const overrideUrl = envVars?.[`PLOY_SERVICE_${bindingName}_URL`];
+			if (overrideUrl) {
+				bindings.push(
+					`  ${bindingName}: initializeService({ fetch: (request) => fetch(request) }, ${JSON.stringify(overrideUrl)}),`,
+				);
+				continue;
+			}
+			const message = `Service binding ${bindingName} (project '${getServiceProject(
+				value,
+			)}') is not available during local development. Start that project with \`ploy dev\` and set PLOY_SERVICE_${bindingName}_URL to its URL.`;
+			bindings.push(
+				`  ${bindingName}: { fetch: async () => new Response(${JSON.stringify(
+					message,
+				)}, { status: 503 }) },`,
 			);
 		}
 	}

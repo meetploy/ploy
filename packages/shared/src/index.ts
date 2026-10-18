@@ -24,6 +24,7 @@ export * from "./s3-config.js";
 export * from "./sandbox-runtime.js";
 export * from "./sandbox-token.js";
 export * from "./sandbox-types.js";
+export * from "./service-runtime.js";
 export * from "./service-unavailable-runtime.js";
 export * from "./sql-statements.js";
 export * from "./state-runtime.js";

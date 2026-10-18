@@ -15,6 +15,10 @@ import {
 	databaseRuntimePath,
 	fetchScopedService,
 	runtimeServiceScopes,
+	scopeDeploymentRequest,
+	serviceInvocationDepth,
+	MAX_SERVICE_DEPTH,
+	type DeploymentServiceProps,
 	type ScopedServiceProps,
 } from "@/scoped-service.js";
 import { createSandboxToken, createToken, sandboxTokenEpoch } from "@/token.js";
@@ -26,6 +30,7 @@ import {
 	LOG_TRUNCATION_SUFFIX,
 	MAX_LOG_FIELD_CHARS,
 	SANDBOX_RUNTIME_CODE,
+	SERVICE_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 	type WorkerInvocationKind,
 } from "@meetploy/shared";
@@ -53,6 +58,7 @@ import type {
 	CacheBinding,
 	ResolvedDeployment,
 	SandboxBinding,
+	ServiceBinding,
 	StateBinding,
 	WorkflowBinding,
 } from "@/api.js";
@@ -1714,8 +1720,11 @@ interface WorkerConfig {
 interface HandlerContext {
 	exports: {
 		PloyScopedService: (options: { props: ScopedServiceProps }) => Fetcher;
+		PloyDeploymentService: (options: {
+			props: DeploymentServiceProps;
+		}) => Fetcher;
 	};
-	props?: ScopedServiceProps;
+	props?: ScopedServiceProps | DeploymentServiceProps;
 	waitUntil?: (promise: Promise<void>) => void;
 }
 
@@ -1935,6 +1944,7 @@ export interface WrapperConfig {
 	workflowBindings: WorkflowBinding[];
 	timerBindings: TimerBinding[];
 	sandboxBindings: SandboxBinding[];
+	serviceBindings: ServiceBinding[];
 	authBinding?: {
 		databaseId: string;
 	};
@@ -2131,6 +2141,22 @@ export function generateWrapperCode(config: WrapperConfig): string {
 				`userEnv.${b.bindingName} = initializeSandbox(${JSON.stringify(
 					b.bindingName,
 				)}, withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", ${scopeLiteral}, ${JSON.stringify(config.sandboxToken)});`,
+			);
+		}
+	}
+
+	// Service bindings reach another deployment of the same organization through
+	// a private per-binding fetcher the handler pins to that deployment. Only
+	// the facade is exposed on the user env.
+	if (config.serviceBindings.length > 0) {
+		imports.push(
+			'import { initializeService } from "./__ploy_runtime/service-runtime.js";',
+		);
+		for (const b of config.serviceBindings) {
+			envInjections.push(
+				`userEnv.${b.bindingName} = initializeService(withDiagnosticContext(platformEnv.__ployService_${b.bindingName}, request), ${JSON.stringify(
+					`http://${b.targetHost}/`,
+				)});`,
 			);
 		}
 	}
@@ -2468,11 +2494,44 @@ export const PloyScopedService = {
 		env: Env,
 		ctx: HandlerContext,
 	): Promise<Response> {
-		return await fetchScopedService(request, env, ctx.props);
+		const props = ctx.props && "service" in ctx.props ? ctx.props : undefined;
+		return await fetchScopedService(request, env, props);
 	},
 };
 
-export default {
+// noinspection JSUnusedGlobalSymbols
+// Loopback entrypoint backing a service binding: it re-enters this handler's
+// own request pipeline as the bound target deployment, so the call is a
+// function call inside this workerd instance rather than a network request.
+// The target is fixed by the props the handler pins at worker-load time.
+export const PloyDeploymentService = {
+	async fetch(
+		request: Request,
+		env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> {
+		const props =
+			ctx.props && "targetDeploymentId" in ctx.props ? ctx.props : undefined;
+		if (!props) {
+			return new Response("Service binding is not configured", {
+				status: 403,
+			});
+		}
+
+		const depth = props.depth;
+		if (depth >= MAX_SERVICE_DEPTH) {
+			return new Response("Service binding loop detected", { status: 508 });
+		}
+
+		return await handler.fetch(
+			scopeDeploymentRequest(request, props, depth),
+			env,
+			ctx,
+		);
+	},
+};
+
+const handler = {
 	async fetch(
 		request: Request,
 		env: Env,
@@ -2620,6 +2679,15 @@ export default {
 						deploymentId: rawTrustedDeploymentId,
 					}
 				: undefined;
+			// Service bindings may chain (A -> B -> C). Refuse a request that has
+			// bounced through too many of them rather than letting a cycle exhaust
+			// the isolate. Only trusted internal requests carry the header.
+			if (
+				trustedInternal &&
+				serviceInvocationDepth(event) > MAX_SERVICE_DEPTH
+			) {
+				return new Response("Service binding loop detected", { status: 508 });
+			}
 			const canUseHostFallback = !pin && !trustedScope;
 			// Pinned and unpinned traffic to the same host use distinct cache keys.
 			const cacheKey = trustedScope
@@ -2850,6 +2918,7 @@ export default {
 				const workflowBindings = deployment.workflowBindings ?? [];
 				const timerBindings = deployment.timerBindings ?? [];
 				const sandboxBindings = deployment.sandboxBindings ?? [];
+				const serviceBindings = deployment.serviceBindings ?? [];
 				const hasDBBindings = databaseBindings.length > 0;
 				const hasQueueBindings = queueBindings.length > 0;
 				const hasCacheBindings = cacheBindings.length > 0;
@@ -2858,6 +2927,7 @@ export default {
 				const hasWorkflowBindings = workflowBindings.length > 0;
 				const hasTimerBindings = timerBindings.length > 0;
 				const hasSandboxBindings = sandboxBindings.length > 0;
+				const hasServiceBindings = serviceBindings.length > 0;
 				const hasAI = ai === true;
 				const _hasAnyBindings =
 					hasDBBindings ||
@@ -2867,7 +2937,8 @@ export default {
 					hasFsBindings ||
 					hasWorkflowBindings ||
 					hasTimerBindings ||
-					hasSandboxBindings;
+					hasSandboxBindings ||
+					hasServiceBindings;
 
 				// Forward to primary region if deployment uses databases and we're not in primary region
 				if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
@@ -3080,9 +3151,24 @@ export default {
 				// The worker embeds a sandbox scope token that lives one hour; reload
 				// workers with sandbox bindings each half-lifetime so the loaded copy
 				// never holds an expired token.
-				const loaderId = hasSandboxBindings
-					? `${id}-s${String(sandboxTokenEpoch())}`
-					: id;
+				// A worker the loader has cached keeps the service-binding targets it
+				// was loaded with, so those targets are part of its identity: a new
+				// deployment of a bound project loads a fresh copy of this worker
+				// instead of invoking the retired deployment. The chain depth is part
+				// of it too, since each copy's bindings carry their own depth.
+				const serviceDepth = trustedInternal
+					? serviceInvocationDepth(event)
+					: 0;
+				const serviceTargets = serviceBindings
+					.map((b) => `${b.bindingName}:${b.targetDeploymentId}`)
+					.join(",");
+				const loaderId = [
+					id,
+					hasSandboxBindings ? `s${String(sandboxTokenEpoch())}` : null,
+					serviceTargets ? `sv${String(serviceDepth)}:${serviceTargets}` : null,
+				]
+					.filter((part) => part !== null)
+					.join("-");
 				phase = "load";
 				const worker = env.loader.get(loaderId, async () => {
 					const { modules, hasHandlers, entrypointKey } = await timeWorkerLoad(
@@ -3127,6 +3213,7 @@ export default {
 						hasWorkflowBindings ||
 						hasTimerBindings ||
 						hasSandboxBindings ||
+						hasServiceBindings ||
 						hasAI ||
 						hasAuthBinding ||
 						hasEnvVars;
@@ -3195,6 +3282,11 @@ export default {
 								js: SANDBOX_RUNTIME_CODE,
 							};
 						}
+						if (hasServiceBindings) {
+							modules["__ploy_runtime/service-runtime.js"] = {
+								js: SERVICE_RUNTIME_CODE,
+							};
+						}
 						if (hasAuthBinding) {
 							modules["__ploy_runtime/auth-runtime.js"] = {
 								js: AUTH_RUNTIME_CODE,
@@ -3241,6 +3333,7 @@ export default {
 						workflowBindings,
 						timerBindings,
 						sandboxBindings,
+						serviceBindings,
 						authBinding: deployment.authBinding,
 						handlersKey,
 						assetsBinding: dynamicBuildManifest?.assets?.binding,
@@ -3369,6 +3462,24 @@ export default {
 										__ploySandbox: env.sandbox,
 									}
 								: {}),
+							// One private fetcher per service binding, each pinned by its
+							// props to the deployment that binding targets.
+							...Object.fromEntries(
+								serviceBindings.map((b) => [
+									`__ployService_${b.bindingName}`,
+									ctx.exports.PloyDeploymentService({
+										props: {
+											bindingName: b.bindingName,
+											targetProjectId: b.targetProjectId,
+											targetDeploymentId: b.targetDeploymentId,
+											targetHost: b.targetHost,
+											callerProjectId: projectId,
+											callerDeploymentId: deploymentId,
+											depth: serviceDepth,
+										},
+									}),
+								]),
+							),
 							// Environment variables are injected under env.vars. Always
 							// bound, even when empty: the generated types declare `vars`
 							// unconditionally, since a variable can reach the worker
@@ -3513,6 +3624,8 @@ export default {
 		return early;
 	},
 };
+
+export default handler;
 
 const platformDependencyFailure: ResponseAttribution = {
 	response_source: "platform",

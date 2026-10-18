@@ -4,6 +4,9 @@ import {
 	fetchScopedService,
 	isScopedPathAllowed,
 	runtimeServiceScopes,
+	scopeDeploymentRequest,
+	serviceInvocationDepth,
+	type DeploymentServiceProps,
 	type ScopedServiceTargets,
 } from "./scoped-service.js";
 import { generateWrapperCode, type WrapperConfig } from "./serve.js";
@@ -32,6 +35,7 @@ const config: WrapperConfig = {
 		{ bindingName: "TIMER", timerId: "timer-1", timerName: "tick" },
 	],
 	sandboxBindings: [],
+	serviceBindings: [],
 	authBinding: { databaseId: "auth-db" },
 };
 
@@ -223,5 +227,90 @@ describe("fetchScopedService", () => {
 		expect(headers.get("X-Ploy-Project-Id")).toBeNull();
 		expect(headers.get("X-Ploy-Deployment-Id")).toBeNull();
 		expect(headers.get("Accept")).toBe("image/svg+xml");
+	});
+});
+
+const serviceProps: DeploymentServiceProps = {
+	bindingName: "API",
+	targetProjectId: "target-project",
+	targetDeploymentId: "target-deployment",
+	targetHost: "api.ploy.dev",
+	callerProjectId: "project",
+	callerDeploymentId: "deployment",
+	depth: 0,
+};
+
+describe("service bindings", () => {
+	it("routes to the bound deployment and drops caller-controlled scope", () => {
+		const scoped = scopeDeploymentRequest(
+			new Request("https://caller.ploy.dev/users?dpl=caller-pin&q=1", {
+				headers: {
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Project-Id": "victim-project",
+					"X-Ploy-Deployment-Id": "victim-deployment",
+					"X-Ploy-Service-Depth": "4",
+					"x-deployment-id": "caller-pin",
+					Accept: "application/json",
+				},
+			}),
+			serviceProps,
+			1,
+		);
+
+		const url = new URL(scoped.url);
+		expect(url.host).toBe("api.ploy.dev");
+		expect(url.pathname).toBe("/users");
+		expect(url.searchParams.get("dpl")).toBeNull();
+		expect(url.searchParams.get("q")).toBe("1");
+		expect(scoped.headers.get("X-Ploy-Project-Id")).toBe("target-project");
+		expect(scoped.headers.get("X-Ploy-Deployment-Id")).toBe(
+			"target-deployment",
+		);
+		expect(scoped.headers.get("X-Ploy-Host")).toBe("api.ploy.dev");
+		expect(scoped.headers.get("X-Ploy-Trusted-Internal")).toBe("true");
+		expect(scoped.headers.get("X-Ploy-Service-Depth")).toBe("2");
+		expect(scoped.headers.get("X-Ploy-Service-Caller")).toBe("deployment");
+		expect(scoped.headers.get("x-deployment-id")).toBeNull();
+		expect(scoped.headers.get("Accept")).toBe("application/json");
+	});
+
+	it("reads the chain depth only from a well-formed header", () => {
+		expect(serviceInvocationDepth(new Request("http://app/"))).toBe(0);
+		expect(
+			serviceInvocationDepth(
+				new Request("http://app/", {
+					headers: { "X-Ploy-Service-Depth": "3" },
+				}),
+			),
+		).toBe(3);
+		expect(
+			serviceInvocationDepth(
+				new Request("http://app/", {
+					headers: { "X-Ploy-Service-Depth": "not-a-number" },
+				}),
+			),
+		).toBe(0);
+	});
+
+	it("exposes only the facade on the user env", () => {
+		const wrapper = generateWrapperCode({
+			...config,
+			serviceBindings: [
+				{
+					bindingName: "API",
+					targetProjectId: "target-project",
+					targetDeploymentId: "target-deployment",
+					targetHost: "api.ploy.dev",
+				},
+			],
+		});
+
+		expect(wrapper).toContain(
+			'import { initializeService } from "./__ploy_runtime/service-runtime.js";',
+		);
+		expect(wrapper).toContain(
+			'userEnv.API = initializeService(withDiagnosticContext(platformEnv.__ployService_API, request), "http://api.ploy.dev/");',
+		);
+		expect(wrapper).not.toContain("userEnv.__ployService_API");
 	});
 });

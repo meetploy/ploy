@@ -146,6 +146,16 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						serviceBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									targetProjectId: z.string(),
+									targetDeploymentId: z.string(),
+									targetHost: z.string(),
+								}),
+							)
+							.optional(),
 						ai: z.boolean().optional(),
 						logLevel: z
 							.enum(["trace", "debug", "info", "warn", "error"])
@@ -190,6 +200,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		timerBindings: result.timerBindings,
 		authBinding: result.authBinding,
 		sandboxBindings: result.sandboxBindings,
+		serviceBindings: result.serviceBindings,
 		ai: result.ai,
 		logLevel: result.logLevel,
 		maxLogLineChars: resolveMaxLogLineChars(process.env.LOG_LINE_MAX_CHARS),

@@ -96,6 +96,9 @@ export type {
 	SandboxProcessInfo,
 } from "./sandbox.js";
 
+// Service binding types
+export type { ServiceBinding } from "./service.js";
+
 // Scheduled/Cron types
 export type { ScheduledEvent, ScheduledHandler } from "./scheduled.js";
 

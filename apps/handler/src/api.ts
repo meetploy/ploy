@@ -50,6 +50,14 @@ export interface SandboxBinding {
 	bindingName: string;
 }
 
+export interface ServiceBinding {
+	bindingName: string;
+	targetProjectId: string;
+	targetDeploymentId: string;
+	/** Production host of the target project, used for internal routing only. */
+	targetHost: string;
+}
+
 export interface RedirectInstruction {
 	/** Absolute http(s) base URL; the request path and query are appended. */
 	url: string;
@@ -74,6 +82,7 @@ export interface ResolvedDeployment {
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	sandboxBindings?: SandboxBinding[];
+	serviceBindings?: ServiceBinding[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 	maxLogLineChars?: number;

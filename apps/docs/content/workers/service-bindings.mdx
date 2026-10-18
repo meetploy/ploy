@@ -1,0 +1,121 @@
+---
+title: Service Bindings
+description: Call another deployment in your organization directly from a worker, over Ploy's private network instead of its public URL.
+icon: Zap
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Service Bindings
+
+A service binding lets one deployment call another deployment in the same
+organization as if it were a local function. The request is routed inside the
+platform — it never resolves a public hostname, never leaves the private
+network, and never pays for TLS or a round trip through the edge.
+
+Use one when you split an app into several projects: a frontend that calls an
+internal API, a public worker in front of a private backend, or a shared
+service several projects consume.
+
+## Configuration
+
+Declare the binding in the **calling** project's `ploy.yaml`, naming the target
+project:
+
+```yaml title="ploy.yaml"
+kind: dynamic
+build: pnpm build
+out: dist
+service:
+  API: api
+```
+
+The key (`API`) is the binding name available on your worker's `env`. The value
+(`api`) is the name of another project in the same organization.
+
+By default the binding invokes the target project's production deployment — the
+same deployment its production URL serves. Pin it to a branch instead with the
+object form:
+
+```yaml title="ploy.yaml"
+service:
+  API:
+    project: api
+    branch: main
+```
+
+Run `ploy types` to generate TypeScript types:
+
+```typescript title="env.d.ts"
+import type { ServiceBinding } from "@meetploy/types";
+
+export interface Env {
+	API: ServiceBinding;
+}
+```
+
+## Usage
+
+The binding exposes a single `fetch()` method. Relative URLs resolve against
+the target deployment, so you can call a path directly:
+
+```typescript title="src/index.ts"
+export default {
+	async fetch(request, env) {
+		const response = await env.API.fetch("/users");
+		const users = await response.json();
+
+		return Response.json({ users });
+	},
+};
+```
+
+You can also forward the incoming request, including its method, headers and
+body:
+
+```typescript
+const response = await env.API.fetch(
+	new Request(new URL("/orders", request.url), request),
+);
+```
+
+The target worker runs normally: it sees its own environment variables and
+bindings, writes its own logs, and its deployment is the one billed for the
+invocation.
+
+## Access and isolation
+
+- **Same organization only.** A binding can only ever reach a project your
+  organization owns. A target in another organization, or one that has been
+  deleted, resolves to nothing and the binding is not created.
+- **The caller declares the binding.** There is no implicit access: a
+  deployment is only reachable through a binding another project's `ploy.yaml`
+  explicitly asks for.
+- **The target is fixed by the platform.** The calling worker cannot choose
+  which deployment answers. Ploy resolves the target when the worker is loaded
+  and strips any deployment pin the caller tries to send.
+- **The call is internal.** Traffic is routed inside the platform rather than
+  over your deployment's public URL, so a private backend never needs to be
+  internet-reachable to serve its consumers.
+
+<Callout type="info">
+	A new deployment of the target project is picked up automatically, within
+	about a minute of it going live.
+</Callout>
+
+Chained bindings are allowed (A calls B, B calls C), but a cycle is broken:
+once a request has passed through eight bindings, Ploy answers `508 Loop
+Detected` instead of recursing further.
+
+## Local development
+
+`ploy dev` runs one project at a time, so there is nothing local for a service
+binding to resolve. Point the binding at another running dev server with an
+environment variable named after it:
+
+```bash title=".env"
+PLOY_SERVICE_API_URL=http://localhost:3003
+```
+
+Without that variable, calling the binding returns `503` with a message naming
+the variable to set — it never silently falls back to the deployed project.

@@ -377,7 +377,7 @@ The `kr` project builds the same app from the repository root, keeps the `CLEANU
 **Merge rules** (the extending file wins):
 
 - **Single values** such as `kind`, `build`, `out`, `main`, `base`, `compatibility_date`, `log_level`, and `ai` are replaced.
-- **Binding maps** (`db`, `queue`, `cache`, `state`, `fs`, `sandbox`, `workflow`, `cron`, `timer`) are merged per binding. Set a binding to `null` to drop an inherited one:
+- **Binding maps** (`db`, `queue`, `cache`, `state`, `fs`, `sandbox`, `service`, `workflow`, `cron`, `timer`) are merged per binding. Set a binding to `null` to drop an inherited one:
 
   ```yaml
   extends: ../../ploy.yaml

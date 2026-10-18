@@ -7,7 +7,7 @@ import { addLogEntry } from "@/utils/add-log-entry.js";
 import { describeGitHubTokenFailure } from "@/utils/github-oauth-config.js";
 import { deriveNextServerActionsEncryptionKey } from "@/utils/next-encryption-key.js";
 
-import { renewLock } from "@meetploy/db";
+import { renewLock, ProjectStatus } from "@meetploy/db";
 import {
 	and,
 	BuildLogLevel,
@@ -81,6 +81,8 @@ import {
 	getWorkflowTimeout,
 	mapKindToProjectKind,
 	normalizePloyConfig,
+	getServiceProject,
+	getServiceBranch,
 } from "./ploy-config.js";
 import { uploadToS3 } from "./upload.js";
 
@@ -504,6 +506,9 @@ async function performDeployment(
 					: null,
 				ployConfig.fs ? `fs(${Object.keys(ployConfig.fs).join(",")})` : null,
 				ployConfig.auth ? `auth(${ployConfig.auth.binding})` : null,
+				ployConfig.service
+					? `service(${Object.keys(ployConfig.service).join(",")})`
+					: null,
 			]
 				.filter(Boolean)
 				.join(", ");
@@ -1179,6 +1184,86 @@ async function performDeployment(
 					await db
 						.delete(tables.projectSandboxBinding)
 						.where(eq(tables.projectSandboxBinding.id, bindingId));
+				},
+			);
+
+			// Process service bindings from ploy.yaml. The target is another project
+			// in the same organization and is never auto-created, so an unknown
+			// target fails the deployment instead of silently dropping the binding.
+			const desiredServiceBindings: DesiredBinding[] = [];
+			if (ployConfig.service) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating service bindings: ${Object.entries(ployConfig.service)
+						.map(([k, v]) => `${k} -> ${getServiceProject(v)}`)
+						.join(", ")}`,
+				);
+
+				for (const [bindingName, value] of Object.entries(ployConfig.service)) {
+					const targetProjectName = getServiceProject(value);
+					const targetProject = await db.query.project.findFirst({
+						where: {
+							organizationId: { eq: project.organizationId },
+							name: { eq: targetProjectName },
+							status: { eq: ProjectStatus.ACTIVE },
+						},
+						columns: { id: true },
+					});
+
+					if (!targetProject) {
+						const message = `Service binding ${bindingName} targets project '${targetProjectName}', which does not exist in this organization`;
+						addLogEntry(deploymentId, BuildLogLevel.ERROR, message);
+						throw new Error(message);
+					}
+
+					desiredServiceBindings.push({
+						bindingName,
+						targetId: serviceBindingTargetId(
+							targetProject.id,
+							getServiceBranch(value),
+						),
+					});
+				}
+			}
+
+			await syncBindings(
+				deploymentId,
+				projectId,
+				"service binding",
+				await db.query.projectServiceBinding.findMany({
+					where: {
+						projectId: { eq: projectId },
+					},
+				}),
+				desiredServiceBindings,
+				(binding) => {
+					const row =
+						binding as typeof tables.projectServiceBinding.$inferSelect;
+					return serviceBindingTargetId(row.targetProjectId, row.targetBranch);
+				},
+				async (bindingName, targetId) => {
+					const { targetProjectId, targetBranch } =
+						parseServiceBindingTargetId(targetId);
+					await db.insert(tables.projectServiceBinding).values({
+						projectId,
+						bindingName,
+						targetProjectId,
+						targetBranch,
+					});
+				},
+				async (bindingId, _bindingName, targetId) => {
+					const { targetProjectId, targetBranch } =
+						parseServiceBindingTargetId(targetId);
+					await db
+						.update(tables.projectServiceBinding)
+						.set({ targetProjectId, targetBranch })
+						.where(eq(tables.projectServiceBinding.id, bindingId));
+				},
+				async (bindingId) => {
+					await db
+						.delete(tables.projectServiceBinding)
+						.where(eq(tables.projectServiceBinding.id, bindingId));
 				},
 			);
 
@@ -2215,4 +2300,26 @@ export async function processPendingDeployments(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 	}
+}
+/**
+ * syncBindings compares a single target id per binding, so a service
+ * binding's target project and branch are encoded into one key: retargeting
+ * the binding or changing its branch both register as an update.
+ */
+function serviceBindingTargetId(
+	targetProjectId: string,
+	targetBranch: string | null | undefined,
+): string {
+	return `${targetProjectId}#${targetBranch ?? ""}`;
+}
+
+function parseServiceBindingTargetId(targetId: string): {
+	targetProjectId: string;
+	targetBranch: string | null;
+} {
+	const separator = targetId.indexOf("#");
+	return {
+		targetProjectId: targetId.slice(0, separator),
+		targetBranch: targetId.slice(separator + 1) || null,
+	};
 }

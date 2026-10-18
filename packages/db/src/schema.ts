@@ -2127,6 +2127,43 @@ export const projectSandboxBinding = snakeCase.table(
 	],
 );
 
+// Project service binding - exposes another project's deployment in the same
+// organization as env.<bindingName>. Requests are routed internally by the
+// handler; they never leave the private network.
+export const projectServiceBinding = snakeCase.table(
+	"project_service_binding",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		// The project that declared the binding in its ploy.yaml.
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// The project whose deployment the binding invokes.
+		targetProjectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+		// Branch whose latest successful deployment is invoked. Null targets the
+		// target project's production (default branch) deployment.
+		targetBranch: text(),
+	},
+	(table) => [
+		index("project_service_binding_project_id_idx").on(table.projectId),
+		index("project_service_binding_target_project_id_idx").on(
+			table.targetProjectId,
+		),
+		index("project_service_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
 // File storage resource (organization-scoped) - S3/R2-like file storage
 export const fileStorage = snakeCase.table(
 	"file_storage",
