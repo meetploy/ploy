@@ -575,5 +575,6 @@ describe("service bindings", () => {
 		const result = await resolveRuntimeDeployment("project", "deployment");
 
 		expect(result.serviceBindings).toBeUndefined();
+		expect(result.unavailableServiceBindings).toEqual(["API"]);
 	});
 });

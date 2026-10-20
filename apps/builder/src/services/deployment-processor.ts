@@ -1190,8 +1190,11 @@ async function performDeployment(
 			// Process service bindings from ploy.yaml. The target is another project
 			// in the same organization and is never auto-created, so an unknown
 			// target fails the deployment instead of silently dropping the binding.
+			// Bindings are project-wide and the production deployment calls through
+			// them, so only production deploys may change them, like cron bindings:
+			// a branch push must not retarget production's calls.
 			const desiredServiceBindings: DesiredBinding[] = [];
-			if (ployConfig.service) {
+			if (isProduction && ployConfig.service) {
 				addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
@@ -1202,17 +1205,21 @@ async function performDeployment(
 
 				for (const [bindingName, value] of Object.entries(ployConfig.service)) {
 					const targetProjectName = getServiceProject(value);
-					const targetProject = await db.query.project.findFirst({
+					const targetProjects = await db.query.project.findMany({
 						where: {
 							organizationId: { eq: project.organizationId },
 							name: { eq: targetProjectName },
 							status: { eq: ProjectStatus.ACTIVE },
 						},
 						columns: { id: true },
+						limit: 2,
 					});
+					const targetProject = targetProjects[0];
 
-					if (!targetProject) {
-						const message = `Service binding ${bindingName} targets project '${targetProjectName}', which does not exist in this organization`;
+					if (!targetProject || targetProjects.length > 1) {
+						const message = targetProject
+							? `Service binding ${bindingName} targets project '${targetProjectName}', but more than one project in this organization has that name. Rename one of them.`
+							: `Service binding ${bindingName} targets project '${targetProjectName}', which does not exist in this organization`;
 						addLogEntry(deploymentId, BuildLogLevel.ERROR, message);
 						throw new Error(message);
 					}
@@ -1227,45 +1234,50 @@ async function performDeployment(
 				}
 			}
 
-			await syncBindings(
-				deploymentId,
-				projectId,
-				"service binding",
-				await db.query.projectServiceBinding.findMany({
-					where: {
-						projectId: { eq: projectId },
+			if (isProduction) {
+				await syncBindings(
+					deploymentId,
+					projectId,
+					"service binding",
+					await db.query.projectServiceBinding.findMany({
+						where: {
+							projectId: { eq: projectId },
+						},
+					}),
+					desiredServiceBindings,
+					(binding) => {
+						const row =
+							binding as typeof tables.projectServiceBinding.$inferSelect;
+						return serviceBindingTargetId(
+							row.targetProjectId,
+							row.targetBranch,
+						);
 					},
-				}),
-				desiredServiceBindings,
-				(binding) => {
-					const row =
-						binding as typeof tables.projectServiceBinding.$inferSelect;
-					return serviceBindingTargetId(row.targetProjectId, row.targetBranch);
-				},
-				async (bindingName, targetId) => {
-					const { targetProjectId, targetBranch } =
-						parseServiceBindingTargetId(targetId);
-					await db.insert(tables.projectServiceBinding).values({
-						projectId,
-						bindingName,
-						targetProjectId,
-						targetBranch,
-					});
-				},
-				async (bindingId, _bindingName, targetId) => {
-					const { targetProjectId, targetBranch } =
-						parseServiceBindingTargetId(targetId);
-					await db
-						.update(tables.projectServiceBinding)
-						.set({ targetProjectId, targetBranch })
-						.where(eq(tables.projectServiceBinding.id, bindingId));
-				},
-				async (bindingId) => {
-					await db
-						.delete(tables.projectServiceBinding)
-						.where(eq(tables.projectServiceBinding.id, bindingId));
-				},
-			);
+					async (bindingName, targetId) => {
+						const { targetProjectId, targetBranch } =
+							parseServiceBindingTargetId(targetId);
+						await db.insert(tables.projectServiceBinding).values({
+							projectId,
+							bindingName,
+							targetProjectId,
+							targetBranch,
+						});
+					},
+					async (bindingId, _bindingName, targetId) => {
+						const { targetProjectId, targetBranch } =
+							parseServiceBindingTargetId(targetId);
+						await db
+							.update(tables.projectServiceBinding)
+							.set({ targetProjectId, targetBranch })
+							.where(eq(tables.projectServiceBinding.id, bindingId));
+					},
+					async (bindingId) => {
+						await db
+							.delete(tables.projectServiceBinding)
+							.where(eq(tables.projectServiceBinding.id, bindingId));
+					},
+				);
+			}
 
 			await syncBindings(
 				deploymentId,

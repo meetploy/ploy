@@ -221,6 +221,12 @@ export interface DeploymentServiceProps {
 	callerProjectId: string;
 	callerDeploymentId: string;
 	/**
+	 * Organization of the caller when its worker was loaded. The target is
+	 * checked against it again on every call, so a binding never outlives a
+	 * project moving to another organization by more than a resolver refresh.
+	 */
+	callerOrganizationId: string;
+	/**
 	 * How many service bindings the calling worker's own invocation already
 	 * passed through. Carried in the props rather than the request, because the
 	 * calling worker builds that request and could otherwise reset the count.

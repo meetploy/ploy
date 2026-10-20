@@ -1947,6 +1947,8 @@ export interface WrapperConfig {
 	timerBindings: TimerBinding[];
 	sandboxBindings: SandboxBinding[];
 	serviceBindings: ServiceBinding[];
+	/** Declared service bindings without a target; their calls answer 503. */
+	unavailableServiceBindings?: string[];
 	authBinding?: {
 		databaseId: string;
 	};
@@ -2150,15 +2152,26 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	// Service bindings reach another deployment of the same organization through
 	// a private per-binding fetcher the handler pins to that deployment. Only
 	// the facade is exposed on the user env.
-	if (config.serviceBindings.length > 0) {
+	// The call is a request of its own, so only the caller's trace context is
+	// carried over, never its request or attempt ID.
+	const unavailableServiceBindings = config.unavailableServiceBindings ?? [];
+	if (
+		config.serviceBindings.length > 0 ||
+		unavailableServiceBindings.length > 0
+	) {
 		imports.push(
 			'import { initializeService } from "./__ploy_runtime/service-runtime.js";',
 		);
 		for (const b of config.serviceBindings) {
 			envInjections.push(
-				`userEnv.${b.bindingName} = initializeService(withDiagnosticContext(platformEnv.__ployService_${b.bindingName}, request), ${JSON.stringify(
+				`userEnv.${b.bindingName} = initializeService(platformEnv.__ployService_${b.bindingName}, ${JSON.stringify(
 					`http://${b.targetHost}/`,
-				)});`,
+				)}, { context: request });`,
+			);
+		}
+		for (const bindingName of unavailableServiceBindings) {
+			envInjections.push(
+				`userEnv.${bindingName} = initializeService(undefined, null, { name: ${JSON.stringify(bindingName)} });`,
 			);
 		}
 	}
@@ -2833,6 +2846,20 @@ const handler = {
 				});
 			}
 
+			// A service binding was resolved when the calling worker loaded. Check
+			// the organization again in case either project has moved since.
+			const serviceProps =
+				ctx.props && "targetDeploymentId" in ctx.props ? ctx.props : undefined;
+			if (
+				serviceProps &&
+				deployment.organizationId !== serviceProps.callerOrganizationId
+			) {
+				return new Response(
+					"Service binding target is not in the caller's organization",
+					{ status: 403, headers: { "Cache-Control": "no-store" } },
+				);
+			}
+
 			scope = {
 				projectId,
 				deploymentId,
@@ -2933,6 +2960,8 @@ const handler = {
 				const timerBindings = deployment.timerBindings ?? [];
 				const sandboxBindings = deployment.sandboxBindings ?? [];
 				const serviceBindings = deployment.serviceBindings ?? [];
+				const unavailableServiceBindings =
+					deployment.unavailableServiceBindings ?? [];
 				const hasDBBindings = databaseBindings.length > 0;
 				const hasQueueBindings = queueBindings.length > 0;
 				const hasCacheBindings = cacheBindings.length > 0;
@@ -2941,7 +2970,8 @@ const handler = {
 				const hasWorkflowBindings = workflowBindings.length > 0;
 				const hasTimerBindings = timerBindings.length > 0;
 				const hasSandboxBindings = sandboxBindings.length > 0;
-				const hasServiceBindings = serviceBindings.length > 0;
+				const hasServiceBindings =
+					serviceBindings.length > 0 || unavailableServiceBindings.length > 0;
 				const hasAI = ai === true;
 				const _hasAnyBindings =
 					hasDBBindings ||
@@ -3173,9 +3203,12 @@ const handler = {
 				const serviceDepth = trustedInternal
 					? serviceInvocationDepth(event)
 					: 0;
-				const serviceTargets = serviceBindings
-					.map((b) => `${b.bindingName}:${b.targetDeploymentId}`)
-					.join(",");
+				const serviceTargets = [
+					...serviceBindings.map(
+						(b) => `${b.bindingName}:${b.targetDeploymentId}`,
+					),
+					...unavailableServiceBindings.map((name) => `${name}:none`),
+				].join(",");
 				const loaderId = [
 					id,
 					hasSandboxBindings ? `s${String(sandboxTokenEpoch())}` : null,
@@ -3348,6 +3381,7 @@ const handler = {
 						timerBindings,
 						sandboxBindings,
 						serviceBindings,
+						unavailableServiceBindings,
 						authBinding: deployment.authBinding,
 						handlersKey,
 						assetsBinding: dynamicBuildManifest?.assets?.binding,
@@ -3489,6 +3523,7 @@ const handler = {
 											targetHost: b.targetHost,
 											callerProjectId: projectId,
 											callerDeploymentId: deploymentId,
+											callerOrganizationId: deployment.organizationId,
 											depth: serviceDepth,
 										},
 									}),

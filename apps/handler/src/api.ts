@@ -83,6 +83,8 @@ export interface ResolvedDeployment {
 	authBinding?: AuthBinding;
 	sandboxBindings?: SandboxBinding[];
 	serviceBindings?: ServiceBinding[];
+	/** Declared service bindings without an eligible target. */
+	unavailableServiceBindings?: string[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 	maxLogLineChars?: number;

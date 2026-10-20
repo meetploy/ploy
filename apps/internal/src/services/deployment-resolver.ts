@@ -106,6 +106,9 @@ interface ResolvedResult {
 	authBinding?: AuthBinding;
 	sandboxBindings?: SandboxBinding[];
 	serviceBindings?: ServiceBinding[];
+	// Declared bindings with no eligible target; the handler answers their
+	// calls with 503 instead of leaving them undefined on the worker's env.
+	unavailableServiceBindings?: string[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 	// CPU time one request may spend in the deployment's JavaScript, from the
@@ -471,11 +474,12 @@ async function resolveProjectBindings(
 	}));
 	// Resolved per request path (behind the bindings cache), so a new deployment
 	// of the target project is picked up within the cache's fresh window.
-	const serviceBindings = await resolveServiceBindings(
-		project.organizationId,
-		project.id,
-		projectWithBindings?.serviceBindings ?? [],
-	);
+	const { bindings: serviceBindings, unavailable: unavailableServiceBindings } =
+		await resolveServiceBindings(
+			project.organizationId,
+			project.id,
+			projectWithBindings?.serviceBindings ?? [],
+		);
 	const authBindingRow = projectWithBindings?.authBinding;
 	const authBinding: AuthBinding | null = authBindingRow
 		? {
@@ -536,6 +540,10 @@ async function resolveProjectBindings(
 		timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
 		sandboxBindings: sandboxBindings.length > 0 ? sandboxBindings : undefined,
 		serviceBindings: serviceBindings.length > 0 ? serviceBindings : undefined,
+		unavailableServiceBindings:
+			unavailableServiceBindings.length > 0
+				? unavailableServiceBindings
+				: undefined,
 		authBinding: authBinding ?? undefined,
 		ai: project.ai ?? undefined,
 		logLevel: project.logLevel ?? undefined,
@@ -1365,8 +1373,9 @@ async function resolveServiceBindings(
 	organizationId: string,
 	projectId: string,
 	rows: ProjectServiceBindingRows,
-): Promise<ServiceBinding[]> {
+): Promise<{ bindings: ServiceBinding[]; unavailable: string[] }> {
 	const bindings: ServiceBinding[] = [];
+	const unavailable: string[] = [];
 
 	for (const row of rows) {
 		const target = row.targetProject;
@@ -1386,6 +1395,7 @@ async function resolveServiceBindings(
 						? "target project in another organization"
 						: "target project not active",
 			});
+			unavailable.push(row.bindingName);
 			continue;
 		}
 
@@ -1410,6 +1420,7 @@ async function resolveServiceBindings(
 				targetProjectId: target.id,
 				targetBranch: row.targetBranch,
 			});
+			unavailable.push(row.bindingName);
 			continue;
 		}
 
@@ -1421,5 +1432,5 @@ async function resolveServiceBindings(
 		});
 	}
 
-	return bindings;
+	return { bindings, unavailable };
 }

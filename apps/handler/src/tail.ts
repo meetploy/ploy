@@ -267,7 +267,15 @@ export default {
 				isDispatcherCandidate && event.entrypoint === SERVICE_ENTRYPOINT
 					? findServiceCall(event)
 					: undefined;
-			if (serviceCall === null) {
+			// Only the service entrypoint logs this marker. Anywhere else it was
+			// forged, or the runtime stopped reporting the entrypoint; either way
+			// the event's headers cannot be trusted to attribute it.
+			if (
+				serviceCall === null ||
+				(serviceCall === undefined &&
+					isDispatcherCandidate &&
+					findLogMarker(event, SERVICE_CALL_MARKER) !== undefined)
+			) {
 				continue;
 			}
 
@@ -510,7 +518,9 @@ export default {
 										: undefined),
 								callerDeploymentId: serviceCall?.call.callerDeploymentId,
 								method: event.event.request.method,
-								headers: event.event.request.headers,
+								headers: serviceCall
+									? requestHeaders
+									: event.event.request.headers,
 								statusCode: event.event.response?.status,
 								clientIp: event.event.request.cf?.clientIp,
 								wallTime: event.wallTime,

@@ -542,6 +542,36 @@ describe("joining user worker usage onto the request log", () => {
 		expect(String((logs[0]?.[1] as RequestInit).body)).toContain("rendered");
 	});
 
+	it("ignores usage a service-binding call reports under the caller's attempt ID", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const attemptId = crypto.randomUUID();
+		const serviceCall: TraceEvent = {
+			scriptName: null,
+			entrypoint: "PloyDeploymentService",
+			cpuTime: 1,
+			wallTime: 5,
+			outcome: "ok",
+			logs: [],
+			event: {
+				request: {
+					url: "http://api.ploy.dev/inner",
+					method: "GET",
+					headers: { "X-Ploy-Attempt-Id": attemptId },
+				},
+				response: { status: 200 },
+			},
+		};
+
+		await tailHandler.tail(
+			[userWorkerEvent(attemptId), serviceCall, dispatcherEvent(attemptId)],
+			{ internal: { fetch } },
+		);
+
+		expect(requestLogBodies(fetch)).toEqual([
+			expect.objectContaining({ url: requestUrl, cpuTime: 340 }),
+		]);
+	});
+
 	it("waits for a user worker event that arrives in a later batch", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
 		const attemptId = crypto.randomUUID();
@@ -765,7 +795,7 @@ describe("service-binding calls", () => {
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
-	it("leaves the caller unset for requests from outside the platform", async () => {
+	it("drops an event whose service marker did not come from the service entrypoint", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
 		await tailHandler.tail(
 			[
@@ -784,12 +814,20 @@ describe("service-binding calls", () => {
 			],
 			{ internal: { fetch } },
 		);
-		const calls = fetch.mock.calls.filter(
-			(call) => call[0] === "http://internal/requests/ingest",
-		);
-		expect(calls).toHaveLength(1);
-		expect(
-			JSON.parse(String((calls[0]?.[1] as RequestInit).body)),
-		).not.toHaveProperty("callerDeploymentId");
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("stores the headers the handler served, not the ones the caller forged", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail([serviceCallEvent([marker()])], {
+			internal: { fetch },
+		});
+		const body = JSON.parse(
+			String((fetch.mock.calls[0]?.[1] as RequestInit).body),
+		) as { headers: Record<string, string> };
+		expect(body.headers).toEqual({
+			"X-Request-Id": requestId,
+			"X-Ploy-Host": "api.ploy.dev",
+		});
 	});
 });
