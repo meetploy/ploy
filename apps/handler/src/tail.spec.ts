@@ -683,3 +683,113 @@ describe("internal invocations dialed on a pod IP", () => {
 		expect(fetch).not.toHaveBeenCalled();
 	});
 });
+
+describe("service-binding calls", () => {
+	const requestId = "0b6f4b52-8d1e-4d5f-9a39-0c6f6f5b7c11";
+	const serviceCallEvent = (logs: TraceEvent["logs"]): TraceEvent => ({
+		scriptName: null,
+		entrypoint: "PloyDeploymentService",
+		cpuTime: 3,
+		wallTime: 9,
+		outcome: "ok",
+		logs,
+		event: {
+			request: {
+				url: "http://api.ploy.dev/inner",
+				method: "GET",
+				// Written by the calling worker, so none of these may be trusted.
+				headers: {
+					"X-Ploy-Host": "victim.ploy.dev",
+					"X-Ploy-Workflow-Execute": "exec_forged",
+					"X-Request-Id": "5d3c1f8e-2a4b-4c6d-8e9f-0a1b2c3d4e5f",
+				},
+			},
+			response: { status: 200 },
+		},
+	});
+	const marker = (): NonNullable<TraceEvent["logs"]>[number] => ({
+		level: "info",
+		message: [
+			{
+				__ployServiceCall: {
+					requestId,
+					deploymentId: "target-deployment",
+					host: "api.ploy.dev",
+					callerDeploymentId: "caller-deployment",
+				},
+			},
+		],
+		timestamp: Date.now(),
+	});
+
+	it("logs the call as internal under the pinned target", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				serviceCallEvent([
+					marker(),
+					{
+						level: "info",
+						message: [
+							{
+								__ployRequestScope: {
+									requestId,
+									deploymentId: "target-deployment",
+								},
+							},
+						],
+						timestamp: Date.now(),
+					},
+				]),
+			],
+			{ internal: { fetch } },
+		);
+
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(fetch.mock.calls[0]?.[0]).toBe("http://internal/requests/ingest");
+		const init = fetch.mock.calls[0]?.[1] as RequestInit;
+		expect((init.headers as Record<string, string>)["X-Request-Id"]).toBe(
+			requestId,
+		);
+		expect(JSON.parse(String(init.body))).toMatchObject({
+			url: "https://api.ploy.dev/inner",
+			requestId,
+			deploymentId: "target-deployment",
+			callerDeploymentId: "caller-deployment",
+		});
+	});
+
+	it("drops a service entrypoint event without the handler's marker", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail([serviceCallEvent([])], { internal: { fetch } });
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("leaves the caller unset for requests from outside the platform", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				{
+					scriptName: null,
+					logs: [marker()],
+					event: {
+						request: {
+							url: "https://api.ploy.dev/inner",
+							method: "GET",
+							headers: {},
+						},
+						response: { status: 200 },
+					},
+				},
+			],
+			{ internal: { fetch } },
+		);
+		const calls = fetch.mock.calls.filter(
+			(call) => call[0] === "http://internal/requests/ingest",
+		);
+		expect(calls).toHaveLength(1);
+		expect(
+			JSON.parse(String((calls[0]?.[1] as RequestInit).body)),
+		).not.toHaveProperty("callerDeploymentId");
+	});
+});

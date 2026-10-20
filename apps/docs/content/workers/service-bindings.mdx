@@ -83,6 +83,11 @@ The target worker runs normally: it sees its own environment variables and
 bindings, writes its own logs, and its deployment is the one billed for the
 invocation.
 
+In the target deployment's request logs, a call that arrived through a binding
+is marked **Internal** and names the project that made it, so traffic from
+your own services is distinguishable from traffic from the internet. Each call
+gets its own request ID, even when the caller forwards its incoming request.
+
 ## Access and isolation
 
 - **Same organization only.** A binding can only ever reach a project your

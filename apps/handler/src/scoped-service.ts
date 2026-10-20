@@ -8,6 +8,8 @@
 // that deployment may call. The props are fixed by the trusted handler when the
 // worker is loaded; nothing inside the isolate can widen them.
 
+import { REQUEST_ID_HEADER } from "@meetploy/shared";
+
 export type ScopedServiceName = "db" | "broker" | "internal" | "primary";
 
 export interface ScopedServiceProps {
@@ -176,6 +178,24 @@ export async function fetchScopedService(
 	}
 	return await target.fetch(scoped);
 }
+
+/** Handler entrypoint that serves service-binding calls. */
+export const SERVICE_ENTRYPOINT = "PloyDeploymentService";
+
+/**
+ * Console marker {@link SERVICE_ENTRYPOINT} logs for the tail worker. The tail
+ * sees the request exactly as the calling worker built it, so its headers are
+ * customer-controlled; the marker carries what the handler pinned instead.
+ */
+export const SERVICE_CALL_MARKER = "__ployServiceCall";
+
+export interface ServiceCallMarker {
+	requestId: string;
+	deploymentId: string;
+	host: string;
+	callerDeploymentId: string;
+}
+
 /** Depth of the service-binding chain that produced a request. */
 export const SERVICE_DEPTH_HEADER = "X-Ploy-Service-Depth";
 
@@ -224,12 +244,14 @@ export function serviceInvocationDepth(request: Request): number {
  * deployment: the caller's own `X-Ploy-*` headers and skew pin are dropped,
  * and the trusted scope of the binding's target is forced on. The request
  * never leaves the handler, so the host here only selects which deployment
- * the pipeline resolves.
+ * the pipeline resolves. The call gets its own request ID, so a forwarded
+ * request is not logged and correlated as the caller's.
  */
 export function scopeDeploymentRequest(
 	request: Request,
 	props: DeploymentServiceProps,
 	depth: number,
+	requestId: string,
 ): Request {
 	const url = new URL(request.url);
 	url.protocol = "http:";
@@ -244,6 +266,7 @@ export function scopeDeploymentRequest(
 		}
 	}
 	headers.delete("x-deployment-id");
+	headers.set(REQUEST_ID_HEADER, requestId);
 	headers.set("X-Ploy-Trusted-Internal", "true");
 	headers.set("X-Ploy-Host", props.targetHost);
 	headers.set("X-Ploy-Project-Id", props.targetProjectId);

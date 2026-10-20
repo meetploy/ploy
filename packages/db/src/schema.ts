@@ -1443,6 +1443,9 @@ export const requestLog = snakeCase.table(
 		requestId: text(),
 		// Handler pod that served the request, for per-pod load analysis.
 		handlerPod: text(),
+		// Deployment that invoked this request through a service binding; null
+		// for requests that arrived from outside the platform.
+		callerDeploymentId: cText(),
 	},
 	(table) => [
 		index("request_log_deployment_id_timestamp_idx").on(

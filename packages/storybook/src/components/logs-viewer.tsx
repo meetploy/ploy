@@ -641,6 +641,16 @@ export function LogsViewer({
 							{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
 						</span>
 
+						{httpData?.caller && (
+							<span
+								title={`Invoked through a service binding by deployment ${httpData.caller.deploymentId}, without leaving the platform network`}
+								className="mt-1 inline-flex items-center rounded px-1.5 py-0.5 font-sans text-xs bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+							>
+								Internal · from{" "}
+								{httpData.caller.projectName ?? httpData.caller.deploymentId}
+							</span>
+						)}
+
 						{httpData?.attribution && (
 							<details className="mt-1 min-w-0 text-gray-700 dark:text-gray-300">
 								<summary className="cursor-pointer">

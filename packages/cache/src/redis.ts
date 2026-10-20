@@ -235,6 +235,8 @@ export interface QueuedRequestLogEntry {
 	traceId?: string;
 	requestId?: string;
 	handlerPod?: string;
+	// Deployment whose service binding invoked this request.
+	callerDeploymentId?: string;
 }
 
 export interface StreamRequestLogEntry extends QueuedRequestLogEntry {

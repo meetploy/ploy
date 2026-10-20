@@ -18,7 +18,9 @@ import {
 	scopeDeploymentRequest,
 	serviceInvocationDepth,
 	MAX_SERVICE_DEPTH,
+	SERVICE_CALL_MARKER,
 	type DeploymentServiceProps,
+	type ServiceCallMarker,
 	type ScopedServiceProps,
 } from "@/scoped-service.js";
 import { createSandboxToken, createToken, sandboxTokenEpoch } from "@/token.js";
@@ -2518,13 +2520,25 @@ export const PloyDeploymentService = {
 			});
 		}
 
+		// The tail cannot trust this request's headers, which the calling worker
+		// wrote, so the call is attributed from what its props pin instead.
+		const requestId = crypto.randomUUID();
+		const serviceCall: ServiceCallMarker = {
+			requestId,
+			deploymentId: props.targetDeploymentId,
+			host: props.targetHost,
+			callerDeploymentId: props.callerDeploymentId,
+		};
+		// eslint-disable-next-line no-console
+		console.info({ [SERVICE_CALL_MARKER]: serviceCall });
+
 		const depth = props.depth;
 		if (depth >= MAX_SERVICE_DEPTH) {
 			return new Response("Service binding loop detected", { status: 508 });
 		}
 
 		return await handler.fetch(
-			scopeDeploymentRequest(request, props, depth),
+			scopeDeploymentRequest(request, props, depth, requestId),
 			env,
 			ctx,
 		);

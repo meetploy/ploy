@@ -255,6 +255,7 @@ describe("service bindings", () => {
 			}),
 			serviceProps,
 			1,
+			"0b6f4b52-8d1e-4d5f-9a39-0c6f6f5b7c11",
 		);
 
 		const url = new URL(scoped.url);
@@ -271,6 +272,9 @@ describe("service bindings", () => {
 		expect(scoped.headers.get("X-Ploy-Service-Depth")).toBe("2");
 		expect(scoped.headers.get("X-Ploy-Service-Caller")).toBe("deployment");
 		expect(scoped.headers.get("x-deployment-id")).toBeNull();
+		expect(scoped.headers.get("X-Request-Id")).toBe(
+			"0b6f4b52-8d1e-4d5f-9a39-0c6f6f5b7c11",
+		);
 		expect(scoped.headers.get("Accept")).toBe("application/json");
 	});
 

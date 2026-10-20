@@ -377,6 +377,7 @@ export default function DeploymentDetailPage() {
 					cpuTime: log.cpuTime,
 					requestSize: log.requestSize,
 					responseSize: log.responseSize,
+					caller: log.caller,
 				},
 			},
 		}));
