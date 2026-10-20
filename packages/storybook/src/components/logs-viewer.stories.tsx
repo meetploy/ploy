@@ -129,6 +129,27 @@ const requestLogs: LogEntry[] = [
 		},
 	},
 	{
+		id: "1-internal",
+		timestamp: new Date().toISOString(),
+		level: "info",
+		message: {
+			http: {
+				method: "GET",
+				path: "/api/users/42",
+				statusCode: 200,
+				wallTime: 6.18,
+				cpuTime: 2,
+				requestSize: 0,
+				responseSize: 512,
+				caller: {
+					deploymentId: "dpl_web_01",
+					projectId: "prj_web",
+					projectName: "web",
+				},
+			},
+		},
+	},
+	{
 		id: "2",
 		timestamp: new Date().toISOString(),
 		level: "info",
