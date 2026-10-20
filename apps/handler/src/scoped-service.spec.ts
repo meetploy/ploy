@@ -1,12 +1,24 @@
+import { runInNewContext } from "node:vm";
+
 import { describe, expect, it, vi } from "vitest";
+
+import { SERVICE_RUNTIME_CODE } from "@meetploy/shared";
 
 import {
 	fetchScopedService,
+	MAX_SERVICE_DEPTH,
 	isScopedPathAllowed,
 	runtimeServiceScopes,
+	scopeDeploymentRequest,
+	serviceInvocationDepth,
+	type DeploymentServiceProps,
 	type ScopedServiceTargets,
 } from "./scoped-service.js";
-import { generateWrapperCode, type WrapperConfig } from "./serve.js";
+import {
+	generateWrapperCode,
+	PloyDeploymentService,
+	type WrapperConfig,
+} from "./serve.js";
 
 const config: WrapperConfig = {
 	workerKey: "worker.js",
@@ -32,6 +44,7 @@ const config: WrapperConfig = {
 		{ bindingName: "TIMER", timerId: "timer-1", timerName: "tick" },
 	],
 	sandboxBindings: [],
+	serviceBindings: [],
 	authBinding: { databaseId: "auth-db" },
 };
 
@@ -223,5 +236,189 @@ describe("fetchScopedService", () => {
 		expect(headers.get("X-Ploy-Project-Id")).toBeNull();
 		expect(headers.get("X-Ploy-Deployment-Id")).toBeNull();
 		expect(headers.get("Accept")).toBe("image/svg+xml");
+	});
+});
+
+const serviceProps: DeploymentServiceProps = {
+	bindingName: "API",
+	targetProjectId: "target-project",
+	targetDeploymentId: "target-deployment",
+	targetHost: "api.ploy.dev",
+	callerProjectId: "project",
+	callerDeploymentId: "deployment",
+	callerOrganizationId: "org",
+	depth: 0,
+};
+
+describe("service bindings", () => {
+	it("routes to the bound deployment and drops caller-controlled scope", () => {
+		const scoped = scopeDeploymentRequest(
+			new Request("https://caller.ploy.dev/users?dpl=caller-pin&q=1", {
+				headers: {
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Project-Id": "victim-project",
+					"X-Ploy-Deployment-Id": "victim-deployment",
+					"X-Ploy-Service-Depth": "4",
+					"x-deployment-id": "caller-pin",
+					Accept: "application/json",
+				},
+			}),
+			serviceProps,
+			1,
+			"0b6f4b52-8d1e-4d5f-9a39-0c6f6f5b7c11",
+		);
+
+		const url = new URL(scoped.url);
+		expect(url.host).toBe("api.ploy.dev");
+		expect(url.pathname).toBe("/users");
+		expect(url.searchParams.get("dpl")).toBeNull();
+		expect(url.searchParams.get("q")).toBe("1");
+		expect(scoped.headers.get("X-Ploy-Project-Id")).toBe("target-project");
+		expect(scoped.headers.get("X-Ploy-Deployment-Id")).toBe(
+			"target-deployment",
+		);
+		expect(scoped.headers.get("X-Ploy-Host")).toBe("api.ploy.dev");
+		expect(scoped.headers.get("X-Ploy-Trusted-Internal")).toBe("true");
+		expect(scoped.headers.get("X-Ploy-Service-Depth")).toBe("2");
+		expect(scoped.headers.get("X-Ploy-Service-Caller")).toBe("deployment");
+		expect(scoped.headers.get("x-deployment-id")).toBeNull();
+		expect(scoped.headers.get("X-Request-Id")).toBe(
+			"0b6f4b52-8d1e-4d5f-9a39-0c6f6f5b7c11",
+		);
+		expect(scoped.headers.get("Accept")).toBe("application/json");
+	});
+
+	it("reads the chain depth only from a well-formed header", () => {
+		expect(serviceInvocationDepth(new Request("http://app/"))).toBe(0);
+		expect(
+			serviceInvocationDepth(
+				new Request("http://app/", {
+					headers: { "X-Ploy-Service-Depth": "3" },
+				}),
+			),
+		).toBe(3);
+		expect(
+			serviceInvocationDepth(
+				new Request("http://app/", {
+					headers: { "X-Ploy-Service-Depth": "not-a-number" },
+				}),
+			),
+		).toBe(0);
+	});
+
+	it("exposes only the facade on the user env", () => {
+		const wrapper = generateWrapperCode({
+			...config,
+			serviceBindings: [
+				{
+					bindingName: "API",
+					targetProjectId: "target-project",
+					targetDeploymentId: "target-deployment",
+					targetHost: "api.ploy.dev",
+				},
+			],
+		});
+
+		expect(wrapper).toContain(
+			'import { initializeService } from "./__ploy_runtime/service-runtime.js";',
+		);
+		expect(wrapper).toContain(
+			'userEnv.API = initializeService(platformEnv.__ployService_API, "http://api.ploy.dev/", { context: request });',
+		);
+		expect(wrapper).not.toContain("userEnv.__ployService_API");
+	});
+
+	it("binds an unavailable binding to a 503 stand-in", () => {
+		const wrapper = generateWrapperCode({
+			...config,
+			unavailableServiceBindings: ["API"],
+		});
+
+		expect(wrapper).toContain(
+			'userEnv.API = initializeService(undefined, null, { name: "API" });',
+		);
+	});
+});
+
+describe("service binding runtime", () => {
+	interface Facade {
+		fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+	}
+	const initializeService = runInNewContext(
+		`${SERVICE_RUNTIME_CODE.replace("export function", "function")}\ninitializeService;`,
+		{ Request, Headers, Response, URL, TypeError },
+	) as (
+		service: { fetch: (request: Request) => Promise<Response> } | undefined,
+		baseUrl: string | null,
+		options?: { context?: Request; name?: string },
+	) => Facade;
+
+	it("sends a fresh request that carries only the caller's trace context", async () => {
+		const fetch = vi.fn((request: Request) =>
+			Promise.resolve(new Response(request.url)),
+		);
+		const service = initializeService({ fetch }, "http://api.ploy.dev/", {
+			context: new Request("https://app.ploy.dev/", {
+				headers: { traceparent: "00-trace-span-01", "X-Request-Id": "parent" },
+			}),
+		});
+
+		await service.fetch("/users", {
+			headers: {
+				"X-Request-Id": "forged",
+				"X-Ploy-Attempt-Id": "forged",
+				"X-Ploy-Host": "victim.ploy.dev",
+				Accept: "application/json",
+			},
+		});
+
+		const sent = fetch.mock.calls[0]?.[0];
+		expect(sent?.url).toBe("http://api.ploy.dev/users");
+		expect(Object.fromEntries(sent?.headers ?? [])).toEqual({
+			accept: "application/json",
+			traceparent: "00-trace-span-01",
+		});
+	});
+
+	it("answers 503 for a binding without a target", async () => {
+		const response = await initializeService(undefined, null, {
+			name: "API",
+		}).fetch("/users");
+
+		expect(response.status).toBe(503);
+		expect(await response.text()).toContain("Service binding API");
+	});
+});
+
+describe("PloyDeploymentService", () => {
+	const ctx = (props?: DeploymentServiceProps) =>
+		({ exports: {}, props }) as unknown as Parameters<
+			typeof PloyDeploymentService.fetch
+		>[2];
+
+	it("refuses a call without pinned props", async () => {
+		const response = await PloyDeploymentService.fetch(
+			new Request("http://api.ploy.dev/"),
+			{} as never,
+			ctx(),
+		);
+		expect(response.status).toBe(403);
+	});
+
+	it("breaks the chain at the depth limit", async () => {
+		const info = vi.spyOn(console, "info").mockImplementation(() => {});
+		const response = await PloyDeploymentService.fetch(
+			new Request("http://api.ploy.dev/"),
+			{} as never,
+			ctx({ ...serviceProps, depth: MAX_SERVICE_DEPTH }),
+		);
+		expect(response.status).toBe(508);
+		expect(info).toHaveBeenCalledWith({
+			__ployServiceCall: expect.objectContaining({
+				deploymentId: "target-deployment",
+				callerDeploymentId: "deployment",
+			}),
+		});
+		info.mockRestore();
 	});
 });

@@ -8,6 +8,8 @@
 // that deployment may call. The props are fixed by the trusted handler when the
 // worker is loaded; nothing inside the isolate can widen them.
 
+import { REQUEST_ID_HEADER } from "@meetploy/shared";
+
 export type ScopedServiceName = "db" | "broker" | "internal" | "primary";
 
 export interface ScopedServiceProps {
@@ -175,4 +177,114 @@ export async function fetchScopedService(
 		);
 	}
 	return await target.fetch(scoped);
+}
+
+/** Handler entrypoint that serves service-binding calls. */
+export const SERVICE_ENTRYPOINT = "PloyDeploymentService";
+
+/**
+ * Console marker {@link SERVICE_ENTRYPOINT} logs for the tail worker. The tail
+ * sees the request exactly as the calling worker built it, so its headers are
+ * customer-controlled; the marker carries what the handler pinned instead.
+ */
+export const SERVICE_CALL_MARKER = "__ployServiceCall";
+
+export interface ServiceCallMarker {
+	requestId: string;
+	deploymentId: string;
+	host: string;
+	callerDeploymentId: string;
+}
+
+/** Depth of the service-binding chain that produced a request. */
+export const SERVICE_DEPTH_HEADER = "X-Ploy-Service-Depth";
+
+/** Deployment that invoked a service binding; correlation only. */
+export const SERVICE_CALLER_HEADER = "X-Ploy-Service-Caller";
+
+/**
+ * Service bindings may chain (A -> B -> C). Beyond this depth the handler
+ * refuses the request rather than letting a cycle exhaust the isolate.
+ */
+export const MAX_SERVICE_DEPTH = 8;
+
+/**
+ * Props the handler pins onto a deployment service binding when it loads a
+ * worker. Customer code holds only a facade over the resulting fetcher, so
+ * the target deployment is fixed by trusted configuration.
+ */
+export interface DeploymentServiceProps {
+	bindingName: string;
+	targetProjectId: string;
+	targetDeploymentId: string;
+	targetHost: string;
+	callerProjectId: string;
+	callerDeploymentId: string;
+	/**
+	 * Organization of the caller when its worker was loaded. The target is
+	 * checked against it again on every call, so a binding never outlives a
+	 * project moving to another organization by more than a resolver refresh.
+	 */
+	callerOrganizationId: string;
+	/**
+	 * How many service bindings the calling worker's own invocation already
+	 * passed through. Carried in the props rather than the request, because the
+	 * calling worker builds that request and could otherwise reset the count.
+	 */
+	depth: number;
+}
+
+/**
+ * Depth a request arrived with. Informational only — the authoritative count
+ * lives in {@link DeploymentServiceProps.depth}; this is what the handler
+ * pipeline uses as a backstop against a forged header.
+ */
+export function serviceInvocationDepth(request: Request): number {
+	const raw = request.headers.get(SERVICE_DEPTH_HEADER);
+	const parsed = raw === null ? 0 : Number(raw);
+	return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+}
+
+/**
+ * Rewrites a customer request so the handler serves it as the target
+ * deployment: the caller's own `X-Ploy-*` headers and skew pin are dropped,
+ * and the trusted scope of the binding's target is forced on. The request
+ * never leaves the handler, so the host here only selects which deployment
+ * the pipeline resolves. The call gets its own request ID, so a forwarded
+ * request is not logged and correlated as the caller's.
+ */
+export function scopeDeploymentRequest(
+	request: Request,
+	props: DeploymentServiceProps,
+	depth: number,
+	requestId: string,
+): Request {
+	const url = new URL(request.url);
+	url.protocol = "http:";
+	url.host = props.targetHost;
+	// The caller must not choose which deployment of the target answers.
+	url.searchParams.delete("dpl");
+
+	const headers = new Headers(request.headers);
+	for (const name of Array.from(headers.keys())) {
+		if (name.toLowerCase().startsWith("x-ploy-")) {
+			headers.delete(name);
+		}
+	}
+	headers.delete("x-deployment-id");
+	headers.set(REQUEST_ID_HEADER, requestId);
+	headers.set("X-Ploy-Trusted-Internal", "true");
+	headers.set("X-Ploy-Host", props.targetHost);
+	headers.set("X-Ploy-Project-Id", props.targetProjectId);
+	headers.set("X-Ploy-Deployment-Id", props.targetDeploymentId);
+	headers.set(SERVICE_DEPTH_HEADER, String(depth + 1));
+	headers.set(SERVICE_CALLER_HEADER, props.callerDeploymentId);
+
+	return new Request(url.toString(), {
+		method: request.method,
+		headers,
+		body: request.body,
+		redirect: request.redirect,
+		...(request.body ? { duplex: "half" } : {}),
+	} as RequestInit);
 }

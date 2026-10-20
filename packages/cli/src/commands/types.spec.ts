@@ -39,6 +39,16 @@ describe("generateEnvType", () => {
 		expect(output).toContain("\t\tSANDBOX: SandboxBinding;");
 	});
 
+	it("includes service bindings when configured", () => {
+		const output = generateEnvType({
+			service: {
+				API: "api",
+			},
+		});
+
+		expect(output).toContain("\t\tAPI: ServiceBinding;");
+	});
+
 	it("includes cache bindings when configured", () => {
 		const output = generateEnvType({
 			cache: {

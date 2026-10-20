@@ -25,6 +25,12 @@ export interface HttpLogData {
 	origin?: string | null;
 	requestSize?: number | null;
 	responseSize?: number | null;
+	/** Deployment that invoked the request through a service binding. */
+	caller?: {
+		deploymentId: string;
+		projectId: string | null;
+		projectName: string | null;
+	} | null;
 }
 
 /**

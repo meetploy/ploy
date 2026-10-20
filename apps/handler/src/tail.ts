@@ -7,9 +7,15 @@ import {
 	extractTraceId,
 	shouldLogRequest,
 	isRequestId,
+	REQUEST_ID_HEADER,
 } from "@meetploy/shared";
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import {
+	SERVICE_CALL_MARKER,
+	SERVICE_ENTRYPOINT,
+	type ServiceCallMarker,
+} from "./scoped-service.js";
 import {
 	USER_WORKER_ATTEMPT_MARKER,
 	USER_WORKER_USAGE_WAIT_MS,
@@ -106,7 +112,70 @@ function findLogMarker(
 		);
 }
 
+interface ServiceCall {
+	marker: Record<string, unknown>;
+	call: ServiceCallMarker;
+}
+
+/**
+ * The attribution the handler pinned for a service-binding call, or null when
+ * the event carries no well-formed marker.
+ */
+function findServiceCall(event: TraceEvent): ServiceCall | null {
+	const marker = findLogMarker(event, SERVICE_CALL_MARKER);
+	const call = marker?.[SERVICE_CALL_MARKER];
+	if (!marker || typeof call !== "object" || call === null) {
+		return null;
+	}
+	const { requestId, deploymentId, host, callerDeploymentId } = call as Record<
+		string,
+		unknown
+	>;
+	if (
+		typeof requestId !== "string" ||
+		typeof deploymentId !== "string" ||
+		typeof host !== "string" ||
+		typeof callerDeploymentId !== "string"
+	) {
+		return null;
+	}
+	return {
+		marker,
+		call: { requestId, deploymentId, host, callerDeploymentId },
+	};
+}
+
+/**
+ * Headers of a service-binding call as the handler served it. The calling
+ * worker wrote the originals, so every platform header it set is dropped and
+ * the request ID and host the handler pinned take their place.
+ */
+export function serviceCallHeaders(
+	headers: Record<string, string>,
+	call: ServiceCallMarker,
+): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const [name, value] of Object.entries(headers)) {
+		const lower = name.toLowerCase();
+		if (
+			lower.startsWith("x-ploy-") ||
+			lower === REQUEST_ID_HEADER.toLowerCase()
+		) {
+			continue;
+		}
+		result[name] = value;
+	}
+	result[REQUEST_ID_HEADER] = call.requestId;
+	result["X-Ploy-Host"] = call.host;
+	return result;
+}
+
 function recordUserWorkerUsage(event: TraceEvent): void {
+	// A service-binding call carries whatever headers the calling worker set,
+	// including its own attempt ID, so it must not report usage for it.
+	if (event.entrypoint === SERVICE_ENTRYPOINT) {
+		return;
+	}
 	const attemptId = getHeader(
 		event.event?.request?.headers ?? {},
 		"X-Ploy-Attempt-Id",
@@ -188,17 +257,38 @@ export default {
 				continue;
 			}
 
-			// Extract trace ID from request headers or generate a new one
-			// This allows request correlation across logs and request entries
-			const requestHeaders = event.event?.request?.headers ?? {};
-			const workflowExecutionId = getHeader(
-				requestHeaders,
-				"X-Ploy-Workflow-Execute",
-			);
 			const isDispatcherCandidate =
 				event.scriptName === "main" ||
 				event.scriptName === null ||
 				event.scriptName === undefined;
+			// A service-binding call is served by the dispatcher, but the request it
+			// reports is the one the calling worker built.
+			const serviceCall =
+				isDispatcherCandidate && event.entrypoint === SERVICE_ENTRYPOINT
+					? findServiceCall(event)
+					: undefined;
+			// Only the service entrypoint logs this marker. Anywhere else it was
+			// forged, or the runtime stopped reporting the entrypoint; either way
+			// the event's headers cannot be trusted to attribute it.
+			if (
+				serviceCall === null ||
+				(serviceCall === undefined &&
+					isDispatcherCandidate &&
+					findLogMarker(event, SERVICE_CALL_MARKER) !== undefined)
+			) {
+				continue;
+			}
+
+			// Extract trace ID from request headers or generate a new one
+			// This allows request correlation across logs and request entries
+			const rawRequestHeaders = event.event?.request?.headers ?? {};
+			const requestHeaders = serviceCall
+				? serviceCallHeaders(rawRequestHeaders, serviceCall.call)
+				: rawRequestHeaders;
+			const workflowExecutionId = getHeader(
+				requestHeaders,
+				"X-Ploy-Workflow-Execute",
+			);
 			const scopeMarker = isDispatcherCandidate
 				? findLogMarker(event, "__ployRequestScope")
 				: undefined;
@@ -282,7 +372,9 @@ export default {
 					(log) =>
 						(scopeMarker === undefined || !log.message.includes(scopeMarker)) &&
 						(attemptMarker === undefined ||
-							!log.message.includes(attemptMarker)),
+							!log.message.includes(attemptMarker)) &&
+						(serviceCall === undefined ||
+							!log.message.includes(serviceCall.marker)),
 				),
 				...(event.exceptions?.map((exception) => ({
 					level: "error",
@@ -345,6 +437,7 @@ export default {
 								url: requestUrl,
 								deploymentId:
 									userWorkerDeploymentId(event.scriptName) ??
+									serviceCall?.call.deploymentId ??
 									(scope?.requestId ===
 									getHeader(requestHeaders, "X-Request-Id")
 										? scope?.deploymentId
@@ -418,12 +511,16 @@ export default {
 									? getHeader(requestHeaders, "X-Request-Id")
 									: undefined,
 								deploymentId:
-									scope?.requestId ===
+									serviceCall?.call.deploymentId ??
+									(scope?.requestId ===
 									(getHeader(requestHeaders, "X-Request-Id") ?? "")
 										? scope?.deploymentId
-										: undefined,
+										: undefined),
+								callerDeploymentId: serviceCall?.call.callerDeploymentId,
 								method: event.event.request.method,
-								headers: event.event.request.headers,
+								headers: serviceCall
+									? requestHeaders
+									: event.event.request.headers,
 								statusCode: event.event.response?.status,
 								clientIp: event.event.request.cf?.clientIp,
 								wallTime: event.wallTime,

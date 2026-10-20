@@ -57,6 +57,7 @@ const ingestRoute = createRoute({
 						origin: z.string().optional(),
 						userAgent: z.string().optional(),
 						handlerPod: z.string().max(253).optional(),
+						callerDeploymentId: z.string().max(64).optional(),
 					}),
 				},
 			},
@@ -99,6 +100,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		origin?: string;
 		userAgent?: string;
 		handlerPod?: string;
+		callerDeploymentId?: string;
 	};
 
 	try {
@@ -160,6 +162,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			traceId: payload.traceId,
 			requestId: payload.requestId,
 			handlerPod: payload.handlerPod,
+			callerDeploymentId: payload.callerDeploymentId,
 		};
 		await publishRequestLogEntry(entry);
 

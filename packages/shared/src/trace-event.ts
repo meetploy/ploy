@@ -32,6 +32,8 @@ export interface TraceEvent {
 	};
 	outcome?: string;
 	scriptName?: string | null;
+	/** Named entrypoint the event invoked; absent for the default export. */
+	entrypoint?: string | null;
 	wallTime?: number;
 	cpuTime?: number;
 	truncated?: boolean;

@@ -568,6 +568,7 @@ function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
 		workflowBindings: [],
 		timerBindings: [],
 		sandboxBindings: [],
+		serviceBindings: [],
 		...overrides,
 	};
 }

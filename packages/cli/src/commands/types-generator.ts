@@ -11,6 +11,7 @@ interface EnvTypeConfig {
 	fs?: Record<string, string>;
 	timer?: Record<string, string>;
 	sandbox?: Record<string, string>;
+	service?: Record<string, unknown>;
 	auth?: unknown;
 }
 
@@ -77,6 +78,12 @@ export function generateEnvType(config: EnvTypeConfig): string {
 	if (config.sandbox) {
 		for (const bindingName of Object.keys(config.sandbox)) {
 			properties.push(`\t${bindingName}: SandboxBinding;`);
+		}
+	}
+
+	if (config.service) {
+		for (const bindingName of Object.keys(config.service)) {
+			properties.push(`\t${bindingName}: ServiceBinding;`);
 		}
 	}
 

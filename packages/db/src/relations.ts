@@ -121,6 +121,14 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.projectSandboxBinding.projectId,
 		}),
+		serviceBindings: r.many.projectServiceBinding({
+			from: r.project.id,
+			to: r.projectServiceBinding.projectId,
+		}),
+		consumedByServiceBindings: r.many.projectServiceBinding({
+			from: r.project.id,
+			to: r.projectServiceBinding.targetProjectId,
+		}),
 		sandboxes: r.many.sandbox({
 			from: r.project.id,
 			to: r.sandbox.projectId,
@@ -489,6 +497,16 @@ export const relations = defineRelations(schema, (r) => ({
 	projectSandboxBinding: {
 		project: r.one.project({
 			from: r.projectSandboxBinding.projectId,
+			to: r.project.id,
+		}),
+	},
+	projectServiceBinding: {
+		project: r.one.project({
+			from: r.projectServiceBinding.projectId,
+			to: r.project.id,
+		}),
+		targetProject: r.one.project({
+			from: r.projectServiceBinding.targetProjectId,
 			to: r.project.id,
 		}),
 	},
