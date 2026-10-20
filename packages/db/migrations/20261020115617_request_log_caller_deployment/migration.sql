@@ -1,1 +1,0 @@
-ALTER TABLE "request_log" ADD COLUMN "caller_deployment_id" text COLLATE "C";

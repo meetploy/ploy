@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "b0bc6a99-94e8-41e7-80e4-a6fa73627a37",
+  "id": "1b6adbef-ddd5-4e80-a96d-af3ab14be988",
   "prevIds": [
     "9db3ca27-c5d6-4ed6-bb72-9e9cc87779e6",
     "cf34ffcf-7e36-49ff-a7a5-6300712d2810",
@@ -8262,6 +8262,19 @@
       "generated": null,
       "identity": null,
       "name": "handler_pod",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "request_log"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "caller_deployment_id",
       "entityType": "columns",
       "schema": "public",
       "table": "request_log"

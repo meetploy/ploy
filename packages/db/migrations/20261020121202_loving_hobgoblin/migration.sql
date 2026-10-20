@@ -8,6 +8,7 @@ CREATE TABLE "project_service_binding" (
 	"target_branch" text
 );
 --> statement-breakpoint
+ALTER TABLE "request_log" ADD COLUMN "caller_deployment_id" text COLLATE "C";--> statement-breakpoint
 CREATE INDEX "project_service_binding_project_id_idx" ON "project_service_binding" ("project_id");--> statement-breakpoint
 CREATE INDEX "project_service_binding_target_project_id_idx" ON "project_service_binding" ("target_project_id");--> statement-breakpoint
 CREATE INDEX "project_service_binding_project_binding_idx" ON "project_service_binding" ("project_id","binding_name");--> statement-breakpoint
