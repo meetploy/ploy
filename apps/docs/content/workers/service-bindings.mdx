@@ -44,6 +44,11 @@ service:
     branch: main
 ```
 
+Bindings belong to the project, and production calls through them, so only a
+production deploy changes them. A preview deployment uses the bindings of the
+last production deploy, which keeps a branch push from retargeting production's
+calls.
+
 Run `ploy types` to generate TypeScript types:
 
 ```typescript title="env.d.ts"
@@ -91,8 +96,9 @@ gets its own request ID, even when the caller forwards its incoming request.
 ## Access and isolation
 
 - **Same organization only.** A binding can only ever reach a project your
-  organization owns. A target in another organization, or one that has been
-  deleted, resolves to nothing and the binding is not created.
+  organization owns. A deploy that names a project your organization does not
+  have fails. If the target is later deleted, moved to another organization, or
+  has no successful deployment, calls through the binding answer `503`.
 - **The caller declares the binding.** There is no implicit access: a
   deployment is only reachable through a binding another project's `ploy.yaml`
   explicitly asks for.
@@ -100,12 +106,12 @@ gets its own request ID, even when the caller forwards its incoming request.
   which deployment answers. Ploy resolves the target when the worker is loaded
   and strips any deployment pin the caller tries to send.
 - **The call is internal.** Traffic is routed inside the platform rather than
-  over your deployment's public URL, so a private backend never needs to be
-  internet-reachable to serve its consumers.
+  over the target's public URL. The target's public URL keeps working; the
+  binding is an additional, internal way in.
 
 <Callout type="info">
-	A new deployment of the target project is picked up automatically, within
-	about a minute of it going live.
+	A new deployment of the target project is picked up automatically, usually
+	within two minutes of it going live.
 </Callout>
 
 Chained bindings are allowed (A calls B, B calls C), but a cycle is broken:

@@ -14,7 +14,7 @@ image:
 
 Splitting an app into serverless microservices is easy to start. A frontend project, an API project, a billing worker, an auth service: each one gets its own repository folder, its own deploys and its own logs. The cost shows up in the calls between them. On most serverless platforms, the only way for one service to reach another is the same way your users do: over its public URL.
 
-That means every internal call resolves DNS, opens a TLS connection, leaves through the network, comes back in through the edge and gets routed like a stranger's request. A page that fans out to three services pays that three times. And the API that only your own frontend should ever call has to sit on the public internet to be reachable at all.
+That means every internal call resolves DNS, opens a TLS connection, leaves through the network, comes back in through the edge and gets routed like a stranger's request. A page that fans out to three services pays that three times.
 
 **Ploy** now has **service bindings**. A deployment can call another project in the same organization directly, routed inside the platform, without going over the public internet. Each service keeps its own project, its own deploys and its own logs, and the call between them works like a function call.
 
@@ -25,13 +25,12 @@ When two workers on the same platform talk over HTTPS, the request does everythi
 - **A DNS lookup** for a hostname you already own.
 - **A TLS handshake**, to encrypt traffic between two services that run on the same infrastructure.
 - **A trip through the edge**: the load balancer, the router, the host lookup, the deployment resolution. All of it already happened once for the original request.
-- **Public exposure.** The internal API needs a public URL, so anyone who finds it can call it too.
 
-None of that buys you anything when both ends belong to the same organization. It just adds latency to every hop and a public entry point you did not want.
+None of that buys you anything when both ends belong to the same organization. It just adds latency to every hop.
 
 ## How service bindings work on Ploy
 
-Ploy runs every deployment in the same runtime. When your worker calls a service binding, Ploy hands the request straight to the target deployment's request pipeline in the same process. No hostname is resolved, no connection is opened, and the request never leaves the platform.
+Ploy runs every deployment in the same runtime. When your worker calls a service binding, Ploy hands the request straight to the target deployment's request pipeline, on the same server that is already running your worker. No hostname is resolved, no TLS connection is opened, and the request never leaves the platform. The one exception is a target with a database, which is answered in the database's primary region like any of its requests and is forwarded there over the platform's internal network.
 
 The target still runs as itself. It gets its own environment variables and bindings, writes its own logs, and its own CPU limits apply. Its static assets are served the same way they are for a public request. The only thing that changes is how the request got there.
 
@@ -87,7 +86,7 @@ service:
     branch: staging
 ```
 
-When the target project deploys again, the binding switches to the new deployment within about a minute. You do not have to redeploy the caller.
+When the target project deploys again, the binding usually switches to the new deployment within two minutes. You do not have to redeploy the caller. Bindings themselves change only with a production deploy of the calling project, so a branch push cannot point production at a different service.
 
 ## Scoped to one organization
 
@@ -95,7 +94,7 @@ A service binding is not a back door between tenants. The rules are enforced by 
 
 | Rule                          | What it means                                                                            |
 | ----------------------------- | ---------------------------------------------------------------------------------------- |
-| Same organization only        | A binding to a project in another organization resolves to nothing and is not created    |
+| Same organization only        | A deploy that names a project outside your organization fails                            |
 | The caller declares it        | A deployment is only reachable through a binding another project's `ploy.yaml` declares  |
 | The platform picks the target | The calling worker cannot choose which deployment answers; deployment pins are stripped  |
 | Loops are broken              | Chains like A → B → C are allowed, but after eight hops Ploy answers `508 Loop Detected` |
@@ -130,7 +129,7 @@ No. Service bindings are available on every plan, including self-hosted instance
 
 ### Can a service binding reach a project in another organization?
 
-No. The target has to be a project your organization owns. A binding that names a project in another organization is dropped when the deployment loads.
+No. The target has to be a project your organization owns. A deploy that names a project outside your organization fails, and if a target is later moved to another organization, calls through the binding answer `503`.
 
 ### Does the target need a public URL?
 

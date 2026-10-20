@@ -44,14 +44,15 @@ export default {
 | ------------------------------- | ---------------------------------------------------------------- |
 | `API: api`                      | Calls the production deployment of `api`                         |
 | `API: { project: api, branch }` | Calls the latest deployment of that branch                       |
-| New deployment of the target    | Picked up automatically, within about a minute of it going live  |
+| New deployment of the target    | Picked up automatically, usually within two minutes              |
 | Chained bindings (A → B → C)    | Allowed; after eight hops Ploy answers `508 Loop Detected`       |
 | `ploy dev`                      | Points the binding at a local server with `PLOY_SERVICE_API_URL` |
 
 ## Scoped to your organization
 
-- A binding can only reach a project your organization owns. A target in another organization resolves to nothing and the binding is not created.
+- A binding can only reach a project your organization owns. A deploy that names a project outside it fails, and if a target later leaves your organization, calls through the binding answer `503`.
 - Nothing is reachable implicitly: the calling project has to declare the binding.
+- Only production deploys change a project's bindings, so a branch push cannot retarget production's calls.
 - The calling worker cannot pick which deployment answers. Ploy fixes the target when the worker loads and strips any deployment pin the caller sends.
 
 ## Visible in your request logs
