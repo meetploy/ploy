@@ -150,6 +150,40 @@ const requestLogs: LogEntry[] = [
 		},
 	},
 	{
+		id: "1-cron",
+		timestamp: new Date().toISOString(),
+		level: "info",
+		message: {
+			http: {
+				method: "POST",
+				path: "/_ploy/cron/trigger",
+				statusCode: 200,
+				wallTime: 344,
+				cpuTime: 1,
+				requestSize: 0,
+				responseSize: 32,
+				trigger: "cron",
+			},
+		},
+	},
+	{
+		id: "1-queue",
+		timestamp: new Date().toISOString(),
+		level: "info",
+		message: {
+			http: {
+				method: "POST",
+				path: "/_ploy/queue/message",
+				statusCode: 200,
+				wallTime: 52.4,
+				cpuTime: 3,
+				requestSize: 128,
+				responseSize: 16,
+				trigger: "queue",
+			},
+		},
+	},
+	{
 		id: "2",
 		timestamp: new Date().toISOString(),
 		level: "info",

@@ -17,6 +17,32 @@ export type WorkerJobKind = (typeof WORKER_JOB_KINDS)[number];
 export type WorkerInvocationKind = "request" | WorkerJobKind;
 
 /**
+ * What a trusted internal request invokes, read from the headers the
+ * platform's job dispatchers set. The public ingress strips every `X-Ploy-*`
+ * header, so a client cannot pass itself off as a job.
+ */
+export function workerInvocationKind(
+	header: (name: string) => string | null | undefined,
+): WorkerInvocationKind {
+	if (header("X-Ploy-Trusted-Internal") !== "true") {
+		return "request";
+	}
+	if (header("X-Ploy-Cron-Trigger") === "true") {
+		return "cron";
+	}
+	if (header("X-Ploy-Queue-Message")) {
+		return "queue";
+	}
+	if (header("X-Ploy-Workflow-Execute")) {
+		return "workflow";
+	}
+	if (header("X-Ploy-Timer-Fire")) {
+		return "timer";
+	}
+	return "request";
+}
+
+/**
  * Default CPU time one request may spend running a deployment's JavaScript.
  * The handler runs every deployment on a single workerd thread per process, so
  * this bounds how long one request can hold that thread and stall the rest.

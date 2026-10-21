@@ -35,6 +35,7 @@ import {
 	SERVICE_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 	type WorkerInvocationKind,
+	workerInvocationKind,
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
@@ -1403,23 +1404,7 @@ export function compressResponse(
  * job's larger CPU budget.
  */
 export function invocationKind(request: Request): WorkerInvocationKind {
-	const headers = request.headers;
-	if (headers.get("X-Ploy-Trusted-Internal") !== "true") {
-		return "request";
-	}
-	if (headers.get("X-Ploy-Cron-Trigger") === "true") {
-		return "cron";
-	}
-	if (headers.get("X-Ploy-Queue-Message")) {
-		return "queue";
-	}
-	if (headers.get("X-Ploy-Workflow-Execute")) {
-		return "workflow";
-	}
-	if (headers.get("X-Ploy-Timer-Fire")) {
-		return "timer";
-	}
-	return "request";
+	return workerInvocationKind((name) => request.headers.get(name));
 }
 
 /**

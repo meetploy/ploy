@@ -1,3 +1,4 @@
+import type { WorkerJobKind } from "./plan.js";
 import type {
 	DiagnosticEvent,
 	RequestAttribution,
@@ -31,6 +32,8 @@ export interface HttpLogData {
 		projectId: string | null;
 		projectName: string | null;
 	} | null;
+	/** Background job that invoked the request. */
+	trigger?: WorkerJobKind | null;
 }
 
 /**

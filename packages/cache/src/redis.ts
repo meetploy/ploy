@@ -6,7 +6,7 @@ import {
 	truncateUnifiedLogMessage,
 } from "@meetploy/shared";
 
-import type { UnifiedLogMessage } from "@meetploy/shared";
+import type { UnifiedLogMessage, WorkerJobKind } from "@meetploy/shared";
 
 export const redisClient = new Redis({
 	host: process.env.EDGE_REDIS_HOST ?? process.env.REDIS_HOST ?? "localhost",
@@ -237,6 +237,8 @@ export interface QueuedRequestLogEntry {
 	handlerPod?: string;
 	// Deployment whose service binding invoked this request.
 	callerDeploymentId?: string;
+	// Background job that invoked this request.
+	trigger?: WorkerJobKind;
 }
 
 export interface StreamRequestLogEntry extends QueuedRequestLogEntry {

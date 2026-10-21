@@ -7,9 +7,14 @@ import {
 	diagnosticServices,
 	failureCategories,
 	responseSources,
+	WORKER_JOB_KINDS,
 } from "@meetploy/shared";
 
-import type { DiagnosticEvent, RequestAttribution } from "@meetploy/shared";
+import type {
+	DiagnosticEvent,
+	RequestAttribution,
+	WorkerJobKind,
+} from "@meetploy/shared";
 
 export const attributionSchema = z.object({
 	version: z.literal(1),
@@ -107,6 +112,7 @@ interface RequestRow extends Record<string, unknown> {
 	traceId: string | null;
 	requestId: string | null;
 	callerDeploymentId: string | null;
+	trigger: WorkerJobKind | null;
 	total: string;
 }
 
@@ -117,6 +123,8 @@ export const requestCallerSchema = z.object({
 });
 
 export type RequestCaller = z.infer<typeof requestCallerSchema>;
+
+export const requestTriggerSchema = z.enum(WORKER_JOB_KINDS);
 
 /**
  * Names the deployment that invoked each request through a service binding.
@@ -214,17 +222,17 @@ export async function readRequestLogPage(options: {
 	}
 	const result = await db.execute<RequestRow>(sql`
 		with candidates as (
-			select r.id, r.created_at, r.timestamp, r.deployment_id, r.method, r.path, r.url, r.status_code, r.client_ip, r.wall_time, r.cpu_time, r.outcome, r.response_content_type, r.origin, r.request_size, r.response_size, r.trace_id, r.request_id, r.caller_deployment_id
+			select r.id, r.created_at, r.timestamp, r.deployment_id, r.method, r.path, r.url, r.status_code, r.client_ip, r.wall_time, r.cpu_time, r.outcome, r.response_content_type, r.origin, r.request_size, r.response_size, r.trace_id, r.request_id, r.caller_deployment_id, r.trigger
 			from request_log r where r.deployment_id = any(${selectedArray})
 			and (${since}::timestamp is null or r.timestamp >= ${since}) and (${traceId ?? null}::text is null or r.trace_id = ${traceId ?? null})
 			union all
-			select 'diagnostic:' || d.request_id, d.created_at, d.timestamp, d.deployment_id, null, null, null, d.status_code, null, null, null, null, null, null, null, null, null, d.request_id, null
+			select 'diagnostic:' || d.request_id, d.created_at, d.timestamp, d.deployment_id, null, null, null, d.status_code, null, null, null, null, null, null, null, null, null, d.request_id, null, null
 			from request_diagnostic d where ${enabled} and d.failed and d.project_id = ${projectId}
 			and (${deploymentId ?? null}::text is null or d.deployment_id = ${deploymentId ?? null})
 			and (${since}::timestamp is null or d.timestamp >= ${since}) and ${!traceId}
 			and not exists (select 1 from request_log_correlation link join request_log r on r.id = link.request_log_id where link.request_id = d.request_id and r.deployment_id = any(${deploymentArray}))
 		), ranked as (select *, row_number() over (partition by coalesce(request_id,id) order by timestamp desc, id) as rank from candidates)
-		select id, created_at as "createdAt", timestamp, deployment_id as "deploymentId", method, path, url, status_code as "statusCode", client_ip as "clientIp", wall_time as "wallTime", cpu_time as "cpuTime", outcome, response_content_type as "responseContentType", origin, request_size as "requestSize", response_size as "responseSize", trace_id as "traceId", request_id as "requestId", caller_deployment_id as "callerDeploymentId", count(*) over()::text as total
+		select id, created_at as "createdAt", timestamp, deployment_id as "deploymentId", method, path, url, status_code as "statusCode", client_ip as "clientIp", wall_time as "wallTime", cpu_time as "cpuTime", outcome, response_content_type as "responseContentType", origin, request_size as "requestSize", response_size as "responseSize", trace_id as "traceId", request_id as "requestId", caller_deployment_id as "callerDeploymentId", trigger, count(*) over()::text as total
 		from ranked where rank = 1 order by timestamp ${ascending ? sql`asc` : sql`desc`}, id limit ${limit}`);
 	const logs = await annotateCallers(
 		await annotateRequestLogs(

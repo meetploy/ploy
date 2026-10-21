@@ -8,6 +8,7 @@ import {
 	attributionSchema,
 	diagnosticTimelineSchema,
 	requestCallerSchema,
+	requestTriggerSchema,
 } from "@/lib/request-diagnostics.js";
 import { getTimeThreshold } from "@/lib/time.js";
 import {
@@ -1846,6 +1847,7 @@ const httpLogDataSchema = z.object({
 	requestSize: z.number().nullable().optional(),
 	responseSize: z.number().nullable().optional(),
 	caller: requestCallerSchema.nullable().optional(),
+	trigger: requestTriggerSchema.nullable().optional(),
 });
 
 const unifiedLogMessageSchema = z.object({
@@ -2193,6 +2195,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 					requestSize: log.requestSize,
 					responseSize: log.responseSize,
 					caller: log.caller,
+					trigger: log.trigger,
 				},
 			},
 			traceId: log.traceId,

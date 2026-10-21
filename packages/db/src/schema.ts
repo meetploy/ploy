@@ -34,7 +34,11 @@ import {
 	BuildMachineType,
 } from "@meetploy/shared/build-enums";
 
-import type { RequestAttribution, DiagnosticEvent } from "@meetploy/shared";
+import type {
+	RequestAttribution,
+	DiagnosticEvent,
+	WorkerJobKind,
+} from "@meetploy/shared";
 
 export {
 	ProjectKind,
@@ -1446,6 +1450,9 @@ export const requestLog = snakeCase.table(
 		// Deployment that invoked this request through a service binding; null
 		// for requests that arrived from outside the platform.
 		callerDeploymentId: cText(),
+		// Background job that invoked this request (cron, queue, timer); null
+		// for client requests and service-binding calls.
+		trigger: text().$type<WorkerJobKind>(),
 	},
 	(table) => [
 		index("request_log_deployment_id_timestamp_idx").on(

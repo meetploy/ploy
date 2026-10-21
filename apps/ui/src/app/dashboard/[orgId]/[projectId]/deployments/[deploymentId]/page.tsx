@@ -378,6 +378,7 @@ export default function DeploymentDetailPage() {
 					requestSize: log.requestSize,
 					responseSize: log.responseSize,
 					caller: log.caller,
+					trigger: log.trigger,
 				},
 			},
 		}));

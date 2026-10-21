@@ -7,6 +7,7 @@ import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 
 import { publishRequestLogEntry } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
+import { WORKER_JOB_KINDS, type WorkerJobKind } from "@meetploy/shared";
 
 import type { QueuedRequestLogEntry } from "@meetploy/cache";
 
@@ -58,6 +59,7 @@ const ingestRoute = createRoute({
 						userAgent: z.string().optional(),
 						handlerPod: z.string().max(253).optional(),
 						callerDeploymentId: z.string().max(64).optional(),
+						trigger: z.enum(WORKER_JOB_KINDS).optional(),
 					}),
 				},
 			},
@@ -101,6 +103,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		userAgent?: string;
 		handlerPod?: string;
 		callerDeploymentId?: string;
+		trigger?: WorkerJobKind;
 	};
 
 	try {
@@ -163,6 +166,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			requestId: payload.requestId,
 			handlerPod: payload.handlerPod,
 			callerDeploymentId: payload.callerDeploymentId,
+			trigger: payload.trigger,
 		};
 		await publishRequestLogEntry(entry);
 

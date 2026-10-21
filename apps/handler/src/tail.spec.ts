@@ -691,6 +691,66 @@ describe("internal invocations dialed on a pod IP", () => {
 		});
 	});
 
+	it.each([
+		["x-ploy-cron-trigger", "true", "cron"],
+		["x-ploy-queue-message", "msg_1", "queue"],
+		["x-ploy-timer-fire", "true", "timer"],
+	])("marks a request carrying %s as a %s job", async (header, value, kind) => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				{
+					scriptName: null,
+					logs: [],
+					event: {
+						request: {
+							url: "http://10.64.1.212:8081/_ploy/job",
+							method: "POST",
+							headers: {
+								"x-ploy-host": "granite.meetploy.app",
+								"x-ploy-trusted-internal": "true",
+								[header]: value,
+							},
+						},
+						response: { status: 200 },
+					},
+				},
+			],
+			{ internal: { fetch } },
+		);
+
+		const body = JSON.parse(
+			String((fetch.mock.calls[0]?.[1] as RequestInit).body),
+		) as Record<string, unknown>;
+		expect(body.trigger).toBe(kind);
+	});
+
+	it("does not mark a job header without the trusted marker", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				{
+					scriptName: null,
+					logs: [],
+					event: {
+						request: {
+							url: "https://granite.meetploy.app/_ploy/cron/trigger",
+							method: "POST",
+							headers: { "x-ploy-cron-trigger": "true" },
+						},
+						response: { status: 200 },
+					},
+				},
+			],
+			{ internal: { fetch } },
+		);
+
+		const body = JSON.parse(
+			String((fetch.mock.calls[0]?.[1] as RequestInit).body),
+		) as Record<string, unknown>;
+		expect(body).not.toHaveProperty("trigger");
+	});
+
 	it("still skips a direct request to the pod IP without X-Ploy-Host", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
 		await tailHandler.tail(
@@ -787,6 +847,7 @@ describe("service-binding calls", () => {
 			deploymentId: "target-deployment",
 			callerDeploymentId: "caller-deployment",
 		});
+		expect(JSON.parse(String(init.body))).not.toHaveProperty("trigger");
 	});
 
 	it("drops a service entrypoint event without the handler's marker", async () => {

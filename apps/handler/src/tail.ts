@@ -8,6 +8,7 @@ import {
 	shouldLogRequest,
 	isRequestId,
 	REQUEST_ID_HEADER,
+	workerInvocationKind,
 } from "@meetploy/shared";
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
@@ -487,6 +488,12 @@ export default {
 						});
 					}
 
+					// A service call's platform headers were dropped above, so only
+					// the platform's job dispatchers can mark a request as a job.
+					const invocation = workerInvocationKind((name) =>
+						getHeader(requestHeaders, name),
+					);
+
 					// Generate ID and timestamp at the source (before HTTP latency)
 					const requestLogId = id();
 					const requestLogCreatedAt = new Date().toISOString();
@@ -517,6 +524,7 @@ export default {
 										? scope?.deploymentId
 										: undefined),
 								callerDeploymentId: serviceCall?.call.callerDeploymentId,
+								trigger: invocation === "request" ? undefined : invocation,
 								method: event.event.request.method,
 								headers: serviceCall
 									? requestHeaders
