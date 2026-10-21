@@ -81,6 +81,9 @@ ploy api repository create my-app --org org123 --default-branch main
 # Mint a remote URL for a repository
 ploy api repository remote-url repo123 --ttl 24h --json
 
+# Delete a repository no project uses anymore (owners and admins only)
+ploy api repository delete repo123 --org org123
+
 # Create a project with a new Ploy Git repository
 ploy api project create my-app --source ploy --org org123
 
