@@ -3,6 +3,8 @@
  * Repository subcommand for API — Ploy Git repositories.
  */
 
+import { createInterface } from "node:readline/promises";
+
 import { Command, Option } from "commander";
 
 import { parseTtlOption } from "@/commands/git.js";
@@ -17,6 +19,10 @@ type ListRepositoriesResponse =
 	paths["/orgs/{orgId}/repositories"]["get"]["responses"]["200"]["content"]["application/json"];
 type CreateRepositoryResponse =
 	paths["/orgs/{orgId}/repositories"]["post"]["responses"]["201"]["content"]["application/json"];
+type GetRepositoryResponse =
+	paths["/orgs/{orgId}/repositories/{repositoryId}"]["get"]["responses"]["200"]["content"]["application/json"];
+type DeleteRepositoryResponse =
+	paths["/orgs/{orgId}/repositories/{repositoryId}"]["delete"]["responses"]["200"]["content"]["application/json"];
 
 export interface RepositoryListOptions {
 	org: string;
@@ -27,6 +33,12 @@ export interface RepositoryListOptions {
 export interface RepositoryCreateOptions {
 	org: string;
 	defaultBranch?: string;
+	json?: boolean;
+}
+
+export interface RepositoryDeleteOptions {
+	org: string;
+	yes?: boolean;
 	json?: boolean;
 }
 
@@ -172,6 +184,113 @@ export async function repositoryRemoteUrl(
 	}
 }
 
+async function confirmRepositoryName(expected: string): Promise<boolean> {
+	const rl = createInterface({
+		input: process.stdin,
+		output: process.stdout,
+	});
+	try {
+		const answer = await rl.question(
+			`Type the repository name '${expected}' to confirm deletion: `,
+		);
+		return answer.trim() === expected;
+	} finally {
+		rl.close();
+	}
+}
+
+export async function deleteRepository(
+	repositoryId: string,
+	options: RepositoryDeleteOptions,
+): Promise<void> {
+	try {
+		const client = await getApiClient();
+		const path = { orgId: options.org, repositoryId };
+		const found = (await client.GET(
+			"/orgs/{orgId}/repositories/{repositoryId}",
+			{ params: { path } },
+		)) as {
+			data?: GetRepositoryResponse;
+			error?: unknown;
+			response: Response;
+		};
+		if (found.error || !found.data) {
+			throw new ApiClientError(
+				errorMessage(found.error, "Failed to load repository"),
+				found.response.status,
+			);
+		}
+		const { repository } = found.data;
+
+		if (!options.yes) {
+			if (!process.stdin.isTTY) {
+				console.error(
+					`Error: Deleting '${repository.name}' is irreversible. Re-run with --yes to confirm.`,
+				);
+				process.exit(1);
+			}
+			console.log("");
+			console.log(
+				`This permanently deletes the repository '${repository.name}' (${repository.id})`,
+			);
+			console.log(
+				"and all of its branches and history. This cannot be undone.",
+			);
+			console.log("");
+			if (!(await confirmRepositoryName(repository.name))) {
+				console.error("Error: The name did not match. Nothing was deleted.");
+				process.exit(1);
+			}
+		}
+
+		const { data, error, response } = (await client.DELETE(
+			"/orgs/{orgId}/repositories/{repositoryId}",
+			{ params: { path }, body: { confirm: "DELETE" } },
+		)) as {
+			data?: DeleteRepositoryResponse;
+			error?: unknown;
+			response: Response;
+		};
+		if (error || !data) {
+			throw new ApiClientError(
+				errorMessage(error, "Failed to delete repository"),
+				response.status,
+			);
+		}
+
+		if (options.json) {
+			console.log(
+				JSON.stringify(
+					{ id: repository.id, name: repository.name, deleted: true },
+					null,
+					2,
+				),
+			);
+			return;
+		}
+		console.log(`Deleted repository ${repository.name} (${repository.id}).`);
+	} catch (error) {
+		if (error instanceof ApiClientError) {
+			console.error(`Error: ${redactUrlCredentials(error.message)}`);
+			if (error.status === 403) {
+				console.error(
+					"Only organization owners and admins can delete a repository.",
+				);
+			} else if (error.status === 404) {
+				console.error(
+					"The repository was not found. Run 'ploy api repository list --org <id>' to see available repository IDs.",
+				);
+			} else if (error.status === 409) {
+				console.error(
+					"Delete the projects that use it first with 'ploy api project delete <projectId>'.",
+				);
+			}
+			process.exit(1);
+		}
+		throw error;
+	}
+}
+
 export function createRepositoryCommand(): Command {
 	const repository = new Command("repository")
 		.alias("repo")
@@ -216,6 +335,32 @@ export function createRepositoryCommand(): Command {
 				await repositoryRemoteUrl(repositoryId, options);
 			},
 		);
+
+	repository
+		.command("delete <repositoryId>")
+		.aliases(["rm", "remove"])
+		.description(
+			"Delete a Ploy Git repository (organization owners and admins only, irreversible)",
+		)
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--yes", "Skip the interactive confirmation")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"A repository still used by a project cannot be deleted; delete the",
+				"project first. Deleting a repository removes all of its branches and",
+				"history. This cannot be undone.",
+				"",
+				"Examples:",
+				"  ploy api repository delete repo123 --org org123",
+				"  ploy api repository delete repo123 --org org123 --yes --json",
+			].join("\n"),
+		)
+		.action(async (repositoryId: string, options: RepositoryDeleteOptions) => {
+			await deleteRepository(repositoryId, options);
+		});
 
 	return repository;
 }
