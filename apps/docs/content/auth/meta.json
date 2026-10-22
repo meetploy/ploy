@@ -7,8 +7,10 @@
 		"hosted-pages",
 		"components",
 		"nextjs",
+		"react",
 		"social",
 		"passkeys",
-		"users"
+		"users",
+		"migrate"
 	]
 }

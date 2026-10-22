@@ -2,7 +2,11 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
-import { getTemplateFiles, isValidTemplate } from "@/lib/templates.js";
+import {
+	getTemplateFiles,
+	isValidTemplate,
+	TEMPLATE_TYPES,
+} from "@/lib/templates.js";
 import { upsertRepositoryFromGitHub } from "@/services/project-provision.js";
 
 import {
@@ -215,7 +219,7 @@ const createRepoSchema = z.object({
 	name: z.string().min(1),
 	description: z.string().optional(),
 	private: z.boolean().default(false),
-	template: z.enum(["nextjs", "worker"]).optional(),
+	template: z.enum(TEMPLATE_TYPES).optional(),
 });
 
 const createGithubRepository = createRoute({

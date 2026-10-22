@@ -249,21 +249,13 @@ export default function DashboardPage() {
 
 ### Protected API Routes
 
-The `ploy_session` cookie is sent with every same-origin request. Verify it on the server with the `PLOY_AUTH` binding:
+The `ploy_session` cookie is sent with every same-origin request. Verify it on the server with the [Next.js helpers](/auth/nextjs):
 
 ```typescript title="app/api/protected/route.ts"
-import { getPloyContext } from "@meetploy/nextjs";
+import { auth } from "@meetploy/nextjs/auth";
 
-export async function GET(request: Request) {
-	const token = request.headers
-		.get("Cookie")
-		?.match(/(?:^|;\s*)ploy_session=([^;]+)/)?.[1];
-	if (!token) {
-		return Response.json({ error: "Unauthorized" }, { status: 401 });
-	}
-
-	const { env } = getPloyContext();
-	const user = await env.PLOY_AUTH.getUser(token);
+export async function GET() {
+	const { user } = await auth();
 	if (!user) {
 		return Response.json({ error: "Unauthorized" }, { status: 401 });
 	}
@@ -272,7 +264,7 @@ export async function GET(request: Request) {
 }
 ```
 
-Client components call it with a plain `fetch("/api/protected")`; no `Authorization` header is needed.
+Client components call it with a plain `fetch("/api/protected")`; no `Authorization` header is needed. In Server Components use `currentUser()`, or `protect()` to redirect signed-out visitors to sign-in.
 
 ## Styling Components
 

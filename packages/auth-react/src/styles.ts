@@ -140,6 +140,7 @@ ${light}
 }
 .ploy-auth-footer-link:hover { text-decoration: underline; }
 .ploy-auth-branding {
+  margin-top: 24px;
   display: flex;
   align-items: center;
   justify-content: center;
