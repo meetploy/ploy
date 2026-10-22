@@ -151,6 +151,8 @@ const logWorker :Workerd.Worker = (
     (name = "diagnostics", service = "diagnostics"),
     (name = "PLOY_DIAGNOSTICS_ENABLED", fromEnvironment = "PLOY_DIAGNOSTICS_ENABLED"),
     (name = "HANDLER_POD", fromEnvironment = "HOSTNAME"),
+    (name = "PLOY_AI_TOKEN_SECRET", fromEnvironment = "PLOY_AI_TOKEN_SECRET"),
+    (name = "NODE_ENV", fromEnvironment = "NODE_ENV"),
     (name = "internal", service = "internal")
   ]
 );

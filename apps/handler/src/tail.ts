@@ -13,6 +13,11 @@ import {
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
 import {
+	REQUEST_SCOPE_MARKER,
+	verifyRequestScope,
+	verifyServiceCall,
+} from "./log-marker.js";
+import {
 	SERVICE_CALL_MARKER,
 	SERVICE_ENTRYPOINT,
 	type ServiceCallMarker,
@@ -113,37 +118,28 @@ function findLogMarker(
 		);
 }
 
-interface ServiceCall {
-	marker: Record<string, unknown>;
-	call: ServiceCallMarker;
-}
-
 /**
- * The attribution the handler pinned for a service-binding call, or null when
- * the event carries no well-formed marker.
+ * The first marker under `key` that `verify` accepts. A user worker can log
+ * any object, so an unsigned or forged marker is ignored rather than trusted.
  */
-function findServiceCall(event: TraceEvent): ServiceCall | null {
-	const marker = findLogMarker(event, SERVICE_CALL_MARKER);
-	const call = marker?.[SERVICE_CALL_MARKER];
-	if (!marker || typeof call !== "object" || call === null) {
-		return null;
+async function findVerifiedMarker<T>(
+	event: TraceEvent,
+	key: string,
+	verify: (value: unknown) => Promise<T | null>,
+): Promise<{ marker: Record<string, unknown>; value: T } | undefined> {
+	const candidates = (event.logs ?? [])
+		.flatMap((log) => log.message)
+		.filter(
+			(value): value is Record<string, unknown> =>
+				typeof value === "object" && value !== null && key in value,
+		);
+	for (const marker of candidates) {
+		const value = await verify(marker[key]);
+		if (value !== null) {
+			return { marker, value };
+		}
 	}
-	const { requestId, deploymentId, host, callerDeploymentId } = call as Record<
-		string,
-		unknown
-	>;
-	if (
-		typeof requestId !== "string" ||
-		typeof deploymentId !== "string" ||
-		typeof host !== "string" ||
-		typeof callerDeploymentId !== "string"
-	) {
-		return null;
-	}
-	return {
-		marker,
-		call: { requestId, deploymentId, host, callerDeploymentId },
-	};
+	return undefined;
 }
 
 /**
@@ -264,35 +260,45 @@ export default {
 				event.scriptName === undefined;
 			// A service-binding call is served by the dispatcher, but the request it
 			// reports is the one the calling worker built.
-			const serviceCall =
-				isDispatcherCandidate && event.entrypoint === SERVICE_ENTRYPOINT
-					? findServiceCall(event)
-					: undefined;
-			// Only the service entrypoint logs this marker. Anywhere else it was
-			// forged, or the runtime stopped reporting the entrypoint; either way
+			const isServiceEntrypoint = event.entrypoint === SERVICE_ENTRYPOINT;
+			const signedServiceCall = isDispatcherCandidate
+				? await findVerifiedMarker(
+						event,
+						SERVICE_CALL_MARKER,
+						verifyServiceCall,
+					)
+				: undefined;
+			// The service entrypoint always logs a signed marker. Without one, or
+			// with one outside that entrypoint (the runtime stopped reporting it),
 			// the event's headers cannot be trusted to attribute it.
 			if (
-				serviceCall === null ||
-				(serviceCall === undefined &&
-					isDispatcherCandidate &&
-					findLogMarker(event, SERVICE_CALL_MARKER) !== undefined)
+				isServiceEntrypoint
+					? signedServiceCall === undefined
+					: signedServiceCall !== undefined
 			) {
 				continue;
 			}
+			const serviceCall = isServiceEntrypoint ? signedServiceCall : undefined;
 
 			// Extract trace ID from request headers or generate a new one
 			// This allows request correlation across logs and request entries
 			const rawRequestHeaders = event.event?.request?.headers ?? {};
 			const requestHeaders = serviceCall
-				? serviceCallHeaders(rawRequestHeaders, serviceCall.call)
+				? serviceCallHeaders(rawRequestHeaders, serviceCall.value)
 				: rawRequestHeaders;
 			const workflowExecutionId = getHeader(
 				requestHeaders,
 				"X-Ploy-Workflow-Execute",
 			);
-			const scopeMarker = isDispatcherCandidate
-				? findLogMarker(event, "__ployRequestScope")
+			const signedScope = isDispatcherCandidate
+				? await findVerifiedMarker(
+						event,
+						REQUEST_SCOPE_MARKER,
+						verifyRequestScope,
+					)
 				: undefined;
+			const scopeMarker = signedScope?.marker;
+			const scope = signedScope?.value;
 			const attemptMarker = isDispatcherCandidate
 				? findLogMarker(event, USER_WORKER_ATTEMPT_MARKER)
 				: undefined;
@@ -356,17 +362,6 @@ export default {
 					}
 				: null;
 
-			const scope =
-				scopeMarker !== undefined
-					? (
-							scopeMarker as {
-								__ployRequestScope: {
-									requestId?: string;
-									deploymentId?: string;
-								};
-							}
-						).__ployRequestScope
-					: undefined;
 			// Add exceptions as error-level logs with full stack traces
 			const logs = [
 				...(event.logs ?? []).filter(
@@ -438,7 +433,7 @@ export default {
 								url: requestUrl,
 								deploymentId:
 									userWorkerDeploymentId(event.scriptName) ??
-									serviceCall?.call.deploymentId ??
+									serviceCall?.value.deploymentId ??
 									(scope?.requestId ===
 									getHeader(requestHeaders, "X-Request-Id")
 										? scope?.deploymentId
@@ -518,12 +513,12 @@ export default {
 									? getHeader(requestHeaders, "X-Request-Id")
 									: undefined,
 								deploymentId:
-									serviceCall?.call.deploymentId ??
+									serviceCall?.value.deploymentId ??
 									(scope?.requestId ===
 									(getHeader(requestHeaders, "X-Request-Id") ?? "")
 										? scope?.deploymentId
 										: undefined),
-								callerDeploymentId: serviceCall?.call.callerDeploymentId,
+								callerDeploymentId: serviceCall?.value.callerDeploymentId,
 								trigger: invocation === "request" ? undefined : invocation,
 								method: event.event.request.method,
 								headers: serviceCall

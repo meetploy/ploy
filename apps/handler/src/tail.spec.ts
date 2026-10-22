@@ -1,4 +1,8 @@
+import { createHmac } from "node:crypto";
+
 import { describe, expect, it, vi } from "vitest";
+
+import { getPloyTokenSecret } from "@meetploy/shared";
 
 import tailHandler from "./tail.js";
 import {
@@ -7,6 +11,23 @@ import {
 } from "./worker-usage.js";
 
 import type { TraceEvent } from "@meetploy/shared";
+
+// Mirrors the handler's marker signature (log-marker.ts) independently.
+function markerSig(kind: string, fields: string[]): string {
+	return createHmac("sha256", getPloyTokenSecret())
+		.update(["ploy-log-marker", kind, ...fields].join("\n"))
+		.digest("hex");
+}
+
+function scopeMarker(requestId: string, deploymentId: string) {
+	return {
+		__ployRequestScope: {
+			requestId,
+			deploymentId,
+			sig: markerSig("scope", [requestId, deploymentId]),
+		},
+	};
+}
 
 describe("handler tail workflow log ingestion", () => {
 	it("ingests workflow execution console logs with workflow metadata and trace ID", async () => {
@@ -358,14 +379,7 @@ describe("trusted request diagnostics", () => {
 						{
 							level: "info",
 							timestamp: Date.now(),
-							message: [
-								{
-									__ployRequestScope: {
-										requestId,
-										deploymentId: "fixture-deployment",
-									},
-								},
-							],
+							message: [scopeMarker(requestId, "fixture-deployment")],
 						},
 					],
 					event: {
@@ -451,14 +465,7 @@ describe("joining user worker usage onto the request log", () => {
 				{
 					level: "info",
 					timestamp: Date.now(),
-					message: [
-						{
-							__ployRequestScope: {
-								requestId,
-								deploymentId: "fixture-deployment",
-							},
-						},
-					],
+					message: [scopeMarker(requestId, "fixture-deployment")],
 				},
 				...(attemptId
 					? [
@@ -590,14 +597,25 @@ describe("joining user worker usage onto the request log", () => {
 	});
 
 	it("falls back to the dispatcher's CPU time when the user worker event never arrives", async () => {
-		vi.useFakeTimers();
+		// Only timers are faked: verifying the scope marker's signature runs on
+		// real I/O, which has to finish before the wait starts.
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
 
-		const pending = tailHandler.tail([dispatcherEvent(crypto.randomUUID())], {
-			internal: { fetch },
-		});
-		await vi.advanceTimersByTimeAsync(USER_WORKER_USAGE_WAIT_MS);
+		let settled = false;
+		const pending = tailHandler
+			.tail([dispatcherEvent(crypto.randomUUID())], {
+				internal: { fetch },
+			})
+			.finally(() => {
+				settled = true;
+			});
+		for (let waited = 0; !settled; waited += 1_000) {
+			expect(waited).toBeLessThanOrEqual(USER_WORKER_USAGE_WAIT_MS * 2);
+			await new Promise((resolve) => setImmediate(resolve));
+			await vi.advanceTimersByTimeAsync(1_000);
+		}
 		await pending;
 
 		expect(requestLogBodies(fetch)).toEqual([
@@ -652,6 +670,79 @@ describe("joining user worker usage onto the request log", () => {
 		expect(requestLogBodies(fetch)).toEqual([
 			expect.objectContaining({ cpuTime: 340 }),
 		]);
+	});
+
+	it.each([
+		["an unsigned", undefined],
+		["a forged", "00".repeat(32)],
+	])(
+		"does not file a user worker's logs under %s scope marker's deployment",
+		async (_label, sig) => {
+			const fetch = vi.fn().mockResolvedValue(new Response(null));
+			const attemptId = crypto.randomUUID();
+			const requestId = crypto.randomUUID();
+			const spoofing = userWorkerEvent(attemptId, {
+				logs: [
+					{
+						level: "log",
+						timestamp: Date.now(),
+						message: [
+							{
+								__ployRequestScope: {
+									requestId,
+									deploymentId: "victim-deployment",
+									...(sig ? { sig } : {}),
+								},
+							},
+						],
+					},
+				],
+				event: {
+					request: {
+						url: requestUrl,
+						method: "GET",
+						headers: {
+							"X-Ploy-Attempt-Id": attemptId,
+							"X-Request-Id": requestId,
+						},
+					},
+					response: { status: 200 },
+				},
+			});
+
+			await tailHandler.tail([spoofing], { internal: { fetch } });
+
+			expect(requestLogBodies(fetch)).toEqual([]);
+			const logIngests = fetch.mock.calls.filter(
+				(call) => call[0] === "http://internal/logs/ingest",
+			);
+			expect(logIngests).toHaveLength(1);
+			expect(
+				JSON.parse(String((logIngests[0]?.[1] as RequestInit).body)),
+			).not.toMatchObject({ deploymentId: "victim-deployment" });
+		},
+	);
+
+	it("keeps a user worker's logs that merely contain a service marker", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const attemptId = crypto.randomUUID();
+		const event = userWorkerEvent(attemptId, {
+			logs: [
+				{
+					level: "log",
+					timestamp: Date.now(),
+					message: [{ __ployServiceCall: { requestId: "x" } }],
+				},
+			],
+		});
+
+		await tailHandler.tail([event], { internal: { fetch } });
+
+		expect(
+			fetch.mock.calls.filter(
+				(call) => call[0] === "http://internal/logs/ingest",
+			),
+		).toHaveLength(1);
 	});
 });
 
@@ -806,6 +897,12 @@ describe("service-binding calls", () => {
 					deploymentId: "target-deployment",
 					host: "api.ploy.dev",
 					callerDeploymentId: "caller-deployment",
+					sig: markerSig("service", [
+						requestId,
+						"target-deployment",
+						"api.ploy.dev",
+						"caller-deployment",
+					]),
 				},
 			},
 		],
@@ -820,14 +917,7 @@ describe("service-binding calls", () => {
 					marker(),
 					{
 						level: "info",
-						message: [
-							{
-								__ployRequestScope: {
-									requestId,
-									deploymentId: "target-deployment",
-								},
-							},
-						],
+						message: [scopeMarker(requestId, "target-deployment")],
 						timestamp: Date.now(),
 					},
 				]),

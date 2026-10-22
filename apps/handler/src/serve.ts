@@ -9,6 +9,7 @@ import {
 	loadModulesFromFiles,
 	MIME_TYPES,
 } from "@/load.js";
+import { requestScopeMarker, serviceCallMarker } from "@/log-marker.js";
 import {
 	authRuntimePath,
 	brokerRuntimePath,
@@ -18,7 +19,6 @@ import {
 	scopeDeploymentRequest,
 	serviceInvocationDepth,
 	MAX_SERVICE_DEPTH,
-	SERVICE_CALL_MARKER,
 	type DeploymentServiceProps,
 	type ServiceCallMarker,
 	type ScopedServiceProps,
@@ -2528,7 +2528,7 @@ export const PloyDeploymentService = {
 			callerDeploymentId: props.callerDeploymentId,
 		};
 		// eslint-disable-next-line no-console
-		console.info({ [SERVICE_CALL_MARKER]: serviceCall });
+		console.info(await serviceCallMarker(serviceCall));
 
 		const depth = props.depth;
 		if (depth >= MAX_SERVICE_DEPTH) {
@@ -2851,9 +2851,10 @@ const handler = {
 				organizationId: deployment.organizationId,
 			};
 			emit("scope", "none");
-			// Native dispatcher identity lets the tail distinguish this from customer logs.
+			// Native dispatcher identity lets the tail distinguish this from customer
+			// logs. It is signed, since a customer worker can log the same object.
 			// eslint-disable-next-line no-console
-			console.info({ __ployRequestScope: { requestId, deploymentId } });
+			console.info(await requestScopeMarker(requestId, deploymentId));
 			phase = "assets";
 			timer?.enter("assets");
 			const id = userWorkerId(projectId, deploymentId);
