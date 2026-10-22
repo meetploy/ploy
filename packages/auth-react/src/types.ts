@@ -23,6 +23,37 @@ export interface AuthConfig {
 	providers: { id: AuthProviderId; name: string }[];
 }
 
+export interface PloyIdentity {
+	id: string;
+	provider: AuthProviderId;
+	email: string | null;
+	createdAt: string;
+}
+
+/**
+ * Visual customization shared by every Ploy Auth component. Variables map to
+ * CSS custom properties (`--ploy-auth-*`) on the component root, so they can
+ * also be set from your own stylesheet.
+ */
+export interface AuthAppearance {
+	variables?: {
+		colorPrimary?: string;
+		colorPrimaryHover?: string;
+		colorPrimaryForeground?: string;
+		colorBackground?: string;
+		colorText?: string;
+		colorTextSecondary?: string;
+		colorBorder?: string;
+		colorInputBackground?: string;
+		colorInputBorder?: string;
+		colorDanger?: string;
+		borderRadius?: string;
+		fontFamily?: string;
+	};
+	/** Hide the "Secured by Ploy Auth" footer. */
+	hideBranding?: boolean;
+}
+
 export interface PloyPasskey {
 	id: string;
 	name: string | null;
@@ -68,6 +99,11 @@ export interface AuthContextValue {
 	addPasskey: (name?: string) => Promise<void>;
 	listPasskeys: () => Promise<PloyPasskey[]>;
 	removePasskey: (id: string) => Promise<void>;
+	/** Google, Apple and GitHub accounts linked to the signed-in user. */
+	listIdentities: () => Promise<PloyIdentity[]>;
+	unlinkIdentity: (id: string) => Promise<void>;
+	/** Default appearance from `<AuthProvider appearance>`. */
+	appearance?: AuthAppearance;
 	signOut: () => Promise<void>;
 }
 
@@ -91,6 +127,8 @@ export interface SignInFormProps {
 	onSignUpClick?: () => void;
 	/** Theme mode: 'auto' (default), 'light', or 'dark' */
 	theme?: AuthTheme;
+	/** Colors, radius and font; merged over `<AuthProvider appearance>`. */
+	appearance?: AuthAppearance;
 }
 
 /**
@@ -107,4 +145,24 @@ export interface SignUpFormProps {
 	onSignInClick?: () => void;
 	/** Theme mode: 'auto' (default), 'light', or 'dark' */
 	theme?: AuthTheme;
+	/** Colors, radius and font; merged over `<AuthProvider appearance>`. */
+	appearance?: AuthAppearance;
+}
+
+export interface UserButtonProps {
+	/** Link for the "Manage account" menu item, e.g. a page rendering <UserProfile />. */
+	userProfileUrl?: string;
+	/** Where to go after signing out. Defaults to staying on the page. */
+	afterSignOutUrl?: string;
+	className?: string;
+	theme?: AuthTheme;
+	appearance?: AuthAppearance;
+}
+
+export interface UserProfileProps {
+	/** Where to go after signing out. Defaults to staying on the page. */
+	afterSignOutUrl?: string;
+	className?: string;
+	theme?: AuthTheme;
+	appearance?: AuthAppearance;
 }

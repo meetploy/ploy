@@ -359,6 +359,62 @@ describe("social sign-in", () => {
 		);
 	});
 
+	it("lists linked identities and refuses to unlink the last sign-in method", async () => {
+		const fetchMock = googleFetch({
+			sub: "g-4",
+			email: "solo@example.com",
+			email_verified: true,
+		});
+		const { app } = setup({ providers }, { fetch: fetchMock });
+		const callback = await googleSignIn(app);
+		const cookie = `${SESSION_COOKIE}=${cookieValue(callback, SESSION_COOKIE)}`;
+
+		const list = await app.request("/identities", {
+			headers: { Cookie: cookie },
+		});
+		const { identities } = (await list.json()) as {
+			identities: { id: string; provider: string; email: string }[];
+		};
+		expect(identities).toMatchObject([
+			{ provider: "google", email: "solo@example.com" },
+		]);
+
+		const unlink = await app.request(`/identities/${identities[0].id}`, {
+			method: "DELETE",
+			headers: { Cookie: cookie },
+		});
+		expect(unlink.status).toBe(409);
+		expect(await unlink.json()).toMatchObject({ code: "last_sign_in_method" });
+	});
+
+	it("unlinks an identity when the user still has a password", async () => {
+		const fetchMock = googleFetch({
+			sub: "g-5",
+			email: "both@example.com",
+			email_verified: true,
+		});
+		const { app } = setup({ providers }, { fetch: fetchMock });
+		const signup = await app.request(
+			"/signup",
+			json({ email: "both@example.com", password: "password123" }),
+		);
+		const cookie = `${SESSION_COOKIE}=${cookieValue(signup, SESSION_COOKIE)}`;
+		await googleSignIn(app, `; ${cookie}`);
+
+		const list = await app.request("/identities", {
+			headers: { Cookie: cookie },
+		});
+		const { identities } = (await list.json()) as {
+			identities: { id: string }[];
+		};
+		expect(identities).toHaveLength(1);
+		const unlink = await app.request(`/identities/${identities[0].id}`, {
+			method: "DELETE",
+			headers: { Cookie: cookie },
+		});
+		expect(unlink.status).toBe(200);
+	});
+
 	it("returns 404 for providers that are not enabled", async () => {
 		const { app } = setup();
 		const res = await app.request("/oauth/github");

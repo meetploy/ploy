@@ -1,8 +1,15 @@
 {
 	"name": "@meetploy/auth-react",
 	"version": "0.0.0",
-	"private": true,
+	"private": false,
+	"description": "React components and hooks for Ploy Auth: sign-in, sign-up, passkeys, social sign-in and account management.",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/meetploy/ploy.git",
+		"directory": "packages/auth-react"
+	},
 	"license": "SEE LICENSE IN ../../LICENSE",
+	"sideEffects": false,
 	"type": "module",
 	"exports": {
 		".": {
@@ -13,7 +20,8 @@
 	"module": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"files": [
-		"dist/"
+		"dist/",
+		"README.md"
 	],
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
@@ -21,14 +29,14 @@
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check ."
 	},
-	"peerDependencies": {
-		"react": "^18.0.0 || ^19.0.0"
+	"dependencies": {
+		"@simplewebauthn/browser": "13.1.0"
 	},
 	"devDependencies": {
 		"@types/react": "^19.0.0",
 		"react": "^19.0.0"
 	},
-	"dependencies": {
-		"@simplewebauthn/browser": "13.1.0"
+	"peerDependencies": {
+		"react": "^18.0.0 || ^19.0.0"
 	}
 }

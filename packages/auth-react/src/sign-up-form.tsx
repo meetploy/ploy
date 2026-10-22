@@ -6,9 +6,9 @@ import {
 	AlternativeMethods,
 	describeRedirectError,
 } from "./alternative-methods.js";
-import { useAuth } from "./auth-provider.js";
+import { mergeAppearance, useAuth } from "./auth-provider.js";
 import { ChevronRightIcon, PasskeyIcon, ShieldCheckIcon } from "./icons.js";
-import { styles, useStyles } from "./styles.js";
+import { rootProps, styles, useStyles } from "./styles.js";
 
 import type { PloyUser, SignUpFormProps } from "./types.js";
 import type { FormEvent } from "react";
@@ -21,10 +21,13 @@ export function SignUpForm({
 	fields = [],
 	onSignInClick,
 	theme = "auto",
+	appearance,
 }: SignUpFormProps) {
 	useStyles();
 
-	const { signUp, signUpWithPasskey, config, redirectError } = useAuth();
+	const context = useAuth();
+	const { signUp, signUpWithPasskey, config, redirectError } = context;
+	const resolvedAppearance = mergeAppearance(context.appearance, appearance);
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [metadata, setMetadata] = useState<Record<string, string>>({});
@@ -99,8 +102,11 @@ export function SignUpForm({
 
 	return (
 		<div
-			className={`${styles.container} ${className ?? ""}`.trim()}
-			{...(theme !== "auto" ? { "data-ploy-theme": theme } : {})}
+			{...rootProps(
+				theme,
+				resolvedAppearance,
+				`${styles.container} ${className ?? ""}`,
+			)}
 		>
 			<div className={styles.card}>
 				<div className={styles.header}>
@@ -242,13 +248,15 @@ export function SignUpForm({
 						</p>
 					)}
 
-					<div className={styles.branding}>
-						<span>Secured by</span>
-						<div className={styles.brandingLogo}>
-							<ShieldCheckIcon className={styles.brandingIcon} />
-							<span>Ploy Auth</span>
+					{!resolvedAppearance?.hideBranding && (
+						<div className={styles.branding}>
+							<span>Secured by</span>
+							<div className={styles.brandingLogo}>
+								<ShieldCheckIcon className={styles.brandingIcon} />
+								<span>Ploy Auth</span>
+							</div>
 						</div>
-					</div>
+					)}
 				</div>
 			</div>
 		</div>

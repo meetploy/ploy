@@ -15,9 +15,11 @@ import {
 } from "react";
 
 import type {
+	AuthAppearance,
 	AuthConfig,
 	AuthContextValue,
 	AuthProviderId,
+	PloyIdentity,
 	PloyPasskey,
 	PloyUser,
 } from "./types.js";
@@ -36,6 +38,8 @@ interface AuthProviderProps {
 	 * In production (deployed to Ploy), defaults to /_ploy/auth.
 	 */
 	apiUrl?: string;
+	/** Default appearance for every Ploy Auth component below the provider. */
+	appearance?: AuthAppearance;
 }
 
 function getDefaultApiUrl(): string {
@@ -89,6 +93,7 @@ function takeRedirectError(): string | null {
 export function AuthProvider({
 	children,
 	apiUrl = getDefaultApiUrl(),
+	appearance,
 }: AuthProviderProps) {
 	const [user, setUser] = useState<PloyUser | null>(null);
 	const [config, setConfig] = useState<AuthConfig | null>(null);
@@ -229,6 +234,22 @@ export function AuthProvider({
 		[apiUrl],
 	);
 
+	const listIdentities = useCallback(async (): Promise<PloyIdentity[]> => {
+		const data = await request<{ identities: PloyIdentity[] }>(
+			`${apiUrl}/identities`,
+		);
+		return data.identities;
+	}, [apiUrl]);
+
+	const unlinkIdentity = useCallback(
+		async (id: string): Promise<void> => {
+			await request(`${apiUrl}/identities/${encodeURIComponent(id)}`, {
+				method: "DELETE",
+			});
+		},
+		[apiUrl],
+	);
+
 	const signOut = useCallback(async (): Promise<void> => {
 		try {
 			await request(`${apiUrl}/signout`, { method: "POST", body: "{}" });
@@ -252,6 +273,9 @@ export function AuthProvider({
 		addPasskey,
 		listPasskeys,
 		removePasskey,
+		listIdentities,
+		unlinkIdentity,
+		appearance,
 		signOut,
 	};
 
@@ -264,4 +288,25 @@ export function useAuth(): AuthContextValue {
 		throw new Error("useAuth must be used within an AuthProvider");
 	}
 	return context;
+}
+
+/**
+ * Component-level appearance wins over the provider default, variable by
+ * variable.
+ */
+export function mergeAppearance(
+	base: AuthAppearance | undefined,
+	override: AuthAppearance | undefined,
+): AuthAppearance | undefined {
+	if (!base) {
+		return override;
+	}
+	if (!override) {
+		return base;
+	}
+	return {
+		...base,
+		...override,
+		variables: { ...base.variables, ...override.variables },
+	};
 }
