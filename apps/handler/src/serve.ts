@@ -419,18 +419,23 @@ export function initializeAuth(service, endpoint) {
 		async signin(email, password) {
 			return await makeAuthRequest("/signin", "POST", { email, password });
 		},
-		async signout(refreshToken) {
-			return await makeAuthRequest("/signout", "POST", { refreshToken });
+		async signout(sessionToken) {
+			return await makeAuthRequest("/signout", "POST", {}, sessionToken);
 		},
-		async refresh(refreshToken) {
-			return await makeAuthRequest("/refresh", "POST", { refreshToken });
-		},
-		async getUser(accessToken) {
-			return await makeAuthRequest("/me", "GET", null, accessToken);
-		},
-		async verifyToken(accessToken) {
+		async getUser(sessionToken) {
 			try {
-				await makeAuthRequest("/me", "GET", null, accessToken);
+				const data = await makeAuthRequest("/me", "GET", null, sessionToken);
+				return data.user;
+			} catch (error) {
+				if (error?.status === 401) {
+					return null;
+				}
+				throw error;
+			}
+		},
+		async verifyToken(sessionToken) {
+			try {
+				await makeAuthRequest("/me", "GET", null, sessionToken);
 				return true;
 			} catch {
 				return false;
@@ -1619,6 +1624,35 @@ function createBuildingPageResponse(
  * (`constructPloyUrls`). Self-hosted stacks serving deployments without TLS can
  * pin `PUBLIC_PROTOCOL=http`.
  */
+/**
+ * Headers for the `/_ploy/auth/*` proxy hop. Only the browser headers auth
+ * needs are forwarded; the public origin and client IP are derived here, after
+ * public ingress has stripped any client-supplied `X-Ploy-*` headers.
+ */
+export function authProxyHeaders(
+	request: Request,
+	context: { requestId: string; attemptId: string; publicOrigin: string },
+): Record<string, string> {
+	const headers: Record<string, string> = {
+		"X-Request-Id": context.requestId,
+		"X-Ploy-Attempt-Id": context.attemptId,
+		"X-Ploy-Public-Origin": context.publicOrigin,
+		"Content-Type": request.headers.get("Content-Type") ?? "application/json",
+	};
+	for (const name of ["Authorization", "Cookie", "Origin", "Accept"]) {
+		const value = request.headers.get(name);
+		if (value) {
+			headers[name] = value;
+		}
+	}
+	const clientIp = (request as Request & { cf?: { clientIp?: unknown } }).cf
+		?.clientIp;
+	if (typeof clientIp === "string" && clientIp) {
+		headers["X-Ploy-Client-Ip"] = clientIp;
+	}
+	return headers;
+}
+
 export function resolvePublicProtocol(env: {
 	PUBLIC_PROTOCOL?: string;
 	NODE_ENV?: string;
@@ -2877,22 +2911,25 @@ const handler = {
 
 					// Forward through the deployment-scoped auth proxy. The internal
 					// service looks up the signing key and never returns it to the handler.
-					const authPath = pathname.replace("/_ploy/auth", "/auth");
+					const authPath = url.pathname.replace(/^\/_ploy\/auth/, "/auth");
 					let response: Response;
 					try {
 						response = await env.internal.fetch(
 							`http://internal/runtime/${encodeURIComponent(projectId)}/${encodeURIComponent(deploymentId)}${authPath}${url.search}`,
 							{
 								method: event.method,
-								headers: {
-									"X-Request-Id": requestId,
-									"X-Ploy-Attempt-Id": attemptId,
-									"Content-Type":
-										event.headers.get("Content-Type") ?? "application/json",
-									Authorization: event.headers.get("Authorization") ?? "",
-									Cookie: event.headers.get("Cookie") ?? "",
-								},
-								body: event.method !== "GET" ? event.body : undefined,
+								headers: authProxyHeaders(event, {
+									requestId,
+									attemptId,
+									publicOrigin: `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`,
+								}),
+								body:
+									event.method !== "GET" && event.method !== "HEAD"
+										? event.body
+										: undefined,
+								// OAuth starts and callbacks answer with redirects that belong
+								// to the browser, not to this hop.
+								redirect: "manual",
 							},
 						);
 					} catch (error) {

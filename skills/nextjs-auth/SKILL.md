@@ -308,10 +308,16 @@ Ploy Auth exposes these endpoints at `/_ploy/auth/*`:
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
+| `/config` | GET | Enabled sign-in methods |
 | `/signup` | POST | Create new account |
 | `/signin` | POST | Sign in with email/password |
+| `/oauth/{google,apple,github}?redirectTo=/path` | GET | Start social sign-in (browser navigation) |
+| `/passkey/login/options`, `/passkey/login/verify` | POST | Passkey sign-in |
+| `/passkey/register/options`, `/passkey/register/verify` | POST | Passkey sign-up, or add a passkey when signed in |
 | `/signout` | POST | Revoke session |
 | `/me` | GET | Get current user |
+
+Sign-in methods (password, passkeys, Google, Apple, GitHub) are toggled per project in the dashboard under **Auth**. `SignInForm` and `SignUpForm` render whatever is enabled; `useAuth()` also exposes `signInWithProvider`, `signInWithPasskey`, `signUpWithPasskey`, and `addPasskey`.
 
 ## Manual Auth (Without Components)
 
@@ -370,15 +376,16 @@ await fetch("/_ploy/auth/signout", {
 ## Session Management
 
 - **Cookie name**: `ploy_session`
-- **Session duration**: 7 days
+- **Session duration**: 7 days by default, configurable per project
 - **Cookie flags**: httpOnly, SameSite=Lax, Secure (production)
 
 Sessions are managed via secure httpOnly cookies, preventing XSS attacks. Use `credentials: "include"` with fetch to send cookies.
 
 ## Security Features
 
-- **Password hashing**: PBKDF2 with 100,000 iterations and SHA-512
-- **JWT signing**: HMAC-SHA256 with per-project secrets
+- **Password hashing**: scrypt (N=16384, r=8, p=5); legacy PBKDF2 hashes are upgraded on sign-in
+- **Session signing**: HMAC-SHA256 with per-project secrets; sessions stored as SHA-256 hashes
+- **Rate limits**: 30 credential attempts per 5 minutes per IP, 10 password attempts per 15 minutes per email
 - **Min password length**: 8 characters
 - **httpOnly cookies**: Prevents XSS token theft
 

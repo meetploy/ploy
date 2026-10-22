@@ -539,6 +539,16 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.projectAuthBinding.databaseId,
 			to: r.database.id,
 		}),
+		providers: r.many.projectAuthProvider({
+			from: r.projectAuthBinding.id,
+			to: r.projectAuthProvider.authBindingId,
+		}),
+	},
+	projectAuthProvider: {
+		authBinding: r.one.projectAuthBinding({
+			from: r.projectAuthProvider.authBindingId,
+			to: r.projectAuthBinding.id,
+		}),
 	},
 	queueMessage: {
 		queue: r.one.queue({
