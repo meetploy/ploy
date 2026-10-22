@@ -7,7 +7,7 @@ import { addLogEntry } from "@/utils/add-log-entry.js";
 import { describeGitHubTokenFailure } from "@/utils/github-oauth-config.js";
 import { deriveNextServerActionsEncryptionKey } from "@/utils/next-encryption-key.js";
 
-import { renewLock, ProjectStatus } from "@meetploy/db";
+import { renewLock } from "@meetploy/db";
 import {
 	and,
 	BuildLogLevel,
@@ -82,8 +82,13 @@ import {
 	mapKindToProjectKind,
 	normalizePloyConfig,
 	getServiceProject,
-	getServiceBranch,
 } from "./ploy-config.js";
+import {
+	parseServiceBindingTargetId,
+	resolveServiceBindingTargets,
+	serviceBindingTargetId,
+	ServiceBindingTargetError,
+} from "./service-bindings.js";
 import { uploadToS3 } from "./upload.js";
 
 import type { Semaphore } from "./lock-manager.js";
@@ -533,6 +538,31 @@ async function performDeployment(
 					? `Processing bindings from ploy.yaml: ${bindingSummary}`
 					: "ploy.yaml found but no bindings declared",
 			);
+
+			// Resolve service binding targets before writing any binding, so a bad
+			// target fails the deployment without leaving the other bindings half
+			// synced.
+			let desiredServiceBindings: DesiredBinding[] = [];
+			if (isProduction && ployConfig.service) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating service bindings: ${Object.entries(ployConfig.service)
+						.map(([k, v]) => `${k} -> ${getServiceProject(v)}`)
+						.join(", ")}`,
+				);
+				try {
+					desiredServiceBindings = await resolveServiceBindingTargets(
+						project.organizationId,
+						ployConfig.service,
+					);
+				} catch (error) {
+					if (error instanceof ServiceBindingTargetError) {
+						addLogEntry(deploymentId, BuildLogLevel.ERROR, error.message);
+					}
+					throw error;
+				}
+			}
 			// Update project kind based on ploy.yaml if specified
 			if (ployConfig.kind) {
 				const newProjectKind = mapKindToProjectKind(ployConfig.kind);
@@ -1187,53 +1217,10 @@ async function performDeployment(
 				},
 			);
 
-			// Process service bindings from ploy.yaml. The target is another project
-			// in the same organization and is never auto-created, so an unknown
-			// target fails the deployment instead of silently dropping the binding.
+			// Service bindings were resolved before any binding was written.
 			// Bindings are project-wide and the production deployment calls through
 			// them, so only production deploys may change them, like cron bindings:
 			// a branch push must not retarget production's calls.
-			const desiredServiceBindings: DesiredBinding[] = [];
-			if (isProduction && ployConfig.service) {
-				addLogEntry(
-					deploymentId,
-					BuildLogLevel.INFO,
-					`Creating service bindings: ${Object.entries(ployConfig.service)
-						.map(([k, v]) => `${k} -> ${getServiceProject(v)}`)
-						.join(", ")}`,
-				);
-
-				for (const [bindingName, value] of Object.entries(ployConfig.service)) {
-					const targetProjectName = getServiceProject(value);
-					const targetProjects = await db.query.project.findMany({
-						where: {
-							organizationId: { eq: project.organizationId },
-							name: { eq: targetProjectName },
-							status: { eq: ProjectStatus.ACTIVE },
-						},
-						columns: { id: true },
-						limit: 2,
-					});
-					const targetProject = targetProjects[0];
-
-					if (!targetProject || targetProjects.length > 1) {
-						const message = targetProject
-							? `Service binding ${bindingName} targets project '${targetProjectName}', but more than one project in this organization has that name. Rename one of them.`
-							: `Service binding ${bindingName} targets project '${targetProjectName}', which does not exist in this organization`;
-						addLogEntry(deploymentId, BuildLogLevel.ERROR, message);
-						throw new Error(message);
-					}
-
-					desiredServiceBindings.push({
-						bindingName,
-						targetId: serviceBindingTargetId(
-							targetProject.id,
-							getServiceBranch(value),
-						),
-					});
-				}
-			}
-
 			if (isProduction) {
 				await syncBindings(
 					deploymentId,
@@ -2312,26 +2299,4 @@ export async function processPendingDeployments(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 	}
-}
-/**
- * syncBindings compares a single target id per binding, so a service
- * binding's target project and branch are encoded into one key: retargeting
- * the binding or changing its branch both register as an update.
- */
-function serviceBindingTargetId(
-	targetProjectId: string,
-	targetBranch: string | null | undefined,
-): string {
-	return `${targetProjectId}#${targetBranch ?? ""}`;
-}
-
-function parseServiceBindingTargetId(targetId: string): {
-	targetProjectId: string;
-	targetBranch: string | null;
-} {
-	const separator = targetId.indexOf("#");
-	return {
-		targetProjectId: targetId.slice(0, separator),
-		targetBranch: targetId.slice(separator + 1) || null,
-	};
 }
