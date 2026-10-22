@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { getWorkflowName } from "@/config/ploy-config.js";
 
+import { EMULATOR_AUTH_TABLE_NAMES } from "./auth-service.js";
 import { triggerScheduledHandler } from "./cron-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -237,10 +238,10 @@ export function createDashboardRoutes(
 				const tables = db
 					.prepare(
 						`SELECT name FROM sqlite_master
-						 WHERE type='table' AND (name = 'auth_users' OR name = 'auth_sessions')
+						 WHERE type='table' AND name IN (${EMULATOR_AUTH_TABLE_NAMES.map(() => "?").join(", ")})
 						 ORDER BY name`,
 					)
-					.all() as Array<{ name: string }>;
+					.all(...EMULATOR_AUTH_TABLE_NAMES) as Array<{ name: string }>;
 
 				return c.json({ tables });
 			} catch (err) {
@@ -255,7 +256,7 @@ export function createDashboardRoutes(
 			const tableName = c.req.param("tableName");
 
 			// Only allow auth tables
-			if (tableName !== "auth_users" && tableName !== "auth_sessions") {
+			if (!EMULATOR_AUTH_TABLE_NAMES.includes(tableName)) {
 				return c.json({ error: "Table not found" }, 404);
 			}
 
@@ -311,7 +312,7 @@ export function createDashboardRoutes(
 			try {
 				const db = dbManager.emulatorDb;
 
-				const tables = ["auth_users", "auth_sessions"].map((tableName) => {
+				const tables = EMULATOR_AUTH_TABLE_NAMES.map((tableName) => {
 					const columnsResult = db
 						.prepare(`PRAGMA table_info("${tableName}")`)
 						.all() as Array<{
@@ -365,8 +366,7 @@ export function createDashboardRoutes(
 			}
 
 			// Check that query only references auth tables
-			const allowedTables = ["auth_users", "auth_sessions"];
-			const hasDisallowedTable = !allowedTables.some(
+			const hasDisallowedTable = !EMULATOR_AUTH_TABLE_NAMES.some(
 				(table) =>
 					query.toLowerCase().includes(`from ${table}`) ||
 					query.toLowerCase().includes(`join ${table}`),
@@ -375,8 +375,7 @@ export function createDashboardRoutes(
 			if (hasDisallowedTable) {
 				return c.json(
 					{
-						error:
-							"Query must reference auth tables (auth_users or auth_sessions)",
+						error: `Query must reference auth tables (${EMULATOR_AUTH_TABLE_NAMES.join(", ")})`,
 					},
 					400,
 				);

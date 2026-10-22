@@ -75,6 +75,7 @@ export const secretEncryptionContexts = {
 	accountIdToken: "account.id_token",
 	environmentVariableValue: "environment_variable.value",
 	projectAuthJwtSecret: "project_auth_binding.jwt_secret",
+	projectAuthProviderClientSecret: "project_auth_provider.client_secret",
 } as const;
 
 export type SecretEncryptionContext =
@@ -356,6 +357,12 @@ export enum ProjectVisibility {
 	PRIVATE = "private",
 }
 
+export enum AuthProvider {
+	GOOGLE = "google",
+	APPLE = "apple",
+	GITHUB = "github",
+}
+
 export enum ProjectStatus {
 	ACTIVE = "active",
 	INACTIVE = "inactive",
@@ -533,6 +540,10 @@ export const organizationPlanEnum = pgEnum(
 export const projectVisibilityEnum = pgEnum(
 	"project_visibility",
 	enumToPgEnum(ProjectVisibility),
+);
+export const authProviderEnum = pgEnum(
+	"auth_provider",
+	enumToPgEnum(AuthProvider),
 );
 export const projectStatusEnum = pgEnum(
 	"project_status",
@@ -2249,11 +2260,45 @@ export const projectAuthBinding = snakeCase.table(
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(false), // Require email verification
 		requireName: boolean().notNull().default(false), // Require name during signup
+		passwordEnabled: boolean().notNull().default(true),
+		passkeyEnabled: boolean().notNull().default(false),
+		sessionExpiry: integer().notNull().default(604800),
 	},
 	(table) => [
 		index("project_auth_binding_project_id_idx").on(table.projectId),
 		index("project_auth_binding_database_id_idx").on(table.databaseId),
 		unique("project_auth_binding_project_unique").on(table.projectId),
+	],
+);
+
+// Social sign-in provider credentials for a project's Ploy Auth
+export const projectAuthProvider = snakeCase.table(
+	"project_auth_provider",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		authBindingId: cText()
+			.notNull()
+			.references(() => projectAuthBinding.id, { onDelete: "cascade" }),
+		provider: authProviderEnum().notNull(),
+		enabled: boolean().notNull().default(false),
+		clientId: text().notNull(),
+		// For Apple this holds the Sign in with Apple private key (.p8)
+		clientSecret: encryptedText(
+			secretEncryptionContexts.projectAuthProviderClientSecret,
+		).notNull(),
+		teamId: text(),
+		keyId: text(),
+	},
+	(table) => [
+		unique("project_auth_provider_binding_provider_unique").on(
+			table.authBindingId,
+			table.provider,
+		),
 	],
 );
 

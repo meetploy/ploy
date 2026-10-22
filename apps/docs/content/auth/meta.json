@@ -2,5 +2,5 @@
 	"title": "Authentication",
 	"description": "Managed user authentication",
 	"icon": "KeyRound",
-	"pages": []
+	"pages": ["index", "social", "passkeys", "users"]
 }

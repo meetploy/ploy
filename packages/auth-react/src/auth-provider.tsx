@@ -1,6 +1,12 @@
 "use client";
 
 import {
+	startAuthentication,
+	startRegistration,
+	type PublicKeyCredentialCreationOptionsJSON,
+	type PublicKeyCredentialRequestOptionsJSON,
+} from "@simplewebauthn/browser";
+import {
 	createContext,
 	useCallback,
 	useContext,
@@ -8,10 +14,18 @@ import {
 	useState,
 } from "react";
 
-import type { AuthContextValue, PloyUser } from "./types.js";
+import type {
+	AuthConfig,
+	AuthContextValue,
+	AuthProviderId,
+	PloyPasskey,
+	PloyUser,
+} from "./types.js";
 import type { ReactNode } from "react";
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+const REDIRECT_ERROR_PARAM = "ploy_auth_error";
 
 interface AuthProviderProps {
 	children: ReactNode;
@@ -33,40 +47,73 @@ function getDefaultApiUrl(): string {
 	return "/_ploy/auth";
 }
 
+async function request<T>(
+	url: string,
+	init: Omit<RequestInit, "headers"> = {},
+	fallbackError = "Request failed",
+): Promise<T> {
+	const response = await fetch(url, {
+		credentials: "include",
+		...init,
+		headers: init.body ? { "Content-Type": "application/json" } : undefined,
+	});
+	const data = (await response.json().catch(() => ({}))) as T & {
+		error?: unknown;
+		message?: unknown;
+	};
+	if (!response.ok) {
+		const message =
+			typeof data.error === "string"
+				? data.error
+				: typeof data.message === "string"
+					? data.message
+					: fallbackError;
+		throw new Error(message);
+	}
+	return data;
+}
+
+function takeRedirectError(): string | null {
+	if (typeof window === "undefined") {
+		return null;
+	}
+	const url = new URL(window.location.href);
+	const error = url.searchParams.get(REDIRECT_ERROR_PARAM);
+	if (error) {
+		url.searchParams.delete(REDIRECT_ERROR_PARAM);
+		window.history.replaceState(window.history.state, "", url.toString());
+	}
+	return error;
+}
+
 export function AuthProvider({
 	children,
 	apiUrl = getDefaultApiUrl(),
 }: AuthProviderProps) {
 	const [user, setUser] = useState<PloyUser | null>(null);
+	const [config, setConfig] = useState<AuthConfig | null>(null);
 	const [isLoading, setIsLoading] = useState(true);
-
-	const fetchUser = useCallback(async (): Promise<PloyUser | null> => {
-		try {
-			const response = await fetch(`${apiUrl}/me`, {
-				credentials: "include",
-			});
-
-			if (!response.ok) {
-				return null;
-			}
-
-			const data = (await response.json()) as { user: PloyUser };
-			return data.user;
-		} catch {
-			return null;
-		}
-	}, [apiUrl]);
+	const [redirectError, setRedirectError] = useState<string | null>(null);
 
 	useEffect(() => {
-		// Check if we have a valid session via cookies
-		void fetchUser()
-			.then((fetchedUser) => {
-				setUser(fetchedUser);
-			})
-			.finally(() => {
-				setIsLoading(false);
-			});
-	}, [fetchUser]);
+		setRedirectError(takeRedirectError());
+		void Promise.all([
+			request<{ user: PloyUser }>(`${apiUrl}/me`)
+				.then((data) => {
+					setUser(data.user);
+				})
+				.catch(() => {
+					setUser(null);
+				}),
+			request<AuthConfig>(`${apiUrl}/config`)
+				.then(setConfig)
+				.catch(() => {
+					setConfig(null);
+				}),
+		]).finally(() => {
+			setIsLoading(false);
+		});
+	}, [apiUrl]);
 
 	const signUp = useCallback(
 		async (
@@ -74,28 +121,15 @@ export function AuthProvider({
 			password: string,
 			metadata?: Record<string, unknown>,
 		): Promise<PloyUser> => {
-			const response = await fetch(`${apiUrl}/signup`, {
-				method: "POST",
-				credentials: "include",
-				headers: {
-					"Content-Type": "application/json",
+			const data = await request<{ user: PloyUser }>(
+				`${apiUrl}/signup`,
+				{
+					method: "POST",
+					body: JSON.stringify({ email, password, metadata }),
 				},
-				body: JSON.stringify({ email, password, metadata }),
-			});
-
-			if (!response.ok) {
-				const errorData = (await response.json()) as {
-					error?: string;
-					message?: string;
-				};
-				throw new Error(
-					errorData.error ?? errorData.message ?? "Sign up failed",
-				);
-			}
-
-			const data = (await response.json()) as { user: PloyUser };
+				"Sign up failed",
+			);
 			setUser(data.user);
-
 			return data.user;
 		},
 		[apiUrl],
@@ -103,47 +137,104 @@ export function AuthProvider({
 
 	const signIn = useCallback(
 		async (email: string, password: string): Promise<PloyUser> => {
-			const response = await fetch(`${apiUrl}/signin`, {
-				method: "POST",
-				credentials: "include",
-				headers: {
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({ email, password }),
-			});
-
-			if (!response.ok) {
-				const errorData = (await response.json()) as {
-					error?: string;
-					message?: string;
-				};
-				throw new Error(
-					errorData.error ?? errorData.message ?? "Sign in failed",
-				);
-			}
-
-			const data = (await response.json()) as { user: PloyUser };
+			const data = await request<{ user: PloyUser }>(
+				`${apiUrl}/signin`,
+				{ method: "POST", body: JSON.stringify({ email, password }) },
+				"Sign in failed",
+			);
 			setUser(data.user);
-
 			return data.user;
+		},
+		[apiUrl],
+	);
+
+	const signInWithProvider = useCallback(
+		(provider: AuthProviderId, options?: { redirectTo?: string }) => {
+			const redirectTo = new URL(
+				options?.redirectTo ?? window.location.href,
+				window.location.href,
+			).href;
+			window.location.href = `${apiUrl}/oauth/${provider}?redirectTo=${encodeURIComponent(redirectTo)}`;
+		},
+		[apiUrl],
+	);
+
+	const signInWithPasskey = useCallback(async (): Promise<PloyUser> => {
+		const { options } = await request<{
+			options: PublicKeyCredentialRequestOptionsJSON;
+		}>(`${apiUrl}/passkey/login/options`, {
+			method: "POST",
+			body: "{}",
+		});
+		const response = await startAuthentication({ optionsJSON: options });
+		const data = await request<{ user: PloyUser }>(
+			`${apiUrl}/passkey/login/verify`,
+			{ method: "POST", body: JSON.stringify({ response }) },
+			"Passkey sign-in failed",
+		);
+		setUser(data.user);
+		return data.user;
+	}, [apiUrl]);
+
+	const registerPasskey = useCallback(
+		async (body: Record<string, unknown>, name?: string) => {
+			const { options } = await request<{
+				options: PublicKeyCredentialCreationOptionsJSON;
+			}>(`${apiUrl}/passkey/register/options`, {
+				method: "POST",
+				body: JSON.stringify(body),
+			});
+			const response = await startRegistration({ optionsJSON: options });
+			return await request<{ user: PloyUser }>(
+				`${apiUrl}/passkey/register/verify`,
+				{ method: "POST", body: JSON.stringify({ response, name }) },
+				"Passkey registration failed",
+			);
+		},
+		[apiUrl],
+	);
+
+	const signUpWithPasskey = useCallback(
+		async (
+			email: string,
+			metadata?: Record<string, unknown>,
+		): Promise<PloyUser> => {
+			const data = await registerPasskey({ email, metadata });
+			setUser(data.user);
+			return data.user;
+		},
+		[registerPasskey],
+	);
+
+	const addPasskey = useCallback(
+		async (name?: string): Promise<void> => {
+			await registerPasskey({}, name);
+		},
+		[registerPasskey],
+	);
+
+	const listPasskeys = useCallback(async (): Promise<PloyPasskey[]> => {
+		const data = await request<{ passkeys: PloyPasskey[] }>(
+			`${apiUrl}/passkeys`,
+		);
+		return data.passkeys;
+	}, [apiUrl]);
+
+	const removePasskey = useCallback(
+		async (id: string): Promise<void> => {
+			await request(`${apiUrl}/passkeys/${encodeURIComponent(id)}`, {
+				method: "DELETE",
+			});
 		},
 		[apiUrl],
 	);
 
 	const signOut = useCallback(async (): Promise<void> => {
 		try {
-			await fetch(`${apiUrl}/signout`, {
-				method: "POST",
-				credentials: "include",
-				headers: {
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({}),
-			});
+			await request(`${apiUrl}/signout`, { method: "POST", body: "{}" });
 		} catch {
 			// Ignore errors during sign out
 		}
-
 		setUser(null);
 	}, [apiUrl]);
 
@@ -151,8 +242,16 @@ export function AuthProvider({
 		user,
 		isLoading,
 		isAuthenticated: !!user,
+		config,
+		redirectError,
 		signUp,
 		signIn,
+		signInWithProvider,
+		signInWithPasskey,
+		signUpWithPasskey,
+		addPasskey,
+		listPasskeys,
+		removePasskey,
 		signOut,
 	};
 

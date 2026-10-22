@@ -1,6 +1,6 @@
 ---
 title: Authentication
-description: Add managed user authentication to your applications with Ploy Auth.
+description: Add managed sign-in with email and password, passkeys, and Google, Apple, or GitHub to your applications with Ploy Auth.
 icon: KeyRound
 ---
 
@@ -8,15 +8,23 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Authentication
 
-Ploy Auth provides managed user authentication for your deployed applications. Add email/password authentication with a single configuration option.
+Ploy Auth gives your app its own user accounts and sessions without running an auth server. Users are stored in one of your [databases](/databases), and Ploy serves the sign-in endpoints on your app's own domain under `/_ploy/auth/*`.
 
-Use it when your app needs its own user accounts and sessions without running an auth server: Ploy stores users in one of your [database](/databases) bindings, exposes sign-up, sign-in, sign-out, and session endpoints, and ships React components through `@meetploy/auth-react`.
+Users can sign in with:
 
-This page covers the binding, the endpoints, and server-side session checks. For a step-by-step Next.js integration with the React components, see the [Next.js auth guide](/start/auth).
+| Method             | Default | Configure in                                |
+| ------------------ | ------- | ------------------------------------------- |
+| Email and password | On      | Dashboard → **Auth** → **Sign-in methods**  |
+| Passkeys           | Off     | Dashboard → **Auth** → **Sign-in methods**  |
+| Google             | Off     | Dashboard, with your Google OAuth client    |
+| Apple              | Off     | Dashboard, with your Sign in with Apple key |
+| GitHub             | Off     | Dashboard, with your GitHub OAuth App       |
 
-## Configuration
+Every method can be turned on or off per project. See [Social sign-in](/auth/social) and [Passkeys](/auth/passkeys) for provider setup, and [Users and data](/auth/users) for how accounts are stored and how to reference them from your own tables.
 
-Add an auth binding in your `ploy.yaml`:
+## Enable auth
+
+Add an `auth` binding to your `ploy.yaml`:
 
 ```yaml title="ploy.yaml"
 kind: dynamic
@@ -26,30 +34,67 @@ auth:
   binding: AUTH_DB
 ```
 
-The `binding` specifies which database to use for storing users. Ploy automatically creates the necessary tables when you deploy.
+On the next deployment Ploy:
 
-## How It Works
+1. Finds or creates the organization database named after the binding (`AUTH_DB` → `auth_db`) and binds it to your worker as `AUTH_DB`.
+2. Creates the auth tables (`ploy_users`, `ploy_sessions`, `ploy_identities`, `ploy_passkeys`) in that database.
+3. Generates a per-project secret for signing session tokens. It is encrypted at rest and never exposed to your code.
+4. Serves the auth endpoints at `/_ploy/auth/*` and adds the `PLOY_AUTH` binding for server-side checks.
 
-When you enable auth, Ploy:
+Email and password sign-in works immediately. Turn on other methods from the dashboard.
 
-1. Creates or uses an existing database based on the binding name
-2. Initializes `ploy_users` and `ploy_sessions` tables
-3. Exposes auth endpoints at `/_ploy/auth/*` for browser clients
-4. Provides an internal `http://auth/` URL for server-side access
-5. Generates a per-project JWT secret for signing tokens
+## Configure sign-in methods
 
-## Auth Endpoints
+Open **Auth** in the dashboard and select your project. The **Settings** tab has:
 
-All endpoints are available at `/_ploy/auth/*`:
+| Setting               | Description                                                                                         |
+| --------------------- | --------------------------------------------------------------------------------------------------- |
+| Email and password    | Allow sign-up and sign-in with a password.                                                          |
+| Passkeys              | Allow sign-up and sign-in with Face ID, Touch ID, Windows Hello, or a security key.                 |
+| Google, Apple, GitHub | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register. |
+| Allow sign-ups        | When off, only existing users can sign in, with any method.                                         |
+| Require name          | Password and passkey sign-ups must send `metadata.name`.                                            |
+| Session lifetime      | How long a session lasts, from 1 to 90 days. Defaults to 7 days. Applies to new sessions.           |
 
-| Endpoint   | Method | Description                     |
-| ---------- | ------ | ------------------------------- |
-| `/signup`  | POST   | Create a new user account       |
-| `/signin`  | POST   | Sign in with email and password |
-| `/signout` | POST   | Revoke the current session      |
-| `/me`      | GET    | Get the current user            |
+Changes take effect on the next request; no redeploy is needed. At least one sign-in method must stay on.
 
-### Sign Up
+<Callout type="info">
+	Only organization owners and admins can change sign-in methods or provider
+	credentials. Provider secrets are write-only: the dashboard shows whether one
+	is saved, never its value.
+</Callout>
+
+## Endpoints
+
+All endpoints are served on your app's domain at `/_ploy/auth/*` and use the `ploy_session` cookie.
+
+| Endpoint                    | Method    | Description                                                 |
+| --------------------------- | --------- | ----------------------------------------------------------- |
+| `/config`                   | GET       | Enabled sign-in methods, for building your own UI           |
+| `/signup`                   | POST      | Create an account with email and password                   |
+| `/signin`                   | POST      | Sign in with email and password                             |
+| `/oauth/{provider}`         | GET       | Start Google, Apple, or GitHub sign-in (browser navigation) |
+| `/callback/{provider}`      | GET, POST | Provider redirect target; register it with the provider     |
+| `/passkey/register/options` | POST      | Start passkey sign-up, or add a passkey when signed in      |
+| `/passkey/register/verify`  | POST      | Finish passkey registration                                 |
+| `/passkey/login/options`    | POST      | Start passkey sign-in                                       |
+| `/passkey/login/verify`     | POST      | Finish passkey sign-in                                      |
+| `/passkeys`                 | GET       | List the signed-in user's passkeys                          |
+| `/passkeys/{id}`            | DELETE    | Remove one of the signed-in user's passkeys                 |
+| `/me`                       | GET       | The current user                                            |
+| `/signout`                  | POST      | Revoke the current session                                  |
+
+Errors are JSON with a human-readable `error` and a stable `code`:
+
+```json
+{
+	"error": "Invalid credentials",
+	"message": "Invalid credentials",
+	"code": "invalid_credentials"
+}
+```
+
+### Email and password
 
 ```typescript
 const response = await fetch("/_ploy/auth/signup", {
@@ -59,157 +104,114 @@ const response = await fetch("/_ploy/auth/signup", {
 	body: JSON.stringify({
 		email: "user@example.com",
 		password: "securepassword123",
-		metadata: { name: "John Doe" }, // optional
+		metadata: { name: "Jane Doe" }, // optional, up to 1 KB
 	}),
 });
 
 const { user } = await response.json();
-// Session cookie is automatically set
+// The ploy_session cookie is now set
 ```
 
-### Sign In
+`/signin` takes `{ email, password }` and returns `{ user }` the same way. Emails are trimmed and lowercased.
+
+### Social sign-in
+
+Social sign-in is a full-page redirect. Send the browser to the provider endpoint with the page to return to:
 
 ```typescript
-const response = await fetch("/_ploy/auth/signin", {
-	method: "POST",
-	credentials: "include",
-	headers: { "Content-Type": "application/json" },
-	body: JSON.stringify({
-		email: "user@example.com",
-		password: "securepassword123",
-	}),
-});
-
-const { user } = await response.json();
-// Session cookie is automatically set
+window.location.href =
+	"/_ploy/auth/oauth/google?redirectTo=" + encodeURIComponent("/dashboard");
 ```
 
-### Get Current User
+After the provider confirms the user, they land on `redirectTo` with a session cookie. If sign-in fails, they land there with a `ploy_auth_error` query parameter instead. `redirectTo` must be a path or a URL on the same origin; anything else falls back to `/`.
+
+### Current user
 
 ```typescript
-const response = await fetch("/_ploy/auth/me", {
-	credentials: "include",
-});
-
+const response = await fetch("/_ploy/auth/me", { credentials: "include" });
 const { user } = await response.json();
 ```
 
-### Sign Out
-
 ```typescript
-await fetch("/_ploy/auth/signout", {
-	method: "POST",
-	credentials: "include",
-});
-// Session cookie is cleared
-```
-
-## Server-Side Authentication
-
-In your server code, use the `PLOY_AUTH` binding to verify tokens and get user information:
-
-```typescript title="app/api/protected/route.ts"
-export async function GET(request: Request) {
-	const authHeader = request.headers.get("Authorization");
-	const token = authHeader?.replace("Bearer ", "");
-
-	if (!token) {
-		return Response.json({ error: "Unauthorized" }, { status: 401 });
-	}
-
-	// Use the auth binding to verify and get user
-	const user = await env.PLOY_AUTH.getUser(token);
-
-	if (!user) {
-		return Response.json({ error: "Invalid token" }, { status: 401 });
-	}
-
-	return Response.json({ user });
-}
-```
-
-### Server-Side Auth Methods
-
-The `PLOY_AUTH` binding provides:
-
-```typescript
-interface PloyAuth {
-	// Get user from session token
-	getUser(token: string): Promise<PloyUser | null>;
-
-	// Verify token signature without fetching user
-	verifyToken(token: string): Promise<boolean>;
-}
-
 interface PloyUser {
 	id: string;
 	email: string;
 	emailVerified: boolean;
 	createdAt: string;
+	updatedAt: string;
 	metadata: Record<string, unknown> | null;
 }
 ```
 
-## Session Management
+## Server-side authentication
 
-Sessions are managed via secure httpOnly cookies:
+Your worker gets a `PLOY_AUTH` binding. Pass it the session token from the `ploy_session` cookie or an `Authorization: Bearer` header:
 
-- **Session tokens**: Valid for 7 days
-- **Cookie name**: `ploy_session`
-- **Cookie flags**: httpOnly, SameSite=Lax, Secure (in production)
+```typescript title="app/api/protected/route.ts"
+import { getPloyContext } from "@meetploy/nextjs";
 
-<Callout type="info">
-	Session tokens are stored in httpOnly cookies, preventing XSS attacks. The
-	cookie is automatically sent with every request when using `credentials:
-	"include"`.
-</Callout>
+export async function GET(request: Request) {
+	const token = request.headers
+		.get("Cookie")
+		?.match(/(?:^|;\s*)ploy_session=([^;]+)/)?.[1];
+	if (!token) {
+		return Response.json({ error: "Unauthorized" }, { status: 401 });
+	}
 
-## Security Features
+	const { env } = getPloyContext();
+	const user = await env.PLOY_AUTH.getUser(token);
+	if (!user) {
+		return Response.json({ error: "Unauthorized" }, { status: 401 });
+	}
 
-Ploy Auth includes built-in security measures:
-
-- **Password hashing**: PBKDF2 with 100,000 iterations and SHA-512
-- **JWT signing**: HMAC-SHA256 with per-project secrets
-- **Session expiration**: 7-day session tokens with revocation support
-- **Email validation**: Server-side email format validation
-- **Password requirements**: Minimum 8 characters
-- **Secure cookies**: httpOnly cookies prevent XSS attacks
-
-## User Metadata
-
-Store additional user data in the `metadata` field during signup:
-
-```typescript
-const response = await fetch("/_ploy/auth/signup", {
-	method: "POST",
-	credentials: "include",
-	headers: { "Content-Type": "application/json" },
-	body: JSON.stringify({
-		email: "user@example.com",
-		password: "securepassword123",
-		metadata: {
-			name: "John Doe",
-			company: "Acme Inc",
-			plan: "pro",
-		},
-	}),
-});
+	return Response.json({ userId: user.id });
+}
 ```
 
-Metadata is returned with the user object on signin and when calling `/me`.
+| Method               | Returns                                             |
+| -------------------- | --------------------------------------------------- |
+| `getUser(token)`     | The `PloyUser`, or `null` if the session is invalid |
+| `verifyToken(token)` | `true` if the session is valid and not revoked      |
 
-## React Components
+Both check the session against the database, so a signed-out or revoked session is rejected immediately.
 
-For Next.js applications, use the `@meetploy/auth-react` package for pre-built components:
+## Sessions
 
-```bash
-pnpm add @meetploy/auth-react
-```
+- Session tokens are signed with your project's secret and stored only as SHA-256 hashes, so a leaked database does not leak usable sessions.
+- The `ploy_session` cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` on HTTPS.
+- Signing out revokes the session server-side, not just the cookie.
+- Sessions last for the configured session lifetime (7 days by default).
 
-See the [Next.js Auth Guide](/start/auth) for detailed integration instructions.
+## Built-in protection
 
-## Next Steps
+Ploy Auth applies these limits to every project. Requests over a limit get `429` with a `Retry-After` header.
 
-- [Next.js Auth Guide](/start/auth) - Integrate auth in Next.js with React components
-- [Databases](/databases) - The database binding that stores your users
-- [Workers](/workers) - Understand Ploy workers
+| Limit                                                            | Default                 |
+| ---------------------------------------------------------------- | ----------------------- |
+| Sign-up, password sign-in, passkey verification, OAuth callbacks | 30 per 5 minutes per IP |
+| OAuth starts and passkey challenges                              | 60 per 5 minutes per IP |
+| Password sign-in attempts for one email address                  | 10 per 15 minutes       |
+| `/me` and `/signout`                                             | 600 per minute per IP   |
+
+Also built in:
+
+- **Password hashing** with scrypt. See [Users and data](/auth/users#password-hashing).
+- **Uniform failures**: a wrong password and an unknown email return the same `401` and take the same time.
+- **CSRF-safe flows**: OAuth uses `state` and PKCE (Google, GitHub); passkey challenges are single-use. Both are bound to a short-lived signed cookie.
+- **No open redirects**: `redirectTo` is restricted to your app's origin.
+- **Account takeover protection** when linking providers by email. See [Social sign-in](/auth/social#account-linking).
+
+## Local development
+
+`ploy dev` runs the same endpoints against a local SQLite database. Email and password and passkeys work on `localhost` out of the box. To try social sign-in locally, put the provider credentials in your project's `.env`; see [Social sign-in](/auth/social#local-development).
+
+## React components
+
+`@meetploy/auth-react` provides `AuthProvider`, `useAuth`, and ready-made `SignInForm` and `SignUpForm` components that show every enabled method. See the [Next.js auth guide](/start/auth).
+
+## Next steps
+
+- [Social sign-in](/auth/social) - Set up Google, Apple, and GitHub
+- [Passkeys](/auth/passkeys) - Passwordless sign-in
+- [Users and data](/auth/users) - Tables, hashing, and linking users to your data
+- [Next.js auth guide](/start/auth) - React components and hooks

@@ -1,0 +1,104 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { initializeDatabases, type DatabaseManager } from "@/utils/sqlite.js";
+
+import {
+	createEmulatorAuthRoutes,
+	emulatorAuthProviders,
+	isLocalOrigin,
+} from "./auth-service.js";
+
+let dir: string;
+let manager: DatabaseManager;
+
+beforeEach(() => {
+	dir = mkdtempSync(join(tmpdir(), "ploy-auth-emulator-"));
+	manager = initializeDatabases(dir);
+});
+
+afterEach(() => {
+	manager.close();
+	rmSync(dir, { recursive: true, force: true });
+});
+
+describe("emulator auth", () => {
+	it("signs up into the emulator database and honors dashboard settings", async () => {
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const signup = await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				email: "dev@example.com",
+				password: "password123",
+			}),
+		});
+		expect(signup.status).toBe(200);
+		expect(signup.headers.get("Set-Cookie")).not.toContain("Secure");
+
+		manager.emulatorDb
+			.prepare("UPDATE auth_settings SET allow_signups = 0 WHERE id = 1")
+			.run();
+		const blocked = await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				email: "other@example.com",
+				password: "password123",
+			}),
+		});
+		expect(blocked.status).toBe(403);
+	});
+
+	it("issues passkey options for the local app origin", async () => {
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const res = await app.request(
+			"http://localhost:4003/passkey/login/options",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Origin: "http://localhost:3000",
+				},
+				body: "{}",
+			},
+		);
+		expect(res.status).toBe(200);
+		const { options } = (await res.json()) as { options: { rpId: string } };
+		expect(options.rpId).toBe("localhost");
+	});
+
+	it("enables social providers from env credentials", async () => {
+		expect(
+			Object.keys(
+				emulatorAuthProviders({
+					PLOY_AUTH_GITHUB_CLIENT_ID: "id",
+					PLOY_AUTH_GITHUB_CLIENT_SECRET: "secret",
+					PLOY_AUTH_GOOGLE_CLIENT_ID: "only-id",
+				}),
+			),
+		).toEqual(["github"]);
+
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {
+			PLOY_AUTH_GITHUB_CLIENT_ID: "id",
+			PLOY_AUTH_GITHUB_CLIENT_SECRET: "secret",
+		});
+		const res = await app.request(
+			"http://localhost:4003/oauth/github?redirectTo=http://localhost:3000/app",
+			{ headers: { "X-Forwarded-Host": "localhost:3000" } },
+		);
+		const location = new URL(res.headers.get("Location")!);
+		expect(location.searchParams.get("redirect_uri")).toBe(
+			"http://localhost:3000/_ploy/auth/callback/github",
+		);
+	});
+
+	it("only trusts local origins", () => {
+		expect(isLocalOrigin("http://localhost:3000")).toBe(true);
+		expect(isLocalOrigin("http://app.localhost:3000")).toBe(true);
+		expect(isLocalOrigin("https://example.com")).toBe(false);
+	});
+});

@@ -187,9 +187,10 @@ const css = `
   height: 16px;
 }
 
-/* Social buttons (for future use) */
+/* Social and passkey buttons */
 .ploy-auth-social-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 24px;
 }
@@ -213,6 +214,11 @@ const css = `
 
 .ploy-auth-social-button:hover {
   background-color: #f9fafb;
+}
+
+.ploy-auth-social-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .ploy-auth-social-icon {

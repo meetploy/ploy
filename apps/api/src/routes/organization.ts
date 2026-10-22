@@ -8,6 +8,7 @@ import {
 } from "@/utils/deployment-urls.js";
 
 import {
+	AuthProvider,
 	db,
 	eq,
 	sql,
@@ -22,7 +23,7 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
-import { isDevAiSandboxProject } from "@meetploy/shared";
+import { canManageOrganization, isDevAiSandboxProject } from "@meetploy/shared";
 import { triggerCronBinding } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
@@ -2285,21 +2286,70 @@ organization.openapi(removeOrganizationMember, async (c) => {
 // Auth Binding Routes
 // ============================================================================
 
+const authProviderSchema = z.object({
+	provider: z.nativeEnum(AuthProvider),
+	enabled: z.boolean(),
+	clientId: z.string(),
+	hasClientSecret: z.boolean(),
+	teamId: z.string().nullable(),
+	keyId: z.string().nullable(),
+});
+
 const authBindingSchema = z.object({
 	id: z.string(),
 	projectId: z.string(),
 	projectName: z.string(),
+	projectUrl: z.string(),
 	databaseId: z.string(),
 	databaseName: z.string(),
 	bindingName: z.string(),
-	accessTokenExpiry: z.number(),
-	refreshTokenExpiry: z.number(),
 	allowSignups: z.boolean(),
-	requireEmailVerification: z.boolean(),
 	requireName: z.boolean(),
+	passwordEnabled: z.boolean(),
+	passkeyEnabled: z.boolean(),
+	sessionExpiry: z.number(),
+	providers: z.array(authProviderSchema),
 	createdAt: z.coerce.date(),
 	updatedAt: z.coerce.date(),
 });
+
+type AuthBindingRow = typeof tables.projectAuthBinding.$inferSelect & {
+	providers: (typeof tables.projectAuthProvider.$inferSelect)[];
+};
+
+function serializeAuthBinding(
+	binding: AuthBindingRow,
+	project: { name: string; deploymentUrl: string },
+	databaseName: string,
+): z.infer<typeof authBindingSchema> {
+	return {
+		id: binding.id,
+		projectId: binding.projectId,
+		projectName: project.name,
+		projectUrl: buildProjectUrls(project.deploymentUrl, []).production,
+		databaseId: binding.databaseId,
+		databaseName,
+		bindingName: binding.bindingName,
+		allowSignups: binding.allowSignups,
+		requireName: binding.requireName,
+		passwordEnabled: binding.passwordEnabled,
+		passkeyEnabled: binding.passkeyEnabled,
+		sessionExpiry: binding.sessionExpiry,
+		providers: Object.values(AuthProvider).map((provider) => {
+			const row = binding.providers.find((p) => p.provider === provider);
+			return {
+				provider,
+				enabled: row?.enabled ?? false,
+				clientId: row?.clientId ?? "",
+				hasClientSecret: Boolean(row?.clientSecret),
+				teamId: row?.teamId ?? null,
+				keyId: row?.keyId ?? null,
+			};
+		}),
+		createdAt: binding.createdAt,
+		updatedAt: binding.updatedAt,
+	};
+}
 
 const getOrganizationAuthBindings = createRoute({
 	method: "get",
@@ -2350,7 +2400,6 @@ organization.openapi(getOrganizationAuthBindings, async (c) => {
 		});
 	}
 
-	// Get all projects for the organization to filter auth bindings
 	const projects = await db.query.project.findMany({
 		where: projectId
 			? {
@@ -2379,34 +2428,42 @@ organization.openapi(getOrganizationAuthBindings, async (c) => {
 		},
 		with: {
 			database: true,
+			providers: true,
 		},
 	});
 
 	return c.json({
-		authBindings: authBindings.map((b) => ({
-			id: b.id,
-			projectId: b.projectId,
-			projectName: projectMap.get(b.projectId)?.name || "Unknown",
-			databaseId: b.databaseId,
-			databaseName: b.database?.name || "Unknown",
-			bindingName: b.bindingName,
-			accessTokenExpiry: b.accessTokenExpiry,
-			refreshTokenExpiry: b.refreshTokenExpiry,
-			allowSignups: b.allowSignups,
-			requireEmailVerification: b.requireEmailVerification,
-			requireName: b.requireName,
-			createdAt: b.createdAt,
-			updatedAt: b.updatedAt,
-		})),
+		authBindings: authBindings.flatMap((b) => {
+			const project = projectMap.get(b.projectId);
+			return project
+				? [serializeAuthBinding(b, project, b.database?.name ?? "Unknown")]
+				: [];
+		}),
 	});
 });
 
+const authProviderUpdateSchema = z.object({
+	enabled: z.boolean().optional(),
+	clientId: z.string().trim().min(1).max(512).optional(),
+	// Write-only. For Apple this is the Sign in with Apple private key (.p8).
+	clientSecret: z.string().trim().min(1).max(8192).optional(),
+	teamId: z.string().trim().max(64).nullable().optional(),
+	keyId: z.string().trim().max(64).nullable().optional(),
+});
+
 const updateAuthBindingSettingsSchema = z.object({
-	accessTokenExpiry: z.number().min(60).max(86400).optional(), // 1 minute to 24 hours
-	refreshTokenExpiry: z.number().min(3600).max(7776000).optional(), // 1 hour to 90 days
 	allowSignups: z.boolean().optional(),
-	requireEmailVerification: z.boolean().optional(),
 	requireName: z.boolean().optional(),
+	passwordEnabled: z.boolean().optional(),
+	passkeyEnabled: z.boolean().optional(),
+	sessionExpiry: z.number().int().min(300).max(7776000).optional(), // 5 minutes to 90 days
+	providers: z
+		.object({
+			google: authProviderUpdateSchema.optional(),
+			apple: authProviderUpdateSchema.optional(),
+			github: authProviderUpdateSchema.optional(),
+		})
+		.optional(),
 });
 
 const updateOrganizationAuthBinding = createRoute({
@@ -2436,6 +2493,16 @@ const updateOrganizationAuthBinding = createRoute({
 				},
 			},
 			description: "Auth binding updated successfully",
+		},
+		400: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Invalid auth settings",
 		},
 		403: {
 			content: {
@@ -2469,7 +2536,7 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	}
 
 	const { id, authBindingId } = c.req.param();
-	const updateData = c.req.valid("json");
+	const { providers: providerUpdates, ...settings } = c.req.valid("json");
 
 	const userOrganization = await db.query.userOrganization.findFirst({
 		where: {
@@ -2484,13 +2551,13 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 		});
 	}
 
-	// Verify the auth binding exists and belongs to a project in this organization
 	const authBinding = await db.query.projectAuthBinding.findFirst({
 		where: {
 			id: authBindingId,
 		},
 		with: {
 			database: true,
+			providers: true,
 		},
 	});
 
@@ -2500,7 +2567,6 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 		});
 	}
 
-	// Verify the project belongs to this organization
 	const project = await db.query.project.findFirst({
 		where: {
 			id: authBinding.projectId,
@@ -2515,41 +2581,117 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 		});
 	}
 
-	// Only owners and admins can update auth settings
-	if (
-		userOrganization.role !== OrganizationRole.OWNER &&
-		userOrganization.role !== OrganizationRole.ADMIN
-	) {
+	// Sign-in methods and provider credentials are security settings.
+	if (!canManageOrganization(userOrganization.role)) {
 		throw new HTTPException(403, {
 			message: "Only owners and admins can update auth settings",
 		});
 	}
 
-	// Update the auth binding
-	const [updated] = await db
-		.update(tables.projectAuthBinding)
-		.set(updateData)
-		.where(eq(tables.projectAuthBinding.id, authBindingId))
-		.returning();
+	const providerWrites: {
+		existingId: string | null;
+		values: Omit<
+			typeof tables.projectAuthProvider.$inferInsert,
+			"id" | "createdAt" | "updatedAt"
+		>;
+	}[] = [];
+	for (const provider of Object.values(AuthProvider)) {
+		const update = providerUpdates?.[provider];
+		if (!update) {
+			continue;
+		}
+		const existing = authBinding.providers.find((p) => p.provider === provider);
+		const merged = {
+			authBindingId,
+			provider,
+			enabled: update.enabled ?? existing?.enabled ?? false,
+			clientId: update.clientId ?? existing?.clientId ?? "",
+			clientSecret: update.clientSecret ?? existing?.clientSecret ?? "",
+			teamId:
+				update.teamId === undefined
+					? (existing?.teamId ?? null)
+					: update.teamId || null,
+			keyId:
+				update.keyId === undefined
+					? (existing?.keyId ?? null)
+					: update.keyId || null,
+		};
+		if (merged.enabled) {
+			const missing = [
+				!merged.clientId &&
+					(provider === AuthProvider.APPLE ? "Services ID" : "client ID"),
+				!merged.clientSecret &&
+					(provider === AuthProvider.APPLE ? "private key" : "client secret"),
+				provider === AuthProvider.APPLE && !merged.teamId && "team ID",
+				provider === AuthProvider.APPLE && !merged.keyId && "key ID",
+			].filter(Boolean);
+			if (missing.length > 0) {
+				throw new HTTPException(400, {
+					message: `Enabling ${provider} sign-in requires: ${missing.join(", ")}`,
+				});
+			}
+		}
+		if (!existing && (!merged.clientId || !merged.clientSecret)) {
+			continue;
+		}
+		providerWrites.push({ existingId: existing?.id ?? null, values: merged });
+	}
 
-	return c.json({
-		message: "Auth binding updated successfully",
-		authBinding: {
-			id: updated.id,
-			projectId: updated.projectId,
-			projectName: project.name,
-			databaseId: updated.databaseId,
-			databaseName: authBinding.database?.name || "Unknown",
-			bindingName: updated.bindingName,
-			accessTokenExpiry: updated.accessTokenExpiry,
-			refreshTokenExpiry: updated.refreshTokenExpiry,
-			allowSignups: updated.allowSignups,
-			requireEmailVerification: updated.requireEmailVerification,
-			requireName: updated.requireName,
-			createdAt: updated.createdAt,
-			updatedAt: updated.updatedAt,
-		},
+	const providerEnabled = (provider: AuthProvider) =>
+		providerWrites.find((w) => w.values.provider === provider)?.values
+			.enabled ??
+		authBinding.providers.find((p) => p.provider === provider)?.enabled ??
+		false;
+	const hasSignInMethod =
+		(settings.passwordEnabled ?? authBinding.passwordEnabled) ||
+		(settings.passkeyEnabled ?? authBinding.passkeyEnabled) ||
+		Object.values(AuthProvider).some(providerEnabled);
+	if (!hasSignInMethod) {
+		throw new HTTPException(400, {
+			message: "Enable at least one sign-in method",
+		});
+	}
+
+	await db.transaction(async (tx) => {
+		if (Object.keys(settings).length > 0) {
+			await tx
+				.update(tables.projectAuthBinding)
+				.set(settings)
+				.where(eq(tables.projectAuthBinding.id, authBindingId));
+		}
+		for (const write of providerWrites) {
+			if (write.existingId) {
+				await tx
+					.update(tables.projectAuthProvider)
+					.set(write.values)
+					.where(eq(tables.projectAuthProvider.id, write.existingId));
+			} else {
+				await tx.insert(tables.projectAuthProvider).values(write.values);
+			}
+		}
 	});
+
+	const updated = await db.query.projectAuthBinding.findFirst({
+		where: { id: authBindingId },
+		with: { providers: true },
+	});
+	if (!updated) {
+		throw new HTTPException(404, {
+			message: "Auth binding not found",
+		});
+	}
+
+	return c.json(
+		{
+			message: "Auth binding updated successfully",
+			authBinding: serializeAuthBinding(
+				updated,
+				project,
+				authBinding.database?.name ?? "Unknown",
+			),
+		},
+		200,
+	);
 });
 
 export default organization;

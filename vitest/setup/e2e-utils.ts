@@ -13,6 +13,7 @@ import {
 	OrganizationPlan,
 	tables,
 } from "../../packages/db/src/index.js";
+import { authSchemaSql } from "../../packages/tools/src/auth/schema.js";
 import {
 	loadDotEnvSync,
 	readAndValidatePloyConfig,
@@ -74,34 +75,7 @@ export interface AuthBinding {
 	databaseId?: string;
 }
 
-/**
- * SQL schema for Ploy Auth tables in DB database.
- */
-const AUTH_SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS ploy_users (
-  id TEXT PRIMARY KEY,
-  email TEXT UNIQUE NOT NULL,
-  email_verified INTEGER NOT NULL DEFAULT 0,
-  password_hash TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  metadata TEXT
-);
-
-CREATE TABLE IF NOT EXISTS ploy_sessions (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES ploy_users(id) ON DELETE CASCADE,
-  token_hash TEXT UNIQUE NOT NULL,
-  expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  revoked INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE INDEX IF NOT EXISTS idx_ploy_users_email ON ploy_users(email);
-CREATE INDEX IF NOT EXISTS idx_ploy_sessions_user_id ON ploy_sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_ploy_sessions_hash ON ploy_sessions(token_hash);
-CREATE INDEX IF NOT EXISTS idx_ploy_sessions_expires ON ploy_sessions(expires_at);
-`;
+const AUTH_SCHEMA_SQL = authSchemaSql();
 
 /**
  * Initializes the auth schema in a DB database via the DB service.
