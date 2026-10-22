@@ -58,18 +58,36 @@ function fromHex(value: string): Uint8Array<ArrayBuffer> | null {
 	return bytes;
 }
 
-/** Signature over a marker's fields, in a fixed order. */
+let warnedUnsigned = false;
+
+/**
+ * Signature over a marker's fields, in a fixed order. Without a usable secret
+ * (a misconfigured self-hosted instance) the marker goes out unsigned: the tail
+ * then ignores it and logs less, rather than every request failing.
+ */
 export async function signMarker(
 	kind: string,
 	fields: readonly string[],
 ): Promise<string> {
-	return toHex(
-		await crypto.subtle.sign(
-			"HMAC",
-			await markerKey(),
-			signedMessage(kind, fields),
-		),
-	);
+	try {
+		return toHex(
+			await crypto.subtle.sign(
+				"HMAC",
+				await markerKey(),
+				signedMessage(kind, fields),
+			),
+		);
+	} catch (error) {
+		if (!warnedUnsigned) {
+			warnedUnsigned = true;
+			// eslint-disable-next-line no-console
+			console.warn(
+				"[handler] Cannot sign log markers; request logs are not recorded until PLOY_AI_TOKEN_SECRET is configured",
+				error instanceof Error ? error.message : error,
+			);
+		}
+		return "";
+	}
 }
 
 /** Whether `signature` is the handler's signature over the marker's fields. */
