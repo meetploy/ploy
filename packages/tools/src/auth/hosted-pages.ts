@@ -1,0 +1,265 @@
+import { OAUTH_PROVIDERS } from "./oauth.js";
+import { MIN_PASSWORD_LENGTH } from "./password.js";
+
+import type { AuthProviderId, AuthSettings } from "./types.js";
+
+export type HostedPageMode = "sign-in" | "sign-up";
+
+export interface HostedPageOptions {
+	mode: HostedPageMode;
+	settings: AuthSettings;
+	/** Shown in the heading, e.g. the project name. */
+	appName: string;
+	/** Validated destination after a successful sign-in. */
+	redirectTo: string;
+	/** `ploy_auth_error` code from a failed social sign-in. */
+	error: string | null;
+	nonce: string;
+}
+
+const ERROR_MESSAGES: Record<string, string> = {
+	access_denied: "Sign-in was cancelled.",
+	account_exists:
+		"An account with this email already exists. Sign in with your existing method first.",
+	signups_disabled: "Sign-ups are disabled for this app.",
+	email_required: "The provider did not share a verified email address.",
+	invalid_state: "Your sign-in attempt expired. Please try again.",
+	provider_disabled: "This sign-in method is not available.",
+	rate_limited: "Too many attempts. Please try again later.",
+};
+
+const ICONS: Record<AuthProviderId | "passkey", string> = {
+	google:
+		'<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.84 14.1A6.6 6.6 0 0 1 5.5 12c0-.73.13-1.44.34-2.1V7.06H2.18A11 11 0 0 0 1 12c0 1.78.43 3.45 1.18 4.94l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1A11 11 0 0 0 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>',
+	apple:
+		'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.7c-.02-2.32 1.9-3.44 1.98-3.49-1.08-1.58-2.76-1.8-3.36-1.82-1.43-.15-2.79.84-3.52.84-.72 0-1.84-.82-3.03-.8-1.56.02-3 .91-3.8 2.3-1.62 2.81-.41 6.97 1.17 9.25.77 1.12 1.69 2.37 2.9 2.33 1.16-.05 1.6-.75 3.01-.75 1.4 0 1.8.75 3.03.73 1.25-.02 2.04-1.14 2.8-2.26.88-1.3 1.25-2.55 1.27-2.62-.03-.01-2.43-.93-2.45-3.71zM14.06 5.88c.64-.78 1.07-1.85.95-2.92-.92.04-2.03.61-2.69 1.38-.59.68-1.11 1.77-.97 2.82 1.03.08 2.07-.52 2.71-1.28z"/></svg>',
+	github:
+		'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>',
+	passkey:
+		'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18v3c0 .6.4 1 1 1h4v-3h3v-3h2l1.4-1.4a6.5 6.5 0 1 0-4-4Z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>',
+};
+
+const CSS = `
+:root{--primary:#2e2e2e;--primary-hover:#1a1a1a;--primary-fg:#fff;--bg:#f9fafb;--card:#fff;--fg:#111827;--muted:#6b7280;--label:#374151;--border:#e5e7eb;--input-border:#d1d5db;--hover:#f9fafb;--danger:#dc2626;--danger-bg:#fef2f2;--danger-border:#fecaca;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--primary:#f9fafb;--primary-hover:#e5e7eb;--primary-fg:#111827;--bg:#111827;--card:#1f2937;--fg:#f9fafb;--muted:#9ca3af;--label:#d1d5db;--border:#374151;--input-border:#374151;--hover:#374151;--danger:#fca5a5;--danger-bg:rgba(220,38,38,.1);--danger-border:rgba(220,38,38,.3)}}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg);color:var(--fg);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:100%;max-width:400px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:40px 32px;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+h1{font-size:20px;margin:0 0 8px;text-align:center}
+.subtitle{color:var(--muted);margin:0 0 28px;text-align:center}
+.methods{display:flex;flex-direction:column;gap:10px;margin-bottom:24px}
+.alt{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:10px 16px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--label);font:inherit;font-weight:500;cursor:pointer}
+.alt:hover:not(:disabled){background:var(--hover)}
+.alt svg{width:16px;height:16px;flex-shrink:0}
+.divider{display:flex;align-items:center;gap:12px;color:var(--muted);margin-bottom:24px}
+.divider::before,.divider::after{content:"";flex:1;border-top:1px solid var(--border)}
+form{display:flex;flex-direction:column;gap:16px}
+label{display:block;font-weight:500;color:var(--label);margin-bottom:6px}
+input{width:100%;padding:10px 12px;border:1px solid var(--input-border);border-radius:8px;background:var(--card);color:var(--fg);font:inherit}
+input:focus{outline:none;border-color:var(--fg)}
+.primary{width:100%;padding:10px 16px;border:none;border-radius:8px;background:var(--primary);color:var(--primary-fg);font:inherit;font-weight:500;cursor:pointer;margin-top:8px}
+.primary:hover:not(:disabled){background:var(--primary-hover)}
+button:disabled{opacity:.6;cursor:not-allowed}
+.error{color:var(--danger);background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:8px;padding:8px 12px;margin-bottom:16px}
+.error[hidden]{display:none}
+.footer{margin:24px 0 0;text-align:center;color:var(--muted)}
+.footer a{color:var(--fg);font-weight:500;text-decoration:none}
+.footer a:hover{text-decoration:underline}
+.branding{margin-top:24px;padding-top:20px;border-top:1px solid var(--border);text-align:center;color:var(--muted);font-size:13px}
+`;
+
+// Runs in the browser. Endpoints are resolved relative to the page, so the
+// same page works at /_ploy/auth/sign-in and under the dev emulator.
+const SCRIPT = `
+const cfg = JSON.parse(document.getElementById("ploy-auth-config").textContent);
+const base = new URL("./", location.href);
+const errorBox = document.getElementById("error");
+const buttons = () => document.querySelectorAll("button");
+function showError(message) { errorBox.textContent = message; errorBox.hidden = false; }
+function setBusy(busy) { buttons().forEach((b) => { b.disabled = busy; }); }
+async function api(path, body) {
+  const res = await fetch(new URL(path, base), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.message || "Something went wrong");
+  return data;
+}
+async function run(action) {
+  errorBox.hidden = true;
+  setBusy(true);
+  try { await action(); location.assign(cfg.redirectTo); }
+  catch (err) { if (err && err.name !== "NotAllowedError") showError(err.message || String(err)); setBusy(false); }
+}
+const dec = (s) => { const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)).buffer; };
+const enc = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+const creds = (list) => (list || []).map((c) => ({ ...c, id: dec(c.id) }));
+function serialize(cred, extra) {
+  return { id: cred.id, rawId: enc(cred.rawId), type: cred.type, authenticatorAttachment: cred.authenticatorAttachment || undefined, clientExtensionResults: cred.getClientExtensionResults(), response: { clientDataJSON: enc(cred.response.clientDataJSON), ...extra(cred.response) } };
+}
+async function passkeySignIn() {
+  const { options } = await api("passkey/login/options", {});
+  const cred = await navigator.credentials.get({ publicKey: { ...options, challenge: dec(options.challenge), allowCredentials: creds(options.allowCredentials) } });
+  await api("passkey/login/verify", { response: serialize(cred, (r) => ({ authenticatorData: enc(r.authenticatorData), signature: enc(r.signature), userHandle: r.userHandle ? enc(r.userHandle) : undefined })) });
+}
+async function passkeySignUp(body) {
+  const { options } = await api("passkey/register/options", body);
+  const cred = await navigator.credentials.create({ publicKey: { ...options, challenge: dec(options.challenge), user: { ...options.user, id: dec(options.user.id) }, excludeCredentials: creds(options.excludeCredentials) } });
+  await api("passkey/register/verify", { response: serialize(cred, (r) => ({ attestationObject: enc(r.attestationObject), transports: r.getTransports ? r.getTransports() : [] })) });
+}
+function signUpBody(form) {
+  const data = new FormData(form);
+  const body = { email: String(data.get("email") || "") };
+  if (data.has("name")) body.metadata = { name: String(data.get("name")) };
+  return body;
+}
+document.querySelectorAll("[data-provider]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const back = new URL(location.href);
+    back.searchParams.delete("ploy_auth_error");
+    location.assign(new URL("oauth/" + button.dataset.provider + "?redirectTo=" + encodeURIComponent(back.href), base));
+  });
+});
+const passkeyButton = document.getElementById("passkey");
+const form = document.getElementById("form");
+if (passkeyButton && cfg.mode === "sign-in") passkeyButton.addEventListener("click", () => run(passkeySignIn));
+const validWithoutPassword = () => [...form.querySelectorAll("input")].filter((i) => i.name !== "password").every((i) => i.reportValidity());
+if (passkeyButton && cfg.mode === "sign-up") passkeyButton.addEventListener("click", () => { if (validWithoutPassword()) run(() => passkeySignUp(signUpBody(form))); });
+if (form) form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!cfg.password) { run(() => passkeySignUp(signUpBody(form))); return; }
+  const data = new FormData(form);
+  const body = { ...signUpBody(form), password: String(data.get("password") || "") };
+  run(() => api(cfg.mode === "sign-in" ? "signin" : "signup", body));
+});
+`;
+
+export function escapeHtml(value: string): string {
+	return value
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&#39;");
+}
+
+function jsonForScript(value: unknown): string {
+	return JSON.stringify(value)
+		.replace(/</g, "\\u003c")
+		.replace(/>/g, "\\u003e")
+		.replace(/&/g, "\\u0026");
+}
+
+export function hostedPageHeaders(nonce: string): Record<string, string> {
+	return {
+		"Content-Security-Policy": [
+			"default-src 'none'",
+			`script-src 'nonce-${nonce}'`,
+			`style-src 'nonce-${nonce}'`,
+			"img-src 'self' data:",
+			"connect-src 'self'",
+			"form-action 'self'",
+			"frame-ancestors 'none'",
+			"base-uri 'none'",
+		].join("; "),
+		"Cache-Control": "no-store",
+		"Referrer-Policy": "same-origin",
+		"X-Content-Type-Options": "nosniff",
+		"X-Frame-Options": "DENY",
+	};
+}
+
+/**
+ * Full-page sign-in or sign-up UI served at `/_ploy/auth/sign-in` and
+ * `/_ploy/auth/sign-up`. Self-contained: no external scripts, styles or fonts.
+ */
+export function renderHostedPage(options: HostedPageOptions): string {
+	const { mode, settings, nonce } = options;
+	const isSignIn = mode === "sign-in";
+	const signupsOpen = settings.allowSignups;
+	const providers = Object.keys(settings.providers) as AuthProviderId[];
+	const showForm =
+		settings.passwordEnabled || (!isSignIn && settings.passkeyEnabled);
+	const appName = escapeHtml(options.appName);
+	const otherMode = isSignIn ? "sign-up" : "sign-in";
+	const otherHref = escapeHtml(
+		`${otherMode}?redirectTo=${encodeURIComponent(options.redirectTo)}`,
+	);
+	const errorMessage = options.error
+		? (ERROR_MESSAGES[options.error] ?? "Sign-in failed. Please try again.")
+		: null;
+
+	const providerButtons = providers
+		.map(
+			(id) =>
+				`<button type="button" class="alt" data-provider="${id}">${ICONS[id]}<span>Continue with ${escapeHtml(OAUTH_PROVIDERS[id].name)}</span></button>`,
+		)
+		.join("");
+	const passkeyButton =
+		settings.passkeyEnabled && (isSignIn || settings.passwordEnabled)
+			? `<button type="button" class="alt" id="passkey">${ICONS.passkey}<span>${isSignIn ? "Sign in with a passkey" : "Use a passkey instead of a password"}</span></button>`
+			: "";
+	const methods = providerButtons + (isSignIn ? passkeyButton : "");
+
+	const fields = [
+		!isSignIn && settings.requireName
+			? '<div><label for="name">Name</label><input id="name" name="name" autocomplete="name" required></div>'
+			: "",
+		`<div><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="${isSignIn ? "username webauthn" : "email"}" required></div>`,
+		settings.passwordEnabled
+			? `<div><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="${isSignIn ? "current-password" : "new-password"}" ${isSignIn ? "" : `minlength="${MIN_PASSWORD_LENGTH}"`} required></div>`
+			: "",
+	].join("");
+
+	const submitLabel = isSignIn
+		? "Continue"
+		: settings.passwordEnabled
+			? "Create account"
+			: "Continue with a passkey";
+
+	const body =
+		!isSignIn && !signupsOpen
+			? `<p class="subtitle">Sign-ups are disabled for this app.</p>`
+			: `${methods ? `<div class="methods">${methods}</div>` : ""}${methods && showForm ? '<div class="divider">or</div>' : ""}${
+					showForm
+						? `<form id="form">${fields}<button type="submit" class="primary">${submitLabel}</button>${!isSignIn ? passkeyButton : ""}</form>`
+						: ""
+				}`;
+
+	const footer =
+		isSignIn && !signupsOpen
+			? ""
+			: `<p class="footer">${isSignIn ? "Don&#39;t have an account?" : "Already have an account?"} <a href="${otherHref}">${isSignIn ? "Sign up" : "Sign in"}</a></p>`;
+
+	const config = jsonForScript({
+		mode,
+		password: settings.passwordEnabled,
+		redirectTo: options.redirectTo,
+	});
+
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${isSignIn ? "Sign in" : "Sign up"} · ${appName}</title>
+<style nonce="${nonce}">${CSS}</style>
+</head>
+<body>
+<main>
+<h1>${isSignIn ? "Sign in" : "Create your account"}</h1>
+<p class="subtitle">${isSignIn ? "to continue to" : "for"} ${appName}</p>
+<div id="error" class="error" role="alert"${errorMessage ? "" : " hidden"}>${errorMessage ? escapeHtml(errorMessage) : ""}</div>
+${body}
+${footer}
+<div class="branding">Secured by Ploy Auth</div>
+</main>
+<script type="application/json" id="ploy-auth-config">${config}</script>
+<script nonce="${nonce}">${SCRIPT}</script>
+</body>
+</html>`;
+}

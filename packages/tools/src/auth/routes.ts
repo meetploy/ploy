@@ -12,6 +12,7 @@ import {
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
+import { hostedPageHeaders, renderHostedPage } from "./hosted-pages.js";
 import { OAUTH_PROVIDERS, OAuthError, type OAuthProfile } from "./oauth.js";
 import {
 	hashPassword,
@@ -576,6 +577,39 @@ export async function resolveOAuthUser(
 	return created;
 }
 
+/**
+ * Refuse to remove a user's last way to sign in. Password sign-in only counts
+ * while it is enabled for the project.
+ */
+async function assertAnotherSignInMethod(
+	rt: AuthRuntime,
+	user: StoredUser,
+	removing: { passkeyId?: string; identityId?: string },
+): Promise<void> {
+	const [remaining] = await rt.store.query<{
+		passkeys: number;
+		identities: number;
+	}>(
+		`SELECT
+			(SELECT COUNT(*) FROM ${rt.tables.passkeys} WHERE user_id = ? AND id != ?) AS passkeys,
+			(SELECT COUNT(*) FROM ${rt.tables.identities} WHERE user_id = ? AND id != ?) AS identities`,
+		[user.id, removing.passkeyId ?? "", user.id, removing.identityId ?? ""],
+	);
+	const hasPassword =
+		Boolean(user.password_hash) && rt.settings.passwordEnabled;
+	if (
+		!hasPassword &&
+		Number(remaining?.passkeys ?? 0) === 0 &&
+		Number(remaining?.identities ?? 0) === 0
+	) {
+		throw new AuthHttpError(
+			409,
+			"This is your only way to sign in. Add another method before removing it.",
+			"last_sign_in_method",
+		);
+	}
+}
+
 function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
 	return new Uint8Array(Buffer.from(value, "base64url"));
 }
@@ -626,6 +660,32 @@ export function createAuthRoutes(
 			);
 		}),
 	);
+
+	for (const mode of ["sign-in", "sign-up"] as const) {
+		app.get(
+			`/${mode}`,
+			handle(async (c, rt) => {
+				await rateLimit(rt, "sessionPerIp", rt.clientIp);
+				const redirectTo = resolveRedirect(rt, c.req.query("redirectTo"));
+				if (await currentUser(c, rt)) {
+					return c.redirect(redirectTo, 302);
+				}
+				const nonce = randomId();
+				return c.html(
+					renderHostedPage({
+						mode,
+						settings: rt.settings,
+						appName: rt.rpName,
+						redirectTo,
+						error: c.req.query(ERROR_PARAM) ?? null,
+						nonce,
+					}),
+					200,
+					hostedPageHeaders(nonce),
+				);
+			}),
+		);
+	}
 
 	app.post(
 		"/signup",
@@ -1097,29 +1157,49 @@ export function createAuthRoutes(
 		"/passkeys/:id",
 		handle(async (c, rt) => {
 			const user = await requireUser(c, rt);
-			const [remaining] = await rt.store.query<{
-				passkeys: number;
-				identities: number;
-			}>(
-				`SELECT
-					(SELECT COUNT(*) FROM ${rt.tables.passkeys} WHERE user_id = ? AND id != ?) AS passkeys,
-					(SELECT COUNT(*) FROM ${rt.tables.identities} WHERE user_id = ?) AS identities`,
-				[user.id, c.req.param("id"), user.id],
-			);
-			if (
-				!user.password_hash &&
-				Number(remaining?.passkeys ?? 0) === 0 &&
-				Number(remaining?.identities ?? 0) === 0
-			) {
-				throw new AuthHttpError(
-					409,
-					"This is your only way to sign in. Add another method before removing it.",
-					"last_sign_in_method",
-				);
-			}
+			const passkeyId = c.req.param("id") ?? "";
+			await assertAnotherSignInMethod(rt, user, { passkeyId });
 			await rt.store.execute(
 				`DELETE FROM ${rt.tables.passkeys} WHERE id = ? AND user_id = ?`,
-				[c.req.param("id"), user.id],
+				[passkeyId, user.id],
+			);
+			return c.json({ success: true });
+		}),
+	);
+
+	app.get(
+		"/identities",
+		handle(async (c, rt) => {
+			const user = await requireUser(c, rt);
+			const identities = await rt.store.query<{
+				id: string;
+				provider: string;
+				email: string | null;
+				created_at: string;
+			}>(
+				`SELECT id, provider, email, created_at FROM ${rt.tables.identities} WHERE user_id = ? ORDER BY created_at`,
+				[user.id],
+			);
+			return c.json({
+				identities: identities.map((identity) => ({
+					id: identity.id,
+					provider: identity.provider,
+					email: identity.email,
+					createdAt: identity.created_at,
+				})),
+			});
+		}),
+	);
+
+	app.delete(
+		"/identities/:id",
+		handle(async (c, rt) => {
+			const user = await requireUser(c, rt);
+			const identityId = c.req.param("id") ?? "";
+			await assertAnotherSignInMethod(rt, user, { identityId });
+			await rt.store.execute(
+				`DELETE FROM ${rt.tables.identities} WHERE id = ? AND user_id = ?`,
+				[identityId, user.id],
 			);
 			return c.json({ success: true });
 		}),

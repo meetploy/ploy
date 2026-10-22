@@ -205,13 +205,22 @@ Also built in:
 
 `ploy dev` runs the same endpoints against a local SQLite database. Email and password and passkeys work on `localhost` out of the box. To try social sign-in locally, put the provider credentials in your project's `.env`; see [Social sign-in](/auth/social#local-development).
 
-## React components
+## Integrations
 
-`@meetploy/auth-react` provides `AuthProvider`, `useAuth`, and ready-made `SignInForm` and `SignUpForm` components that show every enabled method. See the [Next.js auth guide](/start/auth).
+Pick the level of control you need:
+
+| Option                               | Package                | Best for                                                                              |
+| ------------------------------------ | ---------------------- | ------------------------------------------------------------------------------------- |
+| [Hosted pages](/auth/hosted-pages)   | none                   | Any framework, static sites, the fastest start: link to `/_ploy/auth/sign-in`         |
+| [React components](/auth/components) | `@meetploy/auth-react` | Drop-in `SignInForm`, `SignUpForm`, `UserButton`, `UserProfile` inside your own pages |
+| [Next.js helpers](/auth/nextjs)      | `@meetploy/nextjs`     | `currentUser()`, `protect()` and route middleware for the App Router                  |
+| [Endpoints](#endpoints)              | none                   | Fully custom UI in any language                                                       |
 
 ## Next steps
 
 - [Social sign-in](/auth/social) - Set up Google, Apple, and GitHub
 - [Passkeys](/auth/passkeys) - Passwordless sign-in
 - [Users and data](/auth/users) - Tables, hashing, and linking users to your data
-- [Next.js auth guide](/start/auth) - React components and hooks
+- [Hosted pages](/auth/hosted-pages) - Sign-in without writing UI
+- [React components](/auth/components) - Drop-in forms and account widgets
+- [Next.js helpers](/auth/nextjs) - Server-side sessions and route protection

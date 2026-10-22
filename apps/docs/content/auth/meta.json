@@ -2,5 +2,13 @@
 	"title": "Authentication",
 	"description": "Managed user authentication",
 	"icon": "KeyRound",
-	"pages": ["index", "social", "passkeys", "users"]
+	"pages": [
+		"index",
+		"hosted-pages",
+		"components",
+		"nextjs",
+		"social",
+		"passkeys",
+		"users"
+	]
 }

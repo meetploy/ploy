@@ -28,6 +28,14 @@
 		"./dev-cache": {
 			"types": "./dist/dev-cache.d.ts",
 			"import": "./dist/dev-cache.js"
+		},
+		"./auth": {
+			"types": "./dist/auth.d.ts",
+			"import": "./dist/auth.js"
+		},
+		"./auth-middleware": {
+			"types": "./dist/auth-middleware.d.ts",
+			"import": "./dist/auth-middleware.js"
 		}
 	},
 	"module": "./dist/index.js",
@@ -43,5 +51,22 @@
 	},
 	"dependencies": {
 		"@meetploy/types": "workspace:*"
+	},
+	"devDependencies": {
+		"@types/react": "^19.0.0",
+		"next": "16.3.0",
+		"react": "^19.2.3"
+	},
+	"peerDependencies": {
+		"next": ">=15",
+		"react": ">=19"
+	},
+	"peerDependenciesMeta": {
+		"next": {
+			"optional": true
+		},
+		"react": {
+			"optional": true
+		}
 	}
 }

@@ -83,6 +83,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
+      - name: Semantic Release (auth-react)
+        working-directory: packages/auth-react
+        run: pnpm semantic-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Semantic Release (nextjs)
         working-directory: packages/nextjs
         run: pnpm semantic-release
