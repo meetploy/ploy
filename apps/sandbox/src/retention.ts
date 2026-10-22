@@ -1,0 +1,188 @@
+/**
+ * Destroys sandboxes nobody will come back to, so customer disks don't sit at
+ * the provider indefinitely:
+ *  - suspended or stopped sandboxes idle longer than SANDBOX_RETENTION_DAYS
+ *    (default 30; 0 disables),
+ *  - every sandbox of a deleted project (project cleanup waits for these),
+ *  - with the boat provider, Boat sandboxes this control plane created whose
+ *    record is gone or destroyed (e.g. a crash between create and save).
+ */
+import {
+	acquireLock,
+	releaseLock,
+	db,
+	ProjectStatus,
+	SandboxStatus,
+} from "@meetploy/db";
+import { logger } from "@meetploy/logger";
+
+import { BoatRuntime } from "./boat-runtime.js";
+import { manager, runtime } from "./manager.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Boat sandboxes younger than this may still be mid-launch; leave them be. */
+const ORPHAN_MIN_AGE_MS = 30 * 60 * 1000;
+
+type SandboxRow = Awaited<ReturnType<typeof db.query.sandbox.findMany>>[number];
+
+async function destroyRow(
+	row: SandboxRow,
+	reason: string,
+	idleBefore?: Date,
+): Promise<boolean> {
+	try {
+		const destroyed = await manager.destroy(
+			{
+				organizationId: row.organizationId,
+				projectId: row.projectId,
+				bindingName: "Sandbox",
+				externalId: row.externalId,
+			},
+			idleBefore,
+		);
+		if (!destroyed) {
+			return false;
+		}
+		logger.info("Sandbox destroyed by retention", {
+			sandboxId: row.id,
+			reason,
+		});
+		return true;
+	} catch (error) {
+		logger.warn("Retention could not destroy sandbox", {
+			sandboxId: row.id,
+			reason,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return false;
+	}
+}
+
+export async function sweepRetention(
+	retentionDays = Number(process.env.SANDBOX_RETENTION_DAYS ?? 30),
+): Promise<number> {
+	let destroyed = 0;
+
+	if (retentionDays > 0) {
+		const cutoff = new Date(Date.now() - retentionDays * DAY_MS);
+		const stale = await db.query.sandbox.findMany({
+			where: {
+				status: { in: [SandboxStatus.SLEEPING, SandboxStatus.STOPPED] },
+				lastActiveAt: { lt: cutoff },
+			},
+		});
+		for (const row of stale) {
+			destroyed += Number(await destroyRow(row, "retention", cutoff));
+		}
+	}
+
+	const deletedProjects = await db.query.project.findMany({
+		where: { status: { eq: ProjectStatus.DELETED } },
+		columns: { id: true },
+	});
+	if (deletedProjects.length > 0) {
+		const orphaned = await db.query.sandbox.findMany({
+			where: {
+				projectId: { in: deletedProjects.map((project) => project.id) },
+				status: { ne: SandboxStatus.DESTROYED },
+			},
+		});
+		for (const row of orphaned) {
+			destroyed += Number(await destroyRow(row, "project-deleted"));
+		}
+	}
+
+	if (runtime instanceof BoatRuntime) {
+		destroyed += await reconcileBoat(runtime);
+	}
+
+	return destroyed;
+}
+
+/** Delete Boat sandboxes this control plane created but no longer tracks. */
+async function reconcileBoat(boat: BoatRuntime): Promise<number> {
+	const sandboxes = await boat.listPloySandboxes();
+	if (sandboxes.length === 0) {
+		return 0;
+	}
+	const rows = await db.query.sandbox.findMany({
+		where: { id: { in: sandboxes.map((sandbox) => sandbox.recordId) } },
+		columns: { id: true, status: true, containerId: true },
+	});
+	const tracked = new Map(rows.map((row) => [row.id, row]));
+	let deleted = 0;
+	for (const sandbox of sandboxes) {
+		if (Date.now() - sandbox.createdAt.getTime() < ORPHAN_MIN_AGE_MS) {
+			continue;
+		}
+		const row = tracked.get(sandbox.recordId);
+		const orphan =
+			!row ||
+			row.status === SandboxStatus.DESTROYED ||
+			(row.containerId !== null && row.containerId !== sandbox.sandboxId);
+		if (!orphan) {
+			continue;
+		}
+		try {
+			await boat.destroy(sandbox.sandboxId);
+			deleted++;
+			logger.info("Deleted orphaned Boat sandbox", {
+				sandboxId: sandbox.sandboxId,
+				recordId: sandbox.recordId,
+			});
+		} catch (error) {
+			logger.warn("Could not delete orphaned Boat sandbox", {
+				sandboxId: sandbox.sandboxId,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+	return deleted;
+}
+
+export async function sweepAbandonedBuilds(): Promise<number> {
+	let destroyed = 0;
+	const builds = await db.query.sandbox.findMany({
+		where: {
+			status: { in: [SandboxStatus.RUNNING, SandboxStatus.PROVISIONING] },
+			externalId: { like: "ploy-build:%" },
+		},
+	});
+	for (const row of builds) {
+		const key = row.externalId.replace(/^ploy-build:/, "deployment:branch:");
+		const lock = await db.query.lock.findFirst({ where: { key: { eq: key } } });
+		const timeout = (process.env.NODE_ENV === "production" ? 60 : 2) * 60_000;
+		if (lock && Date.now() - lock.updatedAt.getTime() < timeout) {
+			continue;
+		}
+		// Recheck while holding the branch lock so a new builder cannot launch
+		// between the liveness check and stopping the old runtime.
+		const owner = await acquireLock(key, timeout / 60_000);
+		if (!owner) {
+			continue;
+		}
+		try {
+			const scope = {
+				organizationId: row.organizationId,
+				projectId: row.projectId,
+				bindingName: "__ploy_build",
+				externalId: row.externalId,
+			};
+			// A finished build keeps its sandbox running for the next push on the
+			// branch (keepAlive off, idle sweeper on). With no build process left
+			// it is idle, not abandoned: the idle sweeper suspends it later.
+			if (!row.keepAlive && !(await manager.hasRunningProcesses(scope))) {
+				continue;
+			}
+			try {
+				await manager.stop(scope);
+			} catch {
+				destroyed += Number(await destroyRow(row, "abandoned-build"));
+			}
+		} finally {
+			await releaseLock(key, owner);
+		}
+	}
+
+	return destroyed;
+}

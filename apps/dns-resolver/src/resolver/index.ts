@@ -7,18 +7,14 @@ import {
 
 import { logger } from "@meetploy/logger";
 
-import {
-	getCachedResponse,
-	setCachedResponse,
-	type DnsAnswer,
-} from "./cache.js";
 import { flattenCname } from "./cname-flattener.js";
 import {
 	autoVerifyDomain,
-	lookupDnsRecords,
+	lookupAllDnsRecords,
 	lookupOrganizationDomain,
 } from "./lookup.js";
 
+import type { DnsAnswer } from "./cache.js";
 import type { DnsPacket, DnsAnswer as Dns2Answer } from "dns2";
 
 // Get configured domain (from CUSTOM_DOMAIN env var)
@@ -118,30 +114,16 @@ export async function resolveDnsQuery(
 		return response;
 	}
 
-	// Check cache
-	const cacheKey = `${normalizedName}:${String(type)}`;
-	const cached = await getCachedResponse(cacheKey);
-	if (cached) {
-		logger.debug("Returning cached DNS response", { cacheKey });
-		response.answers = cached as Dns2Answer[];
-		return response;
-	}
-
-	// Convert DNS type number to string for database lookup
 	const typeStr = typeNumberToString(type);
-	const records = await lookupDnsRecords(orgDomainId, subdomain, typeStr);
+	const allRecords = await lookupAllDnsRecords(orgDomainId, subdomain);
+	const records = allRecords.filter((record) => record.type === typeStr);
 
 	if (records.length === 0) {
-		// Check if there are any records for this name (to differentiate NXDOMAIN vs NOERROR with no data)
-		const anyRecords = await lookupDnsRecords(orgDomainId, subdomain, "a");
-		const anyAAAA = await lookupDnsRecords(orgDomainId, subdomain, "aaaa");
-		const anyCNAME = await lookupDnsRecords(orgDomainId, subdomain, "cname");
+		const hasAnyRecords = allRecords.some((record) =>
+			["a", "aaaa", "cname"].includes(record.type),
+		);
 
-		if (
-			anyRecords.length === 0 &&
-			anyAAAA.length === 0 &&
-			anyCNAME.length === 0
-		) {
+		if (!hasAnyRecords) {
 			response.header.rcode = DNS_RCODE.NXDOMAIN;
 		}
 		// Otherwise NOERROR with empty answers
@@ -179,12 +161,6 @@ export async function resolveDnsQuery(
 				answers.push(answer);
 			}
 		}
-	}
-
-	// Cache response
-	if (answers.length > 0) {
-		const minTtl = Math.min(...answers.map((a) => a.ttl));
-		await setCachedResponse(cacheKey, answers, minTtl);
 	}
 
 	response.answers = answers as Dns2Answer[];

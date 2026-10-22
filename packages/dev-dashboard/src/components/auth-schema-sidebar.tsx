@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { fetchAuthSchema, type Column, type TableSchema } from "@/lib/api";
+
 import {
 	Button,
 	cn,
@@ -17,7 +19,6 @@ import {
 	CollapsibleTrigger,
 	ScrollArea,
 } from "@meetploy/storybook";
-import { fetchAuthSchema, type Column, type TableSchema } from "@/lib/api";
 
 interface AuthSchemaSidebarProps {
 	onInsertText?: (text: string) => void;

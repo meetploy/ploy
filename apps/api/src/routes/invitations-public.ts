@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { apiAuth as auth } from "@/auth/config.js";
+import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
 
 import {
 	db,
@@ -213,30 +214,7 @@ invitationsPublic.openapi(acceptInvitation, async (c) => {
 	}
 
 	// Accept the invitation - add user to organization
-	await db.transaction(async (tx) => {
-		// Add user to organization
-		await tx.insert(tables.userOrganization).values({
-			userId: user.id,
-			organizationId: invitation.organizationId,
-			role: invitation.role,
-		});
-
-		// Mark invitation as accepted
-		await tx
-			.update(tables.organizationInvitation)
-			.set({
-				status: InvitationStatus.ACCEPTED,
-				acceptedAt: new Date(),
-				acceptedByUserId: user.id,
-			})
-			.where(eq(tables.organizationInvitation.id, invitation.id));
-
-		// Mark onboarding as completed for invited users
-		await tx
-			.update(tables.user)
-			.set({ onboardingCompleted: true })
-			.where(eq(tables.user.id, user.id));
-	});
+	await acceptOrganizationInvitation(invitation, user.id);
 
 	logger.info("Organization invitation accepted", {
 		invitationId: invitation.id,

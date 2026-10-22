@@ -2,42 +2,41 @@ import { acquireLock as baseAcquireLock, releaseLock } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { ensureError } from "@meetploy/shared";
 
-export { releaseLock, hasErrorCode } from "@meetploy/db";
+import { DEPLOYMENT_TIMEOUT_MINUTES } from "./deployment-timeout.js";
 
-// Deployment timeout configuration (in minutes)
-const DEPLOYMENT_TIMEOUT_MINUTES =
-	process.env.NODE_ENV === "production" ? 10 : 2;
+export { releaseLock, forceReleaseLock, hasErrorCode } from "@meetploy/db";
 
-export async function acquireLock(key: string): Promise<boolean> {
+export async function acquireLock(key: string): Promise<string | null> {
 	return await baseAcquireLock(key, DEPLOYMENT_TIMEOUT_MINUTES);
 }
 
+// Every branch of a project builds inside the same shared directory
+// (`ploy-<kind>-<projectId>`), so builds must be serialised per project, not
+// per branch: two branches checking out and running `next build` in the same
+// tree at once corrupt each other and trip Next's `.next/lock`.
+export function getProjectBuildLockKey(projectId: string): string {
+	return `deployment:project:${projectId}`;
+}
+
+/** Counts free local build slots; callers never wait for one. */
 export class Semaphore {
 	private permits: number;
-	private waiting: Array<() => void> = [];
 
 	public constructor(permits: number) {
 		this.permits = permits;
 	}
 
-	public async acquire(): Promise<void> {
-		if (this.permits > 0) {
-			this.permits--;
-			return;
+	/** Take a slot if one is free right now. */
+	public tryAcquire(): boolean {
+		if (this.permits <= 0) {
+			return false;
 		}
-
-		await new Promise<void>((resolve) => {
-			this.waiting.push(resolve);
-		});
+		this.permits--;
+		return true;
 	}
 
 	public release(): void {
-		const nextResolve = this.waiting.shift();
-		if (nextResolve) {
-			nextResolve();
-		} else {
-			this.permits++;
-		}
+		this.permits++;
 	}
 
 	public getAvailablePermits(): number {
@@ -48,32 +47,71 @@ export class Semaphore {
 export interface RunningDeployment {
 	deploymentId: string;
 	lockKey: string;
-	branchLockKey: string | null;
+	lockOwner: string;
+	buildLockKey: string | null;
+	buildLockOwner: string | null;
+	leaseLost?: boolean;
+	shutdownRequested?: boolean;
+	finalizationLockOwner?: string;
+	finalizationLockKey?: string;
 }
 
 // Store for tracking running deployments
 export const runningDeployments = new Map<string, RunningDeployment>();
 
+let shutdownRequested = false;
+
+/**
+ * Why the builder is stopping: a signal (rollout, scale-down) or a crash
+ * (uncaught exception, unhandled rejection).
+ */
+export type ShutdownCause = "signal" | "crash";
+
+let shutdownCause: ShutdownCause | null = null;
+
+/** Stops new deployment jobs and flags every running one to abort. */
+export function requestShutdown(cause: ShutdownCause = "signal"): void {
+	shutdownRequested = true;
+	shutdownCause ??= cause;
+	for (const deployment of runningDeployments.values()) {
+		deployment.shutdownRequested = true;
+	}
+}
+
+export function getShutdownCause(): ShutdownCause | null {
+	return shutdownCause;
+}
+
+export function isShutdownRequested(): boolean {
+	return shutdownRequested;
+}
+
 export async function releaseDeploymentLocks(
 	deployment: RunningDeployment,
 ): Promise<void> {
-	if (deployment.branchLockKey) {
+	if (deployment.finalizationLockOwner && deployment.finalizationLockKey) {
+		await releaseLock(
+			deployment.finalizationLockKey,
+			deployment.finalizationLockOwner,
+		);
+	}
+	if (deployment.buildLockKey && deployment.buildLockOwner) {
 		try {
-			await releaseLock(deployment.branchLockKey);
-			logger.info("Released branch lock for deployment", {
+			await releaseLock(deployment.buildLockKey, deployment.buildLockOwner);
+			logger.info("Released build lock for deployment", {
 				deploymentId: deployment.deploymentId,
-				branchLockKey: deployment.branchLockKey,
+				buildLockKey: deployment.buildLockKey,
 			});
 		} catch (error) {
 			logger.error(
-				"Failed to release branch lock for deployment",
+				"Failed to release build lock for deployment",
 				ensureError(error),
 			);
 		}
 	}
 
 	try {
-		await releaseLock(deployment.lockKey);
+		await releaseLock(deployment.lockKey, deployment.lockOwner);
 		logger.info("Released deployment lock for deployment", {
 			deploymentId: deployment.deploymentId,
 			lockKey: deployment.lockKey,

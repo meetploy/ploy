@@ -7,16 +7,17 @@ import { promisify } from "util";
 import { expect } from "vitest";
 
 import {
-	readAndValidatePloyConfig,
-	resolveAgentSDKBindings,
-} from "../../packages/tools/src/ploy-config.js";
-import {
 	db,
 	EnvironmentVariableKind,
 	eq,
 	OrganizationPlan,
 	tables,
 } from "../../packages/db/src/index.js";
+import {
+	loadDotEnvSync,
+	readAndValidatePloyConfig,
+	resolveAgentSDKBindings,
+} from "../../packages/tools/src/ploy-config.js";
 
 const execAsync = promisify(exec);
 
@@ -48,6 +49,12 @@ export interface StateBinding {
 	bindingName: string;
 	stateName: string;
 	stateId?: string;
+}
+
+export interface CacheBinding {
+	bindingName: string;
+	cacheName: string;
+	cacheId?: string;
 }
 
 export interface FileStorageBinding {
@@ -143,8 +150,13 @@ export interface TestDatabaseConfig {
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
 	stateBindings?: StateBinding[];
+	cacheBindings?: CacheBinding[];
 	fileStorageBindings?: FileStorageBinding[];
 	timerBindings?: TimerBinding[];
+	sandboxBindings?: { bindingName: string }[];
+	// Service bindings always target the single project the harness seeds, so an
+	// example's `service` entries resolve to itself.
+	serviceBindings?: { bindingName: string }[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 	environmentVariables?: EnvironmentVariable[];
@@ -158,7 +170,12 @@ export interface E2ETestContext {
 	dbProcess: ReturnType<typeof spawn> | null;
 	handlerProcess: ReturnType<typeof spawn> | null;
 	queueProcess: ReturnType<typeof spawn> | null;
+	sandboxProcess?: ReturnType<typeof spawn> | null;
 	testConfig: TestDatabaseConfig;
+	/** Extra environment for the handler process (e.g. PUBLIC_PROTOCOL=https). */
+	handlerEnv?: Record<string, string>;
+	/** Extra environment for the internal process (e.g. WORKER_CPU_LIMIT_MS_PRO). */
+	internalEnv?: Record<string, string>;
 }
 
 export function waitForService(url: string, timeout = 30000): Promise<boolean> {
@@ -184,13 +201,33 @@ export function waitForService(url: string, timeout = 30000): Promise<boolean> {
 	});
 }
 
+/**
+ * Environment every service inherits: the test process's env minus provider
+ * credentials (BOAT_*), which only the sandbox service receives explicitly.
+ */
+function inheritedEnv(): NodeJS.ProcessEnv {
+	return Object.fromEntries(
+		Object.entries(process.env).filter(([key]) => !key.startsWith("BOAT_")),
+	);
+}
+
+/** Provider settings forwarded to the sandbox service only. */
+function boatEnv(): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(process.env).filter(
+			(entry): entry is [string, string] =>
+				entry[0].startsWith("BOAT_") && entry[1] !== undefined,
+		),
+	);
+}
+
 export function startService(config: ServiceConfig): ChildProcess {
 	const childProcess = spawn(
 		"pnpm",
 		["--filter", config.filter, "run", "start"],
 		{
 			cwd: config.cwd,
-			env: { ...process.env, ...config.env },
+			env: { ...inheritedEnv(), ...config.env },
 			stdio: ["ignore", "pipe", "pipe"],
 		},
 	);
@@ -241,18 +278,6 @@ export async function setupTestDatabase(
 		})
 		.onConflictDoNothing();
 
-	// Build ployYamlEnv from environment variables for the deployment resolver
-	const ployYamlEnv =
-		config.environmentVariables && config.environmentVariables.length > 0
-			? config.environmentVariables.reduce<Record<string, string>>(
-					(acc, envVar) => {
-						acc[envVar.key] = envVar.value;
-						return acc;
-					},
-					{},
-				)
-			: undefined;
-
 	await db
 		.insert(tables.project)
 		.values({
@@ -263,14 +288,12 @@ export async function setupTestDatabase(
 			deploymentUrl: config.deploymentUrl,
 			latestDeploymentId: config.deploymentId,
 			ai: config.ai || false,
-			ployYamlEnv: ployYamlEnv ?? null,
 		})
 		.onConflictDoUpdate({
 			target: tables.project.id,
 			set: {
 				latestDeploymentId: config.deploymentId,
 				ai: config.ai || false,
-				ployYamlEnv: ployYamlEnv ?? null,
 			},
 		});
 
@@ -426,6 +449,38 @@ export async function setupTestDatabase(
 		}
 	}
 
+	// Set up cache bindings if configured
+	if (config.cacheBindings && config.cacheBindings.length > 0) {
+		for (const binding of config.cacheBindings) {
+			// Create the cache resource if it doesn't exist (Redis-backed, no
+			// backing database record needed)
+			const cacheId = `${config.organizationId}-${binding.cacheName}`;
+			await db
+				.insert(tables.cache)
+				.values({
+					id: cacheId,
+					name: binding.cacheName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store cacheId for cleanup
+			binding.cacheId = cacheId;
+
+			// Create the project cache binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectCacheBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					cacheId: cacheId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
 	// Set up file storage bindings if configured
 	if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
 		for (const binding of config.fileStorageBindings) {
@@ -482,6 +537,33 @@ export async function setupTestDatabase(
 					id: bindingId,
 					projectId: config.projectId,
 					timerId: timerId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
+	if (config.sandboxBindings && config.sandboxBindings.length > 0) {
+		for (const binding of config.sandboxBindings) {
+			await db
+				.insert(tables.projectSandboxBinding)
+				.values({
+					id: `${config.projectId}-${binding.bindingName}`,
+					projectId: config.projectId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
+	if (config.serviceBindings && config.serviceBindings.length > 0) {
+		for (const binding of config.serviceBindings) {
+			await db
+				.insert(tables.projectServiceBinding)
+				.values({
+					id: `${config.projectId}-${binding.bindingName}`,
+					projectId: config.projectId,
+					targetProjectId: config.projectId,
 					bindingName: binding.bindingName,
 				})
 				.onConflictDoNothing();
@@ -673,6 +755,22 @@ export async function cleanupTestDatabase(
 			}
 		}
 
+		// Clean up cache bindings
+		if (config.cacheBindings && config.cacheBindings.length > 0) {
+			for (const binding of config.cacheBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectCacheBinding)
+					.where(eq(tables.projectCacheBinding.id, bindingId));
+
+				if (binding.cacheId) {
+					await db
+						.delete(tables.cache)
+						.where(eq(tables.cache.id, binding.cacheId));
+				}
+			}
+		}
+
 		// Clean up timer bindings
 		if (config.timerBindings && config.timerBindings.length > 0) {
 			for (const binding of config.timerBindings) {
@@ -786,6 +884,8 @@ export async function waitForPortFree(
 export function createE2EContext(options: {
 	testSuiteName: string;
 	projectDirname: string;
+	handlerEnv?: Record<string, string>;
+	internalEnv?: Record<string, string>;
 }): E2ETestContext {
 	const projectDir = options.projectDirname;
 	const distDir = join(projectDir, "dist");
@@ -817,10 +917,20 @@ export function createE2EContext(options: {
 		handlerProcess: null,
 		queueProcess: null,
 		testConfig,
+		handlerEnv: options.handlerEnv,
+		internalEnv: options.internalEnv,
 	};
 }
 
 export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
+	// The handler signs AI tokens (in workerd, via PLOY_AI_TOKEN_SECRET read
+	// fromEnvironment) and the internal service verifies them. If the secret is
+	// unset, the two sides don't reliably resolve to the same dev default, so
+	// every AI request fails verification with "Invalid or expired token"
+	// before llmgateway is ever called. Pin one shared value for all services
+	// (startService spreads process.env into each child) so signer == verifier.
+	process.env.PLOY_AI_TOKEN_SECRET ??= "e2e-ploy-ai-token-secret";
+
 	// Clean up any leftover processes from previous test runs and wait for ports to be free
 	const requiredPorts = [4003, 4004, 4005, 8080];
 	console.log("Cleaning up any leftover processes from previous test runs...");
@@ -890,9 +1000,21 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
+	if (ployConfig?.cache) {
+		ctx.testConfig.cacheBindings = Object.entries(ployConfig.cache).map(
+			([bindingName, cacheName]) => ({
+				bindingName,
+				cacheName,
+			}),
+		);
+		console.log(
+			`Found cache bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.cacheBindings)}`,
+		);
+	}
+
 	if (ployConfig?.fs) {
 		ctx.testConfig.fileStorageBindings = Object.entries(ployConfig.fs).map(
-			([bindingName, fsName]) => ({ bindingName, fsName: fsName as string }),
+			([bindingName, fsName]) => ({ bindingName, fsName: fsName }),
 		);
 		console.log(
 			`Found file storage bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.fileStorageBindings)}`,
@@ -903,7 +1025,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		ctx.testConfig.timerBindings = Object.entries(ployConfig.timer).map(
 			([bindingName, timerName]) => ({
 				bindingName,
-				timerName: timerName as string,
+				timerName: timerName,
 			}),
 		);
 		console.log(
@@ -911,19 +1033,21 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
-	if (ployConfig?.env) {
-		ctx.testConfig.environmentVariables = Object.entries(ployConfig.env).map(
-			([key, value]) => ({
-				key,
-				// For e2e tests, resolve $VAR references based on the referenced
-				// variable name (e.g. FOO: $BAR resolves to test-bar, not test-foo)
-				value: String(value).startsWith("$")
-					? `test-${String(value).slice(1).toLowerCase()}`
-					: String(value),
-			}),
+	if (ployConfig?.sandbox) {
+		ctx.testConfig.sandboxBindings = Object.keys(ployConfig.sandbox).map(
+			(bindingName) => ({ bindingName }),
 		);
 		console.log(
-			`Found env vars in ploy.yaml: ${JSON.stringify(ctx.testConfig.environmentVariables.map((v) => v.key))}`,
+			`Found sandbox bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.sandboxBindings)}`,
+		);
+	}
+
+	if (ployConfig?.service) {
+		ctx.testConfig.serviceBindings = Object.keys(ployConfig.service).map(
+			(bindingName) => ({ bindingName }),
+		);
+		console.log(
+			`Found service bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.serviceBindings)}`,
 		);
 	}
 
@@ -941,11 +1065,24 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		console.log("Found ai: true in ploy.yaml");
 	}
 
+	// Env vars are never declared in ploy.yaml. Seed the project settings the
+	// deployed worker reads from the example's `.env` file, which is what backs
+	// `env.vars.*` when the same example runs under `ploy dev`.
+	const dotEnv = loadDotEnvSync(ctx.projectDir);
+	if (Object.keys(dotEnv).length > 0) {
+		ctx.testConfig.environmentVariables = Object.entries(dotEnv).map(
+			([key, value]) => ({ key, value }),
+		);
+		console.log(
+			`Found env vars in .env: ${JSON.stringify(Object.keys(dotEnv))}`,
+		);
+	}
+
 	console.log("Starting internal service...");
 	ctx.internalProcess = startService({
 		filter: "internal",
 		cwd: ctx.repoRoot,
-		env: { NODE_ENV: "test" },
+		env: { NODE_ENV: "test", ...ctx.internalEnv },
 		logPrefix: "[internal]",
 	});
 
@@ -968,6 +1105,9 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 			S3_REGION: "us-east-1",
 			S3_ACCESS_KEY_ID: "minioadmin",
 			S3_SECRET_ACCESS_KEY: "minioadmin",
+			// The sandbox service binds to loopback IPv4 only.
+			SANDBOX_URL: "127.0.0.1:4006",
+			...ctx.handlerEnv,
 		},
 		logPrefix: "[handler]",
 	});
@@ -980,6 +1120,8 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		ctx.testConfig.workflowBindings.length > 0;
 	const hasStateBindings =
 		ctx.testConfig.stateBindings && ctx.testConfig.stateBindings.length > 0;
+	const hasCacheBindings =
+		ctx.testConfig.cacheBindings && ctx.testConfig.cacheBindings.length > 0;
 	const hasFsBindings =
 		ctx.testConfig.fileStorageBindings &&
 		ctx.testConfig.fileStorageBindings.length > 0;
@@ -989,6 +1131,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		hasQueueBindings ||
 		hasWorkflowBindings ||
 		hasStateBindings ||
+		hasCacheBindings ||
 		hasFsBindings ||
 		hasTimerBindings
 	) {
@@ -1005,6 +1148,27 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 				S3_SECRET_ACCESS_KEY: "minioadmin",
 			},
 			logPrefix: "[broker]",
+		});
+	}
+
+	// The sandbox control plane runs whichever SANDBOX_PROVIDER the test
+	// environment selects (docker by default, or a hosted provider like boat).
+	if (ctx.testConfig.sandboxBindings?.length) {
+		await killRemainingProcesses([4006]);
+		console.log("Starting sandbox service...");
+		ctx.sandboxProcess = startService({
+			filter: "sandbox",
+			cwd: ctx.repoRoot,
+			env: {
+				...boatEnv(),
+				NODE_ENV: "test",
+				PORT: "4006",
+				HOST: "127.0.0.1",
+				SANDBOX_SWEEP_INTERVAL_S: "0",
+				// Backstop so a crashed run can't leave a Boat machine running long.
+				BOAT_TTL_SECONDS: process.env.BOAT_TTL_SECONDS ?? "1800",
+			},
+			logPrefix: "[sandbox]",
 		});
 	}
 
@@ -1025,6 +1189,12 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		console.log("Waiting for broker service...");
 		const queueReady = await waitForService("http://localhost:4005/");
 		expect(queueReady).toBe(true);
+	}
+
+	if (ctx.sandboxProcess) {
+		console.log("Waiting for sandbox service...");
+		const sandboxReady = await waitForService("http://localhost:4006/");
+		expect(sandboxReady).toBe(true);
 	}
 
 	console.log("Services are ready!");
@@ -1050,6 +1220,12 @@ export async function teardownE2EServices(ctx: E2ETestContext): Promise<void> {
 	if (ctx.queueProcess) {
 		console.log("Stopping broker service...");
 		await stopService(ctx.queueProcess);
+	}
+
+	if (ctx.sandboxProcess) {
+		console.log("Stopping sandbox service...");
+		await stopService(ctx.sandboxProcess);
+		await killRemainingProcesses([4006]);
 	}
 
 	if (ctx.dbProcess) {

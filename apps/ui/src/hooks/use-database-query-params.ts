@@ -3,7 +3,13 @@
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useCallback, useMemo, useEffect, useRef } from "react";
 
-const VALID_TABS = ["insights", "query", "tables", "backups"] as const;
+const VALID_TABS = [
+	"insights",
+	"query",
+	"tables",
+	"backups",
+	"settings",
+] as const;
 const DEFAULT_TAB = "insights";
 
 interface UseDatabaseQueryParamsOptions<T extends { id: string }> {

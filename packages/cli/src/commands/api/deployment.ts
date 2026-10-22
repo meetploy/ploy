@@ -1,126 +1,123 @@
 /**
  * Deployment subcommand for API
- *
- * Actions:
- *   retry <id>   Retry a failed deployment
- *   logs <id>    View deployment build logs
- *   view <id>    View deployment details (supports --branch, --commit options)
  */
+
+import { Command } from "commander";
 
 import {
 	ApiClientError,
 	getApiClient,
 	type DeploymentLogsResponse,
 	type DeploymentResponse,
+	type DeploymentsByOrgResponse,
 	type DeploymentsListResponse,
 	type RetryDeploymentResponse,
 } from "@/lib/api-client.js";
+import { parseIntStrict } from "@/lib/cli.js";
 
-export interface DeploymentCommandOptions {
-	action?: string;
-	deploymentId?: string;
-	branch?: string;
-	commitSha?: string;
+import { fetchOrganizations } from "./org.js";
+
+export interface DeploymentListOptions {
 	projectId?: string;
-	follow?: boolean;
+	branch?: string;
 	limit?: number;
+	json?: boolean;
 }
 
-export function printDeploymentHelp() {
-	console.log("Usage: ploy api deployment <action> [options]");
-	console.log("");
-	console.log("Manage deployments via the Ploy API");
-	console.log("");
-	console.log("Actions:");
-	console.log("  retry <id>   Retry a failed deployment");
-	console.log("  logs <id>    View deployment build logs");
-	console.log("  view <id>    View deployment details");
-	console.log("  list         List deployments (requires --project)");
-	console.log("");
-	console.log("Options:");
-	console.log("  --branch <name>     Filter by branch name (for view/list)");
-	console.log("  --commit <sha>      Filter by commit SHA (for view)");
-	console.log("  --project <id>      Project ID (required for list)");
-	console.log("  --limit <n>         Limit number of results (default: 20)");
-	console.log("  -h, --help          Show this help message");
-	console.log("");
-	console.log("Examples:");
-	console.log("  ploy api deployment retry abc123");
-	console.log("  ploy api deployment logs abc123");
-	console.log("  ploy api deployment view abc123");
-	console.log("  ploy api deployment view abc123 --branch main");
-	console.log("  ploy api deployment list --project proj123");
+export function createDeploymentCommand(): Command {
+	const deployment = new Command("deployment")
+		.alias("deploy")
+		.description("Manage deployments via the Ploy API");
+
+	deployment
+		.command("retry <deploymentId>")
+		.description("Retry a failed deployment")
+		.action(async (deploymentId: string) => {
+			await retryDeployment(deploymentId);
+		});
+
+	deployment
+		.command("logs <deploymentId>")
+		.description("View deployment build logs")
+		.option("-f, --follow", "Follow log output")
+		.action(async (deploymentId: string) => {
+			await viewDeploymentLogs(deploymentId);
+		});
+
+	deployment
+		.command("view <deploymentId>")
+		.description("View deployment details")
+		.option("--branch <name>", "Filter by branch name")
+		.option("--commit <sha>", "Filter by commit SHA")
+		.action(async (deploymentId: string) => {
+			await viewDeployment(deploymentId);
+		});
+
+	deployment
+		.command("list")
+		.description("List deployments (all projects, or one via --project)")
+		.option("--project <id>", "Limit to a single project (default: all)")
+		.option("--branch <name>", "Filter by branch name")
+		.option(
+			"--limit <n>",
+			"Limit number of results (default: 20)",
+			parseIntStrict,
+		)
+		.option("--json", "Output as JSON")
+		.action(
+			async (options: {
+				project?: string;
+				branch?: string;
+				limit?: number;
+				json?: boolean;
+			}) => {
+				await listDeployments({
+					projectId: options.project,
+					branch: options.branch,
+					limit: options.limit,
+					json: options.json,
+				});
+			},
+		)
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy api deployment list",
+				"  ploy api deployment list --project proj123",
+			].join("\n"),
+		);
+
+	return deployment;
 }
 
-export function parseDeploymentArgs(args: string[]): DeploymentCommandOptions {
-	const options: DeploymentCommandOptions = {};
+export function printDeploymentUrls(
+	deployment: Pick<DeploymentResponse["deployment"], "url" | "urls">,
+	labelWidth: number,
+): void {
+	const print = (label: string, value: string) => {
+		console.log(`  ${`${label}:`.padEnd(labelWidth)}${value}`);
+	};
 
-	if (args.length === 0 || args[0] === "-h" || args[0] === "--help") {
-		printDeploymentHelp();
-		process.exit(0);
-	}
-
-	// First positional arg is the action
-	options.action = args[0];
-
-	// Second positional arg is usually the deployment ID (except for 'list')
-	if (args[1] && !args[1].startsWith("-")) {
-		options.deploymentId = args[1];
-	}
-
-	// Parse remaining flags
-	for (let i = 1; i < args.length; i++) {
-		const arg = args[i];
-
-		if (arg === "--branch") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error("Error: --branch requires a value");
-				process.exit(1);
-			}
-			options.branch = nextArg;
-			i++;
-		} else if (arg === "--commit") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error("Error: --commit requires a value");
-				process.exit(1);
-			}
-			options.commitSha = nextArg;
-			i++;
-		} else if (arg === "--project") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error("Error: --project requires a value");
-				process.exit(1);
-			}
-			options.projectId = nextArg;
-			i++;
-		} else if (arg === "--limit") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error("Error: --limit requires a number");
-				process.exit(1);
-			}
-			const limit = parseInt(nextArg, 10);
-			if (Number.isNaN(limit)) {
-				console.error("Error: --limit requires a valid number");
-				process.exit(1);
-			}
-			options.limit = limit;
-			i++;
-		} else if (arg === "-f" || arg === "--follow") {
-			options.follow = true;
-		} else if (arg === "-h" || arg === "--help") {
-			printDeploymentHelp();
-			process.exit(0);
+	if (!deployment.urls) {
+		if (deployment.url) {
+			print("URL", deployment.url);
 		}
+		return;
 	}
 
-	return options;
+	print("URL", deployment.urls.sha);
+	print("Branch URL", deployment.urls.branch);
+	if (deployment.urls.production) {
+		print("Production", deployment.urls.production);
+	}
+	for (const domain of deployment.urls.domains) {
+		print("Domain", domain);
+	}
 }
 
-async function retryDeployment(deploymentId: string): Promise<void> {
+export async function retryDeployment(deploymentId: string): Promise<void> {
 	console.log(`Retrying deployment ${deploymentId}...`);
 
 	try {
@@ -165,11 +162,8 @@ async function retryDeployment(deploymentId: string): Promise<void> {
 	}
 }
 
-async function viewDeploymentLogs(
-	deploymentId: string,
-	// TODO: use options.follow to support streaming deployment logs
-	_options: DeploymentCommandOptions,
-): Promise<void> {
+// TODO: support streaming deployment logs with --follow
+export async function viewDeploymentLogs(deploymentId: string): Promise<void> {
 	console.log(`Fetching logs for deployment ${deploymentId}...`);
 	console.log("");
 
@@ -218,10 +212,7 @@ async function viewDeploymentLogs(
 	}
 }
 
-async function viewDeployment(
-	deploymentId: string,
-	_options: DeploymentCommandOptions,
-): Promise<void> {
+export async function viewDeployment(deploymentId: string): Promise<void> {
 	try {
 		const client = await getApiClient();
 		const { data, error, response } = (await client.GET(
@@ -269,9 +260,7 @@ async function viewDeployment(
 		if (deployment.commitMessage) {
 			console.log(`  Message:     ${deployment.commitMessage}`);
 		}
-		if (deployment.url) {
-			console.log(`  URL:         ${deployment.url}`);
-		}
+		printDeploymentUrls(deployment, 13);
 		console.log(
 			`  Created:     ${new Date(deployment.createdAt).toLocaleString()}`,
 		);
@@ -292,14 +281,122 @@ async function viewDeployment(
 	}
 }
 
-async function listDeployments(
-	options: DeploymentCommandOptions,
+type OrgDeployment = DeploymentsByOrgResponse["deployments"][number] & {
+	organizationName?: string;
+};
+
+async function fetchDeploymentsForOrg(
+	orgId: string,
+	orgName: string,
+	options: DeploymentListOptions,
+): Promise<OrgDeployment[]> {
+	const client = await getApiClient();
+	const { data, error, response } = (await client.GET(
+		"/deployments/by-org/{orgId}",
+		{
+			params: {
+				path: { orgId },
+				query: {
+					branch: options.branch,
+					limit: (options.limit ?? 20).toString(),
+				},
+			},
+		},
+	)) as {
+		data?: DeploymentsByOrgResponse;
+		error?: { message?: string };
+		response: Response;
+	};
+
+	if (error || !data) {
+		throw new ApiClientError(
+			error?.message ?? "Failed to list deployments",
+			response.status,
+		);
+	}
+
+	return data.deployments.map((deployment) => ({
+		...deployment,
+		organizationName: orgName,
+	}));
+}
+
+async function listAllDeployments(
+	options: DeploymentListOptions,
+): Promise<void> {
+	try {
+		const organizations = await fetchOrganizations();
+		const deployments: OrgDeployment[] = [];
+		for (const org of organizations) {
+			const orgDeployments = await fetchDeploymentsForOrg(
+				org.id,
+				org.name,
+				options,
+			);
+			deployments.push(...orgDeployments);
+		}
+
+		deployments.sort(
+			(a, b) =>
+				new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+		);
+		const limited = deployments.slice(0, options.limit ?? 20);
+
+		if (options.json) {
+			console.log(JSON.stringify(limited, null, 2));
+			return;
+		}
+
+		if (limited.length === 0) {
+			console.log("No deployments found.");
+			return;
+		}
+
+		console.log("");
+		console.log("Deployments");
+		console.log("===========");
+		console.log("");
+		console.log(
+			"ID".padEnd(12) +
+				"STATUS".padEnd(12) +
+				"PROJECT".padEnd(22) +
+				"BRANCH".padEnd(20) +
+				"COMMIT".padEnd(10) +
+				"CREATED",
+		);
+		console.log("-".repeat(90));
+
+		for (const d of limited) {
+			const id = d.id.substring(0, Math.min(10, d.id.length)).padEnd(12);
+			const status = d.status.padEnd(12);
+			const project = d.project.name.substring(0, 20).padEnd(22);
+			const branch = (d.branch ?? "-").substring(0, 18).padEnd(20);
+			const commit = d.commitSha
+				? d.commitSha.substring(0, Math.min(8, d.commitSha.length))
+				: "-";
+			const created = new Date(d.createdAt).toLocaleDateString();
+
+			console.log(
+				`${id}${status}${project}${branch}${commit.padEnd(10)}${created}`,
+			);
+		}
+		console.log("");
+	} catch (error) {
+		if (error instanceof ApiClientError) {
+			console.error(`Error: ${error.message}`);
+		} else {
+			throw error;
+		}
+		process.exit(1);
+	}
+}
+
+export async function listDeployments(
+	options: DeploymentListOptions,
 ): Promise<void> {
 	if (!options.projectId) {
-		console.error("Error: --project is required for listing deployments");
-		console.error("");
-		console.error("Usage: ploy api deployment list --project <project-id>");
-		process.exit(1);
+		await listAllDeployments(options);
+		return;
 	}
 
 	try {
@@ -326,6 +423,11 @@ async function listDeployments(
 		}
 
 		const deployments = data.deployments;
+
+		if (options.json) {
+			console.log(JSON.stringify(deployments ?? [], null, 2));
+			return;
+		}
 
 		if (!deployments || deployments.length === 0) {
 			console.log("No deployments found.");
@@ -389,65 +491,4 @@ function formatStatus(status: string): string {
 	};
 
 	return statusColors[status] || status;
-}
-
-export async function deploymentCommand(
-	options: DeploymentCommandOptions,
-): Promise<void> {
-	const { action, deploymentId } = options;
-
-	if (!action) {
-		printDeploymentHelp();
-		process.exit(1);
-	}
-
-	switch (action) {
-		case "retry":
-			if (!deploymentId) {
-				console.error("Error: Deployment ID is required");
-				console.error("");
-				console.error("Usage: ploy api deployment retry <deployment-id>");
-				process.exit(1);
-			}
-			await retryDeployment(deploymentId);
-			break;
-
-		case "logs":
-			if (!deploymentId) {
-				console.error("Error: Deployment ID is required");
-				console.error("");
-				console.error("Usage: ploy api deployment logs <deployment-id>");
-				process.exit(1);
-			}
-			await viewDeploymentLogs(deploymentId, options);
-			break;
-
-		case "view":
-			if (!deploymentId) {
-				console.error("Error: Deployment ID is required");
-				console.error("");
-				console.error("Usage: ploy api deployment view <deployment-id>");
-				process.exit(1);
-			}
-			await viewDeployment(deploymentId, options);
-			break;
-
-		case "list":
-			await listDeployments(options);
-			break;
-
-		case "-h":
-		case "--help":
-			printDeploymentHelp();
-			process.exit(0);
-			break;
-
-		default:
-			console.error(`Unknown action: ${action}`);
-			console.error("");
-			console.error("Available actions: retry, logs, view, list");
-			console.error("");
-			console.error("Run 'ploy api deployment --help' for more information");
-			process.exit(1);
-	}
 }

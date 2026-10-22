@@ -91,6 +91,7 @@ RUN npm install -g yarn && \
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
 COPY --parents packages/*/package.json .
 COPY --parents apps/*/package.json .
+COPY --parents ee/apps/*/package.json .
 
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
@@ -101,6 +102,10 @@ COPY . .
 # Install all dependencies, build, then prune to production only
 # Exclude examples from build as they are not needed for production and their dependencies aren't installed
 RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter='!./examples/*'
+
+# Ploy's workerd build: enforces per-request CPU limits for deployments.
+RUN sh infra/install-workerd.sh /usr/local/bin/workerd
+RUN sh infra/configure-workerd-loader.sh apps/handler/workerd.capnp
 
 # Clean up build dependencies to reduce image size
 RUN apt-get remove -y build-essential wget gnupg lsb-release dpkg-dev gcc g++ libc6-dev libssl-dev make cmake python3-pip \
@@ -135,7 +140,7 @@ COPY infra/start.sh /start.sh
 RUN chmod +x /start.sh
 
 # Expose ports
-EXPOSE 3002 3003 3005 4001 4002 4003 4005 5432 6379 8080
+EXPOSE 3002 3003 3005 3006 4001 4002 5432 6379 8080
 
 # Set environment variables
 ENV NODE_ENV=production
@@ -150,7 +155,7 @@ ENV RUN_MIGRATIONS=true
 ENV INTERNAL_URL=http://localhost:4003
 ENV S3_URL=localhost:9000
 ENV DB_URL=http://localhost:4004
-ENV PRIMARY_HANDLER_URL=localhost:8080
+ENV PRIMARY_HANDLER_URL=localhost:8081
 ENV BROKER_URL=http://localhost:4005
 
 # Use tini as init system

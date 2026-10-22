@@ -21,6 +21,7 @@ export function createDefaultWorkspace(
 		chatId,
 		platform,
 		messages: [],
+		conversationSummary: null,
 		memory: {},
 		mcpServers: [],
 		debugMode: false,
@@ -115,4 +116,15 @@ export function buildMemoryBlock(workspace: Workspace): string {
 	});
 
 	return `\n\nUser memories:\n${lines.join("\n")}`;
+}
+
+/**
+ * Build the running conversation summary block that gets injected into the system prompt.
+ */
+export function buildConversationSummaryBlock(workspace: Workspace): string {
+	if (!workspace.conversationSummary) {
+		return "";
+	}
+
+	return `\n\nConversation summary:\n${workspace.conversationSummary}`;
 }

@@ -143,6 +143,65 @@ export const createDeploymentInput = z.object({
 		),
 });
 
+export const searchResourcesInput = z.object({
+	query: z
+		.string()
+		.min(1)
+		.describe(
+			"Name fragment or exact ID of an organization, project, deployment, database, queue, workflow, cache, state, file storage, or domain",
+		),
+	organizationId: z
+		.string()
+		.optional()
+		.describe("Organization the user is viewing; its matches rank first"),
+});
+
+export const listOrganizationsInput = z.object({});
+
+export const listResourcesInput = z.object({
+	organizationId: z
+		.string()
+		.describe("The organization ID to list resources for"),
+	kind: z
+		.enum(["database", "queue", "workflow", "cache", "state", "file_storage"])
+		.describe("Which resource type to list"),
+	projectId: z
+		.string()
+		.optional()
+		.describe("Only list resources bound to this project"),
+});
+
+export const getDeploymentDetailsInput = z.object({
+	deploymentId: z.string().describe("The deployment ID to inspect"),
+});
+
+export const listDomainsInput = z.object({
+	organizationId: z
+		.string()
+		.describe("The organization ID to list domains for"),
+	projectId: z
+		.string()
+		.optional()
+		.describe("Only list custom domains attached to this project"),
+});
+
+export const listWorkflowExecutionsInput = z.object({
+	workflowId: z.string().describe("The workflow ID to list executions for"),
+	status: z
+		.enum(["pending", "running", "completed", "failed", "cancelled"])
+		.optional()
+		.describe("Filter by execution status"),
+	limit: z
+		.number()
+		.optional()
+		.default(10)
+		.describe("Maximum number of executions to return"),
+});
+
+export const getQueueStatsInput = z.object({
+	queueId: z.string().describe("The queue ID to get message stats for"),
+});
+
 // Tool definitions for MCP
 export const listProjectsTool = {
 	name: "list_projects",
@@ -200,6 +259,55 @@ export const createDeploymentTool = {
 	inputSchema: createDeploymentInput,
 };
 
+export const searchResourcesTool = {
+	name: "search_resources",
+	description:
+		"Find organizations, projects, deployments, databases, queues, workflows, caches, states, file storages, and domains by name or exact ID. Use this first when the user mentions something by name and you need its ID. Results include a dashboard path.",
+	inputSchema: searchResourcesInput,
+};
+
+export const listOrganizationsTool = {
+	name: "list_organizations",
+	description:
+		"List the organizations the current user belongs to, with plan and role.",
+	inputSchema: listOrganizationsInput,
+};
+
+export const listResourcesTool = {
+	name: "list_resources",
+	description:
+		"List platform resources (databases, queues, workflows, caches, states, file storages) in an organization, including which projects they are bound to and the binding names.",
+	inputSchema: listResourcesInput,
+};
+
+export const getDeploymentDetailsTool = {
+	name: "get_deployment_details",
+	description:
+		"Get full details for a single deployment: status, commit, branch, URL, timing, error message, and the project it belongs to.",
+	inputSchema: getDeploymentDetailsInput,
+};
+
+export const listDomainsTool = {
+	name: "list_domains",
+	description:
+		"List organization domains (with DNS management mode and verification) and project custom domains (with branch/redirect targets).",
+	inputSchema: listDomainsInput,
+};
+
+export const listWorkflowExecutionsTool = {
+	name: "list_workflow_executions",
+	description:
+		"List recent executions of a workflow with status, timing, and error messages. Useful for debugging failed or stuck workflows.",
+	inputSchema: listWorkflowExecutionsInput,
+};
+
+export const getQueueStatsTool = {
+	name: "get_queue_stats",
+	description:
+		"Get message counts by status (pending, processing, acknowledged, failed, dead_letter) for a queue, plus its configuration.",
+	inputSchema: getQueueStatsInput,
+};
+
 // Export all tools as an array
 export const allTools = [
 	listProjectsTool,
@@ -210,6 +318,13 @@ export const allTools = [
 	getLiveLogsTool,
 	getRequestLogsTool,
 	createDeploymentTool,
+	searchResourcesTool,
+	listOrganizationsTool,
+	listResourcesTool,
+	getDeploymentDetailsTool,
+	listDomainsTool,
+	listWorkflowExecutionsTool,
+	getQueueStatsTool,
 ];
 
 // Type exports
@@ -221,3 +336,14 @@ export type GetAnalyticsInput = z.infer<typeof getAnalyticsInput>;
 export type GetLiveLogsInput = z.infer<typeof getLiveLogsInput>;
 export type GetRequestLogsInput = z.infer<typeof getRequestLogsInput>;
 export type CreateDeploymentInput = z.infer<typeof createDeploymentInput>;
+export type SearchResourcesInput = z.infer<typeof searchResourcesInput>;
+export type ListOrganizationsInput = z.infer<typeof listOrganizationsInput>;
+export type ListResourcesInput = z.infer<typeof listResourcesInput>;
+export type GetDeploymentDetailsInput = z.infer<
+	typeof getDeploymentDetailsInput
+>;
+export type ListDomainsInput = z.infer<typeof listDomainsInput>;
+export type ListWorkflowExecutionsInput = z.infer<
+	typeof listWorkflowExecutionsInput
+>;
+export type GetQueueStatsInput = z.infer<typeof getQueueStatsInput>;

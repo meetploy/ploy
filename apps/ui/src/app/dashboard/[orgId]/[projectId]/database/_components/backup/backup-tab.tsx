@@ -1,37 +1,20 @@
 "use client";
 
-import { BackupStatus } from "./backup-status";
-import { SnapshotList } from "./snapshot-list";
+import { DatabaseBackup } from "lucide-react";
 
-interface BackupTabProps {
-	orgId: string;
-	databaseId: string;
-	databaseName: string;
-	organizationPlan: string;
-}
+import { Card, CardContent } from "@meetploy/storybook";
 
-export function BackupTab({
-	orgId,
-	databaseId,
-	databaseName,
-	organizationPlan,
-}: BackupTabProps) {
-	const isPro = organizationPlan === "pro";
-
+export function BackupTab() {
 	return (
-		<div className="space-y-6">
-			<BackupStatus orgId={orgId} organizationPlan={organizationPlan} />
-
-			{isPro && (
-				<div className="space-y-4">
-					<h3 className="text-lg font-semibold">Backup Snapshots</h3>
-					<SnapshotList
-						orgId={orgId}
-						databaseId={databaseId}
-						databaseName={databaseName}
-					/>
-				</div>
-			)}
-		</div>
+		<Card>
+			<CardContent className="flex flex-col items-center justify-center gap-2 py-12 text-center">
+				<DatabaseBackup className="h-8 w-8 text-muted-foreground" />
+				<h3 className="text-lg font-semibold">Backups are coming soon</h3>
+				<p className="max-w-md text-sm text-muted-foreground">
+					Automated backups and point-in-time restores for your databases are
+					not available yet.
+				</p>
+			</CardContent>
+		</Card>
 	);
 }

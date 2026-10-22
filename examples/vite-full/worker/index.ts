@@ -5,19 +5,6 @@ interface UserRow {
 	created_at: string;
 }
 
-async function ensureUsersTable(database: Database) {
-	await database.exec(
-		[
-			"CREATE TABLE IF NOT EXISTS users (",
-			"id INTEGER PRIMARY KEY AUTOINCREMENT,",
-			"name TEXT NOT NULL,",
-			"email TEXT UNIQUE NOT NULL,",
-			"created_at DATETIME DEFAULT CURRENT_TIMESTAMP",
-			")",
-		].join(" "),
-	);
-}
-
 function createTestIdentity() {
 	const seed = crypto.randomUUID().slice(0, 8);
 	return {
@@ -27,8 +14,21 @@ function createTestIdentity() {
 }
 
 export default {
-	async fetch(request: Request, env: PloyEnv): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
+
+		if (url.pathname === "/api/env") {
+			// Env vars must be reachable via env.vars.* and must NOT leak onto the
+			// bare env object — the same contract the standalone emulator and
+			// production enforce.
+			const bag = env as unknown as Record<string, unknown>;
+			return Response.json({
+				appName: env.vars.APP_NAME,
+				secretKey: env.vars.SECRET_KEY,
+				leakedAppName: bag.APP_NAME ?? null,
+				leakedSecretKey: bag.SECRET_KEY ?? null,
+			});
+		}
 
 		if (url.pathname === "/api/hello") {
 			return Response.json({
@@ -39,8 +39,6 @@ export default {
 		}
 
 		if (url.pathname === "/api/users/test" && request.method === "POST") {
-			await ensureUsersTable(env.DB);
-
 			const identity = createTestIdentity();
 			const insertResult = await env.DB.prepare(
 				"INSERT INTO users (name, email) VALUES (?, ?)",
@@ -62,8 +60,6 @@ export default {
 		}
 
 		if (url.pathname === "/api/users/latest") {
-			await ensureUsersTable(env.DB);
-
 			const user = await env.DB.prepare(
 				"SELECT id, name, email, created_at FROM users ORDER BY id DESC LIMIT 1",
 			).first<UserRow>();

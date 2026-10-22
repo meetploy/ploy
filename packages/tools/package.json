@@ -12,6 +12,14 @@
 		"./cli": {
 			"types": "./dist/cli.d.ts",
 			"import": "./dist/cli.js"
+		},
+		"./build": {
+			"types": "./dist/build.d.ts",
+			"import": "./dist/build.js"
+		},
+		"./sandbox-control": {
+			"types": "./dist/sandbox-control.d.ts",
+			"import": "./dist/sandbox-control.js"
 		}
 	},
 	"module": "./dist/index.js",
@@ -26,9 +34,12 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
+		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
+		"@meetploy/shared": "workspace:*",
 		"@octokit/rest": "22.0.0",
+		"tldts": "7.4.9",
 		"yaml": "2.8.1"
 	},
 	"devDependencies": {

@@ -8,15 +8,13 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { db } from "@meetploy/db";
-import {
-	createHonoRequestLogger,
-	createRequestLifecycleMiddleware,
-} from "@meetploy/instrumentation";
+import { createHonoRequestLogger } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { HealthChecker } from "@meetploy/shared";
 
 import { redisClient } from "./auth/config.js";
 import { authHandler } from "./auth/handler.js";
+import { requestPerformanceMiddleware } from "./middleware/performance.js";
 import { tracingMiddleware } from "./middleware/tracing.js";
 import { aiRoutes } from "./routes/ai.js";
 import { beacon } from "./routes/beacon.js";
@@ -24,7 +22,9 @@ import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
 import { invitationsPublic } from "./routes/invitations-public.js";
 import { inviteCodesPublic } from "./routes/invite-codes-public.js";
+import { localGit } from "./routes/local-git.js";
 import { oauth } from "./routes/oauth.js";
+import { storageWebhook } from "./routes/storage-webhook.js";
 import { whitelistPublic } from "./routes/whitelist-public.js";
 
 import type { ServerTypes } from "./vars.js";
@@ -46,22 +46,28 @@ export const app = new OpenAPIHono<ServerTypes>();
 
 const honoRequestLogger = createHonoRequestLogger({ service: "api" });
 
-const requestLifecycleMiddleware = createRequestLifecycleMiddleware({
-	serviceName: "ploy-api-lifecycle",
-});
-
 // Add tracing middleware first so instrumentation stays active for downstream handlers
 app.use("*", tracingMiddleware);
-app.use("*", requestLifecycleMiddleware);
+app.use("*", requestPerformanceMiddleware);
 app.use("*", honoRequestLogger);
 
 app.use(
 	"*",
 	cors({
-		origin: process.env.UI_URL ?? "http://localhost:3002",
+		// The admin dashboard (ee/apps/admin) runs on its own origin and calls the
+		// API straight from the browser, so it needs to be allowed alongside the UI.
+		// Exact ORIGIN_URLS entries cover extra UI hosts (e.g. ui.meetploy.com).
+		origin: [
+			process.env.UI_URL ?? "http://localhost:3002",
+			process.env.ADMIN_URL ?? "http://localhost:3006",
+			...(process.env.ORIGIN_URLS ?? "")
+				.split(",")
+				.map((origin) => origin.trim())
+				.filter((origin) => origin !== "" && !origin.includes("*")),
+		],
 		allowHeaders: ["Content-Type", "Authorization", "Cache-Control"],
 		allowMethods: ["POST", "GET", "OPTIONS", "PUT", "PATCH", "DELETE"],
-		exposeHeaders: ["Content-Length"],
+		exposeHeaders: ["Content-Length", "Server-Timing"],
 		maxAge: 600,
 		credentials: true,
 	}),
@@ -100,6 +106,11 @@ app.onError((error, c) => {
 		500,
 	);
 });
+
+// Automated probes must not consume dependency pools or restart the process
+// during a shared database outage. The root route remains the deep health check.
+app.get("/livez", (c) => c.json({ status: "ok" }));
+app.get("/readyz", (c) => c.json({ status: "ok" }));
 
 const root = createRoute({
 	method: "get",
@@ -176,6 +187,8 @@ app.openapi(root, async (c) => {
 });
 
 app.route("/github", githubWebhook);
+app.route("/storage", storageWebhook);
+app.route("/git", localGit);
 
 app.route("/", beacon);
 

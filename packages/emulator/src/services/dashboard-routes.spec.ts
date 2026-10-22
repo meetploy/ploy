@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { openDatabase, type SqliteDatabase } from "@/utils/sqlite-db.js";
 
@@ -147,5 +147,189 @@ describe("dashboard workflow detail route", () => {
 				durationMs: 15,
 			},
 		]);
+	});
+});
+
+const CACHE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS cache_entries (
+  cache_name TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  PRIMARY KEY (cache_name, key)
+);
+`;
+
+describe("dashboard cache entries route", () => {
+	let db: SqliteDatabase;
+	let app: Hono;
+
+	beforeEach(() => {
+		db = openDatabase(":memory:");
+		db.exec(CACHE_SCHEMA);
+
+		app = new Hono();
+		createDashboardRoutes(
+			app,
+			{
+				emulatorDb: db,
+				getDatabase: () => db,
+				close: () => {},
+			},
+			{
+				cache: {
+					CACHE: "default",
+				},
+			},
+		);
+	});
+
+	afterEach(() => {
+		db.close();
+	});
+
+	function insert(key: string, value: string, expiresAt: number): void {
+		db.prepare(
+			`INSERT INTO cache_entries (cache_name, key, value, expires_at) VALUES (?, ?, ?, ?)`,
+		).run("default", key, value, expiresAt);
+	}
+
+	test("lists live entries, maps expiry, and excludes expired keys", async () => {
+		const now = Math.floor(Date.now() / 1000);
+		insert("alpha", "a", 0); // never expires
+		insert("beta", "b", now + 3600); // future expiry
+		insert("gamma", "g", now - 10); // already expired
+
+		const response = await app.request("/api/cache/CACHE/entries");
+		expect(response.status).toBe(200);
+
+		const body = (await response.json()) as {
+			entries: Array<{ key: string; value: string; expiresAt: number | null }>;
+			hasMore: boolean;
+		};
+
+		expect(body.entries.map((e) => e.key)).toEqual(["alpha", "beta"]);
+		expect(body.entries[0]?.expiresAt).toBeNull();
+		expect(body.entries[1]?.expiresAt).toBe(now + 3600);
+		expect(body.hasMore).toBe(false);
+	});
+
+	test("filters by search and reports 404 for unknown bindings", async () => {
+		const now = Math.floor(Date.now() / 1000);
+		insert("user:1", "a", 0);
+		insert("user:2", "b", now + 60);
+		insert("session:1", "c", 0);
+
+		const filtered = await app.request("/api/cache/CACHE/entries?search=user");
+		const filteredBody = (await filtered.json()) as {
+			entries: Array<{ key: string }>;
+		};
+		expect(filteredBody.entries.map((e) => e.key)).toEqual([
+			"user:1",
+			"user:2",
+		]);
+
+		const missing = await app.request("/api/cache/UNKNOWN/entries");
+		expect(missing.status).toBe(404);
+	});
+
+	test("paginates with limit and hasMore", async () => {
+		for (let i = 0; i < 5; i++) {
+			insert(`k${i}`, `v${i}`, 0);
+		}
+
+		const page = await app.request("/api/cache/CACHE/entries?limit=2&offset=0");
+		const body = (await page.json()) as {
+			entries: Array<{ key: string }>;
+			hasMore: boolean;
+		};
+		expect(body.entries).toHaveLength(2);
+		expect(body.hasMore).toBe(true);
+	});
+});
+
+const CRON_SCHEMA = `
+CREATE TABLE IF NOT EXISTS cron_executions (
+  id TEXT PRIMARY KEY,
+  cron_name TEXT NOT NULL,
+  cron_expression TEXT NOT NULL,
+  status TEXT DEFAULT 'running',
+  error TEXT,
+  duration_ms INTEGER,
+  triggered_at INTEGER NOT NULL,
+  completed_at INTEGER,
+  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+);
+`;
+
+describe("dashboard cron trigger route", () => {
+	let db: SqliteDatabase;
+
+	function buildApp(options: {
+		cronWorkerUrl?: string;
+		workerUrl?: string;
+	}): Hono {
+		const app = new Hono();
+		createDashboardRoutes(
+			app,
+			{
+				emulatorDb: db,
+				getDatabase: () => db,
+				close: () => {},
+			},
+			{ cron: { EVERY_MINUTE: "* * * * *" } },
+			options,
+		);
+		return app;
+	}
+
+	beforeEach(() => {
+		db = openDatabase(":memory:");
+		db.exec(CRON_SCHEMA);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		db.close();
+	});
+
+	test("dispatches to the cron worker URL of a Next.js dev server", async () => {
+		const requests: { url: string; headers: Record<string, string> }[] = [];
+		vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+			requests.push({
+				url,
+				headers: init.headers as Record<string, string>,
+			});
+			return Promise.resolve(new Response("ok"));
+		});
+
+		const app = buildApp({
+			cronWorkerUrl: "http://localhost:3000/ploy-handler",
+		});
+		const response = await app.request("/api/cron/EVERY_MINUTE/trigger", {
+			method: "POST",
+		});
+
+		expect(response.status).toBe(200);
+		expect(requests).toHaveLength(1);
+		expect(requests[0].url).toBe("http://localhost:3000/ploy-handler");
+		expect(requests[0].headers["X-Ploy-Cron-Name"]).toBe("EVERY_MINUTE");
+
+		const execution = db
+			.prepare("SELECT status FROM cron_executions")
+			.get() as { status: string };
+		expect(execution.status).toBe("completed");
+	});
+
+	test("reports that no dispatch target is configured", async () => {
+		const app = buildApp({});
+		const response = await app.request("/api/cron/EVERY_MINUTE/trigger", {
+			method: "POST",
+		});
+
+		expect(response.status).toBe(500);
+		expect(await response.json()).toEqual({
+			error: "Worker URL not configured; cannot trigger cron",
+		});
 	});
 });

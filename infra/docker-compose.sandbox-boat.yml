@@ -1,0 +1,12 @@
+# Runs the sandbox service on the hosted Boat provider. Layer it on top of a
+# split compose file:
+#
+#   docker compose -f docker-compose.split.yml -f docker-compose.sandbox-boat.yml up -d
+#
+# Boat manages its own machines, so the service gets no access to the host
+# Docker daemon.
+services:
+  sandbox:
+    volumes: !reset []
+    environment:
+      - SANDBOX_PROVIDER=boat

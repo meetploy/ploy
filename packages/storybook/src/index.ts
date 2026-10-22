@@ -4,6 +4,9 @@ export { Badge, badgeVariants, Tag } from "./components/ui/badge";
 export { Time } from "./components/time";
 export type { TimeProps } from "./components/time";
 
+export { Duration, formatDurationShort } from "./components/duration";
+export type { DurationProps } from "./components/duration";
+
 export { Button, buttonVariants, TabButton } from "./components/ui/button";
 
 export { Input } from "./components/ui/input";
@@ -160,14 +163,27 @@ export {
 	NavigationMenuTrigger,
 	NavigationMenuLink,
 	NavigationMenuIndicator,
-	NavigationMenuViewport,
+	NavigationMenuPositioner,
 	navigationMenuTriggerStyle,
 } from "./components/ui/navigation-menu";
+
+// Popover
+export {
+	Popover,
+	PopoverTrigger,
+	PopoverContent,
+	PopoverHeader,
+	PopoverTitle,
+	PopoverDescription,
+} from "./components/ui/popover";
+
+// Spinner
+export { Spinner } from "./components/ui/spinner";
 
 // Avatar
 export { Avatar, AvatarImage, AvatarFallback } from "./components/ui/avatar";
 
-// Dropdown Menu (Radix-based)
+// Dropdown Menu
 export {
 	DropdownMenu,
 	DropdownMenuTrigger,
@@ -222,5 +238,7 @@ export type {
 	SummaryField,
 } from "./components/logs-viewer";
 
+export { prettyPrintEmbeddedJson } from "./components/json-aware-text";
+
 // Utils
-export { cn, formatLogTime, formatDuration } from "./lib/utils";
+export { cn, formatBytes, formatLogTime, formatDuration } from "./lib/utils";

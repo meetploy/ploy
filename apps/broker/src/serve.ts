@@ -1,22 +1,188 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
+import {
+	db,
+	OrganizationStatus,
+	ProjectStatus,
+	setQueryTags,
+} from "@meetploy/db";
+import { createDiagnosticMiddleware } from "@meetploy/instrumentation";
+import {
+	createRequestObservabilityMiddleware,
+	createTracingMiddleware,
+	initializeInstrumentation,
+	shutdownInstrumentation,
+} from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
-import { startTimerPolling } from "./timer-polling.js";
+import { startCronPolling } from "./cron-polling.js";
 import { startQueuePolling } from "./queue-polling.js";
-import { timerRoutes } from "./routes/timer.js";
 import { cacheRoutes } from "./routes/cache.js";
-import { stateRoutes } from "./routes/state.js";
 import { fsRoutes } from "./routes/fs.js";
 import { queueRoutes } from "./routes/queue.js";
+import { stateRoutes } from "./routes/state.js";
+import { timerRoutes } from "./routes/timer.js";
 import { workflowRoutes } from "./routes/workflow.js";
+import {
+	applyRuntimeResourceScope,
+	extractRuntimeAction,
+	resolveRuntimeDeploymentHost,
+} from "./runtime-scope.js";
+import { startTimerPolling } from "./timer-polling.js";
 import { startWorkflowPolling } from "./workflow-polling.js";
 
 const app = new Hono();
+app.use("*", createDiagnosticMiddleware("broker"));
+setQueryTags({ application: "broker", framework: "drizzle", db_driver: "pg" });
+const sdk = initializeInstrumentation({
+	serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-broker",
+	projectId: process.env.GOOGLE_CLOUD_PROJECT,
+});
+
+app.use(
+	"*",
+	createTracingMiddleware({
+		serviceName: "ploy-broker",
+		ignoredPaths: ["/"],
+	}),
+);
+app.use("*", createRequestObservabilityMiddleware());
+
+const runtimeActions: Record<string, Set<string>> = {
+	cache: new Set(["get", "set", "delete"]),
+	state: new Set([
+		"get",
+		"get-with-metadata",
+		"set",
+		"delete",
+		"update",
+		"list",
+	]),
+	fs: new Set(["put", "get", "delete", "list"]),
+	queue: new Set(["send", "batch-send"]),
+	workflow: new Set([
+		"trigger",
+		"status",
+		"cancel",
+		"step/start",
+		"step/retry",
+		"step/complete",
+		"step/fail",
+		"complete",
+		"fail",
+	]),
+	timer: new Set(["set", "get", "delete"]),
+};
+
+const runtimeResourceFields: Record<string, { id: string; name: string }> = {
+	cache: { id: "cacheId", name: "cacheName" },
+	state: { id: "stateId", name: "stateName" },
+	fs: { id: "fsId", name: "fsName" },
+	queue: { id: "queueId", name: "queueName" },
+	workflow: { id: "workflowId", name: "workflowName" },
+	timer: { id: "timerId", name: "timerName" },
+};
 
 // Health check
 app.get("/", (c) => c.text("Broker Service OK"));
+
+app.all(
+	"/runtime/:organizationId/:projectId/:deploymentId/:resourceType/:resourceId/:resourceName/*",
+	async (c) => {
+		const resourceType = c.req.param("resourceType");
+		const action = extractRuntimeAction(new URL(c.req.url).pathname);
+		const fields = runtimeResourceFields[resourceType];
+		if (!fields || !action || !runtimeActions[resourceType]?.has(action)) {
+			return c.json(
+				{ success: false, error: "Unsupported runtime operation" },
+				404,
+			);
+		}
+
+		let payload: Record<string, unknown> = {};
+		if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+			payload = await c.req.json<Record<string, unknown>>();
+		}
+
+		const projectId = c.req.param("projectId");
+		if (resourceType === "workflow" && action !== "trigger") {
+			const executionId = payload.executionId;
+			if (typeof executionId !== "string") {
+				return c.json(
+					{ success: false, error: "Missing workflow execution ID" },
+					400,
+				);
+			}
+			const execution = await db.query.workflowExecution.findFirst({
+				where: {
+					id: executionId,
+					workflowId: c.req.param("resourceId"),
+				},
+				columns: { id: true },
+			});
+			if (!execution) {
+				return c.json(
+					{ success: false, error: "Workflow execution not found" },
+					404,
+				);
+			}
+		}
+
+		// A soft-deleted project or organization keeps its rows until cleanup;
+		// its workers must lose access to their resources immediately.
+		const project = await db.query.project.findFirst({
+			where: {
+				id: projectId,
+				organizationId: c.req.param("organizationId"),
+				status: ProjectStatus.ACTIVE,
+				organization: { status: OrganizationStatus.ACTIVE },
+			},
+			columns: { deploymentUrl: true },
+		});
+		if (!project) {
+			return c.json({ success: false, error: "Project not found" }, 404);
+		}
+		const deployment = await db.query.deployment.findFirst({
+			where: { id: c.req.param("deploymentId"), projectId },
+			columns: { id: true },
+		});
+		if (!deployment) {
+			return c.json({ success: false, error: "Deployment not found" }, 404);
+		}
+
+		const trustedPayload = applyRuntimeResourceScope(payload, {
+			organizationId: c.req.param("organizationId"),
+			projectId,
+			deploymentId: c.req.param("deploymentId"),
+			deploymentHost: resolveRuntimeDeploymentHost(
+				c.req.header("X-Ploy-Runtime-Host"),
+				project.deploymentUrl,
+			),
+			resourceId: c.req.param("resourceId"),
+			resourceName: c.req.param("resourceName"),
+			resourceIdField: fields.id,
+			resourceNameField: fields.name,
+		});
+
+		const url = new URL(c.req.url);
+		url.pathname = `/${resourceType}/${action}`;
+		const headers = new Headers(c.req.raw.headers);
+		headers.set("Content-Type", "application/json");
+		headers.delete("Content-Length");
+
+		return await app.fetch(
+			new Request(url, {
+				method: c.req.method,
+				headers,
+				body:
+					c.req.method === "GET" || c.req.method === "HEAD"
+						? undefined
+						: JSON.stringify(trustedPayload),
+			}),
+		);
+	},
+);
 
 // Mount routes
 app.route("/cache", cacheRoutes);
@@ -29,12 +195,15 @@ app.route("/timer", timerRoutes);
 // Start background polling and capture cleanup functions
 const cleanupWorkflowPolling = startWorkflowPolling();
 const cleanupQueuePolling = startQueuePolling();
-startTimerPolling();
+const cleanupCronPolling = startCronPolling();
+const cleanupTimerPolling = startTimerPolling();
 
 const port = Number(process.env.PORT) || 4005;
-logger.info("Broker service starting", { port });
+const hostname = process.env.HOST ?? "127.0.0.1";
+logger.info("Broker service starting", { hostname, port });
 
 const server = serve({
+	hostname,
 	port,
 	fetch: app.fetch,
 });
@@ -50,7 +219,10 @@ async function gracefulShutdown(signal: string) {
 	await Promise.all([
 		cleanupWorkflowPolling(),
 		cleanupQueuePolling(),
+		cleanupCronPolling(),
+		cleanupTimerPolling(),
 	]);
+	await shutdownInstrumentation(sdk);
 
 	logger.info("Graceful shutdown complete");
 	process.exit(0);

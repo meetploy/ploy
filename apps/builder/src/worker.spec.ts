@@ -16,11 +16,11 @@ describe("worker", () => {
 	});
 
 	describe("acquireLock", () => {
-		test("should return true when acquiring a new lock", async () => {
+		test("should return an owner token when acquiring a new lock", async () => {
 			const lockKey = "test-lock-1";
 			const result = await acquireLock(lockKey);
 
-			expect(result).toBe(true);
+			expect(result).toEqual(expect.any(String));
 
 			// Verify the lock was created in the database
 			const locks = await db.query.lock.findMany({
@@ -32,16 +32,16 @@ describe("worker", () => {
 			expect(locks[0].key).toBe(lockKey);
 		});
 
-		test("should return false when acquiring a duplicate lock", async () => {
+		test("should return null when acquiring a duplicate lock", async () => {
 			const lockKey = "test-lock-2";
 
 			// First acquisition should succeed
 			const firstResult = await acquireLock(lockKey);
-			expect(firstResult).toBe(true);
+			expect(firstResult).toEqual(expect.any(String));
 
 			// Second acquisition should fail due to duplicate key
 			const secondResult = await acquireLock(lockKey);
-			expect(secondResult).toBe(false);
+			expect(secondResult).toBeNull();
 
 			// Verify only one lock exists in the database
 			const locks = await db.query.lock.findMany({
@@ -56,7 +56,7 @@ describe("worker", () => {
 			const lockKey = "test-lock-3";
 
 			// Create an expired lock by directly inserting into database
-			// Set updatedAt to 15 minutes ago (longer than build timeout of 10 minutes in production, 2 in dev)
+			// Set updatedAt to 15 minutes ago (longer than the build timeout of 2 minutes outside production)
 			const expiredTime = new Date(Date.now() - 15 * 60 * 1000);
 			await db.insert(tables.lock).values({
 				key: lockKey,
@@ -74,7 +74,7 @@ describe("worker", () => {
 
 			// Acquiring the lock should succeed (cleanup expired and create new)
 			const result = await acquireLock(lockKey);
-			expect(result).toBe(true);
+			expect(result).toEqual(expect.any(String));
 
 			// Verify the lock was cleaned up and re-created
 			const newLocks = await db.query.lock.findMany({
@@ -96,8 +96,8 @@ describe("worker", () => {
 			const result1 = await acquireLock(lockKey1);
 			const result2 = await acquireLock(lockKey2);
 
-			expect(result1).toBe(true);
-			expect(result2).toBe(true);
+			expect(result1).toEqual(expect.any(String));
+			expect(result2).toEqual(expect.any(String));
 
 			// Verify both locks exist
 			const locks = await db.query.lock.findMany();

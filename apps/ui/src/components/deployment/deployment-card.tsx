@@ -1,6 +1,7 @@
 "use client";
 
 import {
+	Ban,
 	Check,
 	Clock,
 	Eye,
@@ -15,9 +16,22 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
+import { GitHubReconnectActions } from "@/components/github/github-reconnect";
 import { useAppConfig } from "@/lib/config";
+import { isDeploymentInProgress } from "@/lib/status-utils";
 
-import { Button, GlassContainer, Tag, Time } from "@meetploy/storybook";
+import {
+	getPullRequestUrl,
+	isGitHubAuthError,
+	isPloyRepository,
+} from "@meetploy/shared";
+import {
+	Button,
+	Duration,
+	GlassContainer,
+	Tag,
+	Time,
+} from "@meetploy/storybook";
 
 type StatusType =
 	| "pending"
@@ -26,7 +40,8 @@ type StatusType =
 	| "uploading"
 	| "success"
 	| "failure"
-	| "timeout";
+	| "timeout"
+	| "canceled";
 
 const statusConfig: Record<
 	StatusType,
@@ -79,6 +94,11 @@ const statusConfig: Record<
 		label: "Timeout",
 		variant: "orange",
 	},
+	canceled: {
+		icon: <Ban />,
+		label: "Canceled",
+		variant: "default",
+	},
 };
 
 interface Deployment {
@@ -92,6 +112,7 @@ interface Deployment {
 	errorMessage?: string | null;
 	prNumber?: number | null;
 	createdAt: string;
+	completedAt?: string | null;
 	project?: {
 		name?: string;
 		deploymentUrl?: string | null;
@@ -107,12 +128,15 @@ interface DeploymentCardProps {
 	deploymentUrl?: string | null;
 	isRetrying?: boolean;
 	isRollingBack?: boolean;
+	isCancelling?: boolean;
 	isCurrent?: boolean;
 	canRetry?: boolean;
 	canRollback?: boolean;
+	canCancel?: boolean;
 	showProjectName?: boolean;
 	onRetry?: (deploymentId: string, e: React.MouseEvent) => void;
 	onRollback?: (deploymentId: string) => void;
+	onCancel?: (deploymentId: string) => void;
 }
 
 export function DeploymentCard({
@@ -121,19 +145,27 @@ export function DeploymentCard({
 	deploymentUrl,
 	isRetrying = false,
 	isRollingBack = false,
+	isCancelling = false,
 	isCurrent = false,
 	canRetry = false,
 	canRollback = false,
+	canCancel = false,
 	showProjectName = false,
 	onRetry,
 	onRollback,
+	onCancel,
 }: DeploymentCardProps) {
 	const config = useAppConfig();
+	const pullRequestUrl = deployment.prNumber
+		? getPullRequestUrl(deployment.repository, deployment.prNumber)
+		: null;
 	const protocol =
 		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
 
 	const effectiveDeploymentUrl =
 		deploymentUrl ?? deployment.project?.deploymentUrl;
+
+	const isInProgress = isDeploymentInProgress(deployment.status);
 
 	return (
 		<GlassContainer
@@ -150,6 +182,7 @@ export function DeploymentCard({
 							<div className="flex items-center gap-2 flex-shrink-0">
 								<FolderGit2 className="h-4 w-4 text-muted-foreground" />
 								<Link
+									prefetch={true}
 									href={`/dashboard/${orgId}/${deployment.projectId}`}
 									className="font-medium hover:underline"
 								>
@@ -216,9 +249,9 @@ export function DeploymentCard({
 							</span>
 						</div>
 
-						{deployment.prNumber && deployment.repository && (
+						{deployment.prNumber && pullRequestUrl && (
 							<a
-								href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
+								href={pullRequestUrl}
 								target="_blank"
 								rel="noopener noreferrer"
 								className="inline-flex"
@@ -252,25 +285,44 @@ export function DeploymentCard({
 							<pre className="whitespace-pre-wrap overflow-auto max-h-32">
 								{deployment.errorMessage}
 							</pre>
+							{isGitHubAuthError(deployment.errorMessage) &&
+								!isPloyRepository(deployment.repository) && (
+									<GitHubReconnectActions className="mt-3 font-sans" />
+								)}
 						</div>
 					)}
 				</div>
 
 				{/* Right Content: Actions & Time */}
 				<div className="flex flex-row md:flex-col items-center md:items-end justify-between md:justify-start gap-4 md:gap-2 shrink-0">
-					<Time
-						timestamp={deployment.createdAt}
-						className="text-xs text-muted-foreground whitespace-nowrap order-2 md:order-1"
-					/>
+					<div className="flex items-center gap-2 text-xs text-muted-foreground whitespace-nowrap order-2 md:order-1">
+						<Time timestamp={deployment.createdAt} />
+						{(deployment.completedAt || isInProgress) && (
+							<span className="flex items-center gap-1">
+								<Clock className="h-3 w-3" />
+								<Duration
+									start={deployment.createdAt}
+									end={deployment.completedAt}
+									live={isInProgress}
+								/>
+							</span>
+						)}
+					</div>
 
 					<div className="flex items-center gap-2 order-1 md:order-2">
-						<Button variant="outline" size="sm" className="h-8 text-xs" asChild>
-							<Link
-								href={`/dashboard/${orgId}/${deployment.projectId}/deployments/${deployment.id}`}
-							>
-								<Eye className="h-3 w-3 mr-1.5" />
-								View Details
-							</Link>
+						<Button
+							variant="outline"
+							size="sm"
+							className="h-8 text-xs"
+							render={
+								<Link
+									prefetch={true}
+									href={`/dashboard/${orgId}/${deployment.projectId}/deployments/${deployment.id}`}
+								/>
+							}
+						>
+							<Eye className="h-3 w-3 mr-1.5" />
+							View Details
 						</Button>
 						{canRollback && !isCurrent && onRollback && (
 							<Button
@@ -288,6 +340,26 @@ export function DeploymentCard({
 									className={`h-3 w-3 mr-1.5 ${isRollingBack ? "animate-spin" : ""}`}
 								/>
 								Rollback
+							</Button>
+						)}
+						{canCancel && onCancel && (
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={isCancelling}
+								onClick={(e) => {
+									e.preventDefault();
+									e.stopPropagation();
+									onCancel(deployment.id);
+								}}
+								className="h-8 text-xs"
+							>
+								{isCancelling ? (
+									<Loader2 className="h-3 w-3 mr-1.5 animate-spin" />
+								) : (
+									<Ban className="h-3 w-3 mr-1.5" />
+								)}
+								Cancel
 							</Button>
 						)}
 						{canRetry && onRetry && (

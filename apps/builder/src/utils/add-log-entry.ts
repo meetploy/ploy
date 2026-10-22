@@ -1,26 +1,13 @@
-import { publishLogEntry } from "@meetploy/cache";
-import { shortid } from "@meetploy/db";
-import { logger } from "@meetploy/logger";
+import type { BuildLogLevel } from "@meetploy/shared/build-enums";
 
-import type { BuildLogLevel } from "@meetploy/db";
-
-export function addLogEntry(
+type LogSink = (
 	deploymentId: string,
 	level: BuildLogLevel,
 	message: string,
 	command?: string,
-): void {
-	void publishLogEntry({
-		id: shortid(),
-		deploymentId,
-		level,
-		message: { message },
-		command,
-		createdAt: new Date().toISOString(),
-	}).catch((error: unknown) => {
-		logger.error(
-			"Failed to publish log entry to queue",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-	});
+) => void;
+let sink: LogSink = () => undefined;
+export function setBuildLogSink(value: LogSink): void {
+	sink = value;
 }
+export const addLogEntry: LogSink = (...args) => sink(...args);

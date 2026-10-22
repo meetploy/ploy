@@ -64,7 +64,9 @@ export function useDashboardState({
 		},
 		{
 			enabled: !!selectedOrganization?.id,
-			initialData: initialProjectsData as { projects: Project[] } | undefined,
+			initialData: initialProjectsData as
+				| { projects: Project[]; total: number; limit: number; offset: number }
+				| undefined,
 			staleTime: 5 * 60 * 1000, // 5 minutes
 			refetchOnWindowFocus: false,
 		},

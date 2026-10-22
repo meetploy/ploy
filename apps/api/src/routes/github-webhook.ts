@@ -2,7 +2,13 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { Webhooks } from "@octokit/webhooks";
 
+import { createDeploySkipChecker } from "@/services/deploy-skip.js";
 import { createPendingDeployment } from "@/services/deployment.js";
+import {
+	reconcileGitHubInstallation,
+	upsertGitHubInstallation,
+} from "@/services/github-installation.js";
+import { reconcilePendingProjects } from "@/services/pending-projects.js";
 
 import {
 	and,
@@ -21,6 +27,7 @@ import {
 	getUiUrl,
 	sanitizeBranchForUrl,
 } from "@meetploy/shared";
+import { createGitHubFileReader } from "@meetploy/source";
 import { createOrUpdateConsolidatedPrComment } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
@@ -32,10 +39,6 @@ import type {
 	PushEvent,
 	RepositoryEvent,
 } from "@octokit/webhooks-types";
-
-const webhooks = new Webhooks({
-	secret: process.env.GITHUB_WEBHOOK_SECRET || "your-webhook-secret",
-});
 
 export const githubWebhook = new OpenAPIHono<ServerTypes>();
 
@@ -83,58 +86,6 @@ async function findUserByGitHubAccount(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		return null;
-	}
-}
-
-async function upsertGitHubInstallation(
-	installationData: any,
-	userId: string,
-): Promise<string> {
-	try {
-		const existing = await db.query.githubInstallation.findFirst({
-			where: {
-				githubInstallationId: {
-					eq: installationData.id || installationData.installation.id,
-				},
-				deleted: false,
-			},
-		});
-
-		const installation = installationData.installation || installationData;
-		const installationRecord = {
-			githubInstallationId: installation.id,
-			userId,
-			githubAccountId: installation.account.id.toString(),
-			githubAccountLogin: installation.account.login,
-			appId: installation.app_id,
-			appSlug: installation.app_slug,
-			targetType: installation.target_type,
-			permissions: installation.permissions || {},
-			events: installation.events || [],
-			suspendedAt: installation.suspended_at
-				? new Date(installation.suspended_at)
-				: null,
-		};
-
-		if (existing) {
-			await db
-				.update(tables.githubInstallation)
-				.set(installationRecord)
-				.where(eq(tables.githubInstallation.id, existing.id));
-			return existing.id;
-		} else {
-			const [newInstallation] = await db
-				.insert(tables.githubInstallation)
-				.values(installationRecord)
-				.returning();
-			return newInstallation.id;
-		}
-	} catch (error) {
-		logger.error(
-			"Failed to upsert GitHub installation",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-		throw error;
 	}
 }
 
@@ -313,17 +264,26 @@ githubWebhook.post("/webhook", async (c) => {
 		return c.json({ error: "Missing required headers" }, 400);
 	}
 
+	const webhookSecret = process.env.GITHUB_WEBHOOK_SECRET?.trim();
+	if (!webhookSecret) {
+		logger.error("GitHub webhook secret is not configured");
+		return c.json({ error: "Webhook is not configured" }, 503);
+	}
+
+	let signatureVerified = false;
+
 	try {
 		const body = await c.req.text();
-		const payload = JSON.parse(body);
-		logger.debug("Webhook payload received", { deliveryId, eventType });
-
-		// Verify webhook signature
-		const isValid = webhooks.verify(body, signature);
+		const webhooks = new Webhooks({ secret: webhookSecret });
+		const isValid = await webhooks.verify(body, signature);
 		if (!isValid) {
 			logger.warn("Invalid webhook signature", { deliveryId, eventType });
 			return c.json({ error: "Invalid signature" }, 400);
 		}
+
+		signatureVerified = true;
+		const payload = JSON.parse(body);
+		logger.debug("Webhook payload received", { deliveryId, eventType });
 
 		// Check if we already processed this webhook (deduplication)
 		const existingWebhook = await db.query.githubWebhook.findFirst({
@@ -345,7 +305,19 @@ githubWebhook.post("/webhook", async (c) => {
 
 		// Extract repository information and find associated user
 		if (payload.repository) {
-			userId = await findUserByRepository(payload.repository.id);
+			const installation = payload.installation?.id
+				? await db.query.githubInstallation.findFirst({
+						where: {
+							githubInstallationId: { eq: payload.installation.id },
+							deleted: false,
+						},
+					})
+				: null;
+
+			userId =
+				installation?.userId ??
+				(await findUserByRepository(payload.repository.id)) ??
+				(await findUserByGitHubAccount(payload.repository.owner.id));
 
 			if (!userId) {
 				logger.warn("Repository not found or not associated with user", {
@@ -357,7 +329,20 @@ githubWebhook.post("/webhook", async (c) => {
 			}
 
 			// Upsert repository data
-			repositoryId = await upsertRepository(payload.repository, userId);
+			repositoryId = await upsertRepository(
+				payload.repository,
+				userId,
+				installation?.id,
+			);
+
+			if (payload.installation?.id && !installation) {
+				const repository = await db.query.repository.findFirst({
+					where: { id: { eq: repositoryId } },
+				});
+				if (repository) {
+					await reconcileGitHubInstallation(repository);
+				}
+			}
 		}
 
 		// For installation events, handle installation setup
@@ -381,8 +366,8 @@ githubWebhook.post("/webhook", async (c) => {
 			}
 
 			// Upsert installation record
-			const installationId = await upsertGitHubInstallation(
-				installationPayload,
+			const installation = await upsertGitHubInstallation(
+				installationPayload.installation,
 				userId,
 			);
 
@@ -392,7 +377,7 @@ githubWebhook.post("/webhook", async (c) => {
 				installationPayload.repositories.length > 0
 			) {
 				for (const repo of installationPayload.repositories) {
-					const repoId = await upsertRepository(repo, userId, installationId);
+					const repoId = await upsertRepository(repo, userId, installation.id);
 					if (!repositoryId) {
 						repositoryId = repoId;
 					}
@@ -423,8 +408,8 @@ githubWebhook.post("/webhook", async (c) => {
 			}
 
 			// Upsert installation record
-			const installationId = await upsertGitHubInstallation(
-				instPayload,
+			const installation = await upsertGitHubInstallation(
+				instPayload.installation,
 				userId,
 			);
 
@@ -434,7 +419,7 @@ githubWebhook.post("/webhook", async (c) => {
 				instPayload.repositories_added.length > 0
 			) {
 				for (const repo of instPayload.repositories_added) {
-					const repoId = await upsertRepository(repo, userId, installationId);
+					const repoId = await upsertRepository(repo, userId, installation.id);
 					if (!repositoryId) {
 						repositoryId = repoId; // Use the first repository for webhook storage
 					}
@@ -681,6 +666,14 @@ githubWebhook.post("/webhook", async (c) => {
 						commitSha,
 					);
 
+					const getSkipReason = createDeploySkipChecker({
+						branch,
+						commitSha,
+						commitMessage,
+						defaultBranch: repository.defaultBranch,
+						reader: createGitHubFileReader(appOctokit, owner, repo),
+					});
+
 					// Create deployments for each project
 					let statusCheckCreated = false;
 					const projectDeployments: ProjectDeploymentInfo[] = [];
@@ -690,6 +683,18 @@ githubWebhook.post("/webhook", async (c) => {
 							logger.warn("Project missing deployment URL, skipping", {
 								projectId: project.id,
 								projectName: project.name,
+							});
+							continue;
+						}
+
+						const skipReason = await getSkipReason(project);
+						if (skipReason) {
+							logger.info("Skipping deployment for push", {
+								repositoryId,
+								projectId: project.id,
+								commitSha,
+								branch,
+								reason: skipReason,
 							});
 							continue;
 						}
@@ -801,6 +806,16 @@ githubWebhook.post("/webhook", async (c) => {
 							branch,
 							commitSha,
 							projectDeployments,
+						);
+					}
+
+					// Diff detected ploy.yaml files against existing projects so the
+					// dashboard can surface new ones as "pending" without auto-deploying.
+					if (branch === repository.defaultBranch) {
+						await reconcilePendingProjects(
+							repository,
+							createGitHubFileReader(appOctokit, owner, repo),
+							commitSha,
 						);
 					}
 				}
@@ -1062,7 +1077,7 @@ githubWebhook.post("/webhook", async (c) => {
 		);
 
 		// Try to store the failed webhook event
-		if (deliveryId && signature) {
+		if (signatureVerified && deliveryId && signature) {
 			try {
 				const body = await c.req.text();
 				const payload = JSON.parse(body);

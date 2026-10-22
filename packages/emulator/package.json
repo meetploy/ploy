@@ -4,7 +4,7 @@
 	"private": false,
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/polarlightsllc/ploy.git",
+		"url": "git+https://github.com/meetploy/ploy.git",
 		"directory": "packages/emulator"
 	},
 	"license": "SEE LICENSE IN ../../LICENSE",
@@ -29,6 +29,8 @@
 	},
 	"dependencies": {
 		"@hono/node-server": "^1.13.0",
+		"@meetploy/nextjs": "workspace:*",
+		"@meetploy/sandbox-core": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/tools": "workspace:*",
 		"@meetploy/types": "workspace:*",

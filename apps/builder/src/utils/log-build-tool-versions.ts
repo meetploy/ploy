@@ -1,12 +1,21 @@
 import { exec } from "child_process";
 import { promisify } from "util";
 
-import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 import { addLogEntry } from "./add-log-entry.js";
+import { getChildEnvironment } from "./exec-stream.js";
 
-const execAsync = promisify(exec);
+import type { ExecOptions } from "node:child_process";
+
+const rawExec = promisify(exec);
+const execAsync = (command: string, options: ExecOptions = {}) =>
+	rawExec(command, {
+		...options,
+		env: getChildEnvironment(options.env),
+		encoding: "utf8",
+	});
 
 interface ToolVersion {
 	name: string;
@@ -15,10 +24,11 @@ interface ToolVersion {
 
 async function getToolVersion(
 	command: string,
+	cwd?: string,
 	versionFlag = "--version",
 ): Promise<string | null> {
 	try {
-		const { stdout } = await execAsync(`${command} ${versionFlag}`);
+		const { stdout } = await execAsync(`${command} ${versionFlag}`, { cwd });
 		// Extract the first line and clean up the version string
 		const firstLine = stdout.trim().split("\n")[0];
 		// Remove common prefixes like "v" or tool names
@@ -29,33 +39,33 @@ async function getToolVersion(
 	}
 }
 
-async function getNodeVersion(): Promise<string | null> {
-	const version = await getToolVersion("node");
+async function getNodeVersion(cwd?: string): Promise<string | null> {
+	const version = await getToolVersion("node", cwd);
 	// node --version returns "v20.10.0", strip the "v"
 	return version?.replace(/^v/, "") ?? null;
 }
 
-async function getNpmVersion(): Promise<string | null> {
-	return await getToolVersion("npm");
+async function getNpmVersion(cwd?: string): Promise<string | null> {
+	return await getToolVersion("npm", cwd);
 }
 
-async function getPnpmVersion(): Promise<string | null> {
-	return await getToolVersion("pnpm");
+async function getPnpmVersion(cwd?: string): Promise<string | null> {
+	return await getToolVersion("pnpm", cwd);
 }
 
-async function getYarnVersion(): Promise<string | null> {
-	return await getToolVersion("yarn");
+async function getYarnVersion(cwd?: string): Promise<string | null> {
+	return await getToolVersion("yarn", cwd);
 }
 
-async function getPythonVersion(): Promise<string | null> {
+async function getPythonVersion(cwd?: string): Promise<string | null> {
 	// Try python3 first, then python
-	const python3Version = await getToolVersion("python3");
+	const python3Version = await getToolVersion("python3", cwd);
 	if (python3Version) {
 		// Python outputs "Python 3.x.x", extract just the version
 		return python3Version.replace(/^Python\s*/i, "");
 	}
 
-	const pythonVersion = await getToolVersion("python");
+	const pythonVersion = await getToolVersion("python", cwd);
 	if (pythonVersion) {
 		return pythonVersion.replace(/^Python\s*/i, "");
 	}
@@ -68,16 +78,20 @@ async function getPythonVersion(): Promise<string | null> {
  * This helps with debugging build issues by showing which tool versions are available.
  *
  * @param deploymentId - Optional deployment ID to log to deployment logs
+ * @param cwd - Directory to resolve versions in, so asdf-shimmed tools report
+ *   the versions pinned by the project's .tool-versions (the ones the build
+ *   actually uses) rather than the builder's global defaults.
  */
 export async function logBuildToolVersions(
 	deploymentId?: string,
+	cwd?: string,
 ): Promise<void> {
 	const toolVersions: ToolVersion[] = await Promise.all([
-		getNodeVersion().then((version) => ({ name: "node", version })),
-		getNpmVersion().then((version) => ({ name: "npm", version })),
-		getPnpmVersion().then((version) => ({ name: "pnpm", version })),
-		getYarnVersion().then((version) => ({ name: "yarn", version })),
-		getPythonVersion().then((version) => ({ name: "python", version })),
+		getNodeVersion(cwd).then((version) => ({ name: "node", version })),
+		getNpmVersion(cwd).then((version) => ({ name: "npm", version })),
+		getPnpmVersion(cwd).then((version) => ({ name: "pnpm", version })),
+		getYarnVersion(cwd).then((version) => ({ name: "yarn", version })),
+		getPythonVersion(cwd).then((version) => ({ name: "python", version })),
 	]);
 
 	// Format versions for logging

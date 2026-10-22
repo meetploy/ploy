@@ -126,6 +126,7 @@ export default function ForgotPassword() {
 				)}
 
 				<Link
+					prefetch={true}
 					href="/login"
 					className="flex items-center justify-center text-sm text-muted-foreground hover:text-primary"
 				>

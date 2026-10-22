@@ -1,20 +1,39 @@
+import type { WorkerJobKind } from "./plan.js";
+import type {
+	DiagnosticEvent,
+	RequestAttribution,
+} from "./request-diagnostics.js";
 /**
  * HTTP request log data for unified log format
  */
 export interface HttpLogData {
-	method: string;
-	path: string;
+	requestId?: string | null;
+	attribution?: RequestAttribution | null;
+	diagnosticTimeline?: Pick<
+		DiagnosticEvent,
+		"eventId" | "timestamp" | "service" | "code"
+	>[];
+	method: string | null;
+	path: string | null;
 	statusCode: number | null;
 	wallTime: number | null;
 	cpuTime?: number | null;
 	headers?: Record<string, string>;
-	clientIp?: string;
-	url?: string;
-	outcome?: string;
-	responseContentType?: string;
-	origin?: string;
-	requestSize?: number;
-	responseSize?: number;
+	clientIp?: string | null;
+	url?: string | null;
+	outcome?: string | null;
+	responseContentType?: string | null;
+	origin?: string | null;
+	requestSize?: number | null;
+	responseSize?: number | null;
+	/** Deployment that invoked the request through a service binding. */
+	caller?: {
+		deploymentId: string;
+		projectId: string | null;
+		projectName: string | null;
+	} | null;
+	/** Background job that invoked the request. */
+	trigger?: WorkerJobKind | null;
 }
 
 /**
@@ -40,8 +59,11 @@ export interface UnifiedLogMessage {
  * - No arguments: {}
  * - Single string argument: { message: "string" }
  * - Single non-string argument: { payload: value }
- * - Multiple arguments with string first: { message: "string", payload: rest }
- * - Multiple arguments with non-string first: { payload: [all...] }
+ * - Multiple arguments: flattened into a single space-separated `message`
+ *   string. Strings are kept verbatim, Errors render as their stack (or
+ *   name+message), and other values are JSON-stringified with a fallback to
+ *   `String(arg)` when serialization yields nothing useful. Note: this does
+ *   not implement console-style placeholder substitution (e.g. `%s`, `%d`).
  *
  * The result is always a {} object, never a raw array or primitive.
  *
@@ -53,24 +75,44 @@ export function formatToUnifiedLog(args: unknown[]): UnifiedLogMessage {
 		return {};
 	}
 
-	const firstArg = args[0];
-
 	if (args.length === 1) {
+		const firstArg = args[0];
 		if (typeof firstArg === "string") {
 			return { message: firstArg };
 		}
 		return { payload: firstArg };
 	}
 
-	// Multiple arguments
-	if (typeof firstArg === "string") {
-		return {
-			message: firstArg,
-			payload: args.length === 2 ? args[1] : args.slice(1),
-		};
-	}
+	return { message: args.map(formatLogArg).join(" ") };
+}
 
-	return { payload: args };
+function formatLogArg(arg: unknown): string {
+	if (typeof arg === "string") {
+		return arg;
+	}
+	if (arg === undefined) {
+		return "undefined";
+	}
+	if (arg === null) {
+		return "null";
+	}
+	if (arg instanceof Error) {
+		return arg.stack ?? `${arg.name}: ${arg.message}`;
+	}
+	try {
+		const serialized = JSON.stringify(arg);
+		// JSON.stringify returns undefined for unsupported values (functions,
+		// symbols) and "{}" for objects with no enumerable own properties
+		// (e.g. Map, Set, class instances). Fall back to String(arg) so the
+		// log carries something useful instead of a bare "{}".
+		if (serialized === undefined || serialized === "{}") {
+			const stringified = String(arg);
+			return stringified === "[object Object]" ? "{}" : stringified;
+		}
+		return serialized;
+	} catch {
+		return String(arg);
+	}
 }
 
 /**
@@ -104,6 +146,91 @@ export function normalizeLogMessage(message: unknown): UnifiedLogMessage {
 	}
 	// Bare primitives (number, boolean, etc.)
 	return { message: String(message) };
+}
+
+/**
+ * Maximum stored length, in characters, of a log `message` string or a
+ * serialized `payload`. A single console.log of a very large value can
+ * otherwise balloon queue and storage usage (entries over 100KB have been
+ * observed in production).
+ */
+export const MAX_LOG_FIELD_CHARS = 16384;
+
+export const LOG_TRUNCATION_SUFFIX = "… [truncated]";
+
+/**
+ * Parse a log line cap from an env var value. Missing, non-numeric, or
+ * negative values fall back to MAX_LOG_FIELD_CHARS; 0 means unlimited.
+ */
+export function resolveMaxLogLineChars(raw: string | undefined): number {
+	const parsed = raw?.trim() ? Number(raw) : Number.NaN;
+	if (!Number.isFinite(parsed) || parsed < 0) {
+		return MAX_LOG_FIELD_CHARS;
+	}
+	return Math.floor(parsed);
+}
+
+/**
+ * Cut a string to at most maxChars UTF-16 code units plus the truncation
+ * suffix, backing off one unit rather than splitting a surrogate pair (a lone
+ * surrogate is rejected by Postgres jsonb).
+ */
+export function truncateLogString(value: string, maxChars: number): string {
+	if (value.length <= maxChars) {
+		return value;
+	}
+	const lastCode = value.charCodeAt(maxChars - 1);
+	const end =
+		lastCode >= 0xd800 && lastCode <= 0xdbff ? maxChars - 1 : maxChars;
+	return value.slice(0, end) + LOG_TRUNCATION_SUFFIX;
+}
+
+/**
+ * Cap the size of a UnifiedLogMessage before it is queued or stored.
+ * Oversized `message` strings are cut at maxFieldChars; oversized payloads
+ * are replaced by their truncated JSON serialization. A maxFieldChars of 0
+ * disables truncation.
+ */
+export function truncateUnifiedLogMessage(
+	message: UnifiedLogMessage,
+	maxFieldChars = MAX_LOG_FIELD_CHARS,
+): UnifiedLogMessage {
+	if (maxFieldChars === 0) {
+		return message;
+	}
+
+	let result = message;
+
+	if (
+		typeof result.message === "string" &&
+		result.message.length > maxFieldChars
+	) {
+		result = {
+			...result,
+			message: truncateLogString(result.message, maxFieldChars),
+		};
+	}
+
+	if (result.payload !== undefined) {
+		let serialized: string | undefined;
+		if (typeof result.payload === "string") {
+			serialized = result.payload;
+		} else {
+			try {
+				serialized = JSON.stringify(result.payload);
+			} catch {
+				serialized = String(result.payload);
+			}
+		}
+		if (serialized !== undefined && serialized.length > maxFieldChars) {
+			result = {
+				...result,
+				payload: truncateLogString(serialized, maxFieldChars),
+			};
+		}
+	}
+
+	return result;
 }
 
 /**

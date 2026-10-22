@@ -1,67 +1,66 @@
 ---
-title: Overview
-description: Introduction to Ploy, an open-source serverless deployment platform.
+title: Introduction to Ploy
+description: Ploy is an open-source, self-hostable serverless deployment platform. Deploy from GitHub or Ploy Git, run serverless workers with databases, queues, and durable workflows, and host it all on your own infrastructure.
 icon: Notebook
 ---
 
-# Ploy
+import { AIToolingCards } from "@/components/ai-tooling-cards";
+import { GettingStartedCards } from "@/components/getting-started-cards";
+import { ProductCards } from "@/components/product-cards";
 
-Ploy is an open-source, self-hostable serverless deployment platform and Vercel alternative. It enables you to deploy and host web applications with GitHub integration, automatic builds, and continuous deployment, all on your own infrastructure.
+Ploy is an open serverless cloud. Connect a GitHub repository, or push to a [Ploy Git](/platform/ploy-git) repository with no GitHub account, and every push builds and deploys automatically, with a preview URL for each branch. Your code runs as serverless [workers](/workers) that get SQLite [databases](/databases), message [queues](/queues), durable [workflows](/workflows), [cron triggers](/workers/cron), an [AI gateway](/ai), managed [user auth](/auth), and [sandboxes](/sandboxes) out of the box — with no servers to manage and nothing running when there is no traffic. The whole platform is open source and [self-hostable](/self-host).
 
-## Key Features
+## How it works
 
-- **GitHub Integration**: Connect your repositories and deploy automatically on every push
-- **Branch Deployments**: Each branch gets its own deployment URL for easy testing
-- **Automatic Builds**: Zero-config deployments for popular frameworks (Next.js, React, Vue, and more)
-- **Custom Domains**: Connect your own domains to your deployments
-- **Build Logs**: Real-time build logs and deployment status tracking
-- **Organization Management**: Multi-tenant support with teams and projects
-- **Self-Hosted**: Complete control over your infrastructure and data
+1. **Choose a source** — connect GitHub, or create a [Ploy Git](/platform/ploy-git) repository and push to it.
+2. **Describe the project** — a [`ploy.yaml`](/platform/configuration) in your repository sets the build command and declares the bindings your code needs: databases, queues, workflows, cron triggers, AI, auth, and more.
+3. **Push** — every push builds and deploys. The production branch goes live; every other branch gets its own preview URL.
+4. **Run** — your code runs as a worker with the declared bindings on `env`. Run the same thing locally with [`ploy dev`](/cli/dev).
+5. **Operate** — follow build logs and deployment status in the dashboard, set [environment variables](/platform/env-vars), and roll back to any previous deployment in one step.
 
-## Why Ploy?
+## Products
 
-Unlike hosted platforms like Vercel, Ploy gives you:
+Each product has its own section in the sidebar with an overview, `ploy.yaml` configuration, and the runtime API.
 
-- **Full Ownership**: Your code, your infrastructure, your data
-- **No Vendor Lock-in**: Deploy anywhere you want
-- **Cost Control**: No surprise bills or usage limits
-- **Privacy**: Keep everything within your own infrastructure
-- **Customization**: Modify and extend the platform to fit your needs
+<ProductCards />
 
-## Deployment Workflow
+## Get started
 
-1. **Connect GitHub**: Authenticate with GitHub and select repositories
-2. **Configure Project**: Set build commands and environment variables
-3. **Deploy**: Push to your repository and Ploy handles the rest
-4. **Monitor**: Track build progress and view deployment logs
-5. **Share**: Access your deployed application via auto-generated URLs
+Pick the framework you are building with. Each guide covers installation, `ploy.yaml`, local development, and how to use Ploy bindings from that framework.
 
-## Architecture
+<GettingStartedCards />
 
-Ploy consists of several components working together:
+## AI tooling
 
-- **UI Dashboard**: Manage projects, deployments, and view analytics
-- **API Server**: Handles authentication, GitHub webhooks, and deployment management
-- **Worker**: Processes repository syncing and background jobs
-- **Handler**: Serves deployed applications with edge routing
-- **Database**: PostgreSQL for persistent storage
-- **Cache**: Redis for session management and caching
+Ploy is built to be read and driven by AI agents as well as people.
 
-## Getting Started
+<AIToolingCards />
 
-Using Ploy is straightforward:
+## Hosted or self-hosted
 
-1. **Sign in** with your GitHub account
-2. **Create an organization** and project
-3. **Connect a repository** from GitHub
-4. **Push code** to trigger automatic deployments
-5. **Access your app** via the generated deployment URL
+Ploy runs the same either way. Use the hosted platform at [meetploy.com](https://meetploy.com) to skip setup entirely, or [self-host](/self-host) it so your code, environment variables, and databases never leave your own infrastructure.
 
-## Hosted vs. Self-Hosted
+## Related
 
-You can use Ploy in two ways:
-
-- **Hosted Version**: For immediate use without setup, visit [meetploy.com](https://meetploy.com) to create an account
-- **Self-Hosted**: Deploy Ploy on your own infrastructure for complete control
-
-The self-hosted version offers full customization and ensures your code and deployments stay within your infrastructure.
+<Cards>
+	<Card
+		title="CLI"
+		href="/cli"
+		description="Develop locally with ploy dev, generate types with ploy types, and push with ploy push."
+	/>
+	<Card
+		title="Configuration"
+		href="/platform/configuration"
+		description="Every ploy.yaml option: build settings, bindings, assets, and deploy rules."
+	/>
+	<Card
+		title="Self-Hosting Quickstart"
+		href="/self-host-quickstart"
+		description="Get your own Ploy instance running in minutes with Docker."
+	/>
+	<Card
+		title="AI Skills"
+		href="/ai-skills"
+		description="Packaged instructions that teach AI coding agents how to build on Ploy."
+	/>
+</Cards>

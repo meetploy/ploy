@@ -149,28 +149,34 @@ describe("agent-sdk-e2e build", () => {
 		expect(chatData.ok).toBe(true);
 		expect(chatData.responses.some((r) => r.type === "typing")).toBe(true);
 
-		await new Promise((resolve) => {
-			setTimeout(resolve, 1000);
-		});
+		await expect
+			.poll(
+				async () => {
+					const workspaceResponse = await fetch(
+						`${ctx.testConfig.deploymentBaseUrl}/workspace?userId=build-user-1`,
+					);
+					expect(workspaceResponse.status).toBe(200);
 
-		const workspaceResponse = await fetch(
-			`${ctx.testConfig.deploymentBaseUrl}/workspace?userId=build-user-1`,
-		);
-		expect(workspaceResponse.status).toBe(200);
+					const workspaceData = (await workspaceResponse.json()) as {
+						workspace: {
+							userId: string;
+							chatId: string;
+							platform: string;
+							messages: Array<{ role: string; content: string }>;
+						} | null;
+					};
 
-		const workspaceData = (await workspaceResponse.json()) as {
-			workspace: {
-				userId: string;
-				chatId: string;
-				platform: string;
-				messages: Array<{ role: string; content: string }>;
-			} | null;
-		};
-
-		expect(workspaceData.workspace).not.toBeNull();
-		expect(workspaceData.workspace?.userId).toBe("build-user-1");
-		expect(workspaceData.workspace?.chatId).toBe("build-chat-1");
-		expect(workspaceData.workspace?.platform).toBe("http");
-		expect(workspaceData.workspace?.messages[0]?.content).toBe("Hello agent!");
+					return workspaceData.workspace;
+				},
+				{ timeout: 10000, interval: 100 },
+			)
+			.toMatchObject({
+				userId: "build-user-1",
+				chatId: "build-chat-1",
+				platform: "http",
+				messages: expect.arrayContaining([
+					{ role: "user", content: "Hello agent!" },
+				]),
+			});
 	}, 30000);
 });

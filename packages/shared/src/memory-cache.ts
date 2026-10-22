@@ -45,6 +45,10 @@ export class ExpiringMemoryCache<T> {
 		this.evictOverflow();
 	}
 
+	public delete(key: string): void {
+		this.entries.delete(key);
+	}
+
 	private pruneExpired(now: number): void {
 		for (const [key, entry] of this.entries) {
 			if (entry.expiresAt > now) {
@@ -75,6 +79,13 @@ export class MemorySWRCache<T> {
 	private readonly inflight = new Map<string, Promise<T>>();
 
 	public constructor(private readonly maxEntries = 10_000) {}
+
+	/** Call after stopping new requests, before closing factory dependencies. */
+	public async drain(): Promise<void> {
+		while (this.inflight.size > 0) {
+			await Promise.allSettled(this.inflight.values());
+		}
+	}
 
 	public async get(
 		key: string,

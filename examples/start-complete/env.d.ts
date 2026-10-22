@@ -3,6 +3,7 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
+		vars: Record<string, string>;
 		DB: Database;
 		TASKS: QueueBinding;
 		ORDER_FLOW: WorkflowBinding;
@@ -11,6 +12,7 @@ declare module "@meetploy/nextjs" {
 
 declare global {
 	interface PloyEnv {
+		vars: Record<string, string>;
 		DB: Database;
 		TASKS: QueueBinding;
 		ORDER_FLOW: WorkflowBinding;

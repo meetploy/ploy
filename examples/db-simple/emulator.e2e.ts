@@ -108,21 +108,20 @@ describe("db-simple emulator", () => {
 
 		const text = await response.text();
 		expect(text).toContain("DB Test Worker");
-		expect(text).toContain("/init");
 		expect(text).toContain("/insert");
 		expect(text).toContain("/users");
 	});
 
-	test("initializes database with /init", async () => {
-		const response = await fetch(`${EMULATOR_URL}/init`);
+	test("applies db migrations on startup", async () => {
+		const response = await fetch(`${EMULATOR_URL}/users`);
 		expect(response.status).toBe(200);
 
 		const data = (await response.json()) as {
 			success: boolean;
-			message: string;
+			count: number;
 		};
 		expect(data.success).toBe(true);
-		expect(data.message).toBe("Database initialized");
+		expect(data.count).toBe(0);
 	});
 
 	test("inserts data with /insert", async () => {

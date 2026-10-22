@@ -1,0 +1,6 @@
+kind: dynamic
+build: pnpm build
+out: dist
+ai: true
+sandbox:
+  SANDBOX: default

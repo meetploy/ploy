@@ -3,6 +3,13 @@ using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
+    (name = "diagnostics",
+      external = (
+        http = ()
+      )
+    ),
+    (name = "publicIngress", worker = .publicIngressWorker),
+    (name = "internalIngress", worker = .internalIngressWorker),
     (name = "log", worker = .logWorker),
     (name = "ai", worker = .aiWorker),
     (name = "outbound", worker = .outboundWorker),
@@ -36,12 +43,40 @@ const config :Workerd.Config = (
       external = (
         http = ()
       )
+    ),
+    (name = "sandbox",
+      external = (
+        http = ()
+      )
     )
   ],
-  sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ],
+  sockets = [
+    (name = "http", address = "*:8080", http = (), service = "publicIngress"),
+    (name = "internal", address = "*:8081", http = (), service = "internalIngress")
+  ],
   logging = (
     structuredLogging = true
   )
+);
+
+const publicIngressWorker :Workerd.Worker = (
+  modules = [
+    (name = "public-ingress.js", esModule = embed "dist/public-ingress.bundle.js")
+  ],
+  compatibilityDate = "2025-09-15",
+  bindings = [
+    (name = "core", service = "main")
+  ]
+);
+
+const internalIngressWorker :Workerd.Worker = (
+  modules = [
+    (name = "internal-ingress.js", esModule = embed "dist/internal-ingress.bundle.js")
+  ],
+  compatibilityDate = "2025-09-15",
+  bindings = [
+    (name = "core", service = "main")
+  ]
 );
 
 const worker :Workerd.Worker = (
@@ -51,6 +86,7 @@ const worker :Workerd.Worker = (
   compatibilityDate = "2025-09-15",
   compatibilityFlags = [
     "experimental",
+    "enable_ctx_exports",
     "nodejs_compat",
     "nodejs_als",
     "enable_nodejs_http_modules",
@@ -61,6 +97,8 @@ const worker :Workerd.Worker = (
   ],
   globalOutbound = "internet",
   bindings = [
+    (name = "diagnostics", service = "diagnostics"),
+    (name = "PLOY_DIAGNOSTICS_ENABLED", fromEnvironment = "PLOY_DIAGNOSTICS_ENABLED"),
     (name = "loader", workerLoader = ()),
     (name = "internal", service = "internal"),
     (name = "ai", service = "ai"),
@@ -70,6 +108,7 @@ const worker :Workerd.Worker = (
     (name = "db", service = "db"),
     (name = "primary", service = "primary"),
     (name = "broker", service = "broker"),
+    (name = "sandbox", service = "sandbox"),
     (name = "tail", service = "log"),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",
@@ -88,7 +127,13 @@ const worker :Workerd.Worker = (
     (name = "REGION", fromEnvironment = "REGION"),
     (name = "DB_PRIMARY_REGION", fromEnvironment = "DB_PRIMARY_REGION"),
     (name = "DEPLOYMENT_CACHE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_TTL_MS"),
-    (name = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS")
+    (name = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS"),
+    (name = "PLOY_AI_TOKEN_SECRET", fromEnvironment = "PLOY_AI_TOKEN_SECRET"),
+    (name = "PUBLIC_PROTOCOL", fromEnvironment = "PUBLIC_PROTOCOL"),
+    (name = "NODE_ENV", fromEnvironment = "NODE_ENV"),
+    (name = "PLOY_TIMING_SAMPLE_RATE", fromEnvironment = "PLOY_TIMING_SAMPLE_RATE"),
+    (name = "RESPONSE_COMPRESSION", fromEnvironment = "RESPONSE_COMPRESSION"),
+    (name = "WORKER_STARTUP_CPU_LIMIT_MS", fromEnvironment = "WORKER_STARTUP_CPU_LIMIT_MS")
   ],
   tails = ["log"]
 );
@@ -103,6 +148,9 @@ const logWorker :Workerd.Worker = (
     "enable_nodejs_process_v2"
   ],
   bindings = [
+    (name = "diagnostics", service = "diagnostics"),
+    (name = "PLOY_DIAGNOSTICS_ENABLED", fromEnvironment = "PLOY_DIAGNOSTICS_ENABLED"),
+    (name = "HANDLER_POD", fromEnvironment = "HOSTNAME"),
     (name = "internal", service = "internal")
   ]
 );
@@ -123,11 +171,7 @@ const outboundWorker :Workerd.Worker = (
   ],
   compatibilityDate = "2025-09-15",
   bindings = [
-    (name = "ai", service = "ai"),
-    (name = "db", service = "db"),
-    (name = "broker", service = "broker"),
-    (name = "internal", service = "internal"),
-    (name = "internet", service = "internet")
+    (name = "internet", service = "internet"),
+    (name = "ai", service = "ai")
   ]
 );
-

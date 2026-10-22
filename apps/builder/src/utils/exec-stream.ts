@@ -1,12 +1,19 @@
 import { spawn } from "child_process";
+import { StringDecoder } from "node:string_decoder";
+import { constants } from "os";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
-import { getIsShuttingDown } from "@/worker.js";
 
-import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { redactUrlCredentials } from "@meetploy/shared";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 import type { ChildProcess } from "child_process";
+
+let getIsShuttingDown = () => false;
+export function setShutdownProbe(probe: () => boolean): void {
+	getIsShuttingDown = probe;
+}
 
 // Git outputs many informational messages to stderr that are not actual errors
 // These patterns match git stderr messages that should be logged as INFO
@@ -62,6 +69,49 @@ const stderrWarningPatterns = [
 	/^\(Use `node --trace-deprecation .*` to show where the warning was created\)$/,
 ];
 
+const inheritedEnvironmentKeys = [
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"NO_PROXY",
+	"no_proxy",
+	"PATH",
+	"HOME",
+	"USER",
+	"LOGNAME",
+	"SHELL",
+	"TMPDIR",
+	"TEMP",
+	"TMP",
+	"LANG",
+	"LC_ALL",
+	"LC_CTYPE",
+	"TZ",
+	"CI",
+	"TERM",
+	"NO_COLOR",
+	"FORCE_COLOR",
+	"ASDF_DIR",
+	"ASDF_DATA_DIR",
+	"COREPACK_HOME",
+	"PNPM_HOME",
+	"npm_config_store_dir",
+] as const;
+
+export function getChildEnvironment(
+	env?: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+	const inheritedEnvironment = Object.fromEntries(
+		inheritedEnvironmentKeys.flatMap((key) => {
+			const value = process.env[key];
+			return value === undefined ? [] : [[key, value]];
+		}),
+	);
+
+	return { ...inheritedEnvironment, ...env };
+}
+
 function getStderrLogLevel(
 	message: string,
 	commandName?: string,
@@ -107,6 +157,97 @@ export interface ExecStreamResult {
 
 const activeProcesses = new Map<string, ChildProcess>();
 
+/** Shell convention for a process killed by a signal: 128 + signal number. */
+export function exitCodeFor(
+	code: number | null,
+	signal: NodeJS.Signals | null,
+): number {
+	if (code !== null) {
+		return code;
+	}
+	return signal ? 128 + (constants.signals[signal] ?? 0) : 0;
+}
+
+/** Longest partial line held back while waiting for its newline. */
+const MAX_PENDING_LINE_CHARS = 65536;
+
+/**
+ * Re-chunks a child's output stream on line boundaries. Pipe chunks split
+ * lines (and multi-byte characters) at arbitrary points; logging each chunk's
+ * fragments separately turned one line into several entries, interleaved
+ * with the other stream's output, and let credentials spanning a chunk
+ * boundary escape redaction.
+ */
+function createLineReader(onText: (text: string) => void): {
+	write: (data: Buffer) => void;
+	end: () => void;
+} {
+	const decoder = new StringDecoder("utf8");
+	let pending = "";
+	return {
+		write(data) {
+			pending += decoder.write(data);
+			const complete = pending.lastIndexOf("\n") + 1;
+			if (complete > 0) {
+				onText(pending.slice(0, complete));
+				pending = pending.slice(complete);
+			}
+			if (pending.length > MAX_PENDING_LINE_CHARS) {
+				onText(pending);
+				pending = "";
+			}
+		},
+		end() {
+			pending += decoder.end();
+			if (pending) {
+				onText(pending);
+				pending = "";
+			}
+		},
+	};
+}
+
+/**
+ * Explain a failed step that ran out of memory. The kernel OOM killer only
+ * leaves "killed with SIGKILL"/exit 137 behind, and a V8 heap limit only a
+ * stack dump, neither of which says what to change.
+ */
+export function describeMemoryFailure(
+	exitCode: number,
+	output: string,
+): string | undefined {
+	if (/JavaScript heap out of memory/.test(output)) {
+		return "Node.js ran out of heap memory. Raise the limit with the NODE_OPTIONS environment variable, e.g. NODE_OPTIONS=--max-old-space-size=6144.";
+	}
+	if (
+		exitCode === 137 ||
+		/killed with SIGKILL|signal: SIGKILL|exited \(137\)|^Killed$/m.test(output)
+	) {
+		return "A build process was killed (SIGKILL). This usually means the build ran out of memory in the build environment; reduce the memory the build needs (e.g. build fewer things in parallel).";
+	}
+	return undefined;
+}
+
+export function killActiveProcess(deploymentId: string): boolean {
+	const process = activeProcesses.get(deploymentId);
+	if (!process) {
+		return false;
+	}
+
+	try {
+		logger.info("Killing active process for deployment", { deploymentId });
+		process.kill("SIGTERM");
+	} catch (error) {
+		logger.error(
+			"Failed to kill active process",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+
+	activeProcesses.delete(deploymentId);
+	return true;
+}
+
 export function killAllActiveProcesses(): void {
 	logger.info("Killing all active processes", {
 		count: activeProcesses.size,
@@ -133,16 +274,25 @@ export async function execStream(
 ): Promise<ExecStreamResult> {
 	const { cwd, env, deploymentId, command: commandName } = options;
 	const isDevelopment = process.env.NODE_ENV !== "production";
+	const childEnvironment = getChildEnvironment(env);
 
 	return await new Promise((resolve, reject) => {
-		const [cmd, ...args] = Array.isArray(command)
-			? command
-			: command.split(" ");
-		const child = spawn(cmd, args, {
-			cwd,
-			env: { ...process.env, ...env },
-			shell: false,
-		});
+		// Array commands are exact argv (no shell). String commands run through
+		// a shell so operators like `&&`, quoting, and env references work —
+		// naive .split(" ") turned `pnpm install --frozen-lockfile && pnpm build`
+		// into positional args (pnpm then treats them as packages and flips
+		// install into add-mode: "Unknown option: 'frozen-lockfile'").
+		const child = Array.isArray(command)
+			? spawn(command[0], command.slice(1), {
+					cwd,
+					env: childEnvironment,
+					shell: false,
+				})
+			: spawn(command, {
+					cwd,
+					env: childEnvironment,
+					shell: true,
+				});
 
 		if (deploymentId) {
 			activeProcesses.set(deploymentId, child);
@@ -151,9 +301,8 @@ export async function execStream(
 		let stdout = "";
 		let stderr = "";
 
-		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-		child.stdout?.on("data", (data: Buffer) => {
-			const text = data.toString();
+		const stdoutLines = createLineReader((chunk) => {
+			const text = redactUrlCredentials(chunk);
 			stdout += text;
 
 			if (isDevelopment) {
@@ -167,10 +316,8 @@ export async function execStream(
 				}
 			}
 		});
-
-		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-		child.stderr?.on("data", (data: Buffer) => {
-			const text = data.toString();
+		const stderrLines = createLineReader((chunk) => {
+			const text = redactUrlCredentials(chunk);
 			stderr += text;
 
 			if (isDevelopment) {
@@ -186,9 +333,32 @@ export async function execStream(
 			}
 		});
 
-		child.on("close", (code) => {
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+		child.stdout?.on("data", (data: Buffer) => stdoutLines.write(data));
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+		child.stderr?.on("data", (data: Buffer) => stderrLines.write(data));
+
+		child.on("close", (code, signal) => {
+			stdoutLines.end();
+			stderrLines.end();
 			if (deploymentId) {
 				activeProcesses.delete(deploymentId);
+			}
+			const exitCode = exitCodeFor(code, signal);
+			const memoryFailure =
+				exitCode !== 0
+					? describeMemoryFailure(exitCode, `${stdout}\n${stderr}`)
+					: undefined;
+			if (memoryFailure) {
+				stderr += `${stderr.endsWith("\n") || !stderr ? "" : "\n"}${memoryFailure}\n`;
+				if (deploymentId) {
+					addLogEntry(
+						deploymentId,
+						BuildLogLevel.ERROR,
+						memoryFailure,
+						commandName,
+					);
+				}
 			}
 
 			const isRsyncShutdownError =
@@ -203,7 +373,7 @@ export async function execStream(
 			resolve({
 				stdout,
 				stderr,
-				exitCode: code ?? 0,
+				exitCode,
 				isShutdown,
 			});
 		});

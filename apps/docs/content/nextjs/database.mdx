@@ -8,10 +8,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Database
 
-Add SQLite databases to your Next.js application with the Cloudflare D1-compatible API.
+Add SQLite databases to your Next.js application with Ploy.
 
-Generated bindings are typed as `D1Database`, so code written for Cloudflare D1
-works the same way in `getPloyContext()`.
+Generated bindings work directly in `getPloyContext()`, so existing SQL access patterns transfer cleanly.
 
 ## Configuration
 
@@ -31,7 +30,39 @@ Generate types:
 pnpm ploy types
 ```
 
+## Migrations
+
+Create SQL migrations in `migrations/`. Ploy runs them in filename order and tracks applied files in `ploy_internal_db_migrations` inside the same database.
+
+For a single DB binding:
+
+```text title="migrations/"
+migrations/
+└── 20260403171410_init/
+    ├── migration.sql
+    └── snapshot.json
+```
+
+Only `.sql` files are executed, so sibling files such as `snapshot.json` are ignored.
+
+If your project uses multiple DB bindings, scope migrations by binding name:
+
+```text title="migrations/"
+migrations/
+├── DB/
+│   └── 001_create_users.sql
+└── ANALYTICS_DB/
+    └── 20260403171410_init/
+        └── migration.sql
+```
+
+Production deploys on the default branch apply pending migrations before upload and log them in the build output. During local development, `ploy dev` applies project migrations on startup.
+
+To use a different directory, set [`migrations`](/platform/configuration#migrations) in `ploy.yaml` to a path relative to the config file (for example, `migrations: ../db/migrations`).
+
 ## API Route Example
+
+This example assumes your `users` table already exists from a migration in `migrations/`.
 
 ```typescript title="app/api/users/route.ts"
 import { NextResponse } from "next/server";
@@ -120,16 +151,14 @@ const result = await env.DB.prepare("INSERT INTO users (name) VALUES (?)")
 
 ```typescript
 const result = await env.DB.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL
-  )
+  CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+  PRAGMA optimize;
 `);
 
 console.log(result.count);
 ```
 
-### withSession() - D1 Session Compatibility
+### withSession() - Session Compatibility
 
 ```typescript
 const session = env.DB.withSession("first-primary");
@@ -143,30 +172,6 @@ const user = await session
 	Always use prepared statements with `.bind()` to prevent SQL injection.
 </Callout>
 
-## Initialize Tables
-
-Create an API route to initialize your database schema:
-
-```typescript title="app/api/init/route.ts"
-import { NextResponse } from "next/server";
-import { getPloyContext } from "@meetploy/nextjs";
-
-export async function GET() {
-	const { env } = getPloyContext();
-
-	await env.DB.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      email TEXT UNIQUE NOT NULL,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-
-	return NextResponse.json({ success: true });
-}
-```
-
 ## Local Development
 
 During development, the local Ploy dashboard at `http://localhost:4000` lets you:
@@ -175,7 +180,7 @@ During development, the local Ploy dashboard at `http://localhost:4000` lets you
 - Execute SQL queries
 - Inspect database structure
 
-Data persists across restarts in the `.ploy` directory.
+Project migrations are applied on startup, and data persists across restarts in the `.ploy` directory.
 
 ## Next Steps
 

@@ -4,7 +4,7 @@
 	"private": false,
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/polarlightsllc/ploy.git",
+		"url": "git+https://github.com/meetploy/ploy.git",
 		"directory": "packages/start"
 	},
 	"license": "SEE LICENSE IN ../../LICENSE",
@@ -42,9 +42,9 @@
 		"zod": "4.3.5"
 	},
 	"devDependencies": {
-		"drizzle-orm": "1.0.0-beta.1-57a367f"
+		"drizzle-orm": "1.0.0-rc.4"
 	},
 	"peerDependencies": {
-		"drizzle-orm": ">=1.0.0-beta.1"
+		"drizzle-orm": ">=1.0.0-rc.4"
 	}
 }

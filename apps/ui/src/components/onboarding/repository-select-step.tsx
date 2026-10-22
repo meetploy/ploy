@@ -2,13 +2,13 @@
 
 import { Github } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { usePostHog } from "posthog-js/react";
 import { useState } from "react";
 
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
 import { toast } from "@/components/ui/use-toast";
+import { useEnsureOrganization } from "@/hooks/useEnsureOrganization";
+import { useAnalytics } from "@/lib/analytics";
 import { useAppConfig } from "@/lib/config";
-import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -51,17 +51,12 @@ interface CreateProjectData {
 export function RepositorySelectStep() {
 	const [selectedRepository, setSelectedRepository] =
 		useState<Repository | null>(null);
-	const posthog = usePostHog();
+	const { capture } = useAnalytics();
 	const api = useApi();
 	const config = useAppConfig();
-	const { selectedOrganization } = useDashboardContext();
+	const { ensureOrganization } = useEnsureOrganization();
 	const router = useRouter();
 
-	const { data: organizationsData } = api.useQuery("get", "/orgs", {});
-	const fallbackOrganization = organizationsData?.organizations?.[0] ?? null;
-	const currentOrganization = selectedOrganization ?? fallbackOrganization;
-
-	const createOrgMutation = api.useMutation("post", "/orgs");
 	const createProjectMutation = api.useMutation("post", "/projects");
 	const completeOnboardingMutation = api.useMutation(
 		"post",
@@ -72,10 +67,9 @@ export function RepositorySelectStep() {
 		repo: Repository,
 		template: TemplateType,
 	) => {
-		posthog.capture("repository_created", {
+		capture("repository_connected", {
 			context: "onboarding",
-			repository_name: repo.name,
-			private: repo.private,
+			is_private: repo.private,
 			template,
 		});
 
@@ -91,31 +85,9 @@ export function RepositorySelectStep() {
 		repo: Repository,
 		kind: "static" | "dynamic",
 	) => {
-		let organizationToUse = currentOrganization;
-
-		// If no organization exists, create a default one
+		const organizationToUse = await ensureOrganization();
 		if (!organizationToUse) {
-			try {
-				const orgResult = await createOrgMutation.mutateAsync({
-					body: {
-						name: "Default Organization",
-					},
-				});
-				organizationToUse = orgResult.organization;
-
-				toast({
-					title: "Organization created",
-					description: "A default organization has been created for you.",
-				});
-			} catch (error) {
-				toast({
-					title: "Failed to create organization",
-					description:
-						error instanceof Error ? error.message : "Unknown error occurred",
-					variant: "destructive",
-				});
-				return;
-			}
+			return;
 		}
 
 		try {
@@ -133,9 +105,9 @@ export function RepositorySelectStep() {
 				body: projectData,
 			});
 
-			posthog.capture("project_created", {
+			capture("project_created", {
 				context: "onboarding",
-				repository_name: repo.full_name,
+				project_kind: kind,
 				project_id: result.project.id,
 			});
 
@@ -194,7 +166,7 @@ export function RepositorySelectStep() {
 						<Button
 							variant="outline"
 							onClick={() => {
-								posthog.capture("github_app_configure_clicked", {
+								capture("github_app_configure_clicked", {
 									context: "onboarding",
 								});
 								window.open(

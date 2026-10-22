@@ -1,3 +1,5 @@
+import { REQUEST_ID_HEADER, type WorkerJobCpuLimitsMs } from "@meetploy/shared";
+
 export interface DatabaseBinding {
 	bindingName: string;
 	databaseId: string;
@@ -13,6 +15,12 @@ export interface WorkflowBinding {
 	bindingName: string;
 	workflowId: string;
 	workflowName: string;
+}
+
+export interface CacheBinding {
+	bindingName: string;
+	cacheId: string;
+	cacheName: string;
 }
 
 export interface StateBinding {
@@ -36,24 +44,56 @@ export interface TimerBinding {
 export interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
-	jwtSecret: string;
+}
+
+export interface SandboxBinding {
+	bindingName: string;
+}
+
+export interface ServiceBinding {
+	bindingName: string;
+	targetProjectId: string;
+	targetDeploymentId: string;
+	/** Production host of the target project, used for internal routing only. */
+	targetHost: string;
+}
+
+export interface RedirectInstruction {
+	/** Absolute http(s) base URL; the request path and query are appended. */
+	url: string;
+	statusCode: number;
 }
 
 export interface ResolvedDeployment {
 	projectId: string;
-	deploymentId: string;
-	projectKind: "static" | "dynamic";
+	// Absent when the host redirects instead of serving a deployment.
+	deploymentId?: string;
+	projectKind?: "static" | "dynamic";
 	organizationId: string;
+	building?: { buildUrl: string };
+	redirect?: RedirectInstruction;
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
+	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
 	fsBindings?: FsBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
+	sandboxBindings?: SandboxBinding[];
+	serviceBindings?: ServiceBinding[];
+	/** Declared service bindings without an eligible target. */
+	unavailableServiceBindings?: string[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
+	maxLogLineChars?: number;
+	// CPU time one request may spend in the deployment's JavaScript. Enforced by
+	// Ploy's workerd build; upstream workerd ignores it.
+	cpuLimitMs?: number;
+	// CPU time per background invocation. Absent from older resolvers, in which
+	// case jobs fall back to the request limit; an absent kind has no limit.
+	jobCpuLimitsMs?: WorkerJobCpuLimitsMs;
 }
 
 // Timeout for internal deployment resolution calls (ms)
@@ -111,13 +151,22 @@ export async function resolveDeployment(
 	ployInternalService: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
+	pin?: string,
+	trustedScope?: { projectId: string; deploymentId: string },
+	requestId?: string,
 ): Promise<ResolvedDeployment | null> {
-	// Send the full hostname to support both platform domains and custom domains
-	const internalUrl = `http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}`;
+	// Send the full hostname to support both platform domains and custom domains.
+	// Trusted asynchronous deliveries resolve directly from their persisted
+	// project/deployment scope. Browser pins still use the host-constrained,
+	// age-limited skew-protection path.
+	const internalUrl = trustedScope
+		? `http://internal/deployment-resolver/runtime/${encodeURIComponent(trustedScope.projectId)}/${encodeURIComponent(trustedScope.deploymentId)}?host=${encodeURIComponent(hostname)}`
+		: `http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}${pin ? `&pin=${encodeURIComponent(pin)}` : ""}`;
 	let resolveResponse: Response;
 	try {
 		resolveResponse = await ployInternalService.fetch(internalUrl, {
 			signal: AbortSignal.timeout(RESOLVE_DEPLOYMENT_TIMEOUT_MS),
+			headers: requestId ? { [REQUEST_ID_HEADER]: requestId } : undefined,
 		});
 	} catch (error) {
 		throw createResolveDeploymentError(

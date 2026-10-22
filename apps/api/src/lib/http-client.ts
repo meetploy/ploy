@@ -5,6 +5,7 @@ export interface HttpClientOptions {
 	headers?: Record<string, string>;
 	body?: string | object;
 	timeout?: number;
+	signal?: AbortSignal;
 }
 
 export async function httpClient(
@@ -38,7 +39,9 @@ export async function httpClient(
 	const fetchOptions: RequestInit = {
 		method,
 		headers: fetchHeaders,
-		signal: AbortSignal.timeout(timeout),
+		signal: options.signal
+			? AbortSignal.any([options.signal, AbortSignal.timeout(timeout)])
+			: AbortSignal.timeout(timeout),
 	};
 
 	if (body) {

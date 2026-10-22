@@ -4,13 +4,14 @@
 	"license": "SEE LICENSE IN LICENSE",
 	"workspaces": [
 		"apps/*",
+		"ee/apps/*",
 		"examples/*",
 		"packages/*"
 	],
 	"scripts": {
 		"reset-and-check": "p clean && p clean:node_modules; p i; p build --force",
-		"build": "TURBO_TOKEN=turbotokenoss pnpm turbo run build --filter @meetploy/cli --concurrency=${TURBO_CONCURRENCY:-10} && pnpm install && TURBO_TOKEN=turbotokenoss turbo run build --concurrency=${TURBO_CONCURRENCY:-10} 2>&1",
-		"build:core": "turbo run build --filter=!ui --filter=!docs --filter='!./examples/*'",
+		"build": "TURBO_TOKEN=turbotokenoss pnpm turbo run build --filter @meetploy/cli --filter @meetploy/vite --concurrency=${TURBO_CONCURRENCY:-10} && pnpm install && TURBO_TOKEN=turbotokenoss turbo run build --concurrency=${TURBO_CONCURRENCY:-10} 2>&1",
+		"build:core": "TURBO_TOKEN=turbotokenoss turbo run build --filter=!ui --filter=!docs --filter=!admin --filter='!./examples/*'",
 		"clean": "find . -path \"./node_modules\" -prune -o \\( -type d -name \"dist\" -o -name \".turbo\" -o -name \".source\" -o -name \".vercel\" -o -name \".out\" -o -name \".vinxi\" -o -name \".next-dev\" -o -name \".next\" \\) -exec rm -rf {} +",
 		"clean:node_modules": "find . -type d -name \"node_modules\" -exec rm -rf {} +",
 		"dev": "pnpm build:core && turbo run dev",
@@ -20,15 +21,19 @@
 		"lint": "turbo run lint --concurrency=${TURBO_CONCURRENCY:-10}",
 		"migrate": "pnpm --filter @meetploy/db migrate",
 		"migrations": "pnpm --filter @meetploy/db migrations",
+		"migrations:check": "pnpm --filter @meetploy/db migrations:check",
 		"push": "pnpm push-dev && pnpm push-test",
+		"sandbox:image": "docker build -f infra/sandbox/default.dockerfile -t ploy-sandbox-runtime .",
 		"push-dev": "pnpm --filter @meetploy/db push",
 		"push-test": "cross-env-shell \"DATABASE_URL=${DATABASE_URL:-postgres://postgres:pw@localhost:5433/ploytest}\" pnpm --filter @meetploy/db push",
 		"seed": "pnpm --filter @meetploy/db seed",
 		"setup": "pnpm build --filter=@meetploy/* && docker compose down -v && docker compose up -d && sleep 5 && pnpm push-test && pnpm push-dev && pnpm seed",
 		"sync": "pnpm push-dev; pnpm push-test",
 		"test:e2e": "pnpm build --filter=@meetploy/* && E2E_TEST=true vitest run -c vitest/vitest.e2e.config.mts --no-file-parallelism",
+		"test:e2e:merge-reports": "vitest run -c vitest/vitest.e2e.config.mts --merge-reports --reporter=default --reporter=github-actions --reporter=junit --reporter=json --reporter=html --outputFile.junit=./e2e-report/junit.xml --outputFile.json=./e2e-report/report.json --outputFile.html=./e2e-report/index.html",
 		"test:unit": "pnpm build --filter=@meetploy/* && cross-env-shell \"DATABASE_URL=${DATABASE_URL:-postgres://postgres:pw@localhost:5433/ploytest}\" vitest run --no-file-parallelism",
-		"types": "turbo run types"
+		"types": "turbo run types",
+		"sandbox:build-image": "docker build -f infra/sandbox/build.dockerfile -t ploy-build-runtime ."
 	},
 	"commitlint": {
 		"extends": "@steebchen/commitlint-config"
@@ -41,10 +46,11 @@
 	},
 	"dependencies": {
 		"@hono/zod-openapi": "1.2.0",
-		"@opennextjs/cloudflare": "1.15.1"
+		"@opennextjs/cloudflare": "1.17.3"
 	},
 	"devDependencies": {
 		"@abinnovision/eslint-config-react": "3.0.2",
+		"@vitest/ui": "3.2.3",
 		"@semantic-release/exec": "7.0.3",
 		"@steebchen/commitlint-config": "1.6.1",
 		"@steebchen/eslint-config": "1.11.1",

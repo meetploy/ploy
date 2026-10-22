@@ -3,13 +3,15 @@ name: ploy-prod
 services:
   # API Service
   api:
-    image: ghcr.io/polarlightsllc/ploy-api:latest
+    image: ghcr.io/meetploy/ploy-api:latest
     container_name: ploy-api
     restart: unless-stopped
     ports:
       - "${API_PORT:-4002}:80"
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test:
@@ -34,21 +36,32 @@ services:
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - UI_URL=${UI_URL:-http://localhost:3002}
       - API_URL=${API_URL:-http://localhost:4002}
+      - ADMIN_URL=${ADMIN_URL:-http://localhost:3006}
+      - ADMIN_FULL_ACCESS_EMAILS=${ADMIN_FULL_ACCESS_EMAILS}
       - ORIGIN_URLS=${ORIGIN_URLS:-http://localhost:3002,http://localhost:3003,http://localhost:4002}
       - COOKIE_DOMAIN=${COOKIE_DOMAIN:-localhost}
       - PASSKEY_RP_ID=${PASSKEY_RP_ID:-localhost}
       - PASSKEY_RP_NAME=${PASSKEY_RP_NAME:-Ploy}
       - AUTH_SECRET=${AUTH_SECRET}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}
+      - PIERRE_ORG=${PIERRE_ORG:-}
+      - PIERRE_PRIVATE_KEY=${PIERRE_PRIVATE_KEY:-}
+      - PIERRE_WEBHOOK_SECRET=${PIERRE_WEBHOOK_SECRET:-}
+      - PIERRE_GITHUB_SYNC_ENABLED=${PIERRE_GITHUB_SYNC_ENABLED:-false}
       - POSTHOG_KEY=${POSTHOG_KEY}
       - POSTHOG_HOST=${POSTHOG_HOST}
       - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
       - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+      - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
+      - HANDLER_URL=${HANDLER_URL:-http://handler:8081}
 
   # UI Service
   ui:
-    image: ghcr.io/polarlightsllc/ploy-ui:latest
+    image: ghcr.io/meetploy/ploy-ui:latest
     container_name: ploy-ui
     restart: unless-stopped
     ports:
@@ -76,10 +89,39 @@ services:
       - DOCS_URL=${DOCS_URL:-http://localhost:3005}
       - POSTHOG_HOST=${POSTHOG_HOST}
       - POSTHOG_KEY=${POSTHOG_KEY}
+      - CODE_STORAGE_ENABLED=${CODE_STORAGE_ENABLED:-false}
+
+  # Admin Service (enterprise edition)
+  admin:
+    image: ghcr.io/meetploy/ploy-admin:latest
+    container_name: ploy-admin
+    restart: unless-stopped
+    ports:
+      - "${ADMIN_PORT:-3006}:80"
+    healthcheck:
+      # The runtime image ships neither wget nor curl, so probe with node. The
+      # root path always redirects to the sign-in page, hence /login.
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:80/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - ploy-network
+    environment:
+      - CI=${CI}
+      - API_URL=${API_URL:-http://localhost:4002}
+      - API_BACKEND_URL=${API_BACKEND_URL:-http://api:80}
+      - UI_URL=${UI_URL:-http://localhost:3002}
 
   # Docs Service
   docs:
-    image: ghcr.io/polarlightsllc/ploy-docs:latest
+    image: ghcr.io/meetploy/ploy-docs:latest
     container_name: ploy-docs
     restart: unless-stopped
     ports:
@@ -107,11 +149,9 @@ services:
 
   # Internal Service
   internal:
-    image: ghcr.io/polarlightsllc/ploy-internal:latest
+    image: ghcr.io/meetploy/ploy-internal:latest
     container_name: ploy-internal
     restart: unless-stopped
-    ports:
-      - "${INTERNAL_PORT:-4003}:80"
     depends_on:
       postgres:
         condition: service_healthy
@@ -135,11 +175,76 @@ services:
       - NODE_ENV=production
       - PORT=80
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - EDGE_REDIS_HOST=${EDGE_REDIS_HOST:-redis}
+      - EDGE_REDIS_PORT=${EDGE_REDIS_PORT:-6379}
+      - EDGE_REDIS_PASSWORD=${EDGE_REDIS_PASSWORD:-redis_dev_password}
+      - REDIS_HOST=${REDIS_HOST:-redis}
+      - REDIS_PORT=${REDIS_PORT:-6379}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       - DB_URL=${DB_URL:-http://db:80}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+
+  # Sandbox Control Plane
+  # Launches Docker containers via the host daemon (mounted socket), so it is
+  # NOT isolated from the host — run it only where that is acceptable.
+  sandbox:
+    image: ghcr.io/meetploy/ploy-sandbox:latest
+    container_name: ploy-sandbox
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://localhost:80/",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - ploy-network
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Shared with the host daemon at the SAME path on both sides so the egress
+      # proxy's bind-mount of the proxy script resolves (the service copies the
+      # script here at startup). Required for network isolation through the
+      # mounted daemon.
+      - /opt/ploy-sandbox:/opt/ploy-sandbox
+    environment:
+      - CI=${CI}
+      - NODE_ENV=production
+      - PORT=80
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+      # AI gateway injected into sandboxes; points at the internal AI proxy.
+      - SANDBOX_AI_URL=${SANDBOX_AI_URL:-http://internal:80/ai}
+      - SANDBOX_DEFAULT_IMAGE=${SANDBOX_DEFAULT_IMAGE:-ghcr.io/meetploy/ploy-sandbox-runtime:latest}
+      - SANDBOX_EGRESS_SCRIPT=${SANDBOX_EGRESS_SCRIPT:-/opt/ploy-sandbox/egress-proxy.cjs}
+      # Sandbox execution backend: "docker" (default, shipped) or "boat" (hosted).
+      # For "boat", add docker-compose.sandbox-boat.yml (drops the Docker socket
+      # mount) and set BOAT_API_KEY (optionally BOAT_TEMPLATE/BOAT_BASE_URL/
+      # BOAT_TTL_SECONDS/BOAT_MACHINE_TYPE).
+      - SANDBOX_PROVIDER=${SANDBOX_PROVIDER:-docker}
+      - BOAT_API_KEY=${BOAT_API_KEY:-}
+      - BOAT_BASE_URL=${BOAT_BASE_URL:-}
+      - BOAT_TTL_SECONDS=${BOAT_TTL_SECONDS:-}
+      - BOAT_MACHINE_TYPE=${BOAT_MACHINE_TYPE:-}
+      - BOAT_TEMPLATE=${BOAT_TEMPLATE:-}
+      - BOAT_TEMPLATE_SNAPSHOT_ID=${BOAT_TEMPLATE_SNAPSHOT_ID:-}
+      - BOAT_ORG=${BOAT_ORG:-}
+      - BOAT_REQUIRE_SCOPED_KEY=${BOAT_REQUIRE_SCOPED_KEY:-false}
+      - SANDBOX_RETENTION_DAYS=${SANDBOX_RETENTION_DAYS:-30}
 
   # Handler Service
   handler:
-    image: ghcr.io/polarlightsllc/ploy-handler:latest
+    image: ghcr.io/meetploy/ploy-handler:latest
     container_name: ploy-handler
     restart: unless-stopped
     ports:
@@ -155,19 +260,22 @@ services:
       - INTERNAL_URL=${INTERNAL_URL:-http://internal:80}
       - S3_URL=${S3_URL:-localhost:9000}
       - DB_URL=${DB_URL:-http://db:80}
-      - PRIMARY_HANDLER_URL=${PRIMARY_HANDLER_URL:-localhost:8080}
+      - PRIMARY_HANDLER_URL=${PRIMARY_HANDLER_URL:-localhost:8081}
       - BROKER_URL=${BROKER_URL:-http://broker:80}
+      - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
       - DB_STORAGE_DIR=${DB_STORAGE_DIR:-/data/db-storage}
       - REGION=${REGION:-us-central1}
       - DB_PRIMARY_REGION=${DB_PRIMARY_REGION:-us-central1}
+      # Protocol the edge in front of the handler serves deployments on. Set to
+      # `http` when no TLS terminates in front of this container.
+      - PUBLIC_PROTOCOL=${PUBLIC_PROTOCOL:-https}
 
   # Broker Service
   broker:
-    image: ghcr.io/polarlightsllc/ploy-broker:latest
+    image: ghcr.io/meetploy/ploy-broker:latest
     container_name: ploy-broker
     restart: unless-stopped
-    ports:
-      - "${BROKER_PORT:-4005}:80"
     depends_on:
       postgres:
         condition: service_healthy
@@ -194,15 +302,13 @@ services:
       - PORT=80
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - DB_URL=${DB_URL:-http://db:80}
-      - HANDLER_URL=${HANDLER_URL:-http://handler:8080}
+      - HANDLER_URL=${HANDLER_URL:-http://handler:8081}
 
   # DB Service
   db:
-    image: ghcr.io/polarlightsllc/ploy-db:latest
+    image: ghcr.io/meetploy/ploy-db:latest
     container_name: ploy-db
     restart: unless-stopped
-    ports:
-      - "${DB_SERVICE_PORT:-8083}:80"
     depends_on:
       postgres:
         condition: service_healthy
@@ -229,15 +335,23 @@ services:
       - CI=${CI}
       - NODE_ENV=production
       - PORT=80
+      - DB_STORAGE_MODE=${DB_STORAGE_MODE:-basic}
       - DB_STORAGE_DIR=/data/db-storage
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
+      - TURSO_ORGANIZATION=${TURSO_ORGANIZATION:-}
+      - TURSO_GROUP_NAME=${TURSO_GROUP_NAME:-default}
+      - TURSO_PRIMARY_LOCATION=${TURSO_PRIMARY_LOCATION:-}
+      - TURSO_DATABASE_PREFIX=${TURSO_DATABASE_PREFIX:-ploy}
+      - TURSO_API_TOKEN=${TURSO_API_TOKEN:-}
+      - TURSO_GROUP_AUTH_TOKEN=${TURSO_GROUP_AUTH_TOKEN:-}
+      - TURSO_API_URL=${TURSO_API_URL:-}
 
   # Worker Service
   worker:
-    image: ghcr.io/polarlightsllc/ploy-worker:latest
+    image: ghcr.io/meetploy/ploy-worker:latest
     container_name: ploy-worker
     restart: unless-stopped
     depends_on:
@@ -249,34 +363,6 @@ services:
       - CI=${CI}
       - NODE_ENV=production
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
-
-  # Backup Service
-  backup:
-    image: ghcr.io/polarlightsllc/ploy-backup:latest
-    container_name: ploy-backup
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    volumes:
-      - litestream_configs:/tmp/litestream-configs
-    networks:
-      - ploy-network
-    environment:
-      - CI=${CI}
-      - NODE_ENV=production
-      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
-      - LITESTREAM_CONFIG_DIR=/tmp/litestream-configs
-      - LITESTREAM_BINARY=litestream
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - S3_BUCKET=${S3_BUCKET}
-      - S3_REGION=${S3_REGION}
 
   # PostgreSQL Database
   postgres:
@@ -323,6 +409,79 @@ services:
     networks:
       - ploy-network
 
+  libsql-primary:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-primary
+    restart: unless-stopped
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --grpc-listen-addr
+      - 0.0.0.0:5001
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    volumes:
+      - libsql_primary_data:/var/lib/sqld
+    networks:
+      - ploy-network
+
+  libsql-replica-1:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-replica-1
+    restart: unless-stopped
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    volumes:
+      - libsql_replica_1_data:/var/lib/sqld
+    networks:
+      - ploy-network
+
+  libsql-replica-2:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-replica-2
+    restart: unless-stopped
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    volumes:
+      - libsql_replica_2_data:/var/lib/sqld
+    networks:
+      - ploy-network
+
 volumes:
   postgres_data:
     driver: local
@@ -330,7 +489,11 @@ volumes:
     driver: local
   db_storage:
     driver: local
-  litestream_configs:
+  libsql_primary_data:
+    driver: local
+  libsql_replica_1_data:
+    driver: local
+  libsql_replica_2_data:
     driver: local
 
 networks:

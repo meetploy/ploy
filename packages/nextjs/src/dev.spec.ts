@@ -1,4 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getPloyContext } from "./context.js";
 import { initPloyForDev } from "./dev.js";
@@ -9,6 +13,7 @@ describe("initPloyForDev state bindings", () => {
 	const ployContextKey = "__PLOY_DEV_CONTEXT__";
 	const ployInitializedKey = "__PLOY_DEV_INITIALIZED__";
 	const ployContextSymbol = Symbol.for("__ploy-context__");
+	const nextRequestContextSymbol = Symbol.for("@next/request-context");
 	const originalFetch = globalThis.fetch;
 	const originalNodeEnv = process.env.NODE_ENV;
 	const originalMockServerUrl = process.env.PLOY_MOCK_SERVER_URL;
@@ -18,8 +23,19 @@ describe("initPloyForDev state bindings", () => {
 	const originalInitialized = (globalThis as Record<string, unknown>)[
 		ployInitializedKey
 	];
+	const originalNextRequestContext = (globalThis as Record<symbol, unknown>)[
+		nextRequestContextSymbol
+	];
+	const originalCwd = process.cwd();
+	let scratchDir: string;
 
-	beforeEach(() => {
+	beforeEach(async () => {
+		// initPloyForDev reads ploy.yaml and the dotenv files from the working
+		// directory. Run from an empty one so the repo's own .env — which holds
+		// this platform's credentials — never bleeds into a test's expectations.
+		scratchDir = await mkdtemp(join(tmpdir(), "ploy-nextjs-cwd-"));
+		process.chdir(scratchDir);
+
 		Reflect.deleteProperty(
 			globalThis as Record<string, unknown>,
 			ployContextKey,
@@ -32,11 +48,18 @@ describe("initPloyForDev state bindings", () => {
 			globalThis as Record<symbol, unknown>,
 			ployContextSymbol,
 		);
+		Reflect.deleteProperty(
+			globalThis as Record<symbol, unknown>,
+			nextRequestContextSymbol,
+		);
 		process.env.NODE_ENV = "development";
 		process.env.PLOY_MOCK_SERVER_URL = "https://mock";
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		process.chdir(originalCwd);
+		await rm(scratchDir, { recursive: true, force: true });
+
 		globalThis.fetch = originalFetch;
 		if (originalNodeEnv === undefined) {
 			delete process.env.NODE_ENV;
@@ -71,6 +94,15 @@ describe("initPloyForDev state bindings", () => {
 			globalThis as Record<symbol, unknown>,
 			ployContextSymbol,
 		);
+		if (originalNextRequestContext === undefined) {
+			Reflect.deleteProperty(
+				globalThis as Record<symbol, unknown>,
+				nextRequestContextSymbol,
+			);
+		} else {
+			(globalThis as Record<symbol, unknown>)[nextRequestContextSymbol] =
+				originalNextRequestContext;
+		}
 	});
 
 	it("injects KV-compatible state bindings in local Next.js dev", async () => {
@@ -177,5 +209,88 @@ describe("initPloyForDev state bindings", () => {
 
 		const listed = await env.STATE.list();
 		expect(listed.keys).toEqual([{ name: "settings" }]);
+	});
+
+	it("mirrors the project's .env onto env.vars", async () => {
+		const projectDir = await mkdtemp(join(tmpdir(), "ploy-nextjs-env-"));
+		const originalCwd = process.cwd();
+
+		try {
+			await writeFile(
+				join(projectDir, "ploy.yaml"),
+				["kind: nextjs", "db:", "  DB: default", ""].join("\n"),
+			);
+			await writeFile(
+				join(projectDir, ".env"),
+				["APP_NAME=nextjs-db-test", "CUSTOM_GREETING=hello-from-ploy", ""].join(
+					"\n",
+				),
+			);
+
+			process.chdir(projectDir);
+			await initPloyForDev();
+
+			const { env } = getPloyContext() as {
+				env: { vars?: Record<string, string> };
+			};
+			// Nothing is declared anywhere; every .env entry shows up, matching a
+			// deployment that receives every variable from the project settings.
+			expect(env.vars).toEqual({
+				APP_NAME: "nextjs-db-test",
+				CUSTOM_GREETING: "hello-from-ploy",
+			});
+		} finally {
+			process.chdir(originalCwd);
+			await rm(projectDir, { recursive: true, force: true });
+		}
+	});
+
+	it("leaves env.vars empty when the project has no .env", async () => {
+		const projectDir = await mkdtemp(join(tmpdir(), "ploy-nextjs-noenv-"));
+		const originalCwd = process.cwd();
+
+		try {
+			await writeFile(
+				join(projectDir, "ploy.yaml"),
+				["kind: nextjs", "db:", "  DB: default", ""].join("\n"),
+			);
+
+			process.chdir(projectDir);
+			await initPloyForDev();
+
+			const { env } = getPloyContext() as {
+				env: { vars?: Record<string, string> };
+			};
+			// Always an object, never undefined — the generated types declare
+			// `vars` unconditionally.
+			expect(env.vars).toEqual({});
+		} finally {
+			process.chdir(originalCwd);
+			await rm(projectDir, { recursive: true, force: true });
+		}
+	});
+
+	it("reuses the active Next.js request context waitUntil hook", async () => {
+		const waitUntil = vi.fn();
+		(globalThis as Record<symbol, unknown>)[nextRequestContextSymbol] = {
+			get: () => ({ waitUntil }),
+		};
+
+		globalThis.fetch = () => {
+			throw new Error("Unexpected fetch");
+		};
+
+		await initPloyForDev({
+			bindings: {},
+		});
+
+		const { ctx } = getPloyContext();
+		expect(ctx).toBeDefined();
+
+		const promise = Promise.resolve();
+		ctx?.waitUntil(promise);
+
+		expect(waitUntil).toHaveBeenCalledOnce();
+		expect(waitUntil).toHaveBeenCalledWith(promise);
 	});
 });

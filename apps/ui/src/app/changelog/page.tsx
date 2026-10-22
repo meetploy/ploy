@@ -1,5 +1,6 @@
 import { ChangelogComponent } from "@/components/changelog";
 import { HeroRSC } from "@/components/landing/hero-rsc";
+import { canonical } from "@/lib/seo";
 
 import type { Changelog } from "content-collections";
 
@@ -24,9 +25,10 @@ export default async function ChangelogPage() {
 
 export async function generateMetadata() {
 	return {
-		title: "Changelog - Ploy",
+		title: "Changelog | Ploy",
 		description:
-			"Stay up to date with the latest features, improvements, and fixes in Ploy.",
+			"Every new feature, improvement, and fix shipped to the Ploy agent deployment platform.",
+		alternates: { canonical: canonical("/changelog") },
 		openGraph: {
 			title: "Changelog - Ploy",
 			description:

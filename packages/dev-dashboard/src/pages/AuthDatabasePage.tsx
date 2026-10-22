@@ -11,6 +11,18 @@ import {
 } from "lucide-react";
 import { useCallback, useState } from "react";
 
+import { AuthSchemaSidebar } from "@/components/auth-schema-sidebar";
+import {
+	executeAuthQuery,
+	fetchAuthSettings,
+	fetchAuthTableData,
+	fetchAuthTables,
+	fetchConfig,
+	updateAuthSettings,
+	type AuthSettings,
+	type QueryResult,
+} from "@/lib/api";
+
 import {
 	Button,
 	Card,
@@ -33,17 +45,6 @@ import {
 	TabsList,
 	TabsTrigger,
 } from "@meetploy/storybook";
-import { AuthSchemaSidebar } from "@/components/auth-schema-sidebar";
-import {
-	executeAuthQuery,
-	fetchAuthSettings,
-	fetchAuthTableData,
-	fetchAuthTables,
-	fetchConfig,
-	updateAuthSettings,
-	type AuthSettings,
-	type QueryResult,
-} from "@/lib/api";
 
 function formatCellValue(value: unknown): string {
 	if (value === null) {
@@ -227,7 +228,9 @@ export function AuthDatabasePage() {
 	});
 
 	const handleExecute = () => {
-		if (!query.trim()) return;
+		if (!query.trim()) {
+			return;
+		}
 		executeMutation.mutate(query);
 	};
 

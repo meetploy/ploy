@@ -1,15 +1,36 @@
 import { id } from "@steebchen/id";
 
 import { formatError } from "@/error.js";
+import { isUserWorkerScriptName, userWorkerDeploymentId } from "@/worker-id.js";
 
-import { extractTraceId, shouldLogRequest } from "@meetploy/shared";
+import {
+	extractTraceId,
+	shouldLogRequest,
+	isRequestId,
+	REQUEST_ID_HEADER,
+	workerInvocationKind,
+} from "@meetploy/shared";
+
+import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import {
+	SERVICE_CALL_MARKER,
+	SERVICE_ENTRYPOINT,
+	type ServiceCallMarker,
+} from "./scoped-service.js";
+import {
+	USER_WORKER_ATTEMPT_MARKER,
+	USER_WORKER_USAGE_WAIT_MS,
+	WorkerUsageCorrelator,
+} from "./worker-usage.js";
 
 import type { TraceEvent } from "@meetploy/shared";
 
-interface Env {
+interface Env extends DiagnosticEnv {
 	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
+	// Name of the handler pod (its HOSTNAME), recorded on each request log.
+	HANDLER_POD?: string | null;
 }
 
 interface WorkflowLogContext {
@@ -30,6 +51,24 @@ interface InternalLogMetadataMarker {
 	__ployInternalLogMeta?: {
 		workflowStep?: WorkflowStepLogContext;
 	};
+}
+
+const WORKER_LOG_TAG = "[__worker__]";
+
+const workerUsage = new WorkerUsageCorrelator();
+
+// Timeout for internal log and request ingestion calls (ms)
+const INTERNAL_INGEST_TIMEOUT_MS = 5_000;
+// Per-line prefix written by buildWorkerConsoleCode's __ployPrefixLines into
+// process.stdout/stderr chunks. Strip it from any captured string fragments
+// so the dashboard never shows the raw tag.
+const WORKER_LINE_PREFIX_REGEX = /^\[__worker__\] /gm;
+
+function stripWorkerLinePrefix(value: unknown): unknown {
+	if (typeof value !== "string") {
+		return value;
+	}
+	return value.replace(WORKER_LINE_PREFIX_REGEX, "");
 }
 
 function getHeader(
@@ -62,33 +101,156 @@ function resolveLogRequestUrl(
 	return null;
 }
 
+function findLogMarker(
+	event: TraceEvent,
+	key: string,
+): Record<string, unknown> | undefined {
+	return event.logs
+		?.flatMap((log) => log.message)
+		.find(
+			(value): value is Record<string, unknown> =>
+				typeof value === "object" && value !== null && key in value,
+		);
+}
+
+interface ServiceCall {
+	marker: Record<string, unknown>;
+	call: ServiceCallMarker;
+}
+
+/**
+ * The attribution the handler pinned for a service-binding call, or null when
+ * the event carries no well-formed marker.
+ */
+function findServiceCall(event: TraceEvent): ServiceCall | null {
+	const marker = findLogMarker(event, SERVICE_CALL_MARKER);
+	const call = marker?.[SERVICE_CALL_MARKER];
+	if (!marker || typeof call !== "object" || call === null) {
+		return null;
+	}
+	const { requestId, deploymentId, host, callerDeploymentId } = call as Record<
+		string,
+		unknown
+	>;
+	if (
+		typeof requestId !== "string" ||
+		typeof deploymentId !== "string" ||
+		typeof host !== "string" ||
+		typeof callerDeploymentId !== "string"
+	) {
+		return null;
+	}
+	return {
+		marker,
+		call: { requestId, deploymentId, host, callerDeploymentId },
+	};
+}
+
+/**
+ * Headers of a service-binding call as the handler served it. The calling
+ * worker wrote the originals, so every platform header it set is dropped and
+ * the request ID and host the handler pinned take their place.
+ */
+export function serviceCallHeaders(
+	headers: Record<string, string>,
+	call: ServiceCallMarker,
+): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const [name, value] of Object.entries(headers)) {
+		const lower = name.toLowerCase();
+		if (
+			lower.startsWith("x-ploy-") ||
+			lower === REQUEST_ID_HEADER.toLowerCase()
+		) {
+			continue;
+		}
+		result[name] = value;
+	}
+	result[REQUEST_ID_HEADER] = call.requestId;
+	result["X-Ploy-Host"] = call.host;
+	return result;
+}
+
+function recordUserWorkerUsage(event: TraceEvent): void {
+	// A service-binding call carries whatever headers the calling worker set,
+	// including its own attempt ID, so it must not report usage for it.
+	if (event.entrypoint === SERVICE_ENTRYPOINT) {
+		return;
+	}
+	const attemptId = getHeader(
+		event.event?.request?.headers ?? {},
+		"X-Ploy-Attempt-Id",
+	);
+	if (!attemptId) {
+		return;
+	}
+	workerUsage.record(attemptId, {
+		cpuTime: event.cpuTime ?? 0,
+		wallTime: event.wallTime ?? 0,
+		outcome: event.outcome,
+	});
+}
+
 function extractInternalLogMetadata(message: unknown[]): {
 	message: unknown[];
 	workflowStep: WorkflowStepLogContext | null;
 } {
-	if (message.length === 0) {
-		return { message, workflowStep: null };
+	let result = message;
+
+	if (result.length > 0 && result[0] === WORKER_LOG_TAG) {
+		result = result.slice(1);
 	}
 
-	const lastEntry = message.at(-1);
-	if (
-		typeof lastEntry !== "object" ||
-		lastEntry === null ||
-		!("__ployInternalLogMeta" in (lastEntry as InternalLogMetadataMarker))
-	) {
-		return { message, workflowStep: null };
+	let workflowStep: WorkflowStepLogContext | null = null;
+	if (result.length > 0) {
+		const lastEntry = result.at(-1);
+		if (
+			typeof lastEntry === "object" &&
+			lastEntry !== null &&
+			"__ployInternalLogMeta" in (lastEntry as InternalLogMetadataMarker)
+		) {
+			const internalMetadata = (lastEntry as InternalLogMetadataMarker)
+				.__ployInternalLogMeta;
+			workflowStep = internalMetadata?.workflowStep ?? null;
+			result = result.slice(0, -1);
+		}
 	}
 
-	const internalMetadata = (lastEntry as InternalLogMetadataMarker)
-		.__ployInternalLogMeta;
 	return {
-		message: message.slice(0, -1),
-		workflowStep: internalMetadata?.workflowStep ?? null,
+		message: result.map(stripWorkerLinePrefix),
+		workflowStep,
+	};
+}
+
+/**
+ * The runtime stops a deployment that spends its CPU limit without logging
+ * anything, so the deployment's logs say why its request failed.
+ */
+export function cpuLimitExceededLog(event: TraceEvent): {
+	level: string;
+	message: string[];
+	timestamp: number;
+} {
+	const used =
+		typeof event.cpuTime === "number" && event.cpuTime > 0
+			? ` after ${Math.round(event.cpuTime)} ms of CPU time`
+			: "";
+	return {
+		level: "error",
+		message: [
+			`Worker exceeded its CPU time limit and was stopped${used}. Move heavy work out of the request, or split it into smaller pieces.`,
+		],
+		timestamp: event.eventTimestamp ?? Date.now(),
 	};
 }
 
 export default {
 	async tail(events: TraceEvent[], env: Env) {
+		// Record user worker usage first, so a dispatcher event never waits on a
+		// user worker event that is queued behind it in the same batch.
+		for (const event of events) {
+			recordUserWorkerUsage(event);
+		}
 		for (const event of events) {
 			// Extract request URL if available
 			const rawRequestUrl = event.event?.request?.url;
@@ -96,20 +258,95 @@ export default {
 				continue;
 			}
 
+			const isDispatcherCandidate =
+				event.scriptName === "main" ||
+				event.scriptName === null ||
+				event.scriptName === undefined;
+			// A service-binding call is served by the dispatcher, but the request it
+			// reports is the one the calling worker built.
+			const serviceCall =
+				isDispatcherCandidate && event.entrypoint === SERVICE_ENTRYPOINT
+					? findServiceCall(event)
+					: undefined;
+			// Only the service entrypoint logs this marker. Anywhere else it was
+			// forged, or the runtime stopped reporting the entrypoint; either way
+			// the event's headers cannot be trusted to attribute it.
+			if (
+				serviceCall === null ||
+				(serviceCall === undefined &&
+					isDispatcherCandidate &&
+					findLogMarker(event, SERVICE_CALL_MARKER) !== undefined)
+			) {
+				continue;
+			}
+
 			// Extract trace ID from request headers or generate a new one
 			// This allows request correlation across logs and request entries
-			const requestHeaders = event.event?.request?.headers ?? {};
+			const rawRequestHeaders = event.event?.request?.headers ?? {};
+			const requestHeaders = serviceCall
+				? serviceCallHeaders(rawRequestHeaders, serviceCall.call)
+				: rawRequestHeaders;
 			const workflowExecutionId = getHeader(
 				requestHeaders,
 				"X-Ploy-Workflow-Execute",
 			);
-			const shouldIngestRequestLog =
-				!workflowExecutionId && shouldLogRequest(rawRequestUrl);
+			const scopeMarker = isDispatcherCandidate
+				? findLogMarker(event, "__ployRequestScope")
+				: undefined;
+			const attemptMarker = isDispatcherCandidate
+				? findLogMarker(event, USER_WORKER_ATTEMPT_MARKER)
+				: undefined;
+			const attemptHeader = getHeader(requestHeaders, "X-Ploy-Attempt-Id");
+			const announcedAttemptId = attemptMarker?.[USER_WORKER_ATTEMPT_MARKER];
+			// The dispatcher's attempt ID is generated per request, so it never
+			// equals an X-Ploy-Attempt-Id the client sent. A user worker's request
+			// carries the header, and only a user worker can log a marker that
+			// matches its own header.
+			const invokedAttemptId =
+				typeof announcedAttemptId === "string" &&
+				announcedAttemptId !== attemptHeader
+					? announcedAttemptId
+					: undefined;
+			// Both the main dispatcher worker and dynamically loaded user workers
+			// are tailed, so a request served by a user worker produces two trace
+			// events. Only the dispatcher event ingests the request log — it exists
+			// for every request, including static projects that never reach a user
+			// worker — and takes the user worker's CPU time from its event. User
+			// worker events still contribute their console logs. workerd reports
+			// no script name for either, so a user worker event is recognized by
+			// the attempt ID the dispatcher passes to it.
+			const isUserWorkerEvent =
+				isUserWorkerScriptName(event.scriptName) ||
+				(attemptHeader !== undefined &&
+					scopeMarker === undefined &&
+					invokedAttemptId === undefined);
+			if (isUserWorkerEvent && event.exceptions?.length) {
+				await sendDiagnostic(env, {
+					version: 1,
+					eventId: crypto.randomUUID(),
+					requestId: getHeader(requestHeaders, "X-Request-Id") ?? "",
+					attemptId: getHeader(requestHeaders, "X-Ploy-Attempt-Id"),
+					kind: "application_exception",
+					service: "handler",
+					phase: "invoke",
+					code: "uncaught_exception",
+					responseSource: "application",
+					streamState: "unknown",
+					timestamp: new Date(event.eventTimestamp ?? Date.now()).toISOString(),
+				});
+			}
 			const requestUrl = resolveLogRequestUrl(rawRequestUrl, requestHeaders);
 			if (!requestUrl) {
 				// Skip internal requests unless they are workflow execution requests
 				continue;
 			}
+			// Judge the resolved URL, not the raw one: cron, queue and timer
+			// invocations are dialed on the handler pod's IP, so their raw URL
+			// looks internal while X-Ploy-Host names the deployment they ran for.
+			const shouldIngestRequestLog =
+				!workflowExecutionId &&
+				!isUserWorkerEvent &&
+				shouldLogRequest(requestUrl);
 			const traceId = extractTraceId(requestHeaders) ?? id();
 			const workflow: WorkflowLogContext | null = workflowExecutionId
 				? {
@@ -119,40 +356,64 @@ export default {
 					}
 				: null;
 
-			// Send logs to internal API
-			try {
-				// Add exceptions as error-level logs with full stack traces
-				const logs = [
-					...(event.logs ?? []),
-					...(event.exceptions?.map((exception) => ({
-						level: "error",
-						message: exception.stack
-							? [exception.name, exception.message, exception.stack]
-							: [exception.name, exception.message],
-						timestamp: exception.timestamp,
-					})) ?? []),
-				];
+			const scope =
+				scopeMarker !== undefined
+					? (
+							scopeMarker as {
+								__ployRequestScope: {
+									requestId?: string;
+									deploymentId?: string;
+								};
+							}
+						).__ployRequestScope
+					: undefined;
+			// Add exceptions as error-level logs with full stack traces
+			const logs = [
+				...(event.logs ?? []).filter(
+					(log) =>
+						(scopeMarker === undefined || !log.message.includes(scopeMarker)) &&
+						(attemptMarker === undefined ||
+							!log.message.includes(attemptMarker)) &&
+						(serviceCall === undefined ||
+							!log.message.includes(serviceCall.marker)),
+				),
+				...(event.exceptions?.map((exception) => ({
+					level: "error",
+					message: exception.stack
+						? [exception.name, exception.message, exception.stack]
+						: [exception.name, exception.message],
+					timestamp: exception.timestamp,
+				})) ?? []),
+				...(isUserWorkerEvent && event.outcome === "exceededCpu"
+					? [cpuLimitExceededLog(event)]
+					: []),
+			];
 
-				// Generate IDs and timestamps at the source (before HTTP latency)
-				// to ensure accurate timing regardless of network delays
-				const now = new Date().toISOString();
-				const logsWithIds = logs.map((log) => {
-					const extractedMetadata = extractInternalLogMetadata(log.message);
-					return {
-						...log,
-						id: id(),
-						createdAt: now,
-						message: extractedMetadata.message,
-						metadata: extractedMetadata.workflowStep
-							? { workflowStep: extractedMetadata.workflowStep }
-							: undefined,
-					};
-				});
+			// Most requests log nothing, and the ingest would only resolve the host
+			// to throw the result away.
+			if (logs.length > 0) {
+				try {
+					// Generate IDs and timestamps at the source (before HTTP latency)
+					// to ensure accurate timing regardless of network delays
+					const now = new Date().toISOString();
+					const logsWithIds = logs.map((log) => {
+						const extractedMetadata = extractInternalLogMetadata(log.message);
+						const metadata: Record<string, unknown> = {
+							source: isUserWorkerEvent ? "worker" : "dispatcher",
+						};
+						if (extractedMetadata.workflowStep) {
+							metadata.workflowStep = extractedMetadata.workflowStep;
+						}
+						return {
+							...log,
+							id: id(),
+							createdAt: now,
+							message: extractedMetadata.message,
+							metadata,
+						};
+					});
 
-				// Create a plain object copy to avoid serialization issues
-				// Parse and stringify to ensure all nested objects are serializable
-				const eventWithExceptions = JSON.parse(
-					JSON.stringify({
+					const eventWithExceptions = {
 						logs: logsWithIds,
 						eventTimestamp: event.eventTimestamp,
 						event: event.event,
@@ -162,28 +423,45 @@ export default {
 						cpuTime: event.cpuTime,
 						truncated: event.truncated,
 						executionModel: event.executionModel,
-					}),
-				) as TraceEvent;
+					};
 
-				await env.internal.fetch("http://internal/logs/ingest", {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-					},
-					body: JSON.stringify({
-						url: requestUrl,
-						traceId,
-						workflow,
-						event: eventWithExceptions,
-					}),
-				});
-			} catch (error) {
-				const formattedError = formatError(error);
-				// eslint-disable-next-line no-console
-				console.error(
-					"[tail] Failed to send logs to internal API",
-					formattedError,
-				);
+					const ingestResponse = await env.internal.fetch(
+						"http://internal/logs/ingest",
+						{
+							method: "POST",
+							signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
+							headers: {
+								"Content-Type": "application/json",
+								"X-Request-Id": getHeader(requestHeaders, "X-Request-Id") ?? "",
+							},
+							body: JSON.stringify({
+								url: requestUrl,
+								deploymentId:
+									userWorkerDeploymentId(event.scriptName) ??
+									serviceCall?.call.deploymentId ??
+									(scope?.requestId ===
+									getHeader(requestHeaders, "X-Request-Id")
+										? scope?.deploymentId
+										: undefined),
+								traceId,
+								workflow,
+								event: eventWithExceptions,
+							}),
+						},
+					);
+					if (!ingestResponse.ok) {
+						throw new Error(
+							`Internal ingestion returned ${ingestResponse.status}`,
+						);
+					}
+				} catch (error) {
+					const formattedError = formatError(error);
+					// eslint-disable-next-line no-console
+					console.error("[tail] Failed to send logs to internal API", {
+						request_id: getHeader(requestHeaders, "X-Request-Id"),
+						error: formattedError,
+					});
+				}
 			}
 
 			// Send request log to internal API
@@ -197,39 +475,90 @@ export default {
 					const userAgent =
 						requestHeaders["user-agent"] || requestHeaders["User-Agent"];
 
+					const userWorkerUsage = invokedAttemptId
+						? await workerUsage.take(
+								invokedAttemptId,
+								USER_WORKER_USAGE_WAIT_MS,
+							)
+						: undefined;
+					if (invokedAttemptId && !userWorkerUsage) {
+						// eslint-disable-next-line no-console
+						console.warn("[tail] User worker usage missing", {
+							request_id: getHeader(requestHeaders, "X-Request-Id"),
+						});
+					}
+
+					// A service call's platform headers were dropped above, so only
+					// the platform's job dispatchers can mark a request as a job.
+					const invocation = workerInvocationKind((name) =>
+						getHeader(requestHeaders, name),
+					);
+
 					// Generate ID and timestamp at the source (before HTTP latency)
 					const requestLogId = id();
 					const requestLogCreatedAt = new Date().toISOString();
 
-					await env.internal.fetch("http://internal/requests/ingest", {
-						method: "POST",
-						headers: {
-							"Content-Type": "application/json",
+					const ingestResponse = await env.internal.fetch(
+						"http://internal/requests/ingest",
+						{
+							method: "POST",
+							signal: AbortSignal.timeout(INTERNAL_INGEST_TIMEOUT_MS),
+							headers: {
+								"Content-Type": "application/json",
+								"X-Request-Id": getHeader(requestHeaders, "X-Request-Id") ?? "",
+							},
+							body: JSON.stringify({
+								id: requestLogId,
+								createdAt: requestLogCreatedAt,
+								url: requestUrl,
+								traceId,
+								requestId: isRequestId(
+									getHeader(requestHeaders, "X-Request-Id"),
+								)
+									? getHeader(requestHeaders, "X-Request-Id")
+									: undefined,
+								deploymentId:
+									serviceCall?.call.deploymentId ??
+									(scope?.requestId ===
+									(getHeader(requestHeaders, "X-Request-Id") ?? "")
+										? scope?.deploymentId
+										: undefined),
+								callerDeploymentId: serviceCall?.call.callerDeploymentId,
+								trigger: invocation === "request" ? undefined : invocation,
+								method: event.event.request.method,
+								headers: serviceCall
+									? requestHeaders
+									: event.event.request.headers,
+								statusCode: event.event.response?.status,
+								clientIp: event.event.request.cf?.clientIp,
+								wallTime: event.wallTime,
+								cpuTime: userWorkerUsage?.cpuTime ?? event.cpuTime,
+								requestSize: event.event.request.bodySize,
+								responseSize: event.event.response?.bodySize,
+								responseContentType: event.event.response?.contentType,
+								outcome:
+									userWorkerUsage?.outcome && userWorkerUsage.outcome !== "ok"
+										? userWorkerUsage.outcome
+										: event.outcome,
+								eventTimestamp: event.eventTimestamp,
+								origin,
+								userAgent,
+								handlerPod: env.HANDLER_POD || undefined,
+							}),
 						},
-						body: JSON.stringify({
-							id: requestLogId,
-							createdAt: requestLogCreatedAt,
-							url: requestUrl,
-							traceId,
-							method: event.event.request.method,
-							headers: event.event.request.headers,
-							statusCode: event.event.response?.status,
-							clientIp: event.event.request.cf?.clientIp,
-							wallTime: event.wallTime,
-							cpuTime: event.cpuTime,
-							outcome: event.outcome,
-							eventTimestamp: event.eventTimestamp,
-							origin,
-							userAgent,
-						}),
-					});
+					);
+					if (!ingestResponse.ok) {
+						throw new Error(
+							`Internal ingestion returned ${ingestResponse.status}`,
+						);
+					}
 				} catch (error) {
 					const formattedError = formatError(error);
 					// eslint-disable-next-line no-console
-					console.error(
-						"[tail] Failed to send request log to internal API",
-						formattedError,
-					);
+					console.error("[tail] Failed to send request log to internal API", {
+						request_id: getHeader(requestHeaders, "X-Request-Id"),
+						error: formattedError,
+					});
 				}
 			}
 		}

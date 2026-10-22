@@ -1,11 +1,23 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import { db, TimerEntryStatus, tables } from "@meetploy/db";
+import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
-const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
-const TIMER_POLL_INTERVAL =
-	Number(process.env.TIMER_POLL_INTERVAL) || 1000;
+import { activeScopeSql } from "./active-scope.js";
+import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
+
+const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
+
+/**
+ * How long a claimed timer entry stays invisible to other polls. Long enough to
+ * cover a slow handler call, short enough that a broker that died mid-fire does
+ * not strand the entry for long.
+ */
+const TIMER_CLAIM_LEASE_SECONDS = 60;
+
+let isShuttingDown = false;
 
 async function processTimerEntry(
 	entry: typeof tables.timerEntry.$inferSelect & {
@@ -29,27 +41,30 @@ async function processTimerEntry(
 	}
 
 	try {
-		const response = await fetch(`${HANDLER_URL}/_ploy/timer/fire`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				"X-Ploy-Timer-Fire": "true",
-				"X-Ploy-Timer-Id": entry.id,
-				"X-Ploy-Timer-Name": entry.timer?.name ?? "",
-				"X-Ploy-Host": entry.deploymentHost,
+		const response = await handlerInternalFetch(
+			entry.deploymentHost,
+			"/_ploy/timer/fire",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Timer-Fire": "true",
+					"X-Ploy-Timer-Id": entry.id,
+					"X-Ploy-Timer-Name": entry.timer?.name ?? "",
+					"X-Ploy-Host": entry.deploymentHost,
+					...buildTrustedDeploymentHeaders(entry),
+				},
+				body: JSON.stringify({
+					scheduledTime: entry.scheduledTime.getTime(),
+					payload: entry.payload,
+					intervalMs: entry.intervalMs ?? undefined,
+				}),
 			},
-			body: JSON.stringify({
-				scheduledTime: entry.scheduledTime.getTime(),
-				payload: entry.payload,
-				intervalMs: entry.intervalMs ?? undefined,
-			}),
-		});
+		);
 
 		if (!response.ok) {
 			const errorText = await response.text();
-			throw new Error(
-				`Handler returned ${response.status}: ${errorText}`,
-			);
+			throw new Error(`Handler returned ${response.status}: ${errorText}`);
 		}
 
 		const result = await response.json();
@@ -90,8 +105,7 @@ async function processTimerEntry(
 			});
 		}
 	} catch (error) {
-		const errorMessage =
-			error instanceof Error ? error.message : String(error);
+		const errorMessage = error instanceof Error ? error.message : String(error);
 		logger.error("Timer processing error", {
 			timerEntryId: entry.id,
 			error: errorMessage,
@@ -112,39 +126,100 @@ async function processTimerEntry(
 	}
 }
 
-async function pollTimerEntries(): Promise<void> {
-	try {
-		const pendingEntries = await db.query.timerEntry.findMany({
-			where: {
-				status: TimerEntryStatus.PENDING,
-				scheduledTime: { lte: new Date() },
-			},
-			with: {
-				timer: true,
-			},
-			limit: 50,
-			orderBy: (t, { asc }) => asc(t.scheduledTime),
-		});
+/**
+ * Take a short lease on the due entries before any of them fire.
+ *
+ * Firing is deliberately not awaited, so without a lease the next poll — a
+ * second later — would re-select the same entries and fire them again. The
+ * lease expires so an entry whose broker died is retried rather than stranded,
+ * and `for update skip locked` keeps concurrent brokers off each other's rows.
+ *
+ * Due entries of a deleted project or organization are cancelled in the same
+ * statement instead of being claimed, so they never fire.
+ */
+export async function claimDueTimerEntries(limit = 50): Promise<string[]> {
+	const claimed = await db.execute(sql`
+		with due_entries as materialized (
+			select id, timer_id, ${activeScopeSql(
+				sql`(select timer.organization_id from timer where timer.id = timer_entry.timer_id)`,
+				sql`timer_entry.source_project_id`,
+			)} as active
+			from timer_entry
+			where status = ${TimerEntryStatus.PENDING}
+				and scheduled_time <= now()
+				and (claimed_at is null or claimed_at < now() - make_interval(secs => ${TIMER_CLAIM_LEASE_SECONDS}))
+			order by scheduled_time
+			for update skip locked
+			limit ${limit}
+		), cancelled as (
+			update timer_entry
+			set status = ${TimerEntryStatus.CANCELLED}
+			from due_entries
+			where timer_entry.id = due_entries.id
+				and timer_entry.timer_id = due_entries.timer_id
+				and not due_entries.active
+		)
+		update timer_entry
+		set claimed_at = now()
+		from due_entries
+		where timer_entry.id = due_entries.id
+			and timer_entry.timer_id = due_entries.timer_id
+			and due_entries.active
+		returning timer_entry.id
+	`);
 
-		for (const entry of pendingEntries) {
-			processTimerEntry(entry).catch((error) => {
-				logger.error("Unexpected error processing timer entry", {
-					timerEntryId: entry.id,
-					error:
-						error instanceof Error ? error.message : String(error),
-				});
-			});
+	return (claimed.rows as unknown as { id: string }[]).map((row) => row.id);
+}
+
+async function pollTimerEntries(): Promise<void> {
+	if (isShuttingDown) {
+		return;
+	}
+
+	const claimedIds = await claimDueTimerEntries();
+
+	if (claimedIds.length === 0) {
+		return;
+	}
+
+	const pendingEntries = await db.query.timerEntry.findMany({
+		where: {
+			id: { in: claimedIds },
+		},
+		with: {
+			timer: true,
+		},
+		orderBy: (t, { asc }) => asc(t.scheduledTime),
+	});
+
+	for (const entry of pendingEntries) {
+		if (isShuttingDown) {
+			break;
 		}
-	} catch (error) {
-		logger.error("Error polling timer entries", {
-			error: error instanceof Error ? error.message : String(error),
+
+		processTimerEntry(entry).catch((error) => {
+			logger.error("Unexpected error processing timer entry", {
+				timerEntryId: entry.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		});
 	}
 }
 
-export function startTimerPolling(): void {
-	setInterval(pollTimerEntries, TIMER_POLL_INTERVAL);
-	logger.info("Timer entry polling started", {
+export function startTimerPolling(): () => Promise<void> {
+	const loop = startPollingLoop({
+		name: "timer-entries",
 		intervalMs: TIMER_POLL_INTERVAL,
+		poll: () =>
+			runBackgroundTask(
+				{ serviceName: "ploy-broker", action: "poll-timers" },
+				pollTimerEntries,
+			),
 	});
+
+	// Return cleanup function for graceful shutdown
+	return async () => {
+		isShuttingDown = true;
+		await loop.stop();
+	};
 }

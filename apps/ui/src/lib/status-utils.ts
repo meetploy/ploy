@@ -5,6 +5,10 @@ export interface StatusDisplay {
 	icon: string;
 }
 
+export function isDeploymentInProgress(status: string): boolean {
+	return ["pending", "syncing", "building", "uploading"].includes(status);
+}
+
 export function getStatusDisplay(
 	status: string,
 	options?: { separateColors?: boolean },
@@ -47,6 +51,15 @@ export function getStatusDisplay(
 				bgColor: separateColors ? "bg-blue-50 dark:bg-blue-950" : undefined,
 				label: "Pending",
 				icon: "○",
+			};
+		case "canceled":
+			return {
+				color: separateColors
+					? "text-muted-foreground"
+					: "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200",
+				bgColor: separateColors ? "bg-muted" : undefined,
+				label: "Canceled",
+				icon: "⊘",
 			};
 		case "syncing":
 		case "building":

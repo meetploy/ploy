@@ -6,18 +6,19 @@
 	"type": "module",
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
-		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --no-warnings --enable-source-maps --env-file=../../.env dist/serve.js\"",
+		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --no-warnings --enable-source-maps --env-file-if-exists=../../.env dist/serve.js\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
 		"@hono/node-server": "^1.14.4",
+		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"dns2": "^2.1.0",
-		"drizzle-orm": "1.0.0-beta.1-57a367f",
+		"drizzle-orm": "1.0.0-rc.4",
 		"hono": "^4.7.12"
 	},
 	"devDependencies": {

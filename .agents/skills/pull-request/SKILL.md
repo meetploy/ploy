@@ -1,0 +1,135 @@
+---
+name: pull-request
+description: Create, update, illustrate, and hand off pull requests in this repo. Use when opening a PR, pushing a branch for review, writing or revising a PR title/description, embedding a screenshot or image in a PR body, syncing a branch with main, or whenever the user mentions "PR", "pull request", "open a PR", "update the PR", or "attach a screenshot to the PR".
+---
+
+# Pull requests
+
+The repo is `meetploy/ploy`; the base branch is `main`.
+
+## Before opening
+
+Run from the repository root, in this order:
+
+```bash
+pnpm format                       # always
+pnpm build                        # always after finishing a feature
+cd apps/ui && pnpm generate       # only if API routes changed — regenerates the OpenAPI types
+pnpm test:unit                    # scope to the specs you touched
+```
+
+`pnpm generate` matters because CI runs `pnpm build && git diff --exit-code`: a stale generated client fails the build job with a dirty-tree error rather than a useful message.
+
+Never open a PR from `main` — branch first if you are on it.
+
+## Creating the PR
+
+```bash
+gh pr create --base main --title "<type>(<scope>): <summary>" --body "$(cat <<'EOF'
+...
+EOF
+)"
+```
+
+- Title uses conventional-commit format and is **max 50 characters**. A bot (`.github/workflows/pr.yml`) validates and can rewrite it, but get it right yourself.
+- Never write a bracketed skip marker (`[skip ci]`, `[ci skip]`, `[skip deploy]`, …) anywhere in the title or body, not even in backticks. The squash merge copies the PR body into the commit message on `main`, and GitHub Actions then skips every push workflow, so the merge never builds or deploys. Describe the marker in words instead ("the skip-ci marker").
+- Always **ready-for-review**, never a draft, unless the user explicitly asks for a draft.
+- Always write both a title **and** a description. If later commits change the scope, update both before handing the PR off — a stale description is worse than none.
+- A good description states the problem first, then the approach, then anything a reviewer would otherwise have to reverse-engineer (non-obvious constraints, deliberate omissions, verification performed).
+- End the body with:
+
+  ```text
+  🤖 Generated with [Claude Code](https://claude.com/claude-code)
+  ```
+
+## Pushing
+
+- In Conductor workspaces SSH push fails; use the gh credential helper over HTTPS:
+
+  ```bash
+  git -c credential.helper='!gh auth git-credential' push -u origin <branch>
+  ```
+
+- `gh pr create` needs the branch on the remote first, or an explicit `--head <branch>`.
+- When checking out someone else's PR or a remote branch, set upstream so plain `git pull`/`git push` work: `gh pr checkout <n>`, or `git checkout -B <branch> FETCH_HEAD && git branch --set-upstream-to=origin/<branch>`.
+- Force-push only on feature branches, never on `main`. Do not `--amend` a commit that is already pushed.
+- Check `git remote -v` before pushing — this repo has a second remote (`wip`) alongside `origin`. PRs go to `origin`.
+
+## Syncing a feature branch with main
+
+**Default to a merge commit.** `git fetch origin && git merge origin/main` — it preserves the branch's existing commits and their pushed hashes, so review comments stay anchored, CI results stay valid, and nobody working from the branch has to recover from rewritten history.
+
+Reach for `git rebase origin/main` only when it is required or clearly better, and say why. Legitimate reasons:
+
+- The branch is unpushed and unshared, so nothing can break.
+- A maintainer asked for linear history, or the PR is being prepared for a fast-forward merge.
+- The branch has accumulated noisy merge commits from repeated syncs and needs tidying before review.
+- A merge would produce a tangled conflict that a rebase resolves cleanly commit-by-commit.
+
+Not reasons to rebase: "linear history is nicer", or habit.
+
+After a rebase, force-push with `--force-with-lease` (never plain `--force`) to update the PR — do this automatically, without pausing to confirm. If the local branch name differs from the remote PR branch, push with an explicit `local:remote` refspec.
+
+Two conflict cases have fixed recipes:
+
+- **`pnpm-lock.yaml`**: don't hand-resolve — run `pnpm install` and commit the result.
+- **Migrations**: never hand-resolve anything under `packages/db/migrations/`. After merging `main`, run `pnpm migrations:check`; if it fails, delete your branch's migration folder and regenerate with `pnpm migrations --name <same name>` — see the `migrations` skill for the full procedure, including how to preserve adapted SQL.
+
+## Screenshots
+
+Include screenshots for changes to the dashboard UI (`apps/ui`) and the admin UI (`ee/`) — run the app locally, capture the new/changed state, and embed it. For a change to an existing screen, show a before/after pair; for anything with light and dark styling, include both themes.
+
+Do **not** screenshot `apps/docs`, and do not screenshot content-only changes elsewhere (marketing copy, changelog entries, MDX prose). Prose always renders fine, so the screenshot proves nothing and costs a local server run — link the changed file instead.
+
+Screenshots must never contain real user data, tokens, API keys, or third-party email addresses. Use locally seeded accounts and projects only.
+
+### Embedding a screenshot in the PR body
+
+**`meetploy/ploy` is a private repository.** Every image URL in a PR body is fetched by the reviewer's browser, so it has to be one GitHub serves to a logged-in member — and the asset it points at has to stay reachable.
+
+GitHub's drag-and-drop uploader (`user-images.githubusercontent.com`) is browser-session-only and unreachable with an API token, so it cannot be used here. Do **not** commit the image into the PR branch either — that adds a binary to the diff.
+
+Instead push the image as an orphan commit on an `assets/pr-<n>` branch and reference it **by commit SHA**:
+
+```bash
+BLOB=$(git hash-object -w shot.png)
+TREE=$(printf '100644 blob %s\tshot.png\n' "$BLOB" | git mktree)
+COMMIT=$(git commit-tree "$TREE" -m "chore: screenshot asset for PR #<n> [skip deploy]")
+
+# Use the literal SHA here — "$COMMIT:refs/heads/..." mangles the refspec in zsh.
+git -c credential.helper='!gh auth git-credential' \
+  push origin <COMMIT>:refs/heads/assets/pr-<n>
+```
+
+Then put this in the PR body — note the `github.com/<repo>/raw/` form:
+
+```markdown
+<img width="1440" alt="<what it shows>" src="https://github.com/meetploy/ploy/raw/<COMMIT>/shot.png" />
+```
+
+Why it is shaped this way:
+
+- The plumbing (`hash-object` / `mktree` / `commit-tree`) builds the commit without ever touching the working tree or switching branches, so it is safe to run mid-task on a dirty tree.
+- **Use `github.com/meetploy/ploy/raw/<COMMIT>/…`, never `raw.githubusercontent.com/…`.** Because the repo is private, `raw.githubusercontent.com` only serves files with a short-lived `?token=` and returns `404` to a plain `<img>` request — the image renders broken for every reviewer. The `github.com/…/raw/…` URL is authorized with the viewer's GitHub session and redirects to a freshly tokenized raw URL.
+- **Keep the `assets/pr-<n>` branch until the PR is merged or closed.** In a private repo an orphan commit that no ref points at is not served, so deleting the branch right after pushing breaks every image in the PR immediately.
+- **Pin the URL to the commit SHA, never the branch name**, so a later push to the assets branch can't change what an already-reviewed PR shows.
+- Verify with the API — an anonymous `curl` of the image URL always `404`s on a private repo and proves nothing:
+
+  ```bash
+  gh api "repos/meetploy/ploy/contents/shot.png?ref=<COMMIT>" --jq .size   # size on success
+  ```
+
+- Keep `[skip deploy]` in the commit message. Ploy deploys every pushed branch, and an `assets/*` commit holds only images, so without the marker it shows up as a failed deployment.
+- Clean up after yourself: once the PR has merged (or been closed), delete the assets branch — a stray `assets/*` branch left on the remote is litter.
+
+  ```bash
+  git -c credential.helper='!gh auth git-credential' push origin --delete assets/pr-<n>
+  ```
+
+To capture the screenshot, drive the local dashboard with Playwright MCP (it can only write under the repo's `.playwright-mcp/`, which is gitignored) — see the `knowledge-base` skill for the viewport/dev-chrome recipe.
+
+## CI
+
+Every PR runs `.github/workflows/ci.yml` (lint, migration conflict check, generated-output check, build + stack smoke test, unit tests) and `.github/workflows/e2e.yml` (4 shards). Unlike some sibling repos, **e2e runs automatically here** — there is no `/e2e` comment trigger, and e2e only skips for forks and dependabot.
+
+Local e2e runs dirty `examples/*/package.json`, `examples/*/wrangler.json`, and `pnpm-lock.yaml` via the build-worker step. Never commit those diffs — `git restore` them before pushing.

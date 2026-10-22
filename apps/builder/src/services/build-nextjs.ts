@@ -1,17 +1,27 @@
-import { access, copyFile, readdir, writeFile } from "fs/promises";
+import {
+	access,
+	copyFile,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	writeFile,
+} from "fs/promises";
 import { join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
-import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 import {
+	describeAiSdkProviderResult,
+	ensureAiSdkProvider,
 	getAddDevDependencyCommand,
 	getRunCommand,
 	isPnpmWorkspace,
 	type PackageManagerName,
-} from "@meetploy/tools";
+} from "@meetploy/tools/build";
 
 import {
 	getCompatibilityFlags,
@@ -25,16 +35,102 @@ import { modifyNextConfigForStandalone } from "./project-detector.js";
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
 /**
- * Paths to check for Ploy handlers file (queue/workflow handlers).
+ * OpenNext adapter installed for Next.js apps that don't bring their own.
+ * Must support Node.js middleware (Next.js 16 `proxy.ts`, since 1.20.3) and
+ * current Next.js releases. `examples/nextjs-proxy` pins the same versions so
+ * its e2e test exercises them.
+ */
+export const OPENNEXT_CLOUDFLARE_VERSION = "1.20.10";
+/** Wrangler installed alongside OpenNext; satisfies its peer range. */
+export const NEXTJS_WRANGLER_VERSION = "4.149.0";
+
+const OPENNEXT_LOAD_MANIFEST_PLUGIN = join(
+	"dist",
+	"cli",
+	"build",
+	"patches",
+	"plugins",
+	"load-manifest.js",
+);
+const SERVER_MANIFEST_GLOB =
+	"{*-manifest,required-server-files,prefetch-hints}.json";
+const SERVER_MANIFEST_GLOB_WITH_PREVIEW_PROPS =
+	"{*-manifest,required-server-files,prefetch-hints,preview-props}.json";
+
+/**
+ * Next.js 16.4 moved the draft-mode keys out of `prerender-manifest.json` into
+ * `.next/server/preview-props.json`, which `NextNodeServer` loads on every
+ * request. OpenNext (through at least 1.20.10) inlines only manifests matching
+ * `*-manifest.json` and a few named files into the worker, so every request
+ * failed with "Unexpected loadManifest(/.next/server/preview-props.json)
+ * call!". Apply the upstream fix (opennextjs/opennextjs-cloudflare#1356) to the
+ * installed adapter until a release includes it; adapters that already match
+ * the file, or whose patch no longer has this shape, are left alone.
  *
- * This enables zero-config queue message and workflow handlers for Next.js apps.
- * Place your handlers in a `ploy.ts` or `ploy.js` file that exports a default
- * object with `message` and/or `workflows` properties.
+ * Returns the adapter files that were patched.
+ */
+export async function patchOpenNextPreviewProps(
+	dirs: string[],
+): Promise<string[]> {
+	const patched: string[] = [];
+	const seen = new Set<string>();
+	for (const dir of dirs) {
+		let file: string;
+		try {
+			file = await realpath(
+				join(
+					dir,
+					"node_modules",
+					"@opennextjs",
+					"cloudflare",
+					OPENNEXT_LOAD_MANIFEST_PLUGIN,
+				),
+			);
+		} catch {
+			continue;
+		}
+		if (seen.has(file)) {
+			continue;
+		}
+		seen.add(file);
+		const contents = await readFile(file, "utf-8");
+		if (!contents.includes(SERVER_MANIFEST_GLOB)) {
+			continue;
+		}
+		// Swap in a new file instead of writing in place: package managers
+		// hard-link node_modules files to their shared content store.
+		const staged = `${file}.ploy-${String(process.pid)}`;
+		await writeFile(
+			staged,
+			contents.replaceAll(
+				SERVER_MANIFEST_GLOB,
+				SERVER_MANIFEST_GLOB_WITH_PREVIEW_PROPS,
+			),
+			"utf-8",
+		);
+		await rename(staged, file);
+		patched.push(file);
+	}
+	return patched;
+}
+
+/**
+ * Paths to check for Ploy handlers file (queue/workflow/cron handlers).
+ *
+ * This enables zero-config queue message, workflow, and scheduled (cron)
+ * handlers for Next.js apps. Place your handlers in a `ploy.ts` or `ploy.js`
+ * file that exports a default object with `message`, `workflows`, and/or
+ * `scheduled` properties. Next.js apps that pair the frontend with a worker
+ * entry (`worker/index.ts`, the same convention the Vite integration uses)
+ * are picked up as a fallback so their `scheduled`/`message` handlers keep
+ * working in production, where the deployed module is the Next.js server.
  *
  * Search order (first match wins):
  * 1. `ploy.ts` / `ploy.js` - Project root
  * 2. `src/ploy.ts` / `src/ploy.js` - Source directory
  * 3. `app/ploy.ts` / `app/ploy.js` - Next.js app directory
+ * 4. `worker/index.ts` / `worker/index.js` / `worker/index.mts` /
+ *    `worker/index.mjs` - Worker entry for Next.js + worker combos
  *
  * @example
  * ```typescript
@@ -60,13 +156,17 @@ const PLOY_HANDLERS_PATHS = [
 	"src/ploy.js",
 	"app/ploy.ts",
 	"app/ploy.js",
+	"worker/index.ts",
+	"worker/index.js",
+	"worker/index.mts",
+	"worker/index.mjs",
 ];
 
 /**
  * Check if a Ploy handlers file exists in the project.
  * Returns the path if found, null otherwise.
  */
-async function findPloyHandlersFile(
+export async function findPloyHandlersFile(
 	workingDir: string,
 ): Promise<string | null> {
 	for (const relativePath of PLOY_HANDLERS_PATHS) {
@@ -123,6 +223,7 @@ export default defineCloudflareConfig({});
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "next-app",
 	"main": ".open-next/worker.js",
+	"keep_names": false,
 	"compatibility_flags": ${JSON.stringify(compatibilityFlags)},
 	"compatibility_date": "${compatibilityDate}",
 	"assets": {
@@ -135,6 +236,22 @@ export default defineCloudflareConfig({});
 	await writeFile(join(workingDir, "wrangler.json"), wranglerConfig, "utf-8");
 
 	logger.info("Created wrangler.json");
+
+	// With `ai: true`, register Ploy's AI gateway as the AI SDK default provider
+	// so apps that pass bare model ids (`model: "anthropic/claude-sonnet-5"`)
+	// reach Ploy instead of the Vercel AI Gateway, without any app-side change.
+	if (ployConfig?.ai) {
+		const aiProviderResult = await ensureAiSdkProvider({
+			workingDir,
+			projectDir,
+		});
+		const message = describeAiSdkProviderResult(aiProviderResult);
+
+		logger.info(message, { outcome: aiProviderResult.outcome });
+		if (deploymentId) {
+			await addLogEntry(deploymentId, BuildLogLevel.INFO, message);
+		}
+	}
 
 	// Check which packages need to be installed
 	const packagesToAdd: string[] = [];
@@ -157,7 +274,7 @@ export default defineCloudflareConfig({});
 			);
 		}
 	} catch {
-		packagesToAdd.push("@opennextjs/cloudflare@1.15.1");
+		packagesToAdd.push(`@opennextjs/cloudflare@${OPENNEXT_CLOUDFLARE_VERSION}`);
 	}
 
 	// Check if wrangler is already installed (peer dependency of @opennextjs/cloudflare)
@@ -173,7 +290,7 @@ export default defineCloudflareConfig({});
 			);
 		}
 	} catch {
-		packagesToAdd.push("wrangler@4.77.0");
+		packagesToAdd.push(`wrangler@${NEXTJS_WRANGLER_VERSION}`);
 	}
 
 	if (packagesToAdd.length > 0) {
@@ -225,6 +342,16 @@ export default defineCloudflareConfig({});
 				`${packagesStr} added in ${addDuration}ms`,
 				addCommand,
 			);
+		}
+	}
+
+	const patched = await patchOpenNextPreviewProps([projectDir, workingDir]);
+	if (patched.length > 0) {
+		const message =
+			"Patched @opennextjs/cloudflare to bundle Next.js 16.4 preview props (opennextjs/opennextjs-cloudflare#1356)";
+		logger.info(message, { files: patched });
+		if (deploymentId) {
+			await addLogEntry(deploymentId, BuildLogLevel.INFO, message);
 		}
 	}
 }

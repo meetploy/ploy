@@ -140,6 +140,8 @@ export interface PloyDevConfig {
 	bindings?: {
 		/** Map of binding name to database ID */
 		db?: Record<string, string>;
+		/** Map of binding name to cache resource name */
+		cache?: Record<string, string>;
 		/** Map of binding name to state store ID */
 		state?: Record<string, string>;
 		/** Map of binding name to queue name */
@@ -147,6 +149,12 @@ export interface PloyDevConfig {
 		/** Map of binding name to workflow name */
 		workflow?: Record<string, string>;
 	};
+	/**
+	 * Create `app/ploy-handler/[[...path]]/route.ts` when it is missing.
+	 * The route receives queue, workflow, and cron deliveries in development.
+	 * @default true
+	 */
+	createHandlerRoute?: boolean;
 	/**
 	 * API URL for local development.
 	 * @default "http://localhost:4003"

@@ -1,6 +1,12 @@
 import { serve, type ServerType } from "@hono/node-server";
 
-import { closeDatabase, runMigrations } from "@meetploy/db";
+import {
+	closeDatabase,
+	encryptStoredSecrets,
+	runMigrations,
+	setQueryTags,
+	validateEncryptionKey,
+} from "@meetploy/db";
 import {
 	initializeInstrumentation,
 	shutdownInstrumentation,
@@ -10,13 +16,18 @@ import { logger } from "@meetploy/logger";
 import { redisClient } from "./auth/config.js";
 import { app } from "./index.js";
 import { sendInstallationBeacon } from "./lib/beacon.js";
+import { validateProductionSecrets } from "./lib/secrets.js";
 
 import type { NodeSDK } from "@opentelemetry/sdk-node";
 
 let sdk: NodeSDK | null = null;
 
 async function startServer() {
+	validateProductionSecrets();
+	validateEncryptionKey();
+
 	const port = Number(process.env.PORT) || 4002;
+	setQueryTags({ application: "api", framework: "drizzle", db_driver: "pg" });
 
 	// Initialize tracing for API service
 	try {
@@ -41,6 +52,8 @@ async function startServer() {
 			process.exit(1);
 		}
 	}
+
+	await encryptStoredSecrets();
 
 	// Send installation beacon for self-hosted tracking
 	// This runs in the background and won't block startup

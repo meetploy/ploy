@@ -38,16 +38,27 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The handler under test runs Ploy's workerd build (infra/install-workerd.sh),
+      # the binary the handler image ships, instead of the npm `workerd` package.
+      - name: Install Ploy's workerd build
+        run: sudo sh infra/install-workerd.sh /usr/local/bin/workerd
+
       - name: Setup and run e2e shard ${{ matrix.shard }}
         run: |
           set -eux
+          # Sandbox egress e2e needs node:22-bookworm-slim; Docker Hub's anonymous
+          # pull limit on shared runners fails it, so pull via Google's mirror.
+          for attempt in 1 2 3; do docker pull mirror.gcr.io/library/node:22-bookworm-slim && break; sleep $((attempt * 10)); done
+          docker tag mirror.gcr.io/library/node:22-bookworm-slim node:22-bookworm-slim
           pnpm run setup
           pnpm build:core
+          docker build -f infra/sandbox/build.dockerfile --build-arg BUILD_TOOL_VERSIONS=.tool-versions -t ploy-build-runtime .
           pnpm install --frozen-lockfile
           export DATABASE_URL=postgres://postgres:pw@localhost:5433/ploytest
           E2E_TEST=true pnpm vitest run -c vitest/vitest.e2e.config.mts --no-file-parallelism --shard=${{ matrix.shard }}/4 --reporter=blob --outputFile=e2e-results-${{ matrix.shard }}.blob || true
         env:
           LLM_GATEWAY_API_KEY: ${{ secrets.LLM_GATEWAY_API_KEY }}
+          WORKERD_BIN: /usr/local/bin/workerd
 
       - name: Upload shard results
         if: always()
@@ -92,9 +103,33 @@ jobs:
           pattern: e2e-results-*
 
       - name: Merge reports and show final results
+        id: merge-reports
         run: |
-          # Create .vitest-reports directory and move blob files there
+          set +e
+          rm -rf .vitest-reports e2e-report
           mkdir -p .vitest-reports
           find ./e2e-results -name "*.blob" -exec mv {} .vitest-reports/ \;
-          # Merge reports - this will fail if tests failed, providing the final status
-          pnpm vitest run -c vitest/vitest.e2e.config.mts --merge-reports
+          pnpm run test:e2e:merge-reports
+          exit_code=$?
+          echo "exit_code=$exit_code" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-html-report
+          path: e2e-report
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Fail if merged e2e report contains failures
+        if: always() && steps.merge-reports.outputs.exit_code != '0'
+        run: exit 1
+
+      - name: Fail if any e2e-shards matrix job did not succeed
+        if: always() && needs.e2e-shards.result != 'success'
+        run: |
+          echo "e2e-shards result was '${{ needs.e2e-shards.result }}', expected 'success'."
+          echo "At least one shard failed to run (e.g. before it could produce results), so the merged report above is incomplete."
+          exit 1

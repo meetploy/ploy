@@ -8,7 +8,9 @@ import { passkey } from "better-auth/plugins/passkey";
 import { Redis } from "ioredis";
 import nodemailer from "nodemailer";
 
+import { authSecret } from "@/lib/secrets.js";
 import { sendPasswordReset } from "@/utils/email.js";
+import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
 
 import {
 	db,
@@ -411,7 +413,10 @@ const authConfig = {
 		updateAge: 60 * 60 * 24, // 1 day (every 1 day the session expiration is updated)
 	},
 	basePath: "/auth",
-	trustedOrigins: originUrls.split(","),
+	trustedOrigins: [
+		...originUrls.split(","),
+		process.env.ADMIN_URL ?? "http://localhost:3006",
+	],
 	plugins: [
 		passkey({
 			rpID: process.env.PASSKEY_RP_ID ?? "localhost",
@@ -447,7 +452,7 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 	...authConfig,
 
 	// Add API-specific configurations
-	secret: process.env.AUTH_SECRET ?? "your-secret-key",
+	secret: authSecret,
 	database: drizzleAdapter(db, {
 		provider: "pg",
 		schema: {
@@ -458,6 +463,25 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 			passkey: tables.passkey,
 		},
 	}),
+	databaseHooks: {
+		user: {
+			create: {
+				before: async (user) => ({
+					data: { ...user, email: user.email.trim().toLowerCase() },
+				}),
+			},
+			update: {
+				before: async (user) => ({
+					data: {
+						...user,
+						...(user.email !== undefined
+							? { email: user.email.trim().toLowerCase() }
+							: {}),
+					},
+				}),
+			},
+		},
+	},
 	emailVerification: isHosted
 		? {
 				sendOnSignUp: true,
@@ -705,7 +729,6 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 		}),
 		after: createAuthMiddleware(async (ctx) => {
 			const newSession = ctx.context.newSession;
-			const isNewUser = ctx.context.newUser;
 
 			// If we have a new session with a user
 			if (newSession?.user) {
@@ -739,46 +762,16 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 						});
 
 						if (!existingMember) {
-							// Accept the invitation
-							await db.transaction(async (tx) => {
-								// For self-hosted installations, automatically verify the user's email
-								if (!isHosted) {
-									await tx
-										.update(tables.user)
-										.set({ emailVerified: true })
-										.where(eq(tables.user.id, userId));
-								}
+							// Accept the invitation. For self-hosted installations,
+							// automatically verify the user's email.
+							await acceptOrganizationInvitation(orgInvitation, userId, {
+								verifyEmail: !isHosted,
+							});
 
-								// Add user to organization
-								await tx.insert(tables.userOrganization).values({
-									userId,
-									organizationId: orgInvitation.organizationId,
-									role: orgInvitation.role,
-								});
-
-								// Mark invitation as accepted
-								await tx
-									.update(tables.organizationInvitation)
-									.set({
-										status: InvitationStatus.ACCEPTED,
-										acceptedAt: new Date(),
-										acceptedByUserId: userId,
-									})
-									.where(
-										eq(tables.organizationInvitation.id, orgInvitation.id),
-									);
-
-								// Mark onboarding as completed for invited users
-								await tx
-									.update(tables.user)
-									.set({ onboardingCompleted: true })
-									.where(eq(tables.user.id, userId));
-
-								logger.info("Organization invitation accepted via signup", {
-									userId,
-									invitationId: orgInvitation.id,
-									organizationId: orgInvitation.organizationId,
-								});
+							logger.info("Organization invitation accepted via signup", {
+								userId,
+								invitationId: orgInvitation.id,
+								organizationId: orgInvitation.organizationId,
 							});
 						}
 						// User already handled via org invitation, skip platform invite code logic
@@ -859,20 +852,22 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 									organizationId: organization.id,
 								});
 
-								// Consume invite code
-								if (isNewUser && inviteCodeRecord) {
-									// Record the usage
-									await tx.insert(tables.inviteCodeUsage).values({
-										inviteCodeId: inviteCodeRecord.id,
-										userId,
-									});
+								// Consume the code. This only runs for a user with no
+								// organization redeeming a code that has no usage row, so
+								// there is nothing left to check. Gating it on
+								// `ctx.context.newUser` skipped it every time: better-auth
+								// leaves that field undefined here, which made every code
+								// infinitely reusable.
+								await tx.insert(tables.inviteCodeUsage).values({
+									inviteCodeId: inviteCodeRecord.id,
+									userId,
+								});
 
-									logger.info("Invite code consumed", {
-										userId,
-										inviteCodeId: inviteCodeRecord.id,
-										code: inviteCode,
-									});
-								}
+								logger.info("Invite code consumed", {
+									userId,
+									inviteCodeId: inviteCodeRecord.id,
+									code: inviteCode,
+								});
 							});
 						} else {
 							logger.info(

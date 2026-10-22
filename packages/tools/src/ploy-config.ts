@@ -4,10 +4,63 @@ import {
 	unlink as unlinkFile,
 	writeFile as writeFileAsync,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import {
+	dirname,
+	isAbsolute,
+	join,
+	parse,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import { promisify } from "node:util";
 
-import { parse as parseYaml } from "yaml";
+import {
+	parseCronExpression,
+	validateDeploySkipMarkers,
+	validateIgnoredBranchesPattern,
+} from "@meetploy/shared";
+
+import {
+	parsePloyConfigContent,
+	resolvePloyConfigExtends,
+	resolvePloyConfigExtendsSync,
+	type ResolvedPloyConfig,
+} from "./ploy-config-extends.js";
+/**
+ * Service binding config that targets another project in the same
+ * organization. A service binding value can be either a simple project name
+ * or an object with the project name and options.
+ */
+export interface ServiceBindingConfig {
+	/** Name of the target project in the same organization. */
+	project: string;
+	/**
+	 * Branch whose latest successful deployment the binding resolves to.
+	 * Defaults to the target project's production (default branch) deployment.
+	 */
+	branch?: string;
+}
+
+/** A service binding value: either a target project name or a config object. */
+export type ServiceBindingValue = string | ServiceBindingConfig;
+
+/**
+ * Returns the target project name for a service binding value.
+ */
+export function getServiceProject(value: ServiceBindingValue): string {
+	return typeof value === "string" ? value : value.project;
+}
+
+/**
+ * Returns the branch a service binding targets, or undefined to use the
+ * target project's production deployment.
+ */
+export function getServiceBranch(
+	value: ServiceBindingValue,
+): string | undefined {
+	return typeof value === "string" ? undefined : value.branch;
+}
 
 const readFileAsync = promisify(readFile);
 
@@ -103,11 +156,16 @@ export interface PloyAssetsConfig {
 	binding?: string;
 	not_found_handling?: AssetNotFoundHandling;
 	run_worker_first?: boolean | string[];
-}
-
-export interface WranglerAssetsConfig extends PloyAssetsConfig {
+	/**
+	 * Directory of static assets to upload alongside the worker, relative to
+	 * the project directory. Used by dynamic (simple worker) builds where no
+	 * framework emits an asset directory automatically — e.g. a react-router
+	 * worker whose client bundle lands in `build/client`.
+	 */
 	directory?: string;
 }
+
+export type WranglerAssetsConfig = PloyAssetsConfig;
 
 export interface WranglerD1DatabaseConfig {
 	binding: string;
@@ -127,21 +185,48 @@ export interface WranglerConfig {
 	[key: string]: unknown;
 }
 
+export interface PloyDevOptions {
+	port?: number;
+	host?: string;
+}
+
 export interface PloyConfig {
+	// Path to another ploy.yaml this one extends, relative to this file.
+	// Resolved (and removed) when the config is read.
+	extends?: string;
 	kind?: PloyConfigKind;
+	name?: string;
+	// Ploy project ID that `ploy push` and `ploy git remote` target when no
+	// --project flag is given.
+	project?: string;
 	build?: string;
 	out?: string;
 	main?: string;
 	base?: string;
-	monorepo?: boolean;
+	// Directory holding DB migrations, relative to this ploy.yaml. Defaults to
+	// `migrations/` next to the project.
+	migrations?: string;
+	dev?: PloyDevOptions;
 	ai?: boolean;
 	agentSDK?: boolean;
+	/** Generate version-matched AI coding-agent instructions during ploy dev. */
+	agentRules?: boolean;
+	// Skew protection pins a client's framework-managed requests to the exact
+	// deployment that served its initial page load. Enabled by default; set to
+	// false to opt out.
+	skew_protection?: boolean;
 	log_level?: PloyLogLevel;
-	env?: Record<string, string>;
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
+	cache?: Record<string, string>;
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
+	// Sandbox namespace bindings: bindingName -> container image (image is
+	// reserved for future use; the control plane currently uses its default).
+	sandbox?: Record<string, string>;
+	// Service bindings: bindingName -> target project in the same organization.
+	// env.<bindingName>.fetch() invokes that project's deployment internally.
+	service?: Record<string, ServiceBindingValue>;
 	workflow?: Record<string, WorkflowBindingValue>;
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
@@ -149,6 +234,52 @@ export interface PloyConfig {
 	assets?: PloyAssetsConfig;
 	compatibility_flags?: string[];
 	compatibility_date?: string;
+	deploy?: PloyDeployConfig;
+}
+
+export interface PloyDeployConfig {
+	// Regular expression; pushes to a matching branch are not deployed.
+	ignored_branches?: string;
+	// Commit message markers that skip a deployment, in addition to the
+	// built-in [skip deploy], [skip ci] and [skip].
+	skip_markers?: string[];
+}
+
+export function validateDeployConfig(
+	deploy: PloyDeployConfig | undefined,
+	configFile: string,
+): void {
+	if (deploy === undefined) {
+		return;
+	}
+	if (deploy === null || typeof deploy !== "object" || Array.isArray(deploy)) {
+		throw new Error(`'deploy' in ${configFile} must be a mapping`);
+	}
+	if (deploy.ignored_branches !== undefined) {
+		if (typeof deploy.ignored_branches !== "string") {
+			throw new Error(
+				`'deploy.ignored_branches' in ${configFile} must be a string`,
+			);
+		}
+		const error = validateIgnoredBranchesPattern(deploy.ignored_branches);
+		if (error) {
+			throw new Error(`'deploy.ignored_branches' in ${configFile}: ${error}`);
+		}
+	}
+	if (deploy.skip_markers !== undefined) {
+		if (
+			!Array.isArray(deploy.skip_markers) ||
+			deploy.skip_markers.some((marker) => typeof marker !== "string")
+		) {
+			throw new Error(
+				`'deploy.skip_markers' in ${configFile} must be a list of strings`,
+			);
+		}
+		const error = validateDeploySkipMarkers(deploy.skip_markers);
+		if (error) {
+			throw new Error(`'deploy.skip_markers' in ${configFile}: ${error}`);
+		}
+	}
 }
 
 /**
@@ -378,6 +509,7 @@ export interface PloyConfigValidationOptions {
 }
 
 const BINDING_NAME_REGEX = /^[A-Z][A-Z0-9_]*$/;
+const PROJECT_NAME_REGEX = /^[a-z0-9][a-z0-9-]*$/;
 const RESOURCE_NAME_REGEX = /^[a-z][a-z0-9_]*$/;
 
 function validateReservedBindingName(
@@ -431,10 +563,10 @@ function validateBindings(
 	}
 }
 
-// Basic cron expression regex: 5 fields (minute hour day-of-month month day-of-week).
-// Supports numbers, wildcards (*), ranges (1-5), steps (star/5), and lists (1,3,5).
-const CRON_EXPRESSION_REGEX =
-	/^(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)$/;
+// Basic cron expression regex: 5 fields (minute hour day-of-month month
+// day-of-week) or 6 fields (leading seconds field for sub-minute schedules).
+// Supports numbers, wildcards (*), ranges (1-5), steps (*/5, 1-30/5), and lists (1,3,5).
+const CRON_EXPRESSION_REGEX = /^([*0-9,\-/]+)(\s+[*0-9,\-/]+){4,5}$/;
 
 /**
  * Validates cron bindings in the config.
@@ -463,10 +595,23 @@ function validateCronBindings(
 			);
 		}
 
-		if (!CRON_EXPRESSION_REGEX.test(cronExpression.trim())) {
+		const trimmedExpression = cronExpression.trim();
+		if (!CRON_EXPRESSION_REGEX.test(trimmedExpression)) {
 			throw new Error(
 				`Invalid cron expression '${cronExpression}' for binding '${bindingName}' in ${configFile}. ` +
-					`Must be a valid cron expression with 5 fields (e.g., "0 * * * *", "*/5 * * * *")`,
+					`Must be a valid cron expression with 5 fields (e.g., "0 * * * *", "*/5 * * * *") ` +
+					`or 6 fields with a leading seconds field (e.g., "*/5 * * * * *")`,
+			);
+		}
+
+		// Fully parse to catch out-of-range values, bad steps, and ranges that
+		// the coarse regex above would otherwise allow through.
+		try {
+			parseCronExpression(trimmedExpression);
+		} catch (err) {
+			throw new Error(
+				`Invalid cron expression '${cronExpression}' for binding '${bindingName}' in ${configFile}. ` +
+					(err instanceof Error ? err.message : String(err)),
 			);
 		}
 	}
@@ -638,11 +783,24 @@ export function validatePloyConfig(
 		}
 	}
 
+	if (
+		config.project !== undefined &&
+		(typeof config.project !== "string" || config.project.trim() === "")
+	) {
+		throw new Error(
+			`Invalid 'project' in ${configFile}. It must be a non-empty project ID.`,
+		);
+	}
+
 	// Validate that build command is provided for static kind
 	if (requireBuildForStatic && config.kind === "static" && !config.build) {
 		throw new Error(
 			`Build command is required when kind is 'static' in ${configFile}`,
 		);
+	}
+
+	if (config.extends !== undefined && typeof config.extends !== "string") {
+		throw new Error(`'extends' in ${configFile} must be a string`);
 	}
 
 	// Validate build command type
@@ -655,31 +813,37 @@ export function validatePloyConfig(
 	validatedConfig.base = validateRelativePath(config.base, "base", configFile);
 	validatedConfig.main = validateRelativePath(config.main, "main", configFile);
 
-	// Validate env configuration
-	if (config.env !== undefined) {
-		if (typeof config.env !== "object" || config.env === null) {
-			throw new Error(`'env' in ${configFile} must be a map of KEY: value`);
+	if (config.migrations !== undefined) {
+		if (typeof config.migrations !== "string" || config.migrations === "") {
+			throw new Error(
+				`'migrations' in ${configFile} must be a non-empty string`,
+			);
 		}
-		for (const [key, value] of Object.entries(config.env)) {
-			if (!BINDING_NAME_REGEX.test(key)) {
-				throw new Error(
-					`Invalid env key '${key}' in ${configFile}. ` +
-						`Env keys must be uppercase with underscores (e.g., FOO, MY_VAR)`,
-				);
-			}
-			if (typeof value !== "string") {
-				throw new Error(
-					`Env key '${key}' in ${configFile} must have a string value`,
-				);
-			}
+		if (isAbsolute(config.migrations)) {
+			throw new Error(
+				`'migrations' in ${configFile} must be a relative path, not absolute`,
+			);
 		}
+		validatedConfig.migrations = config.migrations.replace(/\/+$/, "");
+	}
+
+	if ("env" in (config as Record<string, unknown>)) {
+		throw new Error(
+			`'env' in ${configFile} is no longer supported. ` +
+				`Environment variables no longer need to be declared: every variable set in your project settings ` +
+				`is available as \`env.vars.*\`, and a local \`.env\` file is used during development. ` +
+				`Remove this field. See https://docs.meetploy.com/platform/env-vars.`,
+		);
 	}
 
 	// Validate binding configurations
 	validateBindings(config.db, "db", configFile);
 	validateBindings(config.queue, "queue", configFile);
+	validateBindings(config.cache, "cache", configFile);
 	validateBindings(config.state, "state", configFile);
 	validateBindings(config.fs, "fs", configFile);
+	validateBindings(config.sandbox, "sandbox", configFile);
+	validateServiceBindings(config.service, configFile);
 	validateWorkflowBindings(config.workflow, configFile);
 	validateCronBindings(config.cron, configFile);
 	validateBindings(config.timer, "timer", configFile);
@@ -693,8 +857,65 @@ export function validatePloyConfig(
 		throw new Error(`'agentSDK' in ${configFile} must be a boolean`);
 	}
 
-	if (config.monorepo !== undefined && typeof config.monorepo !== "boolean") {
-		throw new Error(`'monorepo' in ${configFile} must be a boolean`);
+	if (
+		config.agentRules !== undefined &&
+		typeof config.agentRules !== "boolean"
+	) {
+		throw new Error(`'agentRules' in ${configFile} must be a boolean`);
+	}
+
+	if (
+		config.skew_protection !== undefined &&
+		typeof config.skew_protection !== "boolean"
+	) {
+		throw new Error(`'skew_protection' in ${configFile} must be a boolean`);
+	}
+
+	validateDeployConfig(config.deploy, configFile);
+
+	if ("monorepo" in (config as Record<string, unknown>)) {
+		throw new Error(
+			`'monorepo' in ${configFile} is no longer supported. ` +
+				`Ploy auto-detects monorepos from the presence of multiple ploy.yaml files. ` +
+				`Remove this field. See https://docs.meetploy.com/platform/configuration#monorepos.`,
+		);
+	}
+
+	if (config.name !== undefined) {
+		if (typeof config.name !== "string") {
+			throw new Error(`'name' in ${configFile} must be a string`);
+		}
+		if (!PROJECT_NAME_REGEX.test(config.name)) {
+			throw new Error(
+				`Invalid project name '${config.name}' in ${configFile}. ` +
+					`Project names must contain only lowercase letters, digits, and hyphens (e.g., 'api', 'web-app').`,
+			);
+		}
+	}
+
+	if (config.dev !== undefined) {
+		if (
+			typeof config.dev !== "object" ||
+			config.dev === null ||
+			Array.isArray(config.dev)
+		) {
+			throw new Error(`'dev' in ${configFile} must be an object`);
+		}
+		if (config.dev.port !== undefined) {
+			if (
+				typeof config.dev.port !== "number" ||
+				!Number.isInteger(config.dev.port) ||
+				config.dev.port < 1 ||
+				config.dev.port > 65535
+			) {
+				throw new Error(
+					`'dev.port' in ${configFile} must be an integer between 1 and 65535`,
+				);
+			}
+		}
+		if (config.dev.host !== undefined && typeof config.dev.host !== "string") {
+			throw new Error(`'dev.host' in ${configFile} must be a string`);
+		}
 	}
 
 	// Validate log_level
@@ -795,6 +1016,17 @@ export function validatePloyConfig(
 				);
 			}
 		}
+
+		if (config.assets.directory !== undefined) {
+			validatedConfig.assets = {
+				...config.assets,
+				directory: validateRelativePath(
+					config.assets.directory,
+					"assets.directory",
+					configFile,
+				),
+			};
+		}
 	}
 
 	// Validate auth configuration
@@ -820,8 +1052,168 @@ export function validatePloyConfig(
 	return validatedConfig;
 }
 
+export interface LoadedPloyConfigFile extends ResolvedPloyConfig {
+	/** Root-relative POSIX path of the loaded ploy.yaml. */
+	configPath: string;
+	/** Absolute directory containing the loaded ploy.yaml. */
+	absoluteConfigDir: string;
+	/** Absolute app directory (see {@link ResolvedPloyConfig.appDir}). */
+	absoluteAppDir: string;
+}
+
+function toRootRelative(rootDir: string, path: string): string {
+	const rel = relative(rootDir, resolve(rootDir, path));
+	if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+		throw new Error(`${path} is outside ${rootDir}`);
+	}
+	return sep === "/" ? rel : rel.split(sep).join("/");
+}
+
+function readFileIfExistsSync(path: string): string | null {
+	try {
+		return readFileSync(path, "utf-8");
+	} catch (error) {
+		if (isNotFoundError(error)) {
+			return null;
+		}
+		throw error;
+	}
+}
+
+async function readFileIfExists(path: string): Promise<string | null> {
+	try {
+		return await readFileAsync(path, "utf-8");
+	} catch (error) {
+		if (isNotFoundError(error)) {
+			return null;
+		}
+		throw error;
+	}
+}
+
+function isNotFoundError(error: unknown): boolean {
+	return (
+		!!error &&
+		typeof error === "object" &&
+		"code" in error &&
+		(error.code === "ENOENT" || error.code === "ENOTDIR")
+	);
+}
+
+function toLoadedFile(
+	rootDir: string,
+	configPath: string,
+	resolved: ResolvedPloyConfig,
+): LoadedPloyConfigFile {
+	return {
+		...resolved,
+		configPath,
+		absoluteConfigDir: dirname(join(rootDir, configPath)),
+		absoluteAppDir: join(rootDir, resolved.appDir),
+	};
+}
+
 /**
- * Reads and parses ploy.yaml from a directory asynchronously.
+ * Reads a ploy.yaml and resolves its `extends` chain. `configPath` is
+ * relative to `rootDir`, which `extends` may not escape and against which
+ * `base` is resolved. Returns null when the file doesn't exist; throws when
+ * a config it extends is missing.
+ */
+export async function loadPloyConfigFile(
+	rootDir: string,
+	configPath: string,
+): Promise<LoadedPloyConfigFile | null> {
+	const relPath = toRootRelative(rootDir, configPath);
+	const content = await readFileIfExists(join(rootDir, relPath));
+	const config =
+		content === null ? null : parsePloyConfigContent(content, relPath);
+	if (!config) {
+		return null;
+	}
+	const resolved = await resolvePloyConfigExtends(config, relPath, (path) =>
+		readFileIfExists(join(rootDir, path)),
+	);
+	return toLoadedFile(rootDir, relPath, resolved);
+}
+
+/** Synchronous variant of {@link loadPloyConfigFile}. */
+export function loadPloyConfigFileSync(
+	rootDir: string,
+	configPath: string,
+): LoadedPloyConfigFile | null {
+	const relPath = toRootRelative(rootDir, configPath);
+	const content = readFileIfExistsSync(join(rootDir, relPath));
+	const config =
+		content === null ? null : parsePloyConfigContent(content, relPath);
+	if (!config) {
+		return null;
+	}
+	const resolved = resolvePloyConfigExtendsSync(config, relPath, (path) =>
+		readFileIfExistsSync(join(rootDir, path)),
+	);
+	return toLoadedFile(rootDir, relPath, resolved);
+}
+
+/**
+ * Returns the root that local `extends` chains resolve within: the closest
+ * ancestor holding a `.git` entry, else the filesystem root.
+ */
+export function findLocalConfigRoot(dir: string): string {
+	let current = resolve(dir);
+	for (;;) {
+		if (existsSync(join(current, ".git"))) {
+			return current;
+		}
+		const parent = dirname(current);
+		if (parent === current) {
+			return parse(current).root;
+		}
+		current = parent;
+	}
+}
+
+/**
+ * Environment variable naming the ploy.yaml to use when a reader isn't given
+ * an explicit path. `ploy dev -c` and the deployment builder set it so tools
+ * running in child processes (the Vite plugin, `ploy build`) read the same
+ * config as their parent instead of the `ploy.yaml` in the app directory.
+ */
+export const PLOY_CONFIG_ENV = "PLOY_CONFIG";
+
+function localConfigFile(projectDir: string, configPath?: string): string {
+	return resolve(
+		projectDir,
+		configPath ?? process.env[PLOY_CONFIG_ENV] ?? "ploy.yaml",
+	);
+}
+
+/**
+ * Reads a local ploy.yaml (default: `$PLOY_CONFIG`, else
+ * `<projectDir>/ploy.yaml`) with its `extends` chain resolved within the
+ * enclosing repository.
+ */
+export async function readLocalPloyConfigFile(
+	projectDir: string,
+	configPath?: string,
+): Promise<LoadedPloyConfigFile | null> {
+	const fullPath = localConfigFile(projectDir, configPath);
+	const rootDir = findLocalConfigRoot(dirname(fullPath));
+	return await loadPloyConfigFile(rootDir, relative(rootDir, fullPath));
+}
+
+/** Synchronous variant of {@link readLocalPloyConfigFile}. */
+export function readLocalPloyConfigFileSync(
+	projectDir: string,
+	configPath?: string,
+): LoadedPloyConfigFile | null {
+	const fullPath = localConfigFile(projectDir, configPath);
+	const rootDir = findLocalConfigRoot(dirname(fullPath));
+	return loadPloyConfigFileSync(rootDir, relative(rootDir, fullPath));
+}
+
+/**
+ * Reads and parses ploy.yaml from a directory asynchronously, resolving
+ * `extends`.
  * @param projectDir The directory containing ploy.yaml
  * @param configPath Optional custom config file name (default: "ploy.yaml")
  * @returns The parsed config or null if file doesn't exist
@@ -830,24 +1222,13 @@ export async function readPloyConfig(
 	projectDir: string,
 	configPath?: string,
 ): Promise<PloyConfig | null> {
-	const configFile = configPath ?? "ploy.yaml";
-	const fullPath = join(projectDir, configFile);
-
-	try {
-		const content = await readFileAsync(fullPath, "utf-8");
-		return parseYaml(content) as PloyConfig;
-	} catch (error) {
-		if (error && typeof error === "object" && "code" in error) {
-			if (error.code === "ENOENT") {
-				return null;
-			}
-		}
-		throw error;
-	}
+	const loaded = await readLocalPloyConfigFile(projectDir, configPath);
+	return loaded?.config ?? null;
 }
 
 /**
- * Reads and parses ploy.yaml from a directory synchronously.
+ * Reads and parses ploy.yaml from a directory synchronously, resolving
+ * `extends`.
  * @param projectDir The directory containing ploy.yaml
  * @param configPath Optional custom config file name (default: "ploy.yaml")
  * @returns The parsed config
@@ -857,15 +1238,13 @@ export function readPloyConfigSync(
 	projectDir: string,
 	configPath?: string,
 ): PloyConfig {
-	const configFile = configPath ?? "ploy.yaml";
-	const fullPath = join(projectDir, configFile);
-
-	if (!existsSync(fullPath)) {
-		throw new Error(`Config file not found: ${fullPath}`);
+	const loaded = readLocalPloyConfigFileSync(projectDir, configPath);
+	if (!loaded) {
+		throw new Error(
+			`Config file not found or empty: ${localConfigFile(projectDir, configPath)}`,
+		);
 	}
-
-	const content = readFileSync(fullPath, "utf-8");
-	return parseYaml(content) as PloyConfig;
+	return loaded.config;
 }
 
 /**
@@ -913,11 +1292,12 @@ export function readAndValidatePloyConfigSync(
  */
 export function hasBindings(config: PloyConfig): boolean {
 	return !!(
-		config.env ??
 		config.db ??
 		config.queue ??
+		config.cache ??
 		config.state ??
 		config.fs ??
+		config.sandbox ??
 		config.workflow ??
 		config.cron ??
 		config.timer ??
@@ -1015,40 +1395,6 @@ export function loadDotEnvSync(projectDir: string): Record<string, string> {
 }
 
 /**
- * Resolves env vars from ploy.yaml config.
- *
- * For each entry in config.env:
- * - If the value starts with '$', it's a reference to the parent environment
- *   or .env file. The variable name after '$' is looked up in the .env file
- *   first, then in process.env.
- * - Otherwise, the value is used as-is (hardcoded).
- *
- * @param configEnv The env section from ploy.yaml
- * @param dotEnv Variables loaded from .env file
- * @param processEnv Variables from the parent process environment
- * @returns Resolved key-value pairs for env.vars
- */
-export function resolveEnvVars(
-	configEnv: Record<string, string>,
-	dotEnv: Record<string, string>,
-	processEnv: Record<string, string | undefined>,
-): Record<string, string> {
-	const result: Record<string, string> = {};
-	for (const [key, value] of Object.entries(configEnv)) {
-		if (value.startsWith("$")) {
-			const refName = value.slice(1);
-			const resolved = dotEnv[refName] ?? processEnv[refName];
-			if (resolved !== undefined) {
-				result[key] = resolved;
-			}
-		} else {
-			result[key] = value;
-		}
-	}
-	return result;
-}
-
-/**
  * Gets the worker entry point from config or default locations.
  * @param projectDir The project directory
  * @param config The ploy config
@@ -1079,4 +1425,56 @@ export function getWorkerEntryPoint(
 	throw new Error(
 		"Could not find worker entry point. Specify 'main' in ploy.yaml",
 	);
+}
+/**
+ * Validates service binding names and their target projects.
+ */
+function validateServiceBindings(
+	bindings: Record<string, ServiceBindingValue> | undefined,
+	configFile: string,
+): void {
+	if (bindings === undefined) {
+		return;
+	}
+
+	for (const [bindingName, value] of Object.entries(bindings)) {
+		if (!BINDING_NAME_REGEX.test(bindingName)) {
+			throw new Error(
+				`Invalid service binding name '${bindingName}' in ${configFile}. ` +
+					`Binding names must be uppercase with underscores (e.g., API, BILLING_API)`,
+			);
+		}
+		validateReservedBindingName(bindingName, "service", configFile);
+
+		if (
+			typeof value !== "string" &&
+			(typeof value !== "object" || value === null || Array.isArray(value))
+		) {
+			throw new Error(
+				`Service binding '${bindingName}' in ${configFile} must be a target project name ` +
+					`or an object with a 'project' field`,
+			);
+		}
+
+		const projectName = getServiceProject(value);
+		if (typeof projectName !== "string" || projectName === "") {
+			throw new Error(
+				`Service binding '${bindingName}' in ${configFile} must name a target project`,
+			);
+		}
+
+		if (!PROJECT_NAME_REGEX.test(projectName)) {
+			throw new Error(
+				`Invalid target project '${projectName}' for service binding '${bindingName}' in ${configFile}. ` +
+					`Project names must contain only lowercase letters, digits, and hyphens (e.g., 'api', 'web-app').`,
+			);
+		}
+
+		const branch = getServiceBranch(value);
+		if (branch !== undefined && (typeof branch !== "string" || branch === "")) {
+			throw new Error(
+				`'branch' for service binding '${bindingName}' in ${configFile} must be a non-empty string`,
+			);
+		}
+	}
 }

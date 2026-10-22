@@ -21,8 +21,83 @@ services:
     ports:
       - "6380:6379"
 
+  libsql-primary:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --grpc-listen-addr
+      - 0.0.0.0:5001
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    restart: always
+    ports:
+      - "18180:8080"
+      - "15101:5001"
+      - "18182:8082"
+    volumes:
+      - libsql-primary-data:/var/lib/sqld
+
+  libsql-replica-1:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    restart: always
+    ports:
+      - "28180:8080"
+      - "28182:8082"
+    volumes:
+      - libsql-replica-1-data:/var/lib/sqld
+
+  libsql-replica-2:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    restart: always
+    ports:
+      - "38180:8080"
+      - "38182:8082"
+    volumes:
+      - libsql-replica-2-data:/var/lib/sqld
+
   minio:
-    image: minio/minio:latest
+    image: cgr.dev/chainguard/minio:latest-dev@sha256:c79eec487f2de16a5513d4106e976b8d0d2fc5a87b6c0374cee9fb801a33738f
+    user: "0:0"
     command: server /data --console-address ":9001"
     restart: always
     ports:
@@ -34,13 +109,13 @@ services:
     volumes:
       - minio-data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9000/minio/health/live"]
       interval: 5s
       timeout: 5s
       retries: 5
 
   minio-init:
-    image: minio/mc:latest
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:fdb40d819ca51969c86fa76f45a67bb841759daf85d4c6ce9aa86d27f6e47ae9
     depends_on:
       minio:
         condition: service_healthy
@@ -50,3 +125,6 @@ services:
 
 volumes:
   minio-data:
+  libsql-primary-data:
+  libsql-replica-1-data:
+  libsql-replica-2-data:

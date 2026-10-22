@@ -75,5 +75,16 @@ describe("worker-simple build", () => {
 		const data = (await response.json()) as { message: string; id: string };
 		expect(data.message).toBe("hello world");
 		expect(data.id).toBeDefined();
+
+		// Without a TLS-terminating edge in front of the handler, the worker must
+		// see the request exactly as it arrived.
+		const echoResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/echo-url?page=2`,
+		);
+		expect(echoResponse.status).toBe(200);
+		expect(await echoResponse.json()).toMatchObject({
+			url: `${ctx.testConfig.deploymentBaseUrl}/echo-url?page=2`,
+			forwardedProto: null,
+		});
 	}, 120000);
 });

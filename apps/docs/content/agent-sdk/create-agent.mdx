@@ -22,6 +22,12 @@ export default createAgent({
 
 	// Optional
 	model: "auto",
+	contextCompression: {
+		enabled: true,
+		maxTokens: 2000,
+		summaryModel: "gpt-4o-mini",
+		preserveRecentMessages: 12,
+	},
 	streaming: { enabled: false },
 	features: { memory: true, artifacts: true, scheduling: true, mcp: true },
 	tools: [myTool],
@@ -52,7 +58,7 @@ systemPrompt: async (userId) => {
 };
 ```
 
-The SDK automatically appends the user's stored memories to the system prompt.
+The SDK automatically appends the user's stored memories to the system prompt. When context compression is enabled, it also appends the running conversation summary.
 
 ### handle
 
@@ -96,6 +102,37 @@ The model name passed to the AI gateway. Defaults to `"auto"`.
 ```typescript
 model: "gpt-4o";
 ```
+
+### contextCompression
+
+Enable summary-based context compression for long-running conversations:
+
+```typescript
+contextCompression: {
+	enabled: true,
+	maxTokens: 2000,
+	summaryModel: "gpt-4o-mini",
+	preserveRecentMessages: 12,
+}
+```
+
+Options:
+
+| Property                 | Type      | Description                                                                                      |
+| ------------------------ | --------- | ------------------------------------------------------------------------------------------------ |
+| `enabled`                | `boolean` | Enables summary-based compression. Disabled by default.                                          |
+| `maxTokens`              | `number`  | Estimated prompt budget before older history is summarized.                                      |
+| `summaryModel`           | `string`  | Optional model used for summary generation. Defaults to the main `model`.                        |
+| `preserveRecentMessages` | `number`  | Number of most recent chat messages to keep verbatim. Defaults to `12`.                          |
+| `summaryPrompt`          | `string`  | Optional prompt template for the summarizer. Supports `{summary}` and `{messages}` placeholders. |
+
+When the estimated prompt size exceeds `maxTokens`, the SDK summarizes older history, stores the result in the user's workspace, and keeps only the most recent messages verbatim. That summary is then injected into future system prompts.
+
+<Callout type="info">
+	This is currently based on estimated prompt size, not exact tokenizer counts.
+	The API is stable, but the threshold is approximate until the SDK grows native
+	tokenizer support.
+</Callout>
 
 ### features
 

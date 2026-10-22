@@ -1,10 +1,26 @@
 import { mkdir, rm, writeFile } from "fs/promises";
+import { gunzipSync } from "node:zlib";
 import { tmpdir } from "os";
 import { join } from "path";
 
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 
+import { decodeModulePack, MODULE_PACK_OBJECT_NAME } from "@meetploy/shared";
+
 import { uploadToS3 } from "./upload.js";
+
+const s3Mocks = vi.hoisted(() => ({
+	send: vi.fn(),
+}));
+
+vi.mock("@aws-sdk/client-s3", () => ({
+	S3Client: class {
+		public send = s3Mocks.send;
+	},
+	PutObjectCommand: class {
+		public constructor(public readonly input: Record<string, unknown>) {}
+	},
+}));
 
 // Mock addLogEntry to prevent publishing to Redis during unit tests
 vi.mock("@/utils/add-log-entry.js", () => ({
@@ -17,6 +33,8 @@ describe("upload service", () => {
 	let testDeploymentId: string;
 
 	beforeEach(async () => {
+		vi.clearAllMocks();
+		s3Mocks.send.mockResolvedValue({});
 		// Create a temporary directory for test files
 		testDir = join(tmpdir(), `upload-test-${String(Date.now())}`);
 		testRepositoryId = `test-repo-${String(Date.now())}`;
@@ -30,6 +48,94 @@ describe("upload service", () => {
 	});
 
 	describe("uploadToS3", () => {
+		test("uploads an opaque module pack for dynamic builds", async () => {
+			const originalS3Env = {
+				bucket: process.env.S3_BUCKET,
+				accessKeyId: process.env.S3_ACCESS_KEY_ID,
+				secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+			};
+			process.env.S3_BUCKET = "ploy";
+			process.env.S3_ACCESS_KEY_ID = "access-key";
+			process.env.S3_SECRET_ACCESS_KEY = "secret-key";
+
+			try {
+				await writeFile(join(testDir, "worker.js"), "export default {};");
+				await writeFile(join(testDir, "chunk.js"), "export const chunk = 1;");
+				await writeFile(
+					join(testDir, "module.wasm"),
+					new Uint8Array([0, 97, 115, 109]),
+				);
+				await mkdir(join(testDir, "assets"));
+				await writeFile(
+					join(testDir, "assets", "client.js"),
+					"export const client = true;",
+				);
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+				);
+
+				expect(result.success).toBe(true);
+				expect(result.uploadedFiles).toBe(6);
+
+				const commands = s3Mocks.send.mock.calls.map(
+					([command]) =>
+						command as {
+							input: {
+								Key: string;
+								Body: Uint8Array;
+								ContentEncoding?: string;
+							};
+						},
+				);
+				const modulePackCommand = commands.find((command) =>
+					command.input.Key.endsWith(`/${MODULE_PACK_OBJECT_NAME}`),
+				);
+				expect(modulePackCommand).toBeDefined();
+				expect(modulePackCommand?.input.ContentEncoding).toBeUndefined();
+
+				const modulePack = decodeModulePack(
+					new Uint8Array(gunzipSync(modulePackCommand!.input.Body)),
+				);
+				expect(modulePack.entrypoint).toBe("worker.js");
+				expect(modulePack.modules.map((module) => module.path)).toEqual([
+					"chunk.js",
+					"module.wasm",
+					"worker.js",
+				]);
+
+				const manifestCommand = commands.find((command) =>
+					command.input.Key.endsWith("/ploy-manifest.json"),
+				);
+				expect(manifestCommand?.input.ContentEncoding).toBe("gzip");
+				expect(
+					JSON.parse(gunzipSync(manifestCommand!.input.Body).toString("utf-8")),
+				).toEqual({
+					version: 1,
+					modulePack: MODULE_PACK_OBJECT_NAME,
+				});
+			} finally {
+				if (originalS3Env.bucket === undefined) {
+					delete process.env.S3_BUCKET;
+				} else {
+					process.env.S3_BUCKET = originalS3Env.bucket;
+				}
+				if (originalS3Env.accessKeyId === undefined) {
+					delete process.env.S3_ACCESS_KEY_ID;
+				} else {
+					process.env.S3_ACCESS_KEY_ID = originalS3Env.accessKeyId;
+				}
+				if (originalS3Env.secretAccessKey === undefined) {
+					delete process.env.S3_SECRET_ACCESS_KEY;
+				} else {
+					process.env.S3_SECRET_ACCESS_KEY = originalS3Env.secretAccessKey;
+				}
+			}
+		});
+
 		test("should successfully upload test file to S3/R2", async () => {
 			// Skip test if S3 credentials are not configured
 			if (

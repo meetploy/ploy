@@ -2,7 +2,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronUp, Settings, User2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { usePostHog } from "posthog-js/react";
 
 import {
 	Sidebar,
@@ -17,6 +16,7 @@ import {
 } from "@/components/ui/sidebar";
 import { useUser } from "@/hooks/useUser";
 import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 
 import {
@@ -44,7 +44,7 @@ const items = [
 export function AppSidebar() {
 	const queryClient = useQueryClient();
 	const router = useRouter();
-	const posthog = usePostHog();
+	const { capture, reset } = useAnalytics();
 	const { signOut } = useAuth();
 
 	const { user, isLoading } = useUser({
@@ -53,7 +53,8 @@ export function AppSidebar() {
 	});
 
 	const logout = async () => {
-		posthog.reset();
+		capture("logout_completed", { location: "app_sidebar" });
+		reset();
 
 		// Clear last used project cookies before signing out
 		try {
@@ -83,11 +84,13 @@ export function AppSidebar() {
 						<SidebarMenu>
 							{items.map((item) => (
 								<SidebarMenuItem key={item.title}>
-									<SidebarMenuButton asChild>
-										<a href={item.url} className="flex items-center gap-2">
-											<item.icon />
-											<span>{item.title}</span>
-										</a>
+									<SidebarMenuButton
+										render={
+											<a href={item.url} className="flex items-center gap-2" />
+										}
+									>
+										<item.icon />
+										<span>{item.title}</span>
 									</SidebarMenuButton>
 								</SidebarMenuItem>
 							))}
@@ -100,16 +103,11 @@ export function AppSidebar() {
 				<SidebarMenu>
 					<SidebarMenuItem>
 						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<SidebarMenuButton>
-									<User2 /> {isLoading ? "..." : (user?.name ?? "User")}
-									<ChevronUp className="ml-auto" />
-								</SidebarMenuButton>
+							<DropdownMenuTrigger render={<SidebarMenuButton />}>
+								<User2 /> {isLoading ? "..." : (user?.name ?? "User")}
+								<ChevronUp className="ml-auto" />
 							</DropdownMenuTrigger>
-							<DropdownMenuContent
-								side="top"
-								className="w-[--radix-popper-anchor-width]"
-							>
+							<DropdownMenuContent side="top" className="w-(--anchor-width)">
 								<DropdownMenuItem onClick={() => void logout()}>
 									<span>Sign out</span>
 								</DropdownMenuItem>

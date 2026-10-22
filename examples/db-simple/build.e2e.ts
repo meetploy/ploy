@@ -4,6 +4,14 @@ import { join } from "path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
+import {
+	PLOY_DB_MIGRATIONS_TABLE,
+	runProjectDbMigrations,
+} from "../../apps/builder/src/services/db-migrations.js";
+import {
+	execDatabaseQuery,
+	prepareDatabaseQuery,
+} from "../../apps/builder/src/services/db-service.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
 import {
 	createE2EContext,
@@ -16,39 +24,79 @@ describe("db-simple build", () => {
 		testSuiteName: "db-simple",
 		projectDirname: import.meta.dirname,
 	});
+	let buildResult: Awaited<ReturnType<typeof buildFromDirectory>>;
+	let migrationResult: Awaited<ReturnType<typeof runProjectDbMigrations>>;
+
+	function getDatabaseId(): string {
+		const dbBinding = ctx.testConfig.dbBindings?.find(
+			(binding) => binding.bindingName === "DB",
+		);
+
+		if (!dbBinding) {
+			throw new Error("Expected a DB binding in the db-simple example");
+		}
+
+		return `${ctx.testConfig.organizationId}-${dbBinding.databaseName}`;
+	}
 
 	beforeAll(async () => {
 		await setupE2EServices(ctx);
-	}, 60000);
-
-	afterAll(async () => {
-		await teardownE2EServices(ctx);
-	});
-
-	test("builds db worker project", async () => {
 		try {
 			await rm(ctx.distDir, { recursive: true, force: true });
 		} catch {
 			// Ignore if doesn't exist
 		}
 
-		const result = await buildFromDirectory({
+		await execDatabaseQuery({
+			databaseId: getDatabaseId(),
+			organizationId: ctx.testConfig.organizationId,
+			query: `
+DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS ${PLOY_DB_MIGRATIONS_TABLE};
+`,
+		});
+
+		buildResult = await buildFromDirectory({
 			projectDir: ctx.projectDir,
 			projectKind: "dynamic",
 		});
+		expect(buildResult.error).toBeUndefined();
+		expect(buildResult.success).toBe(true);
 
-		expect(result.error).toBeUndefined();
-		expect(result.success).toBe(true);
-		expect(result.outputDir).toBe(ctx.distDir);
+		migrationResult = await runProjectDbMigrations({
+			deploymentId: ctx.testConfig.deploymentId,
+			migrationsDir: join(ctx.projectDir, "migrations"),
+			organizationId: ctx.testConfig.organizationId,
+			databaseBindings: [
+				{
+					bindingName: "DB",
+					databaseId: getDatabaseId(),
+				},
+			],
+		});
 
-		await expect(access(result.outputDir)).resolves.toBeUndefined();
+		const uploadResult = await uploadToS3(
+			ctx.distDir,
+			ctx.testConfig.projectId,
+			ctx.testConfig.deploymentId,
+			"dynamic",
+		);
+		expect(uploadResult.success).toBe(true);
+		expect(uploadResult.uploadedFiles).toBeGreaterThan(0);
+	}, 120000);
 
-		const indexPath = join(result.outputDir, "index.js");
+	afterAll(async () => {
+		await teardownE2EServices(ctx);
+	});
+
+	test("builds db worker project", async () => {
+		expect(buildResult.outputDir).toBe(ctx.distDir);
+		await expect(access(buildResult.outputDir)).resolves.toBeUndefined();
+
+		const indexPath = join(buildResult.outputDir, "index.js");
 		await expect(access(indexPath)).resolves.toBeUndefined();
-
 		const content = await readFile(indexPath, "utf-8");
 		expect(content).toContain("fetch");
-		// Check for database-related code (Database interface or DB usage)
 		expect(
 			content.includes("Database") ||
 				content.includes("DB.prepare") ||
@@ -57,41 +105,37 @@ describe("db-simple build", () => {
 	}, 120000);
 
 	test("runs db worker via handler", async () => {
-		const result = await buildFromDirectory({
-			projectDir: ctx.projectDir,
-			projectKind: "dynamic",
-		});
-		expect(result.error).toBeUndefined();
-		expect(result.success).toBe(true);
-
-		const uploadResult = await uploadToS3(
-			ctx.distDir,
-			ctx.testConfig.projectId,
-			ctx.testConfig.deploymentId,
-			"dynamic",
-		);
-
-		expect(uploadResult.success).toBe(true);
-		expect(uploadResult.uploadedFiles).toBeGreaterThan(0);
-
-		// Test basic response
 		const response = await fetch(ctx.testConfig.deploymentBaseUrl);
 		expect(response.status).toBe(200);
 		const text = await response.text();
 		expect(text).toContain("DB Test Worker");
 	}, 120000);
 
-	test("initializes database", async () => {
-		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/init`);
+	test("applies nested db migrations before requests", async () => {
+		expect(migrationResult).toEqual({
+			appliedCount: 1,
+			skippedCount: 0,
+			targetCount: 1,
+		});
+
+		const migrationRows = await prepareDatabaseQuery<{ filename: string }>({
+			databaseId: getDatabaseId(),
+			organizationId: ctx.testConfig.organizationId,
+			query: `SELECT filename FROM ${PLOY_DB_MIGRATIONS_TABLE} ORDER BY filename ASC`,
+		});
+		expect(migrationRows.results).toContainEqual({
+			filename: "20260403171410_init/migration.sql",
+		});
+
+		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/users`);
 		expect(response.status).toBe(200);
 
 		const data = await response.json();
 		expect(data.success).toBe(true);
-		expect(data.message).toBe("Database initialized");
+		expect(data.count).toBe(0);
 	}, 30000);
 
 	test("inserts data into database", async () => {
-		// Insert a user
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/insert`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -108,7 +152,6 @@ describe("db-simple build", () => {
 	}, 30000);
 
 	test("queries database with all()", async () => {
-		// Get all users
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/users`);
 		expect(response.status).toBe(200);
 
@@ -166,14 +209,17 @@ describe("db-simple build", () => {
 	}, 30000);
 
 	test("persists data across requests", async () => {
-		// Get all users - should include the one we inserted (John)
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/users`);
 		expect(response.status).toBe(200);
 
 		const data = await response.json();
 		expect(data.count).toBeGreaterThanOrEqual(1); // At least John
 		expect(data.users).toBeInstanceOf(Array);
-		expect(data.users[0]).toHaveProperty("name", "John Doe");
-		expect(data.users[0]).toHaveProperty("email", "john@example.com");
+		expect(
+			data.users.some(
+				(user: { name: string; email: string }) =>
+					user.name === "John Doe" && user.email === "john@example.com",
+			),
+		).toBe(true);
 	}, 30000);
 });

@@ -3,12 +3,15 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { stripe } from "@/lib/stripe.js";
+import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
 
 import { db } from "@meetploy/db";
+import { isPaidPlan } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const billing = new OpenAPIHono<ServerTypes>();
+billing.use("/:orgId/*", requireOrgRoleForMutations());
 
 const STRIPE_PRO_MONTHLY_PRICE_ID = process.env.STRIPE_PRO_MONTHLY_PRICE_ID;
 
@@ -77,9 +80,9 @@ billing.openapi(createCheckoutSession, async (c) => {
 
 	const org = userOrganization.organization;
 
-	if (org.plan === "pro") {
+	if (isPaidPlan(org.plan)) {
 		throw new HTTPException(400, {
-			message: "Organization is already on Pro plan",
+			message: "Organization is already on a paid plan",
 		});
 	}
 

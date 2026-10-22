@@ -1,0 +1,180 @@
+import { sql } from "drizzle-orm";
+
+import { db, OrganizationStatus, ProjectStatus } from "@meetploy/db";
+import { runBackgroundTask } from "@meetploy/instrumentation";
+import { logger } from "@meetploy/logger";
+import {
+	mostRecentTick,
+	parseCronExpression,
+	type CronField,
+} from "@meetploy/shared";
+import { startPollingLoop, triggerCronBinding } from "@meetploy/tools";
+
+const CRON_POLL_INTERVAL_MS = Number(process.env.CRON_POLL_INTERVAL) || 1_000;
+
+// How far back to scan for a matching tick each poll. Must cover a full minute:
+// the coarsest schedules (5-field, or any 6-field with the seconds field pinned)
+// tick at most once per minute at second 0, so a poll that starts, restarts, or
+// is stalled until later in the matching minute must still find that tick and
+// fire it — matching the pre-second-granularity behavior where any poll during
+// the matching minute fired once. The extra margin absorbs the poll interval and
+// event-loop jitter. Sub-minute schedules simply coalesce to the most recent
+// tick (standard cron semantics), and duplicate fires are prevented by the
+// lastTriggeredTick claim, so a wide window is safe. Long outages are not
+// backfilled.
+const CRON_TICK_LOOKBACK_SECONDS =
+	60 + Math.ceil(CRON_POLL_INTERVAL_MS / 1000) + 2;
+
+// Bindings whose expression has already been reported as unparseable, so the
+// warning is emitted once per binding instead of once per poll.
+const reportedInvalidExpressions = new Map<string, string>();
+
+let isShuttingDown = false;
+
+/**
+ * Atomically claim every due tick in a single statement.
+ *
+ * The compare-and-swap on `lastTriggeredTick` is what prevents duplicate
+ * triggers across broker instances and polling cycles: only rows whose tick is
+ * actually advanced are returned, and only those fire. Doing this one statement
+ * per binding meant a transaction — and so a WAL flush — per binding per
+ * second, which dominated the poller's cost.
+ *
+ * Returns the ids that this caller won.
+ */
+export async function claimDueTicks(
+	due: { binding: { id: string }; tickSecond: number }[],
+): Promise<Set<string>> {
+	if (due.length === 0) {
+		return new Set();
+	}
+
+	const values = sql.join(
+		due.map(
+			({ binding, tickSecond }) =>
+				sql`(${binding.id}::text, ${tickSecond}::bigint)`,
+		),
+		sql`, `,
+	);
+
+	const claimed = await db.execute(sql`
+		update project_cron_binding as pcb
+		set last_triggered_tick = v.tick, updated_at = now()
+		from (values ${values}) as v(id, tick)
+		where pcb.id = v.id
+			and (pcb.last_triggered_tick is null or pcb.last_triggered_tick < v.tick)
+		returning pcb.id
+	`);
+
+	return new Set(
+		(claimed.rows as unknown as { id: string }[]).map((row) => row.id),
+	);
+}
+
+/**
+ * Deleting a project or organization only soft-deletes it, so its bindings stay
+ * until cleanup hard-deletes them. They must stop firing immediately.
+ */
+export async function findActiveCronBindings() {
+	return await db.query.projectCronBinding.findMany({
+		where: {
+			project: {
+				status: ProjectStatus.ACTIVE,
+				organization: { status: OrganizationStatus.ACTIVE },
+			},
+		},
+	});
+}
+
+async function pollCronBindings(): Promise<void> {
+	const now = new Date();
+
+	const bindings = await findActiveCronBindings();
+
+	// Ticks that are due this cycle, claimed together below. Claiming them one
+	// statement at a time meant one transaction — and so one WAL flush — per
+	// binding per second, which dominated the poller's cost.
+	const due: {
+		binding: (typeof bindings)[number];
+		tick: Date;
+		tickSecond: number;
+	}[] = [];
+
+	for (const binding of bindings) {
+		if (isShuttingDown) {
+			break;
+		}
+
+		let fields: CronField[];
+		try {
+			fields = parseCronExpression(binding.cronExpression);
+		} catch (err) {
+			// A stored expression never becomes valid on its own, so reporting it
+			// once per binding is enough — at poll cadence it would otherwise emit
+			// an alert every second for as long as the binding exists.
+			if (
+				reportedInvalidExpressions.get(binding.id) !== binding.cronExpression
+			) {
+				reportedInvalidExpressions.set(binding.id, binding.cronExpression);
+				logger.warn("Invalid cron expression, skipping binding", {
+					bindingId: binding.id,
+					expression: binding.cronExpression,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+			continue;
+		}
+		reportedInvalidExpressions.delete(binding.id);
+
+		const tick = mostRecentTick(fields, now, CRON_TICK_LOOKBACK_SECONDS);
+		if (!tick) {
+			continue;
+		}
+
+		const tickSecond = Math.floor(tick.getTime() / 1000);
+		if (
+			binding.lastTriggeredTick !== null &&
+			binding.lastTriggeredTick >= tickSecond
+		) {
+			continue;
+		}
+
+		due.push({ binding, tick, tickSecond });
+	}
+
+	if (due.length === 0) {
+		return;
+	}
+
+	const claimedIds = await claimDueTicks(due);
+
+	for (const { binding, tick } of due) {
+		if (!claimedIds.has(binding.id)) {
+			continue;
+		}
+
+		triggerCronBinding(binding, { scheduledTime: tick }).catch((err) => {
+			logger.error("Unexpected cron trigger error", {
+				bindingId: binding.id,
+				err: err instanceof Error ? err : new Error(String(err)),
+			});
+		});
+	}
+}
+
+export function startCronPolling(): () => Promise<void> {
+	const loop = startPollingLoop({
+		name: "cron-bindings",
+		intervalMs: CRON_POLL_INTERVAL_MS,
+		poll: () =>
+			runBackgroundTask(
+				{ serviceName: "ploy-broker", action: "poll-cron-bindings" },
+				pollCronBindings,
+			),
+	});
+
+	return async () => {
+		isShuttingDown = true;
+		await loop.stop();
+	};
+}

@@ -1,5 +1,6 @@
 "use client";
 import { AuthLink } from "@/components/shared/auth-link";
+import { TrackedLink } from "@/components/shared/tracked-link";
 import { useAppConfig } from "@/lib/config";
 
 import { Button } from "@meetploy/storybook";
@@ -7,32 +8,50 @@ import { Button } from "@meetploy/storybook";
 export default function CallToAction() {
 	const config = useAppConfig();
 	return (
-		<section className="py-20 border-t border-zinc-200 dark:border-zinc-800">
+		<section className="border-t border-border py-24">
 			<div className="container mx-auto px-4">
-				<div className="max-w-3xl mx-auto text-center">
-					<h2 className="text-3xl font-bold tracking-tight mb-6 text-zinc-900 dark:text-white">
-						Stop paying for deployments you don't control
+				<div className="mx-auto max-w-3xl text-center">
+					<p className="mb-4 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+						Get started
+					</p>
+					<h2 className="mb-6 text-3xl font-bold tracking-tight md:text-4xl">
+						Your agents shouldn&apos;t live on someone else&apos;s black box
 					</h2>
-					<p className="text-zinc-600 dark:text-zinc-400 mb-10">
-						Get started in minutes. Self-host for free, or use our managed cloud
-						with a free tier.
+					<p className="mb-10 text-lg leading-relaxed text-muted-foreground">
+						Deploy in minutes on our cloud, or run the whole platform on your
+						own infrastructure. Same code, same primitives, no lock-in.
 					</p>
 
-					<div className="flex flex-col sm:flex-row items-center justify-center gap-4">
+					<div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
 						<Button
-							className="bg-zinc-900 dark:bg-white text-white dark:text-black hover:bg-zinc-700 dark:hover:bg-zinc-200 px-8 py-6 text-base w-full sm:w-auto font-medium"
-							asChild
+							size="lg"
+							className="w-full sm:w-auto"
+							render={
+								<AuthLink
+									href="/signup"
+									ctaId="deploy_first_agent"
+									ctaLocation="cta_section"
+									ctaText="Deploy your first agent"
+								/>
+							}
 						>
-							<AuthLink href="/signup">Start deploying free</AuthLink>
+							Deploy your first agent
 						</Button>
 						<Button
+							size="lg"
 							variant="outline"
-							className="border-zinc-300 dark:border-zinc-800 bg-transparent text-zinc-900 dark:text-white hover:text-black dark:hover:text-white hover:border-zinc-500 dark:hover:border-zinc-700 px-8 py-6 text-base w-full sm:w-auto"
-							asChild
+							className="w-full sm:w-auto"
+							render={
+								<TrackedLink
+									href={config.githubUrl ?? ""}
+									location="cta_section"
+									destination="github"
+									linkText="Self-host Ploy"
+									target="_blank"
+								/>
+							}
 						>
-							<a href={config.githubUrl ?? ""} target="_blank">
-								Self-host Ploy
-							</a>
+							Self-host Ploy
 						</Button>
 					</div>
 				</div>

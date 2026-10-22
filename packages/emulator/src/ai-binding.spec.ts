@@ -8,7 +8,7 @@ describe("createAiBinding", () => {
 	});
 
 	it("routes AI.run() through /run and translates prompt inputs", async () => {
-		const fetchMock = vi.fn(async (_input, init?: RequestInit) => {
+		const fetchMock = vi.fn(async (_input, _init?: RequestInit) => {
 			return new Response(JSON.stringify({ ok: true }), {
 				status: 200,
 				headers: { "Content-Type": "application/json" },

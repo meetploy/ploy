@@ -3,6 +3,7 @@ import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
 import { getTemplateFiles, isValidTemplate } from "@/lib/templates.js";
+import { upsertRepositoryFromGitHub } from "@/services/project-provision.js";
 
 import {
 	and,
@@ -11,6 +12,7 @@ import {
 	getGitHubToken,
 	ProjectStatus,
 	tables,
+	RepositoryProvider,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -18,18 +20,80 @@ import type { ServerTypes } from "@/vars.js";
 
 export const github = new OpenAPIHono<ServerTypes>();
 
-github.get("/repositories", async (c) => {
+const githubRepositorySchema = z.object({
+	id: z.number(),
+	name: z.string(),
+	full_name: z.string(),
+	description: z.string().nullable(),
+	private: z.boolean(),
+	html_url: z.string(),
+	default_branch: z.string(),
+	language: z.string().nullable(),
+	stargazers_count: z.number(),
+	forks_count: z.number(),
+	updated_at: z.string().nullable(),
+	pushed_at: z.string().nullable(),
+	connected: z.boolean(),
+});
+
+const listGithubRepositories = createRoute({
+	method: "get",
+	path: "/repositories",
+	request: {
+		query: z.object({
+			search: z.string().optional(),
+			per_page: z.string().optional(),
+			page: z.string().optional(),
+			source: z.enum(["github", "database"]).optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						repositories: z.array(githubRepositorySchema),
+						total: z.number(),
+						page: z.number(),
+						per_page: z.number(),
+					}),
+				},
+			},
+			description: "Repositories available to create projects from.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({ error: z.string() }),
+				},
+			},
+			description: "GitHub account is not connected.",
+		},
+		500: {
+			content: {
+				"application/json": {
+					schema: z.object({ error: z.string() }),
+				},
+			},
+			description: "Failed to fetch repositories.",
+		},
+	},
+});
+
+github.openapi(listGithubRepositories, async (c) => {
 	const user = c.get("user");
-	const search = c.req.query("search") || "";
-	const per_page = Math.min(parseInt(c.req.query("per_page") || "30", 10), 100);
-	const page = parseInt(c.req.query("page") || "1", 10);
-	const source = c.req.query("source") || "github";
+	const query = c.req.valid("query");
+	const search = query.search ?? "";
+	const per_page = Math.min(parseInt(query.per_page ?? "30", 10), 100);
+	const page = parseInt(query.page ?? "1", 10);
+	const source = query.source ?? "github";
 
 	try {
 		if (source === "database") {
 			const connectedRepos = await db.query.repository.findMany({
 				where: {
 					userId: user!.id,
+					provider: RepositoryProvider.GITHUB,
 				},
 				orderBy: (repository, { desc }) => [desc(repository.updatedAt)],
 				with: {
@@ -45,28 +109,31 @@ github.get("/repositories", async (c) => {
 					)
 				: connectedRepos;
 
-			return c.json({
-				repositories: filteredRepos.map((repo) => ({
-					id: repo.githubId,
-					name: repo.name,
-					full_name: repo.fullName,
-					description: repo.description,
-					private: repo.private,
-					html_url: repo.url,
-					default_branch: repo.defaultBranch,
-					language: repo.language,
-					stargazers_count: repo.stargazersCount,
-					forks_count: repo.forksCount,
-					updated_at: repo.updatedAt.toISOString(),
-					pushed_at: repo.pushedAt?.toISOString() || null,
-					connected:
-						repo.projects &&
-						repo.projects.some((p) => p.status === ProjectStatus.ACTIVE),
-				})),
-				total: filteredRepos.length,
-				page,
-				per_page,
-			});
+			return c.json(
+				{
+					repositories: filteredRepos.map((repo) => ({
+						id: repo.githubId ?? 0,
+						name: repo.name,
+						full_name: repo.fullName,
+						description: repo.description,
+						private: repo.private,
+						html_url: repo.url,
+						default_branch: repo.defaultBranch,
+						language: repo.language,
+						stargazers_count: repo.stargazersCount,
+						forks_count: repo.forksCount,
+						updated_at: repo.updatedAt.toISOString(),
+						pushed_at: repo.pushedAt?.toISOString() || null,
+						connected:
+							repo.projects &&
+							repo.projects.some((p) => p.status === ProjectStatus.ACTIVE),
+					})),
+					total: filteredRepos.length,
+					page,
+					per_page,
+				},
+				200,
+			);
 		}
 
 		const token = await getGitHubToken(user!.id);
@@ -112,26 +179,29 @@ github.get("/repositories", async (c) => {
 			activeProjectRepos.map((repo) => repo.githubId),
 		);
 
-		return c.json({
-			repositories: filteredRepos.map((repo) => ({
-				id: repo.id,
-				name: repo.name,
-				full_name: repo.full_name,
-				description: repo.description,
-				private: repo.private,
-				html_url: repo.html_url,
-				default_branch: repo.default_branch,
-				language: repo.language,
-				stargazers_count: repo.stargazers_count,
-				forks_count: repo.forks_count,
-				updated_at: repo.updated_at,
-				pushed_at: repo.pushed_at,
-				connected: connectedGithubIds.has(repo.id),
-			})),
-			total: filteredRepos.length,
-			page,
-			per_page,
-		});
+		return c.json(
+			{
+				repositories: filteredRepos.map((repo) => ({
+					id: repo.id,
+					name: repo.name,
+					full_name: repo.full_name,
+					description: repo.description,
+					private: repo.private,
+					html_url: repo.html_url,
+					default_branch: repo.default_branch,
+					language: repo.language,
+					stargazers_count: repo.stargazers_count,
+					forks_count: repo.forks_count,
+					updated_at: repo.updated_at,
+					pushed_at: repo.pushed_at,
+					connected: connectedGithubIds.has(repo.id),
+				})),
+				total: filteredRepos.length,
+				page,
+				per_page,
+			},
+			200,
+		);
 	} catch (error) {
 		logger.error(
 			"Failed to fetch GitHub repositories",
@@ -168,7 +238,7 @@ const createGithubRepository = createRoute({
 						id: z.string(),
 						createdAt: z.string(),
 						updatedAt: z.string(),
-						githubId: z.number(),
+						githubId: z.number().nullable(),
 						name: z.string(),
 						fullName: z.string(),
 						description: z.string().nullable(),
@@ -180,7 +250,7 @@ const createGithubRepository = createRoute({
 						openIssuesCount: z.number(),
 						url: z.string(),
 						cloneUrl: z.string(),
-						sshUrl: z.string(),
+						sshUrl: z.string().nullable(),
 						pushedAt: z.string().nullable(),
 						userId: z.string(),
 						status: z.enum(["active", "archived", "removed"]),
@@ -355,34 +425,7 @@ Start by editing this file or adding new .mdx files to your repository. Your pro
 			}
 		}
 
-		// Store repository in our database
-		const repositoryData = {
-			githubId: repo.id,
-			name: repo.name,
-			fullName: repo.full_name,
-			description: repo.description,
-			private: repo.private,
-			defaultBranch: repo.default_branch,
-			language: repo.language,
-			stargazersCount: repo.stargazers_count,
-			forksCount: repo.forks_count,
-			openIssuesCount: repo.open_issues_count,
-			url: repo.html_url,
-			cloneUrl: repo.clone_url,
-			sshUrl: repo.ssh_url,
-			pushedAt: repo.pushed_at ? new Date(repo.pushed_at) : null,
-			userId: user!.id,
-			lastSyncAt: new Date(),
-		};
-
-		const [newRepo] = await db
-			.insert(tables.repository)
-			.values(repositoryData)
-			.onConflictDoUpdate({
-				target: tables.repository.githubId,
-				set: repositoryData,
-			})
-			.returning();
+		const newRepo = await upsertRepositoryFromGitHub(user!.id, repo);
 
 		// Note: Deployment will be triggered when a project is created for this repository
 		logger.info(

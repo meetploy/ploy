@@ -1,0 +1,484 @@
+import { Hono } from "hono";
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+import { createSandboxToken } from "@meetploy/shared";
+
+import { createSandboxRoutes, isProviderUnavailable } from "./routes.js";
+
+import type { SandboxManager } from "./manager.js";
+
+// A stub manager is enough: these cases guard the routing and auth contract the
+// SDK depends on. `launch` records the options it receives.
+const launches: unknown[] = [];
+const stubManager = {
+	launch: (scope: { externalId: string }, launch?: unknown) => {
+		launches.push(launch);
+		return Promise.resolve({
+			id: "x",
+			externalId: scope.externalId,
+			status: "running",
+		});
+	},
+	exec: () => Promise.reject(new Error("docker exec failed: /internal/path")),
+	activeIds: (ids: string[]) => ids,
+	reuseBuild: (_scope: unknown, launch?: unknown) => {
+		launches.push(launch);
+		return Promise.resolve(true);
+	},
+	releaseBuild: () => Promise.resolve(),
+} as unknown as SandboxManager;
+
+const app = new Hono();
+app.route("/v1/sandboxes", createSandboxRoutes(stubManager));
+
+const scope = {
+	organizationId: "org",
+	projectId: "proj",
+	bindingName: "Sandbox",
+	externalId: "demo",
+};
+
+const SECRET = "a-test-secret-that-is-at-least-32-chars";
+
+afterEach(() => {
+	launches.length = 0;
+	delete process.env.NODE_ENV;
+	delete process.env.PLOY_AI_TOKEN_SECRET;
+	delete process.env.SANDBOX_AUTH_TOKEN;
+});
+
+describe("sandbox HTTP routing", () => {
+	test.each(["launch", "resume", "exec", "files/read", "env", "destroy"])(
+		"rejects a revoked project scope on %s even with an unexpired token",
+		async (action) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			const token = await createSandboxToken("org", "proj", "dep");
+			const authorizeScope = vi.fn().mockResolvedValue(false);
+			const guarded = createSandboxRoutes(stubManager, { authorizeScope });
+			const res = await guarded.request(`/demo/${action}`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({
+					scope: { ...scope, organizationId: "new-org" },
+				}),
+			});
+			expect(res.status).toBe(401);
+			expect(authorizeScope).toHaveBeenCalledWith(
+				expect.objectContaining({
+					organizationId: "org",
+					projectId: "proj",
+					deploymentId: "dep",
+				}),
+			);
+			expect(launches).toEqual([]);
+		},
+	);
+
+	test("fails closed if current scope authorization cannot be checked", async () => {
+		const guarded = createSandboxRoutes(stubManager, {
+			authorizeScope: () => Promise.reject(new Error("Database unavailable")),
+		});
+		guarded.onError(() => new Response("Unavailable", { status: 503 }));
+		const res = await guarded.request("/demo/launch", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(503);
+		expect(launches).toEqual([]);
+	});
+
+	test("rechecks project scope even for a trusted API relay", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const guarded = createSandboxRoutes(stubManager, {
+			authorizeScope: () => Promise.resolve(false),
+		});
+		const res = await guarded.request("/demo/launch", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer a-long-static-shared-secret",
+			},
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(401);
+		expect(launches).toEqual([]);
+	});
+
+	test("routes /v1/sandboxes/:externalId/launch (401 on missing scope, not 404)", async () => {
+		const res = await app.request("/v1/sandboxes/demo/launch", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({}),
+		});
+		expect(res.status).toBe(401);
+	});
+
+	test("routes the per-id exec path and validates the command", async () => {
+		const res = await app.request("/v1/sandboxes/demo/exec", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(400);
+	});
+
+	test("routes nested file paths under :externalId", async () => {
+		const res = await app.request("/v1/sandboxes/demo/files/write", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(400);
+	});
+
+	test("unknown action 404s", async () => {
+		const res = await app.request("/v1/sandboxes/demo/bogus", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(404);
+	});
+
+	test("production rejects a forged body scope with no token", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const res = await app.request("/v1/sandboxes/victim/launch", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			// A valid-looking scope for someone else's project, but no signed token.
+			body: JSON.stringify({
+				scope: { ...scope, projectId: "victim-project", externalId: "victim" },
+			}),
+		});
+		expect(res.status).toBe(401);
+		// Production keeps the reason in the logs only.
+		await expect(res.json()).resolves.toEqual({
+			error: "Unauthorized sandbox request",
+		});
+	});
+
+	test("production accepts a valid signed token and derives its scope", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const token = await createSandboxToken("org", "proj", "dep");
+		const res = await app.request("/v1/sandboxes/demo/launch", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${token}`,
+			},
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(200);
+	});
+
+	test("production accepts the static auth token and trusts the body scope", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const res = await app.request("/v1/sandboxes/demo/launch", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer a-long-static-shared-secret",
+			},
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(200);
+	});
+
+	test.each([
+		["processes/peek", { scope, processId: "p" }],
+		["files/download", { scope, path: "out.tar" }],
+	])(
+		"%s reports a provider outage as unavailable instead of throwing",
+		async (action, body) => {
+			process.env.NODE_ENV = "production";
+			process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+			const outage = new Error("boat command failed: HTTP 502", {
+				cause: Object.assign(new Error("Response returned an error code"), {
+					response: { status: 502 },
+				}),
+			});
+			const failing = createSandboxRoutes({
+				peekProcess: () => Promise.reject(outage),
+				download: () => Promise.reject(outage),
+			} as unknown as SandboxManager);
+			const res = await failing.request(`/demo/${action}`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: "Bearer a-long-static-shared-secret",
+				},
+				body: JSON.stringify(body),
+			});
+			expect(res.status).toBe(503);
+			expect(await res.json()).toMatchObject({ code: "unavailable" });
+		},
+	);
+
+	test("production rejects a wrong static auth token", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const res = await app.request("/v1/sandboxes/demo/launch", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer wrong-secret",
+			},
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(401);
+	});
+
+	test("/active requires auth in production", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const unauth = await app.request("/v1/sandboxes/active", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ ids: ["x"] }),
+		});
+		expect(unauth.status).toBe(401);
+
+		const ok = await app.request("/v1/sandboxes/active", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer a-long-static-shared-secret",
+			},
+			body: JSON.stringify({ ids: ["x"] }),
+		});
+		expect(ok.status).toBe(200);
+	});
+
+	test("outside production the failure reason is returned", async () => {
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const res = await app.request("/v1/sandboxes/demo/launch", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer wrong-secret",
+			},
+			body: JSON.stringify({ scope }),
+		});
+		await expect(res.json()).resolves.toMatchObject({
+			reason: "static-token-mismatch (Bearer != SANDBOX_AUTH_TOKEN)",
+		});
+	});
+
+	test("/active refuses a worker's signed scope token", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const token = await createSandboxToken("org", "proj");
+		const res = await app.request("/v1/sandboxes/active", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${token}`,
+			},
+			body: JSON.stringify({ ids: ["x"] }),
+		});
+		expect(res.status).toBe(401);
+	});
+
+	test("a worker can't set reserved launch options", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const token = await createSandboxToken("org", "proj");
+		const res = await app.request("/v1/sandboxes/demo/launch", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${token}`,
+			},
+			body: JSON.stringify({
+				scope,
+				launch: {
+					image: "attacker/image",
+					keepAlive: true,
+					aiUrl: "https://evil.example",
+					aiToken: "forged",
+					sleepAfterS: 999999,
+					envVars: { FOO: "bar" },
+				},
+			}),
+		});
+		expect(res.status).toBe(200);
+		expect(launches[0]).toEqual({ envVars: { FOO: "bar" }, sleepAfterS: 600 });
+	});
+
+	test("a trusted caller keeps its launch options", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const launch = { image: "ploy/runtime", keepAlive: true, aiToken: "t" };
+		await app.request("/v1/sandboxes/demo/launch", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer a-long-static-shared-secret",
+			},
+			body: JSON.stringify({ scope, launch }),
+		});
+		expect(launches[0]).toEqual(launch);
+	});
+
+	test("reserved sandbox ids are refused to workers", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const token = await createSandboxToken("org", "proj");
+		const res = await app.request(
+			`/v1/sandboxes/${encodeURIComponent("ploy-build:abc")}/launch`,
+			{
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({ scope }),
+			},
+		);
+		expect(res.status).toBe(401);
+	});
+
+	test.each(["build/reuse", "build/release"])(
+		"%s is only for the trusted builder and build sandboxes",
+		async (action) => {
+			process.env.NODE_ENV = "production";
+			process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+			process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+			const build = encodeURIComponent("ploy-build:abc");
+			const post = (id: string, authorization: string, externalId = id) =>
+				app.request(`/v1/sandboxes/${id}/${action}`, {
+					method: "POST",
+					headers: { "content-type": "application/json", authorization },
+					body: JSON.stringify({
+						scope: { ...scope, externalId: decodeURIComponent(externalId) },
+						launch: { keepAlive: false },
+					}),
+				});
+			const worker = `Bearer ${await createSandboxToken("org", "proj")}`;
+			const trusted = "Bearer a-long-static-shared-secret";
+			expect((await post("demo", worker)).status).toBe(401);
+			expect((await post("demo", trusted)).status).toBe(400);
+			const ok = await post(build, trusted);
+			expect(ok.status).toBe(200);
+			if (action === "build/reuse") {
+				expect(await ok.json()).toEqual({ reused: true });
+				expect(launches[0]).toEqual({ keepAlive: false });
+			}
+		},
+	);
+
+	test("production errors return only a request id", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = SECRET;
+		const token = await createSandboxToken("org", "proj");
+		const res = await app.request("/v1/sandboxes/demo/exec", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${token}`,
+			},
+			body: JSON.stringify({ scope, command: "true" }),
+		});
+		expect(res.status).toBe(500);
+		const body = (await res.json()) as { error: string; requestId: string };
+		expect(body.error).toBe("Sandbox exec failed");
+		expect(body.requestId).toMatch(/^[0-9a-f-]{36}$/);
+	});
+});
+
+describe("isProviderUnavailable", () => {
+	const httpError = (status: number) =>
+		Object.assign(new Error("Response returned an error code"), {
+			response: { status },
+		});
+
+	test.each([502, 503, 504])(
+		"treats provider HTTP %i as an outage",
+		(status) => {
+			expect(isProviderUnavailable(httpError(status))).toBe(true);
+			expect(
+				isProviderUnavailable(
+					new Error("boat delete failed: HTTP 502", {
+						cause: httpError(status),
+					}),
+				),
+			).toBe(true);
+		},
+	);
+
+	test("treats an unreachable provider as an outage", () => {
+		expect(
+			isProviderUnavailable(
+				new Error("boat get failed", {
+					cause: new Error("request failed", {
+						cause: new TypeError("fetch failed"),
+					}),
+				}),
+			),
+		).toBe(true);
+	});
+
+	test.each([400, 404, 409, 500])(
+		"keeps HTTP %i a request failure",
+		(status) => {
+			expect(isProviderUnavailable(httpError(status))).toBe(false);
+		},
+	);
+
+	test("keeps plain errors request failures", () => {
+		expect(isProviderUnavailable(new Error("Cannot stop Boat sandbox"))).toBe(
+			false,
+		);
+	});
+});
+
+describe("sandbox start limits", () => {
+	test("reports a provider start limit as a 429 and logs an error", async () => {
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const error = vi.fn();
+		const failure = Object.assign(new Error("boat resume failed: HTTP 429"), {
+			code: "start_limit",
+			startLimit: { window: "day", limit: 200, used: 200 },
+		});
+		const limited = new Hono().route(
+			"/v1/sandboxes",
+			createSandboxRoutes(
+				{ launch: () => Promise.reject(failure) } as unknown as SandboxManager,
+				{ logger: { info: vi.fn(), warn: vi.fn(), error } },
+			),
+		);
+		const res = await limited.request("/v1/sandboxes/ploy-build:p:b/launch", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				authorization: "Bearer a-long-static-shared-secret",
+			},
+			body: JSON.stringify({
+				scope: { ...scope, externalId: "ploy-build:p:b" },
+			}),
+		});
+		expect(res.status).toBe(429);
+		await expect(res.json()).resolves.toMatchObject({
+			code: "start_limit",
+			error: expect.stringMatching(
+				/^Build sandbox start limit reached \(200\/200 starts this day\)/,
+			),
+		});
+		expect(error).toHaveBeenCalledWith("Build sandbox start limit reached", {
+			action: "launch",
+			window: "day",
+			limit: 200,
+			used: 200,
+		});
+	});
+});

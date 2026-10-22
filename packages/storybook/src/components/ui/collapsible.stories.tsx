@@ -26,15 +26,15 @@ function DefaultCollapsible() {
 	const [isOpen, setIsOpen] = useState(false);
 	return (
 		<Collapsible open={isOpen} onOpenChange={setIsOpen} className="w-[350px]">
-			<CollapsibleTrigger asChild>
-				<Button variant="ghost" className="w-full justify-between">
-					<span>Click to expand</span>
-					{isOpen ? (
-						<ChevronDown className="size-4" />
-					) : (
-						<ChevronRight className="size-4" />
-					)}
-				</Button>
+			<CollapsibleTrigger
+				render={<Button variant="ghost" className="w-full justify-between" />}
+			>
+				<span>Click to expand</span>
+				{isOpen ? (
+					<ChevronDown className="size-4" />
+				) : (
+					<ChevronRight className="size-4" />
+				)}
 			</CollapsibleTrigger>
 			<CollapsibleContent className="mt-2">
 				<div className="rounded-md border p-4 text-sm text-muted-foreground">

@@ -58,7 +58,7 @@ curl ${baseUrl}/batch
 		});
 	},
 
-	async message(event: QueueMessageEvent): Promise<void> {
+	async message(event) {
 		// eslint-disable-next-line no-console
 		console.log("Received message:", {
 			id: event.id,

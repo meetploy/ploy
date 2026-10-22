@@ -20,10 +20,10 @@ Get Ploy running on your server in minutes with our automated install script:
 
 ```bash
 # Simple mode (unified container - good for testing/development)
-curl -fsSL https://raw.githubusercontent.com/polarlightsllc/ploy/main/scripts/install.sh | sudo bash -s -- simple
+curl -fsSL https://raw.githubusercontent.com/meetploy/ploy/main/scripts/install.sh | sudo bash -s -- simple
 
 # Production mode (split containers - recommended for production)
-curl -fsSL https://raw.githubusercontent.com/polarlightsllc/ploy/main/scripts/install.sh | sudo bash -s -- prod
+curl -fsSL https://raw.githubusercontent.com/meetploy/ploy/main/scripts/install.sh | sudo bash -s -- prod
 ```
 
 ### What the install script does:
@@ -108,7 +108,7 @@ Basic configuration options:
 - **build**: Build command (e.g., `npm run build`)
 - **out**: Output directory for built files (e.g., `dist`, `build`, `.next`)
 
-For advanced configuration options including monorepo and base path support, see the [Configuration](/configuration) guide.
+For advanced configuration options including monorepo and base path support, see the [Configuration](/platform/configuration) guide.
 
 ### Dashboard Configuration
 
@@ -199,6 +199,8 @@ Every push to any branch creates a preview deployment:
 - Test features before merging to production
 - Share previews with team members or clients
 - Automatic cleanup when branches are deleted
+
+Add `[skip deploy]` to a commit message to skip one push, or set ignored branches under **Project Settings** → **Preferences** → **Deploy Rules**. See [`deploy`](/platform/configuration#deploy) for the full rules.
 
 ### Build Logs
 
@@ -291,8 +293,8 @@ Connect in Ploy and deploy!
 		Yes! You can connect custom domains to any project. Ploy automatically
 		provisions SSL certificates via Let's Encrypt.
 	</Accordion>
-	<Accordion title="What makes Ploy different from Vercel?">
-		<p>Unlike Vercel, Ploy offers:</p>
+	<Accordion title="How is Ploy different from managed platforms like Vercel?">
+		<p>Ploy is an open-source serverless cloud, so it offers:</p>
 		<ul className="list-disc pl-6 mt-2 space-y-1">
 			<li>
 				Full self-hosting capabilities - deploy on your own infrastructure
@@ -301,6 +303,10 @@ Connect in Ploy and deploy!
 			<li>No usage limits or surprise bills when self-hosted</li>
 			<li>Open-source codebase that you can modify and extend</li>
 			<li>Privacy - keep everything within your infrastructure</li>
+			<li>
+				Built-in databases, queues, cron, durable workflows, sandboxes, and AI,
+				no marketplace add-ons
+			</li>
 		</ul>
 	</Accordion>
 	<Accordion title="How do I rollback a deployment?">
@@ -323,7 +329,7 @@ Connect in Ploy and deploy!
 ## 10 · Next steps
 
 - Read the [Self-Hosting Guide](/self-host) to deploy Ploy on your infrastructure
-- Check out our [GitHub repository](https://github.com/theopenco/ploy) for source code
+- Check out our [GitHub repository](https://github.com/meetploy/ploy) for source code
 - Join our community for help and feature requests
 
 Happy deploying! ✨

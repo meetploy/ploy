@@ -60,9 +60,10 @@ async function loadRuntimeModule(): Promise<RuntimeModule> {
 
 async function loadProductionRuntimeModule(): Promise<{
 	initializeDB: (
-		databaseId: string,
-		organizationId: string,
-		serviceUrl: string,
+		service: {
+			fetch: (input: string, init?: RequestInit) => Promise<Response>;
+		},
+		endpoint: string,
 	) => RuntimeDBBinding;
 }> {
 	const transformed = await transform(DB_RUNTIME_CODE_PRODUCTION, {
@@ -75,9 +76,10 @@ async function loadProductionRuntimeModule(): Promise<{
 		`data:text/javascript;charset=utf-8,${encodeURIComponent(transformed.code)}`
 	)) as {
 		initializeDB: (
-			databaseId: string,
-			organizationId: string,
-			serviceUrl: string,
+			service: {
+				fetch: (input: string, init?: RequestInit) => Promise<Response>;
+			},
+			endpoint: string,
 		) => RuntimeDBBinding;
 	};
 }
@@ -211,9 +213,9 @@ describe("db runtime D1 compatibility", () => {
 		}
 	});
 
-	test("keeps production runtime failure modes aligned with emulator runtime", async () => {
-		const { initializeDB } = await loadProductionRuntimeModule();
-		const binding = initializeDB("db_123", "org_123", "https://mock/db");
+	test("surfaces the DB service's rejection reason from batch", async () => {
+		const { initializeDB } = await loadRuntimeModule();
+		const binding = initializeDB("DB", "https://mock/db");
 
 		const originalFetch = globalThis.fetch;
 		globalThis.fetch = async (input, init) => {
@@ -222,24 +224,98 @@ describe("db runtime D1 compatibility", () => {
 		};
 
 		try {
-			await binding
-				.prepare("INSERT INTO users (name) VALUES (?)")
-				.bind("Ada")
-				.run();
+			const names = Array.from({ length: 101 }, (_, index) => `user-${index}`);
+			const oversized = binding
+				.prepare(
+					`INSERT INTO users (name) VALUES ${names.map(() => "(?)").join(", ")}`,
+				)
+				.bind(...names);
 
-			await expect(
-				binding.batch([{ bind: () => ({}) } as RuntimePreparedStatement]),
-			).rejects.toThrow(
-				"DB batch failed: statement is missing bound query data",
+			await expect(binding.batch([oversized])).rejects.toThrow(
+				"DB batch failed: Statement with 101 bound params exceeds DB_MAX_SQL_BOUND_PARAMS (100)",
 			);
-
-			await expect(
-				binding
-					.prepare("SELECT id, name FROM users LIMIT 1")
-					.first("missing_column"),
-			).rejects.toThrow("D1_ERROR: no such column: missing_column");
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
+	});
+
+	test("keeps production runtime failure modes aligned with emulator runtime", async () => {
+		const { initializeDB } = await loadProductionRuntimeModule();
+		const urls: string[] = [];
+		const signals: AbortSignal[] = [];
+		const binding = initializeDB(
+			{
+				fetch: async (input, init) => {
+					urls.push(input);
+					if (init?.signal) {
+						signals.push(init.signal);
+					}
+					const body = JSON.parse(String(init?.body)) as Record<
+						string,
+						unknown
+					>;
+					return await app.request("/db", {
+						...init,
+						body: JSON.stringify({ ...body, databaseId: "db_123" }),
+					});
+				},
+			},
+			"https://mock/runtime/org_123/db_123",
+		);
+
+		await binding
+			.prepare("INSERT INTO users (name) VALUES (?)")
+			.bind("Ada")
+			.run();
+
+		await expect(
+			binding.batch([{ bind: () => ({}) } as RuntimePreparedStatement]),
+		).rejects.toThrow("DB batch failed: statement is missing bound query data");
+
+		await expect(
+			binding
+				.prepare("SELECT id, name FROM users LIMIT 1")
+				.first("missing_column"),
+		).rejects.toThrow("D1_ERROR: no such column: missing_column");
+
+		const names = Array.from({ length: 101 }, (_, index) => `user-${index}`);
+		await expect(
+			binding.batch([
+				binding
+					.prepare(
+						`INSERT INTO users (name) VALUES ${names.map(() => "(?)").join(", ")}`,
+					)
+					.bind(...names),
+			]),
+		).rejects.toThrow(
+			"DB batch failed: Statement with 101 bound params exceeds DB_MAX_SQL_BOUND_PARAMS (100)",
+		);
+		expect(urls).toEqual([
+			"https://mock/runtime/org_123/db_123",
+			"https://mock/runtime/org_123/db_123",
+			"https://mock/runtime/org_123/db_123",
+		]);
+		expect(signals).toHaveLength(3);
+		expect(signals.every((signal) => !signal.aborted)).toBe(true);
+	});
+
+	test("normalizes production service binding failures", async () => {
+		const { initializeDB } = await loadProductionRuntimeModule();
+		const binding = initializeDB(
+			{
+				fetch: async (_input, init) => {
+					expect(init?.signal).toBeDefined();
+					throw new Error("binding stalled");
+				},
+			},
+			"https://mock/runtime/org_123/db_123",
+		);
+
+		await expect(binding.prepare("SELECT 1").run()).rejects.toMatchObject({
+			name: "PloyServiceUnavailableError",
+			status: 503,
+			serviceName: "database",
+			message: "database service is temporarily unavailable: binding stalled",
+		});
 	});
 });

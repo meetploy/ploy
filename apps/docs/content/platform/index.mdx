@@ -1,0 +1,85 @@
+---
+title: Platform
+description: How Ploy builds and deploys your projects — Git sources, preview deployments, ploy.yaml, environment variables, and the rules that decide what gets deployed.
+icon: Cloud
+---
+
+# Platform
+
+Ploy turns a Git repository into running deployments. Pick a source, add a `ploy.yaml`, and every push builds and deploys. This section covers everything around that loop: where your code comes from, how a project is configured, how environments and secrets reach your build and runtime, and how branches, monorepos, and templates map to deployments.
+
+## How a deployment works
+
+1. **Push** to a connected GitHub repository or to a [Ploy Git](/platform/ploy-git) repository.
+2. Ploy **reads `ploy.yaml`** at the pushed commit to find the project `kind`, build command, output directory, and bindings.
+3. The **build** runs with your dashboard [environment variables](/platform/env-vars) available, and the result is uploaded.
+4. The deployment goes **live**: pushes to the production branch replace production, and every other branch gets a preview deployment with its own URL.
+5. **Roll back** by redeploying any earlier deployment from the dashboard.
+
+Pushes can be skipped per branch pattern or commit-message marker with the [`deploy`](/platform/configuration#deploy) section of `ploy.yaml`, or from **Project Settings → Preferences → Deploy Rules**.
+
+## Project types
+
+`kind` in `ploy.yaml` tells Ploy how to build and run a project:
+
+```yaml title="ploy.yaml"
+kind: dynamic
+build: pnpm build
+out: dist
+db:
+  DB: default
+```
+
+| Kind      | Use it for                                                                                                        |
+| --------- | ----------------------------------------------------------------------------------------------------------------- |
+| `static`  | Static sites built with any framework — only the `out` directory is served                                        |
+| `nextjs`  | Next.js apps with server-side rendering, through [`@meetploy/nextjs`](/nextjs)                                    |
+| `dynamic` | [Workers](/workers), [Vite](/vite) and [TanStack Start](/tanstack-start) apps, and other worker + assets projects |
+| `worker`  | Alias for `dynamic`                                                                                               |
+
+Bindings such as `db`, `queue`, `workflow`, `cron`, `ai`, and `auth` are declared next to the build settings. The full reference is on the [Configuration](/platform/configuration) page.
+
+## In this section
+
+<Cards>
+	<Card
+		title="Configuration"
+		href="/platform/configuration"
+		description="Every ploy.yaml option: kind, build, out, base, bindings, assets, migrations, and deploy rules."
+	/>
+	<Card
+		title="Ploy Git"
+		href="/platform/ploy-git"
+		description="Deploy without GitHub. Push to a repository hosted by Ploy with plain git."
+	/>
+	<Card
+		title="Move a project's source"
+		href="/platform/move-source"
+		description="Move a project between GitHub and Ploy Git with its full history."
+	/>
+	<Card
+		title="Environment Variables"
+		href="/platform/env-vars"
+		description="Dashboard secrets for builds and runtime, and .env files for local development."
+	/>
+	<Card
+		title="Skew Protection"
+		href="/platform/skew-protection"
+		description="Pin a client's requests to the deployment that served its page."
+	/>
+	<Card
+		title="Monorepos"
+		href="/platform/monorepos"
+		description="Deploy several projects from one repository, each with its own ploy.yaml."
+	/>
+	<Card
+		title="Deploy to Ploy button"
+		href="/platform/deploy-to-ploy"
+		description="Let users clone a GitHub template and deploy it in one guided flow."
+	/>
+</Cards>
+
+## Related
+
+- [CLI](/cli) — `ploy dev` runs your project locally with emulated bindings; `ploy push` and `ploy git` work with Ploy Git repositories.
+- [Self-hosting](/self-host) — run the whole platform on your own infrastructure.

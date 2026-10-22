@@ -1,0 +1,9 @@
+kind: dynamic
+build: pnpm build
+out: dist
+db:
+  DB: default
+cron:
+  EVERY_MINUTE: "* * * * *"
+  # Sub-minute schedule, so a local `ploy dev` run shows ticks right away
+  EVERY_5_SECONDS: "*/5 * * * * *"

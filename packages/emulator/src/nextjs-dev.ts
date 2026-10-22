@@ -5,7 +5,10 @@
  * and sets up DB clients that proxy to it for development with `next dev`.
  */
 
+import { createDevCache } from "@meetploy/nextjs/dev-cache";
+
 import { createAiBinding } from "./ai-binding.js";
+import { loadEnvVars } from "./config/env.js";
 import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
 import { resolveDevAiBindings } from "./dev-ai.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
@@ -42,6 +45,8 @@ export interface PloyDevConfig {
 	bindings?: {
 		/** Map of binding name to database ID */
 		db?: Record<string, string>;
+		/** Map of binding name to cache resource name */
+		cache?: Record<string, string>;
 		/** Map of binding name to state store ID */
 		state?: Record<string, string>;
 	};
@@ -592,6 +597,25 @@ let mockServer: MockServer | null = null;
 let dbManager: DatabaseManager | null = null;
 
 /**
+ * Mirrors the project's `.env` onto env.vars.
+ *
+ * Next has already loaded `.env` onto process.env by the time next.config runs,
+ * so nothing is written there. What is missing is env.vars, which the
+ * deployment always provides — without this a worker reading env.vars.FOO would
+ * see it in production but not locally.
+ *
+ * Returns the variables so callers can report them.
+ */
+function applyEnvVars(
+	projectDir: string,
+	env: PloyEnv,
+): Record<string, string> {
+	const envVars = loadEnvVars(projectDir);
+	env.vars = envVars;
+	return envVars;
+}
+
+/**
  * Initialize Ploy context for local development with next dev.
  *
  * Call this in your next.config.ts to enable DB bindings during development.
@@ -638,10 +662,15 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			try {
 				ployConfig = readPloyConfig(projectDir, configPath);
 			} catch {
-				if (config?.bindings?.db || config?.bindings?.state) {
+				if (
+					config?.bindings?.db ||
+					config?.bindings?.state ||
+					config?.bindings?.cache
+				) {
 					ployConfig = {
 						db: config.bindings.db,
 						state: config.bindings.state,
+						cache: config.bindings.cache,
 					};
 				} else {
 					return;
@@ -655,25 +684,35 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 				ployConfig = { ...ployConfig, state: config.bindings.state };
 			}
 
+			if (config?.bindings?.cache) {
+				ployConfig = { ...ployConfig, cache: config.bindings.cache };
+			}
+
 			const hasDbBindings =
 				ployConfig.db && Object.keys(ployConfig.db).length > 0;
 			const hasStateBindings =
 				ployConfig.state && Object.keys(ployConfig.state).length > 0;
+			const hasCacheBindings =
+				ployConfig.cache && Object.keys(ployConfig.cache).length > 0;
 			const hasAuthConfig = !!ployConfig.auth;
 			const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 			const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
+			const hasEnvVars = Object.keys(loadEnvVars(projectDir)).length > 0;
 
 			if (
 				!hasDbBindings &&
 				!hasStateBindings &&
+				!hasCacheBindings &&
 				!hasAuthConfig &&
-				!hasAiConfig
+				!hasAiConfig &&
+				!hasEnvVars
 			) {
 				return;
 			}
 
 			// Build env object with mock bindings pointing to CLI's mock server
 			const env: PloyEnv = {};
+			const envVars = applyEnvVars(projectDir, env);
 			if (hasDbBindings && ployConfig.db) {
 				for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
 					env[bindingName] = createDevDB(String(databaseId), cliMockServerUrl);
@@ -684,6 +723,14 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 					ployConfig.state,
 				)) {
 					env[bindingName] = createDevState(stateName, cliMockServerUrl);
+				}
+			}
+
+			if (hasCacheBindings && ployConfig.cache) {
+				for (const [bindingName, cacheName] of Object.entries(
+					ployConfig.cache,
+				)) {
+					env[bindingName] = createDevCache(cacheName, cliMockServerUrl);
 				}
 			}
 
@@ -712,10 +759,13 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 				configurable: true,
 			});
 
-			const bindingNames = Object.keys(env);
+			const bindingNames = Object.keys(env).filter((key) => key !== "vars");
 			const features: string[] = [];
 			if (bindingNames.length > 0) {
 				features.push(`bindings: ${bindingNames.join(", ")}`);
+			}
+			if (Object.keys(envVars).length > 0) {
+				features.push(`env: ${Object.keys(envVars).join(", ")}`);
 			}
 			if (hasAuthConfig) {
 				features.push("auth");
@@ -735,10 +785,15 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		try {
 			ployConfig = readPloyConfig(projectDir, configPath);
 		} catch {
-			if (config?.bindings?.db || config?.bindings?.state) {
+			if (
+				config?.bindings?.db ||
+				config?.bindings?.state ||
+				config?.bindings?.cache
+			) {
 				ployConfig = {
 					db: config.bindings.db,
 					state: config.bindings.state,
+					cache: config.bindings.cache,
 				};
 			} else {
 				// No config found, nothing to set up
@@ -754,16 +809,30 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			ployConfig = { ...ployConfig, state: config.bindings.state };
 		}
 
+		if (config?.bindings?.cache) {
+			ployConfig = { ...ployConfig, cache: config.bindings.cache };
+		}
+
 		// Check if we have any bindings that need the mock server
 		const hasDbBindings =
 			ployConfig.db && Object.keys(ployConfig.db).length > 0;
 		const hasStateBindings =
 			ployConfig.state && Object.keys(ployConfig.state).length > 0;
+		const hasCacheBindings =
+			ployConfig.cache && Object.keys(ployConfig.cache).length > 0;
 		const hasAuthConfig = !!ployConfig.auth;
 		const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 		const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
+		const hasEnvVars = Object.keys(loadEnvVars(projectDir)).length > 0;
 
-		if (!hasDbBindings && !hasStateBindings && !hasAuthConfig && !hasAiConfig) {
+		if (
+			!hasDbBindings &&
+			!hasStateBindings &&
+			!hasCacheBindings &&
+			!hasAuthConfig &&
+			!hasAiConfig &&
+			!hasEnvVars
+		) {
 			return;
 		}
 
@@ -780,6 +849,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 		// Build env object with mock bindings
 		const env: PloyEnv = {};
+		const envVars = applyEnvVars(projectDir, env);
 
 		if (hasDbBindings && ployConfig.db) {
 			for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
@@ -789,6 +859,12 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		if (hasStateBindings && ployConfig.state) {
 			for (const [bindingName, stateName] of Object.entries(ployConfig.state)) {
 				env[bindingName] = createDevState(stateName, apiUrl);
+			}
+		}
+
+		if (hasCacheBindings && ployConfig.cache) {
+			for (const [bindingName, cacheName] of Object.entries(ployConfig.cache)) {
+				env[bindingName] = createDevCache(cacheName, apiUrl);
 			}
 		}
 
@@ -826,10 +902,13 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			configurable: true,
 		});
 
-		const bindingNames = Object.keys(env);
+		const bindingNames = Object.keys(env).filter((key) => key !== "vars");
 		const features: string[] = [];
 		if (bindingNames.length > 0) {
 			features.push(`bindings: ${bindingNames.join(", ")}`);
+		}
+		if (Object.keys(envVars).length > 0) {
+			features.push(`env: ${Object.keys(envVars).join(", ")}`);
 		}
 		if (hasAuthConfig) {
 			features.push("auth");

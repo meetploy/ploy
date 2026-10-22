@@ -1,0 +1,1595 @@
+import { runInContext, runInNewContext } from "node:vm";
+import { gunzipSync } from "node:zlib";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+	DB_RUNTIME_CODE_PRODUCTION,
+	MAX_LOG_FIELD_CHARS,
+} from "@meetploy/shared";
+
+import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
+import * as serveModule from "./serve.js";
+import {
+	buildWorkerConsoleCode,
+	compressHandlerResponse,
+	compressResponse,
+	cpuLimitExceededLogMessage,
+	cpuLimitExceededResponse,
+	isCpuLimitExceededError,
+	entrypointOptions,
+	invocationCpuLimitMs,
+	invocationKind,
+	generateWrapperCode,
+	resolvePublicProtocol,
+	shouldUseLegacyAssetFallback,
+	workerStartupLimits,
+	type WrapperConfig,
+} from "./serve.js";
+
+const nextRequestContextSymbol = Symbol.for("@next/request-context");
+
+class FakeAsyncLocalStorage<T> {
+	private store: T | undefined;
+
+	public run<TResult>(value: T, handler: () => TResult): TResult {
+		const previousStore = this.store;
+		this.store = value;
+		try {
+			return handler();
+		} finally {
+			this.store = previousStore;
+		}
+	}
+
+	public getStore(): T | undefined {
+		return this.store;
+	}
+}
+
+function loadPloyContextRuntime(): {
+	runWithPloyContext: <TResult>(
+		context: {
+			ctx?: { waitUntil?: (promise: Promise<unknown>) => void };
+		},
+		handler: () => TResult,
+	) => TResult;
+	globalThis: Record<symbol, unknown>;
+} {
+	const executableSource = PLOY_CONTEXT_RUNTIME_CODE.replace(
+		'import { AsyncLocalStorage } from "node:async_hooks";\n',
+		"",
+	).replaceAll("export function ", "function ");
+	const runtimeGlobal: Record<symbol | string, unknown> = {
+		AsyncLocalStorage: FakeAsyncLocalStorage,
+	};
+	runtimeGlobal.globalThis = runtimeGlobal;
+
+	const runtimeExports = runInNewContext(
+		`${executableSource}\n({ runWithPloyContext })`,
+		runtimeGlobal,
+	) as {
+		runWithPloyContext: <TResult>(
+			context: {
+				ctx?: { waitUntil?: (promise: Promise<unknown>) => void };
+			},
+			handler: () => TResult,
+		) => TResult;
+	};
+
+	return {
+		...runtimeExports,
+		globalThis: runtimeGlobal as Record<symbol, unknown>,
+	};
+}
+
+function loadPloyContextRuntimeWithGlobals(
+	runtimeGlobal: Record<symbol | string, unknown>,
+): {
+	runWithPloyContext: <TResult>(
+		context: {
+			ctx?: { waitUntil?: (promise: Promise<unknown>) => void };
+		},
+		handler: () => TResult,
+	) => TResult;
+	globalThis: Record<symbol, unknown>;
+} {
+	const executableSource = PLOY_CONTEXT_RUNTIME_CODE.replace(
+		'import { AsyncLocalStorage } from "node:async_hooks";\n',
+		"",
+	).replaceAll("export function ", "function ");
+	runtimeGlobal.AsyncLocalStorage = FakeAsyncLocalStorage;
+	runtimeGlobal.globalThis = runtimeGlobal;
+
+	const runtimeExports = runInNewContext(
+		`${executableSource}\n({ runWithPloyContext })`,
+		runtimeGlobal,
+	) as {
+		runWithPloyContext: <TResult>(
+			context: {
+				ctx?: { waitUntil?: (promise: Promise<unknown>) => void };
+			},
+			handler: () => TResult,
+		) => TResult;
+	};
+
+	return {
+		...runtimeExports,
+		globalThis: runtimeGlobal as Record<symbol, unknown>,
+	};
+}
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe("shouldUseLegacyAssetFallback", () => {
+	it("serves framework assets for module-pack-only manifests", () => {
+		expect(
+			shouldUseLegacyAssetFallback(
+				{ version: 1, modulePack: "ploy-modules.pack.gz" },
+				"/_next/static/font.woff2",
+			),
+		).toBe(true);
+	});
+
+	it("uses configured asset handling when the manifest declares assets", () => {
+		expect(
+			shouldUseLegacyAssetFallback(
+				{ version: 1, assets: { binding: "ASSETS" } },
+				"/_next/static/font.woff2",
+			),
+		).toBe(false);
+	});
+
+	it("does not treat extensionless application routes as legacy assets", () => {
+		expect(
+			shouldUseLegacyAssetFallback(
+				{ version: 1, modulePack: "ploy-modules.pack.gz" },
+				"/dashboard",
+			),
+		).toBe(false);
+	});
+});
+
+describe("resolvePublicProtocol", () => {
+	it("serves http locally", () => {
+		expect(resolvePublicProtocol({})).toBe("http");
+		expect(resolvePublicProtocol({ NODE_ENV: "test" })).toBe("http");
+	});
+
+	it("defaults to https in production", () => {
+		expect(resolvePublicProtocol({ NODE_ENV: "production" })).toBe("https");
+	});
+
+	it("lets the configured protocol win over the environment default", () => {
+		expect(
+			resolvePublicProtocol({
+				NODE_ENV: "production",
+				PUBLIC_PROTOCOL: "http",
+			}),
+		).toBe("http");
+		expect(
+			resolvePublicProtocol({ NODE_ENV: "test", PUBLIC_PROTOCOL: "HTTPS " }),
+		).toBe("https");
+	});
+
+	it("ignores an unusable configured protocol", () => {
+		expect(resolvePublicProtocol({ PUBLIC_PROTOCOL: "ftp" })).toBe("http");
+		expect(
+			resolvePublicProtocol({ NODE_ENV: "production", PUBLIC_PROTOCOL: "" }),
+		).toBe("https");
+	});
+});
+
+describe("compressResponse", () => {
+	const body = `<!doctype html>${"Ploy response compression ".repeat(100)}`;
+
+	it("compresses eligible responses when the client accepts gzip", async () => {
+		const response = compressResponse(
+			new Request("https://example.com", {
+				headers: { "Accept-Encoding": "br, gzip" },
+			}),
+			new Response(body, {
+				headers: {
+					"Content-Length": String(new TextEncoder().encode(body).byteLength),
+					"Content-Type": "text/html; charset=utf-8",
+					ETag: '"response-v1"',
+					Vary: "RSC",
+				},
+			}),
+		);
+
+		expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		expect(response.headers.get("Content-Length")).toBeNull();
+		expect(response.headers.get("ETag")).toBe('W/"response-v1"');
+		expect(response.headers.get("Vary")).toBe("RSC, Accept-Encoding");
+		expect(
+			gunzipSync(Buffer.from(await response.arrayBuffer())).toString(),
+		).toBe(body);
+	});
+
+	it("serves identity content when gzip is explicitly rejected", async () => {
+		const response = compressResponse(
+			new Request("https://example.com", {
+				headers: { "Accept-Encoding": "gzip;q=0, *;q=1" },
+			}),
+			new Response(body, {
+				headers: { "Content-Type": "application/javascript" },
+			}),
+		);
+
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(response.headers.get("Vary")).toBe("Accept-Encoding");
+		expect(await response.text()).toBe(body);
+	});
+
+	it("does not recompress an encoded response", async () => {
+		const compressedBody = new TextEncoder().encode("already compressed");
+		const original = new Response(compressedBody, {
+			headers: {
+				"Content-Encoding": "br",
+				"Content-Type": "text/plain",
+			},
+		});
+		const response = compressResponse(
+			new Request("https://example.com", {
+				headers: { "Accept-Encoding": "gzip" },
+			}),
+			original,
+		);
+
+		expect(response).toBe(original);
+		expect(response.headers.get("Content-Encoding")).toBe("br");
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(
+			compressedBody,
+		);
+	});
+
+	it.each([
+		["an image", { "Content-Type": "image/png" }],
+		[
+			"a small response",
+			{ "Content-Length": "100", "Content-Type": "text/plain" },
+		],
+		[
+			"a no-transform response",
+			{ "Cache-Control": "public, no-transform", "Content-Type": "text/plain" },
+		],
+	])("does not compress %s", (_name, headers) => {
+		const original = new Response(body, { headers });
+		const response = compressResponse(
+			new Request("https://example.com", {
+				headers: { "Accept-Encoding": "gzip" },
+			}),
+			original,
+		);
+
+		expect(response).toBe(original);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+	});
+});
+
+describe("entrypointOptions", () => {
+	it("passes a deployment's CPU limit to the worker loader", () => {
+		expect(entrypointOptions(1000)).toEqual({ limits: { cpuMs: 1000 } });
+	});
+
+	it.each([undefined, 0, -1, 1.5])("sets no limit for %j", (cpuLimitMs) => {
+		expect(entrypointOptions(cpuLimitMs)).toBeUndefined();
+	});
+});
+
+describe("workerStartupLimits", () => {
+	it("limits startup to 5 s by default", () => {
+		expect(workerStartupLimits(undefined)).toEqual({
+			limits: { startupCpuMs: 5_000 },
+		});
+	});
+
+	it("takes an override", () => {
+		expect(workerStartupLimits(" 2000 ")).toEqual({
+			limits: { startupCpuMs: 2_000 },
+		});
+	});
+
+	it("turns the limit off with 0", () => {
+		expect(workerStartupLimits("0")).toEqual({});
+	});
+
+	it.each(["-1", "1.5", "abc"])("ignores an invalid override %j", (raw) => {
+		expect(workerStartupLimits(raw)).toEqual({
+			limits: { startupCpuMs: 5_000 },
+		});
+	});
+});
+
+describe("invocationKind", () => {
+	const request = (headers: Record<string, string>) =>
+		new Request("http://handler/", { headers });
+
+	it.each([
+		["X-Ploy-Cron-Trigger", "true", "cron"],
+		["X-Ploy-Queue-Message", "msg_1", "queue"],
+		["X-Ploy-Workflow-Execute", "exec_1", "workflow"],
+		["X-Ploy-Timer-Fire", "true", "timer"],
+	])("classifies a trusted %s request", (header, value, kind) => {
+		expect(
+			invocationKind(
+				request({ "X-Ploy-Trusted-Internal": "true", [header]: value }),
+			),
+		).toBe(kind);
+	});
+
+	it("treats job headers without the trusted marker as a request", () => {
+		expect(invocationKind(request({ "X-Ploy-Cron-Trigger": "true" }))).toBe(
+			"request",
+		);
+	});
+
+	it("treats a plain trusted request as a request", () => {
+		expect(invocationKind(request({ "X-Ploy-Trusted-Internal": "true" }))).toBe(
+			"request",
+		);
+	});
+});
+
+describe("invocationCpuLimitMs", () => {
+	const deployment = {
+		cpuLimitMs: 1_000,
+		jobCpuLimitsMs: { cron: 10_000, queue: 5_000 },
+	};
+
+	it("uses the request limit for requests", () => {
+		expect(invocationCpuLimitMs(deployment, "request")).toBe(1_000);
+	});
+
+	it("uses a job's own limit", () => {
+		expect(invocationCpuLimitMs(deployment, "cron")).toBe(10_000);
+	});
+
+	it("leaves a job without a limit unlimited", () => {
+		expect(invocationCpuLimitMs(deployment, "workflow")).toBeUndefined();
+	});
+
+	it("falls back to the request limit when the resolver sends no job limits", () => {
+		expect(invocationCpuLimitMs({ cpuLimitMs: 1_000 }, "queue")).toBe(1_000);
+	});
+});
+
+describe("CPU limit errors", () => {
+	it.each([
+		"Worker exceeded CPU time limit.",
+		"Worker exceeded CPU time limit during startup.",
+	])("recognizes %j", (message) => {
+		expect(isCpuLimitExceededError(new Error(message))).toBe(true);
+	});
+
+	it.each([new Error("boom"), "Worker exceeded CPU time limit.", undefined])(
+		"ignores %j",
+		(error) => {
+			expect(isCpuLimitExceededError(error)).toBe(false);
+		},
+	);
+
+	it("answers 503 and says whether startup or the request ran out", async () => {
+		const request = cpuLimitExceededResponse(
+			new Error("Worker exceeded CPU time limit."),
+			false,
+		);
+		const startup = cpuLimitExceededResponse(
+			new Error("Worker exceeded CPU time limit during startup."),
+			false,
+		);
+		expect(request.status).toBe(503);
+		expect(request.headers.get("Cache-Control")).toBe("no-store");
+		expect(await request.text()).toBe("Worker exceeded its CPU time limit.\n");
+		expect(await startup.text()).toContain("while starting up");
+	});
+
+	it("logs the request limit the deployment ran into", () => {
+		expect(
+			cpuLimitExceededLogMessage(
+				new Error("Worker exceeded CPU time limit."),
+				"request",
+				{ invocation: 1_000, startup: 5_000 },
+			),
+		).toBe(
+			"Request used more than its CPU time limit of 1000 ms and was stopped.",
+		);
+		expect(
+			cpuLimitExceededLogMessage(
+				new Error("Worker exceeded CPU time limit."),
+				"cron",
+				{ invocation: 10_000 },
+			),
+		).toBe(
+			"Cron run used more than its CPU time limit of 10000 ms and was stopped.",
+		);
+	});
+
+	it("logs the startup limit for top-level code", () => {
+		expect(
+			cpuLimitExceededLogMessage(
+				new Error("Worker exceeded CPU time limit during startup."),
+				"request",
+				{ invocation: 1_000, startup: 5_000 },
+			),
+		).toContain("startup CPU time limit of 5000 ms");
+	});
+
+	it("answers platform job delivery with a non-retryable 500", () => {
+		expect(
+			cpuLimitExceededResponse(
+				new Error("Worker exceeded CPU time limit."),
+				true,
+			).status,
+		).toBe(500);
+	});
+});
+
+describe("compressHandlerResponse", () => {
+	const body = `<!doctype html>${"Ploy response compression ".repeat(100)}`;
+	const request = () =>
+		new Request("https://example.com", {
+			headers: { "Accept-Encoding": "gzip" },
+		});
+	const html = () =>
+		new Response(body, { headers: { "Content-Type": "text/html" } });
+
+	it.each([undefined, "", "handler"])(
+		"compresses in the handler when RESPONSE_COMPRESSION is %j",
+		(mode) => {
+			const response = compressHandlerResponse(request(), html(), mode);
+
+			expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		},
+	);
+
+	it("leaves compression to the edge when RESPONSE_COMPRESSION is edge", async () => {
+		const original = html();
+		const response = compressHandlerResponse(request(), original, " Edge ");
+
+		expect(response).toBe(original);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(await response.text()).toBe(body);
+	});
+});
+
+describe("PLOY_CONTEXT_RUNTIME_CODE", () => {
+	it("lets Next.js initialize request context later and binds waitUntil", () => {
+		const { runWithPloyContext, globalThis: runtimeGlobal } =
+			loadPloyContextRuntime();
+		const waitUntil = vi.fn();
+		const requestContext = {
+			marker: "next",
+			storage: { ready: true },
+			get: () => ({ existing: true }),
+		};
+
+		expect(runtimeGlobal[nextRequestContextSymbol]).toBeUndefined();
+		runtimeGlobal[nextRequestContextSymbol] = requestContext;
+
+		runWithPloyContext({ ctx: { waitUntil } }, () => {
+			const nextRequestContext = runtimeGlobal[nextRequestContextSymbol] as
+				| {
+						marker?: string;
+						storage?: { ready: boolean };
+						get: () => {
+							existing?: boolean;
+							waitUntil?: (promise: Promise<unknown>) => void;
+						};
+				  }
+				| undefined;
+
+			expect(nextRequestContext).toBe(requestContext);
+			expect(nextRequestContext?.marker).toBe("next");
+			expect(nextRequestContext?.storage).toEqual({ ready: true });
+
+			const promise = Promise.resolve();
+			const context = nextRequestContext?.get();
+			expect(context?.existing).toBe(true);
+			context?.waitUntil?.(promise);
+			expect(waitUntil).toHaveBeenCalledWith(promise);
+		});
+	});
+
+	it("preserves an existing request context singleton and binds waitUntil", () => {
+		const existingRequestContext = {
+			marker: "existing",
+			get: () => ({ existing: true }),
+		};
+		const { runWithPloyContext, globalThis: runtimeGlobal } =
+			loadPloyContextRuntimeWithGlobals({
+				[nextRequestContextSymbol]: existingRequestContext,
+			});
+
+		const receiver = {
+			calls: [] as Promise<unknown>[],
+			waitUntil(
+				this: { calls: Promise<unknown>[] },
+				promise: Promise<unknown>,
+			) {
+				this.calls.push(promise);
+			},
+		};
+
+		runWithPloyContext({ ctx: receiver }, () => {
+			const requestContext = runtimeGlobal[nextRequestContextSymbol] as
+				| {
+						get: () => {
+							existing?: boolean;
+							waitUntil?: (promise: Promise<unknown>) => void;
+						};
+						marker?: string;
+				  }
+				| undefined;
+
+			expect(requestContext).toBe(existingRequestContext);
+			expect(requestContext?.marker).toBe("existing");
+
+			const context = requestContext?.get();
+			expect(context?.existing).toBe(true);
+
+			const promise = Promise.resolve();
+			context?.waitUntil?.(promise);
+
+			expect(receiver.calls).toEqual([promise]);
+		});
+	});
+});
+
+interface WorkerModuleLike {
+	fetch?: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
+	scheduled?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	timer?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	workflows?: Record<
+		string,
+		{
+			handler: (context: { env: unknown; input: unknown }) => Promise<unknown>;
+			onError?: (error: unknown) => Promise<void>;
+		}
+	>;
+}
+
+function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
+	return {
+		workerKey: "sites/project/deployment/worker.js",
+		projectId: "project",
+		deploymentId: "deployment",
+		organizationId: "org",
+		hasAI: false,
+		databaseBindings: [],
+		queueBindings: [],
+		cacheBindings: [],
+		stateBindings: [],
+		fsBindings: [],
+		workflowBindings: [],
+		timerBindings: [],
+		sandboxBindings: [],
+		serviceBindings: [],
+		...overrides,
+	};
+}
+
+function instantiateWrapper(
+	config: WrapperConfig,
+	modules: {
+		userWorkerModule: WorkerModuleLike;
+		ployHandlers?: WorkerModuleLike;
+	},
+): {
+	fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response>;
+} {
+	// Strip ESM imports (runtime modules and the user worker/handlers modules)
+	// and swap the default export for an assignment so the generated wrapper
+	// can run inside a plain VM context with the modules injected as globals.
+	const source = generateWrapperCode(config)
+		.split("\n")
+		.filter((line) => !line.trimStart().startsWith("import "))
+		.join("\n")
+		.replace("export default {", "moduleExports.handler = {");
+
+	const sandbox: Record<string, unknown> = {
+		moduleExports: {} as { handler?: unknown },
+		userWorkerModule: modules.userWorkerModule,
+		ployHandlers: modules.ployHandlers,
+		withDiagnosticContext: (service: unknown) => service,
+		runWithPloyContext: (_context: unknown, handler: () => Promise<Response>) =>
+			handler(),
+		Response,
+		Request,
+		Headers,
+		URL,
+		crypto,
+		initializeDB: runInNewContext(
+			DB_RUNTIME_CODE_PRODUCTION.replace(
+				"export function initializeDB",
+				"function initializeDB",
+			) + "\ninitializeDB",
+			{ AbortSignal, Error },
+		),
+		initializeQueue: (
+			_service: unknown,
+			_endpoint: string,
+			deploymentHost: string,
+		) => ({ deploymentHost, send: vi.fn(), sendBatch: vi.fn() }),
+		initializeWorkflow: () => ({ trigger: vi.fn() }),
+		initializeTimer: () => ({ set: vi.fn(), get: vi.fn(), delete: vi.fn() }),
+		executeWorkflow: async (
+			_executionId: string,
+			workflow: (context: { env: unknown; input: unknown }) => Promise<unknown>,
+			input: unknown,
+			env: unknown,
+		) => await workflow({ env, input }),
+		initializeAI: () => ({ run: vi.fn() }),
+	};
+	runInNewContext(source, sandbox);
+	return (sandbox.moduleExports as { handler: never }).handler;
+}
+
+function cronTriggerRequest(headers: Record<string, string> = {}): Request {
+	return new Request("https://example.com/_ploy/cron/trigger", {
+		method: "POST",
+		headers: {
+			"X-Ploy-Cron-Trigger": "true",
+			"X-Ploy-Cron-Expression": "* * * * *",
+			"X-Ploy-Cron-Scheduled-Time": "1700000000000",
+			...headers,
+		},
+	});
+}
+
+describe("generateWrapperCode cron trigger delivery", () => {
+	it("invokes the scheduled handler of a pure worker module", async () => {
+		const scheduled = vi.fn().mockResolvedValue(undefined);
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { scheduled },
+		});
+
+		const response = await wrapper.fetch(
+			cronTriggerRequest(),
+			{
+				vars: { PUBLIC_VALUE: "visible" },
+				__ployDb: { fetch: vi.fn() },
+				__ployBroker: { fetch: vi.fn() },
+			},
+			{},
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ success: true, noRetry: false });
+		expect(scheduled).toHaveBeenCalledTimes(1);
+		const [event, env] = scheduled.mock.calls[0] as [
+			{ cron: string; scheduledTime: number },
+			Record<string, unknown>,
+		];
+		expect(event.cron).toBe("* * * * *");
+		expect(event.scheduledTime).toBe(1700000000000);
+		expect(env).toEqual({ vars: { PUBLIC_VALUE: "visible" } });
+	});
+
+	it("prefers the handlers module scheduled handler when present", async () => {
+		const handlersScheduled = vi.fn().mockResolvedValue(undefined);
+		const workerScheduled = vi.fn().mockResolvedValue(undefined);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				handlersKey: "sites/project/deployment/handlers.js",
+			}),
+			{
+				userWorkerModule: { scheduled: workerScheduled },
+				ployHandlers: { scheduled: handlersScheduled },
+			},
+		);
+
+		const response = await wrapper.fetch(cronTriggerRequest(), {}, {});
+
+		expect(response.status).toBe(200);
+		expect(handlersScheduled).toHaveBeenCalledTimes(1);
+		expect(workerScheduled).not.toHaveBeenCalled();
+	});
+
+	it("falls back to the worker module scheduled handler when the handlers module has none", async () => {
+		const workerScheduled = vi.fn().mockResolvedValue(undefined);
+		const appFetch = vi.fn();
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				handlersKey: "sites/project/deployment/handlers.js",
+			}),
+			{
+				userWorkerModule: { scheduled: workerScheduled, fetch: appFetch },
+				ployHandlers: {},
+			},
+		);
+
+		const response = await wrapper.fetch(cronTriggerRequest(), {}, {});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ success: true, noRetry: false });
+		expect(workerScheduled).toHaveBeenCalledTimes(1);
+		expect(appFetch).not.toHaveBeenCalled();
+	});
+
+	it("never falls through to the app fetch handler when no scheduled handler exists", async () => {
+		const appFetch = vi
+			.fn()
+			.mockResolvedValue(new Response("<!DOCTYPE html>", { status: 404 }));
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				handlersKey: "sites/project/deployment/handlers.js",
+			}),
+			{
+				userWorkerModule: { fetch: appFetch },
+				ployHandlers: {},
+			},
+		);
+
+		const response = await wrapper.fetch(cronTriggerRequest(), {}, {});
+
+		expect(response.status).toBe(500);
+		const body = (await response.json()) as { success: boolean; error: string };
+		expect(body.success).toBe(false);
+		expect(body.error).toContain("No scheduled handler");
+		expect(appFetch).not.toHaveBeenCalled();
+	});
+
+	it("rejects cron triggers without a cron expression header", async () => {
+		const scheduled = vi.fn();
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { scheduled },
+		});
+
+		const request = new Request("https://example.com/_ploy/cron/trigger", {
+			method: "POST",
+			headers: { "X-Ploy-Cron-Trigger": "true" },
+		});
+		const response = await wrapper.fetch(request, {}, {});
+
+		expect(response.status).toBe(400);
+		expect(scheduled).not.toHaveBeenCalled();
+	});
+
+	it("reports scheduled handler failures as JSON errors", async () => {
+		const scheduled = vi.fn().mockRejectedValue(new Error("tick failed"));
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { scheduled },
+		});
+
+		const response = await wrapper.fetch(cronTriggerRequest(), {}, {});
+
+		expect(response.status).toBe(500);
+		const body = (await response.json()) as { success: boolean; error: string };
+		expect(body.success).toBe(false);
+		expect(body.error).toContain("tick failed");
+	});
+});
+
+describe("generateWrapperCode worker boundary", () => {
+	it("passes only declared variables to user fetch and strips platform headers", async () => {
+		const appFetch = vi.fn(
+			async (request: Request, env: unknown) =>
+				new Response(
+					JSON.stringify({
+						env,
+						platformHeader: request.headers.get("X-Ploy-Host"),
+					}),
+				),
+		);
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { fetch: appFetch },
+		});
+
+		const response = await wrapper.fetch(
+			new Request("https://example.com", {
+				headers: { "X-Ploy-Host": "forged.example" },
+			}),
+			{
+				vars: { PUBLIC_VALUE: "visible" },
+				__ployDb: { fetch: vi.fn() },
+				__ployBroker: { fetch: vi.fn() },
+				__ployInternalAuth: { fetch: vi.fn() },
+				__ployPrimary: { fetch: vi.fn() },
+				__ployAi: { fetch: vi.fn() },
+				__ploySandbox: { fetch: vi.fn() },
+			},
+			{},
+		);
+
+		expect(await response.json()).toEqual({
+			env: { vars: { PUBLIC_VALUE: "visible" } },
+			platformHeader: null,
+		});
+	});
+
+	it("passes the same sanitized shape to queue handlers", async () => {
+		const message = vi.fn().mockResolvedValue(undefined);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				queueBindings: [
+					{
+						bindingName: "QUEUE",
+						queueId: "queue-id",
+						queueName: "orders",
+					},
+				],
+			}),
+			{ userWorkerModule: { message } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("https://example.com/_ploy/queue/message", {
+				method: "POST",
+				headers: {
+					"X-Ploy-Queue-Message": "message-id",
+					"X-Ploy-Queue-Name": "orders",
+				},
+				body: JSON.stringify({ payload: { ok: true } }),
+			}),
+			{
+				vars: { PUBLIC_VALUE: "visible" },
+				__ployBroker: { fetch: vi.fn() },
+				__ployDb: { fetch: vi.fn() },
+			},
+			{},
+		);
+
+		expect(response.status).toBe(200);
+		const handlerEnv = message.mock.calls[0]?.[1] as Record<string, unknown>;
+		expect(Object.keys(handlerEnv).sort()).toEqual(["QUEUE", "vars"]);
+		expect(handlerEnv.vars).toEqual({ PUBLIC_VALUE: "visible" });
+	});
+
+	it("preserves scoped raw AI credentials in the public worker environment", async () => {
+		const appFetch = vi.fn(
+			async (_request: Request, env: unknown) =>
+				new Response(JSON.stringify(env)),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ hasAI: true, aiToken: "scoped-ai-token" }),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("https://example.com"),
+			{
+				vars: {},
+				__ployAi: { fetch: vi.fn() },
+			},
+			{},
+		);
+		const userEnv = (await response.json()) as Record<string, unknown>;
+
+		expect(userEnv).toMatchObject({
+			PLOY_AI_URL: "http://ai/v1",
+			PLOY_AI_TOKEN: "scoped-ai-token",
+			AI: expect.any(Object),
+		});
+		expect(userEnv).not.toHaveProperty("__ployAi");
+	});
+
+	it("embeds resource scope in fixed private service URLs", () => {
+		const source = generateWrapperCode(
+			baseWrapperConfig({
+				databaseBindings: [{ bindingName: "DB", databaseId: "database-id" }],
+				queueBindings: [
+					{
+						bindingName: "QUEUE",
+						queueId: "queue-id",
+						queueName: "orders",
+					},
+				],
+			}),
+		);
+
+		expect(source).toContain("http://db/runtime/org/database-id");
+		expect(source).toContain(
+			"http://broker/runtime/org/project/deployment/queue/queue-id/orders/",
+		);
+		expect(source).toContain(
+			'initializeQueue(withDiagnosticContext(platformEnv.__ployBroker, request), "http://broker/runtime/org/project/deployment/queue/queue-id/orders/", runtimeHost)',
+		);
+		expect(source).not.toContain("project.example");
+		expect(source).not.toContain("userEnv.__ployDb");
+		expect(source).not.toContain("userEnv.__ployBroker");
+		expect(source).not.toContain("userEnv.__ploy");
+	});
+
+	it("passes only scoped facades to workflow and timer handlers", async () => {
+		let workflowEnv: unknown;
+		const workflow = vi.fn(async (context: { env: unknown }) => {
+			workflowEnv = context.env;
+			return "done";
+		});
+		const timer = vi.fn().mockResolvedValue(undefined);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				workflowBindings: [
+					{
+						bindingName: "WORKFLOW",
+						workflowId: "workflow-id",
+						workflowName: "orders",
+					},
+				],
+				timerBindings: [
+					{
+						bindingName: "TIMER",
+						timerId: "timer-id",
+						timerName: "cleanup",
+					},
+				],
+			}),
+			{
+				userWorkerModule: {
+					timer,
+					workflows: { orders: { handler: workflow } },
+				},
+			},
+		);
+		const platformEnv = {
+			vars: { PUBLIC_VALUE: "visible" },
+			__ployBroker: { fetch: vi.fn() },
+			__ployDb: { fetch: vi.fn() },
+			__ployInternalAuth: { fetch: vi.fn() },
+		};
+
+		const workflowResponse = await wrapper.fetch(
+			new Request("http://handler-internal/_ploy/workflow/execute", {
+				method: "POST",
+				headers: {
+					"X-Ploy-Workflow-Execute": "execution-id",
+					"X-Ploy-Workflow-Id": "workflow-id",
+					"X-Ploy-Workflow-Name": "orders",
+				},
+				body: JSON.stringify({ input: { orderId: "order-id" } }),
+			}),
+			platformEnv,
+			{},
+		);
+		const timerResponse = await wrapper.fetch(
+			new Request("http://handler-internal/_ploy/timer/fire", {
+				method: "POST",
+				headers: {
+					"X-Ploy-Timer-Fire": "true",
+					"X-Ploy-Timer-Id": "timer-id",
+					"X-Ploy-Timer-Name": "cleanup",
+				},
+				body: JSON.stringify({ scheduledTime: Date.now() }),
+			}),
+			platformEnv,
+			{},
+		);
+
+		expect(workflowResponse.status).toBe(200);
+		expect(timerResponse.status).toBe(200);
+		expect(workflowEnv).toEqual({
+			TIMER: expect.any(Object),
+			WORKFLOW: expect.any(Object),
+			vars: { PUBLIC_VALUE: "visible" },
+		});
+		const timerEnv = timer.mock.calls[0]?.[1] as Record<string, unknown>;
+		expect(timerEnv).toEqual({
+			TIMER: expect.any(Object),
+			WORKFLOW: expect.any(Object),
+			vars: { PUBLIC_VALUE: "visible" },
+		});
+	});
+
+	it("hands user code the plain request URL when the edge serves http", async () => {
+		const appFetch = vi.fn(
+			async (request: Request) =>
+				new Response(
+					JSON.stringify({
+						url: request.url,
+						forwardedProto: request.headers.get("X-Forwarded-Proto"),
+					}),
+				),
+		);
+		const wrapper = instantiateWrapper(baseWrapperConfig({}), {
+			userWorkerModule: { fetch: appFetch },
+		});
+
+		const response = await wrapper.fetch(
+			new Request("http://app.example/orders?page=2"),
+			{ vars: {} },
+			{},
+		);
+
+		expect(await response.json()).toEqual({
+			url: "http://app.example/orders?page=2",
+			forwardedProto: null,
+		});
+	});
+
+	it("presents the public https URL to user code when the edge terminates TLS", async () => {
+		const appFetch = vi.fn(
+			async (request: Request) =>
+				new Response(
+					JSON.stringify({
+						url: request.url,
+						forwardedProto: request.headers.get("X-Forwarded-Proto"),
+						host: request.headers.get("Host"),
+						method: request.method,
+					}),
+				),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ publicProtocol: "https" }),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("http://app.example/orders?page=2", {
+				headers: { "X-Ploy-Host": "forged.example", Accept: "text/html" },
+			}),
+			{ vars: {} },
+			{},
+		);
+
+		expect(await response.json()).toEqual({
+			url: "https://app.example/orders?page=2",
+			forwardedProto: "https",
+			host: null,
+			method: "GET",
+		});
+		const [userRequest] = appFetch.mock.calls[0] as [Request];
+		expect(userRequest.headers.get("Accept")).toBe("text/html");
+		expect(userRequest.headers.get("X-Ploy-Host")).toBeNull();
+	});
+
+	it("keeps the request body and headers intact while rewriting the protocol", async () => {
+		const appFetch = vi.fn(
+			async (request: Request) =>
+				new Response(
+					JSON.stringify({
+						url: request.url,
+						body: await request.json(),
+						contentType: request.headers.get("Content-Type"),
+					}),
+				),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ publicProtocol: "https" }),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("http://app.example/orders", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ orderId: "order-id" }),
+			}),
+			{ vars: {} },
+			{},
+		);
+
+		expect(await response.json()).toEqual({
+			url: "https://app.example/orders",
+			body: { orderId: "order-id" },
+			contentType: "application/json",
+		});
+	});
+
+	it("leaves an already-https request URL untouched", async () => {
+		const appFetch = vi.fn(
+			async (request: Request) => new Response(request.url),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ publicProtocol: "https" }),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("https://app.example/orders"),
+			{ vars: {} },
+			{},
+		);
+
+		expect(await response.text()).toBe("https://app.example/orders");
+	});
+
+	it("keeps the internal asset hop on plain http", async () => {
+		const primaryFetch = vi.fn(
+			async (request: Request) => new Response(request.url),
+		);
+		const appFetch = vi.fn(
+			async (request: Request, env: unknown) =>
+				await (env as { ASSETS: { fetch: typeof fetch } }).ASSETS.fetch(
+					request as never,
+				),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ publicProtocol: "https", assetsBinding: "ASSETS" }),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+
+		const response = await wrapper.fetch(
+			new Request("http://app.example/logo.png"),
+			{ vars: {}, __ployPrimary: { fetch: primaryFetch } },
+			{},
+		);
+
+		expect(await response.text()).toBe("http://app.example/logo.png");
+		const [assetRequest] = primaryFetch.mock.calls[0] as [Request];
+		expect(assetRequest.headers.get("X-Ploy-Asset-Fetch")).toBe("deployment");
+		expect(assetRequest.headers.get("X-Ploy-Host")).toBe("app.example");
+	});
+
+	it("scopes auth to the worker's exact deployment without embedding a key", () => {
+		const source = generateWrapperCode(
+			baseWrapperConfig({
+				authBinding: { databaseId: "auth-database" },
+			}),
+		);
+
+		expect(source).toContain(
+			"http://internal/runtime/project/deployment/auth/",
+		);
+		expect(source).not.toContain("auth-database");
+		expect(source).not.toContain("jwtSecret");
+	});
+
+	it("derives asynchronous delivery hosts for every request", async () => {
+		const appFetch = vi.fn(
+			async (_request: Request, env: unknown) =>
+				new Response(
+					(env as { QUEUE: { deploymentHost: string } }).QUEUE.deploymentHost,
+				),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				queueBindings: [
+					{
+						bindingName: "QUEUE",
+						queueId: "queue-id",
+						queueName: "orders",
+					},
+				],
+			}),
+			{ userWorkerModule: { fetch: appFetch } },
+		);
+		const platformEnv = { vars: {}, __ployBroker: { fetch: vi.fn() } };
+
+		const first = await wrapper.fetch(
+			new Request("https://first.example/path"),
+			platformEnv,
+			{},
+		);
+		const second = await wrapper.fetch(
+			new Request("https://second.example/path", {
+				headers: { "X-Ploy-Host": "forged.example" },
+			}),
+			platformEnv,
+			{},
+		);
+		const trusted = await wrapper.fetch(
+			new Request("http://handler-internal/path", {
+				headers: {
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Host": "delivery.example",
+				},
+			}),
+			platformEnv,
+			{},
+		);
+
+		expect(await first.text()).toBe("first.example");
+		expect(await second.text()).toBe("second.example");
+		expect(await trusted.text()).toBe("delivery.example");
+	});
+});
+
+describe("trusted deployment resolution", () => {
+	it("preserves trusted correlation on platform startup failures", async () => {
+		const requestId = crypto.randomUUID();
+		const diagnosticFetch = vi
+			.fn()
+			.mockResolvedValue(new Response(null, { status: 204 }));
+		const tasks: Promise<void>[] = [];
+		const response = await serveModule.default.fetch(
+			new Request("https://startup.example/", {
+				headers: { "X-Request-Id": requestId },
+			}),
+			{
+				PLOY_DIAGNOSTICS_ENABLED: "true",
+				diagnostics: { fetch: diagnosticFetch },
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({
+						deployment: {
+							projectId: "project",
+							organizationId: "org",
+							deploymentId: "deployment",
+							projectKind: "static",
+						},
+					}),
+				},
+			} as never,
+			{ waitUntil: (task: Promise<void>) => tasks.push(task) } as never,
+		);
+		await Promise.all(tasks);
+		expect(response.status).toBe(500);
+		expect(response.headers.get("X-Request-Id")).toBe(requestId);
+		expect(response.headers.get("X-Ploy-Response-Source")).toBe("platform");
+		const events = diagnosticFetch.mock.calls.map((call) =>
+			JSON.parse(call[1].body as string),
+		);
+		expect(events).toContainEqual(
+			expect.objectContaining({
+				kind: "platform_failure",
+				attemptId: response.headers.get("X-Ploy-Attempt-Id"),
+				projectId: "project",
+			}),
+		);
+	});
+	it("serves a refreshing build page for HTML navigation", async () => {
+		const response = await serveModule.default.fetch(
+			new Request("https://preview.example/path?mode=preview", {
+				headers: { Accept: "text/html" },
+			}),
+			{
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({
+						deployment: {
+							projectId: "project",
+							organizationId: "org",
+							building: {
+								buildUrl:
+									"https://ui.example/dashboard/org/project/deployments/deployment?tab=build&view=logs",
+							},
+						},
+					}),
+				},
+			} as never,
+			{} as never,
+		);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toBe(
+			"text/html; charset=utf-8",
+		);
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
+		const body = await response.text();
+		expect(body).toContain('<meta http-equiv="refresh" content="5">');
+		expect(body).toContain("Deployment is building");
+		expect(body).toContain("This page will update once the build completes.");
+		expect(body).toContain(
+			'href="https://ui.example/dashboard/org/project/deployments/deployment?tab=build&amp;view=logs"',
+		);
+	});
+
+	it("does not serve the build page to non-HTML requests", async () => {
+		const response = await serveModule.default.fetch(
+			new Request("https://preview.example/api/data", {
+				headers: { Accept: "application/json" },
+			}),
+			{
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({
+						deployment: {
+							projectId: "project",
+							organizationId: "org",
+							building: { buildUrl: "https://ui.example/build" },
+						},
+					}),
+				},
+			} as never,
+			{} as never,
+		);
+
+		expect(response.status).toBe(404);
+	});
+
+	it.each([
+		{ name: "missing deployment", deployment: null },
+		{ name: "incomplete deployment", deployment: { projectId: "project" } },
+	])("does not cache a $name response at the edge", async ({ deployment }) => {
+		const response = await serveModule.default.fetch(
+			new Request(
+				"https://missing-deployment.example/_next/static/app.css?dpl=old",
+			),
+			{
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({ deployment }),
+				},
+			} as never,
+			{} as never,
+		);
+
+		expect(response.status).toBe(404);
+		expect(await response.text()).toBe("Deployment not found");
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
+	});
+
+	it("never serves a host fallback for an exact internal delivery", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const internalFetch = vi
+			.fn()
+			.mockResolvedValueOnce(
+				Response.json({
+					projectId: "fallback-project",
+					organizationId: "org",
+					redirect: {
+						url: "https://fallback-target.example",
+						statusCode: 308,
+					},
+				}),
+			)
+			.mockRejectedValueOnce(new Error("resolver unavailable"));
+		const env = {
+			internal: { fetch: internalFetch },
+			memoryCache: {
+				read: async <TValue>(
+					key: string,
+					factory: (
+						key: string,
+					) => Promise<{ value: TValue; expiration: number }>,
+				): Promise<TValue> => (await factory(key)).value,
+			},
+		};
+		const host = "fallback-isolation.example";
+
+		const ordinaryResponse = await serveModule.default.fetch(
+			new Request(`https://${host}/`),
+			env as never,
+			{} as never,
+		);
+		const trustedResponse = await serveModule.default.fetch(
+			new Request("http://handler-internal/_ploy/queue/message", {
+				headers: {
+					Accept: "application/json",
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Host": host,
+					"X-Ploy-Project-Id": "exact-project",
+					"X-Ploy-Deployment-Id": "exact-deployment",
+				},
+			}),
+			env as never,
+			{} as never,
+		);
+
+		expect(ordinaryResponse.status).toBe(308);
+		expect(trustedResponse.status).toBe(503);
+		expect(await trustedResponse.json()).toMatchObject({
+			service: "internal",
+		});
+		expect(internalFetch).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("workerd module exports", () => {
+	it("keeps named exports handler-compatible", () => {
+		for (const [name, value] of Object.entries(serveModule)) {
+			if (name === "default") {
+				continue;
+			}
+			// workerd accepts functions and handler objects as named exports.
+			if (typeof value === "object" && value !== null) {
+				expect(value, name).toMatchObject({ fetch: expect.any(Function) });
+			} else {
+				expect(typeof value, name).toBe("function");
+			}
+		}
+		expect(serveModule.default).toMatchObject({ fetch: expect.any(Function) });
+	});
+});
+
+describe("buildWorkerConsoleCode", () => {
+	const suffix = "… [truncated]";
+
+	function runConsoleShim(maxLogLineChars?: number) {
+		const log = vi.fn();
+		const stdoutWrite = vi.fn();
+		const noop = () => {};
+		const sandbox = {
+			console: {
+				log,
+				info: noop,
+				warn: noop,
+				error: noop,
+				debug: noop,
+				trace: noop,
+			},
+			process: { stdout: { write: stdoutWrite } },
+			TextEncoder,
+			getPloyWorkflowLogContext: () => undefined,
+		};
+		const source = buildWorkerConsoleCode("trace", maxLogLineChars).replace(
+			/^import .*$/m,
+			"",
+		);
+		runInNewContext(source, sandbox);
+		return {
+			console: sandbox.console,
+			stdout: sandbox.process.stdout,
+			// Evaluate in the shim's realm so instanceof checks match.
+			evaluate: (code: string): unknown => runInContext(code, sandbox),
+			log,
+			stdoutWrite,
+		};
+	}
+
+	it("truncates long string arguments at the source", () => {
+		const shim = runConsoleShim(10);
+		shim.console.log("x".repeat(20));
+		expect(shim.log).toHaveBeenCalledWith(
+			"[__worker__]",
+			"x".repeat(10) + suffix,
+		);
+	});
+
+	it("shares one budget across the arguments of a call", () => {
+		const shim = runConsoleShim(10);
+		shim.console.log("a".repeat(6), "b".repeat(6), "c");
+		expect(shim.log).toHaveBeenCalledWith(
+			"[__worker__]",
+			"a".repeat(6),
+			"b".repeat(4) + suffix,
+			suffix,
+		);
+	});
+
+	it("truncates oversized Error arguments to their stack text", () => {
+		const shim = runConsoleShim(10);
+		shim.console.log(shim.evaluate('new Error("e".repeat(50))'));
+		expect(shim.log.mock.calls[0]?.[1]).toBe("Error: eee" + suffix);
+	});
+
+	it("does not split a surrogate pair", () => {
+		const shim = runConsoleShim(3);
+		shim.console.log("ab😀cd");
+		expect(shim.log).toHaveBeenCalledWith("[__worker__]", "ab" + suffix);
+	});
+
+	it("passes plain objects through", () => {
+		const shim = runConsoleShim(10);
+		const payload = { data: "y".repeat(50) };
+		shim.console.log(payload);
+		expect(shim.log).toHaveBeenCalledWith("[__worker__]", payload);
+	});
+
+	it("keeps long strings intact when the limit is 0", () => {
+		const shim = runConsoleShim(0);
+		shim.console.log("x".repeat(20));
+		expect(shim.log).toHaveBeenCalledWith("[__worker__]", "x".repeat(20));
+	});
+
+	it("truncates raw stdout string writes", () => {
+		const shim = runConsoleShim(10);
+		shim.stdout.write("z".repeat(20));
+		expect(shim.stdoutWrite).toHaveBeenCalledWith(
+			"[__worker__] " + "z".repeat(10) + suffix,
+			undefined,
+			undefined,
+		);
+	});
+
+	it("truncates raw stdout byte writes", () => {
+		const shim = runConsoleShim(10);
+		shim.stdout.write(shim.evaluate("new Uint8Array(20).fill(122)"));
+		const written = shim.stdoutWrite.mock.calls[0]?.[0] as Uint8Array;
+		expect(new TextDecoder().decode(written)).toBe("z".repeat(10) + suffix);
+	});
+
+	it("defaults to MAX_LOG_FIELD_CHARS", () => {
+		const shim = runConsoleShim();
+		shim.console.log("x".repeat(MAX_LOG_FIELD_CHARS + 1));
+		expect(shim.log.mock.calls[0]?.[1]).toHaveLength(
+			MAX_LOG_FIELD_CHARS + suffix.length,
+		);
+	});
+});
+
+describe("managed service correlation", () => {
+	it("captures private context before customer mutations and overwrites forged headers", async () => {
+		const source = PLOY_CONTEXT_RUNTIME_CODE.replace(
+			'import { AsyncLocalStorage } from "node:async_hooks";\n',
+			"",
+		).replaceAll("export function ", "function ");
+		const wrap = runInNewContext(`${source}\nwithDiagnosticContext`, {
+			AsyncLocalStorage: FakeAsyncLocalStorage,
+			Headers,
+			Request,
+		}) as (
+			service: { fetch: typeof fetch },
+			request: Request,
+		) => { fetch: typeof fetch };
+		const original = new Request("https://fixture.invalid", {
+			headers: {
+				"X-Request-Id": "canonical",
+				"X-Ploy-Attempt-Id": "private-attempt",
+			},
+		});
+		const fetchMock = vi.fn().mockResolvedValue(new Response("ok"));
+		const service = wrap({ fetch: fetchMock }, original);
+		original.headers.set("X-Request-Id", "mutated");
+		await service.fetch("http://db/", {
+			headers: { "X-Request-Id": "forged", "X-Ploy-Attempt-Id": "forged" },
+		});
+		const headers = new Headers(fetchMock.mock.calls[0][1].headers);
+		expect(headers.get("X-Request-Id")).toBe("canonical");
+		expect(headers.get("X-Ploy-Attempt-Id")).toBe("private-attempt");
+	});
+});
+
+describe("generated wrapper request correlation", () => {
+	it("closes over DB correlation even when customer code changes its headers and catches the failure", async () => {
+		const requestId = "2e8f321b-a51f-409d-a7f4-9f39c43bfc92";
+		const dbFetch = vi.fn(async (_url: string, init: RequestInit) => {
+			expect(new Headers(init.headers).get("X-Request-Id")).toBe(requestId);
+			expect(new Headers(init.headers).get("X-Trace-Id")).toBe("client-trace");
+			throw new Error("database connection reset");
+		});
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({
+				databaseBindings: [{ bindingName: "DB", databaseId: "db" }],
+			}),
+			{
+				userWorkerModule: {
+					fetch: async (request, environment) => {
+						request.headers.set("X-Request-Id", "customer-forged");
+						const env = environment as {
+							DB: {
+								prepare: (query: string) => { run: () => Promise<unknown> };
+							};
+						};
+						expect(environment).not.toHaveProperty("__ployDb");
+						try {
+							await env.DB.prepare("SELECT 1").run();
+						} catch {
+							return new Response("recovered");
+						}
+						throw new Error("expected fixture DB failure");
+					},
+				},
+			},
+		);
+		const response = await wrapper.fetch(
+			new Request("https://example.test", {
+				headers: { "X-Request-Id": requestId, "X-Trace-Id": "client-trace" },
+			}),
+			{ vars: {}, __ployDb: { fetch: dbFetch } },
+			{},
+		);
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("recovered");
+		expect(dbFetch).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("request timing", () => {
+	const env = () => ({
+		memoryCache: {
+			read: vi.fn().mockResolvedValue({
+				deployment: {
+					projectId: "project",
+					organizationId: "org",
+					building: { buildUrl: "https://ui.example/build" },
+				},
+			}),
+		},
+	});
+
+	it("adds Server-Timing when the client opts in", async () => {
+		const response = await serveModule.default.fetch(
+			new Request("https://timed.example/", {
+				headers: { "Ploy-Timing": "1" },
+			}),
+			{ ...env(), PLOY_TIMING_SAMPLE_RATE: "0" } as never,
+			{} as never,
+		);
+
+		expect(response.headers.get("Server-Timing")).toMatch(
+			/^ploy-resolve;dur=\d+\.\d;desc=hit, ploy-handler;dur=\d+\.\d$/,
+		);
+	});
+
+	it("omits Server-Timing for unsampled requests", async () => {
+		const response = await serveModule.default.fetch(
+			new Request("https://untimed.example/"),
+			{ ...env(), PLOY_TIMING_SAMPLE_RATE: "0" } as never,
+			{} as never,
+		);
+
+		expect(response.headers.has("Server-Timing")).toBe(false);
+	});
+});

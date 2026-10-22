@@ -182,7 +182,7 @@ function DeploymentStatusBadge({ status }: { status: string }) {
 export function WorkersDemo() {
 	const workerCode = `// api/hello.ts
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request, env) {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/users") {
@@ -1396,6 +1396,535 @@ export function AuthDemo() {
 					</Card>
 				</TabsContent>
 			</Tabs>
+		</div>
+	);
+}
+
+function CodeBlock({ filename, code }: { filename: string; code: string }) {
+	return (
+		<div className="rounded-lg border border-border bg-zinc-950 overflow-hidden">
+			<div className="flex items-center gap-2 px-4 py-2 border-b border-zinc-800">
+				<div className="flex gap-1.5">
+					<div className="w-3 h-3 rounded-full bg-red-500" />
+					<div className="w-3 h-3 rounded-full bg-yellow-500" />
+					<div className="w-3 h-3 rounded-full bg-green-500" />
+				</div>
+				<span className="text-sm text-zinc-400">{filename}</span>
+			</div>
+			<pre className="p-4 overflow-x-auto">
+				<code className="text-sm text-zinc-300 font-mono whitespace-pre">
+					{code}
+				</code>
+			</pre>
+		</div>
+	);
+}
+
+export function CronDemo() {
+	const runs = [
+		{
+			trigger: "EVERY_10_SECONDS",
+			expression: "*/10 * * * * *",
+			status: "success",
+			duration: 42,
+			when: "8 seconds ago",
+		},
+		{
+			trigger: "HOURLY_CLEANUP",
+			expression: "0 * * * *",
+			status: "success",
+			duration: 1860,
+			when: "14 minutes ago",
+		},
+		{
+			trigger: "DAILY_REPORT",
+			expression: "0 9 * * *",
+			status: "running",
+			duration: 0,
+			when: "just now",
+		},
+		{
+			trigger: "WEEKLY_DIGEST",
+			expression: "0 10 * * 1",
+			status: "success",
+			duration: 5210,
+			when: "2 days ago",
+		},
+	];
+
+	return (
+		<div className="space-y-6">
+			<Card>
+				<CardHeader>
+					<CardTitle>Cron Runs</CardTitle>
+					<CardDescription>
+						Every trigger in ploy.yaml, with its last run
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<Table>
+						<TableHeader>
+							<TableRow>
+								<TableHead>Trigger</TableHead>
+								<TableHead>Expression</TableHead>
+								<TableHead>Status</TableHead>
+								<TableHead>Duration</TableHead>
+								<TableHead>Last run</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{runs.map((run) => (
+								<TableRow key={run.trigger}>
+									<TableCell className="font-medium">{run.trigger}</TableCell>
+									<TableCell>
+										<code className="text-xs font-mono text-muted-foreground">
+											{run.expression}
+										</code>
+									</TableCell>
+									<TableCell>
+										{run.status === "running" ? (
+											<Tag
+												variant="blue"
+												icon={<Loader2 className="h-3 w-3 animate-spin" />}
+											>
+												Running
+											</Tag>
+										) : (
+											<Tag
+												variant="success"
+												icon={<CheckCircle2 className="h-3 w-3" />}
+											>
+												Success
+											</Tag>
+										)}
+									</TableCell>
+									<TableCell className="text-sm text-muted-foreground">
+										{run.duration ? formatDuration(run.duration) : "—"}
+									</TableCell>
+									<TableCell className="text-sm text-muted-foreground">
+										{run.when}
+									</TableCell>
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				</CardContent>
+			</Card>
+
+			<Card>
+				<CardHeader>
+					<CardTitle>Scheduled Handler</CardTitle>
+					<CardDescription>
+						One handler receives every trigger; branch on event.cron
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<CodeBlock
+						filename="src/index.ts"
+						code={`export default {
+  async scheduled(event, env) {
+    if (event.cron === "0 9 * * *") {
+      await env.TASKS.send({ job: "daily-report" });
+    }
+  },
+} satisfies Ploy;`}
+					/>
+				</CardContent>
+			</Card>
+		</div>
+	);
+}
+
+export function StorageDemo() {
+	const entries = [
+		{ key: "stats", value: '{ "visits": 10482, "signups": 231 }', ttl: null },
+		{ key: "user:123", value: '{ "role": "admin", "visits": 42 }', ttl: null },
+		{ key: "feature:dark-mode", value: '"true"', ttl: null },
+		{ key: "report:q3", value: "<cached 14 KB>", ttl: "9m 12s" },
+		{ key: "ratelimit:203.0.113.4", value: '"1"', ttl: "0.4s" },
+	];
+
+	return (
+		<div className="space-y-6">
+			<Card>
+				<CardHeader>
+					<CardTitle>Keys</CardTitle>
+					<CardDescription>
+						Durable state has no expiry; cache entries carry a TTL
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<Table>
+						<TableHeader>
+							<TableRow>
+								<TableHead>Key</TableHead>
+								<TableHead>Value</TableHead>
+								<TableHead>Store</TableHead>
+								<TableHead>TTL</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{entries.map((entry) => (
+								<TableRow key={entry.key}>
+									<TableCell className="font-mono text-sm">
+										{entry.key}
+									</TableCell>
+									<TableCell className="font-mono text-sm text-muted-foreground">
+										{entry.value}
+									</TableCell>
+									<TableCell>
+										{entry.ttl ? (
+											<Tag variant="blue">CACHE</Tag>
+										) : (
+											<Tag>STATE</Tag>
+										)}
+									</TableCell>
+									<TableCell className="text-sm text-muted-foreground">
+										{entry.ttl ?? "—"}
+									</TableCell>
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				</CardContent>
+			</Card>
+
+			<Card>
+				<CardHeader>
+					<CardTitle>Atomic Update</CardTitle>
+					<CardDescription>
+						Increment a counter without reading it first
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<CodeBlock
+						filename="src/index.ts"
+						code={`await env.STATE.update("user:123", {
+  $inc: { visits: 1 },
+  $set: { lastSeen: Date.now() },
+});`}
+					/>
+				</CardContent>
+			</Card>
+		</div>
+	);
+}
+
+export function FileStorageDemo() {
+	const files = [
+		{ key: "uploads/user-123/avatar.png", type: "image/png", size: "48 KB" },
+		{
+			key: "documents/invoices/inv-001.pdf",
+			type: "application/pdf",
+			size: "212 KB",
+		},
+		{ key: "exports/2026-10-01.csv", type: "text/csv", size: "1.4 MB" },
+		{ key: "config/app.json", type: "application/json", size: "312 B" },
+	];
+
+	return (
+		<div className="space-y-6">
+			<Card>
+				<CardHeader>
+					<CardTitle>Files</CardTitle>
+					<CardDescription>
+						Everything your worker has stored, with its content type
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<Table>
+						<TableHeader>
+							<TableRow>
+								<TableHead>Key</TableHead>
+								<TableHead>Content type</TableHead>
+								<TableHead>Size</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{files.map((file) => (
+								<TableRow key={file.key}>
+									<TableCell className="font-mono text-sm">
+										{file.key}
+									</TableCell>
+									<TableCell className="text-sm text-muted-foreground">
+										{file.type}
+									</TableCell>
+									<TableCell className="text-sm text-muted-foreground">
+										{file.size}
+									</TableCell>
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				</CardContent>
+			</Card>
+
+			<Card>
+				<CardHeader>
+					<CardTitle>List by Prefix</CardTitle>
+					<CardDescription>
+						Group files under prefixes and list a folder in one call
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<CodeBlock
+						filename="src/index.ts"
+						code={`const { keys } = await env.FILES.list({
+  prefix: "uploads/user-123/",
+});
+// ["uploads/user-123/avatar.png"]`}
+					/>
+				</CardContent>
+			</Card>
+		</div>
+	);
+}
+
+export function SandboxesDemo() {
+	const lines = [
+		{ kind: "cmd", text: "$ sandbox.gitCheckout(https://github.com/acme/app)" },
+		{ kind: "out", text: "Cloning into 'app'... done (depth 1)" },
+		{ kind: "cmd", text: "$ sandbox.exec(pnpm install, { cwd: app })" },
+		{ kind: "out", text: "Packages: +412 · Done in 6.2s" },
+		{ kind: "cmd", text: "$ sandbox.startProcess(pnpm test, { cwd: app })" },
+		{ kind: "out", text: "{ id: proc_8f21, status: running, pid: 418 }" },
+		{ kind: "cmd", text: "$ sandbox.getProcess(proc_8f21)" },
+		{ kind: "ok", text: "{ status: completed, exitCode: 0 }" },
+	];
+
+	return (
+		<div className="space-y-6">
+			<div className="grid gap-4 md:grid-cols-3">
+				<Card>
+					<CardHeader className="pb-2">
+						<CardTitle className="text-sm font-medium">Sandbox</CardTitle>
+					</CardHeader>
+					<CardContent>
+						<div className="text-2xl font-bold font-mono">session-42</div>
+						<p className="text-xs text-muted-foreground">
+							Persists across requests
+						</p>
+					</CardContent>
+				</Card>
+				<Card>
+					<CardHeader className="pb-2">
+						<CardTitle className="text-sm font-medium">Processes</CardTitle>
+					</CardHeader>
+					<CardContent>
+						<div className="text-2xl font-bold">1 running</div>
+						<p className="text-xs text-muted-foreground">3 completed</p>
+					</CardContent>
+				</Card>
+				<Card>
+					<CardHeader className="pb-2">
+						<CardTitle className="text-sm font-medium">AI</CardTitle>
+					</CardHeader>
+					<CardContent>
+						<div className="text-2xl font-bold">Enabled</div>
+						<p className="text-xs text-muted-foreground">
+							Gateway credentials injected
+						</p>
+					</CardContent>
+				</Card>
+			</div>
+
+			<Card>
+				<CardHeader>
+					<CardTitle>Session Log</CardTitle>
+					<CardDescription>
+						Commands run from a worker against one long-lived sandbox
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<div className="rounded-lg border border-border bg-zinc-950 p-4 font-mono text-sm space-y-1">
+						{lines.map((line) => (
+							<div
+								key={line.text}
+								className={
+									line.kind === "cmd"
+										? "text-zinc-100"
+										: line.kind === "ok"
+											? "text-green-400"
+											: "text-zinc-500"
+								}
+							>
+								{line.text}
+							</div>
+						))}
+					</div>
+				</CardContent>
+			</Card>
+		</div>
+	);
+}
+
+export function PloyGitDemo() {
+	const pushes = [
+		{
+			ref: "main",
+			commit: "feat: add billing webhook",
+			source: "laptop",
+			status: "success",
+			url: "https://myapp.ploy.app",
+		},
+		{
+			ref: "agent/fix-tests",
+			commit: "fix: flaky date test",
+			source: "ci",
+			status: "building",
+			url: "https://agent-fix-tests-myapp.ploy.app",
+		},
+		{
+			ref: "main",
+			commit: "chore: bump deps",
+			source: "laptop",
+			status: "success",
+			url: "https://myapp.ploy.app",
+		},
+	];
+
+	return (
+		<div className="space-y-6">
+			<Card>
+				<CardHeader>
+					<CardTitle>Add the Remote</CardTitle>
+					<CardDescription>
+						A push URL is a normal git remote with a short-lived credential
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<CodeBlock
+						filename="terminal"
+						code={`$ ploy git remote --project proj_123 --ttl 30d --add
+Added remote "ploy" (expires in 30 days)
+
+$ git push -u ploy main
+remote: Deploying 4f2a9c1 to production...
+remote: https://myapp.ploy.app`}
+					/>
+				</CardContent>
+			</Card>
+
+			<Card>
+				<CardHeader>
+					<CardTitle>Recent Pushes</CardTitle>
+					<CardDescription>
+						Production from main, previews from every other branch
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<Table>
+						<TableHeader>
+							<TableRow>
+								<TableHead>Branch</TableHead>
+								<TableHead>Commit</TableHead>
+								<TableHead>Status</TableHead>
+								<TableHead>URL</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{pushes.map((push) => (
+								<TableRow key={`${push.ref}-${push.commit}`}>
+									<TableCell>
+										<div className="flex items-center gap-2">
+											<GitBranch className="h-4 w-4 text-muted-foreground" />
+											<span className="font-medium">{push.ref}</span>
+										</div>
+									</TableCell>
+									<TableCell className="text-sm">{push.commit}</TableCell>
+									<TableCell>
+										<DeploymentStatusBadge status={push.status} />
+									</TableCell>
+									<TableCell className="text-sm text-muted-foreground">
+										{push.url}
+									</TableCell>
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				</CardContent>
+			</Card>
+		</div>
+	);
+}
+
+export function SelfHostingDemo() {
+	const services = [
+		{ name: "ui", role: "Dashboard", port: 3002 },
+		{ name: "api", role: "Control plane", port: 4002 },
+		{ name: "handler", role: "Serves deployments", port: 4001 },
+		{ name: "builder", role: "Builds pushes", port: null },
+		{ name: "worker", role: "Background jobs", port: null },
+		{ name: "postgres", role: "Platform database", port: 5432 },
+	];
+
+	return (
+		<div className="space-y-6">
+			<Card>
+				<CardHeader>
+					<CardTitle>Start the Stack</CardTitle>
+					<CardDescription>
+						One compose file brings up every service
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<CodeBlock
+						filename="terminal"
+						code={`$ git clone https://github.com/meetploy/ploy.git && cd ploy
+$ cp .env.example .env
+$ docker compose up -d
+ ✔ Container ploy-postgres   Healthy
+ ✔ Container ploy-api        Started
+ ✔ Container ploy-builder    Started
+ ✔ Container ploy-handler    Started
+ ✔ Container ploy-ui         Started`}
+					/>
+				</CardContent>
+			</Card>
+
+			<Card>
+				<CardHeader>
+					<CardTitle>Services</CardTitle>
+					<CardDescription>
+						The same components that run the managed cloud
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<Table>
+						<TableHeader>
+							<TableRow>
+								<TableHead>Service</TableHead>
+								<TableHead>Role</TableHead>
+								<TableHead>Port</TableHead>
+								<TableHead>Status</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{services.map((service) => (
+								<TableRow key={service.name}>
+									<TableCell className="font-mono text-sm">
+										{service.name}
+									</TableCell>
+									<TableCell className="text-sm text-muted-foreground">
+										{service.role}
+									</TableCell>
+									<TableCell className="text-sm text-muted-foreground">
+										{service.port ?? "—"}
+									</TableCell>
+									<TableCell>
+										<Tag
+											variant="success"
+											icon={<CheckCircle2 className="h-3 w-3" />}
+										>
+											Healthy
+										</Tag>
+									</TableCell>
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				</CardContent>
+			</Card>
 		</div>
 	);
 }
