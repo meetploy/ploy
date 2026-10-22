@@ -94,20 +94,28 @@ function headerOrigin(value: string | undefined): string | null {
 }
 
 /**
- * Where the browser reaches the auth routes. Behind a dev proxy (e.g. a
- * Next.js rewrite of `/_ploy/auth/*`) that is the app's own origin, matching
- * production; otherwise the emulator's `/auth` mount.
+ * The app origin when a dev proxy (a Next.js rewrite or the worker wrapper)
+ * forwards `/_ploy/auth/*` here.
+ */
+function forwardedOrigin(c: Context): string | null {
+	const host = c.req.header("X-Forwarded-Host")?.split(",")[0]?.trim();
+	if (!host) {
+		return null;
+	}
+	const proto =
+		c.req.header("X-Forwarded-Proto")?.split(",")[0]?.trim() ?? "http";
+	return headerOrigin(`${proto}://${host}`);
+}
+
+/**
+ * Where the browser reaches the auth routes. Behind a dev proxy that is the
+ * app's own origin, matching production; otherwise the emulator's `/auth`.
  */
 function authBaseUrl(c: Context): string {
-	const forwardedHost = c.req.header("X-Forwarded-Host");
-	const forwardedProto = c.req.header("X-Forwarded-Proto") ?? "http";
-	if (forwardedHost) {
-		const origin = `${forwardedProto.split(",")[0].trim()}://${forwardedHost.split(",")[0].trim()}`;
-		if (isLocalOrigin(origin)) {
-			return `${origin}/_ploy/auth`;
-		}
-	}
-	return `${new URL(c.req.url).origin}/auth`;
+	const forwarded = forwardedOrigin(c);
+	return forwarded
+		? `${forwarded}/_ploy/auth`
+		: `${new URL(c.req.url).origin}/auth`;
 }
 
 /**
@@ -138,6 +146,7 @@ export function createEmulatorAuthRoutes(
 				| undefined;
 			const appOrigin =
 				headerOrigin(c.req.header("Origin")) ??
+				forwardedOrigin(c) ??
 				headerOrigin(c.req.header("Referer")) ??
 				new URL(c.req.url).origin;
 			return {

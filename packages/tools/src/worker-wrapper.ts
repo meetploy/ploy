@@ -73,6 +73,21 @@ export function generateEnvInjectCode(
 		.join("\n")}\n}`;
 }
 
+const DEV_AUTH_CODE = `function createDevAuth(authUrl) {
+  async function me(token) {
+    return fetch(authUrl + "/me", { headers: { Authorization: "Bearer " + token } });
+  }
+  return {
+    async getUser(token) {
+      const response = await me(token);
+      return response.ok ? (await response.json()).user : null;
+    },
+    async verifyToken(token) {
+      return (await me(token)).ok;
+    },
+  };
+}`;
+
 /**
  * Generates the wrapper module source that injects Ploy bindings into a user
  * worker. The wrapper imports the binding runtimes and the user worker from
@@ -209,6 +224,28 @@ export function generateWorkerWrapperCode(
 				)}, { status: 503 }) },`,
 			);
 		}
+	}
+
+	// Ploy Auth: PLOY_AUTH resolves sessions through the emulator, and
+	// /_ploy/auth/* is proxied to it so the browser talks to the app's own
+	// origin, matching production.
+	let authProxyCode = "";
+	if (config.auth && mockServiceUrl) {
+		const authUrl = JSON.stringify(`${mockServiceUrl}/auth`);
+		bindings.push(`  PLOY_AUTH: createDevAuth(${authUrl}),`);
+		authProxyCode = `
+    const ployAuthUrl = new URL(request.url);
+    if (ployAuthUrl.pathname.startsWith("/_ploy/auth/")) {
+      const headers = new Headers(request.headers);
+      headers.set("X-Forwarded-Host", ployAuthUrl.host);
+      headers.set("X-Forwarded-Proto", ployAuthUrl.protocol.slice(0, -1));
+      return fetch(${authUrl} + ployAuthUrl.pathname.slice("/_ploy/auth".length) + ployAuthUrl.search, {
+        method: request.method,
+        headers,
+        body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+        redirect: "manual",
+      });
+    }`;
 	}
 
 	// Build workflow retries lookup map
@@ -403,6 +440,7 @@ export function generateWorkerWrapperCode(
 ${envInjectImport}
 ${userImport}
 
+${config.auth && mockServiceUrl ? DEV_AUTH_CODE : ""}
 const ployBindings = {
 ${bindings.join("\n")}
 };
@@ -413,7 +451,7 @@ export default {
     ${cronHandlerCode}
     ${timerHandlerCode}
     ${workflowHandlerCode}
-    ${queueHandlerCode}
+    ${queueHandlerCode}${authProxyCode}
 
     if (userWorker.fetch) {
       // In the emulator, always present a loopback client IP so worker code

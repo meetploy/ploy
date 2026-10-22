@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server.js";
+import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 
 import { authMiddleware, createRouteMatcher } from "./auth-middleware.js";

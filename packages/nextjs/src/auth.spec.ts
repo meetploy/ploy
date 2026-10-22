@@ -11,7 +11,7 @@ const { cookieStore, headerStore, getUser, redirect } = vi.hoisted(() => ({
 	}),
 }));
 
-vi.mock("next/headers.js", () => ({
+vi.mock("next/headers", () => ({
 	cookies: () =>
 		Promise.resolve({
 			get: (name: string) =>
@@ -19,7 +19,7 @@ vi.mock("next/headers.js", () => ({
 		}),
 	headers: () => Promise.resolve(headerStore),
 }));
-vi.mock("next/navigation.js", () => ({ redirect }));
+vi.mock("next/navigation", () => ({ redirect }));
 vi.mock("react", () => ({ cache: <T>(fn: T) => fn }));
 vi.mock("./context.js", () => ({
 	getPloyContext: () => ({ env: { PLOY_AUTH: { getUser } } }),

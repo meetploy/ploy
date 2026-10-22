@@ -1,12 +1,13 @@
 "use client";
 
-import { useAuth } from "@meetploy/auth-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { UserButton, useAuth } from "@meetploy/auth-react";
+
 export default function DashboardPage() {
-	const { user, isLoading, signOut } = useAuth();
+	const { user, isLoading } = useAuth();
 	const router = useRouter();
 	const [protectedData, setProtectedData] = useState<string | null>(null);
 	const [apiError, setApiError] = useState<string | null>(null);
@@ -69,19 +70,10 @@ export default function DashboardPage() {
 					<Link href="/" style={{ color: "var(--foreground)" }}>
 						Home
 					</Link>
-					<button
-						onClick={signOut}
-						style={{
-							padding: "0.5rem 1rem",
-							background: "transparent",
-							border: "1px solid var(--card-border)",
-							borderRadius: "4px",
-							cursor: "pointer",
-							color: "var(--foreground)",
-						}}
-					>
-						Sign Out
-					</button>
+					<Link href="/account" style={{ color: "var(--foreground)" }}>
+						Account
+					</Link>
+					<UserButton userProfileUrl="/account" afterSignOutUrl="/" />
 				</nav>
 			</header>
 
