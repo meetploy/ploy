@@ -83,12 +83,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-      - name: Semantic Release (auth-react)
-        working-directory: packages/auth-react
-        run: pnpm semantic-release
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-
       - name: Semantic Release (nextjs)
         working-directory: packages/nextjs
         run: pnpm semantic-release
@@ -109,6 +103,16 @@ jobs:
 
       - name: Semantic Release (vite)
         working-directory: packages/vite
+        run: pnpm semantic-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      # Last and non-blocking: the first release needs npm trusted publishing
+      # configured for @meetploy/auth-react, and a failure here must not skip
+      # the releases above.
+      - name: Semantic Release (auth-react)
+        working-directory: packages/auth-react
+        continue-on-error: true
         run: pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ github.token }}
