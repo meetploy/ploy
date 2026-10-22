@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { toast } from "@/components/ui/use-toast";
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -34,6 +35,7 @@ export function NewOrganizationDialog({
 	const api = useApi();
 
 	const queryClient = useQueryClient();
+	const { capture } = useAnalytics();
 	const createOrgMutation = api.useMutation("post", "/orgs", {
 		onSuccess: (data) => {
 			// Update the organizations cache
@@ -87,6 +89,7 @@ export function NewOrganizationDialog({
 		});
 
 		if (result.organization) {
+			capture("organization_created", { context: "new_organization_dialog" });
 			onOrganizationCreated(result.organization);
 			setOrgName("");
 			setIsOpen(false);
@@ -104,17 +107,14 @@ export function NewOrganizationDialog({
 				</DialogHeader>
 				<form onSubmit={(e) => void handleSubmit(e)}>
 					<div className="grid gap-4 py-4">
-						<div className="grid grid-cols-4 items-center gap-4">
-							<Label htmlFor="org-name" className="text-right">
-								Name
-							</Label>
+						<div className="grid gap-2">
+							<Label htmlFor="org-name">Name</Label>
 							<Input
 								id="org-name"
 								value={orgName}
 								onChange={(e) => {
 									setOrgName(e.target.value);
 								}}
-								className="col-span-3"
 								placeholder="Acme Inc."
 								disabled={createOrgMutation.isPending}
 							/>

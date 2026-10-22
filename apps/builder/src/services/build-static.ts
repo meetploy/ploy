@@ -3,8 +3,8 @@ import { join } from "path";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
-import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 

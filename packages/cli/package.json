@@ -4,7 +4,7 @@
 	"private": false,
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/polarlightsllc/ploy.git",
+		"url": "git+https://github.com/meetploy/ploy.git",
 		"directory": "packages/cli"
 	},
 	"license": "SEE LICENSE IN ../../LICENSE",
@@ -25,10 +25,11 @@
 		"ploy": "./dist/index.js"
 	},
 	"files": [
-		"dist/"
+		"dist/",
+		"AGENTS.md"
 	],
 	"scripts": {
-		"build": "tsc --noEmit && tsup",
+		"build": "pnpm generate && tsc --noEmit && tsup",
 		"dev": "tsup --watch",
 		"format": "eslint --fix . && prettier --write .",
 		"generate": "openapi-typescript ../../apps/api/openapi.json -o ./src/lib/api/v1.ts",
@@ -36,7 +37,9 @@
 	},
 	"dependencies": {
 		"@hono/node-server": "^1.13.0",
+		"@vercel/detect-agent": "1.2.5",
 		"chokidar": "^4.0.0",
+		"commander": "15.0.0",
 		"esbuild": "^0.24.0",
 		"hono": "^4.7.0",
 		"openapi-fetch": "0.14.0",
@@ -46,6 +49,7 @@
 	},
 	"devDependencies": {
 		"@meetploy/emulator": "workspace:*",
+		"@meetploy/shared": "workspace:*",
 		"@meetploy/tools": "workspace:*",
 		"api": "workspace:*",
 		"openapi-typescript": "7.8.0",

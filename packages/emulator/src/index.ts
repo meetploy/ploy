@@ -5,8 +5,30 @@ export type { EmulatorOptions } from "./emulator.js";
 export { initPloyForDev } from "./nextjs-dev.js";
 export type { PloyDevConfig } from "./nextjs-dev.js";
 
+export { resolveDevAiBindings } from "./dev-ai.js";
+
 export { startDevDashboard } from "./dev-dashboard.js";
 export type { DevDashboardOptions, DevDashboard } from "./dev-dashboard.js";
+
+// Workspace primitives (consumed by the CLI's workspace-dev orchestrator).
+export { startMockServer } from "./services/mock-server.js";
+export type {
+	MockServer,
+	MockServerOptions,
+	MockServerProject,
+} from "./services/mock-server.js";
+export {
+	initializeDatabases,
+	applyWorkspaceMigrations,
+	applyProjectDbMigrations,
+} from "./utils/sqlite.js";
+export type { DatabaseManager, WorkspaceProject } from "./utils/sqlite.js";
+export {
+	getDataDir,
+	ensureDataDir,
+	getProjectHash,
+	getTempDir,
+} from "./utils/paths.js";
 
 // Runtime code exports for external consumers (e.g., apps/handler)
 export {

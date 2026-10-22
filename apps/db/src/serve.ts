@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { serve } from "@hono/node-server";
@@ -8,7 +9,46 @@ import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
 import { publishDbUsageLogEntry } from "@meetploy/cache";
+import {
+	StorageMode,
+	ensureDatabasePlacement,
+	getStorageMode,
+	getDatabasePlacementWithPrimary,
+	getTursoPitrOldestTimestamp,
+} from "@meetploy/db";
+import { createDiagnosticMiddleware } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import {
+	DbLimitError,
+	dependencyFailureAttribution,
+	requestId,
+	REQUEST_ID_HEADER,
+	getDbLimits,
+	splitSqlStatements,
+	validateBatch,
+	validateExec,
+	validateStatement,
+	isLocalDevelopment,
+} from "@meetploy/shared";
+
+import {
+	type DbResult,
+	dumpNamespace,
+	executeBatch,
+	executeStatement,
+	type LibsqlPlacement,
+} from "./libsql.js";
+import { applyRuntimeDatabaseScope } from "./runtime-scope.js";
+
+import type { Context } from "hono";
+
+function resolveDbLimits() {
+	return getDbLimits(process.env, (invalid) => {
+		logger.warn("Invalid DB limit configuration, using fallback", {
+			...invalid,
+		});
+	});
+}
 
 // DB pricing constants (inline to avoid circular deps with worker)
 const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
@@ -97,6 +137,75 @@ function enqueueDBUsage(
 	});
 }
 
+/**
+ * Builds a detailed error message by walking the `cause` chain.
+ *
+ * Node's fetch throws a generic `TypeError: fetch failed` whose real reason
+ * (ECONNREFUSED, ENOTFOUND, timeouts, TLS failures, etc.) lives in `cause`.
+ * Without unwrapping it we only ever surface "fetch failed", which is useless
+ * for diagnosing whether the DB service can't reach libSQL/Turso.
+ */
+function formatErrorChain(error: unknown): string {
+	if (!(error instanceof Error)) {
+		return String(error);
+	}
+
+	const parts: string[] = [];
+	const seen = new Set<Error>();
+	let current: unknown = error;
+
+	while (current instanceof Error && !seen.has(current)) {
+		seen.add(current);
+		const code = (current as { code?: unknown }).code;
+		parts.push(
+			typeof code === "string"
+				? `${current.message} (${code})`
+				: current.message,
+		);
+		current = (current as { cause?: unknown }).cause;
+	}
+
+	if (typeof current === "string" && current.length > 0) {
+		parts.push(current);
+	}
+
+	return parts.join(": ");
+}
+
+// Network failures from undici (e.g. a fetch to libSQL/Turso) bury the useful,
+// filterable code (UND_ERR_CONNECT_TIMEOUT, ECONNREFUSED, ENOTFOUND, ...)
+// several `cause` levels deep. Walk the chain and surface the most specific one.
+function extractErrorCode(error: unknown): string | undefined {
+	let current: unknown = error;
+	const seen = new Set<unknown>();
+	let code: string | undefined;
+
+	while (current instanceof Error && !seen.has(current)) {
+		seen.add(current);
+		const candidate = (current as { code?: unknown }).code;
+		if (typeof candidate === "string") {
+			code = candidate;
+		}
+		current = (current as { cause?: unknown }).cause;
+	}
+
+	return code;
+}
+
+// Extracts the host:port being reached so operators can tell at a glance which
+// Turso endpoint is unreachable without parsing the free-text error message.
+function extractHost(url: string | undefined): string | undefined {
+	if (!url) {
+		return undefined;
+	}
+
+	try {
+		return new URL(url.replace(/^libsql:/, "https:")).host;
+	} catch {
+		return undefined;
+	}
+}
+
 function getQueryType(query: string): string {
 	const trimmed = query.trim().toUpperCase();
 	if (trimmed.startsWith("SELECT")) {
@@ -129,60 +238,33 @@ function getQueryType(query: string): string {
 interface DBRequest {
 	databaseId: string;
 	organizationId?: string; // Optional: only present for production queries
-	method: "prepare" | "exec" | "dump" | "batch";
+	method: "prepare" | "multi" | "exec" | "dump" | "batch";
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;
-}
-
-interface DBResult<T = unknown> {
-	results: T[];
-	success: boolean;
-	meta: {
-		duration: number;
-		rows_read: number;
-		rows_written: number;
-		query_plan?: string;
-	};
 }
 
 // Query plan sampling rate (separate from insights sampling, lower rate for plans)
 const QUERY_PLAN_SAMPLE_RATE = parseFloat(
 	process.env.QUERY_PLAN_SAMPLE_RATE || "0.1",
 );
+const STORAGE_MODE = getStorageMode();
 
 function shouldSampleQueryPlan(): boolean {
 	return Math.random() < QUERY_PLAN_SAMPLE_RATE;
 }
 
-function getQueryPlan(
-	sqliteDb: Database.Database,
-	query: string,
-	params?: unknown[],
-): string | undefined {
-	try {
-		const explainQuery = `EXPLAIN QUERY PLAN ${query}`;
-		const stmt = sqliteDb.prepare(explainQuery);
-		const planRows = stmt.all(...(params || [])) as Array<{
-			id: number;
-			parent: number;
-			notused: number;
-			detail: string;
-		}>;
-		return planRows.map((row) => row.detail).join("\n");
-	} catch {
-		// If EXPLAIN fails (e.g., for DDL statements), return undefined
-		return undefined;
-	}
-}
-
+const placementCache = new Map<string, LibsqlPlacement>();
 const dbCache = new Map<string, Database.Database>();
 
 function getStorageDir(): string {
-	const dir = process.env.DB_STORAGE_DIR;
+	const dir =
+		process.env.DB_STORAGE_DIR ||
+		(isLocalDevelopment() ? join(tmpdir(), "ploy-db-storage") : undefined);
 	if (!dir) {
 		throw new Error("DB_STORAGE_DIR environment variable is required");
 	}
+
 	return dir;
 }
 
@@ -191,9 +273,7 @@ function getDatabasePath(databaseId: string): string {
 		throw new Error("Invalid databaseId format");
 	}
 
-	const baseDir = getStorageDir();
-	const databaseDir = join(baseDir, "databases", databaseId);
-
+	const databaseDir = join(getStorageDir(), "databases", databaseId);
 	if (!existsSync(databaseDir)) {
 		mkdirSync(databaseDir, { recursive: true });
 	}
@@ -202,32 +282,62 @@ function getDatabasePath(databaseId: string): string {
 }
 
 function getDatabase(databaseId: string): Database.Database {
-	if (!dbCache.has(databaseId)) {
-		const dbPath = getDatabasePath(databaseId);
-		const sqliteDb = new Database(dbPath);
-
-		sqliteDb.pragma("journal_mode = WAL");
-		sqliteDb.pragma("synchronous = NORMAL");
-		sqliteDb.pragma("foreign_keys = ON");
-
-		dbCache.set(databaseId, sqliteDb);
+	const cachedDatabase = dbCache.get(databaseId);
+	if (cachedDatabase) {
+		return cachedDatabase;
 	}
 
-	return dbCache.get(databaseId)!;
+	const sqliteDb = new Database(getDatabasePath(databaseId));
+	sqliteDb.pragma("journal_mode = WAL");
+	sqliteDb.pragma("synchronous = NORMAL");
+	sqliteDb.pragma("foreign_keys = ON");
+
+	dbCache.set(databaseId, sqliteDb);
+	return sqliteDb;
 }
 
-function executeQuery(
+function getBasicQueryPlan(
+	sqliteDb: Database.Database,
+	query: string,
+	params?: unknown[],
+): string | undefined {
+	try {
+		const stmt = sqliteDb.prepare(`EXPLAIN QUERY PLAN ${query}`);
+		const rows = stmt.all(...(params ?? [])) as Array<{ detail: string }>;
+		return rows.map((row) => row.detail).join("\n");
+	} catch {
+		return undefined;
+	}
+}
+
+// D1 reports the affected-row count under `changes` as well as `rows_written`,
+// and also returns `last_row_id`/`changed_db`. Keep all of them populated,
+// including on the empty results returned for `exec` and for failures, so a
+// worker sees the same result shape on Ploy as it does on D1.
+function emptyMeta(duration = 0): DbResult["meta"] {
+	return {
+		duration,
+		rows_read: 0,
+		rows_written: 0,
+		changes: 0,
+		last_row_id: 0,
+		changed_db: false,
+	};
+}
+
+function executeBasicPreparedQuery(
 	sqliteDb: Database.Database,
 	query: string,
 	params?: unknown[],
 	captureQueryPlan = false,
-): DBResult {
+): DbResult {
 	const startTime = performance.now();
 	const stmt = sqliteDb.prepare(query);
 
 	let result: unknown[];
 	let rowsRead = 0;
 	let rowsWritten = 0;
+	let lastRowId = 0;
 
 	const trimmedQuery = query.trim().toUpperCase();
 	if (
@@ -235,59 +345,295 @@ function executeQuery(
 		trimmedQuery.startsWith("PRAGMA") ||
 		trimmedQuery.startsWith("EXPLAIN")
 	) {
-		result = stmt.all(...(params || []));
+		result = stmt.all(...(params ?? []));
 		rowsRead = result.length;
 	} else {
-		const info = stmt.run(...(params || []));
+		const info = stmt.run(...(params ?? []));
 		rowsWritten = info.changes;
+		lastRowId = Number(info.lastInsertRowid);
 		result = [];
 	}
 
-	const duration = performance.now() - startTime;
+	const response: DbResult = {
+		results: result,
+		success: true,
+		meta: {
+			duration: performance.now() - startTime,
+			rows_read: rowsRead,
+			rows_written: rowsWritten,
+			changes: rowsWritten,
+			last_row_id: lastRowId,
+			changed_db: rowsWritten > 0,
+		},
+	};
 
-	// Capture query plan if requested (for SELECT queries only, skip PRAGMA and EXPLAIN)
-	let queryPlan: string | undefined;
 	if (
 		captureQueryPlan &&
 		trimmedQuery.startsWith("SELECT") &&
 		!trimmedQuery.startsWith("EXPLAIN")
 	) {
-		queryPlan = getQueryPlan(sqliteDb, query, params);
+		response.meta.query_plan = getBasicQueryPlan(sqliteDb, query, params);
 	}
 
-	return {
-		results: result,
-		success: true,
-		meta: {
-			duration,
-			rows_read: rowsRead,
-			rows_written: rowsWritten,
-			query_plan: queryPlan,
-		},
+	return response;
+}
+
+async function resolvePlacement(databaseId: string): Promise<LibsqlPlacement> {
+	const cachedPlacement = placementCache.get(databaseId);
+	if (cachedPlacement) {
+		return cachedPlacement;
+	}
+
+	await ensureDatabasePlacement({ databaseId });
+	const placement = await getDatabasePlacementWithPrimary(databaseId);
+
+	if (!placement) {
+		throw new Error(`No libSQL placement found for database ${databaseId}`);
+	}
+
+	if (!placement.url) {
+		throw new Error(
+			`Turso is not configured for database ${databaseId}. Set DB_STORAGE_MODE=turso-cloud together with TURSO_ORGANIZATION, TURSO_API_TOKEN, and TURSO_GROUP_AUTH_TOKEN.`,
+		);
+	}
+
+	const resolvedPlacement: LibsqlPlacement = {
+		databaseId,
+		namespace: placement.namespace,
+		storageGroupId: placement.storageGroupId,
+		url: placement.url,
+		authToken: placement.authToken ?? undefined,
 	};
+
+	placementCache.set(databaseId, resolvedPlacement);
+	return resolvedPlacement;
+}
+
+async function getQueryPlan(
+	placement: LibsqlPlacement,
+	query: string,
+	params?: unknown[],
+): Promise<string | undefined> {
+	try {
+		const result = await executeStatement(
+			placement,
+			`EXPLAIN QUERY PLAN ${query}`,
+			params,
+		);
+		return result.results
+			.map((row) =>
+				typeof row === "object" &&
+				row !== null &&
+				"detail" in row &&
+				typeof row.detail === "string"
+					? row.detail
+					: null,
+			)
+			.filter((detail): detail is string => detail !== null)
+			.join("\n");
+	} catch {
+		return undefined;
+	}
+}
+
+async function executePreparedQuery(
+	placement: LibsqlPlacement,
+	query: string,
+	params?: unknown[],
+	captureQueryPlan = false,
+): Promise<DbResult> {
+	const result = await executeStatement(placement, query, params);
+	const trimmedQuery = query.trim().toUpperCase();
+
+	if (
+		captureQueryPlan &&
+		trimmedQuery.startsWith("SELECT") &&
+		!trimmedQuery.startsWith("EXPLAIN")
+	) {
+		result.meta.query_plan = await getQueryPlan(placement, query, params);
+	}
+
+	return result;
 }
 
 const app = new Hono();
+app.use("*", createDiagnosticMiddleware("db"));
 
-app.post("/", async (c) => {
+async function handleDbRequest(
+	c: Context,
+	runtimeScope?: { organizationId: string; databaseId: string },
+) {
+	let req: DBRequest | undefined;
+	let placement: LibsqlPlacement | undefined;
+	const requestStart = performance.now();
+	const correlationId = requestId(c.req.header(REQUEST_ID_HEADER));
+	c.header(REQUEST_ID_HEADER, correlationId);
 	try {
-		const req: DBRequest = await c.req.json();
-		const sqliteDb = getDatabase(req.databaseId);
+		req = await c.req.json<DBRequest>();
+		if (runtimeScope) {
+			req = applyRuntimeDatabaseScope(req, runtimeScope);
+		}
+		const captureQueryPlan = Boolean(
+			req.organizationId && shouldSampleQueryPlan(),
+		);
+
+		const limits = resolveDbLimits();
+		// `exec` and `multi` both carry a script of many statements, so they share
+		// the roomier script caps while each statement inside still gets checked.
+		let execStatements: string[] | undefined;
+		if (req.method === "prepare") {
+			if (typeof req.query === "string") {
+				validateStatement(req.query, req.params, limits);
+			}
+		} else if (req.method === "exec" || req.method === "multi") {
+			execStatements = validateExec(req.query ?? "", limits);
+		} else if (req.method === "batch") {
+			validateBatch(req.statements, limits);
+		}
+
+		if (STORAGE_MODE === StorageMode.BASIC) {
+			const sqliteDb = getDatabase(req.databaseId);
+
+			switch (req.method) {
+				case "prepare": {
+					const result = executeBasicPreparedQuery(
+						sqliteDb,
+						req.query!,
+						req.params,
+						captureQueryPlan,
+					);
+
+					if (req.organizationId && result.success) {
+						enqueueDBUsage(
+							req.organizationId,
+							req.databaseId,
+							result.meta.rows_read,
+							result.meta.rows_written,
+							{ method: "prepare", queryType: getQueryType(req.query!) },
+							{
+								query: req.query!,
+								durationMs: result.meta.duration,
+								queryPlan: result.meta.query_plan,
+							},
+						);
+					}
+
+					return c.json(result);
+				}
+
+				case "multi": {
+					const statements =
+						execStatements ?? splitSqlStatements(req.query ?? "");
+					const results: Array<DbResult & { error?: string }> = [];
+
+					for (const statement of statements) {
+						try {
+							const result = executeBasicPreparedQuery(
+								sqliteDb,
+								statement,
+								[],
+								captureQueryPlan,
+							);
+
+							if (req.organizationId && result.success) {
+								enqueueDBUsage(
+									req.organizationId,
+									req.databaseId,
+									result.meta.rows_read,
+									result.meta.rows_written,
+									{ method: "prepare", queryType: getQueryType(statement) },
+									{
+										query: statement,
+										durationMs: result.meta.duration,
+										queryPlan: result.meta.query_plan,
+									},
+								);
+							}
+
+							results.push(result);
+						} catch (error) {
+							results.push({
+								results: [],
+								success: false,
+								meta: emptyMeta(),
+								error: formatErrorChain(error),
+							});
+							break;
+						}
+					}
+
+					return c.json(results);
+				}
+
+				case "exec": {
+					const startTime = performance.now();
+					sqliteDb.transaction((query: string) => {
+						sqliteDb.exec(query);
+					})(req.query ?? "");
+
+					return c.json({
+						results: [],
+						success: true,
+						meta: emptyMeta(performance.now() - startTime),
+					});
+				}
+
+				case "batch": {
+					const results = sqliteDb.transaction(
+						(statements: Array<{ query: string; params?: unknown[] }>) =>
+							statements.map((statement) =>
+								executeBasicPreparedQuery(
+									sqliteDb,
+									statement.query,
+									statement.params,
+								),
+							),
+					)(req.statements ?? []);
+
+					if (req.organizationId) {
+						let totalRowsRead = 0;
+						let totalRowsWritten = 0;
+
+						for (const result of results) {
+							totalRowsRead += result.meta.rows_read;
+							totalRowsWritten += result.meta.rows_written;
+						}
+
+						enqueueDBUsage(
+							req.organizationId,
+							req.databaseId,
+							totalRowsRead,
+							totalRowsWritten,
+							{ method: "batch", statementCount: req.statements?.length ?? 0 },
+						);
+					}
+
+					return c.json(results);
+				}
+
+				case "dump": {
+					const buffer = sqliteDb.serialize();
+					return c.body(new Uint8Array(buffer), {
+						headers: { "Content-Type": "application/octet-stream" },
+					});
+				}
+
+				default:
+					return c.text("Unknown method", 400);
+			}
+		}
+
+		placement = await resolvePlacement(req.databaseId);
 
 		switch (req.method) {
 			case "prepare": {
-				// Decide whether to capture query plan for this request
-				const captureQueryPlan = Boolean(
-					req.organizationId && shouldSampleQueryPlan(),
-				);
-				const result = executeQuery(
-					sqliteDb,
+				const result = await executePreparedQuery(
+					placement,
 					req.query!,
 					req.params,
 					captureQueryPlan,
 				);
 
-				// Log usage if organizationId is provided (production queries)
 				if (req.organizationId && result.success) {
 					enqueueDBUsage(
 						req.organizationId,
@@ -306,41 +652,74 @@ app.post("/", async (c) => {
 				return c.json(result);
 			}
 
-			case "exec": {
-				// Use db.exec() which supports multiple statements and handles whitespace better
-				const startTime = performance.now();
-				sqliteDb.exec(req.query!);
-				const duration = performance.now() - startTime;
+			case "multi": {
+				const statements =
+					execStatements ?? splitSqlStatements(req.query ?? "");
+				const results: Array<DbResult & { error?: string }> = [];
 
-				// Note: exec doesn't return accurate row counts
-				// We don't bill for exec calls as they're typically DDL operations
+				for (const statement of statements) {
+					try {
+						const result = await executePreparedQuery(
+							placement,
+							statement,
+							[],
+							captureQueryPlan,
+						);
+
+						if (req.organizationId && result.success) {
+							enqueueDBUsage(
+								req.organizationId,
+								req.databaseId,
+								result.meta.rows_read,
+								result.meta.rows_written,
+								{ method: "prepare", queryType: getQueryType(statement) },
+								{
+									query: statement,
+									durationMs: result.meta.duration,
+									queryPlan: result.meta.query_plan,
+								},
+							);
+						}
+
+						results.push(result);
+					} catch (error) {
+						results.push({
+							results: [],
+							success: false,
+							meta: emptyMeta(),
+							error: formatErrorChain(error),
+						});
+						break;
+					}
+				}
+
+				return c.json(results);
+			}
+
+			case "exec": {
+				const statements =
+					execStatements ?? splitSqlStatements(req.query ?? "");
+				const startTime = performance.now();
+
+				if (statements.length > 0) {
+					await executeBatch(
+						placement,
+						statements.map((query) => ({ query, params: [] })),
+					);
+				}
+
+				const duration = performance.now() - startTime;
 
 				return c.json({
 					results: [],
 					success: true,
-					meta: {
-						duration,
-						rows_read: 0,
-						rows_written: 0,
-					},
+					meta: emptyMeta(duration),
 				});
 			}
 
 			case "batch": {
-				// Execute batch statements in a transaction for atomicity
-				// This matches Cloudflare D1's batch semantics where all statements
-				// succeed or all are rolled back
-				const executeBatch = sqliteDb.transaction(
-					(statements: Array<{ query: string; params?: unknown[] }>) => {
-						return statements.map((stmt) =>
-							executeQuery(sqliteDb, stmt.query, stmt.params),
-						);
-					},
-				);
+				const results = await executeBatch(placement, req.statements ?? []);
 
-				const results = executeBatch(req.statements!);
-
-				// Log aggregated usage for batch if organizationId is provided
 				if (req.organizationId) {
 					let totalRowsRead = 0;
 					let totalRowsWritten = 0;
@@ -357,7 +736,7 @@ app.post("/", async (c) => {
 						req.databaseId,
 						totalRowsRead,
 						totalRowsWritten,
-						{ method: "batch", statementCount: req.statements!.length },
+						{ method: "batch", statementCount: req.statements?.length ?? 0 },
 					);
 				}
 
@@ -365,9 +744,8 @@ app.post("/", async (c) => {
 			}
 
 			case "dump": {
-				// dump is not billed
-				const buffer = sqliteDb.serialize();
-				return c.body(new Uint8Array(buffer), {
+				const buffer = await dumpNamespace(placement);
+				return new Response(Buffer.from(buffer), {
 					headers: { "Content-Type": "application/octet-stream" },
 				});
 			}
@@ -376,29 +754,108 @@ app.post("/", async (c) => {
 				return c.text("Unknown method", 400);
 		}
 	} catch (error) {
-		if (error instanceof Database.SqliteError) {
-			// User-caused SQLite errors (bad queries, missing tables, etc.) — not a system issue
-			// eslint-disable-next-line no-console
-			console.log("[__worker__] DB error", error.message);
+		const message = formatErrorChain(error);
+		const durationMs = Math.round(performance.now() - requestStart);
+		const errorCode = extractErrorCode(error);
+		const isUserError = error instanceof DbLimitError;
+		const diagnosticCode = isUserError
+			? "resource_limit"
+			: ["SQLITE_ERROR", "SQLITE_CONSTRAINT"].includes(errorCode ?? "")
+				? "invalid_input"
+				: [
+							"UND_ERR_HEADERS_TIMEOUT",
+							"UND_ERR_CONNECT_TIMEOUT",
+							"ETIMEDOUT",
+					  ].includes(errorCode ?? "")
+					? "timeout"
+					: "internal";
+		c.header("X-Ploy-Error-Code", diagnosticCode);
+
+		// User-facing line surfaced in the worker's dashboard logs (the
+		// [__worker__] prefix routes it there and is stripped before display).
+		// eslint-disable-next-line no-console
+		console.log("[__worker__] DB error", message);
+
+		// Server-side log with full context for operators diagnosing the DB
+		// service itself (e.g. it cannot reach libSQL/Turso). `errorCode`,
+		// `host`, and `durationMs` make connection failures filterable without
+		// parsing the free-text message — a timeout shows the unreachable host
+		// and a `durationMs` close to the client's connect timeout.
+		//
+		// A limit breach is the worker author's mistake, not a fault in this
+		// service: it belongs in their logs, so record it at warn and without a
+		// stack instead of paging operators with a server error.
+		const logContext = {
+			request_id: correlationId,
+			traceId: c.req.header("X-Trace-Id"),
+			...dependencyFailureAttribution(errorCode, isUserError),
+			databaseId: req?.databaseId,
+			organizationId: req?.organizationId,
+			method: req?.method,
+			queryType: req?.query ? getQueryType(req.query) : undefined,
+			statementCount: req?.statements?.length,
+			storageMode: STORAGE_MODE,
+			host: extractHost(placement?.url),
+			namespace: placement?.namespace,
+			durationMs,
+			errorCode,
+			error: message,
+		};
+
+		if (isUserError) {
+			logger.warn("DB request rejected by limits", logContext);
 		} else {
-			// eslint-disable-next-line no-console
-			console.error("DB error:", error);
+			logger.error("DB request failed", {
+				...logContext,
+				stack: error instanceof Error ? error.stack : undefined,
+			});
 		}
+
 		return c.json(
 			{
+				results: [],
 				success: false,
-				error: error instanceof Error ? error.message : String(error),
+				meta: emptyMeta(),
+				error: message,
+				errorCode: diagnosticCode,
 			},
-			500,
+			isUserError ? 400 : 500,
 		);
 	}
+}
+
+app.post("/", (c) => handleDbRequest(c));
+
+app.post("/runtime/:organizationId/:databaseId", async (c) => {
+	return await handleDbRequest(c, {
+		organizationId: c.req.param("organizationId"),
+		databaseId: c.req.param("databaseId"),
+	});
 });
 
 app.get("/", (c) => c.text("DB Service OK"));
 
-// Endpoint to invalidate cached database connection (used after restore)
+app.get("/backup/oldest-restore-point", async (c) => {
+	if (STORAGE_MODE !== StorageMode.TURSO_CLOUD) {
+		return c.json({ oldestRestorePoint: null });
+	}
+
+	try {
+		const timestamp = await getTursoPitrOldestTimestamp();
+		return c.json({
+			oldestRestorePoint: timestamp?.toISOString() ?? null,
+		});
+	} catch (error) {
+		logger.warn("Failed to determine Turso PITR retention window", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json({ oldestRestorePoint: null });
+	}
+});
+
 app.post("/invalidate/:databaseId", (c) => {
 	const databaseId = c.req.param("databaseId");
+	let invalidated = false;
 
 	if (dbCache.has(databaseId)) {
 		const cachedDb = dbCache.get(databaseId);
@@ -408,6 +865,12 @@ app.post("/invalidate/:databaseId", (c) => {
 			// Ignore close errors
 		}
 		dbCache.delete(databaseId);
+		invalidated = true;
+	}
+
+	const deletedPlacement = placementCache.delete(databaseId);
+
+	if (invalidated || deletedPlacement) {
 		logger.info("Invalidated database cache", { databaseId });
 		return c.json({ success: true, message: "Cache invalidated" });
 	}
@@ -416,10 +879,12 @@ app.post("/invalidate/:databaseId", (c) => {
 });
 
 const port = Number(process.env.PORT) || 4004;
+const hostname = process.env.HOST ?? "127.0.0.1";
 // eslint-disable-next-line no-console
-console.log(`DB service starting on port ${port}`);
+console.log(`DB service starting on ${hostname}:${String(port)}`);
 
 serve({
+	hostname,
 	port,
 	fetch: app.fetch,
 });

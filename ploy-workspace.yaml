@@ -1,0 +1,10 @@
+# Workspace configuration for the Ploy monorepo itself.
+# Excludes ploy.yaml files that ship as samples or templates and aren't
+# meant to be discovered as deployable projects of this repo.
+exclude:
+  - examples/**
+  - templates/**
+
+# Screenshot branches pushed by the pull-request skill hold only images.
+deploy:
+  ignored_branches: ^assets/

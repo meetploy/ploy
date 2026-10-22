@@ -10,6 +10,10 @@ on:
       - "**/*.avif"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   compress:
     runs-on: ubuntu-latest
@@ -18,9 +22,31 @@ jobs:
       pull-requests: write
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
+      # The action pushes its result with a custom token, so its own commit
+      # fires another `synchronize` event and the workflow re-compresses
+      # already-optimised images for a negligible gain. Bail out when the head
+      # commit is one of ours.
+      - name: Skip re-runs on our own commit
+        id: guard
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          subject=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.commit.message' | head -n1)
+          echo "Head commit: $subject"
+          if [[ "$subject" == "Optimised images with calibre/image-actions" ]]; then
+            echo "Head commit was written by image-actions, skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout repository
+        if: steps.guard.outputs.skip != 'true'
         uses: actions/checkout@v5
+
       - name: Compress PR images
+        if: steps.guard.outputs.skip != 'true'
         uses: steebchen/image-actions@v1.0.0
         with:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN }} # use custom token so actions get triggered on push

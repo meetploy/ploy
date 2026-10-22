@@ -1,0 +1,12 @@
+{
+	"extends": "../../tsconfig.json",
+	"compilerOptions": {
+		"baseUrl": ".",
+		"outDir": "./dist/",
+		"paths": {
+			"@/*": ["./src/*"],
+			"@meetploy/vite-plugin": ["../vite-plugin/src/index.ts"]
+		}
+	},
+	"include": ["./src/**/*.ts", "./tsup.config.ts"]
+}

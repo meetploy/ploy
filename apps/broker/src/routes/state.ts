@@ -15,6 +15,9 @@ interface StateSetRequest {
 	organizationId: string;
 	key: string;
 	value: string;
+	metadata?: unknown;
+	expiration?: number | null;
+	encoding?: string;
 }
 
 interface StateDeleteRequest {
@@ -40,14 +43,48 @@ interface StateUpdateRequest {
 	update: UpdateDoc;
 }
 
+interface StateListRequest {
+	stateId: string;
+	stateName: string;
+	organizationId: string;
+	prefix?: string;
+	limit?: number;
+	cursor?: string;
+}
+
 type StateRequest =
 	| StateGetRequest
 	| StateSetRequest
 	| StateDeleteRequest
-	| StateUpdateRequest;
+	| StateUpdateRequest
+	| StateListRequest;
+
+interface StateEntryRow {
+	value: string;
+	metadata: string | null;
+	expiration: number | null;
+	encoding: string;
+}
+
+interface StateKeyRow {
+	key: string;
+	metadata: string | null;
+	expiration: number | null;
+}
 
 function getErrorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+function getNowInSeconds(): number {
+	return Math.floor(Date.now() / 1000);
+}
+
+function escapeLikePattern(value: string): string {
+	return value
+		.replaceAll("\\", "\\\\")
+		.replaceAll("%", "\\%")
+		.replaceAll("_", "\\_");
 }
 
 function createErrorWithCause(message: string, cause: unknown): Error {
@@ -74,7 +111,7 @@ function stateRequestLogContext(
 		stateId: req.stateId,
 		stateName: req.stateName,
 		organizationId: req.organizationId,
-		key: req.key,
+		key: "key" in req ? req.key : undefined,
 	});
 }
 
@@ -216,28 +253,52 @@ function buildUpdateExpression(doc: UpdateDoc): {
 	return { sql: expr, params };
 }
 
-const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`;
+const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, metadata TEXT, expiration INTEGER, encoding TEXT NOT NULL DEFAULT 'text')`;
+
+// Idempotent column additions so KV tables created with the original
+// (key, value) schema gain metadata/expiration/encoding without data loss.
+const KV_MIGRATIONS = [
+	`ALTER TABLE kv ADD COLUMN metadata TEXT`,
+	`ALTER TABLE kv ADD COLUMN expiration INTEGER`,
+	`ALTER TABLE kv ADD COLUMN encoding TEXT NOT NULL DEFAULT 'text'`,
+];
 
 const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
+
+function isSchemaError(error: unknown): boolean {
+	const msg = error instanceof Error ? error.message : String(error);
+	return (
+		msg.includes("no such table: kv") ||
+		msg.includes("no such column") ||
+		msg.includes("has no column named")
+	);
+}
+
+function isDuplicateColumnError(error: unknown): boolean {
+	const msg = error instanceof Error ? error.message : String(error);
+	return msg.includes("duplicate column name");
+}
 
 async function ensureKVTable(stateId: string): Promise<void> {
 	await fetchStateDb(
 		"Initialize state KV table",
-		{
-			databaseId: stateId,
-			method: "exec",
-			query: KV_TABLE_INIT,
-		},
-		{
-			stateId,
-			method: "exec",
-		},
+		{ databaseId: stateId, method: "exec", query: KV_TABLE_INIT },
+		{ stateId, method: "exec" },
 	);
-}
 
-function isTableMissingError(error: unknown): boolean {
-	const msg = error instanceof Error ? error.message : String(error);
-	return msg.includes("no such table: kv");
+	for (const migration of KV_MIGRATIONS) {
+		try {
+			await fetchStateDb(
+				"Migrate state KV table",
+				{ databaseId: stateId, method: "exec", query: migration },
+				{ stateId, method: "exec" },
+			);
+		} catch (error) {
+			if (!isDuplicateColumnError(error)) {
+				throw error;
+			}
+		}
+	}
 }
 
 async function dbQuery(
@@ -274,31 +335,90 @@ async function dbQuery(
 	};
 }
 
+/**
+ * Run a KV query, lazily creating/migrating the table on schema errors and
+ * retrying once. Handles both the missing-table and missing-column cases so
+ * tables created with the original (key, value) schema are upgraded in place.
+ */
+async function queryKV(
+	stateId: string,
+	organizationId: string,
+	query: string,
+	params: unknown[],
+): Promise<{
+	results: unknown[];
+	success: boolean;
+	meta: { rows_read: number; rows_written: number };
+}> {
+	try {
+		return await dbQuery(stateId, organizationId, query, params);
+	} catch (error) {
+		if (!isSchemaError(error)) {
+			throw error;
+		}
+		await ensureKVTable(stateId);
+		return await dbQuery(stateId, organizationId, query, params);
+	}
+}
+
 export const stateRoutes = new Hono();
 
 stateRoutes.post("/get", async (c) => {
 	let req: Partial<StateGetRequest> = {};
 
 	try {
-		const parsedReq = (await c.req.json()) as StateGetRequest;
+		const parsedReq = await c.req.json();
 		req = parsedReq;
 
-		try {
-			const result = await dbQuery(
-				parsedReq.stateId,
-				parsedReq.organizationId,
-				"SELECT value FROM kv WHERE key = ?",
-				[parsedReq.key],
-			);
-			const row = result.results[0] as { value: string } | undefined;
-			return c.json({ success: true, value: row?.value ?? null });
-		} catch (error) {
-			if (!isTableMissingError(error)) throw error;
-			await ensureKVTable(parsedReq.stateId);
-			return c.json({ success: true, value: null });
-		}
+		const result = await queryKV(
+			parsedReq.stateId,
+			parsedReq.organizationId,
+			"SELECT value, metadata, expiration, encoding FROM kv WHERE key = ? AND (expiration IS NULL OR expiration > ?)",
+			[parsedReq.key, getNowInSeconds()],
+		);
+		const row = result.results[0] as StateEntryRow | undefined;
+
+		return c.json({
+			value: row?.value ?? null,
+			metadata: row?.metadata ? JSON.parse(row.metadata) : null,
+			expiration: row?.expiration ?? null,
+			encoding: row?.encoding ?? "text",
+		});
 	} catch (error) {
 		const normalizedError = logStateRouteError("get", req, error);
+		return c.json(
+			{
+				success: false,
+				error: normalizedError.message,
+			},
+			500,
+		);
+	}
+});
+
+stateRoutes.post("/get-with-metadata", async (c) => {
+	let req: Partial<StateGetRequest> = {};
+
+	try {
+		const parsedReq = await c.req.json();
+		req = parsedReq;
+
+		const result = await queryKV(
+			parsedReq.stateId,
+			parsedReq.organizationId,
+			"SELECT value, metadata, expiration, encoding FROM kv WHERE key = ? AND (expiration IS NULL OR expiration > ?)",
+			[parsedReq.key, getNowInSeconds()],
+		);
+		const row = result.results[0] as StateEntryRow | undefined;
+
+		return c.json({
+			value: row?.value ?? null,
+			metadata: row?.metadata ? JSON.parse(row.metadata) : null,
+			expiration: row?.expiration ?? null,
+			encoding: row?.encoding ?? "text",
+		});
+	} catch (error) {
+		const normalizedError = logStateRouteError("get-with-metadata", req, error);
 		return c.json(
 			{
 				success: false,
@@ -313,26 +433,23 @@ stateRoutes.post("/set", async (c) => {
 	let req: Partial<StateSetRequest> = {};
 
 	try {
-		const parsedReq = (await c.req.json()) as StateSetRequest;
+		const parsedReq = await c.req.json();
 		req = parsedReq;
 
-		try {
-			await dbQuery(
-				parsedReq.stateId,
-				parsedReq.organizationId,
-				"INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
-				[parsedReq.key, parsedReq.value],
-			);
-		} catch (error) {
-			if (!isTableMissingError(error)) throw error;
-			await ensureKVTable(parsedReq.stateId);
-			await dbQuery(
-				parsedReq.stateId,
-				parsedReq.organizationId,
-				"INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
-				[parsedReq.key, parsedReq.value],
-			);
-		}
+		await queryKV(
+			parsedReq.stateId,
+			parsedReq.organizationId,
+			"INSERT OR REPLACE INTO kv (key, value, metadata, expiration, encoding) VALUES (?, ?, ?, ?, ?)",
+			[
+				parsedReq.key,
+				parsedReq.value,
+				parsedReq.metadata === undefined || parsedReq.metadata === null
+					? null
+					: JSON.stringify(parsedReq.metadata),
+				parsedReq.expiration ?? null,
+				parsedReq.encoding ?? "text",
+			],
+		);
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -351,21 +468,15 @@ stateRoutes.post("/delete", async (c) => {
 	let req: Partial<StateDeleteRequest> = {};
 
 	try {
-		const parsedReq = (await c.req.json()) as StateDeleteRequest;
+		const parsedReq = await c.req.json();
 		req = parsedReq;
 
-		try {
-			await dbQuery(
-				parsedReq.stateId,
-				parsedReq.organizationId,
-				"DELETE FROM kv WHERE key = ?",
-				[parsedReq.key],
-			);
-		} catch (error) {
-			if (!isTableMissingError(error)) throw error;
-			await ensureKVTable(parsedReq.stateId);
-			// Table was just created, nothing to delete
-		}
+		await queryKV(
+			parsedReq.stateId,
+			parsedReq.organizationId,
+			"DELETE FROM kv WHERE key = ?",
+			[parsedReq.key],
+		);
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -384,7 +495,7 @@ stateRoutes.post("/update", async (c) => {
 	let req: Partial<StateUpdateRequest> = {};
 
 	try {
-		const parsedReq = (await c.req.json()) as StateUpdateRequest;
+		const parsedReq = await c.req.json();
 		req = parsedReq;
 
 		if (!parsedReq.update || Object.keys(parsedReq.update).length === 0) {
@@ -393,22 +504,69 @@ stateRoutes.post("/update", async (c) => {
 
 		const { sql: expr, params } = buildUpdateExpression(parsedReq.update);
 
-		try {
-			await dbQuery(
-				parsedReq.stateId,
-				parsedReq.organizationId,
-				`UPDATE kv SET value = ${expr} WHERE key = ?`,
-				[...params, parsedReq.key],
-			);
-		} catch (error) {
-			if (!isTableMissingError(error)) throw error;
-			await ensureKVTable(parsedReq.stateId);
-			// Table was just created, nothing to update
-		}
+		await queryKV(
+			parsedReq.stateId,
+			parsedReq.organizationId,
+			`UPDATE kv SET value = ${expr}, encoding = 'text' WHERE key = ? AND (expiration IS NULL OR expiration > ?)`,
+			[...params, parsedReq.key, getNowInSeconds()],
+		);
 
 		return c.json({ success: true });
 	} catch (error) {
 		const normalizedError = logStateRouteError("update", req, error);
+		return c.json(
+			{
+				success: false,
+				error: normalizedError.message,
+			},
+			500,
+		);
+	}
+});
+
+stateRoutes.post("/list", async (c) => {
+	let req: Partial<StateListRequest> = {};
+
+	try {
+		const parsedReq = await c.req.json();
+		req = parsedReq;
+
+		const prefix = parsedReq.prefix ?? "";
+		const limit = parsedReq.limit ?? 1000;
+		const cursor = parsedReq.cursor ?? null;
+		const safeLimit = Math.max(1, Math.min(limit, 1000));
+		const escapedPrefix = `${escapeLikePattern(prefix)}%`;
+
+		const result = await queryKV(
+			parsedReq.stateId,
+			parsedReq.organizationId,
+			`SELECT key, metadata, expiration FROM kv
+			 WHERE key LIKE ? ESCAPE '\\'
+			   AND (? IS NULL OR key > ?)
+			   AND (expiration IS NULL OR expiration > ?)
+			 ORDER BY key ASC
+			 LIMIT ?`,
+			[escapedPrefix, cursor, cursor, getNowInSeconds(), safeLimit + 1],
+		);
+		const rows = result.results as StateKeyRow[];
+
+		const hasMore = rows.length > safeLimit;
+		const visibleRows = hasMore ? rows.slice(0, safeLimit) : rows;
+
+		const response = {
+			success: true,
+			keys: visibleRows.map((row) => ({
+				name: row.key,
+				expiration: row.expiration ?? undefined,
+				metadata: row.metadata ? JSON.parse(row.metadata) : undefined,
+			})),
+			list_complete: !hasMore,
+		};
+
+		const nextCursor = hasMore ? visibleRows.at(-1)?.key : undefined;
+		return c.json(nextCursor ? { ...response, cursor: nextCursor } : response);
+	} catch (error) {
+		const normalizedError = logStateRouteError("list", req, error);
 		return c.json(
 			{
 				success: false,

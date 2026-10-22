@@ -1,6 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { gzipSync } from "node:zlib";
 
-import { isWorkerModuleKey } from "./load.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { encodeModulePack, MODULE_PACK_OBJECT_NAME } from "@meetploy/shared";
+
+import { isWorkerModuleKey, loadModulesFromFiles } from "./load.js";
+
+const s3Mocks = vi.hoisted(() => ({
+	getObject: vi.fn(),
+	getObjectResponse: vi.fn(),
+	listObjects: vi.fn(),
+}));
+
+vi.mock("@steebchen/s3mini", () => ({
+	S3mini: class {
+		public getObject = s3Mocks.getObject;
+		public getObjectResponse = s3Mocks.getObjectResponse;
+		public listObjects = s3Mocks.listObjects;
+	},
+}));
+
+beforeEach(() => {
+	vi.clearAllMocks();
+});
 
 describe("isWorkerModuleKey", () => {
 	it("excludes uploaded static asset bundles", () => {
@@ -58,5 +80,145 @@ describe("isWorkerModuleKey", () => {
 				mainModule: "index.js",
 			}),
 		).toBe(true);
+	});
+});
+
+describe("loadModulesFromFiles", () => {
+	it("loads a compressed module pack with one storage request", async () => {
+		const prefix = "sites/project/deployment/";
+		const packedContent = encodeModulePack({
+			entrypoint: "server/index.js",
+			handlers: "handlers.js",
+			modules: [
+				{
+					path: "server/index.js",
+					type: "js",
+					content: new TextEncoder().encode("export default {};"),
+				},
+				{
+					path: "server/chunk.cjs",
+					type: "cjs",
+					content: new TextEncoder().encode("module.exports = {};"),
+				},
+				{
+					path: "handlers.js",
+					type: "js",
+					content: new TextEncoder().encode("export const queue = {};"),
+				},
+				{
+					path: "server/module.wasm",
+					type: "data",
+					content: new Uint8Array([0, 97, 115, 109]),
+				},
+			],
+		});
+		s3Mocks.getObjectResponse.mockResolvedValue(
+			new Response(new Uint8Array(gzipSync(packedContent))),
+		);
+
+		const result = await loadModulesFromFiles(
+			prefix,
+			{
+				S3_BUCKET: "ploy",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "access-key",
+				S3_SECRET_ACCESS_KEY: "secret-key",
+			},
+			{ version: 1, modulePack: MODULE_PACK_OBJECT_NAME },
+		);
+
+		expect(s3Mocks.getObjectResponse).toHaveBeenCalledOnce();
+		expect(s3Mocks.getObjectResponse).toHaveBeenCalledWith(
+			`${prefix}${MODULE_PACK_OBJECT_NAME}`,
+		);
+		expect(s3Mocks.getObject).not.toHaveBeenCalled();
+		expect(s3Mocks.listObjects).not.toHaveBeenCalled();
+		expect(result.entrypointKey).toBe(`${prefix}server/index.js`);
+		expect(result.hasHandlers).toBe(true);
+		expect(result.modules[`${prefix}server/index.js`]).toEqual({
+			js: "export default {};",
+		});
+		expect(result.modules[`${prefix}server/chunk.cjs`]).toEqual({
+			cjs: "module.exports = {};",
+		});
+		expect(
+			Array.from(
+				new Uint8Array(result.modules[`${prefix}server/module.wasm`].data!),
+			),
+		).toEqual([0, 97, 115, 109]);
+		expect(result.modules[`${prefix}server/module.wasm?module`]).toEqual(
+			result.modules[`${prefix}server/module.wasm`],
+		);
+	});
+
+	it("falls back to individual objects when the module pack is missing", async () => {
+		const prefix = "sites/project/deployment/";
+		s3Mocks.getObjectResponse.mockResolvedValue(null);
+		s3Mocks.getObject.mockImplementation(async (key: string) => {
+			if (key === `${prefix}worker.js`) {
+				return "export default {};";
+			}
+			return null;
+		});
+		s3Mocks.listObjects.mockResolvedValue([]);
+
+		const result = await loadModulesFromFiles(
+			prefix,
+			{
+				S3_BUCKET: "ploy",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "access-key",
+				S3_SECRET_ACCESS_KEY: "secret-key",
+			},
+			{ version: 1, modulePack: MODULE_PACK_OBJECT_NAME },
+		);
+
+		expect(result.entrypointKey).toBe(`${prefix}worker.js`);
+		expect(result.modules).toEqual({
+			[`${prefix}worker.js`]: { js: "export default {};" },
+		});
+		expect(s3Mocks.listObjects).toHaveBeenCalledOnce();
+	});
+
+	it("downloads worker modules with bounded concurrency", async () => {
+		const prefix = "sites/project/deployment/";
+		const chunkKeys = Array.from(
+			{ length: 12 },
+			(_, index) => `${prefix}server/chunk-${String(index)}.js`,
+		);
+		let activeDownloads = 0;
+		let maxActiveDownloads = 0;
+
+		s3Mocks.getObject.mockImplementation(async (key: string) => {
+			if (key === `${prefix}ploy-manifest.json`) {
+				return JSON.stringify({ version: 1, mainModule: "server/index.js" });
+			}
+			if (key === `${prefix}server/index.js`) {
+				return "export default {};";
+			}
+			if (key === `${prefix}handlers.js`) {
+				return null;
+			}
+
+			activeDownloads += 1;
+			maxActiveDownloads = Math.max(maxActiveDownloads, activeDownloads);
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			activeDownloads -= 1;
+			return `export const key = ${JSON.stringify(key)};`;
+		});
+		s3Mocks.listObjects.mockResolvedValue(chunkKeys.map((Key) => ({ Key })));
+
+		const result = await loadModulesFromFiles(prefix, {
+			S3_BUCKET: "ploy",
+			S3_REGION: "us-east-1",
+			S3_ACCESS_KEY_ID: "access-key",
+			S3_SECRET_ACCESS_KEY: "secret-key",
+		});
+
+		expect(maxActiveDownloads).toBe(8);
+		expect(Object.keys(result.modules)).toEqual([
+			`${prefix}server/index.js`,
+			...chunkKeys,
+		]);
 	});
 });

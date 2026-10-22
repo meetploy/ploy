@@ -1,6 +1,15 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
+
+import {
+	EmptyState,
+	LoadingState,
+	PageHeader,
+	TruncatedId,
+} from "@/components/shared";
+import { ExecutionStatusBadge } from "@/components/status-badges";
+import { fetchWorkflowExecutions, type WorkflowExecution } from "@/lib/api";
 
 import {
 	Card,
@@ -17,14 +26,6 @@ import {
 	TableRow,
 	Time,
 } from "@meetploy/storybook";
-import {
-	EmptyState,
-	LoadingState,
-	PageHeader,
-	TruncatedId,
-} from "@/components/shared";
-import { ExecutionStatusBadge } from "@/components/status-badges";
-import { fetchWorkflowExecutions, type WorkflowExecution } from "@/lib/api";
 
 const PAGE_SIZE = 20;
 
@@ -132,7 +133,13 @@ export function WorkflowsPage() {
 	const offset = page * PAGE_SIZE;
 
 	const { data, isLoading } = useQuery({
-		queryKey: ["workflowExecutions", bindingName, statusFilter, sinceFilter, page],
+		queryKey: [
+			"workflowExecutions",
+			bindingName,
+			statusFilter,
+			sinceFilter,
+			page,
+		],
 		queryFn: () =>
 			fetchWorkflowExecutions(
 				bindingName,
@@ -158,21 +165,31 @@ export function WorkflowsPage() {
 				<div className="flex items-center gap-3 flex-wrap">
 					<select
 						value={statusFilter}
-						onChange={(e) => { setStatusFilter(e.target.value); resetPage(); }}
+						onChange={(e) => {
+							setStatusFilter(e.target.value);
+							resetPage();
+						}}
 						className="text-sm border rounded px-2 py-1 bg-background"
 					>
 						{STATUS_OPTIONS.map((o) => (
-							<option key={o.value} value={o.value}>{o.label}</option>
+							<option key={o.value} value={o.value}>
+								{o.label}
+							</option>
 						))}
 					</select>
 
 					<select
 						value={sinceFilter}
-						onChange={(e) => { setSinceFilter(e.target.value); resetPage(); }}
+						onChange={(e) => {
+							setSinceFilter(e.target.value);
+							resetPage();
+						}}
 						className="text-sm border rounded px-2 py-1 bg-background"
 					>
 						{SINCE_OPTIONS.map((o) => (
-							<option key={o.value} value={o.value}>{o.label}</option>
+							<option key={o.value} value={o.value}>
+								{o.label}
+							</option>
 						))}
 					</select>
 

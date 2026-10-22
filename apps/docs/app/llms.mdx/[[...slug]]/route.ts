@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 
-import { getLLMText, source } from "@/lib/source";
+import { getLLMText } from "@/lib/get-llm-text";
+import { source } from "@/lib/source";
 
 export const revalidate = false;
 
@@ -18,6 +19,9 @@ export async function GET(
 	return new Response(await getLLMText(page), {
 		headers: {
 			"Content-Type": "text/markdown",
+			// Keep the raw-markdown mirrors fetchable for AI crawlers but out
+			// of search indexes (they duplicate the HTML docs pages).
+			"X-Robots-Tag": "noindex",
 		},
 	});
 }

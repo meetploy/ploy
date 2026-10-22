@@ -5,7 +5,10 @@
  * clients that proxy to the local Ploy API for development with `next dev`.
  */
 
+import { createDevCache } from "./dev-cache.js";
+import { ensurePloyHandlerRoute } from "./handler-route.js";
 import { registerHandlers } from "./handler.js";
+import { importPloyHandlers } from "./handlers-source.js";
 
 import type { PloyContext, PloyDevConfig, PloyEnv } from "./types.js";
 import type {
@@ -36,19 +39,6 @@ let queueProcessorInterval: ReturnType<typeof setInterval> | null = null;
 // Store workflow handler URL for use by createDevWorkflow
 let workflowHandlerUrlGlobal: string | undefined;
 
-// Paths to search for ploy.ts handlers (same as builder)
-const PLOY_HANDLERS_PATHS = [
-	"ploy.ts",
-	"ploy.js",
-	"src/ploy.ts",
-	"src/ploy.js",
-	"app/ploy.ts",
-	"app/ploy.js",
-];
-
-/**
- * Find and import the user's ploy.ts handlers file.
- */
 interface WorkflowEntryDev {
 	handler: (context: {
 		input: unknown;
@@ -61,47 +51,54 @@ interface WorkflowEntryDev {
 	) => Promise<void>;
 }
 
-async function findAndImportHandlers(): Promise<{
+interface DevHandlers {
 	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
 	workflows?: Record<string, WorkflowEntryDev>;
-} | null> {
+	scheduled?: (
+		event: unknown,
+		env: unknown,
+		ctx: unknown,
+	) => void | Promise<void>;
+}
+
+/**
+ * Create the app's Ploy handler route when it is missing, so queue, workflow,
+ * and cron deliveries have somewhere to land.
+ */
+async function createHandlerRoute(): Promise<void> {
 	try {
-		const fs = await import("node:fs/promises");
-		const path = await import("node:path");
-
-		const cwd = process.cwd();
-
-		for (const handlerPath of PLOY_HANDLERS_PATHS) {
-			const fullPath = path.resolve(cwd, handlerPath);
-			try {
-				await fs.access(fullPath);
-				// File exists, try to import it
-				// Use file:// URL for cross-platform compatibility
-				const fileUrl = `file://${fullPath}`;
-				const module = (await import(fileUrl)) as Record<string, unknown>;
-				const handlers = (module.default ?? module) as {
-					message?: (
-						event: unknown,
-						env: unknown,
-						ctx: unknown,
-					) => Promise<void>;
-					workflows?: Record<string, WorkflowEntryDev>;
-				};
-
-				if (handlers.message ?? handlers.workflows) {
-					// eslint-disable-next-line no-console
-					console.log(`[Ploy] Loaded handlers from ${handlerPath}`);
-					return handlers;
-				}
-			} catch {
-				// File doesn't exist or import failed, continue searching
-			}
+		const result = await ensurePloyHandlerRoute();
+		if (result.status === "created") {
+			// eslint-disable-next-line no-console
+			console.log(
+				`[Ploy] Created ${result.path ?? "the Ploy handler route"} for local queue, workflow, and cron delivery`,
+			);
+		} else if (result.status === "skipped") {
+			// eslint-disable-next-line no-console
+			console.warn(
+				"[Ploy] No app directory found. Queue, workflow, and cron deliveries need a route that re-exports GET and POST from @meetploy/nextjs/handler at /ploy-handler.",
+			);
 		}
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.warn(
+			`[Ploy] Could not create the Ploy handler route (${error instanceof Error ? error.message : String(error)}). Add app/ploy-handler/[[...path]]/route.ts re-exporting GET and POST from @meetploy/nextjs/handler.`,
+		);
+	}
+}
 
-		return null;
-	} catch {
+/**
+ * Find and import the user's Ploy handlers file.
+ */
+async function findAndImportHandlers(): Promise<DevHandlers | null> {
+	const loaded = await importPloyHandlers<DevHandlers>();
+	if (!loaded) {
 		return null;
 	}
+
+	// eslint-disable-next-line no-console
+	console.log(`[Ploy] Loaded handlers from ${loaded.path}`);
+	return loaded.handlers;
 }
 
 /**
@@ -966,11 +963,70 @@ function parseYamlSection(
 }
 
 /**
+ * Strip a surrounding pair of quotes from a scalar value.
+ */
+function unquote(value: string): string {
+	if (
+		value.length >= 2 &&
+		((value.startsWith('"') && value.endsWith('"')) ||
+			(value.startsWith("'") && value.endsWith("'")))
+	) {
+		return value.slice(1, -1);
+	}
+	return value;
+}
+
+/**
+ * Parse a dotenv file's contents into key/value pairs.
+ */
+function parseDotEnv(content: string): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const line of content.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed || trimmed.startsWith("#")) {
+			continue;
+		}
+		const eqIndex = trimmed.indexOf("=");
+		if (eqIndex === -1) {
+			continue;
+		}
+		result[trimmed.slice(0, eqIndex).trim()] = unquote(
+			trimmed.slice(eqIndex + 1).trim(),
+		);
+	}
+	return result;
+}
+
+/**
+ * Loads the project's `.env` file.
+ *
+ * Every entry is exposed, with no declaration anywhere — the local counterpart
+ * of production, where every variable set in the project settings is injected.
+ */
+async function loadEnvVars(): Promise<Record<string, string>> {
+	const fs = await import("node:fs/promises");
+	const path = await import("node:path");
+
+	try {
+		const content = await fs.readFile(
+			path.resolve(process.cwd(), ".env"),
+			"utf-8",
+		);
+		return parseDotEnv(content);
+	} catch {
+		// No .env file is the normal case.
+		return {};
+	}
+}
+
+/**
  * Parse ploy.yaml to extract binding configuration.
  */
 async function parseBindingsFromConfig(
 	configPath: string,
-): Promise<PloyDevConfig["bindings"] & { auth?: boolean }> {
+): Promise<
+	PloyDevConfig["bindings"] & { auth?: boolean; cron?: Record<string, string> }
+> {
 	try {
 		// Dynamic imports to avoid bundling in production
 		const fs = await import("node:fs/promises");
@@ -985,14 +1041,24 @@ async function parseBindingsFromConfig(
 		// Parse all binding sections
 		const dbBindings = parseYamlSection(content, "db");
 		const stateBindings = parseYamlSection(content, "state");
+		const cacheBindings = parseYamlSection(content, "cache");
 		const queueBindings = parseYamlSection(content, "queue");
 		const workflowBindings = parseYamlSection(content, "workflow");
+		// Cron expressions are quoted scalars ("*/10 * * * * *"), not names.
+		const cronBindings = Object.fromEntries(
+			Object.entries(parseYamlSection(content, "cron")).map(([name, expr]) => [
+				name,
+				unquote(expr),
+			]),
+		);
 
 		return {
 			db: dbBindings,
 			state: stateBindings,
+			cache: cacheBindings,
 			queue: queueBindings,
 			workflow: workflowBindings,
+			cron: cronBindings,
 			auth: hasAuth,
 		};
 	} catch (error) {
@@ -1002,11 +1068,18 @@ async function parseBindingsFromConfig(
 			"code" in error &&
 			(error as NodeJS.ErrnoException).code === "ENOENT"
 		) {
-			return { db: {}, state: {}, queue: {}, workflow: {} };
+			return {
+				db: {},
+				state: {},
+				cache: {},
+				queue: {},
+				workflow: {},
+				cron: {},
+			};
 		}
 		// eslint-disable-next-line no-console
 		console.warn("[Ploy] Failed to parse ploy.yaml:", error);
-		return { db: {}, state: {}, queue: {}, workflow: {} };
+		return { db: {}, state: {}, cache: {}, queue: {}, workflow: {}, cron: {} };
 	}
 }
 
@@ -1064,20 +1137,32 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	let bindings: {
 		db?: Record<string, string>;
 		state?: Record<string, string>;
+		cache?: Record<string, string>;
 		queue?: Record<string, string>;
 		workflow?: Record<string, string>;
+		cron?: Record<string, string>;
 		auth?: boolean;
 	} = config?.bindings ?? {};
 	const parsedConfig = await parseBindingsFromConfig(configPath);
 	if (!config?.bindings) {
 		bindings = parsedConfig;
 	} else {
-		// Merge with parsed auth config
+		// Merge with parsed auth and cron config. Neither is a binding the
+		// caller can pass in: cron triggers are dispatched to the handlers
+		// module, not exposed on env.
 		bindings.auth = parsedConfig.auth;
+		bindings.cron = parsedConfig.cron;
 	}
 
 	// Build env object with mock bindings
 	const env: PloyEnv = {};
+
+	// Next has already loaded `.env` onto process.env by the time next.config
+	// runs, so nothing is written there. What is missing is env.vars, which the
+	// deployment always provides — mirror it so a worker reading env.vars.FOO
+	// behaves the same locally as in production.
+	const envVars = await loadEnvVars();
+	env.vars = envVars;
 
 	if (bindings.db) {
 		for (const [bindingName, databaseId] of Object.entries(bindings.db)) {
@@ -1088,6 +1173,12 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	if (bindings.state) {
 		for (const [bindingName, stateName] of Object.entries(bindings.state)) {
 			env[bindingName] = createDevState(stateName, apiUrl);
+		}
+	}
+
+	if (bindings.cache) {
+		for (const [bindingName, cacheName] of Object.entries(bindings.cache)) {
+			env[bindingName] = createDevCache(cacheName, apiUrl);
 		}
 	}
 
@@ -1128,9 +1219,14 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	});
 
 	const features: string[] = [];
-	const bindingNames = Object.keys(env).filter((k) => k !== "PLOY_AUTH");
+	const bindingNames = Object.keys(env).filter(
+		(k) => k !== "PLOY_AUTH" && k !== "vars",
+	);
 	if (bindingNames.length > 0) {
 		features.push(`bindings: ${bindingNames.join(", ")}`);
+	}
+	if (Object.keys(envVars).length > 0) {
+		features.push(`env: ${Object.keys(envVars).join(", ")}`);
 	}
 	if (bindings.auth) {
 		features.push("auth");
@@ -1147,13 +1243,24 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	const handlerUrl =
 		config?.queueHandlerUrl ?? `http://localhost:${port}/ploy-handler`;
 
-	// Auto-import ploy.ts and register handlers
+	// Auto-import the handlers module and register its handlers
 	const hasQueueBindings =
 		bindings.queue && Object.keys(bindings.queue).length > 0;
 	const hasWorkflowBindings =
 		bindings.workflow && Object.keys(bindings.workflow).length > 0;
+	// Cron triggers are dispatched by `ploy dev` to the /ploy-handler route,
+	// which needs the handlers module registered here.
+	const hasCronTriggers =
+		bindings.cron && Object.keys(bindings.cron).length > 0;
 
-	if (hasQueueBindings || hasWorkflowBindings) {
+	if (hasQueueBindings || hasWorkflowBindings || hasCronTriggers) {
+		// Deliveries are dispatched over HTTP, so the app needs the handler
+		// route. Write it rather than making every project add the same
+		// one-line file by hand.
+		if (config?.createHandlerRoute !== false) {
+			await createHandlerRoute();
+		}
+
 		const handlers = await findAndImportHandlers();
 		if (handlers) {
 			// Register handlers for use by the /_ploy/handler route

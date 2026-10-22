@@ -8,12 +8,20 @@ import {
 import { notFound } from "next/navigation";
 import posthog from "posthog-js";
 
-import { ViewOptions } from "@/components/ai/page-actions";
+import { LLMCopyButton, ViewOptions } from "@/components/ai/page-actions";
 import { Feedback } from "@/components/feedback";
+import { JsonLd } from "@/components/json-ld";
+import { docsBaseUrl } from "@/lib/base-url";
 import { source } from "@/lib/source";
 import { getMDXComponents } from "@/mdx-components";
 
 import type { Metadata } from "next";
+
+const SITE_URL = "https://meetploy.com";
+
+function canonicalFor(pageUrl: string): string {
+	return `${docsBaseUrl}${pageUrl === "/" ? "" : pageUrl}`;
+}
 
 export async function generateMetadata({
 	params,
@@ -28,19 +36,37 @@ export async function generateMetadata({
 		notFound();
 	}
 
+	const canonicalUrl = canonicalFor(page.url);
 	const image = ["/docs-og", ...slug, "image.png"].join("/");
 
+	// The root page's frontmatter title composes to a very short <title> via the
+	// layout template, so it gets an absolute, keyword-carrying title instead.
+	// The visible page H1 (frontmatter title) is unchanged.
+	const isRoot = page.url === "/";
+	const metaTitle = isRoot
+		? "Ploy Documentation — Open-Source Serverless Deployment Platform"
+		: page.data.title;
+	const description = page.data.description;
+
 	return {
-		metadataBase: new URL(process.env.DOCS_URL ?? "https://docs.meetploy.com"),
-		// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
-		title: page.data.title,
-		// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
-		description: page.data.description,
+		metadataBase: new URL(docsBaseUrl),
+		title: isRoot ? { absolute: metaTitle } : metaTitle,
+		description,
+		alternates: {
+			canonical: canonicalUrl,
+		},
 		openGraph: {
+			title: metaTitle,
+			description,
+			url: canonicalUrl,
 			images: image,
+			type: "article",
+			siteName: "Ploy Docs",
 		},
 		twitter: {
 			card: "summary_large_image",
+			title: metaTitle,
+			description,
 			images: image,
 		},
 	};
@@ -56,36 +82,62 @@ export default async function Page(props: {
 		notFound();
 	}
 
-	// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 	const MDXContent = page.data.body;
+
+	const mdUrl = page.url === "/" ? "/llms.mdx/index" : `/llms.mdx${page.url}`;
+
+	// Left undefined when git history isn't available: fumadocs then omits the
+	// line entirely, which is better than stamping the epoch (or the build date)
+	// on a page that was not edited — "Last updated" must only ever reflect a
+	// real content edit.
+	const lastModified = page.data.lastModified;
+	const lastUpdate = lastModified ? new Date(lastModified) : undefined;
+
+	const techArticleSchema = {
+		"@context": "https://schema.org",
+		"@type": "TechArticle",
+		headline: page.data.title,
+		description: page.data.description,
+		url: canonicalFor(page.url),
+		...(lastUpdate ? { dateModified: lastUpdate.toISOString() } : {}),
+		author: {
+			"@type": "Organization",
+			name: "Ploy",
+			url: SITE_URL,
+		},
+		publisher: {
+			"@type": "Organization",
+			name: "Ploy",
+			url: SITE_URL,
+		},
+	};
 
 	return (
 		<DocsPage
-			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 			toc={page.data.toc}
-			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 			full={page.data.full}
 			tableOfContent={{
 				style: "clerk",
 			}}
-			// eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-			lastUpdate={new Date(page.data.lastModified ?? 0)}
+			lastUpdate={lastUpdate}
 		>
-			<div className="flex flex-row gap-2 items-center border-b pt-2 pb-6">
+			<JsonLd data={techArticleSchema} />
+			<nav
+				aria-label="Page actions"
+				className="flex flex-row gap-2 items-center border-b pt-2 pb-6"
+			>
+				<LLMCopyButton markdownUrl={mdUrl} />
 				<ViewOptions
-					markdownUrl={`https://raw.githubusercontent.com/theopenco/ploy/refs/heads/main/apps/docs/content/${String(page.path)}`}
-					githubUrl={`https://github.com/theopenco/llmgateway/blob/main/apps/docs/content/${String(page.path)}`}
+					markdownUrl={mdUrl}
+					githubUrl={`https://github.com/meetploy/ploy/blob/main/apps/docs/content/${page.path}`}
 				/>
-			</div>
-			{/* eslint-disable-next-line @typescript-eslint/no-unsafe-member-access */}
+			</nav>
 			<DocsTitle>{page.data.title}</DocsTitle>
-			{/* eslint-disable-next-line @typescript-eslint/no-unsafe-member-access */}
 			<DocsDescription>{page.data.description}</DocsDescription>
 			<DocsBody>
 				<MDXContent
 					components={getMDXComponents({
 						// this allows you to link to other pages with relative file paths
-						// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
 						a: createRelativeLink(source, page),
 					})}
 				/>
@@ -98,7 +150,7 @@ export default async function Page(props: {
 
 						posthog.capture("on_rate_docs", feedback);
 						return {
-							githubUrl: `https://github.com/theopenco/llmgateway/blob/main/apps/docs/content${url}.mdx`,
+							githubUrl: `https://github.com/meetploy/ploy/blob/main/apps/docs/content${url}.mdx`,
 						};
 					}
 				}

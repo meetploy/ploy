@@ -2,7 +2,24 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import {
+	readRequestLogPage,
+	attributionSchema,
+	diagnosticTimelineSchema,
+	requestCallerSchema,
+	requestTriggerSchema,
+} from "@/lib/request-diagnostics.js";
 import { getTimeThreshold } from "@/lib/time.js";
+import { assertOrganizationAccess } from "@/services/project-provision.js";
+import {
+	buildDeploymentUrls,
+	deploymentUrlsSchema,
+	getVerifiedDomains,
+} from "@/utils/deployment-urls.js";
+import {
+	repositoryRefSchema,
+	serializeRepositoryRef,
+} from "@/utils/repository-dto.js";
 
 import {
 	and,
@@ -12,6 +29,7 @@ import {
 	desc,
 	eq,
 	gte,
+	inArray,
 	sql,
 	tables,
 } from "@meetploy/db";
@@ -25,6 +43,28 @@ import type { ServerTypes } from "@/vars.js";
 
 export const deployments = new OpenAPIHono<ServerTypes>();
 
+async function getAuthorizedDeployment(deploymentId: string, userId: string) {
+	const deployment = await db.query.deployment.findFirst({
+		where: { id: { eq: deploymentId } },
+		with: {
+			project: {
+				with: {
+					repository: true,
+				},
+			},
+		},
+	});
+
+	const project = deployment?.project;
+	if (!deployment || !project) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
+	await assertOrganizationAccess(userId, project.organizationId);
+
+	return { ...deployment, project };
+}
+
 // Zod schemas
 const deploymentStatusSchema = z.enum([
 	"pending",
@@ -34,13 +74,10 @@ const deploymentStatusSchema = z.enum([
 	"success",
 	"failure",
 	"timeout",
+	"canceled",
 ]);
 
-const deploymentRepositorySchema = z.object({
-	id: z.string(),
-	name: z.string(),
-	fullName: z.string(),
-});
+const deploymentRepositorySchema = repositoryRefSchema;
 
 const deploymentProjectSchema = z.object({
 	id: z.string(),
@@ -62,7 +99,6 @@ const deploymentSchema = z.object({
 	uploadedFiles: z.number(),
 	baseUrl: z.string().nullable(),
 	url: z.string(),
-	buildLogs: z.string().nullable(),
 	createdAt: z.string(),
 	updatedAt: z.string(),
 	startedAt: z.string().nullable(),
@@ -77,6 +113,7 @@ const deploymentSchema = z.object({
 			customDomain: z.string().nullable(),
 		})
 		.optional(),
+	urls: deploymentUrlsSchema.optional(),
 });
 
 // Route definitions
@@ -142,6 +179,7 @@ const listDeploymentsByOrgRoute = createRoute({
 			commitSha: z.string().optional(),
 			branch: z.string().optional(),
 			projectId: z.string().optional(),
+			latestPerProject: z.enum(["true", "false"]).optional(),
 			limit: z.string().optional(),
 		}),
 	},
@@ -213,6 +251,29 @@ const rollbackDeploymentRoute = createRoute({
 				},
 			},
 			description: "Deployment rollback successful",
+		},
+	},
+});
+
+const cancelDeploymentRoute = createRoute({
+	method: "post",
+	path: "/{deploymentId}/cancel",
+	request: {
+		params: z.object({
+			deploymentId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						success: z.boolean(),
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Deployment cancellation initiated",
 		},
 	},
 });
@@ -296,18 +357,25 @@ const getLiveLogsRoute = createRoute({
 });
 
 const requestLogSchema = z.object({
+	requestId: z.string().nullable(),
+	attribution: attributionSchema.nullable(),
+	diagnosticTimeline: diagnosticTimelineSchema,
 	id: z.string(),
 	createdAt: z.string(),
-	method: z.string(),
-	path: z.string(),
-	url: z.string(),
+	method: z.string().nullable(),
+	path: z.string().nullable(),
+	url: z.string().nullable(),
 	statusCode: z.number().nullable(),
 	clientIp: z.string().nullable(),
 	wallTime: z.number().nullable(),
 	cpuTime: z.number().nullable(),
+	requestSize: z.number().nullable(),
+	responseSize: z.number().nullable(),
 	outcome: z.string().nullable(),
 	timestamp: z.string(),
 	traceId: z.string().nullable().optional(),
+	caller: requestCallerSchema.nullable(),
+	trigger: requestTriggerSchema.nullable(),
 });
 
 const getRequestLogsRoute = createRoute({
@@ -345,30 +413,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 	const user = c.get("user");
 	const { deploymentId } = c.req.valid("param");
 
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-					organization: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
 
 	// Calculate preview URLs
 	const shortCommitSha = deployment.commitSha.substring(0, 7);
@@ -384,6 +429,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 			branch: deployment.branch,
 			status: DeploymentStatus.SUCCESS,
 		},
+		columns: { id: true },
 		orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
 	});
 
@@ -404,20 +450,12 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 		productionUrl = baseDeploymentUrl;
 	}
 
-	// Custom domain URL: Only if there's a verified custom domain pointing to this branch and this is the latest deployment on that branch
-	let customDomainUrl: string | null = null;
-	if (latestOnBranch && latestOnBranch.id === deployment.id) {
-		const verifiedCustomDomain = await db.query.customDomain.findFirst({
-			where: {
-				projectId: deployment.projectId,
-				branch: deployment.branch,
-				verified: true,
-			},
-		});
-		if (verifiedCustomDomain) {
-			customDomainUrl = verifiedCustomDomain.domain;
-		}
-	}
+	// Custom domains: Only verified domains pointing to this branch, and only if this is the latest deployment on that branch
+	const customDomains =
+		latestOnBranch && latestOnBranch.id === deployment.id
+			? await getVerifiedDomains(deployment.projectId, deployment.branch)
+			: [];
+	const customDomainUrl = customDomains[0] ?? null;
 
 	return c.json({
 		deployment: {
@@ -434,7 +472,6 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 			uploadedFiles: deployment.uploadedFiles,
 			baseUrl: deployment.baseUrl,
 			url: deployment.url,
-			buildLogs: deployment.buildLogs,
 			createdAt: deployment.createdAt.toISOString(),
 			updatedAt: deployment.updatedAt.toISOString(),
 			startedAt: deployment.startedAt?.toISOString() ?? null,
@@ -445,11 +482,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 				deploymentUrl: deployment.project.deploymentUrl,
 			},
 			repository: deployment.project.repository
-				? {
-						id: deployment.project.repository.id,
-						name: deployment.project.repository.name,
-						fullName: deployment.project.repository.fullName,
-					}
+				? serializeRepositoryRef(deployment.project.repository)
 				: null,
 			previewUrls: {
 				production: productionUrl,
@@ -457,6 +490,10 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 				branch: branchPreviewUrl,
 				customDomain: customDomainUrl,
 			},
+			urls: buildDeploymentUrls(deployment, baseDeploymentUrl, {
+				production: productionUrl !== null,
+				domains: customDomains,
+			}),
 		},
 	});
 });
@@ -474,15 +511,15 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 	const offset = parseInt(offsetStr ?? "0", 10);
 
-	// Get user's repositories to filter projects
-	const userRepos = await db
-		.select({ id: tables.repository.id })
-		.from(tables.repository)
-		.where(eq(tables.repository.userId, user!.id));
+	const userOrganizations = await db.query.userOrganization.findMany({
+		where: { userId: { eq: user!.id } },
+		columns: { organizationId: true },
+	});
+	const organizationIds = userOrganizations.map(
+		(userOrganization) => userOrganization.organizationId,
+	);
 
-	const repoIds = userRepos.map((r) => r.id);
-
-	if (repoIds.length === 0) {
+	if (organizationIds.length === 0) {
 		return c.json({
 			deployments: [],
 			total: 0,
@@ -492,7 +529,7 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 	}
 
 	// Build where conditions
-	const conditions = [eq(tables.repository.userId, user!.id)];
+	const conditions = [inArray(tables.project.organizationId, organizationIds)];
 
 	if (projectId) {
 		conditions.push(eq(tables.deployment.projectId, projectId));
@@ -545,7 +582,6 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 			uploadedFiles: d.deployment.uploadedFiles,
 			baseUrl: d.deployment.baseUrl,
 			url: d.deployment.url,
-			buildLogs: d.deployment.buildLogs,
 			createdAt: d.deployment.createdAt.toISOString(),
 			updatedAt: d.deployment.updatedAt.toISOString(),
 			startedAt: d.deployment.startedAt?.toISOString() ?? null,
@@ -555,13 +591,7 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 				name: d.project.name,
 				deploymentUrl: d.project.deploymentUrl,
 			},
-			repository: d.repository
-				? {
-						id: d.repository.id,
-						name: d.repository.name,
-						fullName: d.repository.fullName,
-					}
-				: null,
+			repository: d.repository ? serializeRepositoryRef(d.repository) : null,
 		})),
 		total: deploymentsResult.length,
 		limit,
@@ -576,6 +606,7 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 		commitSha,
 		branch,
 		projectId,
+		latestPerProject,
 		limit: limitStr,
 	} = c.req.valid("query");
 
@@ -610,28 +641,65 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 
 	const whereConditions = and(...conditions);
 
-	const deploymentsResult = await db
-		.select({
-			deployment: tables.deployment,
-			project: tables.project,
-			repository: tables.repository,
-		})
-		.from(tables.deployment)
-		.innerJoin(
-			tables.project,
-			eq(tables.deployment.projectId, tables.project.id),
-		)
-		.leftJoin(
-			tables.repository,
-			eq(tables.project.repositoryId, tables.repository.id),
-		)
-		.where(whereConditions)
-		.orderBy(desc(tables.deployment.createdAt))
-		.limit(limit);
+	const selection = {
+		deployment: tables.deployment,
+		project: tables.project,
+		repository: tables.repository,
+	};
+
+	// With latestPerProject, DISTINCT ON keeps only the most recent deployment
+	// per project in the database, so re-runs don't crowd out other projects.
+	const deploymentsResult =
+		latestPerProject === "true"
+			? await db
+					.selectDistinctOn([tables.deployment.projectId], selection)
+					.from(tables.deployment)
+					.innerJoin(
+						tables.project,
+						eq(tables.deployment.projectId, tables.project.id),
+					)
+					.leftJoin(
+						tables.repository,
+						eq(tables.project.repositoryId, tables.repository.id),
+					)
+					.where(whereConditions)
+					.orderBy(
+						tables.deployment.projectId,
+						desc(tables.deployment.createdAt),
+						desc(tables.deployment.id),
+					)
+					.limit(limit)
+			: await db
+					.select(selection)
+					.from(tables.deployment)
+					.innerJoin(
+						tables.project,
+						eq(tables.deployment.projectId, tables.project.id),
+					)
+					.leftJoin(
+						tables.repository,
+						eq(tables.project.repositoryId, tables.repository.id),
+					)
+					.where(whereConditions)
+					.orderBy(desc(tables.deployment.createdAt))
+					.limit(limit);
+
+	if (latestPerProject === "true") {
+		// DISTINCT ON forces ordering by projectId first; present newest-first
+		deploymentsResult.sort(
+			(a, b) =>
+				b.deployment.createdAt.getTime() - a.deployment.createdAt.getTime(),
+		);
+	}
 
 	// Get total count
 	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
+		.select({
+			count:
+				latestPerProject === "true"
+					? sql<number>`count(distinct ${tables.deployment.projectId})`
+					: sql<number>`count(*)`,
+		})
 		.from(tables.deployment)
 		.innerJoin(
 			tables.project,
@@ -654,7 +722,6 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 			uploadedFiles: d.deployment.uploadedFiles,
 			baseUrl: d.deployment.baseUrl,
 			url: d.deployment.url,
-			buildLogs: d.deployment.buildLogs,
 			createdAt: d.deployment.createdAt.toISOString(),
 			updatedAt: d.deployment.updatedAt.toISOString(),
 			startedAt: d.deployment.startedAt?.toISOString() ?? null,
@@ -664,13 +731,7 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 				name: d.project.name,
 				deploymentUrl: d.project.deploymentUrl,
 			},
-			repository: d.repository
-				? {
-						id: d.repository.id,
-						name: d.repository.name,
-						fullName: d.repository.fullName,
-					}
-				: null,
+			repository: d.repository ? serializeRepositoryRef(d.repository) : null,
 		})),
 		total: Number(countResult?.count ?? 0),
 	});
@@ -682,30 +743,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 	const body = c.req.valid("json");
 	const clearCache = body?.clearCache ?? false;
 
-	// Get the original deployment
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
 
 	// Generate deployment-specific URL with short commit SHA
 	const shortCommitSha = deployment.commitSha.substring(0, 7);
@@ -742,35 +780,30 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 	const user = c.get("user");
 	const { deploymentId } = c.req.valid("param");
 
-	// Get the deployment to rollback to
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
 
 	// Verify deployment is successful
 	if (deployment.status !== DeploymentStatus.SUCCESS) {
 		throw new HTTPException(400, {
 			message: "Can only rollback to successful deployments",
+		});
+	}
+
+	// Only default-branch deployments may serve as the project's production
+	// deployment. Allowing a feature-branch deployment to be promoted via
+	// rollback would surface it on the project's production URL and any
+	// configured custom domain — which violates the invariant enforced by the
+	// deployment resolver.
+	if (!deployment.project.repository) {
+		throw new HTTPException(400, {
+			message: "Cannot rollback projects without a connected repository",
+		});
+	}
+
+	if (deployment.branch !== deployment.project.repository.defaultBranch) {
+		throw new HTTPException(400, {
+			message:
+				"Can only rollback to deployments on the repository's default branch",
 		});
 	}
 
@@ -788,6 +821,56 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 	});
 });
 
+deployments.openapi(cancelDeploymentRoute, async (c) => {
+	const user = c.get("user");
+	const { deploymentId } = c.req.valid("param");
+
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
+
+	// Only in-progress deployments can be canceled
+	const inProgressStatuses = [
+		DeploymentStatus.PENDING,
+		DeploymentStatus.SYNCING,
+		DeploymentStatus.BUILDING,
+		DeploymentStatus.UPLOADING,
+	];
+
+	if (!inProgressStatuses.includes(deployment.status)) {
+		throw new HTTPException(400, {
+			message: "Only in-progress deployments can be canceled",
+		});
+	}
+
+	// Mark the deployment as canceled immediately. The guard on the current
+	// status prevents a race where the builder finishes (success/failure) just
+	// before this update lands. The builder polls for the canceled status and
+	// stops the in-progress build (killing any running build process).
+	const canceled = await db
+		.update(tables.deployment)
+		.set({
+			status: DeploymentStatus.CANCELED,
+			completedAt: new Date(),
+		})
+		.where(
+			and(
+				eq(tables.deployment.id, deploymentId),
+				inArray(tables.deployment.status, inProgressStatuses),
+			),
+		)
+		.returning();
+
+	if (canceled.length === 0) {
+		throw new HTTPException(400, {
+			message: "Deployment is no longer in progress",
+		});
+	}
+
+	return c.json({
+		success: true,
+		message: "Deployment canceled",
+	});
+});
+
 deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	const user = c.get("user");
 	const { deploymentId } = c.req.valid("param");
@@ -796,30 +879,7 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	const limit = Math.min(parseInt(limitStr ?? "1000", 10), 5000);
 	const offset = parseInt(offsetStr ?? "0", 10);
 
-	// Get deployment and verify access
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	await getAuthorizedDeployment(deploymentId, user!.id);
 
 	// Fetch logs
 	const logs = await db.query.buildLog.findMany({
@@ -856,30 +916,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 
 	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 
-	// Get deployment and verify access
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	await getAuthorizedDeployment(deploymentId, user!.id);
 
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
@@ -926,56 +963,25 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 
 	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 
-	// Get deployment and verify access
-	const [deployment] = await db.query.deployment.findMany({
-		where: { id: { eq: deploymentId } },
-		with: {
-			project: {
-				with: {
-					repository: true,
-				},
-			},
-		},
-		limit: 1,
-	});
-
-	if (!deployment || !deployment.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
-		throw new HTTPException(403, { message: "Unauthorized" });
-	}
+	const deployment = await getAuthorizedDeployment(deploymentId, user!.id);
 
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
-	// Build where conditions
-	const conditions = [eq(tables.requestLog.deploymentId, deploymentId)];
-	if (timeThreshold) {
-		conditions.push(gte(tables.requestLog.timestamp, timeThreshold));
-	}
-
-	// Fetch logs
-	const logs = await db
-		.select()
-		.from(tables.requestLog)
-		.where(and(...conditions))
-		.orderBy(asc(tables.requestLog.timestamp))
-		.limit(limit);
-
-	// Get total count
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
-		.from(tables.requestLog)
-		.where(and(...conditions));
+	const page = await readRequestLogPage({
+		projectId: deployment.projectId,
+		deploymentIds: [deploymentId],
+		deploymentId,
+		since: timeThreshold,
+		limit,
+		ascending: true,
+	});
 
 	return c.json({
-		logs: logs.map((log) => ({
+		logs: page.logs.map((log) => ({
 			id: log.id,
+			requestId: log.requestId,
+			attribution: log.attribution,
+			diagnosticTimeline: log.diagnosticTimeline,
 			createdAt: log.createdAt.toISOString(),
 			method: log.method,
 			path: log.path,
@@ -984,11 +990,15 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 			clientIp: log.clientIp,
 			wallTime: log.wallTime,
 			cpuTime: log.cpuTime,
+			requestSize: log.requestSize,
+			responseSize: log.responseSize,
 			outcome: log.outcome,
 			timestamp: log.timestamp.toISOString(),
 			traceId: log.traceId,
+			caller: log.caller,
+			trigger: log.trigger,
 		})),
-		total: Number(countResult?.count ?? 0),
+		total: page.total,
 		limit,
 	});
 });

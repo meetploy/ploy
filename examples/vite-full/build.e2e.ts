@@ -4,6 +4,7 @@ import { join } from "path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
+import { runProjectDbMigrations } from "../../apps/builder/src/services/db-migrations.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
 import {
 	createE2EContext,
@@ -16,6 +17,18 @@ describe("vite-full build", () => {
 		testSuiteName: "vite-full",
 		projectDirname: import.meta.dirname,
 	});
+
+	function getDatabaseId(): string {
+		const dbBinding = ctx.testConfig.dbBindings?.find(
+			(binding) => binding.bindingName === "DB",
+		);
+
+		if (!dbBinding) {
+			throw new Error("Expected a DB binding in the vite-full example");
+		}
+
+		return `${ctx.testConfig.organizationId}-${dbBinding.databaseName}`;
+	}
 
 	beforeAll(async () => {
 		await setupE2EServices(ctx);
@@ -92,6 +105,20 @@ describe("vite-full build", () => {
 		});
 		expect(result.error).toBeUndefined();
 		expect(result.success).toBe(true);
+
+		// Apply DB migrations as the deploy pipeline does, so the worker's table
+		// exists before serving requests.
+		await runProjectDbMigrations({
+			deploymentId: ctx.testConfig.deploymentId,
+			migrationsDir: join(ctx.projectDir, "migrations"),
+			organizationId: ctx.testConfig.organizationId,
+			databaseBindings: [
+				{
+					bindingName: "DB",
+					databaseId: getDatabaseId(),
+				},
+			],
+		});
 
 		const uploadResult = await uploadToS3(
 			ctx.distDir,

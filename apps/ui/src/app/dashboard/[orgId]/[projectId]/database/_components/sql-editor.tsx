@@ -4,10 +4,13 @@ import { Loader2, Play, Sparkles } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
+import { isPaidPlan } from "@meetploy/shared";
 import {
 	Button,
+	Checkbox,
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -55,8 +58,9 @@ interface QueryResult {
 
 export function SqlEditor(props: SqlEditorProps) {
 	const [query, setQuery] = useState("");
-	const [result, setResult] = useState<QueryResult | null>(null);
+	const [results, setResults] = useState<QueryResult[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [multiStatements, setMultiStatements] = useState(false);
 	const editorRef = useRef<
 		HTMLDivElement & { insertText?: (text: string) => void }
 	>(null);
@@ -66,6 +70,7 @@ export function SqlEditor(props: SqlEditorProps) {
 	const [aiPrompt, setAiPrompt] = useState("");
 
 	const api = useApi();
+	const { capture } = useAnalytics();
 
 	// Fetch schema for autocomplete
 	const projectSchemaQuery = api.useQuery(
@@ -149,7 +154,7 @@ export function SqlEditor(props: SqlEditorProps) {
 		}
 
 		setError(null);
-		setResult(null);
+		setResults(null);
 
 		try {
 			let response;
@@ -158,18 +163,27 @@ export function SqlEditor(props: SqlEditorProps) {
 					params: {
 						path: { id: props.projectId, bindingName: props.bindingName },
 					},
-					body: { query },
+					body: { query, multiple: multiStatements },
 				});
 			} else {
 				response = await orgExecuteMutation.mutateAsync({
 					params: {
 						path: { orgId: props.orgId, databaseId: props.databaseId },
 					},
-					body: { query },
+					body: { query, multiple: multiStatements },
 				});
 			}
 
-			setResult(response as QueryResult);
+			capture("database_query_executed", {
+				project_id: props.mode === "project" ? props.projectId : props.orgId,
+				is_read_only: /^\s*(select|with|explain|pragma)\b/i.test(query.trim()),
+			});
+
+			setResults(
+				Array.isArray(response)
+					? (response as QueryResult[])
+					: [response as QueryResult],
+			);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Failed to execute query");
 		}
@@ -225,7 +239,7 @@ export function SqlEditor(props: SqlEditorProps) {
 		}
 	};
 
-	const isPro = props.organizationPlan === "pro";
+	const isPro = isPaidPlan(props.organizationPlan);
 	// AI generation available in both modes now
 	const showAiButton = true;
 
@@ -267,19 +281,21 @@ export function SqlEditor(props: SqlEditorProps) {
 
 						{showAiButton && (
 							<Dialog open={aiDialogOpen} onOpenChange={setAiDialogOpen}>
-								<DialogTrigger asChild>
-									<button
-										disabled={!isPro}
-										className="flex items-center gap-2 px-3 py-1.5 rounded-lg dark:bg-white/[0.06] bg-black/[0.04] dark:hover:bg-white/[0.1] hover:bg-black/[0.08] border dark:border-white/[0.08] border-black/[0.05] text-xs font-medium dark:text-gray-200 text-gray-700 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
-									>
-										<Sparkles size={14} className="text-purple-400" />
-										Generate with AI
-										{!isPro && (
-											<span className="text-xs dark:text-gray-500 text-gray-400">
-												(Pro)
-											</span>
-										)}
-									</button>
+								<DialogTrigger
+									render={
+										<button
+											disabled={!isPro}
+											className="flex items-center gap-2 px-3 py-1.5 rounded-lg dark:bg-white/[0.06] bg-black/[0.04] dark:hover:bg-white/[0.1] hover:bg-black/[0.08] border dark:border-white/[0.08] border-black/[0.05] text-xs font-medium dark:text-gray-200 text-gray-700 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+										/>
+									}
+								>
+									<Sparkles size={14} className="text-purple-400" />
+									Generate with AI
+									{!isPro && (
+										<span className="text-xs dark:text-gray-500 text-gray-400">
+											(Pro)
+										</span>
+									)}
 								</DialogTrigger>
 								<DialogContent className="sm:max-w-[500px]">
 									<DialogHeader>
@@ -356,14 +372,26 @@ export function SqlEditor(props: SqlEditorProps) {
 								Press Cmd/Ctrl + Enter to execute
 							</span>
 
-							<button
-								onClick={() => void handleExecute()}
-								disabled={executeMutation.isPending || !query.trim()}
-								className="flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-black hover:bg-gray-100 font-medium text-sm shadow-lg shadow-white/10 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white dark:text-black"
-							>
-								<Play size={14} fill="currentColor" />
-								{executeMutation.isPending ? "Executing..." : "Execute"}
-							</button>
+							<div className="flex items-center gap-4">
+								<label className="flex items-center gap-2 cursor-pointer text-xs dark:text-gray-400 text-gray-600 select-none">
+									<Checkbox
+										checked={multiStatements}
+										onCheckedChange={(checked) => {
+											setMultiStatements(checked);
+										}}
+									/>
+									Multiple statements
+								</label>
+
+								<button
+									onClick={() => void handleExecute()}
+									disabled={executeMutation.isPending || !query.trim()}
+									className="flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-black hover:bg-gray-100 font-medium text-sm shadow-lg shadow-white/10 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white dark:text-black"
+								>
+									<Play size={14} fill="currentColor" />
+									{executeMutation.isPending ? "Executing..." : "Execute"}
+								</button>
+							</div>
 						</div>
 					</div>
 				</GlassContainer>
@@ -378,13 +406,15 @@ export function SqlEditor(props: SqlEditorProps) {
 					</GlassContainer>
 				)}
 
-				{result && (
+				{results?.map((result, index) => (
 					<SqlResultsTable
+						key={index}
+						title={results.length > 1 ? `Statement ${index + 1}` : undefined}
 						results={result.results}
 						meta={result.meta}
 						error={result.error}
 					/>
-				)}
+				))}
 			</div>
 
 			{/* Table Schema Sidebar */}

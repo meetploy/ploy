@@ -11,16 +11,26 @@ NC='\033[0m' # No Color
 IMAGE_PREFIX="${1:-ghcr.io/terragonlabs/ploy}"
 IMAGE_TAG="${2:-latest}"
 STARTUP_TIMEOUT=120
+export AUTH_SECRET="${AUTH_SECRET:-split-smoke-test-auth-secret}"
+export GITHUB_WEBHOOK_SECRET="${GITHUB_WEBHOOK_SECRET:-split-smoke-test-webhook-secret}"
+export ENCRYPTION_KEY="${ENCRYPTION_KEY:-split-smoke-test-encryption-key-32bytes}"
 
 # Array of apps and their endpoints for testing
 declare -A APP_ENDPOINTS
 APP_ENDPOINTS["api"]="http://localhost:4002"
 APP_ENDPOINTS["ui"]="http://localhost:3002"
+# The admin root always redirects to the sign-in page, so probe /login directly
+# to get a plain 200 out of the container.
+APP_ENDPOINTS["admin"]="http://localhost:3006/login"
 APP_ENDPOINTS["docs"]="http://localhost:3005"
-APP_ENDPOINTS["internal"]="http://localhost:4003"
 APP_ENDPOINTS["handler"]="http://localhost:8080"
-APP_ENDPOINTS["db"]="http://localhost:8083"
-APP_ENDPOINTS["broker"]="http://localhost:4005"
+
+# Private services are probed from the trusted handler container. They must not
+# be published to the host.
+declare -A PRIVATE_ENDPOINTS
+PRIVATE_ENDPOINTS["internal"]="http://internal:80"
+PRIVATE_ENDPOINTS["db"]="http://db:80"
+PRIVATE_ENDPOINTS["broker"]="http://broker:80"
 
 # Health check routes for each app (optional)
 declare -A HEALTH_ROUTES
@@ -115,6 +125,50 @@ wait_for_service() {
   return 1
 }
 
+wait_for_private_service() {
+  local service_name="$1"
+  local endpoint="$2"
+  local timeout="$3"
+  local count=0
+  local max_attempts=$((timeout / 5))
+
+  echo -e "${YELLOW}Waiting for private $service_name at $endpoint...${NC}"
+  while [ $count -lt $max_attempts ]; do
+    if probe_private_endpoint_from_handler "$endpoint"; then
+      echo -e "${GREEN}✓ Private $service_name is reachable from handler${NC}"
+      return 0
+    fi
+
+    sleep 5
+    count=$((count + 1))
+  done
+
+  echo -e "${RED}✗ Private $service_name is not reachable from handler${NC}"
+  dump_container_logs "$service_name"
+  return 1
+}
+
+assert_private_port() {
+  local service_name="$1"
+  local container_port="$2"
+  local published
+
+  published=$(docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" port "$service_name" "$container_port" 2>/dev/null || true)
+  if [ -n "$published" ]; then
+    echo -e "${RED}✗ Private $service_name port $container_port is published at $published${NC}"
+    return 1
+  fi
+
+  echo -e "${GREEN}✓ Private $service_name port $container_port is not published${NC}"
+}
+
+probe_private_endpoint_from_handler() {
+  local endpoint="$1"
+
+  docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" exec -T handler \
+    node -e "fetch(process.argv[1]).then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))" "$endpoint" >/dev/null 2>&1
+}
+
 # Function to test service endpoint
 test_service() {
   local app="$1"
@@ -154,6 +208,10 @@ services:
     image: $IMAGE_PREFIX-ui:$IMAGE_TAG
     build: null
 
+  admin:
+    image: $IMAGE_PREFIX-admin:$IMAGE_TAG
+    build: null
+
   docs:
     image: $IMAGE_PREFIX-docs:$IMAGE_TAG
     build: null
@@ -178,9 +236,10 @@ services:
     image: $IMAGE_PREFIX-broker:$IMAGE_TAG
     build: null
 
-  backup:
-    image: $IMAGE_PREFIX-backup:$IMAGE_TAG
+  sandbox:
+    image: $IMAGE_PREFIX-sandbox:$IMAGE_TAG
     build: null
+
 EOF
 
 echo -e "${YELLOW}Starting services using docker-compose...${NC}"
@@ -188,7 +247,7 @@ echo -e "${YELLOW}Starting services using docker-compose...${NC}"
 # Start services using existing compose file with image overrides
 # Temporarily disable exit on error to capture docker-compose failures
 set +e
-docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" up -d
+docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" up -d --no-build
 compose_exit_code=$?
 set -e
 
@@ -201,7 +260,7 @@ if [ $compose_exit_code -ne 0 ]; then
 
   # Dump logs for all services
   echo -e "${RED}Dumping logs for all services...${NC}"
-  for service in api ui docs handler internal worker db broker backup postgres redis; do
+  for service in api ui admin docs handler internal worker db broker sandbox postgres redis; do
     echo -e "${RED}=== Logs for $service ===${NC}"
     docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" logs --tail=100 "$service" 2>&1 || true
   done
@@ -216,13 +275,26 @@ sleep 10
 echo -e "${YELLOW}Checking container health status...${NC}"
 docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" ps
 
+api_handler_url=$(docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" exec -T api printenv HANDLER_URL | tr -d '\r')
+if [ "$api_handler_url" != "http://handler:8081" ]; then
+  echo -e "${RED}API container has an invalid private handler URL: $api_handler_url${NC}"
+  dump_container_logs "api"
+  exit 1
+fi
+
+for service_name in internal db broker; do
+  if ! assert_private_port "$service_name" 80; then
+    exit 1
+  fi
+done
+
 # Check for unhealthy containers specifically
 unhealthy_count=$(docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" ps | grep -c "unhealthy" || true)
 if [ "$unhealthy_count" -gt 0 ]; then
   echo -e "${RED}Found $unhealthy_count unhealthy container(s)${NC}"
 
   # Dump logs for all services when any container is unhealthy
-  for service in api ui docs handler internal worker db broker backup postgres redis; do
+  for service in api ui admin docs handler internal worker db broker sandbox postgres redis; do
     dump_container_logs "$service" 100
   done
 
@@ -236,6 +308,13 @@ overall_success=true
 for app in "${!APP_ENDPOINTS[@]}"; do
   endpoint="${APP_ENDPOINTS[$app]}"
   if ! wait_for_service "$app" "$endpoint" 60; then
+    overall_success=false
+  fi
+done
+
+for app in "${!PRIVATE_ENDPOINTS[@]}"; do
+  endpoint="${PRIVATE_ENDPOINTS[$app]}"
+  if ! wait_for_private_service "$app" "$endpoint" 60; then
     overall_success=false
   fi
 done

@@ -21,6 +21,10 @@ export const docs = defineDocs({
 });
 
 export default defineConfig({
+	// Derives "Last updated" from `git log` per file. It swallows failures and
+	// returns undefined when git history isn't available (e.g. a shallow Docker
+	// build context), which the page then omits rather than faking a date.
+	lastModifiedTime: "git",
 	mdxOptions: {
 		// MDX options
 	},

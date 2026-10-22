@@ -1,0 +1,13 @@
+{
+	"title": "Workers",
+	"description": "Serverless workers with cron, timers, state, cache, and file storage",
+	"icon": "Zap",
+	"pages": [
+		"cron",
+		"timers",
+		"state",
+		"cache",
+		"file-storage",
+		"service-bindings"
+	]
+}

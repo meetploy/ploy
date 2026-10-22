@@ -1,3 +1,11 @@
+import {
+	DbLimitError,
+	getDbLimits,
+	validateBatch,
+	validateExec,
+	validateStatement,
+} from "@meetploy/shared";
+
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
@@ -22,9 +30,9 @@ export interface DBResult<T = unknown> {
 		duration: number;
 		rows_read: number;
 		rows_written: number;
-		changes?: number;
-		last_row_id?: number;
-		changed_db?: boolean;
+		changes: number;
+		last_row_id: number;
+		changed_db: boolean;
 		size_after?: number;
 		served_by?: string;
 	};
@@ -47,18 +55,39 @@ export function createDbHandler(
 				return c.json({ error: "Missing bindingName or databaseId" }, 400);
 			}
 
+			// Same caps the deployed DB service enforces, so oversized statements
+			// fail here during development instead of after deploying.
+			const limits = getDbLimits();
+			let execStatements: string[] | undefined;
+			if (method === "prepare" && query) {
+				validateStatement(query, params, limits);
+			} else if (method === "exec" && query) {
+				execStatements = validateExec(query, limits);
+			} else if (method === "batch") {
+				validateBatch(statements, limits);
+			}
+
 			const db = getDatabase(dbName);
 
 			if (method === "prepare" && query) {
 				const stmt = db.prepare(query);
-				const isSelect = query.trim().toUpperCase().startsWith("SELECT");
+				const upper = query.trim().toUpperCase();
+				const isSelect = upper.startsWith("SELECT");
+				const hasReturning = /\bRETURNING\b/.test(upper);
+				const isReader = isSelect || hasReturning;
 
 				let results: unknown[];
 				let changes = 0;
 				let lastInsertRowid = 0;
 
-				if (isSelect) {
+				if (isReader) {
 					results = params?.length ? stmt.all(...params) : stmt.all();
+					if (hasReturning) {
+						// INSERT/UPDATE/DELETE ... RETURNING: each returned
+						// row corresponds to one affected row, so the row
+						// count is the change count.
+						changes = results.length;
+					}
 				} else {
 					const info = params?.length ? stmt.run(...params) : stmt.run();
 					changes = info.changes;
@@ -72,7 +101,7 @@ export function createDbHandler(
 					success: true,
 					meta: {
 						duration,
-						rows_read: results.length,
+						rows_read: isSelect ? results.length : 0,
 						rows_written: changes,
 						changes,
 						last_row_id: lastInsertRowid,
@@ -86,12 +115,8 @@ export function createDbHandler(
 			if (method === "exec" && query) {
 				db.exec(query);
 				const duration = Date.now() - startTime;
-				const count = query
-					.split(";")
-					.map((statement) => statement.trim())
-					.filter(Boolean).length;
 				return c.json({
-					count,
+					count: (execStatements ?? []).length,
 					duration,
 				} satisfies D1ExecResult);
 			}
@@ -102,25 +127,26 @@ export function createDbHandler(
 				const transaction = db.transaction(() => {
 					for (const stmt of statements) {
 						const prepared = db.prepare(stmt.query);
-						const isSelect = stmt.query
-							.trim()
-							.toUpperCase()
-							.startsWith("SELECT");
+						const upper = stmt.query.trim().toUpperCase();
+						const isSelect = upper.startsWith("SELECT");
+						const hasReturning = /\bRETURNING\b/.test(upper);
+						const isReader = isSelect || hasReturning;
 
-						if (isSelect) {
+						if (isReader) {
 							const rows = stmt.params?.length
 								? prepared.all(...stmt.params)
 								: prepared.all();
+							const changes = hasReturning ? rows.length : 0;
 							results.push({
 								results: rows,
 								success: true,
 								meta: {
 									duration: 0,
-									rows_read: rows.length,
-									rows_written: 0,
-									changes: 0,
+									rows_read: isSelect ? rows.length : 0,
+									rows_written: changes,
+									changes,
 									last_row_id: 0,
-									changed_db: false,
+									changed_db: !isSelect && changes > 0,
 									size_after: 0,
 									served_by: "ploy-emulator",
 								},
@@ -163,7 +189,10 @@ export function createDbHandler(
 			return c.json({ error: "Invalid method" }, 400);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			return c.json({ error: message }, 500);
+			return c.json(
+				{ error: message },
+				err instanceof DbLimitError ? 400 : 500,
+			);
 		}
 	};
 }

@@ -4,6 +4,9 @@ import lint from "../../eslint.config.mjs";
 export default [
 	...lint,
 	{
+		ignores: ["**/v1.ts"],
+	},
+	{
 		rules: {
 			"no-console": "off",
 		},

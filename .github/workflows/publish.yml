@@ -5,6 +5,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   id-token: write # Required for npm OIDC
   contents: write # Required for semantic-release to create tags and releases
@@ -49,7 +53,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build
-        run: pnpm build
+        run: pnpm build:core
 
       - name: Fix workspace deps
         run: |
@@ -87,6 +91,18 @@ jobs:
 
       - name: Semantic Release (agent-sdk)
         working-directory: packages/agent-sdk
+        run: pnpm semantic-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Semantic Release (vite-plugin)
+        working-directory: packages/vite-plugin
+        run: pnpm semantic-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Semantic Release (vite)
+        working-directory: packages/vite
         run: pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ github.token }}

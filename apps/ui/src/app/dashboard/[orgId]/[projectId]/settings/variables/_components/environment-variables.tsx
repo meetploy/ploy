@@ -1,11 +1,16 @@
 "use client";
 
-import { Trash2, Plus, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Trash2, Plus } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
+import { useAnalytics } from "@/lib/analytics";
+import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Button,
 	Checkbox,
@@ -38,13 +43,11 @@ interface EnvironmentVariable {
 interface EnvironmentVariablesSettingsProps {
 	projectId: string;
 	initialVariables: EnvironmentVariable[];
-	ployYamlEnv: Record<string, string> | null;
 }
 
 export function EnvironmentVariablesSettings({
 	projectId,
 	initialVariables,
-	ployYamlEnv,
 }: EnvironmentVariablesSettingsProps) {
 	const [variables, setVariables] =
 		useState<EnvironmentVariable[]>(initialVariables);
@@ -55,8 +58,15 @@ export function EnvironmentVariablesSettings({
 	const [newValue, setNewValue] = useState("");
 	const [newKind, setNewKind] = useState<"secret" | "plaintext">("secret");
 	const [bulkPasteValue, setBulkPasteValue] = useState("");
+	const [isCreateDeploymentOpen, setIsCreateDeploymentOpen] = useState(false);
 
 	const api = useApi();
+	const router = useRouter();
+	const { capture } = useAnalytics();
+	const { selectedOrganization } = useDashboardContext();
+	const canManageVariables = canManageOrganization(
+		selectedOrganization?.userRole,
+	);
 	const createVariableMutation = api.useMutation(
 		"post",
 		"/environment-variables/{projectId}",
@@ -69,6 +79,24 @@ export function EnvironmentVariablesSettings({
 		"delete",
 		"/environment-variables/{projectId}/{variableId}",
 	);
+
+	const notifyRedeployRequired = (message: string) => {
+		toast.success(message, {
+			description:
+				"Environment variable changes only apply to new deployments. Deploy again to pick them up.",
+			duration: 10000,
+			action: {
+				label: "Deploy Now",
+				onClick: () => {
+					setIsCreateDeploymentOpen(true);
+				},
+			},
+			cancel: {
+				label: "Dismiss",
+				onClick: () => undefined,
+			},
+		});
+	};
 
 	const validateKey = (key: string): boolean => {
 		if (!key.trim()) {
@@ -187,7 +215,7 @@ export function EnvironmentVariablesSettings({
 		}
 
 		if (successCount > 0) {
-			toast.success(`Added ${successCount} environment variable(s)`);
+			notifyRedeployRequired(`Added ${successCount} environment variable(s)`);
 		}
 		if (failCount > 0) {
 			toast.error(`Failed to add ${failCount} environment variable(s)`);
@@ -245,12 +273,13 @@ export function EnvironmentVariablesSettings({
 
 				const updatedVariable = response.variable;
 				if (updatedVariable) {
+					capture("environment_variable_updated", { project_id: projectId });
 					setVariables(
 						variables.map((v) =>
 							v.id === editingVariable.id ? updatedVariable : v,
 						),
 					);
-					toast.success("Environment variable updated successfully");
+					notifyRedeployRequired("Environment variable updated successfully");
 				}
 			} else {
 				const response = await createVariableMutation.mutateAsync({
@@ -268,8 +297,12 @@ export function EnvironmentVariablesSettings({
 
 				const newVariable = response.variable;
 				if (newVariable) {
+					capture("environment_variable_created", {
+						project_id: projectId,
+						is_secret: newKind === "secret",
+					});
 					setVariables([...variables, newVariable]);
-					toast.success("Environment variable added successfully");
+					notifyRedeployRequired("Environment variable added successfully");
 				}
 			}
 
@@ -302,8 +335,9 @@ export function EnvironmentVariablesSettings({
 				},
 			});
 
+			capture("environment_variable_deleted", { project_id: projectId });
 			setVariables(variables.filter((v) => v.id !== variableId));
-			toast.success("Environment variable deleted successfully");
+			notifyRedeployRequired("Environment variable deleted successfully");
 		} catch (error) {
 			toast.error(
 				error instanceof Error
@@ -313,87 +347,8 @@ export function EnvironmentVariablesSettings({
 		}
 	};
 
-	const ployYamlEnvKeys = ployYamlEnv ? Object.keys(ployYamlEnv) : [];
-	const uiVarKeys = variables.map((v) => v.key);
-	const missingInUi = ployYamlEnvKeys.filter(
-		(k) => !uiVarKeys.includes(k) && !k.startsWith("PLOY_"),
-	);
-	const notInPloyYaml = variables.filter(
-		(v) => ployYamlEnvKeys.length > 0 && !ployYamlEnvKeys.includes(v.key),
-	);
-
-	const renderMismatchSummary = () => {
-		if (!ployYamlEnv) {
-			return null;
-		}
-
-		if (missingInUi.length === 0 && notInPloyYaml.length === 0) {
-			return (
-				<div className="rounded-md border border-green-500/30 bg-green-500/5 p-3">
-					<div className="flex items-center gap-2">
-						<CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
-						<p className="text-sm text-green-600 dark:text-green-400">
-							All environment variables are in sync between ploy.yaml and
-							project settings.
-						</p>
-					</div>
-				</div>
-			);
-		}
-
-		return (
-			<div className="space-y-2">
-				{missingInUi.length > 0 && (
-					<div className="rounded-md border border-orange-500/30 bg-orange-500/5 p-3">
-						<div className="flex items-start gap-2">
-							<AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-orange-600 dark:text-orange-400" />
-							<div>
-								<p className="text-sm font-medium text-orange-600 dark:text-orange-400">
-									Declared in ploy.yaml but no value set in project settings:
-								</p>
-								<div className="mt-1 flex flex-wrap gap-1">
-									{missingInUi.map((key) => (
-										<code
-											key={key}
-											className="rounded bg-orange-500/10 px-1.5 py-0.5 text-xs font-mono text-orange-700 dark:text-orange-300"
-										>
-											{key}
-										</code>
-									))}
-								</div>
-							</div>
-						</div>
-					</div>
-				)}
-				{notInPloyYaml.length > 0 && (
-					<div className="rounded-md border border-yellow-500/30 bg-yellow-500/5 p-3">
-						<div className="flex items-start gap-2">
-							<AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-yellow-600 dark:text-yellow-400" />
-							<div>
-								<p className="text-sm font-medium text-yellow-600 dark:text-yellow-400">
-									Set in project settings but not declared in ploy.yaml (will
-									not be injected):
-								</p>
-								<div className="mt-1 flex flex-wrap gap-1">
-									{notInPloyYaml.map((v) => (
-										<code
-											key={v.id}
-											className="rounded bg-yellow-500/10 px-1.5 py-0.5 text-xs font-mono text-yellow-700 dark:text-yellow-300"
-										>
-											{v.key}
-										</code>
-									))}
-								</div>
-							</div>
-						</div>
-					</div>
-				)}
-			</div>
-		);
-	};
-
 	const renderVariablesList = () => {
-		if (variables.length === 0 && ployYamlEnvKeys.length === 0) {
+		if (variables.length === 0) {
 			return (
 				<p className="text-muted-foreground text-sm">
 					No environment variables configured
@@ -404,7 +359,6 @@ export function EnvironmentVariablesSettings({
 		return (
 			<div className="space-y-2">
 				{variables.map((variable) => {
-					const inPloyYaml = ployYamlEnvKeys.includes(variable.key);
 					return (
 						<div
 							key={variable.id}
@@ -418,11 +372,6 @@ export function EnvironmentVariablesSettings({
 									>
 										{variable.kind}
 									</Tag>
-									{ployYamlEnv && (
-										<Tag variant={inPloyYaml ? "success" : "warning"}>
-											{inPloyYaml ? "in ploy.yaml" : "not in ploy.yaml"}
-										</Tag>
-									)}
 								</div>
 								<div className="flex items-center gap-2">
 									{variable.kind === "secret" ? (
@@ -442,24 +391,26 @@ export function EnvironmentVariablesSettings({
 									)}
 								</div>
 							</div>
-							<div className="flex items-center gap-2">
-								<Button
-									variant="outline"
-									size="sm"
-									onClick={() => {
-										handleOpenDialog(variable);
-									}}
-								>
-									Edit
-								</Button>
-								<Button
-									variant="ghost"
-									size="sm"
-									onClick={() => handleDeleteVariable(variable.id)}
-								>
-									<Trash2 className="h-4 w-4" />
-								</Button>
-							</div>
+							{canManageVariables && (
+								<div className="flex items-center gap-2">
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={() => {
+											handleOpenDialog(variable);
+										}}
+									>
+										Edit
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										onClick={() => handleDeleteVariable(variable.id)}
+									>
+										<Trash2 className="h-4 w-4" />
+									</Button>
+								</div>
+							)}
 						</div>
 					);
 				})}
@@ -469,35 +420,51 @@ export function EnvironmentVariablesSettings({
 
 	return (
 		<div className="space-y-6">
+			<CreateDeploymentDialog
+				isOpen={isCreateDeploymentOpen}
+				setIsOpen={setIsCreateDeploymentOpen}
+				projectId={projectId}
+				onDeploymentCreated={() => {
+					if (selectedOrganization) {
+						router.push(
+							`/dashboard/${selectedOrganization.id}/${projectId}/deployments`,
+						);
+					}
+				}}
+			/>
+			{!canManageVariables && (
+				<p className="text-muted-foreground text-sm">
+					Only organization owners and admins can change environment variables.
+				</p>
+			)}
 			<div className="rounded-md border border-blue-500/30 bg-blue-500/5 p-3">
 				<p className="text-sm text-blue-600 dark:text-blue-400">
-					Variables must be defined in your{" "}
+					Variables set here are available to your build and to your worker at
+					runtime under{" "}
+					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
+						env.vars
+					</code>
+					. No declaration in{" "}
 					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
 						ploy.yaml
 					</code>{" "}
-					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
-						env
-					</code>{" "}
-					section first. Only variables declared with a{" "}
-					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
-						$VAR
-					</code>{" "}
-					reference in ploy.yaml will use values set here.
+					is needed.
 				</p>
 			</div>
-			{renderMismatchSummary()}
 			<div className="space-y-4">
-				<div className="flex items-center justify-between">
-					<Button
-						size="sm"
-						onClick={() => {
-							handleOpenDialog();
-						}}
-					>
-						<Plus className="mr-2 h-4 w-4" />
-						Add Variable
-					</Button>
-				</div>
+				{canManageVariables && (
+					<div className="flex items-center justify-between">
+						<Button
+							size="sm"
+							onClick={() => {
+								handleOpenDialog();
+							}}
+						>
+							<Plus className="mr-2 h-4 w-4" />
+							Add Variable
+						</Button>
+					</div>
+				)}
 				{renderVariablesList()}
 			</div>
 
@@ -594,9 +561,8 @@ export function EnvironmentVariablesSettings({
 							<DialogHeader>
 								<DialogTitle>Add Environment Variables</DialogTitle>
 								<DialogDescription>
-									Add environment variables to your project. Variables must be
-									defined in your ploy.yaml env section with a $VAR reference to
-									use values set here.
+									Add environment variables to your project. They are available
+									to your build and to your worker at runtime under env.vars.
 								</DialogDescription>
 							</DialogHeader>
 							<Tabs defaultValue="single" className="w-full">

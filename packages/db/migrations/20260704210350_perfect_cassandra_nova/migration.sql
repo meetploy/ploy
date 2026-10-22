@@ -1,0 +1,1 @@
+ALTER TABLE "deployment" ADD COLUMN "skew_protection" boolean DEFAULT true NOT NULL;

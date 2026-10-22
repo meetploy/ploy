@@ -1,0 +1,1 @@
+ALTER TABLE "project" DROP COLUMN "ploy_yaml_env";

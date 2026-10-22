@@ -3,14 +3,35 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { PROJECT_LIMITS } from "@/constants.js";
+import {
+	readRequestLogPage,
+	attributionSchema,
+	diagnosticTimelineSchema,
+	requestCallerSchema,
+	requestTriggerSchema,
+} from "@/lib/request-diagnostics.js";
 import { getTimeThreshold } from "@/lib/time.js";
 import {
-	createPendingDeployment,
-	generateProjectDeploymentUrl,
-	generateUniqueProjectName,
-} from "@/services/deployment.js";
-import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
+	assertOrganizationMember,
+	requireProjectOrgRoleForMutations,
+} from "@/middleware/organization-role.js";
+import { createPendingDeployment } from "@/services/deployment.js";
+import { reconcileGitHubInstallation } from "@/services/github-installation.js";
+import {
+	assertOrganizationAccess,
+	assertProjectLimit,
+	createProjectWithInitialDeployment,
+	upsertRepositoryFromGitHub,
+} from "@/services/project-provision.js";
+import { assertPloyGitEnabled } from "@/services/repository-access.js";
+import { createPloyRepository } from "@/services/storage-repository.js";
+import {
+	buildDeploymentUrls,
+	buildProjectUrls,
+	deploymentUrlsSchema,
+	getVerifiedDomains,
+	projectUrlsSchema,
+} from "@/utils/deployment-urls.js";
 
 import {
 	and,
@@ -24,15 +45,25 @@ import {
 	inArray,
 	OrganizationStatus,
 	ProjectStatus,
+	RepositoryProvider,
 	sql,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	canManageOrganization,
 	getMaxBranchLength,
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
+	validateDeploySkipMarkers,
+	validateIgnoredBranchesPattern,
 } from "@meetploy/shared";
+import {
+	getSourceProvider,
+	SourceAuthError,
+	type ResolvedRef,
+} from "@meetploy/source";
+import { isSafePloyConfigPath } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
 import type {
@@ -41,8 +72,13 @@ import type {
 	BuildLogLevel,
 	LiveLogLevel,
 } from "@meetploy/db";
+import type { Context } from "hono";
 
 export const projects = new OpenAPIHono<ServerTypes>();
+projects.use(
+	"/:id/*",
+	requireProjectOrgRoleForMutations("id", ["PATCH", "DELETE"]),
+);
 
 // Define schema directly with Zod instead of using createSelectSchema
 const projectSchema = z.object({
@@ -67,16 +103,38 @@ const projectSchema = z.object({
 	buildCommandInInstallBase: z.boolean(),
 	ai: z.boolean(),
 	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
-	ployYamlEnv: z.record(z.string(), z.string()).nullable(),
+	ployConfigPath: z.string().nullable(),
+	deployIgnoredBranches: z.string().nullable(),
+	deploySkipMarkers: z.array(z.string()),
+	urls: projectUrlsSchema.optional(),
 });
 
 const createProjectSchema = z.object({
 	name: z.string().min(1).max(255),
 	organizationId: z.string().min(1),
-	repositoryId: z.string().min(1),
+	/**
+	 * Where the code lives. Defaults to "github" for existing clients. With
+	 * "ploy", pass `repositoryId` of a Ploy Git repository in the organization
+	 * or `newRepository` to create one.
+	 */
+	source: z.enum(["github", "ploy"]).optional(),
+	repositoryId: z.string().min(1).optional(),
+	newRepository: z
+		.object({
+			name: z.string().min(1).max(100),
+			defaultBranch: z.string().min(1).max(200).optional(),
+		})
+		.optional(),
 	description: z.string().optional(),
 	visibility: z.enum(["public", "private"]).optional(),
 	kind: z.enum(["static", "dynamic"]).optional(),
+	/**
+	 * Repo-relative POSIX path of the project's ploy.yaml (e.g.,
+	 * "apps/api/ploy.yaml"). Set when the user picks a specific ploy.yaml
+	 * from the multi-project detection UI; null/omitted falls back to the
+	 * repo-root + base settings.
+	 */
+	ployConfigPath: z.string().optional(),
 });
 
 const updateProjectSchema = z.object({
@@ -207,7 +265,13 @@ projects.openapi(getProject, async (c) => {
 	}
 
 	return c.json({
-		project,
+		project: {
+			...project,
+			urls: buildProjectUrls(
+				project.deploymentUrl,
+				await getVerifiedDomains(project.id),
+			),
+		},
 	});
 });
 
@@ -330,6 +394,169 @@ projects.openapi(updateProject, async (c) => {
 
 	return c.json({
 		message: "Project settings updated successfully",
+		project: updatedProject,
+	});
+});
+
+const moveProjectSchema = z.object({
+	organizationId: z.string().min(1),
+});
+
+const moveProject = createRoute({
+	method: "patch",
+	path: "/{id}/move",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: moveProjectSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						project: projectSchema.openapi({}),
+					}),
+				},
+			},
+			description:
+				"Project moved to the target organization successfully. Org-scoped bindings (databases, queues, workflows, caches, file storage) are not moved: they are created fresh in the target organization on next use, and existing data remains in the source organization.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Unauthorized.",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "No access to the target organization.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project not found.",
+		},
+	},
+});
+
+projects.openapi(moveProject, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { organizationId } = c.req.valid("json");
+
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+
+	const project = await db.query.project.findFirst({
+		where: {
+			id: {
+				eq: id,
+			},
+			organizationId: {
+				in: orgIds,
+			},
+		},
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, {
+			message: "Project not found",
+		});
+	}
+
+	if (organizationId === project.organizationId) {
+		throw new HTTPException(400, {
+			message: "Project is already in this organization",
+		});
+	}
+
+	// The user must be an owner or admin of the project's current organization
+	const sourceMembership = userOrgs.find(
+		(uo) => uo.organization?.id === project.organizationId,
+	);
+
+	if (!sourceMembership || !canManageOrganization(sourceMembership.role)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of this organization to move the project",
+		});
+	}
+
+	// The user must be an owner or admin of the active target organization
+	const targetMembership = userOrgs.find(
+		(uo) => uo.organization?.id === organizationId,
+	);
+
+	if (
+		!targetMembership ||
+		targetMembership.organization?.status === OrganizationStatus.DELETED
+	) {
+		throw new HTTPException(403, {
+			message: "You do not have access to the target organization",
+		});
+	}
+
+	if (!canManageOrganization(targetMembership.role)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of the target organization to move the project",
+		});
+	}
+
+	const [updatedProject] = await db
+		.update(tables.project)
+		.set({ organizationId })
+		.where(eq(tables.project.id, id))
+		.returning();
+
+	logger.info("Moved project to a new organization", {
+		projectId: id,
+		fromOrganizationId: project.organizationId,
+		toOrganizationId: organizationId,
+	});
+
+	return c.json({
+		message: "Project moved successfully",
 		project: updatedProject,
 	});
 });
@@ -623,6 +850,146 @@ projects.openapi(updateProjectBuildCommand, async (c) => {
 	});
 });
 
+const updateProjectDeployRules = createRoute({
+	method: "patch",
+	path: "/{id}/deploy-rules",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						/** Regular expression; pushes to a matching branch are not deployed. Null clears it. */
+						ignoredBranches: z.string().nullable().optional(),
+						/** Commit message markers that skip a deployment, on top of the built-in ones. */
+						skipMarkers: z.array(z.string()).optional(),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						project: projectSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Deploy rules updated successfully.",
+		},
+		400: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Invalid deploy rules.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Unauthorized.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project not found.",
+		},
+	},
+});
+
+projects.openapi(updateProjectDeployRules, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { ignoredBranches, skipMarkers } = c.req.valid("json");
+
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+		},
+	});
+
+	const project = await db.query.project.findFirst({
+		where: {
+			id: {
+				eq: id,
+			},
+			organizationId: {
+				in: userOrgs.map((uo) => uo.organizationId),
+			},
+		},
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, {
+			message: "Project not found",
+		});
+	}
+
+	const updateData: Partial<typeof tables.project.$inferInsert> = {};
+
+	if (ignoredBranches !== undefined) {
+		const pattern = ignoredBranches?.trim() ?? "";
+		if (pattern) {
+			const error = validateIgnoredBranchesPattern(pattern);
+			if (error) {
+				throw new HTTPException(400, { message: error });
+			}
+		}
+		updateData.deployIgnoredBranches = pattern || null;
+	}
+
+	if (skipMarkers !== undefined) {
+		const markers = [
+			...new Set(skipMarkers.map((marker) => marker.trim()).filter(Boolean)),
+		];
+		const error = validateDeploySkipMarkers(markers);
+		if (error) {
+			throw new HTTPException(400, { message: error });
+		}
+		updateData.deploySkipMarkers = markers;
+	}
+
+	const [updatedProject] = await db
+		.update(tables.project)
+		.set(updateData)
+		.where(eq(tables.project.id, id))
+		.returning();
+
+	return c.json(
+		{
+			message: "Deploy rules updated successfully",
+			project: updatedProject,
+		},
+		200,
+	);
+});
+
 projects.openapi(updateProjectKind, async (c) => {
 	const user = c.get("user");
 	if (!user) {
@@ -676,6 +1043,51 @@ projects.openapi(updateProjectKind, async (c) => {
 	});
 });
 
+const createdProjectRepositorySchema = z.object({
+	id: z.string(),
+	provider: z.enum(["github", "ploy"]),
+	name: z.string(),
+	fullName: z.string(),
+	defaultBranch: z.string(),
+});
+
+async function resolvePloyRepositoryForProject(
+	userId: string,
+	organizationId: string,
+	repositoryId: string | undefined,
+	newRepository: { name: string; defaultBranch?: string } | undefined,
+) {
+	assertPloyGitEnabled();
+	await assertOrganizationMember(userId, organizationId);
+
+	if (repositoryId) {
+		const repository = await db.query.repository.findFirst({
+			where: {
+				id: { eq: repositoryId },
+				provider: { eq: RepositoryProvider.PLOY },
+				organizationId: { eq: organizationId },
+			},
+		});
+		if (!repository) {
+			throw new HTTPException(404, { message: "Repository not found" });
+		}
+		return repository;
+	}
+
+	if (!newRepository) {
+		throw new HTTPException(400, {
+			message: "Pass repositoryId or newRepository for a Ploy Git project",
+		});
+	}
+
+	return await createPloyRepository({
+		organizationId,
+		userId,
+		name: newRepository.name,
+		defaultBranch: newRepository.defaultBranch,
+	});
+}
+
 const createProject = createRoute({
 	method: "post",
 	path: "/",
@@ -694,10 +1106,41 @@ const createProject = createRoute({
 				"application/json": {
 					schema: z.object({
 						project: projectSchema.openapi({}),
+						repository: createdProjectRepositorySchema.optional(),
 					}),
 				},
 			},
 			description: "Project created successfully.",
+		},
+		400: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Invalid request.",
+		},
+		409: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "A repository with this name already exists.",
+		},
+		503: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Ploy Git is not enabled.",
 		},
 		401: {
 			content: {
@@ -742,50 +1185,86 @@ projects.openapi(createProject, async (c) => {
 
 	const body = c.req.valid("json");
 	const {
-		name: bodyName,
+		name,
 		organizationId,
+		source = "github",
 		repositoryId,
+		newRepository,
 		description,
 		visibility = "public",
 		kind = "static",
+		ployConfigPath,
 	} = body;
-	let name = bodyName;
 
-	const userOrganization = await db.query.userOrganization.findFirst({
-		where: {
-			userId: {
-				eq: user.id,
-			},
-			organizationId: {
-				eq: organizationId,
-			},
-		},
-		with: {
-			organization: true,
-		},
-	});
+	const organization = await assertOrganizationAccess(user.id, organizationId);
 
-	if (
-		!userOrganization ||
-		userOrganization.organization?.status === OrganizationStatus.DELETED
-	) {
-		throw new HTTPException(403, {
-			message: "You do not have access to this organization",
+	if (ployConfigPath !== undefined && !isSafePloyConfigPath(ployConfigPath)) {
+		throw new HTTPException(400, {
+			message:
+				"ployConfigPath must be a repo-relative path ending in 'ploy.yaml' (no '..' or absolute paths)",
 		});
 	}
 
-	// Find or create the repository in our system
-	// Note: repositoryId is actually the GitHub repo ID, not our internal repo ID
+	if (source === "ploy") {
+		await assertProjectLimit(organizationId, organization.plan);
+		const repository = await resolvePloyRepositoryForProject(
+			user.id,
+			organizationId,
+			repositoryId,
+			newRepository,
+		);
+		return await finishProjectCreation(c, {
+			userId: user.id,
+			organizationId,
+			plan: organization.plan,
+			repository,
+			name,
+			description,
+			visibility: visibility as ProjectVisibility,
+			kind: kind as ProjectKind,
+			ployConfigPath,
+		});
+	}
+
+	if (!repositoryId) {
+		throw new HTTPException(400, {
+			message: "repositoryId is required for GitHub projects",
+		});
+	}
+
+	// `repositoryId` may be either our internal short id (non-numeric, used by
+	// the cloud detected-projects flow) or the GitHub numeric repo id (used by
+	// the legacy connect flow). Try the internal id first, then fall back to
+	// looking up by GitHub id.
 	let repository = await db.query.repository.findFirst({
 		where: {
-			githubId: {
-				eq: parseInt(repositoryId, 10),
+			id: {
+				eq: repositoryId,
 			},
 			userId: {
 				eq: user.id,
 			},
+			provider: {
+				eq: RepositoryProvider.GITHUB,
+			},
 		},
 	});
+
+	if (!repository) {
+		const githubIdNumeric = Number.parseInt(repositoryId, 10);
+		if (Number.isFinite(githubIdNumeric)) {
+			repository = await db.query.repository.findFirst({
+				where: {
+					githubId: {
+						eq: githubIdNumeric,
+					},
+					userId: {
+						eq: user.id,
+					},
+				},
+			});
+		}
+	}
 
 	if (!repository) {
 		// If repository doesn't exist in our system, fetch it from GitHub and create it
@@ -833,39 +1312,7 @@ projects.openapi(createProject, async (c) => {
 				});
 			}
 
-			// Create the repository in our system
-			const repositoryData = {
-				githubId: githubRepo.id,
-				name: githubRepo.name,
-				fullName: githubRepo.full_name,
-				description: githubRepo.description,
-				private: githubRepo.private,
-				defaultBranch: githubRepo.default_branch,
-				language: githubRepo.language,
-				stargazersCount: githubRepo.stargazers_count,
-				forksCount: githubRepo.forks_count,
-				openIssuesCount: githubRepo.open_issues_count,
-				url: githubRepo.html_url,
-				cloneUrl: githubRepo.clone_url,
-				sshUrl: githubRepo.ssh_url,
-				pushedAt: githubRepo.pushed_at ? new Date(githubRepo.pushed_at) : null,
-				userId: user.id,
-				lastSyncAt: new Date(),
-			};
-
-			const [newRepo] = await db
-				.insert(tables.repository)
-				.values(repositoryData)
-				.onConflictDoUpdate({
-					target: tables.repository.githubId,
-					set: {
-						...repositoryData,
-						updatedAt: new Date(),
-					},
-				})
-				.returning();
-
-			repository = newRepo;
+			repository = await upsertRepositoryFromGitHub(user.id, githubRepo);
 
 			logger.info("Repository created in database", {
 				repositoryId: repository.id,
@@ -873,6 +1320,9 @@ projects.openapi(createProject, async (c) => {
 				fullName: githubRepo.full_name,
 			});
 		} catch (error) {
+			if (error instanceof HTTPException) {
+				throw error;
+			}
 			logger.error(
 				"Failed to fetch or create repository",
 				error instanceof Error ? error : new Error(String(error)),
@@ -883,103 +1333,111 @@ projects.openapi(createProject, async (c) => {
 		}
 	}
 
-	// Check project limits based on plan
-	const existingProjects = await db.query.project.findMany({
-		where: {
-			organizationId: {
-				eq: organizationId,
-			},
-			status: {
-				ne: ProjectStatus.DELETED,
-			},
-		},
-	});
-
-	const projectCount = existingProjects.filter(
-		(project) => !isDevAiSandboxProject(project),
-	).length;
-	const plan = userOrganization.organization?.plan || "free";
-	const projectLimit = PROJECT_LIMITS[plan];
-
-	if (projectCount >= projectLimit) {
-		throw new HTTPException(403, {
-			message: `You have reached the limit of ${projectLimit} projects for the ${plan} plan`,
-		});
+	if (!repository.githubInstallationId) {
+		const installation = await reconcileGitHubInstallation(repository);
+		if (installation) {
+			repository = {
+				...repository,
+				githubInstallationId: installation.id,
+			};
+		}
 	}
 
-	// Generate deployment URL from repository name
-	const deploymentUrl = await generateProjectDeploymentUrl(repository.name);
+	return await finishProjectCreation(c, {
+		userId: user.id,
+		organizationId,
+		plan: organization.plan,
+		repository,
+		name,
+		description,
+		visibility: visibility as ProjectVisibility,
+		kind: kind as ProjectKind,
+		ployConfigPath,
+	});
+});
 
-	// Generate unique project name if there's a conflict
-	name = await generateUniqueProjectName(name, organizationId);
+async function finishProjectCreation(
+	c: Context<ServerTypes>,
+	options: {
+		userId: string;
+		organizationId: string;
+		plan: string | null;
+		repository: typeof tables.repository.$inferSelect;
+		name: string;
+		description?: string;
+		visibility: ProjectVisibility;
+		kind: ProjectKind;
+		ployConfigPath?: string;
+	},
+) {
+	const { repository, organizationId, ployConfigPath } = options;
+	const repositoryRef = {
+		id: repository.id,
+		provider: repository.provider,
+		name: repository.name,
+		fullName: repository.fullName,
+		defaultBranch: repository.defaultBranch,
+	};
 
-	const [newProject] = await db
-		.insert(tables.project)
-		.values({
-			name,
-			organizationId,
-			repositoryId: repository.id, // Use our internal repository ID
-			description: description || null,
-			visibility: visibility as ProjectVisibility,
-			kind: kind as ProjectKind,
-			deploymentUrl,
-		})
-		.returning();
+	await assertProjectLimit(organizationId, options.plan);
 
-	// Trigger initial deployment
-	try {
-		const token = await getGitHubToken(user.id);
-		if (!token) {
-			logger.warn("No GitHub token found for initial deployment", {
-				userId: user.id,
-				repositoryId: repository.id,
-			});
-		} else {
-			const octokit = new Octokit({ auth: token });
-			const [owner, repo] = repository.fullName.split("/");
-
-			const { data: commits } = await octokit.rest.repos.listCommits({
-				owner,
-				repo,
-				per_page: 1,
-			});
-
-			if (commits.length > 0) {
-				const commitSha = commits[0].sha;
-				const commitMessage = commits[0].commit.message;
-
-				// Create pending deployment
-				const deploymentId = await createPendingDeployment(
-					newProject.id,
-					commitSha,
-					repository.defaultBranch,
-					deploymentUrl,
-					commitMessage,
-				);
-
-				logger.info("Initial deployment created for project", {
-					projectId: newProject.id,
-					repositoryId: repository.id,
-					commitSha,
-					deploymentId,
-				});
-			}
-		}
-	} catch (deployError) {
-		logger.warn("Failed to trigger initial deployment for project", {
-			projectId: newProject.id,
-			repositoryId: repository.id,
-			error: deployError,
+	// Idempotency: if a non-deleted project already exists for this
+	// repository + ployConfigPath, return it instead of creating a duplicate.
+	// Concurrent retries from the multi-project picker are safe.
+	if (ployConfigPath) {
+		const existing = await db.query.project.findFirst({
+			where: {
+				repositoryId: { eq: repository.id },
+				ployConfigPath: { eq: ployConfigPath },
+				status: { ne: ProjectStatus.DELETED },
+			},
 		});
+		if (existing) {
+			await db
+				.delete(tables.repositoryPendingProject)
+				.where(
+					and(
+						eq(tables.repositoryPendingProject.repositoryId, repository.id),
+						eq(tables.repositoryPendingProject.ployConfigPath, ployConfigPath),
+					),
+				);
+			return c.json({ project: existing, repository: repositoryRef }, 201);
+		}
+	}
+
+	const { project: newProject } = await createProjectWithInitialDeployment({
+		userId: options.userId,
+		organizationId,
+		repository,
+		name: options.name,
+		description: options.description || null,
+		visibility: options.visibility,
+		kind: options.kind,
+		ployConfigPath,
+	});
+
+	if (ployConfigPath) {
+		await db
+			.delete(tables.repositoryPendingProject)
+			.where(
+				and(
+					eq(tables.repositoryPendingProject.repositoryId, repository.id),
+					eq(tables.repositoryPendingProject.ployConfigPath, ployConfigPath),
+				),
+			);
 	}
 
 	return c.json(
 		{
-			project: newProject,
+			project: {
+				...newProject,
+				urls: buildProjectUrls(newProject.deploymentUrl, []),
+			},
+			repository: repositoryRef,
 		},
 		201,
 	);
-});
+}
 
 const deleteProject = createRoute({
 	method: "delete",
@@ -1009,6 +1467,16 @@ const deleteProject = createRoute({
 				},
 			},
 			description: "Unauthorized.",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Only organization owners and admins can delete projects.",
 		},
 		404: {
 			content: {
@@ -1063,7 +1531,12 @@ projects.openapi(deleteProject, async (c) => {
 		});
 	}
 
-	await db.delete(tables.project).where(eq(tables.project.id, id));
+	// Soft delete: the builder picks up deleted projects, removes their
+	// deployment files from storage, then hard-deletes the row.
+	await db
+		.update(tables.project)
+		.set({ status: ProjectStatus.DELETED })
+		.where(eq(tables.project.id, id));
 
 	return c.json({
 		message: "Project deleted successfully",
@@ -1078,6 +1551,13 @@ const deployProjectSchema = z.object({
 		.describe(
 			"Git reference: commit SHA (full or short), branch name, tag name, or GitHub URL",
 		),
+	clearCache: z
+		.boolean()
+		.optional()
+		.default(false)
+		.describe(
+			"Build in a fresh environment instead of reusing the branch's build cache",
+		),
 });
 
 const deployProjectResponseSchema = z.object({
@@ -1089,6 +1569,7 @@ const deployProjectResponseSchema = z.object({
 		commitMessage: z.string().nullable(),
 		status: z.string(),
 		url: z.string(),
+		urls: deploymentUrlsSchema,
 	}),
 	resolvedFrom: z.object({
 		inputRef: z.string(),
@@ -1154,206 +1635,6 @@ const deployProject = createRoute({
 	},
 });
 
-interface ResolvedRef {
-	sha: string;
-	branch: string;
-	message: string | null;
-	refType: "sha" | "branch" | "tag" | "url";
-}
-
-async function resolveRefToCommit(
-	octokit: Octokit,
-	owner: string,
-	repo: string,
-	ref: string,
-): Promise<ResolvedRef> {
-	// Check if GitHub URL - extract ref from URL
-	const urlPatterns = [
-		// https://github.com/owner/repo/commit/sha
-		/github\.com\/[^/]+\/[^/]+\/commit\/([a-f0-9]+)/i,
-		// https://github.com/owner/repo/tree/branch
-		/github\.com\/[^/]+\/[^/]+\/tree\/(.+?)(?:\/|$)/i,
-		// https://github.com/owner/repo/releases/tag/tagname
-		/github\.com\/[^/]+\/[^/]+\/releases\/tag\/(.+?)(?:\/|$)/i,
-	];
-
-	for (let i = 0; i < urlPatterns.length; i++) {
-		const match = ref.match(urlPatterns[i]);
-		if (match) {
-			const extractedRef = match[1];
-			if (i === 0) {
-				// Commit URL - resolve the SHA
-				const result = await resolveRefToCommit(
-					octokit,
-					owner,
-					repo,
-					extractedRef,
-				);
-				return { ...result, refType: "url" };
-			} else if (i === 1) {
-				// Tree URL (branch) - resolve branch
-				try {
-					const { data: branchData } = await octokit.rest.repos.getBranch({
-						owner,
-						repo,
-						branch: extractedRef,
-					});
-					return {
-						sha: branchData.commit.sha,
-						branch: extractedRef,
-						message: branchData.commit.commit.message,
-						refType: "url",
-					};
-				} catch {
-					// May be a tag, try that next
-					const { data: tagRef } = await octokit.rest.git.getRef({
-						owner,
-						repo,
-						ref: `tags/${extractedRef}`,
-					});
-					const sha =
-						tagRef.object.type === "tag"
-							? (
-									await octokit.rest.git.getTag({
-										owner,
-										repo,
-										tag_sha: tagRef.object.sha,
-									})
-								).data.object.sha
-							: tagRef.object.sha;
-					const { data: commit } = await octokit.rest.repos.getCommit({
-						owner,
-						repo,
-						ref: sha,
-					});
-					return {
-						sha,
-						branch: extractedRef,
-						message: commit.commit.message,
-						refType: "url",
-					};
-				}
-			} else {
-				// Tag URL - resolve tag
-				const { data: tagRef } = await octokit.rest.git.getRef({
-					owner,
-					repo,
-					ref: `tags/${extractedRef}`,
-				});
-				const sha =
-					tagRef.object.type === "tag"
-						? (
-								await octokit.rest.git.getTag({
-									owner,
-									repo,
-									tag_sha: tagRef.object.sha,
-								})
-							).data.object.sha
-						: tagRef.object.sha;
-				const { data: commit } = await octokit.rest.repos.getCommit({
-					owner,
-					repo,
-					ref: sha,
-				});
-				return {
-					sha,
-					branch: extractedRef,
-					message: commit.commit.message,
-					refType: "url",
-				};
-			}
-		}
-	}
-
-	// Check if full SHA (40 hex chars)
-	if (/^[a-f0-9]{40}$/i.test(ref)) {
-		const { data: commit } = await octokit.rest.repos.getCommit({
-			owner,
-			repo,
-			ref,
-		});
-		return {
-			sha: ref,
-			branch: "manual",
-			message: commit.commit.message,
-			refType: "sha",
-		};
-	}
-
-	// Check if short SHA (7-12 hex chars)
-	if (/^[a-f0-9]{7,12}$/i.test(ref)) {
-		try {
-			const { data: commit } = await octokit.rest.repos.getCommit({
-				owner,
-				repo,
-				ref,
-			});
-			return {
-				sha: commit.sha,
-				branch: "manual",
-				message: commit.commit.message,
-				refType: "sha",
-			};
-		} catch {
-			// Not a valid SHA, continue to branch/tag resolution
-		}
-	}
-
-	// Try as branch first
-	try {
-		const { data: branchData } = await octokit.rest.repos.getBranch({
-			owner,
-			repo,
-			branch: ref,
-		});
-		return {
-			sha: branchData.commit.sha,
-			branch: ref,
-			message: branchData.commit.commit.message,
-			refType: "branch",
-		};
-	} catch {
-		// Not a branch, try as tag
-	}
-
-	// Try as tag
-	try {
-		const { data: tagRef } = await octokit.rest.git.getRef({
-			owner,
-			repo,
-			ref: `tags/${ref}`,
-		});
-		// Tags can be lightweight (pointing directly to commit) or annotated (pointing to tag object)
-		const sha =
-			tagRef.object.type === "tag"
-				? (
-						await octokit.rest.git.getTag({
-							owner,
-							repo,
-							tag_sha: tagRef.object.sha,
-						})
-					).data.object.sha
-				: tagRef.object.sha;
-		const { data: commit } = await octokit.rest.repos.getCommit({
-			owner,
-			repo,
-			ref: sha,
-		});
-		return {
-			sha,
-			branch: ref,
-			message: commit.commit.message,
-			refType: "tag",
-		};
-	} catch {
-		// Not a tag either
-	}
-
-	throw new Error(
-		`Could not resolve ref "${ref}". Make sure it's a valid commit SHA, branch name, tag name, or GitHub URL.`,
-	);
-}
-
 projects.openapi(deployProject, async (c) => {
 	const user = c.get("user");
 	if (!user) {
@@ -1363,7 +1644,7 @@ projects.openapi(deployProject, async (c) => {
 	}
 
 	const { id } = c.req.param();
-	const { ref } = c.req.valid("json");
+	const { ref, clearCache } = c.req.valid("json");
 
 	// Get user's organizations
 	const userOrgs = await db.query.userOrganization.findMany({
@@ -1406,22 +1687,17 @@ projects.openapi(deployProject, async (c) => {
 		});
 	}
 
-	// Get GitHub token
-	const token = await getGitHubToken(user.id);
-	if (!token) {
-		throw new HTTPException(401, {
-			message: "GitHub account not connected",
-		});
-	}
-
-	const octokit = new Octokit({ auth: token });
-	const [owner, repo] = project.repository.fullName.split("/");
-
-	// Resolve ref to commit
 	let resolvedRef: ResolvedRef;
 	try {
-		resolvedRef = await resolveRefToCommit(octokit, owner, repo, ref);
+		resolvedRef = await getSourceProvider(project.repository, {
+			userId: user.id,
+		}).resolveRef(ref);
 	} catch (error) {
+		if (error instanceof SourceAuthError) {
+			throw new HTTPException(401, {
+				message: "GitHub account not connected",
+			});
+		}
 		throw new HTTPException(400, {
 			message: error instanceof Error ? error.message : "Failed to resolve ref",
 		});
@@ -1480,6 +1756,7 @@ projects.openapi(deployProject, async (c) => {
 					status: DeploymentStatus.PENDING,
 					url: deploymentUrl,
 					startedAt: new Date(),
+					clearCache,
 				})
 				.returning();
 
@@ -1502,6 +1779,8 @@ projects.openapi(deployProject, async (c) => {
 			resolvedRef.branch,
 			project.deploymentUrl,
 			resolvedRef.message,
+			null,
+			clearCache,
 		);
 
 		deployment = await db.query.deployment.findFirst({
@@ -1535,6 +1814,10 @@ projects.openapi(deployProject, async (c) => {
 				commitMessage: deployment.commitMessage,
 				status: deployment.status,
 				url: deployment.url,
+				urls: buildDeploymentUrls(deployment, project.deploymentUrl, {
+					production: deployment.branch === project.repository.defaultBranch,
+					domains: await getVerifiedDomains(project.id, deployment.branch),
+				}),
 			},
 			resolvedFrom: {
 				inputRef: ref,
@@ -1547,19 +1830,24 @@ projects.openapi(deployProject, async (c) => {
 });
 
 const httpLogDataSchema = z.object({
-	method: z.string(),
-	path: z.string(),
+	requestId: z.string().nullable().optional(),
+	attribution: attributionSchema.nullable().optional(),
+	diagnosticTimeline: diagnosticTimelineSchema.optional(),
+	method: z.string().nullable(),
+	path: z.string().nullable(),
 	statusCode: z.number().nullable(),
 	wallTime: z.number().nullable(),
 	cpuTime: z.number().nullable().optional(),
 	headers: z.record(z.string(), z.string()).optional(),
 	clientIp: z.string().nullable().optional(),
-	url: z.string().optional(),
+	url: z.string().nullable().optional(),
 	outcome: z.string().nullable().optional(),
 	responseContentType: z.string().nullable().optional(),
 	origin: z.string().nullable().optional(),
 	requestSize: z.number().nullable().optional(),
 	responseSize: z.number().nullable().optional(),
+	caller: requestCallerSchema.nullable().optional(),
+	trigger: requestTriggerSchema.nullable().optional(),
 });
 
 const unifiedLogMessageSchema = z.object({
@@ -1584,7 +1872,7 @@ const requestLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	timestamp: z.string(),
-	deploymentId: z.string(),
+	deploymentId: z.string().nullable(),
 	level: z.enum(["log", "warn", "error", "info", "debug", "trace"]),
 	message: unifiedLogMessageSchema,
 	traceId: z.string().nullable().optional(),
@@ -1867,41 +2155,23 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 		return c.json({ logs: [], total: 0, limit });
 	}
 
+	if (targetDeploymentId && !deploymentIds.includes(targetDeploymentId)) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
-	const conditions = [];
-	if (targetDeploymentId) {
-		conditions.push(eq(tables.requestLog.deploymentId, targetDeploymentId));
-	} else {
-		conditions.push(inArray(tables.requestLog.deploymentId, deploymentIds));
-	}
-	if (timeThreshold) {
-		conditions.push(gte(tables.requestLog.timestamp, timeThreshold));
-	}
-	if (filterTraceId) {
-		conditions.push(eq(tables.requestLog.traceId, filterTraceId));
-	}
-
-	const logs = await db
-		.select()
-		.from(tables.requestLog)
-		.where(and(...conditions))
-		.orderBy(
-			timeRange
-				? asc(tables.requestLog.timestamp)
-				: desc(tables.requestLog.timestamp),
-		)
-		.limit(limit);
-
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
-		.from(tables.requestLog)
-		.where(and(...conditions));
-
-	const orderedLogs = timeRange ? logs : logs.reverse();
+	const page = await readRequestLogPage({
+		projectId,
+		deploymentIds,
+		deploymentId: targetDeploymentId,
+		since: timeThreshold,
+		traceId: filterTraceId,
+		limit,
+		ascending: !!timeRange,
+	});
 
 	return c.json({
-		logs: orderedLogs.map((log) => ({
+		logs: page.logs.map((log) => ({
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			timestamp: log.timestamp.toISOString(),
@@ -1909,6 +2179,9 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 			level: "log" as const,
 			message: {
 				http: {
+					requestId: log.requestId,
+					attribution: log.attribution,
+					diagnosticTimeline: log.diagnosticTimeline,
 					method: log.method,
 					path: log.path,
 					url: log.url,
@@ -1921,11 +2194,13 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 					origin: log.origin,
 					requestSize: log.requestSize,
 					responseSize: log.responseSize,
+					caller: log.caller,
+					trigger: log.trigger,
 				},
 			},
 			traceId: log.traceId,
 		})),
-		total: Number(countResult?.count || 0),
+		total: page.total,
 		limit,
 	});
 });

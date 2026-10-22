@@ -1,5 +1,5 @@
 export default {
-	async fetch(request: Request, env: PloyEnv) {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/init") {
@@ -87,6 +87,4 @@ export default {
 			},
 		);
 	},
-} satisfies {
-	fetch: (request: Request, env: PloyEnv) => Response | Promise<Response>;
-};
+} satisfies Ploy;

@@ -1,0 +1,2 @@
+kind: nextjs
+build: pnpm -w exec turbo run build --filter admin

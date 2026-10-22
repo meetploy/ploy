@@ -1,3 +1,6 @@
+import { expect, userEvent, within } from "@storybook/test";
+import { useState } from "react";
+
 import {
 	LogsViewer,
 	httpStatusField,
@@ -20,10 +23,10 @@ const meta: Meta<typeof LogsViewer> = {
 			control: "boolean",
 			description: "Whether to parse ANSI escape codes in messages",
 		},
-		showWallTime: {
+		showTimings: {
 			control: "boolean",
 			description:
-				"Whether to show wall time after the message (for HTTP logs)",
+				"Whether to show wall and CPU time after the message (for HTTP logs)",
 		},
 		autoScroll: {
 			control: "boolean",
@@ -119,6 +122,64 @@ const requestLogs: LogEntry[] = [
 				path: "/api/users",
 				statusCode: 200,
 				wallTime: 45.32,
+				cpuTime: 3,
+				requestSize: 0,
+				responseSize: 18_432,
+			},
+		},
+	},
+	{
+		id: "1-internal",
+		timestamp: new Date().toISOString(),
+		level: "info",
+		message: {
+			http: {
+				method: "GET",
+				path: "/api/users/42",
+				statusCode: 200,
+				wallTime: 6.18,
+				cpuTime: 2,
+				requestSize: 0,
+				responseSize: 512,
+				caller: {
+					deploymentId: "dpl_web_01",
+					projectId: "prj_web",
+					projectName: "web",
+				},
+			},
+		},
+	},
+	{
+		id: "1-cron",
+		timestamp: new Date().toISOString(),
+		level: "info",
+		message: {
+			http: {
+				method: "POST",
+				path: "/_ploy/cron/trigger",
+				statusCode: 200,
+				wallTime: 344,
+				cpuTime: 1,
+				requestSize: 0,
+				responseSize: 32,
+				trigger: "cron",
+			},
+		},
+	},
+	{
+		id: "1-queue",
+		timestamp: new Date().toISOString(),
+		level: "info",
+		message: {
+			http: {
+				method: "POST",
+				path: "/_ploy/queue/message",
+				statusCode: 200,
+				wallTime: 52.4,
+				cpuTime: 3,
+				requestSize: 128,
+				responseSize: 16,
+				trigger: "queue",
 			},
 		},
 	},
@@ -132,6 +193,9 @@ const requestLogs: LogEntry[] = [
 				path: "/api/auth/login",
 				statusCode: 201,
 				wallTime: 123.45,
+				cpuTime: 41,
+				requestSize: 312,
+				responseSize: 96,
 			},
 		},
 	},
@@ -145,6 +209,9 @@ const requestLogs: LogEntry[] = [
 				path: "/api/redirect",
 				statusCode: 301,
 				wallTime: 12.1,
+				cpuTime: 0.4,
+				requestSize: 0,
+				responseSize: 0,
 			},
 		},
 	},
@@ -158,6 +225,9 @@ const requestLogs: LogEntry[] = [
 				path: "/api/not-found",
 				statusCode: 404,
 				wallTime: 5.67,
+				cpuTime: 2,
+				requestSize: 0,
+				responseSize: 1_245_184,
 			},
 		},
 	},
@@ -171,6 +241,7 @@ const requestLogs: LogEntry[] = [
 				path: "/api/error",
 				statusCode: 500,
 				wallTime: 250.0,
+				cpuTime: 180,
 			},
 		},
 	},
@@ -238,7 +309,7 @@ export const RequestLogs: Story = {
 	args: {
 		logs: requestLogs,
 		summaryFields: [httpStatusField, httpMethodField],
-		showWallTime: true,
+		showTimings: true,
 		emptyMessage: "No requests yet",
 		title: "Request Logs",
 		className: "h-[350px]",
@@ -307,6 +378,33 @@ export const LightAndDark: Story = {
 	),
 };
 
+export const RequestLogsLightAndDark: Story = {
+	render: () => (
+		<div className="flex gap-8">
+			<div className="flex-1 p-6 rounded-xl bg-gray-100">
+				<p className="text-sm text-gray-600 mb-4 font-medium">Light Mode</p>
+				<LogsViewer
+					logs={requestLogs}
+					summaryFields={[httpStatusField, httpMethodField]}
+					showTimings
+					title="Request Logs"
+					className="h-[350px]"
+				/>
+			</div>
+			<div className="flex-1 dark p-6 rounded-xl bg-[#0a0a0a]">
+				<p className="text-sm text-gray-400 mb-4 font-medium">Dark Mode</p>
+				<LogsViewer
+					logs={requestLogs}
+					summaryFields={[httpStatusField, httpMethodField]}
+					showTimings
+					title="Request Logs"
+					className="h-[350px]"
+				/>
+			</div>
+		</div>
+	),
+};
+
 export const PayloadFallback: Story = {
 	args: {
 		logs: [
@@ -342,5 +440,148 @@ export const PayloadFallback: Story = {
 		emptyMessage: "No logs",
 		title: "Payload Logs",
 		className: "h-[300px]",
+	},
+};
+
+export const RequestAttribution: Story = {
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await userEvent.selectOptions(
+			canvas.getByLabelText("Request attribution"),
+			"Cause unknown",
+		);
+		await expect(
+			canvas.queryByText("Application response", { selector: "summary" }),
+		).not.toBeInTheDocument();
+		await userEvent.selectOptions(
+			canvas.getByLabelText("Request attribution"),
+			"all",
+		);
+		await userEvent.click(
+			canvas.getByText("Ploy issue", { selector: "summary" }),
+		);
+		await userEvent.click(
+			canvas.getByText("Cause unknown · suspected", { selector: "summary" }),
+		);
+	},
+	args: {
+		className: "h-[680px]",
+		title: "Request logs",
+		showHeader: true,
+		showTimings: true,
+		summaryFields: [httpStatusField, httpMethodField],
+		logs: [
+			{
+				category: "platform_dependency",
+				confidence: "confirmed",
+				service: "db",
+				code: "timeout",
+				responseSource: "platform",
+			},
+			{
+				category: "platform_dependency",
+				confidence: "suspected",
+				service: "db",
+				code: "timeout",
+				responseSource: "application",
+			},
+			{
+				category: "application_response",
+				confidence: "unknown",
+				service: null,
+				code: "response_5xx",
+				responseSource: "application",
+			},
+			{
+				category: "application_exception",
+				confidence: "unknown",
+				service: "handler",
+				code: "uncaught_exception",
+				responseSource: "application",
+			},
+			{
+				category: "unknown",
+				confidence: "unknown",
+				service: null,
+				code: "unknown",
+				responseSource: "unknown",
+			},
+		].map((attribution, index) => ({
+			id: `fixture-${index}`,
+			level: "error",
+			createdAt: "2026-10-09T00:00:00Z",
+			message: {
+				http: {
+					method: index === 4 ? null : "GET",
+					path: index === 4 ? null : "/fixture",
+					statusCode: 500,
+					wallTime: null,
+					requestId: `a1000000-0000-4000-8000-00000000000${index}`,
+					attribution: {
+						version: 1,
+						...attribution,
+						evidenceIds: ["fixture-event"],
+						missingEvidence: index === 4,
+						streamState: "complete",
+					},
+					diagnosticTimeline: [
+						{
+							eventId: "fixture-event",
+							timestamp: "2026-10-09T00:00:00Z",
+							service: "edge",
+							code: "none",
+						},
+					],
+				},
+			},
+		})) as LogEntry[],
+	},
+};
+
+export const AttributionFilterRefresh: Story = {
+	args: RequestAttribution.args,
+	render: function RefreshFixture(args) {
+		const [logs, setLogs] = useState(args.logs);
+		return (
+			<>
+				<button
+					onClick={() =>
+						setLogs([
+							{
+								id: "legacy",
+								level: "info",
+								message: {
+									http: {
+										method: "GET",
+										path: "/legacy",
+										statusCode: 200,
+										wallTime: null,
+									},
+								},
+							},
+						])
+					}
+				>
+					Load legacy requests
+				</button>
+				<LogsViewer {...args} logs={logs} />
+			</>
+		);
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await userEvent.selectOptions(
+			canvas.getByLabelText("Request attribution"),
+			"Ploy issue",
+		);
+		await userEvent.click(
+			canvas.getByRole("button", { name: "Load legacy requests" }),
+		);
+		await expect(canvas.queryByText("GET 200 /legacy")).not.toBeInTheDocument();
+		await userEvent.selectOptions(
+			canvas.getByLabelText("Request attribution"),
+			"all",
+		);
+		await expect(canvas.getByText("GET 200 /legacy")).toBeVisible();
 	},
 };

@@ -1,7 +1,7 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { cloudflare } from "@cloudflare/vite-plugin";
+import { ploy } from "@meetploy/vite";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import type { Plugin, ViteDevServer } from "vite";
@@ -111,5 +111,5 @@ function prerenderRoutesPlugin(): Plugin {
 }
 
 export default defineConfig({
-	plugins: [react(), tailwindcss(), cloudflare(), prerenderRoutesPlugin()],
+	plugins: [react(), tailwindcss(), ...ploy(), prerenderRoutesPlugin()],
 });

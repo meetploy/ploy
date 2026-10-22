@@ -2,11 +2,9 @@
 
 import {
 	Github,
-	GitCommit,
 	Settings,
 	ExternalLink,
 	AlertTriangle,
-	GitBranch,
 	Activity,
 	Users,
 	Eye,
@@ -20,10 +18,18 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
+import {
+	CurrentDeploymentCard,
+	getDeploymentStatusStyle,
+	LastBuildCard,
+} from "@/components/dashboard/deployment-status-cards";
+import { GitHubConnectionAlerts } from "@/components/github/github-connection-alerts";
+import { PushToDeployEmptyState } from "@/components/repository/push-to-deploy-empty-state";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
-import { getStatusDisplay } from "@/lib/status-utils";
+import { getStatusDisplay, isDeploymentInProgress } from "@/lib/status-utils";
 
+import { getRepositoryWebUrl, isPloyRepository } from "@meetploy/shared";
 import {
 	Alert,
 	AlertDescription,
@@ -100,26 +106,8 @@ export function DashboardContent({
 	);
 
 	const repository = repositoryData?.repository ?? initialRepository;
-
-	const { data: installationData } = api.useQuery(
-		"get",
-		"/repositories/{repositoryId}/installation",
-		{
-			params: {
-				path: {
-					repositoryId: repositoryId ?? "",
-				},
-			},
-		},
-		{
-			enabled: !!repositoryId,
-		},
-	);
-
-	const hasInstallation =
-		installationData?.hasInstallation ?? initialHasInstallation;
-
-	const installationDeleted = installationData?.installation?.deleted ?? false;
+	const isPloyRepo = isPloyRepository(repository);
+	const repositoryWebUrl = getRepositoryWebUrl(repository);
 
 	const { data: deploymentsData, refetch: refetchDeployments } = api.useQuery(
 		"get",
@@ -134,7 +122,12 @@ export function DashboardContent({
 		},
 		{
 			enabled: !!projectId,
-			refetchInterval: 5000,
+			refetchInterval: (query) =>
+				query.state.data?.deployments.some((deployment) =>
+					isDeploymentInProgress(deployment.status),
+				)
+					? 5000
+					: false,
 		},
 	);
 
@@ -176,15 +169,33 @@ export function DashboardContent({
 
 	const deployments = deploymentsData?.deployments ?? initialDeployments ?? [];
 	const lastDeployment = deployments[0];
-	const lastBuildTime = lastDeployment?.createdAt ?? null;
-	const lastBuildStatus = lastDeployment?.status ?? "N/A";
+	const latestDeploymentId = project?.latestDeploymentId ?? null;
+	const listedProductionDeployment = latestDeploymentId
+		? deployments.find((d) => d.id === latestDeploymentId)
+		: undefined;
 
-	const currentDeployment = project?.latestDeploymentId
-		? (deployments.find((d) => d.id === project.latestDeploymentId) ??
-			lastDeployment)
-		: lastDeployment;
+	const { data: productionDeploymentData } = api.useQuery(
+		"get",
+		"/deployments/{deploymentId}",
+		{
+			params: {
+				path: {
+					deploymentId: latestDeploymentId ?? "",
+				},
+			},
+		},
+		{
+			enabled: !!latestDeploymentId && !listedProductionDeployment,
+		},
+	);
 
-	const isProduction = currentDeployment?.id === project?.latestDeploymentId;
+	const currentDeployment =
+		listedProductionDeployment ??
+		productionDeploymentData?.deployment ??
+		lastDeployment;
+
+	const isProduction =
+		!!currentDeployment && currentDeployment.id === latestDeploymentId;
 
 	const quickActions = [
 		{
@@ -204,12 +215,12 @@ export function DashboardContent({
 					},
 				]
 			: []),
-		...(repository?.url
+		...(repositoryWebUrl
 			? [
 					{
 						icon: Github,
 						label: "View Repository",
-						href: repository.url,
+						href: repositoryWebUrl,
 						external: true,
 					},
 				]
@@ -258,15 +269,17 @@ export function DashboardContent({
 						Create Deployment
 					</Button>
 					{fullDeploymentUrl && (
-						<Button asChild>
-							<a
-								href={fullDeploymentUrl}
-								target="_blank"
-								rel="noopener noreferrer"
-							>
-								<ExternalLink className="mr-2 h-4 w-4" />
-								Visit Site
-							</a>
+						<Button
+							render={
+								<a
+									href={fullDeploymentUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+								/>
+							}
+						>
+							<ExternalLink className="mr-2 h-4 w-4" />
+							Visit Site
 						</Button>
 					)}
 				</div>
@@ -279,88 +292,18 @@ export function DashboardContent({
 						<AlertTriangle className="h-4 w-4" />
 						<AlertTitle>No Repository Connected</AlertTitle>
 						<AlertDescription>
-							This project is not connected to a GitHub repository. Connect a
+							This project is not connected to a repository. Connect a
 							repository to enable syncing.
 						</AlertDescription>
 					</Alert>
 				)}
 
-				{repositoryId && hasInstallation === false && (
-					<Card className="border-yellow-500/50 dark:bg-yellow-950/20 bg-yellow-50/50">
-						<CardHeader>
-							<CardTitle className="flex items-center gap-2 text-yellow-600 dark:text-yellow-400">
-								<AlertTriangle className="h-5 w-5" />
-								GitHub App Installation Required
-							</CardTitle>
-							<CardDescription className="text-yellow-800 dark:text-yellow-200">
-								To enable automatic syncing, you need to install the Ploy GitHub
-								App on this repository.
-							</CardDescription>
-						</CardHeader>
-						<CardContent className="space-y-4">
-							<div className="text-sm text-yellow-800 dark:text-yellow-200">
-								<p className="mb-2">The GitHub App allows Ploy to:</p>
-								<ul className="list-disc list-inside space-y-1">
-									<li>Automatically sync your files</li>
-									<li>Trigger builds when you push changes</li>
-									<li>Monitor repository events for updates</li>
-								</ul>
-							</div>
-							<Button asChild>
-								<a
-									href={`https://github.com/apps/${config.githubAppName}/installations/new`}
-									target="_blank"
-									rel="noopener noreferrer"
-								>
-									<Github className="mr-2 h-4 w-4" />
-									Install GitHub App
-								</a>
-							</Button>
-						</CardContent>
-					</Card>
-				)}
-
-				{repositoryId && installationDeleted && (
-					<Alert variant="destructive">
-						<AlertTriangle className="h-4 w-4" />
-						<AlertTitle>GitHub App Installation Deleted</AlertTitle>
-						<AlertDescription>
-							The GitHub App installation for this repository has been deleted.
-							To resume automatic syncing and deployments, please reinstall the
-							app in your{" "}
-							<a
-								href={`https://github.com/apps/${config.githubAppName}/installations/new`}
-								target="_blank"
-								rel="noopener noreferrer"
-								className="underline"
-							>
-								GitHub settings
-							</a>
-							.
-						</AlertDescription>
-					</Alert>
-				)}
-
-				{repository?.status === "removed" && (
-					<Alert variant="destructive">
-						<AlertTriangle className="h-4 w-4" />
-						<AlertTitle>Repository Access Removed</AlertTitle>
-						<AlertDescription>
-							This repository has been removed from your GitHub App
-							installation. Updates will no longer be synced. Please reconnect
-							the repository in your{" "}
-							<a
-								href="https://github.com/settings/installations"
-								target="_blank"
-								rel="noopener noreferrer"
-								className="underline"
-							>
-								GitHub settings
-							</a>{" "}
-							to resume syncing.
-						</AlertDescription>
-					</Alert>
-				)}
+				<GitHubConnectionAlerts
+					repositoryId={repositoryId}
+					repositoryStatus={repository?.status}
+					repositoryProvider={repository?.provider}
+					initialHasInstallation={initialHasInstallation}
+				/>
 			</div>
 
 			{/* Dashboard Grid */}
@@ -369,25 +312,29 @@ export function DashboardContent({
 				<Card className="h-48 flex flex-col">
 					<CardHeader>
 						<CardTitle>Live URLs</CardTitle>
-						<Button variant="ghost" size="icon" asChild>
-							<a
-								href={fullDeploymentUrl ?? "#"}
-								target="_blank"
-								rel="noopener noreferrer"
-							>
-								<ExternalLink className="h-4 w-4" />
-							</a>
+						<Button
+							variant="ghost"
+							size="icon"
+							render={
+								<a
+									href={fullDeploymentUrl ?? "#"}
+									target="_blank"
+									rel="noopener noreferrer"
+								/>
+							}
+						>
+							<ExternalLink className="h-4 w-4" />
 						</Button>
 					</CardHeader>
-					<CardContent className="flex-1 flex items-center">
+					<CardContent className="flex-1 flex items-center min-w-0">
 						{fullDeploymentUrl || verifiedCustomDomain ? (
-							<div className="space-y-2">
+							<div className="space-y-2 min-w-0 w-full">
 								{fullDeploymentUrl && (
 									<a
 										href={fullDeploymentUrl}
 										target="_blank"
 										rel="noopener noreferrer"
-										className="text-blue-500 hover:text-blue-400 transition-colors text-sm break-all block"
+										className="text-blue-500 hover:text-blue-400 transition-colors text-sm truncate block"
 									>
 										{fullDeploymentUrl}
 									</a>
@@ -397,7 +344,7 @@ export function DashboardContent({
 										href={`${protocol}://${verifiedCustomDomain.domain}`}
 										target="_blank"
 										rel="noopener noreferrer"
-										className="text-blue-500 hover:text-blue-400 transition-colors text-sm break-all block"
+										className="text-blue-500 hover:text-blue-400 transition-colors text-sm truncate block"
 									>
 										{protocol}://{verifiedCustomDomain.domain}
 									</a>
@@ -411,139 +358,29 @@ export function DashboardContent({
 					</CardContent>
 				</Card>
 
-				<Card className="h-48 flex flex-col">
-					<CardHeader>
-						<div className="flex items-center gap-3">
-							<CardTitle>Current Deployment</CardTitle>
-							{isProduction && <Tag variant="success">Production</Tag>}
-						</div>
-						<Button variant="ghost" size="icon" asChild>
-							<Link
-								href={`/dashboard/${orgId}/${projectId}/deployments/${currentDeployment?.id ?? ""}`}
-							>
-								<GitBranch className="h-4 w-4" />
-							</Link>
-						</Button>
-					</CardHeader>
-					<CardContent className="flex-1">
-						{currentDeployment ? (
-							<div className="space-y-3">
-								<div className="flex items-center gap-2 text-sm">
-									<GitBranch className="w-4 h-4 text-muted-foreground" />
-									<span className="dark:text-white text-gray-900 font-medium">
-										{currentDeployment.branch}
-									</span>
-									{deploymentUrl && (
-										<a
-											href={`${protocol}://${deploymentUrl}---${currentDeployment.sanitizedBranch}.${config.customDomain}`}
-											target="_blank"
-											rel="noopener noreferrer"
-											className="text-muted-foreground hover:text-blue-500 transition-colors"
-										>
-											<ExternalLink className="w-3 h-3" />
-										</a>
-									)}
-								</div>
+				<CurrentDeploymentCard
+					orgId={orgId}
+					projectId={projectId}
+					deployment={currentDeployment}
+					isProduction={isProduction}
+					repository={repository}
+					branchUrl={
+						currentDeployment && deploymentUrl
+							? `${protocol}://${deploymentUrl}---${currentDeployment.sanitizedBranch}.${config.customDomain}`
+							: null
+					}
+					commitPreviewUrl={
+						currentDeployment && deploymentUrl
+							? `${protocol}://${deploymentUrl}--${currentDeployment.commitSha.substring(0, 7)}.${config.customDomain}`
+							: null
+					}
+				/>
 
-								<div className="flex items-center gap-2 text-sm">
-									<GitCommit className="w-4 h-4 text-muted-foreground" />
-									{repository?.url ? (
-										<a
-											href={`${repository.url}/commit/${currentDeployment.commitSha}`}
-											target="_blank"
-											rel="noopener noreferrer"
-											className="text-teal-500 font-mono hover:underline"
-										>
-											{currentDeployment.commitSha.substring(0, 7)}
-										</a>
-									) : (
-										<span className="text-muted-foreground font-mono">
-											{currentDeployment.commitSha.substring(0, 7)}
-										</span>
-									)}
-									{deploymentUrl && (
-										<a
-											href={`${protocol}://${deploymentUrl}--${currentDeployment.commitSha.substring(0, 7)}.${config.customDomain}`}
-											target="_blank"
-											rel="noopener noreferrer"
-											className="text-muted-foreground hover:text-blue-500 transition-colors"
-										>
-											<ExternalLink className="w-3 h-3" />
-										</a>
-									)}
-								</div>
-
-								{currentDeployment.commitMessage && (
-									<p
-										className="text-sm text-muted-foreground line-clamp-2"
-										title={currentDeployment.commitMessage}
-									>
-										{currentDeployment.commitMessage}
-									</p>
-								)}
-							</div>
-						) : (
-							<p className="text-muted-foreground text-sm">
-								No deployments yet
-							</p>
-						)}
-					</CardContent>
-				</Card>
-
-				<Card className="h-48 flex flex-col">
-					<CardHeader>
-						<CardTitle>Last Build</CardTitle>
-						<Button variant="ghost" size="icon" asChild>
-							<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-								<Settings className="h-4 w-4" />
-							</Link>
-						</Button>
-					</CardHeader>
-					<CardContent className="flex-1 flex flex-col justify-center">
-						{lastDeployment ? (
-							<>
-								<div className="flex items-center gap-3 mb-2">
-									<div
-										className={`w-8 h-8 rounded-full flex items-center justify-center ${
-											lastBuildStatus === "success"
-												? "bg-green-500/20"
-												: lastBuildStatus === "failed"
-													? "bg-red-500/20"
-													: "bg-yellow-500/20"
-										}`}
-									>
-										{lastBuildStatus === "success" ? (
-											<Check className="w-5 h-5 text-green-500" />
-										) : lastBuildStatus === "failed" ? (
-											<X className="w-5 h-5 text-red-500" />
-										) : (
-											<Activity className="w-5 h-5 text-yellow-500" />
-										)}
-									</div>
-									<span
-										className={`text-xl font-bold ${
-											lastBuildStatus === "success"
-												? "text-green-500"
-												: lastBuildStatus === "failed"
-													? "text-red-500"
-													: "text-yellow-500"
-										}`}
-									>
-										{getStatusDisplay(lastBuildStatus).label}
-									</span>
-								</div>
-								{lastBuildTime && (
-									<Time
-										timestamp={lastBuildTime}
-										className="text-sm text-muted-foreground pl-11"
-									/>
-								)}
-							</>
-						) : (
-							<p className="text-muted-foreground text-sm">No builds yet</p>
-						)}
-					</CardContent>
-				</Card>
+				<LastBuildCard
+					orgId={orgId}
+					projectId={projectId}
+					deployment={lastDeployment}
+				/>
 
 				{/* Row 2 - Quick Actions and Recent Deployments */}
 				<Card>
@@ -599,6 +436,7 @@ export function DashboardContent({
 
 							return (
 								<Link
+									prefetch={true}
 									key={action.label}
 									href={action.href ?? "#"}
 									className="block"
@@ -620,7 +458,13 @@ export function DashboardContent({
 						</div>
 					</CardHeader>
 					<CardContent>
-						{deployments.length === 0 ? (
+						{deployments.length === 0 && isPloyRepo && repository ? (
+							<PushToDeployEmptyState
+								repositoryId={repository.id}
+								defaultBranch={repository.defaultBranch}
+								projectId={projectId}
+							/>
+						) : deployments.length === 0 ? (
 							<div className="flex items-center justify-center h-32 text-muted-foreground">
 								No deployments yet
 							</div>
@@ -633,6 +477,7 @@ export function DashboardContent({
 
 									return (
 										<Link
+											prefetch={true}
 											key={deployment.id}
 											href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
 											className="block"
@@ -649,16 +494,13 @@ export function DashboardContent({
 																icon={
 																	deployment.status === "success" ? (
 																		<Check />
-																	) : deployment.status === "failed" ? (
+																	) : deployment.status === "failure" ? (
 																		<X />
 																	) : undefined
 																}
 																variant={
-																	deployment.status === "success"
-																		? "success"
-																		: deployment.status === "failed"
-																			? "error"
-																			: "default"
+																	getDeploymentStatusStyle(deployment.status)
+																		.tag
 																}
 															>
 																{statusDisplay.label}
@@ -766,11 +608,18 @@ export function DashboardContent({
 									})}
 								</div>
 
-								<Button asChild variant="outline" className="w-full">
-									<Link href={`/dashboard/${orgId}/${projectId}/analytics`}>
-										<BarChart3 className="mr-2 h-4 w-4" />
-										View Analytics
-									</Link>
+								<Button
+									variant="outline"
+									className="w-full"
+									render={
+										<Link
+											prefetch={true}
+											href={`/dashboard/${orgId}/${projectId}/analytics`}
+										/>
+									}
+								>
+									<BarChart3 className="mr-2 h-4 w-4" />
+									View Analytics
 								</Button>
 							</div>
 						)}

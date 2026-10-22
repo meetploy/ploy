@@ -103,6 +103,8 @@ export type DeploymentResponse =
 	paths["/deployments/{deploymentId}"]["get"]["responses"]["200"]["content"]["application/json"];
 export type DeploymentsListResponse =
 	paths["/deployments"]["get"]["responses"]["200"]["content"]["application/json"];
+export type DeploymentsByOrgResponse =
+	paths["/deployments/by-org/{orgId}"]["get"]["responses"]["200"]["content"]["application/json"];
 export type DeploymentLogsResponse =
 	paths["/deployments/{deploymentId}/logs"]["get"]["responses"]["200"]["content"]["application/json"];
 export type RetryDeploymentResponse =

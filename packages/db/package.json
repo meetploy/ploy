@@ -22,21 +22,25 @@
 		"lint": "eslint . && prettier --check .",
 		"migrate": "pnpm drizzle-kit migrate --config drizzle.config.ts",
 		"migrations": "pnpm drizzle-kit generate --config drizzle.config.ts",
+		"migrations:check": "pnpm drizzle-kit check --config drizzle.config.ts",
 		"push": "pnpm drizzle-kit push --force --config drizzle.config.ts",
 		"seed": "node dist/seed.js"
 	},
 	"dependencies": {
+		"@kubiks/otel-drizzle": "2.0.3",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/logger": "workspace:*",
+		"@meetploy/shared": "workspace:*",
 		"@octokit/auth-app": "8.1.1",
+		"@opentelemetry/api": "1.9.0",
 		"@steebchen/id": "1.5.0",
-		"drizzle-orm": "1.0.0-beta.1-57a367f",
+		"drizzle-orm": "1.0.0-rc.4",
 		"pg": "^8.16.3",
 		"zod": "4.3.5"
 	},
 	"devDependencies": {
 		"@types/pg": "^8.15.5",
-		"drizzle-kit": "1.0.0-beta.1-57a367f",
+		"drizzle-kit": "1.0.0-rc.4",
 		"ioredis": "5.8.0"
 	}
 }

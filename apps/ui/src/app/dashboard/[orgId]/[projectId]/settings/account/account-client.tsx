@@ -3,6 +3,7 @@
 import { Github, CheckCircle, XCircle, Loader2 } from "lucide-react";
 import { useState } from "react";
 
+import { GitHubReconnectActions } from "@/components/github/github-reconnect";
 import { toast } from "@/components/ui/use-toast";
 import { useDeleteAccount, useUpdateUser } from "@/hooks/useUser";
 import { useUser } from "@/hooks/useUser";
@@ -35,7 +36,7 @@ export function AccountClient() {
 
 	const handleUpdateUser = async () => {
 		try {
-			await updateUserMutation.mutateAsync({
+			const result = await updateUserMutation.mutateAsync({
 				body: {
 					name: name || undefined,
 					email: email || undefined,
@@ -44,7 +45,7 @@ export function AccountClient() {
 
 			toast({
 				title: "Success",
-				description: "Your account information has been updated.",
+				description: result.message,
 			});
 		} catch (error) {
 			toast({
@@ -199,9 +200,15 @@ export function AccountClient() {
 						</CardContent>
 						<CardFooter>
 							{user?.hasGitHubAccount ? (
-								<p className="text-sm text-muted-foreground">
-									Your GitHub account is successfully linked to Ploy
-								</p>
+								<div className="space-y-3">
+									<p className="text-sm text-muted-foreground">
+										Your GitHub account is successfully linked to Ploy. If
+										deployments fail with a GitHub authentication error, or a
+										repository moved to another account or organization,
+										reconnect it here.
+									</p>
+									<GitHubReconnectActions />
+								</div>
 							) : (
 								<Button
 									onClick={() => void handleConnectGitHub()}

@@ -1,0 +1,14 @@
+{
+	"title": "Platform",
+	"description": "Deployments, Git sources, configuration, and environment variables",
+	"icon": "Cloud",
+	"pages": [
+		"configuration",
+		"ploy-git",
+		"move-source",
+		"env-vars",
+		"skew-protection",
+		"monorepos",
+		"deploy-to-ploy"
+	]
+}

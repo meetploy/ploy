@@ -1,22 +1,336 @@
 /* eslint-disable no-unused-vars */
 
+import {
+	createCipheriv,
+	createDecipheriv,
+	createHash,
+	hkdfSync,
+	randomBytes,
+} from "node:crypto";
+
 import { id } from "@steebchen/id";
+import { sql } from "drizzle-orm";
 import {
 	bigint,
 	boolean,
+	check,
+	customType,
 	index,
 	integer,
 	jsonb,
 	pgEnum,
-	pgTable,
 	primaryKey,
 	real,
+	snakeCase,
 	text,
 	timestamp,
 	unique,
+	uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+import {
+	ProjectKind,
+	BuildLogLevel,
+	BuildMachineType,
+} from "@meetploy/shared/build-enums";
+
+import type {
+	RequestAttribution,
+	DiagnosticEvent,
+	WorkerJobKind,
+} from "@meetploy/shared";
+
+export {
+	ProjectKind,
+	BuildLogLevel,
+	BuildMachineType,
+	BUILD_MACHINE_SPECS,
+} from "@meetploy/shared/build-enums";
+
 export const shortid = () => id();
+
+// Lowercase 20-char hex id used for resources (e.g. Turso cloud databases)
+// whose external naming requirements forbid the case-mixed Base62 shortid.
+export const lowercaseId = () => randomBytes(10).toString("hex");
+
+// Byte-sortable text column for ids. Uses C collation so that case-mixed
+// Base62 ids (from @steebchen/id) sort chronologically regardless of the
+// database's default collation.
+const cText = customType<{ data: string; driverData: string }>({
+	dataType: () => 'text COLLATE "C"',
+});
+
+const SECRET_ALGORITHM = "aes-256-gcm";
+const SECRET_IV_BYTES = 12;
+const SECRET_KEY_BYTES = 32;
+const SECRET_TAG_BYTES = 16;
+const SECRET_FORMAT_PREFIX = "ploy:v1:";
+const DEVELOPMENT_ENCRYPTION_KEY =
+	"ploy-development-encryption-key-not-for-production";
+const SECRET_HKDF_INFO = "ploy-secret-envelope-kek:v1";
+
+export const secretEncryptionContexts = {
+	accountAccessToken: "account.access_token",
+	accountRefreshToken: "account.refresh_token",
+	accountIdToken: "account.id_token",
+	environmentVariableValue: "environment_variable.value",
+	projectAuthJwtSecret: "project_auth_binding.jwt_secret",
+} as const;
+
+export type SecretEncryptionContext =
+	(typeof secretEncryptionContexts)[keyof typeof secretEncryptionContexts];
+
+interface SecretCiphertextParts {
+	keyId: string;
+	wrappedKeyIv: Buffer;
+	wrappedKey: Buffer;
+	wrappedKeyTag: Buffer;
+	valueIv: Buffer;
+	value: Buffer;
+	valueTag: Buffer;
+}
+
+function encodeSecretPart(value: Buffer): string {
+	return value.toString("base64url");
+}
+
+function decodeSecretPart(value: string): Buffer {
+	return Buffer.from(value, "base64url");
+}
+
+function getEncryptionKeys(): string[] {
+	const configured = process.env.ENCRYPTION_KEY;
+	if (!configured?.trim()) {
+		if (process.env.NODE_ENV === "production") {
+			throw new Error("ENCRYPTION_KEY must be set in production");
+		}
+		return [DEVELOPMENT_ENCRYPTION_KEY];
+	}
+
+	const keys = configured
+		.split(",")
+		.map((key) => key.trim())
+		.filter(Boolean);
+	if (keys.length === 0) {
+		throw new Error("ENCRYPTION_KEY must contain at least one key");
+	}
+	for (const key of keys) {
+		if (Buffer.byteLength(key, "utf8") < SECRET_KEY_BYTES) {
+			throw new Error("Each ENCRYPTION_KEY entry must be at least 32 bytes");
+		}
+	}
+
+	return keys;
+}
+
+function getEncryptionKeyId(key: string): string {
+	return createHash("sha256")
+		.update(key, "utf8")
+		.digest("base64url")
+		.slice(0, 12);
+}
+
+function getWrappingKey(key: string): Buffer {
+	return Buffer.from(
+		hkdfSync(
+			"sha256",
+			Buffer.from(key, "utf8"),
+			Buffer.alloc(0),
+			Buffer.from(SECRET_HKDF_INFO, "utf8"),
+			SECRET_KEY_BYTES,
+		),
+	);
+}
+
+function getSecretAdditionalData(context: SecretEncryptionContext): Buffer {
+	return Buffer.from(`ploy-secret|v1|${context}`, "utf8");
+}
+
+function encryptSecretPart(
+	plaintext: Buffer,
+	key: Buffer,
+	additionalData: Buffer,
+): { iv: Buffer; ciphertext: Buffer; tag: Buffer } {
+	const iv = randomBytes(SECRET_IV_BYTES);
+	const cipher = createCipheriv(SECRET_ALGORITHM, key, iv);
+	cipher.setAAD(additionalData);
+	const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+	return { iv, ciphertext, tag: cipher.getAuthTag() };
+}
+
+function decryptSecretPart(
+	ciphertext: Buffer,
+	key: Buffer,
+	iv: Buffer,
+	tag: Buffer,
+	additionalData: Buffer,
+): Buffer {
+	const decipher = createDecipheriv(SECRET_ALGORITHM, key, iv);
+	decipher.setAAD(additionalData);
+	decipher.setAuthTag(tag);
+	return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+function parseSecretCiphertext(value: string): SecretCiphertextParts {
+	const parts = value.split(":");
+	if (parts.length !== 9) {
+		throw new Error(
+			`Malformed encrypted secret: expected 9 parts, received ${String(parts.length)}`,
+		);
+	}
+
+	const [
+		namespace,
+		version,
+		keyId,
+		wrappedKeyIv,
+		wrappedKey,
+		wrappedKeyTag,
+		valueIv,
+		ciphertext,
+		valueTag,
+	] = parts;
+	if (`${namespace}:${version}:` !== SECRET_FORMAT_PREFIX) {
+		throw new Error("Unsupported encrypted secret version");
+	}
+
+	const parsed = {
+		keyId,
+		wrappedKeyIv: decodeSecretPart(wrappedKeyIv),
+		wrappedKey: decodeSecretPart(wrappedKey),
+		wrappedKeyTag: decodeSecretPart(wrappedKeyTag),
+		valueIv: decodeSecretPart(valueIv),
+		value: decodeSecretPart(ciphertext),
+		valueTag: decodeSecretPart(valueTag),
+	};
+	if (
+		parsed.wrappedKeyIv.length !== SECRET_IV_BYTES ||
+		parsed.valueIv.length !== SECRET_IV_BYTES
+	) {
+		throw new Error("Encrypted secret contains an invalid IV");
+	}
+	if (
+		parsed.wrappedKeyTag.length !== SECRET_TAG_BYTES ||
+		parsed.valueTag.length !== SECRET_TAG_BYTES
+	) {
+		throw new Error("Encrypted secret contains an invalid authentication tag");
+	}
+
+	return parsed;
+}
+
+export function validateEncryptionKey(): void {
+	getEncryptionKeys();
+}
+
+export function isEncryptedSecret(value: string): boolean {
+	return value.startsWith(SECRET_FORMAT_PREFIX);
+}
+
+export function encryptSecret(
+	plaintext: string,
+	context: SecretEncryptionContext,
+): string {
+	const masterKey = getEncryptionKeys()[0];
+	const dataKey = randomBytes(SECRET_KEY_BYTES);
+	const additionalData = getSecretAdditionalData(context);
+	const encryptedValue = encryptSecretPart(
+		Buffer.from(plaintext, "utf8"),
+		dataKey,
+		additionalData,
+	);
+	const encryptedDataKey = encryptSecretPart(
+		dataKey,
+		getWrappingKey(masterKey),
+		additionalData,
+	);
+
+	return [
+		SECRET_FORMAT_PREFIX.slice(0, -1),
+		getEncryptionKeyId(masterKey),
+		encodeSecretPart(encryptedDataKey.iv),
+		encodeSecretPart(encryptedDataKey.ciphertext),
+		encodeSecretPart(encryptedDataKey.tag),
+		encodeSecretPart(encryptedValue.iv),
+		encodeSecretPart(encryptedValue.ciphertext),
+		encodeSecretPart(encryptedValue.tag),
+	].join(":");
+}
+
+export function decryptSecret(
+	value: string,
+	context: SecretEncryptionContext,
+): string {
+	if (!value.startsWith("ploy:")) {
+		return value;
+	}
+	if (!isEncryptedSecret(value)) {
+		throw new Error("Unsupported encrypted secret version");
+	}
+
+	const parts = parseSecretCiphertext(value);
+	const candidates = getEncryptionKeys().filter(
+		(key) => getEncryptionKeyId(key) === parts.keyId,
+	);
+	if (candidates.length === 0) {
+		throw new Error(
+			`Encrypted secret key ${parts.keyId} is not in the ENCRYPTION_KEY keyring`,
+		);
+	}
+
+	const additionalData = getSecretAdditionalData(context);
+	for (const candidate of candidates) {
+		try {
+			const dataKey = decryptSecretPart(
+				parts.wrappedKey,
+				getWrappingKey(candidate),
+				parts.wrappedKeyIv,
+				parts.wrappedKeyTag,
+				additionalData,
+			);
+			if (dataKey.length !== SECRET_KEY_BYTES) {
+				throw new Error("Encrypted secret contains an invalid data key");
+			}
+			return decryptSecretPart(
+				parts.value,
+				dataKey,
+				parts.valueIv,
+				parts.valueTag,
+				additionalData,
+			).toString("utf8");
+		} catch {
+			// A matching key id can theoretically collide. Try every candidate and
+			// report one non-sensitive error only after all candidates fail.
+		}
+	}
+
+	throw new Error("Encrypted secret authentication failed");
+}
+
+export function secretNeedsReencryption(value: string): boolean {
+	if (!isEncryptedSecret(value)) {
+		return true;
+	}
+	return (
+		parseSecretCiphertext(value).keyId !==
+		getEncryptionKeyId(getEncryptionKeys()[0])
+	);
+}
+
+export function reencryptSecret(
+	value: string,
+	context: SecretEncryptionContext,
+): string {
+	return encryptSecret(decryptSecret(value, context), context);
+}
+
+function encryptedText(context: SecretEncryptionContext) {
+	return customType<{ data: string; driverData: string }>({
+		dataType: () => "text",
+		toDriver: (value) => encryptSecret(value, context),
+		fromDriver: (value) => decryptSecret(value, context),
+	})();
+}
 
 export function enumToPgEnum<T extends Record<string, string>>(
 	myEnum: T,
@@ -34,6 +348,7 @@ export enum OrganizationStatus {
 export enum OrganizationPlan {
 	FREE = "free",
 	PRO = "pro",
+	ENTERPRISE = "enterprise",
 }
 
 export enum ProjectVisibility {
@@ -47,15 +362,41 @@ export enum ProjectStatus {
 	DELETED = "deleted",
 }
 
-export enum ProjectKind {
-	STATIC = "static",
-	DYNAMIC = "dynamic",
-}
-
 export enum RepositoryStatus {
 	ACTIVE = "active",
 	ARCHIVED = "archived",
 	REMOVED = "removed",
+}
+
+export enum RepositoryProvider {
+	GITHUB = "github",
+	PLOY = "ploy",
+}
+
+export enum StorageSyncStatus {
+	PENDING = "pending",
+	SYNCING = "syncing",
+	SYNCED = "synced",
+	FAILED = "failed",
+}
+
+export enum SourceMigrationKind {
+	GITHUB_TO_PLOY = "github_to_ploy",
+	PLOY_TO_GITHUB = "ploy_to_github",
+	ENABLE_GITHUB_SYNC = "enable_github_sync",
+}
+
+export enum SourceMigrationStatus {
+	PENDING = "pending",
+	RUNNING = "running",
+	SUCCESS = "success",
+	FAILURE = "failure",
+}
+
+export interface StorageUpstream {
+	owner: string;
+	name: string;
+	defaultBranch?: string;
 }
 
 export enum DeploymentStatus {
@@ -66,12 +407,22 @@ export enum DeploymentStatus {
 	SUCCESS = "success",
 	FAILURE = "failure",
 	TIMEOUT = "timeout",
+	CANCELED = "canceled",
 }
 
-export enum BuildLogLevel {
-	INFO = "info",
-	ERROR = "error",
-	WARNING = "warning",
+export enum DeploymentMigrationStatus {
+	PENDING = "pending",
+	RUNNING = "running",
+	SUCCESS = "success",
+	FAILURE = "failure",
+}
+
+export enum SandboxStatus {
+	PROVISIONING = "provisioning",
+	RUNNING = "running",
+	SLEEPING = "sleeping",
+	STOPPED = "stopped",
+	DESTROYED = "destroyed",
 }
 
 export enum LiveLogLevel {
@@ -105,6 +456,7 @@ export enum InvitationStatus {
 	ACCEPTED = "accepted",
 	EXPIRED = "expired",
 	REVOKED = "revoked",
+	DECLINED = "declined",
 }
 
 export enum MessageStatus {
@@ -153,22 +505,17 @@ export enum DnsManagementMode {
 	THIRD_PARTY = "third_party",
 }
 
-export enum BackupStatus {
-	ACTIVE = "active",
-	INACTIVE = "inactive",
-	STARTING = "starting",
-	STOPPING = "stopping",
-	ERROR = "error",
+export enum StorageBackend {
+	LIBSQL = "libsql",
 }
 
-export enum RestoreStatus {
-	PENDING = "pending",
-	IN_PROGRESS = "in_progress",
-	COMPLETED = "completed",
-	FAILED = "failed",
+export enum StorageGroupReplicaRole {
+	PRIMARY = "primary",
+	REPLICA = "replica",
 }
 
 export const InternalUsageKind = {
+	AI_GATEWAY: "ai_gateway",
 	AI_SQL: "ai_sql",
 	AGENT_CHAT: "agent_chat",
 } as const;
@@ -195,13 +542,41 @@ export const projectKindEnum = pgEnum(
 	"project_kind",
 	enumToPgEnum(ProjectKind),
 );
+export const buildMachineTypeEnum = pgEnum(
+	"build_machine_type",
+	enumToPgEnum(BuildMachineType),
+);
 export const repositoryStatusEnum = pgEnum(
 	"repository_status",
 	enumToPgEnum(RepositoryStatus),
 );
+export const repositoryProviderEnum = pgEnum(
+	"repository_provider",
+	enumToPgEnum(RepositoryProvider),
+);
+export const storageSyncStatusEnum = pgEnum(
+	"storage_sync_status",
+	enumToPgEnum(StorageSyncStatus),
+);
+export const sourceMigrationKindEnum = pgEnum(
+	"source_migration_kind",
+	enumToPgEnum(SourceMigrationKind),
+);
+export const sourceMigrationStatusEnum = pgEnum(
+	"source_migration_status",
+	enumToPgEnum(SourceMigrationStatus),
+);
 export const deploymentStatusEnum = pgEnum(
 	"deployment_status",
 	enumToPgEnum(DeploymentStatus),
+);
+export const deploymentMigrationStatusEnum = pgEnum(
+	"deployment_migration_status",
+	enumToPgEnum(DeploymentMigrationStatus),
+);
+export const sandboxStatusEnum = pgEnum(
+	"sandbox_status",
+	enumToPgEnum(SandboxStatus),
 );
 export const buildLogLevelEnum = pgEnum(
 	"build_log_level",
@@ -251,43 +626,55 @@ export const dnsManagementModeEnum = pgEnum(
 	"dns_management_mode",
 	enumToPgEnum(DnsManagementMode),
 );
-export const backupStatusEnum = pgEnum(
-	"backup_status",
-	enumToPgEnum(BackupStatus),
+export const storageBackendEnum = pgEnum(
+	"storage_backend",
+	enumToPgEnum(StorageBackend),
 );
-export const restoreStatusEnum = pgEnum(
-	"restore_status",
-	enumToPgEnum(RestoreStatus),
+export const storageGroupReplicaRoleEnum = pgEnum(
+	"storage_group_replica_role",
+	enumToPgEnum(StorageGroupReplicaRole),
 );
 
-export const lock = pgTable("lock", {
-	id: text().primaryKey().$defaultFn(shortid),
+export const lock = snakeCase.table("lock", {
+	id: cText().primaryKey().$defaultFn(shortid),
 	createdAt: timestamp().notNull().defaultNow(),
 	updatedAt: timestamp()
 		.notNull()
 		.defaultNow()
 		.$onUpdate(() => new Date()),
 	key: text().notNull().unique(),
+	// Fencing token identifying the holder. Release and heartbeat both match on
+	// it, so a holder whose lock has already expired and been taken over cannot
+	// delete the new holder's row.
+	owner: text(),
 });
 
-export const user = pgTable("user", {
-	id: text().primaryKey().$defaultFn(shortid),
-	createdAt: timestamp().notNull().defaultNow(),
-	updatedAt: timestamp()
-		.notNull()
-		.defaultNow()
-		.$onUpdate(() => new Date()),
-	name: text(),
-	email: text().notNull().unique(),
-	emailVerified: boolean().notNull().default(false),
-	image: text(),
-	onboardingCompleted: boolean().notNull().default(false),
-});
+export const user = snakeCase.table(
+	"user",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text(),
+		email: text().notNull().unique(),
+		emailVerified: boolean().notNull().default(false),
+		image: text(),
+		onboardingCompleted: boolean().notNull().default(false),
+	},
+	(table) => [
+		uniqueIndex("user_email_canonical_unique").on(
+			sql`lower(btrim(${table.email}))`,
+		),
+	],
+);
 
-export const session = pgTable(
+export const session = snakeCase.table(
 	"session",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		expiresAt: timestamp().notNull().defaultNow(),
 		token: text().notNull().unique(),
 		createdAt: timestamp().notNull().defaultNow(),
@@ -297,25 +684,25 @@ export const session = pgTable(
 			.$onUpdate(() => new Date()),
 		ipAddress: text(),
 		userAgent: text(),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 	},
 	(table) => [index("session_user_id_idx").on(table.userId)],
 );
 
-export const account = pgTable(
+export const account = snakeCase.table(
 	"account",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		accountId: text().notNull(),
 		providerId: text().notNull(),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		accessToken: text(),
-		refreshToken: text(),
-		idToken: text(),
+		accessToken: encryptedText(secretEncryptionContexts.accountAccessToken),
+		refreshToken: encryptedText(secretEncryptionContexts.accountRefreshToken),
+		idToken: encryptedText(secretEncryptionContexts.accountIdToken),
 		accessTokenExpiresAt: timestamp(),
 		refreshTokenExpiresAt: timestamp(),
 		scope: text(),
@@ -329,8 +716,8 @@ export const account = pgTable(
 	(table) => [index("account_user_id_idx").on(table.userId)],
 );
 
-export const verification = pgTable("verification", {
-	id: text().primaryKey().$defaultFn(shortid),
+export const verification = snakeCase.table("verification", {
+	id: cText().primaryKey().$defaultFn(shortid),
 	identifier: text().notNull(),
 	value: text().notNull(),
 	expiresAt: timestamp().notNull().defaultNow(),
@@ -338,13 +725,13 @@ export const verification = pgTable("verification", {
 	updatedAt: timestamp().$onUpdate(() => new Date()),
 });
 
-export const oauthAuthorizationCode = pgTable(
+export const oauthAuthorizationCode = snakeCase.table(
 	"oauth_authorization_code",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		code: text().notNull().unique(),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		clientId: text().notNull(),
@@ -359,34 +746,47 @@ export const oauthAuthorizationCode = pgTable(
 	],
 );
 
-export const organization = pgTable("organization", {
-	id: text().primaryKey().notNull().$defaultFn(shortid),
-	createdAt: timestamp().notNull().defaultNow(),
-	updatedAt: timestamp()
-		.notNull()
-		.defaultNow()
-		.$onUpdate(() => new Date()),
-	name: text().notNull(),
-	status: organizationStatusEnum().notNull().default(OrganizationStatus.ACTIVE),
-	plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
-	credits: text().notNull().default("0"),
-	// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
-	assignedNameservers: text().array(),
-});
-
-export const userOrganization = pgTable(
-	"user_organization",
+export const organization = snakeCase.table(
+	"organization",
 	{
-		id: text().primaryKey().notNull().$defaultFn(shortid),
+		id: cText().primaryKey().notNull().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		userId: text()
+		name: text().notNull(),
+		status: organizationStatusEnum()
+			.notNull()
+			.default(OrganizationStatus.ACTIVE),
+		plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
+		credits: text().notNull().default("0"),
+		// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
+		assignedNameservers: text().array(),
+		// Build sandbox size; null uses the platform default.
+		buildMachineType: buildMachineTypeEnum(),
+	},
+	(table) => [
+		// The builder scans for soft-deleted organizations once a second, and log
+		// retention groups organizations by plan hourly.
+		index("organization_status_idx").on(table.status),
+		index("organization_plan_idx").on(table.plan),
+	],
+);
+
+export const userOrganization = snakeCase.table(
+	"user_organization",
+	{
+		id: cText().primaryKey().notNull().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		role: organizationRoleEnum().notNull().default(OrganizationRole.OWNER),
@@ -397,20 +797,20 @@ export const userOrganization = pgTable(
 	],
 );
 
-export const project = pgTable(
+export const project = snakeCase.table(
 	"project",
 	{
-		id: text().primaryKey().notNull().$defaultFn(shortid),
+		id: cText().primaryKey().notNull().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
-		repositoryId: text().references(() => repository.id, {
+		repositoryId: cText().references(() => repository.id, {
 			onDelete: "cascade",
 		}),
 		description: text(),
@@ -419,8 +819,8 @@ export const project = pgTable(
 			.default(ProjectVisibility.PUBLIC),
 		status: projectStatusEnum().notNull().default(ProjectStatus.ACTIVE),
 		kind: projectKindEnum().notNull().default(ProjectKind.STATIC),
-		deploymentUrl: text().unique().notNull(),
-		latestDeploymentId: text(),
+		deploymentUrl: text().unique("project_deploymentUrl_unique").notNull(),
+		latestDeploymentId: cText(),
 		base: text(),
 		monorepo: boolean().notNull().default(false),
 		baseDirectory: text(),
@@ -432,20 +832,30 @@ export const project = pgTable(
 		logLevel: text("log_level").$type<
 			"trace" | "debug" | "info" | "warn" | "error"
 		>(),
-		ployYamlEnv: jsonb().$type<Record<string, string>>(),
+		// Path of this project's ploy.yaml relative to the repository root
+		// (e.g., "apps/api/ploy.yaml"). Null for legacy projects that use the
+		// repo-root ploy.yaml plus the project's `base` setting.
+		ployConfigPath: text("ploy_config_path"),
+		// Regular expression; pushes to a matching branch are not deployed.
+		deployIgnoredBranches: text(),
+		// Commit message markers that skip a deployment, on top of the
+		// built-in [skip deploy], [skip ci] and [skip].
+		deploySkipMarkers: text().array().notNull().default([]),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
 		index("project_repository_id_idx").on(table.repositoryId),
 		index("project_deployment_url_idx").on(table.deploymentUrl),
 		index("project_latest_deployment_id_idx").on(table.latestDeploymentId),
+		// The builder scans for soft-deleted projects once a second.
+		index("project_status_idx").on(table.status),
 	],
 );
 
-export const passkey = pgTable(
+export const passkey = snakeCase.table(
 	"passkey",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
@@ -453,7 +863,7 @@ export const passkey = pgTable(
 			.$onUpdate(() => new Date()),
 		name: text(),
 		publicKey: text().notNull(),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		credentialID: text().notNull(),
@@ -465,16 +875,19 @@ export const passkey = pgTable(
 	(table) => [index("passkey_user_id_idx").on(table.userId)],
 );
 
-export const repository = pgTable(
+export const repository = snakeCase.table(
 	"repository",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		githubId: integer().notNull().unique(), // GitHub repository ID
+		provider: repositoryProviderEnum()
+			.notNull()
+			.default(RepositoryProvider.GITHUB),
+		githubId: integer().unique("repository_githubId_unique"), // GitHub repository ID (GitHub only)
 		name: text().notNull(), // Repository name (e.g., "my-repo")
 		fullName: text().notNull(), // Full name (e.g., "owner/my-repo")
 		description: text(), // Repository description
@@ -484,19 +897,34 @@ export const repository = pgTable(
 		stargazersCount: integer().notNull().default(0),
 		forksCount: integer().notNull().default(0),
 		openIssuesCount: integer().notNull().default(0),
-		url: text().notNull(), // GitHub repository URL
-		cloneUrl: text().notNull(), // Git clone URL
-		sshUrl: text().notNull(), // SSH clone URL
+		url: text().notNull(), // Repository URL
+		cloneUrl: text().notNull(), // Git clone URL (without credentials)
+		sshUrl: text(), // SSH clone URL (GitHub only)
 		pushedAt: timestamp(), // Last push time
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		githubInstallationId: text().references(() => githubInstallation.id, {
+		githubInstallationId: cText().references(() => githubInstallation.id, {
 			onDelete: "set null",
 		}),
 		status: repositoryStatusEnum().notNull().default(RepositoryStatus.ACTIVE),
 		syncEnabled: boolean().notNull().default(true),
 		lastSyncAt: timestamp(), // Last successful sync
+		// Path of an optional ploy-workspace.yaml relative to the repo root
+		// (e.g., "ploy-workspace.yaml"). Null means none was found.
+		ployWorkspacePath: text("ploy_workspace_path"),
+		// Ploy Git repositories belong to an organization; access is granted by
+		// organization membership. Null for GitHub repositories.
+		organizationId: cText().references(() => organization.id, {
+			onDelete: "cascade",
+		}),
+		// Hosted repository id, "<organizationId>/<slug>". Ploy Git only.
+		storageRepoId: text().unique("repository_storage_repo_id_unique"),
+		// GitHub repository mirrored by a Ploy Git repository (GitHub sync).
+		storageUpstream: jsonb().$type<StorageUpstream>(),
+		storageSyncStatus: storageSyncStatusEnum(),
+		storageSyncError: text(),
+		storageSyncedAt: timestamp(),
 	},
 	(table) => [
 		index("repository_user_id_idx").on(table.userId),
@@ -505,19 +933,121 @@ export const repository = pgTable(
 		index("repository_github_installation_id_idx").on(
 			table.githubInstallationId,
 		),
+		index("repository_organization_id_idx").on(table.organizationId),
+		check(
+			"repository_provider_identity",
+			sql`(${table.provider} = 'github' AND ${table.githubId} IS NOT NULL) OR (${table.provider} = 'ploy' AND ${table.storageRepoId} IS NOT NULL AND ${table.organizationId} IS NOT NULL)`,
+		),
 	],
 );
 
-export const deployment = pgTable(
-	"deployment",
+export const storageWebhook = snakeCase.table(
+	"storage_webhook",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		repositoryId: cText().references(() => repository.id, {
+			onDelete: "cascade",
+		}),
+		eventType: text().notNull(),
+		dedupeKey: text().notNull().unique("storage_webhook_dedupe_key_unique"),
+		payload: jsonb().notNull(),
+		processed: boolean().notNull().default(false),
+		processedAt: timestamp(),
+		errorMessage: text(),
+	},
+	(table) => [
+		index("storage_webhook_repository_id_idx").on(table.repositoryId),
+		index("storage_webhook_created_at_idx").on(table.createdAt),
+	],
+);
+
+export const sourceMigration = snakeCase.table(
+	"source_migration",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		requestedByUserId: cText().references(() => user.id, {
+			onDelete: "set null",
+		}),
+		kind: sourceMigrationKindEnum().notNull(),
+		status: sourceMigrationStatusEnum()
+			.notNull()
+			.default(SourceMigrationStatus.PENDING),
+		fromRepositoryId: cText().references(() => repository.id, {
+			onDelete: "set null",
+		}),
+		toRepositoryId: cText().references(() => repository.id, {
+			onDelete: "set null",
+		}),
+		errorMessage: text(),
+		startedAt: timestamp(),
+		completedAt: timestamp(),
+	},
+	(table) => [
+		index("source_migration_project_id_idx").on(table.projectId),
+		index("source_migration_status_created_at_idx").on(
+			table.status,
+			table.createdAt,
+		),
+	],
+);
+
+/**
+ * A `ploy.yaml` file detected in a connected repository that has not yet
+ * been turned into a deployable project. Created by the GitHub webhook
+ * handler on push when a new ploy.yaml appears, and surfaced in the UI as
+ * a "new project detected" banner. Dismissed entries do not re-appear.
+ */
+export const repositoryPendingProject = snakeCase.table(
+	"repository_pending_project",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		repositoryId: cText()
+			.notNull()
+			.references(() => repository.id, { onDelete: "cascade" }),
+		ployConfigPath: text("ploy_config_path").notNull(),
+		defaultName: text("default_name").notNull(),
+		dismissed: boolean().notNull().default(false),
+	},
+	(table) => [
+		index("repo_pending_project_repository_id_idx").on(table.repositoryId),
+		uniqueIndex("repo_pending_project_repo_config_unq").on(
+			table.repositoryId,
+			table.ployConfigPath,
+		),
+	],
+);
+
+export const deployment = snakeCase.table(
+	"deployment",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		commitSha: text().notNull(),
@@ -531,12 +1061,12 @@ export const deployment = pgTable(
 		uploadedFiles: integer().notNull().default(0),
 		baseUrl: text(),
 		url: text().notNull(),
-		buildLogs: text(),
 		startedAt: timestamp(),
 		completedAt: timestamp(),
 		githubDeploymentId: bigint({ mode: "number" }),
 		uploadDirSize: bigint({ mode: "number" }),
 		clearCache: boolean().notNull().default(false),
+		skewProtection: boolean().notNull().default(true),
 	},
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),
@@ -544,28 +1074,28 @@ export const deployment = pgTable(
 		index("deployment_branch_idx").on(table.branch),
 		index("deployment_sanitized_branch_idx").on(table.sanitizedBranch),
 		index("deployment_pr_number_idx").on(table.prNumber),
-		index("deployment_status_idx").on(table.status),
+		index("deployment_status_created_at_idx").on(table.status, table.createdAt),
 		index("deployment_created_at_idx").on(table.createdAt),
 		index("deployment_url_idx").on(table.url),
 	],
 );
 
-export const githubWebhook = pgTable(
+export const githubWebhook = snakeCase.table(
 	"github_webhook",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		githubId: text().notNull(), // GitHub webhook ID
-		repositoryId: text()
+		repositoryId: cText()
 			.notNull()
 			.references(() => repository.id, { onDelete: "cascade" }),
 		eventType: text().notNull(), // GitHub event type (push, pull_request, etc.)
 		action: text(), // Specific action within event type
-		deliveryId: text().notNull().unique(), // GitHub delivery ID for deduplication
+		deliveryId: text().notNull().unique("github_webhook_deliveryId_unique"), // GitHub delivery ID for deduplication
 		signature: text().notNull(), // GitHub webhook signature
 		payload: jsonb().notNull(), // Full webhook payload
 		processed: boolean().notNull().default(false), // Whether webhook was processed
@@ -580,8 +1110,8 @@ export const githubWebhook = pgTable(
 	],
 );
 
-export const installation = pgTable("installation", {
-	id: text().primaryKey().$defaultFn(shortid),
+export const installation = snakeCase.table("installation", {
+	id: cText().primaryKey().$defaultFn(shortid),
 	createdAt: timestamp().notNull().defaultNow(),
 	updatedAt: timestamp()
 		.notNull()
@@ -591,17 +1121,19 @@ export const installation = pgTable("installation", {
 	type: text().notNull(), // e.g., "self-host", "cloud"
 });
 
-export const githubInstallation = pgTable(
+export const githubInstallation = snakeCase.table(
 	"github_installation",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		githubInstallationId: integer().notNull().unique(),
-		userId: text()
+		githubInstallationId: integer()
+			.notNull()
+			.unique("github_installation_githubInstallationId_unique"),
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		githubAccountId: text().notNull(),
@@ -620,28 +1152,155 @@ export const githubInstallation = pgTable(
 	],
 );
 
-export const buildLog = pgTable(
+export const deployButtonAttempt = snakeCase.table(
+	"deploy_button_attempt",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		expiresAt: timestamp().notNull(),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		repositoryId: cText().references(() => repository.id, {
+			onDelete: "set null",
+		}),
+		projectId: cText().references(() => project.id, {
+			onDelete: "set null",
+		}),
+		deploymentId: cText().references(() => deployment.id, {
+			onDelete: "set null",
+		}),
+		sourceOwner: text().notNull(),
+		sourceRepository: text().notNull(),
+		sourceRef: text().notNull(),
+		ployConfigPath: text().notNull(),
+		targetOwner: text().notNull(),
+		targetAccountId: integer().notNull(),
+		targetRepository: text().notNull(),
+		projectName: text().notNull(),
+		visibility: projectVisibilityEnum().notNull(),
+		environmentKeys: jsonb().$type<string[]>().notNull(),
+		environmentDescription: text(),
+		environmentLink: text(),
+		status: text()
+			.$type<
+				| "creating_repository"
+				| "awaiting_installation"
+				| "ready"
+				| "deploying"
+				| "completed"
+				| "failed"
+			>()
+			.notNull(),
+	},
+	(table) => [
+		index("deploy_button_attempt_user_id_idx").on(table.userId),
+		index("deploy_button_attempt_repository_id_idx").on(table.repositoryId),
+		index("deploy_button_attempt_expires_at_idx").on(table.expiresAt),
+	],
+);
+
+export const buildLog = snakeCase.table(
 	"build_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		deploymentId: text()
-			.notNull()
-			.references(() => deployment.id, { onDelete: "cascade" }),
+		// No FK: high-volume log table. Deleting a deployment must not fan out
+		// into a cascade over this table, so the id is kept as a plain
+		// (possibly dangling) reference and pruned by the retention job.
+		deploymentId: cText().notNull(),
 		level: buildLogLevelEnum().notNull().default(BuildLogLevel.INFO),
 		message: jsonb().notNull(),
 		command: text(),
 	},
 	(table) => [
-		index("build_log_deployment_id_idx").on(table.deploymentId),
+		// Serves every build log read: one deployment's entries in id order. Ids
+		// come from a single builder process, so id order is emission order.
+		index("build_log_deployment_id_id_idx").on(table.deploymentId, table.id),
 		index("build_log_created_at_idx").on(table.createdAt),
 	],
 );
 
-export const inviteCode = pgTable(
+// A deployment's database work (Ploy Auth schema and, on the production branch,
+// customer migrations) handed from the builder to the isolated migrator. The
+// migrator derives everything else from the deployment and reads migration SQL
+// from the repository at the deployment's commit, never from build output.
+export const deploymentMigration = snakeCase.table(
+	"deployment_migration",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		deploymentId: cText()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		status: deploymentMigrationStatusEnum()
+			.notNull()
+			.default(DeploymentMigrationStatus.PENDING),
+		applyMigrations: boolean().notNull(),
+		// sha256 per migration file the build produced, keyed by path relative to
+		// the migrations directory. Only compared against the repository to warn
+		// about files the build generated or changed; never executed.
+		artifactChecksums: jsonb().$type<Record<string, string>>(),
+		// The migrator's build log lines, in order. The builder relays them into the
+		// build log while it waits, so every build_log id for a deployment comes
+		// from the one builder process and id order is emission order; ids minted
+		// by another pod depend on its clock and could sort before the builder's.
+		logs: jsonb()
+			.$type<{ level: BuildLogLevel; message: string; command?: string }[]>()
+			.notNull()
+			.default(sql`'[]'::jsonb`),
+		error: text(),
+		attempts: integer().notNull().default(0),
+		leaseOwner: text(),
+		leaseExpiresAt: timestamp(),
+		startedAt: timestamp(),
+		completedAt: timestamp(),
+	},
+	(table) => [
+		unique("deployment_migration_deployment_unique").on(table.deploymentId),
+		index("deployment_migration_status_idx").on(table.status),
+	],
+);
+
+// Append-only record of every customer migration Ploy applied.
+export const databaseMigrationAudit = snakeCase.table(
+	"database_migration_audit",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// Plain references: the audit outlives deployments and databases.
+		deploymentId: cText().notNull(),
+		databaseId: cText().notNull(),
+		bindingName: text().notNull(),
+		commitSha: text(),
+		filename: text().notNull(),
+		checksum: text().notNull(),
+		source: text().notNull(),
+	},
+	(table) => [
+		index("database_migration_audit_project_id_idx").on(table.projectId),
+		index("database_migration_audit_database_id_idx").on(table.databaseId),
+	],
+);
+
+export const inviteCode = snakeCase.table(
 	"invite_code",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
@@ -653,15 +1312,15 @@ export const inviteCode = pgTable(
 	(table) => [index("invite_code_code_idx").on(table.code)],
 );
 
-export const inviteCodeUsage = pgTable(
+export const inviteCodeUsage = snakeCase.table(
 	"invite_code_usage",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		inviteCodeId: text()
+		inviteCodeId: cText()
 			.notNull()
 			.references(() => inviteCode.id, { onDelete: "cascade" }),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		usedAt: timestamp().notNull().defaultNow(),
@@ -672,28 +1331,28 @@ export const inviteCodeUsage = pgTable(
 	],
 );
 
-export const organizationInvitation = pgTable(
+export const organizationInvitation = snakeCase.table(
 	"organization_invitation",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		email: text().notNull(),
 		role: organizationRoleEnum().notNull().default(OrganizationRole.DEVELOPER),
 		token: text().notNull().unique(),
-		invitedById: text()
+		invitedById: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		status: invitationStatusEnum().notNull().default(InvitationStatus.PENDING),
 		expiresAt: timestamp().notNull(),
 		acceptedAt: timestamp(),
-		acceptedByUserId: text().references(() => user.id, {
+		acceptedByUserId: cText().references(() => user.id, {
 			onDelete: "set null",
 		}),
 	},
@@ -705,42 +1364,57 @@ export const organizationInvitation = pgTable(
 	],
 );
 
-export const liveLog = pgTable(
+export const liveLog = snakeCase.table(
 	"live_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		deploymentId: text()
-			.notNull()
-			.references(() => deployment.id, { onDelete: "cascade" }),
+		// No FK: high-volume log table. See build_log.
+		deploymentId: cText().notNull(),
 		requestUrl: text().notNull(),
 		level: liveLogLevelEnum().notNull().default(LiveLogLevel.LOG),
 		kind: liveLogKindEnum().notNull().default(LiveLogKind.STANDARD),
 		message: jsonb().notNull(),
 		metadata: jsonb(),
 		timestamp: timestamp().notNull().defaultNow(),
+		// Ingest watermark: set by the queue processor when the row lands in
+		// Postgres. Insert-ordered, unlike `timestamp`/`createdAt`, which are
+		// client-supplied and can arrive late.
 		processedAt: timestamp(),
+		// Billing watermark. Kept separate from `processedAt` so that "ingested"
+		// and "billed" cannot be confused for one another.
+		billedAt: timestamp(),
 		price: text(),
 		traceId: text(),
 	},
 	(table) => [
-		index("live_log_deployment_id_idx").on(table.deploymentId),
-		index("live_log_created_at_idx").on(table.createdAt),
+		index("live_log_deployment_id_timestamp_idx").on(
+			table.deploymentId,
+			table.timestamp,
+		),
+		// A global created_at index can make retention scan other plans' logs.
+		index("live_log_deployment_id_created_at_idx").on(
+			table.deploymentId,
+			table.createdAt,
+		),
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
+		index("live_log_billed_at_idx").on(table.billedAt),
+		index("live_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("live_log_kind_idx").on(table.kind),
 		index("live_log_trace_id_idx").on(table.traceId),
 	],
 );
 
-export const requestLog = pgTable(
+export const requestLog = snakeCase.table(
 	"request_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		deploymentId: text()
-			.notNull()
-			.references(() => deployment.id, { onDelete: "cascade" }),
+		// No FK: high-volume log table. See build_log.
+		deploymentId: cText().notNull(),
 		method: text().notNull(),
 		path: text().notNull(),
 		url: text().notNull(),
@@ -751,22 +1425,46 @@ export const requestLog = pgTable(
 		cpuTime: real(),
 		outcome: text(),
 		timestamp: timestamp().notNull().defaultNow(),
+		// Ingest watermark: set by the queue processor when the row lands in
+		// Postgres. Insert-ordered, unlike `timestamp`/`createdAt`, which are
+		// client-supplied and can arrive late. The analytics aggregator uses this
+		// to find rows it has not seen yet.
 		processedAt: timestamp(),
+		// Billing watermark. Kept separate from `processedAt` so that "ingested"
+		// and "billed" cannot be confused for one another.
+		billedAt: timestamp(),
 		// Analytics fields
 		responseContentType: text(),
 		origin: text(),
 		requestSize: integer(),
 		responseSize: integer(),
 		visitorHash: text(),
+		// Bot/browser classification, computed once at ingest from the user-agent
+		// header. Precomputed because the aggregate query would otherwise run two
+		// non-indexable regexes against the headers jsonb for every row.
+		isBrowser: boolean().notNull().default(false),
 		traceId: text(),
+		requestId: text(),
+		// Handler pod that served the request, for per-pod load analysis.
+		handlerPod: text(),
+		// Deployment that invoked this request through a service binding; null
+		// for requests that arrived from outside the platform.
+		callerDeploymentId: cText(),
+		// Background job that invoked this request (cron, queue, timer); null
+		// for client requests and service-binding calls.
+		trigger: text().$type<WorkerJobKind>(),
 	},
 	(table) => [
-		index("request_log_deployment_id_idx").on(table.deploymentId),
+		index("request_log_deployment_id_timestamp_idx").on(
+			table.deploymentId,
+			table.timestamp,
+		),
 		index("request_log_created_at_idx").on(table.createdAt),
-		index("request_log_timestamp_idx").on(table.timestamp),
-		index("request_log_method_idx").on(table.method),
 		index("request_log_processed_at_idx").on(table.processedAt),
-		index("request_log_visitor_hash_idx").on(table.visitorHash),
+		index("request_log_billed_at_idx").on(table.billedAt),
+		index("request_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("request_log_timestamp_deployment_idx").on(
 			table.timestamp,
 			table.deploymentId,
@@ -775,69 +1473,137 @@ export const requestLog = pgTable(
 	],
 );
 
-export const internalUsageLog = pgTable(
+// Separate index for new traffic: avoids building an index on historical request_log rows.
+export const requestLogCorrelation = snakeCase.table(
+	"request_log_correlation",
+	{
+		requestId: text().primaryKey(),
+		requestLogId: cText().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+);
+
+export const requestDiagnostic = snakeCase.table(
+	"request_diagnostic",
+	{
+		requestId: text().primaryKey(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp().notNull().defaultNow(),
+		timestamp: timestamp().notNull(),
+		organizationId: cText(),
+		projectId: cText(),
+		deploymentId: cText(),
+		statusCode: integer(),
+		edgeObserved: boolean().notNull().default(false),
+		failed: boolean().notNull().default(false),
+		attribution: jsonb().$type<RequestAttribution>().notNull(),
+	},
+	(table) => [
+		index("request_diagnostic_timestamp_idx").on(table.timestamp),
+		index("request_diagnostic_project_timestamp_idx").on(
+			table.projectId,
+			table.timestamp,
+		),
+		index("request_diagnostic_org_timestamp_idx").on(
+			table.organizationId,
+			table.timestamp,
+		),
+	],
+);
+export const requestDiagnosticEvent = snakeCase.table(
+	"request_diagnostic_event",
+	{
+		id: text().primaryKey(),
+		requestId: text().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		event: jsonb().$type<DiagnosticEvent>().notNull(),
+	},
+	(table) => [
+		index("request_diagnostic_event_request_idx").on(table.requestId),
+		index("request_diagnostic_event_created_idx").on(table.createdAt),
+	],
+);
+export const diagnosticDeadLetter = snakeCase.table("diagnostic_dead_letter", {
+	id: text().primaryKey(),
+	createdAt: timestamp().notNull().defaultNow(),
+	reason: text().notNull(),
+});
+
+export const internalUsageLog = snakeCase.table(
 	"internal_usage_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: text()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		projectId: text().references(() => project.id, { onDelete: "set null" }),
-		userId: text()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
+		// No FKs: high-volume usage table. Billing filters on organizationId, so
+		// that column stays denormalized here rather than being joined in.
+		organizationId: cText().notNull(),
+		projectId: cText(),
+		userId: cText(),
 		kind: text().notNull(),
 		model: text(),
 		inputTokens: integer(),
 		outputTokens: integer(),
 		price: text(),
 		processedAt: timestamp(),
+		// Billing watermark. See request_log.billedAt.
+		billedAt: timestamp(),
 		metadata: jsonb(),
 	},
 	(table) => [
 		index("internal_usage_log_organization_id_idx").on(table.organizationId),
 		index("internal_usage_log_processed_at_idx").on(table.processedAt),
+		index("internal_usage_log_billed_at_idx").on(table.billedAt),
+		index("internal_usage_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("internal_usage_log_kind_idx").on(table.kind),
 	],
 );
 
-export const customDomain = pgTable(
+export const customDomain = snakeCase.table(
 	"custom_domain",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		domain: text().notNull().unique(),
-		branch: text().notNull(),
+		// Null for redirect-only domains, which never serve a deployment.
+		branch: text(),
+		// Absolute http(s) URL. Null means this domain serves `branch`.
+		redirectTo: text(),
 		verified: boolean().notNull().default(false),
 		verifiedAt: timestamp(),
 	},
 	(table) => [
 		index("custom_domain_project_id_idx").on(table.projectId),
 		index("custom_domain_domain_idx").on(table.domain),
+		// A domain either serves a branch or redirects — never both, never neither.
+		check(
+			"custom_domain_branch_or_redirect",
+			sql`(${table.branch} IS NOT NULL) != (${table.redirectTo} IS NOT NULL)`,
+		),
 	],
 );
 
-export const githubPrComment = pgTable(
+export const githubPrComment = snakeCase.table(
 	"github_pr_comment",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		deploymentId: text()
+		deploymentId: cText()
 			.notNull()
 			.references(() => deployment.id, { onDelete: "cascade" }),
-		repositoryId: text()
+		repositoryId: cText()
 			.notNull()
 			.references(() => repository.id, { onDelete: "cascade" }),
 		prNumber: integer().notNull(),
@@ -850,23 +1616,34 @@ export const githubPrComment = pgTable(
 		index("github_pr_comment_repository_id_idx").on(table.repositoryId),
 		index("github_pr_comment_pr_number_idx").on(table.prNumber),
 		index("github_pr_comment_branch_idx").on(table.branch),
+		// One consolidated comment per PR branch. This is what keeps concurrent
+		// deployments from posting duplicate comments; previously the only guard
+		// was a session-level advisory lock taken on a pooled connection, which
+		// could not reliably be released.
+		unique("github_pr_comment_repo_pr_branch_unique").on(
+			table.repositoryId,
+			table.prNumber,
+			table.branch,
+		),
 	],
 );
 
-export const environmentVariable = pgTable(
+export const environmentVariable = snakeCase.table(
 	"environment_variable",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		key: text().notNull(),
-		value: text().notNull(),
+		value: encryptedText(
+			secretEncryptionContexts.environmentVariableValue,
+		).notNull(),
 		kind: environmentVariableKindEnum()
 			.notNull()
 			.default(EnvironmentVariableKind.PLAINTEXT),
@@ -874,20 +1651,24 @@ export const environmentVariable = pgTable(
 	(table) => [index("environment_variable_project_id_idx").on(table.projectId)],
 );
 
-export const database = pgTable(
+export const database = snakeCase.table(
 	"database",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		region: text().notNull().default("us-central1"),
+		tursoCloudId: text()
+			.notNull()
+			.unique("database_tursoCloudId_unique")
+			.$defaultFn(lowercaseId),
 	},
 	(table) => [
 		index("database_organization_id_idx").on(table.organizationId),
@@ -895,19 +1676,90 @@ export const database = pgTable(
 	],
 );
 
-export const projectDatabaseBinding = pgTable(
-	"project_database_binding",
+export const storageGroup = snakeCase.table(
+	"storage_group",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		backend: storageBackendEnum().notNull(),
+		name: text().notNull(),
+		region: text().notNull().default("us-central1"),
+	},
+	(table) => [
+		unique("storage_group_name_unique").on(table.name),
+		index("storage_group_backend_idx").on(table.backend),
+		index("storage_group_region_idx").on(table.region),
+	],
+);
+
+export const storageGroupReplica = snakeCase.table(
+	"storage_group_replica",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		storageGroupId: cText()
+			.notNull()
+			.references(() => storageGroup.id, { onDelete: "cascade" }),
+		role: storageGroupReplicaRoleEnum().notNull(),
+		httpUrl: text(),
+		adminUrl: text(),
+		grpcUrl: text(),
+	},
+	(table) => [
+		index("storage_group_replica_group_id_idx").on(table.storageGroupId),
+		index("storage_group_replica_role_idx").on(table.role),
+	],
+);
+
+export const databasePlacement = snakeCase.table(
+	"database_placement",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		databaseId: cText()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		storageGroupId: cText()
+			.notNull()
+			.references(() => storageGroup.id, { onDelete: "cascade" }),
+		namespace: text().notNull(),
+	},
+	(table) => [
+		unique("database_placement_database_id_unique").on(table.databaseId),
+		unique("database_placement_group_namespace_unique").on(
+			table.storageGroupId,
+			table.namespace,
+		),
+		index("database_placement_storage_group_id_idx").on(table.storageGroupId),
+		index("database_placement_namespace_idx").on(table.namespace),
+	],
+);
+
+export const projectDatabaseBinding = snakeCase.table(
+	"project_database_binding",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		databaseId: text()
+		databaseId: cText()
 			.notNull()
 			.references(() => database.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -922,21 +1774,21 @@ export const projectDatabaseBinding = pgTable(
 	],
 );
 
-export const dbUsageLog = pgTable(
+export const dbUsageLog = snakeCase.table(
 	"db_usage_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: text()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		databaseId: text()
-			.notNull()
-			.references(() => database.id, { onDelete: "cascade" }),
+		// No FKs: high-volume usage table. Billing and retention both filter on
+		// organizationId, so it stays denormalized here.
+		organizationId: cText().notNull(),
+		databaseId: cText().notNull(),
 		rowsRead: integer().notNull().default(0),
 		rowsWritten: integer().notNull().default(0),
 		price: text(),
 		processedAt: timestamp(),
+		// Billing watermark. See request_log.billedAt.
+		billedAt: timestamp(),
 		insightsProcessedAt: timestamp(),
 		metadata: jsonb(),
 	},
@@ -944,6 +1796,10 @@ export const dbUsageLog = pgTable(
 		index("db_usage_log_organization_id_idx").on(table.organizationId),
 		index("db_usage_log_database_id_idx").on(table.databaseId),
 		index("db_usage_log_processed_at_idx").on(table.processedAt),
+		index("db_usage_log_billed_at_idx").on(table.billedAt),
+		index("db_usage_log_unbilled_created_at_idx")
+			.on(table.createdAt)
+			.where(sql`${table.billedAt} is null`),
 		index("db_usage_log_insights_processed_at_idx").on(
 			table.insightsProcessedAt,
 		),
@@ -952,14 +1808,13 @@ export const dbUsageLog = pgTable(
 );
 
 // Query insights aggregates for analytics dashboard
-export const queryInsightsAggregate = pgTable(
+export const queryInsightsAggregate = snakeCase.table(
 	"query_insights_aggregate",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		databaseId: text()
-			.notNull()
-			.references(() => database.id, { onDelete: "cascade" }),
+		// No FK: high-volume insights table.
+		databaseId: cText().notNull(),
 		queryHash: text().notNull(),
 		queryText: text().notNull(),
 		queryType: text().notNull(),
@@ -990,14 +1845,13 @@ export const queryInsightsAggregate = pgTable(
 );
 
 // Query plan samples for detailed query analysis (rate-limited: 5 samples/min/query)
-export const queryPlanSample = pgTable(
+export const queryPlanSample = snakeCase.table(
 	"query_plan_sample",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		databaseId: text()
-			.notNull()
-			.references(() => database.id, { onDelete: "cascade" }),
+		// No FK: high-volume insights table.
+		databaseId: cText().notNull(),
 		queryHash: text().notNull(),
 		queryText: text().notNull(),
 		queryType: text().notNull(),
@@ -1017,17 +1871,17 @@ export const queryPlanSample = pgTable(
 );
 
 // Queue resource (organization-scoped)
-export const queue = pgTable(
+export const queue = snakeCase.table(
 	"queue",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		maxAttempts: integer().notNull().default(3),
@@ -1040,17 +1894,17 @@ export const queue = pgTable(
 );
 
 // Workflow resource (organization-scoped)
-export const workflow = pgTable(
+export const workflow = snakeCase.table(
 	"workflow",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		// User-configurable timeout for workflow execution (in seconds).
@@ -1067,19 +1921,19 @@ export const workflow = pgTable(
 );
 
 // Project queue binding
-export const projectQueueBinding = pgTable(
+export const projectQueueBinding = snakeCase.table(
 	"project_queue_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		queueId: text()
+		queueId: cText()
 			.notNull()
 			.references(() => queue.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1095,19 +1949,19 @@ export const projectQueueBinding = pgTable(
 );
 
 // Project workflow binding
-export const projectWorkflowBinding = pgTable(
+export const projectWorkflowBinding = snakeCase.table(
 	"project_workflow_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		workflowId: text()
+		workflowId: cText()
 			.notNull()
 			.references(() => workflow.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1123,17 +1977,17 @@ export const projectWorkflowBinding = pgTable(
 );
 
 // Cache resource (organization-scoped)
-export const cache = pgTable(
+export const cache = snakeCase.table(
 	"cache",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 	},
@@ -1144,19 +1998,19 @@ export const cache = pgTable(
 );
 
 // Project cache binding
-export const projectCacheBinding = pgTable(
+export const projectCacheBinding = snakeCase.table(
 	"project_cache_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		cacheId: text()
+		cacheId: cText()
 			.notNull()
 			.references(() => cache.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1172,17 +2026,17 @@ export const projectCacheBinding = pgTable(
 );
 
 // State resource (organization-scoped) - durable key-value store backed by SQLite
-export const state = pgTable(
+export const state = snakeCase.table(
 	"state",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 	},
@@ -1193,19 +2047,19 @@ export const state = pgTable(
 );
 
 // Project state binding
-export const projectStateBinding = pgTable(
+export const projectStateBinding = snakeCase.table(
 	"project_state_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		stateId: text()
+		stateId: cText()
 			.notNull()
 			.references(() => state.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1220,18 +2074,118 @@ export const projectStateBinding = pgTable(
 	],
 );
 
+// Sandbox instance (organization-scoped) - a long-lived container managed by
+// apps/sandbox. Created on demand by env.<binding>.get(externalId).
+export const sandbox = snakeCase.table(
+	"sandbox",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// User-supplied identifier passed to env.<binding>.get(externalId)
+		externalId: text().notNull(),
+		status: sandboxStatusEnum().notNull().default(SandboxStatus.PROVISIONING),
+		// Runtime container handle (null while stopped/sleeping)
+		containerId: text(),
+		// Named volume backing the sandbox filesystem; survives stop for resume
+		volumeName: text().notNull(),
+		image: text().notNull(),
+		sleepAfterS: integer().notNull().default(600),
+		keepAlive: boolean().notNull().default(false),
+		lastActiveAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		index("sandbox_organization_id_idx").on(table.organizationId),
+		index("sandbox_project_id_idx").on(table.projectId),
+		uniqueIndex("sandbox_project_external_idx").on(
+			table.projectId,
+			table.externalId,
+		),
+	],
+);
+
+// Project sandbox binding - exposes a sandbox namespace as env.<bindingName>
+export const projectSandboxBinding = snakeCase.table(
+	"project_sandbox_binding",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_sandbox_binding_project_id_idx").on(table.projectId),
+		index("project_sandbox_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+// Project service binding - exposes another project's deployment in the same
+// organization as env.<bindingName>. Requests are routed internally by the
+// handler; they never leave the private network.
+export const projectServiceBinding = snakeCase.table(
+	"project_service_binding",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		// The project that declared the binding in its ploy.yaml.
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// The project whose deployment the binding invokes.
+		targetProjectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+		// Branch whose latest successful deployment is invoked. Null targets the
+		// target project's production (default branch) deployment.
+		targetBranch: text(),
+	},
+	(table) => [
+		index("project_service_binding_project_id_idx").on(table.projectId),
+		index("project_service_binding_target_project_id_idx").on(
+			table.targetProjectId,
+		),
+		index("project_service_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
 // File storage resource (organization-scoped) - S3/R2-like file storage
-export const fileStorage = pgTable(
+export const fileStorage = snakeCase.table(
 	"file_storage",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 	},
@@ -1242,19 +2196,19 @@ export const fileStorage = pgTable(
 );
 
 // Project file storage binding
-export const projectFileStorageBinding = pgTable(
+export const projectFileStorageBinding = snakeCase.table(
 	"project_file_storage_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		fileStorageId: text()
+		fileStorageId: cText()
 			.notNull()
 			.references(() => fileStorage.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1270,23 +2224,25 @@ export const projectFileStorageBinding = pgTable(
 );
 
 // Project auth binding - stores auth configuration per project for Ploy Auth
-export const projectAuthBinding = pgTable(
+export const projectAuthBinding = snakeCase.table(
 	"project_auth_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		databaseId: text()
+		databaseId: cText()
 			.notNull()
 			.references(() => database.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
-		jwtSecret: text().notNull(), // Per-project secret for signing JWTs
+		jwtSecret: encryptedText(
+			secretEncryptionContexts.projectAuthJwtSecret,
+		).notNull(), // Per-project secret for signing JWTs
 		// Auth settings
 		accessTokenExpiry: integer().notNull().default(3600), // 1 hour in seconds
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
@@ -1302,21 +2258,19 @@ export const projectAuthBinding = pgTable(
 );
 
 // Queue messages
-export const queueMessage = pgTable(
+export const queueMessage = snakeCase.table(
 	"queue_message",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		queueId: text()
-			.notNull()
-			.references(() => queue.id, { onDelete: "cascade" }),
-		sourceProjectId: text().references(() => project.id, {
-			onDelete: "set null",
-		}),
+		// No FKs: high-volume message table.
+		queueId: cText().notNull(),
+		sourceProjectId: cText(),
+		sourceDeploymentId: cText(),
 		// Host where the message consumer should run (e.g., "my-project.ploy.dev")
 		deploymentHost: text(),
 		payload: jsonb().notNull(),
@@ -1334,17 +2288,14 @@ export const queueMessage = pgTable(
 );
 
 // Message delivery tracking
-export const queueMessageDelivery = pgTable(
+export const queueMessageDelivery = snakeCase.table(
 	"queue_message_delivery",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		messageId: text()
-			.notNull()
-			.references(() => queueMessage.id, { onDelete: "cascade" }),
-		deploymentId: text().references(() => deployment.id, {
-			onDelete: "set null",
-		}),
+		// No FKs: high-volume delivery-history table.
+		messageId: cText().notNull(),
+		deploymentId: cText(),
 		attempt: integer().notNull(),
 		success: boolean(),
 		durationMs: integer(),
@@ -1354,21 +2305,19 @@ export const queueMessageDelivery = pgTable(
 );
 
 // Workflow executions
-export const workflowExecution = pgTable(
+export const workflowExecution = snakeCase.table(
 	"workflow_execution",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		workflowId: text()
-			.notNull()
-			.references(() => workflow.id, { onDelete: "cascade" }),
-		sourceProjectId: text().references(() => project.id, {
-			onDelete: "set null",
-		}),
+		// No FKs: high-volume execution-history table.
+		workflowId: cText().notNull(),
+		sourceProjectId: cText(),
+		sourceDeploymentId: cText(),
 		workflowName: text().notNull(),
 		// Host where the workflow should be executed (e.g., "my-project.ploy.dev")
 		deploymentHost: text(),
@@ -1385,18 +2334,29 @@ export const workflowExecution = pgTable(
 	(table) => [
 		index("workflow_execution_workflow_idx").on(table.workflowId),
 		index("workflow_execution_status_idx").on(table.status),
+		// The broker's timeout sweeps run `status = 'running' AND started_at < …`
+		// twice a second, and the claim scan runs `status = 'pending' ORDER BY
+		// created_at`. Status alone forces a filter-and-sort over every
+		// non-terminal row.
+		index("workflow_execution_status_started_at_idx").on(
+			table.status,
+			table.startedAt,
+		),
+		index("workflow_execution_status_created_at_idx").on(
+			table.status,
+			table.createdAt,
+		),
 	],
 );
 
 // Workflow step execution records
-export const workflowStepExecution = pgTable(
+export const workflowStepExecution = snakeCase.table(
 	"workflow_step_execution",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		workflowExecutionId: text()
-			.notNull()
-			.references(() => workflowExecution.id, { onDelete: "cascade" }),
+		// No FK: high-volume step-history table.
+		workflowExecutionId: cText().notNull(),
 		stepName: text().notNull(),
 		stepIndex: integer().notNull(),
 		status: workflowStepExecutionStatusEnum()
@@ -1407,25 +2367,32 @@ export const workflowStepExecution = pgTable(
 		durationMs: integer(),
 		attempt: integer(),
 		maxRetries: integer(),
-		idempotencyKey: text().notNull().unique(),
+		idempotencyKey: text()
+			.notNull()
+			.unique("workflow_step_execution_idempotencyKey_unique"),
 	},
 	(table) => [
 		index("workflow_step_execution_exec_idx").on(table.workflowExecutionId),
+		// The step-timeout sweep filters `status = 'running' AND created_at < …`
+		// once a second and matches no existing index, so it degrades to a
+		// sequential scan of the whole step-history table.
+		index("workflow_step_execution_status_created_at_idx").on(
+			table.status,
+			table.createdAt,
+		),
 	],
 );
 
 // Queue usage logging
-export const queueUsageLog = pgTable(
+export const queueUsageLog = snakeCase.table(
 	"queue_usage_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: text()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		queueId: text()
-			.notNull()
-			.references(() => queue.id, { onDelete: "cascade" }),
+		// No FKs: high-volume usage table. organizationId stays denormalized to
+		// match the other usage logs, which billing filters on directly.
+		organizationId: cText().notNull(),
+		queueId: cText().notNull(),
 		messageCount: integer().notNull().default(0),
 		price: text(),
 		processedAt: timestamp(),
@@ -1440,17 +2407,14 @@ export const queueUsageLog = pgTable(
 );
 
 // Workflow usage logging
-export const workflowUsageLog = pgTable(
+export const workflowUsageLog = snakeCase.table(
 	"workflow_usage_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: text()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		workflowId: text()
-			.notNull()
-			.references(() => workflow.id, { onDelete: "cascade" }),
+		// No FKs: high-volume usage table. See queue_usage_log.
+		organizationId: cText().notNull(),
+		workflowId: cText().notNull(),
 		executionCount: integer().notNull().default(0),
 		stepCount: integer().notNull().default(0),
 		price: text(),
@@ -1466,16 +2430,16 @@ export const workflowUsageLog = pgTable(
 );
 
 // Organization Domain (apex domains at org level for DNS management)
-export const organizationDomain = pgTable(
+export const organizationDomain = snakeCase.table(
 	"organization_domain",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		domain: text().notNull().unique(),
@@ -1502,16 +2466,16 @@ export const organizationDomain = pgTable(
 );
 
 // DNS Record for organization domains
-export const dnsRecord = pgTable(
+export const dnsRecord = snakeCase.table(
 	"dns_record",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		organizationDomainId: text()
+		organizationDomainId: cText()
 			.notNull()
 			.references(() => organizationDomain.id, { onDelete: "cascade" }),
 		name: text().notNull(),
@@ -1521,7 +2485,7 @@ export const dnsRecord = pgTable(
 		priority: integer(),
 		flattenCname: boolean().notNull().default(false),
 		ployRouting: boolean().notNull().default(false),
-		projectId: text().references(() => project.id, { onDelete: "set null" }),
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
 		branch: text(),
 		proxied: boolean().notNull().default(false),
 	},
@@ -1532,86 +2496,11 @@ export const dnsRecord = pgTable(
 	],
 );
 
-// Organization backup tracking
-export const organizationBackup = pgTable(
-	"organization_backup",
-	{
-		id: text().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		updatedAt: timestamp()
-			.notNull()
-			.defaultNow()
-			.$onUpdate(() => new Date()),
-		organizationId: text()
-			.notNull()
-			.unique()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		status: backupStatusEnum().notNull().default(BackupStatus.INACTIVE),
-		processId: integer(),
-		lastHeartbeat: timestamp(),
-		configVersion: integer().notNull().default(0),
-		lastError: text(),
-		lastErrorAt: timestamp(),
-	},
-	(table) => [
-		index("organization_backup_org_id_idx").on(table.organizationId),
-		index("organization_backup_status_idx").on(table.status),
-	],
-);
-
-export const databaseBackupSnapshot = pgTable(
-	"database_backup_snapshot",
-	{
-		id: text().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		databaseId: text()
-			.notNull()
-			.references(() => database.id, { onDelete: "cascade" }),
-		generation: text().notNull(),
-		walIndex: integer().notNull(),
-		sizeBytes: bigint({ mode: "number" }),
-		snapshotPath: text(),
-	},
-	(table) => [
-		index("database_backup_snapshot_db_id_idx").on(table.databaseId),
-		index("database_backup_snapshot_created_idx").on(table.createdAt),
-	],
-);
-
-export const databaseRestore = pgTable(
-	"database_restore",
-	{
-		id: text().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		updatedAt: timestamp()
-			.notNull()
-			.defaultNow()
-			.$onUpdate(() => new Date()),
-		databaseId: text()
-			.notNull()
-			.references(() => database.id, { onDelete: "cascade" }),
-		snapshotId: text().references(() => databaseBackupSnapshot.id, {
-			onDelete: "set null",
-		}),
-		status: restoreStatusEnum().notNull().default(RestoreStatus.PENDING),
-		targetTimestamp: timestamp(),
-		requestedByUserId: text()
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
-		completedAt: timestamp(),
-		errorMessage: text(),
-	},
-	(table) => [
-		index("database_restore_db_id_idx").on(table.databaseId),
-		index("database_restore_status_idx").on(table.status),
-	],
-);
-
 // Whitelist for invite code requests
-export const whitelist = pgTable(
+export const whitelist = snakeCase.table(
 	"whitelist",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		email: text().notNull().unique(),
 	},
@@ -1619,22 +2508,20 @@ export const whitelist = pgTable(
 );
 
 // Project analytics aggregated hourly
-export const projectAnalyticsHourly = pgTable(
+export const projectAnalyticsHourly = snakeCase.table(
 	"project_analytics_hourly",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		periodStart: timestamp().notNull(),
-		projectId: text()
-			.notNull()
-			.references(() => project.id, { onDelete: "cascade" }),
-		deploymentId: text()
-			.notNull()
-			.references(() => deployment.id, { onDelete: "cascade" }),
+		// No FKs: high-volume analytics table. projectId stays denormalized
+		// because every analytics read filters on it directly.
+		projectId: cText().notNull(),
+		deploymentId: cText().notNull(),
 		// Core metrics
 		totalRequests: integer().notNull().default(0),
 		uniqueVisitors: integer().notNull().default(0),
@@ -1645,14 +2532,25 @@ export const projectAnalyticsHourly = pgTable(
 		// Bandwidth
 		totalRequestSize: bigint({ mode: "number" }).notNull().default(0),
 		totalResponseSize: bigint({ mode: "number" }).notNull().default(0),
-		// Performance
-		avgWallTime: real(),
+		// Performance and compute usage, in milliseconds. Sums are stored rather
+		// than averages so buckets stay additive under incremental aggregation;
+		// readers derive means as sum / timedRequests. `timedRequests` counts the
+		// requests that reported timings: the runtime reported 0 for both before
+		// it measured them, so dividing by totalRequests would understate them.
+		timedRequests: integer().notNull().default(0),
+		sumWallTime: real().notNull().default(0),
 		maxWallTime: real(),
-		// Breakdowns (JSONB)
-		contentTypeBreakdown: jsonb(),
-		originBreakdown: jsonb(),
-		pathBreakdown: jsonb(),
-		statusCodeBreakdown: jsonb(),
+		sumCpuTime: real().notNull().default(0),
+		maxCpuTime: real(),
+		// Failed requests by cause; see requestFailureCause() in @meetploy/shared.
+		// failedRequests is the sum of the per-cause counts.
+		failedRequests: integer().notNull().default(0),
+		failedCpuLimit: integer().notNull().default(0),
+		failedMemoryLimit: integer().notNull().default(0),
+		failedException: integer().notNull().default(0),
+		failedTimeout: integer().notNull().default(0),
+		failedApplication: integer().notNull().default(0),
+		failedPlatform: integer().notNull().default(0),
 		processedAt: timestamp(),
 	},
 	(table) => [
@@ -1662,6 +2560,91 @@ export const projectAnalyticsHourly = pgTable(
 		index("project_analytics_hourly_project_period_idx").on(
 			table.projectId,
 			table.periodStart,
+		),
+		// The natural key. Without this the aggregator's upsert has nothing to
+		// conflict on, and duplicate buckets get silently double-counted by
+		// readers that sum across rows.
+		unique("project_analytics_hourly_bucket_unique").on(
+			table.projectId,
+			table.deploymentId,
+			table.periodStart,
+		),
+	],
+);
+
+// Watermarks for the incremental analytics aggregator. A single row, keyed by
+// job name, holding the highest ingest timestamp already folded into
+// project_analytics_hourly. Advanced in the same transaction as the upserts so
+// the job is exactly-once.
+export const analyticsCursor = snakeCase.table("analytics_cursor", {
+	id: cText().primaryKey().$defaultFn(shortid),
+	name: text().notNull().unique(),
+	lastRequestLogAt: timestamp(),
+	lastLiveLogAt: timestamp(),
+	updatedAt: timestamp()
+		.notNull()
+		.defaultNow()
+		.$onUpdate(() => new Date()),
+});
+
+// Distinct visitors per (deployment, hour). Counting distinct visitor hashes is
+// not additive, so instead each hash is recorded once and the number of rows
+// actually inserted becomes the increment applied to
+// project_analytics_hourly.uniqueVisitors. Exact and incremental.
+export const analyticsVisitor = snakeCase.table(
+	"analytics_visitor",
+	{
+		// No FK: follows the high-volume analytics tables.
+		deploymentId: cText().notNull(),
+		periodStart: timestamp().notNull(),
+		visitorHash: text().notNull(),
+	},
+	(table) => [
+		primaryKey({
+			columns: [table.deploymentId, table.periodStart, table.visitorHash],
+		}),
+		index("analytics_visitor_period_idx").on(table.periodStart),
+	],
+);
+
+export const AnalyticsDimension = {
+	CONTENT_TYPE: "content_type",
+	ORIGIN: "origin",
+	PATH: "path",
+	STATUS_CODE: "status_code",
+} as const;
+
+export type AnalyticsDimension =
+	(typeof AnalyticsDimension)[keyof typeof AnalyticsDimension];
+
+// Per-key breakdown counters, one row per (deployment, hour, dimension, key).
+// Normalised rather than a jsonb map so counts stay additive under incremental
+// aggregation, and so the top-N truncation can happen at read time — storing
+// only the top N per hour and then summing hours would not reconcile with
+// totalRequests.
+export const analyticsBreakdown = snakeCase.table(
+	"analytics_breakdown",
+	{
+		// No FK: follows the high-volume analytics tables.
+		deploymentId: cText().notNull(),
+		periodStart: timestamp().notNull(),
+		dimension: text().notNull(),
+		key: text().notNull(),
+		count: integer().notNull().default(0),
+	},
+	(table) => [
+		primaryKey({
+			columns: [
+				table.deploymentId,
+				table.periodStart,
+				table.dimension,
+				table.key,
+			],
+		}),
+		index("analytics_breakdown_period_idx").on(table.periodStart),
+		index("analytics_breakdown_deployment_dimension_idx").on(
+			table.deploymentId,
+			table.dimension,
 		),
 	],
 );
@@ -1681,17 +2664,17 @@ export const timerEntryStatusEnum = pgEnum(
 	enumToPgEnum(TimerEntryStatus),
 );
 
-export const timer = pgTable(
+export const timer = snakeCase.table(
 	"timer",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 	},
@@ -1701,19 +2684,19 @@ export const timer = pgTable(
 	],
 );
 
-export const projectTimerBinding = pgTable(
+export const projectTimerBinding = snakeCase.table(
 	"project_timer_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		timerId: text()
+		timerId: cText()
 			.notNull()
 			.references(() => timer.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1728,26 +2711,103 @@ export const projectTimerBinding = pgTable(
 	],
 );
 
-export const timerEntry = pgTable(
+export const timerEntry = snakeCase.table(
 	"timer_entry",
 	{
-		id: text().notNull(),
-		timerId: text()
-			.notNull()
-			.references(() => timer.id, { onDelete: "cascade" }),
-		organizationId: text()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
+		id: cText().notNull(),
+		// No FK: high-volume timer queue. organizationId is dropped as it was
+		// only ever written, never read — it is reachable via timerId.
+		timerId: cText().notNull(),
+		sourceProjectId: cText(),
+		sourceDeploymentId: cText(),
 		deploymentHost: text(),
 		scheduledTime: timestamp().notNull(),
 		payload: jsonb(),
 		intervalMs: integer(),
 		status: timerEntryStatusEnum().notNull().default(TimerEntryStatus.PENDING),
+		// Lease taken by the poller before firing. Without it, an entry stays
+		// PENDING while the handler call is in flight and the next poll a second
+		// later fires it again.
+		claimedAt: timestamp(),
 		createdAt: timestamp().notNull().defaultNow(),
 	},
 	(table) => [
 		primaryKey({ columns: [table.timerId, table.id] }),
 		index("timer_entry_status_time_idx").on(table.status, table.scheduledTime),
 		index("timer_entry_timer_id_idx").on(table.timerId),
+	],
+);
+
+// ============================================
+// Crons
+// ============================================
+
+export enum CronExecutionStatus {
+	PENDING = "pending",
+	RUNNING = "running",
+	COMPLETED = "completed",
+	FAILED = "failed",
+}
+
+export const cronExecutionStatusEnum = pgEnum(
+	"cron_execution_status",
+	enumToPgEnum(CronExecutionStatus),
+);
+
+export const projectCronBinding = snakeCase.table(
+	"project_cron_binding",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+		cronExpression: text().notNull(),
+		deploymentHost: text(),
+		// Epoch-second of the most recently fired cron tick. Used as an
+		// idempotency key so a tick fires at most once across broker instances
+		// and poll cycles, including sub-minute (6-field) schedules.
+		lastTriggeredTick: bigint({ mode: "number" }),
+	},
+	(table) => [
+		index("project_cron_binding_project_id_idx").on(table.projectId),
+		unique("project_cron_binding_project_binding_unique").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+export const cronExecution = snakeCase.table(
+	"cron_execution",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		// No FK: high-volume execution-history table. projectId/organizationId
+		// are dropped as redundant — both are reachable via the binding, and
+		// neither was ever read.
+		projectCronBindingId: cText(),
+		bindingName: text().notNull(),
+		cronExpression: text().notNull(),
+		deploymentHost: text(),
+		traceId: text(),
+		status: cronExecutionStatusEnum()
+			.notNull()
+			.default(CronExecutionStatus.RUNNING),
+		errorMessage: text(),
+		durationMs: integer(),
+		scheduledTime: timestamp().notNull(),
+		triggeredAt: timestamp().notNull().defaultNow(),
+		completedAt: timestamp(),
+	},
+	(table) => [
+		index("cron_execution_binding_id_idx").on(table.projectCronBindingId),
+		index("cron_execution_status_idx").on(table.status),
+		index("cron_execution_triggered_at_idx").on(table.triggeredAt),
 	],
 );

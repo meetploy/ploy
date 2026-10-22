@@ -135,6 +135,7 @@ export async function createPendingDeployment(
 	baseDeploymentUrl: string,
 	commitMessage?: string | null,
 	prNumber?: number | null,
+	clearCache = false,
 ): Promise<string> {
 	try {
 		// Check if a deployment already exists for this project + commit + branch
@@ -175,6 +176,7 @@ export async function createPendingDeployment(
 				status: DeploymentStatus.PENDING,
 				url: deploymentUrl,
 				startedAt: new Date(),
+				clearCache,
 			})
 			.returning();
 

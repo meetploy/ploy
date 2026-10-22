@@ -1,5 +1,6 @@
 export interface AppConfig {
 	hosted: boolean;
+	codeStorageEnabled: boolean;
 	apiUrl: string;
 	apiBackendUrl: string;
 	githubUrl: string;
@@ -23,10 +24,10 @@ export function getConfig(): AppConfig {
 
 	return {
 		hosted: process.env.HOSTED === "true",
+		codeStorageEnabled: process.env.CODE_STORAGE_ENABLED === "true",
 		apiUrl,
 		apiBackendUrl: normalizeUrl(process.env.API_BACKEND_URL || apiUrl),
-		githubUrl:
-			process.env.GITHUB_URL || "https://github.com/theopenco/llmgateway",
+		githubUrl: process.env.GITHUB_URL || "https://github.com/meetploy/ploy",
 		githubAppName: process.env.GITHUB_APP_NAME || "ploy-test",
 		discordUrl: process.env.DISCORD_URL || "https://discord.gg/gcqcZeYWEz",
 		twitterUrl: process.env.TWITTER_URL || "https://x.com/ploy",

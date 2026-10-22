@@ -3,7 +3,7 @@ import { Decimal } from "decimal.js";
 import {
 	processDBUsageBilling,
 	processInternalUsageBilling,
-	processProjectBillingBatch,
+	processLogBillingBatch,
 } from "@/services/billing-processor.js";
 
 import { db } from "@meetploy/db";
@@ -13,9 +13,16 @@ import type { BillingStats } from "./types.js";
 
 const BATCH_SIZE = 1000;
 
+/**
+ * Ceiling on batches per run. The loops below used to be unbounded `for(;;)`
+ * whose error path only logged, so a batch that made no progress would spin
+ * forever while holding the job lock. A bounded run simply picks up where it
+ * left off on the next tick.
+ */
+const MAX_BATCHES_PER_RUN = 20;
+
 export async function processBillingJob(): Promise<void> {
 	const stats: BillingStats = {
-		projectsProcessed: 0,
 		requestLogsProcessed: 0,
 		liveLogsProcessed: 0,
 		internalUsageLogsProcessed: 0,
@@ -24,51 +31,40 @@ export async function processBillingJob(): Promise<void> {
 		organizationsUpdated: 0,
 	};
 
-	// Process project-based billing (request logs, live logs)
+	const addCredits = (amount: string): void => {
+		stats.totalCreditsDeducted = new Decimal(stats.totalCreditsDeducted)
+			.plus(amount)
+			.toString();
+	};
 
-	for (;;) {
-		const projectWithLogs = await findProjectWithUnprocessedLogs();
+	// Request and live logs, billed as one global stream grouped by organization.
 
-		if (!projectWithLogs) {
-			break;
-		}
-
+	for (let batch = 0; batch < MAX_BATCHES_PER_RUN; batch++) {
 		try {
-			const batchStats = await processProjectBillingBatch(
-				projectWithLogs.projectId,
-				projectWithLogs.organizationId,
-				BATCH_SIZE,
-			);
+			const batchStats = await processLogBillingBatch(BATCH_SIZE);
 
-			stats.projectsProcessed += 1;
 			stats.requestLogsProcessed += batchStats.requestLogsProcessed;
 			stats.liveLogsProcessed += batchStats.liveLogsProcessed;
-			stats.totalCreditsDeducted = new Decimal(stats.totalCreditsDeducted)
-				.plus(batchStats.creditsDeducted)
-				.toString();
+			stats.organizationsUpdated += batchStats.organizationsUpdated;
+			addCredits(batchStats.creditsDeducted);
 
-			if (batchStats.organizationUpdated) {
-				stats.organizationsUpdated += 1;
+			if (!batchStats.hasMore) {
+				break;
 			}
-
-			logger.info("Processed billing batch for project", {
-				projectId: projectWithLogs.projectId,
-				organizationId: projectWithLogs.organizationId,
-				...batchStats,
-			});
 		} catch (error) {
 			logger.error(
-				`Failed to process billing for project ${projectWithLogs.projectId}`,
+				"Failed to process log billing batch",
 				error instanceof Error ? error : new Error(String(error)),
 			);
+			break;
 		}
 	}
 
-	// Process internal usage billing (AI SQL generation, etc.)
+	// Internal usage billing (AI SQL generation, etc.)
 
-	for (;;) {
+	for (let batch = 0; batch < MAX_BATCHES_PER_RUN; batch++) {
 		const orgWithInternalUsage =
-			await findOrganizationWithUnprocessedInternalUsage();
+			await findOrganizationWithUnbilledInternalUsage();
 
 		if (!orgWithInternalUsage) {
 			break;
@@ -80,32 +76,32 @@ export async function processBillingJob(): Promise<void> {
 				BATCH_SIZE,
 			);
 
+			// No progress means the batch cannot drain; stop rather than re-reading
+			// the same rows for the rest of the run.
+			if (internalStats.internalUsageLogsProcessed === 0) {
+				break;
+			}
+
 			stats.internalUsageLogsProcessed +=
 				internalStats.internalUsageLogsProcessed;
-			stats.totalCreditsDeducted = new Decimal(stats.totalCreditsDeducted)
-				.plus(internalStats.creditsDeducted)
-				.toString();
+			addCredits(internalStats.creditsDeducted);
 
 			if (internalStats.organizationUpdated) {
 				stats.organizationsUpdated += 1;
 			}
-
-			logger.info("Processed internal usage billing for organization", {
-				organizationId: orgWithInternalUsage.organizationId,
-				...internalStats,
-			});
 		} catch (error) {
 			logger.error(
 				`Failed to process internal usage billing for organization ${orgWithInternalUsage.organizationId}`,
 				error instanceof Error ? error : new Error(String(error)),
 			);
+			break;
 		}
 	}
 
-	// Process DB usage billing
+	// DB usage billing
 
-	for (;;) {
-		const orgWithDBUsage = await findOrganizationWithUnprocessedDBUsage();
+	for (let batch = 0; batch < MAX_BATCHES_PER_RUN; batch++) {
+		const orgWithDBUsage = await findOrganizationWithUnbilledDBUsage();
 
 		if (!orgWithDBUsage) {
 			break;
@@ -117,29 +113,28 @@ export async function processBillingJob(): Promise<void> {
 				BATCH_SIZE,
 			);
 
+			if (dbStats.dbUsageLogsProcessed === 0) {
+				break;
+			}
+
 			stats.dbUsageLogsProcessed += dbStats.dbUsageLogsProcessed;
-			stats.totalCreditsDeducted = new Decimal(stats.totalCreditsDeducted)
-				.plus(dbStats.creditsDeducted)
-				.toString();
+			addCredits(dbStats.creditsDeducted);
 
 			if (dbStats.organizationUpdated) {
 				stats.organizationsUpdated += 1;
 			}
-
-			logger.info("Processed DB usage billing for organization", {
-				organizationId: orgWithDBUsage.organizationId,
-				...dbStats,
-			});
 		} catch (error) {
 			logger.error(
 				`Failed to process DB usage billing for organization ${orgWithDBUsage.organizationId}`,
 				error instanceof Error ? error : new Error(String(error)),
 			);
+			break;
 		}
 	}
 
 	if (
-		stats.projectsProcessed > 0 ||
+		stats.requestLogsProcessed > 0 ||
+		stats.liveLogsProcessed > 0 ||
 		stats.internalUsageLogsProcessed > 0 ||
 		stats.dbUsageLogsProcessed > 0
 	) {
@@ -147,85 +142,30 @@ export async function processBillingJob(): Promise<void> {
 	}
 }
 
-async function findProjectWithUnprocessedLogs(): Promise<{
-	projectId: string;
-	organizationId: string;
-} | null> {
-	const result = await db.query.requestLog.findFirst({
-		where: {
-			processedAt: { isNull: true },
-		},
-		with: {
-			deployment: {
-				with: {
-					project: true,
-				},
-			},
-		},
-	});
-
-	if (result?.deployment?.project) {
-		return {
-			projectId: result.deployment.project.id,
-			organizationId: result.deployment.project.organizationId,
-		};
-	}
-
-	const liveLogResult = await db.query.liveLog.findFirst({
-		where: {
-			processedAt: { isNull: true },
-		},
-		with: {
-			deployment: {
-				with: {
-					project: true,
-				},
-			},
-		},
-	});
-
-	if (liveLogResult?.deployment?.project) {
-		return {
-			projectId: liveLogResult.deployment.project.id,
-			organizationId: liveLogResult.deployment.project.organizationId,
-		};
-	}
-
-	return null;
-}
-
-async function findOrganizationWithUnprocessedInternalUsage(): Promise<{
+async function findOrganizationWithUnbilledInternalUsage(): Promise<{
 	organizationId: string;
 } | null> {
 	const result = await db.query.internalUsageLog.findFirst({
 		where: {
-			processedAt: { isNull: true },
+			billedAt: { isNull: true },
 		},
+		columns: { organizationId: true },
+		orderBy: { createdAt: "asc" },
 	});
 
-	if (result) {
-		return {
-			organizationId: result.organizationId,
-		};
-	}
-
-	return null;
+	return result ? { organizationId: result.organizationId } : null;
 }
 
-async function findOrganizationWithUnprocessedDBUsage(): Promise<{
+async function findOrganizationWithUnbilledDBUsage(): Promise<{
 	organizationId: string;
 } | null> {
 	const result = await db.query.dbUsageLog.findFirst({
 		where: {
-			processedAt: { isNull: true },
+			billedAt: { isNull: true },
 		},
+		columns: { organizationId: true },
+		orderBy: { createdAt: "asc" },
 	});
 
-	if (result) {
-		return {
-			organizationId: result.organizationId,
-		};
-	}
-
-	return null;
+	return result ? { organizationId: result.organizationId } : null;
 }

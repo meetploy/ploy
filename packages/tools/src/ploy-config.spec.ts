@@ -1,0 +1,165 @@
+import { describe, expect, test } from "vitest";
+
+import {
+	hasBindings,
+	validatePloyConfig,
+	type PloyConfig,
+} from "./ploy-config.js";
+
+describe("hasBindings", () => {
+	test("returns true for a cache-only config", () => {
+		const config: PloyConfig = {
+			kind: "worker",
+			cache: { CACHE: "default" },
+		};
+
+		expect(hasBindings(config)).toBe(true);
+	});
+
+	test.each([
+		["db", { db: { DB: "default" } }],
+		["queue", { queue: { QUEUE: "default" } }],
+		["cache", { cache: { CACHE: "default" } }],
+		["state", { state: { STATE: "default" } }],
+		["fs", { fs: { FILES: "default" } }],
+	])("returns true when only %s is configured", (_label, partial) => {
+		const config: PloyConfig = { kind: "worker", ...partial };
+
+		expect(hasBindings(config)).toBe(true);
+	});
+
+	test("returns false for a config with no bindings", () => {
+		const config: PloyConfig = { kind: "worker" };
+
+		expect(hasBindings(config)).toBe(false);
+	});
+});
+
+describe("validatePloyConfig env", () => {
+	test("rejects a config that still declares env vars", () => {
+		const config = {
+			kind: "worker",
+			env: { APP_NAME: "my-app" },
+		} as PloyConfig;
+
+		expect(() => validatePloyConfig(config)).toThrow(
+			/'env' in ploy.yaml is no longer supported/,
+		);
+	});
+});
+
+describe("validatePloyConfig deploy", () => {
+	test("accepts ignored branches and skip markers", () => {
+		const config: PloyConfig = {
+			kind: "worker",
+			deploy: { ignored_branches: "^assets/", skip_markers: ["[wip]"] },
+		};
+
+		expect(validatePloyConfig(config).deploy).toEqual(config.deploy);
+	});
+
+	test.each([
+		[{ deploy: "^assets/" }, /'deploy' in ploy.yaml must be a mapping/],
+		[{ deploy: { ignored_branches: 1 } }, /must be a string/],
+		[{ deploy: { ignored_branches: "^(a+)+$" } }, /too complex/],
+		[{ deploy: { skip_markers: "[wip]" } }, /must be a list of strings/],
+		[{ deploy: { skip_markers: [""] } }, /must not be empty/],
+	])("rejects %j", (partial, error) => {
+		const config = { kind: "worker", ...partial } as unknown as PloyConfig;
+
+		expect(() => validatePloyConfig(config)).toThrow(error);
+	});
+});
+
+describe("validatePloyConfig assets.directory", () => {
+	test("accepts a relative assets directory and normalizes trailing slashes", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { directory: "build/client/" },
+		};
+
+		const validated = validatePloyConfig(config);
+		expect(validated.assets?.directory).toBe("build/client");
+	});
+
+	test("rejects an absolute assets directory", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { directory: "/var/www" },
+		};
+
+		expect(() => validatePloyConfig(config)).toThrow(
+			/'assets.directory' in ploy.yaml must be a relative path/,
+		);
+	});
+
+	test("rejects path traversal in the assets directory", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { directory: "../outside" },
+		};
+
+		expect(() => validatePloyConfig(config)).toThrow(
+			/'assets.directory' in ploy.yaml cannot contain path traversal/,
+		);
+	});
+
+	test("leaves assets config without a directory untouched", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { binding: "ASSETS" },
+		};
+
+		const validated = validatePloyConfig(config);
+		expect(validated.assets).toEqual({ binding: "ASSETS" });
+	});
+});
+
+describe("validatePloyConfig migrations", () => {
+	test("accepts a relative path outside the config directory", () => {
+		const validated = validatePloyConfig({
+			kind: "worker",
+			migrations: "../../migrations/",
+		});
+		expect(validated.migrations).toBe("../../migrations");
+	});
+
+	test("rejects an absolute path", () => {
+		expect(() =>
+			validatePloyConfig({ kind: "worker", migrations: "/migrations" }),
+		).toThrow("'migrations' in ploy.yaml must be a relative path");
+	});
+
+	test("rejects an empty string", () => {
+		expect(() =>
+			validatePloyConfig({ kind: "worker", migrations: "" }),
+		).toThrow("'migrations' in ploy.yaml must be a non-empty string");
+	});
+});
+
+describe("validatePloyConfig service", () => {
+	test("accepts a project name and an object with a branch", () => {
+		const config: PloyConfig = {
+			kind: "worker",
+			service: { API: "api", BILLING: { project: "billing", branch: "main" } },
+		};
+
+		expect(validatePloyConfig(config).service).toEqual(config.service);
+	});
+
+	test.each([
+		[{ service: { api: "api" } }, /Invalid service binding name 'api'/],
+		[{ service: { PLOY_API: "api" } }, /Reserved service binding name/],
+		[{ service: { API: "My_API" } }, /Invalid target project 'My_API'/],
+		[{ service: { API: 1 } }, /must be a target project name/],
+		[{ service: { API: {} } }, /must name a target project/],
+		[
+			{ service: { API: { project: "api", branch: "" } } },
+			/'branch' for service binding 'API'/,
+		],
+	])("rejects %j", (partial, error) => {
+		const config = { kind: "worker", ...partial } as unknown as PloyConfig;
+
+		expect(() => validatePloyConfig(config)).toThrow(error);
+	});
+});

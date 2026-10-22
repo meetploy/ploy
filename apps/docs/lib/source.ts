@@ -6,8 +6,6 @@ import { createElement } from "react";
 import { customIcons } from "./custom-icons";
 import { docs } from "@/.source";
 
-import type { InferPageType } from "fumadocs-core/source";
-
 export const source = loader({
 	icon(icon) {
 		if (!icon) {
@@ -31,17 +29,6 @@ export const source = loader({
 		attachFile,
 	},
 });
-
-export async function getLLMText(page: InferPageType<typeof source>) {
-	// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call
-	const processed = await page.data.getText("processed");
-
-	/* eslint-disable @typescript-eslint/restrict-template-expressions */
-	return `# ${String(page.data.title)} (${page.url})
-
-${processed}`;
-	/* eslint-enable @typescript-eslint/restrict-template-expressions */
-}
 
 export const openapi = createOpenAPI({
 	proxyUrl: "/api/proxy",

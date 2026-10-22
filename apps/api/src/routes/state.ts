@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { httpClient } from "@/lib/http-client.js";
+import { postToDbService } from "@/lib/db-service-client.js";
 
 import { db, ProjectStatus } from "@meetploy/db";
 
@@ -10,20 +10,22 @@ import type { ServerTypes } from "@/vars.js";
 
 const stateRoutes = new OpenAPIHono<ServerTypes>();
 
-const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
-
 const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`;
 
 async function ensureKVTable(stateId: string): Promise<void> {
-	const response = await httpClient(`${DB_URL}/`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
+	const response = await postToDbService(
+		{
 			databaseId: stateId,
 			method: "exec",
 			query: KV_TABLE_INIT,
-		}),
-	});
+		},
+		{
+			databaseId: stateId,
+			operation: "initialize project state kv table",
+			method: "exec",
+			query: KV_TABLE_INIT,
+		},
+	);
 
 	if (!response.ok) {
 		const errorText = await response.text();
@@ -53,16 +55,20 @@ async function queryStateEntries(
 		? [`%${search}%`, fetchLimit, offset]
 		: [fetchLimit, offset];
 
-	const dataResponse = await httpClient(`${DB_URL}/`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
+	const dataResponse = await postToDbService(
+		{
 			databaseId: stateId,
 			method: "prepare",
 			query: dataQuery,
 			params: dataParams,
-		}),
-	});
+		},
+		{
+			databaseId: stateId,
+			operation: "query project state entries",
+			method: "prepare",
+			query: dataQuery,
+		},
+	);
 
 	const dataResult = (await dataResponse.json()) as {
 		success: boolean;

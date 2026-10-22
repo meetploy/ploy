@@ -6,7 +6,7 @@
  *
  * There are two variants:
  * - Emulator: Uses bindingName to identify the database (for local dev)
- * - Production: Uses databaseId + organizationId for multi-tenant isolation
+ * - Production: Uses a private binding with scope fixed in the request URL
  */
 
 /**
@@ -15,9 +15,11 @@
  *
  * Function signature: initializeDB(bindingName: string, serviceUrl: string)
  */
+import { DB_ERROR_RUNTIME_CODE } from "./db-error.js";
 import { SERVICE_UNAVAILABLE_RUNTIME_CODE } from "./service-unavailable-runtime.js";
 
-export const DB_RUNTIME_CODE = `
+export const DB_RUNTIME_CODE = `${DB_ERROR_RUNTIME_CODE}
+
 function getFirstValueOrThrow(
   row: Record<string, unknown>,
   colName: string,
@@ -36,6 +38,9 @@ interface DBResult {
     duration: number;
     rows_read: number;
     rows_written: number;
+    changes: number;
+    last_row_id: number;
+    changed_db: boolean;
   };
 }
 
@@ -92,8 +97,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
           });
 
           if (!response.ok) {
-            const errorText = await response.text();
-            throw new Error("DB query failed: " + errorText);
+            throw new Error("DB query failed: " + (await readDbErrorMessage(response)));
           }
 
           return await response.json();
@@ -149,7 +153,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
       });
 
       if (!response.ok) {
-        throw new Error("DB dump failed: " + response.statusText);
+        throw new Error("DB dump failed: " + (await readDbErrorMessage(response)));
       }
 
       return await response.arrayBuffer();
@@ -175,7 +179,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
       });
 
       if (!response.ok) {
-        throw new Error("DB batch failed: " + response.statusText);
+        throw new Error("DB batch failed: " + (await readDbErrorMessage(response)));
       }
 
       return await response.json();
@@ -193,7 +197,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
       });
 
       if (!response.ok) {
-        throw new Error("DB exec failed: " + response.statusText);
+        throw new Error("DB exec failed: " + (await readDbErrorMessage(response)));
       }
 
       return await response.json();
@@ -219,11 +223,14 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
 
 /**
  * Runtime code for production environment.
- * Uses databaseId and organizationId for multi-tenant isolation.
+ * Uses a private service binding and a fixed, platform-generated scope URL.
  *
- * Function signature: initializeDB(databaseId: string, organizationId: string, serviceUrl: string)
+ * Function signature: initializeDB(service: Fetcher, endpoint: string)
  */
 export const DB_RUNTIME_CODE_PRODUCTION = `${SERVICE_UNAVAILABLE_RUNTIME_CODE}
+${DB_ERROR_RUNTIME_CODE}
+
+var DB_FETCH_TIMEOUT_MS = 10000;
 
 function getFirstValueOrThrow(row, colName) {
 	if (!(colName in row)) {
@@ -233,7 +240,12 @@ function getFirstValueOrThrow(row, colName) {
 	return row[colName] ?? null;
 }
 
-export function initializeDB(databaseId, organizationId, serviceUrl) {
+export function initializeDB(service, endpoint, requestId, traceId) {
+	const correlationHeaders = {
+		"Content-Type": "application/json",
+		...(requestId ? { "X-Request-Id": requestId } : {}),
+		...(traceId ? { "X-Trace-Id": traceId } : {}),
+	};
 	const db = {
 		prepare(query) {
 			let boundParams = [];
@@ -245,20 +257,17 @@ export function initializeDB(databaseId, organizationId, serviceUrl) {
 					return stmt;
 				},
 				async run() {
-					const response = await fetchInternalService("database", serviceUrl, {
+					const response = await fetchBoundService("database", service, endpoint, {
 						method: "POST",
-						headers: { "Content-Type": "application/json" },
+						headers: correlationHeaders,
 						body: JSON.stringify({
-							databaseId,
-							organizationId,
 							method: "prepare",
 							query,
 							params: boundParams,
 						}),
-					});
+					}, DB_FETCH_TIMEOUT_MS);
 					if (!response.ok) {
-						const errorText = await response.text();
-						throw new Error(\`DB query failed: \${errorText}\`);
+						throw new Error(\`DB query failed: \${await readDbErrorMessage(response)}\`);
 					}
 					return await response.json();
 				},
@@ -293,17 +302,15 @@ export function initializeDB(databaseId, organizationId, serviceUrl) {
 			return stmt;
 		},
 		async dump() {
-			const response = await fetchInternalService("database", serviceUrl, {
+			const response = await fetchBoundService("database", service, endpoint, {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: correlationHeaders,
 				body: JSON.stringify({
-					databaseId,
-					organizationId,
 					method: "dump",
 				}),
-			});
+			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
-				throw new Error(\`DB dump failed: \${response.statusText}\`);
+				throw new Error(\`DB dump failed: \${await readDbErrorMessage(response)}\`);
 			}
 			return await response.arrayBuffer();
 		},
@@ -316,34 +323,30 @@ export function initializeDB(databaseId, organizationId, serviceUrl) {
 				}
 				stmts.push(stmtData);
 			}
-			const response = await fetchInternalService("database", serviceUrl, {
+			const response = await fetchBoundService("database", service, endpoint, {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: correlationHeaders,
 				body: JSON.stringify({
-					databaseId,
-					organizationId,
 					method: "batch",
 					statements: stmts,
 				}),
-			});
+			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
-				throw new Error(\`DB batch failed: \${response.statusText}\`);
+				throw new Error(\`DB batch failed: \${await readDbErrorMessage(response)}\`);
 			}
 			return await response.json();
 		},
 		async exec(query) {
-			const response = await fetchInternalService("database", serviceUrl, {
+			const response = await fetchBoundService("database", service, endpoint, {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: correlationHeaders,
 				body: JSON.stringify({
-					databaseId,
-					organizationId,
 					method: "exec",
 					query,
 				}),
-			});
+			}, DB_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
-				throw new Error(\`DB exec failed: \${response.statusText}\`);
+				throw new Error(\`DB exec failed: \${await readDbErrorMessage(response)}\`);
 			}
 			return await response.json();
 		},

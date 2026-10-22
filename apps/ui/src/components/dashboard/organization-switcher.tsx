@@ -33,18 +33,20 @@ export function OrganizationSwitcher({
 	return (
 		<>
 			<DropdownMenu>
-				<DropdownMenuTrigger asChild>
-					<Button
-						variant="ghost"
-						className="flex min-w-[180px] items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background justify-start"
-					>
-						<span className="truncate">
-							{selectedOrganization
-								? selectedOrganization.name
-								: "Select Organization"}
-						</span>
-						<ChevronsUpDown className="ml-auto h-4 w-4 flex-shrink-0 opacity-50" />
-					</Button>
+				<DropdownMenuTrigger
+					render={
+						<Button
+							variant="ghost"
+							className="flex min-w-[180px] items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background justify-start"
+						/>
+					}
+				>
+					<span className="truncate">
+						{selectedOrganization
+							? selectedOrganization.name
+							: "Select Organization"}
+					</span>
+					<ChevronsUpDown className="ml-auto h-4 w-4 flex-shrink-0 opacity-50" />
 				</DropdownMenuTrigger>
 				<DropdownMenuContent className="w-60 border-border bg-background text-foreground shadow-xl">
 					<DropdownMenuLabel className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">
@@ -54,7 +56,7 @@ export function OrganizationSwitcher({
 					{organizations.map((org) => (
 						<DropdownMenuItem
 							key={org.id}
-							onSelect={() => {
+							onClick={() => {
 								onSelectOrganization(org);
 							}}
 							className="cursor-pointer px-2 py-1.5 text-sm hover:bg-accent focus:bg-accent data-[highlighted]:bg-accent"
@@ -67,7 +69,7 @@ export function OrganizationSwitcher({
 					))}
 					<DropdownMenuSeparator className="bg-border" />
 					<DropdownMenuItem
-						onSelect={() => {
+						onClick={() => {
 							setIsNewOrgDialogOpen(true);
 						}}
 						className="cursor-pointer px-2 py-1.5 text-sm hover:bg-accent focus:bg-accent data-[highlighted]:bg-accent"

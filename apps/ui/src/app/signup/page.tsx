@@ -4,8 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2, Github } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { usePostHog } from "posthog-js/react";
-import { useState, useEffect } from "react";
+import { Fragment, useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod/v4";
 
@@ -20,8 +19,10 @@ import {
 import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
+import { getSafeCallbackUrl } from "@/lib/safe-callback-url";
 
 import {
 	Button,
@@ -58,7 +59,7 @@ const signupFormSchema = z
 
 export default function Signup() {
 	const searchParams = useSearchParams();
-	const posthog = usePostHog();
+	const { capture } = useAnalytics();
 	const [isLoading, setIsLoading] = useState(false);
 	const [isGitHubLoading, setIsGitHubLoading] = useState(false);
 	const [hasValidInviteCode, setHasValidInviteCode] = useState(false);
@@ -67,17 +68,15 @@ export default function Signup() {
 	const [isRequestLoading, setIsRequestLoading] = useState(false);
 	const { signIn, signUp } = useAuth();
 	const config = useAppConfig();
+	const requestedCallbackUrl = searchParams.get("callbackUrl");
+	const callbackUrl = getSafeCallbackUrl(requestedCallbackUrl);
 
 	// Redirect to dashboard if already authenticated
 	useUser({
-		redirectTo: "/dashboard",
+		redirectTo: callbackUrl,
 		redirectWhen: "authenticated",
-		checkOnboarding: true,
+		checkOnboarding: !requestedCallbackUrl,
 	});
-
-	useEffect(() => {
-		posthog.capture("page_viewed_signup");
-	}, [posthog]);
 
 	const inviteCodeForm = useForm<z.infer<typeof inviteCodeFormSchema>>({
 		resolver: zodResolver(inviteCodeFormSchema),
@@ -185,21 +184,31 @@ export default function Signup() {
 
 	async function handleEmailSignUp(values: z.infer<typeof signupFormSchema>) {
 		setIsLoading(true);
+		capture("signup_started", {
+			method: "email",
+			source: searchParams.get("source") ?? "direct",
+		});
 		try {
 			const result = await signUp.email({
 				name: values.name,
 				email: values.email,
 				password: values.password,
-				callbackURL: config.authCallbackUrl,
+				callbackURL: requestedCallbackUrl
+					? callbackUrl
+					: config.authCallbackUrl,
 			});
 
 			if (result.error) {
+				capture("signup_failed", {
+					method: "email",
+					error_type: result.error.message ?? "unknown_error",
+				});
 				toast({
 					title: result.error.message || "Failed to create account",
 					variant: "destructive",
 				});
 			} else {
-				posthog.capture("user_signed_up", { method: "email" });
+				capture("signup_completed", { method: "email" });
 				toast({
 					title: "Account created",
 					description: "Please check your email to verify your account.",
@@ -207,10 +216,14 @@ export default function Signup() {
 				// Redirect to dashboard - the useUser hook will handle the redirect
 				// but we trigger it immediately for invited users
 				if (invitationEmail) {
-					window.location.href = "/dashboard";
+					window.location.href = callbackUrl;
 				}
 			}
 		} catch (error: unknown) {
+			capture("signup_failed", {
+				method: "email",
+				error_type: (error as Error)?.message || "unknown_error",
+			});
 			toast({
 				title: (error as Error)?.message || "Failed to create account",
 				variant: "destructive",
@@ -261,13 +274,23 @@ export default function Signup() {
 
 	async function handleGitHubSignUp() {
 		setIsGitHubLoading(true);
+		capture("signup_started", {
+			method: "github",
+			source: searchParams.get("source") ?? "direct",
+		});
 		try {
 			await signIn.social({
 				provider: "github",
-				callbackURL: config.authCallbackUrl,
+				callbackURL: requestedCallbackUrl
+					? callbackUrl
+					: config.authCallbackUrl,
 			});
-			posthog.capture("user_signed_up", { method: "github" });
+			capture("signup_completed", { method: "github" });
 		} catch (error: unknown) {
+			capture("signup_failed", {
+				method: "github",
+				error_type: (error as Error)?.message || "unknown_error",
+			});
 			toast({
 				title: (error as Error)?.message || "Failed to sign up with GitHub",
 				variant: "destructive",
@@ -291,8 +314,11 @@ export default function Signup() {
 					</p>
 				</div>
 
+				{/* The keys keep React from reconciling the two steps into the same
+				    Controller instances, which would leave the first field of the
+				    signup form bound to the invite code form. */}
 				{!hasValidInviteCode ? (
-					<>
+					<Fragment key="invite-code-step">
 						<Form {...inviteCodeForm}>
 							<form
 								onSubmit={inviteCodeForm.handleSubmit(handleInviteCodeSubmit)}
@@ -333,10 +359,12 @@ export default function Signup() {
 								open={isRequestDialogOpen}
 								onOpenChange={setIsRequestDialogOpen}
 							>
-								<DialogTrigger asChild>
-									<Button variant="link" className="text-muted-foreground">
-										Request an invite code
-									</Button>
+								<DialogTrigger
+									render={
+										<Button variant="link" className="text-muted-foreground" />
+									}
+								>
+									Request an invite code
 								</DialogTrigger>
 								<DialogContent>
 									<DialogHeader>
@@ -389,9 +417,9 @@ export default function Signup() {
 								</DialogContent>
 							</Dialog>
 						</div>
-					</>
+					</Fragment>
 				) : (
-					<>
+					<Fragment key="signup-details-step">
 						<Form {...signupForm}>
 							<form
 								onSubmit={signupForm.handleSubmit(handleEmailSignUp)}
@@ -510,12 +538,17 @@ export default function Signup() {
 							)}
 							Sign up with GitHub
 						</Button>
-					</>
+					</Fragment>
 				)}
 
 				<p className="px-8 text-center text-sm text-muted-foreground">
 					<Link
-						href="/login"
+						prefetch={true}
+						href={
+							requestedCallbackUrl
+								? `/login?callbackUrl=${encodeURIComponent(callbackUrl)}`
+								: "/login"
+						}
 						className="hover:text-brand underline underline-offset-4"
 					>
 						Already have an account? Sign in

@@ -1,0 +1,7 @@
+kind: dynamic
+build: pnpm build
+out: dist
+service:
+  # The e2e harness seeds a single project, so this example binds to itself:
+  # the same code path a binding to another project of the organization takes.
+  SELF: worker-service-binding

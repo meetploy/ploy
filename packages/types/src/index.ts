@@ -56,6 +56,9 @@ export type {
 // Timer types
 export type { TimerBinding, TimerEvent, TimerOptions } from "./timer.js";
 
+// Cache types
+export type { CacheBinding, CacheSetOptions } from "./cache.js";
+
 // State types
 export type {
 	KVNamespace,
@@ -79,6 +82,22 @@ export type {
 	FileStoragePutOptions,
 	FileStorageListOptions,
 } from "./fs.js";
+
+// Sandbox types
+export type {
+	SandboxBinding,
+	SandboxClient,
+	SandboxSession,
+	SandboxSessionOptions,
+	SandboxExecResult,
+	SandboxExecOptions,
+	SandboxFileEntry,
+	SandboxGitCheckoutOptions,
+	SandboxProcessInfo,
+} from "./sandbox.js";
+
+// Service binding types
+export type { ServiceBinding } from "./service.js";
 
 // Scheduled/Cron types
 export type { ScheduledEvent, ScheduledHandler } from "./scheduled.js";

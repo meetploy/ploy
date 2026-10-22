@@ -1,34 +1,91 @@
 "use client";
-import { DiscordLogoIcon } from "@radix-ui/react-icons";
 import { GithubIcon, TwitterIcon } from "lucide-react";
 import Link from "next/link";
 
+import { comparisons } from "@/lib/comparisons";
 import { useAppConfig } from "@/lib/config";
+import Discord from "@/lib/icons/Discord";
 import Logo from "@/lib/icons/Logo";
 
 export default function Footer() {
 	const config = useAppConfig();
 
+	const columns: {
+		heading: string;
+		links: { label: string; href: string; external?: boolean }[];
+	}[] = [
+		{
+			heading: "Product",
+			links: [
+				{ label: "Features", href: "/features" },
+				{ label: "Pricing", href: "/#pricing" },
+				{ label: "Changelog", href: "/changelog" },
+				{ label: "Blog", href: "/blog" },
+				{ label: "Self-hosting", href: "/features/self-hosting" },
+			],
+		},
+		{
+			heading: "Resources",
+			links: [
+				{ label: "Docs", href: config.docsUrl ?? "", external: true },
+				{
+					label: "Self-host guide",
+					href: `${config.docsUrl ?? ""}/self-host`,
+					external: true,
+				},
+				{ label: "GitHub", href: config.githubUrl ?? "", external: true },
+				{ label: "Contact Us", href: "mailto:contact@meetploy.com" },
+			],
+		},
+		{
+			heading: "Legal",
+			links: [
+				{ label: "Overview", href: "/legal" },
+				{ label: "Terms", href: "/legal/terms" },
+				{ label: "Privacy", href: "/legal/privacy" },
+				{ label: "Sub-processors", href: "/legal/sub-processors" },
+			],
+		},
+		{
+			heading: "Community",
+			links: [
+				{ label: "Twitter", href: config.twitterUrl, external: true },
+				{ label: "Discord", href: config.discordUrl, external: true },
+			],
+		},
+		{
+			heading: "Compare",
+			links: [
+				{ label: "All comparisons", href: "/compare" },
+				...comparisons.map((comparison) => ({
+					label: `Ploy vs ${comparison.competitor}`,
+					href: `/compare/${comparison.slug}`,
+				})),
+			],
+		},
+	];
+
 	return (
-		<footer className="border-t border-zinc-200 dark:border-zinc-800 py-12 bg-white dark:bg-black">
+		<footer className="border-t border-border py-12">
 			<div className="container mx-auto px-4">
-				<div className="flex flex-col md:flex-row md:justify-between md:items-start">
+				<div className="flex flex-col md:flex-row md:items-start md:justify-between">
 					<div className="mb-6 md:mb-0">
 						<div className="flex items-center space-x-2">
-							<Logo className="h-8 w-8 rounded-full text-black dark:text-white" />
-							<span className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white">
-								Ploy
-							</span>
+							<Logo className="h-8 w-8 rounded-none" />
+							<span className="text-lg font-bold tracking-tight">Ploy</span>
 						</div>
-						<p className="text-zinc-600 dark:text-zinc-500 text-sm mt-2">
+						<p className="mt-2 max-w-xs text-sm text-muted-foreground">
+							The open serverless cloud for apps and AI agents.
+						</p>
+						<p className="mt-2 text-sm text-muted-foreground">
 							© {new Date().getFullYear()} Ploy. All rights reserved.
 						</p>
-						<div className="flex items-center space-x-4 mt-4">
+						<div className="mt-4 flex items-center space-x-4">
 							<a
 								href={config.githubUrl}
 								target="_blank"
 								rel="noopener noreferrer"
-								className="text-zinc-600 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors"
+								className="text-muted-foreground transition-colors hover:text-foreground"
 								aria-label="GitHub"
 							>
 								<GithubIcon className="h-5 w-5" />
@@ -37,7 +94,7 @@ export default function Footer() {
 								href={config.twitterUrl}
 								target="_blank"
 								rel="noopener noreferrer"
-								className="text-zinc-600 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors"
+								className="text-muted-foreground transition-colors hover:text-foreground"
 								aria-label="Twitter"
 							>
 								<TwitterIcon className="h-5 w-5" />
@@ -46,145 +103,48 @@ export default function Footer() {
 								href={config.discordUrl}
 								target="_blank"
 								rel="noopener noreferrer"
-								className="text-zinc-600 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors"
+								className="text-muted-foreground transition-colors hover:text-foreground"
 								aria-label="Discord"
 							>
-								<DiscordLogoIcon className="h-5 w-5" />
+								<Discord className="h-5 w-5" />
 							</a>
 						</div>
 					</div>
 
-					<div className="w-full md:w-auto grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-8 text-zinc-700 dark:text-zinc-400">
-						<div>
-							<h3 className="text-sm font-semibold mb-3 text-zinc-900 dark:text-white">
-								Product
-							</h3>
-							<ul className="space-y-2">
-								<li>
-									<a
-										href="#features"
-										className="text-sm hover:text-black dark:hover:text-white"
-									>
-										Features
-									</a>
-								</li>
-								<li>
-									<Link
-										href="/models"
-										className="text-sm hover:text-black dark:hover:text-white"
-										prefetch={true}
-									>
-										Models
-									</Link>
-								</li>
-								<li>
-									<Link
-										href="/providers"
-										className="text-sm hover:text-black dark:hover:text-white"
-										prefetch={true}
-									>
-										Providers
-									</Link>
-								</li>
-								<li>
-									<Link
-										href="/playground"
-										className="text-sm hover:text-black dark:hover:text-white"
-										prefetch={true}
-									>
-										Playground
-									</Link>
-								</li>
-								<li>
-									<Link
-										href="/changelog"
-										className="text-sm hover:text-black dark:hover:text-white"
-										prefetch={true}
-									>
-										Changelog
-									</Link>
-								</li>
-							</ul>
-						</div>
-
-						<div>
-							<h3 className="text-sm font-semibold mb-3 text-zinc-900 dark:text-white">
-								Resources
-							</h3>
-							<ul className="space-y-2">
-								<li>
-									<a
-										href={config.docsUrl ?? ""}
-										target="_blank"
-										className="text-sm hover:text-black dark:hover:text-white"
-									>
-										Docs
-									</a>
-								</li>
-								<li>
-									<a
-										href={config.githubUrl ?? ""}
-										target="_blank"
-										className="text-sm hover:text-black dark:hover:text-white"
-									>
-										GitHub
-									</a>
-								</li>
-								<li>
-									<a
-										href="mailto:contact@meetploy.com"
-										className="text-sm hover:text-black dark:hover:text-white"
-									>
-										Contact Us
-									</a>
-								</li>
-							</ul>
-						</div>
-
-						<div>
-							<h3 className="text-sm font-semibold mb-3 text-zinc-900 dark:text-white">
-								Community
-							</h3>
-							<ul className="space-y-2">
-								<li>
-									<a
-										href={config.twitterUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										className="text-sm hover:text-black dark:hover:text-white"
-									>
-										Twitter
-									</a>
-								</li>
-								<li>
-									<a
-										href={config.discordUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										className="text-sm hover:text-black dark:hover:text-white"
-									>
-										Discord
-									</a>
-								</li>
-							</ul>
-						</div>
-
-						<div>
-							<h3 className="text-sm font-semibold mb-3 text-zinc-900 dark:text-white">
-								Compare
-							</h3>
-							<ul className="space-y-2">
-								<li>
-									<Link
-										href="/compare/vercel"
-										className="text-sm hover:text-black dark:hover:text-white"
-										prefetch={true}
-									>
-										Vercel
-									</Link>
-								</li>
-							</ul>
-						</div>
+					<div className="grid w-full grid-cols-2 gap-8 md:w-auto md:grid-cols-5">
+						{columns.map((column) => (
+							<div key={column.heading}>
+								<h3 className="mb-3 text-xs font-semibold uppercase tracking-widest">
+									{column.heading}
+								</h3>
+								<ul className="space-y-2">
+									{column.links.map((link) => (
+										<li key={link.label}>
+											{link.external || link.href.startsWith("mailto:") ? (
+												<a
+													href={link.href}
+													target={link.external ? "_blank" : undefined}
+													rel={
+														link.external ? "noopener noreferrer" : undefined
+													}
+													className="text-sm text-muted-foreground hover:text-foreground"
+												>
+													{link.label}
+												</a>
+											) : (
+												<Link
+													href={link.href}
+													prefetch={true}
+													className="text-sm text-muted-foreground hover:text-foreground"
+												>
+													{link.label}
+												</Link>
+											)}
+										</li>
+									))}
+								</ul>
+							</div>
+						))}
 					</div>
 				</div>
 			</div>

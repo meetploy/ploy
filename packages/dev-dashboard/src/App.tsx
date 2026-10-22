@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
 	Archive,
 	Bell,
+	Boxes,
 	Database,
 	FolderOpen,
 	GitBranch,
@@ -10,20 +11,24 @@ import {
 	Loader2,
 	Shield,
 	Timer,
+	Zap,
 } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
-import { Button, cn } from "@meetploy/storybook";
 import { fetchConfig } from "@/lib/api";
-import { TimersPage } from "@/pages/TimersPage";
 import { AuthDatabasePage } from "@/pages/AuthDatabasePage";
+import { CachePage } from "@/pages/CachePage";
 import { CronPage } from "@/pages/CronPage";
-import { FileStoragePage } from "@/pages/FileStoragePage";
-import { StatePage } from "@/pages/StatePage";
 import { DatabasePage } from "@/pages/DatabasePage";
+import { FileStoragePage } from "@/pages/FileStoragePage";
 import { QueuesPage } from "@/pages/QueuesPage";
+import { SandboxesPage } from "@/pages/SandboxesPage";
+import { StatePage } from "@/pages/StatePage";
+import { TimersPage } from "@/pages/TimersPage";
 import { WorkflowExecutionPage } from "@/pages/WorkflowExecutionPage";
 import { WorkflowsPage } from "@/pages/WorkflowsPage";
+
+import { Button, cn } from "@meetploy/storybook";
 
 function Sidebar() {
 	const location = useLocation();
@@ -37,10 +42,12 @@ function Sidebar() {
 	const dbBindings = config?.db ? Object.keys(config.db) : [];
 	const queueBindings = config?.queue ? Object.keys(config.queue) : [];
 	const stateBindings = config?.state ? Object.keys(config.state) : [];
+	const cacheBindings = config?.cache ? Object.keys(config.cache) : [];
 	const fsBindings = config?.fs ? Object.keys(config.fs) : [];
 	const workflowBindings = config?.workflow ? Object.keys(config.workflow) : [];
 	const cronBindings = config?.cron ? Object.keys(config.cron) : [];
 	const timerBindings = config?.timer ? Object.keys(config.timer) : [];
+	const sandboxBindings = config?.sandbox ? Object.keys(config.sandbox) : [];
 
 	return (
 		<aside className="fixed inset-y-0 left-0 z-10 w-64 flex flex-col border-r bg-background">
@@ -174,6 +181,34 @@ function Sidebar() {
 							</div>
 						)}
 
+						{/* Cache Section */}
+						{cacheBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Cache
+								</h3>
+								<div className="space-y-1">
+									{cacheBindings.map((binding) => {
+										const isActive = location.pathname === `/cache/${binding}`;
+										return (
+											<Link key={binding} to={`/cache/${binding}`}>
+												<Button
+													variant={isActive ? "secondary" : "ghost"}
+													className={cn(
+														"w-full justify-start",
+														isActive && "bg-muted",
+													)}
+												>
+													<Zap className="mr-2 h-4 w-4" />
+													{binding}
+												</Button>
+											</Link>
+										);
+									})}
+								</div>
+							</div>
+						)}
+
 						{/* File Storage Section */}
 						{fsBindings.length > 0 && (
 							<div>
@@ -288,13 +323,42 @@ function Sidebar() {
 							</div>
 						)}
 
+						{/* Sandboxes Section */}
+						{sandboxBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Sandboxes
+								</h3>
+								<div className="space-y-1">
+									<Link to="/sandboxes">
+										<Button
+											variant={
+												location.pathname === "/sandboxes"
+													? "secondary"
+													: "ghost"
+											}
+											className={cn(
+												"w-full justify-start",
+												location.pathname === "/sandboxes" && "bg-muted",
+											)}
+										>
+											<Boxes className="mr-2 h-4 w-4" />
+											Sandboxes
+										</Button>
+									</Link>
+								</div>
+							</div>
+						)}
+
 						{dbBindings.length === 0 &&
 							queueBindings.length === 0 &&
 							stateBindings.length === 0 &&
+							cacheBindings.length === 0 &&
 							fsBindings.length === 0 &&
 							workflowBindings.length === 0 &&
 							cronBindings.length === 0 &&
 							timerBindings.length === 0 &&
+							sandboxBindings.length === 0 &&
 							!config?.auth && (
 								<div className="px-2 py-4 text-center text-sm text-muted-foreground">
 									No bindings configured in ploy.yaml
@@ -336,6 +400,10 @@ function HomePage() {
 		if (stateBindings.length > 0) {
 			return <Navigate to={`/state/${stateBindings[0]}`} replace />;
 		}
+		const cacheBindings = config.cache ? Object.keys(config.cache) : [];
+		if (cacheBindings.length > 0) {
+			return <Navigate to={`/cache/${cacheBindings[0]}`} replace />;
+		}
 		if (fsBindings.length > 0) {
 			return <Navigate to={`/fs/${fsBindings[0]}`} replace />;
 		}
@@ -349,6 +417,10 @@ function HomePage() {
 		const timerBindings = config.timer ? Object.keys(config.timer) : [];
 		if (timerBindings.length > 0) {
 			return <Navigate to={`/timers/${timerBindings[0]}`} replace />;
+		}
+		const sandboxBindings = config.sandbox ? Object.keys(config.sandbox) : [];
+		if (sandboxBindings.length > 0) {
+			return <Navigate to="/sandboxes" replace />;
 		}
 	}
 
@@ -379,6 +451,7 @@ export function App() {
 						<Route path="/auth" element={<AuthDatabasePage />} />
 						<Route path="/queues/:binding" element={<QueuesPage />} />
 						<Route path="/state/:binding" element={<StatePage />} />
+						<Route path="/cache/:binding" element={<CachePage />} />
 						<Route path="/fs/:binding" element={<FileStoragePage />} />
 						<Route path="/cron/:binding" element={<CronPage />} />
 						<Route path="/timers/:binding" element={<TimersPage />} />
@@ -387,6 +460,7 @@ export function App() {
 							path="/workflows/:binding/:executionId"
 							element={<WorkflowExecutionPage />}
 						/>
+						<Route path="/sandboxes" element={<SandboxesPage />} />
 					</Routes>
 				</div>
 			</main>

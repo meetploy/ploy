@@ -5,18 +5,63 @@ import {
 	eq,
 	inArray,
 	lt,
+	sql,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-import { releaseLock } from "./lock-manager.js";
+import { DEPLOYMENT_TIMEOUT_MINUTES } from "./deployment-timeout.js";
+import { cancelBuild } from "./executor/sandbox.js";
+import { createStatusReporter } from "./github-status-reporter.js";
+import { checkSourceMigrationTimeouts } from "./source-migration-processor.js";
 
-// Deployment timeout configuration (in minutes)
-const DEPLOYMENT_TIMEOUT_MINUTES =
-	process.env.NODE_ENV === "production" ? 10 : 2;
+import type { Deployment } from "@meetploy/db";
+
 const PENDING_DEPLOYMENT_TIMEOUT_HOURS = 24;
 
+// A deployment failed outside the deployment processor's failure handler (timed
+// out, or interrupted by a builder shutdown) needs this, or the commit status
+// stays stuck on "pending" and the PR comment keeps claiming the build is
+// still running.
+export async function reportDeploymentFailure(
+	deployment: Deployment,
+	description: string,
+): Promise<void> {
+	try {
+		const project = await db.query.project.findFirst({
+			where: { id: { eq: deployment.projectId } },
+			with: { repository: true },
+		});
+
+		if (!project?.repository) {
+			return;
+		}
+
+		await createStatusReporter(project.repository).onFailure(
+			{
+				deploymentId: deployment.id,
+				projectId: project.id,
+				commitSha: deployment.commitSha,
+				branch: deployment.branch,
+			},
+			description,
+		);
+	} catch (error) {
+		logger.error(
+			"Failed to report failed deployment to the source provider",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
+
 export async function checkDeploymentTimeouts(): Promise<void> {
+	await checkSourceMigrationTimeouts().catch((error: unknown) => {
+		logger.error(
+			"Error checking source move timeouts",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	});
+
 	try {
 		const now = new Date();
 		const basicTimeout = new Date(
@@ -36,7 +81,10 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 						DeploymentStatus.BUILDING,
 						DeploymentStatus.UPLOADING,
 					]),
-					lt(tables.deployment.createdAt, basicTimeout),
+					lt(
+						sql`coalesce(${tables.deployment.startedAt}, ${tables.deployment.createdAt})`,
+						basicTimeout,
+					),
 				),
 			);
 
@@ -61,7 +109,7 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 		});
 
 		for (const deployment of timedOutDeployments) {
-			await db
+			const timedOut = await db
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.TIMEOUT,
@@ -78,77 +126,24 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 							DeploymentStatus.PENDING,
 						]),
 					),
-				);
+				)
+				.returning();
 
-			logger.info("Marked deployment as timed out", {
-				deploymentId: deployment.id,
-				status: deployment.status,
-			});
-
-			// Release branch lock for timed out deployment if it exists
-			try {
-				const branchLockKey = `deployment:branch:${deployment.projectId}:${deployment.branch}`;
-				await releaseLock(branchLockKey);
-				logger.info("Released branch lock for timed out deployment", {
+			// Only report when this run is the one that flipped the status, so a
+			// deployment that finished in the meantime keeps its real outcome.
+			if (timedOut.length > 0) {
+				logger.info("Marked deployment as timed out", {
 					deploymentId: deployment.id,
-					branchLockKey,
+					status: deployment.status,
 				});
-			} catch (error: unknown) {
-				// Lock may not exist, which is fine, but log unexpected errors at warn level
-				const errorMessage =
-					error instanceof Error ? error.message : String(error);
-				const isLockNotFound =
-					errorMessage.includes("lock not found") ||
-					errorMessage.includes("does not exist");
-				if (isLockNotFound) {
-					logger.debug(
-						"Could not release branch lock for timed out deployment (lock not found)",
-						{
-							deploymentId: deployment.id,
-						},
-					);
-				} else {
-					logger.warn(
-						"Unexpected error releasing branch lock for timed out deployment",
-						{
-							deploymentId: deployment.id,
-							error: error instanceof Error ? error : new Error(String(error)),
-						},
-					);
-				}
+
+				await reportDeploymentFailure(timedOut[0], "Deployment timed out");
 			}
 
-			// Release deployment lock for timed out deployment if it exists
-			try {
-				const deploymentLockKey = `deployment:${deployment.id}`;
-				await releaseLock(deploymentLockKey);
-				logger.info("Released deployment lock for timed out deployment", {
-					deploymentId: deployment.id,
-					deploymentLockKey,
-				});
-			} catch (error: unknown) {
-				// Lock may not exist, which is fine, but log unexpected errors at warn level
-				const errorMessage =
-					error instanceof Error ? error.message : String(error);
-				const isLockNotFound =
-					errorMessage.includes("lock not found") ||
-					errorMessage.includes("does not exist");
-				if (isLockNotFound) {
-					logger.debug(
-						"Could not release deployment lock for timed out deployment (lock not found)",
-						{
-							deploymentId: deployment.id,
-						},
-					);
-				} else {
-					logger.warn(
-						"Unexpected error releasing deployment lock for timed out deployment",
-						{
-							deploymentId: deployment.id,
-							error: error instanceof Error ? error : new Error(String(error)),
-						},
-					);
-				}
+			// The owning processor releases its leases after its consumers and
+			// sandbox cleanup finish. Dead workers leave leases to expire.
+			if (timedOut.length > 0) {
+				await cancelBuild(deployment.id);
 			}
 		}
 	} catch (error) {

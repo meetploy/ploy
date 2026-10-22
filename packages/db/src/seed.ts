@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { redisClient } from "@meetploy/cache";
+import { closeRedisClient } from "@meetploy/cache";
 
 import {
 	closeDatabase,
@@ -117,10 +117,9 @@ async function seed() {
 		.set({ repositoryId: "test-repo-id" })
 		.where(eq(tables.project.id, "test-project-id"));
 
-	// Cleanup all connections
+	// Open Redis sockets keep the seed process alive after database cleanup.
 	await closeDatabase();
-
-	await redisClient.quit();
+	closeRedisClient();
 }
 
 void seed();

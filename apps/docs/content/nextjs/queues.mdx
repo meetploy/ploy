@@ -74,11 +74,7 @@ Create a `ploy.ts` file in your app directory to handle incoming messages:
 
 ```typescript title="app/ploy.ts"
 export default {
-	async message(
-		event: QueueMessageEvent,
-		env: PloyEnv,
-		ctx: ExecutionContext,
-	): Promise<void> {
+	async message(event, env, ctx) {
 		console.log("Processing message:", {
 			id: event.id,
 			queue: event.queueName,
@@ -107,17 +103,17 @@ export default {
 	backoff.
 </Callout>
 
+Locally, messages are delivered to your app's `/ploy-handler` route, which
+`initPloyForDev()` creates for you. See [Background
+Handlers](/nextjs#background-handlers).
+
 ## Complete Example
 
 Here's a complete example with database integration:
 
 ```typescript title="app/ploy.ts"
 export default {
-	async message(
-		event: QueueMessageEvent,
-		env: PloyEnv,
-		ctx: ExecutionContext,
-	): Promise<void> {
+	async message(event, env, ctx) {
 		const payload = event.payload as { action: string; data: unknown };
 
 		// Store processed message in database
@@ -144,3 +140,4 @@ During development, the local Ploy dashboard at `http://localhost:4000` lets you
 
 - [Database](/nextjs/database) - Store data with SQLite
 - [Workflows](/nextjs/workflows) - Build durable multi-step processes
+- [Cron Triggers](/nextjs/cron) - Run scheduled jobs

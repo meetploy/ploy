@@ -1,7 +1,10 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { useState } from "react";
 import { useParams } from "react-router-dom";
+
+import { EmptyState, LoadingState, PageHeader } from "@/components/shared";
+import { fetchStateEntries, type StateEntry } from "@/lib/api";
 
 import {
 	Button,
@@ -18,8 +21,6 @@ import {
 	TableHeader,
 	TableRow,
 } from "@meetploy/storybook";
-import { EmptyState, LoadingState, PageHeader } from "@/components/shared";
-import { fetchStateEntries, type StateEntry } from "@/lib/api";
 
 const PAGE_SIZE = 20;
 
@@ -54,7 +55,9 @@ function StateEntriesTable({
 						<TableBody>
 							{entries.map((entry) => (
 								<TableRow key={entry.key}>
-									<TableCell className="font-mono text-sm">{entry.key}</TableCell>
+									<TableCell className="font-mono text-sm">
+										{entry.key}
+									</TableCell>
 									<TableCell className="max-w-[400px] truncate font-mono text-xs text-muted-foreground">
 										{entry.value}
 									</TableCell>
@@ -127,9 +130,7 @@ export function StatePage() {
 
 				{(offset > 0 || hasMore) && (
 					<div className="flex items-center justify-between">
-						<p className="text-sm text-muted-foreground">
-							Page {currentPage}
-						</p>
+						<p className="text-sm text-muted-foreground">Page {currentPage}</p>
 						<div className="flex gap-2">
 							<Button
 								variant="outline"

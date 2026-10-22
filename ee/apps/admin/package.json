@@ -1,0 +1,44 @@
+{
+	"name": "admin",
+	"version": "0.0.0",
+	"private": true,
+	"license": "SEE LICENSE IN ../../LICENSE",
+	"files": [
+		".next"
+	],
+	"scripts": {
+		"build": "pnpm generate && next build && tsc && mkdir -p .next/standalone/ee/apps/admin/.next && cp -r .next/static .next/standalone/ee/apps/admin/.next/",
+		"dev": "next dev --port 3006 --turbopack",
+		"format": "eslint --fix . && prettier --write .",
+		"generate": "openapi-typescript ../../../apps/api/openapi.json -o ./src/lib/api/v1.d.ts",
+		"lint": "eslint . && prettier --check .",
+		"start": "next start"
+	},
+	"dependencies": {
+		"@hookform/resolvers": "5.2.2",
+		"@meetploy/shared": "workspace:*",
+		"@meetploy/storybook": "workspace:*",
+		"@tailwindcss/postcss": "4.1.11",
+		"@tanstack/react-query": "^5.74.7",
+		"api": "workspace:*",
+		"better-auth": "catalog:",
+		"lucide-react": "^0.488.0",
+		"next": "16.3.0",
+		"next-themes": "1.0.0-beta.0",
+		"openapi-fetch": "0.14.0",
+		"openapi-react-query": "0.5.0",
+		"react": "^19.2.3",
+		"react-dom": "^19.2.3",
+		"react-hook-form": "7.60.0",
+		"sonner": "^2.0.7",
+		"tailwindcss": "^4.1.12",
+		"tailwindcss-animate": "1.0.7",
+		"zod": "4.3.5"
+	},
+	"devDependencies": {
+		"@types/react": "^19.2.9",
+		"@types/react-dom": "^19.2.3",
+		"openapi-typescript": "7.8.0",
+		"postcss": "^8.5.6"
+	}
+}

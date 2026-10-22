@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, stat } from "fs/promises";
+import { lstat, readdir, readFile, stat, writeFile } from "fs/promises";
 import { join, relative, resolve, sep } from "path";
 import { promisify } from "util";
 import { gzip } from "zlib";
@@ -7,8 +7,15 @@ import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
-import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import {
+	encodeModulePack,
+	isWorkerJavaScriptModulePath,
+	MODULE_PACK_OBJECT_NAME,
+	type ModulePackModule,
+	getS3Config,
+} from "@meetploy/shared";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 const gzipAsync = promisify(gzip);
 
@@ -56,11 +63,13 @@ async function getDirectorySize(dirPath: string): Promise<number> {
 	return totalSize;
 }
 
-function getS3Client(): S3Client {
-	const endpoint = process.env.S3_ENDPOINT;
-	const region = process.env.S3_REGION || "us-east-1";
-	const accessKeyId = process.env.S3_ACCESS_KEY_ID;
-	const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY;
+export function getS3Client(): S3Client {
+	const {
+		endpoint,
+		region = "us-east-1",
+		accessKeyId,
+		secretAccessKey,
+	} = getS3Config();
 
 	if (!accessKeyId || !secretAccessKey) {
 		throw new Error("S3 credentials not configured");
@@ -139,6 +148,11 @@ interface FileToUpload {
 	contentType: string;
 }
 
+interface PreparedModulePack {
+	content: Uint8Array;
+	moduleCount: number;
+}
+
 async function collectFilesForUpload(
 	prefix: string,
 	dirPath: string,
@@ -201,6 +215,154 @@ async function collectFilesForUpload(
 	}
 
 	return files;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function readBuildManifest(
+	manifestPath: string,
+): Promise<Record<string, unknown>> {
+	let manifestContent: string;
+	try {
+		manifestContent = await readFile(manifestPath, "utf-8");
+	} catch (error) {
+		if (isRecord(error) && error.code === "ENOENT") {
+			return { version: 1 };
+		}
+		throw error;
+	}
+
+	const parsedManifest: unknown = JSON.parse(manifestContent);
+	if (!isRecord(parsedManifest)) {
+		throw new Error(`Invalid build manifest at ${manifestPath}`);
+	}
+
+	return parsedManifest;
+}
+
+function getRelativeUploadPath(prefix: string, s3Key: string): string | null {
+	const normalizedPrefix = prefix.endsWith("/") ? prefix : `${prefix}/`;
+	if (!s3Key.startsWith(normalizedPrefix)) {
+		return null;
+	}
+
+	return s3Key.slice(normalizedPrefix.length);
+}
+
+async function prepareModulePack(
+	outputDir: string,
+	prefix: string,
+	files: FileToUpload[],
+): Promise<PreparedModulePack> {
+	const manifestPath = join(outputDir, "ploy-manifest.json");
+	const manifest = await readBuildManifest(manifestPath);
+	const mainModule =
+		typeof manifest.mainModule === "string"
+			? manifest.mainModule.replace(/^\.\//, "")
+			: undefined;
+
+	const filesByPath = new Map<string, FileToUpload>();
+	for (const file of files) {
+		const relativePath = getRelativeUploadPath(prefix, file.s3Key);
+		if (relativePath) {
+			filesByPath.set(relativePath, file);
+		}
+	}
+
+	const entrypointCandidates = mainModule
+		? [mainModule, "index.js"]
+		: ["worker.js", "index.js"];
+	const entrypoint = entrypointCandidates.find((candidate) =>
+		filesByPath.has(candidate),
+	);
+	if (!entrypoint) {
+		throw new Error(
+			`Cannot create module pack: worker entrypoint not found in ${outputDir}`,
+		);
+	}
+
+	const handlers = filesByPath.has("handlers.js") ? "handlers.js" : undefined;
+	const selectedPaths = Array.from(filesByPath.keys())
+		.filter((modulePath) => {
+			return (
+				modulePath === entrypoint ||
+				modulePath === handlers ||
+				modulePath.endsWith(".wasm") ||
+				modulePath.endsWith(".bin") ||
+				isWorkerJavaScriptModulePath({
+					path: modulePath,
+					entrypointPath: entrypoint,
+					handlersPath: "handlers.js",
+					mainModule,
+				})
+			);
+		})
+		.sort();
+
+	const modules: ModulePackModule[] = [];
+	for (const modulePath of selectedPaths) {
+		const file = filesByPath.get(modulePath);
+		if (!file) {
+			continue;
+		}
+
+		const type =
+			modulePath === entrypoint || modulePath === handlers
+				? "js"
+				: modulePath.endsWith(".cjs")
+					? "cjs"
+					: modulePath.endsWith(".wasm") || modulePath.endsWith(".bin")
+						? "data"
+						: "js";
+		modules.push({
+			path: modulePath,
+			type,
+			content: await readFile(file.fullPath),
+		});
+	}
+
+	const encodedPack = encodeModulePack({
+		entrypoint,
+		handlers,
+		modules,
+	});
+	const compressedPack = await gzipAsync(encodedPack);
+
+	manifest.modulePack = MODULE_PACK_OBJECT_NAME;
+	await writeFile(manifestPath, JSON.stringify(manifest, null, "\t"), "utf-8");
+
+	if (!filesByPath.has("ploy-manifest.json")) {
+		files.push({
+			s3Key: `${prefix}/ploy-manifest.json`,
+			fullPath: manifestPath,
+			contentType: "application/json",
+		});
+	}
+
+	return { content: compressedPack, moduleCount: modules.length };
+}
+
+async function uploadModulePack(
+	s3Client: S3Client,
+	bucket: string,
+	prefix: string,
+	pack: PreparedModulePack,
+): Promise<void> {
+	await s3Client.send(
+		new PutObjectCommand({
+			Bucket: bucket,
+			Key: `${prefix}/${MODULE_PACK_OBJECT_NAME}`,
+			Body: pack.content,
+			ContentType: "application/gzip",
+		}),
+	);
+
+	logger.debug("Uploaded worker module pack", {
+		moduleCount: pack.moduleCount,
+		compressedSize: pack.content.byteLength,
+	});
 }
 
 async function uploadFilesWithConcurrency(
@@ -268,8 +430,8 @@ export async function uploadToS3(
 	},
 ): Promise<UploadResult> {
 	try {
-		const bucket = process.env.S3_BUCKET;
-		const cdnUrl = process.env.CDN_URL || process.env.S3_ENDPOINT;
+		const { bucket, endpoint } = getS3Config();
+		const cdnUrl = process.env.CDN_URL || endpoint;
 
 		if (!bucket) {
 			throw new Error("S3_BUCKET environment variable not set");
@@ -317,25 +479,29 @@ export async function uploadToS3(
 			: undefined;
 
 		if (isDynamic) {
-			try {
-				await stat(outputDir);
-				const distCount = await uploadDirectory(
+			const distFiles = await collectFilesForUpload(
+				prefix,
+				outputDir,
+				outputDir,
+				normalizedAssetsDir
+					? new Set([normalizedAssetsDir])
+					: new Set<string>(),
+			);
+			const modulePack = await prepareModulePack(outputDir, prefix, distFiles);
+			const [distCount] = await Promise.all([
+				uploadFilesWithConcurrency(
 					s3Client,
 					bucket,
-					prefix,
-					outputDir,
-					outputDir,
-					normalizedAssetsDir
-						? new Set([normalizedAssetsDir])
-						: new Set<string>(),
-				);
-				uploadedFiles += distCount;
-				logger.info("Uploaded all files from dist directory", {
-					count: distCount,
-				});
-			} catch {
-				throw new Error(`dist directory not found at ${outputDir}`);
-			}
+					distFiles,
+					getUploadConcurrency(),
+				),
+				uploadModulePack(s3Client, bucket, prefix, modulePack),
+			]);
+			uploadedFiles += distCount + 1;
+			logger.info("Uploaded all files from dist directory", {
+				count: distCount,
+				modulePackModules: modulePack.moduleCount,
+			});
 		}
 
 		// Upload assets directory

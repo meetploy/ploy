@@ -1,13 +1,23 @@
 "use client";
 
-import { ChevronDown, GitCommit, Plus, RotateCw, Undo2 } from "lucide-react";
+import {
+	Ban,
+	ChevronDown,
+	GitCommit,
+	Plus,
+	RotateCw,
+	Undo2,
+} from "lucide-react";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
 import { DeploymentCard } from "@/components/deployment";
+import { GitHubConnectionAlerts } from "@/components/github/github-connection-alerts";
+import { useAnalytics } from "@/lib/analytics";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
+import { isDeploymentInProgress } from "@/lib/status-utils";
 
 import {
 	AlertDialog,
@@ -25,6 +35,7 @@ import {
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
 	const api = useApi();
+	const { capture } = useAnalytics();
 	const params = useParams();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
@@ -34,6 +45,10 @@ export default function DeploymentsPage() {
 	const [rollingBackDeployments, setRollingBackDeployments] = useState<
 		Set<string>
 	>(new Set());
+	const [cancellingDeployments, setCancellingDeployments] = useState<
+		Set<string>
+	>(new Set());
+	const [cancelConfirmId, setCancelConfirmId] = useState<string | null>(null);
 	const [rollbackConfirmId, setRollbackConfirmId] = useState<string | null>(
 		null,
 	);
@@ -57,7 +72,6 @@ export default function DeploymentsPage() {
 		},
 		{
 			refetchOnMount: true,
-			refetchInterval: 5000,
 		},
 	);
 
@@ -79,7 +93,12 @@ export default function DeploymentsPage() {
 		{
 			enabled: !!projectId,
 			refetchOnMount: true,
-			refetchInterval: 5000,
+			refetchInterval: (query) =>
+				query.state.data?.deployments.some((deployment) =>
+					isDeploymentInProgress(deployment.status),
+				)
+					? 5000
+					: false,
 		},
 	);
 
@@ -100,6 +119,11 @@ export default function DeploymentsPage() {
 	const rollbackMutation = api.useMutation(
 		"post",
 		"/deployments/{deploymentId}/rollback",
+	);
+
+	const cancelMutation = api.useMutation(
+		"post",
+		"/deployments/{deploymentId}/cancel",
 	);
 
 	const handleRetryClick = (deploymentId: string, e: React.MouseEvent) => {
@@ -137,6 +161,41 @@ export default function DeploymentsPage() {
 			console.error("Failed to retry deployment:", error);
 		} finally {
 			setRetryingDeployments((prev) => {
+				const next = new Set(prev);
+				next.delete(deploymentId);
+				return next;
+			});
+		}
+	};
+
+	const handleCancel = async () => {
+		if (!cancelConfirmId) {
+			return;
+		}
+		const deploymentId = cancelConfirmId;
+		setCancelConfirmId(null);
+
+		setCancellingDeployments((prev) => new Set(prev).add(deploymentId));
+
+		try {
+			await cancelMutation.mutateAsync({
+				params: {
+					path: {
+						deploymentId,
+					},
+				},
+			});
+
+			capture("deployment_cancelled", {
+				project_id: projectId,
+				deployment_id: deploymentId,
+			});
+
+			await refetch();
+		} catch (error) {
+			console.error("Failed to cancel deployment:", error);
+		} finally {
+			setCancellingDeployments((prev) => {
 				const next = new Set(prev);
 				next.delete(deploymentId);
 				return next;
@@ -286,6 +345,32 @@ export default function DeploymentsPage() {
 				</AlertDialogContent>
 			</AlertDialog>
 
+			<AlertDialog
+				open={!!cancelConfirmId}
+				onOpenChange={(open) => {
+					if (!open) {
+						setCancelConfirmId(null);
+					}
+				}}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Cancel Deployment</AlertDialogTitle>
+						<AlertDialogDescription>
+							Are you sure you want to cancel this deployment? The build will be
+							stopped and the deployment marked as canceled.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Keep building</AlertDialogCancel>
+						<AlertDialogAction onClick={() => void handleCancel()}>
+							<Ban className="mr-2 h-4 w-4" />
+							Cancel deployment
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+
 			{/* Page Header */}
 			<div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
 				<h1 className="text-2xl font-bold tracking-tight">Deployments</h1>
@@ -335,6 +420,10 @@ export default function DeploymentsPage() {
 				</div>
 			</div>
 
+			<GitHubConnectionAlerts
+				repositoryId={projectData?.project.repositoryId}
+			/>
+
 			{!data.deployments || data.deployments.length === 0 ? (
 				<GlassContainer rounded="2xl" shadow="lg" className="p-8 text-center">
 					<GitCommit className="mx-auto h-12 w-12 text-muted-foreground" />
@@ -351,6 +440,11 @@ export default function DeploymentsPage() {
 							deployment.status === "success" ||
 							deployment.status === "timeout";
 						const canRollback = deployment.status === "success";
+						const canCancel =
+							deployment.status === "pending" ||
+							deployment.status === "syncing" ||
+							deployment.status === "building" ||
+							deployment.status === "uploading";
 						const isCurrent = deployment.id === latestDeploymentId;
 
 						return (
@@ -361,12 +455,17 @@ export default function DeploymentsPage() {
 								deploymentUrl={deploymentUrl}
 								isRetrying={retryingDeployments.has(deployment.id)}
 								isRollingBack={rollingBackDeployments.has(deployment.id)}
+								isCancelling={cancellingDeployments.has(deployment.id)}
 								isCurrent={isCurrent}
 								canRetry={canRetry}
 								canRollback={canRollback && !isCurrent}
+								canCancel={canCancel}
 								onRetry={handleRetryClick}
 								onRollback={(id) => {
 									setRollbackConfirmId(id);
+								}}
+								onCancel={(id) => {
+									setCancelConfirmId(id);
 								}}
 							/>
 						);

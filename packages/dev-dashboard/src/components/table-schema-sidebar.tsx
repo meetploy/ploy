@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { fetchSchema, type Column, type TableSchema } from "@/lib/api";
+
 import {
 	Button,
 	cn,
@@ -17,7 +19,6 @@ import {
 	CollapsibleTrigger,
 	ScrollArea,
 } from "@meetploy/storybook";
-import { fetchSchema, type Column, type TableSchema } from "@/lib/api";
 
 interface TableSchemaSidebarProps {
 	bindingName: string;
@@ -108,11 +109,7 @@ export function TableSchemaSidebar({
 		staleTime: 30000,
 	});
 
-	const allTables = data?.tables || [];
-	// Filter out internal litestream tables
-	const tables = allTables.filter(
-		(table) => !table.name.startsWith("_litestream_"),
-	);
+	const tables = data?.tables || [];
 
 	return (
 		<div className="flex h-full flex-col border-l bg-card">

@@ -4,8 +4,10 @@ import { Loader2, Rocket, GitCommit, GitBranch, Tag, Link } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { toast } from "@/components/ui/use-toast";
+import { useAnalytics } from "@/lib/analytics";
 import { useApi } from "@/lib/fetch-client";
 
+import { isPloyRepository } from "@meetploy/shared";
 import {
 	Button,
 	Dialog,
@@ -16,6 +18,7 @@ import {
 	DialogTitle,
 	Input,
 	Label,
+	Switch,
 } from "@meetploy/storybook";
 
 interface CreateDeploymentDialogProps {
@@ -58,10 +61,48 @@ export function CreateDeploymentDialog({
 	projectId,
 	onDeploymentCreated,
 }: CreateDeploymentDialogProps) {
-	const [ref, setRef] = useState("");
+	const [editedRef, setEditedRef] = useState<string | null>(null);
+	const [clearCache, setClearCache] = useState(false);
 	const api = useApi();
+	const { capture } = useAnalytics();
 
 	const deployMutation = api.useMutation("post", "/projects/{id}/deploy");
+
+	const { data: projectData } = api.useQuery(
+		"get",
+		"/projects/{id}",
+		{
+			params: {
+				path: { id: projectId },
+			},
+		},
+		{
+			enabled: isOpen && !!projectId,
+		},
+	);
+
+	const repositoryId = projectData?.project?.repositoryId;
+
+	const { data: repositoryData } = api.useQuery(
+		"get",
+		"/repositories/{repositoryId}",
+		{
+			params: {
+				path: { repositoryId: repositoryId ?? "" },
+			},
+		},
+		{
+			enabled: isOpen && !!repositoryId,
+		},
+	);
+
+	const defaultBranch = repositoryData?.repository?.defaultBranch;
+	const isPloy = isPloyRepository(repositoryData?.repository);
+
+	// Until the user types, the default branch is pre-selected so deploying it
+	// takes a single click.
+	const ref = editedRef ?? defaultBranch ?? "";
+	const isDefaultBranchSelected = !!defaultBranch && ref === defaultBranch;
 
 	const detectedType = useMemo(() => {
 		if (!ref.trim()) {
@@ -84,10 +125,16 @@ export function CreateDeploymentDialog({
 		try {
 			const result = await deployMutation.mutateAsync({
 				params: { path: { id: projectId } },
-				body: { ref: ref.trim() },
+				body: { ref: ref.trim(), clearCache },
 			});
 
 			if (result.isNewDeployment) {
+				capture("deployment_triggered", {
+					project_id: projectId,
+					branch: ref.trim(),
+					source: "manual",
+					clear_cache: clearCache,
+				});
 				toast({
 					title: "Deployment created",
 					description: `Deploying commit ${result.deployment.commitSha.substring(0, 7)} from ${result.resolvedFrom.refType}`,
@@ -100,7 +147,8 @@ export function CreateDeploymentDialog({
 			}
 
 			onDeploymentCreated();
-			setRef("");
+			setEditedRef(null);
+			setClearCache(false);
 			setIsOpen(false);
 		} catch (error) {
 			toast({
@@ -118,7 +166,8 @@ export function CreateDeploymentDialog({
 			onOpenChange={(open) => {
 				setIsOpen(open);
 				if (!open) {
-					setRef("");
+					setEditedRef(null);
+					setClearCache(false);
 				}
 			}}
 		>
@@ -133,12 +182,40 @@ export function CreateDeploymentDialog({
 				<form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
 					<div className="space-y-2">
 						<Label htmlFor="ref">Git Reference</Label>
+						{defaultBranch && (
+							<div className="flex flex-wrap items-center gap-2">
+								<Button
+									type="button"
+									size="xs"
+									variant={isDefaultBranchSelected ? "secondary" : "outline"}
+									onClick={() => {
+										setEditedRef(defaultBranch);
+									}}
+									disabled={deployMutation.isPending}
+								>
+									<GitBranch className="h-3 w-3" />
+									{defaultBranch}
+								</Button>
+								<span className="text-xs text-muted-foreground">
+									Default branch
+								</span>
+							</div>
+						)}
 						<Input
 							id="ref"
-							placeholder="main, v1.0.0, abc1234, or GitHub URL"
+							placeholder={
+								isPloy
+									? "main, v1.0.0, or abc1234"
+									: "main, v1.0.0, abc1234, or GitHub URL"
+							}
 							value={ref}
 							onChange={(e) => {
-								setRef(e.target.value);
+								setEditedRef(e.target.value);
+							}}
+							onFocus={(e) => {
+								if (editedRef === null) {
+									e.currentTarget.select();
+								}
 							}}
 							onKeyDown={(e) => {
 								if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -180,11 +257,29 @@ export function CreateDeploymentDialog({
 								<code className="bg-background px-1 rounded">abc1234</code> or
 								full 40-char SHA
 							</li>
-							<li className="flex items-center gap-2">
-								<Link className="h-3 w-3" />
-								GitHub URL: paste any commit/branch/tag URL
-							</li>
+							{!isPloy && (
+								<li className="flex items-center gap-2">
+									<Link className="h-3 w-3" />
+									GitHub URL: paste any commit/branch/tag URL
+								</li>
+							)}
 						</ul>
+					</div>
+
+					<div className="flex items-center justify-between gap-4">
+						<div className="space-y-0.5">
+							<Label htmlFor="clear-cache">Clear build cache</Label>
+							<p className="text-xs text-muted-foreground">
+								Build in a fresh environment without cached dependencies or
+								build output.
+							</p>
+						</div>
+						<Switch
+							id="clear-cache"
+							checked={clearCache}
+							onCheckedChange={setClearCache}
+							disabled={deployMutation.isPending}
+						/>
 					</div>
 
 					<DialogFooter>

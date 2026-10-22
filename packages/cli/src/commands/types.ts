@@ -2,9 +2,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 
+import { Command } from "commander";
 import { stringify as stringifyYaml } from "yaml";
 
-import { readPloyConfig, resolveAgentSDKBindings } from "@meetploy/tools/cli";
+import {
+	parsePloyConfigContent,
+	readPloyConfig,
+	resolveAgentSDKBindings,
+} from "@meetploy/tools/cli";
 
 import { generateEnvType } from "./types-generator.js";
 
@@ -100,7 +105,8 @@ async function addAgentSDKToPloyYaml(cwd: string): Promise<boolean> {
 			return false;
 		}
 
-		const config = await readPloyConfig(cwd);
+		// Rewrites this file only, so read it without resolving `extends`.
+		const config = parsePloyConfigContent(raw, configPath);
 		if (!config || config.agentSDK) {
 			return false;
 		}
@@ -188,15 +194,17 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 
 	// Check if there are any bindings to generate
 	const hasBindings =
-		config.env ||
 		config.ai ||
 		config.agentSDK ||
 		config.db ||
 		config.queue ||
+		config.cache ||
 		config.state ||
 		config.workflow ||
 		config.fs ||
 		config.timer ||
+		config.sandbox ||
+		config.service ||
 		config.cron ||
 		config.auth;
 
@@ -229,41 +237,20 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 	process.exit(0);
 }
 
-export function parseTypesArgs(args: string[]): TypesCommandOptions {
-	const options: TypesCommandOptions = {};
-
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-
-		if (arg === "-o" || arg === "--output") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error(`Error: ${arg} requires a path argument`);
-				process.exit(1);
-			}
-			options.output = nextArg;
-			i++;
-		} else if (arg === "-h" || arg === "--help") {
-			printTypesHelp();
-			process.exit(0);
-		}
-	}
-
-	return options;
-}
-
-export function printTypesHelp() {
-	console.log("Usage: ploy types [options]");
-	console.log("");
-	console.log("Generate TypeScript types from ploy.yaml bindings");
-	console.log("");
-	console.log("Options:");
-	console.log("  -o, --output <path>  Output file path (default: env.d.ts)");
-	console.log("  -h, --help           Show this help message");
-	console.log("");
-	console.log("Examples:");
-	console.log(
-		"  ploy types                    Generate env.d.ts in current directory",
-	);
-	console.log("  ploy types -o env.d.ts    Generate types to specific path");
+export function createTypesCommand(): Command {
+	return new Command("types")
+		.description("Generate TypeScript types from ploy.yaml bindings")
+		.option("-o, --output <path>", "Output file path (default: env.d.ts)")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy types                    Generate env.d.ts in current directory",
+				"  ploy types -o env.d.ts    Generate types to specific path",
+			].join("\n"),
+		)
+		.action(async (options: TypesCommandOptions) => {
+			await typesCommand(options);
+		});
 }

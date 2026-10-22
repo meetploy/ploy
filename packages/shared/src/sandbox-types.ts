@@ -1,0 +1,210 @@
+export const BUILD_SANDBOX_PREFIX = "ploy-build:";
+
+/**
+ * Public Sandbox API surface, modeled on Cloudflare's Sandbox SDK.
+ * Shared between the injected worker runtime (sandbox-runtime), the
+ * apps/sandbox control plane, and @meetploy/start.
+ *
+ * Only a subset of the Cloudflare API is implemented in the prototype.
+ */
+
+export interface ExecResult {
+	stdout: string;
+	stderr: string;
+	exitCode: number;
+	success: boolean;
+	/** True when the provider cut stdout or stderr short. */
+	truncated?: boolean;
+}
+
+export interface ExecOptions {
+	/** Working directory inside the sandbox (default: the sandbox home dir) */
+	cwd?: string;
+	/** Extra environment variables for this command only */
+	env?: Record<string, string>;
+	/**
+	 * Hard timeout in milliseconds. Capped at (and defaults to) the platform
+	 * maximum of 10 minutes — it can only lower the limit, not raise it. Use a background
+	 * process (startProcess) for work that needs longer.
+	 */
+	timeoutMs?: number;
+}
+
+export interface FileEntry {
+	name: string;
+	path: string;
+	type: "file" | "directory";
+	size?: number;
+}
+
+export interface GitCheckoutOptions {
+	branch?: string;
+	depth?: number;
+	/** Directory to clone into, relative to the sandbox home dir */
+	targetDir?: string;
+	/**
+	 * Access token for a private HTTPS repository (e.g. a GitHub token). Sent as
+	 * an HTTP header for this clone only; never written to disk or to the
+	 * repository's git config.
+	 */
+	token?: string;
+}
+
+/**
+ * A background process started with startProcess(). The process keeps running in
+ * the sandbox after the call returns; observe it later via getProcess /
+ * getProcessLogs / streamProcessLogs, or stop it with killProcess.
+ */
+export interface SandboxProcessInfo {
+	/** Process identifier, unique within the sandbox. */
+	id: string;
+	/** OS process group id inside the sandbox, or null if not captured yet. */
+	pid: number | null;
+	/** The command the process was started with. */
+	command: string;
+	/** "running" while alive; "completed" on exit 0; "failed" otherwise. */
+	status: "running" | "completed" | "failed";
+	/** Exit code once finished; null while still running. */
+	exitCode: number | null;
+	/** ISO timestamp of when the process was started. */
+	startedAt: string;
+}
+
+/**
+ * Client handle for a single sandbox instance. Returned by env.<binding>.get(id).
+ */
+export interface SandboxClient {
+	/** The user-supplied sandbox identifier. */
+	readonly id: string;
+	exec: (command: string, options?: ExecOptions) => Promise<ExecResult>;
+	execStream: (
+		command: string,
+		options?: ExecOptions,
+	) => Promise<ReadableStream<Uint8Array>>;
+	writeFile: (path: string, content: string) => Promise<void>;
+	readFile: (path: string) => Promise<{ content: string }>;
+	deleteFile: (path: string) => Promise<void>;
+	mkdir: (path: string, options?: { recursive?: boolean }) => Promise<void>;
+	listFiles: (path: string) => Promise<FileEntry[]>;
+	gitCheckout: (repoUrl: string, options?: GitCheckoutOptions) => Promise<void>;
+	setEnvVars: (vars: Record<string, string>) => Promise<void>;
+	/** Start a long-running command in the background; returns immediately. */
+	startProcess: (
+		command: string,
+		options?: ExecOptions,
+	) => Promise<SandboxProcessInfo>;
+	/** List the background processes started in this sandbox. */
+	listProcesses: () => Promise<SandboxProcessInfo[]>;
+	/** Look up a single background process by id, or null if unknown. */
+	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
+	/** Read the accumulated output (stdout + stderr) of a background process. */
+	getProcessLogs: (processId: string) => Promise<{ logs: string }>;
+	/** Stream a background process's output live until it exits. */
+	streamProcessLogs: (processId: string) => Promise<ReadableStream<Uint8Array>>;
+	/** Terminate a background process and its child tree. */
+	killProcess: (processId: string) => Promise<void>;
+	createSession: (options?: SandboxSessionOptions) => Promise<SandboxSession>;
+	destroy: () => Promise<void>;
+}
+
+export interface SandboxSessionOptions {
+	/** Working directory for commands run in this session. */
+	cwd?: string;
+	/** Environment variables scoped to this session. */
+	env?: Record<string, string>;
+}
+
+/**
+ * A persistent execution context within a sandbox. Commands and file
+ * operations run with the session's working directory and environment, which
+ * persist across calls. The filesystem is shared with the sandbox.
+ */
+export interface SandboxSession {
+	readonly sessionId: string;
+	exec: (command: string, options?: ExecOptions) => Promise<ExecResult>;
+	execStream: (
+		command: string,
+		options?: ExecOptions,
+	) => Promise<ReadableStream<Uint8Array>>;
+	writeFile: (path: string, content: string) => Promise<void>;
+	readFile: (path: string) => Promise<{ content: string }>;
+	deleteFile: (path: string) => Promise<void>;
+	mkdir: (path: string, options?: { recursive?: boolean }) => Promise<void>;
+	listFiles: (path: string) => Promise<FileEntry[]>;
+	gitCheckout: (repoUrl: string, options?: GitCheckoutOptions) => Promise<void>;
+	setEnvVars: (vars: Record<string, string>) => Promise<void>;
+	startProcess: (
+		command: string,
+		options?: ExecOptions,
+	) => Promise<SandboxProcessInfo>;
+	listProcesses: () => Promise<SandboxProcessInfo[]>;
+	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
+	getProcessLogs: (processId: string) => Promise<{ logs: string }>;
+	streamProcessLogs: (processId: string) => Promise<ReadableStream<Uint8Array>>;
+	killProcess: (processId: string) => Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Control-plane wire protocol (runtime <-> apps/sandbox)
+// ---------------------------------------------------------------------------
+
+export type SandboxLifecycleStatus =
+	| "provisioning"
+	| "running"
+	| "sleeping"
+	| "stopped"
+	| "destroyed";
+
+/** Scope + lifecycle hints attached to every control-plane request. */
+export interface SandboxScope {
+	organizationId: string;
+	projectId: string;
+	deploymentId?: string;
+	bindingName: string;
+	/** The env.<binding>.get(id) id. */
+	externalId: string;
+}
+
+export interface SandboxLaunchOptions {
+	template?: string;
+	templateSnapshotId?: string;
+	machineType?: string;
+	ttlSeconds?: number;
+	resources?: { memoryMb: number; cpus: number; pids: number };
+	image?: string;
+	sleepAfterS?: number;
+	keepAlive?: boolean;
+	envVars?: Record<string, string>;
+	/** AI binding access injected into the container. */
+	aiUrl?: string;
+	aiToken?: string;
+}
+
+export interface SandboxExecRequest {
+	scope: SandboxScope;
+	launch?: SandboxLaunchOptions;
+	command: string;
+	options?: ExecOptions;
+	/** Run within a persistent session created via createSession. */
+	sessionId?: string;
+}
+
+export interface SandboxFileWriteRequest {
+	scope: SandboxScope;
+	launch?: SandboxLaunchOptions;
+	path: string;
+	content: string;
+	sessionId?: string;
+}
+
+export interface SandboxFileReadRequest {
+	scope: SandboxScope;
+	path: string;
+	sessionId?: string;
+}
+
+export interface SandboxInfo {
+	id: string;
+	externalId: string;
+	status: SandboxLifecycleStatus;
+}

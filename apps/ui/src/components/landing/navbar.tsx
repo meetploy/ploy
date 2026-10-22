@@ -1,5 +1,5 @@
 "use client";
-import { Menu, X, Github } from "lucide-react";
+import { Menu, X, Github, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -22,44 +22,50 @@ import { ThemeToggle } from "./theme-toggle";
 
 import type { ReactNode } from "react";
 
+const itemClassName =
+	"group flex h-full select-none items-baseline gap-3 rounded-none px-5 py-4 no-underline outline-none transition-colors hover:bg-muted/60 focus-visible:bg-muted";
+
 function ListItem({
 	title,
 	href,
 	children,
 	external,
+	index,
 }: {
 	title: string;
 	href: string;
 	children: ReactNode;
 	external?: boolean;
+	index: number;
 }) {
 	return (
-		<li>
-			<NavigationMenuLink asChild>
-				{external ? (
-					<a
-						href={href}
-						target="_blank"
-						rel="noopener noreferrer"
-						className="block select-none space-y-1 rounded-md p-3 leading-none no-underline outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground"
-					>
-						<div className="text-sm font-medium leading-none">{title}</div>
-						<p className="line-clamp-2 text-sm leading-snug text-muted-foreground">
-							{children}
-						</p>
-					</a>
-				) : (
-					<Link
-						href={href}
-						prefetch={true}
-						className="block select-none space-y-1 rounded-md p-3 leading-none no-underline outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground"
-					>
-						<div className="text-sm font-medium leading-none">{title}</div>
-						<p className="line-clamp-2 text-sm leading-snug text-muted-foreground">
-							{children}
-						</p>
-					</Link>
-				)}
+		<li className="border-b border-r border-border [&:nth-child(2n)]:border-r-0 [&:nth-last-child(-n+2)]:border-b-0">
+			<NavigationMenuLink
+				render={
+					external ? (
+						<a
+							href={href}
+							target="_blank"
+							rel="noopener noreferrer"
+							className={itemClassName}
+						/>
+					) : (
+						<Link href={href} prefetch={true} className={itemClassName} />
+					)
+				}
+			>
+				<span className="font-mono text-[0.625rem] tabular-nums text-muted-foreground/60">
+					{String(index).padStart(2, "0")}
+				</span>
+				<span className="flex-1">
+					<span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest">
+						{title}
+						<ArrowUpRight className="size-3 -translate-x-0.5 opacity-0 transition-all duration-150 group-hover:translate-x-0 group-hover:opacity-100" />
+					</span>
+					<span className="mt-1.5 block text-sm leading-snug text-muted-foreground">
+						{children}
+					</span>
+				</span>
 			</NavigationMenuLink>
 		</li>
 	);
@@ -69,17 +75,17 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 	const config = useAppConfig();
 
 	const menuItems = [
+		{ name: "Features", href: "/features", external: false },
 		{ name: "Pricing", href: "/#pricing", external: false },
 		{ name: "Docs", href: config.docsUrl ?? "", external: true },
-		{ name: "Changelog", href: "/changelog", external: false },
+		{ name: "Blog", href: "/blog", external: false },
 	];
 
 	const resourcesItems = [
-		{ name: "Blog", href: "/blog" },
-		{ name: "Models", href: "/models" },
-		{ name: "Playground", href: "/playground" },
-		{ name: "Providers", href: "/providers" },
+		{ name: "Compare", href: "/compare" },
+		{ name: "Changelog", href: "/changelog" },
 		{ name: "Docs", href: config.docsUrl ?? "", external: true },
+		{ name: "GitHub", href: config.githubUrl ?? "", external: true },
 		{ name: "Contact Us", href: "mailto:contact@meetploy.com" },
 	];
 
@@ -90,36 +96,38 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 		external?: boolean;
 	}> = [
 		{
-			title: "Blog",
-			href: "/blog",
-			description: "Product updates, tutorials, benchmarks, and announcements.",
-		},
-		{
-			title: "Playground",
-			href: "/playground",
-			description: "Try models in your browser with streaming and tools.",
-		},
-		{
 			title: "Docs",
 			href: config.docsUrl ?? "#",
 			description:
-				"Guides, API reference, and examples to get you shipping fast.",
+				"Guides, API reference, and examples for workflows, sandboxes, and queues.",
 			external: true,
 		},
 		{
-			title: "Models",
-			href: "/models",
-			description: "Explore all supported models, pricing, and capabilities.",
+			title: "Features",
+			href: "/features",
+			description:
+				"Deploys, workers, databases, queues, workflows, cron, storage, sandboxes, AI, and auth.",
+		},
+		{
+			title: "Compare",
+			href: "/compare",
+			description: "Ploy vs Vercel, Netlify, and Lovable, feature by feature.",
 		},
 		{
 			title: "Changelog",
 			href: "/changelog",
-			description: "What’s new in Ploy across releases.",
+			description: "What's new in Ploy across releases.",
 		},
 		{
-			title: "Providers",
-			href: "/providers",
-			description: "Connect and manage your provider API keys.",
+			title: "GitHub",
+			href: config.githubUrl ?? "#",
+			description: "Read the source, file an issue, or self-host it yourself.",
+			external: true,
+		},
+		{
+			title: "Contact sales",
+			href: "mailto:contact@meetploy.com",
+			description: "Dedicated infrastructure, security review, and SLAs.",
 		},
 	];
 
@@ -146,7 +154,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 					className={cn(
 						"mx-auto mt-2 max-w-6xl px-6 transition-all duration-300 lg:px-12",
 						isScrolled &&
-							"bg-background/50 max-w-6xl rounded-2xl border backdrop-blur-lg lg:px-5",
+							"bg-background/80 max-w-6xl rounded-none border backdrop-blur-lg lg:px-5",
 					)}
 				>
 					<div className="relative flex flex-wrap items-center justify-between gap-6 py-3 lg:gap-0 lg:py-4">
@@ -158,8 +166,8 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 								className="flex items-center space-x-2"
 								prefetch={true}
 							>
-								<Logo className="h-8 w-8 rounded-full text-black dark:text-white" />
-								<span className="text-xl font-bold tracking-tight text-zinc-900 dark:text-white">
+								<Logo className="h-8 w-8 rounded-full text-foreground" />
+								<span className="text-xl font-bold tracking-tight text-foreground">
 									Ploy
 								</span>
 							</Link>
@@ -177,30 +185,34 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 						</div>
 
 						<div className="m-auto hidden size-fit lg:block">
-							<NavigationMenu viewport={false}>
+							<NavigationMenu>
 								<NavigationMenuList className="flex gap-2 text-sm">
 									{menuItems.map((item) => (
 										<NavigationMenuItem key={item.name}>
 											{item.external ? (
-												<NavigationMenuLink asChild>
-													<a
-														href={item.href}
-														target="_blank"
-														rel="noopener noreferrer"
-														className="text-muted-foreground hover:text-accent-foreground block duration-150 px-4 py-2"
-													>
-														{item.name}
-													</a>
+												<NavigationMenuLink
+													render={
+														<a
+															href={item.href}
+															target="_blank"
+															rel="noopener noreferrer"
+															className="text-muted-foreground hover:text-accent-foreground block duration-150 px-4 py-2"
+														/>
+													}
+												>
+													{item.name}
 												</NavigationMenuLink>
 											) : (
-												<NavigationMenuLink asChild>
-													<Link
-														href={item.href}
-														className="text-muted-foreground hover:text-accent-foreground block duration-150 px-4 py-2"
-														prefetch={true}
-													>
-														{item.name}
-													</Link>
+												<NavigationMenuLink
+													render={
+														<Link
+															href={item.href}
+															className="text-muted-foreground hover:text-accent-foreground block duration-150 px-4 py-2"
+															prefetch={true}
+														/>
+													}
+												>
+													{item.name}
 												</NavigationMenuLink>
 											)}
 										</NavigationMenuItem>
@@ -210,12 +222,12 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 										<NavigationMenuTrigger className="text-muted-foreground hover:text-accent-foreground px-4 py-2">
 											Resources
 										</NavigationMenuTrigger>
-										<NavigationMenuContent>
-											<ul className="grid gap-3 p-6 md:w-[480px] lg:w-[640px] lg:grid-cols-[.8fr_1fr]">
-												<li className="row-span-3">
-													<NavigationMenuLink asChild>
+										<NavigationMenuContent className="p-0">
+											<div className="w-[92vw] max-w-[40rem]">
+												<NavigationMenuLink
+													render={
 														<a
-															className="flex h-full w-full select-none flex-col justify-end rounded-md bg-gradient-to-b from-muted/50 to-muted p-6 no-underline outline-none focus:shadow-md"
+															className="group flex select-none items-baseline gap-3 border-b border-border px-5 py-4 no-underline outline-none transition-colors hover:bg-muted/60 focus-visible:bg-muted"
 															href={
 																config.docsUrl
 																	? `${config.docsUrl}/quick-start`
@@ -227,35 +239,45 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 																	? "noopener noreferrer"
 																	: undefined
 															}
+														/>
+													}
+												>
+													<span className="font-mono text-[0.625rem] tabular-nums text-muted-foreground/60">
+														00
+													</span>
+													<span className="flex-1">
+														<span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest">
+															Quick Start
+															<ArrowUpRight className="size-3 -translate-x-0.5 opacity-0 transition-all duration-150 group-hover:translate-x-0 group-hover:opacity-100" />
+														</span>
+														<span className="mt-1.5 block text-sm leading-snug text-muted-foreground">
+															Install the CLI, connect a repository, and push
+															your first agent to production.
+														</span>
+													</span>
+												</NavigationMenuLink>
+
+												<ul className="grid grid-cols-1 sm:grid-cols-2">
+													{resourcesLinks.map((link, i) => (
+														<ListItem
+															key={link.title}
+															index={i + 1}
+															title={link.title}
+															href={link.href}
+															external={link.external}
 														>
-															<div className="mb-2 mt-4 text-lg font-medium">
-																Quick Start
-															</div>
-															<p className="text-sm leading-tight text-muted-foreground">
-																Get started in minutes. Install, configure
-																providers, and call the API.
-															</p>
-														</a>
-													</NavigationMenuLink>
-												</li>
-												{resourcesLinks.map((link) => (
-													<ListItem
-														key={link.title}
-														title={link.title}
-														href={link.href}
-														external={link.external}
-													>
-														{link.description}
-													</ListItem>
-												))}
-											</ul>
+															{link.description}
+														</ListItem>
+													))}
+												</ul>
+											</div>
 										</NavigationMenuContent>
 									</NavigationMenuItem>
 								</NavigationMenuList>
 							</NavigationMenu>
 						</div>
 
-						<div className="bg-background group-data-[state=active]:block lg:group-data-[state=active]:flex mb-6 hidden w-full flex-wrap items-center justify-end space-y-8 rounded-3xl border p-6 shadow-2xl shadow-zinc-300/20 md:flex-nowrap lg:m-0 lg:flex lg:w-fit lg:gap-6 lg:space-y-0 lg:border-transparent lg:bg-transparent lg:p-0 lg:shadow-none dark:shadow-none dark:lg:bg-transparent">
+						<div className="bg-background group-data-[state=active]:block lg:group-data-[state=active]:flex mb-6 hidden w-full flex-wrap items-center justify-end space-y-8 rounded-none border p-6 shadow-lg md:flex-nowrap lg:m-0 lg:flex lg:w-fit lg:gap-6 lg:space-y-0 lg:border-transparent lg:bg-transparent lg:p-0 lg:shadow-none dark:shadow-none dark:lg:bg-transparent">
 							<div className="lg:hidden">
 								<ul className="space-y-6 text-base">
 									{menuItems.map((item) => (
@@ -360,12 +382,10 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 								</div>
 
 								<Button
-									asChild
-									className={cn(
-										"bg-zinc-900 dark:bg-white text-white dark:text-black hover:bg-zinc-700 dark:hover:bg-zinc-200 font-medium w-full md:w-fit",
-									)}
+									className={cn("w-full md:w-fit")}
+									render={<AuthLink href="/signup" />}
 								>
-									<AuthLink href="/signup">Get Started</AuthLink>
+									Get Started
 								</Button>
 								<ThemeToggle />
 							</div>

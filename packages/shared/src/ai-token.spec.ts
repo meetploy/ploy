@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAIToken, verifyAIToken } from "./ai-token.js";
+import { createSandboxToken } from "./sandbox-token.js";
 
 describe("ai token", () => {
 	beforeEach(() => {
@@ -13,6 +14,7 @@ describe("ai token", () => {
 		const payload = await verifyAIToken(token);
 
 		expect(payload).toEqual({
+			typ: "ai",
 			projectId: "project-1",
 			deploymentId: "deployment-1",
 			exp: expect.any(Number),
@@ -24,6 +26,7 @@ describe("ai token", () => {
 		const payload = await verifyAIToken(token);
 
 		expect(payload).toEqual({
+			typ: "ai",
 			projectId: "project-1",
 			exp: expect.any(Number),
 		});
@@ -97,5 +100,21 @@ describe("ai token", () => {
 		await expect(verifyAIToken("invalid.token")).rejects.toThrow(
 			"PLOY_AI_TOKEN_SECRET must be set in production",
 		);
+	});
+
+	it("rejects a sandbox scope token signed with the same secret", async () => {
+		await expect(
+			verifyAIToken(await createSandboxToken("org", "project")),
+		).resolves.toBeNull();
+	});
+	it("rejects a token at its exact expiration time", async () => {
+		vi.useFakeTimers();
+		try {
+			const token = await createAIToken("project", undefined, 1000);
+			vi.advanceTimersByTime(1000);
+			await expect(verifyAIToken(token)).resolves.toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

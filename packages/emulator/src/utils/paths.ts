@@ -12,8 +12,16 @@ export function getTempDir(projectDir: string): string {
 	return join(tmpdir(), `ploy-emulator-${hash}`);
 }
 
-export function getDataDir(projectDir: string): string {
-	return join(projectDir, ".ploy");
+/**
+ * Returns the path to the `.ploy/` data directory.
+ *
+ * In workspace mode, pass `workspaceRoot` so all projects share one
+ * `.ploy/` at the workspace root and resource files (DBs, fs, emulator
+ * state) are colocated. Without `workspaceRoot`, the per-project layout
+ * (`<projectDir>/.ploy`) is used.
+ */
+export function getDataDir(projectDir: string, workspaceRoot?: string): string {
+	return join(workspaceRoot ?? projectDir, ".ploy");
 }
 
 export function ensureDir(dir: string): void {
@@ -26,8 +34,11 @@ export function ensureTempDir(projectDir: string): string {
 	return tempDir;
 }
 
-export function ensureDataDir(projectDir: string): string {
-	const dataDir = getDataDir(projectDir);
+export function ensureDataDir(
+	projectDir: string,
+	workspaceRoot?: string,
+): string {
+	const dataDir = getDataDir(projectDir, workspaceRoot);
 	ensureDir(dataDir);
 	ensureDir(join(dataDir, "db"));
 	return dataDir;

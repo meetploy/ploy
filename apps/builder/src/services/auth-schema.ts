@@ -1,5 +1,7 @@
 import { logger } from "@meetploy/logger";
 
+import { execDatabaseQuery } from "./db-service.js";
+
 /**
  * SQL schema for Ploy Auth tables in the database.
  * These tables store user authentication data for deployed applications.
@@ -47,22 +49,13 @@ export async function initializeAuthSchema(
 	logger.info("Initializing auth schema in DB database", { databaseId });
 
 	try {
-		const response = await fetch(`${dbServiceUrl}/`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
+		const result = await execDatabaseQuery(
+			{
 				databaseId,
-				method: "exec",
 				query: AUTH_SCHEMA_SQL,
-			}),
-		});
-
-		if (!response.ok) {
-			const errorText = await response.text();
-			throw new Error(`Failed to initialize auth schema: ${errorText}`);
-		}
-
-		const result: unknown = await response.json();
+			},
+			dbServiceUrl,
+		);
 		logger.info("Auth schema initialized successfully", {
 			databaseId,
 			result: result as Record<string, unknown>,

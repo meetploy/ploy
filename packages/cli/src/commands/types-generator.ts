@@ -1,5 +1,4 @@
 interface EnvTypeConfig {
-	env?: Record<string, string>;
 	ai?: boolean;
 	db?: Record<string, string>;
 	assets?: {
@@ -11,18 +10,18 @@ interface EnvTypeConfig {
 	workflow?: Record<string, unknown>;
 	fs?: Record<string, string>;
 	timer?: Record<string, string>;
+	sandbox?: Record<string, string>;
+	service?: Record<string, unknown>;
 	auth?: unknown;
 }
 
 export function generateEnvType(config: EnvTypeConfig): string {
 	const properties: string[] = [];
 
-	if (config.env && Object.keys(config.env).length > 0) {
-		const varProps = Object.keys(config.env)
-			.map((key) => `\t\t${key}: string;`)
-			.join("\n");
-		properties.push(`\tvars: {\n${varProps}\n\t};`);
-	}
+	// Env vars are never declared in ploy.yaml, so their keys are unknown at
+	// generation time — every variable set in the project settings (or the local
+	// `.env` file) is injected.
+	properties.push("\tvars: Record<string, string>;");
 
 	if (config.ai) {
 		properties.push("\tAI: Ai;");
@@ -73,6 +72,18 @@ export function generateEnvType(config: EnvTypeConfig): string {
 	if (config.timer) {
 		for (const bindingName of Object.keys(config.timer)) {
 			properties.push(`\t${bindingName}: TimerBinding;`);
+		}
+	}
+
+	if (config.sandbox) {
+		for (const bindingName of Object.keys(config.sandbox)) {
+			properties.push(`\t${bindingName}: SandboxBinding;`);
+		}
+	}
+
+	if (config.service) {
+		for (const bindingName of Object.keys(config.service)) {
+			properties.push(`\t${bindingName}: ServiceBinding;`);
 		}
 	}
 

@@ -1,11 +1,29 @@
 import { logger } from "@meetploy/logger";
 
+import { processAnalyticsAggregationJob } from "./analytics-aggregator.js";
 import { processBillingJob } from "./billing.js";
+import {
+	processDiagnosticAggregation,
+	processDiagnosticRetention,
+} from "./diagnostic-aggregation.js";
 import { processInsightsAggregationJob } from "./insights-aggregator.js";
+import { processLogRetentionJob } from "./log-retention.js";
 
 import type { WorkerJob } from "./types.js";
 
 export const JOBS: WorkerJob[] = [
+	{
+		name: "diagnostic-aggregation",
+		lockKey: "worker:diagnostic-aggregation:lock",
+		intervalMs: 60000,
+		execute: processDiagnosticAggregation,
+	},
+	{
+		name: "diagnostic-retention",
+		lockKey: "worker:diagnostic-retention:lock",
+		intervalMs: 3600000,
+		execute: processDiagnosticRetention,
+	},
 	{
 		name: "billing",
 		lockKey: "worker:billing:lock",
@@ -17,6 +35,18 @@ export const JOBS: WorkerJob[] = [
 		lockKey: "worker:insights-aggregation:lock",
 		intervalMs: 60000,
 		execute: processInsightsAggregationJob,
+	},
+	{
+		name: "analytics-aggregation",
+		lockKey: "worker:analytics-aggregation:lock",
+		intervalMs: 60000,
+		execute: processAnalyticsAggregationJob,
+	},
+	{
+		name: "log-retention",
+		lockKey: "worker:log-retention:lock",
+		intervalMs: 60 * 60 * 1000, // hourly
+		execute: processLogRetentionJob,
 	},
 ];
 

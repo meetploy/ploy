@@ -11,21 +11,23 @@ services:
       - "3002:3002" # UI
       - "3003:3003" # Playground
       - "3005:3005" # Docs
+      - "3006:3006" # Admin
       - "4002:4002" # API
-      - "4003:4003" # Internal
-      - "4005:4005" # Broker
       - "5433:5432" # PostgreSQL
       - "6380:6379" # Redis
       - "8080:8080" # Handler
     volumes:
       - ploy_postgres:/var/lib/postgresql/data
       - ploy_redis:/var/lib/redis
+      - ploy_db_storage:/data/db-storage
     environment:
       # CI environment
       - CI=${CI}
 
       # URLs (update for your domain in production)
       - UI_URL=${UI_URL:-http://localhost:3002}
+      - ADMIN_URL=${ADMIN_URL:-http://localhost:3006}
+      - ADMIN_FULL_ACCESS_EMAILS=${ADMIN_FULL_ACCESS_EMAILS}
       - API_URL=${API_URL:-http://localhost:4002}
       - API_BACKEND_URL=${API_BACKEND_URL:-http://localhost:4002}
       - INTERNAL_URL=${INTERNAL_URL:-http://localhost:4003}
@@ -35,9 +37,16 @@ services:
       # Authentication
       - PASSKEY_RP_ID=${PASSKEY_RP_ID:-localhost}
       - PASSKEY_RP_NAME=${PASSKEY_RP_NAME:-Ploy}
-      - AUTH_SECRET=${AUTH_SECRET:-your-secret-key}
+      - AUTH_SECRET=${AUTH_SECRET}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-your-github-client-id}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-your-github-client-secret}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}
+      - PIERRE_ORG=${PIERRE_ORG:-}
+      - PIERRE_PRIVATE_KEY=${PIERRE_PRIVATE_KEY:-}
+      - PIERRE_WEBHOOK_SECRET=${PIERRE_WEBHOOK_SECRET:-}
+      - PIERRE_GITHUB_SYNC_ENABLED=${PIERRE_GITHUB_SYNC_ENABLED:-false}
+      - CODE_STORAGE_ENABLED=${CODE_STORAGE_ENABLED:-false}
 
       # Analytics (optional)
       - POSTHOG_KEY=${POSTHOG_KEY:-}
@@ -51,12 +60,110 @@ services:
 
       # Database and Redis
       - DATABASE_URL=postgres://postgres:ploy@localhost:5432/ploy
+      - DB_STORAGE_MODE=${DB_STORAGE_MODE:-basic}
+      - DB_STORAGE_DIR=/data/db-storage
       - REDIS_HOST=localhost
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - TURSO_ORGANIZATION=${TURSO_ORGANIZATION:-}
+      - TURSO_GROUP_NAME=${TURSO_GROUP_NAME:-default}
+      - TURSO_PRIMARY_LOCATION=${TURSO_PRIMARY_LOCATION:-}
+      - TURSO_DATABASE_PREFIX=${TURSO_DATABASE_PREFIX:-ploy}
+      - TURSO_API_TOKEN=${TURSO_API_TOKEN:-}
+      - TURSO_GROUP_AUTH_TOKEN=${TURSO_GROUP_AUTH_TOKEN:-}
+      - TURSO_API_URL=${TURSO_API_URL:-}
+      - S3_ENDPOINT=${S3_ENDPOINT:-}
+      - S3_REGION=${S3_REGION:-us-east-1}
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-}
+
+  libsql-primary:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-primary
+    restart: unless-stopped
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --grpc-listen-addr
+      - 0.0.0.0:5001
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    ports:
+      - "${LIBSQL_PRIMARY_PORT:-18180}:8080"
+      - "${LIBSQL_PRIMARY_GRPC_PORT:-15101}:5001"
+      - "${LIBSQL_PRIMARY_ADMIN_PORT:-18182}:8082"
+    volumes:
+      - ploy_libsql_primary:/var/lib/sqld
+
+  libsql-replica-1:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-replica-1
+    restart: unless-stopped
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    ports:
+      - "${LIBSQL_REPLICA_1_PORT:-28180}:8080"
+      - "${LIBSQL_REPLICA_1_ADMIN_PORT:-28182}:8082"
+    volumes:
+      - ploy_libsql_replica_1:/var/lib/sqld
+
+  libsql-replica-2:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-replica-2
+    restart: unless-stopped
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    ports:
+      - "${LIBSQL_REPLICA_2_PORT:-38180}:8080"
+      - "${LIBSQL_REPLICA_2_ADMIN_PORT:-38182}:8082"
+    volumes:
+      - ploy_libsql_replica_2:/var/lib/sqld
 
 volumes:
   ploy_postgres:
     driver: local
   ploy_redis:
+    driver: local
+  ploy_db_storage:
+    driver: local
+  ploy_libsql_primary:
+    driver: local
+  ploy_libsql_replica_1:
+    driver: local
+  ploy_libsql_replica_2:
     driver: local

@@ -5,6 +5,7 @@ import React from "react";
 import { AnimatedGroup } from "@/components/landing/animated-group";
 import { Navbar } from "@/components/landing/navbar";
 import { AuthLink } from "@/components/shared/auth-link";
+import { SITE_DESCRIPTION } from "@/lib/seo";
 
 import { Button } from "@meetploy/storybook";
 
@@ -52,16 +53,15 @@ interface HeroCompareProps {
 
 const defaultContent: HeroContent = {
 	heading: "Why Choose Ploy?",
-	description:
-		"A serverless self-hostable deployment platform that gives you Vercel-like features on your own infrastructure.",
-	badges: ["Serverless", "Self-Hosted", "Auto Previews", "Next.js First"],
+	description: SITE_DESCRIPTION,
+	badges: ["Open source", "Self-hostable", "Batteries included", "No lock-in"],
 	cta: {
 		primary: {
 			text: "Start for Free",
 			href: "/signup",
 		},
 		secondary: {
-			text: "View Docomentation",
+			text: "Read the docs",
 			href: "https://docs.meetploy.com",
 			external: true,
 		},
@@ -127,61 +127,47 @@ export function HeroCompare({ content }: HeroCompareProps) {
 									}}
 									className="mt-12 flex flex-col items-center justify-center gap-2 md:flex-row"
 								>
-									<div
+									<Button
 										key={1}
-										className="bg-foreground/10 rounded-[14px] border p-0.5"
-									>
-										<Button
-											asChild
-											size="lg"
-											className="rounded-xl px-5 text-base"
-										>
-											{heroContent.cta.primary.external ? (
+										size="lg"
+										render={
+											heroContent.cta.primary.external ? (
 												<a
 													href={heroContent.cta.primary.href}
 													target="_blank"
 													rel="noopener noreferrer"
-												>
-													<span className="text-nowrap">
-														{heroContent.cta.primary.text}
-													</span>
-												</a>
+												/>
 											) : (
-												<AuthLink href={heroContent.cta.primary.href}>
-													<span className="text-nowrap">
-														{heroContent.cta.primary.text}
-													</span>
-												</AuthLink>
-											)}
-										</Button>
-									</div>
+												<AuthLink href={heroContent.cta.primary.href} />
+											)
+										}
+									>
+										<span className="text-nowrap">
+											{heroContent.cta.primary.text}
+										</span>
+									</Button>
 									<Button
 										key={2}
-										asChild
 										size="lg"
-										variant="ghost"
-										className="h-10.5 rounded-xl px-5"
+										variant="outline"
+										render={
+											heroContent.cta.secondary.external ? (
+												<a
+													href={heroContent.cta.secondary.href}
+													target="_blank"
+													rel="noopener noreferrer"
+												/>
+											) : (
+												<Link
+													href={heroContent.cta.secondary.href}
+													prefetch={true}
+												/>
+											)
+										}
 									>
-										{heroContent.cta.secondary.external ? (
-											<a
-												href={heroContent.cta.secondary.href}
-												target="_blank"
-												rel="noopener noreferrer"
-											>
-												<span className="text-nowrap">
-													{heroContent.cta.secondary.text}
-												</span>
-											</a>
-										) : (
-											<Link
-												href={heroContent.cta.secondary.href}
-												prefetch={true}
-											>
-												<span className="text-nowrap">
-													{heroContent.cta.secondary.text}
-												</span>
-											</Link>
-										)}
+										<span className="text-nowrap">
+											{heroContent.cta.secondary.text}
+										</span>
 									</Button>
 								</AnimatedGroup>
 							</div>

@@ -1,19 +1,29 @@
 import { closeRedisClient } from "@meetploy/cache";
-import { closeDatabase, db, DeploymentStatus, eq, tables } from "@meetploy/db";
+import { closeDatabase } from "@meetploy/db";
+import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
+import { checkCancelledDeployments } from "./services/cancel-manager.js";
 import { processPendingDeployments } from "./services/deployment-processor.js";
+import { cancelAllBuilds } from "./services/executor/sandbox.js";
+import { failInterruptedDeployments } from "./services/interrupted-deployments.js";
 import {
-	releaseLock,
+	requestShutdown,
 	runningDeployments,
 	Semaphore,
+	type ShutdownCause,
 } from "./services/lock-manager.js";
+import { cleanupDeletedProjects } from "./services/project-cleanup.js";
+import { processPendingSourceMigrations } from "./services/source-migration-processor.js";
 import { checkDeploymentTimeouts } from "./services/timeout-manager.js";
+import { setBuildLogSink } from "./utils/add-log-entry.js";
+import { setShutdownProbe } from "./utils/exec-stream.js";
 import { killAllActiveProcesses } from "./utils/exec-stream.js";
 import {
 	startLogQueueProcessor,
 	stopLogQueueProcessor,
 } from "./utils/log-queue-processor.js";
+import { publishBuildLog } from "./utils/publish-build-log.js";
 
 // Re-export functions needed by other modules
 export {
@@ -24,10 +34,18 @@ export {
 export { checkDeploymentTimeouts } from "./services/timeout-manager.js";
 export { processPendingDeployments } from "./services/deployment-processor.js";
 
-// Max concurrent deployments configuration
+// Max concurrent builds on hardware we run (the builder host, or self-hosted
+// Docker sandboxes). Builds on a hosted provider (Boat) are not capped.
 const MAX_CONCURRENT_DEPLOYMENTS = process.env.MAX_CONCURRENT_DEPLOYMENTS
 	? parseInt(process.env.MAX_CONCURRENT_DEPLOYMENTS, 10)
 	: 3;
+
+// How long aborted jobs get to stop their sandboxes and fail themselves before
+// the worker fails whatever is left. Keep well below the pod's
+// terminationGracePeriodSeconds.
+const SHUTDOWN_DRAIN_MS = Number(
+	process.env.BUILDER_SHUTDOWN_DRAIN_MS ?? 60_000,
+);
 
 let isWorkerRunning = false;
 let shouldStop = false;
@@ -42,67 +60,32 @@ let aggregatedIntervalId: NodeJS.Timeout | null = null;
 let timeoutCheckIntervalId: NodeJS.Timeout | null = null;
 let deploymentSemaphore: Semaphore | null = null;
 
-async function cancelRunningBuilds(): Promise<void> {
+async function cancelRunningBuilds(cause: ShutdownCause): Promise<void> {
 	logger.info("Cancelling all running builds", {
 		count: runningDeployments.size,
 	});
 
 	isShuttingDown = true;
+	requestShutdown(cause);
 	killAllActiveProcesses();
-
-	const deploymentsToCancel = Array.from(runningDeployments.values());
-
-	for (const deployment of deploymentsToCancel) {
-		try {
-			logger.info("Cancelling deployment", {
-				deploymentId: deployment.deploymentId,
-			});
-
-			await db
-				.update(tables.deployment)
-				.set({
-					status: DeploymentStatus.PENDING,
-				})
-				.where(eq(tables.deployment.id, deployment.deploymentId));
-
-			if (deployment.branchLockKey) {
-				try {
-					await releaseLock(deployment.branchLockKey);
-					logger.info("Released branch lock for cancelled deployment", {
-						deploymentId: deployment.deploymentId,
-						branchLockKey: deployment.branchLockKey,
-					});
-				} catch (error) {
-					logger.error(
-						"Failed to release branch lock for cancelled deployment",
-						error instanceof Error ? error : new Error(String(error)),
-					);
-				}
-			}
-
-			try {
-				await releaseLock(deployment.lockKey);
-				logger.info("Released deployment lock for cancelled deployment", {
-					deploymentId: deployment.deploymentId,
-					lockKey: deployment.lockKey,
-				});
-			} catch (error) {
-				logger.error(
-					"Failed to release deployment lock for cancelled deployment",
-					error instanceof Error ? error : new Error(String(error)),
-				);
-			}
-		} catch (error) {
-			logger.error(
-				"Failed to cancel deployment",
-				error instanceof Error ? error : new Error(String(error)),
-			);
-		}
+	// Each aborted job stops its build sandbox, fails its deployment and
+	// releases its locks. Stopping a sandbox can take minutes when the sandbox
+	// service is itself restarting, so don't wait for it past the drain budget.
+	void cancelAllBuilds().catch((error: unknown) =>
+		logger.error(
+			"Error aborting running builds",
+			error instanceof Error ? error : new Error(String(error)),
+		),
+	);
+	const deadline = Date.now() + SHUTDOWN_DRAIN_MS;
+	while (runningDeployments.size > 0 && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
+	// Exiting with a deployment still registered would leave it "building" and
+	// its branch locked until the lease expires with the deployment timeout.
+	const failed = await failInterruptedDeployments();
 
-	runningDeployments.clear();
-
-	logger.info("All running builds cancelled");
+	logger.info("All running builds cancelled", { failed });
 }
 
 export async function startWorker() {
@@ -119,7 +102,10 @@ export async function startWorker() {
 	});
 
 	try {
-		await checkDeploymentTimeouts();
+		await runBackgroundTask(
+			{ serviceName: "ploy-builder", action: "check-deployment-timeouts" },
+			checkDeploymentTimeouts,
+		);
 		logger.info("Initial timeout check completed successfully");
 	} catch (error) {
 		logger.error(
@@ -129,7 +115,10 @@ export async function startWorker() {
 	}
 
 	timeoutCheckIntervalId = setInterval(() => {
-		checkDeploymentTimeouts().catch((error) => {
+		runBackgroundTask(
+			{ serviceName: "ploy-builder", action: "check-deployment-timeouts" },
+			checkDeploymentTimeouts,
+		).catch((error) => {
 			logger.error(
 				"Error in timeout checker",
 				error instanceof Error ? error : new Error(String(error)),
@@ -143,7 +132,28 @@ export async function startWorker() {
 
 	while (!shouldStop) {
 		try {
-			await processPendingDeployments(deploymentSemaphore);
+			await runBackgroundTask(
+				{ serviceName: "ploy-builder", action: "process-deployments" },
+				() => processPendingDeployments(deploymentSemaphore),
+			);
+
+			// Stop any in-progress builds that were canceled via the API.
+			await runBackgroundTask(
+				{ serviceName: "ploy-builder", action: "check-cancellations" },
+				checkCancelledDeployments,
+			);
+
+			// Remove storage files and rows of soft-deleted projects.
+			await runBackgroundTask(
+				{ serviceName: "ploy-builder", action: "cleanup-projects" },
+				cleanupDeletedProjects,
+			);
+
+			// Copy repository history for queued source moves.
+			await runBackgroundTask(
+				{ serviceName: "ploy-builder", action: "source-migrations" },
+				processPendingSourceMigrations,
+			);
 
 			if (!shouldStop) {
 				await new Promise((resolve) => {
@@ -167,7 +177,9 @@ export async function startWorker() {
 	logger.info("Worker stopped");
 }
 
-export async function stopWorker(): Promise<void> {
+export async function stopWorker(
+	cause: ShutdownCause = "signal",
+): Promise<void> {
 	if (!isWorkerRunning) {
 		logger.info("Worker is not running");
 		return;
@@ -196,7 +208,7 @@ export async function stopWorker(): Promise<void> {
 	}
 
 	try {
-		await cancelRunningBuilds();
+		await cancelRunningBuilds(cause);
 	} catch (error) {
 		logger.error(
 			"Error cancelling running builds",
@@ -245,3 +257,6 @@ export async function stopWorker(): Promise<void> {
 
 	logger.info("Worker stopped gracefully");
 }
+
+setBuildLogSink(publishBuildLog);
+setShutdownProbe(getIsShuttingDown);

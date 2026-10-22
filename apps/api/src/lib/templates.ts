@@ -60,7 +60,6 @@ function getFilesRecursively(dir: string, baseDir: string): TemplateFile[] {
 }
 
 export function getTemplateFiles(template: TemplateType): TemplateFile[] {
-	// Navigate from apps/api/src/lib to packages/templates/{template}
 	const templateDir = join(
 		__dirname,
 		"..",

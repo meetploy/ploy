@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-const EMULATOR_PORT = 18799;
+const EMULATOR_PORT = 18802;
 const EMULATOR_URL = `http://localhost:${EMULATOR_PORT}`;
 
 describe("env-vars emulator", () => {

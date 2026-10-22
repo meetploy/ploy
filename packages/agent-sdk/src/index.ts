@@ -22,6 +22,7 @@ export type {
 	AgentHooks,
 	AgentRunInput,
 	ChatMessage,
+	ContextCompressionConfig,
 	FeatureFlags,
 	HandleMessageParams,
 	HookContext,

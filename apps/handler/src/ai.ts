@@ -1,8 +1,7 @@
 /**
  * AI worker that forwards requests to the internal AI proxy service.
  *
- * Expects X-Ploy-Project-Id header for billing tracking.
- * User code should include this header when calling http://ai/*
+ * Expects the scoped AI facade to provide the billing headers.
  */
 import type { Ploy } from "@meetploy/types";
 

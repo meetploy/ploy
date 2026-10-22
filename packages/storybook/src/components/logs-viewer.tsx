@@ -1,9 +1,36 @@
 "use client";
 
-import { AlertCircle, AlertTriangle, Bug, Info, ListTree } from "lucide-react";
-import { useMemo, useEffect, useRef, useCallback } from "react";
+import {
+	AlertCircle,
+	AlertTriangle,
+	Bug,
+	Check,
+	Copy,
+	Info,
+	ListTree,
+} from "lucide-react";
+import {
+	useMemo,
+	useEffect,
+	useRef,
+	useCallback,
+	useState,
+	type MouseEvent,
+	type ReactNode,
+} from "react";
 
-import { cn, formatLogTime } from "@/lib/utils";
+import { prettyPrintEmbeddedJson } from "@/components/json-aware-text";
+import { cn, formatBytes, formatDuration, formatLogTime } from "@/lib/utils";
+
+import { attributionLabel } from "@meetploy/shared";
+
+import type {
+	HttpLogData,
+	UnifiedLogMessage,
+	WorkerJobKind,
+} from "@meetploy/shared";
+
+export type { HttpLogData, UnifiedLogMessage } from "@meetploy/shared";
 
 // ============================================================================
 // Types
@@ -17,28 +44,6 @@ export type LogLevel =
 	| "warn"
 	| "debug"
 	| "trace";
-
-export interface HttpLogData {
-	method: string;
-	path: string;
-	statusCode: number | null;
-	wallTime: number | null;
-	cpuTime?: number | null;
-	headers?: Record<string, string>;
-	clientIp?: string | null;
-	url?: string;
-	outcome?: string | null;
-	responseContentType?: string | null;
-	origin?: string | null;
-	requestSize?: number | null;
-	responseSize?: number | null;
-}
-
-export interface UnifiedLogMessage {
-	message?: string;
-	payload?: unknown;
-	http?: HttpLogData;
-}
 
 export interface LogEntry {
 	id: string;
@@ -74,6 +79,8 @@ export interface SummaryField {
 	format?: (value: string | number | null | undefined) => string;
 	/** Optional click handler - receives the full log entry */
 	onClick?: (log: LogEntry) => void;
+	/** If set, renders a copy icon next to the value that copies the returned string */
+	copyValue?: (log: LogEntry) => string | null | undefined;
 }
 
 export interface LogsViewerProps {
@@ -86,12 +93,15 @@ export interface LogsViewerProps {
 	parseAnsi?: boolean;
 	/** Summary fields to display before the message */
 	summaryFields?: SummaryField[];
-	/** Whether to show wall time after the message (for HTTP logs) */
-	showWallTime?: boolean;
+	/** Whether to show wall time, CPU time and bandwidth after the message (for HTTP logs) */
+	showTimings?: boolean;
 	/** Optional title for the header */
 	title?: string;
 	/** Whether to show the header */
 	showHeader?: boolean;
+	/** Controlled request cause filter; "all" shows every request */
+	attributionFilter?: string;
+	onAttributionFilterChange?: (value: string) => void;
 }
 
 // ============================================================================
@@ -238,7 +248,7 @@ function formatMessage(logMessage?: UnifiedLogMessage | string): string {
 	if (logMessage.http) {
 		const { method, statusCode, path } = logMessage.http;
 		const status = statusCode ?? "---";
-		return `${method} ${String(status)} ${path}`;
+		return `${method ?? "Unavailable"} ${String(status)} ${path ?? "Path unavailable"}`;
 	}
 
 	const parts: string[] = [];
@@ -341,6 +351,14 @@ function getHttpData(
 	return message.http;
 }
 
+/** Formats a request timing in milliseconds, e.g. "<1ms", "42ms", "1.3s". */
+function formatTiming(ms: number): string {
+	if (ms > 0 && ms < 1) {
+		return "<1ms";
+	}
+	return formatDuration(Math.round(ms));
+}
+
 /** Summary field for HTTP status code */
 export const httpStatusField: SummaryField = {
 	key: "http-status",
@@ -368,12 +386,31 @@ export const buildCommandField: SummaryField = {
 	format: (value) => (value ? `[${String(value)}]` : ""),
 };
 
+/**
+ * Strips the protocol and host from a request URL so only the path (and query)
+ * is shown. Keeps the value identical across entries from the same host, which
+ * makes the fixed-width column align and shows the part that actually varies.
+ */
+function formatRequestUrl(value: string | number | null | undefined): string {
+	if (value === null || value === undefined) {
+		return "";
+	}
+	const str = String(value);
+	try {
+		const url = new URL(str);
+		return `${url.pathname}${url.search}` || str;
+	} catch {
+		return str;
+	}
+}
+
 /** Summary field for request URL (live logs) */
 export const requestUrlField: SummaryField = {
 	key: "request-url",
-	width: "w-48",
+	width: "w-64",
 	color: "text-blue-600 dark:text-blue-400",
 	getValue: (log) => log.requestUrl,
+	format: formatRequestUrl,
 };
 
 /**
@@ -393,7 +430,98 @@ export function makeTraceIdField(
 				onTraceIdClick(log.traceId);
 			}
 		},
+		copyValue: (log) => log.traceId,
 	};
+}
+
+const TRIGGERS: Record<WorkerJobKind, { label: string; description: string }> =
+	{
+		cron: {
+			label: "cron trigger",
+			description: "Invoked by a scheduled cron trigger",
+		},
+		queue: {
+			label: "queue message",
+			description: "Invoked to deliver a queue message",
+		},
+		timer: {
+			label: "timer",
+			description: "Invoked by a timer firing",
+		},
+		workflow: {
+			label: "workflow",
+			description: "Invoked to run a workflow step",
+		},
+	};
+
+function InternalBadge({
+	title,
+	children,
+}: {
+	title: string;
+	children: ReactNode;
+}) {
+	return (
+		<span
+			title={title}
+			className="mt-1 inline-flex items-center rounded px-1.5 py-0.5 font-sans text-xs bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+		>
+			{children}
+		</span>
+	);
+}
+
+function CopyButton({ value }: { value: string }) {
+	const [copied, setCopied] = useState(false);
+	const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	useEffect(() => {
+		return () => {
+			if (timeoutRef.current) {
+				clearTimeout(timeoutRef.current);
+			}
+		};
+	}, []);
+
+	const handleCopy = useCallback(
+		async (e: MouseEvent) => {
+			e.stopPropagation();
+			try {
+				await navigator.clipboard.writeText(value);
+				setCopied(true);
+				if (timeoutRef.current) {
+					clearTimeout(timeoutRef.current);
+				}
+				timeoutRef.current = setTimeout(() => {
+					setCopied(false);
+				}, 1500);
+			} catch {
+				// noop — clipboard write can fail in non-secure contexts
+			}
+		},
+		[value],
+	);
+
+	return (
+		<button
+			type="button"
+			onClick={handleCopy}
+			aria-label={copied ? "Copied" : "Copy"}
+			title={copied ? "Copied" : "Copy"}
+			className={cn(
+				"shrink-0 p-0.5 rounded text-gray-400 dark:text-gray-500",
+				"hover:text-gray-700 dark:hover:text-gray-200",
+				"hover:bg-gray-100 dark:hover:bg-white/[0.08]",
+				"transition-colors cursor-pointer",
+			)}
+		>
+			{copied ? (
+				<Check className="size-3 text-green-600 dark:text-green-400" />
+			) : (
+				<Copy className="size-3" />
+			)}
+		</button>
+	);
 }
 
 // ============================================================================
@@ -417,9 +545,11 @@ export function LogsViewer({
 	className = "h-[400px]",
 	parseAnsi = false,
 	summaryFields = [],
-	showWallTime = false,
+	showTimings = false,
 	title,
 	showHeader = true,
+	attributionFilter: controlledAttributionFilter,
+	onAttributionFilterChange,
 }: LogsViewerProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 
@@ -450,32 +580,50 @@ export function LogsViewer({
 				? field.getColor(value)
 				: (field.color ?? "text-gray-600 dark:text-gray-300");
 
-			if (field.onClick) {
-				return (
-					<button
-						key={field.key}
-						type="button"
-						className={cn(
-							"shrink-0 truncate text-left",
-							field.width,
-							colorClass,
-							"hover:underline cursor-pointer",
-						)}
-						onClick={() => {
-							field.onClick!(log);
-						}}
-					>
-						{displayValue}
-					</button>
-				);
-			}
+			const copyText = field.copyValue?.(log);
 
-			return (
+			const valueElement = field.onClick ? (
+				<button
+					type="button"
+					title={displayValue}
+					className={cn(
+						"shrink-0 truncate text-left",
+						field.width,
+						colorClass,
+						"hover:underline cursor-pointer",
+					)}
+					onClick={() => {
+						field.onClick!(log);
+					}}
+				>
+					{displayValue}
+				</button>
+			) : (
 				<span
-					key={field.key}
+					title={displayValue}
 					className={cn("shrink-0 truncate", field.width, colorClass)}
 				>
 					{displayValue}
+				</span>
+			);
+
+			if (copyText) {
+				return (
+					<span
+						key={field.key}
+						className="flex items-center gap-1 shrink-0 min-w-0"
+					>
+						{valueElement}
+						<CopyButton value={copyText} />
+					</span>
+				);
+			}
+
+			// The value element must be a direct flex item for its width/truncate
+			// to apply, so wrap it in a flex container rather than a plain span.
+			return (
+				<span key={field.key} className="flex shrink-0 min-w-0">
+					{valueElement}
 				</span>
 			);
 		},
@@ -484,10 +632,18 @@ export function LogsViewer({
 
 	const renderLogEntry = useCallback(
 		(log: LogEntry) => {
-			const messageText = formatMessage(log.message);
+			const messageText = prettyPrintEmbeddedJson(formatMessage(log.message));
 			const httpData = getHttpData(log.message);
 			const isHttpLog = !!httpData;
-			const wallTime = httpData?.wallTime;
+			const wallTime = httpData?.wallTime ?? null;
+			const cpuTime = httpData?.cpuTime ?? null;
+			// Rows logged before the runtime reported timings carry 0 for both.
+			const hasTimings = (wallTime ?? 0) > 0 || (cpuTime ?? 0) > 0;
+			// Rows logged before the runtime reported body sizes have neither.
+			const requestSize = httpData?.requestSize ?? null;
+			const responseSize = httpData?.responseSize ?? null;
+			const hasBandwidth = requestSize !== null || responseSize !== null;
+			const bandwidth = (requestSize ?? 0) + (responseSize ?? 0);
 
 			return (
 				<div
@@ -514,22 +670,114 @@ export function LogsViewer({
 					{/* Summary Fields */}
 					{summaryFields.map((field) => renderSummaryField(log, field))}
 
-					{/* Message */}
-					<span
-						className={cn(
-							"flex-1 break-all whitespace-pre-wrap",
-							isHttpLog
-								? "text-gray-700 dark:text-gray-300"
-								: getLevelColor(log.level),
-						)}
-					>
-						{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
-					</span>
+					<div className="min-w-0 flex-1">
+						{/* Message */}
+						<span
+							className={cn(
+								"block break-all whitespace-pre-wrap",
+								isHttpLog
+									? "text-gray-700 dark:text-gray-300"
+									: getLevelColor(log.level),
+							)}
+						>
+							{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
+						</span>
 
-					{/* Wall Time (optional, typically for HTTP logs) */}
-					{showWallTime && wallTime !== null && wallTime !== undefined && (
-						<span className="text-purple-600 dark:text-purple-400 shrink-0 ml-auto tabular-nums">
-							{wallTime.toFixed(2)}ms
+						{httpData?.caller ? (
+							<InternalBadge
+								title={`Invoked through a service binding by deployment ${httpData.caller.deploymentId}, without leaving the platform network`}
+							>
+								Internal · from{" "}
+								{httpData.caller.projectName ?? httpData.caller.deploymentId}
+							</InternalBadge>
+						) : (
+							httpData?.trigger && (
+								<InternalBadge title={TRIGGERS[httpData.trigger].description}>
+									Internal · {TRIGGERS[httpData.trigger].label}
+								</InternalBadge>
+							)
+						)}
+
+						{httpData?.attribution && (
+							<details className="mt-1 min-w-0 text-gray-700 dark:text-gray-300">
+								<summary className="cursor-pointer">
+									{attributionLabel(httpData.attribution)}
+									{httpData.attribution.confidence === "suspected"
+										? " · suspected"
+										: ""}
+								</summary>
+								<div className="mt-2 border-l border-gray-200 pl-3 space-y-1 text-xs break-words dark:border-gray-700">
+									<p>
+										Response: {httpData.attribution.responseSource}. Confidence:{" "}
+										{httpData.attribution.confidence}.
+									</p>
+									<p>
+										{httpData.attribution.service
+											? `${httpData.attribution.service}: `
+											: ""}
+										{httpData.attribution.code.replaceAll("_", " ")}
+									</p>
+									{httpData.attribution.confidence !== "confirmed" && (
+										<p>
+											The response source does not establish the underlying
+											cause.
+										</p>
+									)}
+									{httpData.attribution.missingEvidence && (
+										<p>
+											Unavailable evidence:{" "}
+											{httpData.attribution.missingEvidenceReasons
+												?.map((reason) => reason.replaceAll("_", " "))
+												.join(", ") || "request details"}
+											.
+										</p>
+									)}
+									{httpData.requestId && (
+										<div className="flex gap-2 items-center">
+											<span className="min-w-0 break-all">
+												{httpData.requestId}
+											</span>
+											<CopyButton value={httpData.requestId} />
+										</div>
+									)}
+									{httpData.diagnosticTimeline?.map((event) => (
+										<p key={event.eventId}>
+											{formatLogTime(event.timestamp)} · {event.service} ·{" "}
+											{event.code.replaceAll("_", " ")}
+										</p>
+									))}
+								</div>
+							</details>
+						)}
+					</div>
+					{/* Wall time, CPU time and bandwidth (optional, typically for HTTP logs).
+					    Every column renders, empty if unknown, so the columns line up. */}
+					{showTimings && (hasTimings || hasBandwidth) && (
+						<span className="flex shrink-0 gap-3 ml-auto tabular-nums">
+							<span
+								title="Wall time: how long the request took, including waiting on I/O"
+								className="w-16 text-right text-purple-600 dark:text-purple-400"
+							>
+								{hasTimings && wallTime !== null && formatTiming(wallTime)}
+							</span>
+							<span
+								title="CPU time: time spent running your code"
+								className="w-20 text-right text-gray-500 dark:text-gray-400"
+							>
+								{hasTimings &&
+									cpuTime !== null &&
+									`CPU ${formatTiming(cpuTime)}`}
+							</span>
+							<span
+								title={
+									hasBandwidth
+										? `Bandwidth: ${formatBytes(requestSize ?? 0)} received in the request body, ${formatBytes(responseSize ?? 0)} sent in the response body`
+										: undefined
+								}
+								className="w-20 text-right text-sky-600 dark:text-sky-400"
+							>
+								{hasBandwidth && formatBytes(bandwidth)}
+							</span>
 						</span>
 					)}
 				</div>
@@ -540,10 +788,30 @@ export function LogsViewer({
 			summaryFields,
 			renderSummaryField,
 			parseAnsi,
-			showWallTime,
+			showTimings,
 		],
 	);
 
+	const [localAttributionFilter, setLocalAttributionFilter] = useState("all");
+	const attributionFilter =
+		controlledAttributionFilter ?? localAttributionFilter;
+	const setAttributionFilter =
+		onAttributionFilterChange ?? setLocalAttributionFilter;
+	const filteredLogs = useMemo(
+		() =>
+			attributionFilter === "all"
+				? logs
+				: logs.filter((log) => {
+						const data = getHttpData(log.message);
+						if (!data) {
+							return false;
+						}
+						return data.attribution
+							? attributionLabel(data.attribution) === attributionFilter
+							: attributionFilter === "Cause unknown";
+					}),
+		[logs, attributionFilter],
+	);
 	const content = useMemo(() => {
 		if (isLoading && logs.length === 0) {
 			return (
@@ -565,8 +833,10 @@ export function LogsViewer({
 			);
 		}
 
-		return <div className="space-y-0.5 p-3">{logs.map(renderLogEntry)}</div>;
-	}, [isLoading, logs, emptyMessage, renderLogEntry]);
+		return (
+			<div className="space-y-0.5 p-3">{filteredLogs.map(renderLogEntry)}</div>
+		);
+	}, [isLoading, logs, filteredLogs, emptyMessage, renderLogEntry]);
 
 	return (
 		<div className={cn(glassContainerStyles, "flex flex-col", className)}>
@@ -587,13 +857,40 @@ export function LogsViewer({
 				}}
 			/>
 
+			{(attributionFilter !== "all" ||
+				logs.some((log) => getHttpData(log.message)?.attribution)) && (
+				<label className="relative z-10 px-3 pt-2 text-sm">
+					Filter loaded requests:{" "}
+					<select
+						aria-label="Request attribution"
+						value={attributionFilter}
+						onChange={(event) => setAttributionFilter(event.target.value)}
+						className="bg-transparent border rounded px-2 py-1"
+					>
+						{[
+							"all",
+							"Ploy issue",
+							"Application response",
+							"Application exception",
+							"Application input / limit",
+							"Cause unknown",
+							"Client connection closed",
+						].map((value) => (
+							<option key={value} value={value}>
+								{value === "all" ? "All causes" : value}
+							</option>
+						))}
+					</select>
+				</label>
+			)}
 			{/* Header */}
 			{showHeader && (
 				<div className="relative z-10 px-6 py-4 border-b dark:border-white/[0.08] border-gray-200 dark:bg-white/[0.02] bg-gray-50/50">
 					<h2 className="font-semibold text-sm tracking-wide text-gray-900 dark:text-white">
 						{title ?? "Logs"}
 						<span className="text-gray-500 dark:text-gray-500 ml-2 font-normal">
-							({logs.length})
+							({filteredLogs.length}
+							{filteredLogs.length !== logs.length ? ` of ${logs.length}` : ""})
 						</span>
 					</h2>
 				</div>

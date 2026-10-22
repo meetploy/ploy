@@ -1,10 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Loader2, Settings, Github } from "lucide-react";
+import { Plus, Loader2, Settings, Github, Triangle } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
+import { MonorepoProjectPicker } from "@/components/repository/monorepo-project-picker";
+import { PloyProjectCreator } from "@/components/repository/ploy-project-creator";
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
+import { SourceProviderTabs } from "@/components/repository/source-provider-tabs";
 import { toast } from "@/components/ui/use-toast";
+import { useSourceProviderPreference } from "@/hooks/useSourceProviderPreference";
 import { useUser } from "@/hooks/useUser";
+import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
@@ -56,6 +62,11 @@ export function NewProjectDialog({
 }: NewProjectDialogProps) {
 	const [selectedRepository, setSelectedRepository] =
 		useState<Repository | null>(null);
+	const [monorepoRepository, setMonorepoRepository] =
+		useState<Repository | null>(null);
+	const [monorepoKind, setMonorepoKind] = useState<"static" | "dynamic">(
+		"dynamic",
+	);
 	const [isCreatingNewRepo, setIsCreatingNewRepo] = useState(false);
 	const [newRepoData, setNewRepoData] = useState({
 		name: "",
@@ -71,28 +82,36 @@ export function NewProjectDialog({
 	const config = useAppConfig();
 	const { user } = useUser();
 	const { signIn } = useAuth();
+	const { capture } = useAnalytics();
+	const { source, setSource, rememberSource } = useSourceProviderPreference(
+		!!user?.hasGitHubAccount,
+	);
+	const [ployCreatorKey, setPloyCreatorKey] = useState(0);
+	const isPloySource = source === "ploy" && config.codeStorageEnabled;
+
+	const addProjectToCache = (project: Project) => {
+		if (!selectedOrganization) {
+			return;
+		}
+		const queryKey = api.queryOptions("get", "/orgs/{id}/projects", {
+			params: { path: { id: selectedOrganization.id } },
+		}).queryKey;
+		queryClient.setQueryData(
+			queryKey,
+			(oldData: ProjectsQueryData | undefined) => {
+				if (!oldData) {
+					return { projects: [project] };
+				}
+				return { ...oldData, projects: [...oldData.projects, project] };
+			},
+		);
+	};
 	const createRepoMutation = api.useMutation("post", "/github/repositories");
 
 	const createProjectMutation = api.useMutation("post", "/projects", {
 		onSuccess: (data) => {
-			if (selectedOrganization) {
-				const queryKey = api.queryOptions("get", "/orgs/{id}/projects", {
-					params: { path: { id: selectedOrganization.id } },
-				}).queryKey;
-
-				queryClient.setQueryData(
-					queryKey,
-					(oldData: ProjectsQueryData | undefined) => {
-						if (!oldData) {
-							return { projects: [data.project] };
-						}
-						return {
-							...oldData,
-							projects: [...oldData.projects, data.project],
-						};
-					},
-				);
-			}
+			addProjectToCache(data.project as Project);
+			rememberSource("github");
 
 			toast({
 				title: "Project created successfully",
@@ -101,7 +120,7 @@ export function NewProjectDialog({
 		},
 	});
 
-	const handleRepositorySelect = async (
+	const createSingleProject = async (
 		repository: Repository,
 		kind: "static" | "dynamic",
 	) => {
@@ -122,6 +141,11 @@ export function NewProjectDialog({
 			});
 
 			if (result.project) {
+				capture("project_created", {
+					context: "new_project_dialog",
+					project_kind: kind,
+					project_id: result.project.id,
+				});
 				onProjectCreated(result.project);
 				setSelectedRepository(null);
 				setIsOpen(false);
@@ -129,6 +153,14 @@ export function NewProjectDialog({
 		} catch (error) {
 			console.error("Failed to create project:", error);
 		}
+	};
+
+	const handleRepositorySelect = (
+		repository: Repository,
+		kind: "static" | "dynamic",
+	) => {
+		setMonorepoRepository(repository);
+		setMonorepoKind(kind);
 	};
 
 	const handleCreateNewRepo = async () => {
@@ -164,7 +196,7 @@ export function NewProjectDialog({
 					body: {
 						name: repoResult.name,
 						organizationId: selectedOrganization.id,
-						repositoryId: repoResult.githubId.toString(),
+						repositoryId: repoResult.id,
 						description: repoResult.description ?? repoResult.fullName,
 						visibility: repoResult.private ? "private" : "public",
 						kind: "dynamic",
@@ -216,10 +248,12 @@ export function NewProjectDialog({
 			onOpenChange={(open) => {
 				setIsOpen(open);
 				if (!open) {
+					setPloyCreatorKey((key) => key + 1);
 					setIsCreatingNewRepo(false);
 					setNewRepoData({ name: "", description: "", private: false });
 					setSelectedTemplate("nextjs");
 					setSelectedRepository(null);
+					setMonorepoRepository(null);
 				}
 			}}
 		>
@@ -227,19 +261,47 @@ export function NewProjectDialog({
 				<DialogHeader>
 					<DialogTitle>Create New Project</DialogTitle>
 					<DialogDescription>
-						{!user?.hasGitHubAccount
-							? "Connect your GitHub account to create projects."
-							: `Projects are connected to GitHub repositories. ${
-									isCreatingNewRepo
-										? "Create a new repository to get started."
-										: "Select an existing repository or create a new one."
-								}`}
+						{isPloySource
+							? "Create a Ploy Git repository and deploy by pushing to it. No GitHub account required."
+							: !user?.hasGitHubAccount
+								? "Connect your GitHub account to create projects."
+								: monorepoRepository
+									? `Scanning ${monorepoRepository.name} for ploy.yaml files…`
+									: `Projects are connected to GitHub repositories. ${
+											isCreatingNewRepo
+												? "Create a new repository to get started."
+												: "Select an existing repository or create a new one."
+										}`}
 					</DialogDescription>
 				</DialogHeader>
 
+				<SourceProviderTabs
+					value={source}
+					onChange={setSource}
+					disabled={createProjectMutation.isPending}
+				/>
+
 				<div className="flex flex-col flex-1 overflow-hidden">
 					<div className="space-y-4 py-4 overflow-y-auto flex-1">
-						{!user?.hasGitHubAccount ? (
+						{isPloySource ? (
+							<PloyProjectCreator
+								key={ployCreatorKey}
+								context="new_project_dialog"
+								organizationId={selectedOrganization?.id}
+								resolveOrganization={async () =>
+									await Promise.resolve(selectedOrganization)
+								}
+								onProjectCreated={({ project }) => {
+									addProjectToCache(project);
+									rememberSource("ploy");
+								}}
+								onDone={({ project }) => {
+									onProjectCreated(project);
+									setPloyCreatorKey((key) => key + 1);
+									setIsOpen(false);
+								}}
+							/>
+						) : !user?.hasGitHubAccount ? (
 							<div className="space-y-4">
 								<div className="rounded-md bg-muted p-4">
 									<p className="text-sm">
@@ -272,6 +334,40 @@ export function NewProjectDialog({
 									</Button>
 								</div>
 							</div>
+						) : monorepoRepository ? (
+							<MonorepoProjectPicker
+								repositoryId={monorepoRepository.id.toString()}
+								repositoryName={monorepoRepository.name}
+								organizationId={selectedOrganization?.id ?? ""}
+								onProjectsCreated={(count) => {
+									if (selectedOrganization) {
+										const queryKey = api.queryOptions(
+											"get",
+											"/orgs/{id}/projects",
+											{
+												params: {
+													path: { id: selectedOrganization.id },
+												},
+											},
+										).queryKey;
+										queryClient.invalidateQueries({ queryKey });
+									}
+									toast({
+										title:
+											count === 1
+												? "Project created successfully"
+												: `${String(count)} projects created successfully`,
+									});
+									setMonorepoRepository(null);
+									setIsOpen(false);
+								}}
+								onSkip={() => {
+									const repo = monorepoRepository;
+									const kind = monorepoKind;
+									setMonorepoRepository(null);
+									void createSingleProject(repo, kind);
+								}}
+							/>
 						) : !isCreatingNewRepo ? (
 							<>
 								<RepositoryProjectCreator
@@ -294,7 +390,7 @@ export function NewProjectDialog({
 									</div>
 								</div>
 
-								<div className="flex justify-center">
+								<div className="flex flex-wrap justify-center gap-2">
 									<Button
 										variant="outline"
 										onClick={() => {
@@ -305,6 +401,21 @@ export function NewProjectDialog({
 										<Plus className="h-4 w-4 mr-2" />
 										Create New Repository
 									</Button>
+									{selectedOrganization && (
+										<Button
+											variant="outline"
+											disabled={createProjectMutation.isPending}
+											render={
+												<Link
+													prefetch={true}
+													href={`/dashboard/${selectedOrganization.id}/migrate`}
+												/>
+											}
+										>
+											<Triangle className="h-4 w-4 mr-2 fill-current" />
+											Import from Vercel
+										</Button>
+									)}
 								</div>
 							</>
 						) : (
@@ -419,22 +530,24 @@ export function NewProjectDialog({
 
 					<DialogFooter className="pt-4 border-t mt-4">
 						<div className="flex items-center justify-between w-full">
-							{user?.hasGitHubAccount && (
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									onClick={() =>
-										window.open(getGitHubAppInstallUrl(), "_blank")
-									}
-									className="text-muted-foreground hover:text-foreground"
-								>
-									<Settings className="mr-2 h-4 w-4" />
-									Configure GitHub App
-								</Button>
-							)}
+							{!isPloySource &&
+								user?.hasGitHubAccount &&
+								!monorepoRepository && (
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										onClick={() =>
+											window.open(getGitHubAppInstallUrl(), "_blank")
+										}
+										className="text-muted-foreground hover:text-foreground"
+									>
+										<Settings className="mr-2 h-4 w-4" />
+										Configure GitHub App
+									</Button>
+								)}
 							<div className="flex gap-2 ml-auto">
-								{!user?.hasGitHubAccount ? (
+								{isPloySource || !user?.hasGitHubAccount ? (
 									<Button
 										type="button"
 										variant="ghost"
@@ -444,7 +557,7 @@ export function NewProjectDialog({
 									>
 										Cancel
 									</Button>
-								) : isCreatingNewRepo ? (
+								) : monorepoRepository ? null : isCreatingNewRepo ? (
 									<>
 										<Button
 											type="button"

@@ -28,6 +28,42 @@ describe("generateEnvType", () => {
 
 		expect(output).toContain("\t\tASSETS: AssetBinding;");
 	});
+
+	it("includes sandbox bindings when configured", () => {
+		const output = generateEnvType({
+			sandbox: {
+				SANDBOX: "default",
+			},
+		});
+
+		expect(output).toContain("\t\tSANDBOX: SandboxBinding;");
+	});
+
+	it("includes service bindings when configured", () => {
+		const output = generateEnvType({
+			service: {
+				API: "api",
+			},
+		});
+
+		expect(output).toContain("\t\tAPI: ServiceBinding;");
+	});
+
+	it("includes cache bindings when configured", () => {
+		const output = generateEnvType({
+			cache: {
+				CACHE: "default",
+			},
+		});
+
+		expect(output).toContain("\t\tCACHE: CacheBinding;");
+	});
+
+	it("always types vars as an untyped record", () => {
+		const output = generateEnvType({});
+
+		expect(output).toContain("\t\tvars: Record<string, string>;");
+	});
 });
 
 describe("types command", () => {
