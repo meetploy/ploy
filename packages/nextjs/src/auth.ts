@@ -15,8 +15,8 @@
  * @packageDocumentation
  */
 
-import { cookies, headers } from "next/headers.js";
-import { redirect } from "next/navigation.js";
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { getPloyContext } from "./context.js";
