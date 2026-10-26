@@ -187,6 +187,23 @@ const result = await step.run("step-name", async () => {
 });
 ```
 
+A workflow runs one step at a time. After a step finishes, Ploy stops the workflow and runs it again from the top: completed steps return their saved results immediately, and the next step runs. A long workflow therefore never holds the runtime for longer than one step, and it can run for hours as long as each step is short.
+
+Because the handler re-runs on every step, keep side effects inside steps. Code between steps runs again on each replay, and step names must be unique and the same on every run.
+
+```typescript
+handler: async ({ input, step }) => {
+	// Runs on every replay: keep it cheap and side-effect free.
+	const orderId = input.orderId;
+
+	// Runs once; replays return the saved result.
+	const charge = await step.run("charge", async () => chargeCard(orderId));
+	await step.run("email", async () => sendReceipt(orderId, charge.id));
+},
+```
+
+Don't wrap `step.run` in a `try`/`catch` that swallows every error. Ploy ends the current run by throwing from the next step, and it treats a workflow that catches this as still paused.
+
 ### step.sleep
 
 Pause execution for a duration (in milliseconds):
@@ -194,6 +211,8 @@ Pause execution for a duration (in milliseconds):
 ```typescript
 await step.sleep(5000); // Wait 5 seconds
 ```
+
+A sleeping workflow uses no CPU and holds no connection: Ploy records when the sleep ends and resumes the workflow then, so sleeps can last minutes or days.
 
 <Callout type="info">
 	Steps that throw are automatically retried up to 3 times by default
@@ -242,9 +261,10 @@ That example now exposes both `/trigger` for a successful execution and `/trigge
 />
 
 <Callout type="info">
-	Each workflow execution, across all of its steps, can spend 15 s (Free), 120 s
-	(Pro), or 300 s (Enterprise) of CPU time, depending on your plan. See [CPU
-	limits](/workers#cpu-limits).
+	Each step can spend 15 s (Free), 120 s (Pro), or 300 s (Enterprise) of CPU
+	time, depending on your plan. See [CPU limits](/workers#cpu-limits). A project
+	runs up to 2 (Free), 10 (Pro), or 25 (Enterprise) workflow executions at once;
+	other executions wait their turn.
 </Callout>
 
 ## Next Steps

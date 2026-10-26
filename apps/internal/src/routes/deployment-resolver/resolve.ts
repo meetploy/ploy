@@ -171,6 +171,7 @@ const resolveDeploymentRoute = createRoute({
 								workflow: z.number().int().positive().optional(),
 							})
 							.optional(),
+						usageLimited: z.boolean().optional(),
 					}),
 				},
 			},
@@ -208,5 +209,6 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		maxLogLineChars: resolveMaxLogLineChars(process.env.LOG_LINE_MAX_CHARS),
 		cpuLimitMs: result.cpuLimitMs,
 		jobCpuLimitsMs: result.jobCpuLimitsMs,
+		usageLimited: result.usageLimited,
 	});
 });

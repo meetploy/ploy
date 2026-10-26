@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 
 import { db, MessageStatus, tables } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
@@ -6,6 +6,7 @@ import { logger } from "@meetploy/logger";
 import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
+import { jobConcurrencySql, usageHeldSql } from "./admission.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 
 const QUEUE_POLL_INTERVAL = Number(process.env.QUEUE_POLL_INTERVAL) || 1000;
@@ -30,28 +31,79 @@ interface ClaimedQueueMessage {
 	visibilityTimeoutSeconds: number;
 }
 
+// How many visible messages one claim considers when spreading the batch over
+// projects. Messages of projects already at their concurrency cap are skipped
+// before this limit applies, so one project's backlog cannot fill it.
+const QUEUE_CLAIM_SCAN_SIZE = QUEUE_POLL_BATCH_SIZE * 10;
+
 /**
  * Claims the next batch of visible messages. Messages of a deleted project or
  * organization are dead-lettered in the same statement instead of being
  * claimed, so they are never delivered.
+ *
+ * Every message of a project runs on the handler pod that owns its host, so
+ * each project may have only its plan's number of messages in flight, and the
+ * batch takes the oldest messages of each project up to its free slots rather
+ * than the oldest messages overall. Messages over the cap stay pending.
  */
 export async function claimPendingQueueMessages(): Promise<
 	ClaimedQueueMessage[]
 > {
+	const scopeKey = (alias: SQL) =>
+		sql`coalesce(${alias}.source_project_id, ${alias}.queue_id)`;
+	const active = activeScopeSql(
+		sql`candidate_queue.organization_id`,
+		sql`qm.source_project_id`,
+	);
+	const activeForHold = activeScopeSql(
+		sql`candidate_queue.organization_id`,
+		sql`qm.source_project_id`,
+	);
+
 	return await db.transaction(async (tx) => {
 		const result = await tx.execute(sql`
-			WITH claimed AS MATERIALIZED (
+			WITH in_flight AS MATERIALIZED (
+				SELECT ${scopeKey(sql`p`)} AS scope_key, count(*)::int AS n
+				FROM ${tables.queueMessage} p
+				WHERE p.status = ${MessageStatus.PROCESSING}
+					AND p.visible_at > NOW()
+				GROUP BY 1
+			), candidates AS MATERIALIZED (
 				SELECT
-					${tables.queueMessage.id} AS id,
-					${activeScopeSql(
-						sql`(SELECT ${tables.queue.organizationId} FROM ${tables.queue} WHERE ${tables.queue.id} = ${tables.queueMessage.queueId})`,
-						sql`${tables.queueMessage.sourceProjectId}`,
-					)} AS active
+					qm.id,
+					qm.visible_at,
+					${scopeKey(sql`qm`)} AS scope_key,
+					${jobConcurrencySql("queue", sql`candidate_org.plan`)} - coalesce(in_flight.n, 0) AS slots,
+					${active} AS active
+				FROM ${tables.queueMessage} qm
+				LEFT JOIN ${tables.queue} candidate_queue
+					ON candidate_queue.id = qm.queue_id
+				LEFT JOIN ${tables.organization} candidate_org
+					ON candidate_org.id = candidate_queue.organization_id
+				LEFT JOIN in_flight ON in_flight.scope_key = ${scopeKey(sql`qm`)}
+				WHERE qm.status = ${MessageStatus.PENDING}
+					AND qm.visible_at <= NOW()
+					AND coalesce(in_flight.n, 0) < ${jobConcurrencySql("queue", sql`candidate_org.plan`)}
+					AND NOT (${usageHeldSql(sql`candidate_org.usage_limited_at`)} AND ${activeForHold})
+				ORDER BY qm.visible_at
+				LIMIT ${QUEUE_CLAIM_SCAN_SIZE}
+			), admitted AS (
+				SELECT id, active FROM (
+					SELECT
+						candidates.*,
+						row_number() OVER (
+							PARTITION BY scope_key ORDER BY visible_at
+						) AS rn
+					FROM candidates
+				) ranked
+				WHERE NOT active OR rn <= slots
+			), claimed AS MATERIALIZED (
+				SELECT ${tables.queueMessage.id} AS id, admitted.active
 				FROM ${tables.queueMessage}
+				JOIN admitted ON admitted.id = ${tables.queueMessage.id}
 				WHERE ${tables.queueMessage.status} = ${MessageStatus.PENDING}
-					AND ${tables.queueMessage.visibleAt} <= NOW()
 				ORDER BY ${tables.queueMessage.visibleAt}
-				FOR UPDATE SKIP LOCKED
+				FOR UPDATE OF ${tables.queueMessage} SKIP LOCKED
 				LIMIT ${QUEUE_POLL_BATCH_SIZE}
 			), dead_lettered AS (
 				UPDATE ${tables.queueMessage}

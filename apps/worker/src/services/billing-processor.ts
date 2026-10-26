@@ -6,8 +6,9 @@ import {
 	calculateRequestLogCost,
 } from "@/config/pricing.js";
 
-import { db, inArray, sql, tables } from "@meetploy/db";
+import { db, inArray, sql, tables, type SQL } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { resolveMonthlyCpuAllowanceMs } from "@meetploy/shared";
 
 import type {
 	DBUsageStats,
@@ -54,6 +55,71 @@ async function deductCredits(
 	});
 }
 
+// Start of the current calendar month, in the UTC wall time timestamps are
+// stored in.
+const CURRENT_PERIOD_SQL = sql.raw(
+	"date_trunc('month', now() at time zone 'utc')",
+);
+
+/** SQL for the organization's monthly CPU allowance; null means none. */
+function cpuAllowanceSql(): SQL {
+	const allowance = resolveMonthlyCpuAllowanceMs(process.env);
+	const value = (ms: number | undefined) =>
+		ms === undefined ? sql`null::bigint` : sql`${ms}::bigint`;
+	return sql`(case plan when 'enterprise' then ${value(allowance.enterprise)} when 'pro' then ${value(allowance.pro)} else ${value(allowance.free)} end)`;
+}
+
+/**
+ * Add billed CPU time to the organization's usage for the current month, and
+ * mark it over its allowance once the total passes it.
+ */
+async function recordCpuUsage(
+	tx: DbTransaction,
+	organizationId: string,
+	cpuMs: number,
+): Promise<void> {
+	if (cpuMs <= 0) {
+		return;
+	}
+	const amount = Math.round(cpuMs);
+	const usage = sql`(case when usage_period_start = ${CURRENT_PERIOD_SQL} then usage_cpu_ms + ${amount}::bigint else ${amount}::bigint end)`;
+	const usageAgain = sql`(case when usage_period_start = ${CURRENT_PERIOD_SQL} then usage_cpu_ms + ${amount}::bigint else ${amount}::bigint end)`;
+	await tx.execute(sql`
+		update organization
+		set usage_cpu_ms = ${usage},
+			usage_period_start = ${CURRENT_PERIOD_SQL},
+			usage_limited_at = case
+				when ${cpuAllowanceSql()} is not null and ${usageAgain} > ${cpuAllowanceSql()}
+					then coalesce(usage_limited_at, now())
+				else null
+			end
+		where id = ${organizationId}
+	`);
+}
+
+/**
+ * Start a new usage period for organizations whose month has ended, and lift
+ * the limit of those back within their allowance, e.g. after an upgrade.
+ * Returns how many organizations had their limit lifted.
+ */
+export async function refreshUsageLimits(): Promise<number> {
+	await db.execute(sql`
+		update organization
+		set usage_cpu_ms = 0,
+			usage_period_start = ${CURRENT_PERIOD_SQL},
+			usage_limited_at = null
+		where usage_period_start < ${CURRENT_PERIOD_SQL}
+	`);
+	const lifted = await db.execute(sql`
+		update organization
+		set usage_limited_at = null
+		where usage_limited_at is not null
+			and (${cpuAllowanceSql()} is null or usage_cpu_ms <= ${cpuAllowanceSql()})
+		returning id
+	`);
+	return lifted.rows.length;
+}
+
 /**
  * Bill one batch of request and live logs.
  *
@@ -69,6 +135,7 @@ export async function processLogBillingBatch(
 		await lockBillingBatch(tx);
 		const now = new Date();
 		const costByOrganization = new Map<string, Decimal>();
+		const cpuByOrganization = new Map<string, number>();
 
 		const addCost = (organizationId: string, cost: Decimal): void => {
 			const current = costByOrganization.get(organizationId) ?? new Decimal(0);
@@ -127,6 +194,10 @@ export async function processLogBillingBatch(
 			// them rescanned by every subsequent run.
 			if (organizationId) {
 				addCost(organizationId, calculateRequestLogCost(log.cpuTime ?? 0));
+				cpuByOrganization.set(
+					organizationId,
+					(cpuByOrganization.get(organizationId) ?? 0) + (log.cpuTime ?? 0),
+				);
 			}
 		}
 
@@ -169,6 +240,9 @@ export async function processLogBillingBatch(
 		for (const [organizationId, cost] of costByOrganization) {
 			await deductCredits(tx, organizationId, cost);
 			totalCost = totalCost.plus(cost);
+		}
+		for (const [organizationId, cpuMs] of cpuByOrganization) {
+			await recordCpuUsage(tx, organizationId, cpuMs);
 		}
 
 		return {
