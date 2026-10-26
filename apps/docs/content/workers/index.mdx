@@ -436,11 +436,11 @@ queue sends, timers — does not count. Only time your code is actually running.
 
 | Invocation                             | Free | Pro   | Enterprise |
 | -------------------------------------- | ---- | ----- | ---------- |
-| HTTP request                           | 1 s  | 5 s   | 30 s       |
-| Queue message                          | 5 s  | 30 s  | 60 s       |
-| Timer fire                             | 5 s  | 30 s  | 60 s       |
-| Cron run                               | 10 s | 60 s  | 120 s      |
-| Workflow execution (all of its steps)  | 15 s | 120 s | 300 s      |
+| HTTP request                           | 1 s  | 30 s  | 5 min      |
+| Queue message                          | 5 s  | 30 s  | 5 min      |
+| Timer fire                             | 5 s  | 30 s  | 5 min      |
+| Cron run                               | 10 s | 5 min | 15 min     |
+| Workflow step                          | 15 s | 5 min | 15 min     |
 | Startup (top-level code, per instance) | 5 s  | 5 s   | 5 s        |
 
 The limit covers everything the invocation runs, including code after an
@@ -452,7 +452,7 @@ When an invocation reaches its limit, Ploy stops it:
 
 - An HTTP request gets a `503` response with the body
   `Worker exceeded its CPU time limit.` (or `...while starting up.`).
-- A queue message, timer fire, cron run, or workflow execution fails the same
+- A queue message, timer fire, cron run, or workflow step fails the same
   way an uncaught exception in your handler would. Queue messages are retried
   up to their attempt limit.
 - Your deployment's logs show an error line with how much CPU time was used.
@@ -468,6 +468,18 @@ To stay under the limit, move heavy work out of the request path: send it to a
 [queue](/queues), break long jobs into
 [workflow steps](/workflows), and cache expensive results instead of
 recomputing them on every request.
+
+## Bundle Size Limit
+
+A worker's code, all of its server modules combined (including WebAssembly and
+binary data modules), can be at most 63 MiB on every plan. Static assets don't
+count toward this limit.
+
+The build checks the size before deploying. A bundle over the limit fails the
+deployment with `Worker bundle is too large`, and the build log lists the
+largest modules. To get under it, move large dependencies or data files out of
+the worker: serve files as static assets, or keep data in a
+[database](/databases) or [file storage](/workers/file-storage).
 
 ## TypeScript Support
 

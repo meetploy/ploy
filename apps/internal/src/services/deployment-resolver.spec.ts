@@ -313,12 +313,12 @@ describe("resolveRuntimeDeployment", () => {
 
 		const result = await resolveRuntimeDeployment("project", "deployment");
 
-		expect(result.cpuLimitMs).toBe(5_000);
+		expect(result.cpuLimitMs).toBe(30_000);
 		expect(result.jobCpuLimitsMs).toEqual({
-			cron: 60_000,
+			cron: 300_000,
 			queue: 30_000,
 			timer: 30_000,
-			workflow: 120_000,
+			workflow: 300_000,
 		});
 		expect(projectFindFirst.mock.calls[0]?.[0]).toMatchObject({
 			with: { organization: { columns: { plan: true } } },

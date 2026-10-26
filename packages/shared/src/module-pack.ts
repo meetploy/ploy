@@ -1,5 +1,12 @@
 export const MODULE_PACK_OBJECT_NAME = "ploy-modules.pack.gz";
 
+// The runtime refuses to load a dynamic worker whose combined module size
+// exceeds this, so builds check against it before a deployment goes live.
+export const MAX_DYNAMIC_WORKER_CODE_BYTES = 64 * 1024 * 1024;
+
+// Headroom for the wrapper and runtime modules the handler adds at load time.
+export const DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES = 1024 * 1024;
+
 const MODULE_PACK_MAGIC = "PLOYMOD1";
 const MODULE_PACK_PREFIX_LENGTH = MODULE_PACK_MAGIC.length + 4;
 

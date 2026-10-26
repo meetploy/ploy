@@ -5,7 +5,11 @@ import { join } from "path";
 
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 
-import { decodeModulePack, MODULE_PACK_OBJECT_NAME } from "@meetploy/shared";
+import {
+	decodeModulePack,
+	MAX_DYNAMIC_WORKER_CODE_BYTES,
+	MODULE_PACK_OBJECT_NAME,
+} from "@meetploy/shared";
 
 import { uploadToS3 } from "./upload.js";
 
@@ -117,6 +121,53 @@ describe("upload service", () => {
 					version: 1,
 					modulePack: MODULE_PACK_OBJECT_NAME,
 				});
+			} finally {
+				if (originalS3Env.bucket === undefined) {
+					delete process.env.S3_BUCKET;
+				} else {
+					process.env.S3_BUCKET = originalS3Env.bucket;
+				}
+				if (originalS3Env.accessKeyId === undefined) {
+					delete process.env.S3_ACCESS_KEY_ID;
+				} else {
+					process.env.S3_ACCESS_KEY_ID = originalS3Env.accessKeyId;
+				}
+				if (originalS3Env.secretAccessKey === undefined) {
+					delete process.env.S3_SECRET_ACCESS_KEY;
+				} else {
+					process.env.S3_SECRET_ACCESS_KEY = originalS3Env.secretAccessKey;
+				}
+			}
+		});
+
+		test("fails a dynamic build whose worker code exceeds the runtime limit", async () => {
+			const originalS3Env = {
+				bucket: process.env.S3_BUCKET,
+				accessKeyId: process.env.S3_ACCESS_KEY_ID,
+				secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+			};
+			process.env.S3_BUCKET = "ploy";
+			process.env.S3_ACCESS_KEY_ID = "access-key";
+			process.env.S3_SECRET_ACCESS_KEY = "secret-key";
+
+			try {
+				await writeFile(join(testDir, "worker.js"), "export default {};");
+				await writeFile(
+					join(testDir, "chunk.js"),
+					new Uint8Array(MAX_DYNAMIC_WORKER_CODE_BYTES),
+				);
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+				);
+
+				expect(result.success).toBe(false);
+				expect(result.error).toContain("Worker bundle is too large");
+				expect(result.error).toContain("chunk.js (64.0 MiB)");
+				expect(s3Mocks.send).not.toHaveBeenCalled();
 			} finally {
 				if (originalS3Env.bucket === undefined) {
 					delete process.env.S3_BUCKET;
