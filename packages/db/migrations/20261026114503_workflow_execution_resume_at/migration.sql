@@ -1,1 +1,0 @@
-ALTER TABLE "workflow_execution" ADD COLUMN "resume_at" timestamp;
