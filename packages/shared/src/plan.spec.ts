@@ -48,15 +48,15 @@ describe("resolveWorkerCpuLimitMs", () => {
 
 describe("job CPU limits", () => {
 	it.each(["free", "pro", "enterprise"] as const)(
-		"gives every %s job more than a request",
+		"gives every %s job at least as much as a request",
 		(plan) => {
 			for (const kind of WORKER_JOB_KINDS) {
 				expect(resolveWorkerCpuLimitMs(plan, {}, kind)).toBe(
 					DEFAULT_WORKER_JOB_CPU_LIMIT_MS[kind][plan],
 				);
-				expect(DEFAULT_WORKER_JOB_CPU_LIMIT_MS[kind][plan]).toBeGreaterThan(
-					DEFAULT_WORKER_CPU_LIMIT_MS[plan],
-				);
+				expect(
+					DEFAULT_WORKER_JOB_CPU_LIMIT_MS[kind][plan],
+				).toBeGreaterThanOrEqual(DEFAULT_WORKER_CPU_LIMIT_MS[plan]);
 			}
 		},
 	);

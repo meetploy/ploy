@@ -436,11 +436,11 @@ queue sends, timers — does not count. Only time your code is actually running.
 
 | Invocation                             | Free | Pro   | Enterprise |
 | -------------------------------------- | ---- | ----- | ---------- |
-| HTTP request                           | 1 s  | 5 s   | 30 s       |
-| Queue message                          | 5 s  | 30 s  | 60 s       |
-| Timer fire                             | 5 s  | 30 s  | 60 s       |
-| Cron run                               | 10 s | 60 s  | 120 s      |
-| Workflow execution (all of its steps)  | 15 s | 120 s | 300 s      |
+| HTTP request                           | 1 s  | 30 s  | 5 min      |
+| Queue message                          | 5 s  | 30 s  | 5 min      |
+| Timer fire                             | 5 s  | 30 s  | 5 min      |
+| Cron run                               | 10 s | 5 min | 15 min     |
+| Workflow execution (all of its steps)  | 15 s | 5 min | 15 min     |
 | Startup (top-level code, per instance) | 5 s  | 5 s   | 5 s        |
 
 The limit covers everything the invocation runs, including code after an

@@ -50,24 +50,24 @@ export function workerInvocationKind(
 export const DEFAULT_WORKER_CPU_LIMIT_MS: Record<OrganizationPlanName, number> =
 	{
 		free: 1_000,
-		pro: 5_000,
-		enterprise: 30_000,
+		pro: 30_000,
+		enterprise: 300_000,
 	};
 
 /**
  * Default CPU time per background invocation: one cron run, one queue message,
  * one timer fire, or one workflow execution attempt (all of its steps). Jobs
- * have no client waiting on them and do batch work, so they get more than a
+ * have no client waiting on them and do batch work, so they get at least as much as a
  * request, but stay bounded because they share the same thread.
  */
 export const DEFAULT_WORKER_JOB_CPU_LIMIT_MS: Record<
 	WorkerJobKind,
 	Record<OrganizationPlanName, number>
 > = {
-	cron: { free: 10_000, pro: 60_000, enterprise: 120_000 },
-	queue: { free: 5_000, pro: 30_000, enterprise: 60_000 },
-	timer: { free: 5_000, pro: 30_000, enterprise: 60_000 },
-	workflow: { free: 15_000, pro: 120_000, enterprise: 300_000 },
+	cron: { free: 10_000, pro: 300_000, enterprise: 900_000 },
+	queue: { free: 5_000, pro: 30_000, enterprise: 300_000 },
+	timer: { free: 5_000, pro: 30_000, enterprise: 300_000 },
+	workflow: { free: 15_000, pro: 300_000, enterprise: 900_000 },
 };
 
 /** CPU limit per background invocation kind; an absent kind has no limit. */
