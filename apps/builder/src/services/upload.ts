@@ -14,8 +14,36 @@ import {
 	MODULE_PACK_OBJECT_NAME,
 	type ModulePackModule,
 	getS3Config,
+	DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES,
+	MAX_DYNAMIC_WORKER_CODE_BYTES,
 } from "@meetploy/shared";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
+
+const MAX_WORKER_BUNDLE_BYTES =
+	MAX_DYNAMIC_WORKER_CODE_BYTES - DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES;
+
+function formatMiB(bytes: number): string {
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+export function assertWorkerCodeSize(modules: ModulePackModule[]): void {
+	const totalBytes = modules.reduce(
+		(sum, module) => sum + module.content.byteLength,
+		0,
+	);
+	if (totalBytes <= MAX_WORKER_BUNDLE_BYTES) {
+		return;
+	}
+
+	const largest = [...modules]
+		.sort((a, b) => b.content.byteLength - a.content.byteLength)
+		.slice(0, 5)
+		.map((module) => `${module.path} (${formatMiB(module.content.byteLength)})`)
+		.join(", ");
+	throw new Error(
+		`Worker bundle is too large: ${formatMiB(totalBytes)} (${String(totalBytes)} bytes) of worker code exceeds the ${formatMiB(MAX_WORKER_BUNDLE_BYTES)} limit. Largest modules: ${largest}. Reduce the server bundle size, e.g. by moving large dependencies or data files out of the worker.`,
+	);
+}
 
 const gzipAsync = promisify(gzip);
 
@@ -322,6 +350,8 @@ async function prepareModulePack(
 			content: await readFile(file.fullPath),
 		});
 	}
+
+	assertWorkerCodeSize(modules);
 
 	const encodedPack = encodeModulePack({
 		entrypoint,
