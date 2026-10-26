@@ -469,6 +469,18 @@ To stay under the limit, move heavy work out of the request path: send it to a
 [workflow steps](/workflows), and cache expensive results instead of
 recomputing them on every request.
 
+## Bundle Size Limit
+
+A worker's code, all of its server modules combined (including WebAssembly and
+binary data modules), can be at most 63 MiB on every plan. Static assets don't
+count toward this limit.
+
+The build checks the size before deploying. A bundle over the limit fails the
+deployment with `Worker bundle is too large`, and the build log lists the
+largest modules. To get under it, move large dependencies or data files out of
+the worker: serve files as static assets, or keep data in a
+[database](/databases) or [file storage](/workers/file-storage).
+
 ## TypeScript Support
 
 Add TypeScript types for better development experience:
