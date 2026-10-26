@@ -1,5 +1,5 @@
 import { resolveDeployment } from "@/api.js";
-import { getAssetIndex, hasIndexedAsset } from "@/asset-index.js";
+import { getAssetIndex } from "@/asset-index.js";
 import { PLOY_CONTEXT_RUNTIME_CODE } from "@/context-runtime.js";
 import { formatError } from "@/error.js";
 import { handleImageProxy } from "@/image-proxy.js";
@@ -1909,7 +1909,7 @@ export async function tryServeDynamicAsset(
 	const fetchAsset = async (
 		filePath: string,
 	): Promise<AssetResponse | null> => {
-		if (assetIndex && !hasIndexedAsset(assetIndex, filePath)) {
+		if (assetIndex && !assetIndex.has(filePath)) {
 			return null;
 		}
 		return await fetchAssetFromS3(s3Client, `${fsDir}assets${filePath}`);

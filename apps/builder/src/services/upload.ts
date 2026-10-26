@@ -10,15 +10,14 @@ import { addLogEntry } from "@/utils/add-log-entry.js";
 import { logger } from "@meetploy/logger";
 import {
 	ASSET_INDEX_OBJECT_NAME,
-	type AssetIndex,
 	encodeModulePack,
 	isWorkerJavaScriptModulePath,
 	MODULE_PACK_OBJECT_NAME,
 	type ModulePackModule,
 	getS3Config,
 	DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES,
-	MAX_ASSET_INDEX_PATHS,
 	MAX_DYNAMIC_WORKER_CODE_BYTES,
+	serializeAssetIndex,
 } from "@meetploy/shared";
 import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
@@ -183,7 +182,12 @@ interface PreparedModulePack {
 	content: Uint8Array;
 	moduleCount: number;
 	/** Set when the manifest serves assets and now points at this index. */
-	assetIndex: AssetIndex | null;
+	assetIndex: SerializedAssetIndex | null;
+}
+
+interface SerializedAssetIndex {
+	content: string;
+	pathCount: number;
 }
 
 async function collectFilesForUpload(
@@ -217,7 +221,22 @@ async function collectFilesForUpload(
 		}
 
 		// Use stat to properly handle symlinks
-		const stats = await stat(fullPath);
+		let stats;
+		try {
+			stats = await stat(fullPath);
+		} catch (error) {
+			if (
+				entry.isSymbolicLink() &&
+				isRecord(error) &&
+				error.code === "ENOENT"
+			) {
+				logger.warn("Skipping dangling symlink in build output", {
+					path: fullPath,
+				});
+				continue;
+			}
+			throw error;
+		}
 
 		if (stats.isDirectory()) {
 			const subFiles = await collectFilesForUpload(
@@ -234,8 +253,8 @@ async function collectFilesForUpload(
 			// Remove ?module suffix from S3 key for WASM files
 			// Wrangler creates files like "xxx.wasm?module" but we upload them as "xxx.wasm"
 			// and register both paths in the handler
-			if (s3Key.includes("?module")) {
-				s3Key = s3Key.replace("?module", "");
+			if (s3Key.endsWith("?module")) {
+				s3Key = s3Key.slice(0, -"?module".length);
 				logger.debug("Uploading WASM file without ?module suffix", {
 					originalName: entry.name,
 					s3Key,
@@ -287,7 +306,7 @@ function getRelativeUploadPath(prefix: string, s3Key: string): string | null {
 export function buildAssetIndex(
 	assetsPrefix: string,
 	files: FileToUpload[],
-): AssetIndex | null {
+): SerializedAssetIndex | null {
 	const keyPrefix = `${assetsPrefix}/`;
 	const paths = new Set<string>();
 	for (const file of files) {
@@ -296,22 +315,25 @@ export function buildAssetIndex(
 		}
 	}
 
-	if (paths.size > MAX_ASSET_INDEX_PATHS) {
+	const content = serializeAssetIndex({
+		version: 1,
+		paths: Array.from(paths).sort(),
+	});
+	if (!content) {
 		logger.info("Skipping asset index for a large asset directory", {
 			assetCount: paths.size,
-			maxAssetIndexPaths: MAX_ASSET_INDEX_PATHS,
 		});
 		return null;
 	}
 
-	return { version: 1, paths: Array.from(paths).sort() };
+	return { content, pathCount: paths.size };
 }
 
 async function prepareModulePack(
 	outputDir: string,
 	prefix: string,
 	files: FileToUpload[],
-	assetIndex: AssetIndex | null,
+	assetIndex: SerializedAssetIndex | null,
 ): Promise<PreparedModulePack> {
 	const manifestPath = join(outputDir, "ploy-manifest.json");
 	const manifest = await readBuildManifest(manifestPath);
@@ -421,20 +443,20 @@ async function uploadAssetIndex(
 	s3Client: S3Client,
 	bucket: string,
 	prefix: string,
-	assetIndex: AssetIndex,
+	assetIndex: SerializedAssetIndex,
 ): Promise<void> {
 	await s3Client.send(
 		new PutObjectCommand({
 			Bucket: bucket,
 			Key: `${prefix}/${ASSET_INDEX_OBJECT_NAME}`,
-			Body: await gzipAsync(JSON.stringify(assetIndex)),
+			Body: await gzipAsync(assetIndex.content),
 			ContentType: "application/json",
 			ContentEncoding: "gzip",
 		}),
 	);
 
 	logger.debug("Uploaded asset index", {
-		assetCount: assetIndex.paths.length,
+		assetCount: assetIndex.pathCount,
 	});
 }
 
@@ -444,8 +466,11 @@ async function collectAssetFiles(
 ): Promise<FileToUpload[] | null> {
 	try {
 		await stat(assetsDir);
-	} catch {
-		return null;
+	} catch (error) {
+		if (isRecord(error) && error.code === "ENOENT") {
+			return null;
+		}
+		throw error;
 	}
 
 	return await collectFilesForUpload(assetsPrefix, assetsDir, assetsDir);
@@ -577,7 +602,12 @@ export async function uploadToS3(
 		const assetFiles = await collectAssetFiles(assetsPrefix, assetsDir);
 
 		if (isDynamic) {
-			const assetIndexKey = `${prefix}/${ASSET_INDEX_OBJECT_NAME}`;
+			const platformKeys = new Set([
+				`${prefix}/${ASSET_INDEX_OBJECT_NAME}`,
+				`${prefix}/${MODULE_PACK_OBJECT_NAME}`,
+			]);
+			const manifestKey = `${prefix}/ploy-manifest.json`;
+			const manifestPath = resolve(outputDir, "ploy-manifest.json");
 			const distFiles = (
 				await collectFilesForUpload(
 					prefix,
@@ -587,7 +617,12 @@ export async function uploadToS3(
 						? new Set([normalizedAssetsDir])
 						: new Set<string>(),
 				)
-			).filter((file) => file.s3Key !== assetIndexKey);
+			).filter(
+				(file) =>
+					!platformKeys.has(file.s3Key) &&
+					(file.s3Key !== manifestKey ||
+						resolve(file.fullPath) === manifestPath),
+			);
 			const modulePack = await prepareModulePack(
 				outputDir,
 				prefix,
@@ -611,7 +646,7 @@ export async function uploadToS3(
 			logger.info("Uploaded all files from dist directory", {
 				count: distCount,
 				modulePackModules: modulePack.moduleCount,
-				indexedAssets: assetIndex?.paths.length,
+				indexedAssets: assetIndex?.pathCount,
 			});
 		}
 
@@ -626,14 +661,10 @@ export async function uploadToS3(
 			if (isDynamic) {
 				uploadDirSize += await getDirectorySize(assetsDir);
 			}
-			logger.info(
-				isDynamic
-					? "Uploaded assets from .open-next/assets"
-					: "Uploaded static assets",
-				{
-					count: assetsCount,
-				},
-			);
+			logger.info(isDynamic ? "Uploaded assets" : "Uploaded static assets", {
+				count: assetsCount,
+				assetsDir,
+			});
 		} else {
 			logger.info(
 				`No assets directory found at ${assetsDir}, skipping assets upload`,

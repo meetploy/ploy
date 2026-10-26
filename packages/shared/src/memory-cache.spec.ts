@@ -45,6 +45,15 @@ describe("memory cache utilities", () => {
 		expect(cache.get("c")).toBe("c");
 	});
 
+	it("skips entries heavier than the whole budget", () => {
+		const cache = new ExpiringMemoryCache<string>(10, 10);
+		cache.set("a", "a", 60_000, 4);
+		cache.set("huge", "huge", 60_000, 11);
+
+		expect(cache.get("huge")).toBeNull();
+		expect(cache.get("a")).toBe("a");
+	});
+
 	it("returns stale values from MemorySWRCache while refreshing", async () => {
 		vi.useFakeTimers();
 

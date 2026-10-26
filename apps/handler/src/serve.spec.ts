@@ -229,13 +229,15 @@ describe("tryServeDynamicAsset", () => {
 		);
 	});
 
-	it("matches percent-encoded request paths", async () => {
+	it("matches the decoded request path against stored file names", async () => {
 		const store = createAssetStore(indexed(["/caf\u00e9.html"]));
-		store.s3Client.getObjectResponse.mockResolvedValue(new Response("cafe"));
 
-		const response = await serve(store, "/caf%C3%A9", indexedManifest);
+		const response = await serve(store, "/caf\u00e9", indexedManifest);
 
-		expect(await response?.text()).toBe("cafe");
+		expect(await response?.text()).toBe("body of /caf\u00e9.html");
+		expect(store.s3Client.getObjectResponse).toHaveBeenCalledWith(
+			`${store.fsDir}assets/caf\u00e9.html`,
+		);
 	});
 
 	it("resolves SPA and 404 fallbacks from the index", async () => {
@@ -293,8 +295,21 @@ describe("tryServeDynamicAsset", () => {
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
 
 		const response = await serve(store, "/about", indexedManifest);
+		await serve(store, "/other", indexedManifest);
 
 		expect(await response?.text()).toBe("about");
+		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
+	});
+
+	it("remembers a missing index instead of refetching it", async () => {
+		const store = createAssetStore({ "assets/about.html": "about" });
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+		await serve(store, "/one", indexedManifest);
+		const response = await serve(store, "/about", indexedManifest);
+
+		expect(await response?.text()).toBe("about");
+		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
 	});
 
 	it("ignores index names other than the platform object", async () => {

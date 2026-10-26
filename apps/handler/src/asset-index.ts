@@ -11,8 +11,11 @@ import type { S3mini } from "@steebchen/s3mini";
 
 const ASSET_INDEX_TTL_MS = 6 * 60 * 60 * 1000;
 const MISSING_ASSET_INDEX_TTL_MS = 30_000;
+const FAILED_ASSET_INDEX_TTL_MS = 5_000;
 const MAX_CACHED_ASSET_INDEXES = 1_000;
-const MAX_CACHED_ASSET_INDEX_PATHS = 250_000;
+const MAX_CACHED_ASSET_INDEX_BYTES = 32 * 1024 * 1024;
+// Rough per-path cost of a Set entry on top of the string itself.
+const ASSET_INDEX_ENTRY_OVERHEAD_BYTES = 64;
 
 interface CachedAssetIndex {
 	paths: ReadonlySet<string> | null;
@@ -23,7 +26,7 @@ interface CachedAssetIndex {
 // one request's I/O is canceled when that request ends.
 const assetIndexCache = new ExpiringMemoryCache<CachedAssetIndex>(
 	MAX_CACHED_ASSET_INDEXES,
-	MAX_CACHED_ASSET_INDEX_PATHS,
+	MAX_CACHED_ASSET_INDEX_BYTES,
 );
 
 /**
@@ -51,16 +54,17 @@ export async function getAssetIndex(
 	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.error("[handler] asset index load error:", formatError(error));
+		assetIndexCache.set(key, { paths: null }, FAILED_ASSET_INDEX_TTL_MS);
 		return null;
 	}
 
 	const paths = content ? parseAssetIndex(content) : null;
-	if (paths) {
+	if (content && paths) {
 		assetIndexCache.set(
 			key,
 			{ paths },
 			ASSET_INDEX_TTL_MS,
-			Math.max(paths.size, 1),
+			content.length + paths.size * ASSET_INDEX_ENTRY_OVERHEAD_BYTES,
 		);
 	} else {
 		// eslint-disable-next-line no-console
@@ -69,19 +73,4 @@ export async function getAssetIndex(
 	}
 
 	return paths;
-}
-
-export function hasIndexedAsset(
-	index: ReadonlySet<string>,
-	path: string,
-): boolean {
-	if (index.has(path)) {
-		return true;
-	}
-
-	try {
-		return index.has(decodeURIComponent(path));
-	} catch {
-		return false;
-	}
 }

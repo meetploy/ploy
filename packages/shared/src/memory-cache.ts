@@ -47,6 +47,9 @@ export class ExpiringMemoryCache<T> {
 
 		this.pruneExpired(now);
 		this.delete(key);
+		if (weight > this.maxWeight) {
+			return;
+		}
 		this.entries.set(key, {
 			value,
 			expiresAt: now + ttlMs,
