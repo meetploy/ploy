@@ -94,6 +94,8 @@ export interface ResolvedDeployment {
 	// CPU time per background invocation. Absent from older resolvers, in which
 	// case jobs fall back to the request limit; an absent kind has no limit.
 	jobCpuLimitsMs?: WorkerJobCpuLimitsMs;
+	// The organization is over its monthly allowance.
+	usageLimited?: boolean;
 }
 
 // Timeout for internal deployment resolution calls (ms)

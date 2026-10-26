@@ -440,7 +440,7 @@ queue sends, timers — does not count. Only time your code is actually running.
 | Queue message                          | 5 s  | 30 s  | 5 min      |
 | Timer fire                             | 5 s  | 30 s  | 5 min      |
 | Cron run                               | 10 s | 5 min | 15 min     |
-| Workflow execution (all of its steps)  | 15 s | 5 min | 15 min     |
+| Workflow step                          | 15 s | 5 min | 15 min     |
 | Startup (top-level code, per instance) | 5 s  | 5 s   | 5 s        |
 
 The limit covers everything the invocation runs, including code after an
@@ -452,7 +452,7 @@ When an invocation reaches its limit, Ploy stops it:
 
 - An HTTP request gets a `503` response with the body
   `Worker exceeded its CPU time limit.` (or `...while starting up.`).
-- A queue message, timer fire, cron run, or workflow execution fails the same
+- A queue message, timer fire, cron run, or workflow step fails the same
   way an uncaught exception in your handler would. Queue messages are retried
   up to their attempt limit.
 - Your deployment's logs show an error line with how much CPU time was used.

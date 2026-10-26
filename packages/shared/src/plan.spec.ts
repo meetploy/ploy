@@ -2,11 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import {
 	DEFAULT_WORKER_CPU_LIMIT_MS,
+	DEFAULT_WORKER_JOB_CONCURRENCY,
 	DEFAULT_WORKER_JOB_CPU_LIMIT_MS,
+	resolveMonthlyCpuAllowanceMs,
 	resolveWorkerCpuLimitMs,
+	resolveWorkerJobConcurrency,
 	resolveWorkerJobCpuLimitsMs,
+	usageLimitsEnforced,
 	WORKER_JOB_KINDS,
 	workerCpuLimitEnvName,
+	workerJobConcurrencyEnvName,
 } from "./plan.js";
 
 describe("resolveWorkerCpuLimitMs", () => {
@@ -89,5 +94,50 @@ describe("job CPU limits", () => {
 				WORKER_CPU_LIMIT_MS_WORKFLOW_FREE: "0",
 			}).workflow,
 		).toBeUndefined();
+	});
+});
+
+describe("job concurrency", () => {
+	it("uses the defaults", () => {
+		expect(resolveWorkerJobConcurrency("queue", {})).toEqual(
+			DEFAULT_WORKER_JOB_CONCURRENCY.queue,
+		);
+	});
+
+	it("lets the environment override one plan", () => {
+		expect(
+			resolveWorkerJobConcurrency("cron", {
+				[workerJobConcurrencyEnvName("cron", "pro")]: "4",
+			}),
+		).toEqual({ ...DEFAULT_WORKER_JOB_CONCURRENCY.cron, pro: 4 });
+	});
+
+	it.each(["0", "-2", "x"])("ignores the override %j", (value) => {
+		expect(
+			resolveWorkerJobConcurrency("workflow", {
+				WORKER_JOB_CONCURRENCY_WORKFLOW_FREE: value,
+			}).free,
+		).toBe(DEFAULT_WORKER_JOB_CONCURRENCY.workflow.free);
+	});
+});
+
+describe("monthly CPU allowance", () => {
+	it("leaves enterprise without an allowance", () => {
+		expect(resolveMonthlyCpuAllowanceMs({}).enterprise).toBeUndefined();
+	});
+
+	it("overrides and removes allowances", () => {
+		expect(
+			resolveMonthlyCpuAllowanceMs({
+				WORKER_MONTHLY_CPU_MS_FREE: "0",
+				WORKER_MONTHLY_CPU_MS_PRO: "5",
+			}),
+		).toEqual({ free: undefined, pro: 5, enterprise: undefined });
+	});
+
+	it("enforces only when asked", () => {
+		expect(usageLimitsEnforced({})).toBe(false);
+		expect(usageLimitsEnforced({ USAGE_LIMITS: "mark" })).toBe(false);
+		expect(usageLimitsEnforced({ USAGE_LIMITS: " Enforce " })).toBe(true);
 	});
 });

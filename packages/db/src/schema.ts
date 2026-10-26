@@ -772,6 +772,12 @@ export const organization = snakeCase.table(
 			.default(OrganizationStatus.ACTIVE),
 		plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
 		credits: text().notNull().default("0"),
+		// Worker CPU time billed in the calendar month starting at
+		// usagePeriodStart, compared against the plan's monthly allowance.
+		usageCpuMs: bigint({ mode: "number" }).notNull().default(0),
+		usagePeriodStart: timestamp(),
+		// Set while the organization is over its monthly allowance.
+		usageLimitedAt: timestamp(),
 		// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
 		assignedNameservers: text().array(),
 		// Build sandbox size; null uses the platform default.
@@ -2329,6 +2335,14 @@ export const queueMessage = snakeCase.table(
 	(table) => [
 		index("queue_message_queue_idx").on(table.queueId),
 		index("queue_message_status_visible_idx").on(table.status, table.visibleAt),
+		// The broker's claim walks the distinct (queue, project) pairs with
+		// pending messages and reads each pair's oldest visible ones.
+		index("queue_message_claim_idx").on(
+			table.status,
+			table.queueId,
+			table.sourceProjectId,
+			table.visibleAt,
+		),
 	],
 );
 
@@ -2375,6 +2389,13 @@ export const workflowExecution = snakeCase.table(
 		errorMessage: text(),
 		startedAt: timestamp(),
 		completedAt: timestamp(),
+		// A suspended execution waiting on step.sleep() is not dispatched again
+		// before this time.
+		resumeAt: timestamp(),
+		// When the current invocation was dispatched. startedAt is when the
+		// execution first ran and bounds its total duration; an execution runs
+		// one invocation per step, so stall recovery watches this instead.
+		dispatchedAt: timestamp(),
 	},
 	(table) => [
 		index("workflow_execution_workflow_idx").on(table.workflowId),

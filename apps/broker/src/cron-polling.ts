@@ -6,9 +6,12 @@ import { logger } from "@meetploy/logger";
 import {
 	mostRecentTick,
 	parseCronExpression,
+	usageLimitsEnforced,
 	type CronField,
 } from "@meetploy/shared";
 import { startPollingLoop, triggerCronBinding } from "@meetploy/tools";
+
+import { jobConcurrency } from "./admission.js";
 
 const CRON_POLL_INTERVAL_MS = Number(process.env.CRON_POLL_INTERVAL) || 1_000;
 
@@ -30,6 +33,51 @@ const CRON_TICK_LOOKBACK_SECONDS =
 const reportedInvalidExpressions = new Map<string, string>();
 
 let isShuttingDown = false;
+
+// Bindings with a run in flight, and how many runs each project has in flight.
+// A run that outlasts its schedule makes the next tick wait for it instead of
+// stacking a second run of the same binding on the project's handler pod. The
+// broker runs as a single replica, so in-process state is authoritative.
+const runningBindings = new Set<string>();
+const runningByProject = new Map<string, number>();
+
+/** Whether a due tick of `binding` may fire now, given the runs in flight. */
+export function admitCronRun(
+	binding: { id: string; projectId: string },
+	cap: number,
+	reservedByProject: Map<string, number> = new Map(),
+): boolean {
+	if (runningBindings.has(binding.id)) {
+		return false;
+	}
+	const running =
+		(runningByProject.get(binding.projectId) ?? 0) +
+		(reservedByProject.get(binding.projectId) ?? 0);
+	return running < cap;
+}
+
+/** Tracks a run of `binding` until `run` settles. */
+export async function trackCronRun<T>(
+	binding: { id: string; projectId: string },
+	run: () => Promise<T>,
+): Promise<T> {
+	runningBindings.add(binding.id);
+	runningByProject.set(
+		binding.projectId,
+		(runningByProject.get(binding.projectId) ?? 0) + 1,
+	);
+	try {
+		return await run();
+	} finally {
+		runningBindings.delete(binding.id);
+		const remaining = (runningByProject.get(binding.projectId) ?? 1) - 1;
+		if (remaining > 0) {
+			runningByProject.set(binding.projectId, remaining);
+		} else {
+			runningByProject.delete(binding.projectId);
+		}
+	}
+}
 
 /**
  * Atomically claim every due tick in a single statement.
@@ -80,7 +128,18 @@ export async function findActiveCronBindings() {
 		where: {
 			project: {
 				status: ProjectStatus.ACTIVE,
-				organization: { status: OrganizationStatus.ACTIVE },
+				organization: {
+					status: OrganizationStatus.ACTIVE,
+					...(usageLimitsEnforced(process.env)
+						? { usageLimitedAt: { isNull: true } }
+						: {}),
+				},
+			},
+		},
+		with: {
+			project: {
+				columns: {},
+				with: { organization: { columns: { plan: true } } },
 			},
 		},
 	});
@@ -99,6 +158,9 @@ async function pollCronBindings(): Promise<void> {
 		tick: Date;
 		tickSecond: number;
 	}[] = [];
+	// Runs this poll is about to start, per project, so several bindings of one
+	// project that come due together still respect its cap.
+	const reservedByProject = new Map<string, number>();
 
 	for (const binding of bindings) {
 		if (isShuttingDown) {
@@ -139,6 +201,17 @@ async function pollCronBindings(): Promise<void> {
 			continue;
 		}
 
+		// The tick stays unclaimed, so it fires on a later poll if the run in
+		// flight finishes inside the lookback window; otherwise it is skipped.
+		const cap = jobConcurrency("cron", binding.project?.organization?.plan);
+		if (!admitCronRun(binding, cap, reservedByProject)) {
+			continue;
+		}
+		reservedByProject.set(
+			binding.projectId,
+			(reservedByProject.get(binding.projectId) ?? 0) + 1,
+		);
+
 		due.push({ binding, tick, tickSecond });
 	}
 
@@ -153,7 +226,10 @@ async function pollCronBindings(): Promise<void> {
 			continue;
 		}
 
-		triggerCronBinding(binding, { scheduledTime: tick }).catch((err) => {
+		const { project: _project, ...row } = binding;
+		trackCronRun(binding, () =>
+			triggerCronBinding(row, { scheduledTime: tick }),
+		).catch((err) => {
 			logger.error("Unexpected cron trigger error", {
 				bindingId: binding.id,
 				err: err instanceof Error ? err : new Error(String(err)),

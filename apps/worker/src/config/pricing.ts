@@ -22,6 +22,14 @@ export function calculateRequestLogCost(cpuTimeMs: number): Decimal {
 	return PRICING.REQUEST_LOG.BASE_PRICE.plus(cpuCost);
 }
 
+/**
+ * A workflow step's invocation pays for its CPU time only; the execution is
+ * billed once when it is triggered.
+ */
+export function calculateWorkflowInvocationCost(cpuTimeMs: number): Decimal {
+	return PRICING.REQUEST_LOG.CPU_TIME_RATE.mul(cpuTimeMs);
+}
+
 export function calculateLiveLogCost(): Decimal {
 	return PRICING.LIVE_LOG.BASE_PRICE;
 }

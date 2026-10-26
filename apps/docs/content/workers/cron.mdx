@@ -87,6 +87,12 @@ interface ScheduledEvent {
 }
 ```
 
+## Overlapping Runs
+
+A cron trigger never overlaps with itself. If a run is still going when the next one is due, the next run waits for it, and it is skipped if the earlier run takes longer than a minute past the scheduled time. A project runs up to 1 (Free), 2 (Pro), or 5 (Enterprise) cron triggers at once.
+
+For work that takes longer than one run's CPU limit, trigger a [workflow](/workflows) from the cron handler and split the work into steps.
+
 ## Cron Expression Syntax
 
 Standard 5-field cron expressions and extended 6-field expressions (with a leading seconds field) are supported:

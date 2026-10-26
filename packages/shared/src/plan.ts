@@ -56,7 +56,9 @@ export const DEFAULT_WORKER_CPU_LIMIT_MS: Record<OrganizationPlanName, number> =
 
 /**
  * Default CPU time per background invocation: one cron run, one queue message,
- * one timer fire, or one workflow execution attempt (all of its steps). Jobs
+ * one timer fire, or one workflow invocation. The handler's workflow runtime
+ * suspends after every step, so a workflow invocation runs one step; runtimes
+ * that predate suspension run every step in one invocation. Jobs
  * have no client waiting on them and do batch work, so they get at least as much as a
  * request, but stay bounded because they share the same thread.
  */
@@ -124,4 +126,115 @@ export function resolveWorkerJobCpuLimitsMs(
 			resolveWorkerCpuLimitMs(plan, env, kind),
 		]),
 	);
+}
+
+/** Background invocations the broker admits under a per-project cap. */
+export const ADMITTED_JOB_KINDS = ["cron", "queue", "workflow"] as const;
+
+export type AdmittedJobKind = (typeof ADMITTED_JOB_KINDS)[number];
+
+/**
+ * How many invocations of one kind a project may have in flight at once. Every
+ * job of a project runs on the handler pod that owns its host, so this bounds
+ * how much of that pod's thread one project's backlog can claim.
+ */
+export const DEFAULT_WORKER_JOB_CONCURRENCY: Record<
+	AdmittedJobKind,
+	Record<OrganizationPlanName, number>
+> = {
+	cron: { free: 1, pro: 2, enterprise: 5 },
+	queue: { free: 2, pro: 10, enterprise: 25 },
+	workflow: { free: 2, pro: 10, enterprise: 25 },
+};
+
+/** `WORKER_JOB_CONCURRENCY_<KIND>_<PLAN>`, e.g. `WORKER_JOB_CONCURRENCY_QUEUE_PRO`. */
+export function workerJobConcurrencyEnvName(
+	kind: AdmittedJobKind,
+	plan: OrganizationPlanName,
+): string {
+	return `WORKER_JOB_CONCURRENCY_${kind.toUpperCase()}_${plan.toUpperCase()}`;
+}
+
+function positiveIntegerOverride(raw: string | undefined): number | undefined {
+	const trimmed = raw?.trim();
+	if (!trimmed) {
+		return undefined;
+	}
+	const parsed = Number(trimmed);
+	return Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+/**
+ * Concurrency cap per plan for one job kind. The environment variable from
+ * `workerJobConcurrencyEnvName()` overrides the default; `0` is ignored, since
+ * a cap of zero would stop the project's jobs altogether.
+ */
+export function resolveWorkerJobConcurrency(
+	kind: AdmittedJobKind,
+	env: Record<string, string | undefined>,
+): Record<OrganizationPlanName, number> {
+	const plans: OrganizationPlanName[] = ["free", ...PAID_PLANS];
+	return Object.fromEntries(
+		plans.map((plan) => {
+			const override = positiveIntegerOverride(
+				env[workerJobConcurrencyEnvName(kind, plan)],
+			);
+			return [
+				plan,
+				override && override > 0
+					? override
+					: DEFAULT_WORKER_JOB_CONCURRENCY[kind][plan],
+			];
+		}),
+	) as Record<OrganizationPlanName, number>;
+}
+
+/**
+ * CPU time an organization's workers may use per calendar month before it is
+ * marked over its allowance; undefined means no allowance. At Autopilot list
+ * prices a fully used allowance costs about $0.36 (free) and $7 (pro) at 50%
+ * handler utilization, inside the Pro subscription.
+ */
+export const DEFAULT_MONTHLY_CPU_ALLOWANCE_MS: Record<
+	OrganizationPlanName,
+	number | undefined
+> = {
+	free: 10_000_000,
+	pro: 200_000_000,
+	enterprise: undefined,
+};
+
+/** `WORKER_MONTHLY_CPU_MS_<PLAN>`; `0` removes the allowance. */
+export function monthlyCpuAllowanceEnvName(plan: OrganizationPlanName): string {
+	return `WORKER_MONTHLY_CPU_MS_${plan.toUpperCase()}`;
+}
+
+/** Monthly CPU allowance per plan, with environment overrides applied. */
+export function resolveMonthlyCpuAllowanceMs(
+	env: Record<string, string | undefined>,
+): Record<OrganizationPlanName, number | undefined> {
+	const plans: OrganizationPlanName[] = ["free", ...PAID_PLANS];
+	return Object.fromEntries(
+		plans.map((plan) => {
+			const override = positiveIntegerOverride(
+				env[monthlyCpuAllowanceEnvName(plan)],
+			);
+			if (override === undefined) {
+				return [plan, DEFAULT_MONTHLY_CPU_ALLOWANCE_MS[plan]];
+			}
+			return [plan, override === 0 ? undefined : override];
+		}),
+	) as Record<OrganizationPlanName, number | undefined>;
+}
+
+/**
+ * Whether an organization over its monthly allowance is stopped: requests get
+ * 402 and the broker holds its jobs. `USAGE_LIMITS=enforce` turns it on; by
+ * default organizations are only marked, so the allowances can be checked
+ * against real usage first.
+ */
+export function usageLimitsEnforced(
+	env: Record<string, string | undefined>,
+): boolean {
+	return env.USAGE_LIMITS?.trim().toLowerCase() === "enforce";
 }

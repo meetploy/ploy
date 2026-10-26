@@ -23,3 +23,10 @@ export function userWorkerDeploymentId(
 ): string | undefined {
 	return scriptName?.match(/^d-[A-Za-z0-9_]+-([A-Za-z0-9_]+)$/)?.[1];
 }
+
+/** The project of a user worker, from its loader id (`d-<project>-<deployment>…`). */
+export function userWorkerProjectId(
+	scriptName: string | null | undefined,
+): string | undefined {
+	return scriptName?.match(/^d-([A-Za-z0-9_]+)-[A-Za-z0-9_]/)?.[1];
+}

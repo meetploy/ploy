@@ -1,12 +1,13 @@
 import { Decimal } from "decimal.js";
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { db, eq, sql, tables } from "@meetploy/db";
+import { db, eq, OrganizationPlan, sql, tables } from "@meetploy/db";
 import { persistAIUsage } from "@meetploy/tools";
 
 import {
 	processLogBillingBatch,
 	processInternalUsageBilling,
+	refreshUsageLimits,
 } from "./billing-processor.js";
 
 import type { AIUsageEvent } from "@meetploy/shared";
@@ -274,6 +275,102 @@ describe("log billing", () => {
 			meteringOutcome: "unknown_cost",
 			finalUsageMissing: true,
 		});
+	});
+});
+
+describe("monthly CPU usage", () => {
+	async function usage(organizationId: string) {
+		return await db.query.organization.findFirst({
+			where: { id: { eq: organizationId } },
+			columns: {
+				usageCpuMs: true,
+				usagePeriodStart: true,
+				usageLimitedAt: true,
+			},
+		});
+	}
+
+	beforeEach(async () => {
+		vi.stubEnv("WORKER_MONTHLY_CPU_MS_FREE", "150");
+		await cleanup();
+		await seedOrg(ORG_A, PROJECT_A, DEPLOYMENT_A);
+		await seedOrg(ORG_B, PROJECT_B, DEPLOYMENT_B);
+	});
+
+	afterAll(async () => {
+		vi.unstubAllEnvs();
+		await cleanup();
+	});
+
+	test("adds billed CPU time to the month's usage", async () => {
+		await insertRequestLog("usage-1", DEPLOYMENT_A, 40);
+		await insertRequestLog("usage-2", DEPLOYMENT_A, 60);
+
+		await processLogBillingBatch(1000);
+
+		const row = await usage(ORG_A);
+		expect(row?.usageCpuMs).toBe(100);
+		expect(row?.usagePeriodStart?.getUTCDate()).toBe(1);
+		expect(row?.usageLimitedAt).toBeNull();
+	});
+
+	test("charges a workflow step for its CPU time only", async () => {
+		await db.insert(tables.requestLog).values({
+			id: "usage-workflow",
+			deploymentId: DEPLOYMENT_A,
+			method: "POST",
+			path: "/_ploy/workflow/execute",
+			url: "https://example.test/_ploy/workflow/execute",
+			headers: {},
+			statusCode: 200,
+			cpuTime: 100,
+			trigger: "workflow",
+		});
+		const before = await credits(ORG_A);
+
+		await processLogBillingBatch(1000);
+
+		expect(before.minus(await credits(ORG_A)).toString()).toBe("0.001");
+		expect((await usage(ORG_A))?.usageCpuMs).toBe(100);
+	});
+
+	test("marks an organization over its allowance", async () => {
+		await insertRequestLog("usage-3", DEPLOYMENT_A, 100);
+		await processLogBillingBatch(1000);
+		await insertRequestLog("usage-4", DEPLOYMENT_A, 100);
+		await processLogBillingBatch(1000);
+
+		expect((await usage(ORG_A))?.usageLimitedAt).not.toBeNull();
+		expect((await usage(ORG_B))?.usageLimitedAt).toBeNull();
+	});
+
+	test("lifts the limit after an upgrade", async () => {
+		await insertRequestLog("usage-5", DEPLOYMENT_A, 200);
+		await processLogBillingBatch(1000);
+		await db
+			.update(tables.organization)
+			.set({ plan: OrganizationPlan.ENTERPRISE })
+			.where(eq(tables.organization.id, ORG_A));
+
+		expect(await refreshUsageLimits()).toBeGreaterThanOrEqual(1);
+		expect((await usage(ORG_A))?.usageLimitedAt).toBeNull();
+	});
+
+	test("starts a new period when the month has ended", async () => {
+		await db
+			.update(tables.organization)
+			.set({
+				usageCpuMs: 500,
+				usagePeriodStart: new Date("2020-01-01T00:00:00Z"),
+				usageLimitedAt: new Date("2020-01-20T00:00:00Z"),
+			})
+			.where(eq(tables.organization.id, ORG_A));
+
+		await refreshUsageLimits();
+
+		const row = await usage(ORG_A);
+		expect(row?.usageCpuMs).toBe(0);
+		expect(row?.usageLimitedAt).toBeNull();
 	});
 });
 

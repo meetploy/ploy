@@ -18,6 +18,12 @@ import {
 	type ServiceCallMarker,
 } from "./scoped-service.js";
 import {
+	invocationTenant,
+	parseTenantCpuShareLimit,
+	TenantCpuTracker,
+	THROTTLED_TENANTS_PATH,
+} from "./tenant-cpu.js";
+import {
 	USER_WORKER_ATTEMPT_MARKER,
 	USER_WORKER_USAGE_WAIT_MS,
 	WorkerUsageCorrelator,
@@ -31,6 +37,9 @@ interface Env extends DiagnosticEnv {
 	};
 	// Name of the handler pod (its HOSTNAME), recorded on each request log.
 	HANDLER_POD?: string | null;
+	// Share of the thread one project may use while it is busy; unset turns
+	// throttling off.
+	TENANT_CPU_SHARE_LIMIT?: string;
 }
 
 interface WorkflowLogContext {
@@ -56,6 +65,7 @@ interface InternalLogMetadataMarker {
 const WORKER_LOG_TAG = "[__worker__]";
 
 const workerUsage = new WorkerUsageCorrelator();
+const tenantCpu = new TenantCpuTracker();
 
 // Timeout for internal log and request ingestion calls (ms)
 const INTERNAL_INGEST_TIMEOUT_MS = 5_000;
@@ -184,6 +194,10 @@ function recordUserWorkerUsage(event: TraceEvent): void {
 	if (!attemptId) {
 		return;
 	}
+	const tenant = invocationTenant(event);
+	if (tenant) {
+		tenantCpu.record(tenant, event.cpuTime ?? 0);
+	}
 	workerUsage.record(attemptId, {
 		cpuTime: event.cpuTime ?? 0,
 		wallTime: event.wallTime ?? 0,
@@ -245,6 +259,18 @@ export function cpuLimitExceededLog(event: TraceEvent): {
 }
 
 export default {
+	// The dispatcher polls the projects refused for using more than their
+	// share of the thread.
+	fetch(request: Request, env: Env): Response {
+		if (new URL(request.url).pathname !== THROTTLED_TENANTS_PATH) {
+			return new Response("Not found", { status: 404 });
+		}
+		const limit = parseTenantCpuShareLimit(env.TENANT_CPU_SHARE_LIMIT);
+		return Response.json({
+			tenants: limit === undefined ? [] : tenantCpu.throttled(limit),
+		});
+	},
+
 	async tail(events: TraceEvent[], env: Env) {
 		// Record user worker usage first, so a dispatcher event never waits on a
 		// user worker event that is queued behind it in the same batch.
@@ -340,13 +366,13 @@ export default {
 				// Skip internal requests unless they are workflow execution requests
 				continue;
 			}
-			// Judge the resolved URL, not the raw one: cron, queue and timer
-			// invocations are dialed on the handler pod's IP, so their raw URL
-			// looks internal while X-Ploy-Host names the deployment they ran for.
+			// Judge the resolved URL, not the raw one: cron, queue, timer and
+			// workflow invocations are dialed on the handler pod's IP, so their raw
+			// URL looks internal while X-Ploy-Host names the deployment they ran
+			// for. Each workflow invocation runs one step and is logged like any
+			// other job, so its CPU time is metered.
 			const shouldIngestRequestLog =
-				!workflowExecutionId &&
-				!isUserWorkerEvent &&
-				shouldLogRequest(requestUrl);
+				!isUserWorkerEvent && shouldLogRequest(requestUrl);
 			const traceId = extractTraceId(requestHeaders) ?? id();
 			const workflow: WorkflowLogContext | null = workflowExecutionId
 				? {

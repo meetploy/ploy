@@ -19,6 +19,7 @@ import {
 	resolveWorkerCpuLimitMs,
 	resolveWorkerJobCpuLimitsMs,
 	substituteEnvVars,
+	usageLimitsEnforced,
 	type WorkerJobCpuLimitsMs,
 } from "@meetploy/shared";
 
@@ -117,6 +118,9 @@ interface ResolvedResult {
 	// CPU time per background invocation (cron run, queue message, timer fire,
 	// workflow execution), from the organization's plan.
 	jobCpuLimitsMs?: WorkerJobCpuLimitsMs;
+	// The organization is over its monthly allowance and limits are enforced:
+	// the handler answers 402 instead of running the deployment.
+	usageLimited?: boolean;
 }
 
 interface ResolvedTarget {
@@ -283,7 +287,7 @@ async function getProjectWithBindings(projectId: string) {
 		where: { id: { eq: projectId } },
 		columns: { id: true },
 		with: {
-			organization: { columns: { plan: true } },
+			organization: { columns: { plan: true, usageLimitedAt: true } },
 			environmentVariables: { columns: { key: true, value: true } },
 			databaseBindings: {
 				columns: { bindingName: true, databaseId: true },
@@ -555,6 +559,11 @@ async function resolveProjectBindings(
 			projectWithBindings?.organization?.plan,
 			process.env,
 		),
+		usageLimited:
+			usageLimitsEnforced(process.env) &&
+			projectWithBindings?.organization?.usageLimitedAt
+				? true
+				: undefined,
 	};
 }
 
