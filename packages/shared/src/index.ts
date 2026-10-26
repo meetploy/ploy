@@ -1,6 +1,7 @@
 export * from "./ai-runtime.js";
 export * from "./ai-sdk-provider.js";
 export * from "./ai-token.js";
+export * from "./asset-index.js";
 export * from "./cache-runtime.js";
 export * from "./cron.js";
 export * from "./dashboard-paths.js";

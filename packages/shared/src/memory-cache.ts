@@ -1,6 +1,7 @@
 interface ExpiringEntry<T> {
 	value: T;
 	expiresAt: number;
+	weight: number;
 }
 
 interface MemorySWRValue<T> {
@@ -12,8 +13,16 @@ interface MemorySWRValue<T> {
 
 export class ExpiringMemoryCache<T> {
 	private readonly entries = new Map<string, ExpiringEntry<T>>();
+	private totalWeight = 0;
 
-	public constructor(private readonly maxEntries = 10_000) {}
+	/**
+	 * Evicts least recently used entries once either `maxEntries` or the summed
+	 * entry weights exceed their limit.
+	 */
+	public constructor(
+		private readonly maxEntries = 10_000,
+		private readonly maxWeight = Number.POSITIVE_INFINITY,
+	) {}
 
 	public get(key: string): T | null {
 		const now = Date.now();
@@ -24,7 +33,7 @@ export class ExpiringMemoryCache<T> {
 		}
 
 		if (entry.expiresAt <= now) {
-			this.entries.delete(key);
+			this.delete(key);
 			return null;
 		}
 
@@ -33,20 +42,27 @@ export class ExpiringMemoryCache<T> {
 		return entry.value;
 	}
 
-	public set(key: string, value: T, ttlMs: number): void {
+	public set(key: string, value: T, ttlMs: number, weight = 1): void {
 		const now = Date.now();
 
 		this.pruneExpired(now);
-		this.entries.delete(key);
+		this.delete(key);
 		this.entries.set(key, {
 			value,
 			expiresAt: now + ttlMs,
+			weight,
 		});
+		this.totalWeight += weight;
 		this.evictOverflow();
 	}
 
 	public delete(key: string): void {
+		const entry = this.entries.get(key);
+		if (!entry) {
+			return;
+		}
 		this.entries.delete(key);
+		this.totalWeight -= entry.weight;
 	}
 
 	private pruneExpired(now: number): void {
@@ -54,17 +70,20 @@ export class ExpiringMemoryCache<T> {
 			if (entry.expiresAt > now) {
 				continue;
 			}
-			this.entries.delete(key);
+			this.delete(key);
 		}
 	}
 
 	private evictOverflow(): void {
-		while (this.entries.size > this.maxEntries) {
+		while (
+			this.entries.size > this.maxEntries ||
+			this.totalWeight > this.maxWeight
+		) {
 			const oldestKey = this.entries.keys().next().value;
-			if (!oldestKey) {
+			if (oldestKey === undefined) {
 				return;
 			}
-			this.entries.delete(oldestKey);
+			this.delete(oldestKey);
 		}
 	}
 }

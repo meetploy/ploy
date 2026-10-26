@@ -6,12 +6,14 @@ import { join } from "path";
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 
 import {
+	ASSET_INDEX_OBJECT_NAME,
 	decodeModulePack,
+	MAX_ASSET_INDEX_PATHS,
 	MAX_DYNAMIC_WORKER_CODE_BYTES,
 	MODULE_PACK_OBJECT_NAME,
 } from "@meetploy/shared";
 
-import { uploadToS3 } from "./upload.js";
+import { buildAssetIndex, uploadToS3 } from "./upload.js";
 
 const s3Mocks = vi.hoisted(() => ({
 	send: vi.fn(),
@@ -49,6 +51,24 @@ describe("upload service", () => {
 	afterEach(async () => {
 		// Clean up test directory
 		await rm(testDir, { recursive: true, force: true });
+	});
+
+	describe("buildAssetIndex", () => {
+		test("skips the index above the path limit", () => {
+			const files = Array.from(
+				{ length: MAX_ASSET_INDEX_PATHS + 1 },
+				(_, index) => ({
+					s3Key: `sites/p/d/assets/${String(index)}.html`,
+					fullPath: "",
+					contentType: "text/html",
+				}),
+			);
+
+			expect(buildAssetIndex("sites/p/d/assets", files)).toBeNull();
+			expect(
+				buildAssetIndex("sites/p/d/assets", files.slice(0, 2))?.paths,
+			).toEqual(["/0.html", "/1.html"]);
+		});
 	});
 
 	describe("uploadToS3", () => {
@@ -120,6 +140,94 @@ describe("upload service", () => {
 				).toEqual({
 					version: 1,
 					modulePack: MODULE_PACK_OBJECT_NAME,
+				});
+			} finally {
+				if (originalS3Env.bucket === undefined) {
+					delete process.env.S3_BUCKET;
+				} else {
+					process.env.S3_BUCKET = originalS3Env.bucket;
+				}
+				if (originalS3Env.accessKeyId === undefined) {
+					delete process.env.S3_ACCESS_KEY_ID;
+				} else {
+					process.env.S3_ACCESS_KEY_ID = originalS3Env.accessKeyId;
+				}
+				if (originalS3Env.secretAccessKey === undefined) {
+					delete process.env.S3_SECRET_ACCESS_KEY;
+				} else {
+					process.env.S3_SECRET_ACCESS_KEY = originalS3Env.secretAccessKey;
+				}
+			}
+		});
+
+		test("uploads an asset index for dynamic builds that serve assets", async () => {
+			const originalS3Env = {
+				bucket: process.env.S3_BUCKET,
+				accessKeyId: process.env.S3_ACCESS_KEY_ID,
+				secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+			};
+			process.env.S3_BUCKET = "ploy";
+			process.env.S3_ACCESS_KEY_ID = "access-key";
+			process.env.S3_SECRET_ACCESS_KEY = "secret-key";
+
+			try {
+				const outputDir = join(testDir, "dist");
+				const assetsDir = join(testDir, "public");
+				await mkdir(join(outputDir, "assets"), { recursive: true });
+				await mkdir(join(assetsDir, "docs"), { recursive: true });
+				await writeFile(join(outputDir, "index.js"), "export default {};");
+				await writeFile(
+					join(outputDir, "ploy-manifest.json"),
+					JSON.stringify({
+						version: 1,
+						mainModule: "index.js",
+						assets: { binding: "ASSETS" },
+					}),
+				);
+				await writeFile(
+					join(outputDir, ASSET_INDEX_OBJECT_NAME),
+					JSON.stringify({ version: 1, paths: ["/forged.html"] }),
+				);
+				await writeFile(join(outputDir, "assets", "chunk.css"), "a{}");
+				await writeFile(join(assetsDir, "index.html"), "<p>home</p>");
+				await writeFile(join(assetsDir, "docs", "index.html"), "<p>docs</p>");
+
+				const result = await uploadToS3(
+					outputDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+					{ assetsDir },
+				);
+
+				expect(result.success).toBe(true);
+				// index.js, chunk.css, manifest, module pack, asset index, 2 assets
+				expect(result.uploadedFiles).toBe(7);
+
+				const commands = s3Mocks.send.mock.calls.map(
+					([command]) =>
+						command as { input: { Key: string; Body: Uint8Array } },
+				);
+				const prefix = `sites/${testRepositoryId}/${testDeploymentId}`;
+				const indexCommands = commands.filter(
+					(command) =>
+						command.input.Key === `${prefix}/${ASSET_INDEX_OBJECT_NAME}`,
+				);
+				expect(indexCommands).toHaveLength(1);
+				expect(
+					JSON.parse(gunzipSync(indexCommands[0].input.Body).toString("utf-8")),
+				).toEqual({
+					version: 1,
+					paths: ["/chunk.css", "/docs/index.html", "/index.html"],
+				});
+
+				const manifestCommand = commands.find(
+					(command) => command.input.Key === `${prefix}/ploy-manifest.json`,
+				);
+				expect(
+					JSON.parse(gunzipSync(manifestCommand!.input.Body).toString("utf-8")),
+				).toMatchObject({
+					assets: { binding: "ASSETS", index: ASSET_INDEX_OBJECT_NAME },
 				});
 			} finally {
 				if (originalS3Env.bucket === undefined) {

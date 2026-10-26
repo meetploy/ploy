@@ -1,4 +1,5 @@
 import { resolveDeployment } from "@/api.js";
+import { getAssetIndex, hasIndexedAsset } from "@/asset-index.js";
 import { PLOY_CONTEXT_RUNTIME_CODE } from "@/context-runtime.js";
 import { formatError } from "@/error.js";
 import { handleImageProxy } from "@/image-proxy.js";
@@ -1764,7 +1765,7 @@ interface AssetResponse {
 }
 
 async function fetchAssetFromS3(
-	s3Client: S3mini,
+	s3Client: Pick<S3mini, "getObjectResponse">,
 	assetPath: string,
 ): Promise<AssetResponse | null> {
 	try {
@@ -1896,14 +1897,23 @@ function getNearestNotFoundCandidates(pathname: string): string[] {
 	return [...new Set(candidates)];
 }
 
-async function tryServeDynamicAsset(
-	s3Client: S3mini,
+export async function tryServeDynamicAsset(
+	s3Client: Pick<S3mini, "getObject" | "getObjectResponse">,
 	fsDir: string,
 	pathname: string,
 	request: Request,
 	manifest: BuildManifest,
 ): Promise<Response | null> {
 	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+	const assetIndex = await getAssetIndex(s3Client, fsDir, manifest);
+	const fetchAsset = async (
+		filePath: string,
+	): Promise<AssetResponse | null> => {
+		if (assetIndex && !hasIndexedAsset(assetIndex, filePath)) {
+			return null;
+		}
+		return await fetchAssetFromS3(s3Client, `${fsDir}assets${filePath}`);
+	};
 
 	const assetCandidates = hasExtension
 		? [pathname]
@@ -1915,7 +1925,7 @@ async function tryServeDynamicAsset(
 			];
 
 	for (const filePath of assetCandidates) {
-		const asset = await fetchAssetFromS3(s3Client, `${fsDir}assets${filePath}`);
+		const asset = await fetchAsset(filePath);
 		if (asset) {
 			return buildAssetResponse(asset, filePath);
 		}
@@ -1925,10 +1935,7 @@ async function tryServeDynamicAsset(
 		manifest.assets?.notFoundHandling === "single-page-application" &&
 		shouldTreatAsNavigationRequest(request, pathname)
 	) {
-		const fallbackAsset = await fetchAssetFromS3(
-			s3Client,
-			`${fsDir}assets/index.html`,
-		);
+		const fallbackAsset = await fetchAsset("/index.html");
 		if (fallbackAsset) {
 			return buildAssetResponse(fallbackAsset, "/index.html");
 		}
@@ -1936,10 +1943,7 @@ async function tryServeDynamicAsset(
 
 	if (manifest.assets?.notFoundHandling === "404-page") {
 		for (const filePath of getNearestNotFoundCandidates(pathname)) {
-			const notFoundAsset = await fetchAssetFromS3(
-				s3Client,
-				`${fsDir}assets${filePath}`,
-			);
+			const notFoundAsset = await fetchAsset(filePath);
 			if (notFoundAsset) {
 				return buildAssetResponse(notFoundAsset, filePath, 404);
 			}

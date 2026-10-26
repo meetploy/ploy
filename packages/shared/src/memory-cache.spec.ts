@@ -20,6 +20,31 @@ describe("memory cache utilities", () => {
 		expect(cache.get("foo")).toBeNull();
 	});
 
+	it("evicts least recently used entries over the weight budget", () => {
+		const cache = new ExpiringMemoryCache<string>(10, 10);
+		cache.set("a", "a", 60_000, 4);
+		cache.set("b", "b", 60_000, 4);
+		expect(cache.get("a")).toBe("a");
+
+		cache.set("c", "c", 60_000, 4);
+
+		expect(cache.get("a")).toBe("a");
+		expect(cache.get("b")).toBeNull();
+		expect(cache.get("c")).toBe("c");
+	});
+
+	it("releases weight when an entry is replaced or deleted", () => {
+		const cache = new ExpiringMemoryCache<string>(10, 10);
+		cache.set("a", "first", 60_000, 8);
+		cache.set("a", "second", 60_000, 8);
+		cache.delete("a");
+		cache.set("b", "b", 60_000, 6);
+		cache.set("c", "c", 60_000, 4);
+
+		expect(cache.get("b")).toBe("b");
+		expect(cache.get("c")).toBe("c");
+	});
+
 	it("returns stale values from MemorySWRCache while refreshing", async () => {
 		vi.useFakeTimers();
 
