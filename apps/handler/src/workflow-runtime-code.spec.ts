@@ -47,7 +47,7 @@ function loadRuntime(): ExecuteWorkflow {
 }
 
 /** In-memory stand-in for the broker's workflow step routes. */
-function createBroker() {
+function createBroker(options: { failComplete?: boolean } = {}) {
 	const steps = new Map<string, { completed: boolean; output?: unknown }>();
 	const calls: string[] = [];
 	const service = {
@@ -66,6 +66,13 @@ function createBroker() {
 					: { alreadyCompleted: false };
 				steps.set(body.stepName!, existing ?? { completed: false });
 			} else if (path === "step/complete") {
+				if (options.failComplete) {
+					return Promise.resolve({
+						ok: false,
+						json: () => Promise.resolve({}),
+						text: () => Promise.resolve("output too large"),
+					});
+				}
 				steps.set(body.stepName!, { completed: true, output: body.output });
 			}
 			return Promise.resolve({
@@ -213,6 +220,31 @@ describe("workflow runtime suspension", () => {
 
 		expect(ran).toEqual(["a", "b", "c"]);
 		expect(results.at(-1)).toBe("done");
+	});
+
+	it("fails the workflow when the broker cannot save a step result", async () => {
+		const executeWorkflow = loadRuntime();
+		const broker = createBroker({ failComplete: true });
+		let runs = 0;
+		await expect(
+			executeWorkflow(
+				"exec",
+				async ({ step }) =>
+					await step.run("a", () => {
+						runs++;
+						return Promise.resolve(1);
+					}),
+				undefined,
+				{},
+				broker.service,
+				"workflow/",
+				3,
+				undefined,
+				{ suspendable: true, completedSteps: {} },
+			),
+		).rejects.toThrow("Failed to save step result: output too large");
+		expect(runs).toBe(1);
+		expect(broker.calls).toContain("fail");
 	});
 
 	it("runs every step in one invocation for a dispatcher without suspension", async () => {

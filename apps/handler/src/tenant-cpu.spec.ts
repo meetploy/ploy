@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+	invocationTenant,
 	parseTenantCpuShareLimit,
 	TenantCpuTracker,
 	ThrottledTenants,
 } from "./tenant-cpu.js";
+
+import type { TraceEvent } from "@meetploy/shared";
 
 describe("parseTenantCpuShareLimit", () => {
 	it.each([
@@ -35,6 +38,14 @@ describe("TenantCpuTracker", () => {
 		now = 2_000;
 		tracker.record("light", 2_500);
 		expect(tracker.throttled(0.5)).toEqual(["heavy"]);
+	});
+
+	it("spreads a long invocation over the window instead of one bucket", () => {
+		let now = 0;
+		const tracker = new TenantCpuTracker(() => now);
+		tracker.record("heavy", 30_000);
+		now = 5_000;
+		expect(tracker.throttled(0.1)).toEqual([]);
 	});
 
 	it("forgets usage that has left the window", () => {
@@ -75,5 +86,35 @@ describe("ThrottledTenants", () => {
 		now = 2_000;
 		await tenants.refresh({ fetch: () => Promise.reject(new Error("down")) });
 		expect(tenants.has("heavy")).toBe(true);
+	});
+});
+
+describe("invocationTenant", () => {
+	const event = (fields: Partial<TraceEvent>): TraceEvent =>
+		({
+			event: {
+				request: {
+					url: "https://app.example.test/",
+					method: "GET",
+					headers: { "x-ploy-tenant": "victim" },
+				},
+			},
+			...fields,
+		}) as TraceEvent;
+
+	it("takes the project from the user worker's name", () => {
+		expect(invocationTenant(event({ scriptName: "d-proj1-dep1-s42" }))).toBe(
+			"proj1",
+		);
+	});
+
+	it("trusts the dispatcher's header on the default entrypoint", () => {
+		expect(invocationTenant(event({}))).toBe("victim");
+	});
+
+	it("ignores the header on a named entrypoint", () => {
+		expect(
+			invocationTenant(event({ entrypoint: "PloyScopedService" })),
+		).toBeUndefined();
 	});
 });

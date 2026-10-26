@@ -144,6 +144,16 @@ function createStepContext(executionId, service, endpoint, defaultRetries, resum
 		output && typeof output.resumeAt === "number" && output.resumeAt > Date.now()
 			? output.resumeAt
 			: null;
+	const completeStep = async (body) => {
+		const response = await fetchBoundService("broker", service, endpoint + "step/complete", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body,
+		}, WORKFLOW_STEP_API_TIMEOUT_MS);
+		if (!response.ok) {
+			throw new Error("Failed to save step result: " + await response.text());
+		}
+	};
 	let stepIndex = 0;
 	const logWorkflowStep = (level, message, workflowLogContext, payload) => {
 		const args = payload === undefined ? [message] : [message, payload];
@@ -190,17 +200,22 @@ function createStepContext(executionId, service, endpoint, defaultRetries, resum
 			const startTime = Date.now();
 			let lastError = null;
 			for (let attempt = 0; attempt <= maxRetries; attempt++) {
+				let result;
+				let succeeded = false;
 				try {
-					const result = await runWithWorkflowLogContext(
+					result = await runWithWorkflowLogContext(
 						buildWorkflowLogContext(attempt + 1),
 						() => fn(),
 					);
+					succeeded = true;
+				} catch (error) {
+					lastError = error instanceof Error ? error : new Error(String(error));
+				}
+				if (succeeded) {
 					const durationMs = Date.now() - startTime;
-					await fetchBoundService("broker", service, endpoint + "step/complete", {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ executionId, stepName, input: options?.input, output: result, durationMs, attempt: attempt + 1, maxRetries }),
-					}, WORKFLOW_STEP_API_TIMEOUT_MS);
+					// A result the broker did not save would make every replay run the
+					// step again, so failing to save it fails the workflow.
+					await completeStep(JSON.stringify({ executionId, stepName, input: options?.input, output: result, durationMs, attempt: attempt + 1, maxRetries }));
 					state.ranStep = true;
 					logWorkflowStep("info", "Workflow step finished", buildWorkflowLogContext(attempt + 1), {
 						stepName,
@@ -210,28 +225,26 @@ function createStepContext(executionId, service, endpoint, defaultRetries, resum
 						maxRetries,
 					});
 					return result;
-				} catch (error) {
-					lastError = error instanceof Error ? error : new Error(String(error));
-					if (attempt < maxRetries) {
-						const durationMs = Date.now() - startTime;
-						const retryResponse = await fetchBoundService("broker", service, endpoint + "step/retry", {
-							method: "POST",
-							headers: { "Content-Type": "application/json" },
-							body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError), durationMs, attempt: attempt + 1, maxRetries }),
-						}, WORKFLOW_STEP_API_TIMEOUT_MS);
-						if (!retryResponse.ok) {
-							throw new Error("Failed to record step retry: " + await retryResponse.text());
-						}
-						logWorkflowStep("warn", "Workflow step retry scheduled", buildWorkflowLogContext(attempt + 1), {
-							stepName,
-							stepIndex: currentStepIndex,
-							error: formatErrorForStorage(lastError),
-							durationMs,
-							attempt: attempt + 1,
-							maxRetries,
-						});
-						await new Promise(resolve => setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 30000)));
+				}
+				if (attempt < maxRetries) {
+					const durationMs = Date.now() - startTime;
+					const retryResponse = await fetchBoundService("broker", service, endpoint + "step/retry", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError), durationMs, attempt: attempt + 1, maxRetries }),
+					}, WORKFLOW_STEP_API_TIMEOUT_MS);
+					if (!retryResponse.ok) {
+						throw new Error("Failed to record step retry: " + await retryResponse.text());
 					}
+					logWorkflowStep("warn", "Workflow step retry scheduled", buildWorkflowLogContext(attempt + 1), {
+						stepName,
+						stepIndex: currentStepIndex,
+						error: formatErrorForStorage(lastError),
+						durationMs,
+						attempt: attempt + 1,
+						maxRetries,
+					});
+					await new Promise(resolve => setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 30000)));
 				}
 			}
 			const durationMs = Date.now() - startTime;
@@ -278,11 +291,7 @@ function createStepContext(executionId, service, endpoint, defaultRetries, resum
 					return;
 				}
 				const resumeAt = Date.now() + durationMs;
-				await fetchBoundService("broker", service, endpoint + "step/complete", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs, resumeAt }, durationMs: 0, attempt: 1, maxRetries: 0 }),
-				}, WORKFLOW_STEP_API_TIMEOUT_MS);
+				await completeStep(JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs, resumeAt }, durationMs: 0, attempt: 1, maxRetries: 0 }));
 				suspend(resumeAt);
 			}
 			const workflowLogContext = {

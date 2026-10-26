@@ -35,7 +35,10 @@ type Serialize<T> = T extends Date
 		? { [K in keyof T]: Serialize<T[K]> }
 		: SerializeEnum<T>;
 
-export type Organization = Serialize<DbOrganization> & {
+// Monthly usage accounting stays internal to billing; the API never returns it.
+export type Organization = Serialize<
+	Omit<DbOrganization, "usageCpuMs" | "usagePeriodStart" | "usageLimitedAt">
+> & {
 	userRole: `${OrganizationRole}`;
 };
 export type Project = Serialize<DbProject>;

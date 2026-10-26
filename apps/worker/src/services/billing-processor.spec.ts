@@ -314,6 +314,26 @@ describe("monthly CPU usage", () => {
 		expect(row?.usageLimitedAt).toBeNull();
 	});
 
+	test("charges a workflow step for its CPU time only", async () => {
+		await db.insert(tables.requestLog).values({
+			id: "usage-workflow",
+			deploymentId: DEPLOYMENT_A,
+			method: "POST",
+			path: "/_ploy/workflow/execute",
+			url: "https://example.test/_ploy/workflow/execute",
+			headers: {},
+			statusCode: 200,
+			cpuTime: 100,
+			trigger: "workflow",
+		});
+		const before = await credits(ORG_A);
+
+		await processLogBillingBatch(1000);
+
+		expect(before.minus(await credits(ORG_A)).toString()).toBe("0.001");
+		expect((await usage(ORG_A))?.usageCpuMs).toBe(100);
+	});
+
 	test("marks an organization over its allowance", async () => {
 		await insertRequestLog("usage-3", DEPLOYMENT_A, 100);
 		await processLogBillingBatch(1000);

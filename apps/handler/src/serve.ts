@@ -2617,7 +2617,9 @@ const handler = {
 				});
 			}
 
-			if (deployment.usageLimited) {
+			// Jobs of an organization over its allowance are held by the broker
+			// before dispatch; one already dispatched finishes rather than failing.
+			if (deployment.usageLimited && invocationKind(event) === "request") {
 				return usageLimitedResponse();
 			}
 

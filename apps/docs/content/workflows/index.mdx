@@ -212,7 +212,7 @@ Pause execution for a duration (in milliseconds):
 await step.sleep(5000); // Wait 5 seconds
 ```
 
-A sleeping workflow uses no CPU and holds no connection: Ploy records when the sleep ends and resumes the workflow then, so sleeps can last minutes or days.
+A sleeping workflow uses no CPU and holds no connection: Ploy records when the sleep ends and resumes the workflow then, so sleeps can last minutes or days. Time spent sleeping doesn't count toward the workflow's `timeout`.
 
 <Callout type="info">
 	Steps that throw are automatically retried up to 3 times by default

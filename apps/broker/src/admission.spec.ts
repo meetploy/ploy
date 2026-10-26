@@ -124,6 +124,21 @@ describe("queue admission", () => {
 		expect(await countByStatus(PROJECT_B, MessageStatus.PROCESSING)).toBe(1);
 	});
 
+	test("counts a long delivery past its visibility timeout as in flight", async () => {
+		await enqueue(PROJECT_A, FREE_QUEUE_CAP + 1);
+		await claimPendingQueueMessages();
+		await db
+			.update(tables.queueMessage)
+			.set({ visibleAt: new Date(Date.now() - 1_000) })
+			.where(eq(tables.queueMessage.status, MessageStatus.PROCESSING));
+
+		await claimPendingQueueMessages();
+
+		expect(await countByStatus(PROJECT_A, MessageStatus.PROCESSING)).toBe(
+			FREE_QUEUE_CAP,
+		);
+	});
+
 	test("gives paid plans a larger cap", async () => {
 		await db
 			.update(tables.organization)
@@ -201,6 +216,11 @@ describe("workflow admission", () => {
 
 	test("returns a suspended execution to the pending pool", async () => {
 		await seed("admission-suspend", PROJECT_A, WorkflowExecutionStatus.RUNNING);
+		const startedAt = new Date(Date.now() - 60_000);
+		await db
+			.update(tables.workflowExecution)
+			.set({ startedAt, dispatchedAt: new Date() })
+			.where(eq(tables.workflowExecution.id, "admission-suspend"));
 		const resumeAt = Date.now() + 30_000;
 
 		await suspendExecution("admission-suspend", resumeAt);
@@ -210,6 +230,28 @@ describe("workflow admission", () => {
 		});
 		expect(row?.status).toBe(WorkflowExecutionStatus.PENDING);
 		expect(row?.resumeAt?.getTime()).toBe(resumeAt);
+		expect(row?.dispatchedAt).toBeNull();
+		// The sleep moves the start forward so it does not count toward the
+		// workflow's timeout.
+		const shiftedMs = row!.startedAt!.getTime() - startedAt.getTime();
+		expect(shiftedMs).toBeGreaterThan(29_000);
+		expect(shiftedMs).toBeLessThanOrEqual(30_000);
+	});
+
+	test("keeps the start time of an execution suspended between steps", async () => {
+		await seed("admission-between", PROJECT_A, WorkflowExecutionStatus.RUNNING);
+		const startedAt = new Date(Date.now() - 60_000);
+		await db
+			.update(tables.workflowExecution)
+			.set({ startedAt })
+			.where(eq(tables.workflowExecution.id, "admission-between"));
+
+		await suspendExecution("admission-between", null);
+
+		const row = await db.query.workflowExecution.findFirst({
+			where: { id: { eq: "admission-between" } },
+		});
+		expect(row?.startedAt?.getTime()).toBe(startedAt.getTime());
 	});
 
 	test("does not resurrect a cancelled execution", async () => {

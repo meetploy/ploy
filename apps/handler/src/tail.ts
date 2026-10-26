@@ -18,8 +18,8 @@ import {
 	type ServiceCallMarker,
 } from "./scoped-service.js";
 import {
+	invocationTenant,
 	parseTenantCpuShareLimit,
-	TENANT_HEADER,
 	TenantCpuTracker,
 	THROTTLED_TENANTS_PATH,
 } from "./tenant-cpu.js";
@@ -194,7 +194,7 @@ function recordUserWorkerUsage(event: TraceEvent): void {
 	if (!attemptId) {
 		return;
 	}
-	const tenant = getHeader(event.event?.request?.headers ?? {}, TENANT_HEADER);
+	const tenant = invocationTenant(event);
 	if (tenant) {
 		tenantCpu.record(tenant, event.cpuTime ?? 0);
 	}
@@ -366,13 +366,13 @@ export default {
 				// Skip internal requests unless they are workflow execution requests
 				continue;
 			}
-			// Judge the resolved URL, not the raw one: cron, queue and timer
-			// invocations are dialed on the handler pod's IP, so their raw URL
-			// looks internal while X-Ploy-Host names the deployment they ran for.
+			// Judge the resolved URL, not the raw one: cron, queue, timer and
+			// workflow invocations are dialed on the handler pod's IP, so their raw
+			// URL looks internal while X-Ploy-Host names the deployment they ran
+			// for. Each workflow invocation runs one step and is logged like any
+			// other job, so its CPU time is metered.
 			const shouldIngestRequestLog =
-				!workflowExecutionId &&
-				!isUserWorkerEvent &&
-				shouldLogRequest(requestUrl);
+				!isUserWorkerEvent && shouldLogRequest(requestUrl);
 			const traceId = extractTraceId(requestHeaders) ?? id();
 			const workflow: WorkflowLogContext | null = workflowExecutionId
 				? {

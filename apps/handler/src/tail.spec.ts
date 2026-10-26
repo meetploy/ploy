@@ -39,6 +39,7 @@ describe("handler tail workflow log ingestion", () => {
 					method: "POST",
 					headers: {
 						"X-Ploy-Host": "example.ploy.dev",
+						"X-Ploy-Trusted-Internal": "true",
 						"X-Ploy-Workflow-Execute": "exec_123",
 						"X-Ploy-Workflow-Id": "workflow_123",
 						"X-Ploy-Workflow-Name": "sync-orders",
@@ -54,11 +55,22 @@ describe("handler tail workflow log ingestion", () => {
 			},
 		});
 
-		expect(fetchMock).toHaveBeenCalledTimes(1);
+		// The logs, and the invocation's request log so its CPU time is metered.
+		expect(fetchMock).toHaveBeenCalledTimes(2);
 		expect(fetchMock).toHaveBeenCalledWith(
 			"http://internal/logs/ingest",
 			expect.any(Object),
 		);
+		const requestLog = JSON.parse(
+			String((fetchMock.mock.calls[1]?.[1] as RequestInit | undefined)?.body),
+		) as { url: string; trigger?: string };
+		expect(fetchMock.mock.calls[1]?.[0]).toBe(
+			"http://internal/requests/ingest",
+		);
+		expect(requestLog.url).toBe(
+			"https://example.ploy.dev/_ploy/workflow/execute",
+		);
+		expect(requestLog.trigger).toBe("workflow");
 
 		const body = JSON.parse(
 			String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body),

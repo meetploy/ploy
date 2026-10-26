@@ -31,10 +31,11 @@ interface ClaimedQueueMessage {
 	visibilityTimeoutSeconds: number;
 }
 
-// How many visible messages one claim considers when spreading the batch over
-// projects. Messages of projects already at their concurrency cap are skipped
-// before this limit applies, so one project's backlog cannot fill it.
-const QUEUE_CLAIM_SCAN_SIZE = QUEUE_POLL_BATCH_SIZE * 10;
+// A message being delivered keeps its project's slot while its visibility
+// timeout runs, and for at least this long after it was claimed, since a
+// handler invocation can outlast a short visibility timeout. A message whose
+// broker died mid-delivery stops holding a slot after this.
+const QUEUE_IN_FLIGHT_GRACE_SECONDS = 15 * 60;
 
 /**
  * Claims the next batch of visible messages. Messages of a deleted project or
@@ -45,54 +46,108 @@ const QUEUE_CLAIM_SCAN_SIZE = QUEUE_POLL_BATCH_SIZE * 10;
  * each project may have only its plan's number of messages in flight, and the
  * batch takes the oldest messages of each project up to its free slots rather
  * than the oldest messages overall. Messages over the cap stay pending.
+ *
+ * The claim walks the distinct (queue, project) pairs that have pending
+ * messages with a skip scan over queue_message_claim_idx and reads at most the
+ * organization's cap of each pair's oldest visible messages, so a large
+ * backlog costs one short index range per pair instead of a scan of every
+ * pending message. Messages without a source project are read per queue.
  */
 export async function claimPendingQueueMessages(): Promise<
 	ClaimedQueueMessage[]
 > {
-	const scopeKey = (alias: SQL) =>
-		sql`coalesce(${alias}.source_project_id, ${alias}.queue_id)`;
-	const active = activeScopeSql(
-		sql`candidate_queue.organization_id`,
-		sql`qm.source_project_id`,
-	);
-	const activeForHold = activeScopeSql(
-		sql`candidate_queue.organization_id`,
-		sql`qm.source_project_id`,
-	);
+	// The oldest visible pending messages matching `scope`, at most the
+	// queue's cap. Built per call: Drizzle mutates embedded fragments.
+	const messagesSql = (scope: SQL) => sql`
+		SELECT
+			qm.id,
+			qm.visible_at,
+			coalesce(qm.source_project_id, qm.queue_id) AS scope_key,
+			${activeScopeSql(sql`candidate_queue.organization_id`, sql`qm.source_project_id`)} AS active
+		FROM ${tables.queueMessage} qm
+		WHERE qm.status = ${MessageStatus.PENDING}
+			AND ${scope}
+			AND qm.visible_at <= NOW()
+		ORDER BY qm.visible_at
+		LIMIT candidate_queue.cap
+	`;
 
 	return await db.transaction(async (tx) => {
 		const result = await tx.execute(sql`
-			WITH in_flight AS MATERIALIZED (
-				SELECT ${scopeKey(sql`p`)} AS scope_key, count(*)::int AS n
+			WITH RECURSIVE pending_pair AS (
+				(
+					SELECT p.queue_id, p.source_project_id
+					FROM ${tables.queueMessage} p
+					WHERE p.status = ${MessageStatus.PENDING}
+						AND p.source_project_id IS NOT NULL
+					ORDER BY p.queue_id, p.source_project_id
+					LIMIT 1
+				)
+				UNION ALL
+				SELECT next_pair.queue_id, next_pair.source_project_id
+				FROM pending_pair
+				CROSS JOIN LATERAL (
+					SELECT p.queue_id, p.source_project_id
+					FROM ${tables.queueMessage} p
+					WHERE p.status = ${MessageStatus.PENDING}
+						AND p.source_project_id IS NOT NULL
+						AND (p.queue_id, p.source_project_id)
+							> (pending_pair.queue_id, pending_pair.source_project_id)
+					ORDER BY p.queue_id, p.source_project_id
+					LIMIT 1
+				) next_pair
+			), in_flight AS MATERIALIZED (
+				SELECT coalesce(p.source_project_id, p.queue_id) AS scope_key, count(*)::int AS n
 				FROM ${tables.queueMessage} p
 				WHERE p.status = ${MessageStatus.PROCESSING}
-					AND p.visible_at > NOW()
+					AND (
+						p.visible_at > NOW()
+						OR p.updated_at > NOW() - MAKE_INTERVAL(secs => ${QUEUE_IN_FLIGHT_GRACE_SECONDS})
+					)
 				GROUP BY 1
+			), candidate_queue AS MATERIALIZED (
+				SELECT
+					q.id,
+					q.organization_id,
+					candidate_org.usage_limited_at,
+					${jobConcurrencySql("queue", sql`candidate_org.plan`)} AS cap
+				FROM ${tables.queue} q
+				LEFT JOIN ${tables.organization} candidate_org
+					ON candidate_org.id = q.organization_id
 			), candidates AS MATERIALIZED (
 				SELECT
 					qm.id,
 					qm.visible_at,
-					${scopeKey(sql`qm`)} AS scope_key,
-					${jobConcurrencySql("queue", sql`candidate_org.plan`)} - coalesce(in_flight.n, 0) AS slots,
-					${active} AS active
-				FROM ${tables.queueMessage} qm
-				LEFT JOIN ${tables.queue} candidate_queue
-					ON candidate_queue.id = qm.queue_id
-				LEFT JOIN ${tables.organization} candidate_org
-					ON candidate_org.id = candidate_queue.organization_id
-				LEFT JOIN in_flight ON in_flight.scope_key = ${scopeKey(sql`qm`)}
-				WHERE qm.status = ${MessageStatus.PENDING}
-					AND qm.visible_at <= NOW()
-					AND coalesce(in_flight.n, 0) < ${jobConcurrencySql("queue", sql`candidate_org.plan`)}
-					AND NOT (${usageHeldSql(sql`candidate_org.usage_limited_at`)} AND ${activeForHold})
-				ORDER BY qm.visible_at
-				LIMIT ${QUEUE_CLAIM_SCAN_SIZE}
+					qm.scope_key,
+					qm.active,
+					candidate_queue.cap - coalesce(in_flight.n, 0) AS slots
+				FROM (
+					SELECT pending_pair.queue_id, project_message.*
+					FROM pending_pair
+					JOIN candidate_queue ON candidate_queue.id = pending_pair.queue_id
+					CROSS JOIN LATERAL (
+						${messagesSql(sql`qm.source_project_id = pending_pair.source_project_id AND qm.queue_id = pending_pair.queue_id`)}
+					) project_message
+					UNION ALL
+					SELECT candidate_queue.id, sourceless_message.*
+					FROM candidate_queue
+					CROSS JOIN LATERAL (
+						${messagesSql(sql`qm.source_project_id IS NULL AND qm.queue_id = candidate_queue.id`)}
+					) sourceless_message
+				) qm
+				JOIN candidate_queue ON candidate_queue.id = qm.queue_id
+				LEFT JOIN in_flight ON in_flight.scope_key = qm.scope_key
+				WHERE NOT qm.active
+					OR (
+						coalesce(in_flight.n, 0) < candidate_queue.cap
+						AND NOT ${usageHeldSql(sql`candidate_queue.usage_limited_at`)}
+					)
 			), admitted AS (
 				SELECT id, active FROM (
 					SELECT
 						candidates.*,
 						row_number() OVER (
-							PARTITION BY scope_key ORDER BY visible_at
+							PARTITION BY scope_key, active ORDER BY visible_at
 						) AS rn
 					FROM candidates
 				) ranked

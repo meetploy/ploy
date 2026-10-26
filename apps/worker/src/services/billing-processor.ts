@@ -4,6 +4,7 @@ import {
 	calculateDBCost,
 	calculateLiveLogCost,
 	calculateRequestLogCost,
+	calculateWorkflowInvocationCost,
 } from "@/config/pricing.js";
 
 import { db, inArray, sql, tables, type SQL } from "@meetploy/db";
@@ -146,7 +147,7 @@ export async function processLogBillingBatch(
 			where: {
 				billedAt: { isNull: true },
 			},
-			columns: { id: true, cpuTime: true, deploymentId: true },
+			columns: { id: true, cpuTime: true, deploymentId: true, trigger: true },
 			orderBy: { createdAt: "asc" },
 			limit: batchSize,
 		});
@@ -193,7 +194,12 @@ export async function processLogBillingBatch(
 			// billed. Leaving them would make them permanently unbillable *and* have
 			// them rescanned by every subsequent run.
 			if (organizationId) {
-				addCost(organizationId, calculateRequestLogCost(log.cpuTime ?? 0));
+				addCost(
+					organizationId,
+					log.trigger === "workflow"
+						? calculateWorkflowInvocationCost(log.cpuTime ?? 0)
+						: calculateRequestLogCost(log.cpuTime ?? 0),
+				);
 				cpuByOrganization.set(
 					organizationId,
 					(cpuByOrganization.get(organizationId) ?? 0) + (log.cpuTime ?? 0),

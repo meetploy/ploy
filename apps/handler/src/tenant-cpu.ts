@@ -12,6 +12,10 @@
  * tracker lives here rather than in tail.ts.
  */
 
+import { userWorkerProjectId } from "./worker-id.js";
+
+import type { TraceEvent } from "@meetploy/shared";
+
 // Set by the dispatcher on every user worker request so the tail can attribute
 // its CPU time.
 export const TENANT_HEADER = "X-Ploy-Tenant";
@@ -44,18 +48,28 @@ export class TenantCpuTracker {
 
 	public constructor(private readonly now: () => number = Date.now) {}
 
+	/**
+	 * Records an invocation that just finished. Its CPU time is spread back over
+	 * the buckets it could have run in, at most one bucket's length each, so a
+	 * long invocation fills the window instead of overfilling one bucket.
+	 */
 	public record(tenant: string, cpuMs: number): void {
 		if (!tenant || !(cpuMs > 0)) {
 			return;
 		}
-		const bucketStart = Math.floor(this.now() / BUCKET_MS) * BUCKET_MS;
-		this.prune(bucketStart);
-		let bucket = this.buckets.get(bucketStart);
-		if (!bucket) {
-			bucket = new Map();
-			this.buckets.set(bucketStart, bucket);
+		const current = Math.floor(this.now() / BUCKET_MS) * BUCKET_MS;
+		this.prune(current);
+		let remaining = Math.min(cpuMs, TENANT_CPU_WINDOW_MS);
+		for (let bucketStart = current; remaining > 0; bucketStart -= BUCKET_MS) {
+			const share = Math.min(remaining, BUCKET_MS);
+			let bucket = this.buckets.get(bucketStart);
+			if (!bucket) {
+				bucket = new Map();
+				this.buckets.set(bucketStart, bucket);
+			}
+			bucket.set(tenant, (bucket.get(tenant) ?? 0) + share);
+			remaining -= share;
 		}
-		bucket.set(tenant, (bucket.get(tenant) ?? 0) + cpuMs);
 	}
 
 	/** Projects over `shareLimit` of the window while the thread is busy. */
@@ -154,4 +168,23 @@ export class ThrottledTenants {
 			}
 		})();
 	}
+}
+
+/**
+ * The project a user worker invocation ran for. The loader names user workers
+ * after their project; when the runtime does not report that name, the header
+ * the dispatcher set on the invocation is used, but only for an invocation of
+ * the worker's default entrypoint. Requests on a named entrypoint, such as the
+ * scoped-service loopback, carry headers the customer's code chose.
+ */
+export function invocationTenant(event: TraceEvent): string | undefined {
+	const fromScript = userWorkerProjectId(event.scriptName);
+	if (fromScript) {
+		return fromScript;
+	}
+	if (event.entrypoint !== undefined && event.entrypoint !== null) {
+		return undefined;
+	}
+	const headers = event.event?.request?.headers ?? {};
+	return headers[TENANT_HEADER] ?? headers[TENANT_HEADER.toLowerCase()];
 }

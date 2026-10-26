@@ -1,4 +1,4 @@
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, inArray, sql } from "drizzle-orm";
 
 import {
 	db,
@@ -49,6 +49,16 @@ const MAX_REPLAY_PAYLOAD_BYTES = 4 * 1024 * 1024;
 // projects.
 const WORKFLOW_CLAIM_SCAN_SIZE = 200;
 const WORKFLOW_CLAIM_BATCH_SIZE = 10;
+// Steps one dispatch loop runs back to back before leaving the execution to
+// the next poll.
+const MAX_CONSECUTIVE_INVOCATIONS = 50;
+
+// An execution is started once its first invocation was dispatched; between
+// steps it waits as pending with startedAt still set.
+const STARTED_STATUSES = [
+	WorkflowExecutionStatus.RUNNING,
+	WorkflowExecutionStatus.PENDING,
+];
 
 const MAX_ERROR_CAUSE_DEPTH = 10;
 const FETCH_MAX_RETRIES = 4;
@@ -153,21 +163,29 @@ export async function loadCompletedSteps(
 
 /**
  * Returns a suspended execution to the pending pool. One sleeping on
- * step.sleep() is not claimed again before `resumeAt`.
+ * step.sleep() is not claimed again before `resumeAt`, and its start time moves
+ * forward by the sleep so that sleeping does not count toward the workflow's
+ * timeout.
  */
 export async function suspendExecution(
 	executionId: string,
 	resumeAt: number | null | undefined,
 ): Promise<void> {
+	const wakeAt =
+		typeof resumeAt === "number" && Number.isFinite(resumeAt)
+			? new Date(resumeAt)
+			: null;
 	await db
 		.update(tables.workflowExecution)
 		.set({
 			status: WorkflowExecutionStatus.PENDING,
-			startedAt: null,
-			resumeAt:
-				typeof resumeAt === "number" && Number.isFinite(resumeAt)
-					? new Date(resumeAt)
-					: null,
+			dispatchedAt: null,
+			resumeAt: wakeAt,
+			...(wakeAt && wakeAt.getTime() > Date.now()
+				? {
+						startedAt: sql`${tables.workflowExecution.startedAt} + MAKE_INTERVAL(secs => ${(wakeAt.getTime() - Date.now()) / 1000})`,
+					}
+				: {}),
 		})
 		.where(
 			and(
@@ -180,8 +198,11 @@ export async function suspendExecution(
 async function processWorkflowExecution(
 	execution: typeof tables.workflowExecution.$inferSelect,
 ): Promise<void> {
-	while ((await runWorkflowInvocation(execution)) && !isShuttingDown) {
-		// The runtime stopped after a step; dispatch the next one.
+	// Bounded so one long workflow returns its turn to the poller now and then.
+	for (let i = 0; i < MAX_CONSECUTIVE_INVOCATIONS && !isShuttingDown; i++) {
+		if (!(await runWorkflowInvocation(execution))) {
+			return;
+		}
 	}
 }
 
@@ -218,7 +239,9 @@ async function runWorkflowInvocation(
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.RUNNING,
-				startedAt: new Date(),
+				// The first dispatch starts the clock for the workflow's timeout.
+				startedAt: sql`COALESCE(${tables.workflowExecution.startedAt}, NOW())`,
+				dispatchedAt: new Date(),
 				resumeAt: null,
 			})
 			.where(
@@ -355,21 +378,22 @@ async function runWorkflowInvocation(
 async function recoverStalledWorkflows(): Promise<void> {
 	const stallThreshold = new Date(Date.now() - WORKFLOW_STALL_TIMEOUT_S * 1000);
 
-	// Find RUNNING workflows whose startedAt is older than the stall threshold
+	// Find RUNNING workflows whose invocation was dispatched before the stall
+	// threshold
 	const stalledExecutions = await db.query.workflowExecution.findMany({
 		where: {
 			status: WorkflowExecutionStatus.RUNNING,
-			startedAt: { lt: stallThreshold },
+			dispatchedAt: { lt: stallThreshold },
 		},
 		limit: 10,
-		orderBy: (t, { asc }) => asc(t.startedAt),
+		orderBy: (t, { asc }) => asc(t.dispatchedAt),
 	});
 
 	for (const execution of stalledExecutions) {
 		logger.info("Recovering stalled workflow execution", {
 			executionId: execution.id,
 			workflowName: execution.workflowName,
-			startedAt: execution.startedAt,
+			dispatchedAt: execution.dispatchedAt,
 		});
 
 		// Perform step and execution resets atomically
@@ -398,7 +422,7 @@ async function recoverStalledWorkflows(): Promise<void> {
 				.update(tables.workflowExecution)
 				.set({
 					status: WorkflowExecutionStatus.PENDING,
-					startedAt: null,
+					dispatchedAt: null,
 				})
 				.where(
 					and(
@@ -421,10 +445,10 @@ async function recoverOrphanedRunningExecutions(): Promise<void> {
 	const staleRunningExecutions = await db.query.workflowExecution.findMany({
 		where: {
 			status: WorkflowExecutionStatus.RUNNING,
-			startedAt: { lt: orphanedThreshold },
+			dispatchedAt: { lt: orphanedThreshold },
 		},
 		limit: 10,
-		orderBy: (t, { asc }) => asc(t.startedAt),
+		orderBy: (t, { asc }) => asc(t.dispatchedAt),
 	});
 
 	for (const execution of staleRunningExecutions) {
@@ -450,7 +474,7 @@ async function recoverOrphanedRunningExecutions(): Promise<void> {
 		logger.warn("Recovering orphaned running workflow execution", {
 			executionId: execution.id,
 			workflowName: execution.workflowName,
-			startedAt: execution.startedAt,
+			dispatchedAt: execution.dispatchedAt,
 			orphanedTimeoutS: WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S,
 		});
 
@@ -458,7 +482,7 @@ async function recoverOrphanedRunningExecutions(): Promise<void> {
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.PENDING,
-				startedAt: null,
+				dispatchedAt: null,
 			})
 			.where(
 				and(
@@ -470,7 +494,9 @@ async function recoverOrphanedRunningExecutions(): Promise<void> {
 }
 
 async function enforceWorkflowTimeouts(): Promise<void> {
-	// Find RUNNING workflows that have exceeded their configured timeout.
+	// Find started workflows, running or suspended between steps, that have
+	// exceeded their configured timeout. Sleeps move startedAt forward, so time
+	// spent sleeping does not count.
 	// Join with the workflow table to get the per-workflow timeoutS setting.
 	// Use COALESCE to fall back to the platform default if NULL.
 	const timedOutExecutions = await db
@@ -486,7 +512,7 @@ async function enforceWorkflowTimeouts(): Promise<void> {
 		)
 		.where(
 			and(
-				eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
+				inArray(tables.workflowExecution.status, STARTED_STATUSES),
 				sql`${tables.workflowExecution.startedAt} < NOW() - MAKE_INTERVAL(secs => COALESCE(${tables.workflow.timeoutS}, ${DEFAULT_WORKFLOW_TIMEOUT_S}))`,
 			),
 		)
@@ -509,7 +535,7 @@ async function enforceWorkflowTimeouts(): Promise<void> {
 			.where(
 				and(
 					eq(tables.workflowExecution.id, execution.id),
-					eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
+					inArray(tables.workflowExecution.status, STARTED_STATUSES),
 				),
 			);
 	}
@@ -812,7 +838,7 @@ async function markInFlightStepsAsPending(): Promise<void> {
 					.update(tables.workflowExecution)
 					.set({
 						status: WorkflowExecutionStatus.PENDING,
-						startedAt: null,
+						dispatchedAt: null,
 					})
 					.where(
 						and(
