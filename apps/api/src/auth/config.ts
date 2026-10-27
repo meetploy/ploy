@@ -762,10 +762,16 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 						});
 
 						if (!existingMember) {
-							// Accept the invitation. For self-hosted installations,
-							// automatically verify the user's email.
+							// The token only proves control of the invited inbox, so a
+							// self-hosted install may verify the account's email only when
+							// it is the invited address. Otherwise anyone holding an invite
+							// could sign up as an unregistered ADMIN_FULL_ACCESS_EMAILS
+							// address and have it verified, granting instance admin.
 							await acceptOrganizationInvitation(orgInvitation, userId, {
-								verifyEmail: !isHosted,
+								verifyEmail:
+									!isHosted &&
+									newSession.user.email.trim().toLowerCase() ===
+										orgInvitation.email.trim().toLowerCase(),
 							});
 
 							logger.info("Organization invitation accepted via signup", {

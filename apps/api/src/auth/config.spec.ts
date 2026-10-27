@@ -263,6 +263,59 @@ describe("API auth hooks functionality", () => {
 		// In self-hosted mode, email should be automatically verified
 		expect(user?.emailVerified).toBe(true);
 	});
+
+	test.each([
+		["the invited address", "invited-hook@example.com", true],
+		["a different address", "admin-hook@example.com", false],
+	])(
+		"self-hosted org invite signup with %s sets emailVerified=%s",
+		async (_label, email, verified) => {
+			if (process.env.HOSTED === "true") {
+				return;
+			}
+
+			const [inviter] = await db
+				.insert(tables.user)
+				.values({
+					name: "Inviter",
+					email: `inviter-hook-${Date.now()}@example.com`,
+					emailVerified: true,
+				})
+				.returning();
+			const [organization] = await db
+				.insert(tables.organization)
+				.values({ name: "Invite hook org" })
+				.returning();
+			const token = `invite-hook-${Date.now()}`;
+			await db.insert(tables.organizationInvitation).values({
+				organizationId: organization.id,
+				email: "invited-hook@example.com",
+				token,
+				invitedById: inviter.id,
+				expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+			});
+
+			const signUpResponse = await apiAuth.handler(
+				new Request("http://localhost:4002/auth/sign-up/email", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"CF-Connecting-IP": `192.168.30.${Math.floor(Math.random() * 255)}`,
+						Cookie: `ploy_org_invitation=${token}`,
+					},
+					body: JSON.stringify({ email, password: "Password123!" }),
+				}),
+			);
+			expect(signUpResponse.status).toBe(200);
+
+			const user = await db.query.user.findFirst({ where: { email } });
+			expect(user?.emailVerified).toBe(verified);
+			const member = await db.query.userOrganization.findFirst({
+				where: { userId: user?.id, organizationId: organization.id },
+			});
+			expect(member).toBeDefined();
+		},
+	);
 });
 
 describe("Auth rate limiting", () => {
