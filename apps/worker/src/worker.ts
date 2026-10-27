@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import {
 	closeRedisClient,
 	isWorkerProcessEnabled,
@@ -33,6 +35,7 @@ let isWorkerRunning = false;
 let shouldStop = false;
 let isShuttingDown = false;
 let activeJobCount = 0;
+let stopController = new AbortController();
 
 const MAX_CONCURRENT_JOBS = parseInt(
 	process.env.MAX_CONCURRENT_JOBS ?? "3",
@@ -105,7 +108,9 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 					logger.warn(`Job ${job.name} is disabled, skipping`);
 					loggedDisabled = true;
 				}
-				await sleep(Math.min(job.intervalMs, WORKER_PROCESS_TOGGLES_TTL_MS));
+				await waitUnlessStopping(
+					Math.min(job.intervalMs, WORKER_PROCESS_TOGGLES_TTL_MS),
+				);
 				continue;
 			}
 
@@ -126,7 +131,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 
 				if (!lockOwner) {
 					logger.debug(`Job ${job.name} - lock held by another instance`);
-					await sleep(job.intervalMs);
+					await waitUnlessStopping(job.intervalMs);
 					continue;
 				}
 
@@ -154,7 +159,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 			}
 
 			if (!getShouldStop()) {
-				await sleep(job.intervalMs);
+				await waitUnlessStopping(job.intervalMs);
 			}
 		} catch (error) {
 			logger.error(
@@ -163,7 +168,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 			);
 
 			if (!getShouldStop()) {
-				await sleep(job.intervalMs);
+				await waitUnlessStopping(job.intervalMs);
 			}
 		}
 	}
@@ -178,6 +183,22 @@ async function sleep(ms: number): Promise<void> {
 	});
 }
 
+/**
+ * Waits between job runs, but returns as soon as the worker is stopping. An
+ * idle loop would otherwise sleep out its full interval (up to an hour) and
+ * hold up shutdown until stopWorker's timeout, past Kubernetes' grace period,
+ * so the pod is killed before the log processors flush.
+ */
+async function waitUnlessStopping(ms: number): Promise<void> {
+	try {
+		await delay(ms, undefined, { signal: stopController.signal });
+	} catch (error) {
+		if (!(error instanceof Error && error.name === "AbortError")) {
+			throw error;
+		}
+	}
+}
+
 export async function startWorker(): Promise<void> {
 	if (isWorkerRunning) {
 		logger.info("Worker is already running");
@@ -186,6 +207,7 @@ export async function startWorker(): Promise<void> {
 
 	isWorkerRunning = true;
 	shouldStop = false;
+	stopController = new AbortController();
 	jobSemaphore = new Semaphore(MAX_CONCURRENT_JOBS);
 
 	logger.info("Starting worker application...", {
@@ -227,9 +249,12 @@ export async function stopWorker(): Promise<void> {
 	logger.info("Stopping worker...");
 	shouldStop = true;
 	isShuttingDown = true;
+	stopController.abort();
 
 	const pollInterval = 100;
-	const maxWaitTime = 15000;
+	// Below the pod's 15s terminationGracePeriodSeconds, leaving time to flush
+	// the log processors and close connections.
+	const maxWaitTime = 10_000;
 	const startTime = Date.now();
 
 	while (activeJobCount > 0) {
