@@ -8,11 +8,14 @@ import {
 	vi,
 } from "vitest";
 
+import { invalidateSWRCache } from "@meetploy/cache";
 import {
 	db,
 	EdgeCertificateState,
+	eq,
 	inArray,
 	listEdgeHostnames,
+	ProjectKind,
 	tables,
 } from "@meetploy/db";
 
@@ -41,6 +44,8 @@ const ISSUER = "acme-v02.api.letsencrypt.org-directory";
 const PLATFORM = "synctest.example";
 const CUSTOMER = "app.synctest-customer.example";
 const HOSTNAMES = [PLATFORM, `*.${PLATFORM}`, CUSTOMER];
+const ORG_ID = "edge-sync-test-org";
+const PROJECT_ID = "edge-sync-test-project";
 
 const config: EdgeTlsConfig = {
 	gcpProject: "test",
@@ -133,12 +138,21 @@ class FakeGcp implements EdgeTlsGcp {
 			managed: true,
 			hostname: "hostname" in target ? target.hostname : null,
 			certificateIds: [certificateId],
+			state: "PENDING",
+			createdAt: new Date(),
 		});
 	}
 
 	public async deleteMapEntry(id: string) {
 		this.writes.push(`delete-entry:${id}`);
 		this.entries.delete(id);
+	}
+
+	/** Google finished propagating every map entry to its front ends. */
+	public activate(): void {
+		for (const entry of this.entries.values()) {
+			entry.state = "ACTIVE";
+		}
 	}
 }
 
@@ -158,24 +172,76 @@ describe.skipIf(!hasOpenssl())("runEdgeCertificateSync", () => {
 	let certificates: Record<string, TestCertificate>;
 	let gcp: FakeGcp;
 
-	beforeAll(() => {
+	let customDomainId: string;
+
+	async function customDomainVerified(): Promise<boolean | undefined> {
+		const domain = await db.query.customDomain.findFirst({
+			where: { id: { eq: customDomainId } },
+			columns: { verified: true },
+		});
+		return domain?.verified;
+	}
+
+	beforeAll(async () => {
 		certificates = Object.fromEntries(
 			HOSTNAMES.map((hostname) => [
 				hostname,
 				selfSignedCertificate([hostname]),
 			]),
 		);
+
+		await db
+			.insert(tables.organization)
+			.values({ id: ORG_ID, name: "Edge sync test org" })
+			.onConflictDoNothing();
+		await db
+			.insert(tables.project)
+			.values({
+				id: PROJECT_ID,
+				organizationId: ORG_ID,
+				name: "Edge sync test project",
+				kind: ProjectKind.DYNAMIC,
+				deploymentUrl: PROJECT_ID,
+			})
+			.onConflictDoNothing();
+		await db
+			.delete(tables.customDomain)
+			.where(eq(tables.customDomain.projectId, PROJECT_ID));
+		const [domain] = await db
+			.insert(tables.customDomain)
+			.values({
+				projectId: PROJECT_ID,
+				domain: CUSTOMER,
+				branch: "main",
+				verified: false,
+			})
+			.returning({ id: tables.customDomain.id });
+		customDomainId = domain.id;
 	});
 
 	beforeEach(async () => {
 		await cleanRows();
+		await db
+			.update(tables.customDomain)
+			.set({ verified: false, verifiedAt: null })
+			.where(eq(tables.customDomain.id, customDomainId));
 		gcp = new FakeGcp();
 		vi.mocked(listEdgeHostnames).mockResolvedValue([
-			{ hostname: CUSTOMER, source: "custom_domain" },
+			{ hostname: CUSTOMER, source: "custom_domain", customDomainId },
 		]);
+		vi.mocked(invalidateSWRCache).mockClear();
 	});
 
-	afterAll(cleanRows);
+	afterAll(async () => {
+		await cleanRows();
+		await db
+			.delete(tables.customDomain)
+			.where(eq(tables.customDomain.projectId, PROJECT_ID));
+		await db.delete(tables.project).where(eq(tables.project.id, PROJECT_ID));
+		await db
+			.delete(tables.organization)
+			.where(eq(tables.organization.id, ORG_ID));
+	});
 
 	it("uploads every stored certificate and maps it to its hostname", async () => {
 		for (const hostname of HOSTNAMES) {
@@ -189,15 +255,65 @@ describe.skipIf(!hasOpenssl())("runEdgeCertificateSync", () => {
 			const id = edgeResourceId(hostname);
 			expect(gcp.certificates.get(id)).toBe(certificates[hostname].chain);
 			expect(gcp.entries.get(id)?.hostname).toBe(hostname);
-			expect((await row(hostname))?.state).toBe(EdgeCertificateState.SYNCED);
 		}
 		expect(gcp.entries.get(PRIMARY_MAP_ENTRY_ID)?.certificateIds).toEqual([
 			edgeResourceId(`*.${PLATFORM}`),
 		]);
+
+		gcp.activate();
+		await runEdgeCertificateSync(config, gcp);
+
+		for (const hostname of HOSTNAMES) {
+			expect((await row(hostname))?.state).toBe(EdgeCertificateState.SYNCED);
+		}
+	});
+
+	it("keeps a hostname issuing until its map entry is ACTIVE", async () => {
+		gcp.store(CUSTOMER, certificates[CUSTOMER]);
+
+		await runEdgeCertificateSync(config, gcp);
+
+		expect((await row(CUSTOMER))?.state).toBe(EdgeCertificateState.ISSUING);
+		expect(await customDomainVerified()).toBe(false);
+		expect(invalidateSWRCache).not.toHaveBeenCalled();
+
+		gcp.writes = [];
+		await runEdgeCertificateSync(config, gcp);
+		expect(gcp.writes).toEqual([]);
+		expect((await row(CUSTOMER))?.state).toBe(EdgeCertificateState.ISSUING);
+
+		gcp.activate();
+		await runEdgeCertificateSync(config, gcp);
+
+		expect(gcp.writes).toEqual([]);
+		expect((await row(CUSTOMER))?.state).toBe(EdgeCertificateState.SYNCED);
+		expect(await customDomainVerified()).toBe(true);
+		expect(invalidateSWRCache).toHaveBeenCalledWith(
+			`deployment-resolver-target:${CUSTOMER}`,
+		);
+	});
+
+	it("reports a map entry that stays PENDING", async () => {
+		gcp.store(CUSTOMER, certificates[CUSTOMER]);
+		await runEdgeCertificateSync(config, gcp);
+		expect((await row(CUSTOMER))?.lastError).toBeNull();
+
+		await runEdgeCertificateSync(
+			config,
+			gcp,
+			new Date(Date.now() + 31 * 60 * 1000),
+		);
+
+		const pending = await row(CUSTOMER);
+		expect(pending?.state).toBe(EdgeCertificateState.ISSUING);
+		expect(pending?.lastError).toMatch(/still PENDING after 30 minutes/);
+		expect(await customDomainVerified()).toBe(false);
 	});
 
 	it("does not write again until Caddy renews a certificate", async () => {
 		gcp.store(CUSTOMER, certificates[CUSTOMER]);
+		await runEdgeCertificateSync(config, gcp);
+		gcp.activate();
 		await runEdgeCertificateSync(config, gcp);
 		gcp.writes = [];
 
@@ -212,6 +328,7 @@ describe.skipIf(!hasOpenssl())("runEdgeCertificateSync", () => {
 			`update-certificate:${edgeResourceId(CUSTOMER)}`,
 		]);
 		expect(gcp.certificates.get(edgeResourceId(CUSTOMER))).toBe(renewed.chain);
+		expect((await row(CUSTOMER))?.state).toBe(EdgeCertificateState.SYNCED);
 	});
 
 	it("waits for DNS before issuing a hostname Caddy has no certificate for", async () => {
@@ -240,6 +357,8 @@ describe.skipIf(!hasOpenssl())("runEdgeCertificateSync", () => {
 			managed: false,
 			hostname: "manual.example",
 			certificateIds: ["manual-cert"],
+			state: "ACTIVE",
+			createdAt: null,
 		});
 		gcp.certificates.set("manual-cert", "pem");
 

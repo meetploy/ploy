@@ -26,6 +26,8 @@ import type { EdgeTlsGcp, MapEntry } from "./gcp.js";
 const CONCURRENCY = 4;
 const EXPIRY_WARNING_MS = 14 * 24 * 60 * 60 * 1000;
 const EXPIRY_REPORT_INTERVAL_MS = 60 * 60 * 1000;
+// Google propagates a new map entry in 2-6 minutes.
+const MAP_ENTRY_ACTIVATION_TIMEOUT_MS = 30 * 60 * 1000;
 
 let lastExpiryReportAt = 0;
 let lastQuotaReportAt = 0;
@@ -158,7 +160,8 @@ async function syncHostname(
 	const id = edgeResourceId(entry.hostname);
 	const certificateExists = context.certificateIds.has(id);
 	const storageChanged = row?.storageGeneration !== object.generation;
-	const entryExists = context.entriesByHostname.has(entry.hostname);
+	const mapEntry = context.entriesByHostname.get(entry.hostname);
+	const entryExists = mapEntry !== undefined;
 	const isWildcardPlatform = entry.hostname === `*.${config.platformDomain}`;
 	const needsPrimary = isWildcardPlatform && !context.hasPrimaryEntry;
 
@@ -220,10 +223,25 @@ async function syncHostname(
 		context.hasPrimaryEntry = true;
 	}
 
+	// A new map entry stays PENDING for minutes while Google propagates it, and
+	// until it is ACTIVE the Gateway serves the PRIMARY certificate for the
+	// hostname. A renewal patches the certificate behind an entry that already
+	// serves, so a synced hostname stays synced.
+	const served =
+		mapEntry?.state === "ACTIVE" ||
+		(entryExists && row?.state === EdgeCertificateState.SYNCED);
+	const pendingSince = served ? null : (mapEntry?.createdAt ?? null);
+	const pendingTooLong =
+		pendingSince !== null &&
+		context.now.getTime() - pendingSince.getTime() >
+			MAP_ENTRY_ACTIVATION_TIMEOUT_MS;
+
 	await db
 		.update(tables.edgeCertificate)
 		.set({
-			state: EdgeCertificateState.SYNCED,
+			state: served
+				? EdgeCertificateState.SYNCED
+				: EdgeCertificateState.ISSUING,
 			storageKey: object.certificateName,
 			storageGeneration: object.generation,
 			fingerprintSha256,
@@ -231,12 +249,15 @@ async function syncHostname(
 			gcpCertificateName: id,
 			gcpMapEntryName: id,
 			lastSyncedAt: context.now,
-			lastError: null,
+			// Surfaced by reportUnservedHostnames.
+			lastError: pendingTooLong
+				? `Certificate map entry still ${mapEntry?.state} after ${MAP_ENTRY_ACTIVATION_TIMEOUT_MS / 60_000} minutes`
+				: null,
 			removalRequestedAt: null,
 		})
 		.where(eq(tables.edgeCertificate.hostname, entry.hostname));
 
-	if (entry.customDomainId) {
+	if (served && entry.customDomainId) {
 		await markCustomDomainVerified(entry.customDomainId, entry.hostname);
 	}
 }

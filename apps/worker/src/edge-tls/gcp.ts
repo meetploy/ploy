@@ -19,7 +19,15 @@ export interface MapEntry {
 	hostname: string | null;
 	/** Short IDs of the referenced certificates. */
 	certificateIds: string[];
+	/**
+	 * `PENDING` while Google propagates a new entry to its front ends, which
+	 * takes minutes; only an `ACTIVE` entry serves its certificate.
+	 */
+	state: MapEntryState;
+	createdAt: Date | null;
 }
+
+export type MapEntryState = "STATE_UNSPECIFIED" | "PENDING" | "ACTIVE";
 
 /** The Google APIs the certificate sync needs, narrow enough to fake in tests. */
 export interface EdgeTlsGcp {
@@ -247,6 +255,8 @@ export function createEdgeTlsGcp(options: {
 					hostname?: string;
 					certificates?: string[];
 					labels?: Record<string, string>;
+					state?: MapEntryState;
+					createTime?: string;
 				},
 				MapEntry
 			>(
@@ -257,6 +267,8 @@ export function createEdgeTlsGcp(options: {
 					managed: item.labels?.[MANAGED_BY_LABEL] === MANAGED_BY_VALUE,
 					hostname: item.hostname?.toLowerCase() ?? null,
 					certificateIds: (item.certificates ?? []).map(lastSegment),
+					state: item.state ?? "STATE_UNSPECIFIED",
+					createdAt: item.createTime ? new Date(item.createTime) : null,
 				}),
 				{ pageSize: LIST_PAGE_SIZE },
 			);
