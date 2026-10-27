@@ -7,6 +7,8 @@ import {
 	readRequestLogPage,
 	attributionSchema,
 	diagnosticTimelineSchema,
+	requestCallerSchema,
+	requestTriggerSchema,
 } from "@/lib/request-diagnostics.js";
 import { getTimeThreshold } from "@/lib/time.js";
 import {
@@ -1470,6 +1472,16 @@ const deleteProject = createRoute({
 			},
 			description: "Unauthorized.",
 		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Only organization owners and admins can delete projects.",
+		},
 		404: {
 			content: {
 				"application/json": {
@@ -1838,6 +1850,8 @@ const httpLogDataSchema = z.object({
 	origin: z.string().nullable().optional(),
 	requestSize: z.number().nullable().optional(),
 	responseSize: z.number().nullable().optional(),
+	caller: requestCallerSchema.nullable().optional(),
+	trigger: requestTriggerSchema.nullable().optional(),
 });
 
 const unifiedLogMessageSchema = z.object({
@@ -2184,6 +2198,8 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 					origin: log.origin,
 					requestSize: log.requestSize,
 					responseSize: log.responseSize,
+					caller: log.caller,
+					trigger: log.trigger,
 				},
 			},
 			traceId: log.traceId,

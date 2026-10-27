@@ -204,6 +204,7 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 		config.fs ||
 		config.timer ||
 		config.sandbox ||
+		config.service ||
 		config.cron ||
 		config.auth;
 

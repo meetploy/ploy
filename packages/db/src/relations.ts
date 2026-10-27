@@ -121,6 +121,14 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.projectSandboxBinding.projectId,
 		}),
+		serviceBindings: r.many.projectServiceBinding({
+			from: r.project.id,
+			to: r.projectServiceBinding.projectId,
+		}),
+		consumedByServiceBindings: r.many.projectServiceBinding({
+			from: r.project.id,
+			to: r.projectServiceBinding.targetProjectId,
+		}),
 		sandboxes: r.many.sandbox({
 			from: r.project.id,
 			to: r.sandbox.projectId,
@@ -492,6 +500,16 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.project.id,
 		}),
 	},
+	projectServiceBinding: {
+		project: r.one.project({
+			from: r.projectServiceBinding.projectId,
+			to: r.project.id,
+		}),
+		targetProject: r.one.project({
+			from: r.projectServiceBinding.targetProjectId,
+			to: r.project.id,
+		}),
+	},
 	fileStorage: {
 		organization: r.one.organization({
 			from: r.fileStorage.organizationId,
@@ -520,6 +538,16 @@ export const relations = defineRelations(schema, (r) => ({
 		database: r.one.database({
 			from: r.projectAuthBinding.databaseId,
 			to: r.database.id,
+		}),
+		providers: r.many.projectAuthProvider({
+			from: r.projectAuthBinding.id,
+			to: r.projectAuthProvider.authBindingId,
+		}),
+	},
+	projectAuthProvider: {
+		authBinding: r.one.projectAuthBinding({
+			from: r.projectAuthProvider.authBindingId,
+			to: r.projectAuthBinding.id,
 		}),
 	},
 	queueMessage: {

@@ -54,9 +54,11 @@ export default function RootLayout({
 
 ## Pre-Built Components
 
+Both forms read the project's [sign-in methods](/auth#configure-sign-in-methods) and render what is enabled: Google, Apple, and GitHub buttons, a passkey option, and the email and password fields. Turning a method on or off in the dashboard updates the forms without a redeploy.
+
 ### SignInForm
 
-A complete sign-in form with email and password fields:
+A sign-in form with every enabled method:
 
 ```tsx title="app/login/page.tsx"
 "use client";
@@ -87,7 +89,7 @@ export default function LoginPage() {
 
 ### SignUpForm
 
-A complete sign-up form with email, password, and confirm password fields:
+A sign-up form with every enabled method. When passkeys are on, users can create a passkey instead of a password:
 
 ```tsx title="app/signup/page.tsx"
 "use client";
@@ -178,21 +180,34 @@ export function UserMenu() {
 ```typescript
 interface AuthContextValue {
 	user: PloyUser | null; // Current user or null
-	isLoading: boolean; // True during initial load
-	isAuthenticated: boolean; // True if user is signed in
-	accessToken: string | null; // Current access token
+	isLoading: boolean; // True until the session and config are loaded
+	isAuthenticated: boolean; // True if a user is signed in
+	config: AuthConfig | null; // Enabled sign-in methods
+	redirectError: string | null; // ploy_auth_error code after a failed social sign-in
 
-	// Auth methods
-	signIn: (email: string, password: string) => Promise<AuthResponse>;
 	signUp: (
 		email: string,
 		password: string,
-		metadata?: Record<string, string>,
-	) => Promise<AuthResponse>;
+		metadata?: Record<string, unknown>,
+	) => Promise<PloyUser>;
+	signIn: (email: string, password: string) => Promise<PloyUser>;
+	signInWithProvider: (
+		provider: "google" | "apple" | "github",
+		options?: { redirectTo?: string },
+	) => void;
+	signInWithPasskey: () => Promise<PloyUser>;
+	signUpWithPasskey: (
+		email: string,
+		metadata?: Record<string, unknown>,
+	) => Promise<PloyUser>;
+	addPasskey: (name?: string) => Promise<void>;
+	listPasskeys: () => Promise<PloyPasskey[]>;
+	removePasskey: (id: string) => Promise<void>;
 	signOut: () => Promise<void>;
-	refreshTokens: () => Promise<RefreshResponse>;
 }
 ```
+
+The session lives in an `HttpOnly` cookie, so there is no token to store or refresh in the browser.
 
 ## Protected Routes
 
@@ -234,55 +249,22 @@ export default function DashboardPage() {
 
 ### Protected API Routes
 
-```typescript title="app/api/protected/route.ts"
-export async function GET(request: Request) {
-	const authHeader = request.headers.get("Authorization");
+The `ploy_session` cookie is sent with every same-origin request. Verify it on the server with the [Next.js helpers](/auth/nextjs):
 
-	if (!authHeader?.startsWith("Bearer ")) {
+```typescript title="app/api/protected/route.ts"
+import { auth } from "@meetploy/nextjs/auth";
+
+export async function GET() {
+	const { user } = await auth();
+	if (!user) {
 		return Response.json({ error: "Unauthorized" }, { status: 401 });
 	}
 
-	const token = authHeader.replace("Bearer ", "");
-
-	// Verify token using the PLOY_AUTH binding
-	const user = await env.PLOY_AUTH.getUser(token);
-
-	if (!user) {
-		return Response.json({ error: "Invalid token" }, { status: 401 });
-	}
-
-	// User is authenticated
-	return Response.json({
-		message: "Protected data",
-		userId: user.id,
-	});
+	return Response.json({ message: "Protected data", userId: user.id });
 }
 ```
 
-## Making Authenticated Requests
-
-Use the access token from `useAuth` for API calls:
-
-```tsx
-"use client";
-
-import { useAuth } from "@meetploy/auth-react";
-
-export function DataFetcher() {
-	const { accessToken } = useAuth();
-
-	const fetchProtectedData = async () => {
-		const response = await fetch("/api/protected", {
-			headers: {
-				Authorization: `Bearer ${accessToken}`,
-			},
-		});
-		return response.json();
-	};
-
-	return <button onClick={fetchProtectedData}>Fetch Protected Data</button>;
-}
-```
+Client components call it with a plain `fetch("/api/protected")`; no `Authorization` header is needed. In Server Components use `currentUser()`, or `protect()` to redirect signed-out visitors to sign-in.
 
 ## Styling Components
 
@@ -330,31 +312,20 @@ export function CustomSignInForm() {
 }
 ```
 
-## Token Storage
-
-The `AuthProvider` automatically:
-
-- Stores tokens in localStorage
-- Refreshes tokens before expiration
-- Clears tokens on sign out
-- Restores session on page reload
-
-<Callout type="info">
-	For enhanced security, consider storing refresh tokens in httpOnly cookies
-	using a custom backend endpoint.
-</Callout>
-
 ## Error Handling
 
 Common error responses from auth endpoints:
 
-| Status | Error                                  | Description               |
-| ------ | -------------------------------------- | ------------------------- |
-| 400    | Invalid email format                   | Email validation failed   |
-| 400    | Password must be at least 8 characters | Password too short        |
-| 401    | Invalid credentials                    | Wrong email or password   |
-| 401    | Invalid or expired token               | Token verification failed |
-| 409    | User already exists                    | Email already registered  |
+| Status | `code`                | Description                              |
+| ------ | --------------------- | ---------------------------------------- |
+| 400    | `invalid_email`       | Email validation failed                  |
+| 400    | `weak_password`       | Password shorter than 8 characters       |
+| 401    | `invalid_credentials` | Wrong email or password                  |
+| 401    | `unauthorized`        | Missing, expired, or revoked session     |
+| 403    | `password_disabled`   | Email and password sign-in is turned off |
+| 403    | `signups_disabled`    | Sign-ups are turned off                  |
+| 409    | `user_exists`         | Email already registered                 |
+| 429    | `rate_limited`        | Too many attempts; see `Retry-After`     |
 
 Handle errors in your components:
 
@@ -376,6 +347,9 @@ See the complete example at [examples/nextjs-auth](https://github.com/meetploy/p
 
 ## Next Steps
 
-- [Auth Feature Overview](/auth) - Learn about auth endpoints and security
+- [Auth Feature Overview](/auth) - Endpoints, settings, and security
+- [Social sign-in](/auth/social) - Google, Apple, and GitHub setup
+- [Passkeys](/auth/passkeys) - Passwordless sign-in
+- [Users and data](/auth/users) - Tables, password hashing, and user IDs
 - [Database](/start/database) - Add a database to your app
 - [Routes](/start/routes) - Define type-safe API routes

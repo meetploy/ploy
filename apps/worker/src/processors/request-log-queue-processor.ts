@@ -110,6 +110,8 @@ async function processEntries(
 		traceId: entry.traceId,
 		requestId: entry.requestId,
 		handlerPod: entry.handlerPod,
+		callerDeploymentId: entry.callerDeploymentId,
+		trigger: entry.trigger,
 	}));
 
 	try {

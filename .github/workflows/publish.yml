@@ -106,3 +106,13 @@ jobs:
         run: pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+      # Last and non-blocking: the first release needs npm trusted publishing
+      # configured for @meetploy/auth-react, and a failure here must not skip
+      # the releases above.
+      - name: Semantic Release (auth-react)
+        working-directory: packages/auth-react
+        continue-on-error: true
+        run: pnpm semantic-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

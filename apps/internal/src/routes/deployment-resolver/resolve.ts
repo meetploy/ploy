@@ -146,6 +146,17 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						serviceBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									targetProjectId: z.string(),
+									targetDeploymentId: z.string(),
+									targetHost: z.string(),
+								}),
+							)
+							.optional(),
+						unavailableServiceBindings: z.array(z.string()).optional(),
 						ai: z.boolean().optional(),
 						logLevel: z
 							.enum(["trace", "debug", "info", "warn", "error"])
@@ -160,6 +171,7 @@ const resolveDeploymentRoute = createRoute({
 								workflow: z.number().int().positive().optional(),
 							})
 							.optional(),
+						usageLimited: z.boolean().optional(),
 					}),
 				},
 			},
@@ -190,10 +202,13 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		timerBindings: result.timerBindings,
 		authBinding: result.authBinding,
 		sandboxBindings: result.sandboxBindings,
+		serviceBindings: result.serviceBindings,
+		unavailableServiceBindings: result.unavailableServiceBindings,
 		ai: result.ai,
 		logLevel: result.logLevel,
 		maxLogLineChars: resolveMaxLogLineChars(process.env.LOG_LINE_MAX_CHARS),
 		cpuLimitMs: result.cpuLimitMs,
 		jobCpuLimitsMs: result.jobCpuLimitsMs,
+		usageLimited: result.usageLimited,
 	});
 });

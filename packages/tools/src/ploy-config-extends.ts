@@ -7,10 +7,6 @@ import type { PloyConfig } from "./ploy-config.js";
 /** Maximum number of `extends` hops from a ploy.yaml to its top-most parent. */
 export const MAX_PLOY_CONFIG_EXTENDS_DEPTH = 5;
 
-/**
- * Binding maps are merged per binding key when a config `extends` another;
- * a child sets `KEY: null` to drop an inherited binding.
- */
 const MERGED_BINDING_MAPS = [
 	"db",
 	"queue",
@@ -18,6 +14,7 @@ const MERGED_BINDING_MAPS = [
 	"state",
 	"fs",
 	"sandbox",
+	"service",
 	"workflow",
 	"cron",
 	"timer",

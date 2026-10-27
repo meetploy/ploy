@@ -19,6 +19,7 @@ import {
 import {
 	processDiagnosticAggregation,
 	processDiagnosticRetention,
+	CORRELATION_CURSOR_KEY,
 } from "../src/jobs/diagnostic-aggregation.js";
 
 import type { DiagnosticEvent } from "@meetploy/shared";
@@ -314,6 +315,39 @@ describe("durable request diagnostics", () => {
 			category: "platform_dependency",
 			confidence: "suspected",
 		});
+	});
+	it("sweeps correlation links whose request log is gone", async () => {
+		const [live] = await db
+			.insert(tables.requestLog)
+			.values({
+				deploymentId,
+				method: "GET",
+				path: "/live",
+				url: "https://fixture.invalid/live",
+				headers: {},
+				timestamp: new Date(),
+			})
+			.returning();
+		const linked = crypto.randomUUID();
+		const orphaned = crypto.randomUUID();
+		await db.insert(tables.requestLogCorrelation).values([
+			{ requestId: linked, requestLogId: live.id },
+			{ requestId: orphaned, requestLogId: "missing-request-log" },
+		]);
+		try {
+			await redisClient.del(CORRELATION_CURSOR_KEY);
+			await processDiagnosticRetention();
+			const remaining = await db.query.requestLogCorrelation.findMany({
+				where: { requestId: { in: [linked, orphaned] } },
+				columns: { requestId: true },
+			});
+			expect(remaining.map((row) => row.requestId)).toEqual([linked]);
+		} finally {
+			await db.execute(
+				sql`delete from request_log_correlation where request_id in (${linked}, ${orphaned})`,
+			);
+			await db.execute(sql`delete from request_log where id = ${live.id}`);
+		}
 	});
 	it("exports reconciled bounded metrics and removes retained evidence", async () => {
 		vi.stubEnv("PLOY_DIAGNOSTICS_ENABLED", "true");

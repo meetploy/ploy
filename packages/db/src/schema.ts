@@ -34,7 +34,11 @@ import {
 	BuildMachineType,
 } from "@meetploy/shared/build-enums";
 
-import type { RequestAttribution, DiagnosticEvent } from "@meetploy/shared";
+import type {
+	RequestAttribution,
+	DiagnosticEvent,
+	WorkerJobKind,
+} from "@meetploy/shared";
 
 export {
 	ProjectKind,
@@ -71,6 +75,7 @@ export const secretEncryptionContexts = {
 	accountIdToken: "account.id_token",
 	environmentVariableValue: "environment_variable.value",
 	projectAuthJwtSecret: "project_auth_binding.jwt_secret",
+	projectAuthProviderClientSecret: "project_auth_provider.client_secret",
 } as const;
 
 export type SecretEncryptionContext =
@@ -352,6 +357,12 @@ export enum ProjectVisibility {
 	PRIVATE = "private",
 }
 
+export enum AuthProvider {
+	GOOGLE = "google",
+	APPLE = "apple",
+	GITHUB = "github",
+}
+
 export enum ProjectStatus {
 	ACTIVE = "active",
 	INACTIVE = "inactive",
@@ -541,6 +552,10 @@ export const organizationPlanEnum = pgEnum(
 export const projectVisibilityEnum = pgEnum(
 	"project_visibility",
 	enumToPgEnum(ProjectVisibility),
+);
+export const authProviderEnum = pgEnum(
+	"auth_provider",
+	enumToPgEnum(AuthProvider),
 );
 export const projectStatusEnum = pgEnum(
 	"project_status",
@@ -773,6 +788,12 @@ export const organization = snakeCase.table(
 			.default(OrganizationStatus.ACTIVE),
 		plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
 		credits: text().notNull().default("0"),
+		// Worker CPU time billed in the calendar month starting at
+		// usagePeriodStart, compared against the plan's monthly allowance.
+		usageCpuMs: bigint({ mode: "number" }).notNull().default(0),
+		usagePeriodStart: timestamp(),
+		// Set while the organization is over its monthly allowance.
+		usageLimitedAt: timestamp(),
 		// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
 		assignedNameservers: text().array(),
 		// Build sandbox size; null uses the platform default.
@@ -1459,6 +1480,12 @@ export const requestLog = snakeCase.table(
 		requestId: text(),
 		// Handler pod that served the request, for per-pod load analysis.
 		handlerPod: text(),
+		// Deployment that invoked this request through a service binding; null
+		// for requests that arrived from outside the platform.
+		callerDeploymentId: cText(),
+		// Background job that invoked this request (cron, queue, timer); null
+		// for client requests and service-binding calls.
+		trigger: text().$type<WorkerJobKind>(),
 	},
 	(table) => [
 		index("request_log_deployment_id_timestamp_idx").on(
@@ -2180,6 +2207,43 @@ export const projectSandboxBinding = snakeCase.table(
 	],
 );
 
+// Project service binding - exposes another project's deployment in the same
+// organization as env.<bindingName>. Requests are routed internally by the
+// handler; they never leave the private network.
+export const projectServiceBinding = snakeCase.table(
+	"project_service_binding",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		// The project that declared the binding in its ploy.yaml.
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// The project whose deployment the binding invokes.
+		targetProjectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+		// Branch whose latest successful deployment is invoked. Null targets the
+		// target project's production (default branch) deployment.
+		targetBranch: text(),
+	},
+	(table) => [
+		index("project_service_binding_project_id_idx").on(table.projectId),
+		index("project_service_binding_target_project_id_idx").on(
+			table.targetProjectId,
+		),
+		index("project_service_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
 // File storage resource (organization-scoped) - S3/R2-like file storage
 export const fileStorage = snakeCase.table(
 	"file_storage",
@@ -2255,11 +2319,45 @@ export const projectAuthBinding = snakeCase.table(
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(false), // Require email verification
 		requireName: boolean().notNull().default(false), // Require name during signup
+		passwordEnabled: boolean().notNull().default(true),
+		passkeyEnabled: boolean().notNull().default(false),
+		sessionExpiry: integer().notNull().default(604800),
 	},
 	(table) => [
 		index("project_auth_binding_project_id_idx").on(table.projectId),
 		index("project_auth_binding_database_id_idx").on(table.databaseId),
 		unique("project_auth_binding_project_unique").on(table.projectId),
+	],
+);
+
+// Social sign-in provider credentials for a project's Ploy Auth
+export const projectAuthProvider = snakeCase.table(
+	"project_auth_provider",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		authBindingId: cText()
+			.notNull()
+			.references(() => projectAuthBinding.id, { onDelete: "cascade" }),
+		provider: authProviderEnum().notNull(),
+		enabled: boolean().notNull().default(false),
+		clientId: text().notNull(),
+		// For Apple this holds the Sign in with Apple private key (.p8)
+		clientSecret: encryptedText(
+			secretEncryptionContexts.projectAuthProviderClientSecret,
+		).notNull(),
+		teamId: text(),
+		keyId: text(),
+	},
+	(table) => [
+		unique("project_auth_provider_binding_provider_unique").on(
+			table.authBindingId,
+			table.provider,
+		),
 	],
 );
 
@@ -2290,6 +2388,14 @@ export const queueMessage = snakeCase.table(
 	(table) => [
 		index("queue_message_queue_idx").on(table.queueId),
 		index("queue_message_status_visible_idx").on(table.status, table.visibleAt),
+		// The broker's claim walks the distinct (queue, project) pairs with
+		// pending messages and reads each pair's oldest visible ones.
+		index("queue_message_claim_idx").on(
+			table.status,
+			table.queueId,
+			table.sourceProjectId,
+			table.visibleAt,
+		),
 	],
 );
 
@@ -2336,6 +2442,13 @@ export const workflowExecution = snakeCase.table(
 		errorMessage: text(),
 		startedAt: timestamp(),
 		completedAt: timestamp(),
+		// A suspended execution waiting on step.sleep() is not dispatched again
+		// before this time.
+		resumeAt: timestamp(),
+		// When the current invocation was dispatched. startedAt is when the
+		// execution first ran and bounds its total duration; an execution runs
+		// one invocation per step, so stall recovery watches this instead.
+		dispatchedAt: timestamp(),
 	},
 	(table) => [
 		index("workflow_execution_workflow_idx").on(table.workflowId),

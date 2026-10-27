@@ -107,9 +107,13 @@ async message(event) {
 </Callout>
 
 <Callout type="info">
-	Each message can spend 5 s (Free), 30 s (Pro), or 60 s (Enterprise) of CPU
+	Each message can spend 5 s (Free), 30 s (Pro), or 5 min (Enterprise) of CPU
 	time, depending on your plan. See [CPU limits](/workers#cpu-limits).
 </Callout>
+
+### Concurrency
+
+A project processes up to 2 (Free), 10 (Pro), or 25 (Enterprise) messages at once, across all of its queues. When a backlog builds up, the rest of the messages wait in the queue and are delivered oldest first as earlier ones finish, so a burst of messages never delays your other projects or your app's requests.
 
 ## Next Steps
 

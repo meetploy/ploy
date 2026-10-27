@@ -35,6 +35,8 @@ vi.mock("@meetploy/shared", async (importOriginal) => ({
 		.resolveWorkerCpuLimitMs,
 	resolveWorkerJobCpuLimitsMs: (await importOriginal<typeof shared>())
 		.resolveWorkerJobCpuLimitsMs,
+	usageLimitsEnforced: (await importOriginal<typeof shared>())
+		.usageLimitsEnforced,
 	constructPloyUrls: () => ({
 		url: "https://app.example.com",
 		shaUrl: "https://sha.example.com",
@@ -311,16 +313,56 @@ describe("resolveRuntimeDeployment", () => {
 
 		const result = await resolveRuntimeDeployment("project", "deployment");
 
-		expect(result.cpuLimitMs).toBe(5_000);
+		expect(result.cpuLimitMs).toBe(30_000);
 		expect(result.jobCpuLimitsMs).toEqual({
-			cron: 60_000,
+			cron: 300_000,
 			queue: 30_000,
 			timer: 30_000,
-			workflow: 120_000,
+			workflow: 300_000,
 		});
 		expect(projectFindFirst.mock.calls[0]?.[0]).toMatchObject({
 			with: { organization: { columns: { plan: true } } },
 		});
+	});
+
+	it("flags an organization over its allowance when limits are enforced", async () => {
+		const deploymentFindFirst = vi
+			.fn()
+			.mockResolvedValueOnce({
+				id: "deployment",
+				project: {
+					id: "project",
+					kind: "dynamic",
+					organizationId: "org",
+					deploymentUrl: "app.example.com",
+					status: "active",
+					ai: false,
+					logLevel: null,
+					organization: { status: "active" },
+				},
+			})
+			.mockResolvedValueOnce({ id: "deployment" });
+		const projectFindFirst = vi.fn().mockResolvedValue({
+			id: "project",
+			organization: { plan: "free", usageLimitedAt: new Date() },
+		});
+		(
+			db as unknown as {
+				query: {
+					deployment: { findFirst: typeof deploymentFindFirst };
+					project: { findFirst: typeof projectFindFirst };
+				};
+			}
+		).query = {
+			deployment: { findFirst: deploymentFindFirst },
+			project: { findFirst: projectFindFirst },
+		};
+
+		vi.stubEnv("USAGE_LIMITS", "enforce");
+		const result = await resolveRuntimeDeployment("project", "deployment");
+		vi.unstubAllEnvs();
+
+		expect(result.usageLimited).toBe(true);
 	});
 
 	it.each([
@@ -450,5 +492,131 @@ describe("resolveDeployment", () => {
 			inactive: true,
 			message: "Project not found",
 		});
+	});
+});
+
+describe("service bindings", () => {
+	function mockProjectWithServiceBindings(
+		serviceBindings: unknown[],
+		branchDeploymentId?: string,
+	) {
+		const deploymentFindFirst = vi
+			.fn()
+			.mockResolvedValueOnce({
+				id: "deployment",
+				project: {
+					id: "project",
+					kind: "dynamic",
+					organizationId: "org",
+					deploymentUrl: "app.example.com",
+					status: "active",
+					ai: false,
+					logLevel: null,
+					organization: { status: "active" },
+				},
+			})
+			.mockResolvedValueOnce({ id: "deployment" })
+			.mockResolvedValueOnce(
+				branchDeploymentId ? { id: branchDeploymentId } : undefined,
+			);
+		const projectFindFirst = vi.fn().mockResolvedValue({
+			id: "project",
+			organization: { plan: "pro" },
+			serviceBindings,
+		});
+		(
+			db as unknown as {
+				query: {
+					deployment: { findFirst: typeof deploymentFindFirst };
+					project: { findFirst: typeof projectFindFirst };
+				};
+			}
+		).query = {
+			deployment: { findFirst: deploymentFindFirst },
+			project: { findFirst: projectFindFirst },
+		};
+		return { deploymentFindFirst, projectFindFirst };
+	}
+
+	const activeTarget = {
+		id: "api-project",
+		organizationId: "org",
+		status: "active",
+		deploymentUrl: "api.example.com",
+		repositoryId: null,
+		latestDeploymentId: "api-deployment",
+	};
+
+	it("resolves a binding to the target's production deployment", async () => {
+		mockProjectWithServiceBindings([
+			{
+				bindingName: "API",
+				targetProjectId: "api-project",
+				targetBranch: null,
+				targetProject: activeTarget,
+			},
+		]);
+
+		const result = await resolveRuntimeDeployment("project", "deployment");
+
+		expect(result.serviceBindings).toEqual([
+			{
+				bindingName: "API",
+				targetProjectId: "api-project",
+				targetDeploymentId: "api-deployment",
+				targetHost: "api.example.com",
+			},
+		]);
+	});
+
+	it("resolves a branch-pinned binding to that branch's deployment", async () => {
+		const { deploymentFindFirst } = mockProjectWithServiceBindings(
+			[
+				{
+					bindingName: "API",
+					targetProjectId: "api-project",
+					targetBranch: "main",
+					targetProject: activeTarget,
+				},
+			],
+			"api-main-deployment",
+		);
+
+		const result = await resolveRuntimeDeployment("project", "deployment");
+
+		expect(result.serviceBindings?.[0]?.targetDeploymentId).toBe(
+			"api-main-deployment",
+		);
+		expect(deploymentFindFirst.mock.calls[2]?.[0]).toMatchObject({
+			where: {
+				projectId: { eq: "api-project" },
+				branch: { eq: "main" },
+				status: { eq: "success" },
+			},
+		});
+	});
+
+	it.each([
+		["another organization", { ...activeTarget, organizationId: "other-org" }],
+		["an inactive project", { ...activeTarget, status: "deleted" }],
+		["a deleted project", null],
+		[
+			"a project without a deployment",
+			{ ...activeTarget, latestDeploymentId: null },
+		],
+	])("drops a binding targeting %s", async (_label, targetProject) => {
+		mockProjectWithServiceBindings([
+			{
+				bindingName: "API",
+				targetProjectId: "api-project",
+				targetBranch: null,
+				targetProject,
+			},
+		]);
+
+		const result = await resolveRuntimeDeployment("project", "deployment");
+
+		expect(result.serviceBindings).toBeUndefined();
+		expect(result.unavailableServiceBindings).toEqual(["API"]);
 	});
 });

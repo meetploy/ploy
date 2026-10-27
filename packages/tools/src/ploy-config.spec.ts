@@ -136,3 +136,30 @@ describe("validatePloyConfig migrations", () => {
 		).toThrow("'migrations' in ploy.yaml must be a non-empty string");
 	});
 });
+
+describe("validatePloyConfig service", () => {
+	test("accepts a project name and an object with a branch", () => {
+		const config: PloyConfig = {
+			kind: "worker",
+			service: { API: "api", BILLING: { project: "billing", branch: "main" } },
+		};
+
+		expect(validatePloyConfig(config).service).toEqual(config.service);
+	});
+
+	test.each([
+		[{ service: { api: "api" } }, /Invalid service binding name 'api'/],
+		[{ service: { PLOY_API: "api" } }, /Reserved service binding name/],
+		[{ service: { API: "My_API" } }, /Invalid target project 'My_API'/],
+		[{ service: { API: 1 } }, /must be a target project name/],
+		[{ service: { API: {} } }, /must name a target project/],
+		[
+			{ service: { API: { project: "api", branch: "" } } },
+			/'branch' for service binding 'API'/,
+		],
+	])("rejects %j", (partial, error) => {
+		const config = { kind: "worker", ...partial } as unknown as PloyConfig;
+
+		expect(() => validatePloyConfig(config)).toThrow(error);
+	});
+});

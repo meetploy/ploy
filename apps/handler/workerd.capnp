@@ -134,7 +134,8 @@ const worker :Workerd.Worker = (
     (name = "NODE_ENV", fromEnvironment = "NODE_ENV"),
     (name = "PLOY_TIMING_SAMPLE_RATE", fromEnvironment = "PLOY_TIMING_SAMPLE_RATE"),
     (name = "RESPONSE_COMPRESSION", fromEnvironment = "RESPONSE_COMPRESSION"),
-    (name = "WORKER_STARTUP_CPU_LIMIT_MS", fromEnvironment = "WORKER_STARTUP_CPU_LIMIT_MS")
+    (name = "WORKER_STARTUP_CPU_LIMIT_MS", fromEnvironment = "WORKER_STARTUP_CPU_LIMIT_MS"),
+    (name = "TENANT_CPU_SHARE_LIMIT", fromEnvironment = "TENANT_CPU_SHARE_LIMIT")
   ],
   tails = ["log"]
 );
@@ -152,6 +153,7 @@ const logWorker :Workerd.Worker = (
     (name = "diagnostics", service = "diagnostics"),
     (name = "PLOY_DIAGNOSTICS_ENABLED", fromEnvironment = "PLOY_DIAGNOSTICS_ENABLED"),
     (name = "HANDLER_POD", fromEnvironment = "HOSTNAME"),
+    (name = "TENANT_CPU_SHARE_LIMIT", fromEnvironment = "TENANT_CPU_SHARE_LIMIT"),
     (name = "internal", service = "internal")
   ]
 );

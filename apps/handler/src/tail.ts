@@ -7,9 +7,22 @@ import {
 	extractTraceId,
 	shouldLogRequest,
 	isRequestId,
+	REQUEST_ID_HEADER,
+	workerInvocationKind,
 } from "@meetploy/shared";
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import {
+	SERVICE_CALL_MARKER,
+	SERVICE_ENTRYPOINT,
+	type ServiceCallMarker,
+} from "./scoped-service.js";
+import {
+	invocationTenant,
+	parseTenantCpuShareLimit,
+	TenantCpuTracker,
+	THROTTLED_TENANTS_PATH,
+} from "./tenant-cpu.js";
 import {
 	USER_WORKER_ATTEMPT_MARKER,
 	USER_WORKER_USAGE_WAIT_MS,
@@ -24,6 +37,9 @@ interface Env extends DiagnosticEnv {
 	};
 	// Name of the handler pod (its HOSTNAME), recorded on each request log.
 	HANDLER_POD?: string | null;
+	// Share of the thread one project may use while it is busy; unset turns
+	// throttling off.
+	TENANT_CPU_SHARE_LIMIT?: string;
 }
 
 interface WorkflowLogContext {
@@ -49,6 +65,7 @@ interface InternalLogMetadataMarker {
 const WORKER_LOG_TAG = "[__worker__]";
 
 const workerUsage = new WorkerUsageCorrelator();
+const tenantCpu = new TenantCpuTracker();
 
 // Timeout for internal log and request ingestion calls (ms)
 const INTERNAL_INGEST_TIMEOUT_MS = 5_000;
@@ -106,13 +123,80 @@ function findLogMarker(
 		);
 }
 
+interface ServiceCall {
+	marker: Record<string, unknown>;
+	call: ServiceCallMarker;
+}
+
+/**
+ * The attribution the handler pinned for a service-binding call, or null when
+ * the event carries no well-formed marker.
+ */
+function findServiceCall(event: TraceEvent): ServiceCall | null {
+	const marker = findLogMarker(event, SERVICE_CALL_MARKER);
+	const call = marker?.[SERVICE_CALL_MARKER];
+	if (!marker || typeof call !== "object" || call === null) {
+		return null;
+	}
+	const { requestId, deploymentId, host, callerDeploymentId } = call as Record<
+		string,
+		unknown
+	>;
+	if (
+		typeof requestId !== "string" ||
+		typeof deploymentId !== "string" ||
+		typeof host !== "string" ||
+		typeof callerDeploymentId !== "string"
+	) {
+		return null;
+	}
+	return {
+		marker,
+		call: { requestId, deploymentId, host, callerDeploymentId },
+	};
+}
+
+/**
+ * Headers of a service-binding call as the handler served it. The calling
+ * worker wrote the originals, so every platform header it set is dropped and
+ * the request ID and host the handler pinned take their place.
+ */
+export function serviceCallHeaders(
+	headers: Record<string, string>,
+	call: ServiceCallMarker,
+): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const [name, value] of Object.entries(headers)) {
+		const lower = name.toLowerCase();
+		if (
+			lower.startsWith("x-ploy-") ||
+			lower === REQUEST_ID_HEADER.toLowerCase()
+		) {
+			continue;
+		}
+		result[name] = value;
+	}
+	result[REQUEST_ID_HEADER] = call.requestId;
+	result["X-Ploy-Host"] = call.host;
+	return result;
+}
+
 function recordUserWorkerUsage(event: TraceEvent): void {
+	// A service-binding call carries whatever headers the calling worker set,
+	// including its own attempt ID, so it must not report usage for it.
+	if (event.entrypoint === SERVICE_ENTRYPOINT) {
+		return;
+	}
 	const attemptId = getHeader(
 		event.event?.request?.headers ?? {},
 		"X-Ploy-Attempt-Id",
 	);
 	if (!attemptId) {
 		return;
+	}
+	const tenant = invocationTenant(event);
+	if (tenant) {
+		tenantCpu.record(tenant, event.cpuTime ?? 0);
 	}
 	workerUsage.record(attemptId, {
 		cpuTime: event.cpuTime ?? 0,
@@ -175,6 +259,18 @@ export function cpuLimitExceededLog(event: TraceEvent): {
 }
 
 export default {
+	// The dispatcher polls the projects refused for using more than their
+	// share of the thread.
+	fetch(request: Request, env: Env): Response {
+		if (new URL(request.url).pathname !== THROTTLED_TENANTS_PATH) {
+			return new Response("Not found", { status: 404 });
+		}
+		const limit = parseTenantCpuShareLimit(env.TENANT_CPU_SHARE_LIMIT);
+		return Response.json({
+			tenants: limit === undefined ? [] : tenantCpu.throttled(limit),
+		});
+	},
+
 	async tail(events: TraceEvent[], env: Env) {
 		// Record user worker usage first, so a dispatcher event never waits on a
 		// user worker event that is queued behind it in the same batch.
@@ -188,17 +284,38 @@ export default {
 				continue;
 			}
 
-			// Extract trace ID from request headers or generate a new one
-			// This allows request correlation across logs and request entries
-			const requestHeaders = event.event?.request?.headers ?? {};
-			const workflowExecutionId = getHeader(
-				requestHeaders,
-				"X-Ploy-Workflow-Execute",
-			);
 			const isDispatcherCandidate =
 				event.scriptName === "main" ||
 				event.scriptName === null ||
 				event.scriptName === undefined;
+			// A service-binding call is served by the dispatcher, but the request it
+			// reports is the one the calling worker built.
+			const serviceCall =
+				isDispatcherCandidate && event.entrypoint === SERVICE_ENTRYPOINT
+					? findServiceCall(event)
+					: undefined;
+			// Only the service entrypoint logs this marker. Anywhere else it was
+			// forged, or the runtime stopped reporting the entrypoint; either way
+			// the event's headers cannot be trusted to attribute it.
+			if (
+				serviceCall === null ||
+				(serviceCall === undefined &&
+					isDispatcherCandidate &&
+					findLogMarker(event, SERVICE_CALL_MARKER) !== undefined)
+			) {
+				continue;
+			}
+
+			// Extract trace ID from request headers or generate a new one
+			// This allows request correlation across logs and request entries
+			const rawRequestHeaders = event.event?.request?.headers ?? {};
+			const requestHeaders = serviceCall
+				? serviceCallHeaders(rawRequestHeaders, serviceCall.call)
+				: rawRequestHeaders;
+			const workflowExecutionId = getHeader(
+				requestHeaders,
+				"X-Ploy-Workflow-Execute",
+			);
 			const scopeMarker = isDispatcherCandidate
 				? findLogMarker(event, "__ployRequestScope")
 				: undefined;
@@ -244,15 +361,18 @@ export default {
 					timestamp: new Date(event.eventTimestamp ?? Date.now()).toISOString(),
 				});
 			}
-			const shouldIngestRequestLog =
-				!workflowExecutionId &&
-				!isUserWorkerEvent &&
-				shouldLogRequest(rawRequestUrl);
 			const requestUrl = resolveLogRequestUrl(rawRequestUrl, requestHeaders);
 			if (!requestUrl) {
 				// Skip internal requests unless they are workflow execution requests
 				continue;
 			}
+			// Judge the resolved URL, not the raw one: cron, queue, timer and
+			// workflow invocations are dialed on the handler pod's IP, so their raw
+			// URL looks internal while X-Ploy-Host names the deployment they ran
+			// for. Each workflow invocation runs one step and is logged like any
+			// other job, so its CPU time is metered.
+			const shouldIngestRequestLog =
+				!isUserWorkerEvent && shouldLogRequest(requestUrl);
 			const traceId = extractTraceId(requestHeaders) ?? id();
 			const workflow: WorkflowLogContext | null = workflowExecutionId
 				? {
@@ -279,7 +399,9 @@ export default {
 					(log) =>
 						(scopeMarker === undefined || !log.message.includes(scopeMarker)) &&
 						(attemptMarker === undefined ||
-							!log.message.includes(attemptMarker)),
+							!log.message.includes(attemptMarker)) &&
+						(serviceCall === undefined ||
+							!log.message.includes(serviceCall.marker)),
 				),
 				...(event.exceptions?.map((exception) => ({
 					level: "error",
@@ -342,6 +464,7 @@ export default {
 								url: requestUrl,
 								deploymentId:
 									userWorkerDeploymentId(event.scriptName) ??
+									serviceCall?.call.deploymentId ??
 									(scope?.requestId ===
 									getHeader(requestHeaders, "X-Request-Id")
 										? scope?.deploymentId
@@ -391,6 +514,12 @@ export default {
 						});
 					}
 
+					// A service call's platform headers were dropped above, so only
+					// the platform's job dispatchers can mark a request as a job.
+					const invocation = workerInvocationKind((name) =>
+						getHeader(requestHeaders, name),
+					);
+
 					// Generate ID and timestamp at the source (before HTTP latency)
 					const requestLogId = id();
 					const requestLogCreatedAt = new Date().toISOString();
@@ -415,12 +544,17 @@ export default {
 									? getHeader(requestHeaders, "X-Request-Id")
 									: undefined,
 								deploymentId:
-									scope?.requestId ===
+									serviceCall?.call.deploymentId ??
+									(scope?.requestId ===
 									(getHeader(requestHeaders, "X-Request-Id") ?? "")
 										? scope?.deploymentId
-										: undefined,
+										: undefined),
+								callerDeploymentId: serviceCall?.call.callerDeploymentId,
+								trigger: invocation === "request" ? undefined : invocation,
 								method: event.event.request.method,
-								headers: event.event.request.headers,
+								headers: serviceCall
+									? requestHeaders
+									: event.event.request.headers,
 								statusCode: event.event.response?.status,
 								// workerd only knows the edge's address; public ingress puts
 								// the client's in X-Real-IP.

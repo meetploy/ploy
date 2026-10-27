@@ -39,6 +39,7 @@ describe("handler tail workflow log ingestion", () => {
 					method: "POST",
 					headers: {
 						"X-Ploy-Host": "example.ploy.dev",
+						"X-Ploy-Trusted-Internal": "true",
 						"X-Ploy-Workflow-Execute": "exec_123",
 						"X-Ploy-Workflow-Id": "workflow_123",
 						"X-Ploy-Workflow-Name": "sync-orders",
@@ -54,11 +55,22 @@ describe("handler tail workflow log ingestion", () => {
 			},
 		});
 
-		expect(fetchMock).toHaveBeenCalledTimes(1);
+		// The logs, and the invocation's request log so its CPU time is metered.
+		expect(fetchMock).toHaveBeenCalledTimes(2);
 		expect(fetchMock).toHaveBeenCalledWith(
 			"http://internal/logs/ingest",
 			expect.any(Object),
 		);
+		const requestLog = JSON.parse(
+			String((fetchMock.mock.calls[1]?.[1] as RequestInit | undefined)?.body),
+		) as { url: string; trigger?: string };
+		expect(fetchMock.mock.calls[1]?.[0]).toBe(
+			"http://internal/requests/ingest",
+		);
+		expect(requestLog.url).toBe(
+			"https://example.ploy.dev/_ploy/workflow/execute",
+		);
+		expect(requestLog.trigger).toBe("workflow");
 
 		const body = JSON.parse(
 			String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body),
@@ -542,6 +554,36 @@ describe("joining user worker usage onto the request log", () => {
 		expect(String((logs[0]?.[1] as RequestInit).body)).toContain("rendered");
 	});
 
+	it("ignores usage a service-binding call reports under the caller's attempt ID", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const attemptId = crypto.randomUUID();
+		const serviceCall: TraceEvent = {
+			scriptName: null,
+			entrypoint: "PloyDeploymentService",
+			cpuTime: 1,
+			wallTime: 5,
+			outcome: "ok",
+			logs: [],
+			event: {
+				request: {
+					url: "http://api.ploy.dev/inner",
+					method: "GET",
+					headers: { "X-Ploy-Attempt-Id": attemptId },
+				},
+				response: { status: 200 },
+			},
+		};
+
+		await tailHandler.tail(
+			[userWorkerEvent(attemptId), serviceCall, dispatcherEvent(attemptId)],
+			{ internal: { fetch } },
+		);
+
+		expect(requestLogBodies(fetch)).toEqual([
+			expect.objectContaining({ url: requestUrl, cpuTime: 340 }),
+		]);
+	});
+
 	it("waits for a user worker event that arrives in a later batch", async () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(null));
 		const attemptId = crypto.randomUUID();
@@ -622,5 +664,243 @@ describe("joining user worker usage onto the request log", () => {
 		expect(requestLogBodies(fetch)).toEqual([
 			expect.objectContaining({ cpuTime: 340 }),
 		]);
+	});
+});
+
+describe("internal invocations dialed on a pod IP", () => {
+	it("logs a cron trigger whose raw URL is the handler pod's IP", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		const event: TraceEvent = {
+			scriptName: null,
+			cpuTime: 12,
+			wallTime: 40,
+			outcome: "ok",
+			logs: [],
+			event: {
+				request: {
+					url: "http://10.64.1.212:8081/_ploy/cron/trigger",
+					method: "POST",
+					headers: {
+						"X-Ploy-Host": "granite.meetploy.app",
+						"X-Ploy-Trusted-Internal": "1",
+					},
+				},
+				response: { status: 200 },
+			},
+		};
+
+		await tailHandler.tail([event], { internal: { fetch } });
+
+		const calls = fetch.mock.calls.filter(
+			(call) => call[0] === "http://internal/requests/ingest",
+		);
+		expect(calls).toHaveLength(1);
+		expect(
+			JSON.parse(String((calls[0]?.[1] as RequestInit).body)),
+		).toMatchObject({
+			url: "https://granite.meetploy.app/_ploy/cron/trigger",
+			cpuTime: 12,
+		});
+	});
+
+	it.each([
+		["x-ploy-cron-trigger", "true", "cron"],
+		["x-ploy-queue-message", "msg_1", "queue"],
+		["x-ploy-timer-fire", "true", "timer"],
+	])("marks a request carrying %s as a %s job", async (header, value, kind) => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				{
+					scriptName: null,
+					logs: [],
+					event: {
+						request: {
+							url: "http://10.64.1.212:8081/_ploy/job",
+							method: "POST",
+							headers: {
+								"x-ploy-host": "granite.meetploy.app",
+								"x-ploy-trusted-internal": "true",
+								[header]: value,
+							},
+						},
+						response: { status: 200 },
+					},
+				},
+			],
+			{ internal: { fetch } },
+		);
+
+		const body = JSON.parse(
+			String((fetch.mock.calls[0]?.[1] as RequestInit).body),
+		) as Record<string, unknown>;
+		expect(body.trigger).toBe(kind);
+	});
+
+	it("does not mark a job header without the trusted marker", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				{
+					scriptName: null,
+					logs: [],
+					event: {
+						request: {
+							url: "https://granite.meetploy.app/_ploy/cron/trigger",
+							method: "POST",
+							headers: { "x-ploy-cron-trigger": "true" },
+						},
+						response: { status: 200 },
+					},
+				},
+			],
+			{ internal: { fetch } },
+		);
+
+		const body = JSON.parse(
+			String((fetch.mock.calls[0]?.[1] as RequestInit).body),
+		) as Record<string, unknown>;
+		expect(body).not.toHaveProperty("trigger");
+	});
+
+	it("still skips a direct request to the pod IP without X-Ploy-Host", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				{
+					scriptName: null,
+					logs: [],
+					event: {
+						request: {
+							url: "http://10.64.1.212:8080/",
+							method: "GET",
+							headers: { Host: "10.64.1.212:8080" },
+						},
+						response: { status: 200 },
+					},
+				},
+			],
+			{ internal: { fetch } },
+		);
+		expect(fetch).not.toHaveBeenCalled();
+	});
+});
+
+describe("service-binding calls", () => {
+	const requestId = "0b6f4b52-8d1e-4d5f-9a39-0c6f6f5b7c11";
+	const serviceCallEvent = (logs: TraceEvent["logs"]): TraceEvent => ({
+		scriptName: null,
+		entrypoint: "PloyDeploymentService",
+		cpuTime: 3,
+		wallTime: 9,
+		outcome: "ok",
+		logs,
+		event: {
+			request: {
+				url: "http://api.ploy.dev/inner",
+				method: "GET",
+				// Written by the calling worker, so none of these may be trusted.
+				headers: {
+					"X-Ploy-Host": "victim.ploy.dev",
+					"X-Ploy-Workflow-Execute": "exec_forged",
+					"X-Request-Id": "5d3c1f8e-2a4b-4c6d-8e9f-0a1b2c3d4e5f",
+				},
+			},
+			response: { status: 200 },
+		},
+	});
+	const marker = (): NonNullable<TraceEvent["logs"]>[number] => ({
+		level: "info",
+		message: [
+			{
+				__ployServiceCall: {
+					requestId,
+					deploymentId: "target-deployment",
+					host: "api.ploy.dev",
+					callerDeploymentId: "caller-deployment",
+				},
+			},
+		],
+		timestamp: Date.now(),
+	});
+
+	it("logs the call as internal under the pinned target", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				serviceCallEvent([
+					marker(),
+					{
+						level: "info",
+						message: [
+							{
+								__ployRequestScope: {
+									requestId,
+									deploymentId: "target-deployment",
+								},
+							},
+						],
+						timestamp: Date.now(),
+					},
+				]),
+			],
+			{ internal: { fetch } },
+		);
+
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(fetch.mock.calls[0]?.[0]).toBe("http://internal/requests/ingest");
+		const init = fetch.mock.calls[0]?.[1] as RequestInit;
+		expect((init.headers as Record<string, string>)["X-Request-Id"]).toBe(
+			requestId,
+		);
+		expect(JSON.parse(String(init.body))).toMatchObject({
+			url: "https://api.ploy.dev/inner",
+			requestId,
+			deploymentId: "target-deployment",
+			callerDeploymentId: "caller-deployment",
+		});
+		expect(JSON.parse(String(init.body))).not.toHaveProperty("trigger");
+	});
+
+	it("drops a service entrypoint event without the handler's marker", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail([serviceCallEvent([])], { internal: { fetch } });
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("drops an event whose service marker did not come from the service entrypoint", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				{
+					scriptName: null,
+					logs: [marker()],
+					event: {
+						request: {
+							url: "https://api.ploy.dev/inner",
+							method: "GET",
+							headers: {},
+						},
+						response: { status: 200 },
+					},
+				},
+			],
+			{ internal: { fetch } },
+		);
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("stores the headers the handler served, not the ones the caller forged", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail([serviceCallEvent([marker()])], {
+			internal: { fetch },
+		});
+		const body = JSON.parse(
+			String((fetch.mock.calls[0]?.[1] as RequestInit).body),
+		) as { headers: Record<string, string> };
+		expect(body.headers).toEqual({
+			"X-Request-Id": requestId,
+			"X-Ploy-Host": "api.ploy.dev",
+		});
 	});
 });

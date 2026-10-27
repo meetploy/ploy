@@ -19,6 +19,7 @@ import {
 	resolveWorkerCpuLimitMs,
 	resolveWorkerJobCpuLimitsMs,
 	substituteEnvVars,
+	usageLimitsEnforced,
 	type WorkerJobCpuLimitsMs,
 } from "@meetploy/shared";
 
@@ -72,6 +73,14 @@ interface SandboxBinding {
 	bindingName: string;
 }
 
+interface ServiceBinding {
+	bindingName: string;
+	targetProjectId: string;
+	targetDeploymentId: string;
+	/** Production host of the target project; the handler routes internally. */
+	targetHost: string;
+}
+
 interface RedirectInstruction {
 	/** Absolute http(s) base URL; the handler appends the request path/query. */
 	url: string;
@@ -97,6 +106,10 @@ interface ResolvedResult {
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	sandboxBindings?: SandboxBinding[];
+	serviceBindings?: ServiceBinding[];
+	// Declared bindings with no eligible target; the handler answers their
+	// calls with 503 instead of leaving them undefined on the worker's env.
+	unavailableServiceBindings?: string[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 	// CPU time one request may spend in the deployment's JavaScript, from the
@@ -105,6 +118,9 @@ interface ResolvedResult {
 	// CPU time per background invocation (cron run, queue message, timer fire,
 	// workflow execution), from the organization's plan.
 	jobCpuLimitsMs?: WorkerJobCpuLimitsMs;
+	// The organization is over its monthly allowance and limits are enforced:
+	// the handler answers 402 instead of running the deployment.
+	usageLimited?: boolean;
 }
 
 interface ResolvedTarget {
@@ -271,7 +287,7 @@ async function getProjectWithBindings(projectId: string) {
 		where: { id: { eq: projectId } },
 		columns: { id: true },
 		with: {
-			organization: { columns: { plan: true } },
+			organization: { columns: { plan: true, usageLimitedAt: true } },
 			environmentVariables: { columns: { key: true, value: true } },
 			databaseBindings: {
 				columns: { bindingName: true, databaseId: true },
@@ -301,6 +317,25 @@ async function getProjectWithBindings(projectId: string) {
 				with: { timer: { columns: { name: true } } },
 			},
 			sandboxBindings: { columns: { bindingName: true } },
+			serviceBindings: {
+				columns: {
+					bindingName: true,
+					targetProjectId: true,
+					targetBranch: true,
+				},
+				with: {
+					targetProject: {
+						columns: {
+							id: true,
+							organizationId: true,
+							status: true,
+							deploymentUrl: true,
+							repositoryId: true,
+							latestDeploymentId: true,
+						},
+					},
+				},
+			},
 			authBinding: { columns: { bindingName: true, databaseId: true } },
 		},
 	});
@@ -441,6 +476,14 @@ async function resolveProjectBindings(
 	).map((b) => ({
 		bindingName: b.bindingName,
 	}));
+	// Resolved per request path (behind the bindings cache), so a new deployment
+	// of the target project is picked up within the cache's fresh window.
+	const { bindings: serviceBindings, unavailable: unavailableServiceBindings } =
+		await resolveServiceBindings(
+			project.organizationId,
+			project.id,
+			projectWithBindings?.serviceBindings ?? [],
+		);
 	const authBindingRow = projectWithBindings?.authBinding;
 	const authBinding: AuthBinding | null = authBindingRow
 		? {
@@ -477,6 +520,7 @@ async function resolveProjectBindings(
 			fs: fsBindings.length,
 			timer: timerBindings.length,
 			sandbox: sandboxBindings.length,
+			service: serviceBindings.length,
 			auth: authBinding !== null,
 		},
 	});
@@ -499,6 +543,11 @@ async function resolveProjectBindings(
 			workflowBindings.length > 0 ? workflowBindings : undefined,
 		timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
 		sandboxBindings: sandboxBindings.length > 0 ? sandboxBindings : undefined,
+		serviceBindings: serviceBindings.length > 0 ? serviceBindings : undefined,
+		unavailableServiceBindings:
+			unavailableServiceBindings.length > 0
+				? unavailableServiceBindings
+				: undefined,
 		authBinding: authBinding ?? undefined,
 		ai: project.ai ?? undefined,
 		logLevel: project.logLevel ?? undefined,
@@ -510,6 +559,11 @@ async function resolveProjectBindings(
 			projectWithBindings?.organization?.plan,
 			process.env,
 		),
+		usageLimited:
+			usageLimitsEnforced(process.env) &&
+			projectWithBindings?.organization?.usageLimitedAt
+				? true
+				: undefined,
 	};
 }
 
@@ -1314,4 +1368,83 @@ export async function resolveDeployment(
 		},
 		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
 	);
+}
+type ProjectServiceBindingRows = NonNullable<
+	Awaited<ReturnType<typeof getProjectWithBindings>>
+>["serviceBindings"];
+
+/**
+ * Resolve each declared service binding to the exact deployment the handler
+ * invokes for it.
+ *
+ * Fails closed: a target in another organization, a project that is no longer
+ * active, or one without an eligible deployment drops the binding entirely
+ * rather than routing somewhere the caller did not ask for. The organization
+ * check is the trust boundary — a binding may only ever reach a project the
+ * same organization owns.
+ */
+async function resolveServiceBindings(
+	organizationId: string,
+	projectId: string,
+	rows: ProjectServiceBindingRows,
+): Promise<{ bindings: ServiceBinding[]; unavailable: string[] }> {
+	const bindings: ServiceBinding[] = [];
+	const unavailable: string[] = [];
+
+	for (const row of rows) {
+		const target = row.targetProject;
+
+		if (
+			!target ||
+			target.status !== ProjectStatus.ACTIVE ||
+			target.organizationId !== organizationId
+		) {
+			logger.warn("Dropping service binding with ineligible target", {
+				projectId,
+				bindingName: row.bindingName,
+				targetProjectId: row.targetProjectId,
+				reason: !target
+					? "target project missing"
+					: target.organizationId !== organizationId
+						? "target project in another organization"
+						: "target project not active",
+			});
+			unavailable.push(row.bindingName);
+			continue;
+		}
+
+		const targetDeploymentId = row.targetBranch
+			? ((
+					await db.query.deployment.findFirst({
+						where: {
+							projectId: { eq: target.id },
+							branch: { eq: row.targetBranch },
+							status: { eq: DeploymentStatus.SUCCESS },
+						},
+						columns: { id: true },
+						orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+					})
+				)?.id ?? null)
+			: await resolveDefaultBranchDeploymentId(target);
+
+		if (!targetDeploymentId) {
+			logger.warn("Dropping service binding without a target deployment", {
+				projectId,
+				bindingName: row.bindingName,
+				targetProjectId: target.id,
+				targetBranch: row.targetBranch,
+			});
+			unavailable.push(row.bindingName);
+			continue;
+		}
+
+		bindings.push({
+			bindingName: row.bindingName,
+			targetProjectId: target.id,
+			targetDeploymentId,
+			targetHost: target.deploymentUrl,
+		});
+	}
+
+	return { bindings, unavailable };
 }

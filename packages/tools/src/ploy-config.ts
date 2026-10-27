@@ -27,6 +27,40 @@ import {
 	resolvePloyConfigExtendsSync,
 	type ResolvedPloyConfig,
 } from "./ploy-config-extends.js";
+/**
+ * Service binding config that targets another project in the same
+ * organization. A service binding value can be either a simple project name
+ * or an object with the project name and options.
+ */
+export interface ServiceBindingConfig {
+	/** Name of the target project in the same organization. */
+	project: string;
+	/**
+	 * Branch whose latest successful deployment the binding resolves to.
+	 * Defaults to the target project's production (default branch) deployment.
+	 */
+	branch?: string;
+}
+
+/** A service binding value: either a target project name or a config object. */
+export type ServiceBindingValue = string | ServiceBindingConfig;
+
+/**
+ * Returns the target project name for a service binding value.
+ */
+export function getServiceProject(value: ServiceBindingValue): string {
+	return typeof value === "string" ? value : value.project;
+}
+
+/**
+ * Returns the branch a service binding targets, or undefined to use the
+ * target project's production deployment.
+ */
+export function getServiceBranch(
+	value: ServiceBindingValue,
+): string | undefined {
+	return typeof value === "string" ? undefined : value.branch;
+}
 
 const readFileAsync = promisify(readFile);
 
@@ -190,6 +224,9 @@ export interface PloyConfig {
 	// Sandbox namespace bindings: bindingName -> container image (image is
 	// reserved for future use; the control plane currently uses its default).
 	sandbox?: Record<string, string>;
+	// Service bindings: bindingName -> target project in the same organization.
+	// env.<bindingName>.fetch() invokes that project's deployment internally.
+	service?: Record<string, ServiceBindingValue>;
 	workflow?: Record<string, WorkflowBindingValue>;
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
@@ -472,6 +509,7 @@ export interface PloyConfigValidationOptions {
 }
 
 const BINDING_NAME_REGEX = /^[A-Z][A-Z0-9_]*$/;
+const PROJECT_NAME_REGEX = /^[a-z0-9][a-z0-9-]*$/;
 const RESOURCE_NAME_REGEX = /^[a-z][a-z0-9_]*$/;
 
 function validateReservedBindingName(
@@ -805,6 +843,7 @@ export function validatePloyConfig(
 	validateBindings(config.state, "state", configFile);
 	validateBindings(config.fs, "fs", configFile);
 	validateBindings(config.sandbox, "sandbox", configFile);
+	validateServiceBindings(config.service, configFile);
 	validateWorkflowBindings(config.workflow, configFile);
 	validateCronBindings(config.cron, configFile);
 	validateBindings(config.timer, "timer", configFile);
@@ -846,7 +885,7 @@ export function validatePloyConfig(
 		if (typeof config.name !== "string") {
 			throw new Error(`'name' in ${configFile} must be a string`);
 		}
-		if (!/^[a-z0-9][a-z0-9-]*$/.test(config.name)) {
+		if (!PROJECT_NAME_REGEX.test(config.name)) {
 			throw new Error(
 				`Invalid project name '${config.name}' in ${configFile}. ` +
 					`Project names must contain only lowercase letters, digits, and hyphens (e.g., 'api', 'web-app').`,
@@ -1386,4 +1425,56 @@ export function getWorkerEntryPoint(
 	throw new Error(
 		"Could not find worker entry point. Specify 'main' in ploy.yaml",
 	);
+}
+/**
+ * Validates service binding names and their target projects.
+ */
+function validateServiceBindings(
+	bindings: Record<string, ServiceBindingValue> | undefined,
+	configFile: string,
+): void {
+	if (bindings === undefined) {
+		return;
+	}
+
+	for (const [bindingName, value] of Object.entries(bindings)) {
+		if (!BINDING_NAME_REGEX.test(bindingName)) {
+			throw new Error(
+				`Invalid service binding name '${bindingName}' in ${configFile}. ` +
+					`Binding names must be uppercase with underscores (e.g., API, BILLING_API)`,
+			);
+		}
+		validateReservedBindingName(bindingName, "service", configFile);
+
+		if (
+			typeof value !== "string" &&
+			(typeof value !== "object" || value === null || Array.isArray(value))
+		) {
+			throw new Error(
+				`Service binding '${bindingName}' in ${configFile} must be a target project name ` +
+					`or an object with a 'project' field`,
+			);
+		}
+
+		const projectName = getServiceProject(value);
+		if (typeof projectName !== "string" || projectName === "") {
+			throw new Error(
+				`Service binding '${bindingName}' in ${configFile} must name a target project`,
+			);
+		}
+
+		if (!PROJECT_NAME_REGEX.test(projectName)) {
+			throw new Error(
+				`Invalid target project '${projectName}' for service binding '${bindingName}' in ${configFile}. ` +
+					`Project names must contain only lowercase letters, digits, and hyphens (e.g., 'api', 'web-app').`,
+			);
+		}
+
+		const branch = getServiceBranch(value);
+		if (branch !== undefined && (typeof branch !== "string" || branch === "")) {
+			throw new Error(
+				`'branch' for service binding '${bindingName}' in ${configFile} must be a non-empty string`,
+			);
+		}
+	}
 }

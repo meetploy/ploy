@@ -2,6 +2,20 @@ import { DIAGNOSTIC_SNAPSHOT_KEY } from "@/diagnostics.js";
 
 import { redisClient } from "@meetploy/cache";
 import { sql, withStatementTimeout } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
+
+/** Rows deleted per statement, matching the log-retention batch size. */
+const RETENTION_BATCH_SIZE = 2000;
+/** Max batches per run; the hourly schedule drains any backlog. */
+const RETENTION_BATCHES = 25;
+/** Per-statement timeout so a slow delete fails fast. */
+const RETENTION_TIMEOUT_MS = 10_000;
+/**
+ * Where the orphan sweep resumes. The sweep pages through the primary key, so
+ * the cursor is the last request_id it looked at.
+ */
+export const CORRELATION_CURSOR_KEY =
+	"worker:diagnostic-retention:correlation-cursor";
 
 export async function processDiagnosticAggregation(): Promise<void> {
 	if (process.env.PLOY_DIAGNOSTICS_ENABLED !== "true") {
@@ -110,35 +124,132 @@ export async function processDiagnosticAggregation(): Promise<void> {
 }
 
 export async function processDiagnosticRetention(): Promise<void> {
-	for (let batch = 0; batch < 25; batch++) {
-		const count = await withStatementTimeout(10000, async (tx) => {
-			await tx.execute(
-				sql`delete from request_log_correlation where request_id in (select link.request_id from request_log_correlation link where not exists (select 1 from request_log r where r.id = link.request_log_id) limit 2000)`,
-			);
-			const removed = await tx.execute<{
-				request_id: string;
-			}>(sql`with expired as materialized (
+	const failures: unknown[] = [];
+	// Kept separate from the diagnostic deletes below: a failing sweep must not
+	// stop request_diagnostic and diagnostic_dead_letter from being cleaned up.
+	try {
+		await sweepOrphanedCorrelations();
+	} catch (error) {
+		logger.warn("Correlation sweep failed", { error });
+		failures.push(error);
+	}
+	try {
+		await cleanupExpiredDiagnostics();
+	} catch (error) {
+		logger.warn("Diagnostic retention failed", { error });
+		failures.push(error);
+	}
+	if (failures.length) {
+		throw new AggregateError(failures, "Diagnostic retention steps failed");
+	}
+}
+
+async function cleanupExpiredDiagnostics(): Promise<void> {
+	for (let batch = 0; batch < RETENTION_BATCHES; batch++) {
+		const count = await withStatementTimeout(
+			RETENTION_TIMEOUT_MS,
+			async (tx) => {
+				const removed = await tx.execute<{
+					request_id: string;
+				}>(sql`with expired as materialized (
 				select d.request_id from request_diagnostic d left join organization o on o.id = d.organization_id left join project p on p.id = d.project_id
 				where (d.project_id is not null and (p.id is null or p.status = 'deleted')) or (d.organization_id is not null and (o.id is null or o.status = 'deleted'))
 				or (d.timestamp < now() - interval '24 hours' and (not d.failed or d.project_id is null))
 				or (o.plan = 'free' and d.timestamp < now() - interval '3 days')
-				or (o.plan = 'pro' and d.timestamp < now() - interval '90 days') limit 2000
+				or (o.plan = 'pro' and d.timestamp < now() - interval '90 days') limit ${RETENTION_BATCH_SIZE}
 			) delete from request_diagnostic where request_id in (select request_id from expired where pg_try_advisory_xact_lock(hashtextextended(request_id, 0))) returning request_id`);
-			if (removed.rows.length) {
+				if (removed.rows.length) {
+					await tx.execute(
+						sql`delete from request_diagnostic_event where request_id = any(array[${sql.join(
+							removed.rows.map((row) => sql`${row.request_id}`),
+							sql`, `,
+						)}]::text[])`,
+					);
+				}
 				await tx.execute(
-					sql`delete from request_diagnostic_event where request_id = any(array[${sql.join(
-						removed.rows.map((row) => sql`${row.request_id}`),
+					sql`delete from diagnostic_dead_letter where id in (select id from diagnostic_dead_letter where created_at < now() - interval '7 days' limit ${RETENTION_BATCH_SIZE})`,
+				);
+				return removed.rows.length;
+			},
+		);
+		if (count < RETENTION_BATCH_SIZE) {
+			break;
+		}
+	}
+}
+
+/**
+ * Backstop sweep for correlation links whose request_log row is gone.
+ *
+ * Log retention deletes links together with their log rows, so this only has
+ * to catch links orphaned by an interrupted or failed retention run.
+ *
+ * It pages through the primary key from a stored cursor instead of selecting
+ * orphans directly: `where not exists (...) limit n` bounds the output, not the
+ * work, so once the leading rows are all live it has to scan the whole table
+ * before it can fill a single batch, and every batch restarts that scan. Paging
+ * keeps each statement to one bounded index scan whatever the orphan density,
+ * and the cursor means consecutive runs look at new rows.
+ */
+async function sweepOrphanedCorrelations(): Promise<void> {
+	let cursor = (await redisClient.get(CORRELATION_CURSOR_KEY)) ?? "";
+	let swept = 0;
+	for (let page = 0; page < RETENTION_BATCHES; page++) {
+		const next = await withStatementTimeout(
+			RETENTION_TIMEOUT_MS,
+			async (tx) => {
+				const links = await tx.execute<{
+					request_id: string;
+					request_log_id: string;
+				}>(
+					sql`select request_id, request_log_id from request_log_correlation
+						where request_id > ${cursor} order by request_id limit ${RETENTION_BATCH_SIZE}`,
+				);
+				if (!links.rows.length) {
+					return null;
+				}
+				const logIds = [
+					...new Set(links.rows.map((link) => link.request_log_id)),
+				];
+				// Probing the ids this page holds keeps the existence check a bounded
+				// primary-key lookup. An anti-join against request_log would let the
+				// planner hash the whole log table for one page of links.
+				const alive = await tx.execute<{ id: string }>(
+					sql`select id from request_log where id = any(array[${sql.join(
+						logIds.map((id) => sql`${id}`),
 						sql`, `,
 					)}]::text[])`,
 				);
-			}
-			await tx.execute(
-				sql`delete from diagnostic_dead_letter where id in (select id from diagnostic_dead_letter where created_at < now() - interval '7 days' limit 2000)`,
-			);
-			return removed.rows.length;
-		});
-		if (count < 2000) {
+				const live = new Set(alive.rows.map((row) => row.id));
+				const orphans = links.rows
+					.filter((link) => !live.has(link.request_log_id))
+					.map((link) => link.request_id);
+				if (orphans.length) {
+					await tx.execute(
+						sql`delete from request_log_correlation where request_id = any(array[${sql.join(
+							orphans.map((requestId) => sql`${requestId}`),
+							sql`, `,
+						)}]::text[])`,
+					);
+				}
+				return {
+					last: links.rows[links.rows.length - 1].request_id,
+					scanned: links.rows.length,
+					orphans: orphans.length,
+				};
+			},
+		);
+		swept += next?.orphans ?? 0;
+		if (next === null || next.scanned < RETENTION_BATCH_SIZE) {
+			// End of the table: restart from the beginning on the next run so rows
+			// inserted behind the cursor are seen.
+			cursor = "";
 			break;
 		}
+		cursor = next.last;
+	}
+	await redisClient.set(CORRELATION_CURSOR_KEY, cursor);
+	if (swept) {
+		logger.info("Swept orphaned request log correlations", { swept });
 	}
 }

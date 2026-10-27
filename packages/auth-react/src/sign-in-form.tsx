@@ -2,11 +2,15 @@
 
 import { useCallback, useState } from "react";
 
-import { useAuth } from "./auth-provider.js";
+import {
+	AlternativeMethods,
+	describeRedirectError,
+} from "./alternative-methods.js";
+import { mergeAppearance, useAuth } from "./auth-provider.js";
 import { ChevronRightIcon, ShieldCheckIcon } from "./icons.js";
-import { styles, useStyles } from "./styles.js";
+import { rootProps, styles, useStyles } from "./styles.js";
 
-import type { SignInFormProps } from "./types.js";
+import type { PloyUser, SignInFormProps } from "./types.js";
 import type { FormEvent } from "react";
 
 export function SignInForm({
@@ -16,23 +20,27 @@ export function SignInForm({
 	className,
 	onSignUpClick,
 	theme = "auto",
+	appearance,
 }: SignInFormProps) {
 	useStyles();
 
-	const { signIn } = useAuth();
+	const context = useAuth();
+	const { signIn, signInWithPasskey, config, redirectError } = context;
+	const resolvedAppearance = mergeAppearance(context.appearance, appearance);
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const passwordEnabled = config?.password ?? true;
+	const shownError = error ?? describeRedirectError(redirectError);
 
-	const handleSubmit = useCallback(
-		async (e: FormEvent) => {
-			e.preventDefault();
+	const run = useCallback(
+		async (action: () => Promise<PloyUser>) => {
 			setError(null);
 			setIsSubmitting(true);
 
 			try {
-				const user = await signIn(email, password);
+				const user = await action();
 				onSuccess?.(user);
 				if (redirectTo && typeof window !== "undefined") {
 					window.location.href = redirectTo;
@@ -45,13 +53,24 @@ export function SignInForm({
 				setIsSubmitting(false);
 			}
 		},
-		[email, password, signIn, onSuccess, onError, redirectTo],
+		[onSuccess, onError, redirectTo],
+	);
+
+	const handleSubmit = useCallback(
+		async (e: FormEvent) => {
+			e.preventDefault();
+			await run(() => signIn(email, password));
+		},
+		[email, password, signIn, run],
 	);
 
 	return (
 		<div
-			className={`${styles.container} ${className ?? ""}`.trim()}
-			{...(theme !== "auto" ? { "data-ploy-theme": theme } : {})}
+			{...rootProps(
+				theme,
+				resolvedAppearance,
+				`${styles.container} ${className ?? ""}`,
+			)}
 		>
 			<div className={styles.card}>
 				<div className={styles.header}>
@@ -61,63 +80,85 @@ export function SignInForm({
 					</p>
 				</div>
 
-				<form
-					className={styles.form}
-					onSubmit={(e) => {
-						void handleSubmit(e);
-					}}
-				>
-					<div className={styles.field}>
-						<label htmlFor="ploy-signin-email" className={styles.label}>
-							Email address
-						</label>
-						<input
-							type="email"
-							id="ploy-signin-email"
-							value={email}
-							onChange={(e) => {
-								setEmail(e.target.value);
-							}}
-							required
-							autoComplete="email"
-							disabled={isSubmitting}
-							className={styles.input}
-						/>
-					</div>
+				<AlternativeMethods
+					redirectTo={redirectTo}
+					disabled={isSubmitting}
+					passkeyLabel="Sign in with a passkey"
+					onPasskey={
+						config?.passkey
+							? () => {
+									void run(signInWithPasskey);
+								}
+							: undefined
+					}
+					showDivider={passwordEnabled}
+				/>
 
-					<div className={styles.field}>
-						<label htmlFor="ploy-signin-password" className={styles.label}>
-							Password
-						</label>
-						<input
-							type="password"
-							id="ploy-signin-password"
-							value={password}
-							onChange={(e) => {
-								setPassword(e.target.value);
-							}}
-							required
-							autoComplete="current-password"
-							disabled={isSubmitting}
-							className={styles.input}
-						/>
-					</div>
-
-					{error && (
-						<div className={styles.error} role="alert">
-							{error}
-						</div>
-					)}
-
-					<button
-						type="submit"
-						disabled={isSubmitting}
-						className={styles.button}
+				{passwordEnabled ? (
+					<form
+						className={styles.form}
+						onSubmit={(e) => {
+							void handleSubmit(e);
+						}}
 					>
-						{isSubmitting ? "Signing in..." : "Continue"}
-						<ChevronRightIcon className={styles.buttonIcon} />
-					</button>
-				</form>
+						<div className={styles.field}>
+							<label htmlFor="ploy-signin-email" className={styles.label}>
+								Email address
+							</label>
+							<input
+								type="email"
+								id="ploy-signin-email"
+								value={email}
+								onChange={(e) => {
+									setEmail(e.target.value);
+								}}
+								required
+								autoComplete="username webauthn"
+								disabled={isSubmitting}
+								className={styles.input}
+							/>
+						</div>
+
+						<div className={styles.field}>
+							<label htmlFor="ploy-signin-password" className={styles.label}>
+								Password
+							</label>
+							<input
+								type="password"
+								id="ploy-signin-password"
+								value={password}
+								onChange={(e) => {
+									setPassword(e.target.value);
+								}}
+								required
+								autoComplete="current-password"
+								disabled={isSubmitting}
+								className={styles.input}
+							/>
+						</div>
+
+						{shownError && (
+							<div className={styles.error} role="alert">
+								{shownError}
+							</div>
+						)}
+
+						<button
+							type="submit"
+							disabled={isSubmitting}
+							className={styles.button}
+						>
+							{isSubmitting ? "Signing in..." : "Continue"}
+							<ChevronRightIcon className={styles.buttonIcon} />
+						</button>
+					</form>
+				) : (
+					shownError && (
+						<div className={styles.error} role="alert">
+							{shownError}
+						</div>
+					)
+				)}
 
 				<div className={styles.footer}>
 					{onSignUpClick && (
@@ -133,13 +174,15 @@ export function SignInForm({
 						</p>
 					)}
 
-					<div className={styles.branding}>
-						<span>Secured by</span>
-						<div className={styles.brandingLogo}>
-							<ShieldCheckIcon className={styles.brandingIcon} />
-							<span>Ploy Auth</span>
+					{!resolvedAppearance?.hideBranding && (
+						<div className={styles.branding}>
+							<span>Secured by</span>
+							<div className={styles.brandingLogo}>
+								<ShieldCheckIcon className={styles.brandingIcon} />
+								<span>Ploy Auth</span>
+							</div>
 						</div>
-					</div>
+					)}
 				</div>
 			</div>
 		</div>

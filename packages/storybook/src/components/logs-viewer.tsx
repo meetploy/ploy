@@ -16,6 +16,7 @@ import {
 	useCallback,
 	useState,
 	type MouseEvent,
+	type ReactNode,
 } from "react";
 
 import { prettyPrintEmbeddedJson } from "@/components/json-aware-text";
@@ -23,7 +24,11 @@ import { cn, formatBytes, formatDuration, formatLogTime } from "@/lib/utils";
 
 import { attributionLabel } from "@meetploy/shared";
 
-import type { HttpLogData, UnifiedLogMessage } from "@meetploy/shared";
+import type {
+	HttpLogData,
+	UnifiedLogMessage,
+	WorkerJobKind,
+} from "@meetploy/shared";
 
 export type { HttpLogData, UnifiedLogMessage } from "@meetploy/shared";
 
@@ -429,6 +434,43 @@ export function makeTraceIdField(
 	};
 }
 
+const TRIGGERS: Record<WorkerJobKind, { label: string; description: string }> =
+	{
+		cron: {
+			label: "cron trigger",
+			description: "Invoked by a scheduled cron trigger",
+		},
+		queue: {
+			label: "queue message",
+			description: "Invoked to deliver a queue message",
+		},
+		timer: {
+			label: "timer",
+			description: "Invoked by a timer firing",
+		},
+		workflow: {
+			label: "workflow",
+			description: "Invoked to run a workflow step",
+		},
+	};
+
+function InternalBadge({
+	title,
+	children,
+}: {
+	title: string;
+	children: ReactNode;
+}) {
+	return (
+		<span
+			title={title}
+			className="mt-1 inline-flex items-center rounded px-1.5 py-0.5 font-sans text-xs bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+		>
+			{children}
+		</span>
+	);
+}
+
 function CopyButton({ value }: { value: string }) {
 	const [copied, setCopied] = useState(false);
 	const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -640,6 +682,21 @@ export function LogsViewer({
 						>
 							{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
 						</span>
+
+						{httpData?.caller ? (
+							<InternalBadge
+								title={`Invoked through a service binding by deployment ${httpData.caller.deploymentId}, without leaving the platform network`}
+							>
+								Internal · from{" "}
+								{httpData.caller.projectName ?? httpData.caller.deploymentId}
+							</InternalBadge>
+						) : (
+							httpData?.trigger && (
+								<InternalBadge title={TRIGGERS[httpData.trigger].description}>
+									Internal · {TRIGGERS[httpData.trigger].label}
+								</InternalBadge>
+							)
+						)}
 
 						{httpData?.attribution && (
 							<details className="mt-1 min-w-0 text-gray-700 dark:text-gray-300">

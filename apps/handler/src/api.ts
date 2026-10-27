@@ -50,6 +50,14 @@ export interface SandboxBinding {
 	bindingName: string;
 }
 
+export interface ServiceBinding {
+	bindingName: string;
+	targetProjectId: string;
+	targetDeploymentId: string;
+	/** Production host of the target project, used for internal routing only. */
+	targetHost: string;
+}
+
 export interface RedirectInstruction {
 	/** Absolute http(s) base URL; the request path and query are appended. */
 	url: string;
@@ -74,6 +82,9 @@ export interface ResolvedDeployment {
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	sandboxBindings?: SandboxBinding[];
+	serviceBindings?: ServiceBinding[];
+	/** Declared service bindings without an eligible target. */
+	unavailableServiceBindings?: string[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 	maxLogLineChars?: number;
@@ -83,6 +94,8 @@ export interface ResolvedDeployment {
 	// CPU time per background invocation. Absent from older resolvers, in which
 	// case jobs fall back to the request limit; an absent kind has no limit.
 	jobCpuLimitsMs?: WorkerJobCpuLimitsMs;
+	// The organization is over its monthly allowance.
+	usageLimited?: boolean;
 }
 
 // Timeout for internal deployment resolution calls (ms)

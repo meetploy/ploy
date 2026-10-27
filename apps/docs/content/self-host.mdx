@@ -557,11 +557,11 @@ organization's plan. Organizations on a self-hosted instance use the
 
 | Variable                              | Default (Free / Pro / Enterprise) |
 | ------------------------------------- | --------------------------------- |
-| `WORKER_CPU_LIMIT_MS_<PLAN>`          | `1000` / `5000` / `30000`         |
-| `WORKER_CPU_LIMIT_MS_QUEUE_<PLAN>`    | `5000` / `30000` / `60000`        |
-| `WORKER_CPU_LIMIT_MS_TIMER_<PLAN>`    | `5000` / `30000` / `60000`        |
-| `WORKER_CPU_LIMIT_MS_CRON_<PLAN>`     | `10000` / `60000` / `120000`      |
-| `WORKER_CPU_LIMIT_MS_WORKFLOW_<PLAN>` | `15000` / `120000` / `300000`     |
+| `WORKER_CPU_LIMIT_MS_<PLAN>`          | `1000` / `30000` / `300000`       |
+| `WORKER_CPU_LIMIT_MS_QUEUE_<PLAN>`    | `5000` / `30000` / `300000`       |
+| `WORKER_CPU_LIMIT_MS_TIMER_<PLAN>`    | `5000` / `30000` / `300000`       |
+| `WORKER_CPU_LIMIT_MS_CRON_<PLAN>`     | `10000` / `300000` / `900000`     |
+| `WORKER_CPU_LIMIT_MS_WORKFLOW_<PLAN>` | `15000` / `300000` / `900000`     |
 
 `<PLAN>` is `FREE`, `PRO`, or `ENTERPRISE`, for example
 `WORKER_CPU_LIMIT_MS_CRON_FREE=60000`. The first row applies to HTTP requests.

@@ -23,9 +23,12 @@ import {
 	generateWrapperCode,
 	resolvePublicProtocol,
 	shouldUseLegacyAssetFallback,
+	tryServeDynamicAsset,
 	workerStartupLimits,
 	type WrapperConfig,
 } from "./serve.js";
+
+import type { BuildManifest } from "./load.js";
 
 const nextRequestContextSymbol = Symbol.for("@next/request-context");
 
@@ -149,6 +152,176 @@ describe("shouldUseLegacyAssetFallback", () => {
 				"/dashboard",
 			),
 		).toBe(false);
+	});
+});
+
+describe("tryServeDynamicAsset", () => {
+	let fsDirCounter = 0;
+
+	function createAssetStore(objects: Record<string, string>) {
+		const fsDir = `sites/project/deployment-${String(fsDirCounter++)}/`;
+		const stored = new Map(
+			Object.entries(objects).map(([key, value]) => [`${fsDir}${key}`, value]),
+		);
+		const s3Client = {
+			getObject: vi.fn((key: string) =>
+				Promise.resolve(stored.get(key) ?? null),
+			),
+			getObjectResponse: vi.fn((key: string) => {
+				const value = stored.get(key);
+				return Promise.resolve(
+					value === undefined ? null : new Response(value),
+				);
+			}),
+		};
+		return { fsDir, s3Client };
+	}
+
+	function indexed(paths: string[]): Record<string, string> {
+		return {
+			"ploy-assets.json": JSON.stringify({ version: 1, paths }),
+			...Object.fromEntries(
+				paths.map((path) => [`assets${path}`, `body of ${path}`]),
+			),
+		};
+	}
+
+	const indexedManifest: BuildManifest = {
+		version: 1,
+		assets: { index: "ploy-assets.json" },
+	};
+
+	function serve(
+		store: ReturnType<typeof createAssetStore>,
+		pathname: string,
+		manifest: BuildManifest,
+		headers: Record<string, string> = {},
+	) {
+		return tryServeDynamicAsset(
+			store.s3Client,
+			store.fsDir,
+			pathname,
+			new Request(`https://app.example${pathname}`, { headers }),
+			manifest,
+		);
+	}
+
+	it("runs the worker without asset lookups when the index has no match", async () => {
+		const store = createAssetStore(indexed(["/about.html"]));
+
+		expect(await serve(store, "/dashboard", indexedManifest)).toBeNull();
+		expect(await serve(store, "/api/data.json", indexedManifest)).toBeNull();
+
+		expect(store.s3Client.getObjectResponse).not.toHaveBeenCalled();
+		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
+	});
+
+	it("fetches only the indexed candidate", async () => {
+		const store = createAssetStore(indexed(["/docs/index.html"]));
+
+		const response = await serve(store, "/docs", indexedManifest);
+
+		expect(await response?.text()).toBe("body of /docs/index.html");
+		expect(response?.headers.get("Content-Type")).toBe("text/html");
+		expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(1);
+		expect(store.s3Client.getObjectResponse).toHaveBeenCalledWith(
+			`${store.fsDir}assets/docs/index.html`,
+		);
+	});
+
+	it("matches the decoded request path against stored file names", async () => {
+		const store = createAssetStore(indexed(["/caf\u00e9.html"]));
+
+		const response = await serve(store, "/caf\u00e9", indexedManifest);
+
+		expect(await response?.text()).toBe("body of /caf\u00e9.html");
+		expect(store.s3Client.getObjectResponse).toHaveBeenCalledWith(
+			`${store.fsDir}assets/caf\u00e9.html`,
+		);
+	});
+
+	it("resolves SPA and 404 fallbacks from the index", async () => {
+		const spa = createAssetStore(indexed(["/index.html"]));
+		const spaResponse = await serve(
+			spa,
+			"/settings",
+			{
+				version: 1,
+				assets: {
+					index: "ploy-assets.json",
+					notFoundHandling: "single-page-application",
+				},
+			},
+			{ Accept: "text/html" },
+		);
+		expect(await spaResponse?.text()).toBe("body of /index.html");
+		expect(spa.s3Client.getObjectResponse).toHaveBeenCalledTimes(1);
+
+		const notFound = createAssetStore(indexed(["/404.html"]));
+		const notFoundResponse = await serve(notFound, "/a/b/c", {
+			version: 1,
+			assets: { index: "ploy-assets.json", notFoundHandling: "404-page" },
+		});
+		expect(notFoundResponse?.status).toBe(404);
+		expect(await notFoundResponse?.text()).toBe("body of /404.html");
+		expect(notFound.s3Client.getObjectResponse).toHaveBeenCalledTimes(1);
+	});
+
+	it("reuses the cached index across requests", async () => {
+		const store = createAssetStore(indexed(["/about.html"]));
+
+		await serve(store, "/one", indexedManifest);
+		await serve(store, "/two", indexedManifest);
+
+		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
+	});
+
+	it("probes storage for deployments without an index", async () => {
+		const store = createAssetStore({ "assets/about.html": "about" });
+
+		expect(
+			await serve(store, "/dashboard", { version: 1, assets: {} }),
+		).toBeNull();
+		const response = await serve(store, "/about", { version: 1, assets: {} });
+
+		expect(await response?.text()).toBe("about");
+		expect(store.s3Client.getObject).not.toHaveBeenCalled();
+		expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(3);
+	});
+
+	it("falls back to probing when the index cannot be read", async () => {
+		const store = createAssetStore({ "assets/about.html": "about" });
+		store.s3Client.getObject.mockRejectedValue(new Error("storage down"));
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+		const response = await serve(store, "/about", indexedManifest);
+		await serve(store, "/other", indexedManifest);
+
+		expect(await response?.text()).toBe("about");
+		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
+	});
+
+	it("remembers a missing index instead of refetching it", async () => {
+		const store = createAssetStore({ "assets/about.html": "about" });
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+		await serve(store, "/one", indexedManifest);
+		const response = await serve(store, "/about", indexedManifest);
+
+		expect(await response?.text()).toBe("about");
+		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
+	});
+
+	it("ignores index names other than the platform object", async () => {
+		const store = createAssetStore({ "assets/about.html": "about" });
+
+		const response = await serve(store, "/about", {
+			version: 1,
+			assets: { index: "../other/ploy-assets.json" },
+		});
+
+		expect(await response?.text()).toBe("about");
+		expect(store.s3Client.getObject).not.toHaveBeenCalled();
 	});
 });
 
@@ -568,6 +741,7 @@ function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
 		workflowBindings: [],
 		timerBindings: [],
 		sandboxBindings: [],
+		serviceBindings: [],
 		...overrides,
 	};
 }

@@ -42,6 +42,7 @@ declare global {
 	type FileStorageBinding = import("@meetploy/types").FileStorageBinding;
 	type TimerBinding = import("@meetploy/types").TimerBinding;
 	type SandboxBinding = import("@meetploy/types").SandboxBinding;
+	type ServiceBinding = import("@meetploy/types").ServiceBinding;
 	type SandboxClient = import("@meetploy/types").SandboxClient;
 	type SandboxSession = import("@meetploy/types").SandboxSession;
 	type PloyAuth = import("@meetploy/types").PloyAuth;

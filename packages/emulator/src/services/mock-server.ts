@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
+import { loadEnvVars } from "@/config/env.js";
 import {
 	DEFAULT_STEP_TIMEOUT_S,
 	DEFAULT_WORKFLOW_TIMEOUT_S,
@@ -12,7 +13,7 @@ import { getDataDir } from "@/utils/paths.js";
 
 import { createSandboxRoutes } from "@meetploy/sandbox-core";
 
-import { createAuthHandlers } from "./auth-service.js";
+import { createEmulatorAuthRoutes } from "./auth-service.js";
 import { createCacheHandlers } from "./cache-service.js";
 import { createCronScheduler, type CronScheduler } from "./cron-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
@@ -253,11 +254,13 @@ export async function startMockServer(
 	}
 
 	if (effectiveConfig.auth) {
-		const authHandlers = createAuthHandlers(dbManager.emulatorDb);
-		app.post("/auth/signup", authHandlers.signupHandler);
-		app.post("/auth/signin", authHandlers.signinHandler);
-		app.get("/auth/me", authHandlers.meHandler);
-		app.post("/auth/signout", authHandlers.signoutHandler);
+		app.route(
+			"/auth",
+			createEmulatorAuthRoutes(dbManager.emulatorDb, {
+				...loadEnvVars(process.cwd()),
+				...process.env,
+			}),
+		);
 	}
 
 	// Docker-backed sandboxes, no Postgres — env.<binding>.get(id) works under
