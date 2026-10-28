@@ -207,6 +207,43 @@ export function AuthProvider({
 		[apiUrl],
 	);
 
+	const sendMagicLink = useCallback(
+		async (
+			email: string,
+			options?: { redirectTo?: string; metadata?: Record<string, unknown> },
+		) => {
+			await request(
+				`${apiUrl}/magic-link`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						email,
+						metadata: options?.metadata,
+						redirect: absoluteUrl(options?.redirectTo),
+					}),
+				},
+				"Could not send the sign-in link",
+			);
+		},
+		[apiUrl],
+	);
+
+	const changePassword = useCallback(
+		async (input: {
+			currentPassword?: string;
+			newPassword: string;
+		}): Promise<PloyUser> => {
+			const data = await request<{ user: PloyUser }>(
+				`${apiUrl}/password/change`,
+				{ method: "POST", body: JSON.stringify(input) },
+				"Could not change the password",
+			);
+			setUser(data.user);
+			return data.user;
+		},
+		[apiUrl],
+	);
+
 	const resendVerification = useCallback(
 		async (email: string, options?: { redirectTo?: string }) => {
 			await request(
@@ -340,6 +377,8 @@ export function AuthProvider({
 		signIn,
 		requestPasswordReset,
 		resetPassword,
+		sendMagicLink,
+		changePassword,
 		resendVerification,
 		signInWithProvider,
 		signInWithPasskey,

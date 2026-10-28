@@ -7,7 +7,7 @@ import {
 	describeRedirectError,
 } from "./alternative-methods.js";
 import { mergeAppearance, useAuth } from "./auth-provider.js";
-import { ChevronRightIcon, ShieldCheckIcon } from "./icons.js";
+import { ChevronRightIcon, MailIcon, ShieldCheckIcon } from "./icons.js";
 import { rootProps, styles, useStyles } from "./styles.js";
 import { PloyAuthError } from "./types.js";
 
@@ -30,17 +30,27 @@ export function SignInForm({
 		signIn,
 		signInWithPasskey,
 		resendVerification,
+		sendMagicLink,
 		config,
 		redirectError,
 	} = context;
 	const resolvedAppearance = mergeAppearance(context.appearance, appearance);
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
+	const [name, setName] = useState("");
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [needsVerification, setNeedsVerification] = useState(false);
+	const [needsName, setNeedsName] = useState(false);
+	const [preferMagicLink, setPreferMagicLink] = useState(false);
+	const [magicLinkSentTo, setMagicLinkSentTo] = useState<string | null>(null);
 	const passwordEnabled = config?.password ?? true;
+	const magicLinkAvailable = config?.magicLink ?? false;
+	// Without passwords the sign-in link is the email form's only mode.
+	const magicLinkMode =
+		magicLinkAvailable && (preferMagicLink || !passwordEnabled);
+	const showForm = passwordEnabled || magicLinkAvailable;
 	const shownError = error ?? describeRedirectError(redirectError);
 	const forgotPasswordUrl =
 		config?.passwordResetEnabled && context.apiUrl
@@ -51,11 +61,15 @@ export function SignInForm({
 				}`
 			: null;
 
+	const reset = useCallback(() => {
+		setError(null);
+		setNotice(null);
+		setNeedsVerification(false);
+	}, []);
+
 	const run = useCallback(
 		async (action: () => Promise<PloyUser>) => {
-			setError(null);
-			setNotice(null);
-			setNeedsVerification(false);
+			reset();
 			setIsSubmitting(true);
 
 			try {
@@ -75,8 +89,34 @@ export function SignInForm({
 				setIsSubmitting(false);
 			}
 		},
-		[onSuccess, onError, redirectTo],
+		[onSuccess, onError, redirectTo, reset],
 	);
+
+	const handleMagicLink = useCallback(async () => {
+		reset();
+		setIsSubmitting(true);
+		try {
+			await sendMagicLink(email, {
+				redirectTo,
+				metadata: needsName ? { name: name.trim() } : undefined,
+			});
+			setMagicLinkSentTo(email);
+		} catch (err) {
+			const error =
+				err instanceof Error
+					? err
+					: new Error("Could not send the sign-in link");
+			if (error instanceof PloyAuthError && error.code === "name_required") {
+				setNeedsName(true);
+				setError("Enter your name to create your account.");
+			} else {
+				setError(error.message);
+			}
+			onError?.(error);
+		} finally {
+			setIsSubmitting(false);
+		}
+	}, [email, name, needsName, redirectTo, sendMagicLink, onError, reset]);
 
 	const handleResend = useCallback(async () => {
 		setIsSubmitting(true);
@@ -99,10 +139,56 @@ export function SignInForm({
 	const handleSubmit = useCallback(
 		async (e: FormEvent) => {
 			e.preventDefault();
+			if (magicLinkMode) {
+				await handleMagicLink();
+				return;
+			}
 			await run(() => signIn(email, password));
 		},
-		[email, password, signIn, run],
+		[email, password, signIn, run, magicLinkMode, handleMagicLink],
 	);
+
+	const branding = !resolvedAppearance?.hideBranding && (
+		<div className={styles.branding}>
+			<span>Secured by</span>
+			<div className={styles.brandingLogo}>
+				<ShieldCheckIcon className={styles.brandingIcon} />
+				<span>Ploy Auth</span>
+			</div>
+		</div>
+	);
+
+	if (magicLinkSentTo) {
+		return (
+			<div
+				{...rootProps(
+					theme,
+					resolvedAppearance,
+					`${styles.container} ${className ?? ""}`,
+				)}
+			>
+				<div className={styles.card}>
+					<div className={styles.header}>
+						<h1 className={styles.title}>Check your inbox</h1>
+						<p className={styles.subtitle}>
+							We sent a sign-in link to {magicLinkSentTo}. It expires in 15
+							minutes.
+						</p>
+					</div>
+					<button
+						type="button"
+						className={styles.socialButton}
+						onClick={() => {
+							setMagicLinkSentTo(null);
+						}}
+					>
+						Use a different email
+					</button>
+					<div className={styles.footer}>{branding}</div>
+				</div>
+			</div>
+		);
+	}
 
 	return (
 		<div
@@ -131,16 +217,36 @@ export function SignInForm({
 								}
 							: undefined
 					}
-					showDivider={passwordEnabled}
+					showDivider={showForm}
 				/>
 
-				{passwordEnabled ? (
+				{showForm ? (
 					<form
 						className={styles.form}
 						onSubmit={(e) => {
 							void handleSubmit(e);
 						}}
 					>
+						{magicLinkMode && needsName && (
+							<div className={styles.field}>
+								<label htmlFor="ploy-signin-name" className={styles.label}>
+									Name
+								</label>
+								<input
+									type="text"
+									id="ploy-signin-name"
+									value={name}
+									onChange={(e) => {
+										setName(e.target.value);
+									}}
+									required
+									autoComplete="name"
+									disabled={isSubmitting}
+									className={styles.input}
+								/>
+							</div>
+						)}
+
 						<div className={styles.field}>
 							<label htmlFor="ploy-signin-email" className={styles.label}>
 								Email address
@@ -159,28 +265,30 @@ export function SignInForm({
 							/>
 						</div>
 
-						<div className={styles.field}>
-							<label htmlFor="ploy-signin-password" className={styles.label}>
-								Password
-							</label>
-							<input
-								type="password"
-								id="ploy-signin-password"
-								value={password}
-								onChange={(e) => {
-									setPassword(e.target.value);
-								}}
-								required
-								autoComplete="current-password"
-								disabled={isSubmitting}
-								className={styles.input}
-							/>
-							{forgotPasswordUrl && (
-								<a href={forgotPasswordUrl} className={styles.inlineLink}>
-									Forgot password?
-								</a>
-							)}
-						</div>
+						{!magicLinkMode && (
+							<div className={styles.field}>
+								<label htmlFor="ploy-signin-password" className={styles.label}>
+									Password
+								</label>
+								<input
+									type="password"
+									id="ploy-signin-password"
+									value={password}
+									onChange={(e) => {
+										setPassword(e.target.value);
+									}}
+									required
+									autoComplete="current-password"
+									disabled={isSubmitting}
+									className={styles.input}
+								/>
+								{forgotPasswordUrl && (
+									<a href={forgotPasswordUrl} className={styles.inlineLink}>
+										Forgot password?
+									</a>
+								)}
+							</div>
+						)}
 
 						{shownError && (
 							<div className={styles.error} role="alert">
@@ -213,9 +321,34 @@ export function SignInForm({
 							disabled={isSubmitting}
 							className={styles.button}
 						>
-							{isSubmitting ? "Signing in..." : "Continue"}
+							{magicLinkMode
+								? isSubmitting
+									? "Sending..."
+									: "Email me a sign-in link"
+								: isSubmitting
+									? "Signing in..."
+									: "Continue"}
 							<ChevronRightIcon className={styles.buttonIcon} />
 						</button>
+
+						{magicLinkAvailable && passwordEnabled && (
+							<button
+								type="button"
+								className={styles.socialButton}
+								disabled={isSubmitting}
+								onClick={() => {
+									reset();
+									setPreferMagicLink(!preferMagicLink);
+								}}
+							>
+								<MailIcon className={styles.socialIcon} />
+								<span>
+									{magicLinkMode
+										? "Sign in with a password instead"
+										: "Email me a sign-in link"}
+								</span>
+							</button>
+						)}
 					</form>
 				) : (
 					shownError && (
@@ -239,15 +372,7 @@ export function SignInForm({
 						</p>
 					)}
 
-					{!resolvedAppearance?.hideBranding && (
-						<div className={styles.branding}>
-							<span>Secured by</span>
-							<div className={styles.brandingLogo}>
-								<ShieldCheckIcon className={styles.brandingIcon} />
-								<span>Ploy Auth</span>
-							</div>
-						</div>
-					)}
+					{branding}
 				</div>
 			</div>
 		</div>
