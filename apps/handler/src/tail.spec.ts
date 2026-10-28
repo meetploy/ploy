@@ -252,6 +252,44 @@ describe("handler tail request log deduplication", () => {
 		expect(urls).toContain("http://internal/logs/ingest");
 	});
 
+	it("marks an uncaught exception's log with the exception", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail(
+			[
+				{
+					...requestEvent("d-project123-deployment456"),
+					logs: [],
+					exceptions: [
+						{
+							name: "TypeError",
+							message: "Cannot read properties of undefined (reading 'id')",
+							stack: "    at readUser (index.js:4:10)",
+							timestamp: Date.now(),
+						},
+					],
+				},
+			],
+			{ internal: { fetch: fetchMock } },
+		);
+
+		const call = fetchMock.mock.calls.find(
+			(c) => c[0] === "http://internal/logs/ingest",
+		);
+		const body = JSON.parse((call?.[1] as RequestInit).body as string) as {
+			event: { logs: Record<string, unknown>[] };
+		};
+		expect(body.event.logs).toHaveLength(1);
+		expect(body.event.logs[0]).not.toHaveProperty("exception");
+		expect(body.event.logs[0]?.metadata).toEqual({
+			source: "worker",
+			exception: {
+				name: "TypeError",
+				message: "Cannot read properties of undefined (reading 'id')",
+			},
+		});
+	});
+
 	it("logs why a user worker stopped at its CPU limit", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 

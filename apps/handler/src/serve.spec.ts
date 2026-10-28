@@ -1607,6 +1607,20 @@ describe("buildWorkerConsoleCode", () => {
 		expect(shim.log.mock.calls[0]?.[1]).toBe("Error: eee" + suffix);
 	});
 
+	it.each([10_000, 0])(
+		"logs Error arguments as their stack text (limit %i)",
+		(maxLogLineChars) => {
+			const shim = runConsoleShim(maxLogLineChars);
+			const error = shim.evaluate(
+				'(function chargeCard() { return new TypeError("declined"); })()',
+			) as Error;
+			shim.console.log("Checkout failed:", error);
+			const logged = shim.log.mock.calls[0]?.[2];
+			expect(logged).toBe(error.stack);
+			expect(logged).toMatch(/^TypeError: declined\n\s+at chargeCard/);
+		},
+	);
+
 	it("does not split a surrogate pair", () => {
 		const shim = runConsoleShim(3);
 		shim.console.log("ab😀cd");

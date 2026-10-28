@@ -62,6 +62,14 @@ interface InternalLogMetadataMarker {
 	};
 }
 
+interface TailLog {
+	level: string;
+	message: unknown[];
+	timestamp: number;
+	/** Set on the log of an uncaught exception. */
+	exception?: { name: string; message: string };
+}
+
 const WORKER_LOG_TAG = "[__worker__]";
 
 const workerUsage = new WorkerUsageCorrelator();
@@ -394,7 +402,7 @@ export default {
 						).__ployRequestScope
 					: undefined;
 			// Add exceptions as error-level logs with full stack traces
-			const logs = [
+			const logs: TailLog[] = [
 				...(event.logs ?? []).filter(
 					(log) =>
 						(scopeMarker === undefined || !log.message.includes(scopeMarker)) &&
@@ -409,6 +417,9 @@ export default {
 						? [exception.name, exception.message, exception.stack]
 						: [exception.name, exception.message],
 					timestamp: exception.timestamp,
+					// Marks the log as an uncaught exception, so error issues can
+					// tell it from a console.error call.
+					exception: { name: exception.name, message: exception.message },
 				})) ?? []),
 				...(isUserWorkerEvent && event.outcome === "exceededCpu"
 					? [cpuLimitExceededLog(event)]
@@ -422,13 +433,16 @@ export default {
 					// Generate IDs and timestamps at the source (before HTTP latency)
 					// to ensure accurate timing regardless of network delays
 					const now = new Date().toISOString();
-					const logsWithIds = logs.map((log) => {
+					const logsWithIds = logs.map(({ exception, ...log }) => {
 						const extractedMetadata = extractInternalLogMetadata(log.message);
 						const metadata: Record<string, unknown> = {
 							source: isUserWorkerEvent ? "worker" : "dispatcher",
 						};
 						if (extractedMetadata.workflowStep) {
 							metadata.workflowStep = extractedMetadata.workflowStep;
+						}
+						if (exception) {
+							metadata.exception = exception;
 						}
 						return {
 							...log,

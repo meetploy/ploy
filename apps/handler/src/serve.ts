@@ -797,14 +797,17 @@ const __ployCapArg = (arg, budget) => {
   if (typeof arg === "string") {
     return arg.length > budget ? __ploySliceText(arg, budget) : arg;
   }
-  if (arg instanceof Error) {
-    const text = arg.stack ?? arg.name + ": " + arg.message;
-    return text.length > budget ? __ploySliceText(text, budget) : arg;
-  }
   return arg;
 };
 
-const __ployCapArgs = (args) => {
+// The runtime serializes an Error argument to "Name: message" and drops its
+// stack, so console.error(error) loses where the error came from. Logging the
+// stack text keeps the frames the error issues are grouped by.
+const __ployErrorText = (arg) =>
+  arg instanceof Error ? (arg.stack ?? arg.name + ": " + arg.message) : arg;
+
+const __ployCapArgs = (rawArgs) => {
+  const args = rawArgs.map(__ployErrorText);
   if (__ployMaxLogLineChars <= 0) {
     return args;
   }
