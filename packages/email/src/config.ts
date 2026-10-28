@@ -45,6 +45,16 @@ export function eventsTopicArn(): string | null {
 	return process.env.EMAIL_SNS_TOPIC_ARN || null;
 }
 
+/** SNS topic SES publishes received mail to; other topics are rejected. */
+export function inboundTopicArn(): string | null {
+	return process.env.EMAIL_INBOUND_SNS_TOPIC_ARN || null;
+}
+
+/** S3 bucket SES stores received mail in, under `inbound/`. */
+export function inboundBucket(): string | null {
+	return process.env.EMAIL_INBOUND_BUCKET || null;
+}
+
 /** Cloud DNS zone holding the platform domain's records, e.g. `ploy-email`. */
 export function platformDnsZone(): { project: string; zone: string } | null {
 	const zone = process.env.EMAIL_DNS_ZONE;

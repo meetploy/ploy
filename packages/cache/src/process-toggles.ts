@@ -72,6 +72,13 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "email-inbound",
+		label: "Inbound email delivery",
+		description:
+			"Delivers received email to the email() handler of the project's production deployment, with retries.",
+		kind: "job",
+	},
+	{
 		id: "log-retention",
 		label: "Log retention",
 		description: "Deletes logs that fall outside the configured retention.",

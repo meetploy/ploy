@@ -5,6 +5,7 @@ import {
 	AlertCircle,
 	CheckCircle2,
 	Clock,
+	Inbox,
 	Loader2,
 	Mail,
 	PauseCircle,
@@ -42,6 +43,7 @@ import {
 	DialogTrigger,
 	Input,
 	Label,
+	Switch,
 	Table,
 	TableBody,
 	TableCell,
@@ -60,6 +62,8 @@ type EmailAccess = NonNullable<EmailResponse["access"]>;
 type EmailDomain = EmailResponse["domains"][number];
 type EmailDnsRecord = EmailDomain["records"][number];
 type RecordCheck = NonNullable<EmailDnsRecord["check"]>;
+type EmailInbound =
+	paths["/orgs/{orgId}/email/inbound"]["get"]["responses"][200]["content"]["application/json"]["messages"][number];
 
 const USE_CASE_MIN = 20;
 const USE_CASE_MAX = 2000;
@@ -109,7 +113,7 @@ export function EmailClient({ orgId, initialEmailData }: Props) {
 				<div>
 					<h1 className="text-3xl font-bold tracking-tight">Email</h1>
 					<p className="text-sm text-muted-foreground mt-1">
-						Send transactional email from your projects
+						Send and receive email in your projects
 					</p>
 				</div>
 
@@ -385,10 +389,11 @@ function ApprovedSection({
 							<Tag variant="blue" icon={<ShieldCheck className="h-3 w-3" />}>
 								Managed by Ploy
 							</Tag>
+							<ReceivingTag />
 						</div>
 						<CardDescription>
-							Your organization's built-in sending domain. Ploy manages its DNS
-							records, so it works without any setup.
+							Your organization's built-in email domain. Ploy manages its DNS
+							records, so sending and receiving work without any setup.
 						</CardDescription>
 					</CardHeader>
 				</Card>
@@ -416,7 +421,232 @@ function ApprovedSection({
 					/>
 				))
 			)}
+
+			<ReceivingSection orgId={orgId} />
 		</>
+	);
+}
+
+function ReceivingTag() {
+	return (
+		<Tag variant="success" icon={<Inbox className="h-3 w-3" />}>
+			Receiving
+		</Tag>
+	);
+}
+
+function InboundStatusTag({ status }: { status: EmailInbound["status"] }) {
+	switch (status) {
+		case "delivered":
+			return (
+				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
+					Delivered
+				</Tag>
+			);
+		case "rejected":
+			return <Tag icon={<XCircle className="h-3 w-3" />}>Rejected</Tag>;
+		case "failed":
+			return (
+				<Tag variant="error" icon={<AlertCircle className="h-3 w-3" />}>
+					Failed
+				</Tag>
+			);
+		case "dropped":
+			return <Tag icon={<XCircle className="h-3 w-3" />}>Dropped</Tag>;
+		default:
+			return <Tag icon={<Clock className="h-3 w-3" />}>Delivering</Tag>;
+	}
+}
+
+/** Where received email goes, and what arrived recently. */
+function ReceivingSection({ orgId }: { orgId: string }) {
+	const api = useApi();
+	const routes = api.useQuery("get", "/orgs/{orgId}/email/routes", {
+		params: { path: { orgId } },
+	});
+	const inbound = api.useQuery("get", "/orgs/{orgId}/email/inbound", {
+		params: { path: { orgId } },
+	});
+	const routeList = routes.data?.routes ?? [];
+	const messages = inbound.data?.messages ?? [];
+
+	return (
+		<>
+			<div className="pt-2">
+				<h2 className="text-xl font-semibold tracking-tight">Receiving</h2>
+				<p className="text-sm text-muted-foreground mt-1">
+					Projects receive email at the addresses listed under email.receive in
+					their ploy.yaml, in an email() handler.
+				</p>
+			</div>
+
+			<Card>
+				<CardHeader>
+					<CardTitle>Routes</CardTitle>
+					<CardDescription>
+						Addresses and domains that deliver email to a project, from each
+						project's production deployment.
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					{routes.isLoading ? (
+						<Loader2 className="h-5 w-5 animate-spin" />
+					) : routeList.length === 0 ? (
+						<p className="text-sm text-muted-foreground">
+							No project receives email yet.
+						</p>
+					) : (
+						<div className="rounded-md border">
+							<Table>
+								<TableHeader>
+									<TableRow>
+										<TableHead>Address</TableHead>
+										<TableHead>Project</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{routeList.map((route) => (
+										<TableRow key={route.id}>
+											<TableCell className="font-mono text-sm">
+												{route.pattern}
+											</TableCell>
+											<TableCell className="text-sm">
+												{route.projectName}
+											</TableCell>
+										</TableRow>
+									))}
+								</TableBody>
+							</Table>
+						</div>
+					)}
+				</CardContent>
+			</Card>
+
+			<Card>
+				<CardHeader>
+					<CardTitle>Inbound</CardTitle>
+					<CardDescription>The latest 100 received emails.</CardDescription>
+				</CardHeader>
+				<CardContent>
+					{inbound.isLoading ? (
+						<Loader2 className="h-5 w-5 animate-spin" />
+					) : messages.length === 0 ? (
+						<p className="text-sm text-muted-foreground">
+							No email received yet.
+						</p>
+					) : (
+						<div className="rounded-md border">
+							<Table>
+								<TableHeader>
+									<TableRow>
+										<TableHead>Received</TableHead>
+										<TableHead>To</TableHead>
+										<TableHead>From</TableHead>
+										<TableHead>Subject</TableHead>
+										<TableHead>Project</TableHead>
+										<TableHead>Status</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{messages.map((message) => (
+										<TableRow key={message.id}>
+											<TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+												{formatDateTime(message.createdAt)}
+											</TableCell>
+											<TableCell className="font-mono text-sm">
+												{message.recipient}
+											</TableCell>
+											<TableCell className="text-sm break-all">
+												{message.from}
+											</TableCell>
+											<TableCell className="text-sm">
+												{message.subject}
+											</TableCell>
+											<TableCell className="text-sm">
+												{message.projectName ?? "—"}
+											</TableCell>
+											<TableCell>
+												<div
+													className="flex flex-col items-start gap-1"
+													title={
+														message.rejectReason ?? message.error ?? undefined
+													}
+												>
+													<InboundStatusTag status={message.status} />
+													{(message.rejectReason ?? message.error) && (
+														<span className="text-xs text-muted-foreground">
+															{message.rejectReason ?? message.error}
+														</span>
+													)}
+												</div>
+											</TableCell>
+										</TableRow>
+									))}
+								</TableBody>
+							</Table>
+						</div>
+					)}
+				</CardContent>
+			</Card>
+		</>
+	);
+}
+
+/** Turns receiving on or off for a custom domain (owners and admins). */
+function ReceivingToggle({
+	orgId,
+	domain,
+	canManage,
+}: {
+	orgId: string;
+	domain: EmailDomain;
+	canManage: boolean;
+}) {
+	const api = useApi();
+	const { update } = useInvalidateEmail(orgId);
+	const mutation = api.useMutation(
+		"patch",
+		"/orgs/{orgId}/email/domains/{domainId}",
+		{
+			onSuccess: (result) => {
+				update((current) => ({
+					...current,
+					domains: current.domains.map((d) =>
+						d.id === result.domain.id ? result.domain : d,
+					),
+				}));
+				toast.success(
+					result.domain.receivingEnabled
+						? `${result.domain.domain} now receives email`
+						: `${result.domain.domain} no longer receives email`,
+				);
+			},
+		},
+	);
+
+	return (
+		<div className="flex items-start justify-between gap-4 rounded-md border p-3">
+			<div className="space-y-0.5">
+				<Label>Receive email</Label>
+				<p className="text-sm text-muted-foreground">
+					Routes all mail for {domain.domain} to your projects with an MX
+					record. Use a subdomain such as in.example.com, so the mailboxes on
+					your main domain keep working.
+					{!canManage && " Only owners and admins can change this."}
+				</p>
+			</div>
+			<Switch
+				aria-label="Receive email"
+				checked={domain.receivingEnabled}
+				disabled={!canManage || mutation.isPending}
+				onCheckedChange={(checked) => {
+					mutation.mutate({
+						params: { path: { orgId, domainId: domain.id } },
+						body: { receivingEnabled: checked },
+					});
+				}}
+			/>
+		</div>
 	);
 }
 
@@ -591,6 +821,7 @@ function CustomDomainCard({
 									Records managed by Ploy DNS
 								</Tag>
 							)}
+							{domain.receivingEnabled && <ReceivingTag />}
 						</div>
 						<CardDescription>
 							{domain.lastCheckedAt
@@ -643,10 +874,17 @@ function CustomDomainCard({
 						<AlertDescription>{domain.lastError}</AlertDescription>
 					</Alert>
 				)}
+				{domain.status === "verified" && (
+					<ReceivingToggle
+						orgId={orgId}
+						domain={domain}
+						canManage={canManage}
+					/>
+				)}
 				{domain.managedDns ? (
 					<p className="text-sm text-muted-foreground">
 						This domain uses Ploy DNS, so Ploy adds and maintains the DNS
-						records it needs for sending.
+						records it needs for sending and receiving.
 					</p>
 				) : (
 					<>

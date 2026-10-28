@@ -9,6 +9,7 @@ export interface PloyEmailConfig {
 	binding?: string;
 	from?: string;
 	allowed_from?: string[];
+	receive?: string[];
 }
 
 export interface PloyConfig {
@@ -481,6 +482,34 @@ export async function fetchAuthEmail(
 export async function clearAuthEmails(): Promise<{ success: boolean }> {
 	return await request<{ success: boolean }>("/api/auth/emails", {
 		method: "DELETE",
+	});
+}
+
+export interface TestEmailInput {
+	from: string;
+	to: string;
+	subject: string;
+	text: string;
+}
+
+export interface TestEmailResult {
+	id: string;
+	status: number;
+	result: {
+		success?: boolean;
+		rejected?: string;
+		error?: string;
+	} | null;
+}
+
+/** Delivers a test email to the worker's email() handler. */
+export async function sendTestEmail(
+	input: TestEmailInput,
+): Promise<TestEmailResult> {
+	return await request<TestEmailResult>("/api/email/test", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(input),
 	});
 }
 

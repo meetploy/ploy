@@ -15,6 +15,7 @@ import { logger } from "@meetploy/logger";
 import { MAX_WORKER_EMAIL_RECIPIENTS } from "@meetploy/shared";
 
 import type { EmailPurpose } from "@meetploy/db";
+import type { Mailbox } from "@meetploy/shared";
 
 export interface SendEmailInput {
 	organizationId: string;
@@ -76,7 +77,7 @@ async function assertNotSuppressed(
  * Parses every recipient and drops repeats, so an address listed in both
  * `to` and `cc` is sent (and counted) once.
  */
-function parseRecipients(input: SendEmailInput): {
+function parseRecipients(input: Pick<SendEmailInput, "to" | "cc" | "bcc">): {
 	to: string[];
 	cc: string[];
 	bcc: string[];
@@ -119,14 +120,27 @@ function parseRecipients(input: SendEmailInput): {
 	return recipients;
 }
 
+type SendTarget = Pick<
+	SendEmailInput,
+	"organizationId" | "projectId" | "purpose" | "from" | "to" | "cc" | "bcc"
+>;
+
+interface AuthorizedSend {
+	sender: Mailbox;
+	emailDomainId: string;
+	to: string[];
+	cc: string[];
+	bcc: string[];
+	recipients: string[];
+}
+
 /**
- * The only way Ploy sends email on a customer's behalf. Checks, in order:
- * the organization is approved, the sender's domain is verified for it, no
- * recipient is suppressed, and the daily and per-recipient quotas. Every
- * check covers every recipient before the provider is called, so a refused
- * email reaches nobody. One `email_message` row is stored per recipient.
+ * Checks, in order: the organization is approved, the sender's domain is
+ * verified for it, no recipient is suppressed, and the daily and
+ * per-recipient quotas. Every check covers every recipient, so a refused
+ * email reaches nobody.
  */
-export async function sendEmail(input: SendEmailInput): Promise<SentEmail> {
+async function authorizeSend(input: SendTarget): Promise<AuthorizedSend> {
 	const access = await organizationEmailAccess(input.organizationId);
 	if (access?.status !== EmailAccessStatus.APPROVED) {
 		throw new EmailError(
@@ -156,10 +170,6 @@ export async function sendEmail(input: SendEmailInput): Promise<SentEmail> {
 
 	const { to, cc, bcc } = parseRecipients(input);
 	const recipients = [...to, ...cc, ...bcc];
-	const replyTo = input.replyTo ? parseMailbox(input.replyTo) : null;
-	if (input.replyTo && !replyTo) {
-		throw new EmailError("invalid_sender", "The reply-to address is invalid.");
-	}
 	await assertNotSuppressed(input.organizationId, recipients);
 
 	const scope = input.projectId ?? input.organizationId;
@@ -185,29 +195,36 @@ export async function sendEmail(input: SendEmailInput): Promise<SentEmail> {
 		}
 	}
 
-	const subject = input.subject.slice(0, 998);
-	const rows = recipients.map((toAddress) => ({
+	return { sender, emailDomainId: domain.id, to, cc, bcc, recipients };
+}
+
+/**
+ * Hands an authorized email to the provider and stores one `email_message`
+ * row per recipient, failed or sent.
+ */
+async function deliver(
+	input: SendTarget,
+	authorized: AuthorizedSend,
+	subject: string,
+	send: (common: {
+		purpose: EmailPurpose;
+		tenant: string;
+		tags: Record<string, string>;
+	}) => Promise<{ messageId: string }>,
+): Promise<SentEmail> {
+	const rows = authorized.recipients.map((toAddress) => ({
 		organizationId: input.organizationId,
 		projectId: input.projectId,
-		emailDomainId: domain.id,
+		emailDomainId: authorized.emailDomainId,
 		purpose: input.purpose,
-		fromAddress: sender.address,
+		fromAddress: authorized.sender.address,
 		toAddress,
-		subject,
+		subject: subject.slice(0, 998),
 	}));
 
 	let providerMessageId: string;
 	try {
-		({ messageId: providerMessageId } = await emailProvider().send({
-			from: formatMailbox(sender),
-			to,
-			cc,
-			bcc,
-			replyTo: replyTo ? formatMailbox(replyTo) : undefined,
-			subject,
-			html: input.html,
-			text: input.text,
-			headers: input.headers,
+		({ messageId: providerMessageId } = await send({
 			purpose: input.purpose,
 			tenant: tenantName(input.organizationId),
 			tags: {
@@ -239,4 +256,65 @@ export async function sendEmail(input: SendEmailInput): Promise<SentEmail> {
 		.returning({ id: tables.emailMessage.id });
 	const ids = inserted.map((row) => row.id);
 	return { id: ids[0], ids, providerMessageId };
+}
+
+/**
+ * The only way Ploy sends email on a customer's behalf. Every check covers
+ * every recipient before the provider is called, so a refused email reaches
+ * nobody. One `email_message` row is stored per recipient.
+ */
+export async function sendEmail(input: SendEmailInput): Promise<SentEmail> {
+	const replyTo = input.replyTo ? parseMailbox(input.replyTo) : null;
+	if (input.replyTo && !replyTo) {
+		throw new EmailError("invalid_sender", "The reply-to address is invalid.");
+	}
+	const authorized = await authorizeSend(input);
+	const subject = input.subject.slice(0, 998);
+	return await deliver(input, authorized, subject, async (common) => {
+		return await emailProvider().send({
+			from: formatMailbox(authorized.sender),
+			to: authorized.to,
+			cc: authorized.cc,
+			bcc: authorized.bcc,
+			replyTo: replyTo ? formatMailbox(replyTo) : undefined,
+			subject,
+			html: input.html,
+			text: input.text,
+			headers: input.headers,
+			...common,
+		});
+	});
+}
+
+export interface SendRawEmailInput {
+	organizationId: string;
+	projectId: string | null;
+	purpose: EmailPurpose;
+	/** Envelope sender on a verified domain of the organization. */
+	from: string;
+	/** Envelope recipients. */
+	to: string[];
+	/** For the message log; the raw message carries the real header. */
+	subject: string;
+	/** The complete MIME message, headers included. */
+	raw: Uint8Array;
+}
+
+/**
+ * Sends a prebuilt MIME message, such as a forwarded email, with the same
+ * checks as {@link sendEmail}. The caller is responsible for the message's
+ * From header matching `from`.
+ */
+export async function sendRawEmail(
+	input: SendRawEmailInput,
+): Promise<SentEmail> {
+	const authorized = await authorizeSend(input);
+	return await deliver(input, authorized, input.subject, async (common) => {
+		return await emailProvider().sendRaw({
+			from: authorized.sender.address,
+			to: authorized.recipients,
+			raw: input.raw,
+			...common,
+		});
+	});
 }

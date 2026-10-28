@@ -1,0 +1,245 @@
+import { randomBytes } from "node:crypto";
+
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+
+import {
+	db,
+	EmailAccessStatus,
+	EmailInboundStatus,
+	eq,
+	tables,
+} from "@meetploy/db";
+
+import { provisionPlatformDomain } from "./domains.js";
+import { parseInboundNotification, recordInboundEmail } from "./inbound.js";
+import { forwardInboundEmail, replyToInboundEmail } from "./worker-inbound.js";
+
+import type { EmailError } from "./errors.js";
+
+const BUCKET = "ploy-email-inbound-test";
+const suffix = randomBytes(4).toString("hex");
+const label = `inbox-${suffix}`;
+const domain = `${label}.ploy.email`;
+let organizationId: string;
+let projectId: string;
+
+function notification(overrides: Record<string, unknown> = {}) {
+	const messageId = `ses-${randomBytes(6).toString("hex")}`;
+	return {
+		notificationType: "Received",
+		mail: {
+			source: "bounce@example.com",
+			messageId,
+			destination: [`support@${domain}`],
+			commonHeaders: {
+				from: ['"Jane" <jane@example.com>'],
+				to: [`support@${domain}`],
+				subject: "Where is my order?",
+				messageId: "<order-1@example.com>",
+			},
+		},
+		receipt: {
+			recipients: [`support@${domain}`, `nobody@${domain}`],
+			spamVerdict: { status: "PASS" },
+			virusVerdict: { status: "PASS" },
+			action: {
+				type: "S3",
+				bucketName: BUCKET,
+				objectKey: `inbound/${messageId}`,
+			},
+		},
+		...overrides,
+	};
+}
+
+async function rows(sesMessageId: string) {
+	return await db.query.emailInbound.findMany({
+		where: { sesMessageId: { eq: sesMessageId } },
+		orderBy: { recipient: "asc" },
+	});
+}
+
+async function errorCode(promise: Promise<unknown>): Promise<string> {
+	try {
+		await promise;
+	} catch (error) {
+		return (error as EmailError).code;
+	}
+	throw new Error("expected the send to fail");
+}
+
+beforeAll(async () => {
+	vi.stubEnv("EMAIL_INBOUND_BUCKET", BUCKET);
+	const [organization] = await db
+		.insert(tables.organization)
+		.values({ name: `Inbound test ${suffix}` })
+		.returning();
+	organizationId = organization.id;
+	const [project] = await db
+		.insert(tables.project)
+		.values({
+			name: `inbound-${suffix}`,
+			organizationId,
+			deploymentUrl: `inbound-${suffix}.example.test`,
+		})
+		.returning();
+	projectId = project.id;
+	await db.insert(tables.emailAccess).values({
+		organizationId,
+		useCase: "Support inbox for our storefront customers.",
+		status: EmailAccessStatus.APPROVED,
+	});
+	await provisionPlatformDomain(organizationId, label);
+	await db.insert(tables.emailRoute).values({
+		organizationId,
+		projectId,
+		pattern: `support@${domain}`,
+	});
+});
+
+afterAll(async () => {
+	vi.unstubAllEnvs();
+	await db
+		.delete(tables.organization)
+		.where(eq(tables.organization.id, organizationId));
+});
+
+describe("parseInboundNotification", () => {
+	test("reads a received notification stored in S3", () => {
+		const parsed = parseInboundNotification(notification());
+		expect(parsed).toMatchObject({
+			source: "bounce@example.com",
+			from: '"Jane" <jane@example.com>',
+			messageId: "<order-1@example.com>",
+			bucket: BUCKET,
+			spam: false,
+			virus: false,
+		});
+	});
+
+	test("ignores other notifications", () => {
+		expect(parseInboundNotification({ notificationType: "Bounce" })).toBeNull();
+		expect(
+			parseInboundNotification(
+				notification({
+					receipt: { recipients: ["a@b.com"], action: { type: "Lambda" } },
+				}),
+			),
+		).toBeNull();
+	});
+});
+
+describe("recordInboundEmail", () => {
+	test("routes known addresses and drops the rest, once", async () => {
+		const parsed = parseInboundNotification(notification())!;
+		await recordInboundEmail(parsed);
+		await recordInboundEmail(parsed);
+
+		expect(
+			(await rows(parsed.sesMessageId)).map((row) => ({
+				recipient: row.recipient,
+				projectId: row.projectId,
+				status: row.status,
+			})),
+		).toEqual([
+			{
+				recipient: `nobody@${domain}`,
+				projectId: null,
+				status: EmailInboundStatus.DROPPED,
+			},
+			{
+				recipient: `support@${domain}`,
+				projectId,
+				status: EmailInboundStatus.RECEIVED,
+			},
+		]);
+	});
+
+	test("drops spam and viruses", async () => {
+		const parsed = parseInboundNotification(
+			notification({
+				receipt: {
+					...notification().receipt,
+					recipients: [`support@${domain}`],
+					spamVerdict: { status: "FAIL" },
+				},
+			}),
+		)!;
+		await recordInboundEmail(parsed);
+		const [row] = await rows(parsed.sesMessageId);
+		expect(row.status).toBe(EmailInboundStatus.DROPPED);
+		expect(row.error).toContain("spam");
+	});
+
+	test("ignores messages stored outside the inbound bucket", async () => {
+		const base = notification();
+		const parsed = parseInboundNotification({
+			...base,
+			receipt: {
+				...base.receipt,
+				action: { ...base.receipt.action, bucketName: "someone-else" },
+			},
+		})!;
+		await recordInboundEmail(parsed);
+		expect(await rows(parsed.sesMessageId)).toEqual([]);
+	});
+});
+
+describe("reply and forward", () => {
+	async function inbound() {
+		const parsed = parseInboundNotification(notification())!;
+		await recordInboundEmail(parsed);
+		const row = (await rows(parsed.sesMessageId)).find(
+			(candidate) => candidate.projectId === projectId,
+		)!;
+		return { ...row, projectId };
+	}
+
+	test("replies from the receiving address, threaded", async () => {
+		const row = await inbound();
+		const sent = await replyToInboundEmail(row, { text: "On its way!" });
+		const message = await db.query.emailMessage.findFirst({
+			where: { id: { eq: sent.id } },
+		});
+		expect(message).toMatchObject({
+			fromAddress: `support@${domain}`,
+			toAddress: "jane@example.com",
+			subject: "Re: Where is my order?",
+		});
+	});
+
+	test("refuses replies without a body", async () => {
+		expect(await errorCode(replyToInboundEmail(await inbound(), {}))).toBe(
+			"invalid_request",
+		);
+	});
+
+	test("forwards from the receiving address", async () => {
+		const row = await inbound();
+		const raw = new TextEncoder().encode(
+			'From: "Jane" <jane@example.com>\r\nSubject: Where is my order?\r\n\r\nHello',
+		);
+		const sent = await forwardInboundEmail(row, {
+			rcptTo: "team@example.org",
+			raw,
+			headers: { "X-Ticket": "42" },
+		});
+		const message = await db.query.emailMessage.findFirst({
+			where: { id: { eq: sent.id } },
+		});
+		expect(message).toMatchObject({
+			fromAddress: `support@${domain}`,
+			toAddress: "team@example.org",
+			subject: "Where is my order?",
+		});
+		expect(
+			await errorCode(
+				forwardInboundEmail(row, {
+					rcptTo: "team@example.org",
+					raw,
+					headers: { From: "x@y.com" },
+				}),
+			),
+		).toBe("invalid_request");
+	});
+});

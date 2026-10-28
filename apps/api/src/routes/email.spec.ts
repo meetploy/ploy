@@ -183,4 +183,101 @@ describe("email access", () => {
 		);
 		expect(response.status).toBe(400);
 	});
+
+	test("only owners and admins can turn on receiving, for custom domains", async () => {
+		const [platform, custom] = await Promise.all([
+			db.query.emailDomain.findFirst({
+				where: { domain: { eq: `routes-${key}.ploy.email` } },
+			}),
+			db.query.emailDomain.findFirst({
+				where: { domain: { eq: `mail-${key}.example.com` } },
+			}),
+		]);
+		const path = (id: string | undefined) =>
+			`/orgs/${organizationId}/email/domains/${id}`;
+
+		const viewer = await call(viewerId, "PATCH", path(custom?.id), {
+			receivingEnabled: true,
+		});
+		expect(viewer.status).toBe(403);
+
+		const owner = await call(ownerId, "PATCH", path(custom?.id), {
+			receivingEnabled: true,
+		});
+		expect(owner.status).toBe(200);
+		const { domain } = (await owner.json()) as {
+			domain: {
+				receivingEnabled: boolean;
+				records: { purpose: string; type: string; name: string }[];
+			};
+		};
+		expect(domain.receivingEnabled).toBe(true);
+		expect(domain.records).toContainEqual(
+			expect.objectContaining({
+				purpose: "inbound_mx",
+				type: "MX",
+				name: `mail-${key}.example.com`,
+			}),
+		);
+
+		const platformResponse = await call(ownerId, "PATCH", path(platform?.id), {
+			receivingEnabled: false,
+		});
+		expect(platformResponse.status).toBe(400);
+	});
+
+	test("members see routes and received email", async () => {
+		const [project] = await db
+			.insert(tables.project)
+			.values({
+				name: `receiver-${key}`,
+				organizationId,
+				deploymentUrl: `receiver-${key}.example.test`,
+			})
+			.returning();
+		await db.insert(tables.emailRoute).values({
+			organizationId,
+			projectId: project.id,
+			pattern: `support@routes-${key}.ploy.email`,
+		});
+		await db.insert(tables.emailInbound).values({
+			organizationId,
+			projectId: project.id,
+			sesMessageId: `ses-${key}`,
+			recipient: `support@routes-${key}.ploy.email`,
+			envelopeFrom: "bounce@example.com",
+			fromAddress: "Jane <jane@example.com>",
+			subject: "Hello",
+		});
+
+		const routes = await call(
+			viewerId,
+			"GET",
+			`/orgs/${organizationId}/email/routes`,
+		);
+		expect(await routes.json()).toMatchObject({
+			routes: [
+				{
+					pattern: `support@routes-${key}.ploy.email`,
+					projectName: `receiver-${key}`,
+				},
+			],
+		});
+
+		const inbound = await call(
+			viewerId,
+			"GET",
+			`/orgs/${organizationId}/email/inbound`,
+		);
+		expect(await inbound.json()).toMatchObject({
+			messages: [
+				{
+					recipient: `support@routes-${key}.ploy.email`,
+					from: "Jane <jane@example.com>",
+					projectName: `receiver-${key}`,
+					status: "received",
+				},
+			],
+		});
+	});
 });

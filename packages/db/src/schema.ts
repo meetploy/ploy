@@ -553,6 +553,17 @@ export enum EmailMessageStatus {
 	FAILED = "failed",
 }
 
+export enum EmailInboundStatus {
+	/** Waiting for delivery to the project's worker. */
+	RECEIVED = "received",
+	DELIVERED = "delivered",
+	/** The worker called `setReject()`. */
+	REJECTED = "rejected",
+	FAILED = "failed",
+	/** Never delivered: no route, spam, a virus, or too large. */
+	DROPPED = "dropped",
+}
+
 export enum EmailSuppressionReason {
 	BOUNCE = "bounce",
 	COMPLAINT = "complaint",
@@ -702,6 +713,10 @@ export const emailPurposeEnum = pgEnum(
 export const emailMessageStatusEnum = pgEnum(
 	"email_message_status",
 	enumToPgEnum(EmailMessageStatus),
+);
+export const emailInboundStatusEnum = pgEnum(
+	"email_inbound_status",
+	enumToPgEnum(EmailInboundStatus),
 );
 export const emailSuppressionReasonEnum = pgEnum(
 	"email_suppression_reason",
@@ -3010,6 +3025,9 @@ export const emailDomain = snakeCase.table(
 		// Easy DKIM tokens; each becomes <token>._domainkey.<domain>.
 		dkimTokens: text().array().notNull().default([]),
 		mailFromDomain: text(),
+		// Custom domains only: whether the domain's MX points at Ploy Email.
+		// Platform domains always receive.
+		receivingEnabled: boolean().notNull().default(false),
 		verifiedAt: timestamp(),
 		lastCheckedAt: timestamp(),
 		lastError: text(),
@@ -3082,6 +3100,86 @@ export const projectEmailBinding = snakeCase.table("project_email_binding", {
 	// `email.allowed_from` patterns; empty allows any verified-domain sender.
 	allowedFrom: text().array().notNull().default([]),
 });
+
+// Which project receives mail for an address (`support@acme.ploy.email`) or a
+// whole domain (`*@in.acme.com`), from `email.receive` in its production
+// ploy.yaml. A pattern belongs to at most one project of the organization.
+export const emailRoute = snakeCase.table(
+	"email_route",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// Normalized: lowercase address or `*@domain`.
+		pattern: text().notNull(),
+	},
+	(table) => [
+		uniqueIndex("email_route_org_pattern_unique").on(
+			table.organizationId,
+			table.pattern,
+		),
+		index("email_route_project_id_idx").on(table.projectId),
+	],
+);
+
+// One row per received message and recipient. History table: keep reads
+// indexed.
+export const emailInbound = snakeCase.table(
+	"email_inbound",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		// Null when no project routes the recipient.
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		sesMessageId: text().notNull(),
+		recipient: text().notNull(),
+		// SMTP MAIL FROM.
+		envelopeFrom: text().notNull(),
+		// From, Reply-To and Message-ID headers, used for replies.
+		fromAddress: text(),
+		replyTo: text(),
+		messageId: text(),
+		subject: text().notNull().default(""),
+		s3Bucket: text(),
+		// Cleared once the stored message has expired.
+		s3Key: text(),
+		size: integer(),
+		status: emailInboundStatusEnum()
+			.notNull()
+			.default(EmailInboundStatus.RECEIVED),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp(),
+		rejectReason: text(),
+		error: text(),
+		deliveredAt: timestamp(),
+	},
+	(table) => [
+		uniqueIndex("email_inbound_message_recipient_unique").on(
+			table.sesMessageId,
+			table.recipient,
+		),
+		index("email_inbound_org_created_idx").on(
+			table.organizationId,
+			table.createdAt,
+		),
+		index("email_inbound_status_next_attempt_idx").on(
+			table.status,
+			table.nextAttemptAt,
+		),
+	],
+);
 
 // Addresses that must not be emailed. Hard bounces apply platform-wide
 // (organizationId null); complaints only to the organization that sent.

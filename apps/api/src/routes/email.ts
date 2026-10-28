@@ -9,6 +9,7 @@ import {
 	EmailAccessStatus,
 	EmailDomainKind,
 	EmailDomainStatus,
+	EmailInboundStatus,
 	OrganizationStatus,
 	tables,
 } from "@meetploy/db";
@@ -18,9 +19,11 @@ import {
 	emailDomainDnsRecords,
 	EmailError,
 	findManagedDnsDomain,
+	isReceivingDomain,
 	normalizeDomain,
 	refreshEmailDomain,
 	removeEmailDomain,
+	setEmailDomainReceiving,
 } from "@meetploy/email";
 
 import type { ServerTypes } from "@/vars.js";
@@ -30,7 +33,13 @@ export const email = new OpenAPIHono<ServerTypes>();
 email.use("/:orgId/email/*", requireOrgRoleForMutations());
 
 const dnsRecordSchema = z.object({
-	purpose: z.enum(["dkim", "mail_from_mx", "mail_from_spf", "dmarc"]),
+	purpose: z.enum([
+		"dkim",
+		"mail_from_mx",
+		"mail_from_spf",
+		"dmarc",
+		"inbound_mx",
+	]),
 	type: z.enum(["CNAME", "MX", "TXT"]),
 	name: z.string(),
 	value: z.string(),
@@ -56,7 +65,32 @@ const emailDomainSchema = z.object({
 	lastError: z.string().nullable(),
 	/** Ploy writes this domain's records itself (Ploy DNS or ploy.email). */
 	managedDns: z.boolean(),
+	/** Mail to this domain is accepted and routed to workers. */
+	receivingEnabled: z.boolean(),
 	records: z.array(dnsRecordSchema),
+});
+
+const emailRouteSchema = z.object({
+	id: z.string(),
+	pattern: z.string(),
+	projectId: z.string(),
+	projectName: z.string(),
+	createdAt: z.date(),
+});
+
+const emailInboundSchema = z.object({
+	id: z.string(),
+	createdAt: z.date(),
+	projectId: z.string().nullable(),
+	projectName: z.string().nullable(),
+	recipient: z.string(),
+	from: z.string(),
+	subject: z.string(),
+	status: z.nativeEnum(EmailInboundStatus),
+	attempts: z.number(),
+	rejectReason: z.string().nullable(),
+	error: z.string().nullable(),
+	deliveredAt: z.date().nullable(),
 });
 
 const emailAccessSchema = z.object({
@@ -112,6 +146,7 @@ async function serializeDomain(
 		lastCheckedAt: row.lastCheckedAt,
 		lastError: row.lastError,
 		managedDns,
+		receivingEnabled: isReceivingDomain(row),
 		records: records.map((record, index) => ({
 			...record,
 			check: checks?.[index],
@@ -353,6 +388,131 @@ email.openapi(deleteDomainRoute, async (c) => {
 	}
 	await removeEmailDomain(row);
 	return c.json({ success: true }, 200);
+});
+
+const updateDomainRoute = createRoute({
+	method: "patch",
+	path: "/{orgId}/email/domains/{domainId}",
+	request: {
+		params: z.object({ orgId: z.string(), domainId: z.string() }),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({ receivingEnabled: z.boolean() }),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": { schema: z.object({ domain: emailDomainSchema }) },
+			},
+			description: "Receiving turned on or off for a custom domain.",
+		},
+	},
+});
+
+email.openapi(updateDomainRoute, async (c) => {
+	const { orgId, domainId } = c.req.valid("param");
+	const { receivingEnabled } = c.req.valid("json");
+	const row = await findDomain(orgId, domainId);
+	if (row.kind !== EmailDomainKind.CUSTOM) {
+		throw new HTTPException(400, {
+			message: "The organization's ploy.email domain always receives email.",
+		});
+	}
+	const updated = await setEmailDomainReceiving(row, receivingEnabled);
+	return c.json({ domain: await serializeDomain(updated) }, 200);
+});
+
+const listRoutesRoute = createRoute({
+	method: "get",
+	path: "/{orgId}/email/routes",
+	request: { params: z.object({ orgId: z.string() }) },
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({ routes: z.array(emailRouteSchema) }),
+				},
+			},
+			description:
+				"Addresses that deliver received email to a project, from each project's ploy.yaml.",
+		},
+	},
+});
+
+email.openapi(listRoutesRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId } = c.req.valid("param");
+	await assertMember(user.id, orgId);
+
+	const routes = await db.query.emailRoute.findMany({
+		where: { organizationId: { eq: orgId } },
+		orderBy: { pattern: "asc" },
+		with: { project: { columns: { name: true } } },
+	});
+	return c.json(
+		{
+			routes: routes.map((route) => ({
+				id: route.id,
+				pattern: route.pattern,
+				projectId: route.projectId,
+				projectName: route.project?.name ?? "",
+				createdAt: route.createdAt,
+			})),
+		},
+		200,
+	);
+});
+
+const listInboundRoute = createRoute({
+	method: "get",
+	path: "/{orgId}/email/inbound",
+	request: { params: z.object({ orgId: z.string() }) },
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({ messages: z.array(emailInboundSchema) }),
+				},
+			},
+			description: "The organization's latest 100 received emails.",
+		},
+	},
+});
+
+email.openapi(listInboundRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId } = c.req.valid("param");
+	await assertMember(user.id, orgId);
+
+	const messages = await db.query.emailInbound.findMany({
+		where: { organizationId: { eq: orgId } },
+		orderBy: { createdAt: "desc" },
+		limit: 100,
+		with: { project: { columns: { name: true } } },
+	});
+	return c.json(
+		{
+			messages: messages.map((message) => ({
+				id: message.id,
+				createdAt: message.createdAt,
+				projectId: message.projectId,
+				projectName: message.project?.name ?? null,
+				recipient: message.recipient,
+				from: message.fromAddress ?? message.envelopeFrom,
+				subject: message.subject,
+				status: message.status,
+				attempts: message.attempts,
+				rejectReason: message.rejectReason,
+				error: message.error,
+				deliveredAt: message.deliveredAt,
+			})),
+		},
+		200,
+	);
 });
 
 export default email;

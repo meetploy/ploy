@@ -198,7 +198,7 @@ describe("runtime service scopes", () => {
 	it("injects the email binding only under its configured name", () => {
 		const source = generateWrapperCode(config);
 		expect(source).toContain(
-			'import { initializeEmail } from "./__ploy_runtime/email-runtime.js";',
+			'import { initializeEmail, createInboundEmail } from "./__ploy_runtime/email-runtime.js";',
 		);
 		expect(source).toContain(
 			'userEnv["EMAIL"] = initializeEmail(withDiagnosticContext(platformEnv.__ployInternal, request), "http://internal/runtime/project/deployment/email/");',
@@ -207,7 +207,25 @@ describe("runtime service scopes", () => {
 			...config,
 			emailBinding: { bindingName: null },
 		});
-		expect(receiveOnly).not.toContain("initializeEmail");
+		expect(receiveOnly).not.toContain("initializeEmail(");
+		expect(receiveOnly).toContain(
+			'const inbound = await createInboundEmail(request, withDiagnosticContext(platformEnv.__ployInternal, request), "http://internal/runtime/project/deployment/email/");',
+		);
+	});
+
+	it("delivers email triggers only on the trusted path and never to fetch", () => {
+		const source = generateWrapperCode(config);
+		expect(source).toContain(
+			'if (trustedInternal && request.headers.get("X-Ploy-Email-Trigger") === "true") {',
+		);
+		expect(source).toContain("await emailHandlerModule.email(inbound.message");
+
+		const withoutEmail = generateWrapperCode({
+			...config,
+			emailBinding: undefined,
+		});
+		expect(withoutEmail).not.toContain("createInboundEmail");
+		expect(withoutEmail).toContain('code: "no_email_handler"');
 	});
 
 	it("omits services the deployment does not bind", () => {
