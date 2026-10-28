@@ -17,6 +17,17 @@ import type { ServerTypes } from "@/vars.js";
 
 export const userInvitations = new OpenAPIHono<ServerTypes>();
 
+// Invitations are addressed by email, which proves nothing until the mailbox is
+// verified: otherwise anyone could sign up as an invited address and accept or
+// decline that invitation.
+function assertVerifiedEmail(user: { emailVerified: boolean }) {
+	if (!user.emailVerified) {
+		throw new HTTPException(403, {
+			message: "Verify your email address to manage invitations",
+		});
+	}
+}
+
 const userInvitationSchema = z.object({
 	id: z.string(),
 	role: z.nativeEnum(OrganizationRole),
@@ -54,6 +65,12 @@ userInvitations.openapi(listUserInvitations, async (c) => {
 	const user = c.get("user");
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	// Invitations are matched on the email address, which proves nothing until
+	// the mailbox is verified.
+	if (!user.emailVerified) {
+		return c.json({ invitations: [] });
 	}
 
 	const invitations = await db.query.organizationInvitation.findMany({
@@ -117,6 +134,7 @@ userInvitations.openapi(acceptUserInvitation, async (c) => {
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
+	assertVerifiedEmail(user);
 
 	const { invitationId } = c.req.param();
 
@@ -214,6 +232,7 @@ userInvitations.openapi(declineUserInvitation, async (c) => {
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
+	assertVerifiedEmail(user);
 
 	const { invitationId } = c.req.param();
 
