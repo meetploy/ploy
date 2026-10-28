@@ -4,17 +4,18 @@ import posthog from "posthog-js";
 import { PostHogProvider as PHProvider } from "posthog-js/react";
 import { useEffect } from "react";
 
-import { useConfig } from "./context";
-
 import type { ReactNode } from "react";
 
-export function PostHogProvider({ children }: { children: ReactNode }) {
-	const config = useConfig();
+// Inlined at build time via next.config.mjs `env`, so the root layout needs no
+// request-time env access and every page can be prerendered.
+const posthogKey = process.env.POSTHOG_KEY ?? "";
+const posthogHost = process.env.POSTHOG_HOST ?? "";
 
+export function PostHogProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
-		if (config.isLoaded && config.posthogKey && !config.hasError) {
-			posthog.init(config.posthogKey, {
-				api_host: config.posthogHost,
+		if (posthogKey) {
+			posthog.init(posthogKey, {
+				api_host: posthogHost,
 				defaults: "2025-05-24",
 				capture_pageview: "history_change",
 				autocapture: true,
@@ -25,10 +26,9 @@ export function PostHogProvider({ children }: { children: ReactNode }) {
 				},
 			});
 		}
-	}, [config.isLoaded, config.posthogKey, config.posthogHost, config.hasError]);
+	}, []);
 
-	// Don't render the provider if config is not loaded yet or has an error
-	if (!config.isLoaded || config.hasError || !config.posthogKey) {
+	if (!posthogKey) {
 		return children;
 	}
 
