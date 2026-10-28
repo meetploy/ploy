@@ -16,6 +16,7 @@
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
+		"@better-auth/passkey": "catalog:",
 		"@hono/node-server": "^1.19.0",
 		"@hono/swagger-ui": "^0.5.1",
 		"@hono/zod-openapi": "^1.2.0",

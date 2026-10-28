@@ -17,6 +17,7 @@
 	},
 	"dependencies": {
 		"@base-ui/react": "1.7.0",
+		"@better-auth/passkey": "catalog:",
 		"@content-collections/core": "0.11.1",
 		"@content-collections/next": "0.2.1",
 		"@hey-api/client-fetch": "0.13.1",

@@ -5,7 +5,8 @@ packages:
   - examples/*
 
 catalog:
-  better-auth: 1.3.34
+  '@better-auth/passkey': 1.4.22
+  better-auth: 1.4.22
 
 onlyBuiltDependencies:
   - '@parcel/watcher'

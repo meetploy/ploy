@@ -125,7 +125,7 @@ describe("API auth hooks functionality", () => {
 					"Content-Type": "application/json",
 					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
-				body: JSON.stringify({ email, password }),
+				body: JSON.stringify({ name: "Test User", email, password }),
 			}),
 		);
 
@@ -175,7 +175,7 @@ describe("API auth hooks functionality", () => {
 					"CF-Connecting-IP": `192.168.20.${Math.floor(Math.random() * 255)}`,
 					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
-				body: JSON.stringify({ email, password }),
+				body: JSON.stringify({ name: "Test User", email, password }),
 			}),
 		);
 
@@ -213,6 +213,7 @@ describe("API auth hooks functionality", () => {
 					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
 				body: JSON.stringify({
+					name: "Test User",
 					email: `test-reuse-${Date.now()}@example.com`,
 					password,
 				}),
@@ -242,7 +243,7 @@ describe("API auth hooks functionality", () => {
 					"CF-Connecting-IP": `192.168.10.${Math.floor(Math.random() * 255)}`,
 					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
-				body: JSON.stringify({ email, password }),
+				body: JSON.stringify({ name: "Test User", email, password }),
 			}),
 		);
 
@@ -303,7 +304,11 @@ describe("API auth hooks functionality", () => {
 						"CF-Connecting-IP": `192.168.30.${Math.floor(Math.random() * 255)}`,
 						Cookie: `ploy_org_invitation=${token}`,
 					},
-					body: JSON.stringify({ email, password: "Password123!" }),
+					body: JSON.stringify({
+						name: "Test User",
+						email,
+						password: "Password123!",
+					}),
 				}),
 			);
 			expect(signUpResponse.status).toBe(200);
@@ -386,7 +391,7 @@ describe("Auth rate limiting", () => {
 					"CF-Connecting-IP": ipAddress,
 					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
-				body: JSON.stringify({ email, password }),
+				body: JSON.stringify({ name: "Test User", email, password }),
 			}),
 		);
 
@@ -407,7 +412,7 @@ describe("Auth rate limiting", () => {
 					"CF-Connecting-IP": ipAddress,
 					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
-				body: JSON.stringify({ email: email1, password }),
+				body: JSON.stringify({ name: "Test User", email: email1, password }),
 			}),
 		);
 		expect(firstResponse.status).toBe(200); // Should succeed
@@ -431,7 +436,7 @@ describe("Auth rate limiting", () => {
 					"CF-Connecting-IP": ipAddress,
 					Cookie: `ploy_invite_code=${inviteCode2.code}`,
 				},
-				body: JSON.stringify({ email: email2, password }),
+				body: JSON.stringify({ name: "Test User", email: email2, password }),
 			}),
 		);
 
@@ -463,7 +468,7 @@ describe("Auth rate limiting", () => {
 					"CF-Connecting-IP": ipAddress,
 					Cookie: `ploy_invite_code=${inviteCode3.code}`,
 				},
-				body: JSON.stringify({ email: email3, password }),
+				body: JSON.stringify({ name: "Test User", email: email3, password }),
 			}),
 		);
 
@@ -489,7 +494,7 @@ describe("Auth rate limiting", () => {
 					"CF-Connecting-IP": ipAddress1,
 					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
-				body: JSON.stringify({ email: email1, password }),
+				body: JSON.stringify({ name: "Test User", email: email1, password }),
 			}),
 		);
 		expect(firstResponse.status).toBe(200);
@@ -513,7 +518,7 @@ describe("Auth rate limiting", () => {
 					"CF-Connecting-IP": ipAddress1,
 					Cookie: `ploy_invite_code=${inviteCode2.code}`,
 				},
-				body: JSON.stringify({ email: email2, password }),
+				body: JSON.stringify({ name: "Test User", email: email2, password }),
 			}),
 		);
 		expect(secondResponse.status).toBe(429);
@@ -537,7 +542,7 @@ describe("Auth rate limiting", () => {
 					"CF-Connecting-IP": ipAddress2,
 					Cookie: `ploy_invite_code=${inviteCode3.code}`,
 				},
-				body: JSON.stringify({ email: emailIp2, password }),
+				body: JSON.stringify({ name: "Test User", email: emailIp2, password }),
 			}),
 		);
 		expect(ip2Response.status).toBe(200); // Should succeed (first attempt from this IP)
@@ -559,7 +564,7 @@ describe("Auth rate limiting", () => {
 					"X-Forwarded-For": forwardedFor,
 					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
-				body: JSON.stringify({ email, password }),
+				body: JSON.stringify({ name: "Test User", email, password }),
 			}),
 		);
 
@@ -585,7 +590,7 @@ describe("Auth rate limiting", () => {
 					"X-Forwarded-For": forwardedFor,
 					Cookie: `ploy_invite_code=${inviteCode2.code}`,
 				},
-				body: JSON.stringify({ email: email2, password }),
+				body: JSON.stringify({ name: "Test User", email: email2, password }),
 			}),
 		);
 
@@ -606,7 +611,7 @@ describe("Auth rate limiting", () => {
 					"X-Real-IP": ipAddress,
 					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
-				body: JSON.stringify({ email, password }),
+				body: JSON.stringify({ name: "Test User", email, password }),
 			}),
 		);
 
@@ -627,7 +632,7 @@ describe("Auth rate limiting", () => {
 					"X-Forwarded-For": forwardedFor,
 					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
-				body: JSON.stringify({ email, password }),
+				body: JSON.stringify({ name: "Test User", email, password }),
 			}),
 		);
 
@@ -652,7 +657,7 @@ describe("Auth rate limiting", () => {
 					"X-Forwarded-For": forwardedFor,
 					Cookie: `ploy_invite_code=${inviteCode2.code}`,
 				},
-				body: JSON.stringify({ email: email2, password }),
+				body: JSON.stringify({ name: "Test User", email: email2, password }),
 			}),
 		);
 
