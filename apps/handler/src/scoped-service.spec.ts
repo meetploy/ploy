@@ -2,7 +2,11 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { SERVICE_RUNTIME_CODE } from "@meetploy/shared";
+import {
+	SERVICE_RUNTIME_CODE,
+	SANDBOX_TOKEN_TTL_MS,
+	verifySandboxToken,
+} from "@meetploy/shared";
 
 import {
 	fetchScopedService,
@@ -13,6 +17,7 @@ import {
 	serviceInvocationDepth,
 	type DeploymentServiceProps,
 	type ScopedServiceTargets,
+	sandboxScopeToken,
 } from "./scoped-service.js";
 import {
 	generateWrapperCode,
@@ -81,6 +86,7 @@ function targets(): ScopedServiceTargets & {
 		broker: target("broker"),
 		internal: target("internal"),
 		primary: target("primary"),
+		sandbox: target("sandbox"),
 	};
 }
 
@@ -420,5 +426,90 @@ describe("PloyDeploymentService", () => {
 			}),
 		});
 		info.mockRestore();
+	});
+});
+
+describe("sandbox bindings", () => {
+	const sandboxScopes = runtimeServiceScopes({
+		organizationId: "org",
+		projectId: "project",
+		deploymentId: "deployment",
+		databaseIds: [],
+		brokerResources: [],
+		hasAuthBinding: false,
+		hasAssetsBinding: false,
+		hasSandboxBindings: true,
+	});
+
+	it("keeps the scope token out of the loaded worker", () => {
+		const wrapper = generateWrapperCode({
+			...config,
+			sandboxBindings: [{ bindingName: "Sandbox" }],
+		});
+		expect(wrapper).toContain(
+			'userEnv.Sandbox = initializeSandbox("Sandbox", withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", {"organizationId":"org","projectId":"project","deploymentId":"deployment"});',
+		);
+		expect(wrapper).not.toMatch(/Bearer|eyJ/);
+	});
+
+	it("signs the pinned scope into every call and replaces a caller's token", async () => {
+		const t = targets();
+		const response = await fetchScopedService(
+			new Request("http://sandbox/v1/sandboxes/agent-1/exec", {
+				method: "POST",
+				headers: { Authorization: "Bearer forged" },
+				body: JSON.stringify({ scope: { projectId: "victim" } }),
+			}),
+			t,
+			sandboxScopes.sandbox,
+		);
+		expect(response.status).toBe(200);
+		const sent = t.calls[0];
+		expect(sent?.service).toBe("sandbox");
+		const token = sent?.request.headers
+			.get("Authorization")
+			?.replace("Bearer ", "");
+		await expect(verifySandboxToken(token ?? "")).resolves.toMatchObject({
+			organizationId: "org",
+			projectId: "project",
+			deploymentId: "deployment",
+		});
+		expect(await sent?.request.text()).toContain("victim");
+	});
+
+	it("refuses sandbox routes outside the runtime API", async () => {
+		const t = targets();
+		const response = await fetchScopedService(
+			new Request("http://sandbox/internal/build", { method: "POST" }),
+			t,
+			sandboxScopes.sandbox,
+		);
+		expect(response.status).toBe(403);
+		expect(t.calls).toHaveLength(0);
+	});
+
+	it("reuses a token for half its lifetime, then signs a fresh one", async () => {
+		const scope = {
+			organizationId: "org",
+			projectId: "project",
+			deploymentId: "cached",
+		};
+		const now = Date.now();
+		const first = await sandboxScopeToken(scope, now);
+		expect(
+			await sandboxScopeToken(scope, now + SANDBOX_TOKEN_TTL_MS / 2 - 1),
+		).toBe(first);
+		const later = vi
+			.spyOn(Date, "now")
+			.mockReturnValue(now + SANDBOX_TOKEN_TTL_MS / 2);
+		try {
+			const refreshed = await sandboxScopeToken(
+				scope,
+				now + SANDBOX_TOKEN_TTL_MS / 2,
+			);
+			expect(refreshed).not.toBe(first);
+		} finally {
+			later.mockRestore();
+		}
 	});
 });

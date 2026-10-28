@@ -24,12 +24,13 @@ import {
 	type ServiceCallMarker,
 	type ScopedServiceProps,
 } from "@/scoped-service.js";
-import { createSandboxToken, createToken, sandboxTokenEpoch } from "@/token.js";
+import { createToken } from "@/token.js";
 import { userWorkerId } from "@/worker-id.js";
 
 import {
 	buildRedirectUrl,
 	DB_RUNTIME_CODE_PRODUCTION,
+	DB_SERVICE_TIMEOUT_MS,
 	LOG_TRUNCATION_SUFFIX,
 	MAX_LOG_FIELD_CHARS,
 	SANDBOX_RUNTIME_CODE,
@@ -46,6 +47,7 @@ import {
 	type ResponseAttribution,
 } from "@meetploy/shared";
 
+import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
 import {
 	createRequestTimer,
@@ -1730,7 +1732,6 @@ export interface WrapperConfig {
 	organizationId: string;
 	hasAI: boolean;
 	aiToken?: string;
-	sandboxToken?: string;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
 	cacheBindings: CacheBinding[];
@@ -1922,8 +1923,8 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 	}
 
-	// Sandbox namespace bindings retain the existing scoped sandbox token, but
-	// call the service through an unexposed private binding.
+	// Sandbox namespace bindings call the service through a private loopback
+	// binding, which attaches a freshly signed scope token to every call.
 	if (config.sandboxBindings.length > 0) {
 		imports.push(
 			'import { initializeSandbox } from "./__ploy_runtime/sandbox-runtime.js";',
@@ -1937,7 +1938,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			envInjections.push(
 				`userEnv.${b.bindingName} = initializeSandbox(${JSON.stringify(
 					b.bindingName,
-				)}, withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", ${scopeLiteral}, ${JSON.stringify(config.sandboxToken)});`,
+				)}, withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", ${scopeLiteral});`,
 			);
 		}
 	}
@@ -2309,6 +2310,15 @@ export const PloyScopedService = {
 		ctx: HandlerContext,
 	): Promise<Response> {
 		const props = ctx.props && "service" in ctx.props ? ctx.props : undefined;
+		if (props?.service === "db" && props.deploymentId) {
+			return await dependencyFailures.fetch(
+				request,
+				props.deploymentId,
+				"db",
+				DB_SERVICE_TIMEOUT_MS,
+				(scoped) => fetchScopedService(scoped, env, props),
+			);
+		}
 		return await fetchScopedService(request, env, props);
 	},
 };
@@ -3000,9 +3010,6 @@ const handler = {
 					}
 				}
 
-				// The worker embeds a sandbox scope token that lives one hour; reload
-				// workers with sandbox bindings each half-lifetime so the loaded copy
-				// never holds an expired token.
 				// A worker the loader has cached keeps the service-binding targets it
 				// was loaded with, so those targets are part of its identity: a new
 				// deployment of a bound project loads a fresh copy of this worker
@@ -3019,7 +3026,6 @@ const handler = {
 				].join(",");
 				const loaderId = [
 					id,
-					hasSandboxBindings ? `s${String(sandboxTokenEpoch())}` : null,
 					serviceTargets ? `sv${String(serviceDepth)}:${serviceTargets}` : null,
 				]
 					.filter((part) => part !== null)
@@ -3185,13 +3191,6 @@ const handler = {
 						organizationId: deployment.organizationId,
 						hasAI,
 						aiToken,
-						sandboxToken: hasSandboxBindings
-							? await createSandboxToken(
-									deployment.organizationId,
-									projectId,
-									deploymentId,
-								)
-							: undefined,
 						databaseBindings: shouldInjectDB ? databaseBindings : [],
 						queueBindings,
 						cacheBindings,
@@ -3249,6 +3248,7 @@ const handler = {
 						],
 						hasAuthBinding,
 						hasAssetsBinding: !!dynamicBuildManifest?.assets?.binding,
+						hasSandboxBindings,
 					});
 					const scopedService = (props: ScopedServiceProps) =>
 						ctx.exports.PloyScopedService({ props });
@@ -3323,12 +3323,10 @@ const handler = {
 										__ployAi: env.ai,
 									}
 								: {}),
-							// Signed scope token the sandbox binding sends so the control
-							// plane can trust the scope (org/project) instead of the body.
-							...(hasSandboxBindings
-								? {
-										__ploySandbox: env.sandbox,
-									}
+							// The loopback signs the deployment's scope into every sandbox
+							// call, so the control plane trusts it instead of the body.
+							...(scopes.sandbox
+								? { __ploySandbox: scopedService(scopes.sandbox) }
 								: {}),
 							// One private fetcher per service binding, each pinned by its
 							// props to the deployment that binding targets.
@@ -3378,6 +3376,34 @@ const handler = {
 						invocationCpuLimitMs(deployment, invocationKind(event)),
 					),
 				);
+				// A 503 from the worker counts as a platform dependency failure only
+				// when this side of its scoped bindings saw a platform service fail
+				// for this attempt; the worker can build the same 503 by itself.
+				const attributeDependencyFailure = (invoked: Response): Response => {
+					const failure =
+						invoked.status === 503
+							? dependencyFailures.failure(attemptId)
+							: undefined;
+					if (failure) {
+						responseSource = "platform";
+						Object.assign(observation, {
+							...platformDependencyFailure,
+							error_code:
+								failure.code === "timeout"
+									? "dependency_timeout"
+									: "dependency_connection_failed",
+						});
+						const cause = emit(
+							"dependency_failure",
+							failure.code,
+							undefined,
+							failure.service,
+						);
+						emit("platform_failure", "unavailable", cause);
+					}
+					return invoked;
+				};
+				dependencyFailures.open(attemptId, deploymentId);
 				try {
 					const headers = new Headers(event.headers);
 					headers.set("X-Ploy-Attempt-Id", attemptId);
@@ -3385,10 +3411,14 @@ const handler = {
 					// Lets the tail join the user worker's CPU time onto this request.
 					// eslint-disable-next-line no-console
 					console.info({ __ployUserWorkerAttempt: attemptId });
-					return await defaultEntrypoint.fetch(new Request(event, { headers }));
+					return attributeDependencyFailure(
+						await defaultEntrypoint.fetch(new Request(event, { headers })),
+					);
 				} catch (error) {
 					if (isServiceUnavailableError(error)) {
-						return createServiceUnavailableResponse(error, event);
+						return attributeDependencyFailure(
+							createServiceUnavailableResponse(error, event),
+						);
 					}
 					if (isCpuLimitExceededError(error)) {
 						const kind = invocationKind(event);
@@ -3413,6 +3443,8 @@ const handler = {
 						);
 					}
 					throw error;
+				} finally {
+					dependencyFailures.close(attemptId);
 				}
 			})().catch((error: unknown) => {
 				if (phase !== "invoke") {

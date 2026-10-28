@@ -1,6 +1,15 @@
 import { sql } from "drizzle-orm";
 
-import { db, OrganizationStatus, ProjectStatus } from "@meetploy/db";
+import {
+	and,
+	CronExecutionStatus,
+	db,
+	eq,
+	lt,
+	OrganizationStatus,
+	ProjectStatus,
+	tables,
+} from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
@@ -12,6 +21,11 @@ import {
 import { startPollingLoop, triggerCronBinding } from "@meetploy/tools";
 
 import { jobConcurrency } from "./admission.js";
+
+// A run whose broker stops mid-flight (deploy, crash) never records its outcome
+// and would read as running forever. No run legitimately lasts this long.
+export const ABANDONED_CRON_RUN_MS = 60 * 60 * 1000;
+const ABANDONED_CRON_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 const CRON_POLL_INTERVAL_MS = Number(process.env.CRON_POLL_INTERVAL) || 1_000;
 
@@ -248,9 +262,52 @@ export function startCronPolling(): () => Promise<void> {
 				pollCronBindings,
 			),
 	});
+	const sweep = startPollingLoop({
+		name: "abandoned-cron-runs",
+		intervalMs: ABANDONED_CRON_SWEEP_INTERVAL_MS,
+		runImmediately: true,
+		poll: () =>
+			runBackgroundTask(
+				{ serviceName: "ploy-broker", action: "fail-abandoned-cron-runs" },
+				async () => {
+					await failAbandonedCronRuns();
+				},
+			),
+	});
 
 	return async () => {
 		isShuttingDown = true;
-		await loop.stop();
+		await Promise.all([loop.stop(), sweep.stop()]);
 	};
+}
+
+/**
+ * Marks runs still "running" long after they were triggered as failed. A run
+ * that does finish afterwards still records its real outcome: its own update
+ * is by id and overwrites this one.
+ */
+export async function failAbandonedCronRuns(now = new Date()): Promise<number> {
+	const abandoned = await db
+		.update(tables.cronExecution)
+		.set({
+			status: CronExecutionStatus.FAILED,
+			completedAt: now,
+			errorMessage: "Abandoned: the run never reported an outcome",
+		})
+		.where(
+			and(
+				eq(tables.cronExecution.status, CronExecutionStatus.RUNNING),
+				lt(
+					tables.cronExecution.triggeredAt,
+					new Date(now.getTime() - ABANDONED_CRON_RUN_MS),
+				),
+			),
+		)
+		.returning({ id: tables.cronExecution.id });
+	if (abandoned.length > 0) {
+		logger.warn("Marked abandoned cron runs as failed", {
+			count: abandoned.length,
+		});
+	}
+	return abandoned.length;
 }
