@@ -2988,6 +2988,21 @@ export const emailAccess = snakeCase.table(
 	(table) => [index("email_access_status_idx").on(table.status)],
 );
 
+export interface EmailRecordCheck {
+	// The record that was checked, so a changed record set drops stale checks.
+	type: string;
+	name: string;
+	value: string;
+	status: "ok" | "missing" | "mismatch";
+	found: string[];
+	hint: string | null;
+}
+
+export interface EmailDomainRecordChecks {
+	checkedAt: string;
+	records: EmailRecordCheck[];
+}
+
 // A domain an organization sends email from: its <org>.ploy.email subdomain
 // or a custom domain it verified.
 export const emailDomain = snakeCase.table(
@@ -3013,6 +3028,8 @@ export const emailDomain = snakeCase.table(
 		verifiedAt: timestamp(),
 		lastCheckedAt: timestamp(),
 		lastError: text(),
+		// Public DNS check of each record, in record order; custom domains only.
+		recordChecks: jsonb().$type<EmailDomainRecordChecks>(),
 	},
 	(table) => [
 		index("email_domain_org_id_idx").on(table.organizationId),
