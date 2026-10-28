@@ -8,6 +8,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { db } from "@meetploy/db";
+import { EmailError } from "@meetploy/email";
 import { createHonoRequestLogger } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { HealthChecker } from "@meetploy/shared";
@@ -18,6 +19,7 @@ import { requestPerformanceMiddleware } from "./middleware/performance.js";
 import { tracingMiddleware } from "./middleware/tracing.js";
 import { aiRoutes } from "./routes/ai.js";
 import { beacon } from "./routes/beacon.js";
+import { emailEvents } from "./routes/email-events.js";
 import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
 import { invitationsPublic } from "./routes/invitations-public.js";
@@ -74,6 +76,17 @@ app.use(
 );
 
 app.onError((error, c) => {
+	if (error instanceof EmailError) {
+		const status = error.status as 400 | 403 | 409 | 422 | 429 | 502;
+		if (status >= 500) {
+			logger.error("EmailError", error);
+		}
+		return c.json(
+			{ error: true, status, code: error.code, message: error.message },
+			status,
+		);
+	}
+
 	if (error instanceof HTTPException) {
 		const status = error.status;
 
@@ -188,6 +201,7 @@ app.openapi(root, async (c) => {
 
 app.route("/github", githubWebhook);
 app.route("/storage", storageWebhook);
+app.route("/email", emailEvents);
 app.route("/git", localGit);
 
 app.route("/", beacon);
