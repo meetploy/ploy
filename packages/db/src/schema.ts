@@ -35,6 +35,7 @@ import {
 } from "@meetploy/shared/build-enums";
 
 import type {
+	AuthEmailTemplates,
 	RequestAttribution,
 	DiagnosticEvent,
 	WorkerJobKind,
@@ -2332,6 +2333,7 @@ export const projectAuthBinding = snakeCase.table(
 		passwordEnabled: boolean().notNull().default(true),
 		passkeyEnabled: boolean().notNull().default(false),
 		magicLinkEnabled: boolean().notNull().default(false),
+		emailCodeEnabled: boolean().notNull().default(false),
 		sessionExpiry: integer().notNull().default(604800),
 		// Sender for auth emails; null sends from the org's ploy.email domain.
 		emailDomainId: cText().references(() => emailDomain.id, {
@@ -2339,6 +2341,8 @@ export const projectAuthBinding = snakeCase.table(
 		}),
 		emailFromLocalPart: text().notNull().default("noreply"),
 		emailFromName: text(),
+		// Per-email wording overrides; rendered as escaped plain text.
+		emailTemplates: jsonb().$type<AuthEmailTemplates>(),
 	},
 	(table) => [
 		index("project_auth_binding_project_id_idx").on(table.projectId),
@@ -2989,6 +2993,21 @@ export const emailAccess = snakeCase.table(
 	(table) => [index("email_access_status_idx").on(table.status)],
 );
 
+export interface EmailRecordCheck {
+	// The record that was checked, so a changed record set drops stale checks.
+	type: string;
+	name: string;
+	value: string;
+	status: "ok" | "missing" | "mismatch";
+	found: string[];
+	hint: string | null;
+}
+
+export interface EmailDomainRecordChecks {
+	checkedAt: string;
+	records: EmailRecordCheck[];
+}
+
 // A domain an organization sends email from: its <org>.ploy.email subdomain
 // or a custom domain it verified.
 export const emailDomain = snakeCase.table(
@@ -3014,6 +3033,8 @@ export const emailDomain = snakeCase.table(
 		verifiedAt: timestamp(),
 		lastCheckedAt: timestamp(),
 		lastError: text(),
+		// Public DNS check of each record, in record order; custom domains only.
+		recordChecks: jsonb().$type<EmailDomainRecordChecks>(),
 	},
 	(table) => [
 		index("email_domain_org_id_idx").on(table.organizationId),

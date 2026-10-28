@@ -42,6 +42,8 @@ interface AuthBindingBody {
 		passwordEnabled: boolean;
 		passkeyEnabled: boolean;
 		magicLinkEnabled: boolean;
+		emailCodeEnabled: boolean;
+		emailTemplates: Record<string, Record<string, string>> | null;
 		sessionExpiry: number;
 		providers: {
 			provider: string;
@@ -261,6 +263,132 @@ describe("organization auth binding settings", () => {
 		expect(
 			((await restored.json()) as AuthBindingBody).authBinding,
 		).toMatchObject({ magicLinkEnabled: false });
+	});
+
+	test("saves the email code toggle, which counts as a sign-in method", async () => {
+		const codeOnly = await patch(adminId, {
+			passwordEnabled: false,
+			passkeyEnabled: false,
+			magicLinkEnabled: false,
+			emailCodeEnabled: true,
+			providers: { github: { enabled: false } },
+		});
+		expect(codeOnly.status).toBe(200);
+		expect(
+			((await codeOnly.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({ emailCodeEnabled: true, magicLinkEnabled: false });
+
+		const lastMethod = await patch(adminId, { emailCodeEnabled: false });
+		expect(lastMethod.status).toBe(400);
+
+		const restored = await patch(adminId, {
+			passwordEnabled: true,
+			passkeyEnabled: true,
+			emailCodeEnabled: false,
+			providers: { github: { enabled: true } },
+		});
+		expect(restored.status).toBe(200);
+		expect(
+			((await restored.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({ emailCodeEnabled: false });
+	});
+
+	test("saves email templates, dropping empty fields, and resets them", async () => {
+		const response = await patch(adminId, {
+			emailTemplates: {
+				magic_link: {
+					subject: "  Sign in to {{app_name}} ",
+					heading: "",
+					body: "Hello {{email}}",
+					buttonLabel: null,
+				},
+				reset_password: { subject: "" },
+			},
+		});
+		expect(response.status).toBe(200);
+		expect(
+			((await response.json()) as AuthBindingBody).authBinding.emailTemplates,
+		).toEqual({
+			magic_link: {
+				subject: "Sign in to {{app_name}}",
+				body: "Hello {{email}}",
+			},
+		});
+
+		const untouched = await patch(adminId, { allowSignups: true });
+		expect(
+			((await untouched.json()) as AuthBindingBody).authBinding.emailTemplates,
+		).toMatchObject({ magic_link: { body: "Hello {{email}}" } });
+
+		const reset = await patch(adminId, { emailTemplates: null });
+		expect(reset.status).toBe(200);
+		expect(
+			((await reset.json()) as AuthBindingBody).authBinding.emailTemplates,
+		).toBeNull();
+	});
+
+	test("validates email template lengths and kinds", async () => {
+		for (const emailTemplates of [
+			{ magic_link: { subject: "a".repeat(201) } },
+			{ magic_link: { heading: "a".repeat(201) } },
+			{ magic_link: { body: "a".repeat(2001) } },
+			{ magic_link: { buttonLabel: "a".repeat(51) } },
+			{ welcome: { subject: "Hi" } },
+		]) {
+			const response = await patch(adminId, { emailTemplates });
+			expect(response.status).toBe(400);
+		}
+		const atLimit = await patch(adminId, {
+			emailTemplates: {
+				email_code: {
+					subject: "a".repeat(200),
+					heading: "a".repeat(200),
+					body: "a".repeat(2000),
+					buttonLabel: "a".repeat(50),
+				},
+			},
+		});
+		expect(atLimit.status).toBe(200);
+		await patch(adminId, { emailTemplates: null });
+	});
+
+	test("previews an email with unsaved overrides, escaped", async () => {
+		const response = await testApp.request(
+			`/orgs/${organizationId}/auth-bindings/${authBindingId}/email-preview`,
+			{
+				method: "POST",
+				headers: {
+					"x-test-user-id": developerId,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					kind: "email_code",
+					template: { subject: "Code {{code}}", body: "<b>{{email}}</b>" },
+				}),
+			},
+		);
+		expect(response.status).toBe(200);
+		const preview = (await response.json()) as {
+			subject: string;
+			html: string;
+			text: string;
+		};
+		expect(preview.subject).toBe("Code 123456");
+		expect(preview.html).toContain("&lt;b&gt;jane@example.com&lt;/b&gt;");
+		expect(preview.html).toContain(">123456</p>");
+
+		const invalid = await testApp.request(
+			`/orgs/${organizationId}/auth-bindings/${authBindingId}/email-preview`,
+			{
+				method: "POST",
+				headers: {
+					"x-test-user-id": developerId,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ kind: "welcome" }),
+			},
+		);
+		expect(invalid.status).toBe(400);
 	});
 
 	test("saves the auth email sender settings", async () => {

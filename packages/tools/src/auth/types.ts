@@ -1,3 +1,15 @@
+import type { AuthEmailTemplates } from "@meetploy/shared";
+
+export {
+	AUTH_EMAIL_KINDS,
+	AUTH_EMAIL_PLACEHOLDERS,
+	AUTH_EMAIL_TEMPLATE_LIMITS,
+	isAuthEmailKind,
+	type AuthEmailKind,
+	type AuthEmailTemplate,
+	type AuthEmailTemplates,
+} from "@meetploy/shared";
+
 export const AUTH_PROVIDER_IDS = ["google", "apple", "github"] as const;
 
 export type AuthProviderId = (typeof AUTH_PROVIDER_IDS)[number];
@@ -22,7 +34,7 @@ export interface AuthTables {
 	sessions: string;
 	identities: string;
 	passkeys: string;
-	/** Single-use email link tokens (magic links), stored as hashes. */
+	/** Single-use email link tokens and sign-in codes, stored as hashes. */
 	tokens: string;
 }
 
@@ -44,6 +56,11 @@ export interface AuthSettings {
 	 * sender is configured.
 	 */
 	magicLinkEnabled: boolean;
+	/**
+	 * Sign in with a 6-digit one-time code sent by email. Only available while
+	 * an email sender is configured.
+	 */
+	emailCodeEnabled: boolean;
 	allowSignups: boolean;
 	requireName: boolean;
 	/** Session lifetime in seconds. */
@@ -55,6 +72,8 @@ export interface AuthSettings {
 	requireEmailVerification: boolean;
 	/** Enabled social providers with their credentials. */
 	providers: Partial<Record<AuthProviderId, OAuthCredentials>>;
+	/** Per-email wording overrides. */
+	emailTemplates?: AuthEmailTemplates | null;
 }
 
 export interface AuthEmailMessage {

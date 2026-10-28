@@ -1,4 +1,5 @@
 import { platformEmailDomain } from "@/config.js";
+import { checkEmailDnsRecords } from "@/dns-check.js";
 import { EmailError } from "@/errors.js";
 import {
 	publishPlatformRecords,
@@ -19,7 +20,9 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
+import type { RecordCheck } from "@/dns-check.js";
 import type { EmailDnsRecord } from "@/records.js";
+import type { EmailDomainRecordChecks } from "@meetploy/db";
 
 export type EmailDomainRow = typeof tables.emailDomain.$inferSelect;
 type OrganizationDomainRow = typeof tables.organizationDomain.$inferSelect;
@@ -74,6 +77,56 @@ export function emailDomainDnsRecords(
 		mailFromDomain: row.mailFromDomain,
 		includeDmarc: row.kind === EmailDomainKind.CUSTOM,
 	});
+}
+
+/** Checks a custom domain's records against public DNS, for storing. */
+async function checkDomainRecords(
+	row: EmailDomainRow,
+): Promise<EmailDomainRecordChecks | undefined> {
+	if (row.kind !== EmailDomainKind.CUSTOM) {
+		return undefined;
+	}
+	const records = emailDomainDnsRecords(row);
+	const checks = await checkEmailDnsRecords(row.domain, records);
+	return {
+		checkedAt: new Date().toISOString(),
+		records: records.map((record, index) => ({
+			type: record.type,
+			name: record.name,
+			value: record.value,
+			...checks[index],
+		})),
+	};
+}
+
+/**
+ * The stored check of each record, aligned with `records`. Checks are dropped
+ * when the record set changed since they ran.
+ */
+export function storedRecordChecks(
+	row: Pick<EmailDomainRow, "recordChecks">,
+	records: EmailDnsRecord[],
+): { checkedAt: Date | null; checks: (RecordCheck | undefined)[] } {
+	const stored = row.recordChecks;
+	const current =
+		stored?.records.length === records.length &&
+		stored.records.every(
+			(check, index) =>
+				check.type === records[index].type &&
+				check.name === records[index].name &&
+				check.value === records[index].value,
+		);
+	if (!stored || !current) {
+		return { checkedAt: null, checks: records.map(() => undefined) };
+	}
+	return {
+		checkedAt: new Date(stored.checkedAt),
+		checks: stored.records.map(({ status, found, hint }) => ({
+			status,
+			found,
+			hint,
+		})),
+	};
 }
 
 function relativeName(fqdn: string, zone: string): string {
@@ -233,11 +286,15 @@ export async function addCustomDomain(
 	return { row, managedDns: zone !== null };
 }
 
-/** Re-reads verification from the provider and stores the result. */
+/**
+ * Re-reads verification from the provider and, for custom domains, checks
+ * each record against public DNS, then stores both.
+ */
 export async function refreshEmailDomain(
 	row: EmailDomainRow,
 ): Promise<EmailDomainRow> {
 	const now = new Date();
+	const recordChecks = await checkDomainRecords(row);
 	try {
 		const status = await emailProvider().getDomainIdentityStatus(row.domain);
 		const next = status.verified
@@ -263,6 +320,7 @@ export async function refreshEmailDomain(
 						: row.verifiedAt,
 				lastCheckedAt: now,
 				lastError: status.error,
+				recordChecks,
 			})
 			.where(eq(tables.emailDomain.id, row.id))
 			.returning();
@@ -274,7 +332,7 @@ export async function refreshEmailDomain(
 		});
 		const [updated] = await db
 			.update(tables.emailDomain)
-			.set({ lastCheckedAt: now })
+			.set({ lastCheckedAt: now, recordChecks })
 			.where(eq(tables.emailDomain.id, row.id))
 			.returning();
 		return updated;
