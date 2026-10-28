@@ -18,6 +18,7 @@ import { createCacheHandlers } from "./cache-service.js";
 import { createCronScheduler, type CronScheduler } from "./cron-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
+import { createEmulatorEmailRoutes } from "./email-service.js";
 import { createFsHandlers } from "./fs-service.js";
 import { createQueueHandlers } from "./queue-service.js";
 import { createEmulatorSandboxManager } from "./sandbox-service.js";
@@ -139,6 +140,9 @@ function unionConfigs(projects: MockServerProject[]): PloyConfig {
 		);
 		if (c.auth && !merged.auth) {
 			merged.auth = c.auth;
+		}
+		if (c.email && !merged.email) {
+			merged.email = c.email;
 		}
 	}
 	return merged;
@@ -270,6 +274,13 @@ export async function startMockServer(
 				...loadEnvVars(process.cwd()),
 				...process.env,
 			}),
+		);
+	}
+
+	if (effectiveConfig.email) {
+		app.route(
+			"/email",
+			createEmulatorEmailRoutes(dbManager.emulatorDb, effectiveConfig),
 		);
 	}
 

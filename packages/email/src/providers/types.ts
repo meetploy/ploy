@@ -3,11 +3,17 @@ import type { EmailPurpose } from "@meetploy/db";
 export interface OutgoingEmail {
 	/** RFC 5322 From header, display name already encoded. */
 	from: string;
-	to: string;
+	/** Bare addresses, at least one. */
+	to: string[];
+	cc: string[];
+	bcc: string[];
 	replyTo?: string;
 	subject: string;
+	/** Either body may be empty, never both. */
 	html: string;
 	text: string;
+	/** Extra headers, already checked against the allowlist. */
+	headers?: Record<string, string>;
 	purpose: EmailPurpose;
 	/** Provider tenant isolating the organization's reputation. */
 	tenant: string | null;

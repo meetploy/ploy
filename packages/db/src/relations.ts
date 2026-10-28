@@ -157,6 +157,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.projectAuthBinding.projectId,
 		}),
+		emailBinding: r.one.projectEmailBinding({
+			from: r.project.id,
+			to: r.projectEmailBinding.projectId,
+		}),
 		sourceMigrations: r.many.sourceMigration({
 			from: r.project.id,
 			to: r.sourceMigration.projectId,
@@ -644,6 +648,12 @@ export const relations = defineRelations(schema, (r) => ({
 		dnsRecords: r.many.dnsRecord({
 			from: r.emailDomain.id,
 			to: r.dnsRecord.emailDomainId,
+		}),
+	},
+	projectEmailBinding: {
+		project: r.one.project({
+			from: r.projectEmailBinding.projectId,
+			to: r.project.id,
 		}),
 	},
 	projectAnalyticsHourly: {

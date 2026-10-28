@@ -41,6 +41,7 @@ import {
 	isNextDeployment,
 } from "./deployment-queue.js";
 import { deploymentDeadline } from "./deployment-timeout.js";
+import { syncEmailBinding } from "./email-bindings.js";
 import {
 	usesSandbox,
 	branchBuildLockKey,
@@ -1530,6 +1531,12 @@ async function performDeployment(
 						.where(eq(tables.projectAuthBinding.id, bindingId));
 				},
 			);
+
+			// Email settings are project-wide like crons: only production deploys
+			// change them, so a preview cannot widen the sender policy pre-merge.
+			if (isProduction) {
+				await syncEmailBinding(deploymentId, projectId, ployConfig.email);
+			}
 		} else {
 			logger.warn(
 				"No ploy.yaml config found in build result, skipping binding processing",

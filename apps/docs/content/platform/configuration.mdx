@@ -455,6 +455,29 @@ agentRules: false
 
 ---
 
+### `email`
+
+**Type:** `object`
+**Required:** No
+
+Adds a [Ploy Email binding](/email/workers) so worker code can send email.
+
+```yaml
+email:
+  binding: EMAIL
+  from: "Acme <hello@acme.ploy.email>"
+  allowed_from:
+    - "*@acme.ploy.email"
+```
+
+- **`binding`**: name of the binding in `env`. Required when `from` or `allowed_from` is set.
+- **`from`**: default sender for `send()`.
+- **`allowed_from`**: senders the worker may use, as exact addresses or `*@domain`. Without it, any address on a verified domain of the organization is allowed.
+
+Only production deployments update these settings; preview deployments use the production settings.
+
+---
+
 ### `skew_protection`
 
 **Type:** `boolean`

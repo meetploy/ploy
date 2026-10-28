@@ -105,6 +105,15 @@ export type { ScheduledEvent, ScheduledHandler } from "./scheduled.js";
 // Auth types
 export type { PloyAuth, PloyUser } from "./auth.js";
 
+// Email types
+export type {
+	EmailBinding,
+	EmailError,
+	EmailErrorCode,
+	EmailSendOptions,
+	EmailSendResult,
+} from "./email.js";
+
 // AI binding types
 export type {
 	Ai,

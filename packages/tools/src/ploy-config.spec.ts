@@ -48,6 +48,55 @@ describe("validatePloyConfig env", () => {
 	});
 });
 
+describe("validatePloyConfig email", () => {
+	test("accepts a binding with a default sender and allowed senders", () => {
+		const config: PloyConfig = {
+			kind: "worker",
+			email: {
+				binding: "EMAIL",
+				from: "Acme <hello@acme.ploy.email>",
+				allowed_from: ["*@acme.ploy.email", "support@mail.acme.com"],
+			},
+		};
+
+		expect(validatePloyConfig(config).email).toEqual(config.email);
+		expect(hasBindings(config)).toBe(true);
+	});
+
+	test.each([
+		[{ email: "EMAIL" }, /'email' in ploy.yaml must be an object/],
+		[{ email: { binding: "email" } }, /Invalid email binding name 'email'/],
+		[{ email: { binding: "PLOY_EMAIL" } }, /Reserved email binding name/],
+		[
+			{ email: { binding: "EMAIL", from: "not an address" } },
+			/Invalid 'email.from'/,
+		],
+		[
+			{ email: { binding: "EMAIL", allowed_from: "*@acme.com" } },
+			/must be a list/,
+		],
+		[
+			{ email: { binding: "EMAIL", allowed_from: ["acme.com"] } },
+			/Invalid sender pattern 'acme.com'/,
+		],
+		[
+			{
+				email: {
+					binding: "EMAIL",
+					from: "hello@other.com",
+					allowed_from: ["*@acme.com"],
+				},
+			},
+			/not covered by email.allowed_from/,
+		],
+		[{ email: { from: "hello@acme.com" } }, /'email.binding' is required/],
+	])("rejects %j", (partial, error) => {
+		const config = { kind: "worker", ...partial } as unknown as PloyConfig;
+
+		expect(() => validatePloyConfig(config)).toThrow(error);
+	});
+});
+
 describe("validatePloyConfig deploy", () => {
 	test("accepts ignored branches and skip markers", () => {
 		const config: PloyConfig = {

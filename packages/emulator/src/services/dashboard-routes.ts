@@ -7,13 +7,15 @@ import { getWorkflowName } from "@/config/ploy-config.js";
 import { normalizeAuthEmailTemplates } from "@meetploy/shared";
 
 import {
-	clearEmulatorEmails,
 	EMULATOR_AUTH_TABLE_NAMES,
-	getEmulatorEmail,
-	listEmulatorEmails,
 	parseEmulatorEmailTemplates,
 } from "./auth-service.js";
 import { triggerScheduledHandler } from "./cron-service.js";
+import {
+	clearEmulatorEmails,
+	getEmulatorEmail,
+	listEmulatorEmails,
+} from "./email-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
@@ -158,6 +160,7 @@ function projectBindings(p: DashboardWorkspaceProject) {
 		timer: p.config.timer,
 		sandbox: p.config.sandbox,
 		auth: p.config.auth,
+		email: p.config.email,
 	};
 }
 
@@ -205,6 +208,7 @@ export function createDashboardRoutes(
 			timer: config.timer,
 			sandbox: config.sandbox,
 			auth: config.auth,
+			email: config.email,
 		});
 	});
 
@@ -237,9 +241,8 @@ export function createDashboardRoutes(
 		return c.json(projectBindings(project));
 	});
 
-	// Auth Database API routes (uses emulatorDb for auth tables)
-	if (config.auth) {
-		// Local inbox: auth emails are captured here instead of being sent.
+	// Local inbox: auth and worker emails are captured here instead of being sent.
+	if (config.auth || config.email) {
 		app.get("/api/auth/emails", (c) => {
 			return c.json({ emails: listEmulatorEmails(dbManager.emulatorDb) });
 		});
@@ -255,7 +258,10 @@ export function createDashboardRoutes(
 			clearEmulatorEmails(dbManager.emulatorDb);
 			return c.json({ success: true });
 		});
+	}
 
+	// Auth Database API routes (uses emulatorDb for auth tables)
+	if (config.auth) {
 		app.get("/api/auth/tables", (c) => {
 			try {
 				const db = dbManager.emulatorDb;

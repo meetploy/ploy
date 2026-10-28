@@ -9,10 +9,9 @@ import { initializeDatabases, type DatabaseManager } from "@/utils/sqlite.js";
 import {
 	createEmulatorAuthRoutes,
 	emulatorAuthProviders,
-	getEmulatorEmail,
 	isLocalOrigin,
-	listEmulatorEmails,
 } from "./auth-service.js";
+import { getEmulatorEmail, listEmulatorEmails } from "./email-service.js";
 
 let dir: string;
 let manager: DatabaseManager;

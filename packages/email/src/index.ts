@@ -9,3 +9,4 @@ export * from "./providers/types.js";
 export * from "./records.js";
 export * from "./send.js";
 export * from "./sns.js";
+export * from "./worker-send.js";

@@ -21,3 +21,26 @@ describe("generateWorkerWrapperCode auth", () => {
 		expect(code).not.toContain("/_ploy/auth");
 	});
 });
+
+describe("generateWorkerWrapperCode email", () => {
+	it("injects the email binding pointed at the emulator inbox", () => {
+		const code = generateWorkerWrapperCode(
+			{ email: { binding: "MAILER" } },
+			"http://localhost:4003",
+		);
+		expect(code).toContain(
+			'import { initializeEmail } from "__ploy_email_runtime__";',
+		);
+		expect(code).toContain(
+			'MAILER: initializeEmail({ fetch: (url, init) => fetch(url, init) }, "http://localhost:4003/email/"),',
+		);
+	});
+
+	it("adds no binding without a binding name", () => {
+		const code = generateWorkerWrapperCode(
+			{ email: {} },
+			"http://localhost:4003",
+		);
+		expect(code).not.toContain("initializeEmail");
+	});
+});

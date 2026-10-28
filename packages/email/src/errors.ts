@@ -9,7 +9,12 @@ export type EmailErrorCode =
 	| "invalid_domain"
 	| "domain_taken"
 	| "send_failed"
-	| "provider_error";
+	| "provider_error"
+	| "invalid_request"
+	| "sender_not_allowed"
+	| "too_many_recipients"
+	| "invalid_route"
+	| "route_conflict";
 
 const STATUS: Record<EmailErrorCode, number> = {
 	access_not_approved: 403,
@@ -23,6 +28,11 @@ const STATUS: Record<EmailErrorCode, number> = {
 	domain_taken: 409,
 	send_failed: 502,
 	provider_error: 502,
+	invalid_request: 400,
+	sender_not_allowed: 403,
+	too_many_recipients: 400,
+	invalid_route: 400,
+	route_conflict: 409,
 };
 
 export class EmailError extends Error {

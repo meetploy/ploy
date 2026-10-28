@@ -22,6 +22,7 @@ import { aiRoutes } from "./routes/ai/proxy.js";
 import { authRoutes } from "./routes/auth/index.js";
 import { caddyRoutes } from "./routes/caddy/verify.js";
 import { resolveRoutes } from "./routes/deployment-resolver/resolve.js";
+import { emailRoutes } from "./routes/email/index.js";
 import { logsRoutes } from "./routes/logs/ingest.js";
 import { requestsRoutes } from "./routes/requests/ingest.js";
 
@@ -200,6 +201,7 @@ app.openapi(root, async (c) => {
 app.route("/", caddyRoutes);
 app.route("/ai", aiRoutes);
 app.route("/runtime/:projectId/:deploymentId/auth", authRoutes);
+app.route("/runtime/:projectId/:deploymentId/email", emailRoutes);
 app.route("/deployment-resolver", resolveRoutes);
 app.route("/logs", logsRoutes);
 app.route("/requests", requestsRoutes);

@@ -14,6 +14,7 @@ import {
 	authRuntimePath,
 	brokerRuntimePath,
 	databaseRuntimePath,
+	emailRuntimePath,
 	fetchScopedService,
 	runtimeServiceScopes,
 	scopeDeploymentRequest,
@@ -31,6 +32,7 @@ import {
 	buildRedirectUrl,
 	DB_RUNTIME_CODE_PRODUCTION,
 	DB_SERVICE_TIMEOUT_MS,
+	EMAIL_RUNTIME_CODE,
 	getAssetCacheControl,
 	LOG_TRUNCATION_SUFFIX,
 	MAX_LOG_FIELD_CHARS,
@@ -1759,6 +1761,9 @@ export interface WrapperConfig {
 	authBinding?: {
 		databaseId: string;
 	};
+	emailBinding?: {
+		bindingName: string | null;
+	};
 	/** Key for the handlers.js module if present (for Next.js queue/workflow handlers) */
 	handlersKey?: string;
 	/** Binding name to expose Cloudflare static assets inside the worker */
@@ -1903,9 +1908,20 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			'import { initializeAuth } from "./__ploy_runtime/auth-runtime.js";',
 		);
 		initializations.push(
-			`const __PLOY_AUTH = initializeAuth(withDiagnosticContext(platformEnv.__ployInternalAuth, request), ${JSON.stringify(`http://internal${authRuntimePath(config.projectId, config.deploymentId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
+			`const __PLOY_AUTH = initializeAuth(withDiagnosticContext(platformEnv.__ployInternal, request), ${JSON.stringify(`http://internal${authRuntimePath(config.projectId, config.deploymentId)}`)}, request.headers.get("X-Request-Id"), request.headers.get("X-Trace-Id"));`,
 		);
 		envInjections.push("userEnv.PLOY_AUTH = __PLOY_AUTH;");
+	}
+
+	// Ploy Email: the facade's endpoint is pinned to this deployment, and the
+	// scoped internal service only accepts paths below it.
+	if (config.emailBinding?.bindingName) {
+		imports.push(
+			'import { initializeEmail } from "./__ploy_runtime/email-runtime.js";',
+		);
+		envInjections.push(
+			`userEnv[${JSON.stringify(config.emailBinding.bindingName)}] = initializeEmail(withDiagnosticContext(platformEnv.__ployInternal, request), ${JSON.stringify(`http://internal${emailRuntimePath(config.projectId, config.deploymentId)}`)});`,
+		);
 	}
 
 	if (config.assetsBinding) {
@@ -3019,6 +3035,7 @@ const handler = {
 					const shouldInjectDB =
 						currentRegion === dbPrimaryRegion && hasDBBindings;
 					const hasAuthBinding = !!deployment.authBinding;
+					const hasEmailBinding = !!deployment.emailBinding?.bindingName;
 					const aiToken = hasAI
 						? await createToken(projectId, deploymentId)
 						: undefined;
@@ -3044,6 +3061,7 @@ const handler = {
 						hasServiceBindings ||
 						hasAI ||
 						hasAuthBinding ||
+						hasEmailBinding ||
 						hasEnvVars;
 
 					// Always inject worker-console and context-runtime for every worker,
@@ -3120,6 +3138,11 @@ const handler = {
 								js: AUTH_RUNTIME_CODE,
 							};
 						}
+						if (hasEmailBinding) {
+							modules["__ploy_runtime/email-runtime.js"] = {
+								js: EMAIL_RUNTIME_CODE,
+							};
+						}
 						if (hasEnvVars) {
 							// Generate env-inject module that sets process.env before user code.
 							// This is a separate module so ESM import ordering guarantees
@@ -3157,6 +3180,7 @@ const handler = {
 						serviceBindings,
 						unavailableServiceBindings,
 						authBinding: deployment.authBinding,
+						emailBinding: deployment.emailBinding,
 						handlersKey,
 						assetsBinding: dynamicBuildManifest?.assets?.binding,
 						environmentVariables: moduleEnvironmentVariables,
@@ -3202,6 +3226,7 @@ const handler = {
 							})),
 						],
 						hasAuthBinding,
+						hasEmailBinding,
 						hasAssetsBinding: !!dynamicBuildManifest?.assets?.binding,
 						hasSandboxBindings,
 					});
@@ -3267,7 +3292,7 @@ const handler = {
 								? { __ployBroker: scopedService(scopes.broker) }
 								: {}),
 							...(scopes.internal
-								? { __ployInternalAuth: scopedService(scopes.internal) }
+								? { __ployInternal: scopedService(scopes.internal) }
 								: {}),
 							...(scopes.primary
 								? { __ployPrimary: scopedService(scopes.primary) }

@@ -29,6 +29,7 @@
 		"@meetploy/db": "workspace:*",
 		"@meetploy/dns": "workspace:*",
 		"@meetploy/logger": "workspace:*",
+		"@meetploy/shared": "workspace:*",
 		"google-auth-library": "11.2.0",
 		"nodemailer": "^7.0.5"
 	},

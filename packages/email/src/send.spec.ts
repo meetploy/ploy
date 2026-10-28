@@ -123,6 +123,126 @@ describe("sendEmail", () => {
 		expect(await errorCode(send(recipient))).toBe("recipient_suppressed");
 	});
 
+	test("sends one email to several recipients with a row each", async () => {
+		const to = [
+			`multi-a-${suffix}@example.com`,
+			`multi-b-${suffix}@example.com`,
+		];
+		const sent = await sendEmail({
+			organizationId,
+			projectId: null,
+			purpose: EmailPurpose.WORKER,
+			from: `noreply@${label}.ploy.email`,
+			to,
+			cc: [`multi-c-${suffix}@example.com`, to[0]],
+			bcc: [`multi-d-${suffix}@example.com`],
+			subject: "Team update",
+			html: "",
+			text: "Hello team",
+		});
+
+		expect(sent.ids).toHaveLength(4);
+		expect(sent.id).toBe(sent.ids[0]);
+		const rows = await db.query.emailMessage.findMany({
+			where: { providerMessageId: { eq: sent.providerMessageId } },
+			orderBy: { toAddress: "asc" },
+		});
+		expect(rows.map((row) => row.toAddress)).toEqual([
+			`multi-a-${suffix}@example.com`,
+			`multi-b-${suffix}@example.com`,
+			`multi-c-${suffix}@example.com`,
+			`multi-d-${suffix}@example.com`,
+		]);
+
+		await bounce(sent.providerMessageId, `multi-b-${suffix}@example.com`);
+		const statuses = await db.query.emailMessage.findMany({
+			where: { providerMessageId: { eq: sent.providerMessageId } },
+			columns: { toAddress: true, status: true },
+			orderBy: { toAddress: "asc" },
+		});
+		expect(statuses.map((row) => row.status)).toEqual([
+			EmailMessageStatus.SENT,
+			EmailMessageStatus.BOUNCED,
+			EmailMessageStatus.SENT,
+			EmailMessageStatus.SENT,
+		]);
+	});
+
+	test("sends to nobody when one recipient is refused", async () => {
+		const fresh = `fresh-${suffix}@example.com`;
+		expect(
+			await errorCode(
+				sendEmail({
+					organizationId,
+					projectId: null,
+					purpose: EmailPurpose.WORKER,
+					from: `noreply@${label}.ploy.email`,
+					to: [fresh, `multi-b-${suffix}@example.com`],
+					subject: "Hi",
+					html: "",
+					text: "Hi",
+				}),
+			),
+		).toBe("recipient_suppressed");
+		expect(
+			await db.query.emailMessage.findFirst({
+				where: { toAddress: { eq: fresh } },
+			}),
+		).toBeUndefined();
+	});
+
+	test("refuses more than 50 recipients", async () => {
+		expect(
+			await errorCode(
+				sendEmail({
+					organizationId,
+					projectId: null,
+					purpose: EmailPurpose.WORKER,
+					from: `noreply@${label}.ploy.email`,
+					to: Array.from(
+						{ length: 51 },
+						(_, index) => `many-${index}-${suffix}@example.com`,
+					),
+					subject: "Hi",
+					html: "",
+					text: "Hi",
+				}),
+			),
+		).toBe("too_many_recipients");
+	});
+
+	test("counts every recipient against the daily limit", async () => {
+		const access = await db.query.emailAccess.findFirst({
+			where: { organizationId: { eq: organizationId } },
+		});
+		// Four worker recipients were sent above; two more exceed a limit of five.
+		await db
+			.update(tables.emailAccess)
+			.set({ projectDailyLimit: 5 })
+			.where(eq(tables.emailAccess.organizationId, organizationId));
+		expect(
+			await errorCode(
+				sendEmail({
+					organizationId,
+					projectId: null,
+					purpose: EmailPurpose.WORKER,
+					from: `noreply@${label}.ploy.email`,
+					to: [
+						`quota-a-${suffix}@example.com`,
+						`quota-b-${suffix}@example.com`,
+					],
+					subject: "Hi",
+					html: "",
+					text: "Hi",
+				}),
+			),
+		).toBe("quota_exceeded");
+		await db
+			.update(tables.emailAccess)
+			.set({ projectDailyLimit: access!.projectDailyLimit })
+			.where(eq(tables.emailAccess.organizationId, organizationId));
+	});
+
 	test("pauses the organization when its bounce rate gets too high", async () => {
 		const sent = [];
 		for (let index = 0; index < 60; index++) {

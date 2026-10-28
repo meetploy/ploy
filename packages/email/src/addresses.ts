@@ -1,45 +1,9 @@
-const LOCAL_PART =
-	/^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/i;
-const DOMAIN =
-	/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+import type { Mailbox } from "@meetploy/shared";
+
+export { normalizeDomain, parseMailbox } from "@meetploy/shared";
+export type { Mailbox } from "@meetploy/shared";
+
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
-
-export interface Mailbox {
-	name: string | null;
-	localPart: string;
-	domain: string;
-	address: string;
-}
-
-export function normalizeDomain(value: string): string | null {
-	const domain = value.trim().toLowerCase().replace(/\.$/, "");
-	return DOMAIN.test(domain) ? domain : null;
-}
-
-/** Parses `local@domain` or `Display Name <local@domain>`. */
-export function parseMailbox(value: string): Mailbox | null {
-	const trimmed = value.trim();
-	const angled = /^(.*)<([^<>]+)>$/.exec(trimmed);
-	const rawName = angled ? angled[1].trim().replace(/^"(.*)"$/, "$1") : "";
-	const address = (angled ? angled[2] : trimmed).trim();
-
-	const at = address.lastIndexOf("@");
-	if (at <= 0 || /[\r\n]/.test(trimmed)) {
-		return null;
-	}
-	const localPart = address.slice(0, at);
-	const domain = normalizeDomain(address.slice(at + 1));
-	if (!domain || localPart.length > 64 || !LOCAL_PART.test(localPart)) {
-		return null;
-	}
-
-	return {
-		name: rawName || null,
-		localPart,
-		domain,
-		address: `${localPart}@${domain}`,
-	};
-}
 
 /**
  * Formats a From/Reply-To header. Non-ASCII display names use MIME

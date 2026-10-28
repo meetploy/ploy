@@ -123,6 +123,16 @@ function Sidebar() {
 											/>
 										</Button>
 									</Link>
+								</div>
+							</div>
+						)}
+
+						{(config?.auth || config?.email) && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Email
+								</h3>
+								<div className="space-y-1">
 									<Link to="/auth/emails">
 										<Button
 											variant={

@@ -5,6 +5,12 @@ export interface PloyAuthConfig {
 	binding: string;
 }
 
+export interface PloyEmailConfig {
+	binding?: string;
+	from?: string;
+	allowed_from?: string[];
+}
+
 export interface PloyConfig {
 	db?: Record<string, { name: string }>;
 	queue?: Record<
@@ -19,6 +25,7 @@ export interface PloyConfig {
 	timer?: Record<string, string>;
 	sandbox?: Record<string, string>;
 	auth?: PloyAuthConfig;
+	email?: PloyEmailConfig;
 }
 
 export interface SandboxItem {
@@ -440,15 +447,19 @@ export async function updateAuthSettings(
 	});
 }
 
-// Local auth inbox APIs
+// Local inbox APIs (auth and worker emails)
 export interface AuthEmailSummary {
 	id: string;
 	createdAt: string;
+	purpose: "auth" | "worker";
+	from: string | null;
 	to: string;
 	subject: string;
 }
 
 export interface AuthEmail extends AuthEmailSummary {
+	cc: string | null;
+	bcc: string | null;
 	html: string;
 	text: string;
 }

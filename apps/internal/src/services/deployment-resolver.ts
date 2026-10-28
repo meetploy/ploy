@@ -69,6 +69,11 @@ interface AuthBinding {
 	databaseId: string;
 }
 
+interface EmailBinding {
+	// Null when the project only receives email.
+	bindingName: string | null;
+}
+
 interface SandboxBinding {
 	bindingName: string;
 }
@@ -105,6 +110,7 @@ interface ResolvedResult {
 	workflowBindings?: WorkflowBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
+	emailBinding?: EmailBinding;
 	sandboxBindings?: SandboxBinding[];
 	serviceBindings?: ServiceBinding[];
 	// Declared bindings with no eligible target; the handler answers their
@@ -337,6 +343,7 @@ async function getProjectWithBindings(projectId: string) {
 				},
 			},
 			authBinding: { columns: { bindingName: true, databaseId: true } },
+			emailBinding: { columns: { bindingName: true } },
 		},
 	});
 }
@@ -549,6 +556,9 @@ async function resolveProjectBindings(
 				? unavailableServiceBindings
 				: undefined,
 		authBinding: authBinding ?? undefined,
+		emailBinding: projectWithBindings?.emailBinding
+			? { bindingName: projectWithBindings.emailBinding.bindingName }
+			: undefined,
 		ai: project.ai ?? undefined,
 		logLevel: project.logLevel ?? undefined,
 		cpuLimitMs: resolveWorkerCpuLimitMs(

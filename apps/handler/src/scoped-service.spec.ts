@@ -51,6 +51,7 @@ const config: WrapperConfig = {
 	sandboxBindings: [],
 	serviceBindings: [],
 	authBinding: { databaseId: "auth-db" },
+	emailBinding: { bindingName: "EMAIL" },
 };
 
 const scopes = runtimeServiceScopes({
@@ -67,6 +68,7 @@ const scopes = runtimeServiceScopes({
 		{ type: "timer", id: "timer-1", name: "tick" },
 	],
 	hasAuthBinding: true,
+	hasEmailBinding: true,
 	hasAssetsBinding: true,
 });
 
@@ -164,6 +166,56 @@ describe("runtime service scopes", () => {
 		);
 	});
 
+	it("limits email to this deployment alongside auth", () => {
+		const internal = scopes.internal!;
+		expect(
+			isScopedPathAllowed(internal, "/runtime/project/deployment/email/send"),
+		).toBe(true);
+		expect(
+			isScopedPathAllowed(internal, "/runtime/project/deployment/auth/signin"),
+		).toBe(true);
+		for (const path of [
+			"/runtime/project/other/email/send",
+			"/runtime/other/deployment/email/send",
+			"/runtime/project/deployment/emailx/send",
+			"/email/send",
+		]) {
+			expect(isScopedPathAllowed(internal, path), path).toBe(false);
+		}
+	});
+
+	it("scopes internal to email alone when auth is not bound", () => {
+		const { internal } = runtimeServiceScopes({
+			organizationId: "org",
+			projectId: "project",
+			deploymentId: "deployment",
+			databaseIds: [],
+			brokerResources: [],
+			hasAuthBinding: false,
+			hasEmailBinding: true,
+			hasAssetsBinding: false,
+		});
+		expect(internal).toEqual({
+			service: "internal",
+			prefixes: ["/runtime/project/deployment/email/"],
+		});
+	});
+
+	it("injects the email binding only under its configured name", () => {
+		const source = generateWrapperCode(config);
+		expect(source).toContain(
+			'import { initializeEmail } from "./__ploy_runtime/email-runtime.js";',
+		);
+		expect(source).toContain(
+			'userEnv["EMAIL"] = initializeEmail(withDiagnosticContext(platformEnv.__ployInternal, request), "http://internal/runtime/project/deployment/email/");',
+		);
+		const receiveOnly = generateWrapperCode({
+			...config,
+			emailBinding: { bindingName: null },
+		});
+		expect(receiveOnly).not.toContain("initializeEmail");
+	});
+
 	it("omits services the deployment does not bind", () => {
 		expect(
 			runtimeServiceScopes({
@@ -173,6 +225,7 @@ describe("runtime service scopes", () => {
 				databaseIds: [],
 				brokerResources: [],
 				hasAuthBinding: false,
+				hasEmailBinding: false,
 				hasAssetsBinding: false,
 			}),
 		).toEqual({});
@@ -437,6 +490,7 @@ describe("sandbox bindings", () => {
 		databaseIds: [],
 		brokerResources: [],
 		hasAuthBinding: false,
+		hasEmailBinding: false,
 		hasAssetsBinding: false,
 		hasSandboxBindings: true,
 	});

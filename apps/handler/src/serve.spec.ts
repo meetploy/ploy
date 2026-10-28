@@ -1040,7 +1040,7 @@ describe("generateWrapperCode worker boundary", () => {
 				vars: { PUBLIC_VALUE: "visible" },
 				__ployDb: { fetch: vi.fn() },
 				__ployBroker: { fetch: vi.fn() },
-				__ployInternalAuth: { fetch: vi.fn() },
+				__ployInternal: { fetch: vi.fn() },
 				__ployPrimary: { fetch: vi.fn() },
 				__ployAi: { fetch: vi.fn() },
 				__ploySandbox: { fetch: vi.fn() },
@@ -1182,7 +1182,7 @@ describe("generateWrapperCode worker boundary", () => {
 			vars: { PUBLIC_VALUE: "visible" },
 			__ployBroker: { fetch: vi.fn() },
 			__ployDb: { fetch: vi.fn() },
-			__ployInternalAuth: { fetch: vi.fn() },
+			__ployInternal: { fetch: vi.fn() },
 		};
 
 		const workflowResponse = await wrapper.fetch(
