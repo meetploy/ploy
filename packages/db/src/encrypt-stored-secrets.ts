@@ -41,6 +41,13 @@ const storedSecretColumns: StoredSecretColumn[] = [
 			'UPDATE "project_auth_binding" SET jwt_secret = $1 WHERE id = $2 AND jwt_secret = $3',
 	},
 	{
+		context: secretEncryptionContexts.projectAuthProviderClientSecret,
+		selectSql:
+			'SELECT id, client_secret AS value FROM "project_auth_provider" WHERE id > $1 ORDER BY id LIMIT $2',
+		updateSql:
+			'UPDATE "project_auth_provider" SET client_secret = $1 WHERE id = $2 AND client_secret = $3',
+	},
+	{
 		context: secretEncryptionContexts.accountAccessToken,
 		selectSql:
 			'SELECT id, access_token AS value FROM "account" WHERE id > $1 AND access_token IS NOT NULL ORDER BY id LIMIT $2',

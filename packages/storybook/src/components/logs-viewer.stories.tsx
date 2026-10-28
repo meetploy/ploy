@@ -23,10 +23,10 @@ const meta: Meta<typeof LogsViewer> = {
 			control: "boolean",
 			description: "Whether to parse ANSI escape codes in messages",
 		},
-		showWallTime: {
+		showTimings: {
 			control: "boolean",
 			description:
-				"Whether to show wall time after the message (for HTTP logs)",
+				"Whether to show wall and CPU time after the message (for HTTP logs)",
 		},
 		autoScroll: {
 			control: "boolean",
@@ -122,6 +122,64 @@ const requestLogs: LogEntry[] = [
 				path: "/api/users",
 				statusCode: 200,
 				wallTime: 45.32,
+				cpuTime: 3,
+				requestSize: 0,
+				responseSize: 18_432,
+			},
+		},
+	},
+	{
+		id: "1-internal",
+		timestamp: new Date().toISOString(),
+		level: "info",
+		message: {
+			http: {
+				method: "GET",
+				path: "/api/users/42",
+				statusCode: 200,
+				wallTime: 6.18,
+				cpuTime: 2,
+				requestSize: 0,
+				responseSize: 512,
+				caller: {
+					deploymentId: "dpl_web_01",
+					projectId: "prj_web",
+					projectName: "web",
+				},
+			},
+		},
+	},
+	{
+		id: "1-cron",
+		timestamp: new Date().toISOString(),
+		level: "info",
+		message: {
+			http: {
+				method: "POST",
+				path: "/_ploy/cron/trigger",
+				statusCode: 200,
+				wallTime: 344,
+				cpuTime: 1,
+				requestSize: 0,
+				responseSize: 32,
+				trigger: "cron",
+			},
+		},
+	},
+	{
+		id: "1-queue",
+		timestamp: new Date().toISOString(),
+		level: "info",
+		message: {
+			http: {
+				method: "POST",
+				path: "/_ploy/queue/message",
+				statusCode: 200,
+				wallTime: 52.4,
+				cpuTime: 3,
+				requestSize: 128,
+				responseSize: 16,
+				trigger: "queue",
 			},
 		},
 	},
@@ -135,6 +193,9 @@ const requestLogs: LogEntry[] = [
 				path: "/api/auth/login",
 				statusCode: 201,
 				wallTime: 123.45,
+				cpuTime: 41,
+				requestSize: 312,
+				responseSize: 96,
 			},
 		},
 	},
@@ -148,6 +209,9 @@ const requestLogs: LogEntry[] = [
 				path: "/api/redirect",
 				statusCode: 301,
 				wallTime: 12.1,
+				cpuTime: 0.4,
+				requestSize: 0,
+				responseSize: 0,
 			},
 		},
 	},
@@ -161,6 +225,9 @@ const requestLogs: LogEntry[] = [
 				path: "/api/not-found",
 				statusCode: 404,
 				wallTime: 5.67,
+				cpuTime: 2,
+				requestSize: 0,
+				responseSize: 1_245_184,
 			},
 		},
 	},
@@ -174,6 +241,7 @@ const requestLogs: LogEntry[] = [
 				path: "/api/error",
 				statusCode: 500,
 				wallTime: 250.0,
+				cpuTime: 180,
 			},
 		},
 	},
@@ -241,7 +309,7 @@ export const RequestLogs: Story = {
 	args: {
 		logs: requestLogs,
 		summaryFields: [httpStatusField, httpMethodField],
-		showWallTime: true,
+		showTimings: true,
 		emptyMessage: "No requests yet",
 		title: "Request Logs",
 		className: "h-[350px]",
@@ -304,6 +372,33 @@ export const LightAndDark: Story = {
 					summaryFields={[requestUrlField]}
 					title="Runtime Logs"
 					className="h-[400px]"
+				/>
+			</div>
+		</div>
+	),
+};
+
+export const RequestLogsLightAndDark: Story = {
+	render: () => (
+		<div className="flex gap-8">
+			<div className="flex-1 p-6 rounded-xl bg-gray-100">
+				<p className="text-sm text-gray-600 mb-4 font-medium">Light Mode</p>
+				<LogsViewer
+					logs={requestLogs}
+					summaryFields={[httpStatusField, httpMethodField]}
+					showTimings
+					title="Request Logs"
+					className="h-[350px]"
+				/>
+			</div>
+			<div className="flex-1 dark p-6 rounded-xl bg-[#0a0a0a]">
+				<p className="text-sm text-gray-400 mb-4 font-medium">Dark Mode</p>
+				<LogsViewer
+					logs={requestLogs}
+					summaryFields={[httpStatusField, httpMethodField]}
+					showTimings
+					title="Request Logs"
+					className="h-[350px]"
 				/>
 			</div>
 		</div>
@@ -373,7 +468,7 @@ export const RequestAttribution: Story = {
 		className: "h-[680px]",
 		title: "Request logs",
 		showHeader: true,
-		showWallTime: true,
+		showTimings: true,
 		summaryFields: [httpStatusField, httpMethodField],
 		logs: [
 			{

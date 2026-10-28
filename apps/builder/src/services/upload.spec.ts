@@ -1,13 +1,25 @@
-import { mkdir, rm, writeFile } from "fs/promises";
+import { mkdir, rm, symlink, writeFile } from "fs/promises";
 import { gunzipSync } from "node:zlib";
 import { tmpdir } from "os";
 import { join } from "path";
 
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 
-import { decodeModulePack, MODULE_PACK_OBJECT_NAME } from "@meetploy/shared";
+import { addLogEntry } from "@/utils/add-log-entry.js";
 
-import { uploadToS3 } from "./upload.js";
+import {
+	ASSET_INDEX_OBJECT_NAME,
+	decodeModulePack,
+	MAX_ASSET_INDEX_PATHS,
+	MAX_DYNAMIC_WORKER_CODE_BYTES,
+	MODULE_PACK_OBJECT_NAME,
+	serializeAssetIndex,
+} from "@meetploy/shared";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
+
+import { buildAssetIndex, uploadToS3 } from "./upload.js";
+
+import type * as shared from "@meetploy/shared";
 
 const s3Mocks = vi.hoisted(() => ({
 	send: vi.fn(),
@@ -21,6 +33,14 @@ vi.mock("@aws-sdk/client-s3", () => ({
 		public constructor(public readonly input: Record<string, unknown>) {}
 	},
 }));
+
+vi.mock("@meetploy/shared", async (importOriginal) => {
+	const actual = await importOriginal<typeof shared>();
+	return {
+		...actual,
+		serializeAssetIndex: vi.fn(actual.serializeAssetIndex),
+	};
+});
 
 // Mock addLogEntry to prevent publishing to Redis during unit tests
 vi.mock("@/utils/add-log-entry.js", () => ({
@@ -47,18 +67,74 @@ describe("upload service", () => {
 		await rm(testDir, { recursive: true, force: true });
 	});
 
-	describe("uploadToS3", () => {
-		test("uploads an opaque module pack for dynamic builds", async () => {
-			const originalS3Env = {
-				bucket: process.env.S3_BUCKET,
-				accessKeyId: process.env.S3_ACCESS_KEY_ID,
-				secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
-			};
-			process.env.S3_BUCKET = "ploy";
-			process.env.S3_ACCESS_KEY_ID = "access-key";
-			process.env.S3_SECRET_ACCESS_KEY = "secret-key";
+	describe("buildAssetIndex", () => {
+		test("skips the index above the path limit", () => {
+			const files = Array.from(
+				{ length: MAX_ASSET_INDEX_PATHS + 1 },
+				(_, index) => ({
+					s3Key: `sites/p/d/assets/${String(index)}.html`,
+					fullPath: "",
+					contentType: "text/html",
+				}),
+			);
 
-			try {
+			expect(buildAssetIndex("sites/p/d/assets", files)).toBeNull();
+			const index = buildAssetIndex("sites/p/d/assets", files.slice(0, 2));
+			expect(index?.pathCount).toBe(2);
+			expect(JSON.parse(index!.content)).toEqual({
+				version: 1,
+				paths: ["/0.html", "/1.html"],
+			});
+		});
+	});
+
+	describe("uploadToS3", () => {
+		describe("with S3 configured", () => {
+			beforeEach(() => {
+				vi.stubEnv("S3_BUCKET", "ploy");
+				vi.stubEnv("S3_ACCESS_KEY_ID", "access-key");
+				vi.stubEnv("S3_SECRET_ACCESS_KEY", "test-credential");
+			});
+
+			afterEach(() => {
+				vi.unstubAllEnvs();
+			});
+
+			interface SentCommand {
+				input: { Key: string; Body: Uint8Array; ContentEncoding?: string };
+			}
+
+			function sentCommands(): SentCommand[] {
+				return s3Mocks.send.mock.calls.map(
+					([command]) => command as SentCommand,
+				);
+			}
+
+			function sentJson(key: string): unknown {
+				const command = sentCommands().find((sent) => sent.input.Key === key);
+				return JSON.parse(gunzipSync(command!.input.Body).toString("utf-8"));
+			}
+
+			async function writeAssetBuild(manifestAssets: Record<string, unknown>) {
+				const outputDir = join(testDir, "dist");
+				const assetsDir = join(testDir, "public");
+				await mkdir(join(outputDir, "assets"), { recursive: true });
+				await mkdir(join(assetsDir, "docs"), { recursive: true });
+				await writeFile(join(outputDir, "index.js"), "export default {};");
+				await writeFile(
+					join(outputDir, "ploy-manifest.json"),
+					JSON.stringify({
+						version: 1,
+						mainModule: "index.js",
+						assets: manifestAssets,
+					}),
+				);
+				await writeFile(join(assetsDir, "index.html"), "<p>home</p>");
+				await writeFile(join(assetsDir, "docs", "index.html"), "<p>docs</p>");
+				return { outputDir, assetsDir };
+			}
+
+			test("uploads an opaque module pack for dynamic builds", async () => {
 				await writeFile(join(testDir, "worker.js"), "export default {};");
 				await writeFile(join(testDir, "chunk.js"), "export const chunk = 1;");
 				await writeFile(
@@ -117,23 +193,258 @@ describe("upload service", () => {
 					version: 1,
 					modulePack: MODULE_PACK_OBJECT_NAME,
 				});
-			} finally {
-				if (originalS3Env.bucket === undefined) {
-					delete process.env.S3_BUCKET;
-				} else {
-					process.env.S3_BUCKET = originalS3Env.bucket;
+			});
+
+			test("uploads an asset index for dynamic builds that serve assets", async () => {
+				const { outputDir, assetsDir } = await writeAssetBuild({
+					binding: "ASSETS",
+				});
+				await writeFile(
+					join(outputDir, ASSET_INDEX_OBJECT_NAME),
+					JSON.stringify({ version: 1, paths: ["/forged.html"] }),
+				);
+				await writeFile(join(outputDir, "assets", "chunk.css"), "a{}");
+				await writeFile(join(outputDir, "assets", "index.html"), "<p>dist</p>");
+
+				const result = await uploadToS3(
+					outputDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+					{ assetsDir },
+				);
+
+				expect(result.success).toBe(true);
+				// index.js, chunk.css, dist index.html, manifest, module pack,
+				// asset index, and the two files of the assets directory
+				expect(result.uploadedFiles).toBe(8);
+
+				const prefix = `sites/${testRepositoryId}/${testDeploymentId}`;
+				expect(
+					sentCommands().filter(
+						(command) =>
+							command.input.Key === `${prefix}/${ASSET_INDEX_OBJECT_NAME}`,
+					),
+				).toHaveLength(1);
+				expect(sentJson(`${prefix}/${ASSET_INDEX_OBJECT_NAME}`)).toEqual({
+					version: 1,
+					paths: ["/chunk.css", "/docs/index.html", "/index.html"],
+				});
+				expect(sentJson(`${prefix}/ploy-manifest.json`)).toMatchObject({
+					assets: { binding: "ASSETS", index: ASSET_INDEX_OBJECT_NAME },
+				});
+
+				const homeUploads = sentCommands().filter(
+					(command) => command.input.Key === `${prefix}/assets/index.html`,
+				);
+				expect(
+					gunzipSync(homeUploads[homeUploads.length - 1].input.Body).toString(
+						"utf-8",
+					),
+				).toBe("<p>home</p>");
+			});
+
+			test("drops a manifest index when no platform index is written", async () => {
+				const { outputDir, assetsDir } = await writeAssetBuild({
+					binding: "ASSETS",
+					index: ASSET_INDEX_OBJECT_NAME,
+				});
+				vi.mocked(serializeAssetIndex).mockReturnValueOnce(null);
+
+				const result = await uploadToS3(
+					outputDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+					{ assetsDir },
+				);
+
+				expect(result.success).toBe(true);
+				const prefix = `sites/${testRepositoryId}/${testDeploymentId}`;
+				expect(
+					sentCommands().some(
+						(command) =>
+							command.input.Key === `${prefix}/${ASSET_INDEX_OBJECT_NAME}`,
+					),
+				).toBe(false);
+				expect(sentJson(`${prefix}/ploy-manifest.json`)).toEqual({
+					version: 1,
+					mainModule: "index.js",
+					assets: { binding: "ASSETS" },
+					modulePack: MODULE_PACK_OBJECT_NAME,
+				});
+			});
+
+			test("fails the upload when an asset cannot be stored", async () => {
+				const { outputDir, assetsDir } = await writeAssetBuild({
+					binding: "ASSETS",
+				});
+				s3Mocks.send.mockImplementation((command: SentCommand) =>
+					command.input.Key.endsWith("/assets/docs/index.html")
+						? Promise.reject(new Error("PutObject failed"))
+						: Promise.resolve({}),
+				);
+
+				const result = await uploadToS3(
+					outputDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+					{ assetsDir },
+				);
+
+				expect(result.success).toBe(false);
+				expect(result.error).toContain("PutObject failed");
+			});
+
+			test("skips dangling symlinks in the assets directory", async () => {
+				const { outputDir, assetsDir } = await writeAssetBuild({
+					binding: "ASSETS",
+				});
+				await symlink(join(testDir, "missing"), join(assetsDir, "dangling"));
+
+				const result = await uploadToS3(
+					outputDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+					{ assetsDir },
+				);
+
+				expect(result.success).toBe(true);
+				const prefix = `sites/${testRepositoryId}/${testDeploymentId}`;
+				expect(sentJson(`${prefix}/${ASSET_INDEX_OBJECT_NAME}`)).toEqual({
+					version: 1,
+					paths: ["/docs/index.html", "/index.html"],
+				});
+			});
+
+			test("fails a dynamic build whose worker code exceeds the runtime limit", async () => {
+				await writeFile(join(testDir, "worker.js"), "export default {};");
+				await writeFile(
+					join(testDir, "chunk.js"),
+					new Uint8Array(MAX_DYNAMIC_WORKER_CODE_BYTES),
+				);
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+				);
+
+				expect(result.success).toBe(false);
+				expect(result.error).toContain("Worker bundle is too large");
+				expect(result.error).toContain("chunk.js (64.0 MiB)");
+				expect(s3Mocks.send).not.toHaveBeenCalled();
+			});
+
+			test("logs the worker code size and its ten largest modules", async () => {
+				await writeFile(join(testDir, "worker.js"), "export default {};");
+				for (let index = 1; index <= 11; index++) {
+					await writeFile(
+						join(testDir, `chunk-${String(index)}.js`),
+						"x".repeat(index * 1024),
+					);
 				}
-				if (originalS3Env.accessKeyId === undefined) {
-					delete process.env.S3_ACCESS_KEY_ID;
-				} else {
-					process.env.S3_ACCESS_KEY_ID = originalS3Env.accessKeyId;
-				}
-				if (originalS3Env.secretAccessKey === undefined) {
-					delete process.env.S3_SECRET_ACCESS_KEY;
-				} else {
-					process.env.S3_SECRET_ACCESS_KEY = originalS3Env.secretAccessKey;
-				}
-			}
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+				);
+
+				expect(result.success).toBe(true);
+				const sizeLog = vi
+					.mocked(addLogEntry)
+					.mock.calls.find(([, , message]) =>
+						message.startsWith("Worker code size:"),
+					);
+				expect(sizeLog?.[0]).toBe(testDeploymentId);
+				expect(sizeLog?.[1]).toBe(BuildLogLevel.INFO);
+				expect(sizeLog?.[2]).toContain("across 12 modules");
+				expect(sizeLog?.[2]).toContain(
+					"Largest modules: chunk-11.js (11.0 KiB), chunk-10.js (10.0 KiB)",
+				);
+				expect(sizeLog?.[2]).toContain("chunk-2.js (2.0 KiB)");
+				expect(sizeLog?.[2]).not.toContain("chunk-1.js");
+				expect(sizeLog?.[2]).not.toContain("worker.js");
+				expect(
+					vi
+						.mocked(addLogEntry)
+						.mock.calls.some(([, level]) => level === BuildLogLevel.WARNING),
+				).toBe(false);
+			});
+
+			test("warns when worker code passes half of the limit", async () => {
+				await writeFile(join(testDir, "worker.js"), "export default {};");
+				await writeFile(
+					join(testDir, "chunk.js"),
+					new Uint8Array(Math.ceil(MAX_DYNAMIC_WORKER_CODE_BYTES * 0.55)),
+				);
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+				);
+
+				expect(result.success).toBe(true);
+				expect(addLogEntry).toHaveBeenCalledWith(
+					testDeploymentId,
+					BuildLogLevel.WARNING,
+					expect.stringMatching(/^Worker code uses 5\d% of the /),
+				);
+			});
+
+			test("uploads an asset index and manifest for static builds", async () => {
+				await mkdir(join(testDir, "docs"));
+				await writeFile(join(testDir, "index.html"), "<p>home</p>");
+				await writeFile(join(testDir, "docs", "index.html"), "<p>docs</p>");
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"static",
+				);
+
+				expect(result.success).toBe(true);
+				// two assets, the asset index and the manifest
+				expect(result.uploadedFiles).toBe(4);
+				const prefix = `sites/${testRepositoryId}/${testDeploymentId}`;
+				expect(sentJson(`${prefix}/${ASSET_INDEX_OBJECT_NAME}`)).toEqual({
+					version: 1,
+					paths: ["/docs/index.html", "/index.html"],
+				});
+				expect(sentJson(`${prefix}/ploy-manifest.json`)).toEqual({
+					version: 1,
+					assets: { index: ASSET_INDEX_OBJECT_NAME },
+				});
+				expect(sentCommands().at(-1)?.input.Key).toBe(
+					`${prefix}/ploy-manifest.json`,
+				);
+			});
+
+			test("writes no manifest for static builds without an index", async () => {
+				await writeFile(join(testDir, "index.html"), "<p>home</p>");
+				vi.mocked(serializeAssetIndex).mockReturnValueOnce(null);
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"static",
+				);
+
+				expect(result.success).toBe(true);
+				expect(result.uploadedFiles).toBe(1);
+				expect(sentCommands().map((command) => command.input.Key)).toEqual([
+					`sites/${testRepositoryId}/${testDeploymentId}/assets/index.html`,
+				]);
+			});
 		});
 
 		test("should successfully upload test file to S3/R2", async () => {
@@ -174,7 +485,8 @@ describe("upload service", () => {
 
 			// Verify upload result
 			expect(result.success).toBe(true);
-			expect(result.uploadedFiles).toBe(3);
+			// three assets, the asset index and the manifest
+			expect(result.uploadedFiles).toBe(5);
 			expect(result.baseUrl).toBeTruthy();
 			expect(result.baseUrl).toContain(testRepositoryId);
 			expect(result.baseUrl).toContain(testDeploymentId);

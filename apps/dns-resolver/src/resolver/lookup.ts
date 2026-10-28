@@ -9,6 +9,7 @@ export interface OrganizationDomainRecord {
 	domain: string;
 	organizationId: string;
 	dnsManagementMode: string;
+	dnsProvider: string;
 	nsVerified: boolean;
 	assignedNameservers: string[] | null;
 }
@@ -69,7 +70,7 @@ export async function lookupOrganizationDomain(
 ): Promise<OrganizationDomainRecord | null> {
 	const normalizedDomain = domain.toLowerCase();
 	const orgDomain = await getSWRCache(
-		`dns-resolver:organization-domain:${normalizedDomain}`,
+		`dns-resolver:organization-domain:v2:${normalizedDomain}`,
 		async () =>
 			await db.query.organizationDomain.findFirst({
 				where: {
@@ -90,6 +91,7 @@ export async function lookupOrganizationDomain(
 		dnsManagementMode: orgDomain.dnsManagementMode,
 		nsVerified: orgDomain.nsVerified,
 		assignedNameservers: orgDomain.assignedNameservers,
+		dnsProvider: orgDomain.dnsProvider,
 	};
 }
 

@@ -6,6 +6,8 @@ import {
 	readRequestLogPage,
 	attributionSchema,
 	diagnosticTimelineSchema,
+	requestCallerSchema,
+	requestTriggerSchema,
 } from "@/lib/request-diagnostics.js";
 import { getTimeThreshold } from "@/lib/time.js";
 import { assertOrganizationAccess } from "@/services/project-provision.js";
@@ -367,9 +369,13 @@ const requestLogSchema = z.object({
 	clientIp: z.string().nullable(),
 	wallTime: z.number().nullable(),
 	cpuTime: z.number().nullable(),
+	requestSize: z.number().nullable(),
+	responseSize: z.number().nullable(),
 	outcome: z.string().nullable(),
 	timestamp: z.string(),
 	traceId: z.string().nullable().optional(),
+	caller: requestCallerSchema.nullable(),
+	trigger: requestTriggerSchema.nullable(),
 });
 
 const getRequestLogsRoute = createRoute({
@@ -984,9 +990,13 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 			clientIp: log.clientIp,
 			wallTime: log.wallTime,
 			cpuTime: log.cpuTime,
+			requestSize: log.requestSize,
+			responseSize: log.responseSize,
 			outcome: log.outcome,
 			timestamp: log.timestamp.toISOString(),
 			traceId: log.traceId,
+			caller: log.caller,
+			trigger: log.trigger,
 		})),
 		total: page.total,
 		limit,

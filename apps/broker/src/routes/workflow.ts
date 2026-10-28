@@ -122,7 +122,7 @@ function extractStepInput(value: unknown): unknown {
 	return value.input ?? null;
 }
 
-function extractStepOutput(value: unknown): unknown {
+export function extractStepOutput(value: unknown): unknown {
 	if (!isStoredStepIoPayload(value)) {
 		return value ?? null;
 	}

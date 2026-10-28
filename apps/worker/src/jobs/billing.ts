@@ -4,6 +4,7 @@ import {
 	processDBUsageBilling,
 	processInternalUsageBilling,
 	processLogBillingBatch,
+	refreshUsageLimits,
 } from "@/services/billing-processor.js";
 
 import { db } from "@meetploy/db";
@@ -36,6 +37,18 @@ export async function processBillingJob(): Promise<void> {
 			.plus(amount)
 			.toString();
 	};
+
+	try {
+		const lifted = await refreshUsageLimits();
+		if (lifted > 0) {
+			logger.info("Lifted monthly usage limits", { organizations: lifted });
+		}
+	} catch (error) {
+		logger.error(
+			"Failed to refresh usage limits",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
 
 	// Request and live logs, billed as one global stream grouped by organization.
 

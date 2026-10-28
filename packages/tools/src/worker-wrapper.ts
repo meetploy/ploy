@@ -2,16 +2,20 @@ import {
 	AI_RUNTIME_CODE,
 	CACHE_RUNTIME_CODE,
 	DB_RUNTIME_CODE,
+	EMAIL_RUNTIME_CODE,
 	FS_RUNTIME_CODE,
 	QUEUE_RUNTIME_CODE,
 	SANDBOX_RUNTIME_CODE,
+	SERVICE_RUNTIME_CODE,
 	STATE_RUNTIME_CODE,
 	TIMER_RUNTIME_CODE,
 	WORKFLOW_RUNTIME_CODE,
+	WORKFLOW_SUSPENDABLE_HEADER,
 } from "@meetploy/shared";
 
 import {
 	DEFAULT_RETRIES,
+	getServiceProject,
 	getWorkflowName,
 	getWorkflowRetries,
 	type PloyConfig,
@@ -48,6 +52,8 @@ export const PLOY_RUNTIME_MODULES: Record<string, string> = {
 	__ploy_timer_runtime__: TIMER_RUNTIME_CODE,
 	__ploy_ai_runtime__: AI_RUNTIME_CODE,
 	__ploy_sandbox_runtime__: SANDBOX_RUNTIME_CODE,
+	__ploy_service_runtime__: SERVICE_RUNTIME_CODE,
+	__ploy_email_runtime__: EMAIL_RUNTIME_CODE,
 };
 
 /**
@@ -69,6 +75,21 @@ export function generateEnvInjectCode(
 		)
 		.join("\n")}\n}`;
 }
+
+const DEV_AUTH_CODE = `function createDevAuth(authUrl) {
+  async function me(token) {
+    return fetch(authUrl + "/me", { headers: { Authorization: "Bearer " + token } });
+  }
+  return {
+    async getUser(token) {
+      const response = await me(token);
+      return response.ok ? (await response.json()).user : null;
+    },
+    async verifyToken(token) {
+      return (await me(token)).ok;
+    },
+  };
+}`;
 
 /**
  * Generates the wrapper module source that injects Ploy bindings into a user
@@ -135,7 +156,7 @@ export function generateWorkerWrapperCode(
 
 	if (config.workflow) {
 		imports.push(
-			'import { initializeWorkflow, createStepContext, executeWorkflow } from "__ploy_workflow_runtime__";',
+			'import { initializeWorkflow, executeWorkflow, isWorkflowSuspended } from "__ploy_workflow_runtime__";',
 		);
 		for (const [bindingName, value] of Object.entries(config.workflow)) {
 			const workflowName = getWorkflowName(value);
@@ -177,6 +198,67 @@ export function generateWorkerWrapperCode(
 		}
 	}
 
+	// Service bindings have no local counterpart to emulate: point the binding
+	// at another running dev server with PLOY_SERVICE_<NAME>_URL, otherwise the
+	// binding fails loudly instead of silently reaching the deployed project.
+	if (config.service) {
+		const hasOverride = Object.keys(config.service).some(
+			(bindingName) => !!envVars?.[`PLOY_SERVICE_${bindingName}_URL`],
+		);
+		if (hasOverride) {
+			imports.push(
+				'import { initializeService } from "__ploy_service_runtime__";',
+			);
+		}
+		for (const [bindingName, value] of Object.entries(config.service)) {
+			const overrideUrl = envVars?.[`PLOY_SERVICE_${bindingName}_URL`];
+			if (overrideUrl) {
+				bindings.push(
+					`  ${bindingName}: initializeService({ fetch: (request) => fetch(request) }, ${JSON.stringify(overrideUrl)}),`,
+				);
+				continue;
+			}
+			const message = `Service binding ${bindingName} (project '${getServiceProject(
+				value,
+			)}') is not available during local development. Start that project with \`ploy dev\` and set PLOY_SERVICE_${bindingName}_URL to its URL.`;
+			bindings.push(
+				`  ${bindingName}: { fetch: async () => new Response(${JSON.stringify(
+					message,
+				)}, { status: 503 }) },`,
+			);
+		}
+	}
+
+	// Ploy Auth: PLOY_AUTH resolves sessions through the emulator, and
+	// /_ploy/auth/* is proxied to it so the browser talks to the app's own
+	// origin, matching production.
+	let authProxyCode = "";
+	if (config.auth && mockServiceUrl) {
+		const authUrl = JSON.stringify(`${mockServiceUrl}/auth`);
+		bindings.push(`  PLOY_AUTH: createDevAuth(${authUrl}),`);
+		authProxyCode = `
+    const ployAuthUrl = new URL(request.url);
+    if (ployAuthUrl.pathname.startsWith("/_ploy/auth/")) {
+      const headers = new Headers(request.headers);
+      headers.set("X-Forwarded-Host", ployAuthUrl.host);
+      headers.set("X-Forwarded-Proto", ployAuthUrl.protocol.slice(0, -1));
+      return fetch(${authUrl} + ployAuthUrl.pathname.slice("/_ploy/auth".length) + ployAuthUrl.search, {
+        method: request.method,
+        headers,
+        body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+        redirect: "manual",
+      });
+    }`;
+	}
+
+	// Ploy Email: the emulator captures every email into the local inbox.
+	if (config.email?.binding && mockServiceUrl) {
+		imports.push('import { initializeEmail } from "__ploy_email_runtime__";');
+		bindings.push(
+			`  ${config.email.binding}: initializeEmail({ fetch: (url, init) => fetch(url, init) }, ${JSON.stringify(`${mockServiceUrl}/email/`)}),`,
+		);
+	}
+
 	// Build workflow retries lookup map
 	let workflowRetriesMap = "{}";
 	if (config.workflow) {
@@ -214,15 +296,21 @@ export function generateWorkerWrapperCode(
         });
       }
       try {
-        await executeWorkflow(
+        const output = await executeWorkflow(
           executionId,
           workflowFn,
           input,
           injectedEnv,
           "${mockServiceUrl}",
           defaultRetries,
-          onErrorFn
+          onErrorFn,
+          { suspendable: request.headers.get("${WORKFLOW_SUSPENDABLE_HEADER}") === "true" }
         );
+        if (isWorkflowSuspended(output)) {
+          return new Response(JSON.stringify({ success: true, suspended: true, resumeAt: output.resumeAt }), {
+            headers: { "Content-Type": "application/json" }
+          });
+        }
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json" }
         });
@@ -369,6 +457,7 @@ export function generateWorkerWrapperCode(
 ${envInjectImport}
 ${userImport}
 
+${config.auth && mockServiceUrl ? DEV_AUTH_CODE : ""}
 const ployBindings = {
 ${bindings.join("\n")}
 };
@@ -379,7 +468,7 @@ export default {
     ${cronHandlerCode}
     ${timerHandlerCode}
     ${workflowHandlerCode}
-    ${queueHandlerCode}
+    ${queueHandlerCode}${authProxyCode}
 
     if (userWorker.fetch) {
       // In the emulator, always present a loopback client IP so worker code

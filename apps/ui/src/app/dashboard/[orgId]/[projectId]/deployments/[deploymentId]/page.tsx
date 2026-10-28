@@ -374,6 +374,11 @@ export default function DeploymentDetailPage() {
 					path: log.path,
 					statusCode: log.statusCode,
 					wallTime: log.wallTime,
+					cpuTime: log.cpuTime,
+					requestSize: log.requestSize,
+					responseSize: log.responseSize,
+					caller: log.caller,
+					trigger: log.trigger,
 				},
 			},
 		}));
@@ -883,7 +888,7 @@ export default function DeploymentDetailPage() {
 									isLoading={requestLogsLoading && !requestLogsData}
 									emptyMessage="No requests yet. Requests will appear here when the deployment is accessed."
 									summaryFields={[httpStatusField, httpMethodField]}
-									showWallTime
+									showTimings
 								/>
 							</LogSection>
 						)}

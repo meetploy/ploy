@@ -17,6 +17,7 @@ import { logger } from "@meetploy/logger";
 import { startPollingLoop } from "@meetploy/tools";
 
 import {
+	appendDeploymentMigrationLog,
 	claimDeploymentMigration,
 	completeDeploymentMigration,
 	renewDeploymentMigration,
@@ -24,7 +25,6 @@ import {
 } from "./services/migration-runs.js";
 import { processDeploymentMigration } from "./services/migrator.js";
 import { addLogEntry, setBuildLogSink } from "./utils/add-log-entry.js";
-import { publishBuildLog } from "./utils/publish-build-log.js";
 
 // ploy-migrator: applies customer database changes for deployments in its own
 // process and pod, away from untrusted build execution. It only needs the
@@ -54,7 +54,26 @@ setQueryTags({
 	framework: "drizzle",
 	db_driver: "pg",
 });
-setBuildLogSink(publishBuildLog);
+// Log lines go to the run, not the build log stream: the waiting builder relays
+// them, so only the builder mints build_log ids and their order is causal. Writes
+// are chained per deployment to keep order and flushed before the run completes.
+const logWrites = new Map<string, Promise<void>>();
+setBuildLogSink((deploymentId, level, message, command) => {
+	const previous = logWrites.get(deploymentId) ?? Promise.resolve();
+	logWrites.set(
+		deploymentId,
+		previous
+			.then(() =>
+				appendDeploymentMigrationLog(deploymentId, { level, message, command }),
+			)
+			.catch((error: unknown) => {
+				logger.warn("Failed to record migration log line", {
+					deploymentId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}),
+	);
+});
 const sdk = initializeInstrumentation({
 	serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-migrator",
 	projectId: process.env.GOOGLE_CLOUD_PROJECT,
@@ -109,6 +128,11 @@ async function runClaimed(
 		);
 	} finally {
 		clearInterval(renewal);
+	}
+	const logged = logWrites.get(run.deploymentId);
+	await logged;
+	if (logWrites.get(run.deploymentId) === logged) {
+		logWrites.delete(run.deploymentId);
 	}
 	if (!(await completeDeploymentMigration(run.id, owner, { error }))) {
 		logger.warn("Migration run was taken over before completion", {

@@ -16,14 +16,19 @@ import {
 	useCallback,
 	useState,
 	type MouseEvent,
+	type ReactNode,
 } from "react";
 
 import { prettyPrintEmbeddedJson } from "@/components/json-aware-text";
-import { cn, formatLogTime } from "@/lib/utils";
+import { cn, formatBytes, formatDuration, formatLogTime } from "@/lib/utils";
 
 import { attributionLabel } from "@meetploy/shared";
 
-import type { HttpLogData, UnifiedLogMessage } from "@meetploy/shared";
+import type {
+	HttpLogData,
+	UnifiedLogMessage,
+	WorkerJobKind,
+} from "@meetploy/shared";
 
 export type { HttpLogData, UnifiedLogMessage } from "@meetploy/shared";
 
@@ -88,12 +93,15 @@ export interface LogsViewerProps {
 	parseAnsi?: boolean;
 	/** Summary fields to display before the message */
 	summaryFields?: SummaryField[];
-	/** Whether to show wall time after the message (for HTTP logs) */
-	showWallTime?: boolean;
+	/** Whether to show wall time, CPU time and bandwidth after the message (for HTTP logs) */
+	showTimings?: boolean;
 	/** Optional title for the header */
 	title?: string;
 	/** Whether to show the header */
 	showHeader?: boolean;
+	/** Controlled request cause filter; "all" shows every request */
+	attributionFilter?: string;
+	onAttributionFilterChange?: (value: string) => void;
 }
 
 // ============================================================================
@@ -343,6 +351,14 @@ function getHttpData(
 	return message.http;
 }
 
+/** Formats a request timing in milliseconds, e.g. "<1ms", "42ms", "1.3s". */
+function formatTiming(ms: number): string {
+	if (ms > 0 && ms < 1) {
+		return "<1ms";
+	}
+	return formatDuration(Math.round(ms));
+}
+
 /** Summary field for HTTP status code */
 export const httpStatusField: SummaryField = {
 	key: "http-status",
@@ -416,6 +432,43 @@ export function makeTraceIdField(
 		},
 		copyValue: (log) => log.traceId,
 	};
+}
+
+const TRIGGERS: Record<WorkerJobKind, { label: string; description: string }> =
+	{
+		cron: {
+			label: "cron trigger",
+			description: "Invoked by a scheduled cron trigger",
+		},
+		queue: {
+			label: "queue message",
+			description: "Invoked to deliver a queue message",
+		},
+		timer: {
+			label: "timer",
+			description: "Invoked by a timer firing",
+		},
+		workflow: {
+			label: "workflow",
+			description: "Invoked to run a workflow step",
+		},
+	};
+
+function InternalBadge({
+	title,
+	children,
+}: {
+	title: string;
+	children: ReactNode;
+}) {
+	return (
+		<span
+			title={title}
+			className="mt-1 inline-flex items-center rounded px-1.5 py-0.5 font-sans text-xs bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
+		>
+			{children}
+		</span>
+	);
 }
 
 function CopyButton({ value }: { value: string }) {
@@ -492,9 +545,11 @@ export function LogsViewer({
 	className = "h-[400px]",
 	parseAnsi = false,
 	summaryFields = [],
-	showWallTime = false,
+	showTimings = false,
 	title,
 	showHeader = true,
+	attributionFilter: controlledAttributionFilter,
+	onAttributionFilterChange,
 }: LogsViewerProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 
@@ -580,7 +635,15 @@ export function LogsViewer({
 			const messageText = prettyPrintEmbeddedJson(formatMessage(log.message));
 			const httpData = getHttpData(log.message);
 			const isHttpLog = !!httpData;
-			const wallTime = httpData?.wallTime;
+			const wallTime = httpData?.wallTime ?? null;
+			const cpuTime = httpData?.cpuTime ?? null;
+			// Rows logged before the runtime reported timings carry 0 for both.
+			const hasTimings = (wallTime ?? 0) > 0 || (cpuTime ?? 0) > 0;
+			// Rows logged before the runtime reported body sizes have neither.
+			const requestSize = httpData?.requestSize ?? null;
+			const responseSize = httpData?.responseSize ?? null;
+			const hasBandwidth = requestSize !== null || responseSize !== null;
+			const bandwidth = (requestSize ?? 0) + (responseSize ?? 0);
 
 			return (
 				<div
@@ -619,6 +682,21 @@ export function LogsViewer({
 						>
 							{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
 						</span>
+
+						{httpData?.caller ? (
+							<InternalBadge
+								title={`Invoked through a service binding by deployment ${httpData.caller.deploymentId}, without leaving the platform network`}
+							>
+								Internal · from{" "}
+								{httpData.caller.projectName ?? httpData.caller.deploymentId}
+							</InternalBadge>
+						) : (
+							httpData?.trigger && (
+								<InternalBadge title={TRIGGERS[httpData.trigger].description}>
+									Internal · {TRIGGERS[httpData.trigger].label}
+								</InternalBadge>
+							)
+						)}
 
 						{httpData?.attribution && (
 							<details className="mt-1 min-w-0 text-gray-700 dark:text-gray-300">
@@ -672,10 +750,34 @@ export function LogsViewer({
 							</details>
 						)}
 					</div>
-					{/* Wall Time (optional, typically for HTTP logs) */}
-					{showWallTime && wallTime !== null && wallTime !== undefined && (
-						<span className="text-purple-600 dark:text-purple-400 shrink-0 ml-auto tabular-nums">
-							{wallTime.toFixed(2)}ms
+					{/* Wall time, CPU time and bandwidth (optional, typically for HTTP logs).
+					    Every column renders, empty if unknown, so the columns line up. */}
+					{showTimings && (hasTimings || hasBandwidth) && (
+						<span className="flex shrink-0 gap-3 ml-auto tabular-nums">
+							<span
+								title="Wall time: how long the request took, including waiting on I/O"
+								className="w-16 text-right text-purple-600 dark:text-purple-400"
+							>
+								{hasTimings && wallTime !== null && formatTiming(wallTime)}
+							</span>
+							<span
+								title="CPU time: time spent running your code"
+								className="w-20 text-right text-gray-500 dark:text-gray-400"
+							>
+								{hasTimings &&
+									cpuTime !== null &&
+									`CPU ${formatTiming(cpuTime)}`}
+							</span>
+							<span
+								title={
+									hasBandwidth
+										? `Bandwidth: ${formatBytes(requestSize ?? 0)} received in the request body, ${formatBytes(responseSize ?? 0)} sent in the response body`
+										: undefined
+								}
+								className="w-20 text-right text-sky-600 dark:text-sky-400"
+							>
+								{hasBandwidth && formatBytes(bandwidth)}
+							</span>
 						</span>
 					)}
 				</div>
@@ -686,18 +788,25 @@ export function LogsViewer({
 			summaryFields,
 			renderSummaryField,
 			parseAnsi,
-			showWallTime,
+			showTimings,
 		],
 	);
 
-	const [attributionFilter, setAttributionFilter] = useState("all");
+	const [localAttributionFilter, setLocalAttributionFilter] = useState("all");
+	const attributionFilter =
+		controlledAttributionFilter ?? localAttributionFilter;
+	const setAttributionFilter =
+		onAttributionFilterChange ?? setLocalAttributionFilter;
 	const filteredLogs = useMemo(
 		() =>
 			attributionFilter === "all"
 				? logs
 				: logs.filter((log) => {
 						const data = getHttpData(log.message);
-						return data?.attribution
+						if (!data) {
+							return false;
+						}
+						return data.attribution
 							? attributionLabel(data.attribution) === attributionFilter
 							: attributionFilter === "Cause unknown";
 					}),

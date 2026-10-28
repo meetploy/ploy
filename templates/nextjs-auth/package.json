@@ -1,0 +1,23 @@
+{
+	"name": "@ploy/template-nextjs-auth",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "ploy build",
+		"dev": "ploy dev"
+	},
+	"dependencies": {
+		"@meetploy/nextjs": "latest",
+		"next": "16.1.4",
+		"react": "19.2.3",
+		"react-dom": "19.2.3"
+	},
+	"devDependencies": {
+		"@meetploy/cli": "latest",
+		"@types/node": "22.10.2",
+		"@types/react": "19.2.9",
+		"@types/react-dom": "19.2.3",
+		"typescript": "5.7.2"
+	}
+}

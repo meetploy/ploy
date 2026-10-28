@@ -15,7 +15,14 @@ import {
 } from "node:path";
 import { promisify } from "node:util";
 
-import { parseCronExpression } from "@meetploy/shared";
+import {
+	isSenderAllowed,
+	normalizeEmailPattern,
+	parseCronExpression,
+	parseMailbox,
+	validateDeploySkipMarkers,
+	validateIgnoredBranchesPattern,
+} from "@meetploy/shared";
 
 import {
 	parsePloyConfigContent,
@@ -23,6 +30,40 @@ import {
 	resolvePloyConfigExtendsSync,
 	type ResolvedPloyConfig,
 } from "./ploy-config-extends.js";
+/**
+ * Service binding config that targets another project in the same
+ * organization. A service binding value can be either a simple project name
+ * or an object with the project name and options.
+ */
+export interface ServiceBindingConfig {
+	/** Name of the target project in the same organization. */
+	project: string;
+	/**
+	 * Branch whose latest successful deployment the binding resolves to.
+	 * Defaults to the target project's production (default branch) deployment.
+	 */
+	branch?: string;
+}
+
+/** A service binding value: either a target project name or a config object. */
+export type ServiceBindingValue = string | ServiceBindingConfig;
+
+/**
+ * Returns the target project name for a service binding value.
+ */
+export function getServiceProject(value: ServiceBindingValue): string {
+	return typeof value === "string" ? value : value.project;
+}
+
+/**
+ * Returns the branch a service binding targets, or undefined to use the
+ * target project's production deployment.
+ */
+export function getServiceBranch(
+	value: ServiceBindingValue,
+): string | undefined {
+	return typeof value === "string" ? undefined : value.branch;
+}
 
 const readFileAsync = promisify(readFile);
 
@@ -37,6 +78,21 @@ export interface PloyAuthConfig {
 	 * Must be uppercase with underscores.
 	 */
 	binding: string;
+}
+
+/**
+ * Configuration for Ploy Email: sending from worker code.
+ */
+export interface PloyEmailConfig {
+	/** Binding name for sending, e.g. `EMAIL` for `env.EMAIL.send()`. */
+	binding?: string;
+	/** Default sender, e.g. `Acme <hello@acme.ploy.email>`. */
+	from?: string;
+	/**
+	 * Senders the worker may use: exact addresses or `*@domain`. When unset,
+	 * any address on a verified domain of the organization is allowed.
+	 */
+	allowed_from?: string[];
 }
 
 /** Maximum user-configurable workflow timeout: 60 minutes. */
@@ -186,13 +242,63 @@ export interface PloyConfig {
 	// Sandbox namespace bindings: bindingName -> container image (image is
 	// reserved for future use; the control plane currently uses its default).
 	sandbox?: Record<string, string>;
+	// Service bindings: bindingName -> target project in the same organization.
+	// env.<bindingName>.fetch() invokes that project's deployment internally.
+	service?: Record<string, ServiceBindingValue>;
 	workflow?: Record<string, WorkflowBindingValue>;
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
 	auth?: PloyAuthConfig;
+	email?: PloyEmailConfig;
 	assets?: PloyAssetsConfig;
 	compatibility_flags?: string[];
 	compatibility_date?: string;
+	deploy?: PloyDeployConfig;
+}
+
+export interface PloyDeployConfig {
+	// Regular expression; pushes to a matching branch are not deployed.
+	ignored_branches?: string;
+	// Commit message markers that skip a deployment, in addition to the
+	// built-in [skip deploy], [skip ci] and [skip].
+	skip_markers?: string[];
+}
+
+export function validateDeployConfig(
+	deploy: PloyDeployConfig | undefined,
+	configFile: string,
+): void {
+	if (deploy === undefined) {
+		return;
+	}
+	if (deploy === null || typeof deploy !== "object" || Array.isArray(deploy)) {
+		throw new Error(`'deploy' in ${configFile} must be a mapping`);
+	}
+	if (deploy.ignored_branches !== undefined) {
+		if (typeof deploy.ignored_branches !== "string") {
+			throw new Error(
+				`'deploy.ignored_branches' in ${configFile} must be a string`,
+			);
+		}
+		const error = validateIgnoredBranchesPattern(deploy.ignored_branches);
+		if (error) {
+			throw new Error(`'deploy.ignored_branches' in ${configFile}: ${error}`);
+		}
+	}
+	if (deploy.skip_markers !== undefined) {
+		if (
+			!Array.isArray(deploy.skip_markers) ||
+			deploy.skip_markers.some((marker) => typeof marker !== "string")
+		) {
+			throw new Error(
+				`'deploy.skip_markers' in ${configFile} must be a list of strings`,
+			);
+		}
+		const error = validateDeploySkipMarkers(deploy.skip_markers);
+		if (error) {
+			throw new Error(`'deploy.skip_markers' in ${configFile}: ${error}`);
+		}
+	}
 }
 
 /**
@@ -422,6 +528,7 @@ export interface PloyConfigValidationOptions {
 }
 
 const BINDING_NAME_REGEX = /^[A-Z][A-Z0-9_]*$/;
+const PROJECT_NAME_REGEX = /^[a-z0-9][a-z0-9-]*$/;
 const RESOURCE_NAME_REGEX = /^[a-z][a-z0-9_]*$/;
 
 function validateReservedBindingName(
@@ -744,7 +851,7 @@ export function validatePloyConfig(
 			`'env' in ${configFile} is no longer supported. ` +
 				`Environment variables no longer need to be declared: every variable set in your project settings ` +
 				`is available as \`env.vars.*\`, and a local \`.env\` file is used during development. ` +
-				`Remove this field. See https://docs.meetploy.com/features/env-vars.`,
+				`Remove this field. See https://docs.meetploy.com/platform/env-vars.`,
 		);
 	}
 
@@ -755,6 +862,7 @@ export function validatePloyConfig(
 	validateBindings(config.state, "state", configFile);
 	validateBindings(config.fs, "fs", configFile);
 	validateBindings(config.sandbox, "sandbox", configFile);
+	validateServiceBindings(config.service, configFile);
 	validateWorkflowBindings(config.workflow, configFile);
 	validateCronBindings(config.cron, configFile);
 	validateBindings(config.timer, "timer", configFile);
@@ -782,11 +890,13 @@ export function validatePloyConfig(
 		throw new Error(`'skew_protection' in ${configFile} must be a boolean`);
 	}
 
+	validateDeployConfig(config.deploy, configFile);
+
 	if ("monorepo" in (config as Record<string, unknown>)) {
 		throw new Error(
 			`'monorepo' in ${configFile} is no longer supported. ` +
 				`Ploy auto-detects monorepos from the presence of multiple ploy.yaml files. ` +
-				`Remove this field. See https://docs.meetploy.com/configuration#monorepos.`,
+				`Remove this field. See https://docs.meetploy.com/platform/configuration#monorepos.`,
 		);
 	}
 
@@ -794,7 +904,7 @@ export function validatePloyConfig(
 		if (typeof config.name !== "string") {
 			throw new Error(`'name' in ${configFile} must be a string`);
 		}
-		if (!/^[a-z0-9][a-z0-9-]*$/.test(config.name)) {
+		if (!PROJECT_NAME_REGEX.test(config.name)) {
 			throw new Error(
 				`Invalid project name '${config.name}' in ${configFile}. ` +
 					`Project names must contain only lowercase letters, digits, and hyphens (e.g., 'api', 'web-app').`,
@@ -958,7 +1068,78 @@ export function validatePloyConfig(
 		}
 	}
 
+	validateEmailConfig(config.email, configFile);
+
 	return validatedConfig;
+}
+
+function validateEmailConfig(
+	email: PloyEmailConfig | undefined,
+	configFile: string,
+): void {
+	if (email === undefined) {
+		return;
+	}
+	if (typeof email !== "object" || email === null || Array.isArray(email)) {
+		throw new Error(`'email' in ${configFile} must be an object`);
+	}
+
+	if (email.binding !== undefined) {
+		if (
+			typeof email.binding !== "string" ||
+			!BINDING_NAME_REGEX.test(email.binding)
+		) {
+			throw new Error(
+				`Invalid email binding name '${String(email.binding)}' in ${configFile}. ` +
+					`Binding names must be uppercase with underscores (e.g., EMAIL)`,
+			);
+		}
+		validateReservedBindingName(email.binding, "email", configFile);
+	}
+
+	if (email.allowed_from !== undefined) {
+		if (!Array.isArray(email.allowed_from)) {
+			throw new Error(
+				`'email.allowed_from' in ${configFile} must be a list of addresses or '*@domain' patterns`,
+			);
+		}
+		for (const pattern of email.allowed_from) {
+			if (normalizeEmailPattern(pattern) === null) {
+				throw new Error(
+					`Invalid sender pattern '${String(pattern)}' in email.allowed_from in ${configFile}. ` +
+						`Use an address (support@acme.com) or a whole domain (*@acme.com).`,
+				);
+			}
+		}
+	}
+
+	if (email.from !== undefined) {
+		const from =
+			typeof email.from === "string" ? parseMailbox(email.from) : null;
+		if (!from) {
+			throw new Error(
+				`Invalid 'email.from' '${String(email.from)}' in ${configFile}. ` +
+					`Use an address like hello@acme.com or Acme <hello@acme.com>.`,
+			);
+		}
+		if (
+			email.allowed_from?.length &&
+			!isSenderAllowed(
+				{ defaultFrom: null, allowedFrom: email.allowed_from, receive: [] },
+				from.address,
+			)
+		) {
+			throw new Error(
+				`'email.from' ${from.address} in ${configFile} is not covered by email.allowed_from`,
+			);
+		}
+	}
+
+	if ((email.from !== undefined || email.allowed_from) && !email.binding) {
+		throw new Error(
+			`'email.binding' is required in ${configFile} when email.from or email.allowed_from is set`,
+		);
+	}
 }
 
 export interface LoadedPloyConfigFile extends ResolvedPloyConfig {
@@ -1212,7 +1393,8 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.timer ??
 		config.ai ??
 		config.agentSDK ??
-		config.auth
+		config.auth ??
+		config.email
 	);
 }
 
@@ -1334,4 +1516,56 @@ export function getWorkerEntryPoint(
 	throw new Error(
 		"Could not find worker entry point. Specify 'main' in ploy.yaml",
 	);
+}
+/**
+ * Validates service binding names and their target projects.
+ */
+function validateServiceBindings(
+	bindings: Record<string, ServiceBindingValue> | undefined,
+	configFile: string,
+): void {
+	if (bindings === undefined) {
+		return;
+	}
+
+	for (const [bindingName, value] of Object.entries(bindings)) {
+		if (!BINDING_NAME_REGEX.test(bindingName)) {
+			throw new Error(
+				`Invalid service binding name '${bindingName}' in ${configFile}. ` +
+					`Binding names must be uppercase with underscores (e.g., API, BILLING_API)`,
+			);
+		}
+		validateReservedBindingName(bindingName, "service", configFile);
+
+		if (
+			typeof value !== "string" &&
+			(typeof value !== "object" || value === null || Array.isArray(value))
+		) {
+			throw new Error(
+				`Service binding '${bindingName}' in ${configFile} must be a target project name ` +
+					`or an object with a 'project' field`,
+			);
+		}
+
+		const projectName = getServiceProject(value);
+		if (typeof projectName !== "string" || projectName === "") {
+			throw new Error(
+				`Service binding '${bindingName}' in ${configFile} must name a target project`,
+			);
+		}
+
+		if (!PROJECT_NAME_REGEX.test(projectName)) {
+			throw new Error(
+				`Invalid target project '${projectName}' for service binding '${bindingName}' in ${configFile}. ` +
+					`Project names must contain only lowercase letters, digits, and hyphens (e.g., 'api', 'web-app').`,
+			);
+		}
+
+		const branch = getServiceBranch(value);
+		if (branch !== undefined && (typeof branch !== "string" || branch === "")) {
+			throw new Error(
+				`'branch' for service binding '${bindingName}' in ${configFile} must be a non-empty string`,
+			);
+		}
+	}
 }

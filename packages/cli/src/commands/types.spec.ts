@@ -39,6 +39,16 @@ describe("generateEnvType", () => {
 		expect(output).toContain("\t\tSANDBOX: SandboxBinding;");
 	});
 
+	it("includes service bindings when configured", () => {
+		const output = generateEnvType({
+			service: {
+				API: "api",
+			},
+		});
+
+		expect(output).toContain("\t\tAPI: ServiceBinding;");
+	});
+
 	it("includes cache bindings when configured", () => {
 		const output = generateEnvType({
 			cache: {
@@ -47,6 +57,13 @@ describe("generateEnvType", () => {
 		});
 
 		expect(output).toContain("\t\tCACHE: CacheBinding;");
+	});
+
+	it("includes the email binding when configured", () => {
+		const output = generateEnvType({ email: { binding: "EMAIL" } });
+
+		expect(output).toContain("\t\tEMAIL: EmailBinding;");
+		expect(generateEnvType({ email: {} })).not.toContain("EmailBinding");
 	});
 
 	it("always types vars as an untyped record", () => {

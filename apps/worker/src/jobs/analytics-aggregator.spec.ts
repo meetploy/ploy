@@ -35,8 +35,10 @@ interface LogInput {
 	statusCode?: number;
 	path?: string;
 	wallTime?: number;
+	cpuTime?: number;
 	isBrowser?: boolean;
 	responseContentType?: string;
+	outcome?: string | null;
 }
 
 async function insertRequestLog(input: LogInput): Promise<void> {
@@ -51,9 +53,11 @@ async function insertRequestLog(input: LogInput): Promise<void> {
 		timestamp: input.timestamp,
 		processedAt: input.processedAt,
 		wallTime: input.wallTime ?? 10,
+		cpuTime: input.cpuTime ?? 2,
 		visitorHash: input.visitorHash,
 		isBrowser: input.isBrowser ?? true,
 		responseContentType: input.responseContentType ?? "text/html",
+		outcome: input.outcome === undefined ? "ok" : input.outcome,
 	});
 }
 
@@ -136,6 +140,7 @@ describe("analytics aggregator", () => {
 			processedAt: ingestAt(0),
 			visitorHash: "visitor-a",
 			wallTime: 30,
+			cpuTime: 4,
 		});
 		await insertRequestLog({
 			id: "agg-2",
@@ -144,6 +149,7 @@ describe("analytics aggregator", () => {
 			visitorHash: "visitor-b",
 			statusCode: 500,
 			wallTime: 10,
+			cpuTime: 1,
 		});
 
 		await processAnalyticsAggregationJob();
@@ -156,8 +162,38 @@ describe("analytics aggregator", () => {
 		expect(bucket?.errors).toBe(1);
 		expect(bucket?.sumWallTime).toBe(40);
 		expect(bucket?.maxWallTime).toBe(30);
+		expect(bucket?.timedRequests).toBe(2);
+		expect(bucket?.sumCpuTime).toBe(5);
+		expect(bucket?.maxCpuTime).toBe(4);
 		// One 2xx text/html browser request.
 		expect(bucket?.pageviews).toBe(1);
+	});
+
+	test("leaves requests without timings out of the timed count", async () => {
+		await setCursor(ingestAt(-1));
+
+		await insertRequestLog({
+			id: "agg-untimed",
+			timestamp: HOUR,
+			processedAt: ingestAt(0),
+			wallTime: 0,
+			cpuTime: 0,
+		});
+		await insertRequestLog({
+			id: "agg-timed",
+			timestamp: HOUR,
+			processedAt: ingestAt(1),
+			wallTime: 20,
+			cpuTime: 0,
+		});
+
+		await processAnalyticsAggregationJob();
+
+		const bucket = await getBucket(HOUR);
+		expect(bucket?.totalRequests).toBe(2);
+		expect(bucket?.timedRequests).toBe(1);
+		expect(bucket?.sumWallTime).toBe(20);
+		expect(bucket?.sumCpuTime).toBe(0);
 	});
 
 	test("does not double count when the same rows are seen again", async () => {
@@ -291,6 +327,72 @@ describe("analytics aggregator", () => {
 		expect((advanced.rows as unknown as { moved: boolean }[])[0]?.moved).toBe(
 			true,
 		);
+	});
+
+	test("counts failed requests by cause", async () => {
+		await setCursor(ingestAt(-1));
+
+		const requests: { statusCode: number; outcome: string | null }[] = [
+			{ statusCode: 200, outcome: "ok" },
+			{ statusCode: 404, outcome: "ok" },
+			{ statusCode: 503, outcome: "exceededCpu" },
+			{ statusCode: 503, outcome: "exceededCpu" },
+			{ statusCode: 503, outcome: "exceededMemory" },
+			{ statusCode: 500, outcome: "exception" },
+			{ statusCode: 200, outcome: "canceled" },
+			{ statusCode: 200, outcome: "responseStreamDisconnected" },
+			{ statusCode: 504, outcome: "ok" },
+			{ statusCode: 500, outcome: "ok" },
+			{ statusCode: 502, outcome: null },
+			{ statusCode: 500, outcome: "internalError" },
+		];
+		for (const [index, request] of requests.entries()) {
+			await insertRequestLog({
+				id: `agg-failure-${index}`,
+				timestamp: HOUR,
+				processedAt: ingestAt(0),
+				...request,
+			});
+		}
+
+		await processAnalyticsAggregationJob();
+
+		const bucket = await getBucket(HOUR);
+		expect(bucket?.totalRequests).toBe(12);
+		expect(bucket?.failedRequests).toBe(10);
+		expect(bucket?.failedCpuLimit).toBe(2);
+		expect(bucket?.failedMemoryLimit).toBe(1);
+		expect(bucket?.failedException).toBe(1);
+		expect(bucket?.failedTimeout).toBe(3);
+		expect(bucket?.failedApplication).toBe(2);
+		expect(bucket?.failedPlatform).toBe(1);
+	});
+
+	test("accumulates failure counts across runs", async () => {
+		await setCursor(ingestAt(-1));
+
+		await insertRequestLog({
+			id: "agg-cpu-1",
+			timestamp: HOUR,
+			processedAt: ingestAt(0),
+			statusCode: 503,
+			outcome: "exceededCpu",
+		});
+		await processAnalyticsAggregationJob();
+
+		await setCursor(ingestAt(1));
+		await insertRequestLog({
+			id: "agg-cpu-2",
+			timestamp: HOUR,
+			processedAt: ingestAt(2),
+			statusCode: 503,
+			outcome: "exceededCpu",
+		});
+		await processAnalyticsAggregationJob();
+
+		const bucket = await getBucket(HOUR);
+		expect(bucket?.failedRequests).toBe(2);
+		expect(bucket?.failedCpuLimit).toBe(2);
 	});
 
 	test("keeps one bucket per (project, deployment, hour)", async () => {

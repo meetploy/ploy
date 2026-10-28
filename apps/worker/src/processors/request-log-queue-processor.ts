@@ -109,6 +109,9 @@ async function processEntries(
 		isBrowser: isBrowserUserAgent(readUserAgent(entry.headers)),
 		traceId: entry.traceId,
 		requestId: entry.requestId,
+		handlerPod: entry.handlerPod,
+		callerDeploymentId: entry.callerDeploymentId,
+		trigger: entry.trigger,
 	}));
 
 	try {

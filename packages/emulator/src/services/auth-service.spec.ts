@@ -1,0 +1,216 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { initializeDatabases, type DatabaseManager } from "@/utils/sqlite.js";
+
+import {
+	createEmulatorAuthRoutes,
+	emulatorAuthProviders,
+	isLocalOrigin,
+} from "./auth-service.js";
+import { getEmulatorEmail, listEmulatorEmails } from "./email-service.js";
+
+let dir: string;
+let manager: DatabaseManager;
+
+beforeEach(() => {
+	dir = mkdtempSync(join(tmpdir(), "ploy-auth-emulator-"));
+	manager = initializeDatabases(dir);
+});
+
+afterEach(() => {
+	manager.close();
+	rmSync(dir, { recursive: true, force: true });
+});
+
+describe("emulator auth", () => {
+	it("signs up into the emulator database and honors dashboard settings", async () => {
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const signup = await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				email: "dev@example.com",
+				password: "password123",
+			}),
+		});
+		expect(signup.status).toBe(200);
+		expect(signup.headers.get("Set-Cookie")).not.toContain("Secure");
+
+		manager.emulatorDb
+			.prepare("UPDATE auth_settings SET allow_signups = 0 WHERE id = 1")
+			.run();
+		const blocked = await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				email: "other@example.com",
+				password: "password123",
+			}),
+		});
+		expect(blocked.status).toBe(403);
+	});
+
+	it("issues passkey options for the local app origin", async () => {
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const res = await app.request(
+			"http://localhost:4003/passkey/login/options",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Origin: "http://localhost:3000",
+				},
+				body: "{}",
+			},
+		);
+		expect(res.status).toBe(200);
+		const { options } = (await res.json()) as { options: { rpId: string } };
+		expect(options.rpId).toBe("localhost");
+	});
+
+	it("enables social providers from env credentials", async () => {
+		expect(
+			Object.keys(
+				emulatorAuthProviders({
+					PLOY_AUTH_GITHUB_CLIENT_ID: "id",
+					PLOY_AUTH_GITHUB_CLIENT_SECRET: "secret",
+					PLOY_AUTH_GOOGLE_CLIENT_ID: "only-id",
+				}),
+			),
+		).toEqual(["github"]);
+
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {
+			PLOY_AUTH_GITHUB_CLIENT_ID: "id",
+			PLOY_AUTH_GITHUB_CLIENT_SECRET: "secret",
+		});
+		const res = await app.request(
+			"http://localhost:4003/oauth/github?redirectTo=http://localhost:3000/app",
+			{ headers: { "X-Forwarded-Host": "localhost:3000" } },
+		);
+		const location = new URL(res.headers.get("Location")!);
+		expect(location.searchParams.get("redirect_uri")).toBe(
+			"http://localhost:3000/_ploy/auth/callback/github",
+		);
+	});
+
+	it("captures auth emails in the local inbox", async () => {
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const config = await app.request("http://localhost:4003/config");
+		expect(await config.json()).toMatchObject({
+			emailVerificationRequired: false,
+			passwordResetEnabled: true,
+		});
+		await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"X-Forwarded-Host": "localhost:3000",
+			},
+			body: JSON.stringify({
+				email: "dev@example.com",
+				password: "password123",
+			}),
+		});
+		const [summary] = listEmulatorEmails(manager.emulatorDb);
+		expect(summary).toMatchObject({
+			to: "dev@example.com",
+			subject: "Verify your email for Ploy Dev",
+		});
+		const email = getEmulatorEmail(manager.emulatorDb, summary.id);
+		expect(email?.text).toContain(
+			"http://localhost:3000/_ploy/auth/email/verify?token=",
+		);
+	});
+
+	it("sends sign-in links to the local inbox", async () => {
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const config = await app.request("http://localhost:4003/config");
+		expect(await config.json()).toMatchObject({
+			magicLink: true,
+			emailCode: true,
+		});
+		const res = await app.request("http://localhost:4003/magic-link", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"X-Forwarded-Host": "localhost:3000",
+			},
+			body: JSON.stringify({ email: "dev@example.com" }),
+		});
+		expect(res.status).toBe(200);
+		await new Promise((resolve) => {
+			setTimeout(resolve, 0);
+		});
+		const [summary] = listEmulatorEmails(manager.emulatorDb);
+		// Links and codes are both on in `ploy dev`, so one email carries both.
+		expect(summary).toMatchObject({
+			to: "dev@example.com",
+			subject: expect.stringMatching(
+				/^\d{6} is your code to finish signing up for Ploy Dev$/,
+			),
+		});
+		const email = getEmulatorEmail(manager.emulatorDb, summary.id);
+		const link = new URL(/https?:\/\/\S+/.exec(email?.text ?? "")![0]);
+		expect(link.origin + link.pathname).toBe(
+			"http://localhost:3000/_ploy/auth/magic-link/verify",
+		);
+
+		const verify = await app.request(
+			"http://localhost:4003/magic-link/verify",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ token: link.searchParams.get("token") }),
+			},
+		);
+		expect(await verify.json()).toMatchObject({
+			user: { email: "dev@example.com", emailVerified: true },
+		});
+		expect(
+			manager.emulatorDb
+				.prepare("SELECT used_at FROM auth_tokens WHERE purpose = 'magic_link'")
+				.get(),
+		).toMatchObject({ used_at: expect.any(String) });
+	});
+
+	it("signs in with an emailed code and applies saved templates", async () => {
+		manager.emulatorDb
+			.prepare("UPDATE auth_settings SET email_templates = ? WHERE id = 1")
+			.run(JSON.stringify({ email_code: { body: "Hi <{{email}}>" } }));
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const res = await app.request("http://localhost:4003/email-code", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ email: "code@example.com" }),
+		});
+		expect(res.status).toBe(200);
+		await new Promise((resolve) => {
+			setTimeout(resolve, 0);
+		});
+		const [summary] = listEmulatorEmails(manager.emulatorDb);
+		const email = getEmulatorEmail(manager.emulatorDb, summary.id);
+		expect(email?.html).toContain("Hi &lt;code@example.com&gt;");
+		const code = /Your code: (\d{6})/.exec(email?.text ?? "")![1];
+		const verify = await app.request(
+			"http://localhost:4003/email-code/verify",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ email: "code@example.com", code }),
+			},
+		);
+		expect(await verify.json()).toMatchObject({
+			user: { email: "code@example.com", emailVerified: true },
+		});
+	});
+
+	it("only trusts local origins", () => {
+		expect(isLocalOrigin("http://localhost:3000")).toBe(true);
+		expect(isLocalOrigin("http://app.localhost:3000")).toBe(true);
+		expect(isLocalOrigin("https://example.com")).toBe(false);
+	});
+});

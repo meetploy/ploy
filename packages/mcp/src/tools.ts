@@ -9,6 +9,8 @@ import {
 	tables,
 	ProjectStatus,
 	DeploymentStatus,
+	MessageStatus,
+	OrganizationStatus,
 	type BuildLogLevel,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -19,6 +21,8 @@ import {
 } from "@meetploy/shared";
 import { getSourceProvider, SourceAuthError } from "@meetploy/source";
 
+import { searchResources as runSearchResources } from "./search.js";
+
 import type {
 	ListProjectsInput,
 	GetProjectDetailsInput,
@@ -28,8 +32,18 @@ import type {
 	GetLiveLogsInput,
 	GetRequestLogsInput,
 	CreateDeploymentInput,
+	SearchResourcesInput,
+	ListResourcesInput,
+	GetDeploymentDetailsInput,
+	ListDomainsInput,
+	ListWorkflowExecutionsInput,
+	GetQueueStatsInput,
 } from "./tool-definitions.js";
-import type { db as dbType, LiveLogLevel } from "@meetploy/db";
+import type {
+	db as dbType,
+	LiveLogLevel,
+	WorkflowExecutionStatus,
+} from "@meetploy/db";
 
 export interface McpToolContext {
 	userId: string;
@@ -340,7 +354,7 @@ export function createMcpTools(context: McpToolContext) {
 			.select()
 			.from(tables.buildLog)
 			.where(and(...conditions))
-			.orderBy(tables.buildLog.createdAt)
+			.orderBy(tables.buildLog.id)
 			.limit(input.limit || 20);
 
 		return {
@@ -758,6 +772,379 @@ export function createMcpTools(context: McpToolContext) {
 		};
 	}
 
+	async function searchResources(input: SearchResourcesInput) {
+		logger.info("MCP tool: search_resources", { input });
+
+		if (
+			input.organizationId &&
+			!organizationIds.includes(input.organizationId)
+		) {
+			throw new Error(
+				"Access denied: You do not have access to this organization",
+			);
+		}
+
+		const results = await runSearchResources({
+			db: database,
+			query: input.query,
+			organizationIds,
+			organizationId: input.organizationId,
+		});
+
+		return { results, total: results.length };
+	}
+
+	async function listOrganizations() {
+		logger.info("MCP tool: list_organizations");
+
+		const memberships = await database.query.userOrganization.findMany({
+			where: { userId, organizationId: { in: organizationIds } },
+			with: { organization: true },
+		});
+
+		const organizations = memberships
+			.filter(
+				(membership) =>
+					membership.organization &&
+					membership.organization.status !== OrganizationStatus.DELETED,
+			)
+			.map((membership) => ({
+				id: membership.organization!.id,
+				name: membership.organization!.name,
+				plan: membership.organization!.plan,
+				status: membership.organization!.status,
+				role: membership.role,
+				createdAt: membership.organization!.createdAt.toISOString(),
+			}));
+
+		return { organizations, total: organizations.length };
+	}
+
+	async function listResources(input: ListResourcesInput) {
+		logger.info("MCP tool: list_resources", { input });
+
+		if (!organizationIds.includes(input.organizationId)) {
+			throw new Error(
+				"Access denied: You do not have access to this organization",
+			);
+		}
+
+		const where = { organizationId: input.organizationId };
+		const withBindings = {
+			bindings: {
+				columns: { bindingName: true, projectId: true },
+				with: { project: { columns: { id: true, name: true } } },
+			},
+		} as const;
+		const orderBy = { name: "asc" } as const;
+
+		interface ResourceRow {
+			id: string;
+			name: string;
+			createdAt: Date;
+			bindings: {
+				bindingName: string;
+				projectId: string;
+				project: { id: string; name: string } | null;
+			}[];
+			settings: Record<string, string | number | null>;
+		}
+
+		async function loadRows(): Promise<ResourceRow[]> {
+			switch (input.kind) {
+				case "database":
+					return (
+						await database.query.database.findMany({
+							where,
+							with: withBindings,
+							orderBy,
+						})
+					).map((row) => ({ ...row, settings: { region: row.region } }));
+				case "queue":
+					return (
+						await database.query.queue.findMany({
+							where,
+							with: withBindings,
+							orderBy,
+						})
+					).map((row) => ({
+						...row,
+						settings: {
+							maxAttempts: row.maxAttempts,
+							visibilityTimeoutSeconds: row.visibilityTimeoutSeconds,
+						},
+					}));
+				case "workflow":
+					return (
+						await database.query.workflow.findMany({
+							where,
+							with: withBindings,
+							orderBy,
+						})
+					).map((row) => ({
+						...row,
+						settings: {
+							timeoutS: row.timeoutS,
+							stepTimeoutS: row.stepTimeoutS,
+						},
+					}));
+				case "cache":
+					return (
+						await database.query.cache.findMany({
+							where,
+							with: withBindings,
+							orderBy,
+						})
+					).map((row) => ({ ...row, settings: {} }));
+				case "state":
+					return (
+						await database.query.state.findMany({
+							where,
+							with: withBindings,
+							orderBy,
+						})
+					).map((row) => ({ ...row, settings: {} }));
+				case "file_storage":
+					return (
+						await database.query.fileStorage.findMany({
+							where,
+							with: withBindings,
+							orderBy,
+						})
+					).map((row) => ({ ...row, settings: {} }));
+			}
+		}
+
+		const rows = await loadRows();
+
+		const resources = rows
+			.filter(
+				(row) =>
+					!input.projectId ||
+					row.bindings.some((binding) => binding.projectId === input.projectId),
+			)
+			.map((row) => ({
+				id: row.id,
+				name: row.name,
+				kind: input.kind,
+				...row.settings,
+				bindings: row.bindings.map((binding) => ({
+					bindingName: binding.bindingName,
+					projectId: binding.projectId,
+					projectName: binding.project?.name ?? null,
+				})),
+				createdAt: row.createdAt.toISOString(),
+			}));
+
+		return { resources, total: resources.length };
+	}
+
+	async function getDeploymentDetails(input: GetDeploymentDetailsInput) {
+		logger.info("MCP tool: get_deployment_details", { input });
+
+		const deployment = await database.query.deployment.findFirst({
+			where: {
+				id: input.deploymentId,
+				project: { organizationId: { in: organizationIds } },
+			},
+			with: {
+				project: {
+					columns: {
+						id: true,
+						name: true,
+						organizationId: true,
+						deploymentUrl: true,
+					},
+				},
+			},
+		});
+
+		if (!deployment) {
+			throw new Error("Deployment not found or you do not have access");
+		}
+
+		const durationMs =
+			deployment.startedAt && deployment.completedAt
+				? deployment.completedAt.getTime() - deployment.startedAt.getTime()
+				: null;
+
+		return {
+			deployment: {
+				id: deployment.id,
+				status: deployment.status,
+				commitSha: deployment.commitSha,
+				commitMessage: deployment.commitMessage,
+				branch: deployment.branch,
+				prNumber: deployment.prNumber,
+				url: deployment.url,
+				errorMessage: deployment.errorMessage,
+				filesProcessed: deployment.filesProcessed,
+				uploadedFiles: deployment.uploadedFiles,
+				uploadDirSize: deployment.uploadDirSize,
+				clearCache: deployment.clearCache,
+				skewProtection: deployment.skewProtection,
+				createdAt: deployment.createdAt.toISOString(),
+				startedAt: deployment.startedAt?.toISOString() ?? null,
+				completedAt: deployment.completedAt?.toISOString() ?? null,
+				durationMs,
+			},
+			project: deployment.project,
+		};
+	}
+
+	async function listDomains(input: ListDomainsInput) {
+		logger.info("MCP tool: list_domains", { input });
+
+		if (!organizationIds.includes(input.organizationId)) {
+			throw new Error(
+				"Access denied: You do not have access to this organization",
+			);
+		}
+
+		const [organizationDomains, customDomains] = await Promise.all([
+			input.projectId
+				? Promise.resolve([])
+				: database.query.organizationDomain.findMany({
+						where: { organizationId: input.organizationId },
+						orderBy: { domain: "asc" },
+					}),
+			database.query.customDomain.findMany({
+				where: {
+					...(input.projectId ? { projectId: input.projectId } : {}),
+					project: {
+						organizationId: input.organizationId,
+						status: { ne: ProjectStatus.DELETED },
+					},
+				},
+				with: { project: { columns: { id: true, name: true } } },
+				orderBy: { domain: "asc" },
+			}),
+		]);
+
+		return {
+			organizationDomains: organizationDomains.map((domain) => ({
+				id: domain.id,
+				domain: domain.domain,
+				verificationStatus: domain.verificationStatus,
+				dnsManagementMode: domain.dnsManagementMode,
+				nsVerified: domain.nsVerified,
+				verifiedAt: domain.verifiedAt?.toISOString() ?? null,
+				createdAt: domain.createdAt.toISOString(),
+			})),
+			customDomains: customDomains.map((domain) => ({
+				id: domain.id,
+				domain: domain.domain,
+				projectId: domain.projectId,
+				projectName: domain.project?.name ?? null,
+				branch: domain.branch,
+				redirectTo: domain.redirectTo,
+				verified: domain.verified,
+				verifiedAt: domain.verifiedAt?.toISOString() ?? null,
+				createdAt: domain.createdAt.toISOString(),
+			})),
+		};
+	}
+
+	async function listWorkflowExecutions(input: ListWorkflowExecutionsInput) {
+		logger.info("MCP tool: list_workflow_executions", { input });
+
+		const workflow = await database.query.workflow.findFirst({
+			where: {
+				id: input.workflowId,
+				organizationId: { in: organizationIds },
+			},
+		});
+
+		if (!workflow) {
+			throw new Error("Workflow not found or you do not have access");
+		}
+
+		const executions = await database.query.workflowExecution.findMany({
+			where: {
+				workflowId: workflow.id,
+				...(input.status
+					? { status: input.status as WorkflowExecutionStatus }
+					: {}),
+			},
+			columns: {
+				id: true,
+				status: true,
+				sourceProjectId: true,
+				sourceDeploymentId: true,
+				traceId: true,
+				errorMessage: true,
+				createdAt: true,
+				startedAt: true,
+				completedAt: true,
+			},
+			orderBy: { createdAt: "desc" },
+			limit: Math.min(input.limit ?? 10, 50),
+		});
+
+		return {
+			workflow: { id: workflow.id, name: workflow.name },
+			executions: executions.map((execution) => ({
+				...execution,
+				createdAt: execution.createdAt.toISOString(),
+				startedAt: execution.startedAt?.toISOString() ?? null,
+				completedAt: execution.completedAt?.toISOString() ?? null,
+			})),
+			total: executions.length,
+		};
+	}
+
+	async function getQueueStats(input: GetQueueStatsInput) {
+		logger.info("MCP tool: get_queue_stats", { input });
+
+		const queue = await database.query.queue.findFirst({
+			where: {
+				id: input.queueId,
+				organizationId: { in: organizationIds },
+			},
+			with: {
+				bindings: {
+					columns: { bindingName: true, projectId: true },
+					with: { project: { columns: { name: true } } },
+				},
+			},
+		});
+
+		if (!queue) {
+			throw new Error("Queue not found or you do not have access");
+		}
+
+		const counts = await database
+			.select({
+				status: tables.queueMessage.status,
+				count: count(),
+			})
+			.from(tables.queueMessage)
+			.where(eq(tables.queueMessage.queueId, queue.id))
+			.groupBy(tables.queueMessage.status);
+
+		const messages = Object.fromEntries(
+			Object.values(MessageStatus).map((status) => [status, 0]),
+		) as Record<MessageStatus, number>;
+		for (const row of counts) {
+			messages[row.status] = Number(row.count);
+		}
+
+		return {
+			queue: {
+				id: queue.id,
+				name: queue.name,
+				maxAttempts: queue.maxAttempts,
+				visibilityTimeoutSeconds: queue.visibilityTimeoutSeconds,
+				bindings: queue.bindings.map((binding) => ({
+					bindingName: binding.bindingName,
+					projectId: binding.projectId,
+					projectName: binding.project?.name ?? null,
+				})),
+			},
+			messages,
+		};
+	}
+
 	return {
 		listProjects,
 		getProjectDetails,
@@ -767,5 +1154,12 @@ export function createMcpTools(context: McpToolContext) {
 		getLiveLogs,
 		getRequestLogs,
 		createDeployment,
+		searchResources,
+		listOrganizations,
+		listResources,
+		getDeploymentDetails,
+		listDomains,
+		listWorkflowExecutions,
+		getQueueStats,
 	};
 }

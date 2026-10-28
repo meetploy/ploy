@@ -1,4 +1,4 @@
-import { REQUEST_ID_HEADER } from "@meetploy/shared";
+import { REQUEST_ID_HEADER, type WorkerJobCpuLimitsMs } from "@meetploy/shared";
 
 export interface DatabaseBinding {
 	bindingName: string;
@@ -46,8 +46,21 @@ export interface AuthBinding {
 	databaseId: string;
 }
 
+export interface EmailBinding {
+	/** Null when the project only receives email. */
+	bindingName: string | null;
+}
+
 export interface SandboxBinding {
 	bindingName: string;
+}
+
+export interface ServiceBinding {
+	bindingName: string;
+	targetProjectId: string;
+	targetDeploymentId: string;
+	/** Production host of the target project, used for internal routing only. */
+	targetHost: string;
 }
 
 export interface RedirectInstruction {
@@ -73,10 +86,22 @@ export interface ResolvedDeployment {
 	fsBindings?: FsBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
+	emailBinding?: EmailBinding;
 	sandboxBindings?: SandboxBinding[];
+	serviceBindings?: ServiceBinding[];
+	/** Declared service bindings without an eligible target. */
+	unavailableServiceBindings?: string[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 	maxLogLineChars?: number;
+	// CPU time one request may spend in the deployment's JavaScript. Enforced by
+	// Ploy's workerd build; upstream workerd ignores it.
+	cpuLimitMs?: number;
+	// CPU time per background invocation. Absent from older resolvers, in which
+	// case jobs fall back to the request limit; an absent kind has no limit.
+	jobCpuLimitsMs?: WorkerJobCpuLimitsMs;
+	// The organization is over its monthly allowance.
+	usageLimited?: boolean;
 }
 
 // Timeout for internal deployment resolution calls (ms)

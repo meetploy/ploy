@@ -1,7 +1,10 @@
 import { ResponseError } from "@boatdev/sdk";
 import { expect, test, vi } from "vitest";
 
-import { waitForTemplateSetup } from "./boat-template-setup.js";
+import {
+	templateToolVersions,
+	waitForTemplateSetup,
+} from "./boat-template-setup.js";
 
 import type { CommandStatusResponse } from "@boatdev/sdk";
 
@@ -56,4 +59,14 @@ test("reports bounded setup errors and stops at the deadline", async () => {
 		"timed out",
 	);
 	expect(read).not.toHaveBeenCalled();
+});
+
+test("the build template preinstalls package managers but not extra Node.js versions", () => {
+	const list = templateToolVersions(
+		"# Node 24.x\nnodejs 24.13.0\nnodejs 22.22.0\n\npnpm 10.29.2\nyarn 1.22.22\nnpm 11.9.0\n",
+	);
+	expect(list).not.toMatch(/nodejs/);
+	expect(list).toContain("pnpm 10.29.2");
+	expect(list).toContain("yarn 1.22.22");
+	expect(list).toContain("npm 11.9.0");
 });

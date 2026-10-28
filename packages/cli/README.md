@@ -157,6 +157,11 @@ ploy api deployment logs <id>
 ploy api project create owner/repo --org <organization-id>
 ploy api project list
 ploy api project deploy <project-id> <ref>
+ploy api project delete <project-id>
+
+# Ploy Git repositories
+ploy api repository list --org <organization-id>
+ploy api repository delete <repository-id> --org <organization-id>
 
 # Databases
 ploy api db list
@@ -165,6 +170,10 @@ ploy api db analytics <database>
 ```
 
 **Deployment options:** `--project <id>` (required for list), `--branch <name>`, `--commit <sha>`, `--limit <n>`
+
+**Project delete options:** `--yes` (skip the confirmation prompt), `--json`. Deleting a project is irreversible and is restricted to organization owners and admins.
+
+**Repository delete options:** `--org <id>` (required), `--yes`, `--json`. A repository still used by a project cannot be deleted; delete the project first. Restricted to organization owners and admins.
 
 **Database options:** `--org <id>` (required), `--project <id>`, `--period <24h|7d|30d>`, `--limit <n>`, `--schema`
 
@@ -213,7 +222,7 @@ binding names.
 ## Documentation
 
 - [CLI Reference](https://docs.meetploy.com/cli)
-- [Workers](https://docs.meetploy.com/features/workers)
+- [Workers](https://docs.meetploy.com/workers)
 - [Ploy Start Framework](https://docs.meetploy.com/start)
 - [Next.js Integration](https://docs.meetploy.com/nextjs)
 - [Full Docs](https://docs.meetploy.com)

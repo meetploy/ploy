@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import handler from "./serve.js";
+import handler, { PloyScopedService } from "./serve.js";
+
+import type { ScopedServiceProps } from "./scoped-service.js";
 
 const id = "f995a54b-c99b-45b4-826b-c031fbf0b318";
 
@@ -176,4 +178,109 @@ it("preserves attribution from the trusted primary dispatcher", async () => {
 	expect(response.status).toBe(500);
 	expect(response.headers.get("X-Ploy-Response-Source")).toBe("application");
 	expect(response.headers.get("X-Ploy-Attribution")).toBe("unknown");
+});
+
+describe("platform db failures inside a worker", () => {
+	const dbProps = (deploymentId: string): ScopedServiceProps => ({
+		service: "db",
+		paths: ["/runtime/org/db-1"],
+		deploymentId,
+	});
+
+	/** A worker that queries the db through its scoped binding and answers 503 on failure, like the wrapper does. */
+	function dbWorker(
+		db: (request: Request) => Promise<Response>,
+		props: ScopedServiceProps,
+	) {
+		return dynamicEnv(async (received) => {
+			try {
+				await PloyScopedService.fetch(
+					new Request("http://db/runtime/org/db-1", {
+						method: "POST",
+						headers: {
+							"X-Ploy-Attempt-Id":
+								received.headers.get("X-Ploy-Attempt-Id") ?? "",
+						},
+						body: "{}",
+					}),
+					{ db: { fetch: db } } as never,
+					{ exports: {}, props } as never,
+				);
+				return new Response("ok");
+			} catch {
+				return new Response("database service is temporarily unavailable", {
+					status: 503,
+				});
+			}
+		});
+	}
+
+	it("attributes the worker's 503 to the db when the handler saw the call fail", async () => {
+		const response = await handler.fetch(
+			request(),
+			dbWorker(async () => {
+				throw new Error("connection refused");
+			}, dbProps("deployment")) as never,
+			{} as never,
+		);
+		expect(response.status).toBe(503);
+		expect(response.headers.get("X-Ploy-Response-Source")).toBe("platform");
+		expect(response.headers.get("X-Ploy-Failure-Domain")).toBe(
+			"platform_dependency",
+		);
+		expect(response.headers.get("X-Ploy-Error-Code")).toBe(
+			"dependency_connection_failed",
+		);
+		expect(response.headers.get("X-Ploy-Attribution")).toBe("confirmed");
+	});
+
+	it("keeps a 503 the worker built itself on the application", async () => {
+		const response = await handler.fetch(
+			request(),
+			dynamicEnv(
+				async () =>
+					new Response("database service is temporarily unavailable", {
+						status: 503,
+						headers: { "X-Ploy-Failure-Domain": "platform_dependency" },
+					}),
+			) as never,
+			{} as never,
+		);
+		expect(response.headers.get("X-Ploy-Response-Source")).toBe("application");
+		expect(response.headers.get("X-Ploy-Failure-Domain")).toBe("unknown");
+	});
+
+	it("keeps the 503 on the application when the db answered", async () => {
+		const failing = await handler.fetch(
+			request(),
+			dynamicEnv(async (received) => {
+				await PloyScopedService.fetch(
+					new Request("http://db/runtime/org/db-1", {
+						method: "POST",
+						headers: {
+							"X-Ploy-Attempt-Id":
+								received.headers.get("X-Ploy-Attempt-Id") ?? "",
+						},
+					}),
+					{ db: { fetch: async () => new Response("{}") } } as never,
+					{ exports: {}, props: dbProps("deployment") } as never,
+				);
+				return new Response("unavailable", { status: 503 });
+			}) as never,
+			{} as never,
+		);
+		expect(failing.headers.get("X-Ploy-Response-Source")).toBe("application");
+	});
+
+	it("ignores failures recorded through another deployment's binding", async () => {
+		const response = await handler.fetch(
+			request(),
+			dbWorker(async () => {
+				throw new Error("connection refused");
+			}, dbProps("other-deployment")) as never,
+			{} as never,
+		);
+		expect(response.status).toBe(503);
+		expect(response.headers.get("X-Ploy-Response-Source")).toBe("application");
+	});
 });

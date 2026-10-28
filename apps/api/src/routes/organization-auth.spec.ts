@@ -1,0 +1,453 @@
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+
+import {
+	AuthProvider,
+	db,
+	EmailDomainKind,
+	EmailDomainStatus,
+	eq,
+	OrganizationRole,
+	sql,
+	tables,
+} from "@meetploy/db";
+
+import organization from "./organization.js";
+
+import type { ServerTypes } from "@/vars.js";
+
+const testApp = new OpenAPIHono<ServerTypes>();
+
+testApp.use("/*", async (c, next) => {
+	const userId = c.req.header("x-test-user-id");
+	if (!userId) {
+		throw new Error("Missing test user id");
+	}
+	c.set("user", {
+		id: userId,
+		name: "Auth settings test user",
+		email: `${userId}@example.com`,
+		emailVerified: true,
+		createdAt: new Date(),
+		updatedAt: new Date(),
+		image: null,
+	});
+	c.set("session", null);
+	await next();
+});
+testApp.route("/orgs", organization);
+
+interface AuthBindingBody {
+	authBinding: {
+		passwordEnabled: boolean;
+		passkeyEnabled: boolean;
+		magicLinkEnabled: boolean;
+		emailCodeEnabled: boolean;
+		emailTemplates: Record<string, Record<string, string>> | null;
+		sessionExpiry: number;
+		providers: {
+			provider: string;
+			enabled: boolean;
+			clientId: string;
+			hasClientSecret: boolean;
+		}[];
+	};
+}
+
+describe("organization auth binding settings", () => {
+	const key = crypto.randomUUID();
+	let adminId: string;
+	let developerId: string;
+	let organizationId: string;
+	let otherOrganizationId: string;
+	let authBindingId: string;
+	let verifiedDomainId: string;
+	let pendingDomainId: string;
+	let foreignDomainId: string;
+
+	const patch = (userId: string, body: unknown) =>
+		testApp.request(`/orgs/${organizationId}/auth-bindings/${authBindingId}`, {
+			method: "PATCH",
+			headers: { "x-test-user-id": userId, "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+
+	beforeAll(async () => {
+		const [admin, developer] = await db
+			.insert(tables.user)
+			.values([
+				{ email: `auth-admin-${key}@example.com` },
+				{ email: `auth-dev-${key}@example.com` },
+			])
+			.returning();
+		adminId = admin.id;
+		developerId = developer.id;
+
+		const [org] = await db
+			.insert(tables.organization)
+			.values({ name: `Auth ${key}` })
+			.returning();
+		organizationId = org.id;
+		await db.insert(tables.userOrganization).values([
+			{ userId: adminId, organizationId, role: OrganizationRole.ADMIN },
+			{ userId: developerId, organizationId, role: OrganizationRole.DEVELOPER },
+		]);
+
+		const [project] = await db
+			.insert(tables.project)
+			.values({
+				name: `Auth ${key}`,
+				organizationId,
+				deploymentUrl: `auth-${key}`,
+			})
+			.returning();
+		const [database] = await db
+			.insert(tables.database)
+			.values({ name: `auth_${key}`, organizationId, region: "us-central1" })
+			.returning();
+		const [binding] = await db
+			.insert(tables.projectAuthBinding)
+			.values({
+				projectId: project.id,
+				databaseId: database.id,
+				bindingName: "AUTH_DB",
+				jwtSecret: "secret",
+			})
+			.returning();
+		authBindingId = binding.id;
+
+		const [other] = await db
+			.insert(tables.organization)
+			.values({ name: `Auth other ${key}` })
+			.returning();
+		otherOrganizationId = other.id;
+		const [verified, pending, foreign] = await db
+			.insert(tables.emailDomain)
+			.values([
+				{
+					organizationId,
+					domain: `mail.verified-${key}.example.com`,
+					kind: EmailDomainKind.CUSTOM,
+					status: EmailDomainStatus.VERIFIED,
+				},
+				{
+					organizationId,
+					domain: `mail.pending-${key}.example.com`,
+					kind: EmailDomainKind.CUSTOM,
+				},
+				{
+					organizationId: otherOrganizationId,
+					domain: `mail.foreign-${key}.example.com`,
+					kind: EmailDomainKind.CUSTOM,
+					status: EmailDomainStatus.VERIFIED,
+				},
+			])
+			.returning();
+		verifiedDomainId = verified.id;
+		pendingDomainId = pending.id;
+		foreignDomainId = foreign.id;
+	});
+
+	afterAll(async () => {
+		await db
+			.delete(tables.organization)
+			.where(eq(tables.organization.id, organizationId));
+		await db
+			.delete(tables.organization)
+			.where(eq(tables.organization.id, otherOrganizationId));
+		for (const userId of [adminId, developerId]) {
+			await db.delete(tables.user).where(eq(tables.user.id, userId));
+		}
+	});
+
+	test("admins enable a provider; the secret is encrypted and never returned", async () => {
+		const response = await patch(adminId, {
+			passkeyEnabled: true,
+			sessionExpiry: 86400,
+			providers: {
+				github: {
+					enabled: true,
+					clientId: "gh-client",
+					clientSecret: "gh-secret-value",
+				},
+			},
+		});
+		expect(response.status).toBe(200);
+		const text = await response.text();
+		expect(text).not.toContain("gh-secret-value");
+		const { authBinding } = JSON.parse(text) as AuthBindingBody;
+		expect(authBinding).toMatchObject({
+			passwordEnabled: true,
+			passkeyEnabled: true,
+			sessionExpiry: 86400,
+		});
+		expect(authBinding.providers.find((p) => p.provider === "github")).toEqual({
+			provider: "github",
+			enabled: true,
+			clientId: "gh-client",
+			hasClientSecret: true,
+			teamId: null,
+			keyId: null,
+		});
+
+		const raw = await db.execute<{ client_secret: string }>(
+			sql`SELECT client_secret FROM project_auth_provider WHERE auth_binding_id = ${authBindingId}`,
+		);
+		expect(raw.rows[0]?.client_secret).toMatch(/^ploy:v1:/);
+	});
+
+	test("keeps a saved secret when only toggling", async () => {
+		const off = await patch(adminId, {
+			providers: { github: { enabled: false } },
+		});
+		expect(off.status).toBe(200);
+		const on = await patch(adminId, {
+			providers: { github: { enabled: true } },
+		});
+		expect(on.status).toBe(200);
+		const row = await db.query.projectAuthProvider.findFirst({
+			where: { authBindingId, provider: AuthProvider.GITHUB },
+		});
+		expect(row?.clientSecret).toBe("gh-secret-value");
+	});
+
+	test("rejects enabling Apple without its team and key IDs", async () => {
+		const response = await patch(adminId, {
+			providers: {
+				apple: {
+					enabled: true,
+					clientId: "com.example.web",
+					clientSecret: "k",
+				},
+			},
+		});
+		expect(response.status).toBe(400);
+	});
+
+	test("requires at least one sign-in method", async () => {
+		const response = await patch(adminId, {
+			passwordEnabled: false,
+			passkeyEnabled: false,
+			magicLinkEnabled: false,
+			providers: { github: { enabled: false } },
+		});
+		expect(response.status).toBe(400);
+	});
+
+	test("saves the magic link toggle, which counts as a sign-in method", async () => {
+		const magicOnly = await patch(adminId, {
+			passwordEnabled: false,
+			passkeyEnabled: false,
+			magicLinkEnabled: true,
+			providers: { github: { enabled: false } },
+		});
+		expect(magicOnly.status).toBe(200);
+		expect(
+			((await magicOnly.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({
+			passwordEnabled: false,
+			passkeyEnabled: false,
+			magicLinkEnabled: true,
+		});
+
+		const lastMethod = await patch(adminId, { magicLinkEnabled: false });
+		expect(lastMethod.status).toBe(400);
+
+		const restored = await patch(adminId, {
+			passwordEnabled: true,
+			passkeyEnabled: true,
+			magicLinkEnabled: false,
+			providers: { github: { enabled: true } },
+		});
+		expect(restored.status).toBe(200);
+		expect(
+			((await restored.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({ magicLinkEnabled: false });
+	});
+
+	test("saves the email code toggle, which counts as a sign-in method", async () => {
+		const codeOnly = await patch(adminId, {
+			passwordEnabled: false,
+			passkeyEnabled: false,
+			magicLinkEnabled: false,
+			emailCodeEnabled: true,
+			providers: { github: { enabled: false } },
+		});
+		expect(codeOnly.status).toBe(200);
+		expect(
+			((await codeOnly.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({ emailCodeEnabled: true, magicLinkEnabled: false });
+
+		const lastMethod = await patch(adminId, { emailCodeEnabled: false });
+		expect(lastMethod.status).toBe(400);
+
+		const restored = await patch(adminId, {
+			passwordEnabled: true,
+			passkeyEnabled: true,
+			emailCodeEnabled: false,
+			providers: { github: { enabled: true } },
+		});
+		expect(restored.status).toBe(200);
+		expect(
+			((await restored.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({ emailCodeEnabled: false });
+	});
+
+	test("saves email templates, dropping empty fields, and resets them", async () => {
+		const response = await patch(adminId, {
+			emailTemplates: {
+				magic_link: {
+					subject: "  Sign in to {{app_name}} ",
+					heading: "",
+					body: "Hello {{email}}",
+					buttonLabel: null,
+				},
+				reset_password: { subject: "" },
+			},
+		});
+		expect(response.status).toBe(200);
+		expect(
+			((await response.json()) as AuthBindingBody).authBinding.emailTemplates,
+		).toEqual({
+			magic_link: {
+				subject: "Sign in to {{app_name}}",
+				body: "Hello {{email}}",
+			},
+		});
+
+		const untouched = await patch(adminId, { allowSignups: true });
+		expect(
+			((await untouched.json()) as AuthBindingBody).authBinding.emailTemplates,
+		).toMatchObject({ magic_link: { body: "Hello {{email}}" } });
+
+		const reset = await patch(adminId, { emailTemplates: null });
+		expect(reset.status).toBe(200);
+		expect(
+			((await reset.json()) as AuthBindingBody).authBinding.emailTemplates,
+		).toBeNull();
+	});
+
+	test("validates email template lengths and kinds", async () => {
+		for (const emailTemplates of [
+			{ magic_link: { subject: "a".repeat(201) } },
+			{ magic_link: { heading: "a".repeat(201) } },
+			{ magic_link: { body: "a".repeat(2001) } },
+			{ magic_link: { buttonLabel: "a".repeat(51) } },
+			{ welcome: { subject: "Hi" } },
+		]) {
+			const response = await patch(adminId, { emailTemplates });
+			expect(response.status).toBe(400);
+		}
+		const atLimit = await patch(adminId, {
+			emailTemplates: {
+				email_code: {
+					subject: "a".repeat(200),
+					heading: "a".repeat(200),
+					body: "a".repeat(2000),
+					buttonLabel: "a".repeat(50),
+				},
+			},
+		});
+		expect(atLimit.status).toBe(200);
+		await patch(adminId, { emailTemplates: null });
+	});
+
+	test("previews an email with unsaved overrides, escaped", async () => {
+		const response = await testApp.request(
+			`/orgs/${organizationId}/auth-bindings/${authBindingId}/email-preview`,
+			{
+				method: "POST",
+				headers: {
+					"x-test-user-id": developerId,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					kind: "email_code",
+					template: { subject: "Code {{code}}", body: "<b>{{email}}</b>" },
+				}),
+			},
+		);
+		expect(response.status).toBe(200);
+		const preview = (await response.json()) as {
+			subject: string;
+			html: string;
+			text: string;
+		};
+		expect(preview.subject).toBe("Code 123456");
+		expect(preview.html).toContain("&lt;b&gt;jane@example.com&lt;/b&gt;");
+		expect(preview.html).toContain(">123456</p>");
+
+		const invalid = await testApp.request(
+			`/orgs/${organizationId}/auth-bindings/${authBindingId}/email-preview`,
+			{
+				method: "POST",
+				headers: {
+					"x-test-user-id": developerId,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ kind: "welcome" }),
+			},
+		);
+		expect(invalid.status).toBe(400);
+	});
+
+	test("saves the auth email sender settings", async () => {
+		const response = await patch(adminId, {
+			requireEmailVerification: true,
+			emailDomainId: verifiedDomainId,
+			emailFromLocalPart: "hello.team",
+			emailFromName: "Acme Support",
+		});
+		expect(response.status).toBe(200);
+		const { authBinding } = (await response.json()) as {
+			authBinding: Record<string, unknown>;
+		};
+		expect(authBinding).toMatchObject({
+			requireEmailVerification: true,
+			emailDomainId: verifiedDomainId,
+			emailFromLocalPart: "hello.team",
+			emailFromName: "Acme Support",
+		});
+
+		const reset = await patch(adminId, {
+			emailDomainId: null,
+			emailFromName: null,
+		});
+		expect(reset.status).toBe(200);
+		expect(
+			((await reset.json()) as { authBinding: Record<string, unknown> })
+				.authBinding,
+		).toMatchObject({ emailDomainId: null, emailFromName: null });
+	});
+
+	test("rejects sending domains that are unverified or of another organization", async () => {
+		for (const emailDomainId of [
+			pendingDomainId,
+			foreignDomainId,
+			"does-not-exist",
+		]) {
+			const response = await patch(adminId, { emailDomainId });
+			expect(response.status).toBe(400);
+		}
+	});
+
+	test("validates the from address parts", async () => {
+		for (const body of [
+			{ emailFromLocalPart: "" },
+			{ emailFromLocalPart: "a".repeat(65) },
+			{ emailFromLocalPart: "no reply" },
+			{ emailFromLocalPart: "a..b" },
+			{ emailFromLocalPart: "x@evil.com" },
+			{ emailFromName: "Acme\r\nBcc: victim@example.com" },
+			{ emailFromName: "a".repeat(101) },
+		]) {
+			const response = await patch(adminId, body);
+			expect(response.status).toBe(400);
+		}
+	});
+
+	test("developers cannot change auth settings", async () => {
+		const response = await patch(developerId, { passwordEnabled: false });
+		expect(response.status).toBe(403);
+	});
+});

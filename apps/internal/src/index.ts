@@ -11,8 +11,6 @@ import { db } from "@meetploy/db";
 import {
 	createHonoRequestLogger,
 	createDiagnosticMiddleware,
-	setDiagnosticOrganization,
-	setDiagnosticDependency,
 	createRequestObservabilityMiddleware,
 	createTracingMiddleware,
 } from "@meetploy/instrumentation";
@@ -24,6 +22,7 @@ import { aiRoutes } from "./routes/ai/proxy.js";
 import { authRoutes } from "./routes/auth/index.js";
 import { caddyRoutes } from "./routes/caddy/verify.js";
 import { resolveRoutes } from "./routes/deployment-resolver/resolve.js";
+import { emailRoutes } from "./routes/email/index.js";
 import { logsRoutes } from "./routes/logs/ingest.js";
 import { requestsRoutes } from "./routes/requests/ingest.js";
 
@@ -199,54 +198,10 @@ app.openapi(root, async (c) => {
 	return c.json(response, statusCode as 200 | 503);
 });
 
-app.all("/runtime/:projectId/:deploymentId/auth/:authPath", async (c) => {
-	const projectId = c.req.param("projectId");
-	const deploymentId = c.req.param("deploymentId");
-	const deployment = await db.query.deployment.findFirst({
-		where: { id: deploymentId, projectId },
-		columns: { id: true },
-		with: { project: { columns: { organizationId: true } } },
-	});
-	if (!deployment?.project) {
-		throw new HTTPException(404, { message: "Deployment not found" });
-	}
-
-	setDiagnosticOrganization(c, deployment.project.organizationId);
-	const binding = await db.query.projectAuthBinding.findFirst({
-		where: { projectId },
-		columns: { databaseId: true, jwtSecret: true },
-	});
-	if (!binding) {
-		throw new HTTPException(404, { message: "Auth binding not found" });
-	}
-
-	const url = new URL(c.req.url);
-	url.pathname = `/auth/${c.req.param("authPath")}`;
-	const headers = new Headers(c.req.raw.headers);
-	headers.set("X-Ploy-Auth-DB", binding.databaseId);
-	headers.set("X-Ploy-Auth-Secret", binding.jwtSecret);
-	headers.delete("Content-Length");
-
-	const body =
-		c.req.method === "GET" || c.req.method === "HEAD"
-			? undefined
-			: await c.req.arrayBuffer();
-	const response = await app.fetch(
-		new Request(url, {
-			method: c.req.method,
-			headers,
-			body,
-		}),
-	);
-	if (response.headers.get("X-Ploy-Dependency") === "db") {
-		setDiagnosticDependency(c, "db", response.headers.get("X-Ploy-Error-Code"));
-	}
-	return response;
-});
-
 app.route("/", caddyRoutes);
 app.route("/ai", aiRoutes);
-app.route("/auth", authRoutes);
+app.route("/runtime/:projectId/:deploymentId/auth", authRoutes);
+app.route("/runtime/:projectId/:deploymentId/email", emailRoutes);
 app.route("/deployment-resolver", resolveRoutes);
 app.route("/logs", logsRoutes);
 app.route("/requests", requestsRoutes);

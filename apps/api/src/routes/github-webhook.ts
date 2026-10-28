@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { Webhooks } from "@octokit/webhooks";
 
+import { createDeploySkipChecker } from "@/services/deploy-skip.js";
 import { createPendingDeployment } from "@/services/deployment.js";
 import {
 	reconcileGitHubInstallation,
@@ -665,6 +666,14 @@ githubWebhook.post("/webhook", async (c) => {
 						commitSha,
 					);
 
+					const getSkipReason = createDeploySkipChecker({
+						branch,
+						commitSha,
+						commitMessage,
+						defaultBranch: repository.defaultBranch,
+						reader: createGitHubFileReader(appOctokit, owner, repo),
+					});
+
 					// Create deployments for each project
 					let statusCheckCreated = false;
 					const projectDeployments: ProjectDeploymentInfo[] = [];
@@ -674,6 +683,18 @@ githubWebhook.post("/webhook", async (c) => {
 							logger.warn("Project missing deployment URL, skipping", {
 								projectId: project.id,
 								projectName: project.name,
+							});
+							continue;
+						}
+
+						const skipReason = await getSkipReason(project);
+						if (skipReason) {
+							logger.info("Skipping deployment for push", {
+								repositoryId,
+								projectId: project.id,
+								commitSha,
+								branch,
+								reason: skipReason,
 							});
 							continue;
 						}

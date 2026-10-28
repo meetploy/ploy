@@ -1,0 +1,40 @@
+{
+	"name": "@meetploy/email",
+	"version": "0.0.0",
+	"private": true,
+	"license": "SEE LICENSE IN ../../LICENSE",
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"module": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"files": [
+		"dist/"
+	],
+	"scripts": {
+		"build": "tsc && resolve-tspaths",
+		"dev": "tsc-watch --onSuccess 'resolve-tspaths'",
+		"format": "eslint --fix . && prettier --write .",
+		"lint": "eslint . && prettier --check ."
+	},
+	"dependencies": {
+		"@aws-sdk/client-sesv2": "3.1158.0",
+		"@aws-sdk/credential-providers": "3.1158.0",
+		"@aws-sdk/types": "3.975.0",
+		"@meetploy/cache": "workspace:*",
+		"@meetploy/db": "workspace:*",
+		"@meetploy/dns": "workspace:*",
+		"@meetploy/logger": "workspace:*",
+		"@meetploy/shared": "workspace:*",
+		"google-auth-library": "11.2.0",
+		"nodemailer": "^7.0.5"
+	},
+	"devDependencies": {
+		"@types/node": "^20.12.7",
+		"@types/nodemailer": "7.0.1"
+	}
+}

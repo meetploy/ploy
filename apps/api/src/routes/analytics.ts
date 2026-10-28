@@ -4,67 +4,20 @@ import { z } from "zod";
 
 import { sumBreakdown } from "@/lib/analytics-breakdown.js";
 import {
-	fillTimeSeriesWithZeros,
-	generateHourlyBuckets,
-	getTimeThreshold,
-} from "@/lib/time.js";
+	analyticsMetricSchema,
+	analyticsSummarySchema,
+	analyticsTimeRangeSchema,
+	analyticsTimeSeries,
+	summarizeAnalyticsHours,
+} from "@/lib/analytics-hourly.js";
+import { verifyProjectAccess } from "@/lib/project-access.js";
+import { generateHourlyBuckets, getTimeThreshold } from "@/lib/time.js";
 
-import { AnalyticsDimension, db, ProjectStatus } from "@meetploy/db";
+import { AnalyticsDimension, db } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const analyticsRoutes = new OpenAPIHono<ServerTypes>();
-
-/**
- * Verify user has access to the project
- */
-async function verifyProjectAccess(
-	userId: string,
-	projectId: string,
-): Promise<{ projectId: string; organizationId: string }> {
-	const userOrgs = await db.query.userOrganization.findMany({
-		where: { userId },
-		with: { organization: true },
-	});
-
-	const orgIds = userOrgs
-		.filter(
-			(
-				uo,
-			): uo is typeof uo & {
-				organization: NonNullable<typeof uo.organization>;
-			} => uo.organization !== null,
-		)
-		.map((uo) => uo.organization.id);
-
-	const project = await db.query.project.findFirst({
-		where: {
-			id: projectId,
-			organizationId: { in: orgIds },
-		},
-	});
-
-	if (!project || project.status === ProjectStatus.DELETED) {
-		throw new HTTPException(404, { message: "Project not found" });
-	}
-
-	return { projectId: project.id, organizationId: project.organizationId };
-}
-
-// Schema for analytics time range
-const analyticsTimeRangeSchema = z
-	.enum(["6h", "24h", "7d", "30d"])
-	.default("24h");
-
-// Schema for analytics summary response
-const analyticsSummarySchema = z.object({
-	totalRequests: z.number(),
-	uniqueVisitors: z.number(),
-	pageviews: z.number(),
-	errors: z.number(),
-	totalBandwidth: z.string(),
-	avgResponseTime: z.number().nullable(),
-});
 
 // Schema for time series data point
 const timeSeriesDataPointSchema = z.object({
@@ -144,43 +97,7 @@ analyticsRoutes.openapi(getSummaryRoute, async (c) => {
 		},
 	});
 
-	const summary = hourlyData.reduce(
-		(acc, hour) => ({
-			totalRequests: acc.totalRequests + hour.totalRequests,
-			uniqueVisitors: acc.uniqueVisitors + hour.uniqueVisitors,
-			pageviews: acc.pageviews + hour.pageviews,
-			errors: acc.errors + hour.errors,
-			totalBandwidth:
-				acc.totalBandwidth +
-				BigInt(hour.totalRequestSize ?? 0) +
-				BigInt(hour.totalResponseSize ?? 0),
-			totalWallTime: acc.totalWallTime + hour.sumWallTime,
-			requestCount: acc.requestCount + hour.totalRequests,
-		}),
-		{
-			totalRequests: 0,
-			uniqueVisitors: 0,
-			pageviews: 0,
-			errors: 0,
-			totalBandwidth: BigInt(0),
-			totalWallTime: 0,
-			requestCount: 0,
-		},
-	);
-
-	return c.json({
-		summary: {
-			totalRequests: summary.totalRequests,
-			uniqueVisitors: summary.uniqueVisitors,
-			pageviews: summary.pageviews,
-			errors: summary.errors,
-			totalBandwidth: summary.totalBandwidth.toString(),
-			avgResponseTime:
-				summary.requestCount > 0
-					? summary.totalWallTime / summary.requestCount
-					: null,
-		},
-	});
+	return c.json({ summary: summarizeAnalyticsHours(hourlyData) });
 });
 
 // ============================================================================
@@ -196,13 +113,7 @@ const getTimeSeriesRoute = createRoute({
 		}),
 		query: z.object({
 			timeRange: analyticsTimeRangeSchema,
-			metric: z.enum([
-				"requests",
-				"visitors",
-				"pageviews",
-				"errors",
-				"bandwidth",
-			]),
+			metric: analyticsMetricSchema,
 		}),
 	},
 	responses: {
@@ -247,43 +158,7 @@ analyticsRoutes.openapi(getTimeSeriesRoute, async (c) => {
 		orderBy: { periodStart: "asc" },
 	});
 
-	// Group by hour (aggregate across deployments)
-	const hourlyMap = new Map<string, { timestamp: string; value: number }>();
-
-	for (const hour of hourlyData) {
-		const hourKey = hour.periodStart.toISOString();
-		const existing = hourlyMap.get(hourKey);
-
-		let value: number;
-		switch (metric) {
-			case "requests":
-				value = hour.totalRequests;
-				break;
-			case "visitors":
-				value = hour.uniqueVisitors;
-				break;
-			case "pageviews":
-				value = hour.pageviews;
-				break;
-			case "errors":
-				value = hour.errors;
-				break;
-			case "bandwidth":
-				value =
-					Number(hour.totalRequestSize ?? 0) +
-					Number(hour.totalResponseSize ?? 0);
-				break;
-		}
-
-		if (existing) {
-			existing.value += value;
-		} else {
-			hourlyMap.set(hourKey, { timestamp: hourKey, value });
-		}
-	}
-
-	// Fill missing buckets with zeros
-	const data = fillTimeSeriesWithZeros(buckets, hourlyMap);
+	const data = analyticsTimeSeries(buckets, hourlyData, metric);
 
 	return c.json({ data });
 });

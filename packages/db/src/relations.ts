@@ -21,6 +21,14 @@ export const relations = defineRelations(schema, (r) => ({
 	organization: {
 		userOrganizations: r.many.userOrganization(),
 		projects: r.many.project(),
+		emailAccess: r.one.emailAccess({
+			from: r.organization.id,
+			to: r.emailAccess.organizationId,
+		}),
+		emailDomains: r.many.emailDomain({
+			from: r.organization.id,
+			to: r.emailDomain.organizationId,
+		}),
 		invitations: r.many.organizationInvitation({
 			from: r.organization.id,
 			to: r.organizationInvitation.organizationId,
@@ -121,6 +129,14 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.projectSandboxBinding.projectId,
 		}),
+		serviceBindings: r.many.projectServiceBinding({
+			from: r.project.id,
+			to: r.projectServiceBinding.projectId,
+		}),
+		consumedByServiceBindings: r.many.projectServiceBinding({
+			from: r.project.id,
+			to: r.projectServiceBinding.targetProjectId,
+		}),
 		sandboxes: r.many.sandbox({
 			from: r.project.id,
 			to: r.sandbox.projectId,
@@ -140,6 +156,10 @@ export const relations = defineRelations(schema, (r) => ({
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
 			to: r.projectAuthBinding.projectId,
+		}),
+		emailBinding: r.one.projectEmailBinding({
+			from: r.project.id,
+			to: r.projectEmailBinding.projectId,
 		}),
 		sourceMigrations: r.many.sourceMigration({
 			from: r.project.id,
@@ -492,6 +512,16 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.project.id,
 		}),
 	},
+	projectServiceBinding: {
+		project: r.one.project({
+			from: r.projectServiceBinding.projectId,
+			to: r.project.id,
+		}),
+		targetProject: r.one.project({
+			from: r.projectServiceBinding.targetProjectId,
+			to: r.project.id,
+		}),
+	},
 	fileStorage: {
 		organization: r.one.organization({
 			from: r.fileStorage.organizationId,
@@ -520,6 +550,20 @@ export const relations = defineRelations(schema, (r) => ({
 		database: r.one.database({
 			from: r.projectAuthBinding.databaseId,
 			to: r.database.id,
+		}),
+		providers: r.many.projectAuthProvider({
+			from: r.projectAuthBinding.id,
+			to: r.projectAuthProvider.authBindingId,
+		}),
+		emailDomain: r.one.emailDomain({
+			from: r.projectAuthBinding.emailDomainId,
+			to: r.emailDomain.id,
+		}),
+	},
+	projectAuthProvider: {
+		authBinding: r.one.projectAuthBinding({
+			from: r.projectAuthProvider.authBindingId,
+			to: r.projectAuthBinding.id,
 		}),
 	},
 	queueMessage: {
@@ -583,6 +627,32 @@ export const relations = defineRelations(schema, (r) => ({
 		}),
 		project: r.one.project({
 			from: r.dnsRecord.projectId,
+			to: r.project.id,
+		}),
+		emailDomain: r.one.emailDomain({
+			from: r.dnsRecord.emailDomainId,
+			to: r.emailDomain.id,
+		}),
+	},
+	emailAccess: {
+		organization: r.one.organization({
+			from: r.emailAccess.organizationId,
+			to: r.organization.id,
+		}),
+	},
+	emailDomain: {
+		organization: r.one.organization({
+			from: r.emailDomain.organizationId,
+			to: r.organization.id,
+		}),
+		dnsRecords: r.many.dnsRecord({
+			from: r.emailDomain.id,
+			to: r.dnsRecord.emailDomainId,
+		}),
+	},
+	projectEmailBinding: {
+		project: r.one.project({
+			from: r.projectEmailBinding.projectId,
 			to: r.project.id,
 		}),
 	},

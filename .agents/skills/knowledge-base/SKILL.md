@@ -64,7 +64,7 @@ Every shot referenced from MDX MUST have both the light file and its `-dark` twi
 
 ## Step 3 — Write the MDX page
 
-Read one or two existing pages under `apps/docs/content/features/` (e.g. `workflows.mdx`) and mirror their tone. Structure:
+Read one or two existing pages under `apps/docs/content/` (e.g. `workflows/index.mdx` or `workers/cron.mdx`) and mirror their tone. Structure:
 
 ```mdx
 ---
@@ -98,7 +98,7 @@ House style:
 - **Use a table** for column/field references (Field | Description).
 - **Callouts**: `type="info"` for plan gating, `type="warn"` for one-time secrets or destructive actions.
 - **State real limits and behaviors** (exact counts, status codes, prefixes) taken from the code in Step 1.
-- **Cross-link** related docs pages with root-relative links (e.g. `/features/db`, `/cli`).
+- **Cross-link** related docs pages with root-relative links (e.g. `/databases`, `/cli`).
 - Never mention wrangler, workerd, or Cloudflare tooling — the public surface is `ploy.yaml` and the `@meetploy/*` packages.
 - No screenshots of raw JSON/API responses — use a `bash`/`curl` fenced block instead.
 

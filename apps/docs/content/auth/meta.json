@@ -1,0 +1,17 @@
+{
+	"title": "Authentication",
+	"description": "Managed user authentication",
+	"icon": "KeyRound",
+	"pages": [
+		"index",
+		"hosted-pages",
+		"emails",
+		"components",
+		"nextjs",
+		"react",
+		"social",
+		"passkeys",
+		"users",
+		"migrate"
+	]
+}

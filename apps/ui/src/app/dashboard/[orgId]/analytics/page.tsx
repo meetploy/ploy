@@ -7,6 +7,8 @@ import {
 	type TopPathsResponse,
 } from "./analytics-client";
 
+import type { ProjectsBreakdownResponse } from "./project-breakdown";
+
 interface Props {
 	params: Promise<{ orgId: string }>;
 }
@@ -26,6 +28,7 @@ export default async function OrgAnalyticsPage({ params }: Props) {
 		initialPageviews,
 		initialErrors,
 		initialTopPaths,
+		initialProjects,
 	] = await Promise.all([
 		fetchServerData<SummaryResponse>("GET", "/orgs/{orgId}/analytics/summary", {
 			params: {
@@ -83,6 +86,16 @@ export default async function OrgAnalyticsPage({ params }: Props) {
 				},
 			},
 		),
+		fetchServerData<ProjectsBreakdownResponse>(
+			"GET",
+			"/orgs/{orgId}/analytics/projects",
+			{
+				params: {
+					path: { orgId },
+					query: { timeRange: DEFAULT_TIME_RANGE },
+				},
+			},
+		),
 	]);
 
 	return (
@@ -94,6 +107,7 @@ export default async function OrgAnalyticsPage({ params }: Props) {
 			initialPageviews={initialPageviews}
 			initialErrors={initialErrors}
 			initialTopPaths={initialTopPaths}
+			initialProjects={initialProjects}
 		/>
 	);
 }

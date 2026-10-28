@@ -18,6 +18,7 @@ import {
 	DialogTitle,
 	Input,
 	Label,
+	Switch,
 } from "@meetploy/storybook";
 
 interface CreateDeploymentDialogProps {
@@ -61,6 +62,7 @@ export function CreateDeploymentDialog({
 	onDeploymentCreated,
 }: CreateDeploymentDialogProps) {
 	const [editedRef, setEditedRef] = useState<string | null>(null);
+	const [clearCache, setClearCache] = useState(false);
 	const api = useApi();
 	const { capture } = useAnalytics();
 
@@ -123,7 +125,7 @@ export function CreateDeploymentDialog({
 		try {
 			const result = await deployMutation.mutateAsync({
 				params: { path: { id: projectId } },
-				body: { ref: ref.trim() },
+				body: { ref: ref.trim(), clearCache },
 			});
 
 			if (result.isNewDeployment) {
@@ -131,6 +133,7 @@ export function CreateDeploymentDialog({
 					project_id: projectId,
 					branch: ref.trim(),
 					source: "manual",
+					clear_cache: clearCache,
 				});
 				toast({
 					title: "Deployment created",
@@ -145,6 +148,7 @@ export function CreateDeploymentDialog({
 
 			onDeploymentCreated();
 			setEditedRef(null);
+			setClearCache(false);
 			setIsOpen(false);
 		} catch (error) {
 			toast({
@@ -163,6 +167,7 @@ export function CreateDeploymentDialog({
 				setIsOpen(open);
 				if (!open) {
 					setEditedRef(null);
+					setClearCache(false);
 				}
 			}}
 		>
@@ -259,6 +264,22 @@ export function CreateDeploymentDialog({
 								</li>
 							)}
 						</ul>
+					</div>
+
+					<div className="flex items-center justify-between gap-4">
+						<div className="space-y-0.5">
+							<Label htmlFor="clear-cache">Clear build cache</Label>
+							<p className="text-xs text-muted-foreground">
+								Build in a fresh environment without cached dependencies or
+								build output.
+							</p>
+						</div>
+						<Switch
+							id="clear-cache"
+							checked={clearCache}
+							onCheckedChange={setClearCache}
+							disabled={deployMutation.isPending}
+						/>
 					</div>
 
 					<DialogFooter>

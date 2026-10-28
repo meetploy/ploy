@@ -143,3 +143,34 @@ describe("execStream", () => {
 		expect(result.stdout).toContain("a && echo b");
 	});
 });
+
+// Regression: chunk fragments of one line were logged as separate entries and
+// interleaved with the other stream, so build logs looked out of order.
+describe("execStream line framing", () => {
+	test("logs a line split across pipe chunks as one entry, in order", async () => {
+		vi.mocked(addLogEntry).mockClear();
+		const result = await execStream(
+			"printf 'first hal'; sleep 0.2; printf 'f\\nsecond'; sleep 0.2; printf ' line\\n'; printf 'tail'",
+			{ deploymentId: "deployment", command: "build" },
+		);
+
+		expect(result.stdout).toBe("first half\nsecond line\ntail");
+		expect(vi.mocked(addLogEntry).mock.calls.map((call) => call[2])).toEqual([
+			"first half",
+			"second line",
+			"tail",
+		]);
+	});
+
+	test("keeps multi-byte characters split across chunks intact", async () => {
+		vi.mocked(addLogEntry).mockClear();
+		await execStream("printf '\\342\\234'; sleep 0.2; printf '\\223 done\\n'", {
+			deploymentId: "deployment",
+			command: "build",
+		});
+
+		expect(vi.mocked(addLogEntry).mock.calls.map((call) => call[2])).toEqual([
+			"✓ done",
+		]);
+	});
+});

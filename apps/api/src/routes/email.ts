@@ -1,0 +1,358 @@
+import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+
+import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
+
+import {
+	db,
+	EmailAccessStatus,
+	EmailDomainKind,
+	EmailDomainStatus,
+	OrganizationStatus,
+	tables,
+} from "@meetploy/db";
+import {
+	addCustomDomain,
+	emailDomainDnsRecords,
+	EmailError,
+	findManagedDnsDomain,
+	normalizeDomain,
+	refreshEmailDomain,
+	removeEmailDomain,
+	storedRecordChecks,
+} from "@meetploy/email";
+
+import type { ServerTypes } from "@/vars.js";
+import type { EmailDomainRow } from "@meetploy/email";
+
+export const email = new OpenAPIHono<ServerTypes>();
+email.use("/:orgId/email/*", requireOrgRoleForMutations());
+
+const dnsRecordSchema = z.object({
+	purpose: z.enum(["dkim", "mail_from_mx", "mail_from_spf", "dmarc"]),
+	type: z.enum(["CNAME", "MX", "TXT"]),
+	name: z.string(),
+	value: z.string(),
+	priority: z.number().nullable(),
+	optional: z.boolean(),
+	check: z
+		.object({
+			status: z.enum(["ok", "missing", "mismatch"]),
+			found: z.array(z.string()),
+			hint: z.string().nullable(),
+		})
+		.optional(),
+});
+
+const emailDomainSchema = z.object({
+	id: z.string(),
+	domain: z.string(),
+	kind: z.nativeEnum(EmailDomainKind),
+	status: z.nativeEnum(EmailDomainStatus),
+	createdAt: z.date(),
+	verifiedAt: z.date().nullable(),
+	lastCheckedAt: z.date().nullable(),
+	lastError: z.string().nullable(),
+	/** Ploy writes this domain's records itself (Ploy DNS or ploy.email). */
+	managedDns: z.boolean(),
+	/** When the per-record DNS checks ran; null when none are stored. */
+	recordsCheckedAt: z.date().nullable(),
+	records: z.array(dnsRecordSchema),
+});
+
+const emailAccessSchema = z.object({
+	status: z.nativeEnum(EmailAccessStatus),
+	useCase: z.string(),
+	reviewNote: z.string().nullable(),
+	projectDailyLimit: z.number(),
+	createdAt: z.date(),
+	reviewedAt: z.date().nullable(),
+});
+
+async function assertMember(userId: string, organizationId: string) {
+	const membership = await db.query.userOrganization.findFirst({
+		where: {
+			userId: { eq: userId },
+			organizationId: { eq: organizationId },
+		},
+		with: { organization: { columns: { status: true } } },
+	});
+	if (
+		!membership?.organization ||
+		membership.organization.status === OrganizationStatus.DELETED
+	) {
+		throw new HTTPException(404, { message: "Organization not found" });
+	}
+}
+
+function requireUser(user: ServerTypes["Variables"]["user"]) {
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+	return user;
+}
+
+async function serializeDomain(
+	row: EmailDomainRow,
+): Promise<z.infer<typeof emailDomainSchema>> {
+	const managedDns =
+		row.kind === EmailDomainKind.PLATFORM ||
+		(await findManagedDnsDomain(row.organizationId, row.domain)) !== null;
+	const records = emailDomainDnsRecords(row);
+	const { checkedAt, checks } = storedRecordChecks(row, records);
+	return {
+		id: row.id,
+		domain: row.domain,
+		kind: row.kind,
+		status: row.status,
+		createdAt: row.createdAt,
+		verifiedAt: row.verifiedAt,
+		lastCheckedAt: row.lastCheckedAt,
+		lastError: row.lastError,
+		managedDns,
+		recordsCheckedAt: checkedAt,
+		records: records.map((record, index) => ({
+			...record,
+			check: checks[index],
+		})),
+	};
+}
+
+async function findDomain(organizationId: string, domainId: string) {
+	const row = await db.query.emailDomain.findFirst({
+		where: { id: { eq: domainId }, organizationId: { eq: organizationId } },
+	});
+	if (!row) {
+		throw new HTTPException(404, { message: "Email domain not found" });
+	}
+	return row;
+}
+
+const getEmailRoute = createRoute({
+	method: "get",
+	path: "/{orgId}/email",
+	request: { params: z.object({ orgId: z.string() }) },
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						access: emailAccessSchema.nullable(),
+						domains: z.array(emailDomainSchema),
+					}),
+				},
+			},
+			description: "Email access and sending domains of the organization.",
+		},
+	},
+});
+
+email.openapi(getEmailRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId } = c.req.valid("param");
+	await assertMember(user.id, orgId);
+
+	const [access, rows] = await Promise.all([
+		db.query.emailAccess.findFirst({
+			where: { organizationId: { eq: orgId } },
+		}),
+		db.query.emailDomain.findMany({
+			where: { organizationId: { eq: orgId } },
+			orderBy: { createdAt: "asc" },
+		}),
+	]);
+
+	return c.json(
+		{
+			access: access
+				? {
+						status: access.status,
+						useCase: access.useCase,
+						reviewNote: access.reviewNote,
+						projectDailyLimit: access.projectDailyLimit,
+						createdAt: access.createdAt,
+						reviewedAt: access.reviewedAt,
+					}
+				: null,
+			domains: await Promise.all(rows.map((row) => serializeDomain(row))),
+		},
+		200,
+	);
+});
+
+const requestAccessRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/email/access",
+	request: {
+		params: z.object({ orgId: z.string() }),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						useCase: z.string().trim().min(20).max(2000),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": { schema: z.object({ access: emailAccessSchema }) },
+			},
+			description: "Email access requested.",
+		},
+	},
+});
+
+email.openapi(requestAccessRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { orgId } = c.req.valid("param");
+	const { useCase } = c.req.valid("json");
+
+	const existing = await db.query.emailAccess.findFirst({
+		where: { organizationId: { eq: orgId } },
+	});
+	if (
+		existing &&
+		existing.status !== EmailAccessStatus.REJECTED &&
+		existing.status !== EmailAccessStatus.REQUESTED
+	) {
+		throw new HTTPException(409, {
+			message:
+				existing.status === EmailAccessStatus.APPROVED
+					? "Email is already enabled for this organization."
+					: "Email sending is paused for this organization. Contact support to resume it.",
+		});
+	}
+
+	const values = {
+		organizationId: orgId,
+		status: EmailAccessStatus.REQUESTED,
+		useCase,
+		requestedByUserId: user.id,
+		reviewNote: null,
+		reviewedAt: null,
+		reviewedByUserId: null,
+	};
+	const [access] = await db
+		.insert(tables.emailAccess)
+		.values(values)
+		.onConflictDoUpdate({
+			target: tables.emailAccess.organizationId,
+			set: values,
+		})
+		.returning();
+
+	return c.json(
+		{
+			access: {
+				status: access.status,
+				useCase: access.useCase,
+				reviewNote: access.reviewNote,
+				projectDailyLimit: access.projectDailyLimit,
+				createdAt: access.createdAt,
+				reviewedAt: access.reviewedAt,
+			},
+		},
+		200,
+	);
+});
+
+const addDomainRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/email/domains",
+	request: {
+		params: z.object({ orgId: z.string() }),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({ domain: z.string().trim().min(3).max(253) }),
+				},
+			},
+		},
+	},
+	responses: {
+		201: {
+			content: {
+				"application/json": { schema: z.object({ domain: emailDomainSchema }) },
+			},
+			description: "Custom sending domain added.",
+		},
+	},
+});
+
+email.openapi(addDomainRoute, async (c) => {
+	const { orgId } = c.req.valid("param");
+	const domain = normalizeDomain(c.req.valid("json").domain);
+	if (!domain) {
+		throw new EmailError("invalid_domain", "Enter a domain like example.com.");
+	}
+
+	const access = await db.query.emailAccess.findFirst({
+		where: { organizationId: { eq: orgId } },
+		columns: { status: true },
+	});
+	if (access?.status !== EmailAccessStatus.APPROVED) {
+		throw new EmailError(
+			"access_not_approved",
+			"Email must be enabled for this organization before adding domains.",
+		);
+	}
+
+	const { row } = await addCustomDomain(orgId, domain);
+	return c.json({ domain: await serializeDomain(row) }, 201);
+});
+
+const verifyDomainRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/email/domains/{domainId}/verify",
+	request: {
+		params: z.object({ orgId: z.string(), domainId: z.string() }),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": { schema: z.object({ domain: emailDomainSchema }) },
+			},
+			description: "Verification refreshed, with a check of each DNS record.",
+		},
+	},
+});
+
+email.openapi(verifyDomainRoute, async (c) => {
+	const { orgId, domainId } = c.req.valid("param");
+	const row = await refreshEmailDomain(await findDomain(orgId, domainId));
+	return c.json({ domain: await serializeDomain(row) }, 200);
+});
+
+const deleteDomainRoute = createRoute({
+	method: "delete",
+	path: "/{orgId}/email/domains/{domainId}",
+	request: {
+		params: z.object({ orgId: z.string(), domainId: z.string() }),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": { schema: z.object({ success: z.boolean() }) },
+			},
+			description: "Custom sending domain removed.",
+		},
+	},
+});
+
+email.openapi(deleteDomainRoute, async (c) => {
+	const { orgId, domainId } = c.req.valid("param");
+	const row = await findDomain(orgId, domainId);
+	if (row.kind !== EmailDomainKind.CUSTOM) {
+		throw new HTTPException(400, {
+			message: "The organization's ploy.email domain cannot be removed.",
+		});
+	}
+	await removeEmailDomain(row);
+	return c.json({ success: true }, 200);
+});
+
+export default email;

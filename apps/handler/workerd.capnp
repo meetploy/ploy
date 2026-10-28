@@ -130,7 +130,11 @@ const worker :Workerd.Worker = (
     (name = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS"),
     (name = "PLOY_AI_TOKEN_SECRET", fromEnvironment = "PLOY_AI_TOKEN_SECRET"),
     (name = "PUBLIC_PROTOCOL", fromEnvironment = "PUBLIC_PROTOCOL"),
-    (name = "NODE_ENV", fromEnvironment = "NODE_ENV")
+    (name = "NODE_ENV", fromEnvironment = "NODE_ENV"),
+    (name = "PLOY_TIMING_SAMPLE_RATE", fromEnvironment = "PLOY_TIMING_SAMPLE_RATE"),
+    (name = "RESPONSE_COMPRESSION", fromEnvironment = "RESPONSE_COMPRESSION"),
+    (name = "WORKER_STARTUP_CPU_LIMIT_MS", fromEnvironment = "WORKER_STARTUP_CPU_LIMIT_MS"),
+    (name = "TENANT_CPU_SHARE_LIMIT", fromEnvironment = "TENANT_CPU_SHARE_LIMIT")
   ],
   tails = ["log"]
 );
@@ -147,6 +151,8 @@ const logWorker :Workerd.Worker = (
   bindings = [
     (name = "diagnostics", service = "diagnostics"),
     (name = "PLOY_DIAGNOSTICS_ENABLED", fromEnvironment = "PLOY_DIAGNOSTICS_ENABLED"),
+    (name = "HANDLER_POD", fromEnvironment = "HOSTNAME"),
+    (name = "TENANT_CPU_SHARE_LIMIT", fromEnvironment = "TENANT_CPU_SHARE_LIMIT"),
     (name = "internal", service = "internal")
   ]
 );

@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import {
+	AlertTriangle,
 	Archive,
 	BarChart3,
 	Boxes,
@@ -22,6 +23,7 @@ import {
 	KeyRound,
 	LayoutDashboard,
 	ListChecks,
+	Mail,
 	MoonIcon,
 	ScrollText,
 	Settings,
@@ -114,6 +116,11 @@ const PROJECT_NAVIGATION: readonly NavItem[] = [
 		href: "analytics",
 		label: "Analytics",
 		icon: BarChart3,
+	},
+	{
+		href: "errors",
+		label: "Errors",
+		icon: AlertTriangle,
 	},
 ] as const;
 
@@ -209,6 +216,11 @@ const ORGANIZATION_NAVIGATION: readonly NavItem[] = [
 		href: "domains",
 		label: "Domains",
 		icon: Globe,
+	},
+	{
+		href: "email",
+		label: "Email",
+		icon: Mail,
 	},
 ] as const;
 

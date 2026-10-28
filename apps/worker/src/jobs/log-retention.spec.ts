@@ -70,6 +70,9 @@ async function insertLiveLog(
 }
 
 async function cleanup(): Promise<void> {
+	await db.execute(
+		sql`delete from request_log_correlation where request_id like 'req-ret-%'`,
+	);
 	await db
 		.delete(tables.requestLog)
 		.where(inArray(tables.requestLog.deploymentId, allDeploymentIds));
@@ -144,6 +147,30 @@ describe("log retention", () => {
 			"ret-ent-old",
 			"ret-free-recent",
 			"ret-pro-mid",
+		]);
+	});
+
+	test("deletes diagnostics correlation links with their request logs", async () => {
+		await insertRequestLog("ret-corr-old", OrganizationPlan.FREE, 5);
+		await insertRequestLog("ret-corr-recent", OrganizationPlan.FREE, 1);
+		await db.execute(
+			sql`update request_log set request_id = 'req-' || id where id in ('ret-corr-old', 'ret-corr-recent')`,
+		);
+		await db.insert(tables.requestLogCorrelation).values([
+			{ requestId: "req-ret-corr-old", requestLogId: "ret-corr-old" },
+			{ requestId: "req-ret-corr-recent", requestLogId: "ret-corr-recent" },
+		]);
+
+		await processLogRetentionJob();
+
+		const links = await db.query.requestLogCorrelation.findMany({
+			where: {
+				requestId: { in: ["req-ret-corr-old", "req-ret-corr-recent"] },
+			},
+			columns: { requestId: true },
+		});
+		expect(links.map((link) => link.requestId)).toEqual([
+			"req-ret-corr-recent",
 		]);
 	});
 
@@ -267,12 +294,8 @@ describe("log retention", () => {
 			vi
 				.mocked(withStatementTimeout)
 				.mock.results.map((result) => result.value),
-		)) as { rowCount: number | null }[];
-		expect(
-			results
-				.map((result) => result.rowCount)
-				.filter((count) => (count ?? 0) > 0),
-		).toEqual([2000, 2000, 2]);
+		)) as number[];
+		expect(results.filter((count) => count > 0)).toEqual([2000, 2000, 2]);
 		const remaining = await db.query.liveLog.findMany({
 			where: { deploymentId: { in: allDeploymentIds } },
 			columns: { id: true },

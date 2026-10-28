@@ -4,3 +4,7 @@
 exclude:
   - examples/**
   - templates/**
+
+# Screenshot branches pushed by the pull-request skill hold only images.
+deploy:
+  ignored_branches: ^assets/

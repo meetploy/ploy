@@ -7,6 +7,8 @@ import { logger } from "@meetploy/logger";
 
 import { startWorker, stopWorker } from "./worker.js";
 
+import type { ShutdownCause } from "./services/lock-manager.js";
+
 export { processPendingDeployments } from "./worker.js";
 
 let isShuttingDown = false;
@@ -17,16 +19,16 @@ const sdk = initializeInstrumentation({
 	projectId: process.env.GOOGLE_CLOUD_PROJECT,
 });
 
-async function gracefulShutdown(): Promise<void> {
+async function gracefulShutdown(cause: ShutdownCause): Promise<void> {
 	if (isShuttingDown) {
 		return;
 	}
 
 	isShuttingDown = true;
-	logger.info("Received shutdown signal, stopping worker...");
+	logger.info("Received shutdown signal, stopping worker...", { cause });
 
 	try {
-		await stopWorker();
+		await stopWorker(cause);
 		await shutdownInstrumentation(sdk);
 		logger.info("Worker stopped gracefully");
 		process.exit(0);
@@ -40,13 +42,13 @@ async function gracefulShutdown(): Promise<void> {
 }
 
 // Handle graceful shutdown
-process.on("SIGTERM", () => void gracefulShutdown());
-process.on("SIGINT", () => void gracefulShutdown());
+process.on("SIGTERM", () => void gracefulShutdown("signal"));
+process.on("SIGINT", () => void gracefulShutdown("signal"));
 
 // Handle uncaught exceptions
 process.on("uncaughtException", (error) => {
 	logger.error("Uncaught exception", error);
-	void gracefulShutdown();
+	void gracefulShutdown("crash");
 });
 
 process.on("unhandledRejection", (reason) => {
@@ -54,7 +56,7 @@ process.on("unhandledRejection", (reason) => {
 		"Unhandled promise rejection",
 		reason instanceof Error ? reason : new Error(String(reason)),
 	);
-	void gracefulShutdown();
+	void gracefulShutdown("crash");
 });
 
 process.on("warning", (warning) => {

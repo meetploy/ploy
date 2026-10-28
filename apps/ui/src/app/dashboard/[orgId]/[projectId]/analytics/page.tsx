@@ -3,9 +3,11 @@
 import {
 	Activity,
 	AlertTriangle,
+	Cpu,
 	Eye,
 	HardDrive,
 	RefreshCw,
+	Timer,
 	Users,
 } from "lucide-react";
 import { use, useState } from "react";
@@ -15,38 +17,14 @@ import {
 	AnalyticsMetricCard,
 	AnalyticsTopPaths,
 } from "@/components/analytics";
+import {
+	AnalyticsTimeRangeSelect,
+	type AnalyticsTimeRange,
+} from "@/components/analytics/time-range-select";
+import { formatBytes, formatMilliseconds } from "@/lib/analytics-format";
 import { useApi } from "@/lib/fetch-client";
 
-import {
-	Button,
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@meetploy/storybook";
-
-type TimeRange = "6h" | "24h" | "7d" | "30d";
-
-function formatBytes(bytes: number): string {
-	if (bytes === 0) {
-		return "0 B";
-	}
-	const k = 1024;
-	const sizes = ["B", "KB", "MB", "GB", "TB"];
-	const i = Math.floor(Math.log(bytes) / Math.log(k));
-	return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
-}
-
-function formatResponseTime(ms: number | null): string {
-	if (ms === null) {
-		return "N/A";
-	}
-	if (ms < 1000) {
-		return `${ms.toFixed(0)}ms`;
-	}
-	return `${(ms / 1000).toFixed(2)}s`;
-}
+import { Button } from "@meetploy/storybook";
 
 export default function AnalyticsPage({
 	params,
@@ -54,7 +32,7 @@ export default function AnalyticsPage({
 	params: Promise<{ orgId: string; projectId: string }>;
 }) {
 	const { projectId } = use(params);
-	const [timeRange, setTimeRange] = useState<TimeRange>("24h");
+	const [timeRange, setTimeRange] = useState<AnalyticsTimeRange>("24h");
 	const api = useApi();
 
 	const {
@@ -112,6 +90,25 @@ export default function AnalyticsPage({
 		},
 	);
 
+	const { data: responseTimeData, isLoading: responseTimeLoading } =
+		api.useQuery("get", "/projects/{id}/analytics/timeseries", {
+			params: {
+				path: { id: projectId },
+				query: { timeRange, metric: "responseTime" },
+			},
+		});
+
+	const { data: cpuTimeData, isLoading: cpuTimeLoading } = api.useQuery(
+		"get",
+		"/projects/{id}/analytics/timeseries",
+		{
+			params: {
+				path: { id: projectId },
+				query: { timeRange, metric: "cpuTime" },
+			},
+		},
+	);
+
 	const { data: topPathsData, isLoading: topPathsLoading } = api.useQuery(
 		"get",
 		"/projects/{id}/analytics/top-paths",
@@ -143,22 +140,7 @@ export default function AnalyticsPage({
 						<RefreshCw className="mr-2 h-4 w-4" />
 						Refresh
 					</Button>
-					<Select
-						value={timeRange}
-						onValueChange={(v) => {
-							setTimeRange(v as TimeRange);
-						}}
-					>
-						<SelectTrigger className="w-[140px]">
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							<SelectItem value="6h">Last 6 hours</SelectItem>
-							<SelectItem value="24h">Last 24 hours</SelectItem>
-							<SelectItem value="7d">Last 7 days</SelectItem>
-							<SelectItem value="30d">Last 30 days</SelectItem>
-						</SelectContent>
-					</Select>
+					<AnalyticsTimeRangeSelect value={timeRange} onChange={setTimeRange} />
 				</div>
 			</div>
 
@@ -198,8 +180,37 @@ export default function AnalyticsPage({
 							? formatBytes(Number(summary.totalBandwidth))
 							: "0 B"
 					}
+					description={`${formatBytes(Number(summary?.totalRequestBytes ?? 0))} in · ${formatBytes(Number(summary?.totalResponseBytes ?? 0))} out`}
 					icon={HardDrive}
 					iconColor="text-purple-500"
+					isLoading={summaryLoading}
+				/>
+			</div>
+
+			{/* Performance and compute */}
+			<div className="grid gap-4 md:grid-cols-3">
+				<AnalyticsMetricCard
+					title="Avg Response Time"
+					value={formatMilliseconds(summary?.avgResponseTime)}
+					description="Wall time per request"
+					icon={Timer}
+					iconColor="text-amber-500"
+					isLoading={summaryLoading}
+				/>
+				<AnalyticsMetricCard
+					title="Avg CPU Time"
+					value={formatMilliseconds(summary?.avgCpuTime)}
+					description="CPU time per request"
+					icon={Cpu}
+					iconColor="text-cyan-500"
+					isLoading={summaryLoading}
+				/>
+				<AnalyticsMetricCard
+					title="Total CPU Time"
+					value={formatMilliseconds(summary?.totalCpuTime ?? 0)}
+					description="Across all requests in this period"
+					icon={Cpu}
+					iconColor="text-cyan-500"
 					isLoading={summaryLoading}
 				/>
 			</div>
@@ -230,6 +241,20 @@ export default function AnalyticsPage({
 					isLoading={errorsLoading}
 					color="var(--color-chart-5)"
 				/>
+				<AnalyticsChart
+					title="Response Time Over Time"
+					data={responseTimeData?.data ?? []}
+					isLoading={responseTimeLoading}
+					color="var(--color-chart-4)"
+					formatValue={formatMilliseconds}
+				/>
+				<AnalyticsChart
+					title="CPU Time Over Time"
+					data={cpuTimeData?.data ?? []}
+					isLoading={cpuTimeLoading}
+					color="var(--color-chart-2)"
+					formatValue={formatMilliseconds}
+				/>
 			</div>
 
 			{/* Top Paths */}
@@ -237,14 +262,6 @@ export default function AnalyticsPage({
 				paths={topPathsData?.paths ?? []}
 				isLoading={topPathsLoading}
 			/>
-
-			{/* Summary Stats */}
-			{summary?.avgResponseTime !== undefined &&
-				summary?.avgResponseTime !== null && (
-					<div className="text-muted-foreground text-sm">
-						Average response time: {formatResponseTime(summary.avgResponseTime)}
-					</div>
-				)}
 		</div>
 	);
 }

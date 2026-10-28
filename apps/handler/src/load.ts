@@ -122,6 +122,8 @@ export interface BuildManifest {
 		binding?: string;
 		notFoundHandling?: "none" | "404-page" | "single-page-application";
 		runWorkerFirst?: boolean | string[];
+		/** Object listing every uploaded asset path; see ASSET_INDEX_OBJECT_NAME. */
+		index?: string;
 	};
 }
 

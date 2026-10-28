@@ -1,0 +1,89 @@
+import type { AuthTables } from "./types.js";
+
+export function authTables(prefix: string): AuthTables {
+	return {
+		users: `${prefix}users`,
+		sessions: `${prefix}sessions`,
+		identities: `${prefix}identities`,
+		passkeys: `${prefix}passkeys`,
+		tokens: `${prefix}tokens`,
+	};
+}
+
+/** Table names inside a deployed project's auth database. */
+export const PLOY_AUTH_TABLES = authTables("ploy_");
+
+/**
+ * Idempotent SQLite DDL for the auth tables. `password_hash` is an empty string
+ * for accounts without a password (social or passkey only); older databases
+ * declare it NOT NULL without a default, so writers always set it explicitly.
+ */
+export function authSchemaSql(tables: AuthTables = PLOY_AUTH_TABLES): string {
+	const { users, sessions, identities, passkeys, tokens } = tables;
+	return `
+CREATE TABLE IF NOT EXISTS ${users} (
+  id TEXT PRIMARY KEY,
+  email TEXT UNIQUE NOT NULL,
+  email_verified INTEGER NOT NULL DEFAULT 0,
+  password_hash TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  metadata TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ${sessions} (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES ${users}(id) ON DELETE CASCADE,
+  token_hash TEXT UNIQUE NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  revoked INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS ${identities} (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES ${users}(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  provider_user_id TEXT NOT NULL,
+  email TEXT,
+  email_verified INTEGER NOT NULL DEFAULT 0,
+  profile TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (provider, provider_user_id)
+);
+
+CREATE TABLE IF NOT EXISTS ${passkeys} (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES ${users}(id) ON DELETE CASCADE,
+  public_key TEXT NOT NULL,
+  counter INTEGER NOT NULL DEFAULT 0,
+  transports TEXT,
+  device_type TEXT,
+  backed_up INTEGER NOT NULL DEFAULT 0,
+  name TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_used_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ${tokens} (
+  id TEXT PRIMARY KEY,
+  purpose TEXT NOT NULL,
+  token_hash TEXT UNIQUE NOT NULL,
+  email TEXT NOT NULL,
+  user_id TEXT,
+  metadata TEXT,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_${users}_email ON ${users}(email);
+CREATE INDEX IF NOT EXISTS idx_${sessions}_user_id ON ${sessions}(user_id);
+CREATE INDEX IF NOT EXISTS idx_${sessions}_hash ON ${sessions}(token_hash);
+CREATE INDEX IF NOT EXISTS idx_${sessions}_expires ON ${sessions}(expires_at);
+CREATE INDEX IF NOT EXISTS idx_${identities}_user_id ON ${identities}(user_id);
+CREATE INDEX IF NOT EXISTS idx_${passkeys}_user_id ON ${passkeys}(user_id);
+CREATE INDEX IF NOT EXISTS idx_${tokens}_expires ON ${tokens}(expires_at);
+`;
+}

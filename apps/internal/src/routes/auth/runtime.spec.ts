@@ -1,0 +1,309 @@
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { EmailAccessStatus, EmailDomainStatus } from "@meetploy/db";
+
+import { authEmailSender, authRoutes } from "./index.js";
+
+const { sqlite, findDeployment, findBinding, sendEmail } = vi.hoisted(() => ({
+	sqlite: { db: null as DatabaseSync | null },
+	findDeployment: vi.fn(),
+	findBinding: vi.fn(),
+	sendEmail: vi.fn(),
+}));
+
+vi.mock("@meetploy/email", () => ({
+	sendEmail,
+	EmailError: class EmailError extends Error {},
+}));
+
+vi.mock("@/services/db.js", () => ({
+	dbService: {
+		query: (_id: string, sql: string, params: unknown[] = []) =>
+			Promise.resolve(
+				sqlite.db!.prepare(sql).all(...(params as SQLInputValue[])),
+			),
+		execute: (_id: string, sql: string, params: unknown[] = []) => {
+			sqlite.db!.prepare(sql).run(...(params as SQLInputValue[]));
+			return Promise.resolve();
+		},
+		exec: (_id: string, sql: string) => {
+			sqlite.db!.exec(sql);
+			return Promise.resolve();
+		},
+	},
+}));
+
+vi.mock("@/redis.js", () => ({
+	redisClient: {
+		multi: () => ({
+			set() {
+				return this;
+			},
+			incr() {
+				return this;
+			},
+			ttl() {
+				return this;
+			},
+			exec: () =>
+				Promise.resolve([
+					[null, "OK"],
+					[null, 1],
+					[null, 300],
+				]),
+		}),
+	},
+}));
+
+vi.mock("@meetploy/db", async (importOriginal) => {
+	const actual = await importOriginal<object>();
+	return {
+		...actual,
+		db: {
+			query: {
+				deployment: { findFirst: findDeployment },
+				projectAuthBinding: { findFirst: findBinding },
+			},
+		},
+	};
+});
+
+const app = new OpenAPIHono();
+app.route("/runtime/:projectId/:deploymentId/auth", authRoutes);
+
+function binding(overrides: Record<string, unknown> = {}) {
+	return {
+		databaseId: "db_1",
+		jwtSecret: "secret",
+		passwordEnabled: true,
+		passkeyEnabled: false,
+		magicLinkEnabled: false,
+		emailCodeEnabled: false,
+		emailTemplates: null,
+		allowSignups: true,
+		requireName: false,
+		sessionExpiry: 3600,
+		requireEmailVerification: false,
+		emailFromLocalPart: "noreply",
+		emailFromName: null,
+		emailDomain: null,
+		providers: [
+			{
+				provider: "github",
+				enabled: true,
+				clientId: "gh-id",
+				clientSecret: "gh-secret",
+				teamId: null,
+				keyId: null,
+			},
+			{
+				provider: "google",
+				enabled: false,
+				clientId: "g-id",
+				clientSecret: "g-secret",
+				teamId: null,
+				keyId: null,
+			},
+		],
+		...overrides,
+	};
+}
+
+describe("deployment auth runtime", () => {
+	beforeEach(() => {
+		sqlite.db = new DatabaseSync(":memory:");
+		sendEmail.mockReset();
+		sendEmail.mockResolvedValue({ id: "m1", providerMessageId: "p1" });
+		findDeployment.mockResolvedValue({
+			id: "dep_1",
+			project: {
+				organizationId: "org_1",
+				name: "Shop",
+				organization: { id: "org_1", emailAccess: null, emailDomains: [] },
+			},
+		});
+		findBinding.mockResolvedValue(
+			binding({ databaseId: `db_${Math.random().toString(36).slice(2)}` }),
+		);
+	});
+
+	it("serves only the enabled methods for the project", async () => {
+		const res = await app.request("/runtime/proj_1/dep_1/auth/config");
+		expect(await res.json()).toEqual({
+			password: true,
+			passkey: false,
+			allowSignups: true,
+			requireName: false,
+			emailVerificationRequired: false,
+			passwordResetEnabled: false,
+			magicLink: false,
+			emailCode: false,
+			providers: [{ id: "github", name: "GitHub" }],
+		});
+		expect(findBinding).toHaveBeenCalledWith(
+			expect.objectContaining({ where: { projectId: "proj_1" } }),
+		);
+	});
+
+	it("starts OAuth on the public origin the handler forwarded", async () => {
+		const res = await app.request("/runtime/proj_1/dep_1/auth/oauth/github", {
+			headers: { "X-Ploy-Public-Origin": "https://shop.example.com" },
+		});
+		expect(res.status).toBe(302);
+		const location = new URL(res.headers.get("Location")!);
+		expect(location.searchParams.get("redirect_uri")).toBe(
+			"https://shop.example.com/_ploy/auth/callback/github",
+		);
+		expect(res.headers.get("Set-Cookie")).toContain("Secure");
+	});
+
+	it("creates users in the bound database with the configured session lifetime", async () => {
+		const res = await app.request("/runtime/proj_1/dep_1/auth/signup", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ email: "a@example.com", password: "password123" }),
+		});
+		expect(res.status).toBe(200);
+		expect(res.headers.get("Set-Cookie")).toContain("Max-Age=3600");
+		expect(sqlite.db!.prepare("SELECT email FROM ploy_users").all()).toEqual([
+			{ email: "a@example.com" },
+		]);
+	});
+
+	it("rejects password sign-in when the project disabled it", async () => {
+		findBinding.mockResolvedValue(binding({ passwordEnabled: false }));
+		const res = await app.request("/runtime/proj_1/dep_1/auth/signin", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ email: "a@example.com", password: "password123" }),
+		});
+		expect(res.status).toBe(403);
+	});
+
+	it("sends auth emails through Ploy Email once the organization is approved", async () => {
+		findDeployment.mockResolvedValue({
+			id: "dep_1",
+			project: {
+				organizationId: "org_1",
+				name: "Shop",
+				organization: {
+					id: "org_1",
+					emailAccess: { status: EmailAccessStatus.APPROVED },
+					emailDomains: [{ domain: "shop.ploy.email" }],
+				},
+			},
+		});
+		findBinding.mockResolvedValue(
+			binding({
+				databaseId: `db_${Math.random().toString(36).slice(2)}`,
+				requireEmailVerification: true,
+				magicLinkEnabled: true,
+				emailCodeEnabled: true,
+				emailTemplates: {
+					verify_email: { subject: "Welcome to {{app_name}}" },
+				},
+			}),
+		);
+		const config = await app.request("/runtime/proj_1/dep_1/auth/config");
+		expect(await config.json()).toMatchObject({
+			emailVerificationRequired: true,
+			passwordResetEnabled: true,
+			magicLink: true,
+			emailCode: true,
+		});
+		const res = await app.request("/runtime/proj_1/dep_1/auth/signup", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"X-Ploy-Public-Origin": "https://shop.example.com",
+			},
+			body: JSON.stringify({ email: "a@example.com", password: "password123" }),
+		});
+		expect(await res.json()).toMatchObject({ emailVerificationRequired: true });
+		expect(sendEmail).toHaveBeenCalledWith(
+			expect.objectContaining({
+				organizationId: "org_1",
+				projectId: "proj_1",
+				purpose: "auth",
+				from: "Shop <noreply@shop.ploy.email>",
+				to: "a@example.com",
+				subject: expect.stringMatching(/^Welcome to /),
+			}),
+		);
+	});
+});
+
+describe("auth email sender", () => {
+	const base = {
+		organizationId: "org_1",
+		projectId: "proj_1",
+		projectName: "Shop",
+		emailAccessStatus: EmailAccessStatus.APPROVED,
+		platformDomain: "shop.ploy.email",
+		binding: {
+			emailFromLocalPart: "hello",
+			emailFromName: "Shop Team",
+			emailDomain: null,
+		},
+	};
+	const message = { to: "a@example.com", subject: "s", html: "h", text: "t" };
+
+	beforeEach(() => {
+		sendEmail.mockReset();
+	});
+
+	it("is off until email access is approved", () => {
+		expect(
+			authEmailSender({
+				...base,
+				emailAccessStatus: EmailAccessStatus.REQUESTED,
+			}),
+		).toBeNull();
+		expect(authEmailSender({ ...base, emailAccessStatus: null })).toBeNull();
+		expect(authEmailSender({ ...base, platformDomain: null })).toBeNull();
+	});
+
+	it("uses a verified custom domain of the same organization", async () => {
+		await authEmailSender({
+			...base,
+			binding: {
+				...base.binding,
+				emailDomain: {
+					organizationId: "org_1",
+					domain: "mail.shop.com",
+					status: EmailDomainStatus.VERIFIED,
+				},
+			},
+		})?.send(message);
+		expect(sendEmail).toHaveBeenCalledWith(
+			expect.objectContaining({ from: "Shop Team <hello@mail.shop.com>" }),
+		);
+	});
+
+	it("falls back to the platform domain for unverified or foreign domains", async () => {
+		for (const emailDomain of [
+			{
+				organizationId: "org_1",
+				domain: "mail.shop.com",
+				status: EmailDomainStatus.PENDING,
+			},
+			{
+				organizationId: "org_2",
+				domain: "other.com",
+				status: EmailDomainStatus.VERIFIED,
+			},
+		]) {
+			await authEmailSender({
+				...base,
+				binding: { ...base.binding, emailDomain },
+			})?.send(message);
+		}
+		expect(sendEmail.mock.calls.map(([input]) => input.from)).toEqual([
+			"Shop Team <hello@shop.ploy.email>",
+			"Shop Team <hello@shop.ploy.email>",
+		]);
+	});
+});

@@ -12,12 +12,23 @@ import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
 import * as serveModule from "./serve.js";
 import {
 	buildWorkerConsoleCode,
+	compressHandlerResponse,
 	compressResponse,
+	cpuLimitExceededLogMessage,
+	cpuLimitExceededResponse,
+	isCpuLimitExceededError,
+	entrypointOptions,
+	invocationCpuLimitMs,
+	invocationKind,
 	generateWrapperCode,
 	resolvePublicProtocol,
 	shouldUseLegacyAssetFallback,
+	tryServeDynamicAsset,
+	workerStartupLimits,
 	type WrapperConfig,
 } from "./serve.js";
+
+import type { BuildManifest } from "./load.js";
 
 const nextRequestContextSymbol = Symbol.for("@next/request-context");
 
@@ -144,6 +155,255 @@ describe("shouldUseLegacyAssetFallback", () => {
 	});
 });
 
+describe("tryServeDynamicAsset", () => {
+	let fsDirCounter = 0;
+
+	function createAssetStore(objects: Record<string, string>) {
+		const fsDir = `sites/project/deployment-${String(fsDirCounter++)}/`;
+		const stored = new Map(
+			Object.entries(objects).map(([key, value]) => [`${fsDir}${key}`, value]),
+		);
+		const s3Client = {
+			getObject: vi.fn((key: string) =>
+				Promise.resolve(stored.get(key) ?? null),
+			),
+			getObjectResponse: vi.fn((key: string) => {
+				const value = stored.get(key);
+				return Promise.resolve(
+					value === undefined ? null : new Response(value),
+				);
+			}),
+		};
+		return { fsDir, s3Client };
+	}
+
+	function indexed(paths: string[]): Record<string, string> {
+		return {
+			"ploy-assets.json": JSON.stringify({ version: 1, paths }),
+			...Object.fromEntries(
+				paths.map((path) => [`assets${path}`, `body of ${path}`]),
+			),
+		};
+	}
+
+	const indexedManifest: BuildManifest = {
+		version: 1,
+		assets: { index: "ploy-assets.json" },
+	};
+
+	function serve(
+		store: ReturnType<typeof createAssetStore>,
+		pathname: string,
+		manifest: BuildManifest,
+		headers: Record<string, string> = {},
+		options: { staticSite?: boolean } = {},
+	) {
+		return tryServeDynamicAsset(
+			store.s3Client,
+			store.fsDir,
+			pathname,
+			new Request(`https://app.example${pathname}`, { headers }),
+			manifest,
+			options,
+		);
+	}
+
+	it("caches content-hashed assets for a year and revalidates the rest", async () => {
+		const store = createAssetStore(
+			indexed(["/assets/index-BxT3nq9a.js", "/about.html", "/favicon.ico"]),
+		);
+
+		const hashed = await serve(
+			store,
+			"/assets/index-BxT3nq9a.js",
+			indexedManifest,
+		);
+		expect(hashed?.headers.get("Cache-Control")).toBe(
+			"public, max-age=31536000, immutable",
+		);
+		for (const pathname of ["/about", "/favicon.ico"]) {
+			const response = await serve(store, pathname, indexedManifest);
+			expect(response?.headers.get("Cache-Control")).toBe(
+				"public, max-age=0, must-revalidate",
+			);
+		}
+	});
+
+	describe("static sites", () => {
+		const staticSite = { staticSite: true };
+
+		it("serves directory indexes and falls back to the root index", async () => {
+			const store = createAssetStore(
+				indexed(["/index.html", "/docs/index.html", "/about.html"]),
+			);
+
+			const docs = await serve(store, "/docs", indexedManifest, {}, staticSite);
+			expect(await docs?.text()).toBe("body of /docs/index.html");
+
+			// No `.html` candidate and no Accept header needed for the fallback.
+			const about = await serve(
+				store,
+				"/about",
+				indexedManifest,
+				{},
+				staticSite,
+			);
+			expect(await about?.text()).toBe("body of /index.html");
+			expect(about?.headers.get("Cache-Control")).toBe(
+				"public, max-age=0, must-revalidate",
+			);
+
+			expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(2);
+		});
+
+		it("skips storage for indexed misses", async () => {
+			const store = createAssetStore(indexed(["/index.html"]));
+
+			expect(
+				await serve(store, "/missing.png", indexedManifest, {}, staticSite),
+			).toBeNull();
+			expect(store.s3Client.getObjectResponse).not.toHaveBeenCalled();
+		});
+
+		it("probes storage for builds without an index", async () => {
+			const store = createAssetStore({ "assets/index.html": "home" });
+
+			const response = await serve(
+				store,
+				"/settings",
+				{ version: 1 },
+				{},
+				staticSite,
+			);
+
+			expect(await response?.text()).toBe("home");
+			expect(store.s3Client.getObject).not.toHaveBeenCalled();
+			expect(store.s3Client.getObjectResponse.mock.calls).toEqual([
+				[`${store.fsDir}assets/settings/index.html`],
+				[`${store.fsDir}assets/index.html`],
+			]);
+		});
+	});
+
+	it("runs the worker without asset lookups when the index has no match", async () => {
+		const store = createAssetStore(indexed(["/about.html"]));
+
+		expect(await serve(store, "/dashboard", indexedManifest)).toBeNull();
+		expect(await serve(store, "/api/data.json", indexedManifest)).toBeNull();
+
+		expect(store.s3Client.getObjectResponse).not.toHaveBeenCalled();
+		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
+	});
+
+	it("fetches only the indexed candidate", async () => {
+		const store = createAssetStore(indexed(["/docs/index.html"]));
+
+		const response = await serve(store, "/docs", indexedManifest);
+
+		expect(await response?.text()).toBe("body of /docs/index.html");
+		expect(response?.headers.get("Content-Type")).toBe("text/html");
+		expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(1);
+		expect(store.s3Client.getObjectResponse).toHaveBeenCalledWith(
+			`${store.fsDir}assets/docs/index.html`,
+		);
+	});
+
+	it("matches the decoded request path against stored file names", async () => {
+		const store = createAssetStore(indexed(["/caf\u00e9.html"]));
+
+		const response = await serve(store, "/caf\u00e9", indexedManifest);
+
+		expect(await response?.text()).toBe("body of /caf\u00e9.html");
+		expect(store.s3Client.getObjectResponse).toHaveBeenCalledWith(
+			`${store.fsDir}assets/caf\u00e9.html`,
+		);
+	});
+
+	it("resolves SPA and 404 fallbacks from the index", async () => {
+		const spa = createAssetStore(indexed(["/index.html"]));
+		const spaResponse = await serve(
+			spa,
+			"/settings",
+			{
+				version: 1,
+				assets: {
+					index: "ploy-assets.json",
+					notFoundHandling: "single-page-application",
+				},
+			},
+			{ Accept: "text/html" },
+		);
+		expect(await spaResponse?.text()).toBe("body of /index.html");
+		expect(spa.s3Client.getObjectResponse).toHaveBeenCalledTimes(1);
+
+		const notFound = createAssetStore(indexed(["/404.html"]));
+		const notFoundResponse = await serve(notFound, "/a/b/c", {
+			version: 1,
+			assets: { index: "ploy-assets.json", notFoundHandling: "404-page" },
+		});
+		expect(notFoundResponse?.status).toBe(404);
+		expect(await notFoundResponse?.text()).toBe("body of /404.html");
+		expect(notFound.s3Client.getObjectResponse).toHaveBeenCalledTimes(1);
+	});
+
+	it("reuses the cached index across requests", async () => {
+		const store = createAssetStore(indexed(["/about.html"]));
+
+		await serve(store, "/one", indexedManifest);
+		await serve(store, "/two", indexedManifest);
+
+		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
+	});
+
+	it("probes storage for deployments without an index", async () => {
+		const store = createAssetStore({ "assets/about.html": "about" });
+
+		expect(
+			await serve(store, "/dashboard", { version: 1, assets: {} }),
+		).toBeNull();
+		const response = await serve(store, "/about", { version: 1, assets: {} });
+
+		expect(await response?.text()).toBe("about");
+		expect(store.s3Client.getObject).not.toHaveBeenCalled();
+		expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(3);
+	});
+
+	it("falls back to probing when the index cannot be read", async () => {
+		const store = createAssetStore({ "assets/about.html": "about" });
+		store.s3Client.getObject.mockRejectedValue(new Error("storage down"));
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+		const response = await serve(store, "/about", indexedManifest);
+		await serve(store, "/other", indexedManifest);
+
+		expect(await response?.text()).toBe("about");
+		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
+	});
+
+	it("remembers a missing index instead of refetching it", async () => {
+		const store = createAssetStore({ "assets/about.html": "about" });
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+		await serve(store, "/one", indexedManifest);
+		const response = await serve(store, "/about", indexedManifest);
+
+		expect(await response?.text()).toBe("about");
+		expect(store.s3Client.getObject).toHaveBeenCalledTimes(1);
+	});
+
+	it("ignores index names other than the platform object", async () => {
+		const store = createAssetStore({ "assets/about.html": "about" });
+
+		const response = await serve(store, "/about", {
+			version: 1,
+			assets: { index: "../other/ploy-assets.json" },
+		});
+
+		expect(await response?.text()).toBe("about");
+		expect(store.s3Client.getObject).not.toHaveBeenCalled();
+	});
+});
+
 describe("resolvePublicProtocol", () => {
 	it("serves http locally", () => {
 		expect(resolvePublicProtocol({})).toBe("http");
@@ -262,6 +522,192 @@ describe("compressResponse", () => {
 	});
 });
 
+describe("entrypointOptions", () => {
+	it("passes a deployment's CPU limit to the worker loader", () => {
+		expect(entrypointOptions(1000)).toEqual({ limits: { cpuMs: 1000 } });
+	});
+
+	it.each([undefined, 0, -1, 1.5])("sets no limit for %j", (cpuLimitMs) => {
+		expect(entrypointOptions(cpuLimitMs)).toBeUndefined();
+	});
+});
+
+describe("workerStartupLimits", () => {
+	it("limits startup to 5 s by default", () => {
+		expect(workerStartupLimits(undefined)).toEqual({
+			limits: { startupCpuMs: 5_000 },
+		});
+	});
+
+	it("takes an override", () => {
+		expect(workerStartupLimits(" 2000 ")).toEqual({
+			limits: { startupCpuMs: 2_000 },
+		});
+	});
+
+	it("turns the limit off with 0", () => {
+		expect(workerStartupLimits("0")).toEqual({});
+	});
+
+	it.each(["-1", "1.5", "abc"])("ignores an invalid override %j", (raw) => {
+		expect(workerStartupLimits(raw)).toEqual({
+			limits: { startupCpuMs: 5_000 },
+		});
+	});
+});
+
+describe("invocationKind", () => {
+	const request = (headers: Record<string, string>) =>
+		new Request("http://handler/", { headers });
+
+	it.each([
+		["X-Ploy-Cron-Trigger", "true", "cron"],
+		["X-Ploy-Queue-Message", "msg_1", "queue"],
+		["X-Ploy-Workflow-Execute", "exec_1", "workflow"],
+		["X-Ploy-Timer-Fire", "true", "timer"],
+	])("classifies a trusted %s request", (header, value, kind) => {
+		expect(
+			invocationKind(
+				request({ "X-Ploy-Trusted-Internal": "true", [header]: value }),
+			),
+		).toBe(kind);
+	});
+
+	it("treats job headers without the trusted marker as a request", () => {
+		expect(invocationKind(request({ "X-Ploy-Cron-Trigger": "true" }))).toBe(
+			"request",
+		);
+	});
+
+	it("treats a plain trusted request as a request", () => {
+		expect(invocationKind(request({ "X-Ploy-Trusted-Internal": "true" }))).toBe(
+			"request",
+		);
+	});
+});
+
+describe("invocationCpuLimitMs", () => {
+	const deployment = {
+		cpuLimitMs: 1_000,
+		jobCpuLimitsMs: { cron: 10_000, queue: 5_000 },
+	};
+
+	it("uses the request limit for requests", () => {
+		expect(invocationCpuLimitMs(deployment, "request")).toBe(1_000);
+	});
+
+	it("uses a job's own limit", () => {
+		expect(invocationCpuLimitMs(deployment, "cron")).toBe(10_000);
+	});
+
+	it("leaves a job without a limit unlimited", () => {
+		expect(invocationCpuLimitMs(deployment, "workflow")).toBeUndefined();
+	});
+
+	it("falls back to the request limit when the resolver sends no job limits", () => {
+		expect(invocationCpuLimitMs({ cpuLimitMs: 1_000 }, "queue")).toBe(1_000);
+	});
+});
+
+describe("CPU limit errors", () => {
+	it.each([
+		"Worker exceeded CPU time limit.",
+		"Worker exceeded CPU time limit during startup.",
+	])("recognizes %j", (message) => {
+		expect(isCpuLimitExceededError(new Error(message))).toBe(true);
+	});
+
+	it.each([new Error("boom"), "Worker exceeded CPU time limit.", undefined])(
+		"ignores %j",
+		(error) => {
+			expect(isCpuLimitExceededError(error)).toBe(false);
+		},
+	);
+
+	it("answers 503 and says whether startup or the request ran out", async () => {
+		const request = cpuLimitExceededResponse(
+			new Error("Worker exceeded CPU time limit."),
+			false,
+		);
+		const startup = cpuLimitExceededResponse(
+			new Error("Worker exceeded CPU time limit during startup."),
+			false,
+		);
+		expect(request.status).toBe(503);
+		expect(request.headers.get("Cache-Control")).toBe("no-store");
+		expect(await request.text()).toBe("Worker exceeded its CPU time limit.\n");
+		expect(await startup.text()).toContain("while starting up");
+	});
+
+	it("logs the request limit the deployment ran into", () => {
+		expect(
+			cpuLimitExceededLogMessage(
+				new Error("Worker exceeded CPU time limit."),
+				"request",
+				{ invocation: 1_000, startup: 5_000 },
+			),
+		).toBe(
+			"Request used more than its CPU time limit of 1000 ms and was stopped.",
+		);
+		expect(
+			cpuLimitExceededLogMessage(
+				new Error("Worker exceeded CPU time limit."),
+				"cron",
+				{ invocation: 10_000 },
+			),
+		).toBe(
+			"Cron run used more than its CPU time limit of 10000 ms and was stopped.",
+		);
+	});
+
+	it("logs the startup limit for top-level code", () => {
+		expect(
+			cpuLimitExceededLogMessage(
+				new Error("Worker exceeded CPU time limit during startup."),
+				"request",
+				{ invocation: 1_000, startup: 5_000 },
+			),
+		).toContain("startup CPU time limit of 5000 ms");
+	});
+
+	it("answers platform job delivery with a non-retryable 500", () => {
+		expect(
+			cpuLimitExceededResponse(
+				new Error("Worker exceeded CPU time limit."),
+				true,
+			).status,
+		).toBe(500);
+	});
+});
+
+describe("compressHandlerResponse", () => {
+	const body = `<!doctype html>${"Ploy response compression ".repeat(100)}`;
+	const request = () =>
+		new Request("https://example.com", {
+			headers: { "Accept-Encoding": "gzip" },
+		});
+	const html = () =>
+		new Response(body, { headers: { "Content-Type": "text/html" } });
+
+	it.each([undefined, "", "handler"])(
+		"compresses in the handler when RESPONSE_COMPRESSION is %j",
+		(mode) => {
+			const response = compressHandlerResponse(request(), html(), mode);
+
+			expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		},
+	);
+
+	it("leaves compression to the edge when RESPONSE_COMPRESSION is edge", async () => {
+		const original = html();
+		const response = compressHandlerResponse(request(), original, " Edge ");
+
+		expect(response).toBe(original);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(await response.text()).toBe(body);
+	});
+});
+
 describe("PLOY_CONTEXT_RUNTIME_CODE", () => {
 	it("lets Next.js initialize request context later and binds waitUntil", () => {
 		const { runWithPloyContext, globalThis: runtimeGlobal } =
@@ -374,6 +820,7 @@ function baseWrapperConfig(overrides: Partial<WrapperConfig>): WrapperConfig {
 		workflowBindings: [],
 		timerBindings: [],
 		sandboxBindings: [],
+		serviceBindings: [],
 		...overrides,
 	};
 }
@@ -593,7 +1040,7 @@ describe("generateWrapperCode worker boundary", () => {
 				vars: { PUBLIC_VALUE: "visible" },
 				__ployDb: { fetch: vi.fn() },
 				__ployBroker: { fetch: vi.fn() },
-				__ployInternalAuth: { fetch: vi.fn() },
+				__ployInternal: { fetch: vi.fn() },
 				__ployPrimary: { fetch: vi.fn() },
 				__ployAi: { fetch: vi.fn() },
 				__ploySandbox: { fetch: vi.fn() },
@@ -735,7 +1182,7 @@ describe("generateWrapperCode worker boundary", () => {
 			vars: { PUBLIC_VALUE: "visible" },
 			__ployBroker: { fetch: vi.fn() },
 			__ployDb: { fetch: vi.fn() },
-			__ployInternalAuth: { fetch: vi.fn() },
+			__ployInternal: { fetch: vi.fn() },
 		};
 
 		const workflowResponse = await wrapper.fetch(
@@ -1239,6 +1686,35 @@ describe("buildWorkerConsoleCode", () => {
 		expect(shim.log.mock.calls[0]?.[1]).toBe("Error: eee" + suffix);
 	});
 
+	it.each([10_000, 0])(
+		"logs Error arguments as their stack text (limit %i)",
+		(maxLogLineChars) => {
+			const shim = runConsoleShim(maxLogLineChars);
+			const error = shim.evaluate(
+				'(function chargeCard() { return new TypeError("declined"); })()',
+			) as Error;
+			shim.console.log("Checkout failed:", error);
+			const logged = shim.log.mock.calls[0]?.[2];
+			expect(logged).toBe(error.stack);
+			expect(logged).toMatch(/^TypeError: declined\n\s+at chargeCard/);
+		},
+	);
+
+	it.each([
+		["throws", "{ get() { throw new Error('no stack'); } }", null],
+		["is not a string", "{ value: 42 }", "Error: declined"],
+	])(
+		"logs an Error whose stack %s without failing",
+		(_label, descriptor, expected) => {
+			const shim = runConsoleShim(10_000);
+			const error = shim.evaluate(
+				`(() => { const e = new Error("declined"); Object.defineProperty(e, "stack", ${descriptor}); return e; })()`,
+			);
+			expect(() => shim.console.log(error)).not.toThrow();
+			expect(shim.log.mock.calls[0]?.[1]).toBe(expected ?? error);
+		},
+	);
+
 	it("does not split a surrogate pair", () => {
 		const shim = runConsoleShim(3);
 		shim.console.log("ab😀cd");
@@ -1358,5 +1834,43 @@ describe("generated wrapper request correlation", () => {
 		expect(response.status).toBe(200);
 		expect(await response.text()).toBe("recovered");
 		expect(dbFetch).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("request timing", () => {
+	const env = () => ({
+		memoryCache: {
+			read: vi.fn().mockResolvedValue({
+				deployment: {
+					projectId: "project",
+					organizationId: "org",
+					building: { buildUrl: "https://ui.example/build" },
+				},
+			}),
+		},
+	});
+
+	it("adds Server-Timing when the client opts in", async () => {
+		const response = await serveModule.default.fetch(
+			new Request("https://timed.example/", {
+				headers: { "Ploy-Timing": "1" },
+			}),
+			{ ...env(), PLOY_TIMING_SAMPLE_RATE: "0" } as never,
+			{} as never,
+		);
+
+		expect(response.headers.get("Server-Timing")).toMatch(
+			/^ploy-resolve;dur=\d+\.\d;desc=hit, ploy-handler;dur=\d+\.\d$/,
+		);
+	});
+
+	it("omits Server-Timing for unsampled requests", async () => {
+		const response = await serveModule.default.fetch(
+			new Request("https://untimed.example/"),
+			{ ...env(), PLOY_TIMING_SAMPLE_RATE: "0" } as never,
+			{} as never,
+		);
+
+		expect(response.headers.has("Server-Timing")).toBe(false);
 	});
 });

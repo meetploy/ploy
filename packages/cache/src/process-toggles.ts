@@ -65,9 +65,30 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "email-domains",
+		label: "Email domain checks",
+		description:
+			"Re-checks email sending domains with the provider until they verify, and verified ones every few hours.",
+		kind: "job",
+	},
+	{
 		id: "log-retention",
 		label: "Log retention",
 		description: "Deletes logs that fall outside the configured retention.",
+		kind: "job",
+	},
+	{
+		id: "dns-sync",
+		label: "DNS zone sync",
+		description:
+			"Reconciles Ploy-managed DNS records into the authoritative DNS zone.",
+		kind: "job",
+	},
+	{
+		id: "dns-delegation",
+		label: "DNS delegation check",
+		description:
+			"Verifies managed-zone domains once their nameservers point at Ploy.",
 		kind: "job",
 	},
 	{

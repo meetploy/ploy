@@ -21,7 +21,8 @@ export function gitBasicCredentials(auth: GitAuth): string {
 /**
  * Git config passed through the environment so the token authenticates this one
  * command without being written to .git/config, where later build steps (or a
- * dependency's install script) in this reused directory could read it.
+ * dependency's install script) in this reused directory could read it. The
+ * scheme must be spelled "Basic": Ploy Git rejects the lowercase form.
  */
 export function gitAuthEnv(
 	cloneUrl: string,
@@ -31,7 +32,7 @@ export function gitAuthEnv(
 	return {
 		GIT_CONFIG_COUNT: "1",
 		GIT_CONFIG_KEY_0: `http.${new URL(cloneUrl).origin}/.extraheader`,
-		GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+		GIT_CONFIG_VALUE_0: `AUTHORIZATION: Basic ${basic}`,
 		GIT_TERMINAL_PROMPT: "0",
 		GIT_CONFIG_NOSYSTEM: "1",
 		GIT_CONFIG_GLOBAL: "/dev/null",

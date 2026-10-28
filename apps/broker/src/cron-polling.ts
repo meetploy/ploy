@@ -1,14 +1,31 @@
 import { sql } from "drizzle-orm";
 
-import { db, OrganizationStatus, ProjectStatus } from "@meetploy/db";
+import {
+	and,
+	CronExecutionStatus,
+	db,
+	eq,
+	lt,
+	OrganizationStatus,
+	ProjectStatus,
+	tables,
+} from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	mostRecentTick,
 	parseCronExpression,
+	usageLimitsEnforced,
 	type CronField,
 } from "@meetploy/shared";
 import { startPollingLoop, triggerCronBinding } from "@meetploy/tools";
+
+import { jobConcurrency } from "./admission.js";
+
+// A run whose broker stops mid-flight (deploy, crash) never records its outcome
+// and would read as running forever. No run legitimately lasts this long.
+export const ABANDONED_CRON_RUN_MS = 60 * 60 * 1000;
+const ABANDONED_CRON_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 const CRON_POLL_INTERVAL_MS = Number(process.env.CRON_POLL_INTERVAL) || 1_000;
 
@@ -30,6 +47,51 @@ const CRON_TICK_LOOKBACK_SECONDS =
 const reportedInvalidExpressions = new Map<string, string>();
 
 let isShuttingDown = false;
+
+// Bindings with a run in flight, and how many runs each project has in flight.
+// A run that outlasts its schedule makes the next tick wait for it instead of
+// stacking a second run of the same binding on the project's handler pod. The
+// broker runs as a single replica, so in-process state is authoritative.
+const runningBindings = new Set<string>();
+const runningByProject = new Map<string, number>();
+
+/** Whether a due tick of `binding` may fire now, given the runs in flight. */
+export function admitCronRun(
+	binding: { id: string; projectId: string },
+	cap: number,
+	reservedByProject: Map<string, number> = new Map(),
+): boolean {
+	if (runningBindings.has(binding.id)) {
+		return false;
+	}
+	const running =
+		(runningByProject.get(binding.projectId) ?? 0) +
+		(reservedByProject.get(binding.projectId) ?? 0);
+	return running < cap;
+}
+
+/** Tracks a run of `binding` until `run` settles. */
+export async function trackCronRun<T>(
+	binding: { id: string; projectId: string },
+	run: () => Promise<T>,
+): Promise<T> {
+	runningBindings.add(binding.id);
+	runningByProject.set(
+		binding.projectId,
+		(runningByProject.get(binding.projectId) ?? 0) + 1,
+	);
+	try {
+		return await run();
+	} finally {
+		runningBindings.delete(binding.id);
+		const remaining = (runningByProject.get(binding.projectId) ?? 1) - 1;
+		if (remaining > 0) {
+			runningByProject.set(binding.projectId, remaining);
+		} else {
+			runningByProject.delete(binding.projectId);
+		}
+	}
+}
 
 /**
  * Atomically claim every due tick in a single statement.
@@ -80,7 +142,18 @@ export async function findActiveCronBindings() {
 		where: {
 			project: {
 				status: ProjectStatus.ACTIVE,
-				organization: { status: OrganizationStatus.ACTIVE },
+				organization: {
+					status: OrganizationStatus.ACTIVE,
+					...(usageLimitsEnforced(process.env)
+						? { usageLimitedAt: { isNull: true } }
+						: {}),
+				},
+			},
+		},
+		with: {
+			project: {
+				columns: {},
+				with: { organization: { columns: { plan: true } } },
 			},
 		},
 	});
@@ -99,6 +172,9 @@ async function pollCronBindings(): Promise<void> {
 		tick: Date;
 		tickSecond: number;
 	}[] = [];
+	// Runs this poll is about to start, per project, so several bindings of one
+	// project that come due together still respect its cap.
+	const reservedByProject = new Map<string, number>();
 
 	for (const binding of bindings) {
 		if (isShuttingDown) {
@@ -139,6 +215,17 @@ async function pollCronBindings(): Promise<void> {
 			continue;
 		}
 
+		// The tick stays unclaimed, so it fires on a later poll if the run in
+		// flight finishes inside the lookback window; otherwise it is skipped.
+		const cap = jobConcurrency("cron", binding.project?.organization?.plan);
+		if (!admitCronRun(binding, cap, reservedByProject)) {
+			continue;
+		}
+		reservedByProject.set(
+			binding.projectId,
+			(reservedByProject.get(binding.projectId) ?? 0) + 1,
+		);
+
 		due.push({ binding, tick, tickSecond });
 	}
 
@@ -153,7 +240,10 @@ async function pollCronBindings(): Promise<void> {
 			continue;
 		}
 
-		triggerCronBinding(binding, { scheduledTime: tick }).catch((err) => {
+		const { project: _project, ...row } = binding;
+		trackCronRun(binding, () =>
+			triggerCronBinding(row, { scheduledTime: tick }),
+		).catch((err) => {
 			logger.error("Unexpected cron trigger error", {
 				bindingId: binding.id,
 				err: err instanceof Error ? err : new Error(String(err)),
@@ -172,9 +262,52 @@ export function startCronPolling(): () => Promise<void> {
 				pollCronBindings,
 			),
 	});
+	const sweep = startPollingLoop({
+		name: "abandoned-cron-runs",
+		intervalMs: ABANDONED_CRON_SWEEP_INTERVAL_MS,
+		runImmediately: true,
+		poll: () =>
+			runBackgroundTask(
+				{ serviceName: "ploy-broker", action: "fail-abandoned-cron-runs" },
+				async () => {
+					await failAbandonedCronRuns();
+				},
+			),
+	});
 
 	return async () => {
 		isShuttingDown = true;
-		await loop.stop();
+		await Promise.all([loop.stop(), sweep.stop()]);
 	};
+}
+
+/**
+ * Marks runs still "running" long after they were triggered as failed. A run
+ * that does finish afterwards still records its real outcome: its own update
+ * is by id and overwrites this one.
+ */
+export async function failAbandonedCronRuns(now = new Date()): Promise<number> {
+	const abandoned = await db
+		.update(tables.cronExecution)
+		.set({
+			status: CronExecutionStatus.FAILED,
+			completedAt: now,
+			errorMessage: "Abandoned: the run never reported an outcome",
+		})
+		.where(
+			and(
+				eq(tables.cronExecution.status, CronExecutionStatus.RUNNING),
+				lt(
+					tables.cronExecution.triggeredAt,
+					new Date(now.getTime() - ABANDONED_CRON_RUN_MS),
+				),
+			),
+		)
+		.returning({ id: tables.cronExecution.id });
+	if (abandoned.length > 0) {
+		logger.warn("Marked abandoned cron runs as failed", {
+			count: abandoned.length,
+		});
+	}
+	return abandoned.length;
 }

@@ -637,8 +637,12 @@ describe("BoatRuntime resume size", () => {
 		const { api } = fakeApi({
 			get: vi
 				.fn()
-				.mockResolvedValueOnce({ sandbox: { state: "archived" } })
-				.mockResolvedValue({ sandbox: { state: "running" } }),
+				.mockResolvedValueOnce({
+					sandbox: { state: "archived", snapshotAvailable: true },
+				})
+				.mockResolvedValue({
+					sandbox: { state: "running", snapshotAvailable: true },
+				}),
 			resume,
 		});
 		return new BoatRuntime({ api }).launch({
@@ -685,7 +689,9 @@ describe("BoatRuntime start limits", () => {
 	});
 	const resume = (limits: unknown) => {
 		const { api } = fakeApi({
-			get: vi.fn().mockResolvedValue({ sandbox: { state: "archived" } }),
+			get: vi.fn().mockResolvedValue({
+				sandbox: { state: "archived", snapshotAvailable: true },
+			}),
 			resume: vi.fn().mockRejectedValue(rateLimited()),
 			limits: vi.fn().mockResolvedValue(limits),
 		});
@@ -713,5 +719,191 @@ describe("BoatRuntime start limits", () => {
 		await expect(resume(starts(0, 30, 120))).rejects.toMatchObject({
 			code: "capacity",
 		});
+	});
+});
+
+describe("BoatRuntime resume after Boat expired the snapshots", () => {
+	const spec = {
+		id: "rec1",
+		projectId: "p",
+		image: "",
+		volumeName: "",
+		env: { PLOY_SANDBOX_ID: "x" },
+		previousHandle: "bx_stopped",
+	};
+	const sandboxState = (state: string, snapshotAvailable?: boolean) => ({
+		sandbox: { id: "bx_stopped", state, snapshotAvailable },
+	});
+	const conflict = () =>
+		new ResponseError(Response.json({ code: "conflict" }, { status: 409 }));
+
+	test("provisions a new sandbox when the archived one has no snapshot", async () => {
+		const { api, calls } = fakeApi({
+			get: ({ sandboxId }: { sandboxId: string }) =>
+				Promise.resolve(
+					sandboxId === "bx_stopped"
+						? sandboxState("archived", false)
+						: { sandbox: { state: "ready" } },
+				),
+			resume: vi.fn(),
+		});
+		await expect(new BoatRuntime({ api }).launch(spec)).resolves.toBe(
+			"bx_newnewne",
+		);
+		expect(api.resume).not.toHaveBeenCalled();
+		expect(calls.some((c) => c.method === "deleteSandbox")).toBe(false);
+		expect(calls.find((c) => c.method === "update")?.args).toMatchObject({
+			updateSandboxRequest: { name: "ploy-sbx-rec1" },
+		});
+	});
+
+	test("provisions a new sandbox when the snapshot expires during resume", async () => {
+		let expired = false;
+		const { api } = fakeApi({
+			get: ({ sandboxId }: { sandboxId: string }) =>
+				Promise.resolve(
+					sandboxId === "bx_stopped"
+						? sandboxState("archived", !expired)
+						: { sandbox: { state: "ready" } },
+				),
+			resume: vi.fn(() => {
+				expired = true;
+				return Promise.reject(conflict());
+			}),
+		});
+		await expect(new BoatRuntime({ api }).launch(spec)).resolves.toBe(
+			"bx_newnewne",
+		);
+		expect(api.resume).toHaveBeenCalledOnce();
+	});
+
+	test("provisions a new sandbox when Boat deleted it during resume", async () => {
+		const { api } = fakeApi({
+			get: vi
+				.fn()
+				.mockResolvedValueOnce(sandboxState("archived", true))
+				.mockResolvedValueOnce(sandboxState("archived", true))
+				.mockRejectedValueOnce(
+					new ResponseError(new Response(null, { status: 404 })),
+				)
+				.mockResolvedValue({ sandbox: { state: "ready" } }),
+			resume: vi.fn().mockRejectedValue(conflict()),
+		});
+		await expect(new BoatRuntime({ api }).launch(spec)).resolves.toBe(
+			"bx_newnewne",
+		);
+	});
+
+	test("still resumes when the snapshot is available", async () => {
+		const { api, calls } = fakeApi({
+			get: vi
+				.fn()
+				.mockResolvedValueOnce(sandboxState("archived", true))
+				.mockResolvedValueOnce(sandboxState("archived", true))
+				.mockResolvedValue(sandboxState("ready", true)),
+			resume: vi.fn().mockResolvedValue({}),
+		});
+		await expect(new BoatRuntime({ api }).launch(spec)).resolves.toBe(
+			"bx_stopped",
+		);
+		expect(calls.some((c) => c.method === "create")).toBe(false);
+	});
+
+	test("surfaces a failed resume when the snapshot is still there", async () => {
+		const { api, calls } = fakeApi({
+			get: () => Promise.resolve(sandboxState("archived", true)),
+			resume: vi.fn().mockRejectedValue(conflict()),
+		});
+		await expect(new BoatRuntime({ api }).launch(spec)).rejects.toThrow(
+			"boat resume failed: HTTP 409",
+		);
+		expect(calls.some((c) => c.method === "create")).toBe(false);
+	});
+});
+
+describe("BoatRuntime start limits", () => {
+	const rateLimited = () =>
+		new ResponseError(Response.json({ code: "rate_limited" }, { status: 429 }));
+	const starts = (minute: number, hour: number, day: number) => ({
+		starts: {
+			minute: { limit: 12, used: 12 - minute, remaining: minute },
+			hour: { limit: 60, used: 60 - hour, remaining: hour },
+			day: { limit: 200, used: 200 - day, remaining: day },
+		},
+	});
+	const resume = (limits: unknown) => {
+		const { api } = fakeApi({
+			get: vi.fn().mockResolvedValue({
+				sandbox: { state: "archived", snapshotAvailable: true },
+			}),
+			resume: vi.fn().mockRejectedValue(rateLimited()),
+			limits: vi.fn().mockResolvedValue(limits),
+		});
+		return new BoatRuntime({ api }).launch({
+			env: {},
+			previousHandle: "bx_cached",
+		} as never);
+	};
+
+	test("reports an exhausted daily window as start_limit", async () => {
+		await expect(resume(starts(0, 40, 0))).rejects.toMatchObject({
+			code: "start_limit",
+			startLimit: { window: "day", limit: 200, used: 200 },
+		});
+	});
+
+	test("reports an exhausted hourly window as start_limit", async () => {
+		await expect(resume(starts(3, 0, 120))).rejects.toMatchObject({
+			code: "start_limit",
+			startLimit: { window: "hour", limit: 60, used: 60 },
+		});
+	});
+
+	test("treats a full per-minute window as retryable capacity", async () => {
+		await expect(resume(starts(0, 30, 120))).rejects.toMatchObject({
+			code: "capacity",
+		});
+	});
+});
+
+describe("BoatRuntime destroy", () => {
+	test("archives a sandbox this key may not delete instead of failing", async () => {
+		const deleteSandbox = vi
+			.fn()
+			.mockRejectedValue(
+				new ResponseError(
+					Response.json({ code: "api_key_action_forbidden" }, { status: 403 }),
+				),
+			);
+		const stop = vi.fn();
+		const { api } = fakeApi({
+			deleteSandbox,
+			stop,
+			get: async () => ({ sandbox: { state: "ready" } }),
+		});
+		const get = vi
+			.fn()
+			.mockResolvedValueOnce({ sandbox: { state: "ready" } })
+			.mockResolvedValue({ sandbox: { state: "archived" } });
+		(api as unknown as { get: typeof get }).get = get;
+		await expect(
+			new BoatRuntime({ api }).destroy("bx_otherkey"),
+		).resolves.toBeUndefined();
+		expect(stop).toHaveBeenCalledWith({ sandboxId: "bx_otherkey" });
+	});
+
+	test("still fails on other delete errors", async () => {
+		const { api } = fakeApi({
+			deleteSandbox: vi
+				.fn()
+				.mockRejectedValue(
+					new ResponseError(
+						Response.json({ code: "forbidden" }, { status: 403 }),
+					),
+				),
+		});
+		await expect(
+			new BoatRuntime({ api }).destroy("bx_23456789"),
+		).rejects.toThrow("boat delete failed");
 	});
 });

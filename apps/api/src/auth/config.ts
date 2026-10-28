@@ -1,10 +1,10 @@
 // eslint-disable-next-line import/order
 import "dotenv/config";
 
+import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { createAuthMiddleware } from "better-auth/api";
-import { passkey } from "better-auth/plugins/passkey";
 import { Redis } from "ioredis";
 import nodemailer from "nodemailer";
 
@@ -432,6 +432,14 @@ const authConfig = {
 			redirectURI: `${normalizedApiUrl}/auth/callback/github`,
 		},
 	},
+	account: {
+		accountLinking: {
+			// The dashboard connects GitHub through linkSocial, which needs a
+			// signed-in session, so the GitHub address may differ from the
+			// account's own. Linking never changes the account's email.
+			allowDifferentEmails: true,
+		},
+	},
 	emailAndPassword: {
 		enabled: true,
 		sendResetPassword: async ({
@@ -447,7 +455,7 @@ const authConfig = {
 	baseURL: normalizedApiUrl,
 };
 
-export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
+export const apiAuth = betterAuth({
 	// Inherit all config from base auth
 	...authConfig,
 
@@ -486,17 +494,12 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 		? {
 				sendOnSignUp: true,
 				autoSignInAfterVerification: true,
-				// TODO this should be afterEmailVerification in better-auth v1.3
-				onEmailVerification: async (user: {
-					id: string;
-					email: string;
-					name?: string | null;
-				}) => {
+				afterEmailVerification: async (user) => {
 					// Add verified email to Brevo CRM
 					await createBrevoContact(user.email, user.name ?? undefined);
 				},
 				sendVerificationEmail: async ({ user, token }) => {
-					const url = `${apiUrl}/auth/verify-email?token=${token}&callbackURL=${uiUrl}/dashboard?emailVerified=true`;
+					const url = `${normalizedApiUrl}/auth/verify-email?token=${token}&callbackURL=${encodeURIComponent(`${uiUrl}/dashboard?emailVerified=true`)}`;
 					if (!smtpHost || !smtpUser || !smtpPass) {
 						const isDev = process.env.NODE_ENV === "development";
 						const maskedUrl = isDev
@@ -762,10 +765,16 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 						});
 
 						if (!existingMember) {
-							// Accept the invitation. For self-hosted installations,
-							// automatically verify the user's email.
+							// The token only proves control of the invited inbox, so a
+							// self-hosted install may verify the account's email only when
+							// it is the invited address. Otherwise anyone holding an invite
+							// could sign up as an unregistered ADMIN_FULL_ACCESS_EMAILS
+							// address and have it verified, granting instance admin.
 							await acceptOrganizationInvitation(orgInvitation, userId, {
-								verifyEmail: !isHosted,
+								verifyEmail:
+									!isHosted &&
+									newSession.user.email.trim().toLowerCase() ===
+										orgInvitation.email.trim().toLowerCase(),
 							});
 
 							logger.info("Organization invitation accepted via signup", {

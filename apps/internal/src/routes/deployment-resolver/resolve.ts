@@ -139,6 +139,9 @@ const resolveDeploymentRoute = createRoute({
 								databaseId: z.string(),
 							})
 							.optional(),
+						emailBinding: z
+							.object({ bindingName: z.string().nullable() })
+							.optional(),
 						sandboxBindings: z
 							.array(
 								z.object({
@@ -146,11 +149,32 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						serviceBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									targetProjectId: z.string(),
+									targetDeploymentId: z.string(),
+									targetHost: z.string(),
+								}),
+							)
+							.optional(),
+						unavailableServiceBindings: z.array(z.string()).optional(),
 						ai: z.boolean().optional(),
 						logLevel: z
 							.enum(["trace", "debug", "info", "warn", "error"])
 							.optional(),
 						maxLogLineChars: z.number().int().nonnegative().optional(),
+						cpuLimitMs: z.number().int().positive().optional(),
+						jobCpuLimitsMs: z
+							.object({
+								cron: z.number().int().positive().optional(),
+								queue: z.number().int().positive().optional(),
+								timer: z.number().int().positive().optional(),
+								workflow: z.number().int().positive().optional(),
+							})
+							.optional(),
+						usageLimited: z.boolean().optional(),
 					}),
 				},
 			},
@@ -180,9 +204,15 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		workflowBindings: result.workflowBindings,
 		timerBindings: result.timerBindings,
 		authBinding: result.authBinding,
+		emailBinding: result.emailBinding,
 		sandboxBindings: result.sandboxBindings,
+		serviceBindings: result.serviceBindings,
+		unavailableServiceBindings: result.unavailableServiceBindings,
 		ai: result.ai,
 		logLevel: result.logLevel,
 		maxLogLineChars: resolveMaxLogLineChars(process.env.LOG_LINE_MAX_CHARS),
+		cpuLimitMs: result.cpuLimitMs,
+		jobCpuLimitsMs: result.jobCpuLimitsMs,
+		usageLimited: result.usageLimited,
 	});
 });

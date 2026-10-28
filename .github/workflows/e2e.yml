@@ -38,6 +38,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The handler under test runs Ploy's workerd build (infra/install-workerd.sh),
+      # the binary the handler image ships, instead of the npm `workerd` package.
+      - name: Install Ploy's workerd build
+        run: sudo sh infra/install-workerd.sh /usr/local/bin/workerd
+
       - name: Setup and run e2e shard ${{ matrix.shard }}
         run: |
           set -eux
@@ -53,6 +58,7 @@ jobs:
           E2E_TEST=true pnpm vitest run -c vitest/vitest.e2e.config.mts --no-file-parallelism --shard=${{ matrix.shard }}/4 --reporter=blob --outputFile=e2e-results-${{ matrix.shard }}.blob || true
         env:
           LLM_GATEWAY_API_KEY: ${{ secrets.LLM_GATEWAY_API_KEY }}
+          WORKERD_BIN: /usr/local/bin/workerd
 
       - name: Upload shard results
         if: always()

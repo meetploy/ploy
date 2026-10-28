@@ -1,6 +1,6 @@
 "use client";
 
-import { Boxes, Rocket, Server, Settings, Terminal, Zap } from "lucide-react";
+import { Boxes, Rocket, Server, Terminal, Zap } from "lucide-react";
 
 import { DocCard } from "@/components/doc-card";
 
@@ -36,11 +36,11 @@ const paths: DocCardItem[] = [
 		icon: <Zap className="size-5" />,
 	},
 	{
-		title: "Configuration",
+		title: "TanStack Start",
 		description:
-			"Every ploy.yaml option: build settings, bindings, environments, and routes.",
-		href: "/configuration",
-		icon: <Settings className="size-5" />,
+			"Run TanStack Start apps with server routes and prerendering on Ploy.",
+		href: "/tanstack-start",
+		icon: <Boxes className="size-5" />,
 	},
 	{
 		title: "Self-Host",

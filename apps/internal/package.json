@@ -9,7 +9,7 @@
 	],
 	"scripts": {
 		"build": "tsc && resolve-tspaths && pnpm run generate",
-		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --no-warnings --enable-source-maps --env-file=../../.env dist/serve.js\"",
+		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --no-warnings --enable-source-maps --env-file-if-exists=../../.env dist/serve.js\"",
 		"format": "eslint --fix . && prettier --write .",
 		"generate": "tsx ./src/scripts/generate-openapi.ts",
 		"lint": "eslint . && prettier --check .",
@@ -21,18 +21,18 @@
 		"@hono/zod-openapi": "^1.2.0",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
+		"@meetploy/email": "workspace:*",
 		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/tools": "workspace:*",
 		"@opentelemetry/api": "1.9.0",
 		"@opentelemetry/sdk-node": "0.205.0",
-		"@steebchen/id": "1.5.0",
 		"dotenv": "16.5.0",
 		"hono": "^4.9.7",
 		"hono-openapi": "^1.1.2",
 		"ioredis": "5.8.0",
-		"zod": "4.3.5",
+		"zod": "4.6.7",
 		"zod-openapi": "^5.4.6"
 	}
 }

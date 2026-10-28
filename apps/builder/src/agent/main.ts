@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import { buildCheckout } from "@/services/build.js";
+import { buildCheckout, type BuildResult } from "@/services/build.js";
 import { cloneOrUpdateRepository } from "@/services/git-operations.js";
 import { setBuildLogSink, addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
@@ -10,7 +10,12 @@ import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 import { packArtifact } from "./artifact.js";
 import { boxIgnoreFile, boxIgnoreRules } from "./boxignore.js";
-import { isLazyMount, readMounts, waitForHydration } from "./hydration.js";
+import {
+	isLazyMount,
+	isSwapRace,
+	readMounts,
+	waitForHydration,
+} from "./hydration.js";
 import { buildJobSchema, resultSchema } from "./protocol.js";
 
 async function main(): Promise<void> {
@@ -71,7 +76,18 @@ async function main(): Promise<void> {
 		await fetchRepository();
 	}
 	job.gitToken = "";
-	if (await waitForHydration(home, log)) {
+	// Install and build right away, while the files are still loading: Boat
+	// handles writes, renames and deletes during loading like a local disk.
+	const build = () => buildCheckout({ ...job, projectDir });
+	// A rename that races the disk swap can still fail with EXDEV (and heavy
+	// writes into the lazy layer have failed with EIO): retry once on the
+	// loaded disk.
+	const retryAfterLoading = async (failure: string) => {
+		log(
+			"warning",
+			`The build hit a file error while build environment files were loading; retrying once they have loaded (${failure})`,
+		);
+		await waitForHydration(home, log);
 		// Re-enter home on the real disk (child processes inherit the working
 		// directory), and redo the checkout in case a write raced the swap.
 		process.chdir(home);
@@ -81,8 +97,21 @@ async function main(): Promise<void> {
 		if (reset.exitCode !== 0) {
 			throw new Error(`Failed to reset repository: ${String(reset.stderr)}`);
 		}
+		return await build();
+	};
+	let result: BuildResult;
+	try {
+		result = await build();
+	} catch (error) {
+		const failure = error instanceof Error ? error.message : String(error);
+		if (!loading || !isSwapRace(failure)) {
+			throw error;
+		}
+		result = await retryAfterLoading(failure);
 	}
-	const result = await buildCheckout({ ...job, projectDir });
+	if (!result.success && loading && isSwapRace(result.error ?? "")) {
+		result = await retryAfterLoading(result.error ?? "");
+	}
 	if (!result.success) {
 		throw new Error(result.error ?? "Build failed");
 	}

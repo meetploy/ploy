@@ -32,7 +32,30 @@ import {
 	RadioGroupItem,
 } from "@meetploy/storybook";
 
-export type TemplateType = "nextjs" | "worker" | null;
+export type TemplateType = "nextjs" | "nextjs-auth" | "worker" | null;
+
+export const TEMPLATE_OPTIONS: {
+	value: NonNullable<TemplateType>;
+	label: string;
+	description: string;
+}[] = [
+	{
+		value: "nextjs",
+		label: "Next.js",
+		description: "Full-stack React framework with SSR support",
+	},
+	{
+		value: "nextjs-auth",
+		label: "Next.js with Auth",
+		description:
+			"Next.js with Ploy Auth: hosted sign-in, sessions and a protected account page",
+	},
+	{
+		value: "worker",
+		label: "Worker",
+		description: "Lightweight edge worker for APIs and serverless functions",
+	},
+];
 
 interface Repository {
 	id: number;
@@ -295,35 +318,28 @@ export function RepositorySelector({
 											}}
 											className="flex flex-col space-y-2"
 										>
-											<div className="flex items-start space-x-3 space-y-0">
-												<RadioGroupItem value="nextjs" id="template-nextjs" />
-												<div className="space-y-1 leading-none">
-													<Label
-														htmlFor="template-nextjs"
-														className="cursor-pointer font-medium"
-													>
-														Next.js
-													</Label>
-													<p className="text-sm text-muted-foreground">
-														Full-stack React framework with SSR support
-													</p>
+											{TEMPLATE_OPTIONS.map((option) => (
+												<div
+													key={option.value}
+													className="flex items-start space-x-3 space-y-0"
+												>
+													<RadioGroupItem
+														value={option.value}
+														id={`template-${option.value}`}
+													/>
+													<div className="space-y-1 leading-none">
+														<Label
+															htmlFor={`template-${option.value}`}
+															className="cursor-pointer font-medium"
+														>
+															{option.label}
+														</Label>
+														<p className="text-sm text-muted-foreground">
+															{option.description}
+														</p>
+													</div>
 												</div>
-											</div>
-											<div className="flex items-start space-x-3 space-y-0">
-												<RadioGroupItem value="worker" id="template-worker" />
-												<div className="space-y-1 leading-none">
-													<Label
-														htmlFor="template-worker"
-														className="cursor-pointer font-medium"
-													>
-														Worker
-													</Label>
-													<p className="text-sm text-muted-foreground">
-														Lightweight edge worker for APIs and serverless
-														functions
-													</p>
-												</div>
-											</div>
+											))}
 										</RadioGroup>
 									</div>
 									<div className="flex items-center space-x-2">

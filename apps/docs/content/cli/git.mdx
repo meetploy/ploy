@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # `ploy git` and `ploy push`
 
-These commands work with projects that deploy from [Ploy Git](/features/ploy-git). They need you to be logged in (`ploy auth login`) or an API token in `PLOY_API_TOKEN`.
+These commands work with projects that deploy from [Ploy Git](/platform/ploy-git). They need you to be logged in (`ploy auth login`) or an API token in `PLOY_API_TOKEN`.
 
 ## Choosing the project
 
@@ -16,7 +16,7 @@ Every command resolves the project in this order:
 
 1. The `--project <id>` flag
 2. The `PLOY_PROJECT_ID` environment variable
-3. The [`project`](/configuration#project) key in `ploy.yaml`
+3. The [`project`](/platform/configuration#project) key in `ploy.yaml`
 
 Run `ploy api project list` to find project IDs. Projects that deploy from GitHub are refused; push to GitHub instead.
 
@@ -80,6 +80,9 @@ ploy api repository create my-app --org org123 --default-branch main
 
 # Mint a remote URL for a repository
 ploy api repository remote-url repo123 --ttl 24h --json
+
+# Delete a repository no project uses anymore (owners and admins only)
+ploy api repository delete repo123 --org org123
 
 # Create a project with a new Ploy Git repository
 ploy api project create my-app --source ploy --org org123

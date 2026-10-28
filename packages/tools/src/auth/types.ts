@@ -1,0 +1,155 @@
+import type { AuthEmailTemplates } from "@meetploy/shared";
+
+export {
+	AUTH_EMAIL_KINDS,
+	AUTH_EMAIL_PLACEHOLDERS,
+	AUTH_EMAIL_TEMPLATE_LIMITS,
+	isAuthEmailKind,
+	type AuthEmailKind,
+	type AuthEmailTemplate,
+	type AuthEmailTemplates,
+} from "@meetploy/shared";
+
+export const AUTH_PROVIDER_IDS = ["google", "apple", "github"] as const;
+
+export type AuthProviderId = (typeof AUTH_PROVIDER_IDS)[number];
+
+export function isAuthProviderId(value: string): value is AuthProviderId {
+	return (AUTH_PROVIDER_IDS as readonly string[]).includes(value);
+}
+
+/**
+ * Minimal async SQL surface the auth engine needs. Production backs it with the
+ * project's database service, the emulator with a local SQLite file.
+ */
+export interface AuthStore {
+	query: <T>(sql: string, params?: unknown[]) => Promise<T[]>;
+	execute: (sql: string, params?: unknown[]) => Promise<void>;
+	/** Run multi-statement DDL. */
+	exec: (sql: string) => Promise<void>;
+}
+
+export interface AuthTables {
+	users: string;
+	sessions: string;
+	identities: string;
+	passkeys: string;
+	/** Single-use email link tokens and sign-in codes, stored as hashes. */
+	tokens: string;
+}
+
+export interface OAuthCredentials {
+	clientId: string;
+	/** Client secret. For Apple this is the PKCS#8 private key (.p8 contents). */
+	clientSecret: string;
+	/** Apple only: the Apple Developer team ID. */
+	teamId?: string | null;
+	/** Apple only: the key ID of the Sign in with Apple private key. */
+	keyId?: string | null;
+}
+
+export interface AuthSettings {
+	passwordEnabled: boolean;
+	passkeyEnabled: boolean;
+	/**
+	 * Sign in with a one-time link sent by email. Only available while an email
+	 * sender is configured.
+	 */
+	magicLinkEnabled: boolean;
+	/**
+	 * Sign in with a 6-digit one-time code sent by email. Only available while
+	 * an email sender is configured.
+	 */
+	emailCodeEnabled: boolean;
+	allowSignups: boolean;
+	requireName: boolean;
+	/** Session lifetime in seconds. */
+	sessionExpiry: number;
+	/**
+	 * Refuse password sign-in until the email address is verified. Only
+	 * enforced while an email sender is configured.
+	 */
+	requireEmailVerification: boolean;
+	/** Enabled social providers with their credentials. */
+	providers: Partial<Record<AuthProviderId, OAuthCredentials>>;
+	/** Per-email wording overrides. */
+	emailTemplates?: AuthEmailTemplates | null;
+}
+
+export interface AuthEmailMessage {
+	to: string;
+	subject: string;
+	html: string;
+	text: string;
+}
+
+/** Delivers auth emails (verification, password reset) for one project. */
+export interface AuthEmailSender {
+	send: (message: AuthEmailMessage) => Promise<void>;
+}
+
+export interface RateLimitResult {
+	allowed: boolean;
+	/** Seconds until the window resets. */
+	retryAfter: number;
+}
+
+export interface RateLimiter {
+	hit: (
+		key: string,
+		limit: number,
+		windowSeconds: number,
+	) => Promise<RateLimitResult>;
+}
+
+/**
+ * Everything the auth routes need to serve one request for one project.
+ */
+export interface AuthRuntime {
+	/** Namespace for rate-limit keys, e.g. the project id. */
+	scope: string;
+	store: AuthStore;
+	/** Identifies the backing database, e.g. its id, for schema bookkeeping. */
+	schemaKey?: string;
+	tables: AuthTables;
+	/** Per-project signing secret for session and flow tokens. */
+	secret: string;
+	settings: AuthSettings;
+	/** Absolute URL the auth routes are served from, e.g. https://app.com/_ploy/auth */
+	authBaseUrl: string | null;
+	/** Origin of the application pages, e.g. https://app.com */
+	appOrigin: string | null;
+	/** Whether a browser origin may start passkey or OAuth flows. */
+	isAllowedAppOrigin: (origin: string) => boolean;
+	clientIp: string | null;
+	secureCookies: boolean;
+	rateLimiter: RateLimiter;
+	/** Displayed in passkey prompts and auth emails. */
+	rpName: string;
+	/** Sends auth emails. Null or missing when email is not configured. */
+	email?: AuthEmailSender | null;
+	/** Reports a failed send; auth requests never fail because of one. */
+	onEmailError?: (error: unknown, kind: string) => void;
+	fetch?: typeof fetch;
+}
+
+export interface StoredUser {
+	id: string;
+	email: string;
+	email_verified: number;
+	password_hash: string | null;
+	created_at: string;
+	updated_at: string;
+	metadata: string | null;
+}
+
+export interface PublicUser {
+	id: string;
+	email: string;
+	emailVerified: boolean;
+	/** Whether the account has a password, so a change must confirm it. */
+	hasPassword: boolean;
+	createdAt: string;
+	updatedAt: string;
+	metadata: Record<string, unknown> | null;
+}

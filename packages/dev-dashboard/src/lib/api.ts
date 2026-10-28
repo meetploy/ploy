@@ -5,6 +5,12 @@ export interface PloyAuthConfig {
 	binding: string;
 }
 
+export interface PloyEmailConfig {
+	binding?: string;
+	from?: string;
+	allowed_from?: string[];
+}
+
 export interface PloyConfig {
 	db?: Record<string, { name: string }>;
 	queue?: Record<
@@ -19,6 +25,7 @@ export interface PloyConfig {
 	timer?: Record<string, string>;
 	sandbox?: Record<string, string>;
 	auth?: PloyAuthConfig;
+	email?: PloyEmailConfig;
 }
 
 export interface SandboxItem {
@@ -437,6 +444,43 @@ export async function updateAuthSettings(
 	return await request<AuthSettings>("/api/auth/settings", {
 		method: "PATCH",
 		body: JSON.stringify(settings),
+	});
+}
+
+// Local inbox APIs (auth and worker emails)
+export interface AuthEmailSummary {
+	id: string;
+	createdAt: string;
+	purpose: "auth" | "worker";
+	from: string | null;
+	to: string;
+	subject: string;
+}
+
+export interface AuthEmail extends AuthEmailSummary {
+	cc: string | null;
+	bcc: string | null;
+	html: string;
+	text: string;
+}
+
+export async function fetchAuthEmails(): Promise<{
+	emails: AuthEmailSummary[];
+}> {
+	return await request<{ emails: AuthEmailSummary[] }>("/api/auth/emails");
+}
+
+export async function fetchAuthEmail(
+	id: string,
+): Promise<{ email: AuthEmail }> {
+	return await request<{ email: AuthEmail }>(
+		`/api/auth/emails/${encodeURIComponent(id)}`,
+	);
+}
+
+export async function clearAuthEmails(): Promise<{ success: boolean }> {
+	return await request<{ success: boolean }>("/api/auth/emails", {
+		method: "DELETE",
 	});
 }
 

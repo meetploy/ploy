@@ -18,32 +18,25 @@ export function getProjectBuildLockKey(projectId: string): string {
 	return `deployment:project:${projectId}`;
 }
 
+/** Counts free local build slots; callers never wait for one. */
 export class Semaphore {
 	private permits: number;
-	private waiting: Array<() => void> = [];
 
 	public constructor(permits: number) {
 		this.permits = permits;
 	}
 
-	public async acquire(): Promise<void> {
-		if (this.permits > 0) {
-			this.permits--;
-			return;
+	/** Take a slot if one is free right now. */
+	public tryAcquire(): boolean {
+		if (this.permits <= 0) {
+			return false;
 		}
-
-		await new Promise<void>((resolve) => {
-			this.waiting.push(resolve);
-		});
+		this.permits--;
+		return true;
 	}
 
 	public release(): void {
-		const nextResolve = this.waiting.shift();
-		if (nextResolve) {
-			nextResolve();
-		} else {
-			this.permits++;
-		}
+		this.permits++;
 	}
 
 	public getAvailablePermits(): number {
@@ -68,12 +61,25 @@ export const runningDeployments = new Map<string, RunningDeployment>();
 
 let shutdownRequested = false;
 
+/**
+ * Why the builder is stopping: a signal (rollout, scale-down) or a crash
+ * (uncaught exception, unhandled rejection).
+ */
+export type ShutdownCause = "signal" | "crash";
+
+let shutdownCause: ShutdownCause | null = null;
+
 /** Stops new deployment jobs and flags every running one to abort. */
-export function requestShutdown(): void {
+export function requestShutdown(cause: ShutdownCause = "signal"): void {
 	shutdownRequested = true;
+	shutdownCause ??= cause;
 	for (const deployment of runningDeployments.values()) {
 		deployment.shutdownRequested = true;
 	}
+}
+
+export function getShutdownCause(): ShutdownCause | null {
+	return shutdownCause;
 }
 
 export function isShutdownRequested(): boolean {

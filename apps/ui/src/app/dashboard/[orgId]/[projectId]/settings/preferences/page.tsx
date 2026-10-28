@@ -13,6 +13,7 @@ import {
 import { DeleteProjectSettingsRsc } from "./_components/archive-project-rsc";
 import { BaseDirectorySettingsRsc } from "./_components/base-directory-settings-rsc";
 import { BuildCommandSettingsRsc } from "./_components/build-command-settings-rsc";
+import { DeployRulesSettingsRsc } from "./_components/deploy-rules-settings-rsc";
 import { DeploymentUrlSettingsRsc } from "./_components/deployment-url-settings-rsc";
 import { MoveProjectSettingsRsc } from "./_components/move-project-rsc";
 import { ProjectKindSettingsRsc } from "./_components/project-kind-settings-rsc";
@@ -86,6 +87,20 @@ export default async function PreferencesPage({
 							<CardContent>
 								<Suspense fallback={<div>Loading...</div>}>
 									<BuildCommandSettingsRsc projectId={projectId} />
+								</Suspense>
+							</CardContent>
+						</Card>
+
+						<Card>
+							<CardHeader>
+								<CardTitle>Deploy Rules</CardTitle>
+								<CardDescription>
+									Skip deployments for specific branches or commit messages
+								</CardDescription>
+							</CardHeader>
+							<CardContent>
+								<Suspense fallback={<div>Loading...</div>}>
+									<DeployRulesSettingsRsc projectId={projectId} />
 								</Suspense>
 							</CardContent>
 						</Card>

@@ -1,0 +1,59 @@
+import type { RateLimiter } from "./types.js";
+
+export interface RateLimitRule {
+	limit: number;
+	windowSeconds: number;
+}
+
+/**
+ * Default limits, applied to every project. Credential endpoints follow the
+ * common 30 requests / 5 minutes / IP baseline; per-account sign-in attempts
+ * are capped separately so a distributed attack on one account is slowed down
+ * too.
+ */
+export const AUTH_RATE_LIMITS = {
+	/**
+	 * Sign-up, password sign-in and change, passkey verification, sign-in link
+	 * use, OAuth callbacks.
+	 */
+	credentialPerIp: { limit: 30, windowSeconds: 5 * 60 },
+	/** OAuth starts and passkey option requests. */
+	challengePerIp: { limit: 60, windowSeconds: 5 * 60 },
+	/** Password sign-in attempts against one email address. */
+	signinPerEmail: { limit: 10, windowSeconds: 15 * 60 },
+	/** Session reads and sign-outs. */
+	sessionPerIp: { limit: 600, windowSeconds: 60 },
+	/** Verification, password reset and sign-in link emails requested from one IP. */
+	emailPerIp: { limit: 10, windowSeconds: 60 * 60 },
+	/** Verification, password reset and sign-in link emails sent to one address. */
+	emailPerAddress: { limit: 3, windowSeconds: 60 * 60 },
+} satisfies Record<string, RateLimitRule>;
+
+export type AuthRateLimitName = keyof typeof AUTH_RATE_LIMITS;
+
+/** Fixed-window, in-process limiter for local development and tests. */
+export function createMemoryRateLimiter(): RateLimiter {
+	const windows = new Map<string, { count: number; resetAt: number }>();
+	return {
+		hit(key, limit, windowSeconds) {
+			const now = Date.now();
+			let entry = windows.get(key);
+			if (!entry || entry.resetAt <= now) {
+				entry = { count: 0, resetAt: now + windowSeconds * 1000 };
+				windows.set(key, entry);
+			}
+			entry.count += 1;
+			if (windows.size > 10_000) {
+				for (const [k, v] of windows) {
+					if (v.resetAt <= now) {
+						windows.delete(k);
+					}
+				}
+			}
+			return Promise.resolve({
+				allowed: entry.count <= limit,
+				retryAfter: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)),
+			});
+		},
+	};
+}

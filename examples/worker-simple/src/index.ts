@@ -1,5 +1,7 @@
 import { id } from "@steebchen/id";
 
+import { handleErrorRoute } from "./errors.js";
+
 export default {
 	async fetch(request, _env, ctx) {
 		const url = new URL(request.url);
@@ -14,6 +16,25 @@ export default {
 						? null
 						: await request.text(),
 			});
+		}
+
+		if (url.pathname.startsWith("/errors/")) {
+			const errorResponse = handleErrorRoute(url.pathname, ctx);
+			if (errorResponse) {
+				return await errorResponse;
+			}
+		}
+
+		if (url.pathname === "/burn-cpu") {
+			// Bounded busy work that outlasts any sub-second CPU limit. Date.now()
+			// does not advance inside synchronous code, so count iterations instead.
+			let state = 0x9e3779b9;
+			for (let i = 0; i < 400_000_000; i++) {
+				state ^= state << 13;
+				state ^= state >>> 17;
+				state ^= state << 5;
+			}
+			return Response.json({ state, burned: true });
 		}
 
 		if (url.pathname === "/wait-until") {

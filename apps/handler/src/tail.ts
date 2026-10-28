@@ -7,9 +7,29 @@ import {
 	extractTraceId,
 	shouldLogRequest,
 	isRequestId,
+	MAX_LOG_FIELD_CHARS,
+	REQUEST_ID_HEADER,
+	truncateLogString,
+	workerInvocationKind,
 } from "@meetploy/shared";
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
+import {
+	SERVICE_CALL_MARKER,
+	SERVICE_ENTRYPOINT,
+	type ServiceCallMarker,
+} from "./scoped-service.js";
+import {
+	invocationTenant,
+	parseTenantCpuShareLimit,
+	TenantCpuTracker,
+	THROTTLED_TENANTS_PATH,
+} from "./tenant-cpu.js";
+import {
+	USER_WORKER_ATTEMPT_MARKER,
+	USER_WORKER_USAGE_WAIT_MS,
+	WorkerUsageCorrelator,
+} from "./worker-usage.js";
 
 import type { TraceEvent } from "@meetploy/shared";
 
@@ -17,6 +37,11 @@ interface Env extends DiagnosticEnv {
 	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
+	// Name of the handler pod (its HOSTNAME), recorded on each request log.
+	HANDLER_POD?: string | null;
+	// Share of the thread one project may use while it is busy; unset turns
+	// throttling off.
+	TENANT_CPU_SHARE_LIMIT?: string;
 }
 
 interface WorkflowLogContext {
@@ -39,7 +64,52 @@ interface InternalLogMetadataMarker {
 	};
 }
 
+interface TailLog {
+	level: string;
+	message: unknown[];
+	timestamp: number;
+	/** Set on the log of an uncaught exception. */
+	exception?: { name: string; message: string; hasStack: boolean };
+	/** Set on a log Ploy writes about the request, not one the app wrote. */
+	platform?: "cpuLimit";
+}
+
+/** An exception's name is a class name; anything longer is not useful. */
+const MAX_EXCEPTION_NAME_CHARS = 200;
+/** The metadata copy identifies the error; the log message has the full text. */
+const MAX_EXCEPTION_METADATA_CHARS = 1024;
+
+/**
+ * An uncaught exception as an error-level log with its stack, marked so error
+ * issues can tell it from a console.error call. A thrown value that is not an
+ * Error has no stack.
+ */
+export function exceptionLog(
+	exception: NonNullable<TraceEvent["exceptions"]>[number],
+): TailLog {
+	const name = truncateLogString(exception.name, MAX_EXCEPTION_NAME_CHARS);
+	const message = truncateLogString(exception.message, MAX_LOG_FIELD_CHARS);
+	return {
+		level: "error",
+		message: exception.stack
+			? [name, message, truncateLogString(exception.stack, MAX_LOG_FIELD_CHARS)]
+			: [name, message],
+		timestamp: exception.timestamp,
+		exception: {
+			name,
+			message: truncateLogString(
+				exception.message,
+				MAX_EXCEPTION_METADATA_CHARS,
+			),
+			hasStack: Boolean(exception.stack),
+		},
+	};
+}
+
 const WORKER_LOG_TAG = "[__worker__]";
+
+const workerUsage = new WorkerUsageCorrelator();
+const tenantCpu = new TenantCpuTracker();
 
 // Timeout for internal log and request ingestion calls (ms)
 const INTERNAL_INGEST_TIMEOUT_MS = 5_000;
@@ -85,6 +155,100 @@ function resolveLogRequestUrl(
 	return null;
 }
 
+function findLogMarker(
+	event: TraceEvent,
+	key: string,
+): Record<string, unknown> | undefined {
+	return event.logs
+		?.flatMap((log) => log.message)
+		.find(
+			(value): value is Record<string, unknown> =>
+				typeof value === "object" && value !== null && key in value,
+		);
+}
+
+interface ServiceCall {
+	marker: Record<string, unknown>;
+	call: ServiceCallMarker;
+}
+
+/**
+ * The attribution the handler pinned for a service-binding call, or null when
+ * the event carries no well-formed marker.
+ */
+function findServiceCall(event: TraceEvent): ServiceCall | null {
+	const marker = findLogMarker(event, SERVICE_CALL_MARKER);
+	const call = marker?.[SERVICE_CALL_MARKER];
+	if (!marker || typeof call !== "object" || call === null) {
+		return null;
+	}
+	const { requestId, deploymentId, host, callerDeploymentId } = call as Record<
+		string,
+		unknown
+	>;
+	if (
+		typeof requestId !== "string" ||
+		typeof deploymentId !== "string" ||
+		typeof host !== "string" ||
+		typeof callerDeploymentId !== "string"
+	) {
+		return null;
+	}
+	return {
+		marker,
+		call: { requestId, deploymentId, host, callerDeploymentId },
+	};
+}
+
+/**
+ * Headers of a service-binding call as the handler served it. The calling
+ * worker wrote the originals, so every platform header it set is dropped and
+ * the request ID and host the handler pinned take their place.
+ */
+export function serviceCallHeaders(
+	headers: Record<string, string>,
+	call: ServiceCallMarker,
+): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const [name, value] of Object.entries(headers)) {
+		const lower = name.toLowerCase();
+		if (
+			lower.startsWith("x-ploy-") ||
+			lower === REQUEST_ID_HEADER.toLowerCase()
+		) {
+			continue;
+		}
+		result[name] = value;
+	}
+	result[REQUEST_ID_HEADER] = call.requestId;
+	result["X-Ploy-Host"] = call.host;
+	return result;
+}
+
+function recordUserWorkerUsage(event: TraceEvent): void {
+	// A service-binding call carries whatever headers the calling worker set,
+	// including its own attempt ID, so it must not report usage for it.
+	if (event.entrypoint === SERVICE_ENTRYPOINT) {
+		return;
+	}
+	const attemptId = getHeader(
+		event.event?.request?.headers ?? {},
+		"X-Ploy-Attempt-Id",
+	);
+	if (!attemptId) {
+		return;
+	}
+	const tenant = invocationTenant(event);
+	if (tenant) {
+		tenantCpu.record(tenant, event.cpuTime ?? 0);
+	}
+	workerUsage.record(attemptId, {
+		cpuTime: event.cpuTime ?? 0,
+		wallTime: event.wallTime ?? 0,
+		outcome: event.outcome,
+	});
+}
+
 function extractInternalLogMetadata(message: unknown[]): {
 	message: unknown[];
 	workflowStep: WorkflowStepLogContext | null;
@@ -116,8 +280,44 @@ function extractInternalLogMetadata(message: unknown[]): {
 	};
 }
 
+/**
+ * The runtime stops a deployment that spends its CPU limit without logging
+ * anything, so the deployment's logs say why its request failed.
+ */
+export function cpuLimitExceededLog(event: TraceEvent): TailLog {
+	const used =
+		typeof event.cpuTime === "number" && event.cpuTime > 0
+			? ` after ${Math.round(event.cpuTime)} ms of CPU time`
+			: "";
+	return {
+		level: "error",
+		message: [
+			`Worker exceeded its CPU time limit and was stopped${used}. Move heavy work out of the request, or split it into smaller pieces.`,
+		],
+		timestamp: event.eventTimestamp ?? Date.now(),
+		platform: "cpuLimit",
+	};
+}
+
 export default {
+	// The dispatcher polls the projects refused for using more than their
+	// share of the thread.
+	fetch(request: Request, env: Env): Response {
+		if (new URL(request.url).pathname !== THROTTLED_TENANTS_PATH) {
+			return new Response("Not found", { status: 404 });
+		}
+		const limit = parseTenantCpuShareLimit(env.TENANT_CPU_SHARE_LIMIT);
+		return Response.json({
+			tenants: limit === undefined ? [] : tenantCpu.throttled(limit),
+		});
+	},
+
 	async tail(events: TraceEvent[], env: Env) {
+		// Record user worker usage first, so a dispatcher event never waits on a
+		// user worker event that is queued behind it in the same batch.
+		for (const event of events) {
+			recordUserWorkerUsage(event);
+		}
 		for (const event of events) {
 			// Extract request URL if available
 			const rawRequestUrl = event.event?.request?.url;
@@ -125,19 +325,68 @@ export default {
 				continue;
 			}
 
+			const isDispatcherCandidate =
+				event.scriptName === "main" ||
+				event.scriptName === null ||
+				event.scriptName === undefined;
+			// A service-binding call is served by the dispatcher, but the request it
+			// reports is the one the calling worker built.
+			const serviceCall =
+				isDispatcherCandidate && event.entrypoint === SERVICE_ENTRYPOINT
+					? findServiceCall(event)
+					: undefined;
+			// Only the service entrypoint logs this marker. Anywhere else it was
+			// forged, or the runtime stopped reporting the entrypoint; either way
+			// the event's headers cannot be trusted to attribute it.
+			if (
+				serviceCall === null ||
+				(serviceCall === undefined &&
+					isDispatcherCandidate &&
+					findLogMarker(event, SERVICE_CALL_MARKER) !== undefined)
+			) {
+				continue;
+			}
+
 			// Extract trace ID from request headers or generate a new one
 			// This allows request correlation across logs and request entries
-			const requestHeaders = event.event?.request?.headers ?? {};
+			const rawRequestHeaders = event.event?.request?.headers ?? {};
+			const requestHeaders = serviceCall
+				? serviceCallHeaders(rawRequestHeaders, serviceCall.call)
+				: rawRequestHeaders;
 			const workflowExecutionId = getHeader(
 				requestHeaders,
 				"X-Ploy-Workflow-Execute",
 			);
+			const scopeMarker = isDispatcherCandidate
+				? findLogMarker(event, "__ployRequestScope")
+				: undefined;
+			const attemptMarker = isDispatcherCandidate
+				? findLogMarker(event, USER_WORKER_ATTEMPT_MARKER)
+				: undefined;
+			const attemptHeader = getHeader(requestHeaders, "X-Ploy-Attempt-Id");
+			const announcedAttemptId = attemptMarker?.[USER_WORKER_ATTEMPT_MARKER];
+			// The dispatcher's attempt ID is generated per request, so it never
+			// equals an X-Ploy-Attempt-Id the client sent. A user worker's request
+			// carries the header, and only a user worker can log a marker that
+			// matches its own header.
+			const invokedAttemptId =
+				typeof announcedAttemptId === "string" &&
+				announcedAttemptId !== attemptHeader
+					? announcedAttemptId
+					: undefined;
 			// Both the main dispatcher worker and dynamically loaded user workers
 			// are tailed, so a request served by a user worker produces two trace
 			// events. Only the dispatcher event ingests the request log — it exists
 			// for every request, including static projects that never reach a user
-			// worker — while user-worker events still contribute their console logs.
-			const isUserWorkerEvent = isUserWorkerScriptName(event.scriptName);
+			// worker — and takes the user worker's CPU time from its event. User
+			// worker events still contribute their console logs. workerd reports
+			// no script name for either, so a user worker event is recognized by
+			// the attempt ID the dispatcher passes to it.
+			const isUserWorkerEvent =
+				isUserWorkerScriptName(event.scriptName) ||
+				(attemptHeader !== undefined &&
+					scopeMarker === undefined &&
+					invokedAttemptId === undefined);
 			if (isUserWorkerEvent && event.exceptions?.length) {
 				await sendDiagnostic(env, {
 					version: 1,
@@ -153,15 +402,18 @@ export default {
 					timestamp: new Date(event.eventTimestamp ?? Date.now()).toISOString(),
 				});
 			}
-			const shouldIngestRequestLog =
-				!workflowExecutionId &&
-				!isUserWorkerEvent &&
-				shouldLogRequest(rawRequestUrl);
 			const requestUrl = resolveLogRequestUrl(rawRequestUrl, requestHeaders);
 			if (!requestUrl) {
 				// Skip internal requests unless they are workflow execution requests
 				continue;
 			}
+			// Judge the resolved URL, not the raw one: cron, queue, timer and
+			// workflow invocations are dialed on the handler pod's IP, so their raw
+			// URL looks internal while X-Ploy-Host names the deployment they ran
+			// for. Each workflow invocation runs one step and is logged like any
+			// other job, so its CPU time is metered.
+			const shouldIngestRequestLog =
+				!isUserWorkerEvent && shouldLogRequest(requestUrl);
 			const traceId = extractTraceId(requestHeaders) ?? id();
 			const workflow: WorkflowLogContext | null = workflowExecutionId
 				? {
@@ -171,21 +423,8 @@ export default {
 					}
 				: null;
 
-			const scopeMarker =
-				event.scriptName === "main" ||
-				event.scriptName === null ||
-				event.scriptName === undefined
-					? event.logs
-							?.flatMap((log) => log.message)
-							.find(
-								(value) =>
-									typeof value === "object" &&
-									value !== null &&
-									"__ployRequestScope" in value,
-							)
-					: undefined;
 			const scope =
-				scopeMarker && typeof scopeMarker === "object"
+				scopeMarker !== undefined
 					? (
 							scopeMarker as {
 								__ployRequestScope: {
@@ -196,18 +435,19 @@ export default {
 						).__ployRequestScope
 					: undefined;
 			// Add exceptions as error-level logs with full stack traces
-			const logs = [
+			const logs: TailLog[] = [
 				...(event.logs ?? []).filter(
 					(log) =>
-						scopeMarker === undefined || !log.message.includes(scopeMarker),
+						(scopeMarker === undefined || !log.message.includes(scopeMarker)) &&
+						(attemptMarker === undefined ||
+							!log.message.includes(attemptMarker)) &&
+						(serviceCall === undefined ||
+							!log.message.includes(serviceCall.marker)),
 				),
-				...(event.exceptions?.map((exception) => ({
-					level: "error",
-					message: exception.stack
-						? [exception.name, exception.message, exception.stack]
-						: [exception.name, exception.message],
-					timestamp: exception.timestamp,
-				})) ?? []),
+				...(event.exceptions?.map(exceptionLog) ?? []),
+				...(isUserWorkerEvent && event.outcome === "exceededCpu"
+					? [cpuLimitExceededLog(event)]
+					: []),
 			];
 
 			// Most requests log nothing, and the ingest would only resolve the host
@@ -217,13 +457,19 @@ export default {
 					// Generate IDs and timestamps at the source (before HTTP latency)
 					// to ensure accurate timing regardless of network delays
 					const now = new Date().toISOString();
-					const logsWithIds = logs.map((log) => {
+					const logsWithIds = logs.map(({ exception, platform, ...log }) => {
 						const extractedMetadata = extractInternalLogMetadata(log.message);
 						const metadata: Record<string, unknown> = {
 							source: isUserWorkerEvent ? "worker" : "dispatcher",
 						};
 						if (extractedMetadata.workflowStep) {
 							metadata.workflowStep = extractedMetadata.workflowStep;
+						}
+						if (exception) {
+							metadata.exception = exception;
+						}
+						if (platform) {
+							metadata.platform = platform;
 						}
 						return {
 							...log,
@@ -259,6 +505,7 @@ export default {
 								url: requestUrl,
 								deploymentId:
 									userWorkerDeploymentId(event.scriptName) ??
+									serviceCall?.call.deploymentId ??
 									(scope?.requestId ===
 									getHeader(requestHeaders, "X-Request-Id")
 										? scope?.deploymentId
@@ -295,6 +542,25 @@ export default {
 					const userAgent =
 						requestHeaders["user-agent"] || requestHeaders["User-Agent"];
 
+					const userWorkerUsage = invokedAttemptId
+						? await workerUsage.take(
+								invokedAttemptId,
+								USER_WORKER_USAGE_WAIT_MS,
+							)
+						: undefined;
+					if (invokedAttemptId && !userWorkerUsage) {
+						// eslint-disable-next-line no-console
+						console.warn("[tail] User worker usage missing", {
+							request_id: getHeader(requestHeaders, "X-Request-Id"),
+						});
+					}
+
+					// A service call's platform headers were dropped above, so only
+					// the platform's job dispatchers can mark a request as a job.
+					const invocation = workerInvocationKind((name) =>
+						getHeader(requestHeaders, name),
+					);
+
 					// Generate ID and timestamp at the source (before HTTP latency)
 					const requestLogId = id();
 					const requestLogCreatedAt = new Date().toISOString();
@@ -319,20 +585,32 @@ export default {
 									? getHeader(requestHeaders, "X-Request-Id")
 									: undefined,
 								deploymentId:
-									scope?.requestId ===
+									serviceCall?.call.deploymentId ??
+									(scope?.requestId ===
 									(getHeader(requestHeaders, "X-Request-Id") ?? "")
 										? scope?.deploymentId
-										: undefined,
+										: undefined),
+								callerDeploymentId: serviceCall?.call.callerDeploymentId,
+								trigger: invocation === "request" ? undefined : invocation,
 								method: event.event.request.method,
-								headers: event.event.request.headers,
+								headers: serviceCall
+									? requestHeaders
+									: event.event.request.headers,
 								statusCode: event.event.response?.status,
 								clientIp: event.event.request.cf?.clientIp,
 								wallTime: event.wallTime,
-								cpuTime: event.cpuTime,
-								outcome: event.outcome,
+								cpuTime: userWorkerUsage?.cpuTime ?? event.cpuTime,
+								requestSize: event.event.request.bodySize,
+								responseSize: event.event.response?.bodySize,
+								responseContentType: event.event.response?.contentType,
+								outcome:
+									userWorkerUsage?.outcome && userWorkerUsage.outcome !== "ok"
+										? userWorkerUsage.outcome
+										: event.outcome,
 								eventTimestamp: event.eventTimestamp,
 								origin,
 								userAgent,
+								handlerPod: env.HANDLER_POD || undefined,
 							}),
 						},
 					);

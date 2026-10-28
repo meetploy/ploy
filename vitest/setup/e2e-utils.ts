@@ -7,17 +7,18 @@ import { promisify } from "util";
 import { expect } from "vitest";
 
 import {
-	loadDotEnvSync,
-	readAndValidatePloyConfig,
-	resolveAgentSDKBindings,
-} from "../../packages/tools/src/ploy-config.js";
-import {
 	db,
 	EnvironmentVariableKind,
 	eq,
 	OrganizationPlan,
 	tables,
 } from "../../packages/db/src/index.js";
+import { authSchemaSql } from "../../packages/tools/src/auth/schema.js";
+import {
+	loadDotEnvSync,
+	readAndValidatePloyConfig,
+	resolveAgentSDKBindings,
+} from "../../packages/tools/src/ploy-config.js";
 
 const execAsync = promisify(exec);
 
@@ -74,34 +75,7 @@ export interface AuthBinding {
 	databaseId?: string;
 }
 
-/**
- * SQL schema for Ploy Auth tables in DB database.
- */
-const AUTH_SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS ploy_users (
-  id TEXT PRIMARY KEY,
-  email TEXT UNIQUE NOT NULL,
-  email_verified INTEGER NOT NULL DEFAULT 0,
-  password_hash TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  metadata TEXT
-);
-
-CREATE TABLE IF NOT EXISTS ploy_sessions (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES ploy_users(id) ON DELETE CASCADE,
-  token_hash TEXT UNIQUE NOT NULL,
-  expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  revoked INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE INDEX IF NOT EXISTS idx_ploy_users_email ON ploy_users(email);
-CREATE INDEX IF NOT EXISTS idx_ploy_sessions_user_id ON ploy_sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_ploy_sessions_hash ON ploy_sessions(token_hash);
-CREATE INDEX IF NOT EXISTS idx_ploy_sessions_expires ON ploy_sessions(expires_at);
-`;
+const AUTH_SCHEMA_SQL = authSchemaSql();
 
 /**
  * Initializes the auth schema in a DB database via the DB service.
@@ -154,6 +128,9 @@ export interface TestDatabaseConfig {
 	fileStorageBindings?: FileStorageBinding[];
 	timerBindings?: TimerBinding[];
 	sandboxBindings?: { bindingName: string }[];
+	// Service bindings always target the single project the harness seeds, so an
+	// example's `service` entries resolve to itself.
+	serviceBindings?: { bindingName: string }[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 	environmentVariables?: EnvironmentVariable[];
@@ -171,6 +148,8 @@ export interface E2ETestContext {
 	testConfig: TestDatabaseConfig;
 	/** Extra environment for the handler process (e.g. PUBLIC_PROTOCOL=https). */
 	handlerEnv?: Record<string, string>;
+	/** Extra environment for the internal process (e.g. WORKER_CPU_LIMIT_MS_PRO). */
+	internalEnv?: Record<string, string>;
 }
 
 export function waitForService(url: string, timeout = 30000): Promise<boolean> {
@@ -551,6 +530,20 @@ export async function setupTestDatabase(
 		}
 	}
 
+	if (config.serviceBindings && config.serviceBindings.length > 0) {
+		for (const binding of config.serviceBindings) {
+			await db
+				.insert(tables.projectServiceBinding)
+				.values({
+					id: `${config.projectId}-${binding.bindingName}`,
+					projectId: config.projectId,
+					targetProjectId: config.projectId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
 	// Set up environment variables if configured
 	if (config.environmentVariables && config.environmentVariables.length > 0) {
 		for (const envVar of config.environmentVariables) {
@@ -866,6 +859,7 @@ export function createE2EContext(options: {
 	testSuiteName: string;
 	projectDirname: string;
 	handlerEnv?: Record<string, string>;
+	internalEnv?: Record<string, string>;
 }): E2ETestContext {
 	const projectDir = options.projectDirname;
 	const distDir = join(projectDir, "dist");
@@ -898,6 +892,7 @@ export function createE2EContext(options: {
 		queueProcess: null,
 		testConfig,
 		handlerEnv: options.handlerEnv,
+		internalEnv: options.internalEnv,
 	};
 }
 
@@ -993,7 +988,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 
 	if (ployConfig?.fs) {
 		ctx.testConfig.fileStorageBindings = Object.entries(ployConfig.fs).map(
-			([bindingName, fsName]) => ({ bindingName, fsName: fsName as string }),
+			([bindingName, fsName]) => ({ bindingName, fsName: fsName }),
 		);
 		console.log(
 			`Found file storage bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.fileStorageBindings)}`,
@@ -1004,7 +999,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		ctx.testConfig.timerBindings = Object.entries(ployConfig.timer).map(
 			([bindingName, timerName]) => ({
 				bindingName,
-				timerName: timerName as string,
+				timerName: timerName,
 			}),
 		);
 		console.log(
@@ -1018,6 +1013,15 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 		console.log(
 			`Found sandbox bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.sandboxBindings)}`,
+		);
+	}
+
+	if (ployConfig?.service) {
+		ctx.testConfig.serviceBindings = Object.keys(ployConfig.service).map(
+			(bindingName) => ({ bindingName }),
+		);
+		console.log(
+			`Found service bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.serviceBindings)}`,
 		);
 	}
 
@@ -1052,7 +1056,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	ctx.internalProcess = startService({
 		filter: "internal",
 		cwd: ctx.repoRoot,
-		env: { NODE_ENV: "test" },
+		env: { NODE_ENV: "test", ...ctx.internalEnv },
 		logPrefix: "[internal]",
 	});
 

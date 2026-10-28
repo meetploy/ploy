@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { isLazyMount, waitForHydration } from "./hydration.js";
+import { isLazyMount, isSwapRace, waitForHydration } from "./hydration.js";
 
 const LAZY = "ascii-lazyfs /home/user fuse.ascii-lazyfs rw,nosuid 0 0";
 const REAL = "/dev/vdb /home/user ext4 rw,relatime 0 0";
@@ -82,5 +82,26 @@ describe("waitForHydration", () => {
 		expect(sandbox.messages.at(-1)).toBe(
 			"warning: Build environment files are still loading after 90s; continuing, the build may be slower",
 		);
+	});
+});
+
+describe("isSwapRace", () => {
+	test("matches file errors from Boat's disk swap", () => {
+		expect(
+			isSwapRace(
+				"Failed to install dependencies: ERR_PNPM_EIO  EIO: i/o error, rename '/home/user/project/node_modules/.pnpm/a' -> 'b'",
+			),
+		).toBe(true);
+		expect(
+			isSwapRace(
+				"EXDEV: cross-device link not permitted, rename '/home/user/x.moved' -> '/home/user/x'",
+			),
+		).toBe(true);
+	});
+
+	test("ignores ordinary build failures", () => {
+		expect(isSwapRace("Build failed: Type error in src/index.ts")).toBe(false);
+		expect(isSwapRace("ETXTBSY")).toBe(false);
+		expect(isSwapRace("Cannot find module 'EIOS'")).toBe(false);
 	});
 });

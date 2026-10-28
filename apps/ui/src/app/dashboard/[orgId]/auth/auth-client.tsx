@@ -1,11 +1,25 @@
 "use client";
 
-import { KeyRound, Settings, Users } from "lucide-react";
+import {
+	Copy,
+	Fingerprint,
+	Hash,
+	KeyRound,
+	Link2,
+	Mail,
+	MailCheck,
+	Settings,
+	Users,
+} from "lucide-react";
+import Link from "next/link";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useMemo, useCallback, useState } from "react";
+import { toast } from "sonner";
 
+import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Card,
 	CardContent,
@@ -25,29 +39,43 @@ import {
 	Input,
 	Switch,
 	Button,
+	Textarea,
 } from "@meetploy/storybook";
 
+import {
+	EmailTemplatesSettings,
+	serializeTemplates,
+	templateDrafts,
+} from "./email-templates";
+
 import type { paths } from "@/lib/api/v1";
+import type { ReactNode } from "react";
 
 export type ProjectsResponse =
 	paths["/orgs/{id}/projects"]["get"]["responses"][200]["content"]["application/json"];
 export type AuthBindingsResponse =
 	paths["/orgs/{id}/auth-bindings"]["get"]["responses"][200]["content"]["application/json"];
 
-interface AuthBinding {
-	id: string;
-	projectId: string;
-	projectName: string;
-	databaseId: string;
-	databaseName: string;
-	bindingName: string;
-	accessTokenExpiry: number;
-	refreshTokenExpiry: number;
-	allowSignups: boolean;
-	requireEmailVerification: boolean;
-	requireName: boolean;
-	createdAt: string;
-	updatedAt: string;
+type AuthBinding = AuthBindingsResponse["authBindings"][number];
+type AuthProviderSettings = AuthBinding["providers"][number];
+type AuthProviderId = AuthProviderSettings["provider"];
+type AuthBindingUpdate = NonNullable<
+	paths["/orgs/{id}/auth-bindings/{authBindingId}"]["patch"]["requestBody"]
+>["content"]["application/json"];
+type OrganizationEmail =
+	paths["/orgs/{orgId}/email"]["get"]["responses"][200]["content"]["application/json"];
+
+const PLATFORM_DOMAIN = "platform";
+const LOCAL_PART_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]*[A-Za-z0-9])?$/;
+
+function localPartError(value: string): string | null {
+	if (value.length === 0 || value.length > 64) {
+		return "Use 1 to 64 characters.";
+	}
+	if (!LOCAL_PART_PATTERN.test(value) || value.includes("..")) {
+		return "Use letters, digits, dots, hyphens, underscores or plus signs.";
+	}
+	return null;
 }
 
 interface Project {
@@ -61,141 +89,712 @@ interface Props {
 	initialAuthBindingsData: AuthBindingsResponse | null;
 }
 
-function formatDuration(seconds: number): string {
-	if (seconds < 60) {
-		return `${seconds} seconds`;
-	}
-	if (seconds < 3600) {
-		return `${Math.floor(seconds / 60)} minutes`;
-	}
-	if (seconds < 86400) {
-		const hours = Math.floor(seconds / 3600);
-		return `${hours} hour${hours > 1 ? "s" : ""}`;
-	}
-	const days = Math.floor(seconds / 86400);
-	return `${days} day${days > 1 ? "s" : ""}`;
+const PROVIDER_LABELS: Record<
+	AuthProviderId,
+	{ name: string; clientId: string; clientSecret: string; docs: string }
+> = {
+	google: {
+		name: "Google",
+		clientId: "Client ID",
+		clientSecret: "Client secret",
+		docs: "Create an OAuth client (Web application) in Google Cloud Console.",
+	},
+	apple: {
+		name: "Apple",
+		clientId: "Services ID",
+		clientSecret: "Private key (.p8)",
+		docs: "Create a Services ID and a Sign in with Apple key in Apple Developer.",
+	},
+	github: {
+		name: "GitHub",
+		clientId: "Client ID",
+		clientSecret: "Client secret",
+		docs: "Create an OAuth App in your GitHub developer settings.",
+	},
+};
+
+const SECONDS_PER_DAY = 86400;
+
+interface ProviderDraft {
+	enabled: boolean;
+	clientId: string;
+	clientSecret: string;
+	teamId: string;
+	keyId: string;
+}
+
+function providerDraft(provider: AuthProviderSettings): ProviderDraft {
+	return {
+		enabled: provider.enabled,
+		clientId: provider.clientId,
+		clientSecret: "",
+		teamId: provider.teamId ?? "",
+		keyId: provider.keyId ?? "",
+	};
+}
+
+function providerChanged(
+	draft: ProviderDraft,
+	provider: AuthProviderSettings,
+): boolean {
+	return (
+		draft.enabled !== provider.enabled ||
+		draft.clientId !== provider.clientId ||
+		draft.clientSecret !== "" ||
+		draft.teamId !== (provider.teamId ?? "") ||
+		draft.keyId !== (provider.keyId ?? "")
+	);
+}
+
+function SettingRow({
+	title,
+	description,
+	checked,
+	onCheckedChange,
+	disabled,
+	icon,
+}: {
+	title: string;
+	description: string;
+	checked: boolean;
+	onCheckedChange: (checked: boolean) => void;
+	disabled: boolean;
+	icon?: ReactNode;
+}) {
+	return (
+		<div className="flex items-center justify-between gap-4">
+			<div className="flex items-start gap-3">
+				{icon}
+				<div className="space-y-0.5">
+					<Label>{title}</Label>
+					<p className="text-sm text-muted-foreground">{description}</p>
+				</div>
+			</div>
+			<Switch
+				aria-label={title}
+				checked={checked}
+				onCheckedChange={onCheckedChange}
+				disabled={disabled}
+			/>
+		</div>
+	);
+}
+
+function EmailSenderHint({ orgId, method }: { orgId: string; method: string }) {
+	return (
+		<p className="ml-7 text-xs text-muted-foreground">
+			{method} are not offered until email is enabled for this organization.{" "}
+			<Link
+				href={`/dashboard/${orgId}/email`}
+				className="text-primary hover:underline"
+			>
+				Set up email
+			</Link>
+		</p>
+	);
+}
+
+function ProviderSettings({
+	provider,
+	draft,
+	onChange,
+	projectUrl,
+	disabled,
+}: {
+	provider: AuthProviderSettings;
+	draft: ProviderDraft;
+	onChange: (draft: ProviderDraft) => void;
+	projectUrl: string;
+	disabled: boolean;
+}) {
+	const labels = PROVIDER_LABELS[provider.provider];
+	const isApple = provider.provider === "apple";
+	const callbackUrl = `${projectUrl}/_ploy/auth/callback/${provider.provider}`;
+	const fieldId = (name: string) => `auth-${provider.provider}-${name}`;
+	const hasCredentials =
+		Boolean(draft.clientId) &&
+		(provider.hasClientSecret || Boolean(draft.clientSecret)) &&
+		(!isApple || (Boolean(draft.teamId) && Boolean(draft.keyId)));
+
+	return (
+		<div className="space-y-4 rounded-md border p-4">
+			<SettingRow
+				title={labels.name}
+				description={
+					hasCredentials
+						? `Let users sign in with ${labels.name}.`
+						: `Add your ${labels.name} credentials below to enable it.`
+				}
+				checked={draft.enabled}
+				onCheckedChange={(enabled) => {
+					onChange({ ...draft, enabled });
+				}}
+				disabled={disabled || (!draft.enabled && !hasCredentials)}
+			/>
+			<p className="text-xs text-muted-foreground">{labels.docs}</p>
+			<div className="grid gap-4 md:grid-cols-2">
+				<div className="space-y-2">
+					<Label htmlFor={fieldId("client-id")}>{labels.clientId}</Label>
+					<Input
+						id={fieldId("client-id")}
+						value={draft.clientId}
+						autoComplete="off"
+						disabled={disabled}
+						onChange={(e) => {
+							onChange({ ...draft, clientId: e.target.value });
+						}}
+					/>
+				</div>
+				{!isApple && (
+					<div className="space-y-2">
+						<Label htmlFor={fieldId("client-secret")}>
+							{labels.clientSecret}
+						</Label>
+						<Input
+							id={fieldId("client-secret")}
+							type="password"
+							value={draft.clientSecret}
+							autoComplete="new-password"
+							placeholder={
+								provider.hasClientSecret
+									? "Saved, leave blank to keep"
+									: undefined
+							}
+							disabled={disabled}
+							onChange={(e) => {
+								onChange({ ...draft, clientSecret: e.target.value });
+							}}
+						/>
+					</div>
+				)}
+				{isApple && (
+					<>
+						<div className="space-y-2">
+							<Label htmlFor={fieldId("team-id")}>Team ID</Label>
+							<Input
+								id={fieldId("team-id")}
+								value={draft.teamId}
+								autoComplete="off"
+								disabled={disabled}
+								onChange={(e) => {
+									onChange({ ...draft, teamId: e.target.value });
+								}}
+							/>
+						</div>
+						<div className="space-y-2">
+							<Label htmlFor={fieldId("key-id")}>Key ID</Label>
+							<Input
+								id={fieldId("key-id")}
+								value={draft.keyId}
+								autoComplete="off"
+								disabled={disabled}
+								onChange={(e) => {
+									onChange({ ...draft, keyId: e.target.value });
+								}}
+							/>
+						</div>
+						<div className="space-y-2 md:col-span-2">
+							<Label htmlFor={fieldId("client-secret")}>
+								{labels.clientSecret}
+							</Label>
+							<Textarea
+								id={fieldId("client-secret")}
+								value={draft.clientSecret}
+								rows={4}
+								className="font-mono text-xs"
+								placeholder={
+									provider.hasClientSecret
+										? "Saved, leave blank to keep"
+										: "-----BEGIN PRIVATE KEY-----"
+								}
+								disabled={disabled}
+								onChange={(e) => {
+									onChange({ ...draft, clientSecret: e.target.value });
+								}}
+							/>
+						</div>
+					</>
+				)}
+			</div>
+			<div className="space-y-1">
+				<Label>Callback URL</Label>
+				<div className="flex items-center gap-2">
+					<code className="flex-1 truncate rounded bg-muted px-2 py-1.5 font-mono text-xs">
+						{callbackUrl}
+					</code>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => {
+							void navigator.clipboard.writeText(callbackUrl).then(() => {
+								toast.success("Callback URL copied");
+							});
+						}}
+					>
+						<Copy className="h-4 w-4" />
+					</Button>
+				</div>
+				<p className="text-xs text-muted-foreground">
+					Register this URL with {labels.name}. Add the same path on every
+					custom domain users sign in from.
+				</p>
+			</div>
+		</div>
+	);
+}
+
+function EmailSettings({
+	orgId,
+	authBinding,
+	email,
+	draft,
+	onChange,
+	disabled,
+}: {
+	orgId: string;
+	authBinding: AuthBinding;
+	email: OrganizationEmail | undefined;
+	draft: EmailDraft;
+	onChange: (draft: EmailDraft) => void;
+	disabled: boolean;
+}) {
+	const approved = email?.access?.status === "approved";
+	const domains = email?.domains ?? [];
+	const platformDomain =
+		domains.find((d) => d.kind === "platform")?.domain ?? null;
+	const customDomains = domains.filter(
+		(d) => d.kind === "custom" && d.status === "verified",
+	);
+	const selectedDomain =
+		draft.domainId === PLATFORM_DOMAIN
+			? platformDomain
+			: (domains.find((d) => d.id === draft.domainId)?.domain ?? null);
+	const selectedUnavailable =
+		draft.domainId !== PLATFORM_DOMAIN &&
+		!customDomains.some((d) => d.id === draft.domainId);
+	const error = localPartError(draft.localPart);
+	const preview = `${draft.fromName.trim() || authBinding.projectName} <${draft.localPart || "noreply"}@${selectedDomain ?? "<org>.ploy.email"}>`;
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>Emails</CardTitle>
+				<CardDescription>
+					Verification, password reset and sign-in link emails are sent through
+					Ploy Email.
+				</CardDescription>
+			</CardHeader>
+			<CardContent className="space-y-6">
+				{email && !approved && (
+					<p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
+						Auth emails are off until email is enabled for this organization.
+						Until then, password reset and sign-in links are unavailable and
+						email verification is not enforced.{" "}
+						<Link
+							href={`/dashboard/${orgId}/email`}
+							className="text-primary hover:underline"
+						>
+							Set up email
+						</Link>
+					</p>
+				)}
+				<SettingRow
+					title="Require email verification"
+					description="Password users must open the link in their verification email before they can sign in."
+					checked={draft.requireVerification}
+					onCheckedChange={(requireVerification) => {
+						onChange({ ...draft, requireVerification });
+					}}
+					disabled={disabled}
+					icon={<MailCheck className="mt-0.5 h-4 w-4 text-muted-foreground" />}
+				/>
+				<div className="grid gap-4 md:grid-cols-2">
+					<div className="space-y-2">
+						<Label htmlFor="auth-email-domain">Send from</Label>
+						<Select
+							value={draft.domainId}
+							onValueChange={(domainId) => {
+								onChange({ ...draft, domainId });
+							}}
+							disabled={disabled}
+						>
+							<SelectTrigger id="auth-email-domain">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value={PLATFORM_DOMAIN}>
+									{platformDomain ?? "Your organization's ploy.email domain"}
+								</SelectItem>
+								{customDomains.map((domain) => (
+									<SelectItem key={domain.id} value={domain.id}>
+										{domain.domain}
+									</SelectItem>
+								))}
+								{selectedUnavailable && (
+									<SelectItem value={draft.domainId}>
+										{selectedDomain ?? "Removed domain"} (not verified)
+									</SelectItem>
+								)}
+							</SelectContent>
+						</Select>
+						<p className="text-xs text-muted-foreground">
+							{selectedUnavailable
+								? "This domain is not verified, so emails are sent from the ploy.email domain."
+								: "Add custom domains on the Email page."}
+						</p>
+					</div>
+					<div className="space-y-2">
+						<Label htmlFor="auth-email-local-part">Address</Label>
+						<Input
+							id="auth-email-local-part"
+							value={draft.localPart}
+							maxLength={64}
+							autoComplete="off"
+							disabled={disabled}
+							onChange={(e) => {
+								onChange({ ...draft, localPart: e.target.value.trim() });
+							}}
+						/>
+						{error && <p className="text-xs text-destructive">{error}</p>}
+					</div>
+					<div className="space-y-2">
+						<Label htmlFor="auth-email-from-name">Display name</Label>
+						<Input
+							id="auth-email-from-name"
+							value={draft.fromName}
+							maxLength={100}
+							placeholder={authBinding.projectName}
+							autoComplete="off"
+							disabled={disabled}
+							onChange={(e) => {
+								onChange({
+									...draft,
+									fromName: e.target.value.replace(/[\r\n]/g, ""),
+								});
+							}}
+						/>
+						<p className="text-xs text-muted-foreground">
+							Defaults to the project name.
+						</p>
+					</div>
+				</div>
+				<div className="space-y-1">
+					<Label>From</Label>
+					<code className="block truncate rounded bg-muted px-2 py-1.5 font-mono text-xs">
+						{preview}
+					</code>
+				</div>
+			</CardContent>
+		</Card>
+	);
+}
+
+interface EmailDraft {
+	requireVerification: boolean;
+	domainId: string;
+	localPart: string;
+	fromName: string;
+}
+
+function emailDraft(authBinding: AuthBinding): EmailDraft {
+	return {
+		requireVerification: authBinding.requireEmailVerification,
+		domainId: authBinding.emailDomainId ?? PLATFORM_DOMAIN,
+		localPart: authBinding.emailFromLocalPart,
+		fromName: authBinding.emailFromName ?? "",
+	};
 }
 
 function AuthSettingsPanel({
+	orgId,
 	authBinding,
+	email,
 	onUpdate,
 	isUpdating,
+	canManage,
 }: {
+	orgId: string;
 	authBinding: AuthBinding;
-	onUpdate: (settings: Partial<AuthBinding>) => void;
+	email: OrganizationEmail | undefined;
+	onUpdate: (settings: AuthBindingUpdate) => Promise<void>;
 	isUpdating: boolean;
+	canManage: boolean;
 }) {
-	const [accessTokenExpiry, setAccessTokenExpiry] = useState(
-		authBinding.accessTokenExpiry.toString(),
+	const [passwordEnabled, setPasswordEnabled] = useState(
+		authBinding.passwordEnabled,
 	);
-	const [refreshTokenExpiry, setRefreshTokenExpiry] = useState(
-		authBinding.refreshTokenExpiry.toString(),
+	const [passkeyEnabled, setPasskeyEnabled] = useState(
+		authBinding.passkeyEnabled,
 	);
+	const [magicLinkEnabled, setMagicLinkEnabled] = useState(
+		authBinding.magicLinkEnabled,
+	);
+	const [emailCodeEnabled, setEmailCodeEnabled] = useState(
+		authBinding.emailCodeEnabled,
+	);
+	const [templates, setTemplates] = useState(() =>
+		templateDrafts(authBinding.emailTemplates),
+	);
+	const savedTemplates = serializeTemplates(templates);
+	const templatesChanged =
+		JSON.stringify(savedTemplates) !==
+		JSON.stringify(serializeTemplates(authBinding.emailTemplates));
+	const emailApproved = email?.access?.status === "approved";
 	const [allowSignups, setAllowSignups] = useState(authBinding.allowSignups);
-	const [requireEmailVerification, setRequireEmailVerification] = useState(
-		authBinding.requireEmailVerification,
-	);
 	const [requireName, setRequireName] = useState(authBinding.requireName);
+	const [sessionDays, setSessionDays] = useState(
+		String(authBinding.sessionExpiry / SECONDS_PER_DAY),
+	);
+	const [providers, setProviders] = useState(() =>
+		Object.fromEntries(
+			authBinding.providers.map((p) => [p.provider, providerDraft(p)]),
+		),
+	);
+	const [emailSettings, setEmailSettings] = useState(() =>
+		emailDraft(authBinding),
+	);
+	const savedEmail = emailDraft(authBinding);
+	const emailChanged =
+		emailSettings.requireVerification !== savedEmail.requireVerification ||
+		emailSettings.domainId !== savedEmail.domainId ||
+		emailSettings.localPart !== savedEmail.localPart ||
+		emailSettings.fromName.trim() !== savedEmail.fromName;
+	const emailValid = localPartError(emailSettings.localPart) === null;
 
-	const handleSave = () => {
-		onUpdate({
-			accessTokenExpiry: parseInt(accessTokenExpiry, 10),
-			refreshTokenExpiry: parseInt(refreshTokenExpiry, 10),
-			allowSignups,
-			requireEmailVerification,
-			requireName,
-		});
+	const sessionExpiry = Math.round(Number(sessionDays) * SECONDS_PER_DAY);
+	const sessionValid = sessionExpiry >= 300 && sessionExpiry <= 7776000;
+	const changedProviders = authBinding.providers.filter((p) =>
+		providerChanged(providers[p.provider], p),
+	);
+	const hasChanges =
+		passwordEnabled !== authBinding.passwordEnabled ||
+		passkeyEnabled !== authBinding.passkeyEnabled ||
+		magicLinkEnabled !== authBinding.magicLinkEnabled ||
+		emailCodeEnabled !== authBinding.emailCodeEnabled ||
+		allowSignups !== authBinding.allowSignups ||
+		requireName !== authBinding.requireName ||
+		sessionExpiry !== authBinding.sessionExpiry ||
+		emailChanged ||
+		templatesChanged ||
+		changedProviders.length > 0;
+	const hasSignInMethod =
+		passwordEnabled ||
+		passkeyEnabled ||
+		magicLinkEnabled ||
+		emailCodeEnabled ||
+		Object.values(providers).some((p) => p.enabled);
+
+	const handleSave = async () => {
+		const providerUpdates: NonNullable<AuthBindingUpdate["providers"]> = {};
+		for (const provider of changedProviders) {
+			const draft = providers[provider.provider];
+			providerUpdates[provider.provider] = {
+				enabled: draft.enabled,
+				...(draft.clientId ? { clientId: draft.clientId } : {}),
+				...(draft.clientSecret ? { clientSecret: draft.clientSecret } : {}),
+				...(provider.provider === "apple"
+					? { teamId: draft.teamId || null, keyId: draft.keyId || null }
+					: {}),
+			};
+		}
+		try {
+			await onUpdate({
+				passwordEnabled,
+				passkeyEnabled,
+				magicLinkEnabled,
+				emailCodeEnabled,
+				allowSignups,
+				requireName,
+				sessionExpiry,
+				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
+				...(emailChanged
+					? {
+							requireEmailVerification: emailSettings.requireVerification,
+							emailDomainId:
+								emailSettings.domainId === PLATFORM_DOMAIN
+									? null
+									: emailSettings.domainId,
+							emailFromLocalPart: emailSettings.localPart,
+							emailFromName: emailSettings.fromName.trim() || null,
+						}
+					: {}),
+				...(changedProviders.length > 0 ? { providers: providerUpdates } : {}),
+			});
+			setProviders((current) =>
+				Object.fromEntries(
+					Object.entries(current).map(([id, draft]) => [
+						id,
+						{ ...draft, clientSecret: "" },
+					]),
+				),
+			);
+			toast.success("Auth settings saved");
+		} catch (error) {
+			toast.error(
+				error instanceof Error ? error.message : "Failed to save settings",
+			);
+		}
 	};
 
-	const hasChanges =
-		parseInt(accessTokenExpiry, 10) !== authBinding.accessTokenExpiry ||
-		parseInt(refreshTokenExpiry, 10) !== authBinding.refreshTokenExpiry ||
-		allowSignups !== authBinding.allowSignups ||
-		requireEmailVerification !== authBinding.requireEmailVerification ||
-		requireName !== authBinding.requireName;
+	const disabled = !canManage || isUpdating;
 
 	return (
 		<div className="space-y-6">
-			<div className="grid gap-4 md:grid-cols-2">
-				<div className="space-y-2">
-					<Label htmlFor="accessTokenExpiry">
-						Access Token Expiry (seconds)
-					</Label>
-					<Input
-						id="accessTokenExpiry"
-						type="number"
-						min={60}
-						max={86400}
-						value={accessTokenExpiry}
-						onChange={(e) => {
-							setAccessTokenExpiry(e.target.value);
-						}}
+			{!canManage && (
+				<p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
+					Only organization owners and admins can change sign-in methods and
+					provider credentials.
+				</p>
+			)}
+			<Card>
+				<CardHeader>
+					<CardTitle>Sign-in methods</CardTitle>
+					<CardDescription>
+						Choose how users sign in to this project.
+					</CardDescription>
+				</CardHeader>
+				<CardContent className="space-y-6">
+					<SettingRow
+						title="Email and password"
+						description="Passwords are hashed with scrypt before they are stored."
+						checked={passwordEnabled}
+						onCheckedChange={setPasswordEnabled}
+						disabled={disabled}
+						icon={<Mail className="mt-0.5 h-4 w-4 text-muted-foreground" />}
 					/>
-					<p className="text-xs text-muted-foreground">
-						Current: {formatDuration(parseInt(accessTokenExpiry, 10) || 0)}{" "}
-						(min: 1 minute, max: 24 hours)
-					</p>
-				</div>
-
-				<div className="space-y-2">
-					<Label htmlFor="refreshTokenExpiry">
-						Refresh Token Expiry (seconds)
-					</Label>
-					<Input
-						id="refreshTokenExpiry"
-						type="number"
-						min={3600}
-						max={7776000}
-						value={refreshTokenExpiry}
-						onChange={(e) => {
-							setRefreshTokenExpiry(e.target.value);
-						}}
+					<SettingRow
+						title="Passkeys"
+						description="Sign in with Face ID, Touch ID, Windows Hello or a security key."
+						checked={passkeyEnabled}
+						onCheckedChange={setPasskeyEnabled}
+						disabled={disabled}
+						icon={
+							<Fingerprint className="mt-0.5 h-4 w-4 text-muted-foreground" />
+						}
 					/>
-					<p className="text-xs text-muted-foreground">
-						Current: {formatDuration(parseInt(refreshTokenExpiry, 10) || 0)}{" "}
-						(min: 1 hour, max: 90 days)
-					</p>
-				</div>
-			</div>
+					<div className="space-y-2">
+						<SettingRow
+							title="Magic link (email sign-in link)"
+							description="Email a one-time link that signs users in, or creates their account when sign-ups are allowed."
+							checked={magicLinkEnabled}
+							onCheckedChange={setMagicLinkEnabled}
+							disabled={disabled}
+							icon={<Link2 className="mt-0.5 h-4 w-4 text-muted-foreground" />}
+						/>
+						{magicLinkEnabled && email && !emailApproved && (
+							<EmailSenderHint orgId={orgId} method="Sign-in links" />
+						)}
+					</div>
+					<div className="space-y-2">
+						<SettingRow
+							title="Email code"
+							description="Email a 6-digit one-time code, for users who read mail on another device. With magic links on too, one email carries both."
+							checked={emailCodeEnabled}
+							onCheckedChange={setEmailCodeEnabled}
+							disabled={disabled}
+							icon={<Hash className="mt-0.5 h-4 w-4 text-muted-foreground" />}
+						/>
+						{emailCodeEnabled && email && !emailApproved && (
+							<EmailSenderHint orgId={orgId} method="Sign-in codes" />
+						)}
+					</div>
+					<div className="space-y-3">
+						<Label className="text-muted-foreground">Social sign-in</Label>
+						{authBinding.providers.map((provider) => (
+							<ProviderSettings
+								key={provider.provider}
+								provider={provider}
+								draft={providers[provider.provider]}
+								projectUrl={authBinding.projectUrl}
+								disabled={disabled}
+								onChange={(draft) => {
+									setProviders((current) => ({
+										...current,
+										[provider.provider]: draft,
+									}));
+								}}
+							/>
+						))}
+					</div>
+				</CardContent>
+			</Card>
 
-			<div className="space-y-4">
-				<div className="flex items-center justify-between">
-					<div className="space-y-0.5">
-						<Label>Allow Signups</Label>
-						<p className="text-sm text-muted-foreground">
-							Allow new users to create accounts
+			<Card>
+				<CardHeader>
+					<CardTitle>Sign-ups and sessions</CardTitle>
+				</CardHeader>
+				<CardContent className="space-y-6">
+					<SettingRow
+						title="Allow sign-ups"
+						description="Let new users create accounts with any enabled method."
+						checked={allowSignups}
+						onCheckedChange={setAllowSignups}
+						disabled={disabled}
+					/>
+					<SettingRow
+						title="Require name"
+						description="Require metadata.name during password and passkey sign-up."
+						checked={requireName}
+						onCheckedChange={setRequireName}
+						disabled={disabled}
+					/>
+					<div className="max-w-xs space-y-2">
+						<Label htmlFor="sessionExpiry">Session lifetime (days)</Label>
+						<Input
+							id="sessionExpiry"
+							type="number"
+							min={1}
+							max={90}
+							step={1}
+							value={sessionDays}
+							disabled={disabled}
+							onChange={(e) => {
+								setSessionDays(e.target.value);
+							}}
+						/>
+						<p className="text-xs text-muted-foreground">
+							Applies to new sessions. Between 1 and 90 days.
 						</p>
 					</div>
-					<Switch checked={allowSignups} onCheckedChange={setAllowSignups} />
-				</div>
+				</CardContent>
+			</Card>
 
-				<div className="flex items-center justify-between">
-					<div className="space-y-0.5">
-						<Label>Require Email Verification</Label>
-						<p className="text-sm text-muted-foreground">
-							Users must verify their email before accessing the app
-						</p>
-					</div>
-					<Switch
-						checked={requireEmailVerification}
-						onCheckedChange={setRequireEmailVerification}
-					/>
-				</div>
+			<EmailSettings
+				orgId={orgId}
+				authBinding={authBinding}
+				email={email}
+				draft={emailSettings}
+				onChange={setEmailSettings}
+				disabled={disabled}
+			/>
 
-				<div className="flex items-center justify-between">
-					<div className="space-y-0.5">
-						<Label>Require Name</Label>
-						<p className="text-sm text-muted-foreground">
-							Require users to enter their name during sign up
-						</p>
-					</div>
-					<Switch checked={requireName} onCheckedChange={setRequireName} />
-				</div>
-			</div>
+			<EmailTemplatesSettings
+				orgId={orgId}
+				authBindingId={authBinding.id}
+				drafts={templates}
+				onChange={setTemplates}
+				disabled={disabled}
+			/>
 
-			<div className="flex justify-end">
-				<Button onClick={handleSave} disabled={!hasChanges || isUpdating}>
-					{isUpdating ? "Saving..." : "Save Settings"}
+			<div className="flex items-center justify-end gap-3">
+				{!hasSignInMethod && (
+					<span className="text-sm text-destructive">
+						Enable at least one sign-in method.
+					</span>
+				)}
+				<Button
+					onClick={() => {
+						void handleSave();
+					}}
+					disabled={
+						disabled ||
+						!hasChanges ||
+						!sessionValid ||
+						!hasSignInMethod ||
+						!emailValid
+					}
+				>
+					{isUpdating ? "Saving..." : "Save settings"}
 				</Button>
 			</div>
 		</div>
@@ -284,8 +883,17 @@ export function OrganizationAuthClient({
 	);
 
 	const authBindings = useMemo(
-		() => (data?.authBindings as AuthBinding[]) ?? [],
+		() => data?.authBindings ?? [],
 		[data?.authBindings],
+	);
+	const { selectedOrganization } = useDashboardContext();
+	const canManage = canManageOrganization(selectedOrganization?.userRole);
+
+	const { data: organizationEmail } = api.useQuery(
+		"get",
+		"/orgs/{orgId}/email",
+		{ params: { path: { orgId } } },
+		{ enabled: !!orgId },
 	);
 
 	// Update mutation
@@ -306,7 +914,7 @@ export function OrganizationAuthClient({
 		return authBindings[0];
 	}, [authBindings, selectedAuthBindingId]);
 
-	const handleUpdateSettings = async (settings: Partial<AuthBinding>) => {
+	const handleUpdateSettings = async (settings: AuthBindingUpdate) => {
 		if (!currentAuthBinding || !orgId) {
 			return;
 		}
@@ -507,21 +1115,15 @@ export function OrganizationAuthClient({
 						</TabsList>
 
 						<TabsContent value="settings" className="mt-4">
-							<Card>
-								<CardHeader>
-									<CardTitle>Auth Settings</CardTitle>
-									<CardDescription>
-										Configure authentication settings for this project.
-									</CardDescription>
-								</CardHeader>
-								<CardContent>
-									<AuthSettingsPanel
-										authBinding={currentAuthBinding}
-										onUpdate={handleUpdateSettings}
-										isUpdating={updateMutation.isPending}
-									/>
-								</CardContent>
-							</Card>
+							<AuthSettingsPanel
+								key={`${currentAuthBinding.id}:${currentAuthBinding.updatedAt}`}
+								orgId={orgId}
+								authBinding={currentAuthBinding}
+								email={organizationEmail}
+								onUpdate={handleUpdateSettings}
+								isUpdating={updateMutation.isPending}
+								canManage={canManage}
+							/>
 						</TabsContent>
 
 						<TabsContent value="users" className="mt-4">
@@ -539,18 +1141,30 @@ export function OrganizationAuthClient({
 								</CardHeader>
 								<CardContent>
 									<p className="text-sm text-muted-foreground">
-										To view and manage users, use the{" "}
+										Linked Google, Apple and GitHub accounts live in{" "}
+										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
+											ploy_identities
+										</code>
+										, passkeys in{" "}
+										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
+											ploy_passkeys
+										</code>
+										, hashed sign-in link tokens in{" "}
+										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
+											ploy_tokens
+										</code>
+										. Use the{" "}
 										<a
 											href={`/dashboard/${orgId}/databases?db=${currentAuthBinding.databaseId}`}
 											className="text-primary hover:underline"
 										>
 											Database
 										</a>{" "}
-										page to query the{" "}
+										page to query them, or join{" "}
 										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
-											ploy_users
+											ploy_users.id
 										</code>{" "}
-										table directly.
+										from your own tables.
 									</p>
 								</CardContent>
 							</Card>

@@ -28,6 +28,14 @@
 		"./dev-cache": {
 			"types": "./dist/dev-cache.d.ts",
 			"import": "./dist/dev-cache.js"
+		},
+		"./auth": {
+			"types": "./dist/auth.d.ts",
+			"import": "./dist/auth.js"
+		},
+		"./auth-middleware": {
+			"types": "./dist/auth-middleware.d.ts",
+			"import": "./dist/auth-middleware.js"
 		}
 	},
 	"module": "./dist/index.js",
@@ -36,12 +44,30 @@
 		"dist/"
 	],
 	"scripts": {
-		"build": "tsc && resolve-tspaths",
+		"build": "cp ../shared/src/workflow-step-runtime.ts src/workflow-step-runtime.ts && tsc && resolve-tspaths",
 		"dev": "tsc-watch --onSuccess 'resolve-tspaths'",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
 		"@meetploy/types": "workspace:*"
+	},
+	"devDependencies": {
+		"@meetploy/shared": "workspace:*",
+		"@types/react": "^19.0.0",
+		"next": "16.3.0",
+		"react": "^19.2.3"
+	},
+	"peerDependencies": {
+		"next": ">=15",
+		"react": ">=19"
+	},
+	"peerDependenciesMeta": {
+		"next": {
+			"optional": true
+		},
+		"react": {
+			"optional": true
+		}
 	}
 }

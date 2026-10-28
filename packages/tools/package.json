@@ -20,6 +20,14 @@
 		"./sandbox-control": {
 			"types": "./dist/sandbox-control.d.ts",
 			"import": "./dist/sandbox-control.js"
+		},
+		"./auth": {
+			"types": "./dist/auth/index.d.ts",
+			"import": "./dist/auth/index.js"
+		},
+		"./dns-import": {
+			"types": "./dist/dns-import/index.d.ts",
+			"import": "./dist/dns-import/index.js"
 		}
 	},
 	"module": "./dist/index.js",
@@ -39,10 +47,12 @@
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@octokit/rest": "22.0.0",
+		"@simplewebauthn/server": "13.1.1",
+		"hono": "4.9.7",
 		"tldts": "7.4.9",
 		"yaml": "2.8.1"
 	},
 	"devDependencies": {
-		"@types/node": "^20.12.7"
+		"@types/node": "24.3.3"
 	}
 }

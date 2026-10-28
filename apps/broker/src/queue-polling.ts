@@ -1,14 +1,14 @@
-import { eq, sql } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 
 import { db, MessageStatus, tables } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
-import { startPollingLoop } from "@meetploy/tools";
+import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
+import { jobConcurrencySql, usageHeldSql } from "./admission.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
 
-const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8081";
 const QUEUE_POLL_INTERVAL = Number(process.env.QUEUE_POLL_INTERVAL) || 1000;
 const QUEUE_POLL_BATCH_SIZE = Math.max(
 	1,
@@ -31,28 +31,134 @@ interface ClaimedQueueMessage {
 	visibilityTimeoutSeconds: number;
 }
 
+// A message being delivered keeps its project's slot while its visibility
+// timeout runs, and for at least this long after it was claimed, since a
+// handler invocation can outlast a short visibility timeout. A message whose
+// broker died mid-delivery stops holding a slot after this.
+const QUEUE_IN_FLIGHT_GRACE_SECONDS = 15 * 60;
+
 /**
  * Claims the next batch of visible messages. Messages of a deleted project or
  * organization are dead-lettered in the same statement instead of being
  * claimed, so they are never delivered.
+ *
+ * Every message of a project runs on the handler pod that owns its host, so
+ * each project may have only its plan's number of messages in flight, and the
+ * batch takes the oldest messages of each project up to its free slots rather
+ * than the oldest messages overall. Messages over the cap stay pending.
+ *
+ * The claim walks the distinct (queue, project) pairs that have pending
+ * messages with a skip scan over queue_message_claim_idx and reads at most the
+ * organization's cap of each pair's oldest visible messages, so a large
+ * backlog costs one short index range per pair instead of a scan of every
+ * pending message. Messages without a source project are read per queue.
  */
 export async function claimPendingQueueMessages(): Promise<
 	ClaimedQueueMessage[]
 > {
+	// The oldest visible pending messages matching `scope`, at most the
+	// queue's cap. Built per call: Drizzle mutates embedded fragments.
+	const messagesSql = (scope: SQL) => sql`
+		SELECT
+			qm.id,
+			qm.visible_at,
+			coalesce(qm.source_project_id, qm.queue_id) AS scope_key,
+			${activeScopeSql(sql`candidate_queue.organization_id`, sql`qm.source_project_id`)} AS active
+		FROM ${tables.queueMessage} qm
+		WHERE qm.status = ${MessageStatus.PENDING}
+			AND ${scope}
+			AND qm.visible_at <= NOW()
+		ORDER BY qm.visible_at
+		LIMIT candidate_queue.cap
+	`;
+
 	return await db.transaction(async (tx) => {
 		const result = await tx.execute(sql`
-			WITH claimed AS MATERIALIZED (
+			WITH RECURSIVE pending_pair AS (
+				(
+					SELECT p.queue_id, p.source_project_id
+					FROM ${tables.queueMessage} p
+					WHERE p.status = ${MessageStatus.PENDING}
+						AND p.source_project_id IS NOT NULL
+					ORDER BY p.queue_id, p.source_project_id
+					LIMIT 1
+				)
+				UNION ALL
+				SELECT next_pair.queue_id, next_pair.source_project_id
+				FROM pending_pair
+				CROSS JOIN LATERAL (
+					SELECT p.queue_id, p.source_project_id
+					FROM ${tables.queueMessage} p
+					WHERE p.status = ${MessageStatus.PENDING}
+						AND p.source_project_id IS NOT NULL
+						AND (p.queue_id, p.source_project_id)
+							> (pending_pair.queue_id, pending_pair.source_project_id)
+					ORDER BY p.queue_id, p.source_project_id
+					LIMIT 1
+				) next_pair
+			), in_flight AS MATERIALIZED (
+				SELECT coalesce(p.source_project_id, p.queue_id) AS scope_key, count(*)::int AS n
+				FROM ${tables.queueMessage} p
+				WHERE p.status = ${MessageStatus.PROCESSING}
+					AND (
+						p.visible_at > NOW()
+						OR p.updated_at > NOW() - MAKE_INTERVAL(secs => ${QUEUE_IN_FLIGHT_GRACE_SECONDS})
+					)
+				GROUP BY 1
+			), candidate_queue AS MATERIALIZED (
 				SELECT
-					${tables.queueMessage.id} AS id,
-					${activeScopeSql(
-						sql`(SELECT ${tables.queue.organizationId} FROM ${tables.queue} WHERE ${tables.queue.id} = ${tables.queueMessage.queueId})`,
-						sql`${tables.queueMessage.sourceProjectId}`,
-					)} AS active
+					q.id,
+					q.organization_id,
+					candidate_org.usage_limited_at,
+					${jobConcurrencySql("queue", sql`candidate_org.plan`)} AS cap
+				FROM ${tables.queue} q
+				LEFT JOIN ${tables.organization} candidate_org
+					ON candidate_org.id = q.organization_id
+			), candidates AS MATERIALIZED (
+				SELECT
+					qm.id,
+					qm.visible_at,
+					qm.scope_key,
+					qm.active,
+					candidate_queue.cap - coalesce(in_flight.n, 0) AS slots
+				FROM (
+					SELECT pending_pair.queue_id, project_message.*
+					FROM pending_pair
+					JOIN candidate_queue ON candidate_queue.id = pending_pair.queue_id
+					CROSS JOIN LATERAL (
+						${messagesSql(sql`qm.source_project_id = pending_pair.source_project_id AND qm.queue_id = pending_pair.queue_id`)}
+					) project_message
+					UNION ALL
+					SELECT candidate_queue.id, sourceless_message.*
+					FROM candidate_queue
+					CROSS JOIN LATERAL (
+						${messagesSql(sql`qm.source_project_id IS NULL AND qm.queue_id = candidate_queue.id`)}
+					) sourceless_message
+				) qm
+				JOIN candidate_queue ON candidate_queue.id = qm.queue_id
+				LEFT JOIN in_flight ON in_flight.scope_key = qm.scope_key
+				WHERE NOT qm.active
+					OR (
+						coalesce(in_flight.n, 0) < candidate_queue.cap
+						AND NOT ${usageHeldSql(sql`candidate_queue.usage_limited_at`)}
+					)
+			), admitted AS (
+				SELECT id, active FROM (
+					SELECT
+						candidates.*,
+						row_number() OVER (
+							PARTITION BY scope_key, active ORDER BY visible_at
+						) AS rn
+					FROM candidates
+				) ranked
+				WHERE NOT active OR rn <= slots
+			), claimed AS MATERIALIZED (
+				SELECT ${tables.queueMessage.id} AS id, admitted.active
 				FROM ${tables.queueMessage}
+				JOIN admitted ON admitted.id = ${tables.queueMessage.id}
 				WHERE ${tables.queueMessage.status} = ${MessageStatus.PENDING}
-					AND ${tables.queueMessage.visibleAt} <= NOW()
 				ORDER BY ${tables.queueMessage.visibleAt}
-				FOR UPDATE SKIP LOCKED
+				FOR UPDATE OF ${tables.queueMessage} SKIP LOCKED
 				LIMIT ${QUEUE_POLL_BATCH_SIZE}
 			), dead_lettered AS (
 				UPDATE ${tables.queueMessage}
@@ -123,21 +229,25 @@ async function processQueueMessage(
 
 	try {
 		// Call the handler to deliver the message
-		const response = await fetch(`${HANDLER_URL}/_ploy/queue/message`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				"X-Ploy-Queue-Message": message.id,
-				"X-Ploy-Queue-Name": message.queueName,
-				"X-Ploy-Host": message.deploymentHost,
-				...buildTrustedDeploymentHeaders(message),
+		const response = await handlerInternalFetch(
+			message.deploymentHost,
+			"/_ploy/queue/message",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Queue-Message": message.id,
+					"X-Ploy-Queue-Name": message.queueName,
+					"X-Ploy-Host": message.deploymentHost,
+					...buildTrustedDeploymentHeaders(message),
+				},
+				body: JSON.stringify({
+					payload: message.payload,
+					attempt: message.attempt,
+					timestamp: createdAt.toISOString(),
+				}),
 			},
-			body: JSON.stringify({
-				payload: message.payload,
-				attempt: message.attempt,
-				timestamp: createdAt.toISOString(),
-			}),
-		});
+		);
 
 		if (!response.ok) {
 			const errorText = await response.text();

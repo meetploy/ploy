@@ -34,7 +34,12 @@ import {
 	BuildMachineType,
 } from "@meetploy/shared/build-enums";
 
-import type { RequestAttribution, DiagnosticEvent } from "@meetploy/shared";
+import type {
+	AuthEmailTemplates,
+	RequestAttribution,
+	DiagnosticEvent,
+	WorkerJobKind,
+} from "@meetploy/shared";
 
 export {
 	ProjectKind,
@@ -71,6 +76,7 @@ export const secretEncryptionContexts = {
 	accountIdToken: "account.id_token",
 	environmentVariableValue: "environment_variable.value",
 	projectAuthJwtSecret: "project_auth_binding.jwt_secret",
+	projectAuthProviderClientSecret: "project_auth_provider.client_secret",
 } as const;
 
 export type SecretEncryptionContext =
@@ -352,6 +358,12 @@ export enum ProjectVisibility {
 	PRIVATE = "private",
 }
 
+export enum AuthProvider {
+	GOOGLE = "google",
+	APPLE = "apple",
+	GITHUB = "github",
+}
+
 export enum ProjectStatus {
 	ACTIVE = "active",
 	INACTIVE = "inactive",
@@ -501,6 +513,17 @@ export enum DnsManagementMode {
 	THIRD_PARTY = "third_party",
 }
 
+export enum DnsProvider {
+	SELF_HOSTED = "self_hosted",
+	GOOGLE_CLOUD_DNS = "google_cloud_dns",
+}
+
+export enum DnsSyncStatus {
+	PENDING = "pending",
+	SYNCED = "synced",
+	FAILED = "failed",
+}
+
 export enum StorageBackend {
 	LIBSQL = "libsql",
 }
@@ -508,6 +531,44 @@ export enum StorageBackend {
 export enum StorageGroupReplicaRole {
 	PRIMARY = "primary",
 	REPLICA = "replica",
+}
+
+export enum EmailAccessStatus {
+	REQUESTED = "requested",
+	APPROVED = "approved",
+	REJECTED = "rejected",
+	SUSPENDED = "suspended",
+}
+
+export enum EmailDomainKind {
+	PLATFORM = "platform",
+	CUSTOM = "custom",
+}
+
+export enum EmailDomainStatus {
+	PENDING = "pending",
+	VERIFIED = "verified",
+	FAILED = "failed",
+}
+
+export enum EmailPurpose {
+	AUTH = "auth",
+	WORKER = "worker",
+}
+
+export enum EmailMessageStatus {
+	SENT = "sent",
+	DELIVERED = "delivered",
+	BOUNCED = "bounced",
+	COMPLAINED = "complained",
+	REJECTED = "rejected",
+	FAILED = "failed",
+}
+
+export enum EmailSuppressionReason {
+	BOUNCE = "bounce",
+	COMPLAINT = "complaint",
+	MANUAL = "manual",
 }
 
 export const InternalUsageKind = {
@@ -529,6 +590,10 @@ export const organizationPlanEnum = pgEnum(
 export const projectVisibilityEnum = pgEnum(
 	"project_visibility",
 	enumToPgEnum(ProjectVisibility),
+);
+export const authProviderEnum = pgEnum(
+	"auth_provider",
+	enumToPgEnum(AuthProvider),
 );
 export const projectStatusEnum = pgEnum(
 	"project_status",
@@ -622,6 +687,14 @@ export const dnsManagementModeEnum = pgEnum(
 	"dns_management_mode",
 	enumToPgEnum(DnsManagementMode),
 );
+export const dnsProviderEnum = pgEnum(
+	"dns_provider",
+	enumToPgEnum(DnsProvider),
+);
+export const dnsSyncStatusEnum = pgEnum(
+	"dns_sync_status",
+	enumToPgEnum(DnsSyncStatus),
+);
 export const storageBackendEnum = pgEnum(
 	"storage_backend",
 	enumToPgEnum(StorageBackend),
@@ -629,6 +702,30 @@ export const storageBackendEnum = pgEnum(
 export const storageGroupReplicaRoleEnum = pgEnum(
 	"storage_group_replica_role",
 	enumToPgEnum(StorageGroupReplicaRole),
+);
+export const emailAccessStatusEnum = pgEnum(
+	"email_access_status",
+	enumToPgEnum(EmailAccessStatus),
+);
+export const emailDomainKindEnum = pgEnum(
+	"email_domain_kind",
+	enumToPgEnum(EmailDomainKind),
+);
+export const emailDomainStatusEnum = pgEnum(
+	"email_domain_status",
+	enumToPgEnum(EmailDomainStatus),
+);
+export const emailPurposeEnum = pgEnum(
+	"email_purpose",
+	enumToPgEnum(EmailPurpose),
+);
+export const emailMessageStatusEnum = pgEnum(
+	"email_message_status",
+	enumToPgEnum(EmailMessageStatus),
+);
+export const emailSuppressionReasonEnum = pgEnum(
+	"email_suppression_reason",
+	enumToPgEnum(EmailSuppressionReason),
 );
 
 export const lock = snakeCase.table("lock", {
@@ -757,6 +854,12 @@ export const organization = snakeCase.table(
 			.default(OrganizationStatus.ACTIVE),
 		plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
 		credits: text().notNull().default("0"),
+		// Worker CPU time billed in the calendar month starting at
+		// usagePeriodStart, compared against the plan's monthly allowance.
+		usageCpuMs: bigint({ mode: "number" }).notNull().default(0),
+		usagePeriodStart: timestamp(),
+		// Set while the organization is over its monthly allowance.
+		usageLimitedAt: timestamp(),
 		// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
 		assignedNameservers: text().array(),
 		// Build sandbox size; null uses the platform default.
@@ -832,6 +935,11 @@ export const project = snakeCase.table(
 		// (e.g., "apps/api/ploy.yaml"). Null for legacy projects that use the
 		// repo-root ploy.yaml plus the project's `base` setting.
 		ployConfigPath: text("ploy_config_path"),
+		// Regular expression; pushes to a matching branch are not deployed.
+		deployIgnoredBranches: text(),
+		// Commit message markers that skip a deployment, on top of the
+		// built-in [skip deploy], [skip ci] and [skip].
+		deploySkipMarkers: text().array().notNull().default([]),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -862,6 +970,7 @@ export const passkey = snakeCase.table(
 		deviceType: text(),
 		backedUp: boolean(),
 		transports: text(),
+		aaguid: text(),
 	},
 	(table) => [index("passkey_user_id_idx").on(table.userId)],
 );
@@ -1212,7 +1321,9 @@ export const buildLog = snakeCase.table(
 		command: text(),
 	},
 	(table) => [
-		index("build_log_deployment_id_idx").on(table.deploymentId),
+		// Serves every build log read: one deployment's entries in id order. Ids
+		// come from a single builder process, so id order is emission order.
+		index("build_log_deployment_id_id_idx").on(table.deploymentId, table.id),
 		index("build_log_created_at_idx").on(table.createdAt),
 	],
 );
@@ -1241,6 +1352,14 @@ export const deploymentMigration = snakeCase.table(
 		// the migrations directory. Only compared against the repository to warn
 		// about files the build generated or changed; never executed.
 		artifactChecksums: jsonb().$type<Record<string, string>>(),
+		// The migrator's build log lines, in order. The builder relays them into the
+		// build log while it waits, so every build_log id for a deployment comes
+		// from the one builder process and id order is emission order; ids minted
+		// by another pod depend on its clock and could sort before the builder's.
+		logs: jsonb()
+			.$type<{ level: BuildLogLevel; message: string; command?: string }[]>()
+			.notNull()
+			.default(sql`'[]'::jsonb`),
 		error: text(),
 		attempts: integer().notNull().default(0),
 		leaseOwner: text(),
@@ -1426,6 +1545,14 @@ export const requestLog = snakeCase.table(
 		isBrowser: boolean().notNull().default(false),
 		traceId: text(),
 		requestId: text(),
+		// Handler pod that served the request, for per-pod load analysis.
+		handlerPod: text(),
+		// Deployment that invoked this request through a service binding; null
+		// for requests that arrived from outside the platform.
+		callerDeploymentId: cText(),
+		// Background job that invoked this request (cron, queue, timer); null
+		// for client requests and service-binding calls.
+		trigger: text().$type<WorkerJobKind>(),
 	},
 	(table) => [
 		index("request_log_deployment_id_timestamp_idx").on(
@@ -2110,6 +2237,43 @@ export const projectSandboxBinding = snakeCase.table(
 	],
 );
 
+// Project service binding - exposes another project's deployment in the same
+// organization as env.<bindingName>. Requests are routed internally by the
+// handler; they never leave the private network.
+export const projectServiceBinding = snakeCase.table(
+	"project_service_binding",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		// The project that declared the binding in its ploy.yaml.
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// The project whose deployment the binding invokes.
+		targetProjectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+		// Branch whose latest successful deployment is invoked. Null targets the
+		// target project's production (default branch) deployment.
+		targetBranch: text(),
+	},
+	(table) => [
+		index("project_service_binding_project_id_idx").on(table.projectId),
+		index("project_service_binding_target_project_id_idx").on(
+			table.targetProjectId,
+		),
+		index("project_service_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
 // File storage resource (organization-scoped) - S3/R2-like file storage
 export const fileStorage = snakeCase.table(
 	"file_storage",
@@ -2185,11 +2349,55 @@ export const projectAuthBinding = snakeCase.table(
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(false), // Require email verification
 		requireName: boolean().notNull().default(false), // Require name during signup
+		passwordEnabled: boolean().notNull().default(true),
+		passkeyEnabled: boolean().notNull().default(false),
+		magicLinkEnabled: boolean().notNull().default(false),
+		emailCodeEnabled: boolean().notNull().default(false),
+		sessionExpiry: integer().notNull().default(604800),
+		// Sender for auth emails; null sends from the org's ploy.email domain.
+		emailDomainId: cText().references(() => emailDomain.id, {
+			onDelete: "set null",
+		}),
+		emailFromLocalPart: text().notNull().default("noreply"),
+		emailFromName: text(),
+		// Per-email wording overrides; rendered as escaped plain text.
+		emailTemplates: jsonb().$type<AuthEmailTemplates>(),
 	},
 	(table) => [
 		index("project_auth_binding_project_id_idx").on(table.projectId),
 		index("project_auth_binding_database_id_idx").on(table.databaseId),
 		unique("project_auth_binding_project_unique").on(table.projectId),
+	],
+);
+
+// Social sign-in provider credentials for a project's Ploy Auth
+export const projectAuthProvider = snakeCase.table(
+	"project_auth_provider",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		authBindingId: cText()
+			.notNull()
+			.references(() => projectAuthBinding.id, { onDelete: "cascade" }),
+		provider: authProviderEnum().notNull(),
+		enabled: boolean().notNull().default(false),
+		clientId: text().notNull(),
+		// For Apple this holds the Sign in with Apple private key (.p8)
+		clientSecret: encryptedText(
+			secretEncryptionContexts.projectAuthProviderClientSecret,
+		).notNull(),
+		teamId: text(),
+		keyId: text(),
+	},
+	(table) => [
+		unique("project_auth_provider_binding_provider_unique").on(
+			table.authBindingId,
+			table.provider,
+		),
 	],
 );
 
@@ -2220,6 +2428,14 @@ export const queueMessage = snakeCase.table(
 	(table) => [
 		index("queue_message_queue_idx").on(table.queueId),
 		index("queue_message_status_visible_idx").on(table.status, table.visibleAt),
+		// The broker's claim walks the distinct (queue, project) pairs with
+		// pending messages and reads each pair's oldest visible ones.
+		index("queue_message_claim_idx").on(
+			table.status,
+			table.queueId,
+			table.sourceProjectId,
+			table.visibleAt,
+		),
 	],
 );
 
@@ -2266,6 +2482,13 @@ export const workflowExecution = snakeCase.table(
 		errorMessage: text(),
 		startedAt: timestamp(),
 		completedAt: timestamp(),
+		// A suspended execution waiting on step.sleep() is not dispatched again
+		// before this time.
+		resumeAt: timestamp(),
+		// When the current invocation was dispatched. startedAt is when the
+		// execution first ran and bounds its total duration; an execution runs
+		// one invocation per step, so stall recovery watches this instead.
+		dispatchedAt: timestamp(),
 	},
 	(table) => [
 		index("workflow_execution_workflow_idx").on(table.workflowId),
@@ -2391,12 +2614,28 @@ export const organizationDomain = snakeCase.table(
 		nsVerifiedAt: timestamp(),
 		// Assigned nameservers (copied from org at domain creation for Ploy-managed DNS)
 		assignedNameservers: text().array(),
+		// Nameservers the domain was delegated to before switching to Ploy
+		previousNameservers: text().array(),
+		dnsProvider: dnsProviderEnum().notNull().default(DnsProvider.SELF_HOSTED),
+		dnsZoneRef: text(),
+		dnsSyncStatus: dnsSyncStatusEnum().notNull().default(DnsSyncStatus.PENDING),
+		dnsSyncedAt: timestamp(),
+		dnsSyncError: text(),
+		dnsRevision: integer().notNull().default(0),
+		dnsSyncedRevision: integer().notNull().default(0),
+		dnsSyncAttempts: integer().notNull().default(0),
+		dnsSyncRetryAt: timestamp(),
+		nsCheckedAt: timestamp(),
 	},
 	(table) => [
 		index("organization_domain_org_id_idx").on(table.organizationId),
 		index("organization_domain_domain_idx").on(table.domain),
 		index("organization_domain_verification_status_idx").on(
 			table.verificationStatus,
+		),
+		index("organization_domain_dns_sync_idx").on(
+			table.dnsManagementMode,
+			table.dnsSyncStatus,
 		),
 	],
 );
@@ -2424,6 +2663,11 @@ export const dnsRecord = snakeCase.table(
 		projectId: cText().references(() => project.id, { onDelete: "set null" }),
 		branch: text(),
 		proxied: boolean().notNull().default(false),
+		// Set when Ploy manages the record for an email domain (DKIM, MAIL FROM);
+		// such records are read-only in the DNS editor.
+		emailDomainId: cText().references(() => emailDomain.id, {
+			onDelete: "cascade",
+		}),
 	},
 	(table) => [
 		index("dns_record_org_domain_id_idx").on(table.organizationDomainId),
@@ -2468,11 +2712,25 @@ export const projectAnalyticsHourly = snakeCase.table(
 		// Bandwidth
 		totalRequestSize: bigint({ mode: "number" }).notNull().default(0),
 		totalResponseSize: bigint({ mode: "number" }).notNull().default(0),
-		// Performance. `sumWallTime` is stored rather than an average so buckets
-		// stay additive under incremental aggregation; readers derive the mean as
-		// sumWallTime / totalRequests.
+		// Performance and compute usage, in milliseconds. Sums are stored rather
+		// than averages so buckets stay additive under incremental aggregation;
+		// readers derive means as sum / timedRequests. `timedRequests` counts the
+		// requests that reported timings: the runtime reported 0 for both before
+		// it measured them, so dividing by totalRequests would understate them.
+		timedRequests: integer().notNull().default(0),
 		sumWallTime: real().notNull().default(0),
 		maxWallTime: real(),
+		sumCpuTime: real().notNull().default(0),
+		maxCpuTime: real(),
+		// Failed requests by cause; see requestFailureCause() in @meetploy/shared.
+		// failedRequests is the sum of the per-cause counts.
+		failedRequests: integer().notNull().default(0),
+		failedCpuLimit: integer().notNull().default(0),
+		failedMemoryLimit: integer().notNull().default(0),
+		failedException: integer().notNull().default(0),
+		failedTimeout: integer().notNull().default(0),
+		failedApplication: integer().notNull().default(0),
+		failedPlatform: integer().notNull().default(0),
 		processedAt: timestamp(),
 	},
 	(table) => [
@@ -2731,5 +2989,172 @@ export const cronExecution = snakeCase.table(
 		index("cron_execution_binding_id_idx").on(table.projectCronBindingId),
 		index("cron_execution_status_idx").on(table.status),
 		index("cron_execution_triggered_at_idx").on(table.triggeredAt),
+	],
+);
+
+// Ploy Email: an organization's access to platform email sending. Every org
+// is reviewed by hand before it can send.
+export const emailAccess = snakeCase.table(
+	"email_access",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.unique()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		status: emailAccessStatusEnum()
+			.notNull()
+			.default(EmailAccessStatus.REQUESTED),
+		useCase: text().notNull(),
+		requestedByUserId: cText().references(() => user.id, {
+			onDelete: "set null",
+		}),
+		reviewedByUserId: cText().references(() => user.id, {
+			onDelete: "set null",
+		}),
+		reviewedAt: timestamp(),
+		// Shown to the organization when access is rejected or suspended.
+		reviewNote: text(),
+		// Emails each project may send per UTC day.
+		projectDailyLimit: integer().notNull().default(500),
+	},
+	(table) => [index("email_access_status_idx").on(table.status)],
+);
+
+export interface EmailRecordCheck {
+	// The record that was checked, so a changed record set drops stale checks.
+	type: string;
+	name: string;
+	value: string;
+	status: "ok" | "missing" | "mismatch";
+	found: string[];
+	hint: string | null;
+}
+
+export interface EmailDomainRecordChecks {
+	checkedAt: string;
+	records: EmailRecordCheck[];
+}
+
+// A domain an organization sends email from: its <org>.ploy.email subdomain
+// or a custom domain it verified.
+export const emailDomain = snakeCase.table(
+	"email_domain",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		domain: text().notNull().unique(),
+		kind: emailDomainKindEnum().notNull(),
+		status: emailDomainStatusEnum()
+			.notNull()
+			.default(EmailDomainStatus.PENDING),
+		// Easy DKIM tokens; each becomes <token>._domainkey.<domain>.
+		dkimTokens: text().array().notNull().default([]),
+		mailFromDomain: text(),
+		verifiedAt: timestamp(),
+		lastCheckedAt: timestamp(),
+		lastError: text(),
+		// Public DNS check of each record, in record order; custom domains only.
+		recordChecks: jsonb().$type<EmailDomainRecordChecks>(),
+	},
+	(table) => [
+		index("email_domain_org_id_idx").on(table.organizationId),
+		index("email_domain_status_idx").on(table.status),
+	],
+);
+
+// One row per email handed to the provider. History table: keep reads indexed.
+export const emailMessage = snakeCase.table(
+	"email_message",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		emailDomainId: cText().references(() => emailDomain.id, {
+			onDelete: "set null",
+		}),
+		purpose: emailPurposeEnum().notNull(),
+		fromAddress: text().notNull(),
+		toAddress: text().notNull(),
+		subject: text().notNull(),
+		status: emailMessageStatusEnum().notNull().default(EmailMessageStatus.SENT),
+		// Shared by the rows of one email sent to several recipients.
+		providerMessageId: text(),
+		error: text(),
+	},
+	(table) => [
+		uniqueIndex("email_message_provider_message_recipient_unique").on(
+			table.providerMessageId,
+			table.toAddress,
+		),
+		index("email_message_org_created_idx").on(
+			table.organizationId,
+			table.createdAt,
+		),
+		index("email_message_project_created_idx").on(
+			table.projectId,
+			table.createdAt,
+		),
+	],
+);
+
+// A project's Ploy Email settings from the `email` section of its ploy.yaml,
+// synced on every deploy. The send path enforces them for worker email.
+export const projectEmailBinding = snakeCase.table("project_email_binding", {
+	id: cText().primaryKey().$defaultFn(shortid),
+	createdAt: timestamp().notNull().defaultNow(),
+	updatedAt: timestamp()
+		.notNull()
+		.defaultNow()
+		.$onUpdate(() => new Date()),
+	projectId: cText()
+		.notNull()
+		.unique()
+		.references(() => project.id, { onDelete: "cascade" }),
+	// env.<bindingName> in the worker; null when the project only receives.
+	bindingName: text(),
+	// Default sender (`email.from`).
+	fromAddress: text(),
+	// `email.allowed_from` patterns; empty allows any verified-domain sender.
+	allowedFrom: text().array().notNull().default([]),
+});
+
+// Addresses that must not be emailed. Hard bounces apply platform-wide
+// (organizationId null); complaints only to the organization that sent.
+export const emailSuppression = snakeCase.table(
+	"email_suppression",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		organizationId: cText().references(() => organization.id, {
+			onDelete: "cascade",
+		}),
+		email: text().notNull(),
+		reason: emailSuppressionReasonEnum().notNull(),
+		detail: text(),
+	},
+	(table) => [
+		unique("email_suppression_email_org_unique")
+			.on(table.email, table.organizationId)
+			.nullsNotDistinct(),
 	],
 );

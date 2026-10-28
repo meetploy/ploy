@@ -2,11 +2,21 @@
 
 import { useCallback, useState } from "react";
 
-import { useAuth } from "./auth-provider.js";
-import { ChevronRightIcon, ShieldCheckIcon } from "./icons.js";
-import { styles, useStyles } from "./styles.js";
+import {
+	AlternativeMethods,
+	describeRedirectError,
+} from "./alternative-methods.js";
+import { mergeAppearance, useAuth } from "./auth-provider.js";
+import { EmailSentStep, emailSignInOptions } from "./email-sent-step.js";
+import {
+	ChevronRightIcon,
+	MailIcon,
+	PasskeyIcon,
+	ShieldCheckIcon,
+} from "./icons.js";
+import { rootProps, styles, useStyles } from "./styles.js";
 
-import type { SignUpFormProps } from "./types.js";
+import type { PloyUser, SignUpFormProps } from "./types.js";
 import type { FormEvent } from "react";
 
 export function SignUpForm({
@@ -17,34 +27,51 @@ export function SignUpForm({
 	fields = [],
 	onSignInClick,
 	theme = "auto",
+	appearance,
 }: SignUpFormProps) {
 	useStyles();
 
-	const { signUp } = useAuth();
+	const context = useAuth();
+	const {
+		signUp,
+		signUpWithPasskey,
+		sendMagicLink,
+		sendEmailCode,
+		config,
+		redirectError,
+	} = context;
+	const resolvedAppearance = mergeAppearance(context.appearance, appearance);
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [metadata, setMetadata] = useState<Record<string, string>>({});
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
+	const passwordEnabled = config?.password ?? true;
+	const passkeyEnabled = config?.passkey ?? false;
+	const emailOptions = emailSignInOptions(config);
+	const [emailSentTo, setEmailSentTo] = useState<string | null>(null);
+	const shownError = error ?? describeRedirectError(redirectError);
 
-	const handleSubmit = useCallback(
-		async (e: FormEvent) => {
-			e.preventDefault();
+	const run = useCallback(
+		async (action: () => Promise<PloyUser>, withPassword = false) => {
 			setError(null);
-
-			if (password.length < 8) {
-				setError("Password must be at least 8 characters");
-				return;
-			}
-
+			setNotice(null);
 			setIsSubmitting(true);
 
 			try {
-				const user = await signUp(
-					email,
-					password,
-					fields.length > 0 ? metadata : undefined,
-				);
+				const user = await action();
+				// Password accounts sign in only after verifying their email.
+				if (
+					withPassword &&
+					config?.emailVerificationRequired &&
+					!user.emailVerified
+				) {
+					setNotice(
+						`Check your inbox: we sent a link to ${user.email} to verify your email address.`,
+					);
+					return;
+				}
 				onSuccess?.(user);
 				if (redirectTo && typeof window !== "undefined") {
 					window.location.href = redirectTo;
@@ -57,17 +84,136 @@ export function SignUpForm({
 				setIsSubmitting(false);
 			}
 		},
-		[email, password, metadata, fields, signUp, onSuccess, onError, redirectTo],
+		[onSuccess, onError, redirectTo, config?.emailVerificationRequired],
+	);
+
+	const signUpWithKey = useCallback(async () => {
+		if (!email) {
+			setError("Enter your email address first");
+			return;
+		}
+		await run(() =>
+			signUpWithPasskey(email, fields.length > 0 ? metadata : undefined),
+		);
+	}, [email, fields, metadata, run, signUpWithPasskey]);
+
+	/** Sign up with a link or code by email: the account is created on use. */
+	const signUpWithEmail = useCallback(async () => {
+		if (!email) {
+			setError("Enter your email address first");
+			return;
+		}
+		setError(null);
+		setNotice(null);
+		setIsSubmitting(true);
+		try {
+			const send = emailOptions.code ? sendEmailCode : sendMagicLink;
+			await send(email, {
+				redirectTo,
+				metadata: fields.length > 0 ? metadata : undefined,
+			});
+			setEmailSentTo(email);
+		} catch (err) {
+			const error =
+				err instanceof Error ? err : new Error("Could not send the email");
+			setError(error.message);
+			onError?.(error);
+		} finally {
+			setIsSubmitting(false);
+		}
+	}, [
+		email,
+		emailOptions.code,
+		fields,
+		metadata,
+		onError,
+		redirectTo,
+		sendEmailCode,
+		sendMagicLink,
+	]);
+
+	const handleSubmit = useCallback(
+		async (e: FormEvent) => {
+			e.preventDefault();
+			if (!passwordEnabled) {
+				await (passkeyEnabled || !emailOptions.available
+					? signUpWithKey()
+					: signUpWithEmail());
+				return;
+			}
+			if (password.length < 8) {
+				setError("Password must be at least 8 characters");
+				return;
+			}
+			await run(
+				() => signUp(email, password, fields.length > 0 ? metadata : undefined),
+				true,
+			);
+		},
+		[
+			email,
+			password,
+			metadata,
+			fields,
+			signUp,
+			run,
+			passwordEnabled,
+			passkeyEnabled,
+			emailOptions.available,
+			signUpWithKey,
+			signUpWithEmail,
+		],
 	);
 
 	const handleMetadataChange = useCallback((key: string, value: string) => {
 		setMetadata((prev) => ({ ...prev, [key]: value }));
 	}, []);
 
+	const emailPrimary =
+		!passwordEnabled && !passkeyEnabled && emailOptions.available;
+
+	const branding = !resolvedAppearance?.hideBranding && (
+		<div className={styles.branding}>
+			<span>Secured by</span>
+			<div className={styles.brandingLogo}>
+				<ShieldCheckIcon className={styles.brandingIcon} />
+				<span>Ploy Auth</span>
+			</div>
+		</div>
+	);
+
+	if (emailSentTo) {
+		return (
+			<div
+				{...rootProps(
+					theme,
+					resolvedAppearance,
+					`${styles.container} ${className ?? ""}`,
+				)}
+			>
+				<EmailSentStep
+					email={emailSentTo}
+					withCode={emailOptions.code}
+					withLink={emailOptions.link}
+					onBack={() => {
+						setEmailSentTo(null);
+					}}
+					onSuccess={onSuccess}
+					onError={onError}
+					redirectTo={redirectTo}
+					branding={branding}
+				/>
+			</div>
+		);
+	}
+
 	return (
 		<div
-			className={`${styles.container} ${className ?? ""}`.trim()}
-			{...(theme !== "auto" ? { "data-ploy-theme": theme } : {})}
+			{...rootProps(
+				theme,
+				resolvedAppearance,
+				`${styles.container} ${className ?? ""}`,
+			)}
 		>
 			<div className={styles.card}>
 				<div className={styles.header}>
@@ -77,86 +223,146 @@ export function SignUpForm({
 					</p>
 				</div>
 
-				<form
-					className={styles.form}
-					onSubmit={(e) => {
-						void handleSubmit(e);
-					}}
-				>
-					<div className={styles.field}>
-						<label htmlFor="ploy-signup-email" className={styles.label}>
-							Email address
-						</label>
-						<input
-							type="email"
-							id="ploy-signup-email"
-							value={email}
-							onChange={(e) => {
-								setEmail(e.target.value);
-							}}
-							required
-							autoComplete="email"
-							disabled={isSubmitting}
-							className={styles.input}
-						/>
+				{config?.allowSignups === false ? (
+					<div className={styles.error} role="alert">
+						Sign-ups are disabled for this app.
 					</div>
-
-					<div className={styles.field}>
-						<label htmlFor="ploy-signup-password" className={styles.label}>
-							Password
-						</label>
-						<input
-							type="password"
-							id="ploy-signup-password"
-							value={password}
-							onChange={(e) => {
-								setPassword(e.target.value);
-							}}
-							required
-							autoComplete="new-password"
+				) : (
+					<>
+						<AlternativeMethods
+							redirectTo={redirectTo}
 							disabled={isSubmitting}
-							minLength={8}
-							className={styles.input}
+							showDivider
 						/>
-					</div>
 
-					{fields.map((field) => (
-						<div key={field} className={styles.field}>
-							<label
-								htmlFor={`ploy-signup-${field}`}
-								className={styles.label}
-								style={{ textTransform: "capitalize" }}
-							>
-								{field}
-							</label>
-							<input
-								id={`ploy-signup-${field}`}
-								type="text"
-								value={metadata[field] || ""}
-								onChange={(e) => {
-									handleMetadataChange(field, e.target.value);
-								}}
+						<form
+							className={styles.form}
+							onSubmit={(e) => {
+								void handleSubmit(e);
+							}}
+						>
+							<div className={styles.field}>
+								<label htmlFor="ploy-signup-email" className={styles.label}>
+									Email address
+								</label>
+								<input
+									type="email"
+									id="ploy-signup-email"
+									value={email}
+									onChange={(e) => {
+										setEmail(e.target.value);
+									}}
+									required
+									autoComplete="email"
+									disabled={isSubmitting}
+									className={styles.input}
+								/>
+							</div>
+
+							{passwordEnabled && (
+								<div className={styles.field}>
+									<label
+										htmlFor="ploy-signup-password"
+										className={styles.label}
+									>
+										Password
+									</label>
+									<input
+										type="password"
+										id="ploy-signup-password"
+										value={password}
+										onChange={(e) => {
+											setPassword(e.target.value);
+										}}
+										required
+										autoComplete="new-password"
+										disabled={isSubmitting}
+										minLength={8}
+										className={styles.input}
+									/>
+								</div>
+							)}
+
+							{fields.map((field) => (
+								<div key={field} className={styles.field}>
+									<label
+										htmlFor={`ploy-signup-${field}`}
+										className={styles.label}
+										style={{ textTransform: "capitalize" }}
+									>
+										{field}
+									</label>
+									<input
+										id={`ploy-signup-${field}`}
+										type="text"
+										value={metadata[field] || ""}
+										onChange={(e) => {
+											handleMetadataChange(field, e.target.value);
+										}}
+										disabled={isSubmitting}
+										className={styles.input}
+									/>
+								</div>
+							))}
+
+							{shownError && (
+								<div className={styles.error} role="alert">
+									{shownError}
+								</div>
+							)}
+							{notice && (
+								<div className={styles.notice} role="status">
+									{notice}
+								</div>
+							)}
+
+							<button
+								type="submit"
 								disabled={isSubmitting}
-								className={styles.input}
-							/>
-						</div>
-					))}
+								className={styles.button}
+							>
+								{emailPrimary
+									? isSubmitting
+										? "Sending..."
+										: emailOptions.label
+									: isSubmitting
+										? "Creating account..."
+										: passwordEnabled
+											? "Continue"
+											: "Continue with a passkey"}
+								<ChevronRightIcon className={styles.buttonIcon} />
+							</button>
 
-					{error && (
-						<div className={styles.error} role="alert">
-							{error}
-						</div>
-					)}
+							{passwordEnabled && passkeyEnabled && (
+								<button
+									type="button"
+									disabled={isSubmitting}
+									className={styles.socialButton}
+									onClick={() => {
+										void signUpWithKey();
+									}}
+								>
+									<PasskeyIcon className={styles.socialIcon} />
+									<span>Use a passkey instead of a password</span>
+								</button>
+							)}
 
-					<button
-						type="submit"
-						disabled={isSubmitting}
-						className={styles.button}
-					>
-						{isSubmitting ? "Creating account..." : "Continue"}
-						<ChevronRightIcon className={styles.buttonIcon} />
-					</button>
-				</form>
+							{emailOptions.available && !emailPrimary && (
+								<button
+									type="button"
+									disabled={isSubmitting}
+									className={styles.socialButton}
+									onClick={() => {
+										void signUpWithEmail();
+									}}
+								>
+									<MailIcon className={styles.socialIcon} />
+									<span>{emailOptions.label}</span>
+								</button>
+							)}
+						</form>
+					</>
+				)}
 
 				<div className={styles.footer}>
 					{onSignInClick && (
@@ -172,13 +378,7 @@ export function SignUpForm({
 						</p>
 					)}
 
-					<div className={styles.branding}>
-						<span>Secured by</span>
-						<div className={styles.brandingLogo}>
-							<ShieldCheckIcon className={styles.brandingIcon} />
-							<span>Ploy Auth</span>
-						</div>
-					</div>
+					{branding}
 				</div>
 			</div>
 		</div>

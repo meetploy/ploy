@@ -7,10 +7,25 @@ import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 
 import { publishRequestLogEntry } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
+import { WORKER_JOB_KINDS, type WorkerJobKind } from "@meetploy/shared";
 
 import type { QueuedRequestLogEntry } from "@meetploy/cache";
 
 export const requestsRoutes = new OpenAPIHono();
+
+// request_log.request_size and response_size are int4 columns; one oversized
+// value would fail the whole batch insert.
+const MAX_INT32 = 2_147_483_647;
+
+function clampToInt32(value: number | undefined): number | undefined {
+	return value === undefined ? undefined : Math.min(value, MAX_INT32);
+}
+
+// "text/html; charset=utf-8" -> "text/html", so analytics group by media type.
+function mediaType(contentType: string | undefined): string | undefined {
+	const type = contentType?.split(";")[0].trim().toLowerCase();
+	return type || undefined;
+}
 
 const ingestRoute = createRoute({
 	method: "post",
@@ -35,10 +50,16 @@ const ingestRoute = createRoute({
 						clientIp: z.string().optional(),
 						wallTime: z.number().optional(),
 						cpuTime: z.number().optional(),
+						requestSize: z.number().int().nonnegative().optional(),
+						responseSize: z.number().int().nonnegative().optional(),
+						responseContentType: z.string().optional(),
 						outcome: z.string().optional(),
 						eventTimestamp: z.number().optional(),
 						origin: z.string().optional(),
 						userAgent: z.string().optional(),
+						handlerPod: z.string().max(253).optional(),
+						callerDeploymentId: z.string().max(64).optional(),
+						trigger: z.enum(WORKER_JOB_KINDS).optional(),
 					}),
 				},
 			},
@@ -73,10 +94,16 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		clientIp?: string;
 		wallTime?: number;
 		cpuTime?: number;
+		requestSize?: number;
+		responseSize?: number;
+		responseContentType?: string;
 		outcome?: string;
 		eventTimestamp?: number;
 		origin?: string;
 		userAgent?: string;
+		handlerPod?: string;
+		callerDeploymentId?: string;
+		trigger?: WorkerJobKind;
 	};
 
 	try {
@@ -106,9 +133,10 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 				? typedHashVisitor(payload.clientIp, payload.userAgent)
 				: undefined;
 
-		// Infer content type from path
+		// workerd builds before ploy.8 do not report the response's Content-Type
 		const typedInferContentType = inferContentType as (path: string) => string;
-		const responseContentType: string = typedInferContentType(path);
+		const responseContentType: string =
+			mediaType(payload.responseContentType) ?? typedInferContentType(path);
 
 		// Publish request log to Redis stream for async processing
 		// Use pre-generated id and createdAt from handler to ensure accurate timing
@@ -124,6 +152,8 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			clientIp: payload.clientIp,
 			wallTime: payload.wallTime,
 			cpuTime: payload.cpuTime,
+			requestSize: clampToInt32(payload.requestSize),
+			responseSize: clampToInt32(payload.responseSize),
 			outcome: payload.outcome,
 			timestamp: payload.eventTimestamp
 				? new Date(payload.eventTimestamp).toISOString()
@@ -134,6 +164,9 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			visitorHash,
 			traceId: payload.traceId,
 			requestId: payload.requestId,
+			handlerPod: payload.handlerPod,
+			callerDeploymentId: payload.callerDeploymentId,
+			trigger: payload.trigger,
 		};
 		await publishRequestLogEntry(entry);
 

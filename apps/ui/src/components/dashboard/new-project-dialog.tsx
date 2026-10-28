@@ -6,6 +6,10 @@ import { useState } from "react";
 import { MonorepoProjectPicker } from "@/components/repository/monorepo-project-picker";
 import { PloyProjectCreator } from "@/components/repository/ploy-project-creator";
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
+import {
+	TEMPLATE_OPTIONS,
+	type TemplateType,
+} from "@/components/repository/repository-selector";
 import { SourceProviderTabs } from "@/components/repository/source-provider-tabs";
 import { toast } from "@/components/ui/use-toast";
 import { useSourceProviderPreference } from "@/hooks/useSourceProviderPreference";
@@ -30,7 +34,6 @@ import {
 	Separator,
 } from "@meetploy/storybook";
 
-import type { TemplateType } from "@/components/repository/repository-selector";
 import type { Organization, Project } from "@/lib/types";
 import type React from "react";
 
@@ -81,7 +84,7 @@ export function NewProjectDialog({
 	const api = useApi();
 	const config = useAppConfig();
 	const { user } = useUser();
-	const { signIn } = useAuth();
+	const { linkSocial } = useAuth();
 	const { capture } = useAnalytics();
 	const { source, setSource, rememberSource } = useSourceProviderPreference(
 		!!user?.hasGitHubAccount,
@@ -228,10 +231,13 @@ export function NewProjectDialog({
 	const handleConnectGitHub = async () => {
 		setIsConnectingGitHub(true);
 		try {
-			await signIn.social({
+			const { error } = await linkSocial({
 				provider: "github",
 				callbackURL: config.authCallbackUrl,
 			});
+			if (error) {
+				throw new Error(error.message ?? "Failed to connect to GitHub");
+			}
 		} catch (error: unknown) {
 			toast({
 				title: (error as Error)?.message ?? "Failed to connect to GitHub",
@@ -468,41 +474,28 @@ export function NewProjectDialog({
 											createProjectMutation.isPending
 										}
 									>
-										<div className="flex items-start space-x-3 space-y-0">
-											<RadioGroupItem
-												value="nextjs"
-												id="dialog-template-nextjs"
-											/>
-											<div className="space-y-1 leading-none">
-												<Label
-													htmlFor="dialog-template-nextjs"
-													className="cursor-pointer font-medium"
-												>
-													Next.js
-												</Label>
-												<p className="text-sm text-muted-foreground">
-													Full-stack React framework with SSR support
-												</p>
+										{TEMPLATE_OPTIONS.map((option) => (
+											<div
+												key={option.value}
+												className="flex items-start space-x-3 space-y-0"
+											>
+												<RadioGroupItem
+													value={option.value}
+													id={`dialog-template-${option.value}`}
+												/>
+												<div className="space-y-1 leading-none">
+													<Label
+														htmlFor={`dialog-template-${option.value}`}
+														className="cursor-pointer font-medium"
+													>
+														{option.label}
+													</Label>
+													<p className="text-sm text-muted-foreground">
+														{option.description}
+													</p>
+												</div>
 											</div>
-										</div>
-										<div className="flex items-start space-x-3 space-y-0">
-											<RadioGroupItem
-												value="worker"
-												id="dialog-template-worker"
-											/>
-											<div className="space-y-1 leading-none">
-												<Label
-													htmlFor="dialog-template-worker"
-													className="cursor-pointer font-medium"
-												>
-													Worker
-												</Label>
-												<p className="text-sm text-muted-foreground">
-													Lightweight edge worker for APIs and serverless
-													functions
-												</p>
-											</div>
-										</div>
+										))}
 									</RadioGroup>
 								</div>
 								<div className="flex items-center space-x-2">

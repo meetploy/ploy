@@ -435,6 +435,38 @@ NEXT_PUBLIC_API_URL=https://api.yourdomain.com
 # https://api.yourdomain.com/webhooks/github
 ```
 
+### Ploy-managed DNS
+
+Organization domains can be delegated to Ploy, which then answers DNS for them
+and routes subdomains to your projects. The authoritative DNS plane is
+switchable with `DNS_PROVIDER`; your records always live in Ploy's own database,
+regardless of which provider serves them.
+
+```bash
+# Ploy's own resolver answers queries (default)
+DNS_PROVIDER=self_hosted
+
+# Or hand authority to a managed DNS zone
+DNS_PROVIDER=google_cloud_dns
+GOOGLE_CLOUD_PROJECT=your-project-id
+# Optional: keep customer zones in a separate project (defaults to GOOGLE_CLOUD_PROJECT)
+GOOGLE_CLOUD_DNS_PROJECT=your-customer-dns-project-id
+GOOGLE_CLOUD_DNS_CREDENTIALS=<base64-encoded service account JSON>
+
+# How long a synced zone is trusted before it is reconciled again
+DNS_SYNC_DRIFT_SECONDS=3600
+```
+
+With `self_hosted`, run the `dns-resolver` service: it needs UDP and TCP port 53
+and your registrar must delegate the domain to the nameservers Ploy shows in the
+dashboard (`*.ns.<CUSTOM_DOMAIN>`, so `CUSTOM_DOMAIN` must itself resolve to
+that host). With a managed provider, the resolver service is not needed — Ploy
+creates a zone per domain and reconciles your records into it, and the dashboard
+shows the nameservers that zone was given.
+
+The provider is recorded per domain when its zone is created, so changing
+`DNS_PROVIDER` later only affects domains delegated after the change.
+
 ### SSL/TLS Certificates
 
 Use a reverse proxy like Nginx or Caddy for SSL:
@@ -520,6 +552,31 @@ services:
           cpus: "0.5"
           memory: 512M
 ```
+
+### Worker CPU Limits
+
+Each invocation of a deployed worker gets a CPU time budget from its
+organization's plan. Organizations on a self-hosted instance use the
+**Free** limits unless you assign a plan or override them. Set these on the
+`internal` service (or the unified container); `0` turns a limit off:
+
+| Variable                              | Default (Free / Pro / Enterprise) |
+| ------------------------------------- | --------------------------------- |
+| `WORKER_CPU_LIMIT_MS_<PLAN>`          | `1000` / `30000` / `300000`       |
+| `WORKER_CPU_LIMIT_MS_QUEUE_<PLAN>`    | `5000` / `30000` / `300000`       |
+| `WORKER_CPU_LIMIT_MS_TIMER_<PLAN>`    | `5000` / `30000` / `300000`       |
+| `WORKER_CPU_LIMIT_MS_CRON_<PLAN>`     | `10000` / `300000` / `900000`     |
+| `WORKER_CPU_LIMIT_MS_WORKFLOW_<PLAN>` | `15000` / `300000` / `900000`     |
+
+`<PLAN>` is `FREE`, `PRO`, or `ENTERPRISE`, for example
+`WORKER_CPU_LIMIT_MS_CRON_FREE=60000`. The first row applies to HTTP requests.
+
+The startup limit for a worker's top-level code is set on the `handler`
+service with `WORKER_STARTUP_CPU_LIMIT_MS` (default `5000`, `0` turns it off).
+
+All deployments on a handler share one JavaScript thread, so these limits are
+what stop one runaway deployment from stalling the others. Raise them rather
+than turning them off.
 
 ### Monitoring
 
