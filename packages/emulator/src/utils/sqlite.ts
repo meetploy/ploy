@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS auth_settings (
   allow_signups INTEGER NOT NULL DEFAULT 1,
   require_email_verification INTEGER NOT NULL DEFAULT 0,
   require_name INTEGER NOT NULL DEFAULT 0,
+  email_templates TEXT,
   updated_at INTEGER DEFAULT (strftime('%s', 'now'))
 );
 
@@ -387,6 +388,7 @@ function ensureTableCompatibility(db: SqliteDatabase): void {
 		expiration: "INTEGER",
 		encoding: "TEXT NOT NULL DEFAULT 'text'",
 	});
+	ensureColumns(db, "auth_settings", { email_templates: "TEXT" });
 	ensureColumns(db, "workflow_executions", {
 		dispatched_at: "INTEGER",
 		resume_at: "INTEGER",

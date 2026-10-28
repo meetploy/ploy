@@ -190,6 +190,8 @@ WORKDIR /app
 COPY --from=api-prep /app/api-dist ./
 # copy migrations files for API service to run migrations at runtime
 COPY --from=api-builder /app/packages/db/migrations ./migrations
+# project templates for "Create new repository" (apps/api/src/lib/templates.ts)
+COPY --from=api-builder /app/templates ./templates
 COPY --from=base-builder /app/.tool-versions ./
 EXPOSE 80
 ENV PORT=80
@@ -303,6 +305,7 @@ ENV NODE_ENV=production
 ENV WORKERD_BIN=/usr/local/bin/workerd
 EXPOSE 8080
 COPY --chmod=755 infra/handler-entrypoint.sh /app/handler-entrypoint.sh
+COPY --chmod=755 infra/configure-workerd-loader.sh /app/configure-workerd-loader.sh
 CMD ["/app/handler-entrypoint.sh"]
 
 # Internal preparation stage

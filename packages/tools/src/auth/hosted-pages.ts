@@ -21,6 +21,8 @@ export interface HostedPageOptions {
 	status?: string | null;
 	/** Offer "Email me a sign-in link": the setting is on and email is configured. */
 	magicLinkEnabled?: boolean;
+	/** Offer a sign-in code with a code entry step: on and email is configured. */
+	emailCodeEnabled?: boolean;
 }
 
 export interface PasswordPageOptions {
@@ -172,10 +174,36 @@ const field = (name) => String(new FormData(form).get(name) || "");
 if (passkeyButton && cfg.mode === "sign-in") passkeyButton.addEventListener("click", () => run(passkeySignIn));
 const validWithoutPassword = () => [...form.querySelectorAll("input")].filter((i) => i.name !== "password").every((i) => i.reportValidity());
 if (passkeyButton && cfg.mode === "sign-up") passkeyButton.addEventListener("click", () => { if (validWithoutPassword()) run(() => passkeySignUp(signUpBody(form))); });
+const codeForm = document.getElementById("code-form");
+const methodsBox = document.getElementById("methods");
+const dividerBox = document.getElementById("divider");
+let codeEmail = "";
+function showCodeStep(show) {
+  form.hidden = show; codeForm.hidden = !show;
+  if (methodsBox) methodsBox.hidden = show;
+  if (dividerBox) dividerBox.hidden = show;
+}
 function sendMagicLink() {
   if (!validWithoutPassword()) return;
   const body = { ...signUpBody(form), redirect: cfg.redirectTo };
-  run(() => api("magic-link", body), () => showNotice("Check your inbox: we sent a sign-in link to " + body.email + "."));
+  run(() => api(cfg.emailCode ? "email-code" : "magic-link", body), () => {
+    if (!cfg.emailCode || !codeForm) { showNotice("Check your inbox: we sent a sign-in link to " + body.email + "."); return; }
+    codeEmail = body.email;
+    showCodeStep(true);
+    showNotice("We emailed " + (cfg.magicLink ? "a sign-in link and a code" : "a code") + " to " + body.email + ". Enter the code to continue.");
+    codeForm.querySelector("input").focus();
+  });
+}
+if (codeForm) {
+  const codeInput = codeForm.querySelector("input");
+  codeInput.addEventListener("input", () => { codeInput.value = codeInput.value.replace(/\\D/g, "").slice(0, 6); });
+  codeForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    run(() => api("email-code/verify", { email: codeEmail, code: codeInput.value }));
+  });
+  document.getElementById("code-back").addEventListener("click", () => {
+    codeForm.reset(); showCodeStep(false); errorBox.hidden = true; noticeBox.hidden = true;
+  });
 }
 const magicButton = document.getElementById("magic");
 if (magicButton) magicButton.addEventListener("click", sendMagicLink);
@@ -296,16 +324,23 @@ export function renderHostedPage(options: HostedPageOptions): string {
 	const signupsOpen = settings.allowSignups;
 	const providers = Object.keys(settings.providers) as AuthProviderId[];
 	const magicLink = Boolean(options.magicLinkEnabled);
-	// Without passwords the sign-in link is the form's main action, unless a
+	const emailCode = Boolean(options.emailCodeEnabled);
+	// A sign-in link, a code, or both in one email.
+	const emailSignIn = magicLink || emailCode;
+	const emailLabel =
+		emailCode && !magicLink
+			? "Email me a sign-in code"
+			: "Email me a sign-in link";
+	// Without passwords the sign-in email is the form's main action, unless a
 	// passkey sign-up takes that place.
 	const magicLinkPrimary =
-		magicLink &&
+		emailSignIn &&
 		!settings.passwordEnabled &&
 		(isSignIn || !settings.passkeyEnabled);
 	const showForm =
 		settings.passwordEnabled ||
 		(!isSignIn && settings.passkeyEnabled) ||
-		magicLink;
+		emailSignIn;
 	const otherMode = isSignIn ? "sign-up" : "sign-in";
 	const otherHref = pageHref(otherMode, options.redirectTo);
 	const errorMessage = options.error
@@ -331,9 +366,12 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			: "";
 	const methods = providerButtons + (isSignIn ? passkeyButton : "");
 	const magicButton =
-		magicLink && !magicLinkPrimary
-			? `<button type="button" class="alt" id="magic">${ICONS.mail}<span>Email me a sign-in link</span></button>`
+		emailSignIn && !magicLinkPrimary
+			? `<button type="button" class="alt" id="magic">${ICONS.mail}<span>${emailLabel}</span></button>`
 			: "";
+	const codeForm = emailCode
+		? `<form id="code-form" hidden><div><label for="code">Sign-in code</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required></div><button type="submit" class="primary">Continue</button><button type="button" class="alt" id="code-back">Use a different email</button></form>`
+		: "";
 
 	const fields = [
 		!isSignIn && settings.requireName
@@ -341,7 +379,7 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			: "",
 		// A sign-in link for an unknown address creates the account, which then
 		// needs a name; the field appears when the server asks for it.
-		isSignIn && magicLink && signupsOpen && settings.requireName
+		isSignIn && emailSignIn && signupsOpen && settings.requireName
 			? '<div id="name-row" hidden><label for="name">Name</label><input id="name" name="name" autocomplete="name" required disabled></div>'
 			: "",
 		`<div><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="${isSignIn ? "username webauthn" : "email"}" required></div>`,
@@ -351,7 +389,7 @@ export function renderHostedPage(options: HostedPageOptions): string {
 	].join("");
 
 	const submitLabel = magicLinkPrimary
-		? "Email me a sign-in link"
+		? emailLabel
 		: isSignIn
 			? "Continue"
 			: settings.passwordEnabled
@@ -361,9 +399,9 @@ export function renderHostedPage(options: HostedPageOptions): string {
 	const body =
 		!isSignIn && !signupsOpen
 			? `<p class="subtitle">Sign-ups are disabled for this app.</p>`
-			: `${methods ? `<div class="methods">${methods}</div>` : ""}${methods && showForm ? '<div class="divider">or</div>' : ""}${
+			: `${methods ? `<div class="methods" id="methods">${methods}</div>` : ""}${methods && showForm ? '<div class="divider" id="divider">or</div>' : ""}${
 					showForm
-						? `<form id="form">${fields}<button type="submit" class="primary">${submitLabel}</button>${isSignIn ? `${magicButton}<button type="button" class="alt" id="resend" hidden>Resend verification email</button>` : passkeyButton + magicButton}</form>`
+						? `<form id="form">${fields}<button type="submit" class="primary">${submitLabel}</button>${isSignIn ? `${magicButton}<button type="button" class="alt" id="resend" hidden>Resend verification email</button>` : passkeyButton + magicButton}</form>${codeForm}`
 						: ""
 				}`;
 
@@ -385,6 +423,8 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			mode,
 			password: settings.passwordEnabled,
 			magicLinkPrimary,
+			magicLink,
+			emailCode,
 			redirectTo: options.redirectTo,
 		},
 		nonce,
