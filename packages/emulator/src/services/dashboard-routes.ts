@@ -4,7 +4,12 @@ import { fileURLToPath } from "node:url";
 
 import { getWorkflowName } from "@/config/ploy-config.js";
 
-import { EMULATOR_AUTH_TABLE_NAMES } from "./auth-service.js";
+import { normalizeAuthEmailTemplates } from "@meetploy/shared";
+
+import {
+	EMULATOR_AUTH_TABLE_NAMES,
+	parseEmulatorEmailTemplates,
+} from "./auth-service.js";
 import { triggerScheduledHandler } from "./cron-service.js";
 import {
 	clearEmulatorEmails,
@@ -454,6 +459,7 @@ export function createDashboardRoutes(
 							allow_signups: number;
 							require_email_verification: number;
 							require_name: number;
+							email_templates: string | null;
 							updated_at: number;
 					  }
 					| undefined;
@@ -464,6 +470,7 @@ export function createDashboardRoutes(
 						allowSignups: true,
 						requireEmailVerification: false,
 						requireName: false,
+						emailTemplates: null,
 					});
 				}
 
@@ -472,6 +479,7 @@ export function createDashboardRoutes(
 					allowSignups: settings.allow_signups === 1,
 					requireEmailVerification: settings.require_email_verification === 1,
 					requireName: settings.require_name === 1,
+					emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
 				});
 			} catch (err) {
 				return c.json(
@@ -488,13 +496,14 @@ export function createDashboardRoutes(
 					allowSignups?: boolean;
 					requireEmailVerification?: boolean;
 					requireName?: boolean;
+					emailTemplates?: unknown;
 				} = await c.req.json();
 
 				const db = dbManager.emulatorDb;
 
 				// Build update query dynamically based on provided fields
 				const updates: string[] = [];
-				const values: (number | string)[] = [];
+				const values: (number | string | null)[] = [];
 
 				if (body.sessionTokenExpiry !== undefined) {
 					updates.push("session_token_expiry = ?");
@@ -512,6 +521,11 @@ export function createDashboardRoutes(
 					updates.push("require_name = ?");
 					values.push(body.requireName ? 1 : 0);
 				}
+				if (body.emailTemplates !== undefined) {
+					const templates = normalizeAuthEmailTemplates(body.emailTemplates);
+					updates.push("email_templates = ?");
+					values.push(templates ? JSON.stringify(templates) : null);
+				}
 
 				if (updates.length > 0) {
 					updates.push("updated_at = strftime('%s', 'now')");
@@ -527,6 +541,7 @@ export function createDashboardRoutes(
 					allow_signups: number;
 					require_email_verification: number;
 					require_name: number;
+					email_templates: string | null;
 				};
 
 				return c.json({
@@ -534,6 +549,7 @@ export function createDashboardRoutes(
 					allowSignups: settings.allow_signups === 1,
 					requireEmailVerification: settings.require_email_verification === 1,
 					requireName: settings.require_name === 1,
+					emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
 				});
 			} catch (err) {
 				return c.json(

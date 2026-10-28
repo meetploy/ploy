@@ -2,6 +2,7 @@ import {
 	createHash,
 	createHmac,
 	randomBytes,
+	randomInt,
 	timingSafeEqual,
 } from "node:crypto";
 
@@ -12,6 +13,10 @@ export const FLOW_TTL_SECONDS = 10 * 60;
 export const EMAIL_VERIFICATION_TTL_SECONDS = 24 * 60 * 60;
 export const PASSWORD_RESET_TTL_SECONDS = 60 * 60;
 export const MAGIC_LINK_TTL_SECONDS = 15 * 60;
+export const EMAIL_CODE_TTL_SECONDS = 10 * 60;
+/** Guesses allowed per sign-in code before it is invalidated. */
+export const EMAIL_CODE_MAX_ATTEMPTS = 5;
+export const EMAIL_CODE_LENGTH = 6;
 
 export interface SessionPayload {
 	sub: string;
@@ -263,4 +268,34 @@ export function verifyPasswordResetToken(
 			currentPasswordHash !== "" &&
 			safeEqual(fp, passwordFingerprint(currentPasswordHash, secret)),
 	};
+}
+
+/** A uniformly random 6-digit sign-in code. */
+export function createEmailCode(): string {
+	return String(randomInt(0, 10 ** EMAIL_CODE_LENGTH)).padStart(
+		EMAIL_CODE_LENGTH,
+		"0",
+	);
+}
+
+/**
+ * Stored form of a sign-in code: keyed with the project secret, so the small
+ * code space cannot be brute-forced from a leaked table, and bound to its row.
+ */
+export function hashEmailCode(
+	rowId: string,
+	code: string,
+	secret: string,
+): string {
+	return sign(`${rowId}:${code}`, derivedKey(secret, "email-code"));
+}
+
+/** Constant-time check of a submitted code against its stored hash. */
+export function emailCodeMatches(
+	storedHash: string,
+	rowId: string,
+	code: string,
+	secret: string,
+): boolean {
+	return safeEqual(storedHash, hashEmailCode(rowId, code, secret));
 }

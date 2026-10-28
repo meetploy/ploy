@@ -24,8 +24,15 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
-import { canManageOrganization, isDevAiSandboxProject } from "@meetploy/shared";
+import {
+	AUTH_EMAIL_KINDS,
+	AUTH_EMAIL_TEMPLATE_LIMITS,
+	canManageOrganization,
+	isDevAiSandboxProject,
+	normalizeAuthEmailTemplates,
+} from "@meetploy/shared";
 import { triggerCronBinding } from "@meetploy/tools";
+import { previewAuthEmail } from "@meetploy/tools/auth";
 
 import type { ServerTypes } from "@/vars.js";
 import type { DeploymentStatus } from "@meetploy/db";
@@ -2296,6 +2303,42 @@ const authProviderSchema = z.object({
 	keyId: z.string().nullable(),
 });
 
+const authEmailTemplateSchema = z.object({
+	subject: z
+		.string()
+		.max(AUTH_EMAIL_TEMPLATE_LIMITS.subject)
+		.nullable()
+		.optional(),
+	heading: z
+		.string()
+		.max(AUTH_EMAIL_TEMPLATE_LIMITS.heading)
+		.nullable()
+		.optional(),
+	body: z.string().max(AUTH_EMAIL_TEMPLATE_LIMITS.body).nullable().optional(),
+	buttonLabel: z
+		.string()
+		.max(AUTH_EMAIL_TEMPLATE_LIMITS.buttonLabel)
+		.nullable()
+		.optional(),
+});
+
+const authEmailKindSchema = z.enum(AUTH_EMAIL_KINDS);
+
+/** Overrides per auth email kind; plain text with {{placeholders}}. */
+const authEmailTemplatesSchema = z
+	.object(
+		Object.fromEntries(
+			AUTH_EMAIL_KINDS.map((kind) => [
+				kind,
+				authEmailTemplateSchema.optional(),
+			]),
+		) as Record<
+			(typeof AUTH_EMAIL_KINDS)[number],
+			z.ZodOptional<typeof authEmailTemplateSchema>
+		>,
+	)
+	.strict();
+
 const authBindingSchema = z.object({
 	id: z.string(),
 	projectId: z.string(),
@@ -2310,12 +2353,15 @@ const authBindingSchema = z.object({
 	passkeyEnabled: z.boolean(),
 	/** Email sign-in links; only work while the organization can send email. */
 	magicLinkEnabled: z.boolean(),
+	/** 6-digit email sign-in codes; only work while the org can send email. */
+	emailCodeEnabled: z.boolean(),
 	sessionExpiry: z.number(),
 	requireEmailVerification: z.boolean(),
 	/** Sending domain for auth emails; null uses the org's ploy.email domain. */
 	emailDomainId: z.string().nullable(),
 	emailFromLocalPart: z.string(),
 	emailFromName: z.string().nullable(),
+	emailTemplates: authEmailTemplatesSchema.nullable(),
 	providers: z.array(authProviderSchema),
 	createdAt: z.coerce.date(),
 	updatedAt: z.coerce.date(),
@@ -2343,11 +2389,13 @@ function serializeAuthBinding(
 		passwordEnabled: binding.passwordEnabled,
 		passkeyEnabled: binding.passkeyEnabled,
 		magicLinkEnabled: binding.magicLinkEnabled,
+		emailCodeEnabled: binding.emailCodeEnabled,
 		sessionExpiry: binding.sessionExpiry,
 		requireEmailVerification: binding.requireEmailVerification,
 		emailDomainId: binding.emailDomainId,
 		emailFromLocalPart: binding.emailFromLocalPart,
 		emailFromName: binding.emailFromName,
+		emailTemplates: normalizeAuthEmailTemplates(binding.emailTemplates),
 		providers: Object.values(AuthProvider).map((provider) => {
 			const row = binding.providers.find((p) => p.provider === provider);
 			return {
@@ -2470,6 +2518,7 @@ const updateAuthBindingSettingsSchema = z.object({
 	passwordEnabled: z.boolean().optional(),
 	passkeyEnabled: z.boolean().optional(),
 	magicLinkEnabled: z.boolean().optional(),
+	emailCodeEnabled: z.boolean().optional(),
 	sessionExpiry: z.number().int().min(300).max(7776000).optional(), // 5 minutes to 90 days
 	requireEmailVerification: z.boolean().optional(),
 	emailDomainId: z.string().min(1).nullable().optional(),
@@ -2491,6 +2540,8 @@ const updateAuthBindingSettingsSchema = z.object({
 		.refine((value) => !/[\r\n]/.test(value), "Must be a single line")
 		.nullable()
 		.optional(),
+	/** Replaces all overrides; null or {} restores the default emails. */
+	emailTemplates: authEmailTemplatesSchema.nullable().optional(),
 	providers: z
 		.object({
 			google: authProviderUpdateSchema.optional(),
@@ -2570,7 +2621,11 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	}
 
 	const { id, authBindingId } = c.req.param();
-	const { providers: providerUpdates, ...settings } = c.req.valid("json");
+	const {
+		providers: providerUpdates,
+		emailTemplates,
+		...settings
+	} = c.req.valid("json");
 
 	const userOrganization = await db.query.userOrganization.findFirst({
 		where: {
@@ -2680,6 +2735,7 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 		(settings.passwordEnabled ?? authBinding.passwordEnabled) ||
 		(settings.passkeyEnabled ?? authBinding.passkeyEnabled) ||
 		(settings.magicLinkEnabled ?? authBinding.magicLinkEnabled) ||
+		(settings.emailCodeEnabled ?? authBinding.emailCodeEnabled) ||
 		Object.values(AuthProvider).some(providerEnabled);
 	if (!hasSignInMethod) {
 		throw new HTTPException(400, {
@@ -2706,11 +2762,19 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 		settings.emailFromName = null;
 	}
 
+	const bindingUpdate: Partial<typeof tables.projectAuthBinding.$inferInsert> =
+		emailTemplates === undefined
+			? settings
+			: {
+					...settings,
+					emailTemplates: normalizeAuthEmailTemplates(emailTemplates),
+				};
+
 	await db.transaction(async (tx) => {
-		if (Object.keys(settings).length > 0) {
+		if (Object.keys(bindingUpdate).length > 0) {
 			await tx
 				.update(tables.projectAuthBinding)
-				.set(settings)
+				.set(bindingUpdate)
 				.where(eq(tables.projectAuthBinding.id, authBindingId));
 		}
 		for (const write of providerWrites) {
@@ -2744,6 +2808,118 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 				authBinding.database?.name ?? "Unknown",
 			),
 		},
+		200,
+	);
+});
+
+const previewOrganizationAuthEmail = createRoute({
+	method: "post",
+	path: "/{id}/auth-bindings/{authBindingId}/email-preview",
+	request: {
+		params: z.object({
+			id: z.string(),
+			authBindingId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						kind: authEmailKindSchema,
+						/** Unsaved overrides to preview; omitted shows the default email. */
+						template: authEmailTemplateSchema.nullable().optional(),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						subject: z.string(),
+						html: z.string(),
+						text: z.string(),
+					}),
+				},
+			},
+			description: "Rendered sample of the auth email",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Access denied",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Auth binding not found",
+		},
+	},
+});
+
+organization.openapi(previewOrganizationAuthEmail, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id, authBindingId } = c.req.param();
+	const { kind, template } = c.req.valid("json");
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+			organizationId: id,
+		},
+	});
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const authBinding = await db.query.projectAuthBinding.findFirst({
+		where: {
+			id: authBindingId,
+		},
+		columns: { projectId: true, magicLinkEnabled: true },
+	});
+	const project = authBinding
+		? await db.query.project.findFirst({
+				where: {
+					id: authBinding.projectId,
+					organizationId: id,
+					status: { ne: ProjectStatus.DELETED },
+				},
+				columns: { name: true },
+			})
+		: undefined;
+	if (!authBinding || !project) {
+		throw new HTTPException(404, {
+			message: "Auth binding not found",
+		});
+	}
+
+	const message = previewAuthEmail(kind, {
+		appName: project.name,
+		template: normalizeAuthEmailTemplates({ [kind]: template })?.[kind],
+		withLink: authBinding.magicLinkEnabled,
+	});
+	return c.json(
+		{ subject: message.subject, html: message.html, text: message.text },
 		200,
 	);
 });

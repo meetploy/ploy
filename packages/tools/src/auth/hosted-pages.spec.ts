@@ -56,6 +56,7 @@ function setup(
 			passwordEnabled: true,
 			passkeyEnabled: true,
 			magicLinkEnabled: false,
+			emailCodeEnabled: false,
 			allowSignups: true,
 			requireName: false,
 			sessionExpiry: 3600,
@@ -227,6 +228,44 @@ describe("hosted pages", () => {
 		);
 		expect(html).toContain('"magicLinkPrimary":true');
 		expect(html).toContain('<div id="name-row" hidden>');
+	});
+
+	it("adds a code entry step when sign-in codes are enabled", async () => {
+		const without = await (
+			await setup({ emailCodeEnabled: true }).request("/sign-in")
+		).text();
+		expect(without).not.toContain('id="code-form"');
+
+		const codeOnly = await (
+			await setup(
+				{
+					passwordEnabled: false,
+					passkeyEnabled: false,
+					emailCodeEnabled: true,
+				},
+				"Acme Store",
+				inbox(),
+			).request("/sign-in")
+		).text();
+		expect(codeOnly).toContain(
+			'<button type="submit" class="primary">Email me a sign-in code</button>',
+		);
+		expect(codeOnly).toContain('<form id="code-form" hidden>');
+		expect(codeOnly).toContain('autocomplete="one-time-code"');
+		expect(codeOnly).toContain('"emailCode":true');
+		expect(codeOnly).toContain('"magicLinkPrimary":true');
+
+		const both = await (
+			await setup(
+				{ magicLinkEnabled: true, emailCodeEnabled: true },
+				"Acme Store",
+				inbox(),
+			).request("/sign-up")
+		).text();
+		expect(both).toContain('id="magic"');
+		expect(both).toContain("Email me a sign-in link");
+		expect(both).toContain('<form id="code-form" hidden>');
+		expect(both).toContain('"magicLink":true');
 	});
 
 	it("confirms a sign-in link with a form post and escapes the token", async () => {

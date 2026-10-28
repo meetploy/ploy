@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "4d8302e6-399a-46c0-9924-57008ea3db5e",
+  "id": "dc0f841a-55f2-4e58-8c86-6252d8283954",
   "prevIds": [
     "e1eb6225-081e-49a1-b9fa-23ed1d40032c"
   ],
@@ -659,12 +659,6 @@
     {
       "isRlsEnabled": false,
       "name": "project_database_binding",
-      "entityType": "tables",
-      "schema": "public"
-    },
-    {
-      "isRlsEnabled": false,
-      "name": "project_email_binding",
       "entityType": "tables",
       "schema": "public"
     },
@@ -6436,6 +6430,19 @@
       "table": "project_auth_binding"
     },
     {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "email_code_enabled",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "project_auth_binding"
+    },
+    {
       "type": "integer",
       "typeSchema": null,
       "notNull": true,
@@ -6483,6 +6490,19 @@
       "generated": null,
       "identity": null,
       "name": "email_from_name",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "project_auth_binding"
+    },
+    {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "email_templates",
       "entityType": "columns",
       "schema": "public",
       "table": "project_auth_binding"
@@ -6876,97 +6896,6 @@
       "entityType": "columns",
       "schema": "public",
       "table": "project_database_binding"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "project_email_binding"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "project_email_binding"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "project_email_binding"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "project_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "project_email_binding"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "binding_name",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "project_email_binding"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "from_address",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "project_email_binding"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 1,
-      "default": "'{}'",
-      "generated": null,
-      "identity": null,
-      "name": "allowed_from",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "project_email_binding"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -12241,34 +12170,6 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "provider_message_id",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        },
-        {
-          "value": "to_address",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "email_message_provider_message_recipient_unique",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "email_message"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
           "value": "organization_id",
           "isExpression": false,
           "asc": true,
@@ -16578,23 +16479,6 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "project_email_binding_project_id_project_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "project_email_binding"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        "project_id"
-      ],
-      "schemaTo": "public",
-      "tableTo": "project",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
       "name": "project_file_storage_binding_project_id_project_id_fk",
       "entityType": "fks",
       "schema": "public",
@@ -17605,16 +17489,6 @@
         "id"
       ],
       "nameExplicit": false,
-      "name": "project_email_binding_pkey",
-      "schema": "public",
-      "table": "project_email_binding",
-      "entityType": "pks"
-    },
-    {
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
       "name": "project_file_storage_binding_pkey",
       "schema": "public",
       "table": "project_file_storage_binding",
@@ -18134,6 +18008,17 @@
       "entityType": "uniques"
     },
     {
+      "nameExplicit": false,
+      "columns": [
+        "provider_message_id"
+      ],
+      "nullsNotDistinct": false,
+      "name": "email_message_provider_message_id_key",
+      "schema": "public",
+      "table": "email_message",
+      "entityType": "uniques"
+    },
+    {
       "nameExplicit": true,
       "columns": [
         "github_installation_id"
@@ -18230,17 +18115,6 @@
       "name": "project_deploymentUrl_unique",
       "schema": "public",
       "table": "project",
-      "entityType": "uniques"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        "project_id"
-      ],
-      "nullsNotDistinct": false,
-      "name": "project_email_binding_project_id_key",
-      "schema": "public",
-      "table": "project_email_binding",
       "entityType": "uniques"
     },
     {
