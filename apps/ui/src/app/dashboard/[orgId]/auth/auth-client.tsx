@@ -4,6 +4,7 @@ import {
 	Copy,
 	Fingerprint,
 	KeyRound,
+	Link2,
 	Mail,
 	MailCheck,
 	Settings,
@@ -163,6 +164,7 @@ function SettingRow({
 				</div>
 			</div>
 			<Switch
+				aria-label={title}
 				checked={checked}
 				onCheckedChange={onCheckedChange}
 				disabled={disabled}
@@ -357,15 +359,16 @@ function EmailSettings({
 			<CardHeader>
 				<CardTitle>Emails</CardTitle>
 				<CardDescription>
-					Verification and password reset emails are sent through Ploy Email.
+					Verification, password reset and sign-in link emails are sent through
+					Ploy Email.
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-6">
 				{email && !approved && (
 					<p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
 						Auth emails are off until email is enabled for this organization.
-						Until then, password reset is unavailable and email verification is
-						not enforced.{" "}
+						Until then, password reset and sign-in links are unavailable and
+						email verification is not enforced.{" "}
 						<Link
 							href={`/dashboard/${orgId}/email`}
 							className="text-primary hover:underline"
@@ -502,6 +505,10 @@ function AuthSettingsPanel({
 	const [passkeyEnabled, setPasskeyEnabled] = useState(
 		authBinding.passkeyEnabled,
 	);
+	const [magicLinkEnabled, setMagicLinkEnabled] = useState(
+		authBinding.magicLinkEnabled,
+	);
+	const emailApproved = email?.access?.status === "approved";
 	const [allowSignups, setAllowSignups] = useState(authBinding.allowSignups);
 	const [requireName, setRequireName] = useState(authBinding.requireName);
 	const [sessionDays, setSessionDays] = useState(
@@ -531,6 +538,7 @@ function AuthSettingsPanel({
 	const hasChanges =
 		passwordEnabled !== authBinding.passwordEnabled ||
 		passkeyEnabled !== authBinding.passkeyEnabled ||
+		magicLinkEnabled !== authBinding.magicLinkEnabled ||
 		allowSignups !== authBinding.allowSignups ||
 		requireName !== authBinding.requireName ||
 		sessionExpiry !== authBinding.sessionExpiry ||
@@ -539,6 +547,7 @@ function AuthSettingsPanel({
 	const hasSignInMethod =
 		passwordEnabled ||
 		passkeyEnabled ||
+		magicLinkEnabled ||
 		Object.values(providers).some((p) => p.enabled);
 
 	const handleSave = async () => {
@@ -558,6 +567,7 @@ function AuthSettingsPanel({
 			await onUpdate({
 				passwordEnabled,
 				passkeyEnabled,
+				magicLinkEnabled,
 				allowSignups,
 				requireName,
 				sessionExpiry,
@@ -626,6 +636,28 @@ function AuthSettingsPanel({
 							<Fingerprint className="mt-0.5 h-4 w-4 text-muted-foreground" />
 						}
 					/>
+					<div className="space-y-2">
+						<SettingRow
+							title="Magic link (email sign-in link)"
+							description="Email a one-time link that signs users in, or creates their account when sign-ups are allowed."
+							checked={magicLinkEnabled}
+							onCheckedChange={setMagicLinkEnabled}
+							disabled={disabled}
+							icon={<Link2 className="mt-0.5 h-4 w-4 text-muted-foreground" />}
+						/>
+						{magicLinkEnabled && email && !emailApproved && (
+							<p className="ml-7 text-xs text-muted-foreground">
+								Sign-in links are not offered until email is enabled for this
+								organization.{" "}
+								<Link
+									href={`/dashboard/${orgId}/email`}
+									className="text-primary hover:underline"
+								>
+									Set up email
+								</Link>
+							</p>
+						)}
+					</div>
 					<div className="space-y-3">
 						<Label className="text-muted-foreground">Social sign-in</Label>
 						{authBinding.providers.map((provider) => (
@@ -1068,6 +1100,10 @@ export function OrganizationAuthClient({
 										, passkeys in{" "}
 										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
 											ploy_passkeys
+										</code>
+										, hashed sign-in link tokens in{" "}
+										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
+											ploy_tokens
 										</code>
 										. Use the{" "}
 										<a

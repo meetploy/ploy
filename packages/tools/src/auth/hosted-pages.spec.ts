@@ -55,6 +55,7 @@ function setup(
 		settings: {
 			passwordEnabled: true,
 			passkeyEnabled: true,
+			magicLinkEnabled: false,
 			allowSignups: true,
 			requireName: false,
 			sessionExpiry: 3600,
@@ -186,6 +187,85 @@ describe("hosted pages", () => {
 		const html = await (await setup().request("/forgot-password")).text();
 		expect(html).toContain("Password reset is not available for this app.");
 		expect(html).not.toContain('id="form"');
+	});
+
+	it("offers a sign-in link only when email is configured", async () => {
+		const without = await (
+			await setup({ magicLinkEnabled: true }).request("/sign-in")
+		).text();
+		expect(without).not.toContain('id="magic"');
+		const html = await (
+			await setup({ magicLinkEnabled: true }, "Acme Store", inbox()).request(
+				"/sign-in",
+			)
+		).text();
+		expect(html).toContain('id="magic"');
+		expect(html).toContain("Email me a sign-in link");
+		expect(html).toContain('id="password"');
+		expect(html).toContain('"magicLinkPrimary":false');
+	});
+
+	it("makes the sign-in link the main action without passwords", async () => {
+		const html = await (
+			await setup(
+				{
+					passwordEnabled: false,
+					passkeyEnabled: false,
+					magicLinkEnabled: true,
+					requireName: true,
+					providers: {},
+				},
+				"Acme Store",
+				inbox(),
+			).request("/sign-in")
+		).text();
+		expect(html).toContain('id="form"');
+		expect(html).not.toContain('id="password"');
+		expect(html).not.toContain('id="magic"');
+		expect(html).toContain(
+			'<button type="submit" class="primary">Email me a sign-in link</button>',
+		);
+		expect(html).toContain('"magicLinkPrimary":true');
+		expect(html).toContain('<div id="name-row" hidden>');
+	});
+
+	it("confirms a sign-in link with a form post and escapes the token", async () => {
+		const sender = inbox();
+		const app = setup({ magicLinkEnabled: true }, "Acme Store", sender);
+		await app.request("/magic-link", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ email: "a@example.com", redirect: "/app" }),
+		});
+		await new Promise((resolve) => {
+			setTimeout(resolve, 0);
+		});
+		const link = new URL(
+			/https:\/\/\S+magic-link\/verify\S+/.exec(sender.sent.at(-1)!.text)![0],
+		);
+		const res = await app.request(`/magic-link/verify${link.search}`);
+		const nonce = /script-src 'nonce-([^']+)'/.exec(
+			res.headers.get("Content-Security-Policy")!,
+		)?.[1];
+		const html = await res.text();
+		expect(html).toContain(`<script nonce="${nonce}">`);
+		expect(html).toContain('action="verify"');
+		expect(html).toContain(
+			`value="${escapeHtml("https://app.example.com/app")}"`,
+		);
+		expect(html).toContain("Continue as a@example.com");
+		expect(html).toContain(
+			`href="../sign-in?redirectTo=${encodeURIComponent("https://app.example.com/app")}"`,
+		);
+
+		const forged = await (
+			await app.request(
+				`/magic-link/verify?token=${encodeURIComponent('"><script>alert(1)</script>')}`,
+			)
+		).text();
+		expect(forged).not.toContain("<script>alert(1)");
+		expect(forged).toContain("This link is invalid or has expired.");
+		expect(forged).not.toContain('<form id="magic-form"');
 	});
 
 	it("serves a reset page for a valid link and escapes the token", async () => {

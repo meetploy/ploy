@@ -22,6 +22,8 @@ export interface AuthTables {
 	sessions: string;
 	identities: string;
 	passkeys: string;
+	/** Single-use email link tokens (magic links), stored as hashes. */
+	tokens: string;
 }
 
 export interface OAuthCredentials {
@@ -37,6 +39,11 @@ export interface OAuthCredentials {
 export interface AuthSettings {
 	passwordEnabled: boolean;
 	passkeyEnabled: boolean;
+	/**
+	 * Sign in with a one-time link sent by email. Only available while an email
+	 * sender is configured.
+	 */
+	magicLinkEnabled: boolean;
 	allowSignups: boolean;
 	requireName: boolean;
 	/** Session lifetime in seconds. */
@@ -121,6 +128,8 @@ export interface PublicUser {
 	id: string;
 	email: string;
 	emailVerified: boolean;
+	/** Whether the account has a password, so a change must confirm it. */
+	hasPassword: boolean;
 	createdAt: string;
 	updatedAt: string;
 	metadata: Record<string, unknown> | null;

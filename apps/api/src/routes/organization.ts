@@ -2308,6 +2308,8 @@ const authBindingSchema = z.object({
 	requireName: z.boolean(),
 	passwordEnabled: z.boolean(),
 	passkeyEnabled: z.boolean(),
+	/** Email sign-in links; only work while the organization can send email. */
+	magicLinkEnabled: z.boolean(),
 	sessionExpiry: z.number(),
 	requireEmailVerification: z.boolean(),
 	/** Sending domain for auth emails; null uses the org's ploy.email domain. */
@@ -2340,6 +2342,7 @@ function serializeAuthBinding(
 		requireName: binding.requireName,
 		passwordEnabled: binding.passwordEnabled,
 		passkeyEnabled: binding.passkeyEnabled,
+		magicLinkEnabled: binding.magicLinkEnabled,
 		sessionExpiry: binding.sessionExpiry,
 		requireEmailVerification: binding.requireEmailVerification,
 		emailDomainId: binding.emailDomainId,
@@ -2466,6 +2469,7 @@ const updateAuthBindingSettingsSchema = z.object({
 	requireName: z.boolean().optional(),
 	passwordEnabled: z.boolean().optional(),
 	passkeyEnabled: z.boolean().optional(),
+	magicLinkEnabled: z.boolean().optional(),
 	sessionExpiry: z.number().int().min(300).max(7776000).optional(), // 5 minutes to 90 days
 	requireEmailVerification: z.boolean().optional(),
 	emailDomainId: z.string().min(1).nullable().optional(),
@@ -2675,6 +2679,7 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	const hasSignInMethod =
 		(settings.passwordEnabled ?? authBinding.passwordEnabled) ||
 		(settings.passkeyEnabled ?? authBinding.passkeyEnabled) ||
+		(settings.magicLinkEnabled ?? authBinding.magicLinkEnabled) ||
 		Object.values(AuthProvider).some(providerEnabled);
 	if (!hasSignInMethod) {
 		throw new HTTPException(400, {

@@ -196,6 +196,14 @@ interface AuthContextValue {
 		options?: { redirectTo?: string },
 	) => Promise<void>;
 	resetPassword: (token: string, password: string) => Promise<void>;
+	sendMagicLink: (
+		email: string,
+		options?: { redirectTo?: string; metadata?: Record<string, unknown> },
+	) => Promise<void>;
+	changePassword: (input: {
+		currentPassword?: string; // required when user.hasPassword
+		newPassword: string;
+	}) => Promise<PloyUser>;
 	resendVerification: (
 		email: string,
 		options?: { redirectTo?: string },
@@ -218,7 +226,7 @@ interface AuthContextValue {
 
 The session lives in an `HttpOnly` cookie, so there is no token to store or refresh in the browser.
 
-Failed calls reject with a `PloyAuthError` whose `code` matches the [error codes](#error-handling) below. See [Email verification and password reset](/auth/emails) for the email methods.
+Failed calls reject with a `PloyAuthError` whose `code` matches the [error codes](#error-handling) below. See [Emails, sign-in links and passwords](/auth/emails) for the email and password methods.
 
 ## Protected Routes
 
@@ -333,10 +341,13 @@ Common error responses from auth endpoints:
 | 400    | `weak_password`       | Password shorter than 8 characters                                      |
 | 401    | `invalid_credentials` | Wrong email or password                                                 |
 | 401    | `unauthorized`        | Missing, expired, or revoked session                                    |
-| 400    | `invalid_token`       | Reset or verification link is invalid or expired                        |
+| 400    | `invalid_token`       | Reset, verification, or sign-in link is invalid, expired, or used       |
+| 400    | `name_required`       | The project requires a name for new accounts                            |
 | 403    | `email_not_verified`  | The project requires a verified email; `SignInForm` offers to resend it |
 | 403    | `password_disabled`   | Email and password sign-in is turned off                                |
 | 403    | `signups_disabled`    | Sign-ups are turned off                                                 |
+| 403    | `magic_link_disabled` | Sign-in links are turned off                                            |
+| 403    | `email_unavailable`   | Auth emails are off until email is enabled for the organization         |
 | 409    | `user_exists`         | Email already registered                                                |
 | 429    | `rate_limited`        | Too many attempts; see `Retry-After`                                    |
 
@@ -363,7 +374,7 @@ See the complete example at [examples/nextjs-auth](https://github.com/meetploy/p
 - [Auth Feature Overview](/auth) - Endpoints, settings, and security
 - [Social sign-in](/auth/social) - Google, Apple, and GitHub setup
 - [Passkeys](/auth/passkeys) - Passwordless sign-in
-- [Email verification and password reset](/auth/emails) - Verification links, password reset, and the local inbox
+- [Emails, sign-in links and passwords](/auth/emails) - Verification links, sign-in links, password reset and change, and the local inbox
 - [Users and data](/auth/users) - Tables, password hashing, and user IDs
 - [Database](/start/database) - Add a database to your app
 - [Routes](/start/routes) - Define type-safe API routes

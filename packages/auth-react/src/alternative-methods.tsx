@@ -24,6 +24,10 @@ const REDIRECT_ERRORS: Record<string, string> = {
 	email_required: "The provider did not share a verified email address.",
 	invalid_state: "Your sign-in attempt expired. Please try again.",
 	rate_limited: "Too many attempts. Please try again later.",
+	invalid_token:
+		"This sign-in link is invalid or has expired. Request a new one.",
+	invalid_origin: "This request did not come from this app.",
+	magic_link_disabled: "Sign-in links are not available for this app.",
 };
 
 export function describeRedirectError(code: string | null): string | null {

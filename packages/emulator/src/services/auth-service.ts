@@ -216,9 +216,10 @@ function authBaseUrl(c: Context): string {
 }
 
 /**
- * Ploy Auth for `ploy dev`, backed by the emulator's SQLite database. Password
- * and passkeys are always available locally; social providers turn on when
- * their credentials are in the environment.
+ * Ploy Auth for `ploy dev`, backed by the emulator's SQLite database. Password,
+ * passkeys and sign-in links (delivered to the local inbox) are always
+ * available locally; social providers turn on when their credentials are in
+ * the environment.
  */
 export function createEmulatorAuthRoutes(
 	db: SqliteDatabase,
@@ -228,6 +229,9 @@ export function createEmulatorAuthRoutes(
 	const rateLimiter = createMemoryRateLimiter();
 	const providers = emulatorAuthProviders(env);
 	const email = emulatorEmailSender(db);
+	// Each emulator database gets its own schema check, so the auth tables are
+	// created in this one even if another database was set up in this process.
+	const schemaKey = randomUUID();
 
 	return createAuthRoutes({
 		resolveRuntime: (c) => {
@@ -251,11 +255,13 @@ export function createEmulatorAuthRoutes(
 			return {
 				scope: "emulator",
 				store,
+				schemaKey,
 				tables: EMULATOR_AUTH_TABLES,
 				secret: EMULATOR_AUTH_SECRET,
 				settings: {
 					passwordEnabled: true,
 					passkeyEnabled: true,
+					magicLinkEnabled: true,
 					allowSignups: (settings?.allow_signups ?? 1) === 1,
 					requireName: settings?.require_name === 1,
 					sessionExpiry: settings?.session_token_expiry ?? 604800,
