@@ -190,6 +190,8 @@ WORKDIR /app
 COPY --from=api-prep /app/api-dist ./
 # copy migrations files for API service to run migrations at runtime
 COPY --from=api-builder /app/packages/db/migrations ./migrations
+# project templates for "Create new repository" (apps/api/src/lib/templates.ts)
+COPY --from=api-builder /app/templates ./templates
 COPY --from=base-builder /app/.tool-versions ./
 EXPOSE 80
 ENV PORT=80
