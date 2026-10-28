@@ -84,7 +84,7 @@ export function NewProjectDialog({
 	const api = useApi();
 	const config = useAppConfig();
 	const { user } = useUser();
-	const { signIn } = useAuth();
+	const { linkSocial } = useAuth();
 	const { capture } = useAnalytics();
 	const { source, setSource, rememberSource } = useSourceProviderPreference(
 		!!user?.hasGitHubAccount,
@@ -231,10 +231,13 @@ export function NewProjectDialog({
 	const handleConnectGitHub = async () => {
 		setIsConnectingGitHub(true);
 		try {
-			await signIn.social({
+			const { error } = await linkSocial({
 				provider: "github",
 				callbackURL: config.authCallbackUrl,
 			});
+			if (error) {
+				throw new Error(error.message ?? "Failed to connect to GitHub");
+			}
 		} catch (error: unknown) {
 			toast({
 				title: (error as Error)?.message ?? "Failed to connect to GitHub",
