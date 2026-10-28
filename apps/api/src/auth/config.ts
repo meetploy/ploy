@@ -486,12 +486,7 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 		? {
 				sendOnSignUp: true,
 				autoSignInAfterVerification: true,
-				// TODO this should be afterEmailVerification in better-auth v1.3
-				onEmailVerification: async (user: {
-					id: string;
-					email: string;
-					name?: string | null;
-				}) => {
+				afterEmailVerification: async (user) => {
 					// Add verified email to Brevo CRM
 					await createBrevoContact(user.email, user.name ?? undefined);
 				},
