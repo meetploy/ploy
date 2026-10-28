@@ -20,7 +20,27 @@ export interface AuthConfig {
 	passkey: boolean;
 	allowSignups: boolean;
 	requireName: boolean;
+	/** Password users must verify their email before they can sign in. */
+	emailVerificationRequired?: boolean;
+	/** Users can reset a forgotten password by email. */
+	passwordResetEnabled?: boolean;
 	providers: { id: AuthProviderId; name: string }[];
+}
+
+/**
+ * Error thrown by auth operations. `code` is the API error code, e.g.
+ * `invalid_credentials`, `email_not_verified`, `invalid_token`, `rate_limited`.
+ */
+export class PloyAuthError extends Error {
+	public readonly code: string | null;
+	public readonly status: number;
+
+	public constructor(message: string, code: string | null, status: number) {
+		super(message);
+		this.name = "PloyAuthError";
+		this.code = code;
+		this.status = status;
+	}
 }
 
 export interface PloyIdentity {
@@ -82,7 +102,26 @@ export interface AuthContextValue {
 		password: string,
 		metadata?: Record<string, unknown>,
 	) => Promise<PloyUser>;
+	/**
+	 * Sign in with email and password. Rejects with a `PloyAuthError` with code
+	 * `email_not_verified` while the project requires a verified email.
+	 */
 	signIn: (email: string, password: string) => Promise<PloyUser>;
+	/**
+	 * Email a password reset link. Resolves the same whether or not an account
+	 * exists. The link opens the hosted reset page and returns to `redirectTo`.
+	 */
+	requestPasswordReset: (
+		email: string,
+		options?: { redirectTo?: string },
+	) => Promise<void>;
+	/** Set a new password with the token from a reset link. Signs out every session. */
+	resetPassword: (token: string, password: string) => Promise<void>;
+	/** Send the verification email again. Resolves the same for unknown accounts. */
+	resendVerification: (
+		email: string,
+		options?: { redirectTo?: string },
+	) => Promise<void>;
 	/** Redirect to Google, Apple or GitHub. Returns to `redirectTo` (default: current page). */
 	signInWithProvider: (
 		provider: AuthProviderId,
@@ -104,6 +143,8 @@ export interface AuthContextValue {
 	unlinkIdentity: (id: string) => Promise<void>;
 	/** Default appearance from `<AuthProvider appearance>`. */
 	appearance?: AuthAppearance;
+	/** Base URL of the auth routes, e.g. `/_ploy/auth`. */
+	apiUrl?: string;
 	signOut: () => Promise<void>;
 }
 

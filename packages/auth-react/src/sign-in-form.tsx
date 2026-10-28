@@ -9,6 +9,7 @@ import {
 import { mergeAppearance, useAuth } from "./auth-provider.js";
 import { ChevronRightIcon, ShieldCheckIcon } from "./icons.js";
 import { rootProps, styles, useStyles } from "./styles.js";
+import { PloyAuthError } from "./types.js";
 
 import type { PloyUser, SignInFormProps } from "./types.js";
 import type { FormEvent } from "react";
@@ -25,18 +26,36 @@ export function SignInForm({
 	useStyles();
 
 	const context = useAuth();
-	const { signIn, signInWithPasskey, config, redirectError } = context;
+	const {
+		signIn,
+		signInWithPasskey,
+		resendVerification,
+		config,
+		redirectError,
+	} = context;
 	const resolvedAppearance = mergeAppearance(context.appearance, appearance);
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
+	const [needsVerification, setNeedsVerification] = useState(false);
 	const passwordEnabled = config?.password ?? true;
 	const shownError = error ?? describeRedirectError(redirectError);
+	const forgotPasswordUrl =
+		config?.passwordResetEnabled && context.apiUrl
+			? `${context.apiUrl}/forgot-password${
+					typeof window === "undefined"
+						? ""
+						: `?redirectTo=${encodeURIComponent(window.location.href)}`
+				}`
+			: null;
 
 	const run = useCallback(
 		async (action: () => Promise<PloyUser>) => {
 			setError(null);
+			setNotice(null);
+			setNeedsVerification(false);
 			setIsSubmitting(true);
 
 			try {
@@ -48,6 +67,9 @@ export function SignInForm({
 			} catch (err) {
 				const error = err instanceof Error ? err : new Error("Sign in failed");
 				setError(error.message);
+				setNeedsVerification(
+					error instanceof PloyAuthError && error.code === "email_not_verified",
+				);
 				onError?.(error);
 			} finally {
 				setIsSubmitting(false);
@@ -55,6 +77,24 @@ export function SignInForm({
 		},
 		[onSuccess, onError, redirectTo],
 	);
+
+	const handleResend = useCallback(async () => {
+		setIsSubmitting(true);
+		try {
+			await resendVerification(email, { redirectTo });
+			setError(null);
+			setNeedsVerification(false);
+			setNotice("Verification email sent. Check your inbox.");
+		} catch (err) {
+			setError(
+				err instanceof Error
+					? err.message
+					: "Could not send the verification email",
+			);
+		} finally {
+			setIsSubmitting(false);
+		}
+	}, [email, redirectTo, resendVerification]);
 
 	const handleSubmit = useCallback(
 		async (e: FormEvent) => {
@@ -135,11 +175,36 @@ export function SignInForm({
 								disabled={isSubmitting}
 								className={styles.input}
 							/>
+							{forgotPasswordUrl && (
+								<a href={forgotPasswordUrl} className={styles.inlineLink}>
+									Forgot password?
+								</a>
+							)}
 						</div>
 
 						{shownError && (
 							<div className={styles.error} role="alert">
 								{shownError}
+								{needsVerification && (
+									<>
+										{" "}
+										<button
+											type="button"
+											className={styles.footerLink}
+											disabled={isSubmitting}
+											onClick={() => {
+												void handleResend();
+											}}
+										>
+											Resend verification email
+										</button>
+									</>
+								)}
+							</div>
+						)}
+						{notice && (
+							<div className={styles.notice} role="status">
+								{notice}
 							</div>
 						)}
 
