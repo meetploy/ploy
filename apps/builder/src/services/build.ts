@@ -408,6 +408,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		outputDir = nextJsResult.outputDir;
 		hasHandlers = nextJsResult.hasHandlers;
 		assetsDir = join(workingDir, ".open-next", "assets");
+		assetConfig = nextJsResult.assetConfig;
 	} else if (isDynamic && isNuxtProject) {
 		outputDir = await buildNuxtProject({
 			workingDir,

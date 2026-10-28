@@ -1,16 +1,17 @@
-import { rm, readFile } from "fs/promises";
+import { readFile, rm } from "fs/promises";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
+import { ASSET_INDEX_OBJECT_NAME } from "../../packages/shared/src/asset-index.js";
 import {
 	createE2EContext,
 	setupE2EServices,
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
-import { createHash } from "node:crypto";
-import { join } from "node:path";
 
 // Regression: Next.js 16 apps with a `proxy.ts` failed to build with the
 // builder's default OpenNext adapter ("Node.js middleware is not currently
@@ -41,6 +42,7 @@ describe("nextjs-proxy build", () => {
 		});
 		expect(result.error).toBeUndefined();
 		expect(result.success).toBe(true);
+		expect(result.assetConfig).toEqual({ binding: "ASSETS" });
 
 		const uploadResult = await uploadToS3(
 			ctx.distDir,
@@ -49,6 +51,19 @@ describe("nextjs-proxy build", () => {
 			"dynamic",
 		);
 		expect(uploadResult.success).toBe(true);
+		expect(
+			JSON.parse(
+				await readFile(join(ctx.distDir, "ploy-manifest.json"), "utf8"),
+			),
+		).toMatchObject({
+			assets: { binding: "ASSETS", index: ASSET_INDEX_OBJECT_NAME },
+		});
+
+		const asset = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/static-probe.json`,
+		);
+		expect(asset.status).toBe(200);
+		expect(await asset.json()).toEqual({ static: "asset" });
 
 		const page = await fetch(ctx.testConfig.deploymentBaseUrl);
 		expect(page.status).toBe(200);

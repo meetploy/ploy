@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
 	findPloyHandlersFile,
@@ -19,7 +19,12 @@ import {
 	OPENNEXT_CLOUDFLARE_VERSION,
 	patchOpenNextPreviewProps,
 	setupNextJsProject,
+	buildNextJsProject,
 } from "./build-nextjs.js";
+
+vi.mock("@/utils/exec-stream.js", () => ({
+	execStream: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
+}));
 
 describe("findPloyHandlersFile", () => {
 	let testDir: string;
@@ -224,6 +229,52 @@ describe("immutable image cache config", () => {
 			);
 			expect(config).toContain("async set() {}");
 			expect(config).toContain("async delete() {}");
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("Next.js platform asset binding", () => {
+	it("emits ASSETS in the build result and runtime manifest", async () => {
+		const root = await mkdtemp(join(tmpdir(), "ploy-next-assets-"));
+		try {
+			await mkdir(join(root, "dist"));
+			await mkdir(join(root, ".next"));
+			await mkdir(join(root, ".open-next"));
+			await writeFile(join(root, "dist/worker.js"), "export default {};");
+			await writeFile(
+				join(root, "next.config.mjs"),
+				"export default { output: 'standalone' };",
+			);
+			await writeFile(join(root, ".next/BUILD_ID"), "test-build");
+			await writeFile(
+				join(root, ".next/prerender-manifest.json"),
+				JSON.stringify({ routes: {} }),
+			);
+			const result = await buildNextJsProject(
+				{
+					workingDir: root,
+					buildCommandDir: root,
+					projectDir: root,
+					packageManager: {
+						name: "pnpm",
+						installCommand: "pnpm install",
+						lockfile: "pnpm-lock.yaml",
+					},
+				},
+				"next.config.mjs",
+			);
+			expect(result).toMatchObject({ assetConfig: { binding: "ASSETS" } });
+			expect(
+				JSON.parse(
+					await readFile(join(root, "dist/ploy-manifest.json"), "utf8"),
+				),
+			).toMatchObject({
+				version: 1,
+				mainModule: "worker.js",
+				assets: { binding: "ASSETS" },
+			});
 		} finally {
 			await rm(root, { recursive: true, force: true });
 		}

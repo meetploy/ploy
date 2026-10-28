@@ -35,6 +35,8 @@ import { modifyNextConfigForStandalone } from "./project-detector.js";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
+const NEXTJS_ASSET_BINDING = "ASSETS";
+
 /**
  * OpenNext adapter installed for Next.js apps that don't bring their own.
  * Must support Node.js middleware (Next.js 16 `proxy.ts`, since 1.20.3) and
@@ -237,7 +239,7 @@ export default defineCloudflareConfig({
 	"compatibility_flags": ${JSON.stringify(compatibilityFlags)},
 	"compatibility_date": "${compatibilityDate}",
 	"assets": {
-		"binding": "ASSETS",
+		"binding": "${NEXTJS_ASSET_BINDING}",
 		"directory": ".open-next/assets"
 	}
 }
@@ -369,6 +371,7 @@ export default defineCloudflareConfig({
 export interface BuildNextJsResult {
 	outputDir: string;
 	hasHandlers: boolean;
+	assetConfig: { binding: string };
 }
 
 export async function buildNextJsProject(
@@ -555,6 +558,16 @@ export async function buildNextJsProject(
 	}
 
 	const outputDir = join(workingDir, "dist");
+	const assetConfig = { binding: NEXTJS_ASSET_BINDING };
+	await writeFile(
+		join(outputDir, "ploy-manifest.json"),
+		JSON.stringify(
+			{ version: 1, mainModule: "worker.js", assets: assetConfig },
+			null,
+			"\t",
+		),
+		"utf-8",
+	);
 
 	// Copy WASM and binary module files from .open-next to dist
 	// Wrangler doesn't automatically copy these files when bundling.
@@ -758,5 +771,5 @@ export async function buildNextJsProject(
 		}
 	}
 
-	return { outputDir, hasHandlers };
+	return { outputDir, hasHandlers, assetConfig };
 }
