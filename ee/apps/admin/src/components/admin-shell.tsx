@@ -5,6 +5,7 @@ import {
 	Building2,
 	LayoutDashboard,
 	LogOut,
+	Mail,
 	ServerCog,
 	Ticket,
 } from "lucide-react";
@@ -28,6 +29,7 @@ const NAV_ITEMS: NavItem[] = [
 	{ href: "/", label: "Overview", icon: LayoutDashboard, exact: true },
 	{ href: "/organizations", label: "Organizations", icon: Building2 },
 	{ href: "/invite-codes", label: "Invite codes", icon: Ticket },
+	{ href: "/email", label: "Email access", icon: Mail },
 	{ href: "/processes", label: "Processes", icon: ServerCog },
 ];
 

@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { DnsImportReview } from "@/components/domains/dns-import-review";
 import { useAnalytics } from "@/lib/analytics";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -99,6 +100,14 @@ export function DomainsClient({
 		null,
 	);
 	const [moveTargetOrgId, setMoveTargetOrgId] = useState("");
+	const [addStep, setAddStep] = useState<"form" | "review" | "nameservers">(
+		"form",
+	);
+	const [addedDomain, setAddedDomain] = useState<{
+		id: string;
+		domain: string;
+		nameservers: string[];
+	} | null>(null);
 
 	const { capture } = useAnalytics();
 	const { selectedOrganization } = useDashboardContext();
@@ -115,17 +124,33 @@ export function DomainsClient({
 		{ enabled: !!orgId, initialData: initialDomainsData ?? undefined },
 	);
 
+	const closeAddDialog = () => {
+		setIsAddDialogOpen(false);
+		setNewDomain("");
+		setDnsMode("third_party");
+		setAddStep("form");
+		setAddedDomain(null);
+	};
+
 	const addDomainMutation = api.useMutation("post", "/orgs/{orgId}/domains", {
-		onSuccess: () => {
+		onSuccess: (data) => {
 			capture("custom_domain_added", { scope: "organization" });
 			const queryKey = api.queryOptions("get", "/orgs/{orgId}/domains", {
 				params: { path: { orgId } },
 			}).queryKey;
 			void queryClient.invalidateQueries({ queryKey });
-			setIsAddDialogOpen(false);
-			setNewDomain("");
-			setDnsMode("third_party");
 			toast.success("Domain added successfully");
+			if (data.domain.dnsManagementMode === "ploy_managed") {
+				setAddedDomain({
+					id: data.domain.id,
+					domain: data.domain.domain,
+					nameservers:
+						data.nameservers ?? data.domain.assignedNameservers ?? [],
+				});
+				setAddStep("review");
+				return;
+			}
+			closeAddDialog();
 		},
 	});
 
@@ -314,83 +339,145 @@ export function DomainsClient({
 						</p>
 					</div>
 					{canManageDomains && (
-						<Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+						<Dialog
+							open={isAddDialogOpen}
+							onOpenChange={(open) => {
+								if (open) {
+									setIsAddDialogOpen(true);
+								} else {
+									closeAddDialog();
+								}
+							}}
+						>
 							<DialogTrigger render={<Button />}>
 								<Plus className="mr-2 h-4 w-4" />
 								Add Domain
 							</DialogTrigger>
-							<DialogContent>
-								<DialogHeader>
-									<DialogTitle>Add Domain</DialogTitle>
-									<DialogDescription>
-										Add an apex domain to manage DNS records through Ploy.
-									</DialogDescription>
-								</DialogHeader>
-								<div className="space-y-4 py-4">
-									<div className="space-y-2">
-										<Label htmlFor="domain">Domain Name</Label>
-										<Input
-											id="domain"
-											placeholder="example.com"
-											value={newDomain}
-											onChange={(e) => {
-												setNewDomain(e.target.value);
-											}}
-										/>
-									</div>
-									<div className="space-y-2">
-										<Label htmlFor="dns-mode">DNS Management</Label>
-										<Select
-											value={dnsMode}
-											onValueChange={(v) => {
-												setDnsMode(v as "ploy_managed" | "third_party");
-											}}
-										>
-											<SelectTrigger>
-												<SelectValue />
-											</SelectTrigger>
-											<SelectContent>
-												<SelectItem value="ploy_managed">
-													<div className="flex items-center gap-2">
-														<Server className="h-4 w-4" />
-														Ploy-managed DNS
-													</div>
-												</SelectItem>
-												<SelectItem value="third_party">
-													<div className="flex items-center gap-2">
-														<Globe className="h-4 w-4" />
-														Third-party DNS
-													</div>
-												</SelectItem>
-											</SelectContent>
-										</Select>
-										<p className="text-xs text-muted-foreground">
-											{dnsMode === "ploy_managed"
-												? "Ploy will be the authoritative nameserver. You'll need to update your domain registrar's NS records."
-												: "Continue using your existing DNS provider. Add CNAME records to route traffic to Ploy."}
-										</p>
-									</div>
-								</div>
-								<DialogFooter>
-									<Button
-										variant="outline"
-										onClick={() => {
-											setIsAddDialogOpen(false);
+							{addStep === "review" && addedDomain ? (
+								<DialogContent className="sm:max-w-3xl">
+									<DialogHeader>
+										<DialogTitle>Import existing DNS records</DialogTitle>
+										<DialogDescription>
+											Once {addedDomain.domain} uses Ploy nameservers, only
+											records that exist in Ploy will resolve. Copy the records
+											your current DNS provider serves before you switch.
+										</DialogDescription>
+									</DialogHeader>
+									<DnsImportReview
+										orgId={orgId}
+										domainId={addedDomain.id}
+										domainName={addedDomain.domain}
+										skipLabel="Skip for now"
+										onImported={() => {
+											setAddStep("nameservers");
 										}}
-									>
-										Cancel
-									</Button>
-									<Button
-										onClick={handleAddDomain}
-										disabled={addDomainMutation.isPending}
-									>
-										{addDomainMutation.isPending && (
-											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-										)}
-										Add Domain
-									</Button>
-								</DialogFooter>
-							</DialogContent>
+										onSkip={() => {
+											setAddStep("nameservers");
+										}}
+									/>
+								</DialogContent>
+							) : addStep === "nameservers" && addedDomain ? (
+								<DialogContent>
+									<DialogHeader>
+										<DialogTitle>Switch to Ploy nameservers</DialogTitle>
+										<DialogDescription>
+											At your domain registrar, replace the nameservers for{" "}
+											{addedDomain.domain} with these Ploy nameservers.
+										</DialogDescription>
+									</DialogHeader>
+									<div className="bg-muted p-4 rounded-lg font-mono text-sm space-y-2">
+										{addedDomain.nameservers.map((ns, index) => (
+											<div key={ns}>
+												<span className="text-muted-foreground">
+													NS {index + 1}:{" "}
+												</span>
+												{ns}
+											</div>
+										))}
+									</div>
+									<p className="text-sm text-muted-foreground">
+										DNS propagation may take up to 48 hours. You can review or
+										import records any time from the domain's DNS page.
+									</p>
+									<DialogFooter>
+										<Link
+											prefetch={true}
+											href={`/dashboard/${orgId}/domains/${addedDomain.id}/dns`}
+										>
+											<Button variant="outline">Manage DNS</Button>
+										</Link>
+										<Button onClick={closeAddDialog}>Done</Button>
+									</DialogFooter>
+								</DialogContent>
+							) : (
+								<DialogContent>
+									<DialogHeader>
+										<DialogTitle>Add Domain</DialogTitle>
+										<DialogDescription>
+											Add an apex domain to manage DNS records through Ploy.
+										</DialogDescription>
+									</DialogHeader>
+									<div className="space-y-4 py-4">
+										<div className="space-y-2">
+											<Label htmlFor="domain">Domain Name</Label>
+											<Input
+												id="domain"
+												placeholder="example.com"
+												value={newDomain}
+												onChange={(e) => {
+													setNewDomain(e.target.value);
+												}}
+											/>
+										</div>
+										<div className="space-y-2">
+											<Label htmlFor="dns-mode">DNS Management</Label>
+											<Select
+												value={dnsMode}
+												onValueChange={(v) => {
+													setDnsMode(v as "ploy_managed" | "third_party");
+												}}
+											>
+												<SelectTrigger>
+													<SelectValue />
+												</SelectTrigger>
+												<SelectContent>
+													<SelectItem value="ploy_managed">
+														<div className="flex items-center gap-2">
+															<Server className="h-4 w-4" />
+															Ploy-managed DNS
+														</div>
+													</SelectItem>
+													<SelectItem value="third_party">
+														<div className="flex items-center gap-2">
+															<Globe className="h-4 w-4" />
+															Third-party DNS
+														</div>
+													</SelectItem>
+												</SelectContent>
+											</Select>
+											<p className="text-xs text-muted-foreground">
+												{dnsMode === "ploy_managed"
+													? "Ploy nameservers will answer for this domain. Next, you can import your existing records before updating the nameservers at your registrar."
+													: "Continue using your existing DNS provider. Add CNAME records to route traffic to Ploy."}
+											</p>
+										</div>
+									</div>
+									<DialogFooter>
+										<Button variant="outline" onClick={closeAddDialog}>
+											Cancel
+										</Button>
+										<Button
+											onClick={handleAddDomain}
+											disabled={addDomainMutation.isPending}
+										>
+											{addDomainMutation.isPending && (
+												<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+											)}
+											Add Domain
+										</Button>
+									</DialogFooter>
+								</DialogContent>
+							)}
 						</Dialog>
 					)}
 				</div>
@@ -490,19 +577,18 @@ export function DomainsClient({
 																)}
 															</Button>
 														)}
-													{/* Manage DNS link for Ploy-managed domains with NS verified */}
-													{domain.dnsManagementMode === "ploy_managed" &&
-														domain.nsVerified && (
-															<Link
-																prefetch={true}
-																href={`/dashboard/${orgId}/domains/${domain.id}/dns`}
-															>
-																<Button variant="outline" size="sm">
-																	<ExternalLink className="mr-1 h-3 w-3" />
-																	Manage DNS
-																</Button>
-															</Link>
-														)}
+													{/* Records can be prepared before the NS switch */}
+													{domain.dnsManagementMode === "ploy_managed" && (
+														<Link
+															prefetch={true}
+															href={`/dashboard/${orgId}/domains/${domain.id}/dns`}
+														>
+															<Button variant="outline" size="sm">
+																<ExternalLink className="mr-1 h-3 w-3" />
+																Manage DNS
+															</Button>
+														</Link>
+													)}
 													{moveTargetOrganizations.length > 0 && (
 														<Button
 															variant="ghost"

@@ -41,6 +41,7 @@ import {
 	shellQuote,
 	type SandboxLogger,
 } from "@meetploy/sandbox-core";
+import { isPrivateIpAddress } from "@meetploy/shared";
 
 import {
 	boundArtifactStream,
@@ -246,8 +247,7 @@ class BoatExecStream implements RuntimeExecStream {
 type BoatState = Sandbox["state"] | "missing";
 
 const PRIVATE_HOST_SUFFIXES = [".local", ".internal", ".svc", ".lan", ".home"];
-const PRIVATE_IPV4 =
-	/^(10|127)\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./;
+const IPV4_LITERAL = /^\d+\.\d+\.\d+\.\d+$/;
 
 /**
  * Whether a URL is only reachable inside the control plane's own network (a
@@ -262,14 +262,13 @@ export function isPrivateUrl(url: string): boolean {
 	} catch {
 		return true;
 	}
-	if (hostname.startsWith("[")) {
-		return /^\[(::1|f[cd]|fe80)/.test(hostname);
+	if (hostname.startsWith("[") || IPV4_LITERAL.test(hostname)) {
+		return isPrivateIpAddress(hostname);
 	}
 	return (
 		hostname === "localhost" ||
 		!hostname.includes(".") ||
-		PRIVATE_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix)) ||
-		PRIVATE_IPV4.test(hostname)
+		PRIVATE_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))
 	);
 }
 

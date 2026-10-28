@@ -24,6 +24,10 @@
 		"./auth": {
 			"types": "./dist/auth/index.d.ts",
 			"import": "./dist/auth/index.js"
+		},
+		"./dns-import": {
+			"types": "./dist/dns-import/index.d.ts",
+			"import": "./dist/dns-import/index.js"
 		}
 	},
 	"module": "./dist/index.js",
