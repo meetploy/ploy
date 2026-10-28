@@ -1,4 +1,5 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { APIError } from "better-auth/api";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
@@ -12,6 +13,7 @@ import {
 import { db, eq, and, inArray, OrganizationStatus, tables } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 export const user = new OpenAPIHono<ServerTypes>();
 
@@ -364,28 +366,26 @@ user.openapi(updatePassword, async (c) => {
 
 	const { currentPassword, newPassword } = c.req.valid("json");
 
-	const cookieHeader = c.req.raw.headers.get("cookie");
-	const sessionToken = cookieHeader
-		?.split(";")
-		.map((c) => c.trim())
-		.find((c) => c.startsWith("better-auth.session_token="))
-		?.split("=")[1];
-
-	if (!sessionToken) {
-		throw new HTTPException(401, {
-			message: "Session token not found",
+	// Forward the request headers as-is: over HTTPS the session cookie carries
+	// the `__Secure-` prefix, which a hand-picked cookie name would miss.
+	try {
+		await auth.api.changePassword({
+			body: {
+				currentPassword,
+				newPassword,
+			},
+			headers: c.req.raw.headers,
 		});
+	} catch (error) {
+		// A wrong current password or a too-short new one is a client error,
+		// not a 500.
+		if (error instanceof APIError && error.statusCode < 500) {
+			throw new HTTPException(error.statusCode as ContentfulStatusCode, {
+				message: error.message,
+			});
+		}
+		throw error;
 	}
-
-	await auth.api.changePassword({
-		body: {
-			currentPassword,
-			newPassword,
-		},
-		headers: {
-			Cookie: `better-auth.session_token=${sessionToken}`,
-		},
-	});
 
 	return c.json({
 		message: "Password updated successfully",

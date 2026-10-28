@@ -25,9 +25,11 @@ import { createEmulatorSandboxManager } from "./sandbox-service.js";
 import { createStateHandlers } from "./state-service.js";
 import { createTimerHandlers } from "./timer-service.js";
 import {
+	createWorkflowDispatcher,
 	createWorkflowHandlers,
 	DEFAULT_STALL_TIMEOUT_S,
 	startStalledWorkflowRecovery,
+	startWorkflowResumePolling,
 	startWorkflowTimeoutEnforcement,
 } from "./workflow-service.js";
 
@@ -171,10 +173,15 @@ export async function startMockServer(
 
 	let stalledRecoveryInterval: NodeJS.Timeout | undefined;
 	let timeoutEnforcementInterval: NodeJS.Timeout | undefined;
+	let resumePollingInterval: NodeJS.Timeout | undefined;
 	if (effectiveConfig.workflow) {
-		const workflowHandlers = createWorkflowHandlers(
+		const workflowDispatcher = createWorkflowDispatcher(
 			dbManager.emulatorDb,
 			options.workerUrl,
+		);
+		const workflowHandlers = createWorkflowHandlers(
+			dbManager.emulatorDb,
+			workflowDispatcher,
 		);
 		app.post("/workflow/trigger", workflowHandlers.triggerHandler);
 		app.post("/workflow/status", workflowHandlers.statusHandler);
@@ -213,15 +220,18 @@ export async function startMockServer(
 			},
 		);
 
-		if (options.workerUrl) {
-			// Internal stall recovery — emergency fallback for killed workers
-			stalledRecoveryInterval = startStalledWorkflowRecovery(
-				dbManager.emulatorDb,
-				options.workerUrl,
-				5000,
-				DEFAULT_STALL_TIMEOUT_S,
-			);
-		}
+		// Executions sleeping on step.sleep() resume once their sleep ends.
+		resumePollingInterval = startWorkflowResumePolling(
+			dbManager.emulatorDb,
+			workflowDispatcher,
+		);
+		// Internal stall recovery — emergency fallback for killed workers
+		stalledRecoveryInterval = startStalledWorkflowRecovery(
+			dbManager.emulatorDb,
+			workflowDispatcher,
+			5000,
+			DEFAULT_STALL_TIMEOUT_S,
+		);
 	}
 
 	if (effectiveConfig.cache) {
@@ -369,6 +379,9 @@ export async function startMockServer(
 							}
 							if (timeoutEnforcementInterval) {
 								clearInterval(timeoutEnforcementInterval);
+							}
+							if (resumePollingInterval) {
+								clearInterval(resumePollingInterval);
 							}
 							for (const scheduler of cronSchedulers) {
 								scheduler.stop();

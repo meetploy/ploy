@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 
 import {
+	CronExecutionStatus,
 	db,
 	eq,
 	OrganizationStatus,
@@ -8,7 +9,12 @@ import {
 	tables,
 } from "@meetploy/db";
 
-import { claimDueTicks, findActiveCronBindings } from "./cron-polling.js";
+import {
+	ABANDONED_CRON_RUN_MS,
+	claimDueTicks,
+	failAbandonedCronRuns,
+	findActiveCronBindings,
+} from "./cron-polling.js";
 
 const ORG_ID = "cron-claim-org";
 const PROJECT_ID = "cron-claim-project";
@@ -180,5 +186,68 @@ describe("cron tick claim", () => {
 		const ids = (await findActiveCronBindings()).map((b) => b.id);
 
 		expect(ids).not.toContain(BINDING_A);
+	});
+});
+
+describe("abandoned cron runs", () => {
+	const STALE = "cron-abandoned-stale";
+	const RECENT = "cron-abandoned-recent";
+	const DONE = "cron-abandoned-done";
+	const now = new Date();
+	const ago = (ms: number) => new Date(now.getTime() - ms);
+
+	async function cleanupRuns(): Promise<void> {
+		for (const id of [STALE, RECENT, DONE]) {
+			await db
+				.delete(tables.cronExecution)
+				.where(eq(tables.cronExecution.id, id));
+		}
+	}
+
+	async function seedRun(
+		id: string,
+		triggeredAt: Date,
+		status: CronExecutionStatus,
+	): Promise<void> {
+		await db.insert(tables.cronExecution).values({
+			id,
+			bindingName: "tick",
+			cronExpression: "* * * * *",
+			scheduledTime: triggeredAt,
+			triggeredAt,
+			status,
+		});
+	}
+
+	async function run(id: string) {
+		return await db.query.cronExecution.findFirst({
+			where: { id: { eq: id } },
+		});
+	}
+
+	beforeEach(cleanupRuns);
+	afterAll(cleanupRuns);
+
+	test("fails only runs still running past the cutoff", async () => {
+		await seedRun(
+			STALE,
+			ago(ABANDONED_CRON_RUN_MS + 60_000),
+			CronExecutionStatus.RUNNING,
+		);
+		await seedRun(RECENT, ago(60_000), CronExecutionStatus.RUNNING);
+		await seedRun(
+			DONE,
+			ago(ABANDONED_CRON_RUN_MS + 60_000),
+			CronExecutionStatus.COMPLETED,
+		);
+
+		expect(await failAbandonedCronRuns(now)).toBeGreaterThanOrEqual(1);
+
+		const stale = await run(STALE);
+		expect(stale?.status).toBe(CronExecutionStatus.FAILED);
+		expect(stale?.completedAt).not.toBeNull();
+		expect(stale?.errorMessage).toContain("Abandoned");
+		expect((await run(RECENT))?.status).toBe(CronExecutionStatus.RUNNING);
+		expect((await run(DONE))?.status).toBe(CronExecutionStatus.COMPLETED);
 	});
 });

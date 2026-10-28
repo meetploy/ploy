@@ -25,13 +25,15 @@ import {
 	type ServiceCallMarker,
 	type ScopedServiceProps,
 } from "@/scoped-service.js";
-import { createSandboxToken, createToken, sandboxTokenEpoch } from "@/token.js";
+import { createToken } from "@/token.js";
 import { userWorkerId } from "@/worker-id.js";
 
 import {
 	buildRedirectUrl,
 	DB_RUNTIME_CODE_PRODUCTION,
+	DB_SERVICE_TIMEOUT_MS,
 	EMAIL_RUNTIME_CODE,
+	getAssetCacheControl,
 	LOG_TRUNCATION_SUFFIX,
 	MAX_LOG_FIELD_CHARS,
 	SANDBOX_RUNTIME_CODE,
@@ -48,6 +50,7 @@ import {
 	type ResponseAttribution,
 } from "@meetploy/shared";
 
+import { dependencyFailures } from "./dependency-failures.js";
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
 import {
 	createRequestTimer,
@@ -1497,6 +1500,12 @@ function setDeploymentFallback(
 	}
 }
 
+// A deployment's files are written once, before it can serve traffic, and a
+// redeploy gets a new deployment id, so a loaded manifest never goes stale.
+const BUILD_MANIFEST_TTL_MS = 6 * 60 * 60 * 1000;
+// A null result is either a deployment without a manifest or a failed read.
+const MISSING_BUILD_MANIFEST_TTL_MS = 5_000;
+
 interface CachedBuildManifest {
 	manifest: BuildManifest | null;
 }
@@ -1571,6 +1580,7 @@ function buildAssetResponse(
 	const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
 	const headers: Record<string, string> = {
 		"Content-Type": contentType,
+		"Cache-Control": getAssetCacheControl(filePath),
 	};
 
 	if (asset.contentEncoding) {
@@ -1676,6 +1686,7 @@ export async function tryServeDynamicAsset(
 	pathname: string,
 	request: Request,
 	manifest: BuildManifest,
+	{ staticSite = false }: { staticSite?: boolean } = {},
 ): Promise<Response | null> {
 	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 	const assetIndex = await getAssetIndex(s3Client, fsDir, manifest);
@@ -1688,10 +1699,12 @@ export async function tryServeDynamicAsset(
 		return await fetchAssetFromS3(s3Client, `${fsDir}assets${filePath}`);
 	};
 
+	// Static sites keep their original lookup: `<path>/index.html`, then the
+	// root `index.html` for any extensionless miss.
 	const assetCandidates = hasExtension
 		? [pathname]
 		: [
-				...(pathname.endsWith("/") ? [] : [`${pathname}.html`]),
+				...(pathname.endsWith("/") || staticSite ? [] : [`${pathname}.html`]),
 				pathname.endsWith("/")
 					? `${pathname}index.html`
 					: `${pathname}/index.html`,
@@ -1705,8 +1718,10 @@ export async function tryServeDynamicAsset(
 	}
 
 	if (
-		manifest.assets?.notFoundHandling === "single-page-application" &&
-		shouldTreatAsNavigationRequest(request, pathname)
+		staticSite
+			? !hasExtension
+			: manifest.assets?.notFoundHandling === "single-page-application" &&
+				shouldTreatAsNavigationRequest(request, pathname)
 	) {
 		const fallbackAsset = await fetchAsset("/index.html");
 		if (fallbackAsset) {
@@ -1733,7 +1748,6 @@ export interface WrapperConfig {
 	organizationId: string;
 	hasAI: boolean;
 	aiToken?: string;
-	sandboxToken?: string;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
 	cacheBindings: CacheBinding[];
@@ -1944,8 +1958,8 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		);
 	}
 
-	// Sandbox namespace bindings retain the existing scoped sandbox token, but
-	// call the service through an unexposed private binding.
+	// Sandbox namespace bindings call the service through a private loopback
+	// binding, which attaches a freshly signed scope token to every call.
 	if (config.sandboxBindings.length > 0) {
 		imports.push(
 			'import { initializeSandbox } from "./__ploy_runtime/sandbox-runtime.js";',
@@ -1959,7 +1973,7 @@ export function generateWrapperCode(config: WrapperConfig): string {
 			envInjections.push(
 				`userEnv.${b.bindingName} = initializeSandbox(${JSON.stringify(
 					b.bindingName,
-				)}, withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", ${scopeLiteral}, ${JSON.stringify(config.sandboxToken)});`,
+				)}, withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", ${scopeLiteral});`,
 			);
 		}
 	}
@@ -2370,6 +2384,15 @@ export const PloyScopedService = {
 		ctx: HandlerContext,
 	): Promise<Response> {
 		const props = ctx.props && "service" in ctx.props ? ctx.props : undefined;
+		if (props?.service === "db" && props.deploymentId) {
+			return await dependencyFailures.fetch(
+				request,
+				props.deploymentId,
+				"db",
+				DB_SERVICE_TIMEOUT_MS,
+				(scoped) => fetchScopedService(scoped, env, props),
+			);
+		}
 		return await fetchScopedService(request, env, props);
 	},
 };
@@ -2887,20 +2910,23 @@ const handler = {
 					}
 				}
 
-				let dynamicBuildManifest: BuildManifest | null = null;
-				if (projectKind === "dynamic") {
-					const cachedBuildManifest =
-						await env.memoryCache.read<CachedBuildManifest>(
-							`build-manifest:${deploymentId}`,
-							async () => ({
-								value: {
-									manifest: await loadBuildManifest(fsDir, env),
-								},
-								expiration: Date.now() + 5000,
-							}),
-						);
-					dynamicBuildManifest = cachedBuildManifest.manifest;
-				}
+				const { manifest: buildManifest } =
+					await env.memoryCache.read<CachedBuildManifest>(
+						`build-manifest:${deploymentId}`,
+						async () => {
+							const manifest = await loadBuildManifest(fsDir, env);
+							return {
+								value: { manifest },
+								expiration:
+									Date.now() +
+									(manifest
+										? BUILD_MANIFEST_TTL_MS
+										: MISSING_BUILD_MANIFEST_TTL_MS),
+							};
+						},
+					);
+				const dynamicBuildManifest =
+					projectKind === "dynamic" ? buildManifest : null;
 
 				if (
 					projectKind === "dynamic" &&
@@ -2924,72 +2950,24 @@ const handler = {
 					return assetResponse ?? new Response("Not Found", { status: 404 });
 				}
 
-				// For static projects, serve files directly from the assets directory
+				// Static projects serve only files from the assets directory. Builds
+				// without an asset index (older deployments) probe storage instead.
 				if (projectKind === "static") {
-					// Try to serve the requested file
-					let filePath = pathname;
-
-					// If no extension, try index.html
-					const hasExtension =
-						pathname.includes(".") && !pathname.endsWith("/");
-					if (!hasExtension) {
-						filePath = pathname.endsWith("/")
-							? pathname + "index.html"
-							: pathname + "/index.html";
-					}
-
 					const s3Config = getS3Config(env);
 					if (!s3Config) {
 						throw new Error("S3 configuration is required");
 					}
 
 					const s3Client = createS3Client(s3Config, env.s3);
-					const assetPath = fsDir + "assets" + filePath;
-					const asset = await fetchAssetFromS3(s3Client, assetPath);
-
-					if (asset) {
-						const ext = filePath.substring(filePath.lastIndexOf("."));
-						const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
-
-						const headers: Record<string, string> = {
-							"Content-Type": contentType,
-						};
-
-						if (asset.contentEncoding) {
-							headers["Content-Encoding"] = asset.contentEncoding;
-						}
-
-						return new Response(asset.body, {
-							status: 200,
-							headers,
-						});
-					}
-
-					// If the file is not found and no extension, fallback to root index.html (for SPAs)
-					if (!hasExtension) {
-						const fallbackAssetPath = fsDir + "assets/index.html";
-						const fallbackAsset = await fetchAssetFromS3(
-							s3Client,
-							fallbackAssetPath,
-						);
-
-						if (fallbackAsset) {
-							const headers: Record<string, string> = {
-								"Content-Type": "text/html",
-							};
-
-							if (fallbackAsset.contentEncoding) {
-								headers["Content-Encoding"] = fallbackAsset.contentEncoding;
-							}
-
-							return new Response(fallbackAsset.body, {
-								status: 200,
-								headers,
-							});
-						}
-					}
-
-					return new Response("Not Found", { status: 404 });
+					const assetResponse = await tryServeDynamicAsset(
+						s3Client,
+						fsDir,
+						pathname,
+						event,
+						buildManifest ?? { version: 1 },
+						{ staticSite: true },
+					);
+					return assetResponse ?? new Response("Not Found", { status: 404 });
 				}
 
 				if (
@@ -3039,31 +3017,15 @@ const handler = {
 					}
 
 					const s3Client = createS3Client(s3Config, env.s3);
-					const assetPath = fsDir + "assets" + pathname;
-					const asset = await fetchAssetFromS3(s3Client, assetPath);
-
+					const asset = await fetchAssetFromS3(
+						s3Client,
+						`${fsDir}assets${pathname}`,
+					);
 					if (asset) {
-						const ext = pathname.substring(pathname.lastIndexOf("."));
-						const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
-
-						const headers: Record<string, string> = {
-							"Content-Type": contentType,
-						};
-
-						if (asset.contentEncoding) {
-							headers["Content-Encoding"] = asset.contentEncoding;
-						}
-
-						return new Response(asset.body, {
-							status: 200,
-							headers,
-						});
+						return buildAssetResponse(asset, pathname);
 					}
 				}
 
-				// The worker embeds a sandbox scope token that lives one hour; reload
-				// workers with sandbox bindings each half-lifetime so the loaded copy
-				// never holds an expired token.
 				// A worker the loader has cached keeps the service-binding targets it
 				// was loaded with, so those targets are part of its identity: a new
 				// deployment of a bound project loads a fresh copy of this worker
@@ -3080,7 +3042,6 @@ const handler = {
 				].join(",");
 				const loaderId = [
 					id,
-					hasSandboxBindings ? `s${String(sandboxTokenEpoch())}` : null,
 					serviceTargets ? `sv${String(serviceDepth)}:${serviceTargets}` : null,
 				]
 					.filter((part) => part !== null)
@@ -3255,13 +3216,6 @@ const handler = {
 						organizationId: deployment.organizationId,
 						hasAI,
 						aiToken,
-						sandboxToken: hasSandboxBindings
-							? await createSandboxToken(
-									deployment.organizationId,
-									projectId,
-									deploymentId,
-								)
-							: undefined,
 						databaseBindings: shouldInjectDB ? databaseBindings : [],
 						queueBindings,
 						cacheBindings,
@@ -3321,6 +3275,7 @@ const handler = {
 						hasAuthBinding,
 						hasEmailBinding,
 						hasAssetsBinding: !!dynamicBuildManifest?.assets?.binding,
+						hasSandboxBindings,
 					});
 					const scopedService = (props: ScopedServiceProps) =>
 						ctx.exports.PloyScopedService({ props });
@@ -3395,12 +3350,10 @@ const handler = {
 										__ployAi: env.ai,
 									}
 								: {}),
-							// Signed scope token the sandbox binding sends so the control
-							// plane can trust the scope (org/project) instead of the body.
-							...(hasSandboxBindings
-								? {
-										__ploySandbox: env.sandbox,
-									}
+							// The loopback signs the deployment's scope into every sandbox
+							// call, so the control plane trusts it instead of the body.
+							...(scopes.sandbox
+								? { __ploySandbox: scopedService(scopes.sandbox) }
 								: {}),
 							// One private fetcher per service binding, each pinned by its
 							// props to the deployment that binding targets.
@@ -3450,6 +3403,34 @@ const handler = {
 						invocationCpuLimitMs(deployment, invocationKind(event)),
 					),
 				);
+				// A 503 from the worker counts as a platform dependency failure only
+				// when this side of its scoped bindings saw a platform service fail
+				// for this attempt; the worker can build the same 503 by itself.
+				const attributeDependencyFailure = (invoked: Response): Response => {
+					const failure =
+						invoked.status === 503
+							? dependencyFailures.failure(attemptId)
+							: undefined;
+					if (failure) {
+						responseSource = "platform";
+						Object.assign(observation, {
+							...platformDependencyFailure,
+							error_code:
+								failure.code === "timeout"
+									? "dependency_timeout"
+									: "dependency_connection_failed",
+						});
+						const cause = emit(
+							"dependency_failure",
+							failure.code,
+							undefined,
+							failure.service,
+						);
+						emit("platform_failure", "unavailable", cause);
+					}
+					return invoked;
+				};
+				dependencyFailures.open(attemptId, deploymentId);
 				try {
 					const headers = new Headers(event.headers);
 					headers.set("X-Ploy-Attempt-Id", attemptId);
@@ -3457,10 +3438,14 @@ const handler = {
 					// Lets the tail join the user worker's CPU time onto this request.
 					// eslint-disable-next-line no-console
 					console.info({ __ployUserWorkerAttempt: attemptId });
-					return await defaultEntrypoint.fetch(new Request(event, { headers }));
+					return attributeDependencyFailure(
+						await defaultEntrypoint.fetch(new Request(event, { headers })),
+					);
 				} catch (error) {
 					if (isServiceUnavailableError(error)) {
-						return createServiceUnavailableResponse(error, event);
+						return attributeDependencyFailure(
+							createServiceUnavailableResponse(error, event),
+						);
 					}
 					if (isCpuLimitExceededError(error)) {
 						const kind = invocationKind(event);
@@ -3485,6 +3470,8 @@ const handler = {
 						);
 					}
 					throw error;
+				} finally {
+					dependencyFailures.close(attemptId);
 				}
 			})().catch((error: unknown) => {
 				if (phase !== "invoke") {

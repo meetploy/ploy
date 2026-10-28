@@ -6,11 +6,10 @@
 	"files": [
 		".source",
 		".next",
-		"out",
-		"openapi.json"
+		"out"
 	],
 	"scripts": {
-		"build": "fumadocs-mdx && next build && mkdir -p .next/standalone/apps/docs/.next/static && cp -r .next/static .next/standalone/apps/docs/.next/ && test -d public && cp -r public .next/standalone/apps/docs/ || true",
+		"build": "fumadocs-mdx && next build --webpack && mkdir -p .next/standalone/apps/docs/.next/static && cp -r .next/static .next/standalone/apps/docs/.next/ && test -d public && cp -r public .next/standalone/apps/docs/ || true",
 		"dev": "next dev --turbo --port 3005",
 		"format": "eslint --fix . && prettier --write .",
 		"postinstall": "fumadocs-mdx || true",
@@ -22,7 +21,6 @@
 		"class-variance-authority": "^0.7.1",
 		"fumadocs-core": "15.8.3",
 		"fumadocs-mdx": "12.0.1",
-		"fumadocs-openapi": "9.4.1",
 		"fumadocs-ui": "15.8.3",
 		"lucide-react": "^0.544.0",
 		"next": "16.3.0",
@@ -32,7 +30,6 @@
 		"remark": "15.0.1",
 		"remark-gfm": "4.0.1",
 		"remark-mdx": "3.1.1",
-		"shiki": "3.13.0",
 		"tailwind-merge": "^3.3.1"
 	},
 	"devDependencies": {

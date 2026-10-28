@@ -306,8 +306,9 @@ describe("workflow-simple emulator", () => {
 
 		expect(execution.id).toBe(executionId);
 		expect(execution.status).toBe("failed");
-		expect(execution.error).toBe(
-			`Card processor rejected charge for ${input.orderId}: gateway permanently unavailable`,
+		// Stored with its stack trace, as in production.
+		expect(execution.error).toContain(
+			`Error: Card processor rejected charge for ${input.orderId}: gateway permanently unavailable`,
 		);
 	});
 

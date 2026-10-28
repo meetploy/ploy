@@ -24,26 +24,68 @@ import { BuildLogLevel } from "@meetploy/shared/build-enums";
 const MAX_WORKER_BUNDLE_BYTES =
 	MAX_DYNAMIC_WORKER_CODE_BYTES - DYNAMIC_WORKER_RUNTIME_RESERVED_BYTES;
 
-function formatMiB(bytes: number): string {
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+const WORKER_CODE_SIZE_WARNING_RATIO = 0.5;
+const REPORTED_LARGEST_MODULES = 10;
+
+function formatSize(bytes: number): string {
+	if (bytes < 1024) {
+		return `${String(bytes)} B`;
+	}
+	return bytes < 1024 * 1024
+		? `${(bytes / 1024).toFixed(1)} KiB`
+		: `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function totalWorkerCodeBytes(modules: ModulePackModule[]): number {
+	return modules.reduce((sum, module) => sum + module.content.byteLength, 0);
+}
+
+function describeLargestModules(
+	modules: ModulePackModule[],
+	count: number,
+): string {
+	return [...modules]
+		.sort((a, b) => b.content.byteLength - a.content.byteLength)
+		.slice(0, count)
+		.map(
+			(module) => `${module.path} (${formatSize(module.content.byteLength)})`,
+		)
+		.join(", ");
+}
+
+/** Logs the worker code size to the build log, warning well before the limit. */
+export function reportWorkerCodeSize(
+	deploymentId: string,
+	modules: ModulePackModule[],
+): void {
+	const totalBytes = totalWorkerCodeBytes(modules);
+	const percent = Math.round((totalBytes / MAX_WORKER_BUNDLE_BYTES) * 100);
+	addLogEntry(
+		deploymentId,
+		BuildLogLevel.INFO,
+		`Worker code size: ${formatSize(totalBytes)} across ${String(modules.length)} modules (${String(percent)}% of the ${formatSize(MAX_WORKER_BUNDLE_BYTES)} limit). Largest modules: ${describeLargestModules(modules, REPORTED_LARGEST_MODULES)}`,
+	);
+
+	if (
+		totalBytes > MAX_WORKER_BUNDLE_BYTES * WORKER_CODE_SIZE_WARNING_RATIO &&
+		totalBytes <= MAX_WORKER_BUNDLE_BYTES
+	) {
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.WARNING,
+			`Worker code uses ${String(percent)}% of the ${formatSize(MAX_WORKER_BUNDLE_BYTES)} limit. Builds over the limit fail; consider moving large dependencies or data files out of the worker.`,
+		);
+	}
 }
 
 export function assertWorkerCodeSize(modules: ModulePackModule[]): void {
-	const totalBytes = modules.reduce(
-		(sum, module) => sum + module.content.byteLength,
-		0,
-	);
+	const totalBytes = totalWorkerCodeBytes(modules);
 	if (totalBytes <= MAX_WORKER_BUNDLE_BYTES) {
 		return;
 	}
 
-	const largest = [...modules]
-		.sort((a, b) => b.content.byteLength - a.content.byteLength)
-		.slice(0, 5)
-		.map((module) => `${module.path} (${formatMiB(module.content.byteLength)})`)
-		.join(", ");
 	throw new Error(
-		`Worker bundle is too large: ${formatMiB(totalBytes)} (${String(totalBytes)} bytes) of worker code exceeds the ${formatMiB(MAX_WORKER_BUNDLE_BYTES)} limit. Largest modules: ${largest}. Reduce the server bundle size, e.g. by moving large dependencies or data files out of the worker.`,
+		`Worker bundle is too large: ${formatSize(totalBytes)} (${String(totalBytes)} bytes) of worker code exceeds the ${formatSize(MAX_WORKER_BUNDLE_BYTES)} limit. Largest modules: ${describeLargestModules(modules, 5)}. Reduce the server bundle size, e.g. by moving large dependencies or data files out of the worker.`,
 	);
 }
 
@@ -330,6 +372,7 @@ export function buildAssetIndex(
 }
 
 async function prepareModulePack(
+	deploymentId: string,
 	outputDir: string,
 	prefix: string,
 	files: FileToUpload[],
@@ -412,6 +455,7 @@ async function prepareModulePack(
 		});
 	}
 
+	reportWorkerCodeSize(deploymentId, modules);
 	assertWorkerCodeSize(modules);
 
 	const encodedPack = encodeModulePack({
@@ -439,20 +483,34 @@ async function prepareModulePack(
 	};
 }
 
+async function putGzippedJson(
+	s3Client: S3Client,
+	bucket: string,
+	key: string,
+	content: string,
+): Promise<void> {
+	await s3Client.send(
+		new PutObjectCommand({
+			Bucket: bucket,
+			Key: key,
+			Body: await gzipAsync(content),
+			ContentType: "application/json",
+			ContentEncoding: "gzip",
+		}),
+	);
+}
+
 async function uploadAssetIndex(
 	s3Client: S3Client,
 	bucket: string,
 	prefix: string,
 	assetIndex: SerializedAssetIndex,
 ): Promise<void> {
-	await s3Client.send(
-		new PutObjectCommand({
-			Bucket: bucket,
-			Key: `${prefix}/${ASSET_INDEX_OBJECT_NAME}`,
-			Body: await gzipAsync(assetIndex.content),
-			ContentType: "application/json",
-			ContentEncoding: "gzip",
-		}),
+	await putGzippedJson(
+		s3Client,
+		bucket,
+		`${prefix}/${ASSET_INDEX_OBJECT_NAME}`,
+		assetIndex.content,
 	);
 
 	logger.debug("Uploaded asset index", {
@@ -624,6 +682,7 @@ export async function uploadToS3(
 						resolve(file.fullPath) === manifestPath),
 			);
 			const modulePack = await prepareModulePack(
+				deploymentId,
 				outputDir,
 				prefix,
 				distFiles,
@@ -665,6 +724,26 @@ export async function uploadToS3(
 				count: assetsCount,
 				assetsDir,
 			});
+
+			// Static builds carry no manifest of their own. A platform manifest
+			// pointing at the index lets the handler skip storage misses; it is
+			// written last, so it never points at a missing index.
+			const staticAssetIndex = isDynamic
+				? null
+				: buildAssetIndex(assetsPrefix, assetFiles);
+			if (staticAssetIndex) {
+				await uploadAssetIndex(s3Client, bucket, prefix, staticAssetIndex);
+				await putGzippedJson(
+					s3Client,
+					bucket,
+					`${prefix}/ploy-manifest.json`,
+					JSON.stringify({
+						version: 1,
+						assets: { index: ASSET_INDEX_OBJECT_NAME },
+					}),
+				);
+				uploadedFiles += 2;
+			}
 		} else {
 			logger.info(
 				`No assets directory found at ${assetsDir}, skipping assets upload`,

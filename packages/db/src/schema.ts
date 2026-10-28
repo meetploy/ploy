@@ -966,6 +966,7 @@ export const passkey = snakeCase.table(
 		deviceType: text(),
 		backedUp: boolean(),
 		transports: text(),
+		aaguid: text(),
 	},
 	(table) => [index("passkey_user_id_idx").on(table.userId)],
 );

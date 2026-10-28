@@ -1072,6 +1072,7 @@ export function createDashboardRoutes(
 						e.started_at,
 						e.completed_at,
 						e.created_at,
+						e.resume_at,
 						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id) as steps_count,
 						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id AND status = 'completed') as steps_completed
 					 FROM workflow_executions e
@@ -1087,6 +1088,7 @@ export function createDashboardRoutes(
 				started_at: number | null;
 				completed_at: number | null;
 				created_at: number;
+				resume_at: number | null;
 				steps_count: number;
 				steps_completed: number;
 			}>;
@@ -1107,6 +1109,7 @@ export function createDashboardRoutes(
 							: null,
 					stepsCount: e.steps_count,
 					stepsCompleted: e.steps_completed,
+					resumeAt: e.resume_at ? new Date(e.resume_at).toISOString() : null,
 					errorMessage: e.error,
 					createdAt: new Date(e.created_at * 1000).toISOString(),
 				})),
@@ -1136,7 +1139,7 @@ export function createDashboardRoutes(
 
 			const execution = db
 				.prepare(
-					`SELECT id, workflow_name, status, input, output, error, started_at, completed_at, created_at
+					`SELECT id, workflow_name, status, input, output, error, started_at, completed_at, created_at, resume_at
 					 FROM workflow_executions
 					 WHERE id = ?`,
 				)
@@ -1151,6 +1154,7 @@ export function createDashboardRoutes(
 						started_at: number | null;
 						completed_at: number | null;
 						created_at: number;
+						resume_at: number | null;
 				  }
 				| undefined;
 
@@ -1203,6 +1207,10 @@ export function createDashboardRoutes(
 							: null,
 					stepsCount: steps.length,
 					stepsCompleted: steps.filter((s) => s.status === "completed").length,
+					// Set while the execution sleeps on step.sleep().
+					resumeAt: execution.resume_at
+						? new Date(execution.resume_at).toISOString()
+						: null,
 					errorMessage: execution.error,
 					createdAt: new Date(execution.created_at * 1000).toISOString(),
 				},

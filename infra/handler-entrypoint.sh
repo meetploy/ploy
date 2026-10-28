@@ -25,6 +25,32 @@ DIAGNOSTICS_ADDR=$(resolve "${PLOY_DIAGNOSTICS_URL:-localhost:9191}" 2>/dev/null
 
 echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY_ADDR broker=$BROKER_ADDR sandbox=$SANDBOX_ADDR diagnostics=$DIAGNOSTICS_ADDR"
 
+# Worker cache budget. WORKER_CACHE_MEMORY_BYTES sets it outright; otherwise it is
+# WORKER_CACHE_MEMORY_PERCENT (default 60) of the container's memory request,
+# which the manifest passes as HANDLER_MEMORY_REQUEST_BYTES through the Downward
+# API. The rest covers workerd itself, the platform workers, the deployment
+# cache, and workers evicted while a request still holds them. Without either,
+# the budget the image was built with stays.
+cache_bytes=${WORKER_CACHE_MEMORY_BYTES:-}
+if [ -z "$cache_bytes" ] && [ -n "${HANDLER_MEMORY_REQUEST_BYTES:-}" ]; then
+	percent=${WORKER_CACHE_MEMORY_PERCENT:-60}
+	case "$HANDLER_MEMORY_REQUEST_BYTES$percent" in
+		*[!0-9]*)
+			echo "ERROR: HANDLER_MEMORY_REQUEST_BYTES and WORKER_CACHE_MEMORY_PERCENT must be integers" >&2
+			exit 1
+			;;
+	esac
+	if [ "$percent" -lt 1 ] || [ "$percent" -gt 90 ]; then
+		echo "ERROR: WORKER_CACHE_MEMORY_PERCENT must be between 1 and 90" >&2
+		exit 1
+	fi
+	cache_bytes=$((HANDLER_MEMORY_REQUEST_BYTES / 100 * percent))
+fi
+if [ -n "$cache_bytes" ]; then
+	sh /app/configure-workerd-loader.sh workerd.capnp "$cache_bytes"
+	echo "Worker cache budget: $cache_bytes bytes"
+fi
+
 # Bypass pnpm's shell launcher so tini delivers SIGTERM to the draining server.
 # The image sets WORKERD_BIN to Ploy's workerd build, which enforces per-request
 # CPU limits; the npm binary is the fallback for other images.
