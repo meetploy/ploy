@@ -7,7 +7,13 @@ import {
 	describeRedirectError,
 } from "./alternative-methods.js";
 import { mergeAppearance, useAuth } from "./auth-provider.js";
-import { ChevronRightIcon, PasskeyIcon, ShieldCheckIcon } from "./icons.js";
+import { EmailSentStep, emailSignInOptions } from "./email-sent-step.js";
+import {
+	ChevronRightIcon,
+	MailIcon,
+	PasskeyIcon,
+	ShieldCheckIcon,
+} from "./icons.js";
 import { rootProps, styles, useStyles } from "./styles.js";
 
 import type { PloyUser, SignUpFormProps } from "./types.js";
@@ -26,7 +32,14 @@ export function SignUpForm({
 	useStyles();
 
 	const context = useAuth();
-	const { signUp, signUpWithPasskey, config, redirectError } = context;
+	const {
+		signUp,
+		signUpWithPasskey,
+		sendMagicLink,
+		sendEmailCode,
+		config,
+		redirectError,
+	} = context;
 	const resolvedAppearance = mergeAppearance(context.appearance, appearance);
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
@@ -36,6 +49,8 @@ export function SignUpForm({
 	const [notice, setNotice] = useState<string | null>(null);
 	const passwordEnabled = config?.password ?? true;
 	const passkeyEnabled = config?.passkey ?? false;
+	const emailOptions = emailSignInOptions(config);
+	const [emailSentTo, setEmailSentTo] = useState<string | null>(null);
 	const shownError = error ?? describeRedirectError(redirectError);
 
 	const run = useCallback(
@@ -82,11 +97,48 @@ export function SignUpForm({
 		);
 	}, [email, fields, metadata, run, signUpWithPasskey]);
 
+	/** Sign up with a link or code by email: the account is created on use. */
+	const signUpWithEmail = useCallback(async () => {
+		if (!email) {
+			setError("Enter your email address first");
+			return;
+		}
+		setError(null);
+		setNotice(null);
+		setIsSubmitting(true);
+		try {
+			const send = emailOptions.code ? sendEmailCode : sendMagicLink;
+			await send(email, {
+				redirectTo,
+				metadata: fields.length > 0 ? metadata : undefined,
+			});
+			setEmailSentTo(email);
+		} catch (err) {
+			const error =
+				err instanceof Error ? err : new Error("Could not send the email");
+			setError(error.message);
+			onError?.(error);
+		} finally {
+			setIsSubmitting(false);
+		}
+	}, [
+		email,
+		emailOptions.code,
+		fields,
+		metadata,
+		onError,
+		redirectTo,
+		sendEmailCode,
+		sendMagicLink,
+	]);
+
 	const handleSubmit = useCallback(
 		async (e: FormEvent) => {
 			e.preventDefault();
 			if (!passwordEnabled) {
-				await signUpWithKey();
+				await (passkeyEnabled || !emailOptions.available
+					? signUpWithKey()
+					: signUpWithEmail());
 				return;
 			}
 			if (password.length < 8) {
@@ -106,13 +158,54 @@ export function SignUpForm({
 			signUp,
 			run,
 			passwordEnabled,
+			passkeyEnabled,
+			emailOptions.available,
 			signUpWithKey,
+			signUpWithEmail,
 		],
 	);
 
 	const handleMetadataChange = useCallback((key: string, value: string) => {
 		setMetadata((prev) => ({ ...prev, [key]: value }));
 	}, []);
+
+	const emailPrimary =
+		!passwordEnabled && !passkeyEnabled && emailOptions.available;
+
+	const branding = !resolvedAppearance?.hideBranding && (
+		<div className={styles.branding}>
+			<span>Secured by</span>
+			<div className={styles.brandingLogo}>
+				<ShieldCheckIcon className={styles.brandingIcon} />
+				<span>Ploy Auth</span>
+			</div>
+		</div>
+	);
+
+	if (emailSentTo) {
+		return (
+			<div
+				{...rootProps(
+					theme,
+					resolvedAppearance,
+					`${styles.container} ${className ?? ""}`,
+				)}
+			>
+				<EmailSentStep
+					email={emailSentTo}
+					withCode={emailOptions.code}
+					withLink={emailOptions.link}
+					onBack={() => {
+						setEmailSentTo(null);
+					}}
+					onSuccess={onSuccess}
+					onError={onError}
+					redirectTo={redirectTo}
+					branding={branding}
+				/>
+			</div>
+		);
+	}
 
 	return (
 		<div
@@ -228,11 +321,15 @@ export function SignUpForm({
 								disabled={isSubmitting}
 								className={styles.button}
 							>
-								{isSubmitting
-									? "Creating account..."
-									: passwordEnabled
-										? "Continue"
-										: "Continue with a passkey"}
+								{emailPrimary
+									? isSubmitting
+										? "Sending..."
+										: emailOptions.label
+									: isSubmitting
+										? "Creating account..."
+										: passwordEnabled
+											? "Continue"
+											: "Continue with a passkey"}
 								<ChevronRightIcon className={styles.buttonIcon} />
 							</button>
 
@@ -247,6 +344,20 @@ export function SignUpForm({
 								>
 									<PasskeyIcon className={styles.socialIcon} />
 									<span>Use a passkey instead of a password</span>
+								</button>
+							)}
+
+							{emailOptions.available && !emailPrimary && (
+								<button
+									type="button"
+									disabled={isSubmitting}
+									className={styles.socialButton}
+									onClick={() => {
+										void signUpWithEmail();
+									}}
+								>
+									<MailIcon className={styles.socialIcon} />
+									<span>{emailOptions.label}</span>
 								</button>
 							)}
 						</form>
@@ -267,15 +378,7 @@ export function SignUpForm({
 						</p>
 					)}
 
-					{!resolvedAppearance?.hideBranding && (
-						<div className={styles.branding}>
-							<span>Secured by</span>
-							<div className={styles.brandingLogo}>
-								<ShieldCheckIcon className={styles.brandingIcon} />
-								<span>Ploy Auth</span>
-							</div>
-						</div>
-					)}
+					{branding}
 				</div>
 			</div>
 		</div>

@@ -35,6 +35,7 @@ import {
 } from "@meetploy/shared/build-enums";
 
 import type {
+	AuthEmailTemplates,
 	RequestAttribution,
 	DiagnosticEvent,
 	WorkerJobKind,
@@ -2331,6 +2332,7 @@ export const projectAuthBinding = snakeCase.table(
 		passwordEnabled: boolean().notNull().default(true),
 		passkeyEnabled: boolean().notNull().default(false),
 		magicLinkEnabled: boolean().notNull().default(false),
+		emailCodeEnabled: boolean().notNull().default(false),
 		sessionExpiry: integer().notNull().default(604800),
 		// Sender for auth emails; null sends from the org's ploy.email domain.
 		emailDomainId: cText().references(() => emailDomain.id, {
@@ -2338,6 +2340,8 @@ export const projectAuthBinding = snakeCase.table(
 		}),
 		emailFromLocalPart: text().notNull().default("noreply"),
 		emailFromName: text(),
+		// Per-email wording overrides; rendered as escaped plain text.
+		emailTemplates: jsonb().$type<AuthEmailTemplates>(),
 	},
 	(table) => [
 		index("project_auth_binding_project_id_idx").on(table.projectId),
