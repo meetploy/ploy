@@ -7,8 +7,8 @@ export const AUTH_SCHEMA_SQL = authSchemaSql();
 
 /**
  * Initializes the auth schema in a database.
- * Creates the ploy_users, ploy_sessions, ploy_identities and ploy_passkeys
- * tables if they don't exist.
+ * Creates the ploy_users, ploy_sessions, ploy_identities, ploy_passkeys and
+ * ploy_tokens tables if they don't exist.
  *
  * @param databaseId The ID of the database to initialize
  * @param dbServiceUrl The URL of the DB service (from environment)

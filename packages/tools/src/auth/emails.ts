@@ -1,6 +1,7 @@
 import { escapeHtml } from "./hosted-pages.js";
 import {
 	EMAIL_VERIFICATION_TTL_SECONDS,
+	MAGIC_LINK_TTL_SECONDS,
 	PASSWORD_RESET_TTL_SECONDS,
 } from "./tokens.js";
 
@@ -19,6 +20,11 @@ interface EmailContent {
 function hours(seconds: number): string {
 	const value = Math.round(seconds / 3600);
 	return value === 1 ? "1 hour" : `${value} hours`;
+}
+
+function minutes(seconds: number): string {
+	const value = Math.round(seconds / 60);
+	return value === 1 ? "1 minute" : `${value} minutes`;
 }
 
 /** Removes characters that could break out of a header or a text line. */
@@ -108,17 +114,61 @@ export function resetPasswordMessage(input: {
 	});
 }
 
-export function passwordChangedMessage(input: {
+export function magicLinkMessage(input: {
 	appName: string;
 	to: string;
+	url: string;
+	/** The link creates the account on first use. */
+	newAccount?: boolean;
 }): AuthEmailMessage {
+	const appName = singleLine(input.appName);
 	return render({
 		appName: input.appName,
 		to: input.to,
-		subject: `Your ${singleLine(input.appName)} password was changed`,
-		heading: "Your password was changed",
+		subject: input.newAccount
+			? `Finish signing up for ${appName}`
+			: `Your sign-in link for ${appName}`,
+		heading: input.newAccount ? "Finish signing up" : `Sign in to ${appName}`,
 		paragraphs: [
-			`The password for ${input.to} was just changed and every device was signed out.`,
+			input.newAccount
+				? `Use the link below to create your ${appName} account for ${input.to}.`
+				: `Use the link below to sign in to ${appName} as ${input.to}.`,
+		],
+		action: {
+			label: input.newAccount ? "Create account" : "Sign in",
+			url: input.url,
+		},
+		footer: `This link expires in ${minutes(MAGIC_LINK_TTL_SECONDS)} and works once. If you did not request this, you can ignore this email.`,
+	});
+}
+
+/**
+ * Security notice after a password change. `reset` came from a reset link and
+ * signed out every device; `changed` and `set` came from the signed-in user,
+ * whose current device stays signed in.
+ */
+export function passwordChangedMessage(input: {
+	appName: string;
+	to: string;
+	kind?: "reset" | "changed" | "set";
+}): AuthEmailMessage {
+	const appName = singleLine(input.appName);
+	const kind = input.kind ?? "reset";
+	return render({
+		appName: input.appName,
+		to: input.to,
+		subject:
+			kind === "set"
+				? `A password was added to your ${appName} account`
+				: `Your ${appName} password was changed`,
+		heading:
+			kind === "set" ? "A password was added" : "Your password was changed",
+		paragraphs: [
+			kind === "reset"
+				? `The password for ${input.to} was just changed and every device was signed out.`
+				: kind === "set"
+					? `A password was just set for ${input.to}. You can now sign in with it. Every other device was signed out.`
+					: `The password for ${input.to} was just changed. Every other device was signed out.`,
 		],
 		footer:
 			"If this was not you, reset your password right away and review your account.",

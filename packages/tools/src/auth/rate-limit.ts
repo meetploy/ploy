@@ -12,7 +12,10 @@ export interface RateLimitRule {
  * too.
  */
 export const AUTH_RATE_LIMITS = {
-	/** Sign-up, password sign-in, passkey verification, OAuth callbacks. */
+	/**
+	 * Sign-up, password sign-in and change, passkey verification, sign-in link
+	 * use, OAuth callbacks.
+	 */
 	credentialPerIp: { limit: 30, windowSeconds: 5 * 60 },
 	/** OAuth starts and passkey option requests. */
 	challengePerIp: { limit: 60, windowSeconds: 5 * 60 },
@@ -20,9 +23,9 @@ export const AUTH_RATE_LIMITS = {
 	signinPerEmail: { limit: 10, windowSeconds: 15 * 60 },
 	/** Session reads and sign-outs. */
 	sessionPerIp: { limit: 600, windowSeconds: 60 },
-	/** Verification and password reset emails requested from one IP. */
+	/** Verification, password reset and sign-in link emails requested from one IP. */
 	emailPerIp: { limit: 10, windowSeconds: 60 * 60 },
-	/** Verification and password reset emails sent to one address. */
+	/** Verification, password reset and sign-in link emails sent to one address. */
 	emailPerAddress: { limit: 3, windowSeconds: 60 * 60 },
 } satisfies Record<string, RateLimitRule>;
 

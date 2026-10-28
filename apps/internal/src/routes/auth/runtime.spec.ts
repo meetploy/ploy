@@ -80,6 +80,7 @@ function binding(overrides: Record<string, unknown> = {}) {
 		jwtSecret: "secret",
 		passwordEnabled: true,
 		passkeyEnabled: false,
+		magicLinkEnabled: false,
 		allowSignups: true,
 		requireName: false,
 		sessionExpiry: 3600,
@@ -136,6 +137,7 @@ describe("deployment auth runtime", () => {
 			requireName: false,
 			emailVerificationRequired: false,
 			passwordResetEnabled: false,
+			magicLink: false,
 			providers: [{ id: "github", name: "GitHub" }],
 		});
 		expect(findBinding).toHaveBeenCalledWith(
@@ -195,12 +197,14 @@ describe("deployment auth runtime", () => {
 			binding({
 				databaseId: `db_${Math.random().toString(36).slice(2)}`,
 				requireEmailVerification: true,
+				magicLinkEnabled: true,
 			}),
 		);
 		const config = await app.request("/runtime/proj_1/dep_1/auth/config");
 		expect(await config.json()).toMatchObject({
 			emailVerificationRequired: true,
 			passwordResetEnabled: true,
+			magicLink: true,
 		});
 		const res = await app.request("/runtime/proj_1/dep_1/auth/signup", {
 			method: "POST",

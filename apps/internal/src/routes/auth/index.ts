@@ -230,6 +230,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		settings: {
 			passwordEnabled: binding.passwordEnabled,
 			passkeyEnabled: binding.passkeyEnabled,
+			magicLinkEnabled: binding.magicLinkEnabled,
 			allowSignups: binding.allowSignups,
 			requireName: binding.requireName,
 			sessionExpiry: binding.sessionExpiry,

@@ -19,6 +19,8 @@ export interface HostedPageOptions {
 	passwordResetEnabled?: boolean;
 	/** `ploy_auth_status` code, e.g. after a password reset. */
 	status?: string | null;
+	/** Offer "Email me a sign-in link": the setting is on and email is configured. */
+	magicLinkEnabled?: boolean;
 }
 
 export interface PasswordPageOptions {
@@ -39,6 +41,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 	invalid_state: "Your sign-in attempt expired. Please try again.",
 	provider_disabled: "This sign-in method is not available.",
 	rate_limited: "Too many attempts. Please try again later.",
+	invalid_origin: "This request did not come from this app.",
 };
 
 const STATUS_MESSAGES: Record<string, string> = {
@@ -46,7 +49,7 @@ const STATUS_MESSAGES: Record<string, string> = {
 	password_reset: "Your password was changed. Sign in with your new password.",
 };
 
-const ICONS: Record<AuthProviderId | "passkey", string> = {
+const ICONS: Record<AuthProviderId | "passkey" | "mail", string> = {
 	google:
 		'<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.84 14.1A6.6 6.6 0 0 1 5.5 12c0-.73.13-1.44.34-2.1V7.06H2.18A11 11 0 0 0 1 12c0 1.78.43 3.45 1.18 4.94l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1A11 11 0 0 0 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>',
 	apple:
@@ -55,6 +58,7 @@ const ICONS: Record<AuthProviderId | "passkey", string> = {
 		'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>',
 	passkey:
 		'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18v3c0 .6.4 1 1 1h4v-3h3v-3h2l1.4-1.4a6.5 6.5 0 1 0-4-4Z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>',
+	mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>',
 };
 
 const CSS = `
@@ -97,6 +101,7 @@ const base = new URL("./", location.href);
 const errorBox = document.getElementById("error");
 const noticeBox = document.getElementById("notice");
 const resendButton = document.getElementById("resend");
+const nameRow = document.getElementById("name-row");
 const buttons = () => document.querySelectorAll("button");
 function showError(message) { noticeBox.hidden = true; errorBox.textContent = message; errorBox.hidden = false; }
 function showNotice(message) { errorBox.hidden = true; noticeBox.textContent = message; noticeBox.hidden = false; }
@@ -124,6 +129,11 @@ async function run(action, done) {
   } catch (err) {
     if (err && err.name !== "NotAllowedError") showError(err.message || String(err));
     if (err && err.code === "email_not_verified" && resendButton) resendButton.hidden = false;
+    if (err && err.code === "name_required" && nameRow && nameRow.hidden) {
+      const input = nameRow.querySelector("input");
+      nameRow.hidden = false; input.disabled = false; input.focus();
+      showError("Enter your name to create your account.");
+    }
     setBusy(false);
   }
 }
@@ -162,11 +172,21 @@ const field = (name) => String(new FormData(form).get(name) || "");
 if (passkeyButton && cfg.mode === "sign-in") passkeyButton.addEventListener("click", () => run(passkeySignIn));
 const validWithoutPassword = () => [...form.querySelectorAll("input")].filter((i) => i.name !== "password").every((i) => i.reportValidity());
 if (passkeyButton && cfg.mode === "sign-up") passkeyButton.addEventListener("click", () => { if (validWithoutPassword()) run(() => passkeySignUp(signUpBody(form))); });
+function sendMagicLink() {
+  if (!validWithoutPassword()) return;
+  const body = { ...signUpBody(form), redirect: cfg.redirectTo };
+  run(() => api("magic-link", body), () => showNotice("Check your inbox: we sent a sign-in link to " + body.email + "."));
+}
+const magicButton = document.getElementById("magic");
+if (magicButton) magicButton.addEventListener("click", sendMagicLink);
+const magicForm = document.getElementById("magic-form");
+if (magicForm) magicForm.addEventListener("submit", () => { setTimeout(() => setBusy(true), 0); });
 if (resendButton) resendButton.addEventListener("click", () => {
   run(() => api("email/verify/request", { email: field("email"), redirect: cfg.redirectTo }), () => showNotice("Verification email sent. Check your inbox."));
 });
 if (form && (cfg.mode === "sign-in" || cfg.mode === "sign-up")) form.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (cfg.magicLinkPrimary) { sendMagicLink(); return; }
   if (!cfg.password) { run(() => passkeySignUp(signUpBody(form))); return; }
   const body = { ...signUpBody(form), password: field("password") };
   if (cfg.mode === "sign-up") body.redirect = cfg.redirectTo;
@@ -275,8 +295,17 @@ export function renderHostedPage(options: HostedPageOptions): string {
 	const isSignIn = mode === "sign-in";
 	const signupsOpen = settings.allowSignups;
 	const providers = Object.keys(settings.providers) as AuthProviderId[];
+	const magicLink = Boolean(options.magicLinkEnabled);
+	// Without passwords the sign-in link is the form's main action, unless a
+	// passkey sign-up takes that place.
+	const magicLinkPrimary =
+		magicLink &&
+		!settings.passwordEnabled &&
+		(isSignIn || !settings.passkeyEnabled);
 	const showForm =
-		settings.passwordEnabled || (!isSignIn && settings.passkeyEnabled);
+		settings.passwordEnabled ||
+		(!isSignIn && settings.passkeyEnabled) ||
+		magicLink;
 	const otherMode = isSignIn ? "sign-up" : "sign-in";
 	const otherHref = pageHref(otherMode, options.redirectTo);
 	const errorMessage = options.error
@@ -301,10 +330,19 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			? `<button type="button" class="alt" id="passkey">${ICONS.passkey}<span>${isSignIn ? "Sign in with a passkey" : "Use a passkey instead of a password"}</span></button>`
 			: "";
 	const methods = providerButtons + (isSignIn ? passkeyButton : "");
+	const magicButton =
+		magicLink && !magicLinkPrimary
+			? `<button type="button" class="alt" id="magic">${ICONS.mail}<span>Email me a sign-in link</span></button>`
+			: "";
 
 	const fields = [
 		!isSignIn && settings.requireName
 			? '<div><label for="name">Name</label><input id="name" name="name" autocomplete="name" required></div>'
+			: "",
+		// A sign-in link for an unknown address creates the account, which then
+		// needs a name; the field appears when the server asks for it.
+		isSignIn && magicLink && signupsOpen && settings.requireName
+			? '<div id="name-row" hidden><label for="name">Name</label><input id="name" name="name" autocomplete="name" required disabled></div>'
 			: "",
 		`<div><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="${isSignIn ? "username webauthn" : "email"}" required></div>`,
 		settings.passwordEnabled
@@ -312,18 +350,20 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			: "",
 	].join("");
 
-	const submitLabel = isSignIn
-		? "Continue"
-		: settings.passwordEnabled
-			? "Create account"
-			: "Continue with a passkey";
+	const submitLabel = magicLinkPrimary
+		? "Email me a sign-in link"
+		: isSignIn
+			? "Continue"
+			: settings.passwordEnabled
+				? "Create account"
+				: "Continue with a passkey";
 
 	const body =
 		!isSignIn && !signupsOpen
 			? `<p class="subtitle">Sign-ups are disabled for this app.</p>`
 			: `${methods ? `<div class="methods">${methods}</div>` : ""}${methods && showForm ? '<div class="divider">or</div>' : ""}${
 					showForm
-						? `<form id="form">${fields}<button type="submit" class="primary">${submitLabel}</button>${isSignIn ? '<button type="button" class="alt" id="resend" hidden>Resend verification email</button>' : passkeyButton}</form>`
+						? `<form id="form">${fields}<button type="submit" class="primary">${submitLabel}</button>${isSignIn ? `${magicButton}<button type="button" class="alt" id="resend" hidden>Resend verification email</button>` : passkeyButton + magicButton}</form>`
 						: ""
 				}`;
 
@@ -344,14 +384,45 @@ export function renderHostedPage(options: HostedPageOptions): string {
 		config: {
 			mode,
 			password: settings.passwordEnabled,
+			magicLinkPrimary,
 			redirectTo: options.redirectTo,
 		},
 		nonce,
 	});
 }
 
-function backToSignIn(redirectTo: string): string {
-	return `<p class="footer"><a href="${pageHref("sign-in", redirectTo)}">Back to sign in</a></p>`;
+function backToSignIn(redirectTo: string, page = "sign-in"): string {
+	return `<p class="footer"><a href="${pageHref(page, redirectTo)}">Back to sign in</a></p>`;
+}
+
+/**
+ * `/_ploy/auth/magic-link/verify?token=`: confirms the sign-in with a button
+ * that posts the token back, so a mail scanner fetching the link does not use
+ * it up. A null token means the link is invalid, expired or already used.
+ */
+export function renderMagicLinkPage(
+	options: PasswordPageOptions & {
+		token: string | null;
+		email: string | null;
+	},
+): string {
+	const { token, email } = options;
+	const body =
+		token && email
+			? `<form id="magic-form" method="post" action="verify"><input type="hidden" name="token" value="${escapeHtml(token)}"><input type="hidden" name="redirect" value="${escapeHtml(options.redirectTo)}"><button type="submit" class="primary">Continue as ${escapeHtml(email)}</button></form>`
+			: "";
+	return renderDocument({
+		title: "Sign in",
+		heading: "Sign in",
+		subtitle: "to continue to",
+		appName: options.appName,
+		error: token && email ? null : (ERROR_MESSAGES.invalid_token ?? null),
+		notice: null,
+		body,
+		footer: backToSignIn(options.redirectTo, "../sign-in"),
+		config: { mode: "magic-link", redirectTo: options.redirectTo },
+		nonce: options.nonce,
+	});
 }
 
 /** `/_ploy/auth/forgot-password`: asks for the email to send a reset link to. */

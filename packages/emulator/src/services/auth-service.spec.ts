@@ -127,6 +127,49 @@ describe("emulator auth", () => {
 		);
 	});
 
+	it("sends sign-in links to the local inbox", async () => {
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const config = await app.request("http://localhost:4003/config");
+		expect(await config.json()).toMatchObject({ magicLink: true });
+		const res = await app.request("http://localhost:4003/magic-link", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"X-Forwarded-Host": "localhost:3000",
+			},
+			body: JSON.stringify({ email: "dev@example.com" }),
+		});
+		expect(res.status).toBe(200);
+		await new Promise((resolve) => {
+			setTimeout(resolve, 0);
+		});
+		const [summary] = listEmulatorEmails(manager.emulatorDb);
+		expect(summary).toMatchObject({
+			to: "dev@example.com",
+			subject: "Finish signing up for Ploy Dev",
+		});
+		const email = getEmulatorEmail(manager.emulatorDb, summary.id);
+		const link = new URL(/https?:\/\/\S+/.exec(email?.text ?? "")![0]);
+		expect(link.origin + link.pathname).toBe(
+			"http://localhost:3000/_ploy/auth/magic-link/verify",
+		);
+
+		const verify = await app.request(
+			"http://localhost:4003/magic-link/verify",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ token: link.searchParams.get("token") }),
+			},
+		);
+		expect(await verify.json()).toMatchObject({
+			user: { email: "dev@example.com", emailVerified: true },
+		});
+		expect(
+			manager.emulatorDb.prepare("SELECT used_at FROM auth_tokens").get(),
+		).toMatchObject({ used_at: expect.any(String) });
+	});
+
 	it("only trusts local origins", () => {
 		expect(isLocalOrigin("http://localhost:3000")).toBe(true);
 		expect(isLocalOrigin("http://app.localhost:3000")).toBe(true);

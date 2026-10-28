@@ -11,6 +11,7 @@ export const FLOW_COOKIE = "ploy_auth_flow";
 export const FLOW_TTL_SECONDS = 10 * 60;
 export const EMAIL_VERIFICATION_TTL_SECONDS = 24 * 60 * 60;
 export const PASSWORD_RESET_TTL_SECONDS = 60 * 60;
+export const MAGIC_LINK_TTL_SECONDS = 15 * 60;
 
 export interface SessionPayload {
 	sub: string;
