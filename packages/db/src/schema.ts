@@ -521,6 +521,44 @@ export enum StorageGroupReplicaRole {
 	REPLICA = "replica",
 }
 
+export enum EmailAccessStatus {
+	REQUESTED = "requested",
+	APPROVED = "approved",
+	REJECTED = "rejected",
+	SUSPENDED = "suspended",
+}
+
+export enum EmailDomainKind {
+	PLATFORM = "platform",
+	CUSTOM = "custom",
+}
+
+export enum EmailDomainStatus {
+	PENDING = "pending",
+	VERIFIED = "verified",
+	FAILED = "failed",
+}
+
+export enum EmailPurpose {
+	AUTH = "auth",
+	WORKER = "worker",
+}
+
+export enum EmailMessageStatus {
+	SENT = "sent",
+	DELIVERED = "delivered",
+	BOUNCED = "bounced",
+	COMPLAINED = "complained",
+	REJECTED = "rejected",
+	FAILED = "failed",
+}
+
+export enum EmailSuppressionReason {
+	BOUNCE = "bounce",
+	COMPLAINT = "complaint",
+	MANUAL = "manual",
+}
+
 export const InternalUsageKind = {
 	AI_GATEWAY: "ai_gateway",
 	AI_SQL: "ai_sql",
@@ -644,6 +682,30 @@ export const storageBackendEnum = pgEnum(
 export const storageGroupReplicaRoleEnum = pgEnum(
 	"storage_group_replica_role",
 	enumToPgEnum(StorageGroupReplicaRole),
+);
+export const emailAccessStatusEnum = pgEnum(
+	"email_access_status",
+	enumToPgEnum(EmailAccessStatus),
+);
+export const emailDomainKindEnum = pgEnum(
+	"email_domain_kind",
+	enumToPgEnum(EmailDomainKind),
+);
+export const emailDomainStatusEnum = pgEnum(
+	"email_domain_status",
+	enumToPgEnum(EmailDomainStatus),
+);
+export const emailPurposeEnum = pgEnum(
+	"email_purpose",
+	enumToPgEnum(EmailPurpose),
+);
+export const emailMessageStatusEnum = pgEnum(
+	"email_message_status",
+	enumToPgEnum(EmailMessageStatus),
+);
+export const emailSuppressionReasonEnum = pgEnum(
+	"email_suppression_reason",
+	enumToPgEnum(EmailSuppressionReason),
 );
 
 export const lock = snakeCase.table("lock", {
@@ -2269,6 +2331,12 @@ export const projectAuthBinding = snakeCase.table(
 		passwordEnabled: boolean().notNull().default(true),
 		passkeyEnabled: boolean().notNull().default(false),
 		sessionExpiry: integer().notNull().default(604800),
+		// Sender for auth emails; null sends from the org's ploy.email domain.
+		emailDomainId: cText().references(() => emailDomain.id, {
+			onDelete: "set null",
+		}),
+		emailFromLocalPart: text().notNull().default("noreply"),
+		emailFromName: text(),
 	},
 	(table) => [
 		index("project_auth_binding_project_id_idx").on(table.projectId),
@@ -2554,6 +2622,11 @@ export const dnsRecord = snakeCase.table(
 		projectId: cText().references(() => project.id, { onDelete: "set null" }),
 		branch: text(),
 		proxied: boolean().notNull().default(false),
+		// Set when Ploy manages the record for an email domain (DKIM, MAIL FROM);
+		// such records are read-only in the DNS editor.
+		emailDomainId: cText().references(() => emailDomain.id, {
+			onDelete: "cascade",
+		}),
 	},
 	(table) => [
 		index("dns_record_org_domain_id_idx").on(table.organizationDomainId),
@@ -2875,5 +2948,129 @@ export const cronExecution = snakeCase.table(
 		index("cron_execution_binding_id_idx").on(table.projectCronBindingId),
 		index("cron_execution_status_idx").on(table.status),
 		index("cron_execution_triggered_at_idx").on(table.triggeredAt),
+	],
+);
+
+// Ploy Email: an organization's access to platform email sending. Every org
+// is reviewed by hand before it can send.
+export const emailAccess = snakeCase.table(
+	"email_access",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.unique()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		status: emailAccessStatusEnum()
+			.notNull()
+			.default(EmailAccessStatus.REQUESTED),
+		useCase: text().notNull(),
+		requestedByUserId: cText().references(() => user.id, {
+			onDelete: "set null",
+		}),
+		reviewedByUserId: cText().references(() => user.id, {
+			onDelete: "set null",
+		}),
+		reviewedAt: timestamp(),
+		// Shown to the organization when access is rejected or suspended.
+		reviewNote: text(),
+		// Emails each project may send per UTC day.
+		projectDailyLimit: integer().notNull().default(500),
+	},
+	(table) => [index("email_access_status_idx").on(table.status)],
+);
+
+// A domain an organization sends email from: its <org>.ploy.email subdomain
+// or a custom domain it verified.
+export const emailDomain = snakeCase.table(
+	"email_domain",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		domain: text().notNull().unique(),
+		kind: emailDomainKindEnum().notNull(),
+		status: emailDomainStatusEnum()
+			.notNull()
+			.default(EmailDomainStatus.PENDING),
+		// Easy DKIM tokens; each becomes <token>._domainkey.<domain>.
+		dkimTokens: text().array().notNull().default([]),
+		mailFromDomain: text(),
+		verifiedAt: timestamp(),
+		lastCheckedAt: timestamp(),
+		lastError: text(),
+	},
+	(table) => [
+		index("email_domain_org_id_idx").on(table.organizationId),
+		index("email_domain_status_idx").on(table.status),
+	],
+);
+
+// One row per email handed to the provider. History table: keep reads indexed.
+export const emailMessage = snakeCase.table(
+	"email_message",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		emailDomainId: cText().references(() => emailDomain.id, {
+			onDelete: "set null",
+		}),
+		purpose: emailPurposeEnum().notNull(),
+		fromAddress: text().notNull(),
+		toAddress: text().notNull(),
+		subject: text().notNull(),
+		status: emailMessageStatusEnum().notNull().default(EmailMessageStatus.SENT),
+		providerMessageId: text().unique(),
+		error: text(),
+	},
+	(table) => [
+		index("email_message_org_created_idx").on(
+			table.organizationId,
+			table.createdAt,
+		),
+		index("email_message_project_created_idx").on(
+			table.projectId,
+			table.createdAt,
+		),
+	],
+);
+
+// Addresses that must not be emailed. Hard bounces apply platform-wide
+// (organizationId null); complaints only to the organization that sent.
+export const emailSuppression = snakeCase.table(
+	"email_suppression",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		organizationId: cText().references(() => organization.id, {
+			onDelete: "cascade",
+		}),
+		email: text().notNull(),
+		reason: emailSuppressionReasonEnum().notNull(),
+		detail: text(),
+	},
+	(table) => [
+		unique("email_suppression_email_org_unique")
+			.on(table.email, table.organizationId)
+			.nullsNotDistinct(),
 	],
 );
