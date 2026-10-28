@@ -2540,6 +2540,8 @@ export const organizationDomain = snakeCase.table(
 		nsVerifiedAt: timestamp(),
 		// Assigned nameservers (copied from org at domain creation for Ploy-managed DNS)
 		assignedNameservers: text().array(),
+		// Nameservers the domain was delegated to before switching to Ploy
+		previousNameservers: text().array(),
 		dnsProvider: dnsProviderEnum().notNull().default(DnsProvider.SELF_HOSTED),
 		dnsZoneRef: text(),
 		dnsSyncStatus: dnsSyncStatusEnum().notNull().default(DnsSyncStatus.PENDING),

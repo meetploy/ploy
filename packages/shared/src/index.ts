@@ -20,6 +20,7 @@ export * from "./memory-cache.js";
 export * from "./module-pack.js";
 export * from "./org-role.js";
 export * from "./plan.js";
+export * from "./private-ip.js";
 export * from "./queue-runtime.js";
 export * from "./s3-config.js";
 export * from "./sandbox-runtime.js";

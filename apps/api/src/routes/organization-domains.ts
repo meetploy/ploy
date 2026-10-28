@@ -4,6 +4,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { lookupExternalNameservers } from "@/lib/dns-records.js";
 import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
 
 import {
@@ -99,6 +100,19 @@ async function deleteDnsZone(domain: OrganizationDomainRow): Promise<void> {
 	}
 }
 
+// Remember who served the domain before Ploy, so records left behind there can
+// be detected after the nameserver switch.
+async function lookupPreviousNameservers(
+	domain: string,
+	assignedNameservers: string[] | null,
+): Promise<string[] | null> {
+	const nameservers = await lookupExternalNameservers(
+		domain,
+		assignedNameservers,
+	);
+	return nameservers.length > 0 ? nameservers : null;
+}
+
 const organizationDomainSchema = z.object({
 	id: z.string(),
 	createdAt: z.date(),
@@ -116,6 +130,7 @@ const organizationDomainSchema = z.object({
 	dnsSyncStatus: z.enum(["pending", "synced", "failed"]),
 	dnsSyncedAt: z.date().nullable(),
 	dnsSyncError: z.string().nullable(),
+	previousNameservers: z.array(z.string()).nullable(),
 });
 
 const createOrganizationDomainSchema = z.object({
@@ -274,6 +289,11 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 	// Generate verification token
 	const verificationToken = `ploy-verify-${randomBytes(16).toString("hex")}`;
 
+	const previousNameservers =
+		dnsManagementMode === "ploy_managed"
+			? await lookupPreviousNameservers(domain.toLowerCase(), null)
+			: null;
+
 	const [newDomain] = await db
 		.insert(tables.organizationDomain)
 		.values({
@@ -286,6 +306,7 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 					? DnsManagementMode.PLOY_MANAGED
 					: DnsManagementMode.THIRD_PARTY,
 			nsVerified: false,
+			previousNameservers,
 		})
 		.returning();
 
@@ -480,6 +501,19 @@ organizationDomains.openapi(updateOrganizationDomainRoute, async (c) => {
 			updateData.dnsSyncStatus = DnsSyncStatus.PENDING;
 			updateData.dnsSyncedRevision = 0;
 			updateData.dnsSyncError = null;
+		}
+
+		if (
+			updateData.dnsManagementMode === DnsManagementMode.PLOY_MANAGED &&
+			!wasPloyManaged
+		) {
+			const previousNameservers = await lookupPreviousNameservers(
+				existingDomain.domain,
+				existingDomain.assignedNameservers,
+			);
+			if (previousNameservers) {
+				updateData.previousNameservers = previousNameservers;
+			}
 		}
 	}
 

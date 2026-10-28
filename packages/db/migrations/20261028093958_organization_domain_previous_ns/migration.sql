@@ -1,0 +1,1 @@
+ALTER TABLE "organization_domain" ADD COLUMN "previous_nameservers" text[];
