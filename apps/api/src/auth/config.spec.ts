@@ -101,11 +101,14 @@ describe("API auth hooks functionality", () => {
 
 	test("canonicalizes emails for auth adapter creates and updates", async () => {
 		const context = await apiAuth.$context;
-		const created = await context.internalAdapter.createUser({
-			name: "Canonical email test",
-			email: " Mixed-Case@Example.com ",
-			emailVerified: false,
-		});
+		const created = await context.internalAdapter.createUser(
+			{
+				name: "Canonical email test",
+				email: " Mixed-Case@Example.com ",
+				emailVerified: false,
+			},
+			{ method: "email-password" },
+		);
 		expect(created.email).toBe("mixed-case@example.com");
 		const updated = await context.internalAdapter.updateUser(created.id, {
 			email: " Updated-Case@Example.com ",
