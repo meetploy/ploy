@@ -1951,7 +1951,7 @@ importers:
         version: link:../logger
       drizzle-orm:
         specifier: 1.0.0-rc.4
-        version: 1.0.0-rc.4(@cloudflare/workers-types@4.20251221.0)(@libsql/client@0.17.3)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@12.6.2)(pg@8.16.3)(zod@4.3.5)
+        version: 1.0.0-rc.4(@cloudflare/workers-types@4.20251221.0)(@libsql/client@0.17.3)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@12.6.2)(pg@8.16.3)(zod@4.6.7)
       google-auth-library:
         specifier: 11.2.0
         version: 11.2.0
