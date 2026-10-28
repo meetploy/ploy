@@ -1,0 +1,827 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import {
+	AlertCircle,
+	CheckCircle2,
+	Clock,
+	Loader2,
+	Mail,
+	PauseCircle,
+	Plus,
+	RefreshCw,
+	Server,
+	ShieldCheck,
+	Trash2,
+	XCircle,
+} from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+
+import { CopyButton } from "@/components/ui/copy-button";
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
+
+import { canManageOrganization } from "@meetploy/shared";
+import {
+	Alert,
+	AlertDescription,
+	AlertTitle,
+	Button,
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+	DialogTrigger,
+	Input,
+	Label,
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+	Tag,
+	Textarea,
+} from "@meetploy/storybook";
+
+import type { paths } from "@/lib/api/v1";
+
+export type EmailResponse =
+	paths["/orgs/{orgId}/email"]["get"]["responses"][200]["content"]["application/json"];
+type EmailAccess = NonNullable<EmailResponse["access"]>;
+type EmailDomain = EmailResponse["domains"][number];
+type EmailDnsRecord = EmailDomain["records"][number];
+type RecordCheck = NonNullable<EmailDnsRecord["check"]>;
+
+const USE_CASE_MIN = 20;
+const USE_CASE_MAX = 2000;
+
+const numberFormatter = new Intl.NumberFormat("en-US");
+
+function formatDateTime(value: string) {
+	return new Date(value).toLocaleString("en-US", {
+		year: "numeric",
+		month: "short",
+		day: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+}
+
+interface Props {
+	orgId: string;
+	initialEmailData: EmailResponse | null;
+}
+
+export function EmailClient({ orgId, initialEmailData }: Props) {
+	const api = useApi();
+	const { selectedOrganization } = useDashboardContext();
+	const canManage = canManageOrganization(selectedOrganization?.userRole);
+
+	const { data, isLoading } = api.useQuery(
+		"get",
+		"/orgs/{orgId}/email",
+		{ params: { path: { orgId } } },
+		{ enabled: !!orgId, initialData: initialEmailData ?? undefined },
+	);
+
+	if (isLoading) {
+		return (
+			<div className="flex items-center justify-center h-64">
+				<Loader2 className="h-8 w-8 animate-spin" />
+			</div>
+		);
+	}
+
+	const access = data?.access ?? null;
+
+	return (
+		<div className="flex flex-col">
+			<div className="flex-1 space-y-4 pt-6">
+				<div>
+					<h1 className="text-3xl font-bold tracking-tight">Email</h1>
+					<p className="text-sm text-muted-foreground mt-1">
+						Send transactional email from your projects
+					</p>
+				</div>
+
+				{access?.status === "approved" ? (
+					<ApprovedSection
+						orgId={orgId}
+						access={access}
+						domains={data?.domains ?? []}
+						canManage={canManage}
+					/>
+				) : (
+					<AccessSection orgId={orgId} access={access} canManage={canManage} />
+				)}
+			</div>
+		</div>
+	);
+}
+
+function useInvalidateEmail(orgId: string) {
+	const api = useApi();
+	const queryClient = useQueryClient();
+	const queryKey = api.queryOptions("get", "/orgs/{orgId}/email", {
+		params: { path: { orgId } },
+	}).queryKey;
+
+	return {
+		queryKey,
+		invalidate: () => queryClient.invalidateQueries({ queryKey }),
+		update: (updater: (current: EmailResponse) => EmailResponse) => {
+			queryClient.setQueryData<EmailResponse>(queryKey, (current) =>
+				current ? updater(current) : current,
+			);
+		},
+	};
+}
+
+function AccessSection({
+	orgId,
+	access,
+	canManage,
+}: {
+	orgId: string;
+	access: EmailAccess | null;
+	canManage: boolean;
+}) {
+	if (access?.status === "requested") {
+		return (
+			<Card>
+				<CardHeader>
+					<div className="flex flex-wrap items-center gap-2">
+						<CardTitle>Under review</CardTitle>
+						<Tag variant="warning" icon={<Clock className="h-3 w-3" />}>
+							Requested
+						</Tag>
+					</div>
+					<CardDescription>
+						We review every request by hand and enable email for your
+						organization once it is approved. Submitted{" "}
+						{formatDateTime(access.createdAt)}.
+					</CardDescription>
+				</CardHeader>
+				<CardContent className="space-y-2">
+					<Label>Your use case</Label>
+					<p className="bg-muted rounded-md p-4 text-sm whitespace-pre-wrap break-words">
+						{access.useCase}
+					</p>
+				</CardContent>
+			</Card>
+		);
+	}
+
+	if (access?.status === "suspended") {
+		return (
+			<Alert variant="destructive">
+				<PauseCircle />
+				<AlertTitle>Email sending is paused</AlertTitle>
+				<AlertDescription>
+					{access.reviewNote && (
+						<p className="whitespace-pre-wrap">{access.reviewNote}</p>
+					)}
+					<p>
+						Your projects cannot send email right now. Contact support to resume
+						sending.
+					</p>
+				</AlertDescription>
+			</Alert>
+		);
+	}
+
+	return (
+		<>
+			{access?.status === "rejected" && (
+				<Alert variant="destructive">
+					<XCircle />
+					<AlertTitle>Your request was not approved</AlertTitle>
+					<AlertDescription>
+						{access.reviewNote && (
+							<p className="whitespace-pre-wrap">{access.reviewNote}</p>
+						)}
+						<p>You can update your use case and request access again.</p>
+					</AlertDescription>
+				</Alert>
+			)}
+			<RequestAccessCard
+				orgId={orgId}
+				canManage={canManage}
+				previousUseCase={access?.useCase ?? ""}
+				isRetry={access?.status === "rejected"}
+			/>
+		</>
+	);
+}
+
+function RequestAccessCard({
+	orgId,
+	canManage,
+	previousUseCase,
+	isRetry,
+}: {
+	orgId: string;
+	canManage: boolean;
+	previousUseCase: string;
+	isRetry: boolean;
+}) {
+	const api = useApi();
+	const { invalidate } = useInvalidateEmail(orgId);
+	const [useCase, setUseCase] = useState(previousUseCase);
+
+	const requestMutation = api.useMutation(
+		"post",
+		"/orgs/{orgId}/email/access",
+		{
+			onSuccess: () => {
+				void invalidate();
+				toast.success("Request submitted. We'll review it shortly.");
+			},
+		},
+	);
+
+	const length = useCase.trim().length;
+	const valid = length >= USE_CASE_MIN && length <= USE_CASE_MAX;
+
+	return (
+		<Card>
+			<CardHeader>
+				<div className="flex items-center gap-2">
+					<Mail className="h-5 w-5 text-muted-foreground" />
+					<CardTitle>
+						{isRetry ? "Request email sending again" : "Enable email sending"}
+					</CardTitle>
+				</div>
+				<CardDescription>
+					Email sending is enabled per organization after a manual review, which
+					keeps deliverability high for everyone. Tell us what your projects
+					will send and to whom, for example sign-up confirmations, password
+					resets, or receipts.
+				</CardDescription>
+			</CardHeader>
+			<CardContent>
+				{canManage ? (
+					<form
+						className="space-y-4"
+						onSubmit={(event) => {
+							event.preventDefault();
+							if (!valid) {
+								return;
+							}
+							requestMutation.mutate({
+								params: { path: { orgId } },
+								body: { useCase: useCase.trim() },
+							});
+						}}
+					>
+						<div className="space-y-2">
+							<Label htmlFor="email-use-case">Use case</Label>
+							<Textarea
+								id="email-use-case"
+								rows={6}
+								maxLength={USE_CASE_MAX}
+								placeholder="We send account verification and password reset emails to users who sign up for our app, around 200 per day."
+								value={useCase}
+								onChange={(event) => {
+									setUseCase(event.target.value);
+								}}
+							/>
+							<p className="text-xs text-muted-foreground">
+								{length < USE_CASE_MIN
+									? `At least ${USE_CASE_MIN} characters (${length}/${USE_CASE_MIN}).`
+									: `${length}/${USE_CASE_MAX} characters.`}
+							</p>
+						</div>
+						<Button
+							type="submit"
+							disabled={!valid || requestMutation.isPending}
+						>
+							{requestMutation.isPending && (
+								<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+							)}
+							Request access
+						</Button>
+					</form>
+				) : (
+					<p className="text-sm text-muted-foreground">
+						Only organization owners and admins can request email sending. Ask
+						one of them to submit a request.
+					</p>
+				)}
+			</CardContent>
+		</Card>
+	);
+}
+
+function ApprovedSection({
+	orgId,
+	access,
+	domains,
+	canManage,
+}: {
+	orgId: string;
+	access: EmailAccess;
+	domains: EmailDomain[];
+	canManage: boolean;
+}) {
+	const platformDomains = domains.filter((d) => d.kind === "platform");
+	const customDomains = domains.filter((d) => d.kind === "custom");
+
+	return (
+		<>
+			<Card>
+				<CardHeader>
+					<div className="flex flex-wrap items-center gap-2">
+						<CardTitle>Email sending enabled</CardTitle>
+						<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
+							Approved
+						</Tag>
+					</div>
+					<CardDescription>
+						Each project can send up to{" "}
+						<span className="font-medium text-foreground">
+							{numberFormatter.format(access.projectDailyLimit)}
+						</span>{" "}
+						emails per day. Contact support if you need a higher limit.
+					</CardDescription>
+				</CardHeader>
+			</Card>
+
+			<div className="flex flex-col md:flex-row md:items-center justify-between gap-2 pt-2">
+				<div>
+					<h2 className="text-xl font-semibold tracking-tight">
+						Sending domains
+					</h2>
+					<p className="text-sm text-muted-foreground mt-1">
+						Domains your projects can send email from
+					</p>
+				</div>
+				{canManage && <AddDomainDialog orgId={orgId} />}
+			</div>
+			{!canManage && (
+				<p className="text-muted-foreground text-sm">
+					Only organization owners and admins can add, check, or remove sending
+					domains.
+				</p>
+			)}
+
+			{platformDomains.map((domain) => (
+				<Card key={domain.id}>
+					<CardHeader>
+						<div className="flex flex-wrap items-center gap-2">
+							<CardTitle className="font-mono text-base">
+								{domain.domain}
+							</CardTitle>
+							<DomainStatusTag status={domain.status} />
+							<Tag variant="blue" icon={<ShieldCheck className="h-3 w-3" />}>
+								Managed by Ploy
+							</Tag>
+						</div>
+						<CardDescription>
+							Your organization's built-in sending domain. Ploy manages its DNS
+							records, so it works without any setup.
+						</CardDescription>
+					</CardHeader>
+				</Card>
+			))}
+
+			{customDomains.length === 0 ? (
+				<Card>
+					<CardContent className="flex flex-col items-center justify-center py-12">
+						<Mail className="h-12 w-12 text-muted-foreground mb-4" />
+						<h3 className="text-lg font-semibold">No custom domains yet</h3>
+						<p className="text-sm text-muted-foreground mt-1 text-center">
+							{canManage
+								? "Add your own domain to send email from addresses like hello@mail.example.com."
+								: "No custom sending domains have been added."}
+						</p>
+					</CardContent>
+				</Card>
+			) : (
+				customDomains.map((domain) => (
+					<CustomDomainCard
+						key={domain.id}
+						orgId={orgId}
+						domain={domain}
+						canManage={canManage}
+					/>
+				))
+			)}
+		</>
+	);
+}
+
+function DomainStatusTag({ status }: { status: EmailDomain["status"] }) {
+	if (status === "verified") {
+		return (
+			<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
+				Verified
+			</Tag>
+		);
+	}
+	if (status === "failed") {
+		return (
+			<Tag variant="error" icon={<AlertCircle className="h-3 w-3" />}>
+				Failed
+			</Tag>
+		);
+	}
+	return <Tag icon={<Clock className="h-3 w-3" />}>Pending</Tag>;
+}
+
+function AddDomainDialog({ orgId }: { orgId: string }) {
+	const api = useApi();
+	const { invalidate } = useInvalidateEmail(orgId);
+	const [open, setOpen] = useState(false);
+	const [domain, setDomain] = useState("");
+
+	const addMutation = api.useMutation("post", "/orgs/{orgId}/email/domains", {
+		onSuccess: (result) => {
+			void invalidate();
+			setOpen(false);
+			setDomain("");
+			toast.success(
+				result.domain.managedDns
+					? `${result.domain.domain} added. Ploy is adding its DNS records.`
+					: `${result.domain.domain} added. Add the DNS records shown to verify it.`,
+			);
+		},
+	});
+
+	return (
+		<Dialog open={open} onOpenChange={setOpen}>
+			<DialogTrigger render={<Button />}>
+				<Plus className="mr-2 h-4 w-4" />
+				Add domain
+			</DialogTrigger>
+			<DialogContent>
+				<form
+					onSubmit={(event) => {
+						event.preventDefault();
+						const value = domain.trim().toLowerCase();
+						if (!value) {
+							toast.error("Please enter a domain name");
+							return;
+						}
+						addMutation.mutate({
+							params: { path: { orgId } },
+							body: { domain: value },
+						});
+					}}
+				>
+					<DialogHeader>
+						<DialogTitle>Add sending domain</DialogTitle>
+						<DialogDescription>
+							We recommend a subdomain like mail.example.com, so its email
+							reputation is kept separate from your main domain. Sending email
+							does not change your existing MX records, so the mail you receive
+							keeps working.
+						</DialogDescription>
+					</DialogHeader>
+					<div className="space-y-2 py-4">
+						<Label htmlFor="email-domain">Domain</Label>
+						<Input
+							id="email-domain"
+							placeholder="mail.example.com"
+							autoComplete="off"
+							value={domain}
+							onChange={(event) => {
+								setDomain(event.target.value);
+							}}
+						/>
+					</div>
+					<DialogFooter>
+						<Button
+							type="button"
+							variant="outline"
+							onClick={() => {
+								setOpen(false);
+							}}
+						>
+							Cancel
+						</Button>
+						<Button type="submit" disabled={addMutation.isPending}>
+							{addMutation.isPending && (
+								<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+							)}
+							Add domain
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+function CustomDomainCard({
+	orgId,
+	domain,
+	canManage,
+}: {
+	orgId: string;
+	domain: EmailDomain;
+	canManage: boolean;
+}) {
+	const api = useApi();
+	const { invalidate, update } = useInvalidateEmail(orgId);
+	const [checkedRecords, setCheckedRecords] = useState<EmailDnsRecord[] | null>(
+		null,
+	);
+	const [confirmRemove, setConfirmRemove] = useState(false);
+
+	const verifyMutation = api.useMutation(
+		"post",
+		"/orgs/{orgId}/email/domains/{domainId}/verify",
+		{
+			onSuccess: (result) => {
+				setCheckedRecords(result.domain.records);
+				update((current) => ({
+					...current,
+					domains: current.domains.map((d) =>
+						d.id === result.domain.id ? result.domain : d,
+					),
+				}));
+				if (result.domain.status === "verified") {
+					toast.success(`${result.domain.domain} is verified`);
+				} else {
+					toast.error(
+						result.domain.lastError ??
+							"Some DNS records are not set up yet. DNS changes can take a while to show up.",
+					);
+				}
+			},
+		},
+	);
+
+	const removeMutation = api.useMutation(
+		"delete",
+		"/orgs/{orgId}/email/domains/{domainId}",
+		{
+			onSuccess: () => {
+				setConfirmRemove(false);
+				void invalidate();
+				toast.success(`${domain.domain} removed`);
+			},
+		},
+	);
+
+	const records = checkedRecords ?? domain.records;
+
+	return (
+		<Card>
+			<CardHeader>
+				<div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+					<div className="space-y-1.5">
+						<div className="flex flex-wrap items-center gap-2">
+							<CardTitle className="font-mono text-base">
+								{domain.domain}
+							</CardTitle>
+							<DomainStatusTag status={domain.status} />
+							{domain.managedDns && (
+								<Tag variant="blue" icon={<Server className="h-3 w-3" />}>
+									Records managed by Ploy DNS
+								</Tag>
+							)}
+						</div>
+						<CardDescription>
+							{domain.lastCheckedAt
+								? `Last checked ${formatDateTime(domain.lastCheckedAt)}`
+								: "Not checked yet"}
+							{domain.verifiedAt &&
+								` · Verified ${formatDateTime(domain.verifiedAt)}`}
+						</CardDescription>
+					</div>
+					{canManage && (
+						<div className="flex items-center gap-2">
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={verifyMutation.isPending}
+								onClick={() => {
+									verifyMutation.mutate({
+										params: { path: { orgId, domainId: domain.id } },
+									});
+								}}
+							>
+								{verifyMutation.isPending ? (
+									<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+								) : (
+									<RefreshCw className="mr-2 h-4 w-4" />
+								)}
+								Check now
+							</Button>
+							<Button
+								variant="ghost"
+								size="sm"
+								aria-label={`Remove ${domain.domain}`}
+								title="Remove domain"
+								disabled={removeMutation.isPending}
+								onClick={() => {
+									setConfirmRemove(true);
+								}}
+							>
+								<Trash2 className="h-4 w-4 text-destructive" />
+							</Button>
+						</div>
+					)}
+				</div>
+			</CardHeader>
+			<CardContent className="space-y-4">
+				{domain.lastError && domain.status !== "verified" && (
+					<Alert variant="destructive">
+						<AlertCircle />
+						<AlertTitle>Verification problem</AlertTitle>
+						<AlertDescription>{domain.lastError}</AlertDescription>
+					</Alert>
+				)}
+				{domain.managedDns ? (
+					<p className="text-sm text-muted-foreground">
+						This domain uses Ploy DNS, so Ploy adds and maintains the DNS
+						records it needs for sending.
+					</p>
+				) : (
+					<>
+						<p className="text-sm text-muted-foreground">
+							Add these records at your DNS provider. Names are shown in full;
+							if your provider appends the domain automatically, enter only the
+							part before it.
+						</p>
+						<DnsRecordsTable records={records} />
+					</>
+				)}
+			</CardContent>
+
+			<Dialog open={confirmRemove} onOpenChange={setConfirmRemove}>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Remove sending domain</DialogTitle>
+						<DialogDescription>
+							Remove "{domain.domain}"? Your projects will no longer be able to
+							send email from addresses on this domain. You can add it again
+							later, but it will need to be verified again.
+						</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button
+							variant="outline"
+							disabled={removeMutation.isPending}
+							onClick={() => {
+								setConfirmRemove(false);
+							}}
+						>
+							Cancel
+						</Button>
+						<Button
+							variant="destructive"
+							disabled={removeMutation.isPending}
+							onClick={() => {
+								removeMutation.mutate({
+									params: { path: { orgId, domainId: domain.id } },
+								});
+							}}
+						>
+							{removeMutation.isPending && (
+								<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+							)}
+							Remove domain
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+		</Card>
+	);
+}
+
+function DnsRecordsTable({ records }: { records: EmailDnsRecord[] }) {
+	const hasChecks = records.some((record) => record.check);
+	const columns = hasChecks ? 5 : 4;
+
+	return (
+		<div className="rounded-md border">
+			<Table>
+				<TableHeader>
+					<TableRow>
+						<TableHead>Type</TableHead>
+						<TableHead>Name</TableHead>
+						<TableHead>Value</TableHead>
+						<TableHead>Priority</TableHead>
+						{hasChecks && <TableHead>Status</TableHead>}
+					</TableRow>
+				</TableHeader>
+				<TableBody>
+					{records.map((record) => (
+						<DnsRecordRow
+							key={`${record.purpose}-${record.name}-${record.value}`}
+							record={record}
+							hasChecks={hasChecks}
+							columns={columns}
+						/>
+					))}
+				</TableBody>
+			</Table>
+		</div>
+	);
+}
+
+function DnsRecordRow({
+	record,
+	hasChecks,
+	columns,
+}: {
+	record: EmailDnsRecord;
+	hasChecks: boolean;
+	columns: number;
+}) {
+	const check = record.check;
+	const showDetails = check && check.status !== "ok";
+
+	return (
+		<>
+			<TableRow className={showDetails ? "border-b-0" : undefined}>
+				<TableCell className="align-top">
+					<div className="flex flex-col items-start gap-1">
+						<span className="font-mono text-sm">{record.type}</span>
+						{record.optional && <Tag>Optional</Tag>}
+					</div>
+				</TableCell>
+				<TableCell className="align-top">
+					<CopyableValue value={record.name} label="Copy name" />
+				</TableCell>
+				<TableCell className="align-top">
+					<CopyableValue value={record.value} label="Copy value" />
+				</TableCell>
+				<TableCell className="align-top font-mono text-sm">
+					{record.priority ?? "—"}
+				</TableCell>
+				{hasChecks && (
+					<TableCell className="align-top">
+						{check ? <RecordCheckTag check={check} /> : "—"}
+					</TableCell>
+				)}
+			</TableRow>
+			{showDetails && (
+				<TableRow>
+					<TableCell colSpan={columns} className="pt-0">
+						<div className="bg-muted rounded-md p-3 text-xs space-y-1">
+							{check.found.length > 0 ? (
+								<div>
+									<span className="text-muted-foreground">Found: </span>
+									<span className="font-mono break-all">
+										{check.found.join(", ")}
+									</span>
+								</div>
+							) : (
+								<div className="text-muted-foreground">
+									No record found at this name yet.
+								</div>
+							)}
+							{check.hint && <div>{check.hint}</div>}
+						</div>
+					</TableCell>
+				</TableRow>
+			)}
+		</>
+	);
+}
+
+function CopyableValue({ value, label }: { value: string; label: string }) {
+	return (
+		<div className="flex items-start gap-1">
+			<span className="font-mono text-sm break-all whitespace-normal">
+				{value}
+			</span>
+			<CopyButton value={value} label={label} className="h-6 w-6 -mt-0.5" />
+		</div>
+	);
+}
+
+function RecordCheckTag({ check }: { check: RecordCheck }) {
+	if (check.status === "ok") {
+		return (
+			<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
+				OK
+			</Tag>
+		);
+	}
+	if (check.status === "mismatch") {
+		return (
+			<Tag variant="error" icon={<AlertCircle className="h-3 w-3" />}>
+				Mismatch
+			</Tag>
+		);
+	}
+	return (
+		<Tag variant="warning" icon={<Clock className="h-3 w-3" />}>
+			Missing
+		</Tag>
+	);
+}

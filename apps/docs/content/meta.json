@@ -17,6 +17,7 @@
 		"workflows",
 		"ai",
 		"auth",
+		"email",
 		"sandboxes",
 		"---Frameworks---",
 		"nextjs",

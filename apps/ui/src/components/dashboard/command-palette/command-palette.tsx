@@ -16,6 +16,7 @@ import {
 	LayoutDashboard,
 	ListChecks,
 	Loader2,
+	Mail,
 	ScrollText,
 	Search,
 	Settings,
@@ -76,6 +77,12 @@ const ORGANIZATION_PAGES: readonly PageEntry[] = [
 	},
 	{ href: "team", label: "Team", keywords: "members invite", icon: Users },
 	{ href: "domains", label: "Domains", keywords: "dns", icon: Globe },
+	{
+		href: "email",
+		label: "Email",
+		keywords: "smtp sending domains",
+		icon: Mail,
+	},
 	{
 		href: "databases",
 		label: "Databases",
