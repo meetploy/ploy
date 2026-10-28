@@ -1,32 +1,20 @@
 import {
-	and,
-	asc,
 	db,
-	desc,
 	DnsManagementMode,
 	DnsProvider,
 	DnsSyncStatus,
-	eq,
-	inArray,
-	isNotNull,
-	isNull,
-	lt,
-	lte,
-	ne,
-	or,
 	sql,
-	tables,
 } from "@meetploy/db";
 import { syncDomainToProvider, verifyDelegation } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
+
+import type { tables } from "@meetploy/db";
 
 /** Domains reconciled per run, so one pass stays cheap. */
 const SYNC_BATCH_SIZE = 25;
 
 /** Undelegated domains whose nameservers are checked per run. */
 const NS_CHECK_BATCH_SIZE = 50;
-
-const domainTable = tables.organizationDomain;
 
 /**
  * How long a synced zone is trusted before it is reconciled again. Catches
@@ -39,7 +27,9 @@ function driftSeconds(): number {
 		: 3600;
 }
 
-const behindRevision = sql`${domainTable.dnsSyncedRevision} < ${domainTable.dnsRevision}`;
+function behindRevision(domain: typeof tables.organizationDomain) {
+	return sql`${domain.dnsSyncedRevision} < ${domain.dnsRevision}`;
+}
 
 /**
  * Ploy-managed domains whose zone needs a sync, most urgent first: domains
@@ -52,38 +42,43 @@ export async function selectDomainsToSync(
 ): Promise<string[]> {
 	const staleBefore = new Date(Date.now() - driftSeconds() * 1000);
 
-	const domains = await db
-		.select({ id: domainTable.id })
-		.from(domainTable)
-		.where(
-			and(
-				eq(domainTable.dnsManagementMode, DnsManagementMode.PLOY_MANAGED),
-				isNotNull(domainTable.dnsZoneRef),
-				or(
-					isNull(domainTable.dnsSyncRetryAt),
-					lte(domainTable.dnsSyncRetryAt, new Date()),
-				),
-				or(
-					behindRevision,
-					inArray(domainTable.dnsSyncStatus, [
-						DnsSyncStatus.PENDING,
-						DnsSyncStatus.FAILED,
-					]),
-					and(
-						ne(domainTable.dnsProvider, DnsProvider.SELF_HOSTED),
-						or(
-							isNull(domainTable.dnsSyncedAt),
-							lt(domainTable.dnsSyncedAt, staleBefore),
-						),
-					),
-				),
-			),
-		)
-		.orderBy(
-			desc(behindRevision),
-			sql`${domainTable.dnsSyncedAt} asc nulls first`,
-		)
-		.limit(limit);
+	const domains = await db.query.organizationDomain.findMany({
+		columns: { id: true },
+		where: {
+			dnsManagementMode: DnsManagementMode.PLOY_MANAGED,
+			dnsZoneRef: { isNotNull: true },
+			AND: [
+				{
+					OR: [
+						{ dnsSyncRetryAt: { isNull: true } },
+						{ dnsSyncRetryAt: { lte: new Date() } },
+					],
+				},
+				{
+					OR: [
+						{ RAW: behindRevision },
+						{
+							dnsSyncStatus: {
+								in: [DnsSyncStatus.PENDING, DnsSyncStatus.FAILED],
+							},
+						},
+						{
+							dnsProvider: { ne: DnsProvider.SELF_HOSTED },
+							OR: [
+								{ dnsSyncedAt: { isNull: true } },
+								{ dnsSyncedAt: { lt: staleBefore } },
+							],
+						},
+					],
+				},
+			],
+		},
+		orderBy: (domain) => [
+			sql`${behindRevision(domain)} desc`,
+			sql`${domain.dnsSyncedAt} asc nulls first`,
+		],
+		limit,
+	});
 
 	return domains.map((domain) => domain.id);
 }
@@ -134,27 +129,21 @@ export async function processDnsSyncJob(): Promise<void> {
 export async function selectDomainsAwaitingDelegation(
 	limit = NS_CHECK_BATCH_SIZE,
 ) {
-	return await db
-		.select({
-			id: domainTable.id,
-			domain: domainTable.domain,
-			assignedNameservers: domainTable.assignedNameservers,
-		})
-		.from(domainTable)
-		.where(
-			and(
-				eq(domainTable.dnsManagementMode, DnsManagementMode.PLOY_MANAGED),
-				ne(domainTable.dnsProvider, DnsProvider.SELF_HOSTED),
-				eq(domainTable.nsVerified, false),
-				isNotNull(domainTable.dnsZoneRef),
-				sql`cardinality(${domainTable.assignedNameservers}) > 0`,
-			),
-		)
-		.orderBy(
-			sql`${domainTable.nsCheckedAt} asc nulls first`,
-			asc(domainTable.createdAt),
-		)
-		.limit(limit);
+	return await db.query.organizationDomain.findMany({
+		columns: { id: true, domain: true, assignedNameservers: true },
+		where: {
+			dnsManagementMode: DnsManagementMode.PLOY_MANAGED,
+			dnsProvider: { ne: DnsProvider.SELF_HOSTED },
+			nsVerified: false,
+			dnsZoneRef: { isNotNull: true },
+			RAW: (domain) => sql`cardinality(${domain.assignedNameservers}) > 0`,
+		},
+		orderBy: (domain, { asc }) => [
+			sql`${domain.nsCheckedAt} asc nulls first`,
+			asc(domain.createdAt),
+		],
+		limit,
+	});
 }
 
 /**
