@@ -8,7 +8,8 @@ const BATCH_SIZE = 50;
 /**
  * Re-checks email domains with the provider: new domains until they verify
  * (or 72 hours pass), and verified ones every few hours so a removed DKIM
- * record is noticed and Auth falls back to the ploy.email domain.
+ * record is noticed and Auth falls back to the ploy.email domain. Custom
+ * domains also get each DNS record re-checked, so the dashboard shows it.
  */
 export async function processEmailDomainsJob(): Promise<void> {
 	const now = Date.now();
