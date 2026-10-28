@@ -1,101 +1,28 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { promisify } from "node:util";
-
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-const execFileAsync = promisify(execFile);
+import {
+	startPloyDev,
+	type PloyDevServer,
+} from "../../vitest/setup/e2e-dev.js";
 
-const projectDir = import.meta.dirname;
-const repoRoot = new URL("../..", import.meta.url).pathname;
-const cliEntry = `${repoRoot}/packages/cli/dist/index.js`;
 const appPort = 4317;
 const dashboardPort = 5317;
 const appBaseUrl = `http://localhost:${appPort}`;
 const dashboardBaseUrl = `http://localhost:${dashboardPort}`;
 
-async function waitForUrl(url: string, timeoutMs = 30000): Promise<void> {
-	const start = Date.now();
-
-	while (Date.now() - start < timeoutMs) {
-		try {
-			const response = await fetch(url);
-			if (response.ok) {
-				return;
-			}
-		} catch {
-			// Service is still starting.
-		}
-
-		await new Promise((resolve) => {
-			setTimeout(resolve, 500);
-		});
-	}
-
-	throw new Error(`Timed out waiting for ${url}`);
-}
-
-async function stopProcess(process: ChildProcess | null): Promise<void> {
-	if (!process) {
-		return;
-	}
-
-	process.kill("SIGTERM");
-	await new Promise((resolve) => {
-		setTimeout(resolve, 1000);
-	});
-
-	if (!process.killed) {
-		process.kill("SIGKILL");
-	}
-}
-
 describe("vite-full dev", () => {
-	let devProcess: ChildProcess | null = null;
+	let devServer: PloyDevServer | null = null;
 
 	beforeAll(async () => {
-		await execFileAsync(
-			"pnpm",
-			[
-				"turbo",
-				"run",
-				"build",
-				"--filter=@meetploy/cli",
-				"--filter=@meetploy/emulator",
-			],
-			{
-				cwd: repoRoot,
-			},
-		);
-
-		devProcess = spawn(
-			"node",
-			[
-				cliEntry,
-				"dev",
-				"--port",
-				String(appPort),
-				"--dashboard-port",
-				String(dashboardPort),
-			],
-			{
-				cwd: projectDir,
-				stdio: ["ignore", "pipe", "pipe"],
-			},
-		);
-
-		devProcess.stdout?.on("data", (chunk) => {
-			process.stdout.write(chunk);
+		devServer = await startPloyDev({
+			projectDir: import.meta.dirname,
+			appPort,
+			dashboardPort,
 		});
-		devProcess.stderr?.on("data", (chunk) => {
-			process.stderr.write(chunk);
-		});
-
-		await waitForUrl(`${dashboardBaseUrl}/health`);
-		await waitForUrl(`${appBaseUrl}/`);
-	}, 180000);
+	}, 90000);
 
 	afterAll(async () => {
-		await stopProcess(devProcess);
+		await devServer?.stop();
 	});
 
 	test("exposes .env vars under env.vars, never as bare env.*", async () => {

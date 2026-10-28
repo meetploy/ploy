@@ -4,6 +4,7 @@ import {
 	getAssetCacheControl,
 	IMMUTABLE_ASSET_CACHE_CONTROL,
 	isImmutableAssetPath,
+	MEDIA_ASSET_CACHE_CONTROL,
 	REVALIDATE_ASSET_CACHE_CONTROL,
 } from "./asset-cache-control.js";
 
@@ -26,18 +27,32 @@ describe("asset cache control", () => {
 		"/",
 		"/index.html",
 		"/404.html",
-		"/favicon.ico",
 		"/_next/image",
 		"/_nuxt/builds/latest.json",
-		"/assets/logo.svg",
-		"/assets/logo-darkmode.svg",
-		"/assets/hero-background.png",
 		"/assets/index-BxT3nq9.js",
 		"/assets/-BxT3nq9a.js",
 		"/static/index-BxT3nq9a.js",
 		"/docs/assets/index-BxT3nq9a.js",
+		"/robots.txt",
+		"/manifest.webmanifest",
+		"/data.json",
+		"/.png",
 	])("revalidates %s", (path) => {
 		expect(isImmutableAssetPath(path)).toBe(false);
 		expect(getAssetCacheControl(path)).toBe(REVALIDATE_ASSET_CACHE_CONTROL);
+	});
+
+	it.each([
+		"/favicon.ico",
+		"/assets/logo.svg",
+		"/assets/logo-darkmode.svg",
+		"/assets/hero-background.png",
+		"/images/Photo.JPG",
+		"/fonts/inter.woff2",
+		"/media/intro.mp4",
+		"/files/guide.pdf",
+	])("caches unhashed media %s for an hour", (path) => {
+		expect(isImmutableAssetPath(path)).toBe(false);
+		expect(getAssetCacheControl(path)).toBe(MEDIA_ASSET_CACHE_CONTROL);
 	});
 });
