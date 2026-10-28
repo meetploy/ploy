@@ -65,12 +65,12 @@ export default function Login() {
 					router.push(callbackUrl);
 				} else if (res?.error) {
 					// Ignore cancellation errors - user chose not to use passkey
-					const errorMessage = res.error.message?.toLowerCase() || "";
-					const isCancelled =
-						errorMessage.includes("cancel") || errorMessage.includes("abort");
-					if (!isCancelled) {
+					if (!("code" in res.error && res.error.code === "AUTH_CANCELLED")) {
 						toast({
-							title: res.error.message || "Passkey authentication failed",
+							title:
+								typeof res.error.message === "string" && res.error.message
+									? res.error.message
+									: "Passkey authentication failed",
 							variant: "destructive",
 						});
 					}

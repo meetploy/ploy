@@ -4,6 +4,8 @@ import { db, tables } from "@meetploy/db";
 
 import { apiAuth, redisClient } from "./config.js";
 
+import type { BetterAuthOptions } from "better-auth";
+
 describe("API auth configuration", () => {
 	test("should inherit basic auth configuration", () => {
 		expect(apiAuth.options).toBeDefined();
@@ -109,7 +111,8 @@ describe("API auth hooks functionality", () => {
 			email: " Updated-Case@Example.com ",
 		});
 		expect(updated.email).toBe("updated-case@example.com");
-		expect(apiAuth.options.user?.changeEmail?.enabled).not.toBe(true);
+		const options: BetterAuthOptions = apiAuth.options;
+		expect(options.user?.changeEmail?.enabled).not.toBe(true);
 	});
 
 	test("should create default organization on signup", async () => {

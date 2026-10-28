@@ -447,7 +447,7 @@ const authConfig = {
 	baseURL: normalizedApiUrl,
 };
 
-export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
+export const apiAuth = betterAuth({
 	// Inherit all config from base auth
 	...authConfig,
 
