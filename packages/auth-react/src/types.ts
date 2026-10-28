@@ -31,6 +31,8 @@ export interface AuthConfig {
 	passwordResetEnabled?: boolean;
 	/** Users can sign in with a one-time link sent by email. */
 	magicLink?: boolean;
+	/** Users can sign in with a 6-digit one-time code sent by email. */
+	emailCode?: boolean;
 	providers: { id: AuthProviderId; name: string }[];
 }
 
@@ -134,6 +136,20 @@ export interface AuthContextValue {
 		email: string,
 		options?: { redirectTo?: string; metadata?: Record<string, unknown> },
 	) => Promise<void>;
+	/**
+	 * Email a 6-digit sign-in code (valid for 10 minutes, replaces any earlier
+	 * code). Same rules as `sendMagicLink`; when sign-in links are enabled too,
+	 * the email also carries a link to `redirectTo`.
+	 */
+	sendEmailCode: (
+		email: string,
+		options?: { redirectTo?: string; metadata?: Record<string, unknown> },
+	) => Promise<void>;
+	/**
+	 * Sign in with an emailed code. Rejects with code `invalid_code`, or
+	 * `too_many_attempts` after five wrong codes (request a new one).
+	 */
+	verifyEmailCode: (email: string, code: string) => Promise<PloyUser>;
 	/**
 	 * Change the signed-in user's password, or set one for an account without a
 	 * password. `currentPassword` is required when `user.hasPassword` is true.

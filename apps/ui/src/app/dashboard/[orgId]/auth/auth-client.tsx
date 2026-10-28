@@ -3,6 +3,7 @@
 import {
 	Copy,
 	Fingerprint,
+	Hash,
 	KeyRound,
 	Link2,
 	Mail,
@@ -40,6 +41,12 @@ import {
 	Button,
 	Textarea,
 } from "@meetploy/storybook";
+
+import {
+	EmailTemplatesSettings,
+	serializeTemplates,
+	templateDrafts,
+} from "./email-templates";
 
 import type { paths } from "@/lib/api/v1";
 import type { ReactNode } from "react";
@@ -170,6 +177,20 @@ function SettingRow({
 				disabled={disabled}
 			/>
 		</div>
+	);
+}
+
+function EmailSenderHint({ orgId, method }: { orgId: string; method: string }) {
+	return (
+		<p className="ml-7 text-xs text-muted-foreground">
+			{method} are not offered until email is enabled for this organization.{" "}
+			<Link
+				href={`/dashboard/${orgId}/email`}
+				className="text-primary hover:underline"
+			>
+				Set up email
+			</Link>
+		</p>
 	);
 }
 
@@ -508,6 +529,16 @@ function AuthSettingsPanel({
 	const [magicLinkEnabled, setMagicLinkEnabled] = useState(
 		authBinding.magicLinkEnabled,
 	);
+	const [emailCodeEnabled, setEmailCodeEnabled] = useState(
+		authBinding.emailCodeEnabled,
+	);
+	const [templates, setTemplates] = useState(() =>
+		templateDrafts(authBinding.emailTemplates),
+	);
+	const savedTemplates = serializeTemplates(templates);
+	const templatesChanged =
+		JSON.stringify(savedTemplates) !==
+		JSON.stringify(serializeTemplates(authBinding.emailTemplates));
 	const emailApproved = email?.access?.status === "approved";
 	const [allowSignups, setAllowSignups] = useState(authBinding.allowSignups);
 	const [requireName, setRequireName] = useState(authBinding.requireName);
@@ -539,15 +570,18 @@ function AuthSettingsPanel({
 		passwordEnabled !== authBinding.passwordEnabled ||
 		passkeyEnabled !== authBinding.passkeyEnabled ||
 		magicLinkEnabled !== authBinding.magicLinkEnabled ||
+		emailCodeEnabled !== authBinding.emailCodeEnabled ||
 		allowSignups !== authBinding.allowSignups ||
 		requireName !== authBinding.requireName ||
 		sessionExpiry !== authBinding.sessionExpiry ||
 		emailChanged ||
+		templatesChanged ||
 		changedProviders.length > 0;
 	const hasSignInMethod =
 		passwordEnabled ||
 		passkeyEnabled ||
 		magicLinkEnabled ||
+		emailCodeEnabled ||
 		Object.values(providers).some((p) => p.enabled);
 
 	const handleSave = async () => {
@@ -568,9 +602,11 @@ function AuthSettingsPanel({
 				passwordEnabled,
 				passkeyEnabled,
 				magicLinkEnabled,
+				emailCodeEnabled,
 				allowSignups,
 				requireName,
 				sessionExpiry,
+				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
 				...(emailChanged
 					? {
 							requireEmailVerification: emailSettings.requireVerification,
@@ -646,16 +682,20 @@ function AuthSettingsPanel({
 							icon={<Link2 className="mt-0.5 h-4 w-4 text-muted-foreground" />}
 						/>
 						{magicLinkEnabled && email && !emailApproved && (
-							<p className="ml-7 text-xs text-muted-foreground">
-								Sign-in links are not offered until email is enabled for this
-								organization.{" "}
-								<Link
-									href={`/dashboard/${orgId}/email`}
-									className="text-primary hover:underline"
-								>
-									Set up email
-								</Link>
-							</p>
+							<EmailSenderHint orgId={orgId} method="Sign-in links" />
+						)}
+					</div>
+					<div className="space-y-2">
+						<SettingRow
+							title="Email code"
+							description="Email a 6-digit one-time code, for users who read mail on another device. With magic links on too, one email carries both."
+							checked={emailCodeEnabled}
+							onCheckedChange={setEmailCodeEnabled}
+							disabled={disabled}
+							icon={<Hash className="mt-0.5 h-4 w-4 text-muted-foreground" />}
+						/>
+						{emailCodeEnabled && email && !emailApproved && (
+							<EmailSenderHint orgId={orgId} method="Sign-in codes" />
 						)}
 					</div>
 					<div className="space-y-3">
@@ -725,6 +765,14 @@ function AuthSettingsPanel({
 				email={email}
 				draft={emailSettings}
 				onChange={setEmailSettings}
+				disabled={disabled}
+			/>
+
+			<EmailTemplatesSettings
+				orgId={orgId}
+				authBindingId={authBinding.id}
+				drafts={templates}
+				onChange={setTemplates}
 				disabled={disabled}
 			/>
 

@@ -13,6 +13,7 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
 import {
+	emailCodeMessage,
 	magicLinkMessage,
 	passwordChangedMessage,
 	resetPasswordMessage,
@@ -37,11 +38,17 @@ import {
 import { AUTH_RATE_LIMITS, type AuthRateLimitName } from "./rate-limit.js";
 import { authSchemaSql } from "./schema.js";
 import {
+	createEmailCode,
 	createEmailVerificationToken,
 	createPasswordResetToken,
 	createSessionToken,
+	EMAIL_CODE_LENGTH,
+	EMAIL_CODE_MAX_ATTEMPTS,
+	EMAIL_CODE_TTL_SECONDS,
+	emailCodeMatches,
 	FLOW_COOKIE,
 	FLOW_TTL_SECONDS,
+	hashEmailCode,
 	hashToken,
 	MAGIC_LINK_TTL_SECONDS,
 	randomId,
@@ -138,6 +145,7 @@ interface StoredToken {
 
 const MAX_METADATA_BYTES = 1024;
 const MAGIC_LINK_PURPOSE = "magic_link";
+const EMAIL_CODE_PURPOSE = "email_code";
 /** Expired link tokens are kept this long before they are deleted. */
 const EXPIRED_TOKEN_RETENTION_MS = 24 * 60 * 60 * 1000;
 const ERROR_PARAM = "ploy_auth_error";
@@ -549,11 +557,34 @@ function requireMagicLink(rt: AuthRuntime): void {
 	requireEmailSender(rt);
 }
 
+function emailCodeEnabled(rt: AuthRuntime): boolean {
+	return rt.settings.emailCodeEnabled && Boolean(rt.email);
+}
+
+function requireEmailCode(rt: AuthRuntime): void {
+	if (!rt.settings.emailCodeEnabled) {
+		throw new AuthHttpError(
+			403,
+			"Sign-in codes are disabled",
+			"email_code_disabled",
+		);
+	}
+	requireEmailSender(rt);
+}
+
 function invalidMagicLink(): AuthHttpError {
 	return new AuthHttpError(
 		400,
 		"This sign-in link is invalid or has expired. Request a new one.",
 		"invalid_token",
+	);
+}
+
+function invalidEmailCode(): AuthHttpError {
+	return new AuthHttpError(
+		400,
+		"This code is incorrect or has expired.",
+		"invalid_code",
 	);
 }
 
@@ -597,6 +628,7 @@ async function sendVerificationEmail(
 			appName: rt.rpName,
 			to: user.email,
 			url: url.toString(),
+			template: rt.settings.emailTemplates?.verify_email,
 		}),
 		"verify_email",
 	);
@@ -622,6 +654,7 @@ async function sendPasswordResetEmail(
 			appName: rt.rpName,
 			to: user.email,
 			url: url.toString(),
+			template: rt.settings.emailTemplates?.reset_password,
 		}),
 		"reset_password",
 	);
@@ -635,49 +668,128 @@ async function deleteExpiredTokens(rt: AuthRuntime): Promise<void> {
 }
 
 /**
- * Email a single-use sign-in link. Only the token's hash is stored; a link
- * without `userId` creates the account (with `metadata`) when it is used.
+ * Email a single-use sign-in link, a sign-in code, or both in one message when
+ * both methods are enabled. Only hashes are stored; a link or code without
+ * `userId` creates the account (with `metadata`) when it is used. A new code
+ * replaces the address's previous one.
  */
-async function sendMagicLink(
+async function sendSignInEmail(
 	rt: AuthRuntime,
-	link: {
+	target: {
 		email: string;
 		userId: string | null;
 		metadata: Record<string, unknown> | null;
 	},
 	redirect: string | undefined,
+	methods: { link: boolean; code: boolean },
 ): Promise<void> {
-	if (!rt.email || !rt.authBaseUrl) {
+	const authBaseUrl = methods.link ? rt.authBaseUrl : null;
+	if (!rt.email || (!authBaseUrl && !methods.code)) {
 		return;
 	}
-	const token = randomId(32);
+	const ttlSeconds = methods.code
+		? EMAIL_CODE_TTL_SECONDS
+		: MAGIC_LINK_TTL_SECONDS;
+	const storeToken = (id: string, purpose: string, tokenHash: string) =>
+		rt.store.execute(
+			`INSERT INTO ${rt.tables.tokens} (id, purpose, token_hash, email, user_id, metadata, expires_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			[
+				id,
+				purpose,
+				tokenHash,
+				target.email,
+				target.userId,
+				target.metadata ? JSON.stringify(target.metadata) : null,
+				new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+				now(),
+			],
+		);
+	let url: string | null = null;
+	if (authBaseUrl) {
+		const token = randomId(32);
+		await storeToken(randomUUID(), MAGIC_LINK_PURPOSE, hashToken(token));
+		const linkUrl = new URL(`${authBaseUrl}/magic-link/verify`);
+		linkUrl.searchParams.set("token", token);
+		linkUrl.searchParams.set("redirect", resolveRedirect(rt, redirect));
+		url = linkUrl.toString();
+	}
+	const templates = rt.settings.emailTemplates;
+	if (!methods.code) {
+		if (url) {
+			await deliver(
+				rt,
+				magicLinkMessage({
+					appName: rt.rpName,
+					to: target.email,
+					url,
+					newAccount: !target.userId,
+					template: templates?.magic_link,
+				}),
+				"magic_link",
+			);
+		}
+		return;
+	}
 	await rt.store.execute(
-		`INSERT INTO ${rt.tables.tokens} (id, purpose, token_hash, email, user_id, metadata, expires_at, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		[
-			randomUUID(),
-			MAGIC_LINK_PURPOSE,
-			hashToken(token),
-			link.email,
-			link.userId,
-			link.metadata ? JSON.stringify(link.metadata) : null,
-			new Date(Date.now() + MAGIC_LINK_TTL_SECONDS * 1000).toISOString(),
-			now(),
-		],
+		`DELETE FROM ${rt.tables.tokens} WHERE purpose = ? AND email = ?`,
+		[EMAIL_CODE_PURPOSE, target.email],
 	);
-	const url = new URL(`${rt.authBaseUrl}/magic-link/verify`);
-	url.searchParams.set("token", token);
-	url.searchParams.set("redirect", resolveRedirect(rt, redirect));
+	const code = createEmailCode();
+	const id = randomUUID();
+	await storeToken(id, EMAIL_CODE_PURPOSE, hashEmailCode(id, code, rt.secret));
 	await deliver(
 		rt,
-		magicLinkMessage({
+		emailCodeMessage({
 			appName: rt.rpName,
-			to: link.email,
-			url: url.toString(),
-			newAccount: !link.userId,
+			to: target.email,
+			code,
+			url,
+			newAccount: !target.userId,
+			template: templates?.email_code,
 		}),
-		"magic_link",
+		"email_code",
 	);
+}
+
+/**
+ * `POST /magic-link` and `POST /email-code`: both send the same email, with
+ * the link, the code or both depending on what the project enables. Sign-ups
+ * follow the sign-up rules; unknown addresses get the same response.
+ */
+async function requestSignInEmail(
+	c: AuthContext,
+	rt: AuthRuntime,
+	kind: "magic_link" | "email_code",
+): Promise<Response> {
+	await rateLimit(rt, "emailPerIp", rt.clientIp);
+	const body = await readJson(c);
+	const email = readEmail(body);
+	const metadata = readMetadata(body, false);
+	const user = await findUserByEmail(rt, email);
+	const signup = !user && rt.settings.allowSignups;
+	if (signup) {
+		// The link or code will create the account, so it needs what sign-up needs.
+		readMetadata(body, rt.settings.requireName);
+	}
+	await rateLimit(rt, "emailPerAddress", email);
+	await deleteExpiredTokens(rt);
+	if (user || signup) {
+		// Not awaited, so the response time does not reveal the account.
+		void sendSignInEmail(
+			rt,
+			{
+				email,
+				userId: user?.id ?? null,
+				metadata: user ? null : metadata,
+			},
+			optionalString(body, "redirect"),
+			{ link: magicLinkEnabled(rt), code: emailCodeEnabled(rt) },
+		).catch((error: unknown) => {
+			rt.onEmailError?.(error, kind);
+		});
+	}
+	return c.json({ success: true });
 }
 
 /** A sign-in link token while it is unexpired and unused, without using it. */
@@ -696,23 +808,22 @@ async function findMagicLink(
 }
 
 /**
- * Use up a sign-in link token. The store reports no row counts, so the
- * claiming UPDATE also replaces the stored hash with a fresh marker and the row
- * is read back by that marker: of two concurrent uses, only one finds it.
+ * Use up a sign-in link or code by its stored hash. The store reports no row
+ * counts, so the claiming UPDATE also replaces the stored hash with a fresh
+ * marker and the row is read back by that marker: of two concurrent uses,
+ * only one finds it.
  */
-async function consumeMagicLink(
+async function consumeToken(
 	rt: AuthRuntime,
-	token: string | undefined,
+	purpose: string,
+	tokenHash: string,
 ): Promise<StoredToken | null> {
-	if (!token) {
-		return null;
-	}
 	const marker = `used:${randomId()}`;
 	const timestamp = now();
 	await rt.store.execute(
 		`UPDATE ${rt.tables.tokens} SET used_at = ?, token_hash = ?
 		 WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?`,
-		[timestamp, marker, hashToken(token), MAGIC_LINK_PURPOSE, timestamp],
+		[timestamp, marker, tokenHash, purpose, timestamp],
 	);
 	const rows = await rt.store.query<StoredToken>(
 		`SELECT * FROM ${rt.tables.tokens} WHERE token_hash = ?`,
@@ -750,18 +861,19 @@ async function claimUnverifiedAccount(
 }
 
 /**
- * The user a used sign-in link signs in: the account it was sent to, or a new
- * one created from the link when sign-ups are allowed.
+ * The user a used sign-in link or code signs in: the account it was sent to,
+ * or a new one created from it when sign-ups are allowed.
  */
 async function resolveMagicLinkUser(
 	rt: AuthRuntime,
 	link: StoredToken,
+	invalid: () => AuthHttpError = invalidMagicLink,
 ): Promise<StoredUser> {
 	const existing = link.user_id
 		? await findUserById(rt, link.user_id)
 		: await findUserByEmail(rt, link.email);
 	if (link.user_id && existing?.email !== link.email) {
-		throw invalidMagicLink();
+		throw invalid();
 	}
 	if (existing) {
 		return await claimUnverifiedAccount(rt, existing);
@@ -977,6 +1089,7 @@ async function assertAnotherSignInMethod(
 	if (
 		!hasPassword &&
 		!magicLinkEnabled(rt) &&
+		!emailCodeEnabled(rt) &&
 		Number(remaining?.passkeys ?? 0) === 0 &&
 		Number(remaining?.identities ?? 0) === 0
 	) {
@@ -1036,6 +1149,7 @@ export function createAuthRoutes(
 					emailVerificationRequired: emailVerificationRequired(rt),
 					passwordResetEnabled: passwordResetEnabled(rt),
 					magicLink: magicLinkEnabled(rt),
+					emailCode: emailCodeEnabled(rt),
 					providers,
 				}),
 			);
@@ -1062,6 +1176,7 @@ export function createAuthRoutes(
 						status: c.req.query(STATUS_PARAM) ?? null,
 						passwordResetEnabled: passwordResetEnabled(rt),
 						magicLinkEnabled: magicLinkEnabled(rt),
+						emailCodeEnabled: emailCodeEnabled(rt),
 						nonce,
 					}),
 					200,
@@ -1278,7 +1393,11 @@ export function createAuthRoutes(
 			);
 			await deliver(
 				rt,
-				passwordChangedMessage({ appName: rt.rpName, to: user.email }),
+				passwordChangedMessage({
+					appName: rt.rpName,
+					to: user.email,
+					template: rt.settings.emailTemplates?.password_changed,
+				}),
 				"password_changed",
 			);
 			return c.json({ success: true });
@@ -1336,6 +1455,7 @@ export function createAuthRoutes(
 					appName: rt.rpName,
 					to: user.email,
 					kind: currentHash ? "changed" : "set",
+					template: rt.settings.emailTemplates?.password_changed,
 				}),
 				"password_changed",
 			);
@@ -1347,33 +1467,67 @@ export function createAuthRoutes(
 		"/magic-link",
 		handle(async (c, rt) => {
 			requireMagicLink(rt);
-			await rateLimit(rt, "emailPerIp", rt.clientIp);
+			return await requestSignInEmail(c, rt, "magic_link");
+		}),
+	);
+
+	app.post(
+		"/email-code",
+		handle(async (c, rt) => {
+			requireEmailCode(rt);
+			return await requestSignInEmail(c, rt, "email_code");
+		}),
+	);
+
+	app.post(
+		"/email-code/verify",
+		handle(async (c, rt) => {
+			requireEmailCode(rt);
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const body = await readJson(c);
-			const email = readEmail(body);
-			const metadata = readMetadata(body, false);
-			const user = await findUserByEmail(rt, email);
-			const signup = !user && rt.settings.allowSignups;
-			if (signup) {
-				// The link will create the account, so it needs what sign-up needs.
-				readMetadata(body, rt.settings.requireName);
+			const email = normalizeEmail(requireString(body, "email", "Email"));
+			const code = requireString(body, "code", "Code").replace(/[\s-]/g, "");
+			if (!new RegExp(`^\\d{${EMAIL_CODE_LENGTH}}$`).test(code)) {
+				throw invalidEmailCode();
 			}
-			await rateLimit(rt, "emailPerAddress", email);
-			await deleteExpiredTokens(rt);
-			if (user || signup) {
-				// Not awaited, so the response time does not reveal the account.
-				void sendMagicLink(
-					rt,
-					{
-						email,
-						userId: user?.id ?? null,
-						metadata: user ? null : metadata,
-					},
-					optionalString(body, "redirect"),
-				).catch((error: unknown) => {
-					rt.onEmailError?.(error, "magic_link");
-				});
+			const [row] = await rt.store.query<StoredToken>(
+				`SELECT * FROM ${rt.tables.tokens} WHERE purpose = ? AND email = ? AND used_at IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 1`,
+				[EMAIL_CODE_PURPOSE, email, now()],
+			);
+			if (!row) {
+				throw invalidEmailCode();
 			}
-			return c.json({ success: true });
+			// Every guess counts before the comparison, so concurrent guesses
+			// cannot get past the limit.
+			const attempt = await rt.rateLimiter.hit(
+				`ploy-auth:${rt.scope}:emailCodeAttempt:${row.id}`,
+				EMAIL_CODE_MAX_ATTEMPTS,
+				EMAIL_CODE_TTL_SECONDS,
+			);
+			if (!attempt.allowed) {
+				await rt.store.execute(`DELETE FROM ${rt.tables.tokens} WHERE id = ?`, [
+					row.id,
+				]);
+				throw new AuthHttpError(
+					400,
+					"Too many incorrect codes. Request a new one.",
+					"too_many_attempts",
+				);
+			}
+			if (!emailCodeMatches(row.token_hash, row.id, code, rt.secret)) {
+				throw invalidEmailCode();
+			}
+			const claimed = await consumeToken(
+				rt,
+				EMAIL_CODE_PURPOSE,
+				row.token_hash,
+			);
+			if (!claimed) {
+				throw invalidEmailCode();
+			}
+			const user = await resolveMagicLinkUser(rt, claimed, invalidEmailCode);
+			await startSession(c, rt, user);
+			return c.json({ user: toPublicUser(user) });
 		}),
 	);
 
@@ -1411,7 +1565,10 @@ export function createAuthRoutes(
 				if (form) {
 					assertFormOrigin(c, rt);
 				}
-				const link = await consumeMagicLink(rt, optionalString(body, "token"));
+				const token = optionalString(body, "token");
+				const link = token
+					? await consumeToken(rt, MAGIC_LINK_PURPOSE, hashToken(token))
+					: null;
 				if (!link) {
 					throw invalidMagicLink();
 				}

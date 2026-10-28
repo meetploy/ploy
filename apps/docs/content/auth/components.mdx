@@ -102,7 +102,7 @@ export default function AccountPage() {
 
 Users can change their password (or set one if their account has none), connect another provider (when it is enabled), disconnect one, add and remove passkeys, and sign out. Ploy refuses to remove the last way a user can sign in.
 
-When [sign-in links](/auth/emails#sign-in-links) are on, `SignInForm` offers **Email me a sign-in link** and then shows a **Check your inbox** screen. Call `sendMagicLink(email)` and `changePassword({ currentPassword, newPassword })` from `useAuth()` to build your own.
+When [sign-in links](/auth/emails#sign-in-links) are on, `SignInForm` offers **Email me a sign-in link** and then shows a **Check your inbox** screen. When [sign-in codes](/auth/emails#sign-in-codes) are on, it offers **Email me a sign-in code** and then shows **We emailed you a code** with a 6-digit field that accepts pasting. `SignUpForm` offers the same email option next to the password and passkey sign-up. Call `sendMagicLink(email)`, `sendEmailCode(email)`, `verifyEmailCode(email, code)`, and `changePassword({ currentPassword, newPassword })` from `useAuth()` to build your own.
 
 ## Theming
 

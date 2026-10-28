@@ -16,6 +16,7 @@ Users can sign in with:
 | ------------------------- | ------- | ------------------------------------------------------ |
 | Email and password        | On      | Dashboard → **Auth** → **Sign-in methods**             |
 | Sign-in link (magic link) | Off     | Dashboard → **Auth** → **Sign-in methods**, with email |
+| Sign-in code (email code) | Off     | Dashboard → **Auth** → **Sign-in methods**, with email |
 | Passkeys                  | Off     | Dashboard → **Auth** → **Sign-in methods**             |
 | Google                    | Off     | Dashboard, with your Google OAuth client               |
 | Apple                     | Off     | Dashboard, with your Sign in with Apple key            |
@@ -52,12 +53,14 @@ Open **Auth** in the dashboard and select your project. The **Settings** tab has
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Email and password    | Allow sign-up and sign-in with a password.                                                                                                                              |
 | Magic link            | Allow sign-in, and sign-up when allowed, with a one-time link sent by email. Needs email enabled for the organization. See [Sign-in links](/auth/emails#sign-in-links). |
+| Email code            | Allow sign-in, and sign-up when allowed, with a 6-digit code sent by email. Needs email enabled for the organization. See [Sign-in codes](/auth/emails#sign-in-codes).  |
 | Passkeys              | Allow sign-up and sign-in with Face ID, Touch ID, Windows Hello, or a security key.                                                                                     |
 | Google, Apple, GitHub | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register.                                                                     |
 | Allow sign-ups        | When off, only existing users can sign in, with any method.                                                                                                             |
 | Require name          | Password and passkey sign-ups must send `metadata.name`.                                                                                                                |
 | Session lifetime      | How long a session lasts, from 1 to 90 days. Defaults to 7 days. Applies to new sessions.                                                                               |
 | Emails                | Require email verification, and the address auth emails are sent from. See [Emails, sign-in links and passwords](/auth/emails).                                         |
+| Email templates       | Change the subject and text of each auth email. See [Email templates](/auth/emails#email-templates).                                                                    |
 
 Changes take effect on the next request; no redeploy is needed. At least one sign-in method must stay on.
 
@@ -93,6 +96,8 @@ All endpoints are served on your app's domain at `/_ploy/auth/*` and use the `pl
 | `/password/change`          | POST      | Change or set the signed-in user's password                 |
 | `/magic-link`               | POST      | Email a sign-in link                                        |
 | `/magic-link/verify`        | GET, POST | Sign-in link target: confirm page, then sign in             |
+| `/email-code`               | POST      | Email a sign-in code                                        |
+| `/email-code/verify`        | POST      | Sign in with an emailed code                                |
 
 See [Emails, sign-in links and passwords](/auth/emails) for the email endpoints, password changes, and the hosted reset pages.
 

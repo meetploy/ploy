@@ -97,6 +97,7 @@ ${light}
 .ploy-auth-input:focus { outline: none; border-color: var(--ploy-auth-foreground); box-shadow: 0 0 0 3px var(--ploy-auth-ring); }
 .ploy-auth-input:disabled { opacity: 0.5; cursor: not-allowed; }
 .ploy-auth-input::placeholder { color: var(--ploy-auth-muted); }
+.ploy-auth-code-input { text-align: center; font-size: 24px; letter-spacing: 0.4em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .ploy-auth-error {
   color: var(--ploy-auth-danger);
   font-size: 14px;
@@ -366,6 +367,7 @@ export const styles = {
 	field: "ploy-auth-field",
 	label: "ploy-auth-label",
 	input: "ploy-auth-input",
+	codeInput: "ploy-auth-input ploy-auth-code-input",
 	error: "ploy-auth-error",
 	button: "ploy-auth-button",
 	buttonIcon: "ploy-auth-button-icon",

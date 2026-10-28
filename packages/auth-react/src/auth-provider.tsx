@@ -207,13 +207,14 @@ export function AuthProvider({
 		[apiUrl],
 	);
 
-	const sendMagicLink = useCallback(
+	const requestSignInEmail = useCallback(
 		async (
+			path: "magic-link" | "email-code",
 			email: string,
 			options?: { redirectTo?: string; metadata?: Record<string, unknown> },
 		) => {
 			await request(
-				`${apiUrl}/magic-link`,
+				`${apiUrl}/${path}`,
 				{
 					method: "POST",
 					body: JSON.stringify({
@@ -222,8 +223,39 @@ export function AuthProvider({
 						redirect: absoluteUrl(options?.redirectTo),
 					}),
 				},
-				"Could not send the sign-in link",
+				path === "magic-link"
+					? "Could not send the sign-in link"
+					: "Could not send the sign-in code",
 			);
+		},
+		[apiUrl],
+	);
+
+	const sendMagicLink = useCallback(
+		(
+			email: string,
+			options?: { redirectTo?: string; metadata?: Record<string, unknown> },
+		) => requestSignInEmail("magic-link", email, options),
+		[requestSignInEmail],
+	);
+
+	const sendEmailCode = useCallback(
+		(
+			email: string,
+			options?: { redirectTo?: string; metadata?: Record<string, unknown> },
+		) => requestSignInEmail("email-code", email, options),
+		[requestSignInEmail],
+	);
+
+	const verifyEmailCode = useCallback(
+		async (email: string, code: string): Promise<PloyUser> => {
+			const data = await request<{ user: PloyUser }>(
+				`${apiUrl}/email-code/verify`,
+				{ method: "POST", body: JSON.stringify({ email, code }) },
+				"Could not verify the code",
+			);
+			setUser(data.user);
+			return data.user;
 		},
 		[apiUrl],
 	);
@@ -378,6 +410,8 @@ export function AuthProvider({
 		requestPasswordReset,
 		resetPassword,
 		sendMagicLink,
+		sendEmailCode,
+		verifyEmailCode,
 		changePassword,
 		resendVerification,
 		signInWithProvider,
