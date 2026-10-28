@@ -6,6 +6,7 @@ import { EmptyState, LoadingState, PageHeader } from "@/components/shared";
 import { clearAuthEmails, fetchAuthEmail, fetchAuthEmails } from "@/lib/api";
 
 import {
+	Badge,
 	Button,
 	Card,
 	CardContent,
@@ -48,10 +49,28 @@ function EmailPreview({ id }: { id: string }) {
 	return (
 		<div className="space-y-3">
 			<div className="space-y-1 text-sm">
+				{email.from && (
+					<div>
+						<span className="text-muted-foreground">From: </span>
+						{email.from}
+					</div>
+				)}
 				<div>
 					<span className="text-muted-foreground">To: </span>
 					{email.to}
 				</div>
+				{email.cc && (
+					<div>
+						<span className="text-muted-foreground">Cc: </span>
+						{email.cc}
+					</div>
+				)}
+				{email.bcc && (
+					<div>
+						<span className="text-muted-foreground">Bcc: </span>
+						{email.bcc}
+					</div>
+				)}
 				<div>
 					<span className="text-muted-foreground">Subject: </span>
 					{email.subject}
@@ -60,13 +79,15 @@ function EmailPreview({ id }: { id: string }) {
 					{new Date(email.createdAt).toLocaleString()}
 				</div>
 			</div>
-			<iframe
-				title={email.subject}
-				sandbox="allow-popups allow-popups-to-escape-sandbox"
-				srcDoc={previewDocument(email.html)}
-				className="h-[560px] w-full rounded-md border bg-white"
-			/>
-			<details className="text-sm">
+			{email.html ? (
+				<iframe
+					title={email.subject}
+					sandbox="allow-popups allow-popups-to-escape-sandbox"
+					srcDoc={previewDocument(email.html)}
+					className="h-[560px] w-full rounded-md border bg-white"
+				/>
+			) : null}
+			<details className="text-sm" open={!email.html}>
 				<summary className="cursor-pointer text-muted-foreground">
 					Plain text
 				</summary>
@@ -118,8 +139,8 @@ export function AuthEmailsPage() {
 						<CardHeader>
 							<CardTitle>Inbox</CardTitle>
 							<CardDescription>
-								Verification and password reset emails from Ploy Auth. Under
-								ploy dev nothing is sent; every email lands here.
+								Emails from Ploy Auth and from your worker&apos;s email binding.
+								Under ploy dev nothing is sent; every email lands here.
 							</CardDescription>
 						</CardHeader>
 						<CardContent>
@@ -127,13 +148,15 @@ export function AuthEmailsPage() {
 								<LoadingState />
 							) : emails.length === 0 ? (
 								<EmptyState>
-									No emails yet. Sign up or request a password reset to see one.
+									No emails yet. Send one from your worker, sign up or request a
+									password reset to see one.
 								</EmptyState>
 							) : (
 								<Table>
 									<TableHeader>
 										<TableRow>
 											<TableHead>Time</TableHead>
+											<TableHead>Type</TableHead>
 											<TableHead>To</TableHead>
 											<TableHead>Subject</TableHead>
 										</TableRow>
@@ -152,6 +175,11 @@ export function AuthEmailsPage() {
 											>
 												<TableCell className="whitespace-nowrap text-xs text-muted-foreground">
 													{new Date(email.createdAt).toLocaleTimeString()}
+												</TableCell>
+												<TableCell>
+													<Badge variant="outline">
+														{email.purpose === "worker" ? "Worker" : "Auth"}
+													</Badge>
 												</TableCell>
 												<TableCell className="text-sm">{email.to}</TableCell>
 												<TableCell className="text-sm">

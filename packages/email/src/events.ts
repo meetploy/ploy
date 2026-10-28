@@ -8,6 +8,7 @@ import {
 	gte,
 	sql,
 	tables,
+	inArray,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -31,7 +32,26 @@ export interface SesEvent {
 		complainedRecipients?: { emailAddress: string }[];
 		complaintFeedbackType?: string;
 	};
+	delivery?: { recipients?: string[] };
 	reject?: { reason?: string };
+}
+
+/**
+ * Recipients an event is about. Rejects and rendering failures concern the
+ * whole message; an empty list means every recipient.
+ */
+function eventRecipients(event: SesEvent): string[] {
+	const addresses =
+		event.eventType === "Bounce"
+			? (event.bounce?.bouncedRecipients ?? []).map((r) => r.emailAddress)
+			: event.eventType === "Complaint"
+				? (event.complaint?.complainedRecipients ?? []).map(
+						(r) => r.emailAddress,
+					)
+				: event.eventType === "Delivery"
+					? (event.delivery?.recipients ?? [])
+					: [];
+	return addresses.map((address) => address.trim().toLowerCase());
 }
 
 const STATUS_BY_EVENT: Record<string, EmailMessageStatus> = {
@@ -136,11 +156,15 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 		return;
 	}
 
-	const message = await db.query.emailMessage.findFirst({
-		where: { providerMessageId: { eq: event.mail.messageId } },
+	const recipients = eventRecipients(event);
+	const messages = await db.query.emailMessage.findMany({
+		where: {
+			providerMessageId: { eq: event.mail.messageId },
+			...(recipients.length > 0 ? { toAddress: { in: recipients } } : {}),
+		},
 		columns: { id: true, organizationId: true, status: true },
 	});
-	if (!message) {
+	if (messages.length === 0) {
 		logger.info("SES event for an unknown message", {
 			eventType: event.eventType,
 			messageId: event.mail.messageId,
@@ -149,10 +173,12 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 	}
 
 	// Delivery never overrides a bounce or complaint that arrived first.
-	if (
-		status !== EmailMessageStatus.DELIVERED ||
-		message.status === EmailMessageStatus.SENT
-	) {
+	const updated = messages.filter(
+		(message) =>
+			status !== EmailMessageStatus.DELIVERED ||
+			message.status === EmailMessageStatus.SENT,
+	);
+	if (updated.length > 0) {
 		await db
 			.update(tables.emailMessage)
 			.set({
@@ -162,12 +188,18 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 					event.bounce?.bouncedRecipients?.[0]?.diagnosticCode ??
 					null,
 			})
-			.where(eq(tables.emailMessage.id, message.id));
+			.where(
+				inArray(
+					tables.emailMessage.id,
+					updated.map((message) => message.id),
+				),
+			);
 	}
 
+	const { organizationId } = messages[0];
 	if (event.eventType === "Bounce") {
 		await suppress(
-			(event.bounce?.bouncedRecipients ?? []).map((r) => r.emailAddress),
+			recipients,
 			null,
 			EmailSuppressionReason.BOUNCE,
 			event.bounce?.bouncedRecipients?.[0]?.diagnosticCode ?? null,
@@ -175,13 +207,13 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 	}
 	if (event.eventType === "Complaint") {
 		await suppress(
-			(event.complaint?.complainedRecipients ?? []).map((r) => r.emailAddress),
-			message.organizationId,
+			recipients,
+			organizationId,
 			EmailSuppressionReason.COMPLAINT,
 			event.complaint?.complaintFeedbackType ?? null,
 		);
 	}
 	if (event.eventType === "Bounce" || event.eventType === "Complaint") {
-		await enforceReputation(message.organizationId);
+		await enforceReputation(organizationId);
 	}
 }

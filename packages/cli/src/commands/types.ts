@@ -206,7 +206,8 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 		config.sandbox ||
 		config.service ||
 		config.cron ||
-		config.auth;
+		config.auth ||
+		config.email;
 
 	if (!hasBindings) {
 		console.log("No bindings found in ploy.yaml. Generating empty Env.");

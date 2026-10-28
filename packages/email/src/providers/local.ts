@@ -44,6 +44,8 @@ export function createLogProvider(): EmailProvider {
 			logger.info("Email not sent (EMAIL_PROVIDER=log)", {
 				from: email.from,
 				to: email.to,
+				cc: email.cc,
+				bcc: email.bcc,
 				subject: email.subject,
 				text: email.text,
 			});
@@ -71,10 +73,13 @@ export function createSmtpProvider(): EmailProvider {
 			const info = await transport.sendMail({
 				from: email.from,
 				to: email.to,
+				cc: email.cc,
+				bcc: email.bcc,
 				replyTo: email.replyTo,
 				subject: email.subject,
-				html: email.html,
-				text: email.text,
+				html: email.html || undefined,
+				text: email.text || undefined,
+				headers: email.headers,
 			});
 			return { messageId: info.messageId };
 		},

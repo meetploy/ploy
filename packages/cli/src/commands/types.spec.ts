@@ -59,6 +59,13 @@ describe("generateEnvType", () => {
 		expect(output).toContain("\t\tCACHE: CacheBinding;");
 	});
 
+	it("includes the email binding when configured", () => {
+		const output = generateEnvType({ email: { binding: "EMAIL" } });
+
+		expect(output).toContain("\t\tEMAIL: EmailBinding;");
+		expect(generateEnvType({ email: {} })).not.toContain("EmailBinding");
+	});
+
 	it("always types vars as an untyped record", () => {
 		const output = generateEnvType({});
 

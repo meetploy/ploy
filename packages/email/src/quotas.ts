@@ -16,12 +16,13 @@ async function consume(
 	key: string,
 	limit: number,
 	windowSeconds: number,
+	amount = 1,
 ): Promise<boolean> {
 	try {
 		const results = await redisClient
 			.multi()
 			.set(key, 0, "EX", windowSeconds, "NX")
-			.incr(key)
+			.incrby(key, amount)
 			.exec();
 		const count = Number(results?.[1]?.[1] ?? 0);
 		return count <= limit;
@@ -37,16 +38,21 @@ function utcDay(date = new Date()): string {
 	return date.toISOString().slice(0, 10);
 }
 
-/** Daily budget per project and purpose, so auth mail never competes with worker mail. */
+/**
+ * Daily budget per project and purpose, so auth mail never competes with
+ * worker mail. One email to several recipients consumes one unit each.
+ */
 export function consumeDailyQuota(
 	scope: string,
 	purpose: string,
 	limit: number,
+	recipients = 1,
 ): Promise<boolean> {
 	return consume(
 		`email:quota:${scope}:${purpose}:${utcDay()}`,
 		limit,
 		DAY_SECONDS,
+		recipients,
 	);
 }
 

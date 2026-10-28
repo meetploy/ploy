@@ -115,14 +115,18 @@ CREATE TABLE IF NOT EXISTS auth_settings (
 -- Insert default settings if not exists
 INSERT OR IGNORE INTO auth_settings (id) VALUES (1);
 
--- Auth emails captured locally instead of being sent
+-- Auth and worker emails captured locally instead of being sent
 CREATE TABLE IF NOT EXISTS auth_emails (
   id TEXT PRIMARY KEY,
   created_at TEXT NOT NULL,
   to_address TEXT NOT NULL,
   subject TEXT NOT NULL,
   html TEXT NOT NULL,
-  text TEXT NOT NULL
+  text TEXT NOT NULL,
+  purpose TEXT NOT NULL DEFAULT 'auth',
+  from_address TEXT,
+  cc_address TEXT,
+  bcc_address TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_auth_emails_created
@@ -222,6 +226,7 @@ export function initializeDatabases(
 	emulatorDb.pragma("journal_mode = WAL");
 	emulatorDb.exec(EMULATOR_SCHEMA);
 	ensureStateTableCompatibility(emulatorDb);
+	ensureEmailTableCompatibility(emulatorDb);
 
 	function getDatabase(bindingName: string): SqliteDatabase {
 		let db = databases.get(bindingName);
@@ -356,6 +361,25 @@ VALUES ('${escapedFilename}');
 		})();
 
 		appliedFilenames.add(filename);
+	}
+}
+
+function ensureEmailTableCompatibility(db: SqliteDatabase): void {
+	const columns = db
+		.prepare(`PRAGMA table_info("auth_emails")`)
+		.all() as Array<{
+		name: string;
+	}>;
+	const columnNames = new Set(columns.map((column) => column.name));
+	if (!columnNames.has("purpose")) {
+		db.exec(
+			`ALTER TABLE auth_emails ADD COLUMN purpose TEXT NOT NULL DEFAULT 'auth'`,
+		);
+	}
+	for (const column of ["from_address", "cc_address", "bcc_address"]) {
+		if (!columnNames.has(column)) {
+			db.exec(`ALTER TABLE auth_emails ADD COLUMN ${column} TEXT`);
+		}
 	}
 }
 

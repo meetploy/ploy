@@ -3042,10 +3042,15 @@ export const emailMessage = snakeCase.table(
 		toAddress: text().notNull(),
 		subject: text().notNull(),
 		status: emailMessageStatusEnum().notNull().default(EmailMessageStatus.SENT),
-		providerMessageId: text().unique(),
+		// Shared by the rows of one email sent to several recipients.
+		providerMessageId: text(),
 		error: text(),
 	},
 	(table) => [
+		uniqueIndex("email_message_provider_message_recipient_unique").on(
+			table.providerMessageId,
+			table.toAddress,
+		),
 		index("email_message_org_created_idx").on(
 			table.organizationId,
 			table.createdAt,
@@ -3056,6 +3061,27 @@ export const emailMessage = snakeCase.table(
 		),
 	],
 );
+
+// A project's Ploy Email settings from the `email` section of its ploy.yaml,
+// synced on every deploy. The send path enforces them for worker email.
+export const projectEmailBinding = snakeCase.table("project_email_binding", {
+	id: cText().primaryKey().$defaultFn(shortid),
+	createdAt: timestamp().notNull().defaultNow(),
+	updatedAt: timestamp()
+		.notNull()
+		.defaultNow()
+		.$onUpdate(() => new Date()),
+	projectId: cText()
+		.notNull()
+		.unique()
+		.references(() => project.id, { onDelete: "cascade" }),
+	// env.<bindingName> in the worker; null when the project only receives.
+	bindingName: text(),
+	// Default sender (`email.from`).
+	fromAddress: text(),
+	// `email.allowed_from` patterns; empty allows any verified-domain sender.
+	allowedFrom: text().array().notNull().default([]),
+});
 
 // Addresses that must not be emailed. Hard bounces apply platform-wide
 // (organizationId null); complaints only to the organization that sent.

@@ -2,6 +2,7 @@ import {
 	AI_RUNTIME_CODE,
 	CACHE_RUNTIME_CODE,
 	DB_RUNTIME_CODE,
+	EMAIL_RUNTIME_CODE,
 	FS_RUNTIME_CODE,
 	QUEUE_RUNTIME_CODE,
 	SANDBOX_RUNTIME_CODE,
@@ -51,6 +52,7 @@ export const PLOY_RUNTIME_MODULES: Record<string, string> = {
 	__ploy_ai_runtime__: AI_RUNTIME_CODE,
 	__ploy_sandbox_runtime__: SANDBOX_RUNTIME_CODE,
 	__ploy_service_runtime__: SERVICE_RUNTIME_CODE,
+	__ploy_email_runtime__: EMAIL_RUNTIME_CODE,
 };
 
 /**
@@ -246,6 +248,14 @@ export function generateWorkerWrapperCode(
         redirect: "manual",
       });
     }`;
+	}
+
+	// Ploy Email: the emulator captures every email into the local inbox.
+	if (config.email?.binding && mockServiceUrl) {
+		imports.push('import { initializeEmail } from "__ploy_email_runtime__";');
+		bindings.push(
+			`  ${config.email.binding}: initializeEmail({ fetch: (url, init) => fetch(url, init) }, ${JSON.stringify(`${mockServiceUrl}/email/`)}),`,
+		);
 	}
 
 	// Build workflow retries lookup map

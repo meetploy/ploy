@@ -93,15 +93,29 @@ export function createSesProvider(): EmailProvider {
 			const result = await client.send(
 				new SendEmailCommand({
 					FromEmailAddress: email.from,
-					Destination: { ToAddresses: [email.to] },
+					Destination: {
+						ToAddresses: email.to,
+						CcAddresses: email.cc.length > 0 ? email.cc : undefined,
+						BccAddresses: email.bcc.length > 0 ? email.bcc : undefined,
+					},
 					ReplyToAddresses: email.replyTo ? [email.replyTo] : undefined,
 					Content: {
 						Simple: {
 							Subject: { Data: email.subject, Charset: "UTF-8" },
 							Body: {
-								Html: { Data: email.html, Charset: "UTF-8" },
-								Text: { Data: email.text, Charset: "UTF-8" },
+								...(email.html
+									? { Html: { Data: email.html, Charset: "UTF-8" } }
+									: {}),
+								...(email.text
+									? { Text: { Data: email.text, Charset: "UTF-8" } }
+									: {}),
 							},
+							Headers: email.headers
+								? Object.entries(email.headers).map(([Name, Value]) => ({
+										Name,
+										Value,
+									}))
+								: undefined,
 						},
 					},
 					ConfigurationSetName: configurationSetName(email.purpose),

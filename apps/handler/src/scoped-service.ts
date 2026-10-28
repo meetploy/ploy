@@ -44,6 +44,7 @@ export interface RuntimeScopeConfig {
 		name: string;
 	}[];
 	hasAuthBinding: boolean;
+	hasEmailBinding: boolean;
 	hasAssetsBinding: boolean;
 }
 
@@ -74,6 +75,13 @@ export function authRuntimePath(
 	return `/runtime/${encode(projectId)}/${encode(deploymentId)}/auth/`;
 }
 
+export function emailRuntimePath(
+	projectId: string,
+	deploymentId: string,
+): string {
+	return `/runtime/${encode(projectId)}/${encode(deploymentId)}/email/`;
+}
+
 export function runtimeServiceScopes(
 	config: RuntimeScopeConfig,
 ): Partial<Record<ScopedServiceName, ScopedServiceProps>> {
@@ -101,11 +109,16 @@ export function runtimeServiceScopes(
 			),
 		};
 	}
-	if (config.hasAuthBinding) {
-		scopes.internal = {
-			service: "internal",
-			prefixes: [authRuntimePath(config.projectId, config.deploymentId)],
-		};
+	const internalPrefixes = [
+		...(config.hasAuthBinding
+			? [authRuntimePath(config.projectId, config.deploymentId)]
+			: []),
+		...(config.hasEmailBinding
+			? [emailRuntimePath(config.projectId, config.deploymentId)]
+			: []),
+	];
+	if (internalPrefixes.length > 0) {
+		scopes.internal = { service: "internal", prefixes: internalPrefixes };
 	}
 	if (config.hasAssetsBinding) {
 		scopes.primary = {
