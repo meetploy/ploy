@@ -16,11 +16,12 @@ import {
 	OrganizationStatus,
 	tables,
 	DnsSyncStatus,
+	type DnsProvider,
 } from "@meetploy/db";
 import {
 	getDnsProvider,
-	queueDomainSync,
 	syncDomainToProvider,
+	verifyDelegation,
 } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 import { canManageOrganization, isPaidPlan } from "@meetploy/shared";
@@ -31,13 +32,16 @@ export const organizationDomains = new OpenAPIHono<ServerTypes>();
 organizationDomains.use("/:orgId/*", requireOrgRoleForMutations());
 
 // Provision the authoritative zone for a Ploy-managed domain and store the
-// provider handle plus the nameservers the registrar must delegate to.
+// provider handle plus the nameservers the registrar must delegate to. New
+// zones use the platform default; existing domains pass their own provider so
+// a domain already delegated somewhere is never moved.
 async function provisionDnsZone(
 	orgId: string,
 	domainId: string,
 	domain: string,
+	providerId?: DnsProvider,
 ): Promise<string[]> {
-	const provider = getDnsProvider();
+	const provider = getDnsProvider(providerId);
 	const zone = await provider.provisionZone({
 		domain,
 		organizationId: orgId,
@@ -79,23 +83,32 @@ async function domainNameservers(
 		domain.organizationId,
 		domain.id,
 		domain.domain,
+		domain.dnsProvider,
 	);
 }
 
-// Tear down the authoritative zone. A provider failure must not block the
-// domain change that triggered it, so it is logged and swallowed.
+// Tear down the authoritative zone before the domain row stops pointing at
+// it. A failure aborts the change: once the row is gone nothing would retry,
+// and the orphaned zone would keep answering for the domain.
 async function deleteDnsZone(domain: OrganizationDomainRow): Promise<void> {
 	if (!domain.dnsZoneRef) {
 		return;
 	}
 
 	try {
-		await getDnsProvider(domain.dnsProvider).deleteZone(domain.dnsZoneRef);
+		await getDnsProvider(domain.dnsProvider).deleteZone(
+			domain.dnsZoneRef,
+			domain.domain,
+		);
 	} catch (error) {
 		logger.error("Could not delete the DNS zone", {
 			domainId: domain.id,
 			domain: domain.domain,
 			error: String(error),
+		});
+
+		throw new HTTPException(502, {
+			message: "Could not remove DNS for this domain. Please try again.",
 		});
 	}
 }
@@ -478,6 +491,7 @@ organizationDomains.openapi(updateOrganizationDomainRoute, async (c) => {
 
 	const updateData: Partial<typeof tables.organizationDomain.$inferInsert> = {};
 	let provisionZone = false;
+	let zoneProvider: DnsProvider | undefined;
 
 	if (dnsManagementMode !== undefined) {
 		updateData.dnsManagementMode =
@@ -493,6 +507,7 @@ organizationDomains.openapi(updateOrganizationDomainRoute, async (c) => {
 
 		if (updateData.dnsManagementMode === DnsManagementMode.PLOY_MANAGED) {
 			provisionZone = !wasPloyManaged || !existingDomain.dnsZoneRef;
+			zoneProvider = wasPloyManaged ? existingDomain.dnsProvider : undefined;
 		} else if (wasPloyManaged) {
 			// Handing authority back to the customer's own DNS: the zone goes away.
 			await deleteDnsZone(existingDomain);
@@ -526,7 +541,7 @@ organizationDomains.openapi(updateOrganizationDomainRoute, async (c) => {
 	let updatedDomain = updated;
 
 	if (provisionZone) {
-		await provisionDnsZone(orgId, domainId, updated.domain);
+		await provisionDnsZone(orgId, domainId, updated.domain, zoneProvider);
 
 		const provisioned = await db.query.organizationDomain.findFirst({
 			where: { id: { eq: domainId } },
@@ -747,71 +762,29 @@ organizationDomains.openapi(verifyNsRoute, async (c) => {
 		});
 	}
 
-	// Get expected NS from the domain's provider zone
-	const expectedNs = (await domainNameservers(domain)).map((ns) =>
-		ns.toLowerCase(),
-	);
+	const expectedNs = await domainNameservers(domain);
+	const check = await verifyDelegation(domain, expectedNs);
 
-	// Perform DNS NS lookup
-	const dns = await import("dns/promises");
-
-	try {
-		const nsRecords = await dns.resolveNs(domain.domain);
-		const normalizedNsRecords = nsRecords.map((ns) => ns.toLowerCase());
-
-		// Check if ALL expected NS are present (order doesn't matter)
-		const hasAllNs = expectedNs.every((expected) =>
-			normalizedNsRecords.includes(expected),
-		);
-
-		if (hasAllNs) {
-			// Also update domain verification status to verified since NS is verified
-			const [updatedDomain] = await db
-				.update(tables.organizationDomain)
-				.set({
-					nsVerified: true,
-					nsVerifiedAt: new Date(),
-					verificationStatus: DomainVerificationStatus.VERIFIED,
-					verifiedAt: new Date(),
-				})
-				.where(eq(tables.organizationDomain.id, domainId))
-				.returning();
-
-			// Delegation has landed, so populate the zone with the records that
-			// were configured while it was still pointing elsewhere.
-			queueDomainSync(domainId);
-
-			logger.info("NS verification successful", {
-				orgId,
-				domainId,
-				domain: domain.domain,
-				nsRecords: normalizedNsRecords,
-				expectedNs,
-			});
-
-			return c.json({
-				verified: true,
-				message:
-					"NS records verified successfully. Ploy DNS is now active for this domain.",
-				domain: updatedDomain,
-			});
-		}
-
+	if (check.status === "verified") {
 		return c.json({
-			verified: false,
-			message: `NS records do not point to your assigned Ploy nameservers. Current NS: ${normalizedNsRecords.join(", ")}. Expected: ${expectedNs.join(", ")}`,
-		});
-	} catch (error) {
-		logger.debug("DNS NS lookup failed", {
-			domain: domain.domain,
-			error,
-		});
-
-		return c.json({
-			verified: false,
-			message: `Could not resolve NS records for ${domain.domain}. Please update your domain registrar's nameservers to: ${expectedNs.join(", ")}`,
+			verified: true,
+			message:
+				"NS records verified successfully. Ploy DNS is now active for this domain.",
+			domain: check.domain,
 		});
 	}
+
+	if (check.status === "mismatch") {
+		return c.json({
+			verified: false,
+			message: `NS records do not point to your assigned Ploy nameservers. Current NS: ${check.nameservers.join(", ")}. Expected: ${expectedNs.join(", ")}`,
+		});
+	}
+
+	return c.json({
+		verified: false,
+		message: `Could not resolve NS records for ${domain.domain}. Please update your domain registrar's nameservers to: ${expectedNs.join(", ")}`,
+	});
 });
 
 // Get nameservers info

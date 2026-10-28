@@ -85,6 +85,13 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "dns-delegation",
+		label: "DNS delegation check",
+		description:
+			"Verifies managed-zone domains once their nameservers point at Ploy.",
+		kind: "job",
+	},
+	{
 		id: "live-log-queue",
 		label: "Live log queue",
 		description:
