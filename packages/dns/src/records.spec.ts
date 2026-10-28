@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DnsRecordType } from "@meetploy/db";
 
-import { diffRrsets, toRrsets } from "./records.js";
+import { resolveFlattened } from "./flatten.js";
+import {
+	chunkChange,
+	diffRrsets,
+	rrdata,
+	splitTxt,
+	toRrsets,
+} from "./records.js";
 
 import type { resolveFlattened as ResolveFlattened } from "./flatten.js";
 import type { DesiredRecord, Rrset } from "./types.js";
@@ -79,7 +86,7 @@ describe("toRrsets", () => {
 			record({
 				name: "_sip._tcp",
 				type: DnsRecordType.SRV,
-				content: "10 5 5060 sip.example.com.",
+				content: "10 5 5060 sip.example.com",
 			}),
 			record({
 				name: "@",
@@ -93,8 +100,83 @@ describe("toRrsets", () => {
 			TXT: ['"a \\"b\\" c"'],
 			MX: ["20 mail.example.com."],
 			SRV: ["10 5 5060 sip.example.com."],
-			CAA: ["0 issue letsencrypt.org"],
+			CAA: ['0 issue "letsencrypt.org"'],
 		});
+	});
+
+	it("splits TXT values into 255-byte strings", async () => {
+		const dkim = `v=DKIM1; k=rsa; p=${"A".repeat(400)}`;
+		const [rrset] = await toRrsets("example.com", [
+			record({ name: "s1._domainkey", type: DnsRecordType.TXT, content: dkim }),
+		]);
+
+		const strings = [...rrset.rrdatas[0].matchAll(/"([^"]*)"/g)].map(
+			(match) => match[1],
+		);
+		expect(strings.map((s) => s.length)).toEqual([255, dkim.length - 255]);
+		expect(strings.join("")).toBe(dkim);
+	});
+
+	it("never splits a multi-byte character across TXT strings", () => {
+		const chunks = splitTxt(`${"a".repeat(254)}é`);
+
+		expect(chunks).toEqual(["a".repeat(254), "é"]);
+	});
+
+	it("keeps an already quoted CAA value and leaves a bare SRV target absolute", () => {
+		expect(
+			rrdata(
+				record({
+					type: DnsRecordType.CAA,
+					content: '0 iodef "mailto:security@example.com"',
+				}),
+			),
+		).toBe('0 iodef "mailto:security@example.com"');
+		expect(
+			rrdata(record({ type: DnsRecordType.SRV, content: "0 0 0 ." })),
+		).toBe("0 0 0 .");
+	});
+
+	it("drops CNAME sets a managed zone would reject", async () => {
+		const rrsets = await toRrsets("example.com", [
+			record({
+				name: "@",
+				type: DnsRecordType.CNAME,
+				content: "a.example.net",
+			}),
+			record({
+				name: "mail",
+				type: DnsRecordType.CNAME,
+				content: "b.example.net",
+			}),
+			record({ name: "mail", type: DnsRecordType.TXT, content: "v=spf1 -all" }),
+			record({
+				name: "www",
+				type: DnsRecordType.CNAME,
+				content: "c.example.net",
+			}),
+		]);
+
+		expect(rrsets.map((r) => `${r.name} ${r.type}`)).toEqual([
+			"mail.example.com. TXT",
+			"www.example.com. CNAME",
+		]);
+	});
+
+	it("fails instead of dropping apex addresses when flattening fails", async () => {
+		vi.mocked(resolveFlattened).mockRejectedValueOnce(
+			new Error("queryA ESERVFAIL handler.ploy.io"),
+		);
+
+		await expect(
+			toRrsets("example.com", [
+				record({
+					type: DnsRecordType.CNAME,
+					content: "handler.ploy.io",
+					flattenCname: true,
+				}),
+			]),
+		).rejects.toThrow("ESERVFAIL");
 	});
 
 	it("skips apex NS and SOA, which the provider owns", async () => {
@@ -153,27 +235,32 @@ describe("diffRrsets", () => {
 	};
 
 	it("adds a missing set", () => {
-		expect(diffRrsets([], [a])).toEqual({ additions: [a], deletions: [] });
+		expect(diffRrsets([], [a], "example.com")).toEqual({
+			additions: [a],
+			deletions: [],
+		});
 	});
 
 	it("deletes a set that is no longer desired", () => {
-		expect(diffRrsets([a], [])).toEqual({ additions: [], deletions: [a] });
+		expect(diffRrsets([a], [], "example.com")).toEqual({
+			additions: [],
+			deletions: [a],
+		});
 	});
 
 	it("replaces a changed set in both directions", () => {
 		const changed = { ...a, rrdatas: ["203.0.113.2"] };
 
-		expect(diffRrsets([a], [changed])).toEqual({
+		expect(diffRrsets([a], [changed], "example.com")).toEqual({
 			additions: [changed],
 			deletions: [a],
 		});
 	});
 
 	it("emits nothing when state already matches", () => {
-		expect(diffRrsets([a], [{ ...a, rrdatas: [...a.rrdatas] }])).toEqual({
-			additions: [],
-			deletions: [],
-		});
+		expect(
+			diffRrsets([a], [{ ...a, rrdatas: [...a.rrdatas] }], "example.com"),
+		).toEqual({ additions: [], deletions: [] });
 	});
 
 	it("never deletes provider-owned apex sets", () => {
@@ -183,7 +270,79 @@ describe("diffRrsets", () => {
 			ttl: 86400,
 			rrdatas: ["ns-cloud-a1.example.net."],
 		};
+		const soa: Rrset = {
+			name: "example.com.",
+			type: "SOA",
+			ttl: 21600,
+			rrdatas: ["ns-cloud-a1.example.net. admin. 1 21600 3600 259200 300"],
+		};
 
-		expect(diffRrsets([ns], [])).toEqual({ additions: [], deletions: [] });
+		expect(diffRrsets([ns, soa], [], "example.com")).toEqual({
+			additions: [],
+			deletions: [],
+		});
+	});
+
+	it("treats a delegated subdomain NS set as ours", async () => {
+		const desired = await toRrsets("example.com", [
+			record({
+				name: "sub",
+				type: DnsRecordType.NS,
+				content: "ns1.other.net",
+			}),
+		]);
+
+		expect(diffRrsets(desired, desired, "example.com")).toEqual({
+			additions: [],
+			deletions: [],
+		});
+		expect(diffRrsets(desired, [], "example.com").deletions).toEqual(desired);
+	});
+});
+
+describe("chunkChange", () => {
+	const rrset = (name: string, value = "203.0.113.1"): Rrset => ({
+		name: `${name}.example.com.`,
+		type: "A",
+		ttl: 300,
+		rrdatas: [value],
+	});
+
+	it("leaves a change within the limits whole", () => {
+		const change = { additions: [rrset("a")], deletions: [rrset("b")] };
+
+		expect(chunkChange(change)).toEqual([change]);
+	});
+
+	it("splits large changes and keeps each replacement together", () => {
+		const replaced = rrset("swap", "203.0.113.9");
+		const change = {
+			additions: [
+				...Array.from({ length: 4 }, (_, i) => rrset(`new${i}`)),
+				replaced,
+			],
+			deletions: [
+				...Array.from({ length: 3 }, (_, i) => rrset(`old${i}`)),
+				rrset("swap"),
+			],
+		};
+
+		const chunks = chunkChange(change, 2, 2);
+
+		for (const chunk of chunks) {
+			expect(chunk.additions.length).toBeLessThanOrEqual(2);
+			expect(chunk.deletions.length).toBeLessThanOrEqual(2);
+		}
+		const swapChunk = chunks.find((chunk) =>
+			chunk.additions.includes(replaced),
+		);
+		expect(swapChunk?.deletions).toContainEqual(rrset("swap"));
+		expect(chunks.flatMap((chunk) => chunk.additions)).toHaveLength(5);
+		expect(chunks.flatMap((chunk) => chunk.deletions)).toHaveLength(4);
+		expect(chunks[0].additions).toEqual([]);
+	});
+
+	it("emits nothing for an empty change", () => {
+		expect(chunkChange({ additions: [], deletions: [] })).toEqual([]);
 	});
 });

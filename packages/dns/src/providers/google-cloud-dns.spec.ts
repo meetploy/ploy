@@ -4,15 +4,42 @@ import { DnsRecordType } from "@meetploy/db";
 
 import { googleCloudDnsProvider } from "./google-cloud-dns.js";
 
-import type { DesiredRecord } from "@/types.js";
+import type { DesiredRecord, Rrset } from "@/types.js";
+
+let authClients = 0;
 
 vi.mock("google-auth-library", () => ({
 	GoogleAuth: class {
+		public constructor() {
+			authClients++;
+		}
+
 		public getAccessToken() {
 			return Promise.resolve("test-token");
 		}
 	},
 }));
+
+const apexNs: Rrset = {
+	name: "example.com.",
+	type: "NS",
+	ttl: 21600,
+	rrdatas: ["ns-a.example.net."],
+};
+
+const apexSoa: Rrset = {
+	name: "example.com.",
+	type: "SOA",
+	ttl: 21600,
+	rrdatas: ["ns-a.example.net. admin. 1 21600 3600 259200 300"],
+};
+
+const subNs: Rrset = {
+	name: "sub.example.com.",
+	type: "NS",
+	ttl: 3600,
+	rrdatas: ["ns1.other.net."],
+};
 
 interface Call {
 	url: string;
@@ -208,7 +235,148 @@ describe("googleCloudDnsProvider", () => {
 		mockFetch(() => respond(404, { error: { message: "notFound" } }));
 
 		await expect(
-			googleCloudDnsProvider.deleteZone("ploy-dom1"),
+			googleCloudDnsProvider.deleteZone("ploy-dom1", "example.com"),
 		).resolves.toBeUndefined();
+	});
+
+	it("leaves an existing subdomain delegation alone on sync", async () => {
+		mockFetch((call) =>
+			call.url.endsWith("/rrsets")
+				? respond(200, { rrsets: [apexNs, subNs] })
+				: respond(409, { error: { message: "alreadyExists" } }),
+		);
+
+		await googleCloudDnsProvider.syncRecords({
+			zoneRef: "ploy-dom1",
+			domain: "example.com",
+			records: [
+				{
+					name: "sub",
+					type: DnsRecordType.NS,
+					content: "ns1.other.net",
+					ttl: 3600,
+					priority: null,
+					flattenCname: false,
+				},
+			],
+		});
+
+		expect(calls.some((call) => call.url.endsWith("/changes"))).toBe(false);
+	});
+
+	it("empties a zone down to its apex NS and SOA before deleting it", async () => {
+		mockFetch((call) =>
+			call.url.endsWith("/rrsets")
+				? respond(200, { rrsets: [apexNs, apexSoa, subNs] })
+				: respond(200, {}),
+		);
+
+		await googleCloudDnsProvider.deleteZone("ploy-dom1", "example.com");
+
+		const change = calls.find((call) => call.url.endsWith("/changes"));
+		expect(change?.body).toEqual({ additions: [], deletions: [subNs] });
+		expect(calls.at(-1)?.method).toBe("DELETE");
+	});
+
+	it("splits changes over the per-change limit", async () => {
+		mockFetch((call) =>
+			call.url.endsWith("/rrsets")
+				? respond(200, { rrsets: [] })
+				: respond(200, {}),
+		);
+
+		await googleCloudDnsProvider.syncRecords({
+			zoneRef: "ploy-dom1",
+			domain: "example.com",
+			records: Array.from({ length: 250 }, (_, i) => ({
+				name: `host${String(i)}`,
+				type: DnsRecordType.A,
+				content: "203.0.113.1",
+				ttl: 300,
+				priority: null,
+				flattenCname: false,
+			})),
+		});
+
+		const changes = calls.filter((call) => call.url.endsWith("/changes"));
+		expect(
+			changes.map(
+				(call) => (call.body as { additions: unknown[] }).additions.length,
+			),
+		).toEqual([100, 100, 50]);
+	});
+
+	it("re-reads the zone and retries once when it changed underneath", async () => {
+		let changeAttempts = 0;
+		mockFetch((call) => {
+			if (call.url.endsWith("/rrsets")) {
+				return respond(200, { rrsets: [] });
+			}
+			changeAttempts++;
+			return changeAttempts === 1
+				? respond(412, { error: { message: "conditionNotMet" } })
+				: respond(200, {});
+		});
+
+		await googleCloudDnsProvider.syncRecords({
+			zoneRef: "ploy-dom1",
+			domain: "example.com",
+			records: [
+				{
+					name: "www",
+					type: DnsRecordType.A,
+					content: "203.0.113.1",
+					ttl: 300,
+					priority: null,
+					flattenCname: false,
+				},
+			],
+		});
+
+		expect(changeAttempts).toBe(2);
+		expect(calls.filter((call) => call.url.endsWith("/rrsets"))).toHaveLength(
+			2,
+		);
+	});
+
+	it("reports failures without the API path or provider details", async () => {
+		mockFetch((call) =>
+			call.url.endsWith("/rrsets")
+				? respond(200, { rrsets: [] })
+				: respond(400, { error: { message: "Invalid value for rrdata" } }),
+		);
+
+		const sync = googleCloudDnsProvider.syncRecords({
+			zoneRef: "ploy-dom1",
+			domain: "example.com",
+			records: [
+				{
+					name: "www",
+					type: DnsRecordType.A,
+					content: "203.0.113.1",
+					ttl: 300,
+					priority: null,
+					flattenCname: false,
+				},
+			],
+		});
+
+		await expect(sync).rejects.toThrow(
+			"The DNS service rejected the record update (400)",
+		);
+		await expect(sync).rejects.not.toThrow(/projects|managedZones/);
+	});
+
+	it("bounds every request with a timeout and reuses one auth client", async () => {
+		const fetchMock = mockFetch(() =>
+			respond(200, { name: "ploy-dom1", nameServers: [] }),
+		);
+
+		await googleCloudDnsProvider.nameservers("ploy-dom1");
+		await googleCloudDnsProvider.nameservers("ploy-dom1");
+
+		const init = fetchMock.mock.calls[0][1] as RequestInit;
+		expect(init.signal).toBeInstanceOf(AbortSignal);
+		expect(authClients).toBe(1);
 	});
 });

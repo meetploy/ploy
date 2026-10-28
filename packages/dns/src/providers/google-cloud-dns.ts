@@ -1,11 +1,12 @@
 import { GoogleAuth } from "google-auth-library";
 
-import { diffRrsets, toRrsets } from "@/records.js";
+import { chunkChange, diffRrsets, toRrsets } from "@/records.js";
 import { DnsProviderError } from "@/types.js";
 
 import { DnsProvider as DnsProviderKind } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
+import type { RrsetChange } from "@/records.js";
 import type {
 	DnsProvider,
 	ProvisionZoneInput,
@@ -16,6 +17,10 @@ import type {
 
 const API_BASE = "https://dns.googleapis.com/dns/v1";
 const SCOPE = "https://www.googleapis.com/auth/ndev.clouddns.readwrite";
+const REQUEST_TIMEOUT_MS = 15_000;
+
+/** Statuses meaning the zone changed under us: re-read it and try again. */
+const STALE_STATE_STATUSES = new Set([409, 412]);
 
 interface ManagedZone {
 	name: string;
@@ -27,6 +32,11 @@ interface RrsetsResponse {
 	nextPageToken?: string;
 }
 
+interface RequestInit {
+	method?: string;
+	body?: unknown;
+}
+
 /**
  * Project that holds customer zones. A dedicated project keeps customer zones
  * apart from the platform's own; it falls back to the platform project.
@@ -35,7 +45,7 @@ function projectId(): string {
 	const project =
 		process.env.GOOGLE_CLOUD_DNS_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
 	if (!project) {
-		throw new DnsProviderError(
+		throw new Error(
 			"GOOGLE_CLOUD_DNS_PROJECT or GOOGLE_CLOUD_PROJECT must be configured",
 		);
 	}
@@ -43,73 +53,116 @@ function projectId(): string {
 	return project;
 }
 
-/**
- * Service account credentials, base64-encoded JSON. Read per call so a
- * rotated secret is picked up without a restart.
- */
-function credentials(): Record<string, unknown> | undefined {
-	const raw = process.env.GOOGLE_CLOUD_DNS_CREDENTIALS;
-	if (!raw) {
-		return undefined;
-	}
-
+/** Service account credentials, base64-encoded JSON. */
+function parseCredentials(raw: string): Record<string, unknown> {
 	try {
 		return JSON.parse(Buffer.from(raw, "base64").toString("utf8")) as Record<
 			string,
 			unknown
 		>;
 	} catch {
-		throw new DnsProviderError(
+		throw new Error(
 			"GOOGLE_CLOUD_DNS_CREDENTIALS is not valid base64-encoded JSON",
 		);
 	}
 }
 
-async function accessToken(): Promise<string> {
-	const auth = new GoogleAuth({
-		scopes: [SCOPE],
-		credentials: credentials(),
-	});
+let cachedAuth: { raw: string | undefined; auth: GoogleAuth } | null = null;
 
-	const token = await auth.getAccessToken();
+/**
+ * One auth client per credential value, so tokens are cached between calls
+ * while a rotated secret still takes effect without a restart.
+ */
+function authClient(): GoogleAuth {
+	const raw = process.env.GOOGLE_CLOUD_DNS_CREDENTIALS || undefined;
+	if (!cachedAuth || cachedAuth.raw !== raw) {
+		cachedAuth = {
+			raw,
+			auth: new GoogleAuth({
+				scopes: [SCOPE],
+				credentials: raw ? parseCredentials(raw) : undefined,
+			}),
+		};
+	}
+
+	return cachedAuth.auth;
+}
+
+async function accessToken(): Promise<string> {
+	const token = await authClient().getAccessToken();
 	if (!token) {
-		throw new DnsProviderError("Could not obtain a DNS API access token");
+		throw new DnsProviderError("Could not authenticate with the DNS service");
 	}
 
 	return token;
 }
 
-async function request<T>(
-	path: string,
-	init: { method?: string; body?: unknown } = {},
-): Promise<{ status: number; body: T | null }> {
-	const token = await accessToken();
-	const response = await fetch(`${API_BASE}${path}`, {
-		method: init.method ?? "GET",
-		headers: {
-			authorization: `Bearer ${token}`,
-			...(init.body ? { "content-type": "application/json" } : {}),
-		},
-		body: init.body ? JSON.stringify(init.body) : undefined,
-	});
+/** A failure message that is safe to show the domain's owner. */
+function failureMessage(status: number): string {
+	if (status === 401 || status === 403) {
+		return "Could not authenticate with the DNS service";
+	}
+	if (status === 404) {
+		return "The DNS zone was not found";
+	}
+	if (status === 429 || status >= 500) {
+		return "The DNS service is temporarily unavailable";
+	}
 
-	const text = await response.text();
-	const body = text ? (JSON.parse(text) as T) : null;
-
-	return { status: response.status, body };
+	return `The DNS service rejected the record update (${String(status)})`;
 }
 
-async function requestOk<T>(
+async function request<T>(
 	path: string,
-	init: { method?: string; body?: unknown } = {},
-): Promise<T> {
+	init: RequestInit = {},
+): Promise<{ status: number; body: T | null }> {
+	const token = await accessToken();
+	const method = init.method ?? "GET";
+
+	let response: Response;
+	try {
+		response = await fetch(`${API_BASE}${path}`, {
+			method,
+			headers: {
+				authorization: `Bearer ${token}`,
+				...(init.body ? { "content-type": "application/json" } : {}),
+			},
+			body: init.body ? JSON.stringify(init.body) : undefined,
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+		});
+	} catch (error) {
+		logger.warn("DNS API request failed", {
+			method,
+			path,
+			error: String(error),
+		});
+		throw new DnsProviderError("Could not reach the DNS service");
+	}
+
+	const text = await response.text();
+
+	if (!response.ok) {
+		logger.warn("DNS API request was rejected", {
+			method,
+			path,
+			status: response.status,
+			body: text.slice(0, 2000),
+		});
+
+		return { status: response.status, body: null };
+	}
+
+	return {
+		status: response.status,
+		body: text ? (JSON.parse(text) as T) : null,
+	};
+}
+
+async function requestOk<T>(path: string, init: RequestInit = {}): Promise<T> {
 	const { status, body } = await request<T>(path, init);
 
 	if (status < 200 || status >= 300) {
-		throw new DnsProviderError(
-			`DNS API ${init.method ?? "GET"} ${path} failed with ${String(status)}`,
-			status,
-		);
+		throw new DnsProviderError(failureMessage(status), status);
 	}
 
 	return body as T;
@@ -128,7 +181,9 @@ async function listRrsets(zoneRef: string): Promise<Rrset[]> {
 	let pageToken: string | undefined;
 
 	do {
-		const query = pageToken ? `?pageToken=${pageToken}` : "";
+		const query = pageToken
+			? `?pageToken=${encodeURIComponent(pageToken)}`
+			: "";
 		const page = await requestOk<RrsetsResponse>(
 			`${zonePath(zoneRef)}/rrsets${query}`,
 		);
@@ -141,17 +196,34 @@ async function listRrsets(zoneRef: string): Promise<Rrset[]> {
 
 async function submitChange(
 	zoneRef: string,
-	additions: Rrset[],
-	deletions: Rrset[],
+	change: RrsetChange,
 ): Promise<void> {
-	if (additions.length === 0 && deletions.length === 0) {
-		return;
+	for (const { additions, deletions } of chunkChange(change)) {
+		await requestOk(`${zonePath(zoneRef)}/changes`, {
+			method: "POST",
+			body: { additions, deletions },
+		});
 	}
+}
 
-	await requestOk(`${zonePath(zoneRef)}/changes`, {
-		method: "POST",
-		body: { additions, deletions },
-	});
+async function reconcile(
+	zoneRef: string,
+	domain: string,
+	desired: Rrset[],
+): Promise<RrsetChange> {
+	const current = await listRrsets(zoneRef);
+	const change = diffRrsets(current, desired, domain);
+	await submitChange(zoneRef, change);
+
+	return change;
+}
+
+function isStaleState(error: unknown): boolean {
+	return (
+		error instanceof DnsProviderError &&
+		error.status !== undefined &&
+		STALE_STATE_STATUSES.has(error.status)
+	);
 }
 
 /**
@@ -187,16 +259,13 @@ export const googleCloudDnsProvider: DnsProvider = {
 		}
 
 		if (status < 200 || status >= 300 || !body) {
-			throw new DnsProviderError(
-				`Could not create the DNS zone for ${domain} (${String(status)})`,
-				status,
-			);
+			throw new DnsProviderError(failureMessage(status), status);
 		}
 
 		return { zoneRef: body.name, nameservers: body.nameServers ?? [] };
 	},
 
-	async deleteZone(zoneRef: string): Promise<void> {
+	async deleteZone(zoneRef: string, domain: string): Promise<void> {
 		const current = await listRrsets(zoneRef).catch((error: unknown) => {
 			if (error instanceof DnsProviderError && error.status === 404) {
 				return null;
@@ -208,15 +277,11 @@ export const googleCloudDnsProvider: DnsProvider = {
 			return;
 		}
 
-		const { deletions } = diffRrsets(current, []);
-		await submitChange(zoneRef, [], deletions);
+		await submitChange(zoneRef, diffRrsets(current, [], domain));
 
 		const { status } = await request(zonePath(zoneRef), { method: "DELETE" });
 		if (status !== 404 && (status < 200 || status >= 300)) {
-			throw new DnsProviderError(
-				`Could not delete the DNS zone ${zoneRef} (${String(status)})`,
-				status,
-			);
+			throw new DnsProviderError(failureMessage(status), status);
 		}
 	},
 
@@ -232,16 +297,24 @@ export const googleCloudDnsProvider: DnsProvider = {
 		records,
 	}: SyncRecordsInput): Promise<void> {
 		const desired = await toRrsets(domain, records);
-		const current = await listRrsets(zoneRef);
-		const { additions, deletions } = diffRrsets(current, desired);
 
-		await submitChange(zoneRef, additions, deletions);
+		let change: RrsetChange;
+		try {
+			change = await reconcile(zoneRef, domain, desired);
+		} catch (error) {
+			if (!isStaleState(error)) {
+				throw error;
+			}
+
+			logger.info("DNS zone changed during sync, retrying", { domain });
+			change = await reconcile(zoneRef, domain, desired);
+		}
 
 		logger.debug("Synced DNS zone", {
 			domain,
 			zoneRef,
-			additions: additions.length,
-			deletions: deletions.length,
+			additions: change.additions.length,
+			deletions: change.deletions.length,
 		});
 	},
 };

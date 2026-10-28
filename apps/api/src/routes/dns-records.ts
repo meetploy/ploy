@@ -12,10 +12,18 @@ import {
 	getFlattenCnameError,
 	insertDnsRecords,
 	lookupExternalNameservers,
+	requiresExclusiveCname,
 } from "@/lib/dns-records.js";
 import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
 
-import { db, DnsManagementMode, DnsRecordType, eq, tables } from "@meetploy/db";
+import {
+	db,
+	DnsManagementMode,
+	DnsRecordType,
+	eq,
+	tables,
+	type DnsProvider,
+} from "@meetploy/db";
 import { queueDomainSync } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 import {
@@ -129,6 +137,29 @@ async function verifyDomainAccess(
 	return domain;
 }
 
+// Reject a record that would break the CNAME rules at its name
+async function assertNoRecordConflict(
+	domain: { id: string; dnsProvider: DnsProvider },
+	record: { name: string; type: string; flattenCname: boolean },
+	ignoreRecordId?: string,
+) {
+	const existingAtName = await db.query.dnsRecord.findMany({
+		where: {
+			organizationDomainId: { eq: domain.id },
+			name: { eq: record.name.toLowerCase() },
+			...(ignoreRecordId ? { id: { ne: ignoreRecordId } } : {}),
+		},
+	});
+	const conflict = getDnsRecordConflict(
+		record,
+		existingAtName,
+		requiresExclusiveCname(domain),
+	);
+	if (conflict) {
+		throw new HTTPException(409, { message: conflict });
+	}
+}
+
 // List DNS records for a domain
 const listDnsRecordsRoute = createRoute({
 	method: "get",
@@ -212,23 +243,12 @@ dnsRecords.openapi(createDnsRecordRoute, async (c) => {
 	await verifyOrgAccess(user.id, orgId);
 	const domain = await verifyDomainAccess(orgId, domainId);
 
-	if (type === "cname" || type === "a" || type === "aaaa") {
-		const existingAtName = await db.query.dnsRecord.findMany({
-			where: {
-				organizationDomainId: { eq: domainId },
-				name: { eq: name.toLowerCase() },
-			},
-		});
-		const conflict = getDnsRecordConflict(type, existingAtName);
-		if (conflict) {
-			throw new HTTPException(409, { message: conflict });
-		}
-	}
-
 	const flattenError = getFlattenCnameError({ name, type, flattenCname });
 	if (flattenError) {
 		throw new HTTPException(400, { message: flattenError });
 	}
+
+	await assertNoRecordConflict(domain, { name, type, flattenCname });
 
 	const [newRecord] = await insertDnsRecords(domain, [
 		{ name, type, content, ttl, priority, flattenCname, proxied },
@@ -278,7 +298,7 @@ dnsRecords.openapi(updateDnsRecordRoute, async (c) => {
 	const updateData = c.req.valid("json");
 
 	await verifyOrgAccess(user.id, orgId);
-	await verifyDomainAccess(orgId, domainId);
+	const domain = await verifyDomainAccess(orgId, domainId);
 
 	const existingRecord = await db.query.dnsRecord.findFirst({
 		where: {
@@ -299,6 +319,18 @@ dnsRecords.openapi(updateDnsRecordRoute, async (c) => {
 		throw new HTTPException(400, {
 			message: "CNAME flattening is only available for apex CNAME records",
 		});
+	}
+
+	if (updateData.flattenCname !== undefined) {
+		await assertNoRecordConflict(
+			domain,
+			{
+				name: existingRecord.name,
+				type: existingRecord.type,
+				flattenCname: updateData.flattenCname,
+			},
+			existingRecord.id,
+		);
 	}
 
 	const [updatedRecord] = await db
@@ -430,6 +462,12 @@ dnsRecords.openapi(createPloyRouteRoute, async (c) => {
 		throw new HTTPException(404, { message: "Project not found" });
 	}
 
+	await assertNoRecordConflict(domain, {
+		name: subdomain,
+		type: "cname",
+		flattenCname: subdomain === "@",
+	});
+
 	// Get the custom domain target (handler address)
 	const customDomainTarget = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 
@@ -553,6 +591,7 @@ dnsRecords.openapi(scanImportRoute, async (c) => {
 	const records = classifyImportCandidates(
 		await listDomainRecords(domainId),
 		scan.records,
+		requiresExclusiveCname(domain),
 	);
 
 	logger.info("DNS import scan completed", {
@@ -625,6 +664,7 @@ dnsRecords.openapi(parseZoneFileRoute, async (c) => {
 		records: classifyImportCandidates(
 			await listDomainRecords(domainId),
 			parsed.records.slice(0, MAX_ZONE_FILE_RECORDS),
+			requiresExclusiveCname(domain),
 		),
 		warnings,
 	});
@@ -679,6 +719,7 @@ dnsRecords.openapi(importRecordsRoute, async (c) => {
 	const classified = classifyImportCandidates(
 		await listDomainRecords(domainId),
 		records.map((record) => ({ ...record, priority: record.priority ?? null })),
+		requiresExclusiveCname(domain),
 	);
 	const toCreate = classified.filter((record) => record.status === "new");
 
@@ -766,6 +807,7 @@ dnsRecords.openapi(missingRecordsRoute, async (c) => {
 	const missing = classifyImportCandidates(
 		ployRecords,
 		findRecordsMissingInPloy(scan.records, ployRecords),
+		requiresExclusiveCname(domain),
 	);
 
 	return c.json({ checked: true, previousNameservers, missing });

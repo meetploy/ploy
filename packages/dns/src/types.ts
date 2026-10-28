@@ -52,7 +52,7 @@ export interface SyncRecordsInput {
 export interface DnsProvider {
 	id: DnsProviderId;
 	provisionZone: (input: ProvisionZoneInput) => Promise<ProvisionedZone>;
-	deleteZone: (zoneRef: string) => Promise<void>;
+	deleteZone: (zoneRef: string, domain: string) => Promise<void>;
 	nameservers: (zoneRef: string) => Promise<string[]>;
 	syncRecords: (input: SyncRecordsInput) => Promise<void>;
 }
