@@ -763,9 +763,6 @@ function CustomDomainCard({
 }) {
 	const api = useApi();
 	const { invalidate, update } = useInvalidateEmail(orgId);
-	const [checkedRecords, setCheckedRecords] = useState<EmailDnsRecord[] | null>(
-		null,
-	);
 	const [confirmRemove, setConfirmRemove] = useState(false);
 
 	const verifyMutation = api.useMutation(
@@ -773,7 +770,6 @@ function CustomDomainCard({
 		"/orgs/{orgId}/email/domains/{domainId}/verify",
 		{
 			onSuccess: (result) => {
-				setCheckedRecords(result.domain.records);
 				update((current) => ({
 					...current,
 					domains: current.domains.map((d) =>
@@ -803,8 +799,6 @@ function CustomDomainCard({
 			},
 		},
 	);
-
-	const records = checkedRecords ?? domain.records;
 
 	return (
 		<Card>
@@ -893,7 +887,13 @@ function CustomDomainCard({
 							if your provider appends the domain automatically, enter only the
 							part before it.
 						</p>
-						<DnsRecordsTable records={records} />
+						<DnsRecordsTable records={domain.records} />
+						{domain.recordsCheckedAt && (
+							<p className="text-xs text-muted-foreground">
+								Record status checked against public DNS{" "}
+								{formatDateTime(domain.recordsCheckedAt)}
+							</p>
+						)}
 					</>
 				)}
 			</CardContent>

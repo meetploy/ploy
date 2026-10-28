@@ -15,7 +15,6 @@ import {
 } from "@meetploy/db";
 import {
 	addCustomDomain,
-	checkEmailDnsRecords,
 	emailDomainDnsRecords,
 	EmailError,
 	findManagedDnsDomain,
@@ -24,6 +23,7 @@ import {
 	refreshEmailDomain,
 	removeEmailDomain,
 	setEmailDomainReceiving,
+	storedRecordChecks,
 } from "@meetploy/email";
 
 import type { ServerTypes } from "@/vars.js";
@@ -67,6 +67,8 @@ const emailDomainSchema = z.object({
 	managedDns: z.boolean(),
 	/** Mail to this domain is accepted and routed to workers. */
 	receivingEnabled: z.boolean(),
+	/** When the per-record DNS checks ran; null when none are stored. */
+	recordsCheckedAt: z.date().nullable(),
 	records: z.array(dnsRecordSchema),
 });
 
@@ -127,15 +129,12 @@ function requireUser(user: ServerTypes["Variables"]["user"]) {
 
 async function serializeDomain(
 	row: EmailDomainRow,
-	withChecks = false,
 ): Promise<z.infer<typeof emailDomainSchema>> {
 	const managedDns =
 		row.kind === EmailDomainKind.PLATFORM ||
 		(await findManagedDnsDomain(row.organizationId, row.domain)) !== null;
 	const records = emailDomainDnsRecords(row);
-	const checks = withChecks
-		? await checkEmailDnsRecords(row.domain, records)
-		: null;
+	const { checkedAt, checks } = storedRecordChecks(row, records);
 	return {
 		id: row.id,
 		domain: row.domain,
@@ -147,9 +146,10 @@ async function serializeDomain(
 		lastError: row.lastError,
 		managedDns,
 		receivingEnabled: isReceivingDomain(row),
+		recordsCheckedAt: checkedAt,
 		records: records.map((record, index) => ({
 			...record,
-			check: checks?.[index],
+			check: checks[index],
 		})),
 	};
 }
@@ -359,7 +359,7 @@ const verifyDomainRoute = createRoute({
 email.openapi(verifyDomainRoute, async (c) => {
 	const { orgId, domainId } = c.req.valid("param");
 	const row = await refreshEmailDomain(await findDomain(orgId, domainId));
-	return c.json({ domain: await serializeDomain(row, true) }, 200);
+	return c.json({ domain: await serializeDomain(row) }, 200);
 });
 
 const deleteDomainRoute = createRoute({

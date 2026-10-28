@@ -7,6 +7,7 @@ import {
 	createAuthRoutes,
 	createMemoryRateLimiter,
 	type AuthEmailSender,
+	type AuthEmailTemplates,
 	type AuthSettings,
 	type AuthStore,
 } from "@meetploy/tools/auth";
@@ -19,6 +20,23 @@ import type { Context } from "hono";
 export const EMULATOR_AUTH_TABLES = authTables("auth_");
 
 export const EMULATOR_AUTH_TABLE_NAMES = Object.values(EMULATOR_AUTH_TABLES);
+
+/** Email template overrides saved from the dev dashboard, if valid JSON. */
+export function parseEmulatorEmailTemplates(
+	raw: string | null | undefined,
+): AuthEmailTemplates | null {
+	if (!raw) {
+		return null;
+	}
+	try {
+		const value = JSON.parse(raw) as unknown;
+		return value && typeof value === "object" && !Array.isArray(value)
+			? (value as AuthEmailTemplates)
+			: null;
+	} catch {
+		return null;
+	}
+}
 
 const EMULATOR_AUTH_SECRET = "ploy-emulator-dev-secret";
 
@@ -171,7 +189,7 @@ export function createEmulatorAuthRoutes(
 		resolveRuntime: (c) => {
 			const settings = db
 				.prepare(
-					"SELECT session_token_expiry, allow_signups, require_name, require_email_verification FROM auth_settings WHERE id = 1",
+					"SELECT session_token_expiry, allow_signups, require_name, require_email_verification, email_templates FROM auth_settings WHERE id = 1",
 				)
 				.get() as
 				| {
@@ -179,6 +197,7 @@ export function createEmulatorAuthRoutes(
 						allow_signups: number;
 						require_name: number;
 						require_email_verification: number;
+						email_templates: string | null;
 				  }
 				| undefined;
 			const appOrigin =
@@ -196,11 +215,15 @@ export function createEmulatorAuthRoutes(
 					passwordEnabled: true,
 					passkeyEnabled: true,
 					magicLinkEnabled: true,
+					emailCodeEnabled: true,
 					allowSignups: (settings?.allow_signups ?? 1) === 1,
 					requireName: settings?.require_name === 1,
 					sessionExpiry: settings?.session_token_expiry ?? 604800,
 					requireEmailVerification: settings?.require_email_verification === 1,
 					providers,
+					emailTemplates: parseEmulatorEmailTemplates(
+						settings?.email_templates,
+					),
 				},
 				authBaseUrl: authBaseUrl(c),
 				appOrigin,

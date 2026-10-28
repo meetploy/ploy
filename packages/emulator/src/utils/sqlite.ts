@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS auth_settings (
   allow_signups INTEGER NOT NULL DEFAULT 1,
   require_email_verification INTEGER NOT NULL DEFAULT 0,
   require_name INTEGER NOT NULL DEFAULT 0,
+  email_templates TEXT,
   updated_at INTEGER DEFAULT (strftime('%s', 'now'))
 );
 
@@ -227,6 +228,7 @@ export function initializeDatabases(
 	emulatorDb.exec(EMULATOR_SCHEMA);
 	ensureStateTableCompatibility(emulatorDb);
 	ensureEmailTableCompatibility(emulatorDb);
+	ensureAuthSettingsCompatibility(emulatorDb);
 
 	function getDatabase(bindingName: string): SqliteDatabase {
 		let db = databases.get(bindingName);
@@ -380,6 +382,15 @@ function ensureEmailTableCompatibility(db: SqliteDatabase): void {
 		if (!columnNames.has(column)) {
 			db.exec(`ALTER TABLE auth_emails ADD COLUMN ${column} TEXT`);
 		}
+	}
+}
+
+function ensureAuthSettingsCompatibility(db: SqliteDatabase): void {
+	const columns = db
+		.prepare(`PRAGMA table_info("auth_settings")`)
+		.all() as Array<{ name: string }>;
+	if (!columns.some((column) => column.name === "email_templates")) {
+		db.exec(`ALTER TABLE auth_settings ADD COLUMN email_templates TEXT`);
 	}
 }
 

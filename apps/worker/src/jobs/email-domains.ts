@@ -9,8 +9,9 @@ const BATCH_SIZE = 50;
 /**
  * Re-checks email domains with the provider: new domains until they verify
  * (or 72 hours pass), and verified ones every few hours so a removed DKIM
- * record is noticed and Auth falls back to the ploy.email domain. Rechecked
- * ploy.email domains also get their records published again, which adds
+ * record is noticed and Auth falls back to the ploy.email domain. Custom
+ * domains also get each DNS record re-checked, so the dashboard shows it.
+ * Rechecked ploy.email domains get their records published again, which adds
  * records introduced after they were created (the inbound MX) and is a no-op
  * otherwise.
  */

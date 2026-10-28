@@ -1,9 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "a5d0cafa-a4c7-4c05-84de-1c4f1c48fc0e",
+  "id": "915befc0-db97-418b-9756-2bf39ded274d",
   "prevIds": [
-    "4d8302e6-399a-46c0-9924-57008ea3db5e"
+    "1922f8c8-aac3-40d8-9ef5-0dd7d49c93bc"
   ],
   "ddl": [
     {
@@ -3400,6 +3400,19 @@
       "generated": null,
       "identity": null,
       "name": "last_error",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "email_domain"
+    },
+    {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "record_checks",
       "entityType": "columns",
       "schema": "public",
       "table": "email_domain"
@@ -6811,6 +6824,19 @@
       "table": "project_auth_binding"
     },
     {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "email_code_enabled",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "project_auth_binding"
+    },
+    {
       "type": "integer",
       "typeSchema": null,
       "notNull": true,
@@ -6858,6 +6884,19 @@
       "generated": null,
       "identity": null,
       "name": "email_from_name",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "project_auth_binding"
+    },
+    {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "email_templates",
       "entityType": "columns",
       "schema": "public",
       "table": "project_auth_binding"

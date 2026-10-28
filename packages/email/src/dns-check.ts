@@ -1,16 +1,15 @@
 import { Resolver } from "node:dns/promises";
 
 import type { EmailDnsRecord } from "@/records.js";
+import type { EmailRecordCheck } from "@meetploy/db";
 
-export type RecordCheckStatus = "ok" | "missing" | "mismatch";
+export type RecordCheckStatus = EmailRecordCheck["status"];
 
-export interface RecordCheck {
-	status: RecordCheckStatus;
-	/** What public DNS returned, when it differs from the expected value. */
-	found: string[];
-	/** A likely cause the customer can fix, e.g. a doubled domain name. */
-	hint: string | null;
-}
+/**
+ * `found` is what public DNS returned when it differs from the expected value;
+ * `hint` is a likely cause the customer can fix, e.g. a doubled domain name.
+ */
+export type RecordCheck = Pick<EmailRecordCheck, "status" | "found" | "hint">;
 
 function normalize(value: string): string {
 	return value.trim().replace(/\.$/, "").toLowerCase();
