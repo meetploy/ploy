@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { analyticsTimeRangeSchema } from "@/lib/analytics-hourly.js";
+import { errorIssueSchema, readErrorIssues } from "@/lib/error-issues.js";
 import { verifyProjectAccess } from "@/lib/project-access.js";
 import {
 	failureTimeSeries,
@@ -157,6 +158,42 @@ projectErrorsRoutes.openapi(getRecentErrorsRoute, async (c) => {
 	});
 
 	return c.json({ failures });
+});
+
+const getErrorIssuesRoute = createRoute({
+	method: "get",
+	path: "/{id}/errors/issues",
+	request: {
+		params: z.object({ id: z.string() }),
+		query: z.object({ timeRange: analyticsTimeRangeSchema }),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						issues: z.array(errorIssueSchema),
+						// The newest error logs filled the read limit, so older
+						// occurrences in the range are not counted.
+						truncated: z.boolean(),
+					}),
+				},
+			},
+			description:
+				"Errors the project's code threw or logged, grouped by stack trace, most recently seen first",
+		},
+	},
+});
+
+projectErrorsRoutes.openapi(getErrorIssuesRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { id } = c.req.valid("param");
+	const { timeRange } = c.req.valid("query");
+
+	await verifyProjectAccess(user.id, id);
+	const threshold = requireThreshold(timeRange);
+
+	return c.json(await readErrorIssues({ projectId: id, since: threshold }));
 });
 
 export default projectErrorsRoutes;

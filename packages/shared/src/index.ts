@@ -12,6 +12,7 @@ export * from "./deploy-skip.js";
 export * from "./dev-ai-sandbox.js";
 export * from "./domain-redirect.js";
 export * from "./error.js";
+export * from "./error-issues.js";
 export * from "./fs-runtime.js";
 export * from "./git-provider.js";
 export * from "./github-auth.js";
