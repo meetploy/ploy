@@ -1,6 +1,9 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { lookupExternalNameservers } from "@/lib/dns-records.js";
+
+import { redisClient } from "@meetploy/cache";
 import {
 	db,
 	DnsManagementMode,
@@ -11,6 +14,7 @@ import {
 	OrganizationRole,
 	tables,
 } from "@meetploy/db";
+import { syncDomainToProvider } from "@meetploy/dns";
 
 import { organizationDomains } from "./organization-domains.js";
 
@@ -203,5 +207,100 @@ describe("organization domain DNS zones", () => {
 		const row = await domainRow();
 		expect(row?.dnsManagementMode).toBe(DnsManagementMode.PLOY_MANAGED);
 		expect(row?.dnsZoneRef).toBe("ploy-orgdomains-spec");
+	});
+
+	it("leaves the domain untouched when switching to Ploy DNS cannot create the zone", async () => {
+		await insertDomain({
+			dnsManagementMode: DnsManagementMode.THIRD_PARTY,
+			nsVerified: true,
+		});
+		providers.google_cloud_dns.provisionZone.mockRejectedValue(
+			new Error("unavailable"),
+		);
+
+		const response = await app.request(`/orgs/${ORG_ID}/domains/${DOMAIN_ID}`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ dnsManagementMode: "ploy_managed" }),
+		});
+
+		expect(response.status).toBe(502);
+		const row = await domainRow();
+		expect(row?.dnsManagementMode).toBe(DnsManagementMode.THIRD_PARTY);
+		expect(row?.nsVerified).toBe(true);
+		expect(row?.dnsZoneRef).toBeNull();
+	});
+
+	it("switches to Ploy DNS with the zone in the same write", async () => {
+		await insertDomain({ dnsManagementMode: DnsManagementMode.THIRD_PARTY });
+		providers.google_cloud_dns.provisionZone.mockResolvedValue({
+			zoneRef: "ploy-zone",
+			nameservers: ["ns-cloud-a1.googledomains.com"],
+		});
+
+		const response = await app.request(`/orgs/${ORG_ID}/domains/${DOMAIN_ID}`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ dnsManagementMode: "ploy_managed" }),
+		});
+
+		expect(response.status).toBe(200);
+		const body = (await response.json()) as {
+			domain: { dnsZoneRef?: string; assignedNameservers: string[] };
+		};
+		expect(body.domain.assignedNameservers).toEqual([
+			"ns-cloud-a1.googledomains.com",
+		]);
+		const row = await domainRow();
+		expect(row?.dnsManagementMode).toBe(DnsManagementMode.PLOY_MANAGED);
+		expect(row?.dnsProvider).toBe(DnsProvider.GOOGLE_CLOUD_DNS);
+		expect(row?.dnsZoneRef).toBe("ploy-zone");
+		expect(row?.dnsSyncStatus).toBe(DnsSyncStatus.PENDING);
+	});
+
+	it("excludes the zone's own nameservers from the previous ones on create", async () => {
+		providers.google_cloud_dns.provisionZone.mockResolvedValue({
+			zoneRef: "ploy-zone",
+			nameservers: ["ns-cloud-a1.googledomains.com"],
+		});
+
+		const response = await app.request(`/orgs/${ORG_ID}/domains`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				domain: DOMAIN,
+				dnsManagementMode: "ploy_managed",
+			}),
+		});
+
+		expect(response.status).toBe(201);
+		expect(lookupExternalNameservers).toHaveBeenCalledWith(DOMAIN, [
+			"ns-cloud-a1.googledomains.com",
+		]);
+		const body = (await response.json()) as {
+			domain: { dnsProvider: string };
+			nameservers: string[];
+		};
+		expect(body.nameservers).toEqual(["ns-cloud-a1.googledomains.com"]);
+		expect(body.domain.dnsProvider).toBe(DnsProvider.GOOGLE_CLOUD_DNS);
+	});
+
+	it("rate limits manual syncs per domain", async () => {
+		await insertDomain({
+			dnsProvider: DnsProvider.GOOGLE_CLOUD_DNS,
+			dnsZoneRef: "ploy-orgdomains-spec",
+		});
+		await redisClient.del(`dns-sync:manual:${DOMAIN_ID}`);
+
+		const sync = () =>
+			app.request(`/orgs/${ORG_ID}/domains/${DOMAIN_ID}/sync`, {
+				method: "POST",
+			});
+
+		expect((await sync()).status).toBe(200);
+		expect((await sync()).status).toBe(429);
+		expect(syncDomainToProvider).toHaveBeenCalledTimes(1);
+
+		await redisClient.del(`dns-sync:manual:${DOMAIN_ID}`);
 	});
 });

@@ -7,6 +7,7 @@ import { z } from "zod";
 import { lookupExternalNameservers } from "@/lib/dns-records.js";
 import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
 
+import { redisClient } from "@meetploy/cache";
 import {
 	db,
 	DnsManagementMode,
@@ -28,38 +29,58 @@ import { canManageOrganization, isPaidPlan } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
+/** Seconds a domain waits between manual zone syncs. */
+const MANUAL_SYNC_COOLDOWN_SECONDS = 30;
+
 export const organizationDomains = new OpenAPIHono<ServerTypes>();
 organizationDomains.use("/:orgId/*", requireOrgRoleForMutations());
 
-// Provision the authoritative zone for a Ploy-managed domain and store the
-// provider handle plus the nameservers the registrar must delegate to. New
-// zones use the platform default; existing domains pass their own provider so
-// a domain already delegated somewhere is never moved.
+interface DnsZoneFields {
+	dnsProvider: DnsProvider;
+	dnsZoneRef: string;
+	assignedNameservers: string[];
+	dnsSyncStatus: DnsSyncStatus;
+	dnsSyncError: null;
+}
+
+// Provision the authoritative zone for a Ploy-managed domain and return the
+// row fields that point the domain at it: the provider handle plus the
+// nameservers the registrar must delegate to. New zones use the platform
+// default; existing domains pass their own provider so a domain already
+// delegated somewhere is never moved. A provider failure becomes a 502.
 async function provisionDnsZone(
 	orgId: string,
 	domainId: string,
 	domain: string,
 	providerId?: DnsProvider,
-): Promise<string[]> {
-	const provider = getDnsProvider(providerId);
-	const zone = await provider.provisionZone({
-		domain,
-		organizationId: orgId,
-		domainId,
-	});
+): Promise<DnsZoneFields> {
+	try {
+		const provider = getDnsProvider(providerId);
+		const zone = await provider.provisionZone({
+			domain,
+			organizationId: orgId,
+			domainId,
+		});
 
-	await db
-		.update(tables.organizationDomain)
-		.set({
+		return {
 			dnsProvider: provider.id,
 			dnsZoneRef: zone.zoneRef,
 			assignedNameservers: zone.nameservers,
 			dnsSyncStatus: DnsSyncStatus.PENDING,
 			dnsSyncError: null,
-		})
-		.where(eq(tables.organizationDomain.id, domainId));
+		};
+	} catch (error) {
+		logger.error("Could not provision DNS for organization domain", {
+			orgId,
+			domainId,
+			domain,
+			error: String(error),
+		});
 
-	return zone.nameservers;
+		throw new HTTPException(502, {
+			message: "Could not set up DNS for this domain. Please try again.",
+		});
+	}
 }
 
 type OrganizationDomainRow = typeof tables.organizationDomain.$inferSelect;
@@ -79,12 +100,19 @@ async function domainNameservers(
 		);
 	}
 
-	return await provisionDnsZone(
+	const zone = await provisionDnsZone(
 		domain.organizationId,
 		domain.id,
 		domain.domain,
 		domain.dnsProvider,
 	);
+
+	await db
+		.update(tables.organizationDomain)
+		.set(zone)
+		.where(eq(tables.organizationDomain.id, domain.id));
+
+	return zone.assignedNameservers;
 }
 
 // Tear down the authoritative zone before the domain row stops pointing at
@@ -302,11 +330,6 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 	// Generate verification token
 	const verificationToken = `ploy-verify-${randomBytes(16).toString("hex")}`;
 
-	const previousNameservers =
-		dnsManagementMode === "ploy_managed"
-			? await lookupPreviousNameservers(domain.toLowerCase(), null)
-			: null;
-
 	const [newDomain] = await db
 		.insert(tables.organizationDomain)
 		.values({
@@ -319,7 +342,6 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 					? DnsManagementMode.PLOY_MANAGED
 					: DnsManagementMode.THIRD_PARTY,
 			nsVerified: false,
-			previousNameservers,
 		})
 		.returning();
 
@@ -330,35 +352,30 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 	let nameservers: string[] | undefined;
 
 	if (dnsManagementMode === "ploy_managed") {
-		try {
-			nameservers = await provisionDnsZone(
-				orgId,
-				newDomain.id,
-				newDomain.domain,
-			);
-		} catch (error) {
+		const zone = await provisionDnsZone(
+			orgId,
+			newDomain.id,
+			newDomain.domain,
+		).catch(async (error: unknown) => {
 			await db
 				.delete(tables.organizationDomain)
 				.where(eq(tables.organizationDomain.id, newDomain.id));
-
-			logger.error("Could not provision DNS for organization domain", {
-				orgId,
-				domain: newDomain.domain,
-				error: String(error),
-			});
-
-			throw new HTTPException(502, {
-				message: "Could not set up DNS for this domain. Please try again.",
-			});
-		}
-
-		const provisioned = await db.query.organizationDomain.findFirst({
-			where: { id: { eq: newDomain.id } },
+			throw error;
 		});
 
-		if (provisioned) {
-			createdDomain = provisioned;
-		}
+		nameservers = zone.assignedNameservers;
+		// Ploy's own nameservers are left out, so re-adding a domain that is
+		// still delegated to Ploy does not record them as the previous host.
+		const previousNameservers = await lookupPreviousNameservers(
+			newDomain.domain,
+			nameservers,
+		);
+
+		[createdDomain] = await db
+			.update(tables.organizationDomain)
+			.set({ ...zone, previousNameservers })
+			.where(eq(tables.organizationDomain.id, newDomain.id))
+			.returning();
 	}
 
 	logger.info("Organization domain created", {
@@ -490,8 +507,6 @@ organizationDomains.openapi(updateOrganizationDomainRoute, async (c) => {
 	}
 
 	const updateData: Partial<typeof tables.organizationDomain.$inferInsert> = {};
-	let provisionZone = false;
-	let zoneProvider: DnsProvider | undefined;
 
 	if (dnsManagementMode !== undefined) {
 		updateData.dnsManagementMode =
@@ -506,8 +521,19 @@ organizationDomains.openapi(updateOrganizationDomainRoute, async (c) => {
 			existingDomain.dnsManagementMode === DnsManagementMode.PLOY_MANAGED;
 
 		if (updateData.dnsManagementMode === DnsManagementMode.PLOY_MANAGED) {
-			provisionZone = !wasPloyManaged || !existingDomain.dnsZoneRef;
-			zoneProvider = wasPloyManaged ? existingDomain.dnsProvider : undefined;
+			// The zone exists before the row says Ploy serves the domain, so a
+			// provider failure leaves the domain exactly as it was.
+			if (!wasPloyManaged || !existingDomain.dnsZoneRef) {
+				Object.assign(
+					updateData,
+					await provisionDnsZone(
+						orgId,
+						domainId,
+						existingDomain.domain,
+						wasPloyManaged ? existingDomain.dnsProvider : undefined,
+					),
+				);
+			}
 		} else if (wasPloyManaged) {
 			// Handing authority back to the customer's own DNS: the zone goes away.
 			await deleteDnsZone(existingDomain);
@@ -524,7 +550,7 @@ organizationDomains.openapi(updateOrganizationDomainRoute, async (c) => {
 		) {
 			const previousNameservers = await lookupPreviousNameservers(
 				existingDomain.domain,
-				existingDomain.assignedNameservers,
+				updateData.assignedNameservers ?? existingDomain.assignedNameservers,
 			);
 			if (previousNameservers) {
 				updateData.previousNameservers = previousNameservers;
@@ -532,25 +558,11 @@ organizationDomains.openapi(updateOrganizationDomainRoute, async (c) => {
 		}
 	}
 
-	const [updated] = await db
+	const [updatedDomain] = await db
 		.update(tables.organizationDomain)
 		.set(updateData)
 		.where(eq(tables.organizationDomain.id, domainId))
 		.returning();
-
-	let updatedDomain = updated;
-
-	if (provisionZone) {
-		await provisionDnsZone(orgId, domainId, updated.domain, zoneProvider);
-
-		const provisioned = await db.query.organizationDomain.findFirst({
-			where: { id: { eq: domainId } },
-		});
-
-		if (provisioned) {
-			updatedDomain = provisioned;
-		}
-	}
 
 	logger.info("Organization domain updated", { orgId, domainId, updateData });
 
@@ -885,6 +897,21 @@ organizationDomains.openapi(syncDomainRoute, async (c) => {
 	if (domain.dnsManagementMode !== DnsManagementMode.PLOY_MANAGED) {
 		throw new HTTPException(400, {
 			message: "Only Ploy-managed DNS domains can be synced",
+		});
+	}
+
+	// A manual sync bypasses the failure backoff and spends the DNS API quota
+	// every tenant shares, so each domain gets one per cooldown window.
+	const claimed = await redisClient.set(
+		`dns-sync:manual:${domainId}`,
+		"1",
+		"EX",
+		MANUAL_SYNC_COOLDOWN_SECONDS,
+		"NX",
+	);
+	if (claimed !== "OK") {
+		throw new HTTPException(429, {
+			message: "DNS was synced moments ago. Please try again shortly.",
 		});
 	}
 
