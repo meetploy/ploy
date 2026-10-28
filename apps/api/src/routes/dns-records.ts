@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
 
 import { db, DnsManagementMode, DnsRecordType, eq, tables } from "@meetploy/db";
+import { queueDomainSync } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
@@ -255,6 +256,8 @@ dnsRecords.openapi(createDnsRecordRoute, async (c) => {
 		})
 		.returning();
 
+	queueDomainSync(domainId);
+
 	logger.info("DNS record created", {
 		domainId,
 		domain: domain.domain,
@@ -335,6 +338,8 @@ dnsRecords.openapi(updateDnsRecordRoute, async (c) => {
 		.where(eq(tables.dnsRecord.id, recordId))
 		.returning();
 
+	queueDomainSync(domainId);
+
 	logger.info("DNS record updated", { domainId, recordId, updateData });
 
 	return c.json({
@@ -387,6 +392,8 @@ dnsRecords.openapi(deleteDnsRecordRoute, async (c) => {
 	}
 
 	await db.delete(tables.dnsRecord).where(eq(tables.dnsRecord.id, recordId));
+
+	queueDomainSync(domainId);
 
 	logger.info("DNS record deleted", {
 		domainId,
@@ -473,6 +480,8 @@ dnsRecords.openapi(createPloyRouteRoute, async (c) => {
 			proxied: false,
 		})
 		.returning();
+
+	queueDomainSync(domainId);
 
 	logger.info("Ploy routing record created", {
 		domainId,

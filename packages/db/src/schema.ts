@@ -512,6 +512,17 @@ export enum DnsManagementMode {
 	THIRD_PARTY = "third_party",
 }
 
+export enum DnsProvider {
+	SELF_HOSTED = "self_hosted",
+	GOOGLE_CLOUD_DNS = "google_cloud_dns",
+}
+
+export enum DnsSyncStatus {
+	PENDING = "pending",
+	SYNCED = "synced",
+	FAILED = "failed",
+}
+
 export enum StorageBackend {
 	LIBSQL = "libsql",
 }
@@ -636,6 +647,14 @@ export const domainVerificationStatusEnum = pgEnum(
 export const dnsManagementModeEnum = pgEnum(
 	"dns_management_mode",
 	enumToPgEnum(DnsManagementMode),
+);
+export const dnsProviderEnum = pgEnum(
+	"dns_provider",
+	enumToPgEnum(DnsProvider),
+);
+export const dnsSyncStatusEnum = pgEnum(
+	"dns_sync_status",
+	enumToPgEnum(DnsSyncStatus),
 );
 export const storageBackendEnum = pgEnum(
 	"storage_backend",
@@ -2521,12 +2540,23 @@ export const organizationDomain = snakeCase.table(
 		nsVerifiedAt: timestamp(),
 		// Assigned nameservers (copied from org at domain creation for Ploy-managed DNS)
 		assignedNameservers: text().array(),
+		dnsProvider: dnsProviderEnum().notNull().default(DnsProvider.SELF_HOSTED),
+		dnsZoneRef: text(),
+		dnsSyncStatus: dnsSyncStatusEnum().notNull().default(DnsSyncStatus.PENDING),
+		dnsSyncedAt: timestamp(),
+		dnsSyncError: text(),
+		dnsRevision: integer().notNull().default(0),
+		dnsSyncedRevision: integer().notNull().default(0),
 	},
 	(table) => [
 		index("organization_domain_org_id_idx").on(table.organizationId),
 		index("organization_domain_domain_idx").on(table.domain),
 		index("organization_domain_verification_status_idx").on(
 			table.verificationStatus,
+		),
+		index("organization_domain_dns_sync_idx").on(
+			table.dnsManagementMode,
+			table.dnsSyncStatus,
 		),
 	],
 );

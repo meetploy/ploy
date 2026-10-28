@@ -146,6 +146,9 @@ importers:
       '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@meetploy/dns':
+        specifier: workspace:*
+        version: link:../../packages/dns
       '@meetploy/instrumentation':
         specifier: workspace:*
         version: link:../../packages/instrumentation
@@ -369,6 +372,9 @@ importers:
       '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@meetploy/dns':
+        specifier: workspace:*
+        version: link:../../packages/dns
       '@meetploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
@@ -740,6 +746,9 @@ importers:
       '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@meetploy/dns':
+        specifier: workspace:*
+        version: link:../../packages/dns
       '@meetploy/instrumentation':
         specifier: workspace:*
         version: link:../../packages/instrumentation
@@ -1906,6 +1915,21 @@ importers:
       vite:
         specifier: 6.3.6
         version: 6.3.6(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1)
+
+  packages/dns:
+    dependencies:
+      '@meetploy/db':
+        specifier: workspace:*
+        version: link:../db
+      '@meetploy/logger':
+        specifier: workspace:*
+        version: link:../logger
+      drizzle-orm:
+        specifier: 1.0.0-rc.4
+        version: 1.0.0-rc.4(@cloudflare/workers-types@4.20251221.0)(@libsql/client@0.17.3)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@12.6.2)(pg@8.16.3)(zod@4.3.5)
+      google-auth-library:
+        specifier: 11.2.0
+        version: 11.2.0
 
   packages/emulator:
     dependencies:

@@ -71,6 +71,13 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "dns-sync",
+		label: "DNS zone sync",
+		description:
+			"Reconciles Ploy-managed DNS records into the authoritative DNS zone.",
+		kind: "job",
+	},
+	{
 		id: "live-log-queue",
 		label: "Live log queue",
 		description:
