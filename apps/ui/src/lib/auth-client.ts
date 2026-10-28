@@ -1,4 +1,4 @@
-import { passkeyClient } from "better-auth/client/plugins";
+import { passkeyClient } from "@better-auth/passkey/client";
 import { createAuthClient } from "better-auth/react";
 import { useMemo } from "react";
 
@@ -25,11 +25,12 @@ export function useAuth() {
 	return useMemo(
 		() => ({
 			signIn: authClient.signIn,
+			linkSocial: authClient.linkSocial,
 			signUp: authClient.signUp,
 			signOut: authClient.signOut,
 			useSession: authClient.useSession,
 			getSession: authClient.getSession,
-			forgetPassword: authClient.forgetPassword,
+			requestPasswordReset: authClient.requestPasswordReset,
 			resetPassword: authClient.resetPassword,
 		}),
 		[authClient],

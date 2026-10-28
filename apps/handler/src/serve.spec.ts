@@ -196,6 +196,7 @@ describe("tryServeDynamicAsset", () => {
 		pathname: string,
 		manifest: BuildManifest,
 		headers: Record<string, string> = {},
+		options: { staticSite?: boolean } = {},
 	) {
 		return tryServeDynamicAsset(
 			store.s3Client,
@@ -203,8 +204,86 @@ describe("tryServeDynamicAsset", () => {
 			pathname,
 			new Request(`https://app.example${pathname}`, { headers }),
 			manifest,
+			options,
 		);
 	}
+
+	it("caches content-hashed assets for a year and revalidates the rest", async () => {
+		const store = createAssetStore(
+			indexed(["/assets/index-BxT3nq9a.js", "/about.html", "/favicon.ico"]),
+		);
+
+		const hashed = await serve(
+			store,
+			"/assets/index-BxT3nq9a.js",
+			indexedManifest,
+		);
+		expect(hashed?.headers.get("Cache-Control")).toBe(
+			"public, max-age=31536000, immutable",
+		);
+		for (const pathname of ["/about", "/favicon.ico"]) {
+			const response = await serve(store, pathname, indexedManifest);
+			expect(response?.headers.get("Cache-Control")).toBe(
+				"public, max-age=0, must-revalidate",
+			);
+		}
+	});
+
+	describe("static sites", () => {
+		const staticSite = { staticSite: true };
+
+		it("serves directory indexes and falls back to the root index", async () => {
+			const store = createAssetStore(
+				indexed(["/index.html", "/docs/index.html", "/about.html"]),
+			);
+
+			const docs = await serve(store, "/docs", indexedManifest, {}, staticSite);
+			expect(await docs?.text()).toBe("body of /docs/index.html");
+
+			// No `.html` candidate and no Accept header needed for the fallback.
+			const about = await serve(
+				store,
+				"/about",
+				indexedManifest,
+				{},
+				staticSite,
+			);
+			expect(await about?.text()).toBe("body of /index.html");
+			expect(about?.headers.get("Cache-Control")).toBe(
+				"public, max-age=0, must-revalidate",
+			);
+
+			expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(2);
+		});
+
+		it("skips storage for indexed misses", async () => {
+			const store = createAssetStore(indexed(["/index.html"]));
+
+			expect(
+				await serve(store, "/missing.png", indexedManifest, {}, staticSite),
+			).toBeNull();
+			expect(store.s3Client.getObjectResponse).not.toHaveBeenCalled();
+		});
+
+		it("probes storage for builds without an index", async () => {
+			const store = createAssetStore({ "assets/index.html": "home" });
+
+			const response = await serve(
+				store,
+				"/settings",
+				{ version: 1 },
+				{},
+				staticSite,
+			);
+
+			expect(await response?.text()).toBe("home");
+			expect(store.s3Client.getObject).not.toHaveBeenCalled();
+			expect(store.s3Client.getObjectResponse.mock.calls).toEqual([
+				[`${store.fsDir}assets/settings/index.html`],
+				[`${store.fsDir}assets/index.html`],
+			]);
+		});
+	});
 
 	it("runs the worker without asset lookups when the index has no match", async () => {
 		const store = createAssetStore(indexed(["/about.html"]));
