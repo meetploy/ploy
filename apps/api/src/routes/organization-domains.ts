@@ -7,6 +7,7 @@ import { z } from "zod";
 import { lookupExternalNameservers } from "@/lib/dns-records.js";
 import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
 
+import { redisClient } from "@meetploy/cache";
 import {
 	db,
 	DnsManagementMode,
@@ -15,75 +16,129 @@ import {
 	inArray,
 	OrganizationStatus,
 	tables,
+	DnsSyncStatus,
+	type DnsProvider,
 } from "@meetploy/db";
+import {
+	getDnsProvider,
+	syncDomainToProvider,
+	verifyDelegation,
+} from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 import { canManageOrganization, isPaidPlan } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
+/** Seconds a domain waits between manual zone syncs. */
+const MANUAL_SYNC_COOLDOWN_SECONDS = 30;
+
 export const organizationDomains = new OpenAPIHono<ServerTypes>();
 organizationDomains.use("/:orgId/*", requireOrgRoleForMutations());
 
-// Get configured domain for NS (from CUSTOM_DOMAIN env var)
-const CUSTOM_DOMAIN = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-
-// Nameserver pool configuration (Cloudflare-style per-org NS)
-// These nameservers all resolve to the same DNS service but prevent domain hijacking
-const NS_NAMES = [
-	["ada", "bob"],
-	["carl", "dana"],
-	["eve", "finn"],
-	["gina", "hank"],
-	["iris", "jake"],
-	["kate", "luke"],
-	["mary", "nick"],
-	["olga", "paul"],
-];
-
-function getNsPool(): string[][] {
-	return NS_NAMES.map((pair) =>
-		pair.map((name) => `${name}.ns.${CUSTOM_DOMAIN}`),
-	);
+interface DnsZoneFields {
+	dnsProvider: DnsProvider;
+	dnsZoneRef: string;
+	assignedNameservers: string[];
+	dnsSyncStatus: DnsSyncStatus;
+	dnsSyncError: null;
 }
 
-// Get assigned NS for an org, or assign new ones if not yet assigned
-async function getOrAssignNameservers(orgId: string): Promise<string[]> {
-	const org = await db.query.organization.findFirst({
-		where: { id: { eq: orgId } },
-	});
+// Provision the authoritative zone for a Ploy-managed domain and return the
+// row fields that point the domain at it: the provider handle plus the
+// nameservers the registrar must delegate to. New zones use the platform
+// default; existing domains pass their own provider so a domain already
+// delegated somewhere is never moved. A provider failure becomes a 502.
+async function provisionDnsZone(
+	orgId: string,
+	domainId: string,
+	domain: string,
+	providerId?: DnsProvider,
+): Promise<DnsZoneFields> {
+	try {
+		const provider = getDnsProvider(providerId);
+		const zone = await provider.provisionZone({
+			domain,
+			organizationId: orgId,
+			domainId,
+		});
 
-	if (!org) {
-		throw new HTTPException(404, { message: "Organization not found" });
+		return {
+			dnsProvider: provider.id,
+			dnsZoneRef: zone.zoneRef,
+			assignedNameservers: zone.nameservers,
+			dnsSyncStatus: DnsSyncStatus.PENDING,
+			dnsSyncError: null,
+		};
+	} catch (error) {
+		logger.error("Could not provision DNS for organization domain", {
+			orgId,
+			domainId,
+			domain,
+			error: String(error),
+		});
+
+		throw new HTTPException(502, {
+			message: "Could not set up DNS for this domain. Please try again.",
+		});
+	}
+}
+
+type OrganizationDomainRow = typeof tables.organizationDomain.$inferSelect;
+
+// Nameservers a Ploy-managed domain is delegated to. A domain that predates
+// its provider zone gets one provisioned on first use.
+async function domainNameservers(
+	domain: OrganizationDomainRow,
+): Promise<string[]> {
+	if (domain.assignedNameservers && domain.assignedNameservers.length > 0) {
+		return domain.assignedNameservers;
 	}
 
-	// If already assigned, return existing
-	if (org.assignedNameservers && org.assignedNameservers.length > 0) {
-		return org.assignedNameservers;
+	if (domain.dnsZoneRef) {
+		return await getDnsProvider(domain.dnsProvider).nameservers(
+			domain.dnsZoneRef,
+		);
 	}
 
-	// Assign new NS pair based on org ID hash for consistent assignment
-	const hashCode = orgId.split("").reduce((acc, char) => {
-		const hash = (acc << 5) - acc + char.charCodeAt(0);
-		return hash & hash;
-	}, 0);
-	const nsPool = getNsPool();
-	const nsIndex = Math.abs(hashCode) % nsPool.length;
-	const assigned = nsPool[nsIndex];
+	const zone = await provisionDnsZone(
+		domain.organizationId,
+		domain.id,
+		domain.domain,
+		domain.dnsProvider,
+	);
 
-	// Update org with assigned NS
 	await db
-		.update(tables.organization)
-		.set({
-			assignedNameservers: assigned,
-		})
-		.where(eq(tables.organization.id, orgId));
+		.update(tables.organizationDomain)
+		.set(zone)
+		.where(eq(tables.organizationDomain.id, domain.id));
 
-	logger.info("Assigned nameservers to organization", {
-		orgId,
-		nameservers: assigned,
-	});
+	return zone.assignedNameservers;
+}
 
-	return assigned;
+// Tear down the authoritative zone before the domain row stops pointing at
+// it. A failure aborts the change: once the row is gone nothing would retry,
+// and the orphaned zone would keep answering for the domain.
+async function deleteDnsZone(domain: OrganizationDomainRow): Promise<void> {
+	if (!domain.dnsZoneRef) {
+		return;
+	}
+
+	try {
+		await getDnsProvider(domain.dnsProvider).deleteZone(
+			domain.dnsZoneRef,
+			domain.domain,
+		);
+	} catch (error) {
+		logger.error("Could not delete the DNS zone", {
+			domainId: domain.id,
+			domain: domain.domain,
+			error: String(error),
+		});
+
+		throw new HTTPException(502, {
+			message: "Could not remove DNS for this domain. Please try again.",
+		});
+	}
 }
 
 // Remember who served the domain before Ploy, so records left behind there can
@@ -112,6 +167,10 @@ const organizationDomainSchema = z.object({
 	nsVerified: z.boolean(),
 	nsVerifiedAt: z.date().nullable(),
 	assignedNameservers: z.array(z.string()).nullable(),
+	dnsProvider: z.enum(["self_hosted", "google_cloud_dns"]),
+	dnsSyncStatus: z.enum(["pending", "synced", "failed"]),
+	dnsSyncedAt: z.date().nullable(),
+	dnsSyncError: z.string().nullable(),
 	previousNameservers: z.array(z.string()).nullable(),
 });
 
@@ -271,18 +330,6 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 	// Generate verification token
 	const verificationToken = `ploy-verify-${randomBytes(16).toString("hex")}`;
 
-	// For Ploy-managed DNS, assign nameservers from the org's pool
-	let assignedNameservers: string[] | null = null;
-	let previousNameservers: string[] | null = null;
-
-	if (dnsManagementMode === "ploy_managed") {
-		assignedNameservers = await getOrAssignNameservers(orgId);
-		previousNameservers = await lookupPreviousNameservers(
-			domain.toLowerCase(),
-			assignedNameservers,
-		);
-	}
-
 	const [newDomain] = await db
 		.insert(tables.organizationDomain)
 		.values({
@@ -295,26 +342,52 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 					? DnsManagementMode.PLOY_MANAGED
 					: DnsManagementMode.THIRD_PARTY,
 			nsVerified: false,
-			assignedNameservers,
-			previousNameservers,
 		})
 		.returning();
+
+	// The zone is named after the domain row, so it is provisioned once the row
+	// exists. A provider failure rolls the row back rather than leaving a
+	// Ploy-managed domain nobody can delegate to.
+	let createdDomain = newDomain;
+	let nameservers: string[] | undefined;
+
+	if (dnsManagementMode === "ploy_managed") {
+		const zone = await provisionDnsZone(
+			orgId,
+			newDomain.id,
+			newDomain.domain,
+		).catch(async (error: unknown) => {
+			await db
+				.delete(tables.organizationDomain)
+				.where(eq(tables.organizationDomain.id, newDomain.id));
+			throw error;
+		});
+
+		nameservers = zone.assignedNameservers;
+		// Ploy's own nameservers are left out, so re-adding a domain that is
+		// still delegated to Ploy does not record them as the previous host.
+		const previousNameservers = await lookupPreviousNameservers(
+			newDomain.domain,
+			nameservers,
+		);
+
+		[createdDomain] = await db
+			.update(tables.organizationDomain)
+			.set({ ...zone, previousNameservers })
+			.where(eq(tables.organizationDomain.id, newDomain.id))
+			.returning();
+	}
 
 	logger.info("Organization domain created", {
 		orgId,
 		domain: domain.toLowerCase(),
 		dnsManagementMode,
-		assignedNameservers,
+		nameservers,
 	});
-
-	const nameservers =
-		dnsManagementMode === "ploy_managed" && assignedNameservers
-			? assignedNameservers
-			: undefined;
 
 	return c.json(
 		{
-			domain: newDomain,
+			domain: createdDomain,
 			verificationInstructions: {
 				type: "TXT",
 				name: `_ploy-verification.${domain.toLowerCase()}`,
@@ -372,15 +445,10 @@ organizationDomains.openapi(getOrganizationDomainRoute, async (c) => {
 		throw new HTTPException(404, { message: "Domain not found" });
 	}
 
-	// Use assigned NS from domain if available, otherwise from org
+	// Use assigned NS from domain if available, otherwise from the provider
 	let nameservers: string[] | undefined;
 	if (domain.dnsManagementMode === DnsManagementMode.PLOY_MANAGED) {
-		if (domain.assignedNameservers && domain.assignedNameservers.length > 0) {
-			nameservers = domain.assignedNameservers;
-		} else {
-			// Fallback: get from org
-			nameservers = await getOrAssignNameservers(orgId);
-		}
+		nameservers = await domainNameservers(domain);
 	}
 
 	return c.json({ domain, nameservers });
@@ -449,13 +517,40 @@ organizationDomains.openapi(updateOrganizationDomainRoute, async (c) => {
 		updateData.nsVerified = false;
 		updateData.nsVerifiedAt = null;
 
+		const wasPloyManaged =
+			existingDomain.dnsManagementMode === DnsManagementMode.PLOY_MANAGED;
+
+		if (updateData.dnsManagementMode === DnsManagementMode.PLOY_MANAGED) {
+			// The zone exists before the row says Ploy serves the domain, so a
+			// provider failure leaves the domain exactly as it was.
+			if (!wasPloyManaged || !existingDomain.dnsZoneRef) {
+				Object.assign(
+					updateData,
+					await provisionDnsZone(
+						orgId,
+						domainId,
+						existingDomain.domain,
+						wasPloyManaged ? existingDomain.dnsProvider : undefined,
+					),
+				);
+			}
+		} else if (wasPloyManaged) {
+			// Handing authority back to the customer's own DNS: the zone goes away.
+			await deleteDnsZone(existingDomain);
+			updateData.dnsZoneRef = null;
+			updateData.assignedNameservers = null;
+			updateData.dnsSyncStatus = DnsSyncStatus.PENDING;
+			updateData.dnsSyncedRevision = 0;
+			updateData.dnsSyncError = null;
+		}
+
 		if (
-			dnsManagementMode === "ploy_managed" &&
-			existingDomain.dnsManagementMode !== DnsManagementMode.PLOY_MANAGED
+			updateData.dnsManagementMode === DnsManagementMode.PLOY_MANAGED &&
+			!wasPloyManaged
 		) {
 			const previousNameservers = await lookupPreviousNameservers(
 				existingDomain.domain,
-				existingDomain.assignedNameservers,
+				updateData.assignedNameservers ?? existingDomain.assignedNameservers,
 			);
 			if (previousNameservers) {
 				updateData.previousNameservers = previousNameservers;
@@ -516,6 +611,8 @@ organizationDomains.openapi(deleteOrganizationDomainRoute, async (c) => {
 	if (!domain) {
 		throw new HTTPException(404, { message: "Domain not found" });
 	}
+
+	await deleteDnsZone(domain);
 
 	await db
 		.delete(tables.organizationDomain)
@@ -677,71 +774,29 @@ organizationDomains.openapi(verifyNsRoute, async (c) => {
 		});
 	}
 
-	// Get expected NS - use assigned NS from domain/org
-	let expectedNs: string[];
-	if (domain.assignedNameservers && domain.assignedNameservers.length > 0) {
-		expectedNs = domain.assignedNameservers.map((ns) => ns.toLowerCase());
-	} else {
-		const ns = await getOrAssignNameservers(orgId);
-		expectedNs = ns.map((n) => n.toLowerCase());
+	const expectedNs = await domainNameservers(domain);
+	const check = await verifyDelegation(domain, expectedNs);
+
+	if (check.status === "verified") {
+		return c.json({
+			verified: true,
+			message:
+				"NS records verified successfully. Ploy DNS is now active for this domain.",
+			domain: check.domain,
+		});
 	}
 
-	// Perform DNS NS lookup
-	const dns = await import("dns/promises");
-
-	try {
-		const nsRecords = await dns.resolveNs(domain.domain);
-		const normalizedNsRecords = nsRecords.map((ns) => ns.toLowerCase());
-
-		// Check if ALL expected NS are present (order doesn't matter)
-		const hasAllNs = expectedNs.every((expected) =>
-			normalizedNsRecords.includes(expected),
-		);
-
-		if (hasAllNs) {
-			// Also update domain verification status to verified since NS is verified
-			const [updatedDomain] = await db
-				.update(tables.organizationDomain)
-				.set({
-					nsVerified: true,
-					nsVerifiedAt: new Date(),
-					verificationStatus: DomainVerificationStatus.VERIFIED,
-					verifiedAt: new Date(),
-				})
-				.where(eq(tables.organizationDomain.id, domainId))
-				.returning();
-
-			logger.info("NS verification successful", {
-				orgId,
-				domainId,
-				domain: domain.domain,
-				nsRecords: normalizedNsRecords,
-				expectedNs,
-			});
-
-			return c.json({
-				verified: true,
-				message:
-					"NS records verified successfully. Ploy DNS is now active for this domain.",
-				domain: updatedDomain,
-			});
-		}
-
+	if (check.status === "mismatch") {
 		return c.json({
 			verified: false,
-			message: `NS records do not point to your assigned Ploy nameservers. Current NS: ${normalizedNsRecords.join(", ")}. Expected: ${expectedNs.join(", ")}`,
-		});
-	} catch (error) {
-		logger.debug("DNS NS lookup failed", {
-			domain: domain.domain,
-			error,
-		});
-
-		return c.json({
-			verified: false,
-			message: `Could not resolve NS records for ${domain.domain}. Please update your domain registrar's nameservers to: ${expectedNs.join(", ")}`,
+			message: `NS records do not point to your assigned Ploy nameservers. Current NS: ${check.nameservers.join(", ")}. Expected: ${expectedNs.join(", ")}`,
 		});
 	}
+
+	return c.json({
+		verified: false,
+		message: `Could not resolve NS records for ${domain.domain}. Please update your domain registrar's nameservers to: ${expectedNs.join(", ")}`,
+	});
 });
 
 // Get nameservers info
@@ -788,15 +843,96 @@ organizationDomains.openapi(getNameserversRoute, async (c) => {
 		throw new HTTPException(404, { message: "Domain not found" });
 	}
 
-	// Return assigned NS from domain if available, otherwise get/assign from org
-	let nameservers: string[];
-	if (domain.assignedNameservers && domain.assignedNameservers.length > 0) {
-		nameservers = domain.assignedNameservers;
-	} else {
-		nameservers = await getOrAssignNameservers(orgId);
-	}
+	// Return assigned NS from the domain, otherwise from the provider zone
+	const nameservers = await domainNameservers(domain);
 
 	return c.json({ nameservers });
+});
+
+// Re-sync a Ploy-managed domain's records into its authoritative zone
+const syncDomainRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/domains/{domainId}/sync",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			domainId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						domain: organizationDomainSchema.openapi({}),
+					}),
+				},
+			},
+			description: "DNS sync completed.",
+		},
+	},
+});
+
+organizationDomains.openapi(syncDomainRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, domainId } = c.req.param();
+	await verifyOrgAccess(user.id, orgId);
+
+	const domain = await db.query.organizationDomain.findFirst({
+		where: {
+			id: { eq: domainId },
+			organizationId: { eq: orgId },
+		},
+	});
+
+	if (!domain) {
+		throw new HTTPException(404, { message: "Domain not found" });
+	}
+
+	if (domain.dnsManagementMode !== DnsManagementMode.PLOY_MANAGED) {
+		throw new HTTPException(400, {
+			message: "Only Ploy-managed DNS domains can be synced",
+		});
+	}
+
+	// A manual sync bypasses the failure backoff and spends the DNS API quota
+	// every tenant shares, so each domain gets one per cooldown window.
+	const claimed = await redisClient.set(
+		`dns-sync:manual:${domainId}`,
+		"1",
+		"EX",
+		MANUAL_SYNC_COOLDOWN_SECONDS,
+		"NX",
+	);
+	if (claimed !== "OK") {
+		throw new HTTPException(429, {
+			message: "DNS was synced moments ago. Please try again shortly.",
+		});
+	}
+
+	try {
+		await syncDomainToProvider(domainId);
+	} catch (error) {
+		logger.warn("Manual DNS sync failed", { domainId, error: String(error) });
+
+		throw new HTTPException(502, {
+			message: "DNS sync failed. Ploy will keep retrying in the background.",
+		});
+	}
+
+	const synced = await db.query.organizationDomain.findFirst({
+		where: { id: { eq: domainId } },
+	});
+
+	return c.json({
+		message: "DNS records synced successfully",
+		domain: synced ?? domain,
+	});
 });
 
 // Move organization domain to another organization
@@ -927,17 +1063,24 @@ organizationDomains.openapi(moveOrganizationDomainRoute, async (c) => {
 		});
 	}
 
-	// For Ploy-managed DNS, the domain must use the target org's nameservers
+	// For Ploy-managed DNS the zone must answer for the target organization:
+	// self-hosted nameservers are per organization, a managed zone keeps its own.
 	let assignedNameservers = domain.assignedNameservers;
+	let zoneRef = domain.dnsZoneRef;
 	let resetNsVerification = false;
 
 	if (domain.dnsManagementMode === DnsManagementMode.PLOY_MANAGED) {
-		const targetNameservers = await getOrAssignNameservers(organizationId);
+		const zone = await getDnsProvider(domain.dnsProvider).provisionZone({
+			domain: domain.domain,
+			organizationId,
+			domainId,
+		});
 		const nameserversChanged =
 			!assignedNameservers ||
-			assignedNameservers.join(",") !== targetNameservers.join(",");
+			assignedNameservers.join(",") !== zone.nameservers.join(",");
 
-		assignedNameservers = targetNameservers;
+		assignedNameservers = zone.nameservers;
+		zoneRef = zone.zoneRef;
 		resetNsVerification = nameserversChanged;
 	}
 
@@ -967,6 +1110,7 @@ organizationDomains.openapi(moveOrganizationDomainRoute, async (c) => {
 			.set({
 				organizationId,
 				assignedNameservers,
+				dnsZoneRef: zoneRef,
 				...(resetNsVerification
 					? { nsVerified: false, nsVerifiedAt: null }
 					: {}),

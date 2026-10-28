@@ -28,6 +28,7 @@
 		"@aws-sdk/types": "3.975.0",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
+		"@meetploy/dns": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"google-auth-library": "11.2.0",

@@ -1,10 +1,13 @@
 import { describe, expect, test } from "vitest";
 
+import { DnsProvider } from "@meetploy/db";
+
 import {
 	classifyImportCandidates,
 	createDnsRecordSchema,
 	findRecordsMissingInPloy,
 	getDnsRecordConflict,
+	requiresExclusiveCname,
 } from "./dns-records.js";
 
 import type { DnsRecordCandidate } from "@meetploy/tools/dns-import";
@@ -19,13 +22,57 @@ function candidate(
 }
 
 describe("getDnsRecordConflict", () => {
+	const at = (type: string, name = "www") => ({ name, type });
+
 	test("applies the CNAME/address coexistence rules", () => {
-		expect(getDnsRecordConflict("cname", [{ type: "a" }])).toMatch(/CNAME/);
-		expect(getDnsRecordConflict("aaaa", [{ type: "cname" }])).toMatch(
+		expect(getDnsRecordConflict(at("cname"), [{ type: "a" }])).toMatch(/CNAME/);
+		expect(getDnsRecordConflict(at("aaaa"), [{ type: "cname" }])).toMatch(
 			/A\/AAAA/,
 		);
-		expect(getDnsRecordConflict("txt", [{ type: "cname" }])).toBeNull();
-		expect(getDnsRecordConflict("a", [{ type: "a" }])).toBeNull();
+		expect(getDnsRecordConflict(at("txt"), [{ type: "cname" }])).toBeNull();
+		expect(getDnsRecordConflict(at("a"), [{ type: "a" }])).toBeNull();
+		expect(getDnsRecordConflict(at("cname", "@"), [])).toBeNull();
+	});
+
+	test("makes a CNAME own its name on managed zones", () => {
+		expect(getDnsRecordConflict(at("cname"), [{ type: "txt" }], true)).toMatch(
+			/other records exist/,
+		);
+		expect(getDnsRecordConflict(at("mx"), [{ type: "cname" }], true)).toMatch(
+			/CNAME record exists/,
+		);
+		expect(getDnsRecordConflict(at("cname"), [], true)).toBeNull();
+	});
+
+	test("requires flattening for an apex CNAME on managed zones", () => {
+		expect(getDnsRecordConflict(at("cname", "@"), [], true)).toMatch(
+			/flattening/,
+		);
+		expect(
+			getDnsRecordConflict(
+				{ name: "@", type: "cname", flattenCname: true },
+				[{ type: "txt" }, { type: "mx" }],
+				true,
+			),
+		).toBeNull();
+		expect(
+			getDnsRecordConflict(
+				at("txt", "@"),
+				[{ type: "cname", flattenCname: true }],
+				true,
+			),
+		).toBeNull();
+	});
+});
+
+describe("requiresExclusiveCname", () => {
+	test("only applies to managed zones", () => {
+		expect(
+			requiresExclusiveCname({ dnsProvider: DnsProvider.GOOGLE_CLOUD_DNS }),
+		).toBe(true);
+		expect(
+			requiresExclusiveCname({ dnsProvider: DnsProvider.SELF_HOSTED }),
+		).toBe(false);
 	});
 });
 
@@ -73,6 +120,26 @@ describe("classifyImportCandidates", () => {
 			["slow", "a", "invalid"],
 		]);
 		expect(result[2].reason).toMatch(/CNAME record exists/);
+	});
+
+	test("applies the managed-zone CNAME rules to imports", () => {
+		const result = classifyImportCandidates(
+			existing,
+			[
+				candidate("@", "cname", "apex.host.net"),
+				candidate("app", "txt", "hello"),
+				candidate("blog", "cname", "blogs.host.net"),
+				candidate("blog", "txt", "hello"),
+			],
+			true,
+		);
+
+		expect(result.map((r) => r.status)).toEqual([
+			"conflict",
+			"conflict",
+			"new",
+			"conflict",
+		]);
 	});
 
 	test("treats MX records with different priorities as different", () => {

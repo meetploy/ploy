@@ -15,6 +15,7 @@
 		"@hono/node-server": "^1.14.4",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
+		"@meetploy/dns": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"dns2": "^2.1.0",
