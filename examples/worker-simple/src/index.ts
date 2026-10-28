@@ -1,5 +1,7 @@
 import { id } from "@steebchen/id";
 
+import { handleErrorRoute } from "./errors.js";
+
 export default {
 	async fetch(request, _env, ctx) {
 		const url = new URL(request.url);
@@ -14,6 +16,13 @@ export default {
 						? null
 						: await request.text(),
 			});
+		}
+
+		if (url.pathname.startsWith("/errors/")) {
+			const errorResponse = handleErrorRoute(url.pathname, ctx);
+			if (errorResponse) {
+				return await errorResponse;
+			}
 		}
 
 		if (url.pathname === "/burn-cpu") {

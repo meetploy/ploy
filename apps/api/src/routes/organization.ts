@@ -14,6 +14,7 @@ import {
 	sql,
 	BuildMachineType,
 	CronExecutionStatus,
+	EmailDomainStatus,
 	MessageStatus,
 	OrganizationPlan,
 	OrganizationRole,
@@ -2307,7 +2308,14 @@ const authBindingSchema = z.object({
 	requireName: z.boolean(),
 	passwordEnabled: z.boolean(),
 	passkeyEnabled: z.boolean(),
+	/** Email sign-in links; only work while the organization can send email. */
+	magicLinkEnabled: z.boolean(),
 	sessionExpiry: z.number(),
+	requireEmailVerification: z.boolean(),
+	/** Sending domain for auth emails; null uses the org's ploy.email domain. */
+	emailDomainId: z.string().nullable(),
+	emailFromLocalPart: z.string(),
+	emailFromName: z.string().nullable(),
 	providers: z.array(authProviderSchema),
 	createdAt: z.coerce.date(),
 	updatedAt: z.coerce.date(),
@@ -2334,7 +2342,12 @@ function serializeAuthBinding(
 		requireName: binding.requireName,
 		passwordEnabled: binding.passwordEnabled,
 		passkeyEnabled: binding.passkeyEnabled,
+		magicLinkEnabled: binding.magicLinkEnabled,
 		sessionExpiry: binding.sessionExpiry,
+		requireEmailVerification: binding.requireEmailVerification,
+		emailDomainId: binding.emailDomainId,
+		emailFromLocalPart: binding.emailFromLocalPart,
+		emailFromName: binding.emailFromName,
 		providers: Object.values(AuthProvider).map((provider) => {
 			const row = binding.providers.find((p) => p.provider === provider);
 			return {
@@ -2456,7 +2469,28 @@ const updateAuthBindingSettingsSchema = z.object({
 	requireName: z.boolean().optional(),
 	passwordEnabled: z.boolean().optional(),
 	passkeyEnabled: z.boolean().optional(),
+	magicLinkEnabled: z.boolean().optional(),
 	sessionExpiry: z.number().int().min(300).max(7776000).optional(), // 5 minutes to 90 days
+	requireEmailVerification: z.boolean().optional(),
+	emailDomainId: z.string().min(1).nullable().optional(),
+	emailFromLocalPart: z
+		.string()
+		.trim()
+		.min(1)
+		.max(64)
+		.regex(
+			/^[A-Za-z0-9](?:[A-Za-z0-9._+-]*[A-Za-z0-9])?$/,
+			"Use letters, digits, dots, hyphens, underscores or plus signs",
+		)
+		.refine((value) => !value.includes(".."), "Dots must not repeat")
+		.optional(),
+	emailFromName: z
+		.string()
+		.trim()
+		.max(100)
+		.refine((value) => !/[\r\n]/.test(value), "Must be a single line")
+		.nullable()
+		.optional(),
 	providers: z
 		.object({
 			google: authProviderUpdateSchema.optional(),
@@ -2645,11 +2679,31 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	const hasSignInMethod =
 		(settings.passwordEnabled ?? authBinding.passwordEnabled) ||
 		(settings.passkeyEnabled ?? authBinding.passkeyEnabled) ||
+		(settings.magicLinkEnabled ?? authBinding.magicLinkEnabled) ||
 		Object.values(AuthProvider).some(providerEnabled);
 	if (!hasSignInMethod) {
 		throw new HTTPException(400, {
 			message: "Enable at least one sign-in method",
 		});
+	}
+
+	if (settings.emailDomainId) {
+		const emailDomain = await db.query.emailDomain.findFirst({
+			where: {
+				id: settings.emailDomainId,
+				organizationId: id,
+				status: EmailDomainStatus.VERIFIED,
+			},
+			columns: { id: true },
+		});
+		if (!emailDomain) {
+			throw new HTTPException(400, {
+				message: "Choose a verified sending domain of this organization",
+			});
+		}
+	}
+	if (settings.emailFromName === "") {
+		settings.emailFromName = null;
 	}
 
 	await db.transaction(async (tx) => {

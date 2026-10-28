@@ -23,6 +23,7 @@ import {
 	KeyRound,
 	LayoutDashboard,
 	ListChecks,
+	Mail,
 	MoonIcon,
 	ScrollText,
 	Settings,
@@ -215,6 +216,11 @@ const ORGANIZATION_NAVIGATION: readonly NavItem[] = [
 		href: "domains",
 		label: "Domains",
 		icon: Globe,
+	},
+	{
+		href: "email",
+		label: "Email",
+		icon: Mail,
 	},
 ] as const;
 

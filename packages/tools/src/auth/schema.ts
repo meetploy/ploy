@@ -6,6 +6,7 @@ export function authTables(prefix: string): AuthTables {
 		sessions: `${prefix}sessions`,
 		identities: `${prefix}identities`,
 		passkeys: `${prefix}passkeys`,
+		tokens: `${prefix}tokens`,
 	};
 }
 
@@ -18,7 +19,7 @@ export const PLOY_AUTH_TABLES = authTables("ploy_");
  * declare it NOT NULL without a default, so writers always set it explicitly.
  */
 export function authSchemaSql(tables: AuthTables = PLOY_AUTH_TABLES): string {
-	const { users, sessions, identities, passkeys } = tables;
+	const { users, sessions, identities, passkeys, tokens } = tables;
 	return `
 CREATE TABLE IF NOT EXISTS ${users} (
   id TEXT PRIMARY KEY,
@@ -65,11 +66,24 @@ CREATE TABLE IF NOT EXISTS ${passkeys} (
   last_used_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS ${tokens} (
+  id TEXT PRIMARY KEY,
+  purpose TEXT NOT NULL,
+  token_hash TEXT UNIQUE NOT NULL,
+  email TEXT NOT NULL,
+  user_id TEXT,
+  metadata TEXT,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_${users}_email ON ${users}(email);
 CREATE INDEX IF NOT EXISTS idx_${sessions}_user_id ON ${sessions}(user_id);
 CREATE INDEX IF NOT EXISTS idx_${sessions}_hash ON ${sessions}(token_hash);
 CREATE INDEX IF NOT EXISTS idx_${sessions}_expires ON ${sessions}(expires_at);
 CREATE INDEX IF NOT EXISTS idx_${identities}_user_id ON ${identities}(user_id);
 CREATE INDEX IF NOT EXISTS idx_${passkeys}_user_id ON ${passkeys}(user_id);
+CREATE INDEX IF NOT EXISTS idx_${tokens}_expires ON ${tokens}(expires_at);
 `;
 }

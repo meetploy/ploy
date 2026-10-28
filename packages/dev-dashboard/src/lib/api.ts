@@ -440,6 +440,39 @@ export async function updateAuthSettings(
 	});
 }
 
+// Local auth inbox APIs
+export interface AuthEmailSummary {
+	id: string;
+	createdAt: string;
+	to: string;
+	subject: string;
+}
+
+export interface AuthEmail extends AuthEmailSummary {
+	html: string;
+	text: string;
+}
+
+export async function fetchAuthEmails(): Promise<{
+	emails: AuthEmailSummary[];
+}> {
+	return await request<{ emails: AuthEmailSummary[] }>("/api/auth/emails");
+}
+
+export async function fetchAuthEmail(
+	id: string,
+): Promise<{ email: AuthEmail }> {
+	return await request<{ email: AuthEmail }>(
+		`/api/auth/emails/${encodeURIComponent(id)}`,
+	);
+}
+
+export async function clearAuthEmails(): Promise<{ success: boolean }> {
+	return await request<{ success: boolean }>("/api/auth/emails", {
+		method: "DELETE",
+	});
+}
+
 // File Storage APIs
 export interface FileStorageEntry {
 	key: string;

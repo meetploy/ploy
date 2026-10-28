@@ -2349,6 +2349,7 @@ export const projectAuthBinding = snakeCase.table(
 		requireName: boolean().notNull().default(false), // Require name during signup
 		passwordEnabled: boolean().notNull().default(true),
 		passkeyEnabled: boolean().notNull().default(false),
+		magicLinkEnabled: boolean().notNull().default(false),
 		sessionExpiry: integer().notNull().default(604800),
 		// Sender for auth emails; null sends from the org's ploy.email domain.
 		emailDomainId: cText().references(() => emailDomain.id, {

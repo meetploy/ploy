@@ -513,6 +513,9 @@ importers:
       '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@meetploy/email':
+        specifier: workspace:*
+        version: link:../../packages/email
       '@meetploy/instrumentation':
         specifier: workspace:*
         version: link:../../packages/instrumentation

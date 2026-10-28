@@ -33,11 +33,32 @@ To sign out, `POST` to `/_ploy/auth/signout`.
 
 ## What they show
 
-The pages follow your project's [sign-in methods](/auth#configure-sign-in-methods): Google, Apple, and GitHub buttons, passkeys, and the email and password form, each only when enabled. **Require name** adds a name field to sign-up, and when sign-ups are off the sign-up page says so.
+The pages follow your project's [sign-in methods](/auth#configure-sign-in-methods): Google, Apple, and GitHub buttons, passkeys, the email and password form, and **Email me a sign-in link**, each only when enabled. **Require name** adds a name field to sign-up, and when sign-ups are off the sign-up page says so.
 
 The heading shows your project name. Pages follow the visitor's light or dark system preference.
 
 If a social sign-in fails, the user returns to the page with the reason shown, for example when they cancel at the provider.
+
+## Forgot password
+
+When password sign-in is on and auth emails are enabled, the sign-in page links to **Forgot password?**. Two more pages handle the reset:
+
+```
+https://<your-domain>/_ploy/auth/forgot-password?redirectTo=/dashboard
+https://<your-domain>/_ploy/auth/reset-password?token=...
+```
+
+The first asks for the email address and sends a reset link; the second, opened from that link, sets the new password and returns to sign-in. When [email verification is required](/auth/emails#require-a-verified-email), sign-up tells the user to check their inbox and sign-in offers **Resend verification email**. See [Emails, sign-in links and passwords](/auth/emails).
+
+## Sign-in links
+
+When [sign-in links](/auth/emails#sign-in-links) are on and auth emails are enabled, the sign-in page offers **Email me a sign-in link** next to the password form; without password sign-in it is the form's main button. The user enters their email, gets a link valid for 15 minutes, and opening it shows a confirmation page:
+
+```
+https://<your-domain>/_ploy/auth/magic-link/verify?token=...
+```
+
+Its **Continue as** button finishes the sign-in and returns to `redirectTo`. For a new address the link creates the account when sign-ups are allowed; with **Require name**, the sign-in page asks for the name first.
 
 ## Security
 
@@ -56,4 +77,4 @@ If a social sign-in fails, the user returns to the page with the reason shown, f
 
 ## Local development
 
-`ploy dev` serves the same pages from the local emulator. With Next.js and `initPloyForDev()`, the helpers point at the emulator automatically.
+`ploy dev` serves the same pages from the local emulator. With Next.js and `initPloyForDev()`, the helpers point at the emulator automatically. Verification, sign-in link, and reset emails land in the dev dashboard under **Auth → Emails**.

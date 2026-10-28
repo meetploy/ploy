@@ -5,6 +5,7 @@ export { SignUpForm } from "./sign-up-form.js";
 export { injectStyles } from "./styles.js";
 export { UserButton } from "./user-button.js";
 export { UserProfile } from "./user-profile.js";
+export { PloyAuthError } from "./types.js";
 
 export type {
 	AuthAppearance,

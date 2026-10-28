@@ -14,6 +14,8 @@ import {
 	useState,
 } from "react";
 
+import { PloyAuthError } from "./types.js";
+
 import type {
 	AuthAppearance,
 	AuthConfig,
@@ -64,6 +66,7 @@ async function request<T>(
 	const data = (await response.json().catch(() => ({}))) as T & {
 		error?: unknown;
 		message?: unknown;
+		code?: unknown;
 	};
 	if (!response.ok) {
 		const message =
@@ -72,9 +75,20 @@ async function request<T>(
 				: typeof data.message === "string"
 					? data.message
 					: fallbackError;
-		throw new Error(message);
+		throw new PloyAuthError(
+			message,
+			typeof data.code === "string" ? data.code : null,
+			response.status,
+		);
 	}
 	return data;
+}
+
+function absoluteUrl(path: string | undefined): string | undefined {
+	if (typeof window === "undefined") {
+		return path;
+	}
+	return new URL(path ?? window.location.href, window.location.href).href;
 }
 
 function takeRedirectError(): string | null {
@@ -126,15 +140,26 @@ export function AuthProvider({
 			password: string,
 			metadata?: Record<string, unknown>,
 		): Promise<PloyUser> => {
-			const data = await request<{ user: PloyUser }>(
+			const data = await request<{
+				user: PloyUser;
+				emailVerificationRequired?: boolean;
+			}>(
 				`${apiUrl}/signup`,
 				{
 					method: "POST",
-					body: JSON.stringify({ email, password, metadata }),
+					body: JSON.stringify({
+						email,
+						password,
+						metadata,
+						redirect: absoluteUrl(undefined),
+					}),
 				},
 				"Sign up failed",
 			);
-			setUser(data.user);
+			// Without a verified email there is no session yet.
+			if (!data.emailVerificationRequired) {
+				setUser(data.user);
+			}
 			return data.user;
 		},
 		[apiUrl],
@@ -149,6 +174,89 @@ export function AuthProvider({
 			);
 			setUser(data.user);
 			return data.user;
+		},
+		[apiUrl],
+	);
+
+	const requestPasswordReset = useCallback(
+		async (email: string, options?: { redirectTo?: string }) => {
+			await request(
+				`${apiUrl}/password/forgot`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						email,
+						redirect: absoluteUrl(options?.redirectTo),
+					}),
+				},
+				"Could not send the reset email",
+			);
+		},
+		[apiUrl],
+	);
+
+	const resetPassword = useCallback(
+		async (token: string, password: string) => {
+			await request(
+				`${apiUrl}/password/reset`,
+				{ method: "POST", body: JSON.stringify({ token, password }) },
+				"Could not reset the password",
+			);
+			setUser(null);
+		},
+		[apiUrl],
+	);
+
+	const sendMagicLink = useCallback(
+		async (
+			email: string,
+			options?: { redirectTo?: string; metadata?: Record<string, unknown> },
+		) => {
+			await request(
+				`${apiUrl}/magic-link`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						email,
+						metadata: options?.metadata,
+						redirect: absoluteUrl(options?.redirectTo),
+					}),
+				},
+				"Could not send the sign-in link",
+			);
+		},
+		[apiUrl],
+	);
+
+	const changePassword = useCallback(
+		async (input: {
+			currentPassword?: string;
+			newPassword: string;
+		}): Promise<PloyUser> => {
+			const data = await request<{ user: PloyUser }>(
+				`${apiUrl}/password/change`,
+				{ method: "POST", body: JSON.stringify(input) },
+				"Could not change the password",
+			);
+			setUser(data.user);
+			return data.user;
+		},
+		[apiUrl],
+	);
+
+	const resendVerification = useCallback(
+		async (email: string, options?: { redirectTo?: string }) => {
+			await request(
+				`${apiUrl}/email/verify/request`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						email,
+						redirect: absoluteUrl(options?.redirectTo),
+					}),
+				},
+				"Could not send the verification email",
+			);
 		},
 		[apiUrl],
 	);
@@ -267,6 +375,11 @@ export function AuthProvider({
 		redirectError,
 		signUp,
 		signIn,
+		requestPasswordReset,
+		resetPassword,
+		sendMagicLink,
+		changePassword,
+		resendVerification,
 		signInWithProvider,
 		signInWithPasskey,
 		signUpWithPasskey,
@@ -276,6 +389,7 @@ export function AuthProvider({
 		listIdentities,
 		unlinkIdentity,
 		appearance,
+		apiUrl,
 		signOut,
 	};
 

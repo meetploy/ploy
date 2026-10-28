@@ -9,6 +9,7 @@ import {
 	Inbox,
 	Info,
 	Loader2,
+	Mail,
 	Shield,
 	Timer,
 	Zap,
@@ -17,6 +18,7 @@ import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { fetchConfig } from "@/lib/api";
 import { AuthDatabasePage } from "@/pages/AuthDatabasePage";
+import { AuthEmailsPage } from "@/pages/AuthEmailsPage";
 import { CachePage } from "@/pages/CachePage";
 import { CronPage } from "@/pages/CronPage";
 import { DatabasePage } from "@/pages/DatabasePage";
@@ -119,6 +121,22 @@ function Sidebar() {
 												className="h-3.5 w-3.5 text-muted-foreground"
 												title="Ploy Auth tables (users & sessions)"
 											/>
+										</Button>
+									</Link>
+									<Link to="/auth/emails">
+										<Button
+											variant={
+												location.pathname === "/auth/emails"
+													? "secondary"
+													: "ghost"
+											}
+											className={cn(
+												"w-full justify-start",
+												location.pathname === "/auth/emails" && "bg-muted",
+											)}
+										>
+											<Mail className="mr-2 h-4 w-4" />
+											Emails
 										</Button>
 									</Link>
 								</div>
@@ -449,6 +467,7 @@ export function App() {
 						<Route path="/" element={<HomePage />} />
 						<Route path="/db/:binding" element={<DatabasePage />} />
 						<Route path="/auth" element={<AuthDatabasePage />} />
+						<Route path="/auth/emails" element={<AuthEmailsPage />} />
 						<Route path="/queues/:binding" element={<QueuesPage />} />
 						<Route path="/state/:binding" element={<StatePage />} />
 						<Route path="/cache/:binding" element={<CachePage />} />

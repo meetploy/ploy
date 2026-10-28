@@ -1,3 +1,4 @@
+export * from "./emails.js";
 export * from "./hosted-pages.js";
 export * from "./oauth.js";
 export * from "./password.js";
