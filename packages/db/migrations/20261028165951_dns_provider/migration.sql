@@ -7,4 +7,8 @@ ALTER TABLE "organization_domain" ADD COLUMN "dns_synced_at" timestamp;--> state
 ALTER TABLE "organization_domain" ADD COLUMN "dns_sync_error" text;--> statement-breakpoint
 ALTER TABLE "organization_domain" ADD COLUMN "dns_revision" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE "organization_domain" ADD COLUMN "dns_synced_revision" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "organization_domain" ADD COLUMN "dns_sync_attempts" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "organization_domain" ADD COLUMN "dns_sync_retry_at" timestamp;--> statement-breakpoint
+ALTER TABLE "organization_domain" ADD COLUMN "ns_checked_at" timestamp;--> statement-breakpoint
+UPDATE "organization_domain" SET "dns_zone_ref" = "id", "dns_sync_status" = 'synced' WHERE "dns_management_mode" = 'ploy_managed';--> statement-breakpoint
 CREATE INDEX "organization_domain_dns_sync_idx" ON "organization_domain" ("dns_management_mode","dns_sync_status");

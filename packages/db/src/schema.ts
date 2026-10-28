@@ -2617,6 +2617,9 @@ export const organizationDomain = snakeCase.table(
 		dnsSyncError: text(),
 		dnsRevision: integer().notNull().default(0),
 		dnsSyncedRevision: integer().notNull().default(0),
+		dnsSyncAttempts: integer().notNull().default(0),
+		dnsSyncRetryAt: timestamp(),
+		nsCheckedAt: timestamp(),
 	},
 	(table) => [
 		index("organization_domain_org_id_idx").on(table.organizationId),
