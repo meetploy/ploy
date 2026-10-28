@@ -36,7 +36,7 @@
 		"@steebchen/id": "1.5.0",
 		"drizzle-orm": "1.0.0-rc.4",
 		"pg": "^8.16.3",
-		"zod": "4.3.5"
+		"zod": "4.6.7"
 	},
 	"devDependencies": {
 		"@types/pg": "^8.15.5",
