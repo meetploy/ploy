@@ -41,6 +41,7 @@ interface AuthBindingBody {
 	authBinding: {
 		passwordEnabled: boolean;
 		passkeyEnabled: boolean;
+		magicLinkEnabled: boolean;
 		sessionExpiry: number;
 		providers: {
 			provider: string;
@@ -225,9 +226,41 @@ describe("organization auth binding settings", () => {
 		const response = await patch(adminId, {
 			passwordEnabled: false,
 			passkeyEnabled: false,
+			magicLinkEnabled: false,
 			providers: { github: { enabled: false } },
 		});
 		expect(response.status).toBe(400);
+	});
+
+	test("saves the magic link toggle, which counts as a sign-in method", async () => {
+		const magicOnly = await patch(adminId, {
+			passwordEnabled: false,
+			passkeyEnabled: false,
+			magicLinkEnabled: true,
+			providers: { github: { enabled: false } },
+		});
+		expect(magicOnly.status).toBe(200);
+		expect(
+			((await magicOnly.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({
+			passwordEnabled: false,
+			passkeyEnabled: false,
+			magicLinkEnabled: true,
+		});
+
+		const lastMethod = await patch(adminId, { magicLinkEnabled: false });
+		expect(lastMethod.status).toBe(400);
+
+		const restored = await patch(adminId, {
+			passwordEnabled: true,
+			passkeyEnabled: true,
+			magicLinkEnabled: false,
+			providers: { github: { enabled: true } },
+		});
+		expect(restored.status).toBe(200);
+		expect(
+			((await restored.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({ magicLinkEnabled: false });
 	});
 
 	test("saves the auth email sender settings", async () => {
