@@ -432,6 +432,14 @@ const authConfig = {
 			redirectURI: `${normalizedApiUrl}/auth/callback/github`,
 		},
 	},
+	account: {
+		accountLinking: {
+			// The dashboard connects GitHub through linkSocial, which needs a
+			// signed-in session, so the GitHub address may differ from the
+			// account's own. Linking never changes the account's email.
+			allowDifferentEmails: true,
+		},
+	},
 	emailAndPassword: {
 		enabled: true,
 		sendResetPassword: async ({
@@ -491,7 +499,7 @@ export const apiAuth = betterAuth({
 					await createBrevoContact(user.email, user.name ?? undefined);
 				},
 				sendVerificationEmail: async ({ user, token }) => {
-					const url = `${apiUrl}/auth/verify-email?token=${token}&callbackURL=${uiUrl}/dashboard?emailVerified=true`;
+					const url = `${normalizedApiUrl}/auth/verify-email?token=${token}&callbackURL=${encodeURIComponent(`${uiUrl}/dashboard?emailVerified=true`)}`;
 					if (!smtpHost || !smtpUser || !smtpPass) {
 						const isDev = process.env.NODE_ENV === "development";
 						const maskedUrl = isDev

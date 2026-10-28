@@ -25,6 +25,7 @@ export function useAuth() {
 	return useMemo(
 		() => ({
 			signIn: authClient.signIn,
+			linkSocial: authClient.linkSocial,
 			signUp: authClient.signUp,
 			signOut: authClient.signOut,
 			useSession: authClient.useSession,

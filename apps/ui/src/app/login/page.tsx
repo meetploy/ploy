@@ -1,5 +1,6 @@
 "use client";
 
+import { PASSKEY_ERROR_CODES } from "@better-auth/passkey/client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Github } from "lucide-react";
@@ -64,13 +65,13 @@ export default function Login() {
 					capture("login_completed", { method: "passkey" });
 					router.push(callbackUrl);
 				} else if (res?.error) {
-					// Ignore cancellation errors - user chose not to use passkey
-					if (!("code" in res.error && res.error.code === "AUTH_CANCELLED")) {
+					// Every failed or aborted browser ceremony reports this message;
+					// the user chose not to use a passkey, so don't show an error.
+					if (
+						res.error.message !== PASSKEY_ERROR_CODES.AUTH_CANCELLED.message
+					) {
 						toast({
-							title:
-								typeof res.error.message === "string" && res.error.message
-									? res.error.message
-									: "Passkey authentication failed",
+							title: res.error.message || "Passkey authentication failed",
 							variant: "destructive",
 						});
 					}
