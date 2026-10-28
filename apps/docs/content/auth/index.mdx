@@ -20,7 +20,7 @@ Users can sign in with:
 | Apple              | Off     | Dashboard, with your Sign in with Apple key |
 | GitHub             | Off     | Dashboard, with your GitHub OAuth App       |
 
-Every method can be turned on or off per project. See [Social sign-in](/auth/social) and [Passkeys](/auth/passkeys) for provider setup, and [Users and data](/auth/users) for how accounts are stored and how to reference them from your own tables.
+Every method can be turned on or off per project. See [Social sign-in](/auth/social) and [Passkeys](/auth/passkeys) for provider setup, [Email verification and password reset](/auth/emails) for the emails Ploy Auth sends, and [Users and data](/auth/users) for how accounts are stored and how to reference them from your own tables.
 
 ## Enable auth
 
@@ -47,14 +47,15 @@ Email and password sign-in works immediately. Turn on other methods from the das
 
 Open **Auth** in the dashboard and select your project. The **Settings** tab has:
 
-| Setting               | Description                                                                                         |
-| --------------------- | --------------------------------------------------------------------------------------------------- |
-| Email and password    | Allow sign-up and sign-in with a password.                                                          |
-| Passkeys              | Allow sign-up and sign-in with Face ID, Touch ID, Windows Hello, or a security key.                 |
-| Google, Apple, GitHub | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register. |
-| Allow sign-ups        | When off, only existing users can sign in, with any method.                                         |
-| Require name          | Password and passkey sign-ups must send `metadata.name`.                                            |
-| Session lifetime      | How long a session lasts, from 1 to 90 days. Defaults to 7 days. Applies to new sessions.           |
+| Setting               | Description                                                                                                                                         |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Email and password    | Allow sign-up and sign-in with a password.                                                                                                          |
+| Passkeys              | Allow sign-up and sign-in with Face ID, Touch ID, Windows Hello, or a security key.                                                                 |
+| Google, Apple, GitHub | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register.                                                 |
+| Allow sign-ups        | When off, only existing users can sign in, with any method.                                                                                         |
+| Require name          | Password and passkey sign-ups must send `metadata.name`.                                                                                            |
+| Session lifetime      | How long a session lasts, from 1 to 90 days. Defaults to 7 days. Applies to new sessions.                                                           |
+| Emails                | Require email verification, and the address verification and reset emails are sent from. See [Email verification and password reset](/auth/emails). |
 
 Changes take effect on the next request; no redeploy is needed. At least one sign-in method must stay on.
 
@@ -83,6 +84,12 @@ All endpoints are served on your app's domain at `/_ploy/auth/*` and use the `pl
 | `/passkeys/{id}`            | DELETE    | Remove one of the signed-in user's passkeys                 |
 | `/me`                       | GET       | The current user                                            |
 | `/signout`                  | POST      | Revoke the current session                                  |
+| `/email/verify/request`     | POST      | Send the verification email again                           |
+| `/email/verify`             | GET       | Verification link target                                    |
+| `/password/forgot`          | POST      | Email a password reset link                                 |
+| `/password/reset`           | POST      | Set a new password with a reset token                       |
+
+See [Email verification and password reset](/auth/emails) for the email endpoints and the hosted reset pages.
 
 Errors are JSON with a human-readable `error` and a stable `code`:
 
@@ -113,6 +120,8 @@ const { user } = await response.json();
 ```
 
 `/signin` takes `{ email, password }` and returns `{ user }` the same way. Emails are trimmed and lowercased.
+
+When [email verification is required](/auth/emails#require-a-verified-email), `/signup` responds with `{ user, emailVerificationRequired: true }` and no cookie, and `/signin` fails with code `email_not_verified` until the user opens the link in their verification email.
 
 ### Social sign-in
 

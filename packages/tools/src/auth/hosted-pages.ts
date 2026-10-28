@@ -15,10 +15,23 @@ export interface HostedPageOptions {
 	/** `ploy_auth_error` code from a failed social sign-in. */
 	error: string | null;
 	nonce: string;
+	/** Show "Forgot password?": password sign-in is on and email is configured. */
+	passwordResetEnabled?: boolean;
+	/** `ploy_auth_status` code, e.g. after a password reset. */
+	status?: string | null;
+}
+
+export interface PasswordPageOptions {
+	appName: string;
+	/** Validated destination after signing in again. */
+	redirectTo: string;
+	nonce: string;
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
 	access_denied: "Sign-in was cancelled.",
+	email_not_verified: "Verify your email address before signing in.",
+	invalid_token: "This link is invalid or has expired.",
 	account_exists:
 		"An account with this email already exists. Sign in with your existing method first.",
 	signups_disabled: "Sign-ups are disabled for this app.",
@@ -26,6 +39,11 @@ const ERROR_MESSAGES: Record<string, string> = {
 	invalid_state: "Your sign-in attempt expired. Please try again.",
 	provider_disabled: "This sign-in method is not available.",
 	rate_limited: "Too many attempts. Please try again later.",
+};
+
+const STATUS_MESSAGES: Record<string, string> = {
+	email_verified: "Your email address is verified. You can sign in now.",
+	password_reset: "Your password was changed. Sign in with your new password.",
 };
 
 const ICONS: Record<AuthProviderId | "passkey", string> = {
@@ -61,7 +79,10 @@ input:focus{outline:none;border-color:var(--fg)}
 .primary:hover:not(:disabled){background:var(--primary-hover)}
 button:disabled{opacity:.6;cursor:not-allowed}
 .error{color:var(--danger);background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:8px;padding:8px 12px;margin-bottom:16px}
-.error[hidden]{display:none}
+.notice{color:var(--fg);background:var(--hover);border:1px solid var(--border);border-radius:8px;padding:8px 12px;margin-bottom:16px}
+[hidden]{display:none!important}
+.row-link{display:block;text-align:right;margin-top:6px;font-size:13px;color:var(--muted);text-decoration:none}
+.row-link:hover{color:var(--fg);text-decoration:underline}
 .footer{margin:24px 0 0;text-align:center;color:var(--muted)}
 .footer a{color:var(--fg);font-weight:500;text-decoration:none}
 .footer a:hover{text-decoration:underline}
@@ -74,8 +95,11 @@ const SCRIPT = `
 const cfg = JSON.parse(document.getElementById("ploy-auth-config").textContent);
 const base = new URL("./", location.href);
 const errorBox = document.getElementById("error");
+const noticeBox = document.getElementById("notice");
+const resendButton = document.getElementById("resend");
 const buttons = () => document.querySelectorAll("button");
-function showError(message) { errorBox.textContent = message; errorBox.hidden = false; }
+function showError(message) { noticeBox.hidden = true; errorBox.textContent = message; errorBox.hidden = false; }
+function showNotice(message) { errorBox.hidden = true; noticeBox.textContent = message; noticeBox.hidden = false; }
 function setBusy(busy) { buttons().forEach((b) => { b.disabled = busy; }); }
 async function api(path, body) {
   const res = await fetch(new URL(path, base), {
@@ -85,14 +109,23 @@ async function api(path, body) {
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || data.message || "Something went wrong");
+  if (!res.ok) { const err = new Error(data.error || data.message || "Something went wrong"); err.code = data.code; throw err; }
   return data;
 }
-async function run(action) {
+async function run(action, done) {
   errorBox.hidden = true;
+  if (resendButton) resendButton.hidden = true;
   setBusy(true);
-  try { await action(); location.assign(cfg.redirectTo); }
-  catch (err) { if (err && err.name !== "NotAllowedError") showError(err.message || String(err)); setBusy(false); }
+  try {
+    const data = await action();
+    if (done) { setBusy(false); done(data); }
+    else if (data && data.emailVerificationRequired) { setBusy(false); showNotice("Check your inbox: we sent you a link to verify your email address."); }
+    else location.assign(cfg.redirectTo);
+  } catch (err) {
+    if (err && err.name !== "NotAllowedError") showError(err.message || String(err));
+    if (err && err.code === "email_not_verified" && resendButton) resendButton.hidden = false;
+    setBusy(false);
+  }
 }
 const dec = (s) => { const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)).buffer; };
 const enc = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
@@ -125,15 +158,33 @@ document.querySelectorAll("[data-provider]").forEach((button) => {
 });
 const passkeyButton = document.getElementById("passkey");
 const form = document.getElementById("form");
+const field = (name) => String(new FormData(form).get(name) || "");
 if (passkeyButton && cfg.mode === "sign-in") passkeyButton.addEventListener("click", () => run(passkeySignIn));
 const validWithoutPassword = () => [...form.querySelectorAll("input")].filter((i) => i.name !== "password").every((i) => i.reportValidity());
 if (passkeyButton && cfg.mode === "sign-up") passkeyButton.addEventListener("click", () => { if (validWithoutPassword()) run(() => passkeySignUp(signUpBody(form))); });
-if (form) form.addEventListener("submit", (event) => {
+if (resendButton) resendButton.addEventListener("click", () => {
+  run(() => api("email/verify/request", { email: field("email"), redirect: cfg.redirectTo }), () => showNotice("Verification email sent. Check your inbox."));
+});
+if (form && (cfg.mode === "sign-in" || cfg.mode === "sign-up")) form.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!cfg.password) { run(() => passkeySignUp(signUpBody(form))); return; }
-  const data = new FormData(form);
-  const body = { ...signUpBody(form), password: String(data.get("password") || "") };
+  const body = { ...signUpBody(form), password: field("password") };
+  if (cfg.mode === "sign-up") body.redirect = cfg.redirectTo;
   run(() => api(cfg.mode === "sign-in" ? "signin" : "signup", body));
+});
+if (form && cfg.mode === "forgot-password") form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  run(() => api("password/forgot", { email: field("email"), redirect: cfg.redirectTo }), () => { form.reset(); showNotice("If an account exists for that email, we sent a link to reset your password."); });
+});
+if (form && cfg.mode === "reset-password") form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (field("password") !== field("confirm")) { showError("The passwords do not match."); return; }
+  run(() => api("password/reset", { token: cfg.token, password: field("password") }), () => {
+    const next = new URL("sign-in", base);
+    next.searchParams.set("redirectTo", cfg.redirectTo);
+    next.searchParams.set("ploy_auth_status", "password_reset");
+    location.assign(next);
+  });
 });
 `;
 
@@ -172,6 +223,49 @@ export function hostedPageHeaders(nonce: string): Record<string, string> {
 	};
 }
 
+function pageHref(page: string, redirectTo: string): string {
+	return escapeHtml(`${page}?redirectTo=${encodeURIComponent(redirectTo)}`);
+}
+
+function renderDocument(options: {
+	title: string;
+	heading: string;
+	subtitle: string;
+	appName: string;
+	error: string | null;
+	notice: string | null;
+	body: string;
+	footer: string;
+	config: Record<string, unknown>;
+	nonce: string;
+}): string {
+	const { nonce } = options;
+	const appName = escapeHtml(options.appName);
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${escapeHtml(options.title)} · ${appName}</title>
+<style nonce="${nonce}">${CSS}</style>
+</head>
+<body>
+<main>
+<h1>${escapeHtml(options.heading)}</h1>
+<p class="subtitle">${escapeHtml(options.subtitle)} ${appName}</p>
+<div id="error" class="error" role="alert"${options.error ? "" : " hidden"}>${options.error ? escapeHtml(options.error) : ""}</div>
+<div id="notice" class="notice" role="status"${options.notice ? "" : " hidden"}>${options.notice ? escapeHtml(options.notice) : ""}</div>
+${options.body}
+${options.footer}
+<div class="branding">Secured by Ploy Auth</div>
+</main>
+<script type="application/json" id="ploy-auth-config">${jsonForScript(options.config)}</script>
+<script nonce="${nonce}">${SCRIPT}</script>
+</body>
+</html>`;
+}
+
 /**
  * Full-page sign-in or sign-up UI served at `/_ploy/auth/sign-in` and
  * `/_ploy/auth/sign-up`. Self-contained: no external scripts, styles or fonts.
@@ -183,14 +277,18 @@ export function renderHostedPage(options: HostedPageOptions): string {
 	const providers = Object.keys(settings.providers) as AuthProviderId[];
 	const showForm =
 		settings.passwordEnabled || (!isSignIn && settings.passkeyEnabled);
-	const appName = escapeHtml(options.appName);
 	const otherMode = isSignIn ? "sign-up" : "sign-in";
-	const otherHref = escapeHtml(
-		`${otherMode}?redirectTo=${encodeURIComponent(options.redirectTo)}`,
-	);
+	const otherHref = pageHref(otherMode, options.redirectTo);
 	const errorMessage = options.error
 		? (ERROR_MESSAGES[options.error] ?? "Sign-in failed. Please try again.")
 		: null;
+	const notice = options.status
+		? (STATUS_MESSAGES[options.status] ?? null)
+		: null;
+	const forgotLink =
+		isSignIn && options.passwordResetEnabled
+			? `<a class="row-link" href="${pageHref("forgot-password", options.redirectTo)}">Forgot password?</a>`
+			: "";
 
 	const providerButtons = providers
 		.map(
@@ -210,7 +308,7 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			: "",
 		`<div><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="${isSignIn ? "username webauthn" : "email"}" required></div>`,
 		settings.passwordEnabled
-			? `<div><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="${isSignIn ? "current-password" : "new-password"}" ${isSignIn ? "" : `minlength="${MIN_PASSWORD_LENGTH}"`} required></div>`
+			? `<div><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="${isSignIn ? "current-password" : "new-password"}" ${isSignIn ? "" : `minlength="${MIN_PASSWORD_LENGTH}"`} required>${forgotLink}</div>`
 			: "",
 	].join("");
 
@@ -225,7 +323,7 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			? `<p class="subtitle">Sign-ups are disabled for this app.</p>`
 			: `${methods ? `<div class="methods">${methods}</div>` : ""}${methods && showForm ? '<div class="divider">or</div>' : ""}${
 					showForm
-						? `<form id="form">${fields}<button type="submit" class="primary">${submitLabel}</button>${!isSignIn ? passkeyButton : ""}</form>`
+						? `<form id="form">${fields}<button type="submit" class="primary">${submitLabel}</button>${isSignIn ? '<button type="button" class="alt" id="resend" hidden>Resend verification email</button>' : passkeyButton}</form>`
 						: ""
 				}`;
 
@@ -234,32 +332,73 @@ export function renderHostedPage(options: HostedPageOptions): string {
 			? ""
 			: `<p class="footer">${isSignIn ? "Don&#39;t have an account?" : "Already have an account?"} <a href="${otherHref}">${isSignIn ? "Sign up" : "Sign in"}</a></p>`;
 
-	const config = jsonForScript({
-		mode,
-		password: settings.passwordEnabled,
-		redirectTo: options.redirectTo,
+	return renderDocument({
+		title: isSignIn ? "Sign in" : "Sign up",
+		heading: isSignIn ? "Sign in" : "Create your account",
+		subtitle: isSignIn ? "to continue to" : "for",
+		appName: options.appName,
+		error: errorMessage,
+		notice,
+		body,
+		footer,
+		config: {
+			mode,
+			password: settings.passwordEnabled,
+			redirectTo: options.redirectTo,
+		},
+		nonce,
 	});
+}
 
-	return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>${isSignIn ? "Sign in" : "Sign up"} · ${appName}</title>
-<style nonce="${nonce}">${CSS}</style>
-</head>
-<body>
-<main>
-<h1>${isSignIn ? "Sign in" : "Create your account"}</h1>
-<p class="subtitle">${isSignIn ? "to continue to" : "for"} ${appName}</p>
-<div id="error" class="error" role="alert"${errorMessage ? "" : " hidden"}>${errorMessage ? escapeHtml(errorMessage) : ""}</div>
-${body}
-${footer}
-<div class="branding">Secured by Ploy Auth</div>
-</main>
-<script type="application/json" id="ploy-auth-config">${config}</script>
-<script nonce="${nonce}">${SCRIPT}</script>
-</body>
-</html>`;
+function backToSignIn(redirectTo: string): string {
+	return `<p class="footer"><a href="${pageHref("sign-in", redirectTo)}">Back to sign in</a></p>`;
+}
+
+/** `/_ploy/auth/forgot-password`: asks for the email to send a reset link to. */
+export function renderForgotPasswordPage(
+	options: PasswordPageOptions & { available: boolean },
+): string {
+	const body = options.available
+		? `<form id="form"><div><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" required></div><button type="submit" class="primary">Send reset link</button></form>`
+		: `<p class="subtitle">Password reset is not available for this app.</p>`;
+	return renderDocument({
+		title: "Forgot password",
+		heading: "Reset your password",
+		subtitle: "for",
+		appName: options.appName,
+		error: null,
+		notice: null,
+		body,
+		footer: backToSignIn(options.redirectTo),
+		config: { mode: "forgot-password", redirectTo: options.redirectTo },
+		nonce: options.nonce,
+	});
+}
+
+/**
+ * `/_ploy/auth/reset-password?token=`: choose a new password. A null token
+ * means the link is invalid, expired or already used.
+ */
+export function renderResetPasswordPage(
+	options: PasswordPageOptions & { token: string | null },
+): string {
+	const body = options.token
+		? `<form id="form"><div><label for="password">New password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><div><label for="confirm">Confirm new password</label><input id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><button type="submit" class="primary">Change password</button></form>`
+		: `<p class="footer"><a href="${pageHref("forgot-password", options.redirectTo)}">Request a new link</a></p>`;
+	return renderDocument({
+		title: "Reset password",
+		heading: "Choose a new password",
+		subtitle: "for",
+		appName: options.appName,
+		error: options.token ? null : (ERROR_MESSAGES.invalid_token ?? null),
+		notice: null,
+		body,
+		footer: backToSignIn(options.redirectTo),
+		config: {
+			mode: "reset-password",
+			redirectTo: options.redirectTo,
+			token: options.token,
+		},
+		nonce: options.nonce,
+	});
 }

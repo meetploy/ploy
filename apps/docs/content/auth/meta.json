@@ -5,6 +5,7 @@
 	"pages": [
 		"index",
 		"hosted-pages",
+		"emails",
 		"components",
 		"nextjs",
 		"react",

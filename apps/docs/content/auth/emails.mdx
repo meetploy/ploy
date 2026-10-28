@@ -1,0 +1,106 @@
+---
+title: Email verification and password reset
+description: Verify users' email addresses, let them reset forgotten passwords, and choose the address Ploy Auth sends from.
+icon: Mail
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Email verification and password reset
+
+Ploy Auth sends three emails for your app, through [Ploy Email](/email):
+
+| Email               | Sent when                                                   |
+| ------------------- | ----------------------------------------------------------- |
+| Verify your email   | A user signs up with a password, or asks for the link again |
+| Reset your password | A user asks for a reset on the **Forgot password?** page    |
+| Password changed    | A password was reset, as a notice to the account owner      |
+
+The emails show your project name and work without any code in your app.
+
+<Callout type="info">
+	Auth emails are off until email sending is enabled for your organization under
+	**Dashboard → Email**. Until then, password reset is unavailable and email
+	verification is not enforced. Everything else keeps working.
+</Callout>
+
+## Email verification
+
+After a password sign-up, Ploy Auth emails a verification link. It is valid for 24 hours. Opening it marks the account as verified (`emailVerified: true`) and sends the user back to your app with `?ploy_auth_status=email_verified`; an invalid or expired link adds `?ploy_auth_error=invalid_token` instead.
+
+Users who sign in with Google, Apple, or GitHub are verified when the provider confirms their email, so they never get this email.
+
+### Require a verified email
+
+Turn on **Require email verification** under **Auth → Settings → Emails** to keep unverified password users out:
+
+- Sign-up still creates the account and sends the link, but responds with `emailVerificationRequired: true` and no session.
+- Password and passkey sign-in for an unverified password account fail with `403` and code `email_not_verified`. The error only appears after the correct password, so it does not reveal which emails have accounts.
+- The [hosted sign-in page](/auth/hosted-pages) and `SignInForm` then offer **Resend verification email**.
+
+The setting has no effect while auth emails are off, so users are never locked out by an email that can't be sent.
+
+## Password reset
+
+When password sign-in is on and auth emails are enabled, the hosted sign-in page and `SignInForm` show **Forgot password?**. It opens `/_ploy/auth/forgot-password`, which emails a link to `/_ploy/auth/reset-password`.
+
+- The link is valid for one hour and works once: it stops working as soon as the password changes.
+- Setting the new password signs the user out on every device and marks their email as verified.
+- The forgot-password page responds the same whether or not an account exists, so it can't be used to find out who has an account. Accounts that only use passkeys or social sign-in have no password and get no email.
+
+After the reset the user lands on the sign-in page with a confirmation and continues to the `redirectTo` you passed to `/forgot-password`.
+
+## Sender settings
+
+Configure the sender under **Auth → Settings → Emails**:
+
+| Setting      | Description                                                                                        |
+| ------------ | -------------------------------------------------------------------------------------------------- |
+| Send from    | Your organization's `<name>.ploy.email` domain (the default) or one of its verified custom domains |
+| Address      | The part before the `@`, for example `noreply` (the default) or `hello`                            |
+| Display name | The name shown in the inbox. Defaults to the project name                                          |
+
+The settings show a preview of the From address, for example `Acme <noreply@acme.ploy.email>`. If a custom domain stops being verified, emails are sent from the `ploy.email` domain until it is verified again. See [Email](/email) to add a custom domain.
+
+## Rate limits
+
+To protect your users' inboxes, verification and reset emails are limited to 3 per hour per email address and 10 per hour per IP address. Further requests return `429` with `code: "rate_limited"` and a `Retry-After` header. Emails also count toward your project's daily email limit.
+
+## Endpoints
+
+| Endpoint                | Method | Body                   | Description                                             |
+| ----------------------- | ------ | ---------------------- | ------------------------------------------------------- |
+| `/email/verify/request` | POST   | `{ email, redirect? }` | Send the verification email again. Always returns `200` |
+| `/email/verify`         | GET    | `?token=&redirect=`    | The link in the verification email                      |
+| `/password/forgot`      | POST   | `{ email, redirect? }` | Send a password reset email. Always returns `200`       |
+| `/password/reset`       | POST   | `{ token, password }`  | Set a new password with the token from the reset link   |
+| `/forgot-password`      | GET    | `?redirectTo=`         | Hosted page to request a reset link                     |
+| `/reset-password`       | GET    | `?token=&redirectTo=`  | Hosted page to choose a new password                    |
+
+`redirect` and `redirectTo` accept a path or a URL on your app's origin, like everywhere else in Ploy Auth. `/email/verify/request` and `/password/forgot` return `403` with code `email_unavailable` while auth emails are off. `GET /config` reports `emailVerificationRequired` and `passwordResetEnabled` so you can adapt your own UI.
+
+With `@meetploy/auth-react`, use the hook instead of calling the endpoints:
+
+```tsx
+import { PloyAuthError, useAuth } from "@meetploy/auth-react";
+
+const { signIn, resendVerification, requestPasswordReset, resetPassword } =
+	useAuth();
+
+try {
+	await signIn(email, password);
+} catch (error) {
+	if (error instanceof PloyAuthError && error.code === "email_not_verified") {
+		await resendVerification(email);
+	}
+}
+
+await requestPasswordReset(email, { redirectTo: "/account" });
+await resetPassword(token, newPassword);
+```
+
+## Local development
+
+Under `ploy dev` nothing is sent. Every auth email lands in a local inbox instead: open the dev dashboard and choose **Auth → Emails** to read it and click its links. The terminal also prints each email's link.
+
+Email verification is not required locally unless you turn on **Require email verification** in the dev dashboard's auth settings.

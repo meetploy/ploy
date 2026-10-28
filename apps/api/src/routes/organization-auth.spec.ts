@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
 	AuthProvider,
 	db,
+	EmailDomainKind,
+	EmailDomainStatus,
 	eq,
 	OrganizationRole,
 	sql,
@@ -54,7 +56,11 @@ describe("organization auth binding settings", () => {
 	let adminId: string;
 	let developerId: string;
 	let organizationId: string;
+	let otherOrganizationId: string;
 	let authBindingId: string;
+	let verifiedDomainId: string;
+	let pendingDomainId: string;
+	let foreignDomainId: string;
 
 	const patch = (userId: string, body: unknown) =>
 		testApp.request(`/orgs/${organizationId}/auth-bindings/${authBindingId}`, {
@@ -106,12 +112,46 @@ describe("organization auth binding settings", () => {
 			})
 			.returning();
 		authBindingId = binding.id;
+
+		const [other] = await db
+			.insert(tables.organization)
+			.values({ name: `Auth other ${key}` })
+			.returning();
+		otherOrganizationId = other.id;
+		const [verified, pending, foreign] = await db
+			.insert(tables.emailDomain)
+			.values([
+				{
+					organizationId,
+					domain: `mail.verified-${key}.example.com`,
+					kind: EmailDomainKind.CUSTOM,
+					status: EmailDomainStatus.VERIFIED,
+				},
+				{
+					organizationId,
+					domain: `mail.pending-${key}.example.com`,
+					kind: EmailDomainKind.CUSTOM,
+				},
+				{
+					organizationId: otherOrganizationId,
+					domain: `mail.foreign-${key}.example.com`,
+					kind: EmailDomainKind.CUSTOM,
+					status: EmailDomainStatus.VERIFIED,
+				},
+			])
+			.returning();
+		verifiedDomainId = verified.id;
+		pendingDomainId = pending.id;
+		foreignDomainId = foreign.id;
 	});
 
 	afterAll(async () => {
 		await db
 			.delete(tables.organization)
 			.where(eq(tables.organization.id, organizationId));
+		await db
+			.delete(tables.organization)
+			.where(eq(tables.organization.id, otherOrganizationId));
 		for (const userId of [adminId, developerId]) {
 			await db.delete(tables.user).where(eq(tables.user.id, userId));
 		}
@@ -188,6 +228,61 @@ describe("organization auth binding settings", () => {
 			providers: { github: { enabled: false } },
 		});
 		expect(response.status).toBe(400);
+	});
+
+	test("saves the auth email sender settings", async () => {
+		const response = await patch(adminId, {
+			requireEmailVerification: true,
+			emailDomainId: verifiedDomainId,
+			emailFromLocalPart: "hello.team",
+			emailFromName: "Acme Support",
+		});
+		expect(response.status).toBe(200);
+		const { authBinding } = (await response.json()) as {
+			authBinding: Record<string, unknown>;
+		};
+		expect(authBinding).toMatchObject({
+			requireEmailVerification: true,
+			emailDomainId: verifiedDomainId,
+			emailFromLocalPart: "hello.team",
+			emailFromName: "Acme Support",
+		});
+
+		const reset = await patch(adminId, {
+			emailDomainId: null,
+			emailFromName: null,
+		});
+		expect(reset.status).toBe(200);
+		expect(
+			((await reset.json()) as { authBinding: Record<string, unknown> })
+				.authBinding,
+		).toMatchObject({ emailDomainId: null, emailFromName: null });
+	});
+
+	test("rejects sending domains that are unverified or of another organization", async () => {
+		for (const emailDomainId of [
+			pendingDomainId,
+			foreignDomainId,
+			"does-not-exist",
+		]) {
+			const response = await patch(adminId, { emailDomainId });
+			expect(response.status).toBe(400);
+		}
+	});
+
+	test("validates the from address parts", async () => {
+		for (const body of [
+			{ emailFromLocalPart: "" },
+			{ emailFromLocalPart: "a".repeat(65) },
+			{ emailFromLocalPart: "no reply" },
+			{ emailFromLocalPart: "a..b" },
+			{ emailFromLocalPart: "x@evil.com" },
+			{ emailFromName: "Acme\r\nBcc: victim@example.com" },
+			{ emailFromName: "a".repeat(101) },
+		]) {
+			const response = await patch(adminId, body);
+			expect(response.status).toBe(400);
+		}
 	});
 
 	test("developers cannot change auth settings", async () => {

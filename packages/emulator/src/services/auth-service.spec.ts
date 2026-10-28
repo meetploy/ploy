@@ -9,7 +9,9 @@ import { initializeDatabases, type DatabaseManager } from "@/utils/sqlite.js";
 import {
 	createEmulatorAuthRoutes,
 	emulatorAuthProviders,
+	getEmulatorEmail,
 	isLocalOrigin,
+	listEmulatorEmails,
 } from "./auth-service.js";
 
 let dir: string;
@@ -93,6 +95,35 @@ describe("emulator auth", () => {
 		const location = new URL(res.headers.get("Location")!);
 		expect(location.searchParams.get("redirect_uri")).toBe(
 			"http://localhost:3000/_ploy/auth/callback/github",
+		);
+	});
+
+	it("captures auth emails in the local inbox", async () => {
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const config = await app.request("http://localhost:4003/config");
+		expect(await config.json()).toMatchObject({
+			emailVerificationRequired: false,
+			passwordResetEnabled: true,
+		});
+		await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"X-Forwarded-Host": "localhost:3000",
+			},
+			body: JSON.stringify({
+				email: "dev@example.com",
+				password: "password123",
+			}),
+		});
+		const [summary] = listEmulatorEmails(manager.emulatorDb);
+		expect(summary).toMatchObject({
+			to: "dev@example.com",
+			subject: "Verify your email for Ploy Dev",
+		});
+		const email = getEmulatorEmail(manager.emulatorDb, summary.id);
+		expect(email?.text).toContain(
+			"http://localhost:3000/_ploy/auth/email/verify?token=",
 		);
 	});
 

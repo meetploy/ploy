@@ -20,6 +20,10 @@ export const AUTH_RATE_LIMITS = {
 	signinPerEmail: { limit: 10, windowSeconds: 15 * 60 },
 	/** Session reads and sign-outs. */
 	sessionPerIp: { limit: 600, windowSeconds: 60 },
+	/** Verification and password reset emails requested from one IP. */
+	emailPerIp: { limit: 10, windowSeconds: 60 * 60 },
+	/** Verification and password reset emails sent to one address. */
+	emailPerAddress: { limit: 3, windowSeconds: 60 * 60 },
 } satisfies Record<string, RateLimitRule>;
 
 export type AuthRateLimitName = keyof typeof AUTH_RATE_LIMITS;

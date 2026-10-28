@@ -33,17 +33,30 @@ export function SignUpForm({
 	const [metadata, setMetadata] = useState<Record<string, string>>({});
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
 	const passwordEnabled = config?.password ?? true;
 	const passkeyEnabled = config?.passkey ?? false;
 	const shownError = error ?? describeRedirectError(redirectError);
 
 	const run = useCallback(
-		async (action: () => Promise<PloyUser>) => {
+		async (action: () => Promise<PloyUser>, withPassword = false) => {
 			setError(null);
+			setNotice(null);
 			setIsSubmitting(true);
 
 			try {
 				const user = await action();
+				// Password accounts sign in only after verifying their email.
+				if (
+					withPassword &&
+					config?.emailVerificationRequired &&
+					!user.emailVerified
+				) {
+					setNotice(
+						`Check your inbox: we sent a link to ${user.email} to verify your email address.`,
+					);
+					return;
+				}
 				onSuccess?.(user);
 				if (redirectTo && typeof window !== "undefined") {
 					window.location.href = redirectTo;
@@ -56,7 +69,7 @@ export function SignUpForm({
 				setIsSubmitting(false);
 			}
 		},
-		[onSuccess, onError, redirectTo],
+		[onSuccess, onError, redirectTo, config?.emailVerificationRequired],
 	);
 
 	const signUpWithKey = useCallback(async () => {
@@ -80,8 +93,9 @@ export function SignUpForm({
 				setError("Password must be at least 8 characters");
 				return;
 			}
-			await run(() =>
-				signUp(email, password, fields.length > 0 ? metadata : undefined),
+			await run(
+				() => signUp(email, password, fields.length > 0 ? metadata : undefined),
+				true,
 			);
 		},
 		[
@@ -201,6 +215,11 @@ export function SignUpForm({
 							{shownError && (
 								<div className={styles.error} role="alert">
 									{shownError}
+								</div>
+							)}
+							{notice && (
+								<div className={styles.notice} role="status">
+									{notice}
 								</div>
 							)}
 

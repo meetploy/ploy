@@ -39,6 +39,17 @@ The heading shows your project name. Pages follow the visitor's light or dark sy
 
 If a social sign-in fails, the user returns to the page with the reason shown, for example when they cancel at the provider.
 
+## Forgot password
+
+When password sign-in is on and auth emails are enabled, the sign-in page links to **Forgot password?**. Two more pages handle the reset:
+
+```
+https://<your-domain>/_ploy/auth/forgot-password?redirectTo=/dashboard
+https://<your-domain>/_ploy/auth/reset-password?token=...
+```
+
+The first asks for the email address and sends a reset link; the second, opened from that link, sets the new password and returns to sign-in. When [email verification is required](/auth/emails#require-a-verified-email), sign-up tells the user to check their inbox and sign-in offers **Resend verification email**. See [Email verification and password reset](/auth/emails).
+
 ## Security
 
 - Every page is self-contained: no external scripts, styles, or fonts.
@@ -56,4 +67,4 @@ If a social sign-in fails, the user returns to the page with the reason shown, f
 
 ## Local development
 
-`ploy dev` serves the same pages from the local emulator. With Next.js and `initPloyForDev()`, the helpers point at the emulator automatically.
+`ploy dev` serves the same pages from the local emulator. With Next.js and `initPloyForDev()`, the helpers point at the emulator automatically. Verification and reset emails land in the dev dashboard under **Auth → Emails**.
