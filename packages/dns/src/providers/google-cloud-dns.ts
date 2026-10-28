@@ -27,10 +27,17 @@ interface RrsetsResponse {
 	nextPageToken?: string;
 }
 
+/**
+ * Project that holds customer zones. A dedicated project keeps customer zones
+ * apart from the platform's own; it falls back to the platform project.
+ */
 function projectId(): string {
-	const project = process.env.GOOGLE_CLOUD_PROJECT;
+	const project =
+		process.env.GOOGLE_CLOUD_DNS_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
 	if (!project) {
-		throw new DnsProviderError("GOOGLE_CLOUD_PROJECT is not configured");
+		throw new DnsProviderError(
+			"GOOGLE_CLOUD_DNS_PROJECT or GOOGLE_CLOUD_PROJECT must be configured",
+		);
 	}
 
 	return project;

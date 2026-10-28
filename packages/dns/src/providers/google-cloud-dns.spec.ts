@@ -61,7 +61,17 @@ describe("googleCloudDnsProvider", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
 		delete process.env.GOOGLE_CLOUD_PROJECT;
+		delete process.env.GOOGLE_CLOUD_DNS_PROJECT;
 		delete process.env.GOOGLE_CLOUD_DNS_CREDENTIALS;
+	});
+
+	it("creates zones in the dedicated DNS project when configured", async () => {
+		process.env.GOOGLE_CLOUD_DNS_PROJECT = "ploy-customers";
+		mockFetch(() => respond(200, { name: "ploy-dom1", nameServers: [] }));
+
+		await googleCloudDnsProvider.provisionZone(zoneInput);
+
+		expect(calls[0].url).toContain("/projects/ploy-customers/managedZones");
 	});
 
 	it("creates a zone and returns its nameservers", async () => {
