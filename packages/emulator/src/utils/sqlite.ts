@@ -115,6 +115,19 @@ CREATE TABLE IF NOT EXISTS auth_settings (
 -- Insert default settings if not exists
 INSERT OR IGNORE INTO auth_settings (id) VALUES (1);
 
+-- Auth emails captured locally instead of being sent
+CREATE TABLE IF NOT EXISTS auth_emails (
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  to_address TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  html TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_emails_created
+  ON auth_emails(created_at);
+
 -- Cache entries table
 CREATE TABLE IF NOT EXISTS cache_entries (
   cache_name TEXT NOT NULL,

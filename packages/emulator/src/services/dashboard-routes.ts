@@ -4,7 +4,12 @@ import { fileURLToPath } from "node:url";
 
 import { getWorkflowName } from "@/config/ploy-config.js";
 
-import { EMULATOR_AUTH_TABLE_NAMES } from "./auth-service.js";
+import {
+	clearEmulatorEmails,
+	EMULATOR_AUTH_TABLE_NAMES,
+	getEmulatorEmail,
+	listEmulatorEmails,
+} from "./auth-service.js";
 import { triggerScheduledHandler } from "./cron-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -231,6 +236,23 @@ export function createDashboardRoutes(
 
 	// Auth Database API routes (uses emulatorDb for auth tables)
 	if (config.auth) {
+		// Local inbox: auth emails are captured here instead of being sent.
+		app.get("/api/auth/emails", (c) => {
+			return c.json({ emails: listEmulatorEmails(dbManager.emulatorDb) });
+		});
+
+		app.get("/api/auth/emails/:id", (c) => {
+			const email = getEmulatorEmail(dbManager.emulatorDb, c.req.param("id"));
+			return email
+				? c.json({ email })
+				: c.json({ error: "Email not found" }, 404);
+		});
+
+		app.delete("/api/auth/emails", (c) => {
+			clearEmulatorEmails(dbManager.emulatorDb);
+			return c.json({ success: true });
+		});
+
 		app.get("/api/auth/tables", (c) => {
 			try {
 				const db = dbManager.emulatorDb;
