@@ -1,6 +1,11 @@
 import { GoogleAuth } from "google-auth-library";
 
-import { chunkChange, diffRrsets, toRrsets } from "@/records.js";
+import {
+	chunkChange,
+	diffRrsets,
+	toRrsets,
+	type DesiredZone,
+} from "@/records.js";
 import { DnsProviderError } from "@/types.js";
 
 import { DnsProvider as DnsProviderKind } from "@meetploy/db";
@@ -24,6 +29,7 @@ const STALE_STATE_STATUSES = new Set([409, 412]);
 
 interface ManagedZone {
 	name: string;
+	dnsName?: string;
 	nameServers?: string[];
 }
 
@@ -172,8 +178,18 @@ function zonePath(zoneRef: string): string {
 	return `/projects/${projectId()}/managedZones/${zoneRef}`;
 }
 
-function zoneName(domainId: string): string {
-	return `ploy-${domainId.toLowerCase()}`;
+/**
+ * Zone names allow only lowercase letters, digits and dashes, while domain ids
+ * are case-mixed. Hex keeps the mapping one-to-one, so two domains can never
+ * resolve to the same zone.
+ */
+export function zoneName(domainId: string): string {
+	return `ploy-${Buffer.from(domainId, "utf8").toString("hex")}`;
+}
+
+/** Delegation targets are written without the root dot registrars reject. */
+function zoneNameservers(zone: ManagedZone): string[] {
+	return (zone.nameServers ?? []).map((ns) => ns.replace(/\.$/, ""));
 }
 
 async function listRrsets(zoneRef: string): Promise<Rrset[]> {
@@ -209,10 +225,15 @@ async function submitChange(
 async function reconcile(
 	zoneRef: string,
 	domain: string,
-	desired: Rrset[],
+	desired: DesiredZone,
 ): Promise<RrsetChange> {
 	const current = await listRrsets(zoneRef);
-	const change = diffRrsets(current, desired, domain);
+	const change = diffRrsets(
+		current,
+		desired.rrsets,
+		domain,
+		desired.unresolved.map(({ name }) => name),
+	);
 	await submitChange(zoneRef, change);
 
 	return change;
@@ -238,13 +259,14 @@ export const googleCloudDnsProvider: DnsProvider = {
 		domainId,
 	}: ProvisionZoneInput): Promise<ProvisionedZone> {
 		const name = zoneName(domainId);
+		const dnsName = `${domain}.`;
 		const { status, body } = await request<ManagedZone>(
 			`/projects/${projectId()}/managedZones`,
 			{
 				method: "POST",
 				body: {
 					name,
-					dnsName: `${domain}.`,
+					dnsName,
 					visibility: "public",
 					description: `Ploy-managed zone for ${domain}`,
 				},
@@ -252,17 +274,26 @@ export const googleCloudDnsProvider: DnsProvider = {
 		);
 
 		if (status === 409) {
-			logger.info("DNS zone already exists, reusing it", { domain, name });
 			const existing = await requestOk<ManagedZone>(zonePath(name));
+			if (existing.dnsName !== dnsName) {
+				logger.error("DNS zone name is taken by another domain", {
+					domain,
+					name,
+					existingDnsName: existing.dnsName,
+				});
+				throw new DnsProviderError("The DNS zone could not be created", 409);
+			}
 
-			return { zoneRef: name, nameservers: existing.nameServers ?? [] };
+			logger.info("DNS zone already exists, reusing it", { domain, name });
+
+			return { zoneRef: name, nameservers: zoneNameservers(existing) };
 		}
 
 		if (status < 200 || status >= 300 || !body) {
 			throw new DnsProviderError(failureMessage(status), status);
 		}
 
-		return { zoneRef: body.name, nameservers: body.nameServers ?? [] };
+		return { zoneRef: body.name, nameservers: zoneNameservers(body) };
 	},
 
 	async deleteZone(zoneRef: string, domain: string): Promise<void> {
@@ -288,7 +319,7 @@ export const googleCloudDnsProvider: DnsProvider = {
 	async nameservers(zoneRef: string): Promise<string[]> {
 		const zone = await requestOk<ManagedZone>(zonePath(zoneRef));
 
-		return zone.nameServers ?? [];
+		return zoneNameservers(zone);
 	},
 
 	async syncRecords({
@@ -299,6 +330,7 @@ export const googleCloudDnsProvider: DnsProvider = {
 		const desired = await toRrsets(domain, records);
 
 		let change: RrsetChange;
+
 		try {
 			change = await reconcile(zoneRef, domain, desired);
 		} catch (error) {
@@ -316,5 +348,12 @@ export const googleCloudDnsProvider: DnsProvider = {
 			additions: change.additions.length,
 			deletions: change.deletions.length,
 		});
+
+		const [unresolved] = desired.unresolved;
+		if (unresolved) {
+			throw new DnsProviderError(
+				`Could not resolve ${unresolved.target} for the apex CNAME record`,
+			);
+		}
 	},
 };

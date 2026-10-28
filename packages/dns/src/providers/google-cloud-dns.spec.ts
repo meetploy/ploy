@@ -2,11 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DnsRecordType } from "@meetploy/db";
 
-import { googleCloudDnsProvider } from "./google-cloud-dns.js";
+import { googleCloudDnsProvider, zoneName } from "./google-cloud-dns.js";
 
 import type { DesiredRecord, Rrset } from "@/types.js";
 
 let authClients = 0;
+
+vi.mock("../flatten.js", async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	resolveFlattened: vi.fn(async () => {
+		throw new Error("queryA ESERVFAIL broken.example.net");
+	}),
+}));
 
 vi.mock("google-auth-library", () => ({
 	GoogleAuth: class {
@@ -113,26 +120,51 @@ describe("googleCloudDnsProvider", () => {
 
 		expect(zone).toEqual({
 			zoneRef: "ploy-dom1",
-			nameservers: ["ns-a.example.net.", "ns-b.example.net."],
+			nameservers: ["ns-a.example.net", "ns-b.example.net"],
 		});
 		expect(calls[0].method).toBe("POST");
 		expect(calls[0].body).toMatchObject({
-			name: "ploy-dom1",
+			name: zoneName("dom1"),
 			dnsName: "example.com.",
 			visibility: "public",
 		});
+	});
+
+	it("names zones one-to-one for ids that differ only in case", () => {
+		expect(zoneName("abcDEF")).not.toBe(zoneName("ABCdef"));
+		expect(zoneName("00028SvOpirgeNoOrLhT")).toMatch(/^[a-z][a-z0-9-]{0,62}$/);
 	});
 
 	it("reuses an existing zone when creation conflicts", async () => {
 		mockFetch((call) =>
 			call.method === "POST"
 				? respond(409, { error: { message: "alreadyExists" } })
-				: respond(200, { name: "ploy-dom1", nameServers: ["ns-a."] }),
+				: respond(200, {
+						name: zoneName("dom1"),
+						dnsName: "example.com.",
+						nameServers: ["ns-a."],
+					}),
 		);
 
 		const zone = await googleCloudDnsProvider.provisionZone(zoneInput);
 
-		expect(zone).toEqual({ zoneRef: "ploy-dom1", nameservers: ["ns-a."] });
+		expect(zone).toEqual({ zoneRef: zoneName("dom1"), nameservers: ["ns-a"] });
+	});
+
+	it("refuses to reuse a conflicting zone that serves another domain", async () => {
+		mockFetch((call) =>
+			call.method === "POST"
+				? respond(409, { error: { message: "alreadyExists" } })
+				: respond(200, {
+						name: zoneName("dom1"),
+						dnsName: "victim.example.",
+						nameServers: ["ns-a."],
+					}),
+		);
+
+		await expect(
+			googleCloudDnsProvider.provisionZone(zoneInput),
+		).rejects.toThrow("could not be created");
 	});
 
 	it("submits one change with the record sets that differ", async () => {
@@ -365,6 +397,61 @@ describe("googleCloudDnsProvider", () => {
 			"The DNS service rejected the record update (400)",
 		);
 		await expect(sync).rejects.not.toThrow(/projects|managedZones/);
+	});
+
+	it("applies other changes but keeps apex addresses when flattening fails", async () => {
+		const apexA = {
+			name: "example.com.",
+			type: "A",
+			ttl: 300,
+			rrdatas: ["203.0.113.10"],
+		};
+		mockFetch((call) =>
+			call.url.endsWith("/rrsets")
+				? respond(200, { rrsets: [apexNs, apexSoa, apexA] })
+				: respond(200, {}),
+		);
+
+		const sync = googleCloudDnsProvider.syncRecords({
+			zoneRef: "ploy-dom1",
+			domain: "example.com",
+			records: [
+				{
+					name: "@",
+					type: DnsRecordType.CNAME,
+					content: "broken.example.net",
+					ttl: 300,
+					priority: null,
+					flattenCname: true,
+				},
+				{
+					name: "www",
+					type: DnsRecordType.A,
+					content: "203.0.113.1",
+					ttl: 300,
+					priority: null,
+					flattenCname: false,
+				},
+			],
+		});
+
+		await expect(sync).rejects.toThrow(
+			"Could not resolve broken.example.net for the apex CNAME record",
+		);
+		const changes = calls.filter((call) => call.url.endsWith("/changes"));
+		expect(changes.map((call) => call.body)).toEqual([
+			{
+				additions: [
+					{
+						name: "www.example.com.",
+						type: "A",
+						ttl: 300,
+						rrdatas: ["203.0.113.1"],
+					},
+				],
+				deletions: [],
+			},
+		]);
 	});
 
 	it("bounds every request with a timeout and reuses one auth client", async () => {

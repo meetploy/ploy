@@ -6,6 +6,7 @@ import { resolveFlattened } from "./flatten.js";
 import {
 	chunkChange,
 	diffRrsets,
+	dnsRecordContentError,
 	rrdata,
 	splitTxt,
 	toRrsets,
@@ -42,7 +43,7 @@ function record(overrides: Partial<DesiredRecord>): DesiredRecord {
 
 describe("toRrsets", () => {
 	it("qualifies apex and subdomain names", async () => {
-		const rrsets = await toRrsets("example.com", [
+		const { rrsets } = await toRrsets("example.com", [
 			record({ name: "@" }),
 			record({ name: "www", content: "203.0.113.2" }),
 		]);
@@ -54,7 +55,7 @@ describe("toRrsets", () => {
 	});
 
 	it("groups records of the same name and type into one set", async () => {
-		const rrsets = await toRrsets("example.com", [
+		const { rrsets } = await toRrsets("example.com", [
 			record({ name: "www", content: "203.0.113.2", ttl: 3600 }),
 			record({ name: "www", content: "203.0.113.3", ttl: 300 }),
 		]);
@@ -70,7 +71,7 @@ describe("toRrsets", () => {
 	});
 
 	it("encodes each record type for the provider", async () => {
-		const rrsets = await toRrsets("example.com", [
+		const { rrsets } = await toRrsets("example.com", [
 			record({
 				name: "www",
 				type: DnsRecordType.CNAME,
@@ -106,7 +107,9 @@ describe("toRrsets", () => {
 
 	it("splits TXT values into 255-byte strings", async () => {
 		const dkim = `v=DKIM1; k=rsa; p=${"A".repeat(400)}`;
-		const [rrset] = await toRrsets("example.com", [
+		const {
+			rrsets: [rrset],
+		} = await toRrsets("example.com", [
 			record({ name: "s1._domainkey", type: DnsRecordType.TXT, content: dkim }),
 		]);
 
@@ -138,7 +141,7 @@ describe("toRrsets", () => {
 	});
 
 	it("drops CNAME sets a managed zone would reject", async () => {
-		const rrsets = await toRrsets("example.com", [
+		const { rrsets } = await toRrsets("example.com", [
 			record({
 				name: "@",
 				type: DnsRecordType.CNAME,
@@ -163,24 +166,50 @@ describe("toRrsets", () => {
 		]);
 	});
 
-	it("fails instead of dropping apex addresses when flattening fails", async () => {
+	it("reports an unresolved flattened CNAME instead of dropping its addresses", async () => {
 		vi.mocked(resolveFlattened).mockRejectedValueOnce(
 			new Error("queryA ESERVFAIL handler.ploy.io"),
 		);
 
-		await expect(
-			toRrsets("example.com", [
-				record({
-					type: DnsRecordType.CNAME,
-					content: "handler.ploy.io",
-					flattenCname: true,
-				}),
-			]),
-		).rejects.toThrow("ESERVFAIL");
+		const zone = await toRrsets("example.com", [
+			record({
+				type: DnsRecordType.CNAME,
+				content: "handler.ploy.io",
+				flattenCname: true,
+			}),
+			record({ name: "www", content: "203.0.113.2" }),
+		]);
+
+		expect(zone.unresolved).toEqual([
+			{ name: "example.com.", target: "handler.ploy.io" },
+		]);
+		expect(zone.rrsets.map((r) => r.name)).toEqual(["www.example.com."]);
+	});
+
+	it("skips rows whose content the zone would reject", async () => {
+		const { rrsets } = await toRrsets("example.com", [
+			record({ name: "bad", content: "not-an-ip" }),
+			record({ name: "bad6", type: DnsRecordType.AAAA, content: "1.2.3.4" }),
+			record({
+				name: "alias",
+				type: DnsRecordType.CNAME,
+				content: "has space.example.net",
+			}),
+			record({ name: "good", content: " 203.0.113.5 " }),
+		]);
+
+		expect(rrsets).toEqual([
+			{
+				name: "good.example.com.",
+				type: "A",
+				ttl: 3600,
+				rrdatas: ["203.0.113.5"],
+			},
+		]);
 	});
 
 	it("skips apex NS and SOA, which the provider owns", async () => {
-		const rrsets = await toRrsets("example.com", [
+		const { rrsets } = await toRrsets("example.com", [
 			record({ name: "@", type: DnsRecordType.NS, content: "ada.ns.ploy.io" }),
 			record({
 				name: "sub",
@@ -200,7 +229,7 @@ describe("toRrsets", () => {
 	});
 
 	it("materialises an apex flattened CNAME as A and AAAA", async () => {
-		const rrsets = await toRrsets("example.com", [
+		const { rrsets } = await toRrsets("example.com", [
 			record({
 				name: "@",
 				type: DnsRecordType.CNAME,
@@ -284,7 +313,7 @@ describe("diffRrsets", () => {
 	});
 
 	it("treats a delegated subdomain NS set as ours", async () => {
-		const desired = await toRrsets("example.com", [
+		const { rrsets: desired } = await toRrsets("example.com", [
 			record({
 				name: "sub",
 				type: DnsRecordType.NS,
@@ -344,5 +373,93 @@ describe("chunkChange", () => {
 
 	it("emits nothing for an empty change", () => {
 		expect(chunkChange({ additions: [], deletions: [] })).toEqual([]);
+	});
+
+	it("splits a change that exceeds the record data limit", () => {
+		const txt = (name: string): Rrset => ({
+			name: `${name}.example.com.`,
+			type: "TXT",
+			ttl: 300,
+			rrdatas: [`"${"x".repeat(98)}"`],
+		});
+		const additions = Array.from({ length: 5 }, (_, i) => txt(`t${i}`));
+
+		const chunks = chunkChange({ additions, deletions: [] }, 100, 100, 250);
+
+		expect(chunks.map((chunk) => chunk.additions.length)).toEqual([2, 2, 1]);
+	});
+
+	it("still sends a single set larger than the limit on its own", () => {
+		const big: Rrset = {
+			name: "big.example.com.",
+			type: "TXT",
+			ttl: 300,
+			rrdatas: [`"${"x".repeat(500)}"`],
+		};
+
+		expect(
+			chunkChange(
+				{ additions: [big, rrset("a")], deletions: [] },
+				100,
+				100,
+				100,
+			),
+		).toEqual([
+			{ additions: [big], deletions: [] },
+			{ additions: [rrset("a")], deletions: [] },
+		]);
+	});
+});
+
+describe("diffRrsets with preserved names", () => {
+	const apexA: Rrset = {
+		name: "example.com.",
+		type: "A",
+		ttl: 300,
+		rrdatas: ["203.0.113.10"],
+	};
+	const apexTxt: Rrset = {
+		name: "example.com.",
+		type: "TXT",
+		ttl: 300,
+		rrdatas: ['"v=spf1 -all"'],
+	};
+
+	it("keeps the served addresses of a preserved name", () => {
+		expect(
+			diffRrsets([apexA, apexTxt], [], "example.com", ["example.com."]),
+		).toEqual({ additions: [], deletions: [apexTxt] });
+	});
+});
+
+describe("dnsRecordContentError", () => {
+	it.each([
+		["a", "203.0.113.1"],
+		["aaaa", "2001:db8::1"],
+		["cname", "target.example.net."],
+		["cname", "_dmarc.example.net"],
+		["ns", "ns1.example.net"],
+		["mx", "mail.example.com"],
+		["srv", "10 5 5060 sip.example.com"],
+		["srv", "0 0 0 ."],
+		["caa", '0 issue "letsencrypt.org"'],
+		["txt", "anything goes"],
+	])("accepts %s %s", (type, content) => {
+		expect(dnsRecordContentError({ type, content })).toBeNull();
+	});
+
+	it.each([
+		["a", "203.0.113"],
+		["a", "2001:db8::1"],
+		["aaaa", "203.0.113.1"],
+		["cname", "has space.example.net"],
+		["cname", "-bad.example.net"],
+		["mx", "mail..example.com"],
+		["srv", "10 5 sip.example.com"],
+		["srv", "10 5 70000 sip.example.com"],
+		["caa", "0 issue"],
+		["caa", "256 issue letsencrypt.org"],
+	])("rejects %s %s", (type, content) => {
+		expect(dnsRecordContentError({ type, content })).not.toBeNull();
 	});
 });

@@ -24,7 +24,7 @@ import {
 	tables,
 	type DnsProvider,
 } from "@meetploy/db";
-import { queueDomainSync } from "@meetploy/dns";
+import { queueDomainSync, dnsRecordContentError } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 import {
 	parseZoneFile,
@@ -160,6 +160,13 @@ async function assertNoRecordConflict(
 	}
 }
 
+function assertValidRecordContent(record: { type: string; content: string }) {
+	const contentError = dnsRecordContentError(record);
+	if (contentError) {
+		throw new HTTPException(400, { message: contentError });
+	}
+}
+
 // List DNS records for a domain
 const listDnsRecordsRoute = createRoute({
 	method: "get",
@@ -248,6 +255,7 @@ dnsRecords.openapi(createDnsRecordRoute, async (c) => {
 		throw new HTTPException(400, { message: flattenError });
 	}
 
+	assertValidRecordContent({ type, content });
 	await assertNoRecordConflict(domain, { name, type, flattenCname });
 
 	const [newRecord] = await insertDnsRecords(domain, [
@@ -318,6 +326,13 @@ dnsRecords.openapi(updateDnsRecordRoute, async (c) => {
 	) {
 		throw new HTTPException(400, {
 			message: "CNAME flattening is only available for apex CNAME records",
+		});
+	}
+
+	if (updateData.content !== undefined) {
+		assertValidRecordContent({
+			type: existingRecord.type,
+			content: updateData.content,
 		});
 	}
 
