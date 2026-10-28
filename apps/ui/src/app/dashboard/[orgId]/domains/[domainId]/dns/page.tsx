@@ -2,7 +2,9 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import {
+	AlertTriangle,
 	ArrowLeft,
+	Download,
 	Globe,
 	Loader2,
 	Pencil,
@@ -15,12 +17,19 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import {
+	DnsImportReview,
+	type DnsImportCandidate,
+} from "@/components/domains/dns-import-review";
 import { useAnalytics } from "@/lib/analytics";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
 import { canManageOrganization } from "@meetploy/shared";
 import {
+	Alert,
+	AlertDescription,
+	AlertTitle,
 	Button,
 	Card,
 	CardContent,
@@ -71,6 +80,7 @@ interface OrganizationDomain {
 	dnsManagementMode: string;
 	nsVerified: boolean;
 	assignedNameservers: string[] | null;
+	previousNameservers: string[] | null;
 }
 
 const DNS_RECORD_TYPES = [
@@ -97,6 +107,9 @@ export default function DnsRecordsPage() {
 
 	const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
 	const [editingRecord, setEditingRecord] = useState<DnsRecord | null>(null);
+	const [importRecords, setImportRecords] = useState<
+		"scan" | DnsImportCandidate[] | null
+	>(null);
 
 	// Form state
 	const [recordName, setRecordName] = useState("@");
@@ -124,6 +137,23 @@ export default function DnsRecordsPage() {
 			params: { path: { orgId, domainId } },
 		},
 		{ enabled: !!orgId && !!domainId },
+	);
+
+	const domainInfo = domainData?.domain as OrganizationDomain | undefined;
+	const { data: missingData } = api.useQuery(
+		"get",
+		"/orgs/{orgId}/domains/{domainId}/records/import/missing",
+		{
+			params: { path: { orgId, domainId } },
+		},
+		{
+			enabled:
+				!!domainInfo?.nsVerified &&
+				(domainInfo.previousNameservers?.length ?? 0) > 0,
+		},
+	);
+	const missingRecords = (missingData?.missing ?? []).filter(
+		(record) => record.status === "new",
 	);
 
 	const createRecordMutation = api.useMutation(
@@ -261,7 +291,7 @@ export default function DnsRecordsPage() {
 		setFlattenCname(record.flattenCname);
 	};
 
-	const domain = domainData?.domain as OrganizationDomain | undefined;
+	const domain = domainInfo;
 	const records = (recordsData?.records ?? []) as DnsRecord[];
 
 	const isLoading = isDomainLoading || isRecordsLoading;
@@ -309,147 +339,161 @@ export default function DnsRecordsPage() {
 						</p>
 					</div>
 					{canManageDns && (
-						<Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-							<DialogTrigger
-								render={
-									<Button
-										onClick={() => {
-											resetForm();
-										}}
-									/>
-								}
+						<div className="flex items-center gap-2">
+							<Button
+								variant="outline"
+								onClick={() => {
+									setImportRecords("scan");
+								}}
 							>
-								<Plus className="mr-2 h-4 w-4" />
-								Add Record
-							</DialogTrigger>
-							<DialogContent>
-								<DialogHeader>
-									<DialogTitle>Add DNS Record</DialogTitle>
-									<DialogDescription>
-										Create a new DNS record for {domain.domain}
-									</DialogDescription>
-								</DialogHeader>
-								<div className="space-y-4 py-4">
-									<div className="grid grid-cols-2 gap-4">
-										<div className="space-y-2">
-											<Label htmlFor="name">Name</Label>
-											<Input
-												id="name"
-												placeholder="@ or subdomain"
-												value={recordName}
-												onChange={(e) => {
-													setRecordName(e.target.value);
-												}}
-											/>
-											<p className="text-xs text-muted-foreground">
-												Use @ for apex domain
-											</p>
-										</div>
-										<div className="space-y-2">
-											<Label htmlFor="type">Type</Label>
-											<Select value={recordType} onValueChange={setRecordType}>
-												<SelectTrigger>
-													<SelectValue />
-												</SelectTrigger>
-												<SelectContent>
-													{DNS_RECORD_TYPES.map((type) => (
-														<SelectItem key={type.value} value={type.value}>
-															{type.label}
-														</SelectItem>
-													))}
-												</SelectContent>
-											</Select>
-										</div>
-									</div>
-									<div className="space-y-2">
-										<Label htmlFor="content">Value</Label>
-										<Input
-											id="content"
-											placeholder={
-												recordType === "a"
-													? "192.0.2.1"
-													: recordType === "aaaa"
-														? "2001:db8::1"
-														: recordType === "cname"
-															? "target.example.com"
-															: recordType === "mx"
-																? "mail.example.com"
-																: "Value"
-											}
-											value={recordContent}
-											onChange={(e) => {
-												setRecordContent(e.target.value);
+								<Download className="mr-2 h-4 w-4" />
+								Import records
+							</Button>
+							<Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+								<DialogTrigger
+									render={
+										<Button
+											onClick={() => {
+												resetForm();
 											}}
 										/>
-									</div>
-									<div className="grid grid-cols-2 gap-4">
+									}
+								>
+									<Plus className="mr-2 h-4 w-4" />
+									Add Record
+								</DialogTrigger>
+								<DialogContent>
+									<DialogHeader>
+										<DialogTitle>Add DNS Record</DialogTitle>
+										<DialogDescription>
+											Create a new DNS record for {domain.domain}
+										</DialogDescription>
+									</DialogHeader>
+									<div className="space-y-4 py-4">
+										<div className="grid grid-cols-2 gap-4">
+											<div className="space-y-2">
+												<Label htmlFor="name">Name</Label>
+												<Input
+													id="name"
+													placeholder="@ or subdomain"
+													value={recordName}
+													onChange={(e) => {
+														setRecordName(e.target.value);
+													}}
+												/>
+												<p className="text-xs text-muted-foreground">
+													Use @ for apex domain
+												</p>
+											</div>
+											<div className="space-y-2">
+												<Label htmlFor="type">Type</Label>
+												<Select
+													value={recordType}
+													onValueChange={setRecordType}
+												>
+													<SelectTrigger>
+														<SelectValue />
+													</SelectTrigger>
+													<SelectContent>
+														{DNS_RECORD_TYPES.map((type) => (
+															<SelectItem key={type.value} value={type.value}>
+																{type.label}
+															</SelectItem>
+														))}
+													</SelectContent>
+												</Select>
+											</div>
+										</div>
 										<div className="space-y-2">
-											<Label htmlFor="ttl">TTL (seconds)</Label>
+											<Label htmlFor="content">Value</Label>
 											<Input
-												id="ttl"
-												type="number"
-												min="60"
-												max="86400"
-												value={recordTtl}
+												id="content"
+												placeholder={
+													recordType === "a"
+														? "192.0.2.1"
+														: recordType === "aaaa"
+															? "2001:db8::1"
+															: recordType === "cname"
+																? "target.example.com"
+																: recordType === "mx"
+																	? "mail.example.com"
+																	: "Value"
+												}
+												value={recordContent}
 												onChange={(e) => {
-													setRecordTtl(e.target.value);
+													setRecordContent(e.target.value);
 												}}
 											/>
 										</div>
-										{recordType === "mx" && (
+										<div className="grid grid-cols-2 gap-4">
 											<div className="space-y-2">
-												<Label htmlFor="priority">Priority</Label>
+												<Label htmlFor="ttl">TTL (seconds)</Label>
 												<Input
-													id="priority"
+													id="ttl"
 													type="number"
-													min="0"
-													placeholder="10"
-													value={recordPriority}
+													min="60"
+													max="86400"
+													value={recordTtl}
 													onChange={(e) => {
-														setRecordPriority(e.target.value);
+														setRecordTtl(e.target.value);
 													}}
 												/>
 											</div>
+											{recordType === "mx" && (
+												<div className="space-y-2">
+													<Label htmlFor="priority">Priority</Label>
+													<Input
+														id="priority"
+														type="number"
+														min="0"
+														placeholder="10"
+														value={recordPriority}
+														onChange={(e) => {
+															setRecordPriority(e.target.value);
+														}}
+													/>
+												</div>
+											)}
+										</div>
+										{recordType === "cname" && recordName === "@" && (
+											<div className="flex items-center space-x-2">
+												<input
+													type="checkbox"
+													id="flattenCname"
+													checked={flattenCname}
+													onChange={(e) => {
+														setFlattenCname(e.target.checked);
+													}}
+													className="rounded border-gray-300"
+												/>
+												<Label htmlFor="flattenCname" className="text-sm">
+													Flatten CNAME (resolve to A/AAAA at query time)
+												</Label>
+											</div>
 										)}
 									</div>
-									{recordType === "cname" && recordName === "@" && (
-										<div className="flex items-center space-x-2">
-											<input
-												type="checkbox"
-												id="flattenCname"
-												checked={flattenCname}
-												onChange={(e) => {
-													setFlattenCname(e.target.checked);
-												}}
-												className="rounded border-gray-300"
-											/>
-											<Label htmlFor="flattenCname" className="text-sm">
-												Flatten CNAME (resolve to A/AAAA at query time)
-											</Label>
-										</div>
-									)}
-								</div>
-								<DialogFooter>
-									<Button
-										variant="outline"
-										onClick={() => {
-											setIsAddDialogOpen(false);
-										}}
-									>
-										Cancel
-									</Button>
-									<Button
-										onClick={handleCreateRecord}
-										disabled={createRecordMutation.isPending}
-									>
-										{createRecordMutation.isPending && (
-											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-										)}
-										Create Record
-									</Button>
-								</DialogFooter>
-							</DialogContent>
-						</Dialog>
+									<DialogFooter>
+										<Button
+											variant="outline"
+											onClick={() => {
+												setIsAddDialogOpen(false);
+											}}
+										>
+											Cancel
+										</Button>
+										<Button
+											onClick={handleCreateRecord}
+											disabled={createRecordMutation.isPending}
+										>
+											{createRecordMutation.isPending && (
+												<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+											)}
+											Create Record
+										</Button>
+									</DialogFooter>
+								</DialogContent>
+							</Dialog>
+						</div>
 					)}
 				</div>
 				{!canManageDns && (
@@ -457,6 +501,84 @@ export default function DnsRecordsPage() {
 						Only organization owners and admins can change DNS records.
 					</p>
 				)}
+
+				{missingRecords.length > 0 && (
+					<Alert variant="destructive">
+						<AlertTriangle />
+						<AlertTitle>
+							{missingRecords.length} record
+							{missingRecords.length === 1 ? " is" : "s are"} missing from Ploy
+							nameservers
+						</AlertTitle>
+						<AlertDescription>
+							<p>
+								Your previous nameservers (
+								{missingData?.previousNameservers.join(", ")}) still answer for{" "}
+								{missingRecords
+									.slice(0, 5)
+									.map(
+										(record) =>
+											`${record.type.toUpperCase()} ${record.name === "@" ? domain.domain : `${record.name}.${domain.domain}`}`,
+									)
+									.join(", ")}
+								{missingRecords.length > 5
+									? ` and ${missingRecords.length - 5} more`
+									: ""}
+								, but Ploy nameservers don&apos;t. Anything that relied on them
+								stopped resolving when you switched.
+							</p>
+							{canManageDns && (
+								<Button
+									size="sm"
+									variant="outline"
+									className="mt-2"
+									onClick={() => {
+										setImportRecords(missingRecords);
+									}}
+								>
+									Review missing records
+								</Button>
+							)}
+						</AlertDescription>
+					</Alert>
+				)}
+
+				<Dialog
+					open={importRecords !== null}
+					onOpenChange={(open) => {
+						if (!open) {
+							setImportRecords(null);
+						}
+					}}
+				>
+					<DialogContent className="sm:max-w-3xl">
+						<DialogHeader>
+							<DialogTitle>Import DNS records</DialogTitle>
+							<DialogDescription>
+								Copy records from your current DNS provider or a zone file into
+								Ploy nameservers for {domain.domain}. Records already in Ploy
+								are left untouched.
+							</DialogDescription>
+						</DialogHeader>
+						{importRecords !== null && (
+							<DnsImportReview
+								orgId={orgId}
+								domainId={domainId}
+								domainName={domain.domain}
+								initialRecords={
+									importRecords === "scan" ? undefined : importRecords
+								}
+								skipLabel="Cancel"
+								onImported={() => {
+									setImportRecords(null);
+								}}
+								onSkip={() => {
+									setImportRecords(null);
+								}}
+							/>
+						)}
+					</DialogContent>
+				</Dialog>
 
 				{/* Nameservers Info */}
 				{domain.assignedNameservers &&
@@ -488,9 +610,21 @@ export default function DnsRecordsPage() {
 							<h3 className="text-lg font-semibold">No DNS records yet</h3>
 							<p className="text-sm text-muted-foreground mt-1">
 								{canManageDns
-									? "Add DNS records to configure how your domain resolves."
+									? "Add DNS records or import the ones your current DNS provider serves."
 									: "No DNS records have been configured for this domain."}
 							</p>
+							{canManageDns && (
+								<Button
+									variant="outline"
+									className="mt-4"
+									onClick={() => {
+										setImportRecords("scan");
+									}}
+								>
+									<Download className="mr-2 h-4 w-4" />
+									Import existing records
+								</Button>
+							)}
 						</CardContent>
 					</Card>
 				) : (
