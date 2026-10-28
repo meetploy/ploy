@@ -9,6 +9,7 @@ import {
 	STATE_RUNTIME_CODE,
 	TIMER_RUNTIME_CODE,
 	WORKFLOW_RUNTIME_CODE,
+	WORKFLOW_SUSPENDABLE_HEADER,
 } from "@meetploy/shared";
 
 import {
@@ -153,7 +154,7 @@ export function generateWorkerWrapperCode(
 
 	if (config.workflow) {
 		imports.push(
-			'import { initializeWorkflow, createStepContext, executeWorkflow } from "__ploy_workflow_runtime__";',
+			'import { initializeWorkflow, executeWorkflow, isWorkflowSuspended } from "__ploy_workflow_runtime__";',
 		);
 		for (const [bindingName, value] of Object.entries(config.workflow)) {
 			const workflowName = getWorkflowName(value);
@@ -285,15 +286,21 @@ export function generateWorkerWrapperCode(
         });
       }
       try {
-        await executeWorkflow(
+        const output = await executeWorkflow(
           executionId,
           workflowFn,
           input,
           injectedEnv,
           "${mockServiceUrl}",
           defaultRetries,
-          onErrorFn
+          onErrorFn,
+          { suspendable: request.headers.get("${WORKFLOW_SUSPENDABLE_HEADER}") === "true" }
         );
+        if (isWorkflowSuspended(output)) {
+          return new Response(JSON.stringify({ success: true, suspended: true, resumeAt: output.resumeAt }), {
+            headers: { "Content-Type": "application/json" }
+          });
+        }
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json" }
         });

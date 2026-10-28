@@ -29,7 +29,10 @@ CREATE TABLE IF NOT EXISTS workflow_executions (
   error TEXT,
   started_at INTEGER,
   completed_at INTEGER,
-  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+  created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  dispatched_at INTEGER,
+  resume_at INTEGER,
+  dispatch_url TEXT
 );
 
 CREATE TABLE IF NOT EXISTS workflow_steps (

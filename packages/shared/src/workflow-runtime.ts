@@ -1,3 +1,17 @@
+import {
+	createWorkflowRuntime,
+	formatErrorForStorage,
+} from "./workflow-step-runtime.js";
+
+// Bound to fixed names: a bundler may rename the functions themselves.
+
+/** Declares formatErrorForStorage in a runtime module built from a string. */
+export const FORMAT_ERROR_FOR_STORAGE_JS = `var formatErrorForStorage = ${formatErrorForStorage.toString()};`;
+
+/** Declares createWorkflowRuntime in a runtime module built from a string. */
+export const WORKFLOW_STEP_RUNTIME_JS = `var createWorkflowRuntime = ${createWorkflowRuntime.toString()};`;
+
+/** Workflow runtime module of the local emulator's worker wrapper. */
 export const WORKFLOW_RUNTIME_CODE = `
 interface WorkflowExecution {
   id: string;
@@ -83,184 +97,36 @@ export function initializeWorkflow<TInput = unknown>(
   };
 }
 
-interface WorkflowStepContext {
-  run: <T>(stepName: string, fn: () => T | Promise<T>, options?: { retries?: number; input?: unknown }) => Promise<T>;
-  sleep: (durationMs: number) => Promise<void>;
-}
+${FORMAT_ERROR_FOR_STORAGE_JS}
 
-interface WorkflowContext<TInput = unknown, TEnv = unknown> {
-  input: TInput;
-  env: TEnv;
-  step: WorkflowStepContext;
-}
+${WORKFLOW_STEP_RUNTIME_JS}
 
-const MAX_ERROR_CAUSE_DEPTH = 5;
-
-function formatErrorForStorage(error: unknown): string {
-  if (!(error instanceof Error)) {
-    return String(error);
-  }
-
-  let result = error.stack || error.name + ": " + error.message;
-  const seen = new Set<unknown>();
-  let cause: unknown = error.cause;
-  let depth = 0;
-
-  while (cause !== null && cause !== undefined && depth < MAX_ERROR_CAUSE_DEPTH) {
-    if (seen.has(cause)) {
-      result += "\\n\\nCaused by: [cycle detected in error causes]";
-      break;
-    }
-
-    seen.add(cause);
-
-    if (cause instanceof Error) {
-      result += "\\n\\nCaused by: " + (cause.stack || cause.name + ": " + cause.message);
-      cause = cause.cause;
-    } else {
-      result += "\\n\\nCaused by: " + (typeof cause === "string" ? cause : JSON.stringify(cause));
-      break;
-    }
-
-    depth++;
-  }
-
-  if (cause !== null && cause !== undefined && depth >= MAX_ERROR_CAUSE_DEPTH) {
-    result += "\\n\\nCaused by: [additional error causes truncated]";
-  }
-
-  return result;
-}
-
-export function createStepContext(executionId: string, serviceUrl: string, defaultRetries: number = 3): WorkflowStepContext {
-  let stepIndex = 0;
-
-  return {
-    async run<T>(stepName: string, fn: () => T | Promise<T>, options?: { retries?: number; input?: unknown }): Promise<T> {
-      const currentStepIndex = stepIndex++;
-      const maxRetries = options?.retries ?? defaultRetries;
-
-      const startResponse = await fetch(serviceUrl + "/workflow/step/start", {
+function createRuntime(serviceUrl: string) {
+  return createWorkflowRuntime({
+    post: (path: string, body: string) =>
+      fetch(serviceUrl + "/workflow/" + path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex, input: options?.input }),
-      });
-
-      if (!startResponse.ok) {
-        const errorText = await startResponse.text();
-        throw new Error("Failed to start step: " + errorText);
-      }
-
-      const startResult = await startResponse.json();
-
-      if (startResult.alreadyCompleted) {
-        return startResult.output as T;
-      }
-
-      const startTime = Date.now();
-      let lastError: Error | null = null;
-
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        try {
-          const result = await fn();
-          const durationMs = Date.now() - startTime;
-
-          await fetch(serviceUrl + "/workflow/step/complete", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ executionId, stepName, input: options?.input, output: result, durationMs, attempt: attempt + 1, maxRetries }),
-          });
-
-          return result;
-        } catch (error) {
-          lastError = error instanceof Error ? error : new Error(String(error));
-          if (attempt < maxRetries) {
-            const durationMs = Date.now() - startTime;
-            const retryResponse = await fetch(serviceUrl + "/workflow/step/retry", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError), durationMs, attempt: attempt + 1, maxRetries }),
-            });
-
-            if (!retryResponse.ok) {
-              const errorText = await retryResponse.text();
-              throw new Error("Failed to record step retry: " + errorText);
-            }
-
-            await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 30000)));
-          }
-        }
-      }
-
-      const durationMs = Date.now() - startTime;
-      await fetch(serviceUrl + "/workflow/step/fail", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
-      });
-
-      throw lastError;
-    },
-
-    async sleep(durationMs: number): Promise<void> {
-      const stepName = "__sleep_" + stepIndex++;
-
-      await fetch(serviceUrl + "/workflow/step/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1, input: { sleptMs: durationMs } }),
-      });
-
-      await new Promise((resolve) => setTimeout(resolve, durationMs));
-
-      await fetch(serviceUrl + "/workflow/step/complete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs }, durationMs, attempt: 1, maxRetries: 0 }),
-      });
-    },
-  };
+        body,
+      }),
+    formatError: formatErrorForStorage,
+  });
 }
 
-export async function executeWorkflow<TInput, TOutput, TEnv>(
+export function isWorkflowSuspended(value: unknown): value is { resumeAt: number | null } {
+  return createRuntime("").isSuspended(value);
+}
+
+export async function executeWorkflow(
   executionId: string,
-  workflowFn: (context: WorkflowContext<TInput, TEnv>) => Promise<TOutput>,
-  input: TInput,
-  env: TEnv,
+  workflowFn: (context: unknown) => unknown,
+  input: unknown,
+  env: unknown,
   serviceUrl: string,
   defaultRetries: number = 3,
-  onError?: (error: Error, context: WorkflowContext<TInput, TEnv>) => Promise<void>
-): Promise<TOutput> {
-  const step = createStepContext(executionId, serviceUrl, defaultRetries);
-  const context: WorkflowContext<TInput, TEnv> = { input, env, step };
-
-  try {
-    const output = await workflowFn(context);
-
-    await fetch(serviceUrl + "/workflow/complete", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ executionId, output }),
-    });
-
-    return output;
-  } catch (error) {
-    if (onError) {
-      try {
-        const err = error instanceof Error ? error : new Error(String(error));
-        await onError(err, context);
-      } catch (onErrorError) {
-        console.error("Workflow onError handler threw:", onErrorError);
-      }
-    }
-
-    await fetch(serviceUrl + "/workflow/fail", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ executionId, error: error instanceof Error ? error.message : String(error) }),
-    });
-
-    throw error;
-  }
+  onError?: (error: Error, context: unknown) => unknown,
+  resume?: { suspendable?: boolean },
+): Promise<unknown> {
+  return createRuntime(serviceUrl).executeWorkflow(executionId, workflowFn, input, env, defaultRetries, onError, resume);
 }
 `;
