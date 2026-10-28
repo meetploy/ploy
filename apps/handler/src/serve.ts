@@ -9,6 +9,7 @@ import {
 	loadBuildManifest,
 	loadModulesFromFiles,
 	MIME_TYPES,
+	type LoadModulesResult,
 } from "@/load.js";
 import {
 	authRuntimePath,
@@ -1513,7 +1514,7 @@ interface WorkerConfig {
 	compatibilityDate: string;
 	compatibilityFlags: string[];
 	mainModule: string;
-	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
+	modules: LoadModulesResult["modules"];
 	env: Record<string, unknown>;
 	globalOutbound: Fetcher;
 	// Enforced by Ploy's workerd build; upstream workerd ignores it.
