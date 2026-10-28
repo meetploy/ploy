@@ -166,7 +166,10 @@ function IssueDetail({
 			<div className="space-y-6 p-4">
 				<div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
 					<Stat label="Events" value={issue.count.toLocaleString()} />
-					<Stat label="First seen" value={relativeTime(issue.firstSeen)} />
+					<Stat
+						label="Earliest in period"
+						value={relativeTime(issue.firstSeen)}
+					/>
 					<Stat label="Last seen" value={relativeTime(issue.lastSeen)} />
 					<Stat
 						label="Deployments"
@@ -201,7 +204,15 @@ function IssueDetail({
 				{issue.frames.length > 0 && <StackTrace frames={issue.frames} />}
 
 				<div className="space-y-2">
-					<h3 className="text-sm font-medium">Paths</h3>
+					<h3 className="text-sm font-medium">
+						Paths
+						{issue.pathCount > issue.paths.length && (
+							<span className="text-muted-foreground font-normal">
+								{" "}
+								· top {issue.paths.length} of {issue.pathCount.toLocaleString()}
+							</span>
+						)}
+					</h3>
 					<ul className="divide-y rounded-md border text-xs">
 						{issue.paths.map((path) => (
 							<li

@@ -23,7 +23,10 @@ function uncaught(name: string, message: string, stack?: string) {
 		message: {
 			message: stack ? `${name} ${message} ${stack}` : `${name} ${message}`,
 		},
-		metadata: { source: "worker", exception: { name, message } },
+		metadata: {
+			source: "worker",
+			exception: { name, message, hasStack: stack !== undefined },
+		},
 	};
 }
 
@@ -89,6 +92,21 @@ describe("parseStackFrames", () => {
 		expect(frames).toEqual([]);
 		expect(header).toBe("Import failed at step (2) at row 14");
 	});
+
+	it.each([
+		"Job failed at 10:30:15",
+		"Retry scheduled at noon (12:30:15)",
+		"Sync failed     at 10:30:15",
+	])("does not read a time as a frame: %s", (text) => {
+		expect(parseStackFrames(text).frames).toEqual([]);
+	});
+
+	it("parses a long line without frames quickly", () => {
+		const text = `${"  at x (".repeat(20_000)}${"  at y:1:".repeat(5_000)}`;
+		const started = performance.now();
+		parseErrorLog({ message: text }, null);
+		expect(performance.now() - started).toBeLessThan(500);
+	});
 });
 
 describe("parseErrorLog", () => {
@@ -126,6 +144,69 @@ describe("parseErrorLog", () => {
 			value: message,
 			frames: [],
 			nonErrorThrown: true,
+		});
+	});
+
+	it("does not flag a real Error whose stack has no frames", () => {
+		const log = uncaught(
+			"Error",
+			"Network connection lost.",
+			"Error: Network connection lost.",
+		);
+		expect(parseErrorLog(log.message, log.metadata)).toMatchObject({
+			type: "Error",
+			value: "Network connection lost.",
+			frames: [],
+			nonErrorThrown: false,
+		});
+	});
+
+	it("reads a rethrown error whose message carries its name", () => {
+		const log = {
+			message: {
+				message:
+					"Error PaymentDeclinedError: Card declined     at async serve.js:5129:18",
+			},
+			metadata: {
+				source: "dispatcher",
+				exception: {
+					name: "Error",
+					message: "PaymentDeclinedError: Card declined",
+					hasStack: true,
+				},
+			},
+		};
+		expect(parseErrorLog(log.message, log.metadata)).toMatchObject({
+			type: "PaymentDeclinedError",
+			value: "Card declined",
+		});
+	});
+
+	it.each([
+		["Error undefined", true],
+		["Error #<Object>", true],
+		["Error rate limit exceeded", false],
+	])(
+		"flags only known non-Error values in unmarked logs: %s",
+		(text, flagged) => {
+			expect(
+				parseErrorLog({ message: text }, { source: "worker" })?.nonErrorThrown,
+			).toBe(flagged);
+		},
+	);
+
+	it("reads a plain Error passed to console.error", () => {
+		expect(
+			parseErrorLog(
+				{
+					message: `Error: Inventory sync failed: upstream returned 502\n    at syncInventory (${SITE}:1034:9)`,
+				},
+				{ source: "worker" },
+			),
+		).toMatchObject({
+			type: "Error",
+			value: "Inventory sync failed: upstream returned 502",
+			context: null,
 		});
 	});
 
@@ -236,6 +317,22 @@ describe("errorFingerprint", () => {
 			parsed && errorFingerprint(parsed),
 		);
 	});
+
+	it("tells apart errors thrown only from anonymous functions", () => {
+		const anonymous = (message: string) => {
+			const log = uncaught(
+				"TypeError",
+				message,
+				`    at ${SITE}:10:5\n    at ${SITE}:20:7`,
+			);
+			const parsed = parseErrorLog(log.message, log.metadata);
+			return parsed && errorFingerprint(parsed);
+		};
+		expect(anonymous("a is not a function")).not.toBe(
+			anonymous("Cannot read properties of null (reading 'id')"),
+		);
+		expect(anonymous("Order 1 not found")).toBe(anonymous("Order 2 not found"));
+	});
 });
 
 describe("groupErrorEvents", () => {
@@ -246,7 +343,7 @@ describe("groupErrorEvents", () => {
 				`Order ${orderId} not found`,
 				`    at loadOrder (${SITE}:1008:9)\n    at handleErrorRoute (${SITE}:1049:14)`,
 			);
-		const issues = groupErrorEvents([
+		const { issues, pathCount } = groupErrorEvents([
 			event("1", CANNOT_READ),
 			event("2", CANNOT_READ, {
 				deploymentId: "dep_2",
@@ -280,11 +377,13 @@ describe("groupErrorEvents", () => {
 				{ path: "/users/2", count: 1 },
 				{ path: "/errors/test", count: 1 },
 			],
+			pathCount: 2,
 		});
+		expect(pathCount).toBe(2);
 	});
 
 	it("groups stackless errors by their normalized message", () => {
-		const issues = groupErrorEvents([
+		const { issues } = groupErrorEvents([
 			event("1", {
 				message: { message: "Webhook wh_1 rejected: signature mismatch" },
 				metadata: { source: "worker" },
@@ -305,16 +404,25 @@ describe("groupErrorEvents", () => {
 		]);
 	});
 
+	const dispatcherCopy = {
+		message: {
+			message:
+				"TypeError Cannot read properties of undefined (reading 'profile')     at async serve.js:5129:18",
+		},
+		metadata: {
+			source: "dispatcher",
+			exception: {
+				name: "TypeError",
+				message: "Cannot read properties of undefined (reading 'profile')",
+				hasStack: true,
+			},
+		},
+	};
+
 	it("skips the dispatcher's copy of each uncaught exception", () => {
-		const issues = groupErrorEvents([
+		const { issues } = groupErrorEvents([
 			event("1", CANNOT_READ),
-			event("2", {
-				message: {
-					message:
-						"TypeError Cannot read properties of undefined (reading 'profile')     at async serve.js:5129:18",
-				},
-				metadata: { source: "dispatcher" },
-			}),
+			event("2", dispatcherCopy),
 			event("3", {
 				message: { message: '[handler] Request failed {"request_id":"r"}' },
 				metadata: { source: "dispatcher" },
@@ -324,9 +432,41 @@ describe("groupErrorEvents", () => {
 		expect(issues[0]?.count).toBe(1);
 	});
 
+	it("keeps an error only the dispatcher logged", () => {
+		const { issues } = groupErrorEvents([
+			event("1", CANNOT_READ, { timestamp: "2026-10-28T10:00:00.000Z" }),
+			event("2", dispatcherCopy, { timestamp: "2026-10-28T10:05:00.000Z" }),
+			event("3", dispatcherCopy, {
+				timestamp: "2026-10-28T10:00:01.000Z",
+				requestUrl: "https://app.example.com/other",
+			}),
+		]);
+		expect(issues.map((issue) => issue.count)).toEqual([2, 1]);
+	});
+
+	it("leaves out Ploy's own notices", () => {
+		const { issues } = groupErrorEvents([
+			event("1", {
+				message: {
+					message:
+						"Worker exceeded its CPU time limit and was stopped after 1003 ms of CPU time.",
+				},
+				metadata: { source: "worker", platform: "cpuLimit" },
+			}),
+			event("2", {
+				message: {
+					message:
+						"Worker exceeded its CPU time limit and was stopped after 87 ms of CPU time.",
+				},
+				metadata: { source: "worker" },
+			}),
+		]);
+		expect(issues).toEqual([]);
+	});
+
 	it("keeps an uncaught error and the same error logged apart", () => {
 		const stack = `    at chargeCard (${SITE}:1018:9)`;
-		const issues = groupErrorEvents([
+		const { issues } = groupErrorEvents([
 			event("1", uncaught("PaymentDeclinedError", "Card declined", stack)),
 			event("2", {
 				message: {

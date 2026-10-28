@@ -20,12 +20,13 @@ export function IssueSparkline({
 }) {
 	const max = Math.max(...histogram, 1);
 	return (
-		<div
+		<span
+			role="img"
+			aria-label={`Trend over this period, at most ${String(max)} ${max === 1 ? "event" : "events"} per bar`}
 			className={cn("flex h-6 items-end gap-px", className)}
-			aria-hidden="true"
 		>
 			{histogram.map((count, index) => (
-				<div
+				<span
 					key={index}
 					className={cn(
 						"flex-1 rounded-[1px]",
@@ -34,7 +35,7 @@ export function IssueSparkline({
 					style={{ height: `${Math.max((count / max) * 100, 6)}%` }}
 				/>
 			))}
-		</div>
+		</span>
 	);
 }
 

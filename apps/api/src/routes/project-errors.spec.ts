@@ -65,6 +65,7 @@ interface IssuesBody {
 		events: { traceId: string | null }[];
 		histogram: number[];
 	}[];
+	pathCount: number;
 	truncated: boolean;
 }
 
@@ -138,6 +139,7 @@ describe("project errors", () => {
 			failedCpuLimit: 3,
 			failedTimeout: 1,
 			failedApplication: 2,
+			liveLogErrors: 4,
 			processedAt: new Date(),
 		});
 
@@ -187,50 +189,78 @@ describe("project errors", () => {
 			].join("\n");
 		const errorLog = (
 			id: string,
-			minutesAgo: number,
+			timestamp: Date,
 			message: string,
 			metadata: Record<string, unknown>,
+			path = "/users/7/profile",
 		) => ({
 			id: `${id}-${fixtureKey}`,
 			deploymentId,
-			requestUrl: `https://errors.example.test/${id}`,
+			requestUrl: `https://errors.example.test${path}`,
 			level: LiveLogLevel.ERROR,
 			message: { message },
 			metadata,
-			timestamp: new Date(Date.now() - minutesAgo * MINUTE_MS),
+			timestamp,
 			traceId: `trace-${id}`,
 		});
 		const typeError = {
-			source: "worker",
 			exception: {
 				name: "TypeError",
 				message: "Cannot read properties of undefined (reading 'profile')",
+				hasStack: true,
 			},
 		};
-		await db.insert(tables.liveLog).values([
-			errorLog(
-				"read-1",
-				30,
-				`TypeError Cannot read properties of undefined (reading 'profile') ${stack(1004)}`,
-				typeError,
-			),
-			errorLog(
-				"read-2",
-				5,
-				`TypeError Cannot read properties of undefined (reading 'profile') ${stack(1104)}`,
-				typeError,
-			),
-			errorLog(
-				"read-dispatcher",
-				5,
-				"TypeError Cannot read properties of undefined (reading 'profile')     at async serve.js:5129:18",
-				{ source: "dispatcher" },
-			),
-			errorLog("webhook", 2, "Webhook wh_1 rejected: signature mismatch", {
-				source: "worker",
-			}),
-			errorLog("old", 48 * 60, "Too old to count", { source: "worker" }),
-		]);
+		const inFailureHour = (minutes: number) =>
+			new Date(failureHour.getTime() + minutes * MINUTE_MS);
+		// The rolled-up hour holds four error logs: two from the worker, the
+		// dispatcher's copy of the second, and its summary of the failed request.
+		await db
+			.insert(tables.liveLog)
+			.values([
+				errorLog(
+					"read-1",
+					inFailureHour(12),
+					`TypeError Cannot read properties of undefined (reading 'profile') ${stack(1004)}`,
+					{ source: "worker", ...typeError },
+				),
+				errorLog(
+					"read-2",
+					inFailureHour(40),
+					`TypeError Cannot read properties of undefined (reading 'profile') ${stack(1104)}`,
+					{ source: "worker", ...typeError },
+				),
+				errorLog(
+					"read-dispatcher",
+					inFailureHour(40),
+					"TypeError Cannot read properties of undefined (reading 'profile')     at async serve.js:5129:18",
+					{ source: "dispatcher", ...typeError },
+				),
+				errorLog(
+					"read-summary",
+					inFailureHour(40),
+					'[handler] Request failed {"request_id":"r"}',
+					{ source: "dispatcher" },
+				),
+				errorLog(
+					"webhook",
+					new Date(Date.now() - 2 * MINUTE_MS),
+					"Webhook wh_1 rejected: signature mismatch",
+					{ source: "worker" },
+					"/webhooks/stripe",
+				),
+				errorLog(
+					"unrolled",
+					new Date(Date.now() - 10 * HOUR_MS),
+					"Not in any rolled-up hour",
+					{ source: "worker" },
+				),
+				errorLog(
+					"old",
+					new Date(Date.now() - 48 * HOUR_MS),
+					"Too old to count",
+					{ source: "worker" },
+				),
+			]);
 	});
 
 	afterAll(async () => {
@@ -307,6 +337,7 @@ describe("project errors", () => {
 		const body = (await response.json()) as IssuesBody;
 
 		expect(body.truncated).toBe(false);
+		expect(body.pathCount).toBe(2);
 		expect(
 			body.issues.map(({ type, value, count, mechanism }) => ({
 				type,

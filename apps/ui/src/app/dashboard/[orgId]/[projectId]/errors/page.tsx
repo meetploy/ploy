@@ -103,9 +103,7 @@ export default function ErrorsPage({
 	const unhandledEvents = issueList
 		.filter((issue) => issue.mechanism === "uncaught")
 		.reduce((sum, issue) => sum + issue.count, 0);
-	const affectedPaths = new Set(
-		issueList.flatMap((issue) => issue.paths.map((path) => path.path)),
-	).size;
+	const affectedPaths = issues.data?.pathCount ?? 0;
 
 	const summary = errors.data?.summary;
 	const cpuLimitMs = errors.data?.cpuLimitMs;

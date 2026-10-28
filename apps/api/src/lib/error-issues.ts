@@ -1,7 +1,11 @@
 import { z } from "zod";
 
-import { db, LiveLogLevel } from "@meetploy/db";
-import { groupErrorEvents } from "@meetploy/shared";
+import { logSlices, newestBuckets } from "@/lib/request-failures.js";
+
+import { db, LiveLogLevel, sql } from "@meetploy/db";
+import { groupErrorEvents, MAX_LOG_FIELD_CHARS } from "@meetploy/shared";
+
+import type { tables } from "@meetploy/db";
 
 /**
  * Error-level logs one issues read groups at most, newest first. Grouping
@@ -9,6 +13,12 @@ import { groupErrorEvents } from "@meetploy/shared";
  * a loop; the response says when the window was cut short.
  */
 export const MAX_ERROR_EVENTS = 5000;
+
+/** Upper bound on the hourly buckets one issues read scans. */
+const MAX_ERROR_BUCKETS = 96;
+
+/** The parser reads no further than a message and a stack, each capped. */
+const MAX_PARSED_CHARS = 2 * MAX_LOG_FIELD_CHARS;
 
 /** Bars in each issue's occurrence histogram. */
 export const ISSUE_HISTOGRAM_BUCKETS = 24;
@@ -47,6 +57,8 @@ export const errorIssueSchema = z.object({
 	),
 	// Occurrences per bucket of the time range, oldest first.
 	histogram: z.array(z.number()),
+	// Distinct request paths; `paths` lists only the most frequent.
+	pathCount: z.number(),
 });
 
 export type ErrorIssueResponse = z.infer<typeof errorIssueSchema>;
@@ -71,21 +83,43 @@ export function issueHistogram(
 	return histogram;
 }
 
-/** The project's error-level logs since `since`, grouped into issues. */
+/**
+ * The project's error-level logs since `since`, grouped into issues.
+ *
+ * live_log is too large to filter by level across a time range, so this reads
+ * only the (deployment, hour) slices the hourly rollup counted errors in, plus
+ * the last few minutes it has not caught up with. Each slice is a range on
+ * `live_log_deployment_id_timestamp_idx`. Only the start of each message is
+ * read: the parser needs no more, and a log can be tens of kilobytes.
+ */
 export async function readErrorIssues(options: {
-	projectId: string;
+	hours: Pick<
+		typeof tables.projectAnalyticsHourly.$inferSelect,
+		"deploymentId" | "periodStart" | "liveLogErrors"
+	>[];
+	recentDeploymentIds: string[];
 	since: Date;
 	now?: Date;
-}): Promise<{ issues: ErrorIssueResponse[]; truncated: boolean }> {
-	const { projectId, since } = options;
+}): Promise<{
+	issues: ErrorIssueResponse[];
+	pathCount: number;
+	truncated: boolean;
+}> {
+	const { hours, recentDeploymentIds, since } = options;
 	const now = options.now ?? new Date();
 
-	const deployments = await db.query.deployment.findMany({
-		columns: { id: true },
-		where: { projectId },
-	});
-	if (deployments.length === 0) {
-		return { issues: [], truncated: false };
+	const slices = logSlices(
+		newestBuckets(
+			hours,
+			(hour) => hour.liveLogErrors,
+			MAX_ERROR_EVENTS,
+			MAX_ERROR_BUCKETS,
+		),
+		recentDeploymentIds,
+		now,
+	);
+	if (slices.length === 0) {
+		return { issues: [], pathCount: 0, truncated: false };
 	}
 
 	const rows = await db.query.liveLog.findMany({
@@ -95,24 +129,39 @@ export async function readErrorIssues(options: {
 			deploymentId: true,
 			requestUrl: true,
 			traceId: true,
-			message: true,
 			metadata: true,
 		},
+		extras: {
+			text: (table) =>
+				sql<string>`left(concat_ws(' ', ${table.message} ->> 'message', ${table.message} ->> 'payload'), ${MAX_PARSED_CHARS})`,
+		},
 		where: {
-			deploymentId: { in: deployments.map((deployment) => deployment.id) },
-			level: LiveLogLevel.ERROR,
 			timestamp: { gte: since },
+			level: LiveLogLevel.ERROR,
+			OR: slices,
+			// The dispatcher's summary of each failed request is not an error
+			// the app raised, and would take a third of the read limit.
+			RAW: (table) =>
+				sql`not (${table.metadata} ->> 'source' = 'dispatcher' and ${table.message} ->> 'message' like '[handler] %')`,
 		},
 		orderBy: { timestamp: "desc" },
 		limit: MAX_ERROR_EVENTS,
 	});
 
-	const issues = groupErrorEvents(
-		rows.map((row) => ({ ...row, timestamp: row.timestamp.toISOString() })),
-	).map(({ timestamps, ...issue }) => ({
-		...issue,
-		histogram: issueHistogram(timestamps, since, now),
-	}));
+	const groups = groupErrorEvents(
+		rows.map(({ text, ...row }) => ({
+			...row,
+			message: { message: text },
+			timestamp: row.timestamp.toISOString(),
+		})),
+	);
 
-	return { issues, truncated: rows.length === MAX_ERROR_EVENTS };
+	return {
+		issues: groups.issues.map(({ timestamps, ...issue }) => ({
+			...issue,
+			histogram: issueHistogram(timestamps, since, now),
+		})),
+		pathCount: groups.pathCount,
+		truncated: rows.length === MAX_ERROR_EVENTS,
+	};
 }

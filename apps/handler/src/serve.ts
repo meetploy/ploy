@@ -803,8 +803,19 @@ const __ployCapArg = (arg, budget) => {
 // The runtime serializes an Error argument to "Name: message" and drops its
 // stack, so console.error(error) loses where the error came from. Logging the
 // stack text keeps the frames the error issues are grouped by.
-const __ployErrorText = (arg) =>
-  arg instanceof Error ? (arg.stack ?? arg.name + ": " + arg.message) : arg;
+// A user-defined stack getter can throw or return a non-string; logging must
+// not fail because of it.
+const __ployErrorText = (arg) => {
+  if (!(arg instanceof Error)) {
+    return arg;
+  }
+  try {
+    const stack = arg.stack;
+    return typeof stack === "string" ? stack : String(arg.name) + ": " + String(arg.message);
+  } catch {
+    return arg;
+  }
+};
 
 const __ployCapArgs = (rawArgs) => {
   const args = rawArgs.map(__ployErrorText);

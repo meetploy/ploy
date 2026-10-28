@@ -1,4 +1,4 @@
-import { formatUnifiedLogMessage } from "./unified-log.js";
+import { formatUnifiedLogMessage, MAX_LOG_FIELD_CHARS } from "./unified-log.js";
 
 /**
  * Error issues: error-level logs grouped by what went wrong, the way an error
@@ -69,18 +69,47 @@ export interface ErrorIssue {
 	/** Newest first. */
 	events: ErrorIssueEvent[];
 	timestamps: string[];
+	/** Distinct request paths; `paths` lists only the most frequent. */
+	pathCount: number;
 }
 
+export interface ErrorIssueGroups {
+	/** Most recently seen first. */
+	issues: ErrorIssue[];
+	/** Distinct request paths across all issues. */
+	pathCount: number;
+}
+
+// A V8 frame starts a line or follows the run of spaces that separates an
+// uncaught exception's message from its stack, so "failed at 10:30:15" in
+// prose is not read as one. A location names a file: it has a letter, a dot,
+// or a slash before its line and column.
 const FRAME_PATTERN =
-	/\bat (?:async |new )?(?:([^\s()]+(?: \[as [^\]]+\])?) \(([^()]*:\d+:\d+|<anonymous>|native)\)|([^\s()]+:\d+:\d+))/g;
+	/(?<=^|\s\s)at (?:async |new )?(?:([^\s()]+(?: \[as [^\]]+\])?) \(((?=[^()]*[A-Za-z_./])[^()]*:\d+:\d+|<anonymous>|native)\)|((?=[^\s()]*[A-Za-z_./])[^\s()]+:\d+:\d+))/g;
 const LOCATION_PATTERN = /^(.*?)(?::(\d+))?(?::(\d+))?$/;
-const COLON_TYPE_PATTERN =
-	/(?:^|\s)([A-Za-z_$][\w$]*(?:Error|Exception)):\s([\s\S]*)$/;
-const SPACE_TYPE_PATTERN = /^([A-Za-z_$][\w$]*(?:Error|Exception))\s([\s\S]*)$/;
+// `Error`, `TypeError`, `PaymentDeclinedError`, `DOMException`, …
+const ERROR_NAME = String.raw`((?:[A-Za-z_$][\w$]*)?(?:Error|Exception))`;
+const COLON_TYPE_PATTERN = new RegExp(
+	String.raw`(?:^|\s)${ERROR_NAME}:\s([\s\S]*)$`,
+);
+const SPACE_TYPE_PATTERN = new RegExp(String.raw`^${ERROR_NAME}\s([\s\S]*)$`);
+const NAMED_MESSAGE_PATTERN = new RegExp(
+	String.raw`^${ERROR_NAME}:\s([\s\S]*)$`,
+);
 const DEPLOYMENT_PREFIX_PATTERN = /^sites\/[^/]+\/[^/]+\//;
 const MAX_FINGERPRINT_FRAMES = 5;
 const MAX_ISSUE_EVENTS = 10;
 const MAX_ISSUE_PATHS = 5;
+/** An exception log holds a message and a stack, each capped at the log limit. */
+const MAX_PARSED_CHARS = 2 * MAX_LOG_FIELD_CHARS;
+/** How far apart the dispatcher's copy of an exception and the worker's may be. */
+const DUPLICATE_WINDOW_MS = 10_000;
+/** What a thrown non-Error is reported as when the legacy log can't say. */
+const NON_ERROR_VALUES = new Set(["undefined", "null", "#<Object>"]);
+const PLATFORM_LOG_PREFIXES = [
+	"[handler] ",
+	"Worker exceeded its CPU time limit",
+];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
@@ -132,13 +161,17 @@ export function parseStackFrames(text: string): {
 
 function exceptionMetadata(
 	metadata: unknown,
-): { name: string; message: string } | null {
+): { name: string; message: string; hasStack: boolean | null } | null {
 	if (!isRecord(metadata) || !isRecord(metadata.exception)) {
 		return null;
 	}
-	const { name, message } = metadata.exception;
+	const { name, message, hasStack } = metadata.exception;
 	return typeof name === "string" && typeof message === "string"
-		? { name, message }
+		? {
+				name,
+				message,
+				hasStack: typeof hasStack === "boolean" ? hasStack : null,
+			}
 		: null;
 }
 
@@ -152,7 +185,9 @@ export function parseErrorLog(
 	message: unknown,
 	metadata: unknown,
 ): ParsedError | null {
-	const text = formatUnifiedLogMessage(message).trim();
+	const text = formatUnifiedLogMessage(message)
+		.slice(0, MAX_PARSED_CHARS)
+		.trim();
 	if (!text) {
 		return null;
 	}
@@ -163,22 +198,27 @@ export function parseErrorLog(
 	const space = SPACE_TYPE_PATTERN.exec(header);
 
 	if (exception) {
+		// A rethrown error's message can carry its own `Name: ` prefix.
+		const named = NAMED_MESSAGE_PATTERN.exec(exception.message);
+		const value = named?.[2]?.trim() ?? exception.message.trim();
 		// The stack's own header names a subclass whose `name` is set after
 		// construction (`class PaymentDeclinedError extends Error`), while the
 		// runtime reports the constructor's name.
 		const type =
-			colon && colon[2]?.trim() === exception.message.trim()
-				? (colon[1] ?? exception.name)
-				: exception.name;
+			named?.[1] ??
+			(colon?.[1] && colon[2]?.trim() === value ? colon[1] : exception.name);
 		return {
 			type,
-			value: exception.message,
+			value,
 			frames,
 			mechanism: "uncaught",
 			context: null,
-			// An Error always carries a stack; a thrown string, object, or
-			// undefined does not.
-			nonErrorThrown: frames.length === 0,
+			// An Error always carries a stack, even one without frames; a
+			// thrown string, object, or undefined does not.
+			nonErrorThrown:
+				exception.hasStack === null
+					? frames.length === 0 && NON_ERROR_VALUES.has(value)
+					: !exception.hasStack,
 		};
 	}
 
@@ -203,7 +243,7 @@ export function parseErrorLog(
 			frames,
 			mechanism: "uncaught",
 			context: null,
-			nonErrorThrown: frames.length === 0,
+			nonErrorThrown: frames.length === 0 && NON_ERROR_VALUES.has(value),
 		};
 	}
 
@@ -266,10 +306,14 @@ export function errorFingerprint(error: ParsedError): string {
 		0,
 		MAX_FINGERPRINT_FRAMES,
 	);
-	const parts =
-		frames.length > 0
-			? [error.type ?? "", ...frames.map(frameLabel)]
-			: [error.type ?? "", normalizeErrorMessage(error.value)];
+	// Frames without a function name all read `<anonymous>@index.js` in a
+	// bundled deployment, so they alone can't tell two bugs apart.
+	const named = frames.some((frame) => frame.function !== null);
+	const parts = [
+		error.type ?? "",
+		...frames.map(frameLabel),
+		...(named ? [] : [normalizeErrorMessage(error.value)]),
+	];
 	return hash([error.mechanism, ...parts].join("\n"));
 }
 
@@ -296,35 +340,88 @@ function requestPath(requestUrl: string): string {
 	}
 }
 
-/**
- * Whether a log is the user's worker reporting an error. The dispatcher logs
- * its own copy of every uncaught exception it rethrows, with Ploy's frames
- * instead of the app's, and a summary of the failed request; both would count
- * each error twice.
- */
-function isWorkerLog(metadata: unknown): boolean {
-	return !isRecord(metadata) || metadata.source !== "dispatcher";
+function isDispatcherLog(metadata: unknown): boolean {
+	return isRecord(metadata) && metadata.source === "dispatcher";
 }
 
-/** Group error-level logs into issues, most recently seen first. */
-export function groupErrorEvents(events: ErrorEventInput[]): ErrorIssue[] {
+/**
+ * Logs Ploy writes about a request rather than errors the app raised: the
+ * dispatcher's summary of a failed request and the CPU limit notice. Failed
+ * requests already counts both.
+ */
+function isPlatformLog(metadata: unknown, text: string): boolean {
+	return (
+		(isRecord(metadata) && metadata.platform !== undefined) ||
+		PLATFORM_LOG_PREFIXES.some((prefix) => text.startsWith(prefix))
+	);
+}
+
+interface ParsedEvent {
+	event: ErrorEventInput;
+	parsed: ParsedError;
+	path: string;
+	time: number;
+}
+
+function duplicateKey(entry: ParsedEvent): string {
+	return [entry.path, entry.parsed.type ?? "", entry.parsed.value].join("\n");
+}
+
+/**
+ * Group error-level logs into issues. The dispatcher logs its own copy of each
+ * uncaught exception a user worker throws, with Ploy's frames instead of the
+ * app's; a copy is dropped when the worker's log of the same error on the same
+ * path is close by, so each error counts once while errors only the dispatcher
+ * saw (a worker that fails to load) still show.
+ */
+export function groupErrorEvents(events: ErrorEventInput[]): ErrorIssueGroups {
+	const parsedEvents = events.flatMap((event): ParsedEvent[] => {
+		const parsed = parseErrorLog(event.message, event.metadata);
+		if (
+			!parsed ||
+			isPlatformLog(event.metadata, parsed.context ?? parsed.value)
+		) {
+			return [];
+		}
+		return [
+			{
+				event,
+				parsed,
+				path: requestPath(event.requestUrl),
+				time: new Date(event.timestamp).getTime(),
+			},
+		];
+	});
+
+	const workerTimes = new Map<string, number[]>();
+	for (const entry of parsedEvents) {
+		if (!isDispatcherLog(entry.event.metadata)) {
+			const key = duplicateKey(entry);
+			const times = workerTimes.get(key);
+			if (times) {
+				times.push(entry.time);
+			} else {
+				workerTimes.set(key, [entry.time]);
+			}
+		}
+	}
+	const counted = parsedEvents.filter(
+		(entry) =>
+			!isDispatcherLog(entry.event.metadata) ||
+			!(workerTimes.get(duplicateKey(entry)) ?? []).some(
+				(time) => Math.abs(time - entry.time) <= DUPLICATE_WINDOW_MS,
+			),
+	);
+
 	const issues = new Map<string, ErrorIssue>();
 	const pathCounts = new Map<string, Map<string, number>>();
 	const deployments = new Map<string, Set<string>>();
+	const allPaths = new Set<string>();
 
-	const newestFirst = [...events].sort((a, b) =>
-		b.timestamp.localeCompare(a.timestamp),
-	);
-	for (const event of newestFirst) {
-		if (!isWorkerLog(event.metadata)) {
-			continue;
-		}
-		const parsed = parseErrorLog(event.message, event.metadata);
-		if (!parsed) {
-			continue;
-		}
+	counted.sort((a, b) => b.event.timestamp.localeCompare(a.event.timestamp));
+	for (const { event, parsed, path } of counted) {
 		const fingerprint = errorFingerprint(parsed);
-		const path = requestPath(event.requestUrl);
+		allPaths.add(path);
 
 		let issue = issues.get(fingerprint);
 		if (!issue) {
@@ -344,6 +441,7 @@ export function groupErrorEvents(events: ErrorEventInput[]): ErrorIssue[] {
 				frames: parsed.frames,
 				events: [],
 				timestamps: [],
+				pathCount: 0,
 			};
 			issues.set(fingerprint, issue);
 			pathCounts.set(fingerprint, new Map());
@@ -368,12 +466,20 @@ export function groupErrorEvents(events: ErrorEventInput[]): ErrorIssue[] {
 		}
 	}
 
-	return [...issues.values()].map((issue) => ({
-		...issue,
-		deploymentIds: [...(deployments.get(issue.fingerprint) ?? [])],
-		paths: [...(pathCounts.get(issue.fingerprint) ?? new Map<string, number>())]
-			.map(([path, count]) => ({ path, count }))
-			.sort((a, b) => b.count - a.count)
-			.slice(0, MAX_ISSUE_PATHS),
-	}));
+	return {
+		issues: [...issues.values()].map((issue) => {
+			const counts =
+				pathCounts.get(issue.fingerprint) ?? new Map<string, number>();
+			return {
+				...issue,
+				deploymentIds: [...(deployments.get(issue.fingerprint) ?? [])],
+				paths: [...counts]
+					.map(([path, count]) => ({ path, count }))
+					.sort((a, b) => b.count - a.count)
+					.slice(0, MAX_ISSUE_PATHS),
+				pathCount: counts.size,
+			};
+		}),
+		pathCount: allPaths.size,
+	};
 }

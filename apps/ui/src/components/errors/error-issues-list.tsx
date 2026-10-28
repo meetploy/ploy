@@ -49,8 +49,8 @@ function IssueRow({
 			onClick={onSelect}
 			className="hover:bg-muted/50 grid w-full grid-cols-[minmax(0,1fr)_120px_72px_96px] items-center gap-4 px-4 py-3 text-left transition-colors"
 		>
-			<div className="min-w-0 space-y-1">
-				<div className="flex min-w-0 items-center gap-2">
+			<span className="block min-w-0 space-y-1">
+				<span className="flex min-w-0 items-center gap-2">
 					<Icon
 						className={cn(
 							"h-4 w-4 shrink-0",
@@ -58,6 +58,7 @@ function IssueRow({
 								? "text-red-500"
 								: "text-amber-500",
 						)}
+						aria-hidden="true"
 					/>
 					<span className="truncate font-semibold">{issueTitle(issue)}</span>
 					{issue.culprit && (
@@ -65,29 +66,33 @@ function IssueRow({
 							{issue.culprit}
 						</span>
 					)}
-				</div>
+				</span>
 				{subtitle && (
-					<p className="text-muted-foreground truncate pl-6 text-sm">
+					<span className="text-muted-foreground block truncate pl-6 text-sm">
 						{issue.context ? `${issue.context} ` : ""}
 						{subtitle}
-					</p>
+					</span>
 				)}
-				<div className="text-muted-foreground flex flex-wrap items-center gap-2 pl-6 text-xs">
+				<span className="text-muted-foreground flex flex-wrap items-center gap-2 pl-6 text-xs">
 					<IssueBadges issue={issue} />
 					{issue.paths[0] && (
-						<span className="truncate font-mono">{issue.paths[0].path}</span>
+						<span className="truncate font-mono">
+							{issue.paths[0].path}
+							{issue.pathCount > 1 &&
+								` +${(issue.pathCount - 1).toLocaleString()}`}
+						</span>
 					)}
-					<span>·</span>
-					<span>first seen {relativeTime(issue.firstSeen)}</span>
-				</div>
-			</div>
+					<span aria-hidden="true">·</span>
+					<span>earliest {relativeTime(issue.firstSeen)}</span>
+				</span>
+			</span>
 			<IssueSparkline histogram={issue.histogram} />
-			<div className="text-right font-mono text-sm tabular-nums">
+			<span className="block text-right font-mono text-sm tabular-nums">
 				{issue.count.toLocaleString()}
-			</div>
-			<div className="text-muted-foreground text-right text-xs">
+			</span>
+			<span className="text-muted-foreground block text-right text-xs">
 				{relativeTime(issue.lastSeen)}
-			</div>
+			</span>
 		</button>
 	);
 }
@@ -129,11 +134,16 @@ export function ErrorIssuesList({
 						: `${visible.length.toLocaleString()} ${visible.length === 1 ? "issue" : "issues"}`}
 				</CardTitle>
 				<div className="flex flex-wrap items-center gap-2">
-					<div className="flex rounded-md border p-0.5">
+					<div
+						role="group"
+						aria-label="Filter issues"
+						className="flex rounded-md border p-0.5"
+					>
 						{FILTERS.map((option) => (
 							<Button
 								key={option.value}
 								size="sm"
+								aria-pressed={filter === option.value}
 								variant={filter === option.value ? "secondary" : "ghost"}
 								className="h-7 px-2.5 text-xs"
 								onClick={() => setFilter(option.value)}
@@ -142,11 +152,16 @@ export function ErrorIssuesList({
 							</Button>
 						))}
 					</div>
-					<div className="flex rounded-md border p-0.5">
+					<div
+						role="group"
+						aria-label="Sort issues"
+						className="flex rounded-md border p-0.5"
+					>
 						{SORTS.map((option) => (
 							<Button
 								key={option.value}
 								size="sm"
+								aria-pressed={sort === option.value}
 								variant={sort === option.value ? "secondary" : "ghost"}
 								className="h-7 px-2.5 text-xs"
 								onClick={() => setSort(option.value)}

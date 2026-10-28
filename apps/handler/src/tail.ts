@@ -7,7 +7,9 @@ import {
 	extractTraceId,
 	shouldLogRequest,
 	isRequestId,
+	MAX_LOG_FIELD_CHARS,
 	REQUEST_ID_HEADER,
+	truncateLogString,
 	workerInvocationKind,
 } from "@meetploy/shared";
 
@@ -67,7 +69,41 @@ interface TailLog {
 	message: unknown[];
 	timestamp: number;
 	/** Set on the log of an uncaught exception. */
-	exception?: { name: string; message: string };
+	exception?: { name: string; message: string; hasStack: boolean };
+	/** Set on a log Ploy writes about the request, not one the app wrote. */
+	platform?: "cpuLimit";
+}
+
+/** An exception's name is a class name; anything longer is not useful. */
+const MAX_EXCEPTION_NAME_CHARS = 200;
+/** The metadata copy identifies the error; the log message has the full text. */
+const MAX_EXCEPTION_METADATA_CHARS = 1024;
+
+/**
+ * An uncaught exception as an error-level log with its stack, marked so error
+ * issues can tell it from a console.error call. A thrown value that is not an
+ * Error has no stack.
+ */
+export function exceptionLog(
+	exception: NonNullable<TraceEvent["exceptions"]>[number],
+): TailLog {
+	const name = truncateLogString(exception.name, MAX_EXCEPTION_NAME_CHARS);
+	const message = truncateLogString(exception.message, MAX_LOG_FIELD_CHARS);
+	return {
+		level: "error",
+		message: exception.stack
+			? [name, message, truncateLogString(exception.stack, MAX_LOG_FIELD_CHARS)]
+			: [name, message],
+		timestamp: exception.timestamp,
+		exception: {
+			name,
+			message: truncateLogString(
+				exception.message,
+				MAX_EXCEPTION_METADATA_CHARS,
+			),
+			hasStack: Boolean(exception.stack),
+		},
+	};
 }
 
 const WORKER_LOG_TAG = "[__worker__]";
@@ -248,11 +284,7 @@ function extractInternalLogMetadata(message: unknown[]): {
  * The runtime stops a deployment that spends its CPU limit without logging
  * anything, so the deployment's logs say why its request failed.
  */
-export function cpuLimitExceededLog(event: TraceEvent): {
-	level: string;
-	message: string[];
-	timestamp: number;
-} {
+export function cpuLimitExceededLog(event: TraceEvent): TailLog {
 	const used =
 		typeof event.cpuTime === "number" && event.cpuTime > 0
 			? ` after ${Math.round(event.cpuTime)} ms of CPU time`
@@ -263,6 +295,7 @@ export function cpuLimitExceededLog(event: TraceEvent): {
 			`Worker exceeded its CPU time limit and was stopped${used}. Move heavy work out of the request, or split it into smaller pieces.`,
 		],
 		timestamp: event.eventTimestamp ?? Date.now(),
+		platform: "cpuLimit",
 	};
 }
 
@@ -411,16 +444,7 @@ export default {
 						(serviceCall === undefined ||
 							!log.message.includes(serviceCall.marker)),
 				),
-				...(event.exceptions?.map((exception) => ({
-					level: "error",
-					message: exception.stack
-						? [exception.name, exception.message, exception.stack]
-						: [exception.name, exception.message],
-					timestamp: exception.timestamp,
-					// Marks the log as an uncaught exception, so error issues can
-					// tell it from a console.error call.
-					exception: { name: exception.name, message: exception.message },
-				})) ?? []),
+				...(event.exceptions?.map(exceptionLog) ?? []),
 				...(isUserWorkerEvent && event.outcome === "exceededCpu"
 					? [cpuLimitExceededLog(event)]
 					: []),
@@ -433,7 +457,7 @@ export default {
 					// Generate IDs and timestamps at the source (before HTTP latency)
 					// to ensure accurate timing regardless of network delays
 					const now = new Date().toISOString();
-					const logsWithIds = logs.map(({ exception, ...log }) => {
+					const logsWithIds = logs.map(({ exception, platform, ...log }) => {
 						const extractedMetadata = extractInternalLogMetadata(log.message);
 						const metadata: Record<string, unknown> = {
 							source: isUserWorkerEvent ? "worker" : "dispatcher",
@@ -443,6 +467,9 @@ export default {
 						}
 						if (exception) {
 							metadata.exception = exception;
+						}
+						if (platform) {
+							metadata.platform = platform;
 						}
 						return {
 							...log,
