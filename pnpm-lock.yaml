@@ -2084,6 +2084,9 @@ importers:
         specifier: workspace:*
         version: link:../types
     devDependencies:
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@types/react':
         specifier: 19.2.9
         version: 19.2.9
