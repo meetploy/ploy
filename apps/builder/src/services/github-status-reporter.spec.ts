@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SourceAuthError } from "@meetploy/source";
 
@@ -55,6 +55,13 @@ const context = {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	vi.stubEnv("GITHUB_APP_ID", "123");
+	vi.stubEnv("GITHUB_APP_PRIVATE_KEY", "test-private-key");
+});
+
+afterEach(() => {
+	vi.unstubAllEnvs();
+	vi.useRealTimers();
 });
 
 // Regression: deployment reporting used the repository owner's OAuth token.
@@ -74,15 +81,68 @@ describe("deployment status token", () => {
 	});
 
 	it("never asks for write access to the repository contents", () => {
-		expect(STATUS_TOKEN_PERMISSIONS.contents).toBe("read");
+		expect(STATUS_TOKEN_PERMISSIONS).toEqual({
+			contents: "read",
+			deployments: "write",
+			statuses: "write",
+			pull_requests: "read",
+			issues: "write",
+		});
 	});
 
 	it("falls back to the owner's token without a GitHub App", async () => {
-		appToken.mockRejectedValue(new Error("GitHub App credentials missing"));
+		vi.stubEnv("GITHUB_APP_ID", "");
+		vi.stubEnv("GITHUB_APP_PRIVATE_KEY", "");
 		userToken.mockResolvedValue("user-token");
 
 		await expect(resolveStatusToken(repository)).resolves.toBe("user-token");
 		expect(userToken).toHaveBeenCalledWith("owner");
+		expect(appToken).not.toHaveBeenCalled();
+	});
+
+	it.each(["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY"])(
+		"does not use OAuth with partial App configuration: %s",
+		async (missing) => {
+			vi.stubEnv(missing, "");
+			appToken.mockResolvedValue(null);
+			await expect(resolveStatusToken(repository)).resolves.toBeNull();
+			expect(userToken).not.toHaveBeenCalled();
+		},
+	);
+
+	it("does not fall back to OAuth when the App has lost repository access", async () => {
+		appToken.mockResolvedValue(null);
+		await expect(resolveStatusToken(repository)).resolves.toBeNull();
+		expect(userToken).not.toHaveBeenCalled();
+	});
+
+	it("does not fall back to OAuth when minting fails", async () => {
+		appToken.mockRejectedValue(new Error("installation suspended"));
+		await expect(resolveStatusToken(repository)).resolves.toBeNull();
+		expect(userToken).not.toHaveBeenCalled();
+	});
+
+	it("renews reporting auth after an hour-long build", async () => {
+		vi.useFakeTimers();
+		appToken
+			.mockResolvedValueOnce("start-token")
+			.mockResolvedValue("finish-token");
+		const reporter = createStatusReporter(repository);
+		await reporter.onStart(context);
+		vi.advanceTimersByTime(60 * 60_000);
+		await reporter.onSuccess(context);
+		expect(createOctokit).toHaveBeenNthCalledWith(1, "start-token");
+		expect(createOctokit).toHaveBeenNthCalledWith(2, "finish-token");
+		expect(userToken).not.toHaveBeenCalled();
+	});
+
+	it("resolves fresh auth for failure and timeout events", async () => {
+		appToken.mockResolvedValue("app-token");
+		const reporter = createStatusReporter(repository);
+		await reporter.onStart(context);
+		await reporter.onFailure(context, "build failed");
+		await reporter.onTimeout(context);
+		expect(appToken).toHaveBeenCalledTimes(3);
 	});
 
 	it("starts a deployment with an expired user token", async () => {

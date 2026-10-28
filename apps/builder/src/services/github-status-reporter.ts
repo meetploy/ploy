@@ -45,7 +45,7 @@ export const STATUS_TOKEN_PERMISSIONS = {
 	contents: "read",
 	deployments: "write",
 	statuses: "write",
-	pull_requests: "write",
+	pull_requests: "read",
 	issues: "write",
 } as const;
 
@@ -60,16 +60,17 @@ export const STATUS_TOKEN_PERMISSIONS = {
 export async function resolveStatusToken(
 	repository: Pick<Repository, "id" | "userId">,
 ): Promise<string | null> {
-	const appToken = await getGitHubAppInstallationToken(repository.id, {
+	if (!process.env.GITHUB_APP_ID && !process.env.GITHUB_APP_PRIVATE_KEY) {
+		return await getGitHubToken(repository.userId);
+	}
+	return await getGitHubAppInstallationToken(repository.id, {
 		permissions: STATUS_TOKEN_PERMISSIONS,
-	}).catch((error: unknown) => {
+	}).catch(() => {
 		logger.warn("Could not mint a GitHub App token for deployment status", {
 			repositoryId: repository.id,
-			error: error instanceof Error ? error.message : String(error),
 		});
 		return null;
 	});
-	return appToken ?? (await getGitHubToken(repository.userId));
 }
 
 function truncateForGitHub(message: string): string {
@@ -81,14 +82,11 @@ function truncateForGitHub(message: string): string {
  * aggregated commit status, and the consolidated PR comment.
  */
 export class GitHubStatusReporter implements DeploymentStatusReporter {
-	private clients: GitHubClients | null = null;
-
 	public constructor(private readonly repository: Repository) {}
 
 	private async getClients(required: boolean): Promise<GitHubClients | null> {
-		if (this.clients) {
-			return this.clients;
-		}
+		// A deployment can last an hour, as long as an installation token's TTL.
+		// Resolve again for each lifecycle event instead of retaining expired auth.
 		const token = await resolveStatusToken(this.repository);
 		if (!token) {
 			if (required) {
@@ -101,8 +99,7 @@ export class GitHubStatusReporter implements DeploymentStatusReporter {
 		}
 		const octokit = createOctokit(token);
 		const [owner, repo] = this.repository.fullName.split("/");
-		this.clients = { octokit, owner, repo };
-		return this.clients;
+		return { octokit, owner, repo };
 	}
 
 	private async environmentUrl(context: DeploymentStatusContext) {
