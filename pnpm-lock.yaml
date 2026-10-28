@@ -1954,6 +1954,9 @@ importers:
       '@meetploy/db':
         specifier: workspace:*
         version: link:../db
+      '@meetploy/dns':
+        specifier: workspace:*
+        version: link:../dns
       '@meetploy/logger':
         specifier: workspace:*
         version: link:../logger

@@ -17,6 +17,7 @@ import {
 	eq,
 	tables,
 } from "@meetploy/db";
+import { queueDomainSync } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 
 import type { EmailDnsRecord } from "@/records.js";
@@ -125,6 +126,8 @@ async function writeManagedRecords(
 			})),
 		);
 	});
+
+	queueDomainSync(zone.id);
 }
 
 async function createIdentity(row: EmailDomainRow): Promise<EmailDomainRow> {
@@ -287,5 +290,14 @@ export async function removeEmailDomain(row: EmailDomainRow): Promise<void> {
 	if (row.kind === EmailDomainKind.PLATFORM) {
 		await removePlatformRecords(emailDomainDnsRecords(row));
 	}
+	const managedRecords = await db.query.dnsRecord.findMany({
+		where: { emailDomainId: { eq: row.id } },
+		columns: { organizationDomainId: true },
+	});
 	await db.delete(tables.emailDomain).where(eq(tables.emailDomain.id, row.id));
+	for (const zoneId of new Set(
+		managedRecords.map((record) => record.organizationDomainId),
+	)) {
+		queueDomainSync(zoneId);
+	}
 }
