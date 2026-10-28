@@ -540,9 +540,7 @@ function ReceivingSection({ orgId }: { orgId: string }) {
 								<TableHeader>
 									<TableRow>
 										<TableHead>Received</TableHead>
-										<TableHead>To</TableHead>
-										<TableHead>From</TableHead>
-										<TableHead>Subject</TableHead>
+										<TableHead>Message</TableHead>
 										<TableHead>Project</TableHead>
 										<TableHead>Status</TableHead>
 									</TableRow>
@@ -550,28 +548,21 @@ function ReceivingSection({ orgId }: { orgId: string }) {
 								<TableBody>
 									{messages.map((message) => (
 										<TableRow key={message.id}>
-											<TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+											<TableCell className="align-top whitespace-nowrap text-xs text-muted-foreground">
 												{formatDateTime(message.createdAt)}
 											</TableCell>
-											<TableCell className="font-mono text-sm">
-												{message.recipient}
+											<TableCell className="align-top whitespace-normal">
+												<div className="text-sm">{message.subject || "—"}</div>
+												<div className="text-xs text-muted-foreground break-all">
+													{message.from} →{" "}
+													<span className="font-mono">{message.recipient}</span>
+												</div>
 											</TableCell>
-											<TableCell className="text-sm break-all">
-												{message.from}
-											</TableCell>
-											<TableCell className="text-sm">
-												{message.subject}
-											</TableCell>
-											<TableCell className="text-sm">
+											<TableCell className="align-top text-sm">
 												{message.projectName ?? "—"}
 											</TableCell>
-											<TableCell>
-												<div
-													className="flex flex-col items-start gap-1"
-													title={
-														message.rejectReason ?? message.error ?? undefined
-													}
-												>
+											<TableCell className="align-top whitespace-normal">
+												<div className="flex max-w-64 flex-col items-start gap-1">
 													<InboundStatusTag status={message.status} />
 													{(message.rejectReason ?? message.error) && (
 														<span className="text-xs text-muted-foreground">
