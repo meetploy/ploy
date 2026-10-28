@@ -7,6 +7,7 @@ import {
 	describeRedirectError,
 } from "./alternative-methods.js";
 import { mergeAppearance, useAuth } from "./auth-provider.js";
+import { EmailSentStep, emailSignInOptions } from "./email-sent-step.js";
 import { ChevronRightIcon, MailIcon, ShieldCheckIcon } from "./icons.js";
 import { rootProps, styles, useStyles } from "./styles.js";
 import { PloyAuthError } from "./types.js";
@@ -31,6 +32,7 @@ export function SignInForm({
 		signInWithPasskey,
 		resendVerification,
 		sendMagicLink,
+		sendEmailCode,
 		config,
 		redirectError,
 	} = context;
@@ -46,8 +48,9 @@ export function SignInForm({
 	const [preferMagicLink, setPreferMagicLink] = useState(false);
 	const [magicLinkSentTo, setMagicLinkSentTo] = useState<string | null>(null);
 	const passwordEnabled = config?.password ?? true;
-	const magicLinkAvailable = config?.magicLink ?? false;
-	// Without passwords the sign-in link is the email form's only mode.
+	const emailOptions = emailSignInOptions(config);
+	const magicLinkAvailable = emailOptions.available;
+	// Without passwords the sign-in email is the email form's only mode.
 	const magicLinkMode =
 		magicLinkAvailable && (preferMagicLink || !passwordEnabled);
 	const showForm = passwordEnabled || magicLinkAvailable;
@@ -96,7 +99,9 @@ export function SignInForm({
 		reset();
 		setIsSubmitting(true);
 		try {
-			await sendMagicLink(email, {
+			// A code request also carries the link when links are enabled too.
+			const send = emailOptions.code ? sendEmailCode : sendMagicLink;
+			await send(email, {
 				redirectTo,
 				metadata: needsName ? { name: name.trim() } : undefined,
 			});
@@ -116,7 +121,17 @@ export function SignInForm({
 		} finally {
 			setIsSubmitting(false);
 		}
-	}, [email, name, needsName, redirectTo, sendMagicLink, onError, reset]);
+	}, [
+		email,
+		name,
+		needsName,
+		redirectTo,
+		emailOptions.code,
+		sendEmailCode,
+		sendMagicLink,
+		onError,
+		reset,
+	]);
 
 	const handleResend = useCallback(async () => {
 		setIsSubmitting(true);
@@ -167,25 +182,18 @@ export function SignInForm({
 					`${styles.container} ${className ?? ""}`,
 				)}
 			>
-				<div className={styles.card}>
-					<div className={styles.header}>
-						<h1 className={styles.title}>Check your inbox</h1>
-						<p className={styles.subtitle}>
-							We sent a sign-in link to {magicLinkSentTo}. It expires in 15
-							minutes.
-						</p>
-					</div>
-					<button
-						type="button"
-						className={styles.socialButton}
-						onClick={() => {
-							setMagicLinkSentTo(null);
-						}}
-					>
-						Use a different email
-					</button>
-					<div className={styles.footer}>{branding}</div>
-				</div>
+				<EmailSentStep
+					email={magicLinkSentTo}
+					withCode={emailOptions.code}
+					withLink={emailOptions.link}
+					onBack={() => {
+						setMagicLinkSentTo(null);
+					}}
+					onSuccess={onSuccess}
+					onError={onError}
+					redirectTo={redirectTo}
+					branding={branding}
+				/>
 			</div>
 		);
 	}
@@ -324,7 +332,7 @@ export function SignInForm({
 							{magicLinkMode
 								? isSubmitting
 									? "Sending..."
-									: "Email me a sign-in link"
+									: emailOptions.label
 								: isSubmitting
 									? "Signing in..."
 									: "Continue"}
@@ -345,7 +353,7 @@ export function SignInForm({
 								<span>
 									{magicLinkMode
 										? "Sign in with a password instead"
-										: "Email me a sign-in link"}
+										: emailOptions.label}
 								</span>
 							</button>
 						)}

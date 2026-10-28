@@ -33,7 +33,7 @@ To sign out, `POST` to `/_ploy/auth/signout`.
 
 ## What they show
 
-The pages follow your project's [sign-in methods](/auth#configure-sign-in-methods): Google, Apple, and GitHub buttons, passkeys, the email and password form, and **Email me a sign-in link**, each only when enabled. **Require name** adds a name field to sign-up, and when sign-ups are off the sign-up page says so.
+The pages follow your project's [sign-in methods](/auth#configure-sign-in-methods): Google, Apple, and GitHub buttons, passkeys, the email and password form, and **Email me a sign-in link** or **Email me a sign-in code**, each only when enabled. **Require name** adds a name field to sign-up, and when sign-ups are off the sign-up page says so.
 
 The heading shows your project name. Pages follow the visitor's light or dark system preference.
 
@@ -60,6 +60,10 @@ https://<your-domain>/_ploy/auth/magic-link/verify?token=...
 
 Its **Continue as** button finishes the sign-in and returns to `redirectTo`. For a new address the link creates the account when sign-ups are allowed; with **Require name**, the sign-in page asks for the name first.
 
+## Sign-in codes
+
+When [sign-in codes](/auth/emails#sign-in-codes) are on, the sign-in and sign-up pages offer **Email me a sign-in code** (or **Email me a sign-in link** when links are on too, and the email then carries both). After the user enters their email, the page switches to a code field. Typing or pasting the 6-digit code signs the user in and returns to `redirectTo`; **Use a different email** goes back.
+
 ## Security
 
 - Every page is self-contained: no external scripts, styles, or fonts.
@@ -77,4 +81,4 @@ Its **Continue as** button finishes the sign-in and returns to `redirectTo`. For
 
 ## Local development
 
-`ploy dev` serves the same pages from the local emulator. With Next.js and `initPloyForDev()`, the helpers point at the emulator automatically. Verification, sign-in link, and reset emails land in the dev dashboard under **Auth → Emails**.
+`ploy dev` serves the same pages from the local emulator. With Next.js and `initPloyForDev()`, the helpers point at the emulator automatically. Verification, sign-in link and code, and reset emails land in the dev dashboard under **Auth → Emails**.

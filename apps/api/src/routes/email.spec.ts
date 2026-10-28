@@ -172,6 +172,49 @@ describe("email access", () => {
 		]);
 	});
 
+	test("the overview returns stored DNS checks of the current records", async () => {
+		const domain = `mail-${key}.example.com`;
+		const check = {
+			status: "mismatch" as const,
+			found: ["v=spf1 -all"],
+			hint: null,
+		};
+		await db
+			.update(tables.emailDomain)
+			.set({
+				recordChecks: {
+					checkedAt: "2026-01-02T03:04:05.000Z",
+					records: [
+						{
+							type: "TXT",
+							name: `_dmarc.${domain}`,
+							value: "v=DMARC1; p=none;",
+							...check,
+						},
+					],
+				},
+			})
+			.where(eq(tables.emailDomain.domain, domain));
+
+		const overview = await call(
+			viewerId,
+			"GET",
+			`/orgs/${organizationId}/email`,
+		);
+		const body = (await overview.json()) as {
+			domains: {
+				domain: string;
+				recordsCheckedAt: string | null;
+				records: { name: string; check?: unknown }[];
+			}[];
+		};
+		const custom = body.domains.find((d) => d.domain === domain);
+		expect(custom?.recordsCheckedAt).toBe("2026-01-02T03:04:05.000Z");
+		expect(custom?.records).toEqual([
+			expect.objectContaining({ name: `_dmarc.${domain}`, check }),
+		]);
+	});
+
 	test("the ploy.email domain cannot be removed", async () => {
 		const platform = await db.query.emailDomain.findFirst({
 			where: { domain: { eq: `routes-${key}.ploy.email` } },

@@ -1,10 +1,10 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "e2be9b4d-e89a-4cf7-a32b-2c03e290b260",
+  "id": "c508d34f-d5f5-4bdd-bcc1-d7415cdca301",
   "prevIds": [
-    "1995cd07-51a2-4aeb-aa1a-ad158a09ccb6",
-    "628ce9d0-660f-4ba1-a662-ed4816f1fc0d"
+    "24e7088d-4294-4f7f-8cb3-2d617fd64ff8",
+    "dc0f841a-55f2-4e58-8c86-6252d8283954"
   ],
   "ddl": [
     {
@@ -3382,6 +3382,19 @@
       "table": "email_domain"
     },
     {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "record_checks",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "email_domain"
+    },
+    {
       "type": "text COLLATE \"C\"",
       "typeSchema": null,
       "notNull": true,
@@ -6567,6 +6580,32 @@
       "table": "project_auth_binding"
     },
     {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "magic_link_enabled",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "project_auth_binding"
+    },
+    {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "email_code_enabled",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "project_auth_binding"
+    },
+    {
       "type": "integer",
       "typeSchema": null,
       "notNull": true,
@@ -6614,6 +6653,19 @@
       "generated": null,
       "identity": null,
       "name": "email_from_name",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "project_auth_binding"
+    },
+    {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "email_templates",
       "entityType": "columns",
       "schema": "public",
       "table": "project_auth_binding"

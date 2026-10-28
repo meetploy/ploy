@@ -1,6 +1,6 @@
 ---
 title: Emails, sign-in links and passwords
-description: Verify users' email addresses, sign them in with a one-time email link, let them reset or change their password, and choose the address Ploy Auth sends from.
+description: Verify users' email addresses, sign them in with a one-time email link or code, let them reset or change their password, customize the emails, and choose the address Ploy Auth sends from.
 icon: Mail
 ---
 
@@ -14,16 +14,17 @@ Ploy Auth sends these emails for your app, through [Ploy Email](/email):
 | ------------------- | ---------------------------------------------------------------------------- |
 | Verify your email   | A user signs up with a password, or asks for the link again                  |
 | Sign-in link        | A user asks for a [sign-in link](#sign-in-links) instead of using a password |
+| Sign-in code        | A user asks for a [sign-in code](#sign-in-codes)                             |
 | Reset your password | A user asks for a reset on the **Forgot password?** page                     |
 | Password changed    | A password was reset, changed, or added, as a notice to the account owner    |
 
-The emails show your project name and work without any code in your app.
+The emails show your project name and work without any code in your app. You can change their wording with [email templates](#email-templates).
 
 <Callout type="info">
 	Auth emails are off until email sending is enabled for your organization under
-	**Dashboard → Email**. Until then, sign-in links and password reset are
-	unavailable and email verification is not enforced. Everything else keeps
-	working.
+	**Dashboard → Email**. Until then, sign-in links, sign-in codes and password
+	reset are unavailable and email verification is not enforced. Everything else
+	keeps working.
 </Callout>
 
 ## Email verification
@@ -39,7 +40,7 @@ Turn on **Require email verification** under **Auth → Settings → Emails** to
 - Sign-up still creates the account and sends the link, but responds with `emailVerificationRequired: true` and no session.
 - Password and passkey sign-in for an unverified password account fail with `403` and code `email_not_verified`. The error only appears after the correct password, so it does not reveal which emails have accounts.
 - The [hosted sign-in page](/auth/hosted-pages) and `SignInForm` then offer **Resend verification email**.
-- A [sign-in link](#sign-in-links) always works: opening it proves the address.
+- A [sign-in link](#sign-in-links) or [code](#sign-in-codes) always works: using it proves the address.
 
 The setting has no effect while auth emails are off, so users are never locked out by an email that can't be sent.
 
@@ -63,6 +64,38 @@ await fetch("/_ploy/auth/magic-link", {
 	body: JSON.stringify({ email: "user@example.com", redirect: "/dashboard" }),
 });
 ```
+
+## Sign-in codes
+
+A sign-in code is a 6-digit one-time code sent by email. It suits apps whose users read their mail on another device, such as a phone, where opening a link would sign in the wrong browser. Turn on **Email code** under **Auth → Settings → Sign-in methods**. Like sign-in links, it counts as a sign-in method and only works while auth emails are enabled.
+
+When it is on, the [hosted sign-in page](/auth/hosted-pages) and `SignInForm` offer **Email me a sign-in code**. After the user enters their email, they see **We emailed you a code** and a code field that accepts typing or pasting; a complete code signs them in.
+
+- The code is valid for 10 minutes and works once. It is stored only as a keyed hash, never in plain text.
+- Each address has one active code: requesting a new one replaces the previous code.
+- After 5 wrong attempts the code stops working and the user has to request a new one (code `too_many_attempts`). Attempts also count toward the per-IP sign-in limit.
+- A wrong, expired, or used code fails with `400` and code `invalid_code`. The answer is the same for addresses without an account.
+- New accounts, **Require name**, sign-ups being off, and unverified accounts follow the same rules as [sign-in links](#sign-in-links): using the code verifies the email address.
+
+```typescript
+await fetch("/_ploy/auth/email-code", {
+	method: "POST",
+	headers: { "Content-Type": "application/json" },
+	body: JSON.stringify({ email: "user@example.com" }),
+});
+
+const res = await fetch("/_ploy/auth/email-code/verify", {
+	method: "POST",
+	credentials: "include",
+	headers: { "Content-Type": "application/json" },
+	body: JSON.stringify({ email: "user@example.com", code: "123456" }),
+});
+const { user } = await res.json();
+```
+
+### Links and codes together
+
+With both sign-in links and codes on, users get a single email with the code and a sign-in link, and either one signs them in. `POST /magic-link` and `POST /email-code` then send the same email, valid for 10 minutes; the forms request it with `/email-code` and show the code field.
 
 ## Password reset
 
@@ -106,9 +139,34 @@ Configure the sender under **Auth → Settings → Emails**:
 
 The settings show a preview of the From address, for example `Acme <noreply@acme.ploy.email>`. If a custom domain stops being verified, emails are sent from the `ploy.email` domain until it is verified again. See [Email](/email) to add a custom domain.
 
+## Email templates
+
+Change the wording of each auth email under **Auth → Settings → Email templates**. Pick the email (Verify email, Sign-in link, Sign-in code, Reset password, Password changed) and override any of these fields; empty fields keep the default text:
+
+| Field        | Max length | Description                                        |
+| ------------ | ---------- | -------------------------------------------------- |
+| Subject      | 200        | The subject line                                   |
+| Heading      | 200        | The title at the top of the email                  |
+| Body         | 2000       | The message. Separate paragraphs with a blank line |
+| Button label | 50         | The text of the button (not in Password changed)   |
+
+The fields are plain text and can use these placeholders:
+
+| Placeholder      | Value                                                        |
+| ---------------- | ------------------------------------------------------------ |
+| `{{app_name}}`   | Your project name                                            |
+| `{{email}}`      | The recipient's address                                      |
+| `{{link}}`       | The link in the email, in emails that have one               |
+| `{{code}}`       | The sign-in code, in sign-in code emails                     |
+| `{{expires_in}}` | How long the link or code is valid, for example `10 minutes` |
+
+Placeholders that don't apply to an email, and unknown ones, are left as written. **Reset to default** clears the overrides of the selected email, and the preview next to the fields shows the email as it will be sent.
+
+Your text is always placed into the standard email layout and escaped, so HTML in a template shows up as text. The button, the link, the code, and the security note at the bottom are always included, so a template can't break sign-in or hide what the email is for.
+
 ## Rate limits
 
-To protect your users' inboxes, verification, sign-in link, and reset emails are limited to 3 per hour per email address and 10 per hour per IP address. Further requests return `429` with `code: "rate_limited"` and a `Retry-After` header. Password changes share the sign-in limits. Emails also count toward your project's daily email limit.
+To protect your users' inboxes, verification, sign-in link, sign-in code, and reset emails are limited to 3 per hour per email address and 10 per hour per IP address. Further requests return `429` with `code: "rate_limited"` and a `Retry-After` header. Password changes share the sign-in limits. Emails also count toward your project's daily email limit.
 
 ## Endpoints
 
@@ -119,13 +177,15 @@ To protect your users' inboxes, verification, sign-in link, and reset emails are
 | `/magic-link`           | POST   | `{ email, redirect?, metadata? }`   | Email a sign-in link. Always returns `200`              |
 | `/magic-link/verify`    | GET    | `?token=&redirect=`                 | The link in the email: a page to confirm the sign-in    |
 | `/magic-link/verify`    | POST   | `{ token }`                         | Use the link and start a session. Returns `{ user }`    |
+| `/email-code`           | POST   | `{ email, redirect?, metadata? }`   | Email a sign-in code. Always returns `200`              |
+| `/email-code/verify`    | POST   | `{ email, code }`                   | Use the code and start a session. Returns `{ user }`    |
 | `/password/forgot`      | POST   | `{ email, redirect? }`              | Send a password reset email. Always returns `200`       |
 | `/password/reset`       | POST   | `{ token, password }`               | Set a new password with the token from the reset link   |
 | `/password/change`      | POST   | `{ currentPassword?, newPassword }` | Change or set the signed-in user's password             |
 | `/forgot-password`      | GET    | `?redirectTo=`                      | Hosted page to request a reset link                     |
 | `/reset-password`       | GET    | `?token=&redirectTo=`               | Hosted page to choose a new password                    |
 
-`redirect` and `redirectTo` accept a path or a URL on your app's origin, like everywhere else in Ploy Auth. `/email/verify/request`, `/magic-link`, and `/password/forgot` return `403` with code `email_unavailable` while auth emails are off, and `/magic-link` returns `magic_link_disabled` while sign-in links are off. `GET /config` reports `emailVerificationRequired`, `passwordResetEnabled`, and `magicLink` so you can adapt your own UI.
+`redirect` and `redirectTo` accept a path or a URL on your app's origin, like everywhere else in Ploy Auth. `/email/verify/request`, `/magic-link`, `/email-code`, and `/password/forgot` return `403` with code `email_unavailable` while auth emails are off, `/magic-link` returns `magic_link_disabled` while sign-in links are off, and `/email-code` returns `email_code_disabled` while sign-in codes are off. `GET /config` reports `emailVerificationRequired`, `passwordResetEnabled`, `magicLink`, and `emailCode` so you can adapt your own UI.
 
 With `@meetploy/auth-react`, use the hook instead of calling the endpoints:
 
@@ -137,6 +197,8 @@ const {
 	signIn,
 	resendVerification,
 	sendMagicLink,
+	sendEmailCode,
+	verifyEmailCode,
 	requestPasswordReset,
 	resetPassword,
 	changePassword,
@@ -151,6 +213,8 @@ try {
 }
 
 await sendMagicLink(email, { redirectTo: "/dashboard" });
+await sendEmailCode(email);
+await verifyEmailCode(email, code); // signs in, returns the user
 await requestPasswordReset(email, { redirectTo: "/account" });
 await resetPassword(token, newPassword);
 await changePassword({
@@ -163,4 +227,4 @@ await changePassword({
 
 Under `ploy dev` nothing is sent. Every auth email lands in a local inbox instead: open the dev dashboard and choose **Auth → Emails** to read it and click its links. The terminal also prints each email's link.
 
-Sign-in links are always on locally, next to passwords and passkeys. Email verification is not required locally unless you turn on **Require email verification** in the dev dashboard's auth settings.
+Sign-in links and sign-in codes are always on locally, next to passwords and passkeys, so local sign-in emails carry both the link and the code. Email verification is not required locally unless you turn on **Require email verification** in the dev dashboard's auth settings.
