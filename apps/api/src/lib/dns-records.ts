@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { db, DnsRecordType, tables } from "@meetploy/db";
+import { db, DnsProvider, DnsRecordType, tables } from "@meetploy/db";
+import { queueDomainSync } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 import {
 	dnsRecordKey,
@@ -44,17 +45,41 @@ interface ExistingDnsRecord {
 	type: string;
 	content: string;
 	priority: number | null;
+	flattenCname?: boolean;
+}
+
+interface ConflictCandidate {
+	name: string;
+	type: string;
+	flattenCname?: boolean;
 }
 
 /**
- * CNAME/address coexistence rules shared by manual record creation and
- * imports. Returns the reason a record cannot be added next to `existing`
- * records at the same name, or null when it can.
+ * Managed zones enforce the DNS rule that a CNAME owns its name outright and
+ * cannot sit at the apex, so those domains get the strict CNAME checks.
+ */
+export function requiresExclusiveCname(domain: {
+	dnsProvider: DnsProvider;
+}): boolean {
+	return domain.dnsProvider === DnsProvider.GOOGLE_CLOUD_DNS;
+}
+
+function isPlainCname(record: { type: string; flattenCname?: boolean }) {
+	return record.type === "cname" && !record.flattenCname;
+}
+
+/**
+ * CNAME coexistence rules shared by manual record creation and imports.
+ * Returns the reason a record cannot be added next to `existing` records at
+ * the same name, or null when it can. With `exclusiveCname`, an unflattened
+ * CNAME may not share its name with anything and may not sit at the apex.
  */
 export function getDnsRecordConflict(
-	type: string,
-	existingAtName: { type: string }[],
+	record: ConflictCandidate,
+	existingAtName: { type: string; flattenCname?: boolean }[],
+	exclusiveCname = false,
 ): string | null {
+	const { type } = record;
 	if (
 		type === "cname" &&
 		existingAtName.some((r) => r.type === "a" || r.type === "aaaa")
@@ -66,6 +91,18 @@ export function getDnsRecordConflict(
 		existingAtName.some((r) => r.type === "cname")
 	) {
 		return "Cannot create A/AAAA record: CNAME record exists at this name";
+	}
+	if (!exclusiveCname) {
+		return null;
+	}
+	if (isPlainCname(record) && record.name === "@") {
+		return "Apex CNAME records must use CNAME flattening";
+	}
+	if (isPlainCname(record) && existingAtName.length > 0) {
+		return "Cannot create CNAME record: other records exist at this name";
+	}
+	if (existingAtName.some(isPlainCname)) {
+		return "Cannot create record: a CNAME record exists at this name";
 	}
 	return null;
 }
@@ -109,6 +146,8 @@ export async function insertDnsRecords(
 		)
 		.returning();
 
+	queueDomainSync(domain.id);
+
 	for (const record of records) {
 		logger.info("DNS record created", {
 			domainId: domain.id,
@@ -138,9 +177,10 @@ export interface ClassifiedImportCandidate extends DnsRecordCandidate {
 export function classifyImportCandidates(
 	existing: ExistingDnsRecord[],
 	candidates: DnsRecordCandidate[],
+	exclusiveCname = false,
 ): ClassifiedImportCandidate[] {
 	const existingKeys = new Set(existing.map(dnsRecordKey));
-	const byName = new Map<string, { type: string }[]>();
+	const byName = new Map<string, { type: string; flattenCname?: boolean }[]>();
 	for (const record of existing) {
 		const name = record.name.toLowerCase();
 		byName.set(name, [...(byName.get(name) ?? []), record]);
@@ -179,7 +219,7 @@ export function classifyImportCandidates(
 		}
 
 		const atName = byName.get(record.name) ?? [];
-		const conflict = getDnsRecordConflict(record.type, atName);
+		const conflict = getDnsRecordConflict(record, atName, exclusiveCname);
 		if (conflict) {
 			classified.push({ ...record, status: "conflict", reason: conflict });
 			continue;
