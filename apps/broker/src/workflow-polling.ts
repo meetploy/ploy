@@ -9,7 +9,7 @@ import {
 } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
-import { TRACE_ID_HEADER } from "@meetploy/shared";
+import { TRACE_ID_HEADER, formatErrorForStorage } from "@meetploy/shared";
 import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
@@ -59,51 +59,9 @@ const STARTED_STATUSES = [
 	WorkflowExecutionStatus.RUNNING,
 	WorkflowExecutionStatus.PENDING,
 ];
-
-const MAX_ERROR_CAUSE_DEPTH = 10;
 const FETCH_MAX_RETRIES = 4;
 const FETCH_INITIAL_BACKOFF_MS = 1000;
 const RETRIABLE_STATUS_CODES = new Set([502, 503, 504]);
-
-// Formats an error with full stack trace and cause chain for storage
-function formatErrorForStorage(error: unknown): string {
-	if (!(error instanceof Error)) {
-		return String(error);
-	}
-
-	let result = error.stack || `${error.name}: ${error.message}`;
-
-	let cause: unknown = error.cause;
-	const seen = new Set<unknown>();
-	let depth = 0;
-
-	while (
-		cause !== undefined &&
-		cause !== null &&
-		depth < MAX_ERROR_CAUSE_DEPTH
-	) {
-		if (seen.has(cause)) {
-			result += `\n\nCaused by: [cycle detected in error causes]`;
-			break;
-		}
-		seen.add(cause);
-
-		if (cause instanceof Error) {
-			result += `\n\nCaused by: ${cause.stack || `${cause.name}: ${cause.message}`}`;
-			cause = cause.cause;
-		} else {
-			result += `\n\nCaused by: ${String(cause)}`;
-			break;
-		}
-		depth++;
-	}
-
-	if (cause !== undefined && cause !== null && depth >= MAX_ERROR_CAUSE_DEPTH) {
-		result += `\n\nCaused by: [additional error causes truncated]`;
-	}
-
-	return result;
-}
 
 // Track in-flight executions for graceful shutdown
 const inFlightExecutions = new Set<string>();

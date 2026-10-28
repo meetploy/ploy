@@ -47,7 +47,12 @@ CREATE TABLE IF NOT EXISTS workflow_executions (
   error TEXT,
   started_at INTEGER,
   completed_at INTEGER,
-  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+  created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  dispatched_at INTEGER,
+  -- Epoch milliseconds a step.sleep() ends at; the other times are seconds.
+  resume_at INTEGER,
+  -- Dispatch target registered by the Next.js dev handler.
+  dispatch_url TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_workflow_executions_status
@@ -222,8 +227,7 @@ export function initializeDatabases(
 	const emulatorDb = openDatabase(join(dataDir, "emulator.db"));
 	emulatorDb.pragma("journal_mode = WAL");
 	emulatorDb.exec(EMULATOR_SCHEMA);
-	ensureStateTableCompatibility(emulatorDb);
-	ensureAuthSettingsCompatibility(emulatorDb);
+	ensureTableCompatibility(emulatorDb);
 
 	function getDatabase(bindingName: string): SqliteDatabase {
 		let db = databases.get(bindingName);
@@ -361,34 +365,33 @@ VALUES ('${escapedFilename}');
 	}
 }
 
-function ensureAuthSettingsCompatibility(db: SqliteDatabase): void {
-	const columns = db
-		.prepare(`PRAGMA table_info("auth_settings")`)
-		.all() as Array<{ name: string }>;
-	if (!columns.some((column) => column.name === "email_templates")) {
-		db.exec(`ALTER TABLE auth_settings ADD COLUMN email_templates TEXT`);
+/** Adds columns introduced after a table was first created. */
+function ensureColumns(
+	db: SqliteDatabase,
+	table: string,
+	columns: Record<string, string>,
+): void {
+	const existing = db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{
+		name: string;
+	}>;
+	const columnNames = new Set(existing.map((column) => column.name));
+	for (const [name, definition] of Object.entries(columns)) {
+		if (!columnNames.has(name)) {
+			db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+		}
 	}
 }
 
-function ensureStateTableCompatibility(db: SqliteDatabase): void {
-	const columns = db
-		.prepare(`PRAGMA table_info("state_entries")`)
-		.all() as Array<{
-		name: string;
-	}>;
-	const columnNames = new Set(columns.map((column) => column.name));
-
-	if (!columnNames.has("metadata")) {
-		db.exec(`ALTER TABLE state_entries ADD COLUMN metadata TEXT`);
-	}
-
-	if (!columnNames.has("expiration")) {
-		db.exec(`ALTER TABLE state_entries ADD COLUMN expiration INTEGER`);
-	}
-
-	if (!columnNames.has("encoding")) {
-		db.exec(
-			`ALTER TABLE state_entries ADD COLUMN encoding TEXT NOT NULL DEFAULT 'text'`,
-		);
-	}
+function ensureTableCompatibility(db: SqliteDatabase): void {
+	ensureColumns(db, "state_entries", {
+		metadata: "TEXT",
+		expiration: "INTEGER",
+		encoding: "TEXT NOT NULL DEFAULT 'text'",
+	});
+	ensureColumns(db, "auth_settings", { email_templates: "TEXT" });
+	ensureColumns(db, "workflow_executions", {
+		dispatched_at: "INTEGER",
+		resume_at: "INTEGER",
+		dispatch_url: "TEXT",
+	});
 }

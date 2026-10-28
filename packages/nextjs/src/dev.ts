@@ -832,7 +832,13 @@ function createDevWorkflow(
 			const response = await fetch(`${apiUrl}/workflow/trigger`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ workflowName, input }),
+				// The emulator dispatches the execution step by step to the
+				// handler route.
+				body: JSON.stringify({
+					workflowName,
+					input,
+					dispatchUrl: workflowHandlerUrlGlobal,
+				}),
 			});
 			if (!response.ok) {
 				throw new Error(`Workflow trigger failed: ${await response.text()}`);
@@ -840,14 +846,16 @@ function createDevWorkflow(
 			const result = (await response.json()) as {
 				success: boolean;
 				executionId?: string;
+				dispatched?: boolean;
 				error?: string;
 			};
 			if (!result.success) {
 				throw new Error(result.error ?? "Workflow trigger failed");
 			}
 
-			// Dispatch the workflow execution to the handler URL (fire and forget)
-			if (workflowHandlerUrlGlobal) {
+			// An emulator that predates dispatchUrl leaves dispatch to us; the
+			// handler then runs the whole workflow in one request.
+			if (workflowHandlerUrlGlobal && result.dispatched !== true) {
 				fetch(workflowHandlerUrlGlobal, {
 					method: "POST",
 					headers: {
