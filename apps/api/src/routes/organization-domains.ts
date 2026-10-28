@@ -4,6 +4,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { lookupExternalNameservers } from "@/lib/dns-records.js";
 import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
 
 import {
@@ -85,6 +86,19 @@ async function getOrAssignNameservers(orgId: string): Promise<string[]> {
 	return assigned;
 }
 
+// Remember who served the domain before Ploy, so records left behind there can
+// be detected after the nameserver switch.
+async function lookupPreviousNameservers(
+	domain: string,
+	assignedNameservers: string[] | null,
+): Promise<string[] | null> {
+	const nameservers = await lookupExternalNameservers(
+		domain,
+		assignedNameservers,
+	);
+	return nameservers.length > 0 ? nameservers : null;
+}
+
 const organizationDomainSchema = z.object({
 	id: z.string(),
 	createdAt: z.date(),
@@ -98,6 +112,7 @@ const organizationDomainSchema = z.object({
 	nsVerified: z.boolean(),
 	nsVerifiedAt: z.date().nullable(),
 	assignedNameservers: z.array(z.string()).nullable(),
+	previousNameservers: z.array(z.string()).nullable(),
 });
 
 const createOrganizationDomainSchema = z.object({
@@ -258,9 +273,14 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 
 	// For Ploy-managed DNS, assign nameservers from the org's pool
 	let assignedNameservers: string[] | null = null;
+	let previousNameservers: string[] | null = null;
 
 	if (dnsManagementMode === "ploy_managed") {
 		assignedNameservers = await getOrAssignNameservers(orgId);
+		previousNameservers = await lookupPreviousNameservers(
+			domain.toLowerCase(),
+			assignedNameservers,
+		);
 	}
 
 	const [newDomain] = await db
@@ -276,6 +296,7 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 					: DnsManagementMode.THIRD_PARTY,
 			nsVerified: false,
 			assignedNameservers,
+			previousNameservers,
 		})
 		.returning();
 
@@ -427,6 +448,19 @@ organizationDomains.openapi(updateOrganizationDomainRoute, async (c) => {
 		// Reset NS verification when mode changes
 		updateData.nsVerified = false;
 		updateData.nsVerifiedAt = null;
+
+		if (
+			dnsManagementMode === "ploy_managed" &&
+			existingDomain.dnsManagementMode !== DnsManagementMode.PLOY_MANAGED
+		) {
+			const previousNameservers = await lookupPreviousNameservers(
+				existingDomain.domain,
+				existingDomain.assignedNameservers,
+			);
+			if (previousNameservers) {
+				updateData.previousNameservers = previousNameservers;
+			}
+		}
 	}
 
 	const [updatedDomain] = await db
