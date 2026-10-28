@@ -6,6 +6,7 @@ import {
 	rm,
 	symlink,
 	writeFile,
+	mkdtemp,
 } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
@@ -195,5 +196,36 @@ describe("patchOpenNextPreviewProps", () => {
 
 	it("skips directories without the adapter", async () => {
 		expect(await patchOpenNextPreviewProps([testDir])).toEqual([]);
+	});
+});
+
+describe("immutable image cache config", () => {
+	it("reads populated image assets without enabling mutable caching", async () => {
+		const root = await mkdtemp(join(tmpdir(), "ploy-image-config-"));
+		try {
+			await mkdir(join(root, "node_modules/@opennextjs/cloudflare"), {
+				recursive: true,
+			});
+			await mkdir(join(root, "node_modules/wrangler"), { recursive: true });
+			await setupNextJsProject({
+				workingDir: root,
+				buildCommandDir: root,
+				projectDir: root,
+				packageManager: {
+					name: "pnpm",
+					installCommand: "pnpm install",
+					lockfile: "pnpm-lock.yaml",
+				},
+			});
+			const config = await readFile(join(root, "open-next.config.ts"), "utf8");
+			expect(config).toContain("static-assets-incremental-cache");
+			expect(config).toContain(
+				"get: staticAssetsCache.get.bind(staticAssetsCache)",
+			);
+			expect(config).toContain("async set() {}");
+			expect(config).toContain("async delete() {}");
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
 	});
 });

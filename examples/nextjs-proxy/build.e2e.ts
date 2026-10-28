@@ -1,4 +1,4 @@
-import { rm } from "fs/promises";
+import { rm, readFile } from "fs/promises";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
@@ -9,6 +9,8 @@ import {
 	setupE2EServices,
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 
 // Regression: Next.js 16 apps with a `proxy.ts` failed to build with the
 // builder's default OpenNext adapter ("Node.js middleware is not currently
@@ -59,5 +61,34 @@ describe("nextjs-proxy build", () => {
 		expect(await rewritten.text()).toContain("Next.js Proxy Example");
 		// sha256("/old"): the proxy saw the original path before rewriting
 		expect(rewritten.headers.get("x-proxy-hash")).toBe("6d69407ea481e45e");
+
+		for (const path of [
+			"/opengraph-image",
+			"/eager/opengraph-image",
+			"/docs-og/image.png",
+			"/docs-og/quick-start/image.png",
+		]) {
+			const image = await fetch(`${ctx.testConfig.deploymentBaseUrl}${path}`);
+			expect(image.status).toBe(200);
+			expect(image.headers.get("content-type")).toBe("image/png");
+			expect(Buffer.from(await image.arrayBuffer())).toEqual(
+				await readFile(
+					join(ctx.projectDir, ".next/server/app", `${path}.body`),
+				),
+			);
+			if (!path.startsWith("/eager/")) {
+				expect(image.headers.get("x-proxy-hash")).toBe(
+					createHash("sha256").update(path).digest("hex").slice(0, 16),
+				);
+			}
+		}
+
+		for (const path of ["/request-data", "/isr"]) {
+			const first = await fetch(`${ctx.testConfig.deploymentBaseUrl}${path}`);
+			const second = await fetch(`${ctx.testConfig.deploymentBaseUrl}${path}`);
+			expect(first.status).toBe(200);
+			expect(second.status).toBe(200);
+			expect(await first.text()).not.toBe(await second.text());
+		}
 	}, 600000);
 });

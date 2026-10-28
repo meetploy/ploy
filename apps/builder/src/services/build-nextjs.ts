@@ -23,6 +23,7 @@ import {
 	type PackageManagerName,
 } from "@meetploy/tools/build";
 
+import { populateImmutableImageCache } from "./next-prerender.js";
 import {
 	getCompatibilityFlags,
 	getCompatibilityDate,
@@ -199,8 +200,17 @@ export async function setupNextJsProject(
 		options;
 
 	const openNextConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+import staticAssetsCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
 
-export default defineCloudflareConfig({});
+// Only immutable prerendered images are populated. Other caching remains disabled.
+export default defineCloudflareConfig({
+	incrementalCache: {
+		name: "ploy-prerendered-images",
+		get: staticAssetsCache.get.bind(staticAssetsCache),
+		async set() {},
+		async delete() {},
+	},
+});
 `;
 
 	await writeFile(
@@ -480,6 +490,11 @@ export async function buildNextJsProject(
 	if (buildResult.exitCode !== 0) {
 		throw new Error(`Build failed: ${String(buildResult.stderr)}`);
 	}
+
+	const prerenderedImages = await populateImmutableImageCache(workingDir);
+	logger.info("Populated immutable prerendered image cache", {
+		count: prerenderedImages,
+	});
 
 	const buildDuration = Date.now() - buildStartTime;
 	logger.info("Build completed");
