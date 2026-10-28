@@ -156,23 +156,72 @@ export function recentFailureBuckets(
 	hours: FailureHour[],
 	limit: number,
 ): { deploymentId: string; periodStart: Date }[] {
-	const withFailures = hours
-		.filter((hour) => hour.failedRequests > 0)
+	return newestBuckets(
+		hours,
+		(hour) => hour.failedRequests,
+		limit,
+		MAX_FAILURE_BUCKETS,
+	);
+}
+
+/**
+ * The newest (deployment, hour) buckets with something `count` counts, until
+ * they hold at least `limit` of it or `maxBuckets` buckets.
+ */
+export function newestBuckets<
+	T extends { deploymentId: string; periodStart: Date },
+>(
+	hours: T[],
+	count: (hour: T) => number,
+	limit: number,
+	maxBuckets: number,
+): { deploymentId: string; periodStart: Date }[] {
+	const withEvents = hours
+		.filter((hour) => count(hour) > 0)
 		.sort((a, b) => b.periodStart.getTime() - a.periodStart.getTime());
 
 	const buckets: { deploymentId: string; periodStart: Date }[] = [];
-	let failures = 0;
-	for (const hour of withFailures) {
-		if (failures >= limit || buckets.length >= MAX_FAILURE_BUCKETS) {
+	let total = 0;
+	for (const hour of withEvents) {
+		if (total >= limit || buckets.length >= maxBuckets) {
 			break;
 		}
 		buckets.push({
 			deploymentId: hour.deploymentId,
 			periodStart: hour.periodStart,
 		});
-		failures += hour.failedRequests;
+		total += count(hour);
 	}
 	return buckets;
+}
+
+/**
+ * Timestamp ranges per deployment to read a log table through its
+ * `(deployment_id, timestamp)` index: each hourly bucket, plus the last few
+ * minutes of the deployments that served traffic recently, which the hourly
+ * rollup has not caught up with yet.
+ */
+export function logSlices(
+	buckets: { deploymentId: string; periodStart: Date }[],
+	recentDeploymentIds: string[],
+	now: Date,
+): { deploymentId: string; timestamp: { gte: Date; lt: Date } }[] {
+	return [
+		...buckets.map((bucket) => ({
+			deploymentId: bucket.deploymentId,
+			timestamp: {
+				gte: bucket.periodStart,
+				lt: new Date(bucket.periodStart.getTime() + HOUR_MS),
+			},
+		})),
+		...recentDeploymentIds.map((deploymentId) => ({
+			deploymentId,
+			timestamp: {
+				gte: new Date(now.getTime() - UNAGGREGATED_WINDOW_MS),
+				lt: new Date(now.getTime() + HOUR_MS),
+			},
+		})),
+	];
 }
 
 /**
@@ -193,24 +242,11 @@ export async function readRecentFailures(options: {
 	const { hours, recentDeploymentIds, since, limit } = options;
 	const now = options.now ?? new Date();
 
-	const slices = recentFailureBuckets(hours, limit).map((bucket) => ({
-		deploymentId: bucket.deploymentId,
-		timestamp: {
-			gte: bucket.periodStart,
-			lt: new Date(bucket.periodStart.getTime() + HOUR_MS),
-		},
-	}));
-	if (recentDeploymentIds.length > 0) {
-		slices.push(
-			...recentDeploymentIds.map((deploymentId) => ({
-				deploymentId,
-				timestamp: {
-					gte: new Date(now.getTime() - UNAGGREGATED_WINDOW_MS),
-					lt: new Date(now.getTime() + HOUR_MS),
-				},
-			})),
-		);
-	}
+	const slices = logSlices(
+		recentFailureBuckets(hours, limit),
+		recentDeploymentIds,
+		now,
+	);
 	if (slices.length === 0) {
 		return [];
 	}

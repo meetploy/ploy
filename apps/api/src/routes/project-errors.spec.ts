@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
 	db,
 	eq,
+	LiveLogLevel,
 	OrganizationPlan,
 	OrganizationRole,
 	tables,
@@ -52,6 +53,20 @@ interface ErrorsBody {
 
 interface RecentBody {
 	failures: { id: string; cause: string; cpuTime: number | null }[];
+}
+
+interface IssuesBody {
+	issues: {
+		type: string | null;
+		value: string;
+		count: number;
+		mechanism: string;
+		culprit: string | null;
+		events: { traceId: string | null }[];
+		histogram: number[];
+	}[];
+	pathCount: number;
+	truncated: boolean;
 }
 
 describe("project errors", () => {
@@ -124,6 +139,7 @@ describe("project errors", () => {
 			failedCpuLimit: 3,
 			failedTimeout: 1,
 			failedApplication: 2,
+			liveLogErrors: 4,
 			processedAt: new Date(),
 		});
 
@@ -164,9 +180,93 @@ describe("project errors", () => {
 				log("fresh", new Date(Date.now() - MINUTE_MS), 502, null),
 				log("unrolled", new Date(Date.now() - 10 * HOUR_MS), 500, "ok"),
 			]);
+
+		const stack = (line: number) =>
+			[
+				`    at readUserName (sites/${projectId}/${deploymentId}/index.js:${String(line)}:15)`,
+				`    at Object.fetch (sites/${projectId}/${deploymentId}/index.js:${String(line + 80)}:29)`,
+				"    at Object.fetch (__ploy_wrapper.js:199:17)",
+			].join("\n");
+		const errorLog = (
+			id: string,
+			timestamp: Date,
+			message: string,
+			metadata: Record<string, unknown>,
+			path = "/users/7/profile",
+		) => ({
+			id: `${id}-${fixtureKey}`,
+			deploymentId,
+			requestUrl: `https://errors.example.test${path}`,
+			level: LiveLogLevel.ERROR,
+			message: { message },
+			metadata,
+			timestamp,
+			traceId: `trace-${id}`,
+		});
+		const typeError = {
+			exception: {
+				name: "TypeError",
+				message: "Cannot read properties of undefined (reading 'profile')",
+				hasStack: true,
+			},
+		};
+		const inFailureHour = (minutes: number) =>
+			new Date(failureHour.getTime() + minutes * MINUTE_MS);
+		// The rolled-up hour holds four error logs: two from the worker, the
+		// dispatcher's copy of the second, and its summary of the failed request.
+		await db
+			.insert(tables.liveLog)
+			.values([
+				errorLog(
+					"read-1",
+					inFailureHour(12),
+					`TypeError Cannot read properties of undefined (reading 'profile') ${stack(1004)}`,
+					{ source: "worker", ...typeError },
+				),
+				errorLog(
+					"read-2",
+					inFailureHour(40),
+					`TypeError Cannot read properties of undefined (reading 'profile') ${stack(1104)}`,
+					{ source: "worker", ...typeError },
+				),
+				errorLog(
+					"read-dispatcher",
+					inFailureHour(40),
+					"TypeError Cannot read properties of undefined (reading 'profile')     at async serve.js:5129:18",
+					{ source: "dispatcher", ...typeError },
+				),
+				errorLog(
+					"read-summary",
+					inFailureHour(40),
+					'[handler] Request failed {"request_id":"r"}',
+					{ source: "dispatcher" },
+				),
+				errorLog(
+					"webhook",
+					new Date(Date.now() - 2 * MINUTE_MS),
+					"Webhook wh_1 rejected: signature mismatch",
+					{ source: "worker" },
+					"/webhooks/stripe",
+				),
+				errorLog(
+					"unrolled",
+					new Date(Date.now() - 10 * HOUR_MS),
+					"Not in any rolled-up hour",
+					{ source: "worker" },
+				),
+				errorLog(
+					"old",
+					new Date(Date.now() - 48 * HOUR_MS),
+					"Too old to count",
+					{ source: "worker" },
+				),
+			]);
 	});
 
 	afterAll(async () => {
+		await db
+			.delete(tables.liveLog)
+			.where(eq(tables.liveLog.deploymentId, deploymentId));
 		await db
 			.delete(tables.requestLog)
 			.where(eq(tables.requestLog.deploymentId, deploymentId));
@@ -228,13 +328,55 @@ describe("project errors", () => {
 		expect(body.failures[2]?.cpuTime).toBe(1200);
 	});
 
-	test.each(["/errors?timeRange=24h", "/errors/recent?timeRange=24h"])(
-		"hides %s from non-members",
-		async (path) => {
-			const response = await testApp.request(`/projects/${projectId}${path}`, {
-				headers: { "x-test-user-id": outsiderId },
-			});
-			expect(response.status).toBe(404);
-		},
-	);
+	test("groups the project's errors into issues by stack trace", async () => {
+		const response = await testApp.request(
+			`/projects/${projectId}/errors/issues?timeRange=24h`,
+			{ headers: { "x-test-user-id": memberId } },
+		);
+		expect(response.status).toBe(200);
+		const body = (await response.json()) as IssuesBody;
+
+		expect(body.truncated).toBe(false);
+		expect(body.pathCount).toBe(2);
+		expect(
+			body.issues.map(({ type, value, count, mechanism }) => ({
+				type,
+				value,
+				count,
+				mechanism,
+			})),
+		).toEqual([
+			{
+				type: null,
+				value: "Webhook wh_1 rejected: signature mismatch",
+				count: 1,
+				mechanism: "console",
+			},
+			{
+				type: "TypeError",
+				value: "Cannot read properties of undefined (reading 'profile')",
+				count: 2,
+				mechanism: "uncaught",
+			},
+		]);
+		const typeError = body.issues[1];
+		expect(typeError?.culprit).toBe("readUserName (index.js:1104)");
+		expect(typeError?.events.map((event) => event.traceId)).toEqual([
+			"trace-read-2",
+			"trace-read-1",
+		]);
+		expect(typeError?.histogram).toHaveLength(24);
+		expect(typeError?.histogram.reduce((sum, n) => sum + n, 0)).toBe(2);
+	});
+
+	test.each([
+		"/errors?timeRange=24h",
+		"/errors/recent?timeRange=24h",
+		"/errors/issues?timeRange=24h",
+	])("hides %s from non-members", async (path) => {
+		const response = await testApp.request(`/projects/${projectId}${path}`, {
+			headers: { "x-test-user-id": outsiderId },
+		});
+		expect(response.status).toBe(404);
+	});
 });

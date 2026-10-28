@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import tailHandler from "./tail.js";
+import { LOG_TRUNCATION_SUFFIX, MAX_LOG_FIELD_CHARS } from "@meetploy/shared";
+
+import tailHandler, { exceptionLog } from "./tail.js";
 import {
 	USER_WORKER_ATTEMPT_MARKER,
 	USER_WORKER_USAGE_WAIT_MS,
@@ -252,6 +254,73 @@ describe("handler tail request log deduplication", () => {
 		expect(urls).toContain("http://internal/logs/ingest");
 	});
 
+	it("marks an uncaught exception's log with the exception", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail(
+			[
+				{
+					...requestEvent("d-project123-deployment456"),
+					logs: [],
+					exceptions: [
+						{
+							name: "TypeError",
+							message: "Cannot read properties of undefined (reading 'id')",
+							stack: "    at readUser (index.js:4:10)",
+							timestamp: Date.now(),
+						},
+					],
+				},
+			],
+			{ internal: { fetch: fetchMock } },
+		);
+
+		const call = fetchMock.mock.calls.find(
+			(c) => c[0] === "http://internal/logs/ingest",
+		);
+		const body = JSON.parse((call?.[1] as RequestInit).body as string) as {
+			event: { logs: Record<string, unknown>[] };
+		};
+		expect(body.event.logs).toHaveLength(1);
+		expect(body.event.logs[0]).not.toHaveProperty("exception");
+		expect(body.event.logs[0]?.metadata).toEqual({
+			source: "worker",
+			exception: {
+				name: "TypeError",
+				message: "Cannot read properties of undefined (reading 'id')",
+				hasStack: true,
+			},
+		});
+	});
+
+	it("records that a thrown non-Error has no stack", () => {
+		expect(
+			exceptionLog({ name: "Error", message: "undefined", timestamp: 1 }),
+		).toEqual({
+			level: "error",
+			message: ["Error", "undefined"],
+			timestamp: 1,
+			exception: { name: "Error", message: "undefined", hasStack: false },
+		});
+	});
+
+	it("caps an oversized exception message", () => {
+		const log = exceptionLog({
+			name: "Error",
+			message: "m".repeat(MAX_LOG_FIELD_CHARS + 100),
+			stack: "s".repeat(MAX_LOG_FIELD_CHARS + 100),
+			timestamp: 1,
+		});
+		const [, message, stack] = log.message as string[];
+		expect(message).toHaveLength(
+			MAX_LOG_FIELD_CHARS + LOG_TRUNCATION_SUFFIX.length,
+		);
+		expect(stack).toHaveLength(
+			MAX_LOG_FIELD_CHARS + LOG_TRUNCATION_SUFFIX.length,
+		);
+		expect(log.exception?.message.length).toBeLessThan(1100);
+	});
+
 	it("logs why a user worker stopped at its CPU limit", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
 
@@ -281,6 +350,7 @@ describe("handler tail request log deduplication", () => {
 						"exceeded its CPU time limit and was stopped after 1003 ms",
 					),
 				],
+				metadata: { source: "worker", platform: "cpuLimit" },
 			}),
 		]);
 	});
