@@ -97,6 +97,7 @@ ${light}
 .ploy-auth-input:focus { outline: none; border-color: var(--ploy-auth-foreground); box-shadow: 0 0 0 3px var(--ploy-auth-ring); }
 .ploy-auth-input:disabled { opacity: 0.5; cursor: not-allowed; }
 .ploy-auth-input::placeholder { color: var(--ploy-auth-muted); }
+.ploy-auth-code-input { text-align: center; font-size: 24px; letter-spacing: 0.4em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .ploy-auth-error {
   color: var(--ploy-auth-danger);
   font-size: 14px;
@@ -139,6 +140,28 @@ ${light}
   text-decoration: none;
 }
 .ploy-auth-footer-link:hover { text-decoration: underline; }
+.ploy-auth-notice {
+  color: var(--ploy-auth-foreground);
+  font-size: 14px;
+  background-color: var(--ploy-auth-hover);
+  border: 1px solid var(--ploy-auth-border);
+  border-radius: var(--ploy-auth-radius);
+  padding: 8px 12px;
+}
+.ploy-auth-inline-link {
+  display: block;
+  margin-top: 6px;
+  text-align: right;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ploy-auth-muted);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: none;
+}
+.ploy-auth-inline-link:hover { color: var(--ploy-auth-foreground); text-decoration: underline; }
 .ploy-auth-branding {
   margin-top: 24px;
   display: flex;
@@ -344,12 +367,15 @@ export const styles = {
 	field: "ploy-auth-field",
 	label: "ploy-auth-label",
 	input: "ploy-auth-input",
+	codeInput: "ploy-auth-input ploy-auth-code-input",
 	error: "ploy-auth-error",
 	button: "ploy-auth-button",
 	buttonIcon: "ploy-auth-button-icon",
 	footer: "ploy-auth-footer",
 	footerText: "ploy-auth-footer-text",
 	footerLink: "ploy-auth-footer-link",
+	notice: "ploy-auth-notice",
+	inlineLink: "ploy-auth-inline-link",
 	branding: "ploy-auth-branding",
 	brandingLogo: "ploy-auth-branding-logo",
 	brandingIcon: "ploy-auth-branding-icon",

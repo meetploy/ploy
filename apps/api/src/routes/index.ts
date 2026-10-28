@@ -4,6 +4,7 @@ import { apiAuth as auth } from "@/auth/config.js";
 
 import { db } from "@meetploy/db";
 
+import adminEmail from "./admin-email.js";
 import adminInviteCodes from "./admin-invite-codes.js";
 import adminOrganizations from "./admin-organizations.js";
 import adminProcesses from "./admin-processes.js";
@@ -19,6 +20,7 @@ import deployButton from "./deploy-button.js";
 import { deployments } from "./deployments.js";
 import { devAiRoutes } from "./dev-ai.js";
 import dnsRecords from "./dns-records.js";
+import email from "./email.js";
 import environmentVariables from "./environment-variables.js";
 import fsRoutes from "./fs.js";
 import { github } from "./github.js";
@@ -128,6 +130,7 @@ routes.route("/orgs", cacheRoutes);
 routes.route("/orgs", fsRoutes);
 routes.route("/orgs", organizationDomains);
 routes.route("/orgs", dnsRecords);
+routes.route("/orgs", email);
 routes.route("/orgs", orgAnalyticsRoutes);
 routes.route("/vercel", vercel);
 routes.route("/agent", agent);
@@ -139,3 +142,4 @@ routes.route("/admin", adminStats);
 routes.route("/admin", adminOrganizations);
 routes.route("/admin", adminProcesses);
 routes.route("/admin", adminInviteCodes);
+routes.route("/admin", adminEmail);

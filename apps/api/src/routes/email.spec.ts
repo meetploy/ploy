@@ -1,0 +1,229 @@
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+
+import { db, eq, OrganizationRole, tables } from "@meetploy/db";
+import { EmailError } from "@meetploy/email";
+
+import adminEmail from "./admin-email.js";
+import email from "./email.js";
+
+import type { ServerTypes } from "@/vars.js";
+
+const key = crypto.randomUUID().slice(0, 8);
+const ADMIN_EMAIL = `email-platform-admin-${key}@example.com`;
+
+const testApp = new OpenAPIHono<ServerTypes>();
+testApp.onError((error, c) =>
+	error instanceof EmailError
+		? c.json({ code: error.code }, error.status as 400)
+		: c.json(
+				{ message: error.message },
+				"status" in error ? (error.status as 400) : 500,
+			),
+);
+testApp.use("/*", async (c, next) => {
+	const userId = c.req.header("x-test-user-id");
+	if (!userId) {
+		throw new Error("Missing test user id");
+	}
+	const user = await db.query.user.findFirst({ where: { id: { eq: userId } } });
+	c.set("user", {
+		id: userId,
+		name: "Email test user",
+		email: user?.email ?? `${userId}@example.com`,
+		emailVerified: true,
+		createdAt: new Date(),
+		updatedAt: new Date(),
+		image: null,
+	});
+	c.set("session", null);
+	await next();
+});
+testApp.route("/orgs", email);
+testApp.route("/admin", adminEmail);
+
+function call(userId: string, method: string, path: string, body?: unknown) {
+	return testApp.request(path, {
+		method,
+		headers: { "x-test-user-id": userId, "Content-Type": "application/json" },
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+}
+
+describe("email access", () => {
+	let ownerId: string;
+	let viewerId: string;
+	let platformAdminId: string;
+	let organizationId: string;
+
+	beforeAll(async () => {
+		vi.stubEnv("ADMIN_FULL_ACCESS_EMAILS", ADMIN_EMAIL);
+		const [owner, viewer, platformAdmin] = await db
+			.insert(tables.user)
+			.values([
+				{ email: `email-owner-${key}@example.com` },
+				{ email: `email-viewer-${key}@example.com` },
+				{ email: ADMIN_EMAIL },
+			])
+			.returning();
+		ownerId = owner.id;
+		viewerId = viewer.id;
+		platformAdminId = platformAdmin.id;
+
+		const [org] = await db
+			.insert(tables.organization)
+			.values({ name: `Email Routes ${key}` })
+			.returning();
+		organizationId = org.id;
+		await db.insert(tables.userOrganization).values([
+			{ userId: ownerId, organizationId, role: OrganizationRole.OWNER },
+			{ userId: viewerId, organizationId, role: OrganizationRole.VIEWER },
+		]);
+	});
+
+	afterAll(async () => {
+		vi.unstubAllEnvs();
+		await db
+			.delete(tables.organization)
+			.where(eq(tables.organization.id, organizationId));
+		for (const id of [ownerId, viewerId, platformAdminId]) {
+			await db.delete(tables.user).where(eq(tables.user.id, id));
+		}
+	});
+
+	const useCase = "Sign-up verification and password reset emails.";
+
+	test("only owners and admins can request access", async () => {
+		const viewer = await call(
+			viewerId,
+			"POST",
+			`/orgs/${organizationId}/email/access`,
+			{ useCase },
+		);
+		expect(viewer.status).toBe(403);
+
+		const owner = await call(
+			ownerId,
+			"POST",
+			`/orgs/${organizationId}/email/access`,
+			{ useCase },
+		);
+		expect(owner.status).toBe(200);
+	});
+
+	test("domains cannot be added before approval", async () => {
+		const response = await call(
+			ownerId,
+			"POST",
+			`/orgs/${organizationId}/email/domains`,
+			{ domain: `mail-${key}.example.com` },
+		);
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({ code: "access_not_approved" });
+	});
+
+	test("organization members cannot approve themselves", async () => {
+		const response = await call(
+			ownerId,
+			"POST",
+			`/admin/email/access/${organizationId}/approve`,
+			{},
+		);
+		expect(response.status).toBe(403);
+	});
+
+	test("approval provisions the ploy.email domain and enables custom domains", async () => {
+		const approve = await call(
+			platformAdminId,
+			"POST",
+			`/admin/email/access/${organizationId}/approve`,
+			{ subdomain: `routes-${key}` },
+		);
+		expect(approve.status).toBe(200);
+		expect(await approve.json()).toMatchObject({
+			request: {
+				status: "approved",
+				platformDomain: `routes-${key}.ploy.email`,
+			},
+		});
+
+		const added = await call(
+			ownerId,
+			"POST",
+			`/orgs/${organizationId}/email/domains`,
+			{ domain: `Mail-${key}.Example.com` },
+		);
+		expect(added.status).toBe(201);
+
+		const overview = await call(
+			viewerId,
+			"GET",
+			`/orgs/${organizationId}/email`,
+		);
+		expect(overview.status).toBe(200);
+		const body = (await overview.json()) as {
+			access: { status: string };
+			domains: { domain: string; kind: string; managedDns: boolean }[];
+		};
+		expect(body.access.status).toBe("approved");
+		expect(body.domains.map((d) => [d.domain, d.kind, d.managedDns])).toEqual([
+			[`routes-${key}.ploy.email`, "platform", true],
+			[`mail-${key}.example.com`, "custom", false],
+		]);
+	});
+
+	test("the overview returns stored DNS checks of the current records", async () => {
+		const domain = `mail-${key}.example.com`;
+		const check = {
+			status: "mismatch" as const,
+			found: ["v=spf1 -all"],
+			hint: null,
+		};
+		await db
+			.update(tables.emailDomain)
+			.set({
+				recordChecks: {
+					checkedAt: "2026-01-02T03:04:05.000Z",
+					records: [
+						{
+							type: "TXT",
+							name: `_dmarc.${domain}`,
+							value: "v=DMARC1; p=none;",
+							...check,
+						},
+					],
+				},
+			})
+			.where(eq(tables.emailDomain.domain, domain));
+
+		const overview = await call(
+			viewerId,
+			"GET",
+			`/orgs/${organizationId}/email`,
+		);
+		const body = (await overview.json()) as {
+			domains: {
+				domain: string;
+				recordsCheckedAt: string | null;
+				records: { name: string; check?: unknown }[];
+			}[];
+		};
+		const custom = body.domains.find((d) => d.domain === domain);
+		expect(custom?.recordsCheckedAt).toBe("2026-01-02T03:04:05.000Z");
+		expect(custom?.records).toEqual([
+			expect.objectContaining({ name: `_dmarc.${domain}`, check }),
+		]);
+	});
+
+	test("the ploy.email domain cannot be removed", async () => {
+		const platform = await db.query.emailDomain.findFirst({
+			where: { domain: { eq: `routes-${key}.ploy.email` } },
+		});
+		const response = await call(
+			ownerId,
+			"DELETE",
+			`/orgs/${organizationId}/email/domains/${platform?.id}`,
+		);
+		expect(response.status).toBe(400);
+	});
+});

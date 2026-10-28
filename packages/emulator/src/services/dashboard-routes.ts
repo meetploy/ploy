@@ -4,8 +4,18 @@ import { fileURLToPath } from "node:url";
 
 import { getWorkflowName } from "@/config/ploy-config.js";
 
-import { EMULATOR_AUTH_TABLE_NAMES } from "./auth-service.js";
+import { normalizeAuthEmailTemplates } from "@meetploy/shared";
+
+import {
+	EMULATOR_AUTH_TABLE_NAMES,
+	parseEmulatorEmailTemplates,
+} from "./auth-service.js";
 import { triggerScheduledHandler } from "./cron-service.js";
+import {
+	clearEmulatorEmails,
+	getEmulatorEmail,
+	listEmulatorEmails,
+} from "./email-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
@@ -150,6 +160,7 @@ function projectBindings(p: DashboardWorkspaceProject) {
 		timer: p.config.timer,
 		sandbox: p.config.sandbox,
 		auth: p.config.auth,
+		email: p.config.email,
 	};
 }
 
@@ -197,6 +208,7 @@ export function createDashboardRoutes(
 			timer: config.timer,
 			sandbox: config.sandbox,
 			auth: config.auth,
+			email: config.email,
 		});
 	});
 
@@ -228,6 +240,25 @@ export function createDashboardRoutes(
 		}
 		return c.json(projectBindings(project));
 	});
+
+	// Local inbox: auth and worker emails are captured here instead of being sent.
+	if (config.auth || config.email) {
+		app.get("/api/auth/emails", (c) => {
+			return c.json({ emails: listEmulatorEmails(dbManager.emulatorDb) });
+		});
+
+		app.get("/api/auth/emails/:id", (c) => {
+			const email = getEmulatorEmail(dbManager.emulatorDb, c.req.param("id"));
+			return email
+				? c.json({ email })
+				: c.json({ error: "Email not found" }, 404);
+		});
+
+		app.delete("/api/auth/emails", (c) => {
+			clearEmulatorEmails(dbManager.emulatorDb);
+			return c.json({ success: true });
+		});
+	}
 
 	// Auth Database API routes (uses emulatorDb for auth tables)
 	if (config.auth) {
@@ -428,6 +459,7 @@ export function createDashboardRoutes(
 							allow_signups: number;
 							require_email_verification: number;
 							require_name: number;
+							email_templates: string | null;
 							updated_at: number;
 					  }
 					| undefined;
@@ -438,6 +470,7 @@ export function createDashboardRoutes(
 						allowSignups: true,
 						requireEmailVerification: false,
 						requireName: false,
+						emailTemplates: null,
 					});
 				}
 
@@ -446,6 +479,7 @@ export function createDashboardRoutes(
 					allowSignups: settings.allow_signups === 1,
 					requireEmailVerification: settings.require_email_verification === 1,
 					requireName: settings.require_name === 1,
+					emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
 				});
 			} catch (err) {
 				return c.json(
@@ -462,13 +496,14 @@ export function createDashboardRoutes(
 					allowSignups?: boolean;
 					requireEmailVerification?: boolean;
 					requireName?: boolean;
+					emailTemplates?: unknown;
 				} = await c.req.json();
 
 				const db = dbManager.emulatorDb;
 
 				// Build update query dynamically based on provided fields
 				const updates: string[] = [];
-				const values: (number | string)[] = [];
+				const values: (number | string | null)[] = [];
 
 				if (body.sessionTokenExpiry !== undefined) {
 					updates.push("session_token_expiry = ?");
@@ -486,6 +521,11 @@ export function createDashboardRoutes(
 					updates.push("require_name = ?");
 					values.push(body.requireName ? 1 : 0);
 				}
+				if (body.emailTemplates !== undefined) {
+					const templates = normalizeAuthEmailTemplates(body.emailTemplates);
+					updates.push("email_templates = ?");
+					values.push(templates ? JSON.stringify(templates) : null);
+				}
 
 				if (updates.length > 0) {
 					updates.push("updated_at = strftime('%s', 'now')");
@@ -501,6 +541,7 @@ export function createDashboardRoutes(
 					allow_signups: number;
 					require_email_verification: number;
 					require_name: number;
+					email_templates: string | null;
 				};
 
 				return c.json({
@@ -508,6 +549,7 @@ export function createDashboardRoutes(
 					allowSignups: settings.allow_signups === 1,
 					requireEmailVerification: settings.require_email_verification === 1,
 					requireName: settings.require_name === 1,
+					emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
 				});
 			} catch (err) {
 				return c.json(
@@ -993,6 +1035,7 @@ export function createDashboardRoutes(
 						e.started_at,
 						e.completed_at,
 						e.created_at,
+						e.resume_at,
 						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id) as steps_count,
 						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id AND status = 'completed') as steps_completed
 					 FROM workflow_executions e
@@ -1008,6 +1051,7 @@ export function createDashboardRoutes(
 				started_at: number | null;
 				completed_at: number | null;
 				created_at: number;
+				resume_at: number | null;
 				steps_count: number;
 				steps_completed: number;
 			}>;
@@ -1028,6 +1072,7 @@ export function createDashboardRoutes(
 							: null,
 					stepsCount: e.steps_count,
 					stepsCompleted: e.steps_completed,
+					resumeAt: e.resume_at ? new Date(e.resume_at).toISOString() : null,
 					errorMessage: e.error,
 					createdAt: new Date(e.created_at * 1000).toISOString(),
 				})),
@@ -1057,7 +1102,7 @@ export function createDashboardRoutes(
 
 			const execution = db
 				.prepare(
-					`SELECT id, workflow_name, status, input, output, error, started_at, completed_at, created_at
+					`SELECT id, workflow_name, status, input, output, error, started_at, completed_at, created_at, resume_at
 					 FROM workflow_executions
 					 WHERE id = ?`,
 				)
@@ -1072,6 +1117,7 @@ export function createDashboardRoutes(
 						started_at: number | null;
 						completed_at: number | null;
 						created_at: number;
+						resume_at: number | null;
 				  }
 				| undefined;
 
@@ -1124,6 +1170,10 @@ export function createDashboardRoutes(
 							: null,
 					stepsCount: steps.length,
 					stepsCompleted: steps.filter((s) => s.status === "completed").length,
+					// Set while the execution sleeps on step.sleep().
+					resumeAt: execution.resume_at
+						? new Date(execution.resume_at).toISOString()
+						: null,
 					errorMessage: execution.error,
 					createdAt: new Date(execution.created_at * 1000).toISOString(),
 				},

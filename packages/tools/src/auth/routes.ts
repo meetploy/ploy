@@ -12,7 +12,20 @@ import {
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
-import { hostedPageHeaders, renderHostedPage } from "./hosted-pages.js";
+import {
+	emailCodeMessage,
+	magicLinkMessage,
+	passwordChangedMessage,
+	resetPasswordMessage,
+	verifyEmailMessage,
+} from "./emails.js";
+import {
+	hostedPageHeaders,
+	renderForgotPasswordPage,
+	renderHostedPage,
+	renderMagicLinkPage,
+	renderResetPasswordPage,
+} from "./hosted-pages.js";
 import { OAUTH_PROVIDERS, OAuthError, type OAuthProfile } from "./oauth.js";
 import {
 	hashPassword,
@@ -25,18 +38,30 @@ import {
 import { AUTH_RATE_LIMITS, type AuthRateLimitName } from "./rate-limit.js";
 import { authSchemaSql } from "./schema.js";
 import {
+	createEmailCode,
+	createEmailVerificationToken,
+	createPasswordResetToken,
 	createSessionToken,
+	EMAIL_CODE_LENGTH,
+	EMAIL_CODE_MAX_ATTEMPTS,
+	EMAIL_CODE_TTL_SECONDS,
+	emailCodeMatches,
 	FLOW_COOKIE,
 	FLOW_TTL_SECONDS,
+	hashEmailCode,
 	hashToken,
+	MAGIC_LINK_TTL_SECONDS,
 	randomId,
 	SESSION_COOKIE,
 	signFlow,
+	verifyEmailVerificationToken,
 	verifyFlow,
+	verifyPasswordResetToken,
 	verifySessionToken,
 } from "./tokens.js";
 import {
 	isAuthProviderId,
+	type AuthEmailMessage,
 	type AuthProviderId,
 	type AuthRuntime,
 	type PublicUser,
@@ -106,8 +131,25 @@ interface StoredPasskey {
 	last_used_at: string | null;
 }
 
+interface StoredToken {
+	id: string;
+	purpose: string;
+	token_hash: string;
+	email: string;
+	user_id: string | null;
+	metadata: string | null;
+	expires_at: string;
+	used_at: string | null;
+	created_at: string;
+}
+
 const MAX_METADATA_BYTES = 1024;
+const MAGIC_LINK_PURPOSE = "magic_link";
+const EMAIL_CODE_PURPOSE = "email_code";
+/** Expired link tokens are kept this long before they are deleted. */
+const EXPIRED_TOKEN_RETENTION_MS = 24 * 60 * 60 * 1000;
 const ERROR_PARAM = "ploy_auth_error";
+const STATUS_PARAM = "ploy_auth_status";
 
 const SCHEMA_CHECK_TTL_MS = 5 * 60 * 1000;
 const schemaReady = new Map<string, { ready: Promise<void>; at: number }>();
@@ -152,6 +194,7 @@ export function toPublicUser(user: StoredUser): PublicUser {
 		id: user.id,
 		email: user.email,
 		emailVerified: user.email_verified === 1,
+		hasPassword: Boolean(user.password_hash),
 		createdAt: user.created_at,
 		updatedAt: user.updated_at,
 		metadata: parseMetadata(user.metadata),
@@ -169,6 +212,22 @@ async function readJson(c: AuthContext): Promise<Record<string, unknown>> {
 		: {};
 }
 
+function isFormPost(c: AuthContext): boolean {
+	const type = c.req.header("Content-Type") ?? "";
+	return (
+		type.startsWith("application/x-www-form-urlencoded") ||
+		type.startsWith("multipart/form-data")
+	);
+}
+
+async function readForm(c: AuthContext): Promise<Record<string, string>> {
+	return Object.fromEntries(
+		Object.entries(await c.req.parseBody()).filter(
+			(entry): entry is [string, string] => typeof entry[1] === "string",
+		),
+	);
+}
+
 function requireString(
 	body: Record<string, unknown>,
 	key: string,
@@ -179,6 +238,23 @@ function requireString(
 		throw new AuthHttpError(400, `${label} is required`, "invalid_request");
 	}
 	return value;
+}
+
+function optionalString(
+	body: Record<string, unknown>,
+	key: string,
+): string | undefined {
+	const value = body[key];
+	return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function readEmail(body: Record<string, unknown>): string {
+	const email = normalizeEmail(requireString(body, "email", "Email"));
+	const emailError = validateEmail(email);
+	if (emailError) {
+		throw new AuthHttpError(400, emailError, "invalid_email");
+	}
+	return email;
 }
 
 function readMetadata(
@@ -412,10 +488,434 @@ export function resolveRedirect(
 	}
 }
 
-function withError(target: string, code: string): string {
+function withParam(target: string, key: string, value: string): string {
 	const [path, hash] = target.split("#", 2);
 	const separator = path.includes("?") ? "&" : "?";
-	return `${path}${separator}${ERROR_PARAM}=${encodeURIComponent(code)}${hash === undefined ? "" : `#${hash}`}`;
+	return `${path}${separator}${key}=${encodeURIComponent(value)}${hash === undefined ? "" : `#${hash}`}`;
+}
+
+function withError(target: string, code: string): string {
+	return withParam(target, ERROR_PARAM, code);
+}
+
+function withStatus(target: string, code: string): string {
+	return withParam(target, STATUS_PARAM, code);
+}
+
+function passwordResetEnabled(rt: AuthRuntime): boolean {
+	return rt.settings.passwordEnabled && Boolean(rt.email);
+}
+
+function emailVerificationRequired(rt: AuthRuntime): boolean {
+	return rt.settings.requireEmailVerification && Boolean(rt.email);
+}
+
+function requiresVerification(rt: AuthRuntime, user: StoredUser): boolean {
+	return (
+		emailVerificationRequired(rt) &&
+		Boolean(user.password_hash) &&
+		user.email_verified !== 1
+	);
+}
+
+/**
+ * Password accounts must verify their email before a session is issued when
+ * the project requires it. Social sign-ins rely on the provider's flag.
+ */
+function assertEmailVerified(rt: AuthRuntime, user: StoredUser): void {
+	if (requiresVerification(rt, user)) {
+		throw new AuthHttpError(
+			403,
+			"Verify your email address before signing in. Check your inbox for the link.",
+			"email_not_verified",
+		);
+	}
+}
+
+function requireEmailSender(rt: AuthRuntime): void {
+	if (!rt.email) {
+		throw new AuthHttpError(
+			403,
+			"Email is not configured for this app",
+			"email_unavailable",
+		);
+	}
+}
+
+function magicLinkEnabled(rt: AuthRuntime): boolean {
+	return rt.settings.magicLinkEnabled && Boolean(rt.email);
+}
+
+function requireMagicLink(rt: AuthRuntime): void {
+	if (!rt.settings.magicLinkEnabled) {
+		throw new AuthHttpError(
+			403,
+			"Sign-in links are disabled",
+			"magic_link_disabled",
+		);
+	}
+	requireEmailSender(rt);
+}
+
+function emailCodeEnabled(rt: AuthRuntime): boolean {
+	return rt.settings.emailCodeEnabled && Boolean(rt.email);
+}
+
+function requireEmailCode(rt: AuthRuntime): void {
+	if (!rt.settings.emailCodeEnabled) {
+		throw new AuthHttpError(
+			403,
+			"Sign-in codes are disabled",
+			"email_code_disabled",
+		);
+	}
+	requireEmailSender(rt);
+}
+
+function invalidMagicLink(): AuthHttpError {
+	return new AuthHttpError(
+		400,
+		"This sign-in link is invalid or has expired. Request a new one.",
+		"invalid_token",
+	);
+}
+
+function invalidEmailCode(): AuthHttpError {
+	return new AuthHttpError(
+		400,
+		"This code is incorrect or has expired.",
+		"invalid_code",
+	);
+}
+
+/**
+ * Hand a message to the project's sender. Failures are logged, never thrown:
+ * a failed email must not fail the request or reveal whether an account
+ * exists.
+ */
+async function deliver(
+	rt: AuthRuntime,
+	message: AuthEmailMessage,
+	kind: string,
+): Promise<void> {
+	if (!rt.email) {
+		return;
+	}
+	try {
+		await rt.email.send(message);
+	} catch (error) {
+		rt.onEmailError?.(error, kind);
+	}
+}
+
+async function sendVerificationEmail(
+	rt: AuthRuntime,
+	user: StoredUser,
+	redirect: string | undefined,
+): Promise<void> {
+	if (!rt.email || !rt.authBaseUrl) {
+		return;
+	}
+	const url = new URL(`${rt.authBaseUrl}/email/verify`);
+	url.searchParams.set(
+		"token",
+		createEmailVerificationToken(user.id, user.email, rt.secret),
+	);
+	url.searchParams.set("redirect", resolveRedirect(rt, redirect));
+	await deliver(
+		rt,
+		verifyEmailMessage({
+			appName: rt.rpName,
+			to: user.email,
+			url: url.toString(),
+			template: rt.settings.emailTemplates?.verify_email,
+		}),
+		"verify_email",
+	);
+}
+
+async function sendPasswordResetEmail(
+	rt: AuthRuntime,
+	user: StoredUser,
+	redirect: string | undefined,
+): Promise<void> {
+	if (!rt.email || !rt.authBaseUrl || !user.password_hash) {
+		return;
+	}
+	const url = new URL(`${rt.authBaseUrl}/reset-password`);
+	url.searchParams.set(
+		"token",
+		createPasswordResetToken(user.id, user.password_hash, rt.secret),
+	);
+	url.searchParams.set("redirectTo", resolveRedirect(rt, redirect));
+	await deliver(
+		rt,
+		resetPasswordMessage({
+			appName: rt.rpName,
+			to: user.email,
+			url: url.toString(),
+			template: rt.settings.emailTemplates?.reset_password,
+		}),
+		"reset_password",
+	);
+}
+
+async function deleteExpiredTokens(rt: AuthRuntime): Promise<void> {
+	await rt.store.execute(
+		`DELETE FROM ${rt.tables.tokens} WHERE expires_at < ?`,
+		[new Date(Date.now() - EXPIRED_TOKEN_RETENTION_MS).toISOString()],
+	);
+}
+
+/**
+ * Email a single-use sign-in link, a sign-in code, or both in one message when
+ * both methods are enabled. Only hashes are stored; a link or code without
+ * `userId` creates the account (with `metadata`) when it is used. A new code
+ * replaces the address's previous one.
+ */
+async function sendSignInEmail(
+	rt: AuthRuntime,
+	target: {
+		email: string;
+		userId: string | null;
+		metadata: Record<string, unknown> | null;
+	},
+	redirect: string | undefined,
+	methods: { link: boolean; code: boolean },
+): Promise<void> {
+	const authBaseUrl = methods.link ? rt.authBaseUrl : null;
+	if (!rt.email || (!authBaseUrl && !methods.code)) {
+		return;
+	}
+	const ttlSeconds = methods.code
+		? EMAIL_CODE_TTL_SECONDS
+		: MAGIC_LINK_TTL_SECONDS;
+	const storeToken = (id: string, purpose: string, tokenHash: string) =>
+		rt.store.execute(
+			`INSERT INTO ${rt.tables.tokens} (id, purpose, token_hash, email, user_id, metadata, expires_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			[
+				id,
+				purpose,
+				tokenHash,
+				target.email,
+				target.userId,
+				target.metadata ? JSON.stringify(target.metadata) : null,
+				new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+				now(),
+			],
+		);
+	let url: string | null = null;
+	if (authBaseUrl) {
+		const token = randomId(32);
+		await storeToken(randomUUID(), MAGIC_LINK_PURPOSE, hashToken(token));
+		const linkUrl = new URL(`${authBaseUrl}/magic-link/verify`);
+		linkUrl.searchParams.set("token", token);
+		linkUrl.searchParams.set("redirect", resolveRedirect(rt, redirect));
+		url = linkUrl.toString();
+	}
+	const templates = rt.settings.emailTemplates;
+	if (!methods.code) {
+		if (url) {
+			await deliver(
+				rt,
+				magicLinkMessage({
+					appName: rt.rpName,
+					to: target.email,
+					url,
+					newAccount: !target.userId,
+					template: templates?.magic_link,
+				}),
+				"magic_link",
+			);
+		}
+		return;
+	}
+	await rt.store.execute(
+		`DELETE FROM ${rt.tables.tokens} WHERE purpose = ? AND email = ?`,
+		[EMAIL_CODE_PURPOSE, target.email],
+	);
+	const code = createEmailCode();
+	const id = randomUUID();
+	await storeToken(id, EMAIL_CODE_PURPOSE, hashEmailCode(id, code, rt.secret));
+	await deliver(
+		rt,
+		emailCodeMessage({
+			appName: rt.rpName,
+			to: target.email,
+			code,
+			url,
+			newAccount: !target.userId,
+			template: templates?.email_code,
+		}),
+		"email_code",
+	);
+}
+
+/**
+ * `POST /magic-link` and `POST /email-code`: both send the same email, with
+ * the link, the code or both depending on what the project enables. Sign-ups
+ * follow the sign-up rules; unknown addresses get the same response.
+ */
+async function requestSignInEmail(
+	c: AuthContext,
+	rt: AuthRuntime,
+	kind: "magic_link" | "email_code",
+): Promise<Response> {
+	await rateLimit(rt, "emailPerIp", rt.clientIp);
+	const body = await readJson(c);
+	const email = readEmail(body);
+	const metadata = readMetadata(body, false);
+	const user = await findUserByEmail(rt, email);
+	const signup = !user && rt.settings.allowSignups;
+	if (signup) {
+		// The link or code will create the account, so it needs what sign-up needs.
+		readMetadata(body, rt.settings.requireName);
+	}
+	await rateLimit(rt, "emailPerAddress", email);
+	await deleteExpiredTokens(rt);
+	if (user || signup) {
+		// Not awaited, so the response time does not reveal the account.
+		void sendSignInEmail(
+			rt,
+			{
+				email,
+				userId: user?.id ?? null,
+				metadata: user ? null : metadata,
+			},
+			optionalString(body, "redirect"),
+			{ link: magicLinkEnabled(rt), code: emailCodeEnabled(rt) },
+		).catch((error: unknown) => {
+			rt.onEmailError?.(error, kind);
+		});
+	}
+	return c.json({ success: true });
+}
+
+/** A sign-in link token while it is unexpired and unused, without using it. */
+async function findMagicLink(
+	rt: AuthRuntime,
+	token: string | undefined,
+): Promise<StoredToken | null> {
+	if (!token) {
+		return null;
+	}
+	const rows = await rt.store.query<StoredToken>(
+		`SELECT * FROM ${rt.tables.tokens} WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?`,
+		[hashToken(token), MAGIC_LINK_PURPOSE, now()],
+	);
+	return rows[0] ?? null;
+}
+
+/**
+ * Use up a sign-in link or code by its stored hash. The store reports no row
+ * counts, so the claiming UPDATE also replaces the stored hash with a fresh
+ * marker and the row is read back by that marker: of two concurrent uses,
+ * only one finds it.
+ */
+async function consumeToken(
+	rt: AuthRuntime,
+	purpose: string,
+	tokenHash: string,
+): Promise<StoredToken | null> {
+	const marker = `used:${randomId()}`;
+	const timestamp = now();
+	await rt.store.execute(
+		`UPDATE ${rt.tables.tokens} SET used_at = ?, token_hash = ?
+		 WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?`,
+		[timestamp, marker, tokenHash, purpose, timestamp],
+	);
+	const rows = await rt.store.query<StoredToken>(
+		`SELECT * FROM ${rt.tables.tokens} WHERE token_hash = ?`,
+		[marker],
+	);
+	return rows[0] ?? null;
+}
+
+/**
+ * Mark an account verified once its owner proved the address (a sign-in link
+ * or a provider-verified email). If it was never verified, its password,
+ * passkeys and sessions are dropped first: whoever registered the address
+ * without owning it loses access (pre-account-takeover protection).
+ */
+async function claimUnverifiedAccount(
+	rt: AuthRuntime,
+	user: StoredUser,
+): Promise<StoredUser> {
+	if (user.email_verified === 1) {
+		return user;
+	}
+	const { users, passkeys, sessions } = rt.tables;
+	await rt.store.execute(
+		`UPDATE ${users} SET password_hash = '', email_verified = 1, updated_at = ? WHERE id = ?`,
+		[now(), user.id],
+	);
+	await rt.store.execute(`DELETE FROM ${passkeys} WHERE user_id = ?`, [
+		user.id,
+	]);
+	await rt.store.execute(
+		`UPDATE ${sessions} SET revoked = 1 WHERE user_id = ?`,
+		[user.id],
+	);
+	return (await findUserById(rt, user.id)) ?? user;
+}
+
+/**
+ * The user a used sign-in link or code signs in: the account it was sent to,
+ * or a new one created from it when sign-ups are allowed.
+ */
+async function resolveMagicLinkUser(
+	rt: AuthRuntime,
+	link: StoredToken,
+	invalid: () => AuthHttpError = invalidMagicLink,
+): Promise<StoredUser> {
+	const existing = link.user_id
+		? await findUserById(rt, link.user_id)
+		: await findUserByEmail(rt, link.email);
+	if (link.user_id && existing?.email !== link.email) {
+		throw invalid();
+	}
+	if (existing) {
+		return await claimUnverifiedAccount(rt, existing);
+	}
+	requireSignups(rt);
+	return await insertUser(rt, {
+		email: link.email,
+		emailVerified: true,
+		passwordHash: "",
+		metadata: parseMetadata(link.metadata),
+	});
+}
+
+/**
+ * A form post must come from the app or the auth pages, so another site cannot
+ * sign a visitor into an account it controls.
+ */
+function assertFormOrigin(c: AuthContext, rt: AuthRuntime): void {
+	const origin = c.req.header("Origin");
+	const authOrigin = rt.authBaseUrl ? new URL(rt.authBaseUrl).origin : null;
+	if (origin && origin !== authOrigin && !rt.isAllowedAppOrigin(origin)) {
+		throw new AuthHttpError(
+			403,
+			"This request did not come from this app",
+			"invalid_origin",
+		);
+	}
+}
+
+/** The user a reset token belongs to, while it is unexpired and unused. */
+async function findResetUser(
+	rt: AuthRuntime,
+	token: string | undefined,
+): Promise<StoredUser | null> {
+	const payload = verifyPasswordResetToken(token, rt.secret);
+	if (!payload) {
+		return null;
+	}
+	const user = await findUserById(rt, payload.sub);
+	return user?.password_hash && payload.matches(user.password_hash)
+		? user
+		: null;
 }
 
 function requestOrigin(c: AuthContext, rt: AuthRuntime): string {
@@ -469,7 +969,7 @@ export async function resolveOAuthUser(
 	profile: OAuthProfile,
 	signedInUserId: string | null,
 ): Promise<StoredUser> {
-	const { users, identities, passkeys, sessions } = rt.tables;
+	const { identities } = rt.tables;
 	const email = profile.email ? normalizeEmail(profile.email) : null;
 	const profileJson = JSON.stringify({
 		name: profile.name,
@@ -540,21 +1040,9 @@ export async function resolveOAuthUser(
 				"account_exists",
 			);
 		}
-		if (user.email_verified !== 1) {
-			await rt.store.execute(
-				`UPDATE ${users} SET password_hash = '', email_verified = 1, updated_at = ? WHERE id = ?`,
-				[timestamp, user.id],
-			);
-			await rt.store.execute(`DELETE FROM ${passkeys} WHERE user_id = ?`, [
-				user.id,
-			]);
-			await rt.store.execute(
-				`UPDATE ${sessions} SET revoked = 1 WHERE user_id = ?`,
-				[user.id],
-			);
-		}
-		await linkIdentity(user.id);
-		return (await findUserById(rt, user.id)) ?? user;
+		const claimed = await claimUnverifiedAccount(rt, user);
+		await linkIdentity(claimed.id);
+		return claimed;
 	}
 
 	if (!rt.settings.allowSignups) {
@@ -579,7 +1067,8 @@ export async function resolveOAuthUser(
 
 /**
  * Refuse to remove a user's last way to sign in. Password sign-in only counts
- * while it is enabled for the project.
+ * while it is enabled for the project; sign-in links count for everyone while
+ * they are available.
  */
 async function assertAnotherSignInMethod(
 	rt: AuthRuntime,
@@ -599,6 +1088,8 @@ async function assertAnotherSignInMethod(
 		Boolean(user.password_hash) && rt.settings.passwordEnabled;
 	if (
 		!hasPassword &&
+		!magicLinkEnabled(rt) &&
+		!emailCodeEnabled(rt) &&
 		Number(remaining?.passkeys ?? 0) === 0 &&
 		Number(remaining?.identities ?? 0) === 0
 	) {
@@ -655,6 +1146,10 @@ export function createAuthRoutes(
 					passkey: rt.settings.passkeyEnabled,
 					allowSignups: rt.settings.allowSignups,
 					requireName: rt.settings.requireName,
+					emailVerificationRequired: emailVerificationRequired(rt),
+					passwordResetEnabled: passwordResetEnabled(rt),
+					magicLink: magicLinkEnabled(rt),
+					emailCode: emailCodeEnabled(rt),
 					providers,
 				}),
 			);
@@ -678,6 +1173,10 @@ export function createAuthRoutes(
 						appName: rt.rpName,
 						redirectTo,
 						error: c.req.query(ERROR_PARAM) ?? null,
+						status: c.req.query(STATUS_PARAM) ?? null,
+						passwordResetEnabled: passwordResetEnabled(rt),
+						magicLinkEnabled: magicLinkEnabled(rt),
+						emailCodeEnabled: emailCodeEnabled(rt),
 						nonce,
 					}),
 					200,
@@ -687,6 +1186,45 @@ export function createAuthRoutes(
 		);
 	}
 
+	app.get(
+		"/forgot-password",
+		handle(async (c, rt) => {
+			await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			const nonce = randomId();
+			return c.html(
+				renderForgotPasswordPage({
+					appName: rt.rpName,
+					redirectTo: resolveRedirect(rt, c.req.query("redirectTo")),
+					available: passwordResetEnabled(rt),
+					nonce,
+				}),
+				200,
+				hostedPageHeaders(nonce),
+			);
+		}),
+	);
+
+	app.get(
+		"/reset-password",
+		handle(async (c, rt) => {
+			await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			const token = c.req.query("token");
+			const valid =
+				rt.settings.passwordEnabled && (await findResetUser(rt, token));
+			const nonce = randomId();
+			return c.html(
+				renderResetPasswordPage({
+					appName: rt.rpName,
+					redirectTo: resolveRedirect(rt, c.req.query("redirectTo")),
+					token: valid && token ? token : null,
+					nonce,
+				}),
+				200,
+				hostedPageHeaders(nonce),
+			);
+		}),
+	);
+
 	app.post(
 		"/signup",
 		handle(async (c, rt) => {
@@ -694,12 +1232,8 @@ export function createAuthRoutes(
 			requireSignups(rt);
 			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const body = await readJson(c);
-			const email = normalizeEmail(requireString(body, "email", "Email"));
+			const email = readEmail(body);
 			const password = requireString(body, "password", "Password");
-			const emailError = validateEmail(email);
-			if (emailError) {
-				throw new AuthHttpError(400, emailError, "invalid_email");
-			}
 			const passwordError = validatePasswordStrength(password);
 			if (passwordError) {
 				throw new AuthHttpError(400, passwordError, "weak_password");
@@ -714,6 +1248,13 @@ export function createAuthRoutes(
 				passwordHash: await hashPassword(password),
 				metadata,
 			});
+			await sendVerificationEmail(rt, user, optionalString(body, "redirect"));
+			if (requiresVerification(rt, user)) {
+				return c.json({
+					user: toPublicUser(user),
+					emailVerificationRequired: true,
+				});
+			}
 			await startSession(c, rt, user);
 			return c.json({ user: toPublicUser(user) });
 		}),
@@ -751,8 +1292,297 @@ export function createAuthRoutes(
 					[await hashPassword(password), now(), user.id],
 				);
 			}
+			assertEmailVerified(rt, user);
 			await startSession(c, rt, user);
 			return c.json({ user: toPublicUser(user) });
+		}),
+	);
+
+	app.post(
+		"/email/verify/request",
+		handle(async (c, rt) => {
+			requireEmailSender(rt);
+			await rateLimit(rt, "emailPerIp", rt.clientIp);
+			const body = await readJson(c);
+			const email = readEmail(body);
+			await rateLimit(rt, "emailPerAddress", email);
+			const user = await findUserByEmail(rt, email);
+			if (user && user.email_verified !== 1) {
+				// Not awaited, so the response time does not reveal the account.
+				void sendVerificationEmail(rt, user, optionalString(body, "redirect"));
+			}
+			return c.json({ success: true });
+		}),
+	);
+
+	app.get(
+		"/email/verify",
+		handle(async (c, rt) => {
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+			const target = resolveRedirect(rt, c.req.query("redirect"));
+			const payload = verifyEmailVerificationToken(
+				c.req.query("token"),
+				rt.secret,
+			);
+			const user = payload ? await findUserById(rt, payload.sub) : undefined;
+			if (!payload || user?.email !== payload.email) {
+				return c.redirect(withError(target, "invalid_token"), 302);
+			}
+			if (user.email_verified !== 1) {
+				await rt.store.execute(
+					`UPDATE ${rt.tables.users} SET email_verified = 1, updated_at = ? WHERE id = ? AND email = ?`,
+					[now(), user.id, user.email],
+				);
+			}
+			return c.redirect(withStatus(target, "email_verified"), 302);
+		}),
+	);
+
+	app.post(
+		"/password/forgot",
+		handle(async (c, rt) => {
+			requirePassword(rt);
+			requireEmailSender(rt);
+			await rateLimit(rt, "emailPerIp", rt.clientIp);
+			const body = await readJson(c);
+			const email = readEmail(body);
+			await rateLimit(rt, "emailPerAddress", email);
+			const user = await findUserByEmail(rt, email);
+			if (user?.password_hash) {
+				// Not awaited, so the response time does not reveal the account.
+				void sendPasswordResetEmail(rt, user, optionalString(body, "redirect"));
+			}
+			return c.json({ success: true });
+		}),
+	);
+
+	app.post(
+		"/password/reset",
+		handle(async (c, rt) => {
+			requirePassword(rt);
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+			const body = await readJson(c);
+			const token = requireString(body, "token", "Token");
+			const password = requireString(body, "password", "Password");
+			const invalid = new AuthHttpError(
+				400,
+				"This reset link is invalid or has expired. Request a new one.",
+				"invalid_token",
+			);
+			const user = await findResetUser(rt, token);
+			if (!user?.password_hash) {
+				throw invalid;
+			}
+			const passwordError = validatePasswordStrength(password);
+			if (passwordError) {
+				throw new AuthHttpError(400, passwordError, "weak_password");
+			}
+			const passwordHash = await hashPassword(password);
+			// Following the link proves the user owns the address.
+			await rt.store.execute(
+				`UPDATE ${rt.tables.users} SET password_hash = ?, email_verified = 1, updated_at = ? WHERE id = ? AND password_hash = ?`,
+				[passwordHash, now(), user.id, user.password_hash],
+			);
+			const updated = await findUserById(rt, user.id);
+			if (updated?.password_hash !== passwordHash) {
+				throw invalid;
+			}
+			await rt.store.execute(
+				`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE user_id = ?`,
+				[user.id],
+			);
+			await deliver(
+				rt,
+				passwordChangedMessage({
+					appName: rt.rpName,
+					to: user.email,
+					template: rt.settings.emailTemplates?.password_changed,
+				}),
+				"password_changed",
+			);
+			return c.json({ success: true });
+		}),
+	);
+
+	app.post(
+		"/password/change",
+		handle(async (c, rt) => {
+			requirePassword(rt);
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+			const user = await requireUser(c, rt);
+			await rateLimit(rt, "signinPerEmail", user.email);
+			const body = await readJson(c);
+			const newPassword = requireString(body, "newPassword", "New password");
+			const currentHash = user.password_hash ?? "";
+			if (currentHash) {
+				const current = requireString(
+					body,
+					"currentPassword",
+					"Current password",
+				);
+				if (!(await verifyPassword(current, currentHash)).valid) {
+					throw new AuthHttpError(
+						401,
+						"Current password is incorrect",
+						"invalid_credentials",
+					);
+				}
+			}
+			const passwordError = validatePasswordStrength(newPassword);
+			if (passwordError) {
+				throw new AuthHttpError(400, passwordError, "weak_password");
+			}
+			const passwordHash = await hashPassword(newPassword);
+			await rt.store.execute(
+				`UPDATE ${rt.tables.users} SET password_hash = ?, updated_at = ? WHERE id = ? AND COALESCE(password_hash, '') = ?`,
+				[passwordHash, now(), user.id, currentHash],
+			);
+			const updated = await findUserById(rt, user.id);
+			if (!updated || updated.password_hash !== passwordHash) {
+				throw new AuthHttpError(
+					409,
+					"Your password was changed in the meantime. Please try again.",
+					"conflict",
+				);
+			}
+			await rt.store.execute(
+				`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE user_id = ? AND token_hash != ?`,
+				[user.id, hashToken(sessionToken(c) ?? "")],
+			);
+			await deliver(
+				rt,
+				passwordChangedMessage({
+					appName: rt.rpName,
+					to: user.email,
+					kind: currentHash ? "changed" : "set",
+					template: rt.settings.emailTemplates?.password_changed,
+				}),
+				"password_changed",
+			);
+			return c.json({ user: toPublicUser(updated) });
+		}),
+	);
+
+	app.post(
+		"/magic-link",
+		handle(async (c, rt) => {
+			requireMagicLink(rt);
+			return await requestSignInEmail(c, rt, "magic_link");
+		}),
+	);
+
+	app.post(
+		"/email-code",
+		handle(async (c, rt) => {
+			requireEmailCode(rt);
+			return await requestSignInEmail(c, rt, "email_code");
+		}),
+	);
+
+	app.post(
+		"/email-code/verify",
+		handle(async (c, rt) => {
+			requireEmailCode(rt);
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+			const body = await readJson(c);
+			const email = normalizeEmail(requireString(body, "email", "Email"));
+			const code = requireString(body, "code", "Code").replace(/[\s-]/g, "");
+			if (!new RegExp(`^\\d{${EMAIL_CODE_LENGTH}}$`).test(code)) {
+				throw invalidEmailCode();
+			}
+			const [row] = await rt.store.query<StoredToken>(
+				`SELECT * FROM ${rt.tables.tokens} WHERE purpose = ? AND email = ? AND used_at IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 1`,
+				[EMAIL_CODE_PURPOSE, email, now()],
+			);
+			if (!row) {
+				throw invalidEmailCode();
+			}
+			// Every guess counts before the comparison, so concurrent guesses
+			// cannot get past the limit.
+			const attempt = await rt.rateLimiter.hit(
+				`ploy-auth:${rt.scope}:emailCodeAttempt:${row.id}`,
+				EMAIL_CODE_MAX_ATTEMPTS,
+				EMAIL_CODE_TTL_SECONDS,
+			);
+			if (!attempt.allowed) {
+				await rt.store.execute(`DELETE FROM ${rt.tables.tokens} WHERE id = ?`, [
+					row.id,
+				]);
+				throw new AuthHttpError(
+					400,
+					"Too many incorrect codes. Request a new one.",
+					"too_many_attempts",
+				);
+			}
+			if (!emailCodeMatches(row.token_hash, row.id, code, rt.secret)) {
+				throw invalidEmailCode();
+			}
+			const claimed = await consumeToken(
+				rt,
+				EMAIL_CODE_PURPOSE,
+				row.token_hash,
+			);
+			if (!claimed) {
+				throw invalidEmailCode();
+			}
+			const user = await resolveMagicLinkUser(rt, claimed, invalidEmailCode);
+			await startSession(c, rt, user);
+			return c.json({ user: toPublicUser(user) });
+		}),
+	);
+
+	app.get(
+		"/magic-link/verify",
+		handle(async (c, rt) => {
+			await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			const token = c.req.query("token");
+			// Only looks the token up: mail scanners open links before the user does.
+			const link = magicLinkEnabled(rt) ? await findMagicLink(rt, token) : null;
+			const nonce = randomId();
+			return c.html(
+				renderMagicLinkPage({
+					appName: rt.rpName,
+					redirectTo: resolveRedirect(rt, c.req.query("redirect")),
+					token: link && token ? token : null,
+					email: link?.email ?? null,
+					nonce,
+				}),
+				200,
+				hostedPageHeaders(nonce),
+			);
+		}),
+	);
+
+	app.post(
+		"/magic-link/verify",
+		handle(async (c, rt) => {
+			const form = isFormPost(c);
+			const body = form ? await readForm(c) : await readJson(c);
+			const target = resolveRedirect(rt, optionalString(body, "redirect"));
+			try {
+				requireMagicLink(rt);
+				await rateLimit(rt, "credentialPerIp", rt.clientIp);
+				if (form) {
+					assertFormOrigin(c, rt);
+				}
+				const token = optionalString(body, "token");
+				const link = token
+					? await consumeToken(rt, MAGIC_LINK_PURPOSE, hashToken(token))
+					: null;
+				if (!link) {
+					throw invalidMagicLink();
+				}
+				const user = await resolveMagicLinkUser(rt, link);
+				await startSession(c, rt, user);
+				return form
+					? c.redirect(target, 302)
+					: c.json({ user: toPublicUser(user) });
+			} catch (error) {
+				if (form && error instanceof AuthHttpError) {
+					return c.redirect(withError(target, error.code), 302);
+				}
+				throw error;
+			}
 		}),
 	);
 
@@ -834,15 +1664,7 @@ export function createAuthRoutes(
 
 	const callback = handle(async (c, rt) => {
 		const providerId = c.req.param("provider") ?? "";
-		const params =
-			c.req.method === "POST"
-				? Object.fromEntries(
-						Object.entries(await c.req.parseBody()).filter(
-							(entry): entry is [string, string] =>
-								typeof entry[1] === "string",
-						),
-					)
-				: c.req.query();
+		const params = c.req.method === "POST" ? await readForm(c) : c.req.query();
 		const flow = verifyFlow<OAuthFlow>(getCookie(c, FLOW_COOKIE), rt.secret);
 		deleteCookie(c, FLOW_COOKIE, { path: "/" });
 		const fallback = resolveRedirect(rt, undefined);
@@ -1127,6 +1949,7 @@ export function createAuthRoutes(
 				`UPDATE ${rt.tables.passkeys} SET counter = ?, last_used_at = ? WHERE id = ?`,
 				[verification.authenticationInfo.newCounter, now(), passkey.id],
 			);
+			assertEmailVerified(rt, user);
 			await startSession(c, rt, user);
 			return c.json({ user: toPublicUser(user) });
 		}),

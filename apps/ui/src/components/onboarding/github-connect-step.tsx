@@ -30,7 +30,7 @@ export function GitHubConnectStep({
 	showAuthOnly = false,
 }: GitHubConnectStepProps) {
 	const [isLoading, setIsLoading] = useState(false);
-	const { signIn } = useAuth();
+	const { linkSocial } = useAuth();
 	const { capture } = useAnalytics();
 	const { user } = useUser();
 	const config = useAppConfig();
@@ -38,10 +38,13 @@ export function GitHubConnectStep({
 	const handleConnectGitHub = async () => {
 		setIsLoading(true);
 		try {
-			await signIn.social({
+			const { error } = await linkSocial({
 				provider: "github",
 				callbackURL: config.authCallbackUrl,
 			});
+			if (error) {
+				throw new Error(error.message ?? "Failed to connect to GitHub");
+			}
 			capture("github_oauth_connected", { context: "onboarding" });
 			onComplete?.();
 		} catch (error: unknown) {

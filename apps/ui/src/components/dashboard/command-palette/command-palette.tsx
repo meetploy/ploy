@@ -16,6 +16,7 @@ import {
 	LayoutDashboard,
 	ListChecks,
 	Loader2,
+	Mail,
 	ScrollText,
 	Search,
 	Settings,
@@ -27,6 +28,7 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useDashboardNavigation } from "@/hooks/useDashboardNavigation";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -76,6 +78,12 @@ const ORGANIZATION_PAGES: readonly PageEntry[] = [
 	},
 	{ href: "team", label: "Team", keywords: "members invite", icon: Users },
 	{ href: "domains", label: "Domains", keywords: "dns", icon: Globe },
+	{
+		href: "email",
+		label: "Email",
+		keywords: "smtp sending domains",
+		icon: Mail,
+	},
 	{
 		href: "databases",
 		label: "Databases",
@@ -186,19 +194,6 @@ function matchesPage(page: PageEntry, query: string): boolean {
 		.split(/\s+/)
 		.filter(Boolean)
 		.every((word) => haystack.includes(word));
-}
-
-function useDebouncedValue<T>(value: T, delayMs: number): T {
-	const [debounced, setDebounced] = useState(value);
-	useEffect(() => {
-		const timer = setTimeout(() => {
-			setDebounced(value);
-		}, delayMs);
-		return () => {
-			clearTimeout(timer);
-		};
-	}, [value, delayMs]);
-	return debounced;
 }
 
 function Kbd({ children }: { children: React.ReactNode }) {

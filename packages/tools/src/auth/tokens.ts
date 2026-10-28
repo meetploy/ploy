@@ -2,6 +2,7 @@ import {
 	createHash,
 	createHmac,
 	randomBytes,
+	randomInt,
 	timingSafeEqual,
 } from "node:crypto";
 
@@ -9,6 +10,13 @@ export const DEFAULT_SESSION_EXPIRY = 60 * 60 * 24 * 7;
 export const SESSION_COOKIE = "ploy_session";
 export const FLOW_COOKIE = "ploy_auth_flow";
 export const FLOW_TTL_SECONDS = 10 * 60;
+export const EMAIL_VERIFICATION_TTL_SECONDS = 24 * 60 * 60;
+export const PASSWORD_RESET_TTL_SECONDS = 60 * 60;
+export const MAGIC_LINK_TTL_SECONDS = 15 * 60;
+export const EMAIL_CODE_TTL_SECONDS = 10 * 60;
+/** Guesses allowed per sign-in code before it is invalidated. */
+export const EMAIL_CODE_MAX_ATTEMPTS = 5;
+export const EMAIL_CODE_LENGTH = 6;
 
 export interface SessionPayload {
 	sub: string;
@@ -105,8 +113,48 @@ export function hashToken(token: string): string {
 	return createHash("sha256").update(token).digest("hex");
 }
 
-function flowKey(secret: string): Buffer {
-	return createHmac("sha256", secret).update("ploy-auth-flow:v1").digest();
+/**
+ * A signing key derived from the project secret for one purpose, so a token
+ * minted for one purpose can never be replayed for another.
+ */
+function derivedKey(secret: string, purpose: string): Buffer {
+	return createHmac("sha256", secret)
+		.update(`ploy-auth-${purpose}:v1`)
+		.digest();
+}
+
+function signPayload(value: object, key: Buffer, ttlSeconds: number): string {
+	const body = encodeJson({
+		...value,
+		exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+	});
+	return `${body}.${sign(body, key)}`;
+}
+
+function verifyPayload<T extends object>(
+	token: string | undefined,
+	key: Buffer,
+): T | null {
+	if (!token) {
+		return null;
+	}
+	const [body, signature, extra] = token.split(".");
+	if (
+		!body ||
+		!signature ||
+		extra !== undefined ||
+		!safeEqual(signature, sign(body, key))
+	) {
+		return null;
+	}
+	const value = decodeJson<T & { exp?: number }>(body);
+	if (!value || typeof value.exp !== "number") {
+		return null;
+	}
+	if (value.exp < Math.floor(Date.now() / 1000)) {
+		return null;
+	}
+	return value;
 }
 
 /**
@@ -119,34 +167,135 @@ export function signFlow<T extends object>(
 	secret: string,
 	ttlSeconds: number = FLOW_TTL_SECONDS,
 ): string {
-	const body = encodeJson({
-		...value,
-		exp: Math.floor(Date.now() / 1000) + ttlSeconds,
-	});
-	return `${body}.${sign(body, flowKey(secret))}`;
+	return signPayload(value, derivedKey(secret, "flow"), ttlSeconds);
 }
 
 export function verifyFlow<T extends object>(
 	token: string | undefined,
 	secret: string,
 ): T | null {
-	if (!token) {
+	return verifyPayload<T>(token, derivedKey(secret, "flow"));
+}
+
+interface EmailVerificationPayload {
+	sub: string;
+	email: string;
+}
+
+/** Link token proving the holder received mail at `email` (24 hours). */
+export function createEmailVerificationToken(
+	userId: string,
+	email: string,
+	secret: string,
+	ttlSeconds: number = EMAIL_VERIFICATION_TTL_SECONDS,
+): string {
+	return signPayload(
+		{ sub: userId, email } satisfies EmailVerificationPayload,
+		derivedKey(secret, "email-verify"),
+		ttlSeconds,
+	);
+}
+
+export function verifyEmailVerificationToken(
+	token: string | undefined,
+	secret: string,
+): EmailVerificationPayload | null {
+	const payload = verifyPayload<Partial<EmailVerificationPayload>>(
+		token,
+		derivedKey(secret, "email-verify"),
+	);
+	if (typeof payload?.sub !== "string" || typeof payload.email !== "string") {
 		return null;
 	}
-	const [body, signature] = token.split(".");
-	if (
-		!body ||
-		!signature ||
-		!safeEqual(signature, sign(body, flowKey(secret)))
-	) {
+	return { sub: payload.sub, email: payload.email };
+}
+
+/**
+ * Fingerprint of the stored password hash. A reset token carries it, so the
+ * token stops working once the password changes, including through itself.
+ */
+export function passwordFingerprint(
+	passwordHash: string,
+	secret: string,
+): string {
+	return sign(passwordHash, derivedKey(secret, "password-fingerprint")).slice(
+		0,
+		22,
+	);
+}
+
+interface PasswordResetPayload {
+	sub: string;
+	fp: string;
+}
+
+/** Single-use password reset token (1 hour). */
+export function createPasswordResetToken(
+	userId: string,
+	passwordHash: string,
+	secret: string,
+	ttlSeconds: number = PASSWORD_RESET_TTL_SECONDS,
+): string {
+	return signPayload(
+		{
+			sub: userId,
+			fp: passwordFingerprint(passwordHash, secret),
+		} satisfies PasswordResetPayload,
+		derivedKey(secret, "password-reset"),
+		ttlSeconds,
+	);
+}
+
+/**
+ * The user id of a valid reset token. `currentPasswordHash` must be the
+ * user's stored hash: a token minted for an earlier password is rejected.
+ */
+export function verifyPasswordResetToken(
+	token: string | undefined,
+	secret: string,
+): { sub: string; matches: (currentPasswordHash: string) => boolean } | null {
+	const payload = verifyPayload<Partial<PasswordResetPayload>>(
+		token,
+		derivedKey(secret, "password-reset"),
+	);
+	if (typeof payload?.sub !== "string" || typeof payload.fp !== "string") {
 		return null;
 	}
-	const value = decodeJson<T & { exp?: number }>(body);
-	if (!value || typeof value.exp !== "number") {
-		return null;
-	}
-	if (value.exp < Math.floor(Date.now() / 1000)) {
-		return null;
-	}
-	return value;
+	const fp = payload.fp;
+	return {
+		sub: payload.sub,
+		matches: (currentPasswordHash) =>
+			currentPasswordHash !== "" &&
+			safeEqual(fp, passwordFingerprint(currentPasswordHash, secret)),
+	};
+}
+
+/** A uniformly random 6-digit sign-in code. */
+export function createEmailCode(): string {
+	return String(randomInt(0, 10 ** EMAIL_CODE_LENGTH)).padStart(
+		EMAIL_CODE_LENGTH,
+		"0",
+	);
+}
+
+/**
+ * Stored form of a sign-in code: keyed with the project secret, so the small
+ * code space cannot be brute-forced from a leaked table, and bound to its row.
+ */
+export function hashEmailCode(
+	rowId: string,
+	code: string,
+	secret: string,
+): string {
+	return sign(`${rowId}:${code}`, derivedKey(secret, "email-code"));
+}
+
+/** Constant-time check of a submitted code against its stored hash. */
+export function emailCodeMatches(
+	storedHash: string,
+	rowId: string,
+	code: string,
+	secret: string,
+): boolean {
+	return safeEqual(storedHash, hashEmailCode(rowId, code, secret));
 }

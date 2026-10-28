@@ -1,0 +1,53 @@
+import { EmailPurpose } from "@meetploy/db";
+
+export type EmailProviderName = "ses" | "smtp" | "log";
+
+const PROVIDERS: readonly EmailProviderName[] = ["ses", "smtp", "log"];
+
+/** Which provider sends mail. `log` (the default) only logs messages. */
+export function emailProviderName(): EmailProviderName {
+	const raw = process.env.EMAIL_PROVIDER ?? "log";
+	return (PROVIDERS as readonly string[]).includes(raw)
+		? (raw as EmailProviderName)
+		: "log";
+}
+
+/** Parent domain of every organization's default sending subdomain. */
+export function platformEmailDomain(): string {
+	return (process.env.EMAIL_PLATFORM_DOMAIN ?? "ploy.email").toLowerCase();
+}
+
+export function sesRegion(): string {
+	return process.env.EMAIL_AWS_REGION ?? "us-east-1";
+}
+
+/**
+ * AWS account that owns the SES resources, read from the role ARN when Ploy
+ * federates into AWS. Needed to build resource ARNs for tenant associations.
+ */
+export function sesAccountId(): string | null {
+	const fromRole = process.env.EMAIL_AWS_ROLE_ARN?.split(":")[4];
+	return fromRole || process.env.EMAIL_AWS_ACCOUNT_ID || null;
+}
+
+export function configurationSetName(purpose: EmailPurpose): string {
+	return purpose === EmailPurpose.AUTH
+		? (process.env.EMAIL_CONFIGURATION_SET_AUTH ?? "ploy-auth")
+		: (process.env.EMAIL_CONFIGURATION_SET_WORKER ?? "ploy-worker");
+}
+
+export function configurationSetNames(): string[] {
+	return Object.values(EmailPurpose).map(configurationSetName);
+}
+
+/** SNS topic SES publishes delivery events to; other topics are rejected. */
+export function eventsTopicArn(): string | null {
+	return process.env.EMAIL_SNS_TOPIC_ARN || null;
+}
+
+/** Cloud DNS zone holding the platform domain's records, e.g. `ploy-email`. */
+export function platformDnsZone(): { project: string; zone: string } | null {
+	const zone = process.env.EMAIL_DNS_ZONE;
+	const project = process.env.GOOGLE_CLOUD_PROJECT;
+	return zone && project ? { project, zone } : null;
+}

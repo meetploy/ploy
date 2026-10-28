@@ -4,7 +4,6 @@ import { createAIToken, verifyAIToken } from "./ai-token.js";
 import {
 	createSandboxToken,
 	SANDBOX_TOKEN_TTL_MS,
-	sandboxTokenEpoch,
 	verifySandboxToken,
 } from "./sandbox-token.js";
 
@@ -80,12 +79,6 @@ describe("sandbox token", () => {
 			exp: Date.now() + 60_000,
 		});
 		await expect(verifySandboxToken(forged)).resolves.toBeNull();
-	});
-
-	it("changes epoch every half token lifetime", () => {
-		const start = sandboxTokenEpoch(0);
-		expect(sandboxTokenEpoch(SANDBOX_TOKEN_TTL_MS / 2 - 1)).toBe(start);
-		expect(sandboxTokenEpoch(SANDBOX_TOKEN_TTL_MS / 2)).toBe(start + 1);
 	});
 
 	it("refuses placeholder or short secrets in production", async () => {

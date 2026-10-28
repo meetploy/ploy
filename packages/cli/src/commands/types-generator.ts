@@ -13,6 +13,7 @@ interface EnvTypeConfig {
 	sandbox?: Record<string, string>;
 	service?: Record<string, unknown>;
 	auth?: unknown;
+	email?: { binding?: string };
 }
 
 export function generateEnvType(config: EnvTypeConfig): string {
@@ -89,6 +90,10 @@ export function generateEnvType(config: EnvTypeConfig): string {
 
 	if (config.auth) {
 		properties.push(`\tPLOY_AUTH: PloyAuth;`);
+	}
+
+	if (config.email?.binding) {
+		properties.push(`\t${config.email.binding}: EmailBinding;`);
 	}
 
 	const lines: string[] = [

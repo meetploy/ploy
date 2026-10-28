@@ -1,3 +1,15 @@
+import type { AuthEmailTemplates } from "@meetploy/shared";
+
+export {
+	AUTH_EMAIL_KINDS,
+	AUTH_EMAIL_PLACEHOLDERS,
+	AUTH_EMAIL_TEMPLATE_LIMITS,
+	isAuthEmailKind,
+	type AuthEmailKind,
+	type AuthEmailTemplate,
+	type AuthEmailTemplates,
+} from "@meetploy/shared";
+
 export const AUTH_PROVIDER_IDS = ["google", "apple", "github"] as const;
 
 export type AuthProviderId = (typeof AUTH_PROVIDER_IDS)[number];
@@ -22,6 +34,8 @@ export interface AuthTables {
 	sessions: string;
 	identities: string;
 	passkeys: string;
+	/** Single-use email link tokens and sign-in codes, stored as hashes. */
+	tokens: string;
 }
 
 export interface OAuthCredentials {
@@ -37,12 +51,41 @@ export interface OAuthCredentials {
 export interface AuthSettings {
 	passwordEnabled: boolean;
 	passkeyEnabled: boolean;
+	/**
+	 * Sign in with a one-time link sent by email. Only available while an email
+	 * sender is configured.
+	 */
+	magicLinkEnabled: boolean;
+	/**
+	 * Sign in with a 6-digit one-time code sent by email. Only available while
+	 * an email sender is configured.
+	 */
+	emailCodeEnabled: boolean;
 	allowSignups: boolean;
 	requireName: boolean;
 	/** Session lifetime in seconds. */
 	sessionExpiry: number;
+	/**
+	 * Refuse password sign-in until the email address is verified. Only
+	 * enforced while an email sender is configured.
+	 */
+	requireEmailVerification: boolean;
 	/** Enabled social providers with their credentials. */
 	providers: Partial<Record<AuthProviderId, OAuthCredentials>>;
+	/** Per-email wording overrides. */
+	emailTemplates?: AuthEmailTemplates | null;
+}
+
+export interface AuthEmailMessage {
+	to: string;
+	subject: string;
+	html: string;
+	text: string;
+}
+
+/** Delivers auth emails (verification, password reset) for one project. */
+export interface AuthEmailSender {
+	send: (message: AuthEmailMessage) => Promise<void>;
 }
 
 export interface RateLimitResult {
@@ -81,8 +124,12 @@ export interface AuthRuntime {
 	clientIp: string | null;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;
-	/** Displayed in passkey prompts. */
+	/** Displayed in passkey prompts and auth emails. */
 	rpName: string;
+	/** Sends auth emails. Null or missing when email is not configured. */
+	email?: AuthEmailSender | null;
+	/** Reports a failed send; auth requests never fail because of one. */
+	onEmailError?: (error: unknown, kind: string) => void;
 	fetch?: typeof fetch;
 }
 
@@ -100,6 +147,8 @@ export interface PublicUser {
 	id: string;
 	email: string;
 	emailVerified: boolean;
+	/** Whether the account has a password, so a change must confirm it. */
+	hasPassword: boolean;
 	createdAt: string;
 	updatedAt: string;
 	metadata: Record<string, unknown> | null;

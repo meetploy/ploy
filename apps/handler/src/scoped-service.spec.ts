@@ -2,7 +2,11 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { SERVICE_RUNTIME_CODE } from "@meetploy/shared";
+import {
+	SERVICE_RUNTIME_CODE,
+	SANDBOX_TOKEN_TTL_MS,
+	verifySandboxToken,
+} from "@meetploy/shared";
 
 import {
 	fetchScopedService,
@@ -13,6 +17,7 @@ import {
 	serviceInvocationDepth,
 	type DeploymentServiceProps,
 	type ScopedServiceTargets,
+	sandboxScopeToken,
 } from "./scoped-service.js";
 import {
 	generateWrapperCode,
@@ -46,6 +51,7 @@ const config: WrapperConfig = {
 	sandboxBindings: [],
 	serviceBindings: [],
 	authBinding: { databaseId: "auth-db" },
+	emailBinding: { bindingName: "EMAIL" },
 };
 
 const scopes = runtimeServiceScopes({
@@ -62,6 +68,7 @@ const scopes = runtimeServiceScopes({
 		{ type: "timer", id: "timer-1", name: "tick" },
 	],
 	hasAuthBinding: true,
+	hasEmailBinding: true,
 	hasAssetsBinding: true,
 });
 
@@ -81,6 +88,7 @@ function targets(): ScopedServiceTargets & {
 		broker: target("broker"),
 		internal: target("internal"),
 		primary: target("primary"),
+		sandbox: target("sandbox"),
 	};
 }
 
@@ -158,6 +166,56 @@ describe("runtime service scopes", () => {
 		);
 	});
 
+	it("limits email to this deployment alongside auth", () => {
+		const internal = scopes.internal!;
+		expect(
+			isScopedPathAllowed(internal, "/runtime/project/deployment/email/send"),
+		).toBe(true);
+		expect(
+			isScopedPathAllowed(internal, "/runtime/project/deployment/auth/signin"),
+		).toBe(true);
+		for (const path of [
+			"/runtime/project/other/email/send",
+			"/runtime/other/deployment/email/send",
+			"/runtime/project/deployment/emailx/send",
+			"/email/send",
+		]) {
+			expect(isScopedPathAllowed(internal, path), path).toBe(false);
+		}
+	});
+
+	it("scopes internal to email alone when auth is not bound", () => {
+		const { internal } = runtimeServiceScopes({
+			organizationId: "org",
+			projectId: "project",
+			deploymentId: "deployment",
+			databaseIds: [],
+			brokerResources: [],
+			hasAuthBinding: false,
+			hasEmailBinding: true,
+			hasAssetsBinding: false,
+		});
+		expect(internal).toEqual({
+			service: "internal",
+			prefixes: ["/runtime/project/deployment/email/"],
+		});
+	});
+
+	it("injects the email binding only under its configured name", () => {
+		const source = generateWrapperCode(config);
+		expect(source).toContain(
+			'import { initializeEmail } from "./__ploy_runtime/email-runtime.js";',
+		);
+		expect(source).toContain(
+			'userEnv["EMAIL"] = initializeEmail(withDiagnosticContext(platformEnv.__ployInternal, request), "http://internal/runtime/project/deployment/email/");',
+		);
+		const receiveOnly = generateWrapperCode({
+			...config,
+			emailBinding: { bindingName: null },
+		});
+		expect(receiveOnly).not.toContain("initializeEmail");
+	});
+
 	it("omits services the deployment does not bind", () => {
 		expect(
 			runtimeServiceScopes({
@@ -167,6 +225,7 @@ describe("runtime service scopes", () => {
 				databaseIds: [],
 				brokerResources: [],
 				hasAuthBinding: false,
+				hasEmailBinding: false,
 				hasAssetsBinding: false,
 			}),
 		).toEqual({});
@@ -420,5 +479,91 @@ describe("PloyDeploymentService", () => {
 			}),
 		});
 		info.mockRestore();
+	});
+});
+
+describe("sandbox bindings", () => {
+	const sandboxScopes = runtimeServiceScopes({
+		organizationId: "org",
+		projectId: "project",
+		deploymentId: "deployment",
+		databaseIds: [],
+		brokerResources: [],
+		hasAuthBinding: false,
+		hasEmailBinding: false,
+		hasAssetsBinding: false,
+		hasSandboxBindings: true,
+	});
+
+	it("keeps the scope token out of the loaded worker", () => {
+		const wrapper = generateWrapperCode({
+			...config,
+			sandboxBindings: [{ bindingName: "Sandbox" }],
+		});
+		expect(wrapper).toContain(
+			'userEnv.Sandbox = initializeSandbox("Sandbox", withDiagnosticContext(platformEnv.__ploySandbox, request), "http://sandbox/", {"organizationId":"org","projectId":"project","deploymentId":"deployment"});',
+		);
+		expect(wrapper).not.toMatch(/Bearer|eyJ/);
+	});
+
+	it("signs the pinned scope into every call and replaces a caller's token", async () => {
+		const t = targets();
+		const response = await fetchScopedService(
+			new Request("http://sandbox/v1/sandboxes/agent-1/exec", {
+				method: "POST",
+				headers: { Authorization: "Bearer forged" },
+				body: JSON.stringify({ scope: { projectId: "victim" } }),
+			}),
+			t,
+			sandboxScopes.sandbox,
+		);
+		expect(response.status).toBe(200);
+		const sent = t.calls[0];
+		expect(sent?.service).toBe("sandbox");
+		const token = sent?.request.headers
+			.get("Authorization")
+			?.replace("Bearer ", "");
+		await expect(verifySandboxToken(token ?? "")).resolves.toMatchObject({
+			organizationId: "org",
+			projectId: "project",
+			deploymentId: "deployment",
+		});
+		expect(await sent?.request.text()).toContain("victim");
+	});
+
+	it("refuses sandbox routes outside the runtime API", async () => {
+		const t = targets();
+		const response = await fetchScopedService(
+			new Request("http://sandbox/internal/build", { method: "POST" }),
+			t,
+			sandboxScopes.sandbox,
+		);
+		expect(response.status).toBe(403);
+		expect(t.calls).toHaveLength(0);
+	});
+
+	it("reuses a token for half its lifetime, then signs a fresh one", async () => {
+		const scope = {
+			organizationId: "org",
+			projectId: "project",
+			deploymentId: "cached",
+		};
+		const now = Date.now();
+		const first = await sandboxScopeToken(scope, now);
+		expect(
+			await sandboxScopeToken(scope, now + SANDBOX_TOKEN_TTL_MS / 2 - 1),
+		).toBe(first);
+		const later = vi
+			.spyOn(Date, "now")
+			.mockReturnValue(now + SANDBOX_TOKEN_TTL_MS / 2);
+		try {
+			const refreshed = await sandboxScopeToken(
+				scope,
+				now + SANDBOX_TOKEN_TTL_MS / 2,
+			);
+			expect(refreshed).not.toBe(first);
+		} finally {
+			later.mockRestore();
+		}
 	});
 });

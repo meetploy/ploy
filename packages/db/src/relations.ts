@@ -21,6 +21,14 @@ export const relations = defineRelations(schema, (r) => ({
 	organization: {
 		userOrganizations: r.many.userOrganization(),
 		projects: r.many.project(),
+		emailAccess: r.one.emailAccess({
+			from: r.organization.id,
+			to: r.emailAccess.organizationId,
+		}),
+		emailDomains: r.many.emailDomain({
+			from: r.organization.id,
+			to: r.emailDomain.organizationId,
+		}),
 		invitations: r.many.organizationInvitation({
 			from: r.organization.id,
 			to: r.organizationInvitation.organizationId,
@@ -148,6 +156,10 @@ export const relations = defineRelations(schema, (r) => ({
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
 			to: r.projectAuthBinding.projectId,
+		}),
+		emailBinding: r.one.projectEmailBinding({
+			from: r.project.id,
+			to: r.projectEmailBinding.projectId,
 		}),
 		sourceMigrations: r.many.sourceMigration({
 			from: r.project.id,
@@ -543,6 +555,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.projectAuthBinding.id,
 			to: r.projectAuthProvider.authBindingId,
 		}),
+		emailDomain: r.one.emailDomain({
+			from: r.projectAuthBinding.emailDomainId,
+			to: r.emailDomain.id,
+		}),
 	},
 	projectAuthProvider: {
 		authBinding: r.one.projectAuthBinding({
@@ -611,6 +627,32 @@ export const relations = defineRelations(schema, (r) => ({
 		}),
 		project: r.one.project({
 			from: r.dnsRecord.projectId,
+			to: r.project.id,
+		}),
+		emailDomain: r.one.emailDomain({
+			from: r.dnsRecord.emailDomainId,
+			to: r.emailDomain.id,
+		}),
+	},
+	emailAccess: {
+		organization: r.one.organization({
+			from: r.emailAccess.organizationId,
+			to: r.organization.id,
+		}),
+	},
+	emailDomain: {
+		organization: r.one.organization({
+			from: r.emailDomain.organizationId,
+			to: r.organization.id,
+		}),
+		dnsRecords: r.many.dnsRecord({
+			from: r.emailDomain.id,
+			to: r.dnsRecord.emailDomainId,
+		}),
+	},
+	projectEmailBinding: {
+		project: r.one.project({
+			from: r.projectEmailBinding.projectId,
 			to: r.project.id,
 		}),
 	},

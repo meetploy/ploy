@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { analyticsTimeRangeSchema } from "@/lib/analytics-hourly.js";
+import { errorIssueSchema, readErrorIssues } from "@/lib/error-issues.js";
 import { verifyProjectAccess } from "@/lib/project-access.js";
 import {
 	failureTimeSeries,
@@ -37,6 +38,7 @@ async function readFailureHours(projectId: string, since: Date) {
 			failedTimeout: true,
 			failedApplication: true,
 			failedPlatform: true,
+			liveLogErrors: true,
 		},
 		where: {
 			projectId,
@@ -45,6 +47,23 @@ async function readFailureHours(projectId: string, since: Date) {
 		},
 		orderBy: { periodStart: "asc" },
 	});
+}
+
+/** Deployments whose newest logs the hourly rollup may not have counted yet. */
+function recentDeploymentIds(
+	hours: { periodStart: Date; deploymentId: string }[],
+	latestDeploymentId: string | null | undefined,
+): string[] {
+	const recentSince = Date.now() - RECENT_TRAFFIC_MS;
+	const ids = new Set(
+		hours
+			.filter((hour) => hour.periodStart.getTime() >= recentSince)
+			.map((hour) => hour.deploymentId),
+	);
+	if (latestDeploymentId) {
+		ids.add(latestDeploymentId);
+	}
+	return [...ids];
 }
 
 function requireUser(user: { id: string } | null | undefined) {
@@ -139,24 +158,62 @@ projectErrorsRoutes.openapi(getRecentErrorsRoute, async (c) => {
 	const threshold = requireThreshold(timeRange);
 
 	const hours = await readFailureHours(id, threshold);
-	const recentSince = Date.now() - RECENT_TRAFFIC_MS;
-	const recentDeploymentIds = new Set(
-		hours
-			.filter((hour) => hour.periodStart.getTime() >= recentSince)
-			.map((hour) => hour.deploymentId),
-	);
-	if (access.latestDeploymentId) {
-		recentDeploymentIds.add(access.latestDeploymentId);
-	}
-
 	const failures = await readRecentFailures({
 		hours,
-		recentDeploymentIds: [...recentDeploymentIds],
+		recentDeploymentIds: recentDeploymentIds(hours, access.latestDeploymentId),
 		since: threshold,
 		limit,
 	});
 
 	return c.json({ failures });
+});
+
+const getErrorIssuesRoute = createRoute({
+	method: "get",
+	path: "/{id}/errors/issues",
+	request: {
+		params: z.object({ id: z.string() }),
+		query: z.object({ timeRange: analyticsTimeRangeSchema }),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						issues: z.array(errorIssueSchema),
+						// Distinct request paths across all issues.
+						pathCount: z.number(),
+						// The newest error logs filled the read limit, so older
+						// occurrences in the range are not counted.
+						truncated: z.boolean(),
+					}),
+				},
+			},
+			description:
+				"Errors the project's code threw or logged, grouped by stack trace, most recently seen first",
+		},
+	},
+});
+
+projectErrorsRoutes.openapi(getErrorIssuesRoute, async (c) => {
+	const user = requireUser(c.get("user"));
+	const { id } = c.req.valid("param");
+	const { timeRange } = c.req.valid("query");
+
+	const access = await verifyProjectAccess(user.id, id);
+	const threshold = requireThreshold(timeRange);
+
+	const hours = await readFailureHours(id, threshold);
+	return c.json(
+		await readErrorIssues({
+			hours,
+			recentDeploymentIds: recentDeploymentIds(
+				hours,
+				access.latestDeploymentId,
+			),
+			since: threshold,
+		}),
+	);
 });
 
 export default projectErrorsRoutes;

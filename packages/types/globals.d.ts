@@ -47,6 +47,9 @@ declare global {
 	type SandboxSession = import("@meetploy/types").SandboxSession;
 	type PloyAuth = import("@meetploy/types").PloyAuth;
 	type PloyUser = import("@meetploy/types").PloyUser;
+	type EmailBinding = import("@meetploy/types").EmailBinding;
+	type EmailSendOptions = import("@meetploy/types").EmailSendOptions;
+	type EmailSendResult = import("@meetploy/types").EmailSendResult;
 	type Ai = import("@meetploy/types").Ai;
 	type AiGateway = import("@meetploy/types").AiGateway;
 	type AiGatewayOptions = import("@meetploy/types").AiGatewayOptions;

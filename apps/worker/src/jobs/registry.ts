@@ -10,6 +10,8 @@ import {
 	processDiagnosticAggregation,
 	processDiagnosticRetention,
 } from "./diagnostic-aggregation.js";
+import { processDnsDelegationJob, processDnsSyncJob } from "./dns-sync.js";
+import { processEmailDomainsJob } from "./email-domains.js";
 import { processInsightsAggregationJob } from "./insights-aggregator.js";
 import { processLogRetentionJob } from "./log-retention.js";
 
@@ -47,10 +49,28 @@ export const JOBS: WorkerJob[] = [
 		execute: processAnalyticsAggregationJob,
 	},
 	{
+		name: "email-domains",
+		lockKey: "worker:email-domains:lock",
+		intervalMs: 5 * 60 * 1000,
+		execute: processEmailDomainsJob,
+	},
+	{
 		name: "log-retention",
 		lockKey: "worker:log-retention:lock",
 		intervalMs: 60 * 60 * 1000, // hourly
 		execute: processLogRetentionJob,
+	},
+	{
+		name: "dns-sync",
+		lockKey: "worker:dns-sync:lock",
+		intervalMs: 30000,
+		execute: processDnsSyncJob,
+	},
+	{
+		name: "dns-delegation",
+		lockKey: "worker:dns-delegation:lock",
+		intervalMs: 5 * 60 * 1000,
+		execute: processDnsDelegationJob,
 	},
 ];
 

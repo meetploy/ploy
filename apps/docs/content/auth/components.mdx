@@ -30,14 +30,14 @@ In Next.js, put it in `app/layout.tsx`. The components are client components, so
 
 ## Components
 
-| Component     | What it renders                                                                                  |
-| ------------- | ------------------------------------------------------------------------------------------------ |
-| `SignInForm`  | Every enabled method: provider buttons, a passkey button, and the email and password form        |
-| `SignUpForm`  | Sign-up with every enabled method, including passkey sign-up and extra metadata fields           |
-| `UserButton`  | An avatar that opens a menu with the user's name and email, **Manage account**, and **Sign out** |
-| `UserProfile` | An account page: profile, connected Google, Apple, and GitHub accounts, passkeys, and sign out   |
-| `SignedIn`    | Its children, only when a user is signed in                                                      |
-| `SignedOut`   | Its children, only when nobody is signed in                                                      |
+| Component     | What it renders                                                                                                        |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `SignInForm`  | Every enabled method: provider buttons, a passkey button, the email and password form, and **Email me a sign-in link** |
+| `SignUpForm`  | Sign-up with every enabled method, including passkey sign-up and extra metadata fields                                 |
+| `UserButton`  | An avatar that opens a menu with the user's name and email, **Manage account**, and **Sign out**                       |
+| `UserProfile` | An account page: profile, password, connected Google, Apple, and GitHub accounts, passkeys, and sign out               |
+| `SignedIn`    | Its children, only when a user is signed in                                                                            |
+| `SignedOut`   | Its children, only when nobody is signed in                                                                            |
 
 All of them follow your project's [sign-in methods](/auth#configure-sign-in-methods), so turning a method on in the dashboard shows it everywhere without a redeploy.
 
@@ -100,7 +100,9 @@ export default function AccountPage() {
 }
 ```
 
-Users can connect another provider (when it is enabled), disconnect one, add and remove passkeys, and sign out. Ploy refuses to remove the last way a user can sign in.
+Users can change their password (or set one if their account has none), connect another provider (when it is enabled), disconnect one, add and remove passkeys, and sign out. Ploy refuses to remove the last way a user can sign in.
+
+When [sign-in links](/auth/emails#sign-in-links) are on, `SignInForm` offers **Email me a sign-in link** and then shows a **Check your inbox** screen. When [sign-in codes](/auth/emails#sign-in-codes) are on, it offers **Email me a sign-in code** and then shows **We emailed you a code** with a 6-digit field that accepts pasting. `SignUpForm` offers the same email option next to the password and passkey sign-up. Call `sendMagicLink(email)`, `sendEmailCode(email)`, `verifyEmailCode(email, code)`, and `changePassword({ currentPassword, newPassword })` from `useAuth()` to build your own.
 
 ## Theming
 

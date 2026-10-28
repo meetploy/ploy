@@ -13,7 +13,7 @@ import type {
 	PloyPasskey,
 	UserProfileProps,
 } from "./types.js";
-import type { ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 
 const PROVIDERS: Record<
 	AuthProviderId,
@@ -33,8 +33,151 @@ function formatDate(value: string | null): string {
 }
 
 /**
- * Account page for the signed-in user: profile, connected Google, Apple and
- * GitHub accounts, passkeys, and sign out. Renders nothing when signed out.
+ * Change the password, or set one for an account created without it. The
+ * current password is asked for only when the account has one.
+ */
+function PasswordSection({ hasPassword }: { hasPassword: boolean }) {
+	const { changePassword } = useAuth();
+	const [currentPassword, setCurrentPassword] = useState("");
+	const [newPassword, setNewPassword] = useState("");
+	const [confirmPassword, setConfirmPassword] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
+
+	const handleSubmit = async (e: FormEvent) => {
+		e.preventDefault();
+		setError(null);
+		setNotice(null);
+		if (newPassword !== confirmPassword) {
+			setError("The passwords do not match.");
+			return;
+		}
+		setBusy(true);
+		try {
+			await changePassword({
+				currentPassword: hasPassword ? currentPassword : undefined,
+				newPassword,
+			});
+			setCurrentPassword("");
+			setNewPassword("");
+			setConfirmPassword("");
+			setNotice(
+				hasPassword
+					? "Password changed. Other devices were signed out."
+					: "Password set. You can now sign in with it.",
+			);
+		} catch (err) {
+			setError(
+				err instanceof Error ? err.message : "Could not change the password",
+			);
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	return (
+		<div className={styles.section}>
+			<h2 className={styles.sectionTitle}>Password</h2>
+			{!hasPassword && (
+				<p className={styles.rowMeta}>
+					Your account has no password yet. Set one to sign in with your email
+					and password.
+				</p>
+			)}
+			<form
+				className={styles.form}
+				onSubmit={(e) => {
+					void handleSubmit(e);
+				}}
+			>
+				{hasPassword && (
+					<div className={styles.field}>
+						<label
+							htmlFor="ploy-profile-current-password"
+							className={styles.label}
+						>
+							Current password
+						</label>
+						<input
+							type="password"
+							id="ploy-profile-current-password"
+							value={currentPassword}
+							onChange={(e) => {
+								setCurrentPassword(e.target.value);
+							}}
+							required
+							autoComplete="current-password"
+							disabled={busy}
+							className={styles.input}
+						/>
+					</div>
+				)}
+				<div className={styles.field}>
+					<label htmlFor="ploy-profile-new-password" className={styles.label}>
+						New password
+					</label>
+					<input
+						type="password"
+						id="ploy-profile-new-password"
+						value={newPassword}
+						onChange={(e) => {
+							setNewPassword(e.target.value);
+						}}
+						required
+						minLength={8}
+						autoComplete="new-password"
+						disabled={busy}
+						className={styles.input}
+					/>
+				</div>
+				<div className={styles.field}>
+					<label
+						htmlFor="ploy-profile-confirm-password"
+						className={styles.label}
+					>
+						Confirm new password
+					</label>
+					<input
+						type="password"
+						id="ploy-profile-confirm-password"
+						value={confirmPassword}
+						onChange={(e) => {
+							setConfirmPassword(e.target.value);
+						}}
+						required
+						minLength={8}
+						autoComplete="new-password"
+						disabled={busy}
+						className={styles.input}
+					/>
+				</div>
+				{error && (
+					<div className={styles.error} role="alert">
+						{error}
+					</div>
+				)}
+				{notice && (
+					<div className={styles.notice} role="status">
+						{notice}
+					</div>
+				)}
+				<button type="submit" className={styles.smallButton} disabled={busy}>
+					{busy
+						? "Saving..."
+						: hasPassword
+							? "Change password"
+							: "Set password"}
+				</button>
+			</form>
+		</div>
+	);
+}
+
+/**
+ * Account page for the signed-in user: profile, password, connected Google,
+ * Apple and GitHub accounts, passkeys, and sign out. Renders nothing when
+ * signed out.
  */
 export function UserProfile({
 	afterSignOutUrl,
@@ -130,6 +273,10 @@ export function UserProfile({
 						</div>
 					</div>
 				</div>
+
+				{config?.password && (
+					<PasswordSection hasPassword={user.hasPassword ?? true} />
+				)}
 
 				{(identities.length > 0 || connectable.length > 0) && (
 					<div className={styles.section}>

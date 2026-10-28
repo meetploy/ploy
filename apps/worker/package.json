@@ -26,6 +26,8 @@
 		"@google-cloud/pubsub": "6.2.0",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
+		"@meetploy/dns": "workspace:*",
+		"@meetploy/email": "workspace:*",
 		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",

@@ -2,11 +2,36 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import {
+	classifyImportCandidates,
+	createDnsRecordSchema,
+	dnsRecordNameSchema,
+	dnsRecordTypeSchema,
+	findRecordsMissingInPloy,
+	getDnsRecordConflict,
+	getFlattenCnameError,
+	insertDnsRecords,
+	lookupExternalNameservers,
+	requiresExclusiveCname,
+} from "@/lib/dns-records.js";
 import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
 
-import { db, DnsManagementMode, DnsRecordType, eq, tables } from "@meetploy/db";
+import {
+	db,
+	DnsManagementMode,
+	DnsRecordType,
+	eq,
+	tables,
+	type DnsProvider,
+} from "@meetploy/db";
+import { queueDomainSync, dnsRecordContentError } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 import { getEdgeCnameTarget } from "@meetploy/shared";
+import {
+	parseZoneFile,
+	scanDnsRecords,
+	type ScanResult,
+} from "@meetploy/tools/dns-import";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -30,20 +55,26 @@ const dnsRecordSchema = z.object({
 	proxied: z.boolean(),
 });
 
-const createDnsRecordSchema = z.object({
-	name: z
-		.string()
-		.min(1)
-		.refine((val) => val === "@" || /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(val), {
-			message: "Invalid subdomain format. Use '@' for apex domain.",
-		}),
-	type: z.enum(["a", "aaaa", "cname", "txt", "mx", "ns", "srv", "caa"]),
+const importCandidateSchema = z.object({
+	name: z.string(),
+	type: dnsRecordTypeSchema,
+	content: z.string(),
+	ttl: z.number(),
+	priority: z.number().nullable(),
+	status: z.enum(["new", "exists", "conflict", "invalid"]),
+	reason: z.string().nullable(),
+});
+
+const importRecordSchema = z.object({
+	name: dnsRecordNameSchema,
+	type: dnsRecordTypeSchema,
 	content: z.string().min(1),
 	ttl: z.number().min(60).max(86400).default(3600),
-	priority: z.number().optional(),
-	flattenCname: z.boolean().default(false),
-	proxied: z.boolean().default(false),
+	priority: z.number().nullable().optional(),
 });
+
+const MAX_IMPORT_RECORDS = 500;
+const MAX_ZONE_FILE_RECORDS = 1000;
 
 const updateDnsRecordSchema = z.object({
 	content: z.string().min(1).optional(),
@@ -105,6 +136,36 @@ async function verifyDomainAccess(
 	}
 
 	return domain;
+}
+
+// Reject a record that would break the CNAME rules at its name
+async function assertNoRecordConflict(
+	domain: { id: string; dnsProvider: DnsProvider },
+	record: { name: string; type: string; flattenCname: boolean },
+	ignoreRecordId?: string,
+) {
+	const existingAtName = await db.query.dnsRecord.findMany({
+		where: {
+			organizationDomainId: { eq: domain.id },
+			name: { eq: record.name.toLowerCase() },
+			...(ignoreRecordId ? { id: { ne: ignoreRecordId } } : {}),
+		},
+	});
+	const conflict = getDnsRecordConflict(
+		record,
+		existingAtName,
+		requiresExclusiveCname(domain),
+	);
+	if (conflict) {
+		throw new HTTPException(409, { message: conflict });
+	}
+}
+
+function assertValidRecordContent(record: { type: string; content: string }) {
+	const contentError = dnsRecordContentError(record);
+	if (contentError) {
+		throw new HTTPException(400, { message: contentError });
+	}
 }
 
 // List DNS records for a domain
@@ -190,78 +251,17 @@ dnsRecords.openapi(createDnsRecordRoute, async (c) => {
 	await verifyOrgAccess(user.id, orgId);
 	const domain = await verifyDomainAccess(orgId, domainId);
 
-	// Validate CNAME constraints
-	if (type === "cname") {
-		// Check if there are existing A/AAAA records at this name
-		const existingRecords = await db.query.dnsRecord.findMany({
-			where: {
-				organizationDomainId: { eq: domainId },
-				name: { eq: name.toLowerCase() },
-			},
-		});
-
-		const hasARecords = existingRecords.some(
-			(r) => r.type === "a" || r.type === "aaaa",
-		);
-		if (hasARecords) {
-			throw new HTTPException(409, {
-				message:
-					"Cannot create CNAME record: A or AAAA records exist at this name",
-			});
-		}
+	const flattenError = getFlattenCnameError({ name, type, flattenCname });
+	if (flattenError) {
+		throw new HTTPException(400, { message: flattenError });
 	}
 
-	// Validate A/AAAA constraints
-	if (type === "a" || type === "aaaa") {
-		const existingCname = await db.query.dnsRecord.findFirst({
-			where: {
-				organizationDomainId: { eq: domainId },
-				name: { eq: name.toLowerCase() },
-				type: { eq: DnsRecordType.CNAME },
-			},
-		});
+	assertValidRecordContent({ type, content });
+	await assertNoRecordConflict(domain, { name, type, flattenCname });
 
-		if (existingCname) {
-			throw new HTTPException(409, {
-				message:
-					"Cannot create A/AAAA record: CNAME record exists at this name",
-			});
-		}
-	}
-
-	// Validate flattenCname is only for apex CNAME
-	if (flattenCname && (name !== "@" || type !== "cname")) {
-		throw new HTTPException(400, {
-			message: "CNAME flattening is only available for apex CNAME records",
-		});
-	}
-
-	// Convert type string to enum
-	const typeEnum = type.toLowerCase() as keyof typeof DnsRecordType;
-	const dnsRecordType =
-		DnsRecordType[typeEnum.toUpperCase() as keyof typeof DnsRecordType];
-
-	const [newRecord] = await db
-		.insert(tables.dnsRecord)
-		.values({
-			organizationDomainId: domainId,
-			name: name.toLowerCase(),
-			type: dnsRecordType,
-			content,
-			ttl,
-			priority: priority ?? null,
-			flattenCname,
-			ployRouting: false,
-			proxied,
-		})
-		.returning();
-
-	logger.info("DNS record created", {
-		domainId,
-		domain: domain.domain,
-		name: name.toLowerCase(),
-		type,
-	});
+	const [newRecord] = await insertDnsRecords(domain, [
+		{ name, type, content, ttl, priority, flattenCname, proxied },
+	]);
 
 	return c.json({ record: newRecord }, 201);
 });
@@ -307,7 +307,7 @@ dnsRecords.openapi(updateDnsRecordRoute, async (c) => {
 	const updateData = c.req.valid("json");
 
 	await verifyOrgAccess(user.id, orgId);
-	await verifyDomainAccess(orgId, domainId);
+	const domain = await verifyDomainAccess(orgId, domainId);
 
 	const existingRecord = await db.query.dnsRecord.findFirst({
 		where: {
@@ -330,11 +330,32 @@ dnsRecords.openapi(updateDnsRecordRoute, async (c) => {
 		});
 	}
 
+	if (updateData.content !== undefined) {
+		assertValidRecordContent({
+			type: existingRecord.type,
+			content: updateData.content,
+		});
+	}
+
+	if (updateData.flattenCname !== undefined) {
+		await assertNoRecordConflict(
+			domain,
+			{
+				name: existingRecord.name,
+				type: existingRecord.type,
+				flattenCname: updateData.flattenCname,
+			},
+			existingRecord.id,
+		);
+	}
+
 	const [updatedRecord] = await db
 		.update(tables.dnsRecord)
 		.set(updateData)
 		.where(eq(tables.dnsRecord.id, recordId))
 		.returning();
+
+	queueDomainSync(domainId);
 
 	logger.info("DNS record updated", { domainId, recordId, updateData });
 
@@ -388,6 +409,8 @@ dnsRecords.openapi(deleteDnsRecordRoute, async (c) => {
 	}
 
 	await db.delete(tables.dnsRecord).where(eq(tables.dnsRecord.id, recordId));
+
+	queueDomainSync(domainId);
 
 	logger.info("DNS record deleted", {
 		domainId,
@@ -455,6 +478,12 @@ dnsRecords.openapi(createPloyRouteRoute, async (c) => {
 		throw new HTTPException(404, { message: "Project not found" });
 	}
 
+	await assertNoRecordConflict(domain, {
+		name: subdomain,
+		type: "cname",
+		flattenCname: subdomain === "@",
+	});
+
 	// Route through the dedicated edge hostname, not the platform apex.
 	const customDomainTarget = getEdgeCnameTarget(process.env);
 
@@ -475,6 +504,8 @@ dnsRecords.openapi(createPloyRouteRoute, async (c) => {
 		})
 		.returning();
 
+	queueDomainSync(domainId);
+
 	logger.info("Ploy routing record created", {
 		domainId,
 		domain: domain.domain,
@@ -484,6 +515,318 @@ dnsRecords.openapi(createPloyRouteRoute, async (c) => {
 	});
 
 	return c.json({ record: newRecord }, 201);
+});
+
+function scanWarnings(domain: string, scan: ScanResult): string[] {
+	const warnings: string[] = [];
+	if (scan.nameservers.length === 0) {
+		warnings.push(
+			`No nameservers other than the Ploy nameservers were found for ${domain}.`,
+		);
+	}
+	if (scan.rejectedNameservers.length > 0) {
+		warnings.push(
+			`Skipped nameservers with non-public addresses: ${scan.rejectedNameservers.join(", ")}.`,
+		);
+	}
+	if (
+		scan.nameservers.length > 0 &&
+		(scan.queriedServers === 0 ||
+			(scan.totalQueries > 0 && scan.failedQueries === scan.totalQueries))
+	) {
+		warnings.push(
+			"Your current nameservers did not answer. Upload a zone file exported from your DNS provider instead.",
+		);
+	} else if (scan.failedQueries > 0) {
+		warnings.push(
+			`${scan.failedQueries} lookups failed, so some records may be missing.`,
+		);
+	}
+	if (scan.truncated) {
+		warnings.push("The scan stopped early, so some records may be missing.");
+	}
+	if (scan.wildcards.length > 0) {
+		warnings.push(
+			`Wildcard records (${scan.wildcards.map((w) => `${w}.${domain}`).join(", ")}) can't be imported. Answers they produce were left out; add any names you rely on manually.`,
+		);
+	}
+	return warnings;
+}
+
+async function listDomainRecords(domainId: string) {
+	return await db.query.dnsRecord.findMany({
+		where: { organizationDomainId: { eq: domainId } },
+	});
+}
+
+// Scan the domain's current DNS provider for records to import
+const scanImportRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/domains/{domainId}/records/import/scan",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			domainId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						nameservers: z.array(z.string()),
+						records: z.array(importCandidateSchema),
+						warnings: z.array(z.string()),
+					}),
+				},
+			},
+			description:
+				"Records found at the domain's current nameservers. Nothing is saved.",
+		},
+	},
+});
+
+dnsRecords.openapi(scanImportRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, domainId } = c.req.param();
+	await verifyOrgAccess(user.id, orgId);
+	const domain = await verifyDomainAccess(orgId, domainId);
+
+	const current = await lookupExternalNameservers(
+		domain.domain,
+		domain.assignedNameservers,
+	);
+	const nameservers =
+		current.length > 0 ? current : (domain.previousNameservers ?? []);
+
+	const scan = await scanDnsRecords(domain.domain, { nameservers });
+	const records = classifyImportCandidates(
+		await listDomainRecords(domainId),
+		scan.records,
+		requiresExclusiveCname(domain),
+	);
+
+	logger.info("DNS import scan completed", {
+		domainId,
+		domain: domain.domain,
+		nameservers: scan.nameservers,
+		found: scan.records.length,
+		failedQueries: scan.failedQueries,
+	});
+
+	return c.json({
+		nameservers: scan.nameservers,
+		records,
+		warnings: scanWarnings(domain.domain, scan),
+	});
+});
+
+// Parse an uploaded BIND zone file into records to import
+const parseZoneFileRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/domains/{domainId}/records/import/zone-file",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			domainId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({ zoneFile: z.string().min(1).max(1_000_000) }),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						records: z.array(importCandidateSchema),
+						warnings: z.array(z.string()),
+					}),
+				},
+			},
+			description: "Records parsed from the zone file. Nothing is saved.",
+		},
+	},
+});
+
+dnsRecords.openapi(parseZoneFileRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, domainId } = c.req.param();
+	const { zoneFile } = c.req.valid("json");
+	await verifyOrgAccess(user.id, orgId);
+	const domain = await verifyDomainAccess(orgId, domainId);
+
+	const parsed = parseZoneFile(zoneFile, domain.domain);
+	const warnings = parsed.warnings.slice(0, 50);
+	if (parsed.records.length > MAX_ZONE_FILE_RECORDS) {
+		warnings.unshift(
+			`Only the first ${MAX_ZONE_FILE_RECORDS} of ${parsed.records.length} records are shown.`,
+		);
+	}
+
+	return c.json({
+		records: classifyImportCandidates(
+			await listDomainRecords(domainId),
+			parsed.records.slice(0, MAX_ZONE_FILE_RECORDS),
+			requiresExclusiveCname(domain),
+		),
+		warnings,
+	});
+});
+
+// Import selected records
+const importRecordsRoute = createRoute({
+	method: "post",
+	path: "/{orgId}/domains/{domainId}/records/import",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			domainId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						records: z.array(importRecordSchema).min(1).max(MAX_IMPORT_RECORDS),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		201: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						created: z.array(dnsRecordSchema.openapi({})),
+						skipped: z.array(importCandidateSchema),
+					}),
+				},
+			},
+			description:
+				"Records imported. Duplicates and conflicting records are skipped.",
+		},
+	},
+});
+
+dnsRecords.openapi(importRecordsRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, domainId } = c.req.param();
+	const { records } = c.req.valid("json");
+	await verifyOrgAccess(user.id, orgId);
+	const domain = await verifyDomainAccess(orgId, domainId);
+
+	const classified = classifyImportCandidates(
+		await listDomainRecords(domainId),
+		records.map((record) => ({ ...record, priority: record.priority ?? null })),
+		requiresExclusiveCname(domain),
+	);
+	const toCreate = classified.filter((record) => record.status === "new");
+
+	const created = await insertDnsRecords(
+		domain,
+		toCreate.map((record) => ({
+			name: record.name,
+			type: record.type,
+			content: record.content,
+			ttl: record.ttl,
+			priority: record.priority ?? undefined,
+			flattenCname: false,
+			proxied: false,
+		})),
+	);
+
+	logger.info("DNS records imported", {
+		domainId,
+		domain: domain.domain,
+		created: created.length,
+		skipped: classified.length - toCreate.length,
+	});
+
+	return c.json(
+		{
+			created,
+			skipped: classified.filter((record) => record.status !== "new"),
+		},
+		201,
+	);
+});
+
+// Compare the previous DNS provider with Ploy after the nameserver switch
+const missingRecordsRoute = createRoute({
+	method: "get",
+	path: "/{orgId}/domains/{domainId}/records/import/missing",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			domainId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						checked: z.boolean(),
+						previousNameservers: z.array(z.string()),
+						missing: z.array(importCandidateSchema),
+					}),
+				},
+			},
+			description:
+				"Records the previous nameservers still answer that are missing in Ploy.",
+		},
+	},
+});
+
+dnsRecords.openapi(missingRecordsRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, domainId } = c.req.param();
+	await verifyOrgAccess(user.id, orgId);
+	const domain = await verifyDomainAccess(orgId, domainId);
+
+	const previousNameservers = domain.previousNameservers ?? [];
+	if (previousNameservers.length === 0) {
+		return c.json({ checked: false, previousNameservers, missing: [] });
+	}
+
+	const scan = await scanDnsRecords(domain.domain, {
+		nameservers: previousNameservers,
+	});
+	const answered =
+		scan.queriedServers > 0 && scan.failedQueries < scan.totalQueries;
+	if (!answered) {
+		return c.json({ checked: false, previousNameservers, missing: [] });
+	}
+
+	const ployRecords = await listDomainRecords(domainId);
+	const missing = classifyImportCandidates(
+		ployRecords,
+		findRecordsMissingInPloy(scan.records, ployRecords),
+		requiresExclusiveCname(domain),
+	);
+
+	return c.json({ checked: true, previousNameservers, missing });
 });
 
 export default dnsRecords;

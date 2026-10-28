@@ -27,6 +27,6 @@
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/source": "workspace:*",
 		"@modelcontextprotocol/sdk": "^1.12.0",
-		"zod": "4.3.5"
+		"zod": "4.6.7"
 	}
 }

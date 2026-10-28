@@ -31,14 +31,14 @@ export function GitHubReconnectActions({
 	accountActionLabel = "Reconnect GitHub",
 	showAppAction = true,
 }: GitHubReconnectActionsProps) {
-	const { signIn } = useAuth();
+	const { linkSocial } = useAuth();
 	const config = useAppConfig();
 	const [isReconnecting, setIsReconnecting] = useState(false);
 
 	const handleReconnect = async () => {
 		setIsReconnecting(true);
 		try {
-			await signIn.social({
+			const { error } = await linkSocial({
 				provider: "github",
 				callbackURL:
 					callbackUrl ??
@@ -46,6 +46,11 @@ export function GitHubReconnectActions({
 						? config.authCallbackUrl
 						: window.location.href),
 			});
+			if (error) {
+				throw new Error(
+					error.message ?? "Failed to reconnect your GitHub account",
+				);
+			}
 		} catch (error: unknown) {
 			setIsReconnecting(false);
 			toast({

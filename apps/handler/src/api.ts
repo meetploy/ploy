@@ -46,6 +46,11 @@ export interface AuthBinding {
 	databaseId: string;
 }
 
+export interface EmailBinding {
+	/** Null when the project only receives email. */
+	bindingName: string | null;
+}
+
 export interface SandboxBinding {
 	bindingName: string;
 }
@@ -81,6 +86,7 @@ export interface ResolvedDeployment {
 	fsBindings?: FsBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
+	emailBinding?: EmailBinding;
 	sandboxBindings?: SandboxBinding[];
 	serviceBindings?: ServiceBinding[];
 	/** Declared service bindings without an eligible target. */

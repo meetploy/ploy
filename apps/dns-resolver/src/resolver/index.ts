@@ -5,9 +5,9 @@ import {
 	typeNumberToString,
 } from "@/dns/types.js";
 
+import { flattenCname } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 
-import { flattenCname } from "./cname-flattener.js";
 import {
 	autoVerifyDomain,
 	lookupAllDnsRecords,
@@ -70,7 +70,11 @@ export async function resolveDnsQuery(
 		const testApex = parts.slice(i).join(".");
 		const orgDomain = await lookupOrganizationDomain(testApex);
 
-		if (orgDomain && orgDomain.dnsManagementMode === "ploy_managed") {
+		if (
+			orgDomain &&
+			orgDomain.dnsManagementMode === "ploy_managed" &&
+			orgDomain.dnsProvider === "self_hosted"
+		) {
 			apexDomain = testApex;
 			orgDomainId = orgDomain.id;
 			subdomain = i === 0 ? "@" : parts.slice(0, i).join(".");
