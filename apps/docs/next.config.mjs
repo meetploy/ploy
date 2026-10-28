@@ -10,13 +10,21 @@ const withMDX = createMDX();
 /** @type {import("next").NextConfig} */
 const config = {
 	outputFileTracingRoot: join(__dirname, "../../"),
+	// The webpack build doesn't trace @vercel/og's yoga.wasm, which the
+	// docs-og image route needs once bundled into the worker.
+	outputFileTracingIncludes: {
+		"/docs-og/**": ["./node_modules/next/dist/compiled/@vercel/og/yoga.wasm"],
+	},
 	distDir: process.env.NODE_ENV === "development" ? ".next-dev" : ".next",
 	output: "standalone",
 	reactStrictMode: true,
 	reactCompiler: true,
-	// Force shiki and its dependencies to be bundled inline rather than externally imported
-	// This fixes "Failed to load external module shiki-xxx/core" error on Cloudflare Workers
-	transpilePackages: ["shiki", "@shikijs/core", "@shikijs/engine-oniguruma"],
+	// Inlined at build time so the root layout stays static; reading these at
+	// request time forced every page to render on demand in the worker.
+	env: {
+		POSTHOG_KEY: process.env.POSTHOG_KEY ?? "",
+		POSTHOG_HOST: process.env.POSTHOG_HOST ?? "",
+	},
 
 	// Docs were segmented by product; keep the old flat `/features/*` slugs and
 	// the top-level `/configuration` page reachable.

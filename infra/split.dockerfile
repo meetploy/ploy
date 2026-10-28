@@ -305,6 +305,7 @@ ENV NODE_ENV=production
 ENV WORKERD_BIN=/usr/local/bin/workerd
 EXPOSE 8080
 COPY --chmod=755 infra/handler-entrypoint.sh /app/handler-entrypoint.sh
+COPY --chmod=755 infra/configure-workerd-loader.sh /app/configure-workerd-loader.sh
 CMD ["/app/handler-entrypoint.sh"]
 
 # Internal preparation stage

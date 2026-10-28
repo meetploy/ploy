@@ -1,22 +1,16 @@
-// Signed scope token for sandbox control-plane calls. The handler mints one per
-// worker (encoding the deployment's real org/project/deployment) and injects it
-// as PLOY_SANDBOX_TOKEN; apps/api mints one for the scope it authorized. The
+// Signed scope token for sandbox control-plane calls. The handler signs one for
+// the deployment's real org/project/deployment and attaches it to the worker's
+// sandbox calls; apps/api mints one for the scope it authorized. The
 // control plane verifies it and derives the trusted scope from it instead of
 // trusting the request body — otherwise any worker could forge a projectId and
 // act on another tenant's sandbox. Mirrors ai-token.ts (HMAC-SHA256).
 import { getPloyTokenSecret } from "./ai-token.js";
 
 /**
- * Sandbox scope tokens live one hour. The handler embeds one in each loaded
- * worker and reloads workers with sandbox bindings every half-lifetime (see
- * sandboxTokenEpoch), so a loaded worker never holds an expired token.
+ * Sandbox scope tokens live one hour. The handler signs them per call on its
+ * side of the worker's sandbox binding, so a loaded worker never holds one.
  */
 export const SANDBOX_TOKEN_TTL_MS = 60 * 60 * 1000;
-
-/** Changes every half token lifetime; part of the worker loader key. */
-export function sandboxTokenEpoch(now = Date.now()): number {
-	return Math.floor(now / (SANDBOX_TOKEN_TTL_MS / 2));
-}
 
 export interface SandboxTokenPayload {
 	/** Token kind; separates sandbox scope tokens from AI tokens. */

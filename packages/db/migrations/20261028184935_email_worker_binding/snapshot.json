@@ -1,9 +1,10 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "1922f8c8-aac3-40d8-9ef5-0dd7d49c93bc",
+  "id": "d9dac171-1759-4997-978e-95b86fd14308",
   "prevIds": [
     "24e7088d-4294-4f7f-8cb3-2d617fd64ff8",
+    "8e1aa5d2-2379-4af1-aeaa-d99eccda25bb",
     "dc0f841a-55f2-4e58-8c86-6252d8283954"
   ],
   "ddl": [
@@ -5587,6 +5588,19 @@
       "generated": null,
       "identity": null,
       "name": "transports",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "passkey"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "aaguid",
       "entityType": "columns",
       "schema": "public",
       "table": "passkey"
