@@ -81,6 +81,8 @@ function binding(overrides: Record<string, unknown> = {}) {
 		passwordEnabled: true,
 		passkeyEnabled: false,
 		magicLinkEnabled: false,
+		emailCodeEnabled: false,
+		emailTemplates: null,
 		allowSignups: true,
 		requireName: false,
 		sessionExpiry: 3600,
@@ -138,6 +140,7 @@ describe("deployment auth runtime", () => {
 			emailVerificationRequired: false,
 			passwordResetEnabled: false,
 			magicLink: false,
+			emailCode: false,
 			providers: [{ id: "github", name: "GitHub" }],
 		});
 		expect(findBinding).toHaveBeenCalledWith(
@@ -198,6 +201,10 @@ describe("deployment auth runtime", () => {
 				databaseId: `db_${Math.random().toString(36).slice(2)}`,
 				requireEmailVerification: true,
 				magicLinkEnabled: true,
+				emailCodeEnabled: true,
+				emailTemplates: {
+					verify_email: { subject: "Welcome to {{app_name}}" },
+				},
 			}),
 		);
 		const config = await app.request("/runtime/proj_1/dep_1/auth/config");
@@ -205,6 +212,7 @@ describe("deployment auth runtime", () => {
 			emailVerificationRequired: true,
 			passwordResetEnabled: true,
 			magicLink: true,
+			emailCode: true,
 		});
 		const res = await app.request("/runtime/proj_1/dep_1/auth/signup", {
 			method: "POST",
@@ -222,6 +230,7 @@ describe("deployment auth runtime", () => {
 				purpose: "auth",
 				from: "Shop <noreply@shop.ploy.email>",
 				to: "a@example.com",
+				subject: expect.stringMatching(/^Welcome to /),
 			}),
 		);
 	});

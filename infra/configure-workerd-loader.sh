@@ -5,6 +5,10 @@
 # next request. Only Ploy's workerd build (install-workerd.sh) understands
 # maxCachedMemoryBytes, so images apply it here instead of in
 # apps/handler/workerd.capnp, which local dev runs on npm workerd.
+#
+# Images run this at build time for a default, and handler-entrypoint.sh runs it
+# again at start-up to apply the pod's own budget, so it replaces any existing
+# value. 0 removes the budget.
 set -eu
 
 config=$1
@@ -17,7 +21,7 @@ case "$bytes" in
 		;;
 esac
 
-sed -i "s/(name = \"loader\", workerLoader = ())/(name = \"loader\", workerLoader = (maxCachedMemoryBytes = $bytes))/" "$config"
+sed -i "s/(name = \"loader\", workerLoader = ([^)]*))/(name = \"loader\", workerLoader = (maxCachedMemoryBytes = $bytes))/" "$config"
 if ! grep -q "workerLoader = (maxCachedMemoryBytes = $bytes)" "$config"; then
 	echo "loader binding not found in $config" >&2
 	exit 1
