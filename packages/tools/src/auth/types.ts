@@ -41,8 +41,25 @@ export interface AuthSettings {
 	requireName: boolean;
 	/** Session lifetime in seconds. */
 	sessionExpiry: number;
+	/**
+	 * Refuse password sign-in until the email address is verified. Only
+	 * enforced while an email sender is configured.
+	 */
+	requireEmailVerification: boolean;
 	/** Enabled social providers with their credentials. */
 	providers: Partial<Record<AuthProviderId, OAuthCredentials>>;
+}
+
+export interface AuthEmailMessage {
+	to: string;
+	subject: string;
+	html: string;
+	text: string;
+}
+
+/** Delivers auth emails (verification, password reset) for one project. */
+export interface AuthEmailSender {
+	send: (message: AuthEmailMessage) => Promise<void>;
 }
 
 export interface RateLimitResult {
@@ -81,8 +98,12 @@ export interface AuthRuntime {
 	clientIp: string | null;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;
-	/** Displayed in passkey prompts. */
+	/** Displayed in passkey prompts and auth emails. */
 	rpName: string;
+	/** Sends auth emails. Null or missing when email is not configured. */
+	email?: AuthEmailSender | null;
+	/** Reports a failed send; auth requests never fail because of one. */
+	onEmailError?: (error: unknown, kind: string) => void;
 	fetch?: typeof fetch;
 }
 
