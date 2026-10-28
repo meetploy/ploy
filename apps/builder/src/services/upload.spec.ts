@@ -5,6 +5,8 @@ import { join } from "path";
 
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 
+import { addLogEntry } from "@/utils/add-log-entry.js";
+
 import {
 	ASSET_INDEX_OBJECT_NAME,
 	decodeModulePack,
@@ -13,6 +15,7 @@ import {
 	MODULE_PACK_OBJECT_NAME,
 	serializeAssetIndex,
 } from "@meetploy/shared";
+import { BuildLogLevel } from "@meetploy/shared/build-enums";
 
 import { buildAssetIndex, uploadToS3 } from "./upload.js";
 
@@ -335,6 +338,113 @@ describe("upload service", () => {
 				expect(result.error).toContain("chunk.js (64.0 MiB)");
 				expect(s3Mocks.send).not.toHaveBeenCalled();
 			});
+
+			test("logs the worker code size and its ten largest modules", async () => {
+				await writeFile(join(testDir, "worker.js"), "export default {};");
+				for (let index = 1; index <= 11; index++) {
+					await writeFile(
+						join(testDir, `chunk-${String(index)}.js`),
+						"x".repeat(index * 1024),
+					);
+				}
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+				);
+
+				expect(result.success).toBe(true);
+				const sizeLog = vi
+					.mocked(addLogEntry)
+					.mock.calls.find(([, , message]) =>
+						message.startsWith("Worker code size:"),
+					);
+				expect(sizeLog?.[0]).toBe(testDeploymentId);
+				expect(sizeLog?.[1]).toBe(BuildLogLevel.INFO);
+				expect(sizeLog?.[2]).toContain("across 12 modules");
+				expect(sizeLog?.[2]).toContain(
+					"Largest modules: chunk-11.js (11.0 KiB), chunk-10.js (10.0 KiB)",
+				);
+				expect(sizeLog?.[2]).toContain("chunk-2.js (2.0 KiB)");
+				expect(sizeLog?.[2]).not.toContain("chunk-1.js");
+				expect(sizeLog?.[2]).not.toContain("worker.js");
+				expect(
+					vi
+						.mocked(addLogEntry)
+						.mock.calls.some(([, level]) => level === BuildLogLevel.WARNING),
+				).toBe(false);
+			});
+
+			test("warns when worker code passes half of the limit", async () => {
+				await writeFile(join(testDir, "worker.js"), "export default {};");
+				await writeFile(
+					join(testDir, "chunk.js"),
+					new Uint8Array(Math.ceil(MAX_DYNAMIC_WORKER_CODE_BYTES * 0.55)),
+				);
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"dynamic",
+				);
+
+				expect(result.success).toBe(true);
+				expect(addLogEntry).toHaveBeenCalledWith(
+					testDeploymentId,
+					BuildLogLevel.WARNING,
+					expect.stringMatching(/^Worker code uses 5\d% of the /),
+				);
+			});
+
+			test("uploads an asset index and manifest for static builds", async () => {
+				await mkdir(join(testDir, "docs"));
+				await writeFile(join(testDir, "index.html"), "<p>home</p>");
+				await writeFile(join(testDir, "docs", "index.html"), "<p>docs</p>");
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"static",
+				);
+
+				expect(result.success).toBe(true);
+				// two assets, the asset index and the manifest
+				expect(result.uploadedFiles).toBe(4);
+				const prefix = `sites/${testRepositoryId}/${testDeploymentId}`;
+				expect(sentJson(`${prefix}/${ASSET_INDEX_OBJECT_NAME}`)).toEqual({
+					version: 1,
+					paths: ["/docs/index.html", "/index.html"],
+				});
+				expect(sentJson(`${prefix}/ploy-manifest.json`)).toEqual({
+					version: 1,
+					assets: { index: ASSET_INDEX_OBJECT_NAME },
+				});
+				expect(sentCommands().at(-1)?.input.Key).toBe(
+					`${prefix}/ploy-manifest.json`,
+				);
+			});
+
+			test("writes no manifest for static builds without an index", async () => {
+				await writeFile(join(testDir, "index.html"), "<p>home</p>");
+				vi.mocked(serializeAssetIndex).mockReturnValueOnce(null);
+
+				const result = await uploadToS3(
+					testDir,
+					testRepositoryId,
+					testDeploymentId,
+					"static",
+				);
+
+				expect(result.success).toBe(true);
+				expect(result.uploadedFiles).toBe(1);
+				expect(sentCommands().map((command) => command.input.Key)).toEqual([
+					`sites/${testRepositoryId}/${testDeploymentId}/assets/index.html`,
+				]);
+			});
 		});
 
 		test("should successfully upload test file to S3/R2", async () => {
@@ -375,7 +485,8 @@ describe("upload service", () => {
 
 			// Verify upload result
 			expect(result.success).toBe(true);
-			expect(result.uploadedFiles).toBe(3);
+			// three assets, the asset index and the manifest
+			expect(result.uploadedFiles).toBe(5);
 			expect(result.baseUrl).toBeTruthy();
 			expect(result.baseUrl).toContain(testRepositoryId);
 			expect(result.baseUrl).toContain(testDeploymentId);
