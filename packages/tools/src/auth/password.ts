@@ -162,3 +162,59 @@ export function validateEmail(email: string): string | null {
 export function normalizeEmail(email: string): string {
 	return email.trim().toLowerCase();
 }
+/**
+ * Validate an admin-supplied hash without deriving a key. Better Auth's native
+ * `saltHex:keyHex` is ambiguous with legacy Ploy PBKDF2, so that source must be
+ * explicit. Imported scrypt parameters must fit 64 MiB and at most four times
+ * the default N*r*p work; verification still uses the stored parameters.
+ */
+export function normalizeImportedPasswordHash(
+	value: string,
+	format: "ploy" | "better-auth" = "ploy",
+): string {
+	if (format === "better-auth") {
+		const match = /^([\da-f]{32}):([\da-f]{128})$/i.exec(value);
+		if (!match) {
+			throw new Error("Invalid imported password hash");
+		}
+		// Better Auth uses the hex salt string as UTF-8, not decoded hex bytes.
+		const salt = Buffer.from(match[1], "utf8").toString("base64url");
+		const key = Buffer.from(match[2], "hex").toString("base64url");
+		return `scrypt$16384$16$1$${salt}$${key}`;
+	}
+
+	const parts = value.split("$");
+	const [algorithm, n, r, p, saltPart, hashPart] = parts;
+	const params = { N: Number(n), r: Number(r), p: Number(p) };
+	const memory = 128 * params.r * (params.N + params.p + 2);
+	const work = params.N * params.r * params.p;
+	const maxWork = SCRYPT_PARAMS.N * SCRYPT_PARAMS.r * SCRYPT_PARAMS.p * 4;
+	if (
+		parts.length !== 6 ||
+		algorithm !== "scrypt" ||
+		![n, r, p].every((part) => /^[1-9]\d*$/.test(part ?? "")) ||
+		!Object.values(params).every(Number.isSafeInteger) ||
+		params.N < 2 ||
+		!Number.isInteger(Math.log2(params.N)) ||
+		memory > SCRYPT_MAX_MEMORY ||
+		work > maxWork ||
+		!saltPart ||
+		!hashPart ||
+		!/^[\w-]+$/.test(saltPart) ||
+		!/^[\w-]+$/.test(hashPart)
+	) {
+		throw new Error("Invalid imported password hash");
+	}
+	const salt = Buffer.from(saltPart, "base64url");
+	const key = Buffer.from(hashPart, "base64url");
+	if (
+		salt.length < SALT_BYTES ||
+		salt.length > 64 ||
+		key.length !== SCRYPT_KEY_LENGTH ||
+		salt.toString("base64url") !== saltPart ||
+		key.toString("base64url") !== hashPart
+	) {
+		throw new Error("Invalid imported password hash");
+	}
+	return value;
+}

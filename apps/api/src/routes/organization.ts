@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { organizationAuthImport } from "@/routes/organization-auth-import.js";
 import {
 	buildProjectUrls,
 	projectUrlsSchema,
@@ -2923,5 +2924,7 @@ organization.openapi(previewOrganizationAuthEmail, async (c) => {
 		200,
 	);
 });
+
+organization.route("/", organizationAuthImport);
 
 export default organization;

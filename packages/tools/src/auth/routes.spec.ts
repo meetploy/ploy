@@ -1,8 +1,9 @@
-import { pbkdf2Sync } from "node:crypto";
+import { pbkdf2Sync, scryptSync } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { normalizeImportedPasswordHash } from "./password.js";
 import { createMemoryRateLimiter } from "./rate-limit.js";
 import { createAuthRoutes, resolveRedirect } from "./routes.js";
 import { PLOY_AUTH_TABLES } from "./schema.js";
@@ -1537,5 +1538,51 @@ describe("passkeys", () => {
 			json({}, { Origin: "https://app.example.com" }),
 		);
 		expect(res.status).toBe(403);
+	});
+});
+
+describe("imported credentials", () => {
+	it("signs in a Better Auth user with the same ID and upgrades the hash once", async () => {
+		const { app, store } = setup({ allowSignups: false });
+		await app.request("/config");
+		const password = "migrated-ｐａｓｓword";
+		const salt = "00112233445566778899aabbccddeeff";
+		const key = scryptSync(password.normalize("NFKC"), salt, 64, {
+			N: 16384,
+			r: 16,
+			p: 1,
+			maxmem: 64 * 1024 * 1024,
+		});
+		const hash = normalizeImportedPasswordHash(
+			`${salt}:${key.toString("hex")}`,
+			"better-auth",
+		);
+		store.db
+			.prepare(
+				"INSERT INTO ploy_users (id, email, email_verified, password_hash) VALUES (?, ?, 1, ?)",
+			)
+			.run("existing-app-user-id", "migrated@example.com", hash);
+		const signin = await app.request(
+			"/signin",
+			json({ email: "migrated@example.com", password }),
+		);
+		expect(signin.status).toBe(200);
+		expect(await signin.json()).toMatchObject({
+			user: { id: "existing-app-user-id", emailVerified: true },
+		});
+		const upgraded = store.db
+			.prepare("SELECT password_hash FROM ploy_users WHERE id = ?")
+			.get("existing-app-user-id") as { password_hash: string };
+		expect(upgraded.password_hash).toMatch(/^scrypt\$16384\$8\$5\$/);
+		const again = await app.request(
+			"/signin",
+			json({ email: "migrated@example.com", password }),
+		);
+		expect(again.status).toBe(200);
+		expect(
+			store.db
+				.prepare("SELECT password_hash FROM ploy_users WHERE id = ?")
+				.get("existing-app-user-id"),
+		).toEqual(upgraded);
 	});
 });

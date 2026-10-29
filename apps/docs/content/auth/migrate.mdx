@@ -58,9 +58,55 @@ Ploy Auth covers the common auth building blocks with no separate service to run
 
 ## Moving existing users
 
-There is no automated import yet. Accounts that sign in with Google, Apple, or GitHub can move without user action: enable the same providers in Ploy and users who sign in with a verified email get a fresh account with the same email.
+Organization owners and admins can import existing users, keeping the user IDs referenced by their application data. Deploy the production project with `auth` configured first, and wait for its auth database to be initialized.
 
-<Callout type="info">
-	Password hashes from other providers can't be reused yet. Password users need
-	to create a new password or switch to a passkey or social sign-in.
+Create a private JSON file with a `users` array, then import it using the auth binding ID, project ID, or project name. The CLI requires the organization ID explicitly:
+
+```bash
+ploy api auth list --org <orgId>
+ploy api auth import my-project --org <orgId> --file users.json
+```
+
+```json title="users.json"
+{
+	"users": [
+		{
+			"id": "existing-user-id",
+			"email": "person@example.com",
+			"emailVerified": true,
+			"identities": [
+				{
+					"provider": "google",
+					"providerUserId": "existing-google-subject",
+					"email": "person@example.com",
+					"emailVerified": true
+				}
+			]
+		}
+	]
+}
+```
+
+The API equivalent is `POST /orgs/{orgId}/auth-bindings/{authBindingId}/users/import` with the same JSON body. Each request accepts **1–100 users**, up to **3 social identities per user**, and at most **512 KiB**. A successful response is `{ "imported": 1 }`. Emails are trimmed and lowercased; IDs are preserved exactly. All users and identities in one request are inserted atomically. A conflicting user ID, email, or provider account returns `409` and leaves the whole batch unchanged; imports never overwrite or merge accounts. Larger migrations must be split into separate batches, which are not atomic as a group.
+
+### Passwords from Better Auth
+
+Map Better Auth's `user.id`, `user.email`, and `user.emailVerified` directly. Read password hashes from the user's credential account, not from the user row. For social accounts, `providerUserId` is the source account's **`accountId`** (the provider's user ID), not its database row `id`; `provider` corresponds to `providerId`. Do not import credential accounts as social identities.
+
+Better Auth's default scrypt hashes can be reused without knowing users' passwords or asking them to reset. Include the exported `passwordHash` and **`"passwordHashFormat": "better-auth"`** for each password user. This format supports the native `<32-character hex salt>:<128-character hex key>` hash using scrypt `N=16384, r=16, p=1`, a 64-byte key, and NFKC-normalized passwords. Custom Better Auth hashing functions need their own compatibility review.
+
+Ploy preserves the salt as the original UTF-8 hex string and stores an explicitly tagged scrypt value. The original password continues to work. After the first successful password sign-in, Ploy upgrades the hash to its current [password hashing configuration](/auth/users#password-hashing), without changing the user's ID. Raw colon-separated hashes require the explicit source format because older Ploy PBKDF2 hashes use the same syntax.
+
+Already-tagged `scrypt$N$r$p$salt$key` hashes use `"passwordHashFormat": "ploy"` (the default). Both the salt and key are unpadded base64url; the salt must be 16–64 bytes and the key 64 bytes. Import rejects invalid parameters, memory requirements above 64 MiB, and work above four times Ploy's default `N*r*p`. Verification uses the parameters encoded in each imported hash rather than treating all scrypt hashes as the same configuration. Other algorithms such as bcrypt are not supported by this import; use password reset or another sign-in method instead.
+
+### Social sign-in and cutover
+
+Use the provider's stable user ID, not the source auth system's account-row ID. Enable the matching Google, Apple, or GitHub provider in Ploy with compatible OAuth application credentials; merely importing an identity does not enable that provider. Only mark emails verified if the source system actually verified them.
+
+Imports do not copy active sessions, refresh tokens, passkeys, timestamps, or profile metadata. Users must sign in again. Freeze source account changes during the final export/import to avoid missing users or password changes, test a small batch first, and retain a source backup for rollback. Importing users works while **Allow sign-ups** is off; that setting only controls new self-service registrations.
+
+<Callout type="warn">
+	Password hashes are sensitive credentials. Keep export files outside source
+	control, restrict file permissions, and delete them securely when migration is
+	complete. Never include real hashes in logs, issues, or support messages.
 </Callout>
