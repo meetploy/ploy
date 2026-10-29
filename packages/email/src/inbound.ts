@@ -10,7 +10,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { matchEmailRoute } from "@meetploy/shared";
+import { matchEmailRoute, untaggedEmailAddress } from "@meetploy/shared";
 
 /** Prefix SES stores received mail under in the inbound bucket. */
 export const INBOUND_OBJECT_PREFIX = "inbound/";
@@ -152,7 +152,7 @@ async function recordInboxEmail(
 	dropReason: string | null,
 ): Promise<void> {
 	const binding = await db.query.projectEmailBinding.findFirst({
-		where: { inboxAddress: { eq: recipient } },
+		where: { inboxAddress: { eq: untaggedEmailAddress(recipient) } },
 		columns: { projectId: true },
 		with: { project: { columns: { organizationId: true } } },
 	});
@@ -233,7 +233,9 @@ export async function recordInboundEmail(
 		const routes = await db.query.emailRoute.findMany({
 			where: {
 				organizationId: { eq: emailDomain.organizationId },
-				pattern: { in: [recipient, `*@${domain}`] },
+				pattern: {
+					in: [recipient, untaggedEmailAddress(recipient), `*@${domain}`],
+				},
 			},
 			columns: { pattern: true, projectId: true },
 		});

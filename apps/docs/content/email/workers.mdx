@@ -67,8 +67,10 @@ export default {
 };
 ```
 
-`send()` resolves with the ID of the message once Ploy has accepted it for
-delivery.
+`send()` resolves once Ploy has accepted the email for delivery, with its Ploy
+`id` and its `messageId`, the `Message-ID` header recipients see. A reply to
+the email carries that `messageId` in its `In-Reply-To` header; see
+[Conversations](#conversations).
 
 | Option    | Type                 | Description                                                                                                                  |
 | --------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -145,7 +147,9 @@ export default {
 ```
 
 A pattern is either an exact address or a whole domain as `*@domain`. When
-both match, the exact address wins. Each address can belong to only one
+both match, the exact address wins. An exact address also receives its
+`+tag` variants: `support@acme.ploy.email` receives
+`support+order-42@acme.ploy.email` too. Each address can belong to only one
 project of your organization; a deployment that claims an address another
 project already receives at fails with an error in the build logs. Like the
 other `email` settings, `receive` is taken from your production deployment.
@@ -169,6 +173,48 @@ only needed if the worker also calls `send()`.
 `forward()` and `reply()` send email, so they need [email access](/email#request-access)
 and count towards your daily limit like `send()`. Messages up to 25 MB are
 delivered; up to 10 MB can be forwarded.
+
+### Conversations
+
+A customer's reply goes to the address your worker sent from (or its
+`replyTo`), so keep that address in `email.receive`:
+
+- **Replies to received email:** `reply()` sends from the address the email
+  arrived at, threaded on the original. When the customer answers, the email
+  arrives at the same address and your `email()` handler runs again.
+- **Email your worker starts:** send `from` an address in `email.receive`, or
+  set `replyTo` to one. A deployment whose `email.from` does not receive email
+  logs a warning, since replies to it would be dropped.
+
+To tell conversations apart, put an ID in a `+tag`. Sending from
+`support+order-42@acme.ploy.email` works whenever `support@acme.ploy.email` is
+allowed, and the customer's reply arrives with `message.to` set to the tagged
+address:
+
+```typescript title="src/index.ts"
+export default {
+	async fetch(request: Request, env: Env) {
+		const { messageId } = await env.EMAIL.send({
+			from: "Acme Support <support+order-42@acme.ploy.email>",
+			to: "jane@example.com",
+			subject: "About your order #42",
+			text: "Your order is delayed by a day.",
+		});
+		// Store messageId to match the reply's In-Reply-To header too.
+		return Response.json({ messageId });
+	},
+	async email(message, env) {
+		const tag = /\+([^@]+)@/.exec(message.to)?.[1]; // "order-42"
+		const inReplyTo = message.headers.get("in-reply-to");
+		// Look up the conversation by tag or inReplyTo, then answer:
+		await message.reply({ text: "Thanks, we're on it." });
+	},
+} satisfies Ploy<Env>;
+```
+
+`send()` and `reply()` both return the email's `messageId`; to continue a
+thread with `send()`, pass the last one as `In-Reply-To` and `References` in
+`headers`.
 
 ### Delivery
 

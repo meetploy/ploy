@@ -2,7 +2,10 @@ import { randomBytes } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
+import { addLogEntry } from "@/utils/add-log-entry.js";
+
 import {
+	BuildLogLevel,
 	db,
 	EmailDomainKind,
 	EmailDomainStatus,
@@ -118,6 +121,34 @@ describe("syncEmailBinding receive routes", () => {
 				where: { projectId: { eq: support.id } },
 			}),
 		).toBeUndefined();
+	});
+});
+
+describe("syncEmailBinding reply warning", () => {
+	test("warns when email.from does not receive replies", async () => {
+		vi.mocked(addLogEntry).mockClear();
+		await syncEmailBinding("dep", sales, {
+			binding: "EMAIL",
+			from: `Sales <hello@${platform}>`,
+		});
+		expect(addLogEntry).toHaveBeenCalledWith(
+			"dep",
+			BuildLogLevel.WARNING,
+			expect.stringContaining(`hello@${platform} does not receive email`),
+		);
+
+		vi.mocked(addLogEntry).mockClear();
+		await syncEmailBinding("dep", sales, {
+			binding: "EMAIL",
+			from: `Sales <hello@${platform}>`,
+			receive: [`hello@${platform}`],
+		});
+		expect(addLogEntry).not.toHaveBeenCalledWith(
+			"dep",
+			BuildLogLevel.WARNING,
+			expect.anything(),
+		);
+		await syncEmailBinding("dep", sales, undefined);
 	});
 });
 

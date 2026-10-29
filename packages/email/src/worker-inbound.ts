@@ -71,7 +71,7 @@ function replyRecipient(row: InboundRow): string {
 export async function replyToInboundEmail(
 	row: InboundRow & { projectId: string },
 	options: unknown,
-): Promise<{ id: string }> {
+): Promise<{ id: string; messageId: string }> {
 	assertSendsFromRecipient(row, "replied to");
 	const input = typeof options === "object" && options !== null ? options : {};
 	const originalSubject = row.subject.trim();
@@ -110,7 +110,7 @@ export async function replyToInboundEmail(
 		text: email.text,
 		headers: email.headers,
 	});
-	return { id: sent.id };
+	return { id: sent.id, messageId: sent.messageId };
 }
 
 /**

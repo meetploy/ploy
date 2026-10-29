@@ -204,7 +204,7 @@ export function createEmulatorEmailRoutes(
 		log(
 			`Worker email from ${email.from.address} to ${[...email.to, ...email.cc, ...email.bcc].join(", ")}: ${email.subject}`,
 		);
-		return c.json({ id });
+		return c.json({ id, messageId: `<${id}@localhost>` });
 	}
 
 	app.post("/send", async (c) => {

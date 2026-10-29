@@ -73,7 +73,7 @@ export function initializeEmail(service, endpoint) {
 	return {
 		async send(message) {
 			const data = await __ployEmailCall(service, endpoint + "send", message);
-			return { id: data.id };
+			return { id: data.id, messageId: data.messageId };
 		},
 	};
 }
@@ -114,7 +114,7 @@ export async function createInboundEmail(request, service, endpoint) {
 		},
 		async reply(options) {
 			const data = await __ployEmailCall(service, base + "reply", options || {});
-			return { id: data.id };
+			return { id: data.id, messageId: data.messageId };
 		},
 	};
 	return {

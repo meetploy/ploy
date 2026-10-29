@@ -101,12 +101,18 @@ describe("worker email route", () => {
 	it("sends with the project's sender policy and receive addresses", async () => {
 		findDeployment.mockResolvedValue(deployment(binding));
 		findRoutes.mockResolvedValue([{ pattern: "support@acme.ploy.email" }]);
-		sendWorkerEmail.mockResolvedValue({ id: "msg_1" });
+		sendWorkerEmail.mockResolvedValue({
+			id: "msg_1",
+			messageId: "<ses_1@email.amazonses.com>",
+		});
 
 		const response = await post("/send");
 
 		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ id: "msg_1" });
+		expect(await response.json()).toEqual({
+			id: "msg_1",
+			messageId: "<ses_1@email.amazonses.com>",
+		});
 		expect(findDeployment).toHaveBeenCalledWith(
 			expect.objectContaining({
 				where: { id: "dep_1", projectId: "prj_1" },

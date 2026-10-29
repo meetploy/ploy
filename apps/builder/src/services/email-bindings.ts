@@ -9,7 +9,12 @@ import {
 	tables,
 } from "@meetploy/db";
 import { generateInboxAddress } from "@meetploy/email";
-import { emailPatternDomain, normalizeEmailPattern } from "@meetploy/shared";
+import {
+	emailPatternDomain,
+	emailPatternMatches,
+	normalizeEmailPattern,
+	parseMailbox,
+} from "@meetploy/shared";
 
 import type { PloyEmailConfig } from "@meetploy/tools";
 
@@ -149,6 +154,18 @@ export async function syncEmailBinding(
 			deploymentId,
 			BuildLogLevel.INFO,
 			`Creating email binding: ${email.binding}${email.from ? ` (from ${email.from})` : ""}`,
+		);
+	}
+
+	const from = email.from ? parseMailbox(email.from) : null;
+	if (
+		from &&
+		!patterns.some((pattern) => emailPatternMatches(pattern, from.address))
+	) {
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.WARNING,
+			`email.from ${from.address} does not receive email, so replies to it are dropped. Add it to email.receive, or pass a replyTo that does.`,
 		);
 	}
 

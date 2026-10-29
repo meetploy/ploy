@@ -155,6 +155,22 @@ describe("recordInboundEmail", () => {
 		]);
 	});
 
+	test("routes a +tagged address like the address without it", async () => {
+		const base = notification();
+		const parsed = parseInboundNotification({
+			...base,
+			receipt: { ...base.receipt, recipients: [`Support+Order-7@${domain}`] },
+		})!;
+		await recordInboundEmail(parsed);
+		expect(await rows(parsed.sesMessageId)).toMatchObject([
+			{
+				recipient: `support+order-7@${domain}`,
+				projectId,
+				status: EmailInboundStatus.RECEIVED,
+			},
+		]);
+	});
+
 	test("drops spam and viruses", async () => {
 		const parsed = parseInboundNotification(
 			notification({

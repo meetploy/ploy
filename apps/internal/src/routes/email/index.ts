@@ -85,11 +85,11 @@ async function resolveInbound(c: Context, projectId: string) {
 /** Runs a send and answers refusals with their status and code. */
 async function respond(
 	c: Context,
-	send: () => Promise<{ id: string }>,
+	send: () => Promise<{ id: string; messageId?: string }>,
 ): Promise<Response> {
 	try {
 		const sent = await send();
-		return c.json({ id: sent.id });
+		return c.json({ id: sent.id, messageId: sent.messageId });
 	} catch (error) {
 		if (error instanceof EmailError) {
 			return c.json(

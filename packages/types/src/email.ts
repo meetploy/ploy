@@ -30,6 +30,11 @@ export interface EmailSendOptions {
 export interface EmailSendResult {
 	/** Ploy message ID of the email. */
 	id: string;
+	/**
+	 * The email's Message-ID header, e.g. `<…@email.amazonses.com>`. A reply
+	 * to it carries this value in its `In-Reply-To` and `References` headers.
+	 */
+	messageId: string;
 }
 
 /** Why Ploy refused or failed to send an email. */
