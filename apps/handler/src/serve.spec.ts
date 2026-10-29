@@ -221,12 +221,14 @@ describe("tryServeDynamicAsset", () => {
 		expect(hashed?.headers.get("Cache-Control")).toBe(
 			"public, max-age=31536000, immutable",
 		);
-		for (const pathname of ["/about", "/favicon.ico"]) {
-			const response = await serve(store, pathname, indexedManifest);
-			expect(response?.headers.get("Cache-Control")).toBe(
-				"public, max-age=0, must-revalidate",
-			);
-		}
+		const page = await serve(store, "/about", indexedManifest);
+		expect(page?.headers.get("Cache-Control")).toBe(
+			"public, max-age=0, must-revalidate",
+		);
+		const favicon = await serve(store, "/favicon.ico", indexedManifest);
+		expect(favicon?.headers.get("Cache-Control")).toBe(
+			"public, max-age=3600, s-maxage=14400",
+		);
 	});
 
 	describe("static sites", () => {

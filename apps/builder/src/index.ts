@@ -5,7 +5,6 @@ import {
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
-import { missingGitHubOAuthConfig } from "./utils/github-oauth-config.js";
 import { startWorker, stopWorker } from "./worker.js";
 
 import type { ShutdownCause } from "./services/lock-manager.js";
@@ -66,13 +65,6 @@ process.on("warning", (warning) => {
 
 // Start the worker
 logger.info("Starting worker application...");
-const missingOAuthConfig = missingGitHubOAuthConfig();
-if (missingOAuthConfig.length > 0) {
-	logger.error(
-		"GitHub OAuth credentials missing; expired GitHub user tokens can't be refreshed and those deployments will fail",
-		{ missing: missingOAuthConfig },
-	);
-}
 startWorker().catch((error: unknown) => {
 	logger.error(
 		"Failed to start worker",

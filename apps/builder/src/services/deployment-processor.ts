@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
-import { describeGitHubTokenFailure } from "@/utils/github-oauth-config.js";
 import { deriveNextServerActionsEncryptionKey } from "@/utils/next-encryption-key.js";
 
 import { renewLock } from "@meetploy/db";
@@ -57,6 +56,7 @@ import {
 import {
 	createStatusReporter,
 	formatFailureDescription,
+	GITHUB_ACCESS_ERROR_MESSAGE,
 } from "./github-status-reporter.js";
 import {
 	redeployedMessage,
@@ -1964,7 +1964,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			if (!(reportError instanceof SourceAuthError)) {
 				throw reportError;
 			}
-			logger.error("No GitHub token found for deployment", {
+			logger.error("No GitHub credential to report deployment", {
 				userId: repository.userId,
 				repositoryId,
 			});
@@ -1972,7 +1972,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			addLogEntry(
 				deploymentId,
 				BuildLogLevel.ERROR,
-				describeGitHubTokenFailure(),
+				GITHUB_ACCESS_ERROR_MESSAGE,
 			);
 
 			// Mark deployment as failed

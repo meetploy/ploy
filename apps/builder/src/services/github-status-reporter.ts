@@ -29,9 +29,48 @@ type Repository = typeof tables.repository.$inferSelect;
 
 interface GitHubClients {
 	octokit: Octokit;
-	appOctokit: Octokit;
 	owner: string;
 	repo: string;
+}
+
+/** Build log line when no GitHub credential can report the deployment. */
+export const GITHUB_ACCESS_ERROR_MESSAGE =
+	"Ploy's GitHub App can't access this repository and no GitHub account token is available. Make sure the Ploy GitHub App is installed with access to this repository.";
+
+/**
+ * What reporting a deployment to GitHub needs: GitHub deployments and their
+ * statuses, the commit status, and the PR comment (an issue comment).
+ */
+export const STATUS_TOKEN_PERMISSIONS = {
+	contents: "read",
+	deployments: "write",
+	statuses: "write",
+	pull_requests: "read",
+	issues: "write",
+} as const;
+
+/**
+ * Token for reporting a deployment to GitHub. The Ploy GitHub App can do all of
+ * it, so prefer a short-lived installation token narrowed to this repository and
+ * those permissions. The owner's OAuth token is only a fallback (e.g. a
+ * self-hosted Ploy without a GitHub App): it reaches every repository the user
+ * can access and expires after 8 hours, and refreshing it needs the OAuth client
+ * secret, which the build control plane should not have to hold.
+ */
+export async function resolveStatusToken(
+	repository: Pick<Repository, "id" | "userId">,
+): Promise<string | null> {
+	if (!process.env.GITHUB_APP_ID && !process.env.GITHUB_APP_PRIVATE_KEY) {
+		return await getGitHubToken(repository.userId);
+	}
+	return await getGitHubAppInstallationToken(repository.id, {
+		permissions: STATUS_TOKEN_PERMISSIONS,
+	}).catch(() => {
+		logger.warn("Could not mint a GitHub App token for deployment status", {
+			repositoryId: repository.id,
+		});
+		return null;
+	});
 }
 
 function truncateForGitHub(message: string): string {
@@ -43,15 +82,12 @@ function truncateForGitHub(message: string): string {
  * aggregated commit status, and the consolidated PR comment.
  */
 export class GitHubStatusReporter implements DeploymentStatusReporter {
-	private clients: GitHubClients | null = null;
-
 	public constructor(private readonly repository: Repository) {}
 
 	private async getClients(required: boolean): Promise<GitHubClients | null> {
-		if (this.clients) {
-			return this.clients;
-		}
-		const token = await getGitHubToken(this.repository.userId);
+		// A deployment can last an hour, as long as an installation token's TTL.
+		// Resolve again for each lifecycle event instead of retaining expired auth.
+		const token = await resolveStatusToken(this.repository);
 		if (!token) {
 			if (required) {
 				throw new SourceAuthError();
@@ -62,15 +98,8 @@ export class GitHubStatusReporter implements DeploymentStatusReporter {
 			return null;
 		}
 		const octokit = createOctokit(token);
-		const appToken = await getGitHubAppInstallationToken(this.repository.id);
 		const [owner, repo] = this.repository.fullName.split("/");
-		this.clients = {
-			octokit,
-			appOctokit: appToken ? createOctokit(appToken) : octokit,
-			owner,
-			repo,
-		};
-		return this.clients;
+		return { octokit, owner, repo };
 	}
 
 	private async environmentUrl(context: DeploymentStatusContext) {
@@ -159,7 +188,7 @@ export class GitHubStatusReporter implements DeploymentStatusReporter {
 		if (!clients) {
 			return;
 		}
-		const { octokit, appOctokit, owner, repo } = clients;
+		const { octokit, owner, repo } = clients;
 		await updateAggregatedCommitStatus(
 			octokit,
 			owner,
@@ -183,7 +212,7 @@ export class GitHubStatusReporter implements DeploymentStatusReporter {
 			);
 		}
 		await updateConsolidatedPrCommentForCommit(
-			appOctokit,
+			octokit,
 			this.repository.id,
 			context.commitSha,
 			context.branch,
@@ -198,7 +227,7 @@ export class GitHubStatusReporter implements DeploymentStatusReporter {
 		if (!clients) {
 			return;
 		}
-		const { octokit, appOctokit, owner, repo } = clients;
+		const { octokit, owner, repo } = clients;
 		await updateAggregatedCommitStatus(
 			octokit,
 			owner,
@@ -222,7 +251,7 @@ export class GitHubStatusReporter implements DeploymentStatusReporter {
 			);
 		}
 		await updateConsolidatedPrCommentForCommit(
-			appOctokit,
+			octokit,
 			this.repository.id,
 			context.commitSha,
 			context.branch,
