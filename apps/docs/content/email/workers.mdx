@@ -249,8 +249,13 @@ day; further email is dropped.
 ### Your own domain
 
 Your `<name>.ploy.email` domain receives email without any setup. To receive at
-a custom domain, verify it, then turn on **Receive email** for it on the
-**Email** page. This adds an MX record to the domain's records:
+a custom domain, first enable your organization's
+[email access](/email#request-access), then add and verify the domain on the
+**Email** page and turn on **Receive email**. Once email access is enabled,
+new domains do not need individual approval: verification and DNS setup are
+handled through the dashboard.
+
+Receiving adds an MX record to the domain's records:
 
 | Type | Name       | Value                                  | Priority |
 | ---- | ---------- | -------------------------------------- | -------- |
@@ -259,6 +264,10 @@ a custom domain, verify it, then turn on **Receive email** for it on the
 On Ploy DNS the record is added for you. The MX record sends all of the
 domain's email to Ploy, so use a subdomain such as `in.acme.com` rather than a
 domain whose mailboxes you already use.
+
+Only verified domains with receiving enabled deliver email. Turning receiving
+off, removing a route, or suspending email access also stops queued deliveries
+that have not reached the worker yet.
 
 ## Local development
 

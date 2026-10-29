@@ -223,6 +223,148 @@ describe("applySkewPin", () => {
 	});
 });
 
+describe("production auth isolation", () => {
+	const authBinding = {
+		bindingName: "AUTH",
+		databaseId: "production-auth-db",
+	};
+	const authDatabaseBindings = [
+		{ bindingName: "AUTH_DB", databaseId: "production-auth-db" },
+		{ bindingName: "ALTERNATE_NAME", databaseId: "production-auth-db" },
+	];
+	const applicationDatabase = {
+		bindingName: "APP_DB",
+		databaseId: "application-db",
+	};
+
+	function mockAuthDeployment(
+		branch: string | undefined,
+		defaultBranch: string | undefined,
+		options: {
+			auth?: boolean;
+			onlyAuthDatabases?: boolean;
+			schemaReady?: boolean;
+		} = {},
+	) {
+		const deploymentFindFirst = vi
+			.fn()
+			.mockResolvedValueOnce({
+				id: "deployment",
+				project: {
+					id: "project",
+					kind: "dynamic",
+					organizationId: "org",
+					deploymentUrl: "production.example.com",
+					status: "active",
+					ai: false,
+					logLevel: null,
+					organization: { status: "active" },
+				},
+			})
+			.mockResolvedValueOnce({ id: "deployment", branch });
+		const projectFindFirst = vi.fn().mockResolvedValue({
+			id: "project",
+			repository: defaultBranch ? { defaultBranch } : null,
+			authBinding:
+				options.auth === false
+					? null
+					: { ...authBinding, schemaReady: options.schemaReady ?? true },
+			databaseBindings: [
+				...authDatabaseBindings,
+				...(options.onlyAuthDatabases ? [] : [applicationDatabase]),
+			],
+		});
+		(
+			db as unknown as {
+				query: {
+					deployment: { findFirst: typeof deploymentFindFirst };
+					project: { findFirst: typeof projectFindFirst };
+				};
+			}
+		).query = {
+			deployment: { findFirst: deploymentFindFirst },
+			project: { findFirst: projectFindFirst },
+		};
+		return { projectFindFirst };
+	}
+
+	it.each([
+		["feature", "main"],
+		["main", "release"],
+		["feature", undefined],
+		[undefined, "main"],
+	])(
+		"omits production auth and every database alias for branch %s (default %s)",
+		async (branch, defaultBranch) => {
+			mockAuthDeployment(branch, defaultBranch);
+
+			const result = await resolveRuntimeDeployment("project", "deployment");
+
+			expect(result.authBinding).toBeUndefined();
+			expect(result.databaseBindings).toEqual([applicationDatabase]);
+		},
+	);
+
+	it("omits databaseBindings when all preview databases belong to production auth", async () => {
+		mockAuthDeployment("feature", "main", { onlyAuthDatabases: true });
+
+		const result = await resolveRuntimeDeployment("project", "deployment");
+
+		expect(result.authBinding).toBeUndefined();
+		expect(result.databaseBindings).toBeUndefined();
+	});
+
+	it.each(["main", "release"])(
+		"preserves auth and all database bindings on the actual default branch %s",
+		async (defaultBranch) => {
+			const { projectFindFirst } = mockAuthDeployment(
+				defaultBranch,
+				defaultBranch,
+			);
+
+			const result = await resolveRuntimeDeployment("project", "deployment");
+
+			expect(result.authBinding).toEqual(authBinding);
+			expect(result.databaseBindings).toEqual([
+				...authDatabaseBindings,
+				applicationDatabase,
+			]);
+			expect(projectFindFirst.mock.calls[0]?.[0]).toMatchObject({
+				with: {
+					repository: { columns: { defaultBranch: true } },
+					authBinding: {
+						columns: { bindingName: true, databaseId: true, schemaReady: true },
+					},
+				},
+			});
+		},
+	);
+
+	it.each(["main", "feature"])(
+		"omits pending auth and every database alias on branch %s",
+		async (branch) => {
+			mockAuthDeployment(branch, "main", { schemaReady: false });
+
+			const result = await resolveRuntimeDeployment("project", "deployment");
+
+			expect(result.authBinding).toBeUndefined();
+			expect(result.databaseBindings).toEqual([applicationDatabase]);
+		},
+	);
+
+	it("preserves preview databases when the project has no auth binding", async () => {
+		mockAuthDeployment("feature", "main", { auth: false });
+
+		const result = await resolveRuntimeDeployment("project", "deployment");
+
+		expect(result.authBinding).toBeUndefined();
+		expect(result.databaseBindings).toEqual([
+			...authDatabaseBindings,
+			applicationDatabase,
+		]);
+	});
+});
+
 describe("resolveRuntimeDeployment", () => {
 	it("resolves an old preview deployment without browser skew constraints", async () => {
 		const deploymentFindFirst = vi

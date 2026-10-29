@@ -8,6 +8,7 @@ import {
 	EmailAccessStatus,
 	EmailInboundStatus,
 	tables,
+	EmailDomainStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { matchEmailRoute, untaggedEmailAddress } from "@meetploy/shared";
@@ -143,44 +144,76 @@ async function insertInbound(
 }
 
 /**
- * Mail to a project's inbox address. Inboxes need no email access, so they
- * are capped per organization and stop when an admin suspends email.
+ * Resolves recipients using current ownership and receiving policy. SES accepts
+ * all verified domains; Ploy is the tenant and route authorization boundary.
  */
-async function recordInboxEmail(
-	notification: InboundNotification,
-	recipient: string,
-	dropReason: string | null,
-): Promise<void> {
-	const binding = await db.query.projectEmailBinding.findFirst({
-		where: { inboxAddress: { eq: untaggedEmailAddress(recipient) } },
-		columns: { projectId: true },
-		with: { project: { columns: { organizationId: true } } },
-	});
-	const organizationId = binding?.project?.organizationId;
-	if (!binding || !organizationId) {
-		logger.info("Inbound email for an unknown inbox", {
-			sesMessageId: notification.sesMessageId,
+export async function resolveInboundRecipient(recipient: string): Promise<{
+	organizationId: string;
+	projectId: string | null;
+	error: string | null;
+} | null> {
+	const domain = recipient.slice(recipient.lastIndexOf("@") + 1);
+	let organizationId: string;
+	let projectId: string | null;
+	if (domain === inboxEmailDomain()) {
+		const binding = await db.query.projectEmailBinding.findFirst({
+			where: { inboxAddress: { eq: untaggedEmailAddress(recipient) } },
+			columns: { projectId: true },
+			with: { project: { columns: { organizationId: true } } },
 		});
-		return;
+		if (!binding?.project) {
+			return null;
+		}
+		organizationId = binding.project.organizationId;
+		projectId = binding.projectId;
+	} else {
+		const emailDomain = await db.query.emailDomain.findFirst({
+			where: { domain: { eq: domain } },
+			columns: {
+				organizationId: true,
+				kind: true,
+				status: true,
+				receivingEnabled: true,
+			},
+		});
+		if (
+			!emailDomain ||
+			!isReceivingDomain(emailDomain) ||
+			emailDomain.status !== EmailDomainStatus.VERIFIED
+		) {
+			return null;
+		}
+		organizationId = emailDomain.organizationId;
+		const routes = await db.query.emailRoute.findMany({
+			where: {
+				organizationId: { eq: organizationId },
+				pattern: {
+					in: [recipient, untaggedEmailAddress(recipient), `*@${domain}`],
+				},
+			},
+			columns: { pattern: true, projectId: true },
+			with: { project: { columns: { organizationId: true } } },
+		});
+		const route = matchEmailRoute(routes, recipient);
+		projectId =
+			route?.project?.organizationId === organizationId
+				? route.projectId
+				: null;
 	}
-
 	const access = await db.query.emailAccess.findFirst({
 		where: { organizationId: { eq: organizationId } },
 		columns: { status: true },
 	});
-	const error =
-		dropReason ??
-		(access?.status === EmailAccessStatus.SUSPENDED
-			? "Email is suspended for this organization."
-			: (await consumeInboxQuota(organizationId))
-				? null
-				: `The organization's inboxes received their daily limit of ${INBOX_DAILY_LIMIT} emails.`);
-	await insertInbound(notification, {
+	return {
 		organizationId,
-		projectId: binding.projectId,
-		recipient,
-		error,
-	});
+		projectId,
+		error:
+			access?.status === EmailAccessStatus.SUSPENDED
+				? "Email is suspended for this organization."
+				: projectId
+					? null
+					: "No project receives email for this address.",
+	};
 }
 
 /**
@@ -213,46 +246,26 @@ export async function recordInboundEmail(
 		if (!recipient) {
 			continue;
 		}
-		const domain = recipient.slice(recipient.lastIndexOf("@") + 1);
-		if (domain === inboxEmailDomain()) {
-			await recordInboxEmail(notification, recipient, dropReason);
-			continue;
-		}
-		const emailDomain = await db.query.emailDomain.findFirst({
-			where: { domain: { eq: domain } },
-			columns: { organizationId: true, kind: true, receivingEnabled: true },
-		});
-		if (!emailDomain || !isReceivingDomain(emailDomain)) {
-			logger.info("Inbound email for a domain that does not receive", {
-				domain,
+		const target = await resolveInboundRecipient(recipient);
+		if (!target) {
+			logger.info("Inbound email for an unknown or inactive receiver", {
 				sesMessageId: notification.sesMessageId,
 			});
 			continue;
 		}
-
-		const routes = await db.query.emailRoute.findMany({
-			where: {
-				organizationId: { eq: emailDomain.organizationId },
-				pattern: {
-					in: [recipient, untaggedEmailAddress(recipient), `*@${domain}`],
-				},
-			},
-			columns: { pattern: true, projectId: true },
+		const existing = await db.query.emailInbound.findFirst({
+			where: { sesMessageId: notification.sesMessageId, recipient },
+			columns: { id: true },
 		});
-		const route = matchEmailRoute(routes, recipient);
-		if (!route) {
-			logger.info("Inbound email without a route", {
-				organizationId: emailDomain.organizationId,
-				sesMessageId: notification.sesMessageId,
-			});
+		if (existing) {
+			continue;
 		}
-		await insertInbound(notification, {
-			organizationId: emailDomain.organizationId,
-			projectId: route?.projectId ?? null,
-			recipient,
-			error:
-				dropReason ??
-				(route ? null : "No project receives email for this address."),
-		});
+		let error = dropReason ?? target.error;
+		if (!error && recipient.endsWith(`@${inboxEmailDomain()}`)) {
+			if (!(await consumeInboxQuota(target.organizationId))) {
+				error = `The organization's inboxes received their daily limit of ${INBOX_DAILY_LIMIT} emails.`;
+			}
+		}
+		await insertInbound(notification, { ...target, recipient, error });
 	}
 }

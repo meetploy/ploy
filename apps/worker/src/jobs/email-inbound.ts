@@ -10,7 +10,11 @@ import {
 	sql,
 	tables,
 } from "@meetploy/db";
-import { getInboundEmail, InboundEmailTooLargeError } from "@meetploy/email";
+import {
+	getInboundEmail,
+	InboundEmailTooLargeError,
+	resolveInboundRecipient,
+} from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import { EMAIL_TRIGGER_HEADER } from "@meetploy/shared";
 import { handlerInternalFetch } from "@meetploy/tools";
@@ -115,6 +119,21 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
 		await finish(row, {
 			status: EmailInboundStatus.DROPPED,
 			error: "The project or organization is not active.",
+		});
+		return;
+	}
+	const receiver = await resolveInboundRecipient(row.recipient);
+	if (
+		!receiver ||
+		receiver.error ||
+		receiver.organizationId !== row.organizationId ||
+		receiver.projectId !== row.projectId
+	) {
+		await finish(row, {
+			status: EmailInboundStatus.DROPPED,
+			error:
+				receiver?.error ??
+				"The receiving address no longer routes to this project.",
 		});
 		return;
 	}
