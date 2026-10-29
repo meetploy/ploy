@@ -1586,3 +1586,55 @@ describe("imported credentials", () => {
 		).toEqual(upgraded);
 	});
 });
+
+describe("imported social accounts", () => {
+	it("keeps the imported ID when the provider email changes and sign-ups are closed", async () => {
+		const { app, store } = setup(
+			{
+				allowSignups: false,
+				providers: {
+					google: { clientId: "google-client", clientSecret: "google-secret" },
+				},
+			},
+			{
+				fetch: googleFetch({
+					sub: "source-subject",
+					email: "changed@example.com",
+					email_verified: true,
+				}),
+			},
+		);
+		await app.request("/config");
+		store.db
+			.prepare(
+				"INSERT INTO ploy_users (id, email, email_verified, password_hash) VALUES (?, ?, 1, '')",
+			)
+			.run("source-user-id", "original@example.com");
+		store.db
+			.prepare(
+				"INSERT INTO ploy_identities (id, user_id, provider, provider_user_id, email, email_verified) VALUES (?, ?, 'google', ?, ?, 1)",
+			)
+			.run(
+				"imported-identity",
+				"source-user-id",
+				"source-subject",
+				"original@example.com",
+			);
+		const callback = await googleSignIn(app);
+		expect(callback.status).toBe(302);
+		expect(callback.headers.get("Location")).toBe(
+			"https://app.example.com/welcome",
+		);
+		const token = cookieValue(callback, SESSION_COOKIE);
+		expect(token).toBeTruthy();
+		const me = await app.request("/me", {
+			headers: { Cookie: `${SESSION_COOKIE}=${token}` },
+		});
+		expect(await me.json()).toMatchObject({
+			user: { id: "source-user-id", email: "original@example.com" },
+		});
+		expect(
+			store.db.prepare("SELECT count(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 1 });
+	});
+});

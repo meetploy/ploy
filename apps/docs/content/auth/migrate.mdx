@@ -103,6 +103,21 @@ Already-tagged `scrypt$N$r$p$salt$key` hashes use `"passwordHashFormat": "ploy"`
 
 Use the provider's stable user ID, not the source auth system's account-row ID. Enable the matching Google, Apple, or GitHub provider in Ploy with compatible OAuth application credentials; merely importing an identity does not enable that provider. Only mark emails verified if the source system actually verified them.
 
+If Google or GitHub OAuth credentials already exist in the same project's environment variables, an organization owner or admin can copy them server-side without exposing their secret values:
+
+```text
+POST /orgs/{orgId}/auth-bindings/{authBindingId}/providers/google/import-env
+```
+
+```json
+{
+	"clientIdKey": "GOOGLE_CLIENT_ID",
+	"clientSecretKey": "GOOGLE_CLIENT_SECRET"
+}
+```
+
+Use `github` in the path with `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` for GitHub. Only these exact provider-specific key pairs are accepted; unrelated secrets cannot be copied into the publicly readable client ID field. The source is the binding's own project environment, the same values used for production; callers cannot select another project or preview. The response only confirms the provider, enabled state, and that a secret is present. Existing provider rows are left unchanged unless `"overwrite": true` is explicitly included. Imported providers default to disabled; configure their callback URL for Ploy before enabling them in **Auth → Settings**, or explicitly include `"enabled": true` at cutover. Apple credentials must be configured separately.
+
 Imports do not copy active sessions, refresh tokens, passkeys, timestamps, or profile metadata. Users must sign in again. Freeze source account changes during the final export/import to avoid missing users or password changes, test a small batch first, and retain a source backup for rollback. Importing users works while **Allow sign-ups** is off; that setting only controls new self-service registrations.
 
 <Callout type="warn">
