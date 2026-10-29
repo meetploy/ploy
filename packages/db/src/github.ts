@@ -290,11 +290,15 @@ export async function getGitHubConnectionStatus(
  * Mint a GitHub App installation token for a repository. With `readOnly` the
  * token is narrowed to that single repository with read-only contents access —
  * what a build needs to clone, and nothing a build script could abuse to push
- * or reach the installation's other repositories.
+ * or reach the installation's other repositories. With `permissions` it is
+ * narrowed to that repository and exactly those permissions.
  */
 export async function getGitHubAppInstallationToken(
 	repositoryId: string,
-	options: { readOnly?: boolean } = {},
+	options: {
+		readOnly?: boolean;
+		permissions?: Record<string, "read" | "write">;
+	} = {},
 ): Promise<string | null> {
 	const repository = await db.query.repository.findFirst({
 		where: {
@@ -334,7 +338,12 @@ export async function getGitHubAppInstallationToken(
 					repositoryIds: [repository.githubId],
 					permissions: { contents: "read", metadata: "read" },
 				}
-			: undefined,
+			: options.permissions
+				? {
+						repositoryIds: [repository.githubId],
+						permissions: { metadata: "read", ...options.permissions },
+					}
+				: undefined,
 	);
 }
 
