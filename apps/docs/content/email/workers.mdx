@@ -167,7 +167,7 @@ only needed if the worker also calls `send()`.
 | `raw`                               | The full message in MIME format, as a `ReadableStream`.                                          |
 | `rawSize`                           | The size of the raw message in bytes.                                                            |
 | `setReject(reason)`                 | Marks the email as rejected. It shows as rejected in the dashboard; the sender is not notified.  |
-| `forward(to, headers?)`             | Forwards the email. It is sent from the address it was received at, with the sender as Reply-To. |
+| `forward(to, headers?, options?)`   | Forwards the email. It is sent from the address it was received at, with the sender as Reply-To. |
 | `reply({ subject?, text?, html? })` | Replies to the sender from the address the email was received at, in the same thread.            |
 
 `forward()` and `reply()` send email, so they need [email access](/email#request-access)
@@ -215,6 +215,50 @@ export default {
 `send()` and `reply()` both return the email's `messageId`; to continue a
 thread with `send()`, pass the last one as `In-Reply-To` and `References` in
 `headers`.
+
+### Reply from your own inbox
+
+A plain `forward()` sets the original sender as Reply-To, so answering the
+forward from your mail app sends the reply from your own address. To answer as
+the address the email arrived at instead, forward with `relayReplies`:
+
+```typescript title="src/index.ts"
+export default {
+	async email(message) {
+		await message.forward("me@example.com", undefined, { relayReplies: true });
+	},
+} satisfies Ploy;
+```
+
+The forward's From and Reply-To are then a private address next to the receiving one,
+like `support+ploy-3f9a0c27d1b84e6f5a20@acme.com`. When `me@example.com`
+replies to it, Ploy sends the reply to the original sender from
+`support@acme.com`, in the same thread. Your address is not shown to the
+original sender, but anything in the body of your reply is, such as your
+signature.
+
+- **Only the forward target can reply.** The reply must come from the address
+  you forwarded to, and its domain must pass DMARC, or SPF for the From domain
+  itself. Other email to the address is dropped.
+- **Nothing else follows the forward.** The forward is addressed to the forward
+  target only and drops the original Cc. Both From and Reply-To use the private
+  address, so Reply All does not copy the original receiving address back into
+  your worker. Relayed replies go to the original sender alone.
+- **Automatic replies are not relayed**, such as out-of-office messages and
+  bulk mail.
+- **The address expires** 30 days after it was created or last relayed a
+  reply.
+
+Relayed replies never reach your `email()` handler. They show as **Relayed** on
+the **Email** page and count towards your daily limit like `send()`. The
+receiving address needs a domain that can send, so `relayReplies` does not work
+for an inbox address. Removing the receiving route, transferring the project
+to another organization or disabling the domain stops existing relays too.
+
+Addresses matching `<name>+ploy-<20 hexadecimal characters>@<domain>` are
+reserved for relays, even under a wildcard route. The receiving address must
+not start with `+`, and its untagged local part must leave room for the
+26-character relay tag within the 64-character local-part limit.
 
 ### Delivery
 
@@ -277,4 +321,6 @@ local inbox: open the dev dashboard and go to **Email** to read it.
 
 To test your `email()` handler, use **Send test email** on the same page. The
 email is delivered to your local worker; its replies and forwards land in the
-local inbox.
+local inbox. To test `relayReplies`, send a test email from the forward target
+to the Reply-To address shown on the forward: the relayed reply lands in the
+local inbox too.

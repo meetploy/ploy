@@ -14,6 +14,9 @@ import {
 	getInboundEmail,
 	InboundEmailTooLargeError,
 	resolveInboundRecipient,
+	EmailError,
+	isReplyRelayAddress,
+	relayReply,
 } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import { EMAIL_TRIGGER_HEADER } from "@meetploy/shared";
@@ -90,6 +93,48 @@ async function retryOrFail(row: InboundRow, error: string): Promise<void> {
 		.where(eq(tables.emailInbound.id, row.id));
 }
 
+/**
+ * Sends a reply received at a relay address on to the original sender. A
+ * provider failure is retried; a refusal (quota, suppression, access) is not.
+ */
+async function relayInboundEmail(
+	row: InboundRow,
+	raw: Uint8Array,
+): Promise<void> {
+	let result;
+	try {
+		result = await relayReply(row, raw);
+	} catch (error) {
+		if (error instanceof EmailError && error.code !== "send_failed") {
+			await finish(row, {
+				status: EmailInboundStatus.FAILED,
+				size: raw.byteLength,
+				error: error.message.slice(0, 1000),
+			});
+			return;
+		}
+		await retryOrFail(
+			row,
+			`The reply could not be relayed: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return;
+	}
+	if ("dropped" in result) {
+		await finish(row, {
+			status: EmailInboundStatus.DROPPED,
+			size: raw.byteLength,
+			error: result.dropped,
+		});
+		return;
+	}
+	await finish(row, {
+		status: EmailInboundStatus.RELAYED,
+		size: raw.byteLength,
+		error: null,
+		deliveredAt: new Date(),
+	});
+}
+
 async function parseResult(response: Response): Promise<HandlerResult> {
 	try {
 		return (await response.json()) as HandlerResult;
@@ -107,12 +152,13 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
 	const project = row.projectId
 		? await db.query.project.findFirst({
 				where: { id: { eq: row.projectId } },
-				columns: { status: true, deploymentUrl: true },
+				columns: { status: true, deploymentUrl: true, organizationId: true },
 				with: { organization: { columns: { status: true } } },
 			})
 		: undefined;
 	if (
 		!project ||
+		project.organizationId !== row.organizationId ||
 		project.status !== ProjectStatus.ACTIVE ||
 		project.organization?.status !== OrganizationStatus.ACTIVE
 	) {
@@ -161,6 +207,11 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
 			err: error instanceof Error ? error : new Error(String(error)),
 		});
 		await retryOrFail(row, "The message could not be read. Retrying.");
+		return;
+	}
+
+	if (isReplyRelayAddress(row.recipient)) {
+		await relayInboundEmail(row, raw);
 		return;
 	}
 

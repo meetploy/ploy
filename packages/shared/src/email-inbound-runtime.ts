@@ -52,6 +52,7 @@ export interface InboundEmailMessage {
 	forward: (
 		rcptTo: string,
 		headers?: Headers | Record<string, string>,
+		options?: { relayReplies?: boolean },
 	) => Promise<void>;
 	reply: (options?: unknown) => Promise<{ id: string; messageId: string }>;
 }
@@ -115,7 +116,7 @@ export async function createInboundEmailMessage(
 		setReject(reason) {
 			rejectReason = String(reason || "Rejected by the worker").slice(0, 1000);
 		},
-		async forward(rcptTo, extraHeaders) {
+		async forward(rcptTo, extraHeaders, options) {
 			if (raw.byteLength > maxForwardBytes) {
 				throw emailError(400, {
 					code: "invalid_request",
@@ -132,10 +133,15 @@ export async function createInboundEmailMessage(
 						: extraHeaders,
 				);
 			}
-			await call(
-				`${base}forward?${new URLSearchParams({ to: String(rcptTo) }).toString()}`,
-				{ method: "POST", headers: requestHeaders, body: raw },
-			);
+			const query = new URLSearchParams({ to: String(rcptTo) });
+			if (options?.relayReplies) {
+				query.set("relay", "1");
+			}
+			await call(`${base}forward?${query.toString()}`, {
+				method: "POST",
+				headers: requestHeaders,
+				body: raw,
+			});
 		},
 		async reply(options) {
 			const data = (await call(`${base}reply`, {

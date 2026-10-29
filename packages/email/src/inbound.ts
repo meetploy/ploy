@@ -2,6 +2,11 @@ import { parseMailbox } from "@/addresses.js";
 import { inboundBucket, inboxEmailDomain } from "@/config.js";
 import { isReceivingDomain } from "@/domains.js";
 import { consumeInboxQuota, INBOX_DAILY_LIMIT } from "@/quotas.js";
+import {
+	findReplyRelay,
+	isReplyRelayAddress,
+	replyRelayRefusal,
+} from "@/reply-relay.js";
 
 import {
 	db,
@@ -30,6 +35,9 @@ export interface InboundNotification {
 	objectKey: string;
 	spam: boolean;
 	virus: boolean;
+	/** SES verdicts: `PASS`, `FAIL`, `GRAY` or `PROCESSING_FAILED`. */
+	spf: string | null;
+	dmarc: string | null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -101,6 +109,8 @@ export function parseInboundNotification(
 		objectKey,
 		spam: verdictFailed(receipt, "spamVerdict"),
 		virus: verdictFailed(receipt, "virusVerdict"),
+		spf: stringField(receipt.spfVerdict, "status"),
+		dmarc: stringField(receipt.dmarcVerdict, "status"),
 	};
 }
 
@@ -151,10 +161,13 @@ export async function resolveInboundRecipient(recipient: string): Promise<{
 	organizationId: string;
 	projectId: string | null;
 	error: string | null;
+	/** Set for a relay address: mail to it is relayed, never delivered. */
+	relay: { replier: string } | null;
 } | null> {
 	const domain = recipient.slice(recipient.lastIndexOf("@") + 1);
 	let organizationId: string;
 	let projectId: string | null;
+	let relay: { replier: string } | null = null;
 	if (domain === inboxEmailDomain()) {
 		const binding = await db.query.projectEmailBinding.findFirst({
 			where: { inboxAddress: { eq: untaggedEmailAddress(recipient) } },
@@ -184,21 +197,43 @@ export async function resolveInboundRecipient(recipient: string): Promise<{
 			return null;
 		}
 		organizationId = emailDomain.organizationId;
-		const routes = await db.query.emailRoute.findMany({
-			where: {
-				organizationId: { eq: organizationId },
-				pattern: {
-					in: [recipient, untaggedEmailAddress(recipient), `*@${domain}`],
+		if (isReplyRelayAddress(recipient)) {
+			const found = await findReplyRelay(recipient);
+			if (found?.organizationId !== organizationId) {
+				return null;
+			}
+			const sender = parseMailbox(found.sender)?.address;
+			if (!sender || isReplyRelayAddress(sender)) {
+				return null;
+			}
+			const original = await resolveInboundRecipient(sender);
+			if (
+				!original ||
+				original.error ||
+				original.organizationId !== organizationId ||
+				original.projectId !== found.projectId
+			) {
+				return null;
+			}
+			projectId = found.projectId;
+			relay = { replier: found.replier };
+		} else {
+			const routes = await db.query.emailRoute.findMany({
+				where: {
+					organizationId: { eq: organizationId },
+					pattern: {
+						in: [recipient, untaggedEmailAddress(recipient), `*@${domain}`],
+					},
 				},
-			},
-			columns: { pattern: true, projectId: true },
-			with: { project: { columns: { organizationId: true } } },
-		});
-		const route = matchEmailRoute(routes, recipient);
-		projectId =
-			route?.project?.organizationId === organizationId
-				? route.projectId
-				: null;
+				columns: { pattern: true, projectId: true },
+				with: { project: { columns: { organizationId: true } } },
+			});
+			const route = matchEmailRoute(routes, recipient);
+			projectId =
+				route?.project?.organizationId === organizationId
+					? route.projectId
+					: null;
+		}
 	}
 	const access = await db.query.emailAccess.findFirst({
 		where: { organizationId: { eq: organizationId } },
@@ -207,6 +242,7 @@ export async function resolveInboundRecipient(recipient: string): Promise<{
 	return {
 		organizationId,
 		projectId,
+		relay,
 		error:
 			access?.status === EmailAccessStatus.SUSPENDED
 				? "Email is suspended for this organization."
@@ -261,6 +297,9 @@ export async function recordInboundEmail(
 			continue;
 		}
 		let error = dropReason ?? target.error;
+		if (!error && target.relay) {
+			error = replyRelayRefusal(notification, target.relay);
+		}
 		if (!error && recipient.endsWith(`@${inboxEmailDomain()}`)) {
 			if (!(await consumeInboxQuota(target.organizationId))) {
 				error = `The organization's inboxes received their daily limit of ${INBOX_DAILY_LIMIT} emails.`;

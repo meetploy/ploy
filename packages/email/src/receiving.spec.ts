@@ -34,6 +34,8 @@ function notification(recipients: string[]) {
 		objectKey: `inbound/${sesMessageId}`,
 		spam: false,
 		virus: false,
+		spf: "PASS",
+		dmarc: "PASS",
 	};
 }
 

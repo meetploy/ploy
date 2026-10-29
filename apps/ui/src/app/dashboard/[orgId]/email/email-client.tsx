@@ -11,6 +11,7 @@ import {
 	PauseCircle,
 	Plus,
 	RefreshCw,
+	Reply,
 	Server,
 	ShieldCheck,
 	Trash2,
@@ -448,6 +449,12 @@ function InboundStatusTag({ status }: { status: EmailInbound["status"] }) {
 			return (
 				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
 					Delivered
+				</Tag>
+			);
+		case "relayed":
+			return (
+				<Tag variant="success" icon={<Reply className="h-3 w-3" />}>
+					Relayed
 				</Tag>
 			);
 		case "rejected":
