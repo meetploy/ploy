@@ -77,6 +77,8 @@ const emailRouteSchema = z.object({
 	pattern: z.string(),
 	projectId: z.string(),
 	projectName: z.string(),
+	/** The project's receive-only `email.inbox` address. */
+	inbox: z.boolean(),
 	createdAt: z.date(),
 });
 
@@ -448,20 +450,47 @@ email.openapi(listRoutesRoute, async (c) => {
 	const { orgId } = c.req.valid("param");
 	await assertMember(user.id, orgId);
 
-	const routes = await db.query.emailRoute.findMany({
-		where: { organizationId: { eq: orgId } },
-		orderBy: { pattern: "asc" },
-		with: { project: { columns: { name: true } } },
-	});
+	const [routes, inboxes] = await Promise.all([
+		db.query.emailRoute.findMany({
+			where: { organizationId: { eq: orgId } },
+			orderBy: { pattern: "asc" },
+			with: { project: { columns: { name: true } } },
+		}),
+		db.query.projectEmailBinding.findMany({
+			where: {
+				inboxAddress: { isNotNull: true },
+				project: { organizationId: { eq: orgId } },
+			},
+			orderBy: { inboxAddress: "asc" },
+			columns: {
+				id: true,
+				projectId: true,
+				inboxAddress: true,
+				createdAt: true,
+			},
+			with: { project: { columns: { name: true } } },
+		}),
+	]);
 	return c.json(
 		{
-			routes: routes.map((route) => ({
-				id: route.id,
-				pattern: route.pattern,
-				projectId: route.projectId,
-				projectName: route.project?.name ?? "",
-				createdAt: route.createdAt,
-			})),
+			routes: [
+				...routes.map((route) => ({
+					id: route.id,
+					pattern: route.pattern,
+					projectId: route.projectId,
+					projectName: route.project?.name ?? "",
+					inbox: false,
+					createdAt: route.createdAt,
+				})),
+				...inboxes.map((binding) => ({
+					id: binding.id,
+					pattern: binding.inboxAddress ?? "",
+					projectId: binding.projectId,
+					projectName: binding.project?.name ?? "",
+					inbox: true,
+					createdAt: binding.createdAt,
+				})),
+			],
 		},
 		200,
 	);

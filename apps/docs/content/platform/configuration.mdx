@@ -474,6 +474,7 @@ email:
 - **`from`**: default sender for `send()`.
 - **`allowed_from`**: senders the worker may use, as exact addresses or `*@domain`. Without it, any address on a verified domain of the organization is allowed.
 - **`receive`**: addresses or whole domains (`*@domain`) whose email is delivered to the worker's `email()` handler. See [Receiving email](/email/workers#receiving-email).
+- **`inbox`**: `true` gives the project a private, receive-only `<random>@in.ploy.email` address, without email access. See [Inbox address](/email/workers#inbox-address).
 
 Only production deployments update these settings; preview deployments use the production settings.
 

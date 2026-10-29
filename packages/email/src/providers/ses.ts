@@ -24,6 +24,7 @@ import type {
 	EmailProvider,
 	OutgoingEmail,
 	OutgoingRawEmail,
+	ProviderSendResult,
 } from "@/providers/types.js";
 
 function errorName(error: unknown): string | undefined {
@@ -48,6 +49,25 @@ async function ignoring<T>(
 /** SES message tag values allow letters, digits, `_` and `-`. */
 function tagValue(value: string): string {
 	return value.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 256) || "_";
+}
+
+/**
+ * The Message-ID header SES gives a message: `<id@email.amazonses.com>` in
+ * us-east-1, `<id@<region>.amazonses.com>` elsewhere.
+ */
+export function sesHeaderMessageId(messageId: string, region: string): string {
+	const host = region === "us-east-1" ? "email" : region;
+	return `<${messageId}@${host}.amazonses.com>`;
+}
+
+function sent(messageId: string | undefined): ProviderSendResult {
+	if (!messageId) {
+		throw new Error("SES accepted the message without a message ID");
+	}
+	return {
+		messageId,
+		headerMessageId: sesHeaderMessageId(messageId, sesRegion()),
+	};
 }
 
 function checkState(status: string | undefined): DomainCheckState {
@@ -127,10 +147,7 @@ export function createSesProvider(): EmailProvider {
 					})),
 				}),
 			);
-			if (!result.MessageId) {
-				throw new Error("SES accepted the message without a message ID");
-			}
-			return { messageId: result.MessageId };
+			return sent(result.MessageId);
 		},
 
 		async sendRaw(email: OutgoingRawEmail) {
@@ -147,10 +164,7 @@ export function createSesProvider(): EmailProvider {
 					})),
 				}),
 			);
-			if (!result.MessageId) {
-				throw new Error("SES accepted the message without a message ID");
-			}
-			return { messageId: result.MessageId };
+			return sent(result.MessageId);
 		},
 
 		async ensureTenant(tenant) {

@@ -8,6 +8,7 @@ import type {
 	EmailProvider,
 	OutgoingEmail,
 	OutgoingRawEmail,
+	ProviderSendResult,
 } from "@/providers/types.js";
 
 /**
@@ -39,6 +40,16 @@ function unverifiedDomains(): Pick<
 	};
 }
 
+function logged(): ProviderSendResult {
+	const messageId = `log-${randomUUID()}`;
+	return { messageId, headerMessageId: `<${messageId}@localhost>` };
+}
+
+/** SMTP returns the Message-ID header it set; it doubles as the ID. */
+function smtpSent(info: { messageId: string }): ProviderSendResult {
+	return { messageId: info.messageId, headerMessageId: info.messageId };
+}
+
 /** Logs messages instead of sending them (local development and tests). */
 export function createLogProvider(): EmailProvider {
 	return {
@@ -53,7 +64,7 @@ export function createLogProvider(): EmailProvider {
 				subject: email.subject,
 				text: email.text,
 			});
-			return { messageId: `log-${randomUUID()}` };
+			return logged();
 		},
 		async sendRaw(email: OutgoingRawEmail) {
 			logger.info("Raw email not sent (EMAIL_PROVIDER=log)", {
@@ -61,7 +72,7 @@ export function createLogProvider(): EmailProvider {
 				to: email.to,
 				size: email.raw.byteLength,
 			});
-			return { messageId: `log-${randomUUID()}` };
+			return logged();
 		},
 	};
 }
@@ -93,14 +104,14 @@ export function createSmtpProvider(): EmailProvider {
 				text: email.text || undefined,
 				headers: email.headers,
 			});
-			return { messageId: info.messageId };
+			return smtpSent(info);
 		},
 		async sendRaw(email: OutgoingRawEmail) {
 			const info = await transport.sendMail({
 				envelope: { from: email.from, to: email.to },
 				raw: Buffer.from(email.raw),
 			});
-			return { messageId: info.messageId };
+			return smtpSent(info);
 		},
 	};
 }

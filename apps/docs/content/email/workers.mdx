@@ -41,6 +41,7 @@ email:
 | `from`         | Default sender, `hello@acme.com` or `Acme <hello@acme.com>`. Used when `send()` is called without `from`.                                            |
 | `allowed_from` | Senders the worker may use: exact addresses or a whole domain as `*@domain`. Without it, any address on a verified domain of the organization works. |
 | `receive`      | Addresses or whole domains (`*@domain`) whose email is delivered to the worker's `email()` handler. See [Receiving email](#receiving-email).         |
+| `inbox`        | `true` gives the project a private, receive-only inbox address. Works without email access. See [Inbox address](#inbox-address).                     |
 
 The settings are taken from your production deployment's `ploy.yaml`. Preview
 deployments use the same settings as production.
@@ -66,8 +67,10 @@ export default {
 };
 ```
 
-`send()` resolves with the ID of the message once Ploy has accepted it for
-delivery.
+`send()` resolves once Ploy has accepted the email for delivery, with its Ploy
+`id` and its `messageId`, the `Message-ID` header recipients see. A reply to
+the email carries that `messageId` in its `In-Reply-To` header; see
+[Conversations](#conversations).
 
 | Option    | Type                 | Description                                                                                                                  |
 | --------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -144,7 +147,9 @@ export default {
 ```
 
 A pattern is either an exact address or a whole domain as `*@domain`. When
-both match, the exact address wins. Each address can belong to only one
+both match, the exact address wins. An exact address also receives its
+`+tag` variants: `support@acme.ploy.email` receives
+`support+order-42@acme.ploy.email` too. Each address can belong to only one
 project of your organization; a deployment that claims an address another
 project already receives at fails with an error in the build logs. Like the
 other `email` settings, `receive` is taken from your production deployment.
@@ -169,6 +174,48 @@ only needed if the worker also calls `send()`.
 and count towards your daily limit like `send()`. Messages up to 25 MB are
 delivered; up to 10 MB can be forwarded.
 
+### Conversations
+
+A customer's reply goes to the address your worker sent from (or its
+`replyTo`), so keep that address in `email.receive`:
+
+- **Replies to received email:** `reply()` sends from the address the email
+  arrived at, threaded on the original. When the customer answers, the email
+  arrives at the same address and your `email()` handler runs again.
+- **Email your worker starts:** send `from` an address in `email.receive`, or
+  set `replyTo` to one. A deployment whose `email.from` does not receive email
+  logs a warning, since replies to it would be dropped.
+
+To tell conversations apart, put an ID in a `+tag`. Sending from
+`support+order-42@acme.ploy.email` works whenever `support@acme.ploy.email` is
+allowed, and the customer's reply arrives with `message.to` set to the tagged
+address:
+
+```typescript title="src/index.ts"
+export default {
+	async fetch(request: Request, env: Env) {
+		const { messageId } = await env.EMAIL.send({
+			from: "Acme Support <support+order-42@acme.ploy.email>",
+			to: "jane@example.com",
+			subject: "About your order #42",
+			text: "Your order is delayed by a day.",
+		});
+		// Store messageId to match the reply's In-Reply-To header too.
+		return Response.json({ messageId });
+	},
+	async email(message, env) {
+		const tag = /\+([^@]+)@/.exec(message.to)?.[1]; // "order-42"
+		const inReplyTo = message.headers.get("in-reply-to");
+		// Look up the conversation by tag or inReplyTo, then answer:
+		await message.reply({ text: "Thanks, we're on it." });
+	},
+} satisfies Ploy<Env>;
+```
+
+`send()` and `reply()` both return the email's `messageId`; to continue a
+thread with `send()`, pass the last one as `In-Reply-To` and `References` in
+`headers`.
+
 ### Delivery
 
 Ploy delivers every email at least once. When the handler throws or the
@@ -177,6 +224,27 @@ deployment cannot be reached, Ploy tries again after 30 seconds, 2 minutes and
 containing a virus, and email to addresses no project receives at, is not
 delivered. The **Email** page in the dashboard lists the received emails of
 the last 30 days with their status.
+
+### Inbox address
+
+For automations that only need to receive email, such as parsing invoices or
+feeding an agent, set `inbox: true`. Ploy gives the project a private address
+like `3f9a0c27d1b84e6f5a20@in.ploy.email` and delivers its email to the
+`email()` handler. No email access or domain is needed.
+
+```yaml title="ploy.yaml"
+email:
+  inbox: true
+```
+
+The address is listed in the build logs and on the **Email** page, and stays
+the same across deployments. It is random, so only senders you give it to can
+reach it. Removing `inbox` (or the whole `email` section) releases the
+address; turning it on again creates a new one.
+
+An inbox address only receives: `forward()` and `reply()` fail with
+`invalid_sender`. Each organization's inboxes receive up to 1,000 emails per
+day; further email is dropped.
 
 ### Your own domain
 

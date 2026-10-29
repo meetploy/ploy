@@ -155,6 +155,22 @@ describe("recordInboundEmail", () => {
 		]);
 	});
 
+	test("routes a +tagged address like the address without it", async () => {
+		const base = notification();
+		const parsed = parseInboundNotification({
+			...base,
+			receipt: { ...base.receipt, recipients: [`Support+Order-7@${domain}`] },
+		})!;
+		await recordInboundEmail(parsed);
+		expect(await rows(parsed.sesMessageId)).toMatchObject([
+			{
+				recipient: `support+order-7@${domain}`,
+				projectId,
+				status: EmailInboundStatus.RECEIVED,
+			},
+		]);
+	});
+
 	test("drops spam and viruses", async () => {
 		const parsed = parseInboundNotification(
 			notification({
@@ -182,6 +198,99 @@ describe("recordInboundEmail", () => {
 		})!;
 		await recordInboundEmail(parsed);
 		expect(await rows(parsed.sesMessageId)).toEqual([]);
+	});
+});
+
+describe("inbox addresses", () => {
+	const inbox = `${randomBytes(10).toString("hex")}@in.ploy.email`;
+	let inboxOrganizationId: string;
+	let inboxProjectId: string;
+
+	function inboxNotification(recipient = inbox) {
+		const base = notification();
+		return parseInboundNotification({
+			...base,
+			receipt: { ...base.receipt, recipients: [recipient] },
+		})!;
+	}
+
+	beforeAll(async () => {
+		const [organization] = await db
+			.insert(tables.organization)
+			.values({ name: `Inbox test ${suffix}` })
+			.returning();
+		inboxOrganizationId = organization.id;
+		const [project] = await db
+			.insert(tables.project)
+			.values({
+				name: `inbox-${suffix}`,
+				organizationId: inboxOrganizationId,
+				deploymentUrl: `inbox-${suffix}.example.test`,
+			})
+			.returning();
+		inboxProjectId = project.id;
+		await db
+			.insert(tables.projectEmailBinding)
+			.values({ projectId: inboxProjectId, inboxAddress: inbox });
+	});
+
+	afterAll(async () => {
+		await db
+			.delete(tables.organization)
+			.where(eq(tables.organization.id, inboxOrganizationId));
+	});
+
+	test("routes mail to the project without email access", async () => {
+		const parsed = inboxNotification(inbox.toUpperCase());
+		await recordInboundEmail(parsed);
+		expect(await rows(parsed.sesMessageId)).toMatchObject([
+			{
+				organizationId: inboxOrganizationId,
+				projectId: inboxProjectId,
+				recipient: inbox,
+				status: EmailInboundStatus.RECEIVED,
+			},
+		]);
+	});
+
+	test("ignores unknown inbox addresses", async () => {
+		const parsed = inboxNotification(
+			`${randomBytes(10).toString("hex")}@in.ploy.email`,
+		);
+		await recordInboundEmail(parsed);
+		expect(await rows(parsed.sesMessageId)).toEqual([]);
+	});
+
+	test("refuses to reply or forward from an inbox", async () => {
+		const parsed = inboxNotification();
+		await recordInboundEmail(parsed);
+		const [row] = await rows(parsed.sesMessageId);
+		const inboundRow = { ...row, projectId: inboxProjectId };
+		expect(
+			await errorCode(replyToInboundEmail(inboundRow, { text: "Thanks" })),
+		).toBe("invalid_sender");
+		expect(
+			await errorCode(
+				forwardInboundEmail(inboundRow, {
+					rcptTo: "team@example.org",
+					raw: new TextEncoder().encode("Subject: Hi\r\n\r\nHello"),
+					headers: {},
+				}),
+			),
+		).toBe("invalid_sender");
+	});
+
+	test("drops mail while email is suspended", async () => {
+		await db.insert(tables.emailAccess).values({
+			organizationId: inboxOrganizationId,
+			useCase: "Inbox automation for invoices.",
+			status: EmailAccessStatus.SUSPENDED,
+		});
+		const parsed = inboxNotification();
+		await recordInboundEmail(parsed);
+		const [row] = await rows(parsed.sesMessageId);
+		expect(row.status).toBe(EmailInboundStatus.DROPPED);
+		expect(row.error).toContain("suspended");
 	});
 });
 

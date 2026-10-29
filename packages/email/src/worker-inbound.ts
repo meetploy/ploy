@@ -1,5 +1,6 @@
 import { formatMailbox, parseMailbox } from "@/addresses.js";
 import { EmailError } from "@/errors.js";
+import { isInboxAddress } from "@/inbox.js";
 import { messageHeader, rewriteForwardedMessage } from "@/mime.js";
 import { sendEmail, sendRawEmail } from "@/send.js";
 
@@ -32,6 +33,16 @@ function workerError(error: unknown): never {
 	throw error;
 }
 
+/** Inbox addresses only receive: nothing is ever sent from them. */
+function assertSendsFromRecipient(row: InboundRow, action: string): void {
+	if (isInboxAddress(row.recipient)) {
+		throw new EmailError(
+			"invalid_sender",
+			`Email received at an inbox address cannot be ${action}. Receive at an address on your ploy.email or custom domain to send from it.`,
+		);
+	}
+}
+
 /** A Message-ID usable in In-Reply-To and References, or null. */
 function threadId(messageId: string | null): string | null {
 	return messageId && /^<[^<>\s]+>$/.test(messageId) ? messageId : null;
@@ -60,7 +71,8 @@ function replyRecipient(row: InboundRow): string {
 export async function replyToInboundEmail(
 	row: InboundRow & { projectId: string },
 	options: unknown,
-): Promise<{ id: string }> {
+): Promise<{ id: string; messageId: string }> {
+	assertSendsFromRecipient(row, "replied to");
 	const input = typeof options === "object" && options !== null ? options : {};
 	const originalSubject = row.subject.trim();
 	const defaultSubject = /^re:/i.test(originalSubject)
@@ -98,7 +110,7 @@ export async function replyToInboundEmail(
 		text: email.text,
 		headers: email.headers,
 	});
-	return { id: sent.id };
+	return { id: sent.id, messageId: sent.messageId };
 }
 
 /**
@@ -112,6 +124,7 @@ export async function forwardInboundEmail(
 	row: InboundRow & { projectId: string },
 	input: { rcptTo: string; raw: Uint8Array; headers: unknown },
 ): Promise<{ id: string }> {
+	assertSendsFromRecipient(row, "forwarded");
 	if (input.raw.byteLength > MAX_FORWARD_EMAIL_BYTES) {
 		throw new EmailError(
 			"invalid_request",
