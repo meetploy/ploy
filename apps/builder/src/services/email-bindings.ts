@@ -8,6 +8,7 @@ import {
 	eq,
 	tables,
 } from "@meetploy/db";
+import { generateInboxAddress } from "@meetploy/email";
 import { emailPatternDomain, normalizeEmailPattern } from "@meetploy/shared";
 
 import type { PloyEmailConfig } from "@meetploy/tools";
@@ -150,17 +151,27 @@ export async function syncEmailBinding(
 			`Creating email binding: ${email.binding}${email.from ? ` (from ${email.from})` : ""}`,
 		);
 	}
-	if (patterns.length > 0) {
+
+	const existing = await db.query.projectEmailBinding.findFirst({
+		where: { projectId: { eq: project.id } },
+		columns: { inboxAddress: true },
+	});
+	const inboxAddress = email.inbox
+		? (existing?.inboxAddress ?? generateInboxAddress())
+		: null;
+	const addresses = inboxAddress ? [...patterns, inboxAddress] : patterns;
+	if (addresses.length > 0) {
 		addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`Receiving email at: ${patterns.join(", ")}`,
+			`Receiving email at: ${addresses.join(", ")}`,
 		);
 	}
 	const values = {
 		bindingName: email.binding ?? null,
 		fromAddress: email.from ?? null,
 		allowedFrom: email.allowed_from ?? [],
+		inboxAddress,
 	};
 	await db
 		.insert(tables.projectEmailBinding)

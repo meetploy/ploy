@@ -117,7 +117,8 @@ export interface PloyHandler<TEnv = unknown> {
 	scheduled?: ScheduledHandler<TEnv>;
 
 	/**
-	 * Handle email received at the addresses in `email.receive`.
+	 * Handle email received at the addresses in `email.receive` or the
+	 * project's `email.inbox` address.
 	 * @param message - The received email.
 	 * @param env - Environment bindings.
 	 * @param ctx - Execution context.

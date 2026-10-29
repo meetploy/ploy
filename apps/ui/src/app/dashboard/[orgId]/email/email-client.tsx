@@ -125,7 +125,14 @@ export function EmailClient({ orgId, initialEmailData }: Props) {
 						canManage={canManage}
 					/>
 				) : (
-					<AccessSection orgId={orgId} access={access} canManage={canManage} />
+					<>
+						<AccessSection
+							orgId={orgId}
+							access={access}
+							canManage={canManage}
+						/>
+						<ReceivingSection orgId={orgId} />
+					</>
 				)}
 			</div>
 		</div>
@@ -475,8 +482,10 @@ function ReceivingSection({ orgId }: { orgId: string }) {
 			<div className="pt-2">
 				<h2 className="text-xl font-semibold tracking-tight">Receiving</h2>
 				<p className="text-sm text-muted-foreground mt-1">
-					Projects receive email at the addresses listed under email.receive in
-					their ploy.yaml, in an email() handler.
+					Projects receive email in an email() handler, at the addresses listed
+					under email.receive in their ploy.yaml. With email.inbox: true a
+					project also gets a private inbox address, which works without email
+					access.
 				</p>
 			</div>
 
@@ -508,7 +517,14 @@ function ReceivingSection({ orgId }: { orgId: string }) {
 									{routeList.map((route) => (
 										<TableRow key={route.id}>
 											<TableCell className="font-mono text-sm">
-												{route.pattern}
+												<div className="flex flex-wrap items-center gap-2">
+													<span className="break-all">{route.pattern}</span>
+													{route.inbox && (
+														<Tag icon={<Inbox className="h-3 w-3" />}>
+															Inbox
+														</Tag>
+													)}
+												</div>
 											</TableCell>
 											<TableCell className="text-sm">
 												{route.projectName}

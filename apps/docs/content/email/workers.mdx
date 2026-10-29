@@ -41,6 +41,7 @@ email:
 | `from`         | Default sender, `hello@acme.com` or `Acme <hello@acme.com>`. Used when `send()` is called without `from`.                                            |
 | `allowed_from` | Senders the worker may use: exact addresses or a whole domain as `*@domain`. Without it, any address on a verified domain of the organization works. |
 | `receive`      | Addresses or whole domains (`*@domain`) whose email is delivered to the worker's `email()` handler. See [Receiving email](#receiving-email).         |
+| `inbox`        | `true` gives the project a private, receive-only inbox address. Works without email access. See [Inbox address](#inbox-address).                     |
 
 The settings are taken from your production deployment's `ploy.yaml`. Preview
 deployments use the same settings as production.
@@ -177,6 +178,27 @@ deployment cannot be reached, Ploy tries again after 30 seconds, 2 minutes and
 containing a virus, and email to addresses no project receives at, is not
 delivered. The **Email** page in the dashboard lists the received emails of
 the last 30 days with their status.
+
+### Inbox address
+
+For automations that only need to receive email, such as parsing invoices or
+feeding an agent, set `inbox: true`. Ploy gives the project a private address
+like `3f9a0c27d1b84e6f5a20@in.ploy.email` and delivers its email to the
+`email()` handler. No email access or domain is needed.
+
+```yaml title="ploy.yaml"
+email:
+  inbox: true
+```
+
+The address is listed in the build logs and on the **Email** page, and stays
+the same across deployments. It is random, so only senders you give it to can
+reach it. Removing `inbox` (or the whole `email` section) releases the
+address; turning it on again creates a new one.
+
+An inbox address only receives: `forward()` and `reply()` fail with
+`invalid_sender`. Each organization's inboxes receive up to 1,000 emails per
+day; further email is dropped.
 
 ### Your own domain
 

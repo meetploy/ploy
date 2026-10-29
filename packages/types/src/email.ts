@@ -64,8 +64,8 @@ export interface EmailReplyOptions {
 }
 
 /**
- * An email received at an address in `email.receive`, passed to the
- * worker's `email()` handler.
+ * An email received at an address in `email.receive` or the `email.inbox`
+ * address, passed to the worker's `email()` handler.
  */
 export interface PloyEmailMessage {
 	/** Envelope sender (SMTP MAIL FROM). */

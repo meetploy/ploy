@@ -120,3 +120,38 @@ describe("syncEmailBinding receive routes", () => {
 		).toBeUndefined();
 	});
 });
+
+describe("syncEmailBinding inbox", () => {
+	async function inboxAddress(projectId: string) {
+		const binding = await db.query.projectEmailBinding.findFirst({
+			where: { projectId: { eq: projectId } },
+			columns: { inboxAddress: true },
+		});
+		return binding?.inboxAddress ?? null;
+	}
+
+	test("creates a random address and keeps it across deploys", async () => {
+		await syncEmailBinding("dep", sales, { inbox: true });
+		const address = await inboxAddress(sales.id);
+		expect(address).toMatch(/^[0-9a-f]{20}@in\.ploy\.email$/);
+
+		await syncEmailBinding("dep", sales, {
+			inbox: true,
+			receive: [`*@${platform}`],
+		});
+		expect(await inboxAddress(sales.id)).toBe(address);
+		expect(await patterns(sales.id)).toEqual([`*@${platform}`]);
+	});
+
+	test("turning the inbox off releases the address", async () => {
+		await syncEmailBinding("dep", sales, { inbox: true });
+		const address = await inboxAddress(sales.id);
+		await syncEmailBinding("dep", sales, { inbox: false });
+		expect(await inboxAddress(sales.id)).toBeNull();
+
+		await syncEmailBinding("dep", sales, { inbox: true });
+		const renewed = await inboxAddress(sales.id);
+		expect(renewed).not.toBeNull();
+		expect(renewed).not.toBe(address);
+	});
+});

@@ -44,11 +44,17 @@ function previewDocument(html: string): string {
 }
 
 /** Delivers a test email to the worker's email() handler. */
-function TestEmailCard({ receive }: { receive: string[] }) {
+function TestEmailCard({
+	receive,
+	inbox,
+}: {
+	receive: string[];
+	inbox: boolean;
+}) {
 	const queryClient = useQueryClient();
 	const defaultTo = receive[0]?.startsWith("*@")
 		? `test${receive[0].slice(1)}`
-		: (receive[0] ?? "");
+		: (receive[0] ?? (inbox ? "inbox@in.ploy.email" : ""));
 	const [form, setForm] = useState<TestEmailInput>({
 		from: "sender@example.com",
 		to: defaultTo,
@@ -74,8 +80,8 @@ function TestEmailCard({ receive }: { receive: string[] }) {
 				<CardTitle>Send test email</CardTitle>
 				<CardDescription>
 					Delivers an email to your worker&apos;s email() handler, as if it
-					arrived at an address in email.receive. Replies and forwards land in
-					the inbox below.
+					arrived at an address in email.receive or the project&apos;s inbox
+					address. Replies and forwards land in the inbox below.
 				</CardDescription>
 			</CardHeader>
 			<CardContent>
@@ -242,7 +248,10 @@ export function AuthEmailsPage() {
 					</Button>
 				</PageHeader>
 				{config?.email && (
-					<TestEmailCard receive={config.email.receive ?? []} />
+					<TestEmailCard
+						receive={config.email.receive ?? []}
+						inbox={config.email.inbox ?? false}
+					/>
 				)}
 				<div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
 					<Card>

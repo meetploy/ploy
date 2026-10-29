@@ -1,8 +1,14 @@
 import { parseMailbox } from "@/addresses.js";
-import { inboundBucket } from "@/config.js";
+import { inboundBucket, inboxEmailDomain } from "@/config.js";
 import { isReceivingDomain } from "@/domains.js";
+import { consumeInboxQuota, INBOX_DAILY_LIMIT } from "@/quotas.js";
 
-import { db, EmailInboundStatus, tables } from "@meetploy/db";
+import {
+	db,
+	EmailAccessStatus,
+	EmailInboundStatus,
+	tables,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { matchEmailRoute } from "@meetploy/shared";
 
@@ -101,6 +107,82 @@ function headerValue(value: string | null, max = 998): string | null {
 	return value ? value.replace(/[\r\n]+/g, " ").slice(0, max) : null;
 }
 
+/** Stores one recipient of a message; `error` drops it instead of delivering. */
+async function insertInbound(
+	notification: InboundNotification,
+	target: {
+		organizationId: string;
+		projectId: string | null;
+		recipient: string;
+		error: string | null;
+	},
+): Promise<void> {
+	await db
+		.insert(tables.emailInbound)
+		.values({
+			organizationId: target.organizationId,
+			projectId: target.projectId,
+			sesMessageId: notification.sesMessageId,
+			recipient: target.recipient,
+			envelopeFrom: notification.source.slice(0, 998),
+			fromAddress: headerValue(notification.from),
+			replyTo: headerValue(notification.replyTo),
+			messageId: headerValue(notification.messageId),
+			subject: headerValue(notification.subject) ?? "",
+			s3Bucket: notification.bucket,
+			s3Key: notification.objectKey,
+			status: target.error
+				? EmailInboundStatus.DROPPED
+				: EmailInboundStatus.RECEIVED,
+			nextAttemptAt: target.error ? null : new Date(),
+			error: target.error,
+		})
+		.onConflictDoNothing({
+			target: [tables.emailInbound.sesMessageId, tables.emailInbound.recipient],
+		});
+}
+
+/**
+ * Mail to a project's inbox address. Inboxes need no email access, so they
+ * are capped per organization and stop when an admin suspends email.
+ */
+async function recordInboxEmail(
+	notification: InboundNotification,
+	recipient: string,
+	dropReason: string | null,
+): Promise<void> {
+	const binding = await db.query.projectEmailBinding.findFirst({
+		where: { inboxAddress: { eq: recipient } },
+		columns: { projectId: true },
+		with: { project: { columns: { organizationId: true } } },
+	});
+	const organizationId = binding?.project?.organizationId;
+	if (!binding || !organizationId) {
+		logger.info("Inbound email for an unknown inbox", {
+			sesMessageId: notification.sesMessageId,
+		});
+		return;
+	}
+
+	const access = await db.query.emailAccess.findFirst({
+		where: { organizationId: { eq: organizationId } },
+		columns: { status: true },
+	});
+	const error =
+		dropReason ??
+		(access?.status === EmailAccessStatus.SUSPENDED
+			? "Email is suspended for this organization."
+			: (await consumeInboxQuota(organizationId))
+				? null
+				: `The organization's inboxes received their daily limit of ${INBOX_DAILY_LIMIT} emails.`);
+	await insertInbound(notification, {
+		organizationId,
+		projectId: binding.projectId,
+		recipient,
+		error,
+	});
+}
+
 /**
  * Records a received message once per recipient: routed recipients wait for
  * delivery to their project's worker, everything else is dropped with a
@@ -132,6 +214,10 @@ export async function recordInboundEmail(
 			continue;
 		}
 		const domain = recipient.slice(recipient.lastIndexOf("@") + 1);
+		if (domain === inboxEmailDomain()) {
+			await recordInboxEmail(notification, recipient, dropReason);
+			continue;
+		}
 		const emailDomain = await db.query.emailDomain.findFirst({
 			where: { domain: { eq: domain } },
 			columns: { organizationId: true, kind: true, receivingEnabled: true },
@@ -152,41 +238,19 @@ export async function recordInboundEmail(
 			columns: { pattern: true, projectId: true },
 		});
 		const route = matchEmailRoute(routes, recipient);
-		const error =
-			dropReason ??
-			(route ? null : "No project receives email for this address.");
 		if (!route) {
 			logger.info("Inbound email without a route", {
 				organizationId: emailDomain.organizationId,
 				sesMessageId: notification.sesMessageId,
 			});
 		}
-
-		await db
-			.insert(tables.emailInbound)
-			.values({
-				organizationId: emailDomain.organizationId,
-				projectId: route?.projectId ?? null,
-				sesMessageId: notification.sesMessageId,
-				recipient,
-				envelopeFrom: notification.source.slice(0, 998),
-				fromAddress: headerValue(notification.from),
-				replyTo: headerValue(notification.replyTo),
-				messageId: headerValue(notification.messageId),
-				subject: headerValue(notification.subject) ?? "",
-				s3Bucket: notification.bucket,
-				s3Key: notification.objectKey,
-				status: error
-					? EmailInboundStatus.DROPPED
-					: EmailInboundStatus.RECEIVED,
-				nextAttemptAt: error ? null : new Date(),
-				error,
-			})
-			.onConflictDoNothing({
-				target: [
-					tables.emailInbound.sesMessageId,
-					tables.emailInbound.recipient,
-				],
-			});
+		await insertInbound(notification, {
+			organizationId: emailDomain.organizationId,
+			projectId: route?.projectId ?? null,
+			recipient,
+			error:
+				dropReason ??
+				(route ? null : "No project receives email for this address."),
+		});
 	}
 }
