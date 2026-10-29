@@ -14,9 +14,9 @@ import {
 } from "@meetploy/db";
 
 import {
-	processEmailDeliveryNotifications,
 	queueOwnerFailure,
 	queueSenderFailure,
+	processEmailDeliveryNotifications as dispatchNotifications,
 } from "./delivery-failures.js";
 
 const mocks = vi.hoisted(() => ({
@@ -424,4 +424,32 @@ test("accepts small clock skew in the trusted SES receive time", async () => {
 	const row = await inbound({ sesReceivedAt: new Date(Date.now() + 30_000) });
 	await queueSenderFailure(row.id, "delivery_failed");
 	expect(await notification(row.id)).toMatchObject({ status: "pending" });
+});
+async function processEmailDeliveryNotifications() {
+	// PostgreSQL defaults have microsecond precision; make test notifications explicitly due.
+	await db
+		.update(tables.emailDeliveryNotification)
+		.set({ nextAttemptAt: new Date(0) })
+		.where(eq(tables.emailDeliveryNotification.organizationId, organizationId));
+	await dispatchNotifications();
+}
+test("waits for the scheduled attempt before dispatching a notification", async () => {
+	const row = await inbound();
+	await queueSenderFailure(row.id, "delivery_failed");
+	await db
+		.update(tables.emailDeliveryNotification)
+		.set({ nextAttemptAt: new Date(Date.now() + 60_000) })
+		.where(eq(tables.emailDeliveryNotification.inboundId, row.id));
+	await dispatchNotifications();
+	expect(mocks.bounce).not.toHaveBeenCalled();
+	expect(await notification(row.id)).toMatchObject({
+		status: "pending",
+		attempts: 0,
+	});
+	await processEmailDeliveryNotifications();
+	expect(mocks.bounce).toHaveBeenCalledTimes(1);
+	expect(await notification(row.id)).toMatchObject({
+		status: "sent",
+		attempts: 1,
+	});
 });
