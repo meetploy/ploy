@@ -10,6 +10,7 @@ import {
 	EmailDomainStatus,
 	EmailMessageStatus,
 	tables,
+	shortid,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { MAX_WORKER_EMAIL_RECIPIENTS } from "@meetploy/shared";
@@ -216,6 +217,7 @@ async function deliver(
 	}) => Promise<ProviderSendResult>,
 ): Promise<SentEmail> {
 	const rows = authorized.recipients.map((toAddress) => ({
+		id: shortid(),
 		organizationId: input.organizationId,
 		projectId: input.projectId,
 		emailDomainId: authorized.emailDomainId,
@@ -254,11 +256,21 @@ async function deliver(
 		throw new EmailError("send_failed", "The email could not be sent.");
 	}
 
-	const inserted = await db
-		.insert(tables.emailMessage)
-		.values(rows.map((row) => ({ ...row, providerMessageId })))
-		.returning({ id: tables.emailMessage.id });
-	const ids = inserted.map((row) => row.id);
+	// Delivery has succeeded. A log write failure must not turn it into a
+	// failed send and make a caller retry an email already handed to the provider.
+	try {
+		await db
+			.insert(tables.emailMessage)
+			.values(rows.map((row) => ({ ...row, providerMessageId })));
+	} catch (error) {
+		logger.error("Could not record a sent email", {
+			organizationId: input.organizationId,
+			projectId: input.projectId,
+			providerMessageId,
+			err: error instanceof Error ? error : new Error(String(error)),
+		});
+	}
+	const ids = rows.map((row) => row.id);
 	return { id: ids[0], ids, providerMessageId, messageId };
 }
 

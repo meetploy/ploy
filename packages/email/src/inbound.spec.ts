@@ -6,12 +6,15 @@ import {
 	db,
 	EmailAccessStatus,
 	EmailInboundStatus,
+	EmailSuppressionReason,
 	eq,
 	tables,
 } from "@meetploy/db";
 
 import { provisionPlatformDomain } from "./domains.js";
 import { parseInboundNotification, recordInboundEmail } from "./inbound.js";
+import { messageHeader } from "./mime.js";
+import { emailProvider } from "./providers/index.js";
 import { isReplyRelayAddress, relayReply } from "./reply-relay.js";
 import { forwardInboundEmail, replyToInboundEmail } from "./worker-inbound.js";
 
@@ -430,6 +433,23 @@ describe("reply relay", () => {
 		expect(isReplyRelayAddress(relay.address)).toBe(true);
 	});
 
+	test("both Reply and Reply All point only at the relay", async () => {
+		const sendRaw = vi.spyOn(emailProvider(), "sendRaw");
+		try {
+			const relay = await forwardWithRelay();
+			const forwarded = sendRaw.mock.calls[0][0];
+			expect(forwarded.from).toBe(relay.address);
+			expect(messageHeader(forwarded.raw, "from")).toContain(
+				`<${relay.address}>`,
+			);
+			expect(messageHeader(forwarded.raw, "reply-to")).toBe(relay.address);
+			expect(messageHeader(forwarded.raw, "to")).toBe("me@example.org");
+			expect(messageHeader(forwarded.raw, "cc")).toBeNull();
+		} finally {
+			sendRaw.mockRestore();
+		}
+	});
+
 	test("routes authenticated replies from the forward target", async () => {
 		const relay = await forwardWithRelay();
 		const parsed = replyNotification(relay.address.toUpperCase());
@@ -519,9 +539,142 @@ describe("reply relay", () => {
 			where: { id: { eq: relay.id } },
 		});
 		expect(updated!.references).toContain(result.sent.messageId);
+		expect(updated!.inReplyTo).toBe(result.sent.messageId);
 		expect(updated!.expiresAt.getTime()).toBeGreaterThanOrEqual(
 			relay.expiresAt.getTime(),
 		);
+	});
+
+	async function receivedRow() {
+		const parsed = parseInboundNotification(notification())!;
+		await recordInboundEmail(parsed);
+		const row = (await rows(parsed.sesMessageId)).find(
+			(candidate) => candidate.projectId === projectId,
+		)!;
+		return { ...row, projectId };
+	}
+
+	test("relays from a tagged receiving address next to its base", async () => {
+		const row = await receivedRow();
+		await forwardInboundEmail(
+			{ ...row, recipient: `support+order-42@${domain}` },
+			{
+				rcptTo: "tagged@example.org",
+				raw: forwardRaw,
+				headers: {},
+				relayReplies: true,
+			},
+		);
+		const relay = await db.query.emailReplyRelay.findFirst({
+			where: { replier: { eq: "tagged@example.org" } },
+		});
+		expect(relay!.address).toMatch(/^support\+ploy-[0-9a-f]{20}@/);
+		expect(relay!.sender).toBe(`support+order-42@${domain}`);
+	});
+
+	test("refuses addresses a relay cannot be built from", async () => {
+		const row = await receivedRow();
+		const forward = (recipient: string) =>
+			forwardInboundEmail(
+				{ ...row, recipient },
+				{
+					rcptTo: "me@example.org",
+					raw: forwardRaw,
+					headers: {},
+					relayReplies: true,
+				},
+			);
+		expect(await errorCode(forward(`${"a".repeat(50)}@${domain}`))).toBe(
+			"invalid_request",
+		);
+		expect(await errorCode(forward(`+team@${domain}`))).toBe("invalid_request");
+	});
+
+	test("removes the relay when the forward is refused", async () => {
+		await db.insert(tables.emailSuppression).values({
+			organizationId,
+			email: "blocked@example.org",
+			reason: EmailSuppressionReason.MANUAL,
+		});
+		const row = await receivedRow();
+		expect(
+			await errorCode(
+				forwardInboundEmail(row, {
+					rcptTo: "blocked@example.org",
+					raw: forwardRaw,
+					headers: {},
+					relayReplies: true,
+				}),
+			),
+		).toBe("recipient_suppressed");
+		expect(
+			await db.query.emailReplyRelay.findFirst({
+				where: { replier: { eq: "blocked@example.org" } },
+			}),
+		).toBeUndefined();
+	});
+
+	test("never routes a relay-shaped address through a wildcard", async () => {
+		const [route] = await db
+			.insert(tables.emailRoute)
+			.values({ organizationId, projectId, pattern: `*@${domain}` })
+			.returning();
+		const parsed = replyNotification(
+			`team+ploy-${randomBytes(10).toString("hex")}@${domain}`,
+		);
+		await recordInboundEmail(parsed);
+		await db
+			.delete(tables.emailRoute)
+			.where(eq(tables.emailRoute.id, route.id));
+		expect(await rows(parsed.sesMessageId)).toEqual([]);
+	});
+
+	test("revokes a relay when its original receiving route is removed", async () => {
+		const relay = await forwardWithRelay();
+		const route = await db.query.emailRoute.findFirst({
+			where: { organizationId, projectId, pattern: `support@${domain}` },
+		});
+		await db
+			.delete(tables.emailRoute)
+			.where(eq(tables.emailRoute.id, route!.id));
+		try {
+			const parsed = replyNotification(relay.address);
+			await recordInboundEmail(parsed);
+			expect(await rows(parsed.sesMessageId)).toEqual([]);
+		} finally {
+			await db.insert(tables.emailRoute).values(route!);
+		}
+	});
+
+	test("revokes a relay when its project moves to another organization", async () => {
+		const relay = await forwardWithRelay();
+		const [other] = await db
+			.insert(tables.organization)
+			.values({ name: `Relay transfer ${suffix}` })
+			.returning();
+		await db
+			.update(tables.project)
+			.set({ organizationId: other.id })
+			.where(eq(tables.project.id, projectId));
+		try {
+			const parsed = replyNotification(relay.address);
+			await recordInboundEmail(parsed);
+			expect(await rows(parsed.sesMessageId)).toEqual([]);
+			expect(
+				await relayReply(
+					{ organizationId, recipient: relay.address },
+					forwardRaw,
+				),
+			).toEqual({ dropped: "The reply address has expired." });
+		} finally {
+			await db
+				.update(tables.project)
+				.set({ organizationId })
+				.where(eq(tables.project.id, projectId));
+			await db
+				.delete(tables.organization)
+				.where(eq(tables.organization.id, other.id));
+		}
 	});
 
 	test("does not relay automatic replies or expired relays", async () => {
@@ -538,5 +691,35 @@ describe("reply relay", () => {
 				forwardRaw,
 			),
 		).toEqual({ dropped: "The reply address has expired." });
+	});
+});
+
+describe("relay bookkeeping", () => {
+	test("returns the sent reply even when the relay update fails", async () => {
+		const [relay] = await db
+			.insert(tables.emailReplyRelay)
+			.values({
+				organizationId,
+				projectId,
+				address: `support+ploy-${randomBytes(10).toString("hex")}@${domain}`,
+				sender: `support@${domain}`,
+				replier: "me@example.org",
+				recipient: "bookkeeping@example.com",
+				expiresAt: new Date(Date.now() + 60_000),
+			})
+			.returning();
+		const update = vi.spyOn(db, "update").mockImplementationOnce(() => {
+			throw new Error("Relay bookkeeping unavailable");
+		});
+		try {
+			const result = await relayReply(
+				{ organizationId, recipient: relay.address },
+				new TextEncoder().encode("Subject: Re: Help\r\n\r\nShips today"),
+			);
+			expect(result).toHaveProperty("sent.id");
+			expect(update).toHaveBeenCalledOnce();
+		} finally {
+			update.mockRestore();
+		}
 	});
 });

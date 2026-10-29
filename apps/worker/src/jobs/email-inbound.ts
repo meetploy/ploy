@@ -152,12 +152,13 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
 	const project = row.projectId
 		? await db.query.project.findFirst({
 				where: { id: { eq: row.projectId } },
-				columns: { status: true, deploymentUrl: true },
+				columns: { status: true, deploymentUrl: true, organizationId: true },
 				with: { organization: { columns: { status: true } } },
 			})
 		: undefined;
 	if (
 		!project ||
+		project.organizationId !== row.organizationId ||
 		project.status !== ProjectStatus.ACTIVE ||
 		project.organization?.status !== OrganizationStatus.ACTIVE
 	) {

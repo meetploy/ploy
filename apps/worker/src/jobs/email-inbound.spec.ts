@@ -331,6 +331,19 @@ describe("email-inbound job", () => {
 			});
 		});
 
+		test("revokes a queued relay when the original route is removed", async () => {
+			const row = await seed({ recipient: relayAddress });
+			await db
+				.delete(tables.emailRoute)
+				.where(eq(tables.emailRoute.projectId, projectId));
+			await processEmailInboundJob();
+			expect(getInboundEmail).not.toHaveBeenCalled();
+			expect(handlerInternalFetch).not.toHaveBeenCalled();
+			expect(await reload(row.id)).toMatchObject({
+				status: EmailInboundStatus.DROPPED,
+			});
+		});
+
 		test("drops replies to an expired relay", async () => {
 			const row = await seed({ recipient: relayAddress });
 			await db

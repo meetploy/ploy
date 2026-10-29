@@ -204,11 +204,11 @@ export async function forwardInboundEmail(
 			organizationId: row.organizationId,
 			projectId: row.projectId,
 			purpose: EmailPurpose.WORKER,
-			from: recipient.address,
+			from: relay.address,
 			to: [target.address],
 			subject,
 			raw: rewriteForwardedMessage(input.raw, {
-				from,
+				from: formatMailbox({ ...recipient, address: relay.address, name }),
 				replyTo: relay.address,
 				to: target.address,
 				headers,

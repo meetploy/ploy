@@ -35,7 +35,6 @@ function notification(recipients: string[]) {
 		spam: false,
 		virus: false,
 		spf: "PASS",
-		dkim: "PASS",
 		dmarc: "PASS",
 	};
 }

@@ -10,6 +10,7 @@ import {
 import { sendRawEmail } from "@/send.js";
 
 import { db, EmailPurpose, eq, lowercaseId, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 import { untaggedEmailAddress } from "@meetploy/shared";
 
 import type { InboundNotification } from "@/inbound.js";
@@ -43,12 +44,16 @@ export function isReplyRelayAddress(address: string): boolean {
 export async function findReplyRelay(
 	address: string,
 ): Promise<ReplyRelay | undefined> {
-	return await db.query.emailReplyRelay.findFirst({
+	const relay = await db.query.emailReplyRelay.findFirst({
 		where: {
 			address: { eq: address.trim().toLowerCase() },
 			expiresAt: { gt: new Date() },
 		},
+		with: { project: { columns: { organizationId: true } } },
 	});
+	return relay?.project?.organizationId === relay?.organizationId
+		? relay
+		: undefined;
 }
 
 /** The project's `email.from` display name, when it sends from `address`. */
@@ -82,6 +87,12 @@ export async function createReplyRelay(input: {
 }): Promise<ReplyRelay> {
 	const base = untaggedEmailAddress(input.receivedAt);
 	const at = base.lastIndexOf("@");
+	if (base.slice(0, at).includes("+")) {
+		throw new EmailError(
+			"invalid_request",
+			"Replies cannot be relayed for an address that starts with +.",
+		);
+	}
 	const local = `${base.slice(0, at)}+ploy-${lowercaseId()}`;
 	if (local.length > MAX_LOCAL_PART) {
 		throw new EmailError(
@@ -124,14 +135,10 @@ export async function deleteReplyRelay(id: string): Promise<void> {
  * target may reply, and only with mail its domain authenticates: DMARC passes,
  * or SPF passes for the From domain itself.
  */
-export async function replyRelayRefusal(
+export function replyRelayRefusal(
 	notification: Pick<InboundNotification, "from" | "source" | "spf" | "dmarc">,
-	address: string,
-): Promise<string | null> {
-	const relay = await findReplyRelay(address);
-	if (!relay) {
-		return "The reply address has expired.";
-	}
+	relay: Pick<ReplyRelay, "replier">,
+): string | null {
 	const from = notification.from ? parseMailbox(notification.from) : null;
 	if (from?.address.toLowerCase() !== relay.replier) {
 		return "Only the address the email was forwarded to can reply through this address.";
@@ -145,6 +152,11 @@ export async function replyRelayRefusal(
 		envelope?.domain.toLowerCase() === from.domain.toLowerCase()
 	) {
 		return null;
+	}
+	if (!notification.spf && !notification.dmarc) {
+		logger.warn(
+			"Relayed reply without SPF and DMARC verdicts; is scanning enabled on the SES receipt rule?",
+		);
 	}
 	return "The reply failed sender authentication (DMARC or SPF).";
 }
@@ -185,14 +197,25 @@ export async function relayReply(
 			references,
 		}),
 	});
-	await db
-		.update(tables.emailReplyRelay)
-		.set({
-			expiresAt: relayExpiry(),
-			references: [...new Set([...references, ...messageIds(sent.messageId)])]
-				.slice(-MAX_RELAY_REFERENCES)
-				.join(" "),
-		})
-		.where(eq(tables.emailReplyRelay.id, relay.id));
+	// The reply is sent: a failed bookkeeping update must not make the job
+	// retry and send it twice.
+	try {
+		const sentId = messageIds(sent.messageId)[0] ?? null;
+		await db
+			.update(tables.emailReplyRelay)
+			.set({
+				expiresAt: relayExpiry(),
+				inReplyTo: sentId ?? relay.inReplyTo,
+				references: [...new Set([...references, ...messageIds(sentId)])]
+					.slice(-MAX_RELAY_REFERENCES)
+					.join(" "),
+			})
+			.where(eq(tables.emailReplyRelay.id, relay.id));
+	} catch (error) {
+		logger.warn("Could not update a reply relay after relaying", {
+			relayId: relay.id,
+			err: error instanceof Error ? error : new Error(String(error)),
+		});
+	}
 	return { sent };
 }

@@ -267,7 +267,7 @@ export function createEmulatorEmailRoutes(
 		return capture(
 			c,
 			{
-				from: `${inbound.from} via Ploy <${inbound.to}>`,
+				from: `${inbound.from} via Ploy <${c.req.query("relay") === "1" ? replyTo : inbound.to}>`,
 				to: rcptTo,
 				replyTo,
 				subject: inbound.subject,

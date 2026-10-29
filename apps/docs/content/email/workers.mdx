@@ -230,7 +230,7 @@ export default {
 } satisfies Ploy;
 ```
 
-The forward's Reply-To is then a private address next to the receiving one,
+The forward's From and Reply-To are then a private address next to the receiving one,
 like `support+ploy-3f9a0c27d1b84e6f5a20@acme.com`. When `me@example.com`
 replies to it, Ploy sends the reply to the original sender from
 `support@acme.com`, in the same thread. Your address is not shown to the
@@ -241,8 +241,9 @@ signature.
   you forwarded to, and its domain must pass DMARC, or SPF for the From domain
   itself. Other email to the address is dropped.
 - **Nothing else follows the forward.** The forward is addressed to the forward
-  target only and drops the original Cc, so Reply All only reaches the private
-  address. Replies go to the original sender alone.
+  target only and drops the original Cc. Both From and Reply-To use the private
+  address, so Reply All does not copy the original receiving address back into
+  your worker. Relayed replies go to the original sender alone.
 - **Automatic replies are not relayed**, such as out-of-office messages and
   bulk mail.
 - **The address expires** 30 days after it was created or last relayed a
@@ -251,7 +252,13 @@ signature.
 Relayed replies never reach your `email()` handler. They show as **Relayed** on
 the **Email** page and count towards your daily limit like `send()`. The
 receiving address needs a domain that can send, so `relayReplies` does not work
-for an inbox address.
+for an inbox address. Removing the receiving route, transferring the project
+to another organization or disabling the domain stops existing relays too.
+
+Addresses matching `<name>+ploy-<20 hexadecimal characters>@<domain>` are
+reserved for relays, even under a wildcard route. The receiving address must
+not start with `+`, and its untagged local part must leave room for the
+26-character relay tag within the 64-character local-part limit.
 
 ### Delivery
 
