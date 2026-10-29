@@ -66,30 +66,35 @@ export function OrganizationRetentionClient({
 		Number.isInteger(days) &&
 		days >= LOG_RETENTION_DAYS_MIN &&
 		days <= LOG_RETENTION_DAYS_MAX;
-	const changed =
-		days !== logRetention.days || logRetention.overrideDays === null;
+	const changed = days !== logRetention.overrideDays;
 	const isOverride = logRetention.overrideDays !== null;
 
 	return (
 		<Card>
 			<CardHeader>
-				<div className="flex flex-wrap items-center gap-2">
-					<CardTitle>Log retention</CardTitle>
+				<CardTitle className="shrink-0 whitespace-nowrap">
+					Log retention
+				</CardTitle>
+				<CardDescription>
+					Request, runtime and database usage logs, analytics detail and request
+					diagnostics older than this are deleted by the hourly retention job.
+				</CardDescription>
+			</CardHeader>
+			<CardContent className="flex flex-col gap-4">
+				<div className="flex flex-wrap items-center gap-2 text-sm">
+					<span className="text-muted-foreground">Effective retention</span>
+					<span className="font-medium tabular-nums">
+						{formatDays(logRetention.days)}
+					</span>
 					<Badge variant={isOverride ? "default" : "secondary"}>
 						{isOverride ? "Override" : "Plan default"}
 					</Badge>
+					{isOverride ? (
+						<span className="text-muted-foreground">
+							Plan default is {formatDays(logRetention.planDefaultDays)}.
+						</span>
+					) : null}
 				</div>
-				<CardDescription>
-					How long request logs, runtime logs, database usage logs, analytics
-					detail and request diagnostics are kept. Currently{" "}
-					{formatDays(logRetention.days)}
-					{isOverride
-						? `; the plan default is ${formatDays(logRetention.planDefaultDays)}.`
-						: ", the plan default."}{" "}
-					Older data is deleted by the next hourly retention run.
-				</CardDescription>
-			</CardHeader>
-			<CardContent>
 				<div className="flex flex-wrap items-end gap-3">
 					<div className="flex flex-col gap-2">
 						<Label htmlFor="log-retention-days">Retention (days)</Label>
@@ -135,7 +140,7 @@ export function OrganizationRetentionClient({
 					</Button>
 				</div>
 				{!valid ? (
-					<p className="text-destructive mt-2 text-sm">
+					<p className="text-destructive text-sm">
 						Enter a whole number of days from {LOG_RETENTION_DAYS_MIN} to{" "}
 						{LOG_RETENTION_DAYS_MAX}.
 					</p>
