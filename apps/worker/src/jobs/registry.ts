@@ -1,3 +1,4 @@
+import { processEmailDeliveryNotifications } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 
 import { processAnalyticsAggregationJob } from "./analytics-aggregator.js";
@@ -50,6 +51,12 @@ export const JOBS: WorkerJob[] = [
 		lockKey: "worker:email-domains:lock",
 		intervalMs: 5 * 60 * 1000,
 		execute: processEmailDomainsJob,
+	},
+	{
+		name: "email-delivery-notifications",
+		lockKey: "worker:email-delivery-notifications:lock",
+		intervalMs: 1000,
+		execute: processEmailDeliveryNotifications,
 	},
 	{
 		name: "email-inbound",

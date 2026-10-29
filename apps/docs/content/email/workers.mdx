@@ -262,12 +262,34 @@ not start with `+`, and its untagged local part must leave room for the
 
 ### Delivery
 
-Ploy delivers every email at least once. When the handler throws or the
-deployment cannot be reached, Ploy tries again after 30 seconds, 2 minutes and
-10 minutes before marking the email as failed. Email classified as spam or
-containing a virus, and email to addresses no project receives at, is not
-delivered. The **Email** page in the dashboard lists the received emails of
-the last 30 days with their status.
+Valid, routed email is delivered to the worker at least once. When the handler
+throws or the deployment cannot be reached, Ploy tries again after 30 seconds,
+2 minutes and 10 minutes before marking the email as failed. Email classified
+as spam or containing a virus, and email to addresses no project receives at,
+is not delivered. The **Email** page in the dashboard lists received emails
+from the last 30 days with their status.
+
+### Delivery failures
+
+With the SES provider, Ploy queues a standard delivery-failure report when an
+address has no receiving route (`5.1.1`), or delivery fails permanently after
+retries (`5.3.0`). The report goes to the original SMTP envelope sender, not
+the message's `From` or `Reply-To` address. It does not expose worker errors or
+configuration values.
+
+Ploy also alerts verified organization owners and admins on the first worker
+delivery failure, limited to one alert per project per hour. A later permanent
+bounce of a forwarded message marks the original delivery failed and can
+notify its sender too: the worker completing successfully does not mean the
+forward reached its destination.
+
+To prevent mail loops and forged-sender backscatter, failure reports require
+successful SPF and DMARC checks, clean spam/virus verdicts and complete,
+non-automated headers. Ploy never sends reports for spam, viruses, automated
+messages, explicit `setReject()` decisions, or unknown/unverified domains.
+Reports are rate-limited, subject to suppression rules, and expire after
+24 hours. Ambiguous provider outcomes are not retried, preventing duplicate
+reports. SMTP-only providers do not generate these native reports.
 
 ### Inbox address
 

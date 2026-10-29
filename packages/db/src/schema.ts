@@ -3115,6 +3115,8 @@ export const emailMessage = snakeCase.table(
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		// Logical history reference: retain it after inbound retention without a large-table FK scan.
+		inboundId: cText(),
 		emailDomainId: cText().references(() => emailDomain.id, {
 			onDelete: "set null",
 		}),
@@ -3210,6 +3212,9 @@ export const emailInbound = snakeCase.table(
 		// Null when no project routes the recipient.
 		projectId: cText().references(() => project.id, { onDelete: "set null" }),
 		sesMessageId: text().notNull(),
+		sesReceivedAt: timestamp(),
+		// Fail closed for historical rows and unauthenticated/automated mail.
+		failureNotificationsAllowed: boolean().notNull().default(false),
 		recipient: text().notNull(),
 		// SMTP MAIL FROM.
 		envelopeFrom: text().notNull(),
@@ -3241,6 +3246,46 @@ export const emailInbound = snakeCase.table(
 			table.createdAt,
 		),
 		index("email_inbound_status_next_attempt_idx").on(
+			table.status,
+			table.nextAttemptAt,
+		),
+	],
+);
+
+// Durable outbox. A sending row is never reclaimed: SES has no idempotency key,
+// so an interrupted/ambiguous dispatch cannot safely be retried.
+export const emailDeliveryNotification = snakeCase.table(
+	"email_delivery_notification",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		inboundId: cText()
+			.notNull()
+			.references(() => emailInbound.id, { onDelete: "cascade" }),
+		kind: text().$type<"sender_failure" | "owner_alert">().notNull(),
+		reason: text().$type<"mailbox_missing" | "delivery_failed">(),
+		dedupeKey: text().notNull().unique(),
+		status: text()
+			.$type<"pending" | "sending" | "sent" | "suppressed" | "failed">()
+			.notNull()
+			.default("pending"),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp().notNull().defaultNow(),
+		lastError: text(),
+		providerMessageId: text(),
+		sentAt: timestamp(),
+	},
+	(table) => [
+		index("email_delivery_notification_inbound_id_idx").on(table.inboundId),
+		index("email_delivery_notification_status_next_attempt_idx").on(
 			table.status,
 			table.nextAttemptAt,
 		),

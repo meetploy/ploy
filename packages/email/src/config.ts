@@ -2,6 +2,9 @@ import { EmailPurpose } from "@meetploy/db";
 
 export type EmailProviderName = "ses" | "smtp" | "log";
 
+/** SES SendBounce only accepts messages received within the preceding 24h. */
+export const SES_BOUNCE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 const PROVIDERS: readonly EmailProviderName[] = ["ses", "smtp", "log"];
 
 /** Which provider sends mail. `log` (the default) only logs messages. */
@@ -15,6 +18,13 @@ export function emailProviderName(): EmailProviderName {
 /** Parent domain of every organization's default sending subdomain. */
 export function platformEmailDomain(): string {
 	return (process.env.EMAIL_PLATFORM_DOMAIN ?? "ploy.email").toLowerCase();
+}
+
+/** Verified platform identity used as the From header of native DSNs. */
+export function getDeliveryFailureSender(): string {
+	return (
+		process.env.EMAIL_BOUNCE_SENDER ?? `mailer-daemon@${platformEmailDomain()}`
+	);
 }
 
 /**

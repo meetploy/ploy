@@ -1,5 +1,10 @@
 import { parseMailbox } from "@/addresses.js";
-import { inboundBucket, inboxEmailDomain } from "@/config.js";
+import {
+	inboundBucket,
+	inboxEmailDomain,
+	SES_BOUNCE_WINDOW_MS,
+} from "@/config.js";
+import { queueSenderFailure } from "@/delivery-failures.js";
 import { isReceivingDomain } from "@/domains.js";
 import { consumeInboxQuota, INBOX_DAILY_LIMIT } from "@/quotas.js";
 import {
@@ -18,6 +23,65 @@ import {
 import { logger } from "@meetploy/logger";
 import { matchEmailRoute, untaggedEmailAddress } from "@meetploy/shared";
 
+import type { EmailNotificationDatabase } from "@/delivery-failures.js";
+
+/** Only authenticated, non-automated envelopes may receive failure reports. */
+function canNotifySender(
+	mail: Record<string, unknown>,
+	receipt: Record<string, unknown>,
+	receivedAt: Date | null,
+): boolean {
+	const age = receivedAt ? Date.now() - receivedAt.getTime() : Infinity;
+	if (
+		age < -60_000 ||
+		age >= SES_BOUNCE_WINDOW_MS ||
+		mail.headersTruncated !== false ||
+		!Array.isArray(mail.headers)
+	) {
+		return false;
+	}
+	const sender = parseMailbox(stringField(mail, "source") ?? "");
+	if (
+		!sender ||
+		/^(?:mailer-daemon|postmaster)$/i.test(sender.localPart.split("+")[0])
+	) {
+		return false;
+	}
+	if (
+		!["spfVerdict", "dmarcVerdict", "spamVerdict", "virusVerdict"].every(
+			(key) => stringField(receipt[key], "status") === "PASS",
+		)
+	) {
+		return false;
+	}
+	return mail.headers.every((header) => {
+		const name = stringField(header, "name")?.toLowerCase();
+		const rawValue = stringField(header, "value");
+		if (!name || rawValue === null) {
+			return false;
+		}
+		const value = rawValue.replace(/\r\n[ \t]+/g, " ");
+		if (/[\r\n]/.test(value)) {
+			return false;
+		}
+		if (name === "auto-submitted") {
+			return value.trim().toLowerCase() === "no";
+		}
+		if (name === "list-id" || name === "x-auto-response-suppress") {
+			return false;
+		}
+		if (name === "precedence" && /\b(?:bulk|list|junk)\b/i.test(value)) {
+			return false;
+		}
+		return (
+			name !== "content-type" ||
+			!/^(?:multipart\/report|message\/(?:delivery-status|disposition-notification))\b/i.test(
+				value.trim(),
+			)
+		);
+	});
+}
+
 /** Prefix SES stores received mail under in the inbound bucket. */
 export const INBOUND_OBJECT_PREFIX = "inbound/";
 
@@ -35,6 +99,10 @@ export interface InboundNotification {
 	objectKey: string;
 	spam: boolean;
 	virus: boolean;
+	/** SES's receive time, not the sender-controlled Date header. */
+	sesReceivedAt?: Date | null;
+	/** Derived only from trusted SES verdicts and a complete non-automated header block. */
+	failureNotificationsAllowed?: boolean;
 	/** SES verdicts: `PASS`, `FAIL`, `GRAY` or `PROCESSING_FAILED`. */
 	spf: string | null;
 	dmarc: string | null;
@@ -97,7 +165,14 @@ export function parseInboundNotification(
 		return null;
 	}
 	const headers = mail.commonHeaders;
+	const timestamp = stringField(mail, "timestamp");
+	const sesReceivedAt =
+		timestamp && Number.isFinite(Date.parse(timestamp))
+			? new Date(timestamp)
+			: null;
 	return {
+		sesReceivedAt,
+		failureNotificationsAllowed: canNotifySender(mail, receipt, sesReceivedAt),
 		sesMessageId,
 		source: stringField(mail, "source") ?? "",
 		recipients,
@@ -127,13 +202,17 @@ async function insertInbound(
 		recipient: string;
 		error: string | null;
 	},
-): Promise<void> {
-	await db
+	database: EmailNotificationDatabase = db,
+): Promise<string | null> {
+	const [row] = await database
 		.insert(tables.emailInbound)
 		.values({
 			organizationId: target.organizationId,
 			projectId: target.projectId,
 			sesMessageId: notification.sesMessageId,
+			sesReceivedAt: notification.sesReceivedAt ?? null,
+			failureNotificationsAllowed:
+				notification.failureNotificationsAllowed ?? false,
 			recipient: target.recipient,
 			envelopeFrom: notification.source.slice(0, 998),
 			fromAddress: headerValue(notification.from),
@@ -150,7 +229,9 @@ async function insertInbound(
 		})
 		.onConflictDoNothing({
 			target: [tables.emailInbound.sesMessageId, tables.emailInbound.recipient],
-		});
+		})
+		.returning({ id: tables.emailInbound.id });
+	return row?.id ?? null;
 }
 
 /**
@@ -161,6 +242,7 @@ export async function resolveInboundRecipient(recipient: string): Promise<{
 	organizationId: string;
 	projectId: string | null;
 	error: string | null;
+	mailboxMissing: boolean;
 	/** Set for a relay address: mail to it is relayed, never delivered. */
 	relay: { replier: string } | null;
 } | null> {
@@ -242,6 +324,10 @@ export async function resolveInboundRecipient(recipient: string): Promise<{
 	return {
 		organizationId,
 		projectId,
+		mailboxMissing:
+			!relay &&
+			projectId === null &&
+			access?.status !== EmailAccessStatus.SUSPENDED,
 		relay,
 		error:
 			access?.status === EmailAccessStatus.SUSPENDED
@@ -294,6 +380,9 @@ export async function recordInboundEmail(
 			columns: { id: true },
 		});
 		if (existing) {
+			if (target.mailboxMissing && !dropReason) {
+				await queueSenderFailure(existing.id, "mailbox_missing");
+			}
 			continue;
 		}
 		let error = dropReason ?? target.error;
@@ -305,6 +394,15 @@ export async function recordInboundEmail(
 				error = `The organization's inboxes received their daily limit of ${INBOX_DAILY_LIMIT} emails.`;
 			}
 		}
-		await insertInbound(notification, { ...target, recipient, error });
+		await db.transaction(async (tx) => {
+			const inboundId = await insertInbound(
+				notification,
+				{ ...target, recipient, error },
+				tx,
+			);
+			if (inboundId && target.mailboxMissing && !dropReason) {
+				await queueSenderFailure(inboundId, "mailbox_missing", tx);
+			}
+		});
 	}
 }

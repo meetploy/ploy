@@ -1,3 +1,4 @@
+import { SendBounceCommand, SESClient } from "@aws-sdk/client-ses";
 import {
 	CreateEmailIdentityCommand,
 	CreateTenantCommand,
@@ -81,10 +82,12 @@ function checkState(status: string | undefined): DomainCheckState {
 }
 
 export function createSesProvider(): EmailProvider {
-	const client = new SESv2Client({
-		region: sesRegion(),
-		credentials: sesCredentials(),
-	});
+	const config = { region: sesRegion(), credentials: sesCredentials() };
+	const client = new SESv2Client(config);
+	const noRetryClient = new SESv2Client({ ...config, maxAttempts: 1 });
+	// SendBounce has no idempotency key. Queue policy owns explicit retries;
+	// SDK retries after an ambiguous response could emit duplicate DSNs.
+	const bounceClient = new SESClient({ ...config, maxAttempts: 1 });
 
 	function arn(resource: string): string | null {
 		const account = sesAccountId();
@@ -110,8 +113,44 @@ export function createSesProvider(): EmailProvider {
 		name: "ses",
 		verifiesDomains: true,
 
+		// SES routes this to the original envelope sender, never an arbitrary To.
+		// Callers must enforce the receiver's 24h window and global 1 request/sec.
+		// Sandbox recipient restrictions still apply; this is not a bypass.
+		async sendBounce(input) {
+			if (!input.originalMessageId.trim()) {
+				throw new Error("SES receiver message ID is required");
+			}
+			const missing = input.reason === "mailbox_missing";
+			const status = missing ? "5.1.1" : "5.3.0";
+			const code = missing ? "550" : "554";
+			const explanation = missing
+				? "The recipient mailbox does not exist."
+				: "The message could not be delivered.";
+			const result = await bounceClient.send(
+				new SendBounceCommand({
+					OriginalMessageId: input.originalMessageId,
+					BounceSender: input.bounceSender,
+					Explanation: explanation,
+					BouncedRecipientInfoList: [
+						{
+							Recipient: input.recipient,
+							RecipientDsnFields: {
+								Action: "failed",
+								Status: status,
+								DiagnosticCode: `smtp; ${code} ${status} ${explanation}`,
+							},
+						},
+					],
+				}),
+			);
+			if (!result.MessageId) {
+				throw new Error("SES accepted the bounce without a message ID");
+			}
+			return { messageId: result.MessageId };
+		},
+
 		async send(email: OutgoingEmail) {
-			const result = await client.send(
+			const result = await (email.disableRetries ? noRetryClient : client).send(
 				new SendEmailCommand({
 					FromEmailAddress: email.from,
 					Destination: {

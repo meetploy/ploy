@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { formatMailbox, parseMailbox } from "@/addresses.js";
 import { tenantName } from "@/domains.js";
 import { EmailError } from "@/errors.js";
@@ -10,6 +12,9 @@ import {
 	EmailDomainStatus,
 	EmailMessageStatus,
 	tables,
+	and,
+	eq,
+	inArray,
 	shortid,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -127,7 +132,7 @@ function parseRecipients(input: Pick<SendEmailInput, "to" | "cc" | "bcc">): {
 type SendTarget = Pick<
 	SendEmailInput,
 	"organizationId" | "projectId" | "purpose" | "from" | "to" | "cc" | "bcc"
->;
+> & { inboundId?: string };
 
 interface AuthorizedSend {
 	sender: Mailbox;
@@ -216,8 +221,13 @@ async function deliver(
 		tags: Record<string, string>;
 	}) => Promise<ProviderSendResult>,
 ): Promise<SentEmail> {
+	// Persist linkage before calling SES. Its signed event can arrive before the
+	// API returns; the private batch tag resolves these pending rows in that race.
+	const correlationId = randomUUID();
 	const rows = authorized.recipients.map((toAddress) => ({
 		id: shortid(),
+		inboundId: input.inboundId ?? null,
+		providerMessageId: `pending:${correlationId}`,
 		organizationId: input.organizationId,
 		projectId: input.projectId,
 		emailDomainId: authorized.emailDomainId,
@@ -226,6 +236,12 @@ async function deliver(
 		toAddress,
 		subject: subject.slice(0, 998),
 	}));
+
+	const inserted = await db
+		.insert(tables.emailMessage)
+		.values(rows)
+		.returning({ id: tables.emailMessage.id });
+	const ids = inserted.map((row) => row.id);
 
 	let providerMessageId: string;
 	let messageId: string;
@@ -237,17 +253,23 @@ async function deliver(
 				organization: input.organizationId,
 				project: input.projectId ?? "none",
 				purpose: input.purpose,
+				ploy_message: correlationId,
 			},
 		}));
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
-		await db.insert(tables.emailMessage).values(
-			rows.map((row) => ({
-				...row,
+		await db
+			.update(tables.emailMessage)
+			.set({
 				status: EmailMessageStatus.FAILED,
 				error: reason.slice(0, 1000),
-			})),
-		);
+			})
+			.where(
+				and(
+					inArray(tables.emailMessage.id, ids),
+					eq(tables.emailMessage.status, EmailMessageStatus.SENT),
+				),
+			);
 		logger.error("Email send failed", {
 			organizationId: input.organizationId,
 			projectId: input.projectId,
@@ -256,21 +278,19 @@ async function deliver(
 		throw new EmailError("send_failed", "The email could not be sent.");
 	}
 
-	// Delivery has succeeded. A log write failure must not turn it into a
-	// failed send and make a caller retry an email already handed to the provider.
+	// Preserve early feedback and never turn an accepted send into a retry because bookkeeping failed.
 	try {
 		await db
-			.insert(tables.emailMessage)
-			.values(rows.map((row) => ({ ...row, providerMessageId })));
-	} catch (error) {
-		logger.error("Could not record a sent email", {
+			.update(tables.emailMessage)
+			.set({ providerMessageId })
+			.where(inArray(tables.emailMessage.id, ids));
+	} catch {
+		logger.error("Could not record an accepted email", {
 			organizationId: input.organizationId,
 			projectId: input.projectId,
 			providerMessageId,
-			err: error instanceof Error ? error : new Error(String(error)),
 		});
 	}
-	const ids = rows.map((row) => row.id);
 	return { id: ids[0], ids, providerMessageId, messageId };
 }
 
@@ -303,6 +323,8 @@ export async function sendEmail(input: SendEmailInput): Promise<SentEmail> {
 }
 
 export interface SendRawEmailInput {
+	/** Trusted stored original; never taken from a worker-supplied payload. */
+	inboundId?: string;
 	organizationId: string;
 	projectId: string | null;
 	purpose: EmailPurpose;
