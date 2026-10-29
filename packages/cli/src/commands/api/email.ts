@@ -1,0 +1,387 @@
+/* eslint-disable no-console */
+/**
+ * Email subcommand for API: email access and sending domains.
+ */
+
+import { Command } from "commander";
+
+import { getApiClient } from "@/lib/api-client.js";
+import { exitOnApiError, requireData } from "@/lib/api-request.js";
+
+import type { paths } from "@/lib/api/v1.js";
+
+export type EmailOverview =
+	paths["/orgs/{orgId}/email"]["get"]["responses"]["200"]["content"]["application/json"];
+export type EmailDomain = EmailOverview["domains"][number];
+type EmailAccessResponse =
+	paths["/orgs/{orgId}/email/access"]["post"]["responses"]["200"]["content"]["application/json"];
+type EmailDomainResponse =
+	paths["/orgs/{orgId}/email/domains"]["post"]["responses"]["201"]["content"]["application/json"];
+
+export interface EmailOrgOptions {
+	org: string;
+	json?: boolean;
+}
+
+export interface EmailRequestAccessOptions extends EmailOrgOptions {
+	useCase: string;
+}
+
+export interface EmailRemoveDomainOptions extends EmailOrgOptions {
+	yes?: boolean;
+}
+
+const ACCESS_HINTS = {
+	403: "Only organization owners and admins can change email settings.",
+};
+const DOMAIN_HINTS = {
+	...ACCESS_HINTS,
+	404: "The domain was not found. Run 'ploy api email show --org <id>' to list domains.",
+};
+
+export function createEmailCommand(): Command {
+	const email = new Command("email").description(
+		"Manage Ploy Email access and sending domains via the Ploy API",
+	);
+
+	email
+		.command("show")
+		.aliases(["status", "list", "ls"])
+		.description("Show email access and the organization's domains")
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--json", "Output as JSON (useful for scripts and agents)")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy api email show --org org123",
+				"  ploy api email show --org org123 --json",
+			].join("\n"),
+		)
+		.action(async (options: EmailOrgOptions) => {
+			await showEmail(options);
+		});
+
+	email
+		.command("request-access")
+		.description("Request access to Ploy Email for the organization")
+		.requiredOption("--org <id>", "Organization ID")
+		.requiredOption(
+			"--use-case <text>",
+			"What the organization sends, e.g. 'Sign-in and receipt emails'",
+		)
+		.option("--json", "Output as JSON")
+		.action(async (options: EmailRequestAccessOptions) => {
+			await requestEmailAccess(options);
+		});
+
+	const domain = email
+		.command("domain")
+		.alias("domains")
+		.description("Add, verify, and remove custom sending domains");
+
+	domain
+		.command("add <domain>")
+		.description(
+			"Add a custom sending domain. On Ploy DNS its records are added for you",
+		)
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Example:",
+				"  ploy api email domain add mail.example.com --org org123",
+			].join("\n"),
+		)
+		.action(async (name: string, options: EmailOrgOptions) => {
+			await addEmailDomain(name, options);
+		});
+
+	domain
+		.command("verify <domain>")
+		.alias("check")
+		.description("Check the domain's DNS records and verification now")
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--json", "Output as JSON")
+		.action(async (ref: string, options: EmailOrgOptions) => {
+			await verifyEmailDomain(ref, options);
+		});
+
+	domain
+		.command("receiving <domain> <state>")
+		.description("Turn receiving email on a custom domain on or off")
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"<state> is 'on' or 'off'. On Ploy DNS the inbound MX record is",
+				"added or removed for you.",
+				"",
+				"Example:",
+				"  ploy api email domain receiving mail.example.com on --org org123",
+			].join("\n"),
+		)
+		.action(async (ref: string, state: string, options: EmailOrgOptions) => {
+			await setEmailDomainReceiving(ref, state, options);
+		});
+
+	domain
+		.command("remove <domain>")
+		.aliases(["rm", "delete"])
+		.description(
+			"Remove a custom sending domain (organization owners and admins only)",
+		)
+		.requiredOption("--org <id>", "Organization ID")
+		.option("--yes", "Confirm the removal")
+		.option("--json", "Output as JSON")
+		.action(async (ref: string, options: EmailRemoveDomainOptions) => {
+			await removeEmailDomain(ref, options);
+		});
+
+	email.addHelpText(
+		"after",
+		["", "<domain> is a domain name (mail.example.com) or a domain ID."].join(
+			"\n",
+		),
+	);
+
+	return email;
+}
+
+export async function fetchEmailOverview(
+	orgId: string,
+): Promise<EmailOverview> {
+	const client = await getApiClient();
+	return await requireData<EmailOverview>(
+		client.GET("/orgs/{orgId}/email", {
+			params: { path: { orgId } },
+		}),
+		"Failed to load email settings",
+	);
+}
+
+/** Finds a domain by ID or by name. */
+export async function resolveEmailDomain(
+	orgId: string,
+	ref: string,
+): Promise<EmailDomain> {
+	const { domains } = await fetchEmailOverview(orgId);
+	const normalized = ref.trim().toLowerCase().replace(/\.$/, "");
+	const found = domains.find(
+		(domain) => domain.id === ref || domain.domain === normalized,
+	);
+	if (!found) {
+		console.error(
+			`Error: No email domain '${ref}' in this organization. Run 'ploy api email show --org ${orgId}' to list domains.`,
+		);
+		process.exit(1);
+	}
+	return found;
+}
+
+function printDomain(domain: EmailDomain): void {
+	const flags = [
+		domain.kind === "platform" ? "ploy.email" : "custom",
+		domain.status,
+		domain.receivingEnabled ? "receiving" : null,
+		domain.managedDns ? "Ploy DNS" : null,
+	].filter(Boolean);
+	console.log(`${domain.domain}  (${domain.id})  ${flags.join(", ")}`);
+	if (domain.lastError) {
+		console.log(`  Last error: ${domain.lastError}`);
+	}
+	if (domain.kind !== "custom" || domain.records.length === 0) {
+		return;
+	}
+	console.log(
+		domain.managedDns
+			? "  Records (written to Ploy DNS for you):"
+			: "  Records to add at your DNS provider:",
+	);
+	for (const record of domain.records) {
+		const value =
+			record.priority === null
+				? record.value
+				: `${String(record.priority)} ${record.value}`;
+		const status = record.check?.status ?? "unchecked";
+		const optional = record.optional ? " (optional)" : "";
+		console.log(
+			`    ${record.type.padEnd(6)}${record.name}  ${value}  [${status}]${optional}`,
+		);
+		if (record.check?.hint) {
+			console.log(`      ${record.check.hint}`);
+		}
+	}
+}
+
+export async function showEmail(options: EmailOrgOptions): Promise<void> {
+	try {
+		const overview = await fetchEmailOverview(options.org);
+		if (options.json) {
+			console.log(JSON.stringify(overview, null, 2));
+			return;
+		}
+
+		const { access, domains } = overview;
+		console.log("");
+		if (access) {
+			console.log(
+				`Email access: ${access.status} (daily limit ${String(access.projectDailyLimit)} emails per project)`,
+			);
+			if (access.reviewNote) {
+				console.log(`  Note: ${access.reviewNote}`);
+			}
+		} else {
+			console.log(
+				"Email access: not requested. Run 'ploy api email request-access'.",
+			);
+		}
+		console.log("");
+		if (domains.length === 0) {
+			console.log("No email domains.");
+			return;
+		}
+		console.log("Domains");
+		console.log("=======");
+		for (const domain of domains) {
+			console.log("");
+			printDomain(domain);
+		}
+		console.log("");
+	} catch (error) {
+		exitOnApiError(error, ACCESS_HINTS);
+	}
+}
+
+export async function requestEmailAccess(
+	options: EmailRequestAccessOptions,
+): Promise<void> {
+	try {
+		const client = await getApiClient();
+		const { access } = await requireData<EmailAccessResponse>(
+			client.POST("/orgs/{orgId}/email/access", {
+				params: { path: { orgId: options.org } },
+				body: { useCase: options.useCase },
+			}),
+			"Failed to request email access",
+		);
+		if (options.json) {
+			console.log(JSON.stringify(access, null, 2));
+			return;
+		}
+		console.log(`Email access ${access.status}.`);
+	} catch (error) {
+		exitOnApiError(error, ACCESS_HINTS);
+	}
+}
+
+function printDomainResult(domain: EmailDomain, json?: boolean): void {
+	if (json) {
+		console.log(JSON.stringify(domain, null, 2));
+		return;
+	}
+	printDomain(domain);
+}
+
+export async function addEmailDomain(
+	name: string,
+	options: EmailOrgOptions,
+): Promise<void> {
+	try {
+		const client = await getApiClient();
+		const { domain } = await requireData<EmailDomainResponse>(
+			client.POST("/orgs/{orgId}/email/domains", {
+				params: { path: { orgId: options.org } },
+				body: { domain: name },
+			}),
+			"Failed to add the email domain",
+		);
+		printDomainResult(domain, options.json);
+	} catch (error) {
+		exitOnApiError(error, ACCESS_HINTS);
+	}
+}
+
+export async function verifyEmailDomain(
+	ref: string,
+	options: EmailOrgOptions,
+): Promise<void> {
+	try {
+		const target = await resolveEmailDomain(options.org, ref);
+		const client = await getApiClient();
+		const { domain } = await requireData<EmailDomainResponse>(
+			client.POST("/orgs/{orgId}/email/domains/{domainId}/verify", {
+				params: { path: { orgId: options.org, domainId: target.id } },
+			}),
+			"Failed to verify the email domain",
+		);
+		printDomainResult(domain, options.json);
+	} catch (error) {
+		exitOnApiError(error, DOMAIN_HINTS);
+	}
+}
+
+export async function setEmailDomainReceiving(
+	ref: string,
+	state: string,
+	options: EmailOrgOptions,
+): Promise<void> {
+	if (state !== "on" && state !== "off") {
+		console.error("Error: <state> must be 'on' or 'off'.");
+		process.exit(1);
+	}
+	try {
+		const target = await resolveEmailDomain(options.org, ref);
+		const client = await getApiClient();
+		const { domain } = await requireData<EmailDomainResponse>(
+			client.PATCH("/orgs/{orgId}/email/domains/{domainId}", {
+				params: { path: { orgId: options.org, domainId: target.id } },
+				body: { receivingEnabled: state === "on" },
+			}),
+			"Failed to update the email domain",
+		);
+		printDomainResult(domain, options.json);
+	} catch (error) {
+		exitOnApiError(error, DOMAIN_HINTS);
+	}
+}
+
+export async function removeEmailDomain(
+	ref: string,
+	options: EmailRemoveDomainOptions,
+): Promise<void> {
+	try {
+		const target = await resolveEmailDomain(options.org, ref);
+		if (!options.yes) {
+			console.error(
+				`Error: Removing '${target.domain}' stops every project from sending from it. Re-run with --yes to confirm.`,
+			);
+			process.exit(1);
+		}
+		const client = await getApiClient();
+		await requireData(
+			client.DELETE("/orgs/{orgId}/email/domains/{domainId}", {
+				params: { path: { orgId: options.org, domainId: target.id } },
+			}),
+			"Failed to remove the email domain",
+		);
+		if (options.json) {
+			console.log(
+				JSON.stringify(
+					{ id: target.id, domain: target.domain, removed: true },
+					null,
+					2,
+				),
+			);
+			return;
+		}
+		console.log(`Removed email domain ${target.domain}.`);
+	} catch (error) {
+		exitOnApiError(error, DOMAIN_HINTS);
+	}
+}

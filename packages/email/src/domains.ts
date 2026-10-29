@@ -153,20 +153,24 @@ const RECORD_TYPES: Record<EmailDnsRecord["type"], DnsRecordType> = {
 
 /**
  * Writes the email records into the organization's Ploy DNS zone. A DMARC
- * record is only added when the domain has none, never replaced.
+ * record is only added when the domain has none of the customer's own, never
+ * replaced. The DMARC record Ploy wrote earlier is rewritten with the rest.
  */
 async function writeManagedRecords(
 	row: EmailDomainRow,
 	zone: OrganizationDomainRow,
 ): Promise<void> {
-	const existingDmarc = await db.query.dnsRecord.findFirst({
+	const dmarcRecords = await db.query.dnsRecord.findMany({
 		where: {
 			organizationDomainId: { eq: zone.id },
 			name: { eq: relativeName(`_dmarc.${row.domain}`, zone.domain) },
 			type: DnsRecordType.TXT,
 		},
-		columns: { id: true },
+		columns: { emailDomainId: true },
 	});
+	const existingDmarc = dmarcRecords.some(
+		(record) => record.emailDomainId !== row.id,
+	);
 	const records = emailDomainDnsRecords(row).filter(
 		(record) => record.purpose !== "dmarc" || !existingDmarc,
 	);

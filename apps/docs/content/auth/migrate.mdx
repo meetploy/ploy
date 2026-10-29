@@ -22,6 +22,8 @@ Ploy Auth covers the common auth building blocks with no separate service to run
 | `supabase.auth.getUser()` on the server       | `currentUser()` from `@meetploy/nextjs/auth`, or `env.PLOY_AUTH.getUser(token)`                                         |
 | `@supabase/ssr` cookie clients and middleware | Built in: the `ploy_session` cookie is set by Ploy; use [`authMiddleware`](/auth/nextjs#protect-routes-with-middleware) |
 | Auth UI blocks                                | [`SignInForm`, `SignUpForm`](/auth/components) or the [hosted pages](/auth/hosted-pages)                                |
+| `supabase.auth.signInWithOtp({ email })`      | [Sign-in links](/auth/emails#sign-in-links) or [sign-in codes](/auth/emails#sign-in-codes)                              |
+| `supabase.auth.resetPasswordForEmail(...)`    | [Password reset](/auth/emails#password-reset) via **Forgot password?** or `/_ploy/auth/forgot-password`                 |
 | Provider settings in the Supabase dashboard   | Dashboard → **Auth** → **Settings**                                                                                     |
 | `user_id uuid references auth.users`          | A `user_id TEXT` column in your own database; see [Referencing users](/auth/users#referencing-users-from-your-data)     |
 
@@ -29,7 +31,8 @@ Ploy Auth covers the common auth building blocks with no separate service to run
 
 - **No row-level security.** Access rules live in your server code: resolve the user with `currentUser()` or `PLOY_AUTH`, then filter by `user_id`.
 - **No cross-database foreign key.** Your tables reference users by ID, but the database does not enforce it. Clean up your own rows when you delete a user.
-- **Not yet available:** email verification, magic links, password reset emails, phone sign-in, and MFA.
+- **Auth emails need a sending domain.** Email verification, sign-in links and codes, and password reset are sent with Ploy Email; see [Emails, sign-in links and passwords](/auth/emails).
+- **Not yet available:** phone sign-in and MFA.
 
 ## From Clerk
 
@@ -50,7 +53,8 @@ Ploy Auth covers the common auth building blocks with no separate service to run
 **Differences to plan for:**
 
 - **Middleware checks presence, not validity.** Clerk verifies sessions in middleware; Ploy's middleware only checks the cookie, so confirm the user with `currentUser()` or `protect()` in the page.
-- **Not yet available:** organizations, MFA, email and phone verification, and impersonation.
+- **Email verification is built in.** Ploy Auth sends verification, sign-in link or code, and password reset emails; turn on **Require email verification** to keep unverified users out. See [Emails, sign-in links and passwords](/auth/emails).
+- **Not yet available:** organizations, MFA, phone verification, and impersonation.
 
 ## Moving existing users
 

@@ -222,12 +222,138 @@ describe("POST workflow execution", () => {
 	});
 });
 
-describe("workflow step runtime", () => {
-	it("is the shared runtime, copied by the build", () => {
-		const read = (path: string) =>
-			readFileSync(new URL(path, import.meta.url), "utf8");
+describe("POST received email", () => {
+	const originalContext = (globalThis as Record<string, unknown>)[
+		ployContextKey
+	];
+	const env = { EMAIL: "email-binding" };
+	let calls: { url: string; body: string }[];
+
+	beforeEach(() => {
+		const context: PloyContext = {
+			env: env as unknown as PloyContext["env"],
+			cf: undefined,
+			ctx: undefined,
+		};
+		(globalThis as Record<string, unknown>)[ployContextKey] = context;
+		calls = [];
+		vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+			calls.push({ url, body: String(init.body) });
+			return Response.json({ id: "msg_1" });
+		});
+	});
+
+	afterEach(() => {
+		Reflect.deleteProperty(
+			globalThis as Record<symbol, unknown>,
+			PLOY_HANDLERS_SYMBOL,
+		);
+		(globalThis as Record<string, unknown>)[ployContextKey] = originalContext;
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	const delivery = () =>
+		new Request("http://localhost:3000/ploy-handler", {
+			method: "POST",
+			headers: {
+				"X-Ploy-Email-Trigger": "true",
+				"X-Ploy-Email-Id": "in_1",
+				"X-Ploy-Email-From": "jane@example.com",
+				"X-Ploy-Email-To": "support@acme.ploy.email",
+				"Content-Type": "message/rfc822",
+			},
+			body: "From: jane@example.com\r\nSubject: Help\r\n\r\nHello",
+		});
+
+	it("delivers the email to the email handler, whose reply goes to the emulator", async () => {
+		const seen: unknown[] = [];
+		registerHandlers({
+			email: async (message, handlerEnv) => {
+				seen.push({
+					from: message.from,
+					to: message.to,
+					subject: message.headers.get("subject"),
+					text: await new Response(message.raw).text(),
+					env: handlerEnv,
+				});
+				await message.reply({ text: "On it" });
+			},
+		});
+
+		const response = await POST(delivery());
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ success: true });
+		expect(seen).toEqual([
+			{
+				from: "jane@example.com",
+				to: "support@acme.ploy.email",
+				subject: "Help",
+				text: "From: jane@example.com\r\nSubject: Help\r\n\r\nHello",
+				env,
+			},
+		]);
+		expect(calls).toEqual([
+			{
+				url: "http://localhost:4003/email/inbound/in_1/reply",
+				body: JSON.stringify({ text: "On it" }),
+			},
+		]);
+	});
+
+	it("reports a rejected email", async () => {
+		registerHandlers({
+			email: (message) => {
+				message.setReject("Unknown customer");
+			},
+		});
+
+		const response = await POST(delivery());
+
+		expect(await response.json()).toEqual({
+			success: true,
+			rejected: "Unknown customer",
+		});
+	});
+
+	it("returns 501 when the project has no email handler", async () => {
+		registerHandlers({});
+
+		const response = await POST(delivery());
+
+		expect(response.status).toBe(501);
+		expect(await response.json()).toMatchObject({ code: "no_email_handler" });
+	});
+
+	it("reports a handler failure without crashing the route", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		registerHandlers({
+			email: () => {
+				throw new Error("boom");
+			},
+		});
+
+		const response = await POST(delivery());
+
+		expect(response.status).toBe(500);
+		expect(await response.json()).toEqual({ success: false, error: "boom" });
+	});
+});
+
+describe("shared runtimes", () => {
+	const read = (path: string) =>
+		readFileSync(new URL(path, import.meta.url), "utf8");
+
+	it("uses the shared workflow step runtime, copied by the build", () => {
 		expect(read("./workflow-step-runtime.ts")).toBe(
 			read("../../shared/src/workflow-step-runtime.ts"),
+		);
+	});
+
+	it("uses the shared received-email runtime, copied by the build", () => {
+		expect(read("./email-inbound-runtime.ts")).toBe(
+			read("../../shared/src/email-inbound-runtime.ts"),
 		);
 	});
 });
