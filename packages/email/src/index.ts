@@ -10,6 +10,7 @@ export * from "./records.js";
 export * from "./send.js";
 export * from "./sns.js";
 export * from "./inbound.js";
+export * from "./inbox.js";
 export * from "./mime.js";
 export * from "./s3.js";
 export * from "./worker-inbound.js";

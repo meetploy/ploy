@@ -71,6 +71,9 @@ describe("validatePloyConfig email", () => {
 			}),
 		).not.toThrow();
 		expect(() =>
+			validatePloyConfig({ kind: "worker", email: { inbox: true } }),
+		).not.toThrow();
+		expect(() =>
 			validatePloyConfig({
 				kind: "worker",
 				email: {
@@ -112,6 +115,7 @@ describe("validatePloyConfig email", () => {
 		[{ email: { from: "hello@acme.com" } }, /'email.binding' is required/],
 		[{ email: { receive: "support@acme.com" } }, /must be a list/],
 		[{ email: { receive: ["support"] } }, /Invalid receive pattern 'support'/],
+		[{ email: { inbox: "yes" } }, /'email.inbox' in ploy.yaml must be true/],
 	])("rejects %j", (partial, error) => {
 		const config = { kind: "worker", ...partial } as unknown as PloyConfig;
 

@@ -3154,6 +3154,9 @@ export const projectEmailBinding = snakeCase.table("project_email_binding", {
 	fromAddress: text(),
 	// `email.allowed_from` patterns; empty allows any verified-domain sender.
 	allowedFrom: text().array().notNull().default([]),
+	// Receive-only `<random>@in.ploy.email` address from `email.inbox`. Kept
+	// across deploys; needs no email access.
+	inboxAddress: text().unique(),
 });
 
 // Which project receives mail for an address (`support@acme.ploy.email`) or a

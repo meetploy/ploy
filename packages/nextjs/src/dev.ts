@@ -782,13 +782,14 @@ function createDevEmail(apiUrl: string): EmailBinding {
 			});
 			const data = (await response.json().catch(() => null)) as {
 				id?: string;
+				messageId?: string;
 				code?: string;
 				message?: string;
 			} | null;
 			if (!response.ok) {
 				throw createEmailError(response.status, data);
 			}
-			return { id: data?.id ?? "" };
+			return { id: data?.id ?? "", messageId: data?.messageId ?? "" };
 		},
 	};
 }

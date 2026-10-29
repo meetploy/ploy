@@ -98,6 +98,12 @@ export interface PloyEmailConfig {
 	 * whose mail is delivered to the worker's `email()` handler.
 	 */
 	receive?: string[];
+	/**
+	 * Gives the project a private receive-only address
+	 * (`<random>@in.ploy.email`) delivered to its `email()` handler. Works
+	 * without email access.
+	 */
+	inbox?: boolean;
 }
 
 /** Maximum user-configurable workflow timeout: 60 minutes. */
@@ -1116,6 +1122,10 @@ function validateEmailConfig(
 				);
 			}
 		}
+	}
+
+	if (email.inbox !== undefined && typeof email.inbox !== "boolean") {
+		throw new Error(`'email.inbox' in ${configFile} must be true or false`);
 	}
 
 	if (email.receive !== undefined) {

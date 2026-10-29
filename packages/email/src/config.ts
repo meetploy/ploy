@@ -17,6 +17,16 @@ export function platformEmailDomain(): string {
 	return (process.env.EMAIL_PLATFORM_DOMAIN ?? "ploy.email").toLowerCase();
 }
 
+/**
+ * Shared domain of the projects' receive-only inbox addresses
+ * (`<random>@in.ploy.email`). Nothing sends from it, so it needs no approval.
+ */
+export function inboxEmailDomain(): string {
+	return (
+		process.env.EMAIL_INBOX_DOMAIN ?? `in.${platformEmailDomain()}`
+	).toLowerCase();
+}
+
 export function sesRegion(): string {
 	return process.env.EMAIL_AWS_REGION ?? "us-east-1";
 }

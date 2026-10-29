@@ -2,7 +2,10 @@ import { randomBytes } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
+import { addLogEntry } from "@/utils/add-log-entry.js";
+
 import {
+	BuildLogLevel,
 	db,
 	EmailDomainKind,
 	EmailDomainStatus,
@@ -118,5 +121,68 @@ describe("syncEmailBinding receive routes", () => {
 				where: { projectId: { eq: support.id } },
 			}),
 		).toBeUndefined();
+	});
+});
+
+describe("syncEmailBinding reply warning", () => {
+	test("warns when email.from does not receive replies", async () => {
+		vi.mocked(addLogEntry).mockClear();
+		await syncEmailBinding("dep", sales, {
+			binding: "EMAIL",
+			from: `Sales <hello@${platform}>`,
+		});
+		expect(addLogEntry).toHaveBeenCalledWith(
+			"dep",
+			BuildLogLevel.WARNING,
+			expect.stringContaining(`hello@${platform} does not receive email`),
+		);
+
+		vi.mocked(addLogEntry).mockClear();
+		await syncEmailBinding("dep", sales, {
+			binding: "EMAIL",
+			from: `Sales <hello@${platform}>`,
+			receive: [`hello@${platform}`],
+		});
+		expect(addLogEntry).not.toHaveBeenCalledWith(
+			"dep",
+			BuildLogLevel.WARNING,
+			expect.anything(),
+		);
+		await syncEmailBinding("dep", sales, undefined);
+	});
+});
+
+describe("syncEmailBinding inbox", () => {
+	async function inboxAddress(projectId: string) {
+		const binding = await db.query.projectEmailBinding.findFirst({
+			where: { projectId: { eq: projectId } },
+			columns: { inboxAddress: true },
+		});
+		return binding?.inboxAddress ?? null;
+	}
+
+	test("creates a random address and keeps it across deploys", async () => {
+		await syncEmailBinding("dep", sales, { inbox: true });
+		const address = await inboxAddress(sales.id);
+		expect(address).toMatch(/^[0-9a-f]{20}@in\.ploy\.email$/);
+
+		await syncEmailBinding("dep", sales, {
+			inbox: true,
+			receive: [`*@${platform}`],
+		});
+		expect(await inboxAddress(sales.id)).toBe(address);
+		expect(await patterns(sales.id)).toEqual([`*@${platform}`]);
+	});
+
+	test("turning the inbox off releases the address", async () => {
+		await syncEmailBinding("dep", sales, { inbox: true });
+		const address = await inboxAddress(sales.id);
+		await syncEmailBinding("dep", sales, { inbox: false });
+		expect(await inboxAddress(sales.id)).toBeNull();
+
+		await syncEmailBinding("dep", sales, { inbox: true });
+		const renewed = await inboxAddress(sales.id);
+		expect(renewed).not.toBeNull();
+		expect(renewed).not.toBe(address);
 	});
 });

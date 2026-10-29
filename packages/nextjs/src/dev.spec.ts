@@ -290,7 +290,7 @@ describe("initPloyForDev state bindings", () => {
 						{ code: "recipient_suppressed", message: "Suppressed" },
 						{ status: 400 },
 					)
-				: Response.json({ id: "email_1" });
+				: Response.json({ id: "email_1", messageId: "<email_1@localhost>" });
 		}) as typeof fetch;
 
 		await initPloyForDev();
@@ -302,7 +302,7 @@ describe("initPloyForDev state bindings", () => {
 				subject: "Hi",
 				text: "x",
 			}),
-		).toEqual({ id: "email_1" });
+		).toEqual({ id: "email_1", messageId: "<email_1@localhost>" });
 		expect(sent[0].url).toBe("https://mock/email/send");
 		await expect(
 			env.EMAIL.send({ to: "blocked@example.com", subject: "Hi", text: "x" }),

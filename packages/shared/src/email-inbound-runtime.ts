@@ -53,7 +53,7 @@ export interface InboundEmailMessage {
 		rcptTo: string,
 		headers?: Headers | Record<string, string>,
 	) => Promise<void>;
-	reply: (options?: unknown) => Promise<{ id: string }>;
+	reply: (options?: unknown) => Promise<{ id: string; messageId: string }>;
 }
 
 export interface InboundEmail {
@@ -142,8 +142,8 @@ export async function createInboundEmailMessage(
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(options ?? {}),
-			})) as { id: string };
-			return { id: data.id };
+			})) as { id: string; messageId: string };
+			return { id: data.id, messageId: data.messageId };
 		},
 	};
 

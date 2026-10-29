@@ -50,7 +50,7 @@ export function initializeEmail(service, endpoint) {
 	return {
 		async send(message) {
 			const data = await __ployEmailCall(service, endpoint + "send", message);
-			return { id: data.id };
+			return { id: data.id, messageId: data.messageId };
 		},
 	};
 }

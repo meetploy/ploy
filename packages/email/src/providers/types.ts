@@ -47,12 +47,22 @@ export interface DomainIdentityStatus {
 	error: string | null;
 }
 
+export interface ProviderSendResult {
+	/** The provider's ID of the message, e.g. the SES message ID. */
+	messageId: string;
+	/**
+	 * The Message-ID header recipients see, `<…>`. Replies quote it in
+	 * In-Reply-To and References.
+	 */
+	headerMessageId: string;
+}
+
 export interface EmailProvider {
 	readonly name: string;
 	/** Whether domains need DNS records the provider verifies. */
 	readonly verifiesDomains: boolean;
-	send: (email: OutgoingEmail) => Promise<{ messageId: string }>;
-	sendRaw: (email: OutgoingRawEmail) => Promise<{ messageId: string }>;
+	send: (email: OutgoingEmail) => Promise<ProviderSendResult>;
+	sendRaw: (email: OutgoingRawEmail) => Promise<ProviderSendResult>;
 	ensureTenant: (tenant: string) => Promise<void>;
 	createDomainIdentity: (
 		domain: string,
