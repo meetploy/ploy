@@ -3,6 +3,10 @@ import { DIAGNOSTIC_SNAPSHOT_KEY } from "@/diagnostics.js";
 import { redisClient } from "@meetploy/cache";
 import { sql, withStatementTimeout } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import {
+	LOG_RETENTION_DAYS_MIN,
+	PLAN_LOG_RETENTION_DAYS,
+} from "@meetploy/shared";
 
 /** Rows deleted per statement, matching the log-retention batch size. */
 const RETENTION_BATCH_SIZE = 2000;
@@ -151,6 +155,17 @@ export async function processDiagnosticRetention(): Promise<void> {
 	}
 }
 
+/**
+ * The organization's log retention in days, for the `o` alias: its override,
+ * else its plan's default. Mirrors `resolveLogRetentionDays`.
+ */
+const organizationRetentionDays = sql`coalesce(o.log_retention_days, case o.plan ${sql.join(
+	Object.entries(PLAN_LOG_RETENTION_DAYS).map(
+		([plan, days]) => sql`when ${plan}::organization_plan then ${days}::int`,
+	),
+	sql` `,
+)} else ${PLAN_LOG_RETENTION_DAYS.free}::int end)`;
+
 async function cleanupExpiredDiagnostics(): Promise<void> {
 	for (let batch = 0; batch < RETENTION_BATCHES; batch++) {
 		const count = await withStatementTimeout(
@@ -162,8 +177,7 @@ async function cleanupExpiredDiagnostics(): Promise<void> {
 				select d.request_id from request_diagnostic d left join organization o on o.id = d.organization_id left join project p on p.id = d.project_id
 				where (d.project_id is not null and (p.id is null or p.status = 'deleted')) or (d.organization_id is not null and (o.id is null or o.status = 'deleted'))
 				or (d.timestamp < now() - interval '24 hours' and (not d.failed or d.project_id is null))
-				or (o.plan = 'free' and d.timestamp < now() - interval '3 days')
-				or (o.plan = 'pro' and d.timestamp < now() - interval '90 days') limit ${RETENTION_BATCH_SIZE}
+				or (d.timestamp < now() - ${LOG_RETENTION_DAYS_MIN} * interval '1 day' and d.timestamp < now() - ${organizationRetentionDays} * interval '1 day') limit ${RETENTION_BATCH_SIZE}
 			) delete from request_diagnostic where request_id in (select request_id from expired where pg_try_advisory_xact_lock(hashtextextended(request_id, 0))) returning request_id`);
 				if (removed.rows.length) {
 					await tx.execute(

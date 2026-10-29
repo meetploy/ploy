@@ -138,6 +138,28 @@ export function resolveWorkerJobCpuLimitsMs(
 	);
 }
 
+/**
+ * Default log and analytics retention per plan, in days, matching the pricing
+ * page. An organization's `logRetentionDays` overrides it.
+ */
+export const PLAN_LOG_RETENTION_DAYS: Record<OrganizationPlanName, number> = {
+	free: 3,
+	pro: 90,
+	enterprise: 365,
+};
+
+/** Bounds for an organization's retention override. */
+export const LOG_RETENTION_DAYS_MIN = 1;
+export const LOG_RETENTION_DAYS_MAX = 3650;
+
+/** Retention in days for an organization: its override, else the plan default. */
+export function resolveLogRetentionDays(
+	plan: string | null | undefined,
+	override: number | null | undefined,
+): number {
+	return override ?? PLAN_LOG_RETENTION_DAYS[planName(plan)];
+}
+
 /** Background invocations the broker admits under a per-project cap. */
 export const ADMITTED_JOB_KINDS = ["cron", "queue", "workflow"] as const;
 

@@ -5,25 +5,16 @@ import {
 	inArray,
 	isNotNull,
 	lt,
-	OrganizationPlan,
 	sql,
 	tables,
 	withStatementTimeout,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { resolveLogRetentionDays } from "@meetploy/shared";
 
 import type { SQLWrapper } from "@meetploy/db";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-/**
- * Data retention per organization plan, matching the pricing page promises.
- * Enterprise has unlimited retention and is never cleaned up.
- */
-const PLAN_RETENTION_DAYS: Partial<Record<OrganizationPlan, number>> = {
-	[OrganizationPlan.FREE]: 3,
-	[OrganizationPlan.PRO]: 90,
-};
 
 /** Rows deleted per statement. Kept small so each delete stays cheap. */
 const DELETE_BATCH_SIZE = 2000;
@@ -39,7 +30,9 @@ const DELETE_TIMEOUT_MS = 30_000;
 const BATCH_PAUSE_MS = 250;
 
 interface RetentionGroup {
-	plan: OrganizationPlan;
+	/** The plan, suffixed with the window when organizations override it. */
+	label: string;
+	retentionDays: number;
 	cutoff: Date;
 	organizationIds: string[];
 }
@@ -54,7 +47,8 @@ async function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Resolve organizations grouped by retention class.
+ * Resolve organizations grouped by retention window: the plan default, or the
+ * organization's own `logRetentionDays`. Shortest windows run first.
  *
  * Deployment ids are deliberately *not* materialised here — the deployment-
  * scoped deletes below reach them through a subquery instead. Fetching every
@@ -62,31 +56,34 @@ async function sleep(ms: number): Promise<void> {
  */
 async function getRetentionGroups(): Promise<RetentionGroup[]> {
 	const now = Date.now();
-	const groups: RetentionGroup[] = [];
+	const organizations = await db.query.organization.findMany({
+		columns: { id: true, plan: true, logRetentionDays: true },
+	});
 
-	for (const [plan, retentionDays] of Object.entries(PLAN_RETENTION_DAYS)) {
-		const organizations = await db.query.organization.findMany({
-			where: {
-				plan: { eq: plan as OrganizationPlan },
-			},
-			columns: {
-				id: true,
-			},
-		});
-
-		const organizationIds = organizations.map((o) => o.id);
-		if (organizationIds.length === 0) {
-			continue;
+	const groups = new Map<string, RetentionGroup>();
+	for (const organization of organizations) {
+		const retentionDays = resolveLogRetentionDays(
+			organization.plan,
+			organization.logRetentionDays,
+		);
+		const label =
+			organization.logRetentionDays === null
+				? organization.plan
+				: `${organization.plan}/${retentionDays}d`;
+		const group = groups.get(label);
+		if (group) {
+			group.organizationIds.push(organization.id);
+		} else {
+			groups.set(label, {
+				label,
+				retentionDays,
+				cutoff: new Date(now - retentionDays * DAY_MS),
+				organizationIds: [organization.id],
+			});
 		}
-
-		groups.push({
-			plan: plan as OrganizationPlan,
-			cutoff: new Date(now - retentionDays * DAY_MS),
-			organizationIds,
-		});
 	}
 
-	return groups;
+	return [...groups.values()].sort((a, b) => a.retentionDays - b.retentionDays);
 }
 
 /**
@@ -450,10 +447,10 @@ export async function processLogRetentionJob(): Promise<void> {
 		} catch (error) {
 			logger.warn("Log retention step failed", {
 				table,
-				plan: group.plan,
+				group: group.label,
 				error,
 			});
-			failures.push({ step: `${group.plan}:${table}`, error });
+			failures.push({ step: `${group.label}:${table}`, error });
 			return 0;
 		}
 	};
@@ -488,8 +485,9 @@ export async function processLogRetentionJob(): Promise<void> {
 			visitorsDeleted +
 			breakdownsDeleted;
 		if (totalDeleted > 0) {
-			logger.info("Log retention cleanup completed for plan", {
-				plan: group.plan,
+			logger.info("Log retention cleanup completed for group", {
+				group: group.label,
+				retentionDays: group.retentionDays,
 				retentionCutoff: group.cutoff.toISOString(),
 				requestLogsDeleted,
 				liveLogsDeleted,

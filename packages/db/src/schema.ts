@@ -879,10 +879,11 @@ export const organization = snakeCase.table(
 		assignedNameservers: text().array(),
 		// Build sandbox size; null uses the platform default.
 		buildMachineType: buildMachineTypeEnum(),
+		// Log and analytics retention in days; null uses the plan default.
+		logRetentionDays: integer(),
 	},
 	(table) => [
-		// The builder scans for soft-deleted organizations once a second, and log
-		// retention groups organizations by plan hourly.
+		// The builder scans for soft-deleted organizations once a second.
 		index("organization_status_idx").on(table.status),
 		index("organization_plan_idx").on(table.plan),
 	],

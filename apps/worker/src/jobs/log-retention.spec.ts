@@ -147,7 +147,8 @@ describe("log retention", () => {
 		await insertRequestLog("ret-free-recent", OrganizationPlan.FREE, 1);
 		await insertRequestLog("ret-pro-mid", OrganizationPlan.PRO, 30);
 		await insertRequestLog("ret-pro-old", OrganizationPlan.PRO, 120);
-		await insertRequestLog("ret-ent-old", OrganizationPlan.ENTERPRISE, 1000);
+		await insertRequestLog("ret-ent-mid", OrganizationPlan.ENTERPRISE, 200);
+		await insertRequestLog("ret-ent-old", OrganizationPlan.ENTERPRISE, 400);
 
 		await processLogRetentionJob();
 
@@ -157,10 +158,47 @@ describe("log retention", () => {
 		});
 
 		expect(remaining.map((r) => r.id).sort()).toEqual([
-			"ret-ent-old",
+			"ret-ent-mid",
 			"ret-free-recent",
 			"ret-pro-mid",
 		]);
+	});
+
+	test("applies an organization's retention override", async () => {
+		await db
+			.update(tables.organization)
+			.set({ logRetentionDays: 10 })
+			.where(inArray(tables.organization.id, [orgId(OrganizationPlan.PRO)]));
+		await db
+			.update(tables.organization)
+			.set({ logRetentionDays: 1000 })
+			.where(
+				inArray(tables.organization.id, [orgId(OrganizationPlan.ENTERPRISE)]),
+			);
+		await insertRequestLog("ret-override-pro-old", OrganizationPlan.PRO, 30);
+		await insertRequestLog("ret-override-pro-new", OrganizationPlan.PRO, 5);
+		await insertRequestLog(
+			"ret-override-ent-kept",
+			OrganizationPlan.ENTERPRISE,
+			400,
+		);
+		await insertLiveLog("ret-override-pro-live", OrganizationPlan.PRO, 30);
+
+		await processLogRetentionJob();
+
+		const requestLogs = await db.query.requestLog.findMany({
+			where: { deploymentId: { in: allDeploymentIds } },
+			columns: { id: true },
+		});
+		expect(requestLogs.map((r) => r.id).sort()).toEqual([
+			"ret-override-ent-kept",
+			"ret-override-pro-new",
+		]);
+		const liveLogs = await db.query.liveLog.findMany({
+			where: { deploymentId: { in: allDeploymentIds } },
+			columns: { id: true },
+		});
+		expect(liveLogs).toEqual([]);
 	});
 
 	test("deletes diagnostics correlation links with their request logs", async () => {
@@ -195,11 +233,8 @@ describe("log retention", () => {
 			await insertLiveLog("ret-live-free-boundary", OrganizationPlan.FREE, 3);
 			await insertLiveLog("ret-live-pro-mid", OrganizationPlan.PRO, 30);
 			await insertLiveLog("ret-live-pro-old", OrganizationPlan.PRO, 120);
-			await insertLiveLog(
-				"ret-live-ent-old",
-				OrganizationPlan.ENTERPRISE,
-				1000,
-			);
+			await insertLiveLog("ret-live-ent-mid", OrganizationPlan.ENTERPRISE, 200);
+			await insertLiveLog("ret-live-ent-old", OrganizationPlan.ENTERPRISE, 400);
 			await db.insert(tables.liveLog).values({
 				id: "ret-live-old-event-new-creation",
 				deploymentId: deploymentId(OrganizationPlan.FREE),
@@ -217,7 +252,7 @@ describe("log retention", () => {
 				columns: { id: true },
 			});
 			expect(remaining.map((row) => row.id).sort()).toEqual([
-				"ret-live-ent-old",
+				"ret-live-ent-mid",
 				"ret-live-free-boundary",
 				"ret-live-old-event-new-creation",
 				"ret-live-pro-mid",
@@ -254,7 +289,7 @@ describe("log retention", () => {
 		await db.execute(sql`
 			INSERT INTO live_log (id, deployment_id, request_url, message, created_at)
 			SELECT 'ret-live-skew-' || n, ${deploymentId(OrganizationPlan.ENTERPRISE)},
-				'https://example.test/', '{}'::jsonb, now() - interval '1000 days'
+				'https://example.test/', '{}'::jsonb, now() - interval '300 days'
 			FROM generate_series(1, 100000) AS n
 		`);
 		await insertLiveLog("ret-live-skew-free-old", OrganizationPlan.FREE, 5);
