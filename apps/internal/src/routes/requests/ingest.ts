@@ -147,7 +147,10 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			method: payload.method,
 			path,
 			url: payload.url,
-			headers: payload.headers ?? {},
+			// Only the user agent is ever read back (bot classification at
+			// ingest). Full request headers were two thirds of every stored row
+			// and carried client credentials such as API keys.
+			headers: payload.userAgent ? { "user-agent": payload.userAgent } : {},
 			statusCode: payload.statusCode,
 			clientIp: payload.clientIp,
 			wallTime: payload.wallTime,

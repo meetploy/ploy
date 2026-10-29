@@ -879,10 +879,11 @@ export const organization = snakeCase.table(
 		assignedNameservers: text().array(),
 		// Build sandbox size; null uses the platform default.
 		buildMachineType: buildMachineTypeEnum(),
+		// Log and analytics retention in days; null uses the plan default.
+		logRetentionDays: integer(),
 	},
 	(table) => [
-		// The builder scans for soft-deleted organizations once a second, and log
-		// retention groups organizations by plan hourly.
+		// The builder scans for soft-deleted organizations once a second.
 		index("organization_status_idx").on(table.status),
 		index("organization_plan_idx").on(table.plan),
 	],
@@ -1911,6 +1912,12 @@ export const dbUsageLog = snakeCase.table(
 		index("db_usage_log_organization_id_idx").on(table.organizationId),
 		index("db_usage_log_database_id_idx").on(table.databaseId),
 		index("db_usage_log_processed_at_idx").on(table.processedAt),
+		// Retention deletes one plan's expired rows by organization and age. A
+		// created_at-only scan walks every retained Enterprise row first.
+		index("db_usage_log_organization_id_created_at_idx").on(
+			table.organizationId,
+			table.createdAt,
+		),
 		index("db_usage_log_billed_at_idx").on(table.billedAt),
 		index("db_usage_log_unbilled_created_at_idx")
 			.on(table.createdAt)

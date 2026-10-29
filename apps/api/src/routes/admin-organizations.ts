@@ -16,6 +16,11 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import {
+	LOG_RETENTION_DAYS_MAX,
+	LOG_RETENTION_DAYS_MIN,
+	resolveLogRetentionDays,
+} from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -154,8 +159,30 @@ adminOrganizations.openapi(listOrganizations, async (c) => {
 	});
 });
 
+const logRetentionSchema = z.object({
+	days: z.number(),
+	planDefaultDays: z.number(),
+	overrideDays: z.number().nullable(),
+});
+
+/** Effective log retention, and whether it comes from the plan or an override. */
+function logRetentionOf(organization: {
+	plan: OrganizationPlan;
+	logRetentionDays: number | null;
+}): z.infer<typeof logRetentionSchema> {
+	return {
+		days: resolveLogRetentionDays(
+			organization.plan,
+			organization.logRetentionDays,
+		),
+		planDefaultDays: resolveLogRetentionDays(organization.plan, null),
+		overrideDays: organization.logRetentionDays,
+	};
+}
+
 const adminOrganizationDetailSchema = adminOrganizationSchema.extend({
 	assignedNameservers: z.array(z.string()).nullable(),
+	logRetention: logRetentionSchema,
 	deploymentCount: z.number(),
 	members: z.array(
 		z.object({
@@ -283,6 +310,7 @@ adminOrganizations.openapi(getOrganization, async (c) => {
 			createdAt: organization.createdAt,
 			updatedAt: organization.updatedAt,
 			assignedNameservers: organization.assignedNameservers,
+			logRetention: logRetentionOf(organization),
 			memberCount: organization.userOrganizations.length,
 			projectCount: organization.projects.length,
 			deploymentCount: deploymentCountRow?.total ?? 0,
@@ -427,6 +455,95 @@ adminOrganizations.openapi(updateOrganizationPlan, async (c) => {
 				id: updated.id,
 				name: updated.name,
 				plan: updated.plan,
+				updatedAt: updated.updatedAt,
+			},
+		},
+		200,
+	);
+});
+
+const updateOrganizationLogRetention = createRoute({
+	method: "patch",
+	path: "/organizations/{organizationId}/log-retention",
+	request: {
+		params: z.object({
+			organizationId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						// null clears the override and restores the plan default.
+						days: z
+							.number()
+							.int()
+							.min(LOG_RETENTION_DAYS_MIN)
+							.max(LOG_RETENTION_DAYS_MAX)
+							.nullable(),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						organization: z.object({
+							id: z.string(),
+							logRetention: logRetentionSchema,
+							updatedAt: z.date(),
+						}),
+					}),
+				},
+			},
+			description: "Organization log retention updated.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Organization not found.",
+		},
+	},
+});
+
+/**
+ * Overrides how long the organization's request logs, runtime logs, database
+ * usage logs, analytics detail, and request diagnostics are kept. The hourly
+ * retention jobs read the override on their next run.
+ */
+adminOrganizations.openapi(updateOrganizationLogRetention, async (c) => {
+	const { organizationId } = c.req.valid("param");
+	const { days } = c.req.valid("json");
+	const actor = c.get("user");
+
+	const [updated] = await db
+		.update(tables.organization)
+		.set({ logRetentionDays: days })
+		.where(eq(tables.organization.id, organizationId))
+		.returning();
+
+	if (!updated) {
+		throw new HTTPException(404, { message: "Organization not found" });
+	}
+
+	logger.info("Admin set organization log retention", {
+		organizationId,
+		logRetentionDays: days,
+		adminEmail: actor?.email,
+	});
+
+	return c.json(
+		{
+			organization: {
+				id: updated.id,
+				logRetention: logRetentionOf(updated),
 				updatedAt: updated.updatedAt,
 			},
 		},
