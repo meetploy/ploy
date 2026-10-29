@@ -4,7 +4,10 @@ import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { checkCancelledDeployments } from "./services/cancel-manager.js";
-import { processPendingDeployments } from "./services/deployment-processor.js";
+import {
+	inFlightDeploymentCount,
+	processPendingDeployments,
+} from "./services/deployment-processor.js";
 import { cancelAllBuilds } from "./services/executor/sandbox.js";
 import { failInterruptedDeployments } from "./services/interrupted-deployments.js";
 import {
@@ -71,37 +74,41 @@ let minutelyIntervalId: NodeJS.Timeout | null = null;
 let aggregatedIntervalId: NodeJS.Timeout | null = null;
 let timeoutCheckIntervalId: NodeJS.Timeout | null = null;
 let deploymentSemaphore: Semaphore | null = null;
-let drainCancel: AbortController | null = null;
+let drainAborted = false;
 
 /** Lets running deployments finish; pending ones stay queued for others. */
 async function drainRunningBuilds(): Promise<void> {
 	stopAcceptingDeployments();
-	if (BUILD_DRAIN_TIMEOUT_MS <= 0 || runningDeployments.size === 0) {
+	// Jobs leave runningDeployments before releasing their locks, so wait on
+	// the dispatched jobs: exiting earlier would leave their branches locked.
+	if (BUILD_DRAIN_TIMEOUT_MS <= 0 || inFlightDeploymentCount() === 0) {
 		return;
 	}
 	logger.info("Waiting for running deployments to finish before stopping", {
-		count: runningDeployments.size,
+		count: inFlightDeploymentCount(),
 		timeoutMs: BUILD_DRAIN_TIMEOUT_MS,
 	});
-	const cancel = new AbortController();
-	drainCancel = cancel;
 	const deadline = Date.now() + BUILD_DRAIN_TIMEOUT_MS;
 	while (
-		runningDeployments.size > 0 &&
+		inFlightDeploymentCount() > 0 &&
 		Date.now() < deadline &&
-		!cancel.signal.aborted
+		!drainAborted
 	) {
 		await new Promise((resolve) => setTimeout(resolve, 500));
 	}
-	drainCancel = null;
 	logger.info("Finished waiting for running deployments", {
-		remaining: runningDeployments.size,
+		remaining: inFlightDeploymentCount(),
 	});
 }
 
-/** Ends a drain early: the deployments still running are aborted. */
-export function abortDrain(): void {
-	drainCancel?.abort();
+/**
+ * Ends a drain early: the deployments still running are aborted. Records the
+ * cause first so a crash isn't reported as a restart, which would exempt the
+ * deployment from the automatic redeploy limit.
+ */
+export function abortDrain(cause: ShutdownCause): void {
+	requestShutdown(cause);
+	drainAborted = true;
 }
 
 async function cancelRunningBuilds(cause: ShutdownCause): Promise<void> {

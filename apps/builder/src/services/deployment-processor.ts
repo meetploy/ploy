@@ -103,6 +103,14 @@ const PENDING_BATCH_SIZE = 50;
 /** Deployments this builder has started and not finished, so polls skip them. */
 const dispatchedDeployments = new Set<string>();
 
+/**
+ * Deployment jobs still running, counted until they have fully unwound and
+ * released their locks (unlike `runningDeployments`, which they leave first).
+ */
+export function inFlightDeploymentCount(): number {
+	return dispatchedDeployments.size;
+}
+
 /** "42s" or "5m 53s". */
 function formatQueueWait(ms: number): string {
 	const seconds = Math.round(ms / 1000);

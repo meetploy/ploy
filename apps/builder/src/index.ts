@@ -29,7 +29,7 @@ async function gracefulShutdown(
 ): Promise<void> {
 	if (isShuttingDown) {
 		if (!drain) {
-			abortDrain();
+			abortDrain(cause);
 		}
 		return;
 	}
