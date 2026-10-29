@@ -1,1 +1,0 @@
-ALTER TABLE "organization" ADD COLUMN "log_retention_days" integer;
