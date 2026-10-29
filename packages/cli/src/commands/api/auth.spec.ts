@@ -217,6 +217,212 @@ describe("auth command", () => {
 		expect(errors.join("\n")).toContain("first deployment");
 	});
 
+	it("requires an import file", async () => {
+		const command = createAuthCommand();
+		command.commands
+			.find((subcommand) => subcommand.name() === "import")!
+			.exitOverride()
+			.configureOutput({ writeErr: (text) => errors.push(text) });
+		await expect(
+			command.parseAsync(["import", "ab1", "--org", "org1"], { from: "user" }),
+		).rejects.toThrow("required option '--file <json>' not specified");
+		expect(mockClient.GET).not.toHaveBeenCalled();
+		expect(mockClient.POST).not.toHaveBeenCalled();
+	});
+
+	it("imports users with their IDs, password format, and identities", async () => {
+		const body = {
+			users: [
+				{
+					id: "original-user-id",
+					email: "person@example.com",
+					emailVerified: true,
+					passwordHash: "sensitive-hash",
+					passwordHashFormat: "better-auth",
+					identities: [
+						{
+							provider: "google",
+							providerUserId: "google-user-id",
+							email: "person@example.com",
+							emailVerified: true,
+						},
+					],
+				},
+			],
+		};
+		const file = join(scratchDir, "users.json");
+		await writeFile(file, JSON.stringify(body));
+		mockClient.GET.mockResolvedValueOnce(ok({ authBindings: [binding] }));
+		mockClient.POST.mockResolvedValueOnce(
+			ok({ imported: 1, unexpected: "response-secret" }),
+		);
+
+		await runAuth(["import", "my-app", "--org", "org1", "--file", file]);
+
+		expect(mockClient.POST).toHaveBeenCalledWith(
+			"/orgs/{id}/auth-bindings/{authBindingId}/users/import",
+			{
+				params: { path: { id: "org1", authBindingId: "ab1" } },
+				body,
+			},
+		);
+		expect(output).toEqual(["Imported 1 users."]);
+		expect(errors).toEqual([]);
+	});
+
+	it("rejects malformed JSON without exposing its contents", async () => {
+		const file = join(scratchDir, "users.json");
+		await writeFile(file, '{"users": [sensitive-hash');
+		await expect(
+			runAuth(["import", "ab1", "--org", "org1", "--file", file]),
+		).rejects.toThrow("process.exit(1)");
+		expect(errors).toEqual([
+			"Error: Could not read import file or parse valid JSON.",
+		]);
+		expect(mockClient.POST).not.toHaveBeenCalled();
+	});
+
+	it("rejects unreadable import files", async () => {
+		await expect(
+			runAuth([
+				"import",
+				"ab1",
+				"--org",
+				"org1",
+				"--file",
+				join(scratchDir, "missing.json"),
+			]),
+		).rejects.toThrow("process.exit(1)");
+		expect(errors).toEqual([
+			"Error: Could not read import file or parse valid JSON.",
+		]);
+		expect(mockClient.POST).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		null,
+		[],
+		{ users: [{ id: "u1", email: "person@example.com" }] },
+		{
+			users: [
+				{
+					id: "u1",
+					email: "person@example.com",
+					emailVerified: true,
+					passwordHash: 12,
+				},
+			],
+		},
+		{
+			users: [
+				{
+					id: "u1",
+					email: "person@example.com",
+					emailVerified: true,
+					passwordHashFormat: "unknown",
+				},
+			],
+		},
+		{
+			users: [
+				{
+					id: "u1",
+					email: "person@example.com",
+					emailVerified: true,
+					identities: [{ provider: "google" }],
+				},
+			],
+		},
+		{
+			users: [
+				{
+					id: "u1",
+					email: "person@example.com",
+					emailVerified: true,
+					token: "sensitive-token",
+				},
+			],
+		},
+	])(
+		"rejects an invalid import shape %# without exposing values",
+		async (body) => {
+			const file = join(scratchDir, "users.json");
+			await writeFile(file, JSON.stringify(body));
+			await expect(
+				runAuth(["import", "ab1", "--org", "org1", "--file", file]),
+			).rejects.toThrow("process.exit(1)");
+			expect(errors).toEqual([
+				"Error: Invalid import file shape. Expected {users: [{id, email, emailVerified, ...}]}.",
+			]);
+			expect(mockClient.POST).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([0, 101])(
+		"rejects %i users without importing a partial batch",
+		async (count) => {
+			const file = join(scratchDir, "users.json");
+			await writeFile(
+				file,
+				JSON.stringify({
+					users: Array.from({ length: count }, (_, i) => ({
+						id: `u${i}`,
+						email: `user${i}@example.com`,
+						emailVerified: false,
+					})),
+				}),
+			);
+			await expect(
+				runAuth(["import", "ab1", "--org", "org1", "--file", file]),
+			).rejects.toThrow("process.exit(1)");
+			expect(errors.join("\n")).toContain("1–100 users");
+			expect(mockClient.GET).not.toHaveBeenCalled();
+			expect(mockClient.POST).not.toHaveBeenCalled();
+		},
+	);
+
+	it("explains an unavailable import binding", async () => {
+		const file = join(scratchDir, "users.json");
+		await writeFile(
+			file,
+			JSON.stringify({
+				users: [
+					{ id: "u1", email: "person@example.com", emailVerified: false },
+				],
+			}),
+		);
+		mockClient.GET.mockResolvedValueOnce(ok({ authBindings: [] }));
+		await expect(
+			runAuth(["import", "missing", "--org", "org1", "--file", file]),
+		).rejects.toThrow("process.exit(1)");
+		expect(errors.join("\n")).toContain("first deployment");
+		expect(mockClient.POST).not.toHaveBeenCalled();
+	});
+
+	it("does not print sensitive import API errors", async () => {
+		const file = join(scratchDir, "users.json");
+		await writeFile(
+			file,
+			JSON.stringify({
+				users: [
+					{ id: "u1", email: "person@example.com", emailVerified: false },
+				],
+			}),
+		);
+		mockClient.GET.mockResolvedValueOnce(ok({ authBindings: [binding] }));
+		mockClient.POST.mockResolvedValueOnce({
+			error: { message: "sensitive-hash" },
+			response: { status: 409 },
+		});
+		await expect(
+			runAuth(["import", "ab1", "--org", "org1", "--file", file]),
+		).rejects.toThrow("process.exit(1)");
+		expect(errors).toEqual([
+			"Error: Failed to import users. Check binding access, file contents, and existing user or identity conflicts.",
+		]);
+		expect(output).toEqual([]);
+	});
+
 	it("renders an email preview", async () => {
 		mockClient.GET.mockResolvedValueOnce(ok({ authBindings: [binding] }));
 		mockClient.POST.mockResolvedValueOnce(

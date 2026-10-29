@@ -29,6 +29,15 @@ type EmailPreviewBody = NonNullable<
 type EmailPreviewResponse =
 	paths["/orgs/{id}/auth-bindings/{authBindingId}/email-preview"]["post"]["responses"]["200"]["content"]["application/json"];
 
+type ImportAuthUsersBody = NonNullable<
+	paths["/orgs/{id}/auth-bindings/{authBindingId}/users/import"]["post"]["requestBody"]
+>["content"]["application/json"];
+
+export interface AuthImportOptions {
+	org: string;
+	file: string;
+}
+
 export const AUTH_EMAIL_KINDS = [
 	"verify_email",
 	"magic_link",
@@ -176,6 +185,28 @@ export function createAuthCommand(): Command {
 			await previewAuthEmail(ref, options);
 		});
 
+	auth
+		.command("import <binding>")
+		.description("Import up to 100 users without changing existing users")
+		.requiredOption("--org <id>", "Organization ID")
+		.requiredOption(
+			"--file <json>",
+			"Sensitive JSON file containing {users: [...]}",
+		)
+		.addHelpText(
+			"after",
+			[
+				"",
+				"<binding> is an auth binding ID, project ID, or project name.",
+				"Each file must contain 1–100 users; split larger imports into separate batches.",
+				"Each batch is atomic and insert-only: existing IDs, emails, or identities cause a conflict.",
+				"Keep import files private; password hashes are sensitive credentials.",
+			].join("\n"),
+		)
+		.action(async (ref: string, options: AuthImportOptions) => {
+			await importAuthUsers(ref, options);
+		});
+
 	return auth;
 }
 
@@ -283,6 +314,115 @@ export async function listAuthBindings(
 	} catch (error) {
 		exitOnApiError(error, AUTH_HINTS);
 	}
+}
+
+function isImportRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isImportBody(value: unknown): value is ImportAuthUsersBody {
+	const nonempty = (item: unknown): item is string =>
+		typeof item === "string" && item.trim().length > 0;
+	if (
+		!isImportRecord(value) ||
+		Object.keys(value).some((key) => key !== "users") ||
+		!Array.isArray(value.users)
+	) {
+		return false;
+	}
+	return value.users.every((user: unknown) => {
+		if (!isImportRecord(user)) {
+			return false;
+		}
+		const keys = [
+			"id",
+			"email",
+			"emailVerified",
+			"passwordHash",
+			"passwordHashFormat",
+			"identities",
+		];
+		return (
+			Object.keys(user).every((key) => keys.includes(key)) &&
+			nonempty(user.id) &&
+			nonempty(user.email) &&
+			typeof user.emailVerified === "boolean" &&
+			(user.passwordHash === undefined || nonempty(user.passwordHash)) &&
+			(user.passwordHashFormat === undefined ||
+				user.passwordHashFormat === "ploy" ||
+				user.passwordHashFormat === "better-auth") &&
+			(user.identities === undefined ||
+				(Array.isArray(user.identities) &&
+					user.identities.every(
+						(identity: unknown) =>
+							isImportRecord(identity) &&
+							Object.keys(identity).every((key) =>
+								[
+									"provider",
+									"providerUserId",
+									"email",
+									"emailVerified",
+								].includes(key),
+							) &&
+							nonempty(identity.provider) &&
+							nonempty(identity.providerUserId) &&
+							(identity.email === undefined || nonempty(identity.email)) &&
+							(identity.emailVerified === undefined ||
+								typeof identity.emailVerified === "boolean"),
+					)))
+		);
+	});
+}
+
+export async function importAuthUsers(
+	ref: string,
+	options: AuthImportOptions,
+): Promise<void> {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(await readFile(options.file, "utf8")) as unknown;
+	} catch {
+		console.error("Error: Could not read import file or parse valid JSON.");
+		process.exit(1);
+	}
+	if (!isImportBody(parsed)) {
+		console.error(
+			"Error: Invalid import file shape. Expected {users: [{id, email, emailVerified, ...}]}.",
+		);
+		process.exit(1);
+	}
+	if (parsed.users.length < 1 || parsed.users.length > 100) {
+		console.error(
+			"Error: Import files must contain 1–100 users. Split larger imports into separate batches.",
+		);
+		process.exit(1);
+	}
+	let target: AuthBinding;
+	try {
+		target = await resolveAuthBinding(options.org, ref);
+	} catch (error) {
+		exitOnApiError(error, AUTH_HINTS);
+	}
+	// Never print API errors or response bodies: validation details may contain hashes.
+	try {
+		const client = await getApiClient();
+		const { data, error } = await client.POST(
+			"/orgs/{id}/auth-bindings/{authBindingId}/users/import",
+			{
+				params: { path: { id: options.org, authBindingId: target.id } },
+				body: parsed,
+			},
+		);
+		if (error || data === undefined) {
+			throw new Error("Import failed");
+		}
+	} catch {
+		console.error(
+			"Error: Failed to import users. Check binding access, file contents, and existing user or identity conflicts.",
+		);
+		process.exit(1);
+	}
+	console.log(`Imported ${parsed.users.length} users.`);
 }
 
 async function readJsonFile(path: string): Promise<unknown> {
