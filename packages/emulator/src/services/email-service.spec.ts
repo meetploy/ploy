@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initializeDatabases, type DatabaseManager } from "@/utils/sqlite.js";
 
@@ -10,6 +10,7 @@ import {
 	createEmulatorEmailRoutes,
 	getEmulatorEmail,
 	listEmulatorEmails,
+	sendTestInboundEmail,
 } from "./email-service.js";
 
 let dir: string;
@@ -84,6 +85,45 @@ describe("emulator email", () => {
 			code: "sender_not_allowed",
 		});
 		expect(listEmulatorEmails(manager.emulatorDb)).toEqual([]);
+	});
+
+	it("delivers a test email to email(), whose reply lands in the inbox", async () => {
+		const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+			Response.json({ success: true }),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const { id, result } = await sendTestInboundEmail("http://worker", {
+			from: "jane@example.com",
+			to: "support@acme.ploy.email",
+			subject: "Help",
+			text: "Where is my order?",
+		});
+		vi.unstubAllGlobals();
+
+		expect(result).toEqual({ success: true });
+		const init = fetchMock.mock.calls[0]?.[1];
+		expect(init?.headers).toMatchObject({
+			"X-Ploy-Email-Trigger": "true",
+			"X-Ploy-Email-Id": id,
+			"X-Ploy-Email-From": "jane@example.com",
+			"X-Ploy-Email-To": "support@acme.ploy.email",
+		});
+		expect(String(init?.body)).toContain("Subject: Help\r\n");
+
+		const reply = await routes().request(
+			`http://localhost/inbound/${id}/reply`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ text: "On its way" }),
+			},
+		);
+		expect(reply.status).toBe(200);
+		expect(listEmulatorEmails(manager.emulatorDb)[0]).toMatchObject({
+			from: "support@acme.ploy.email",
+			to: "jane@example.com",
+			subject: "Re: Help",
+		});
 	});
 
 	it("refuses malformed messages with a code", async () => {

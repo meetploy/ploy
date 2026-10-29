@@ -20,6 +20,18 @@ export interface OutgoingEmail {
 	tags: Record<string, string>;
 }
 
+export interface OutgoingRawEmail {
+	/** Envelope sender. */
+	from: string;
+	/** Envelope recipients. */
+	to: string[];
+	/** The complete MIME message. */
+	raw: Uint8Array;
+	purpose: EmailPurpose;
+	tenant: string | null;
+	tags: Record<string, string>;
+}
+
 export interface DomainIdentity {
 	/** Easy DKIM tokens; empty when the provider signs nothing itself. */
 	dkimTokens: string[];
@@ -40,6 +52,7 @@ export interface EmailProvider {
 	/** Whether domains need DNS records the provider verifies. */
 	readonly verifiesDomains: boolean;
 	send: (email: OutgoingEmail) => Promise<{ messageId: string }>;
+	sendRaw: (email: OutgoingRawEmail) => Promise<{ messageId: string }>;
 	ensureTenant: (tenant: string) => Promise<void>;
 	createDomainIdentity: (
 		domain: string,

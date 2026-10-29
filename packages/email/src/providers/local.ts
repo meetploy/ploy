@@ -4,7 +4,11 @@ import nodemailer from "nodemailer";
 
 import { logger } from "@meetploy/logger";
 
-import type { EmailProvider, OutgoingEmail } from "@/providers/types.js";
+import type {
+	EmailProvider,
+	OutgoingEmail,
+	OutgoingRawEmail,
+} from "@/providers/types.js";
 
 /**
  * Providers without domain verification: any domain is accepted as soon as it
@@ -51,6 +55,14 @@ export function createLogProvider(): EmailProvider {
 			});
 			return { messageId: `log-${randomUUID()}` };
 		},
+		async sendRaw(email: OutgoingRawEmail) {
+			logger.info("Raw email not sent (EMAIL_PROVIDER=log)", {
+				from: email.from,
+				to: email.to,
+				size: email.raw.byteLength,
+			});
+			return { messageId: `log-${randomUUID()}` };
+		},
 	};
 }
 
@@ -80,6 +92,13 @@ export function createSmtpProvider(): EmailProvider {
 				html: email.html || undefined,
 				text: email.text || undefined,
 				headers: email.headers,
+			});
+			return { messageId: info.messageId };
+		},
+		async sendRaw(email: OutgoingRawEmail) {
+			const info = await transport.sendMail({
+				envelope: { from: email.from, to: email.to },
+				raw: Buffer.from(email.raw),
 			});
 			return { messageId: info.messageId };
 		},

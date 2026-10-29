@@ -172,6 +172,7 @@ const resolveDeploymentRoute = createRoute({
 								queue: z.number().int().positive().optional(),
 								timer: z.number().int().positive().optional(),
 								workflow: z.number().int().positive().optional(),
+								email: z.number().int().positive().optional(),
 							})
 							.optional(),
 						usageLimited: z.boolean().optional(),

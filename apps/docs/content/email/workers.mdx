@@ -1,14 +1,15 @@
 ---
-title: Email from workers
-description: Send email from your worker code with the Ploy Email binding.
+title: Email in workers
+description: Send email from your worker code and receive email in an email() handler.
 icon: Send
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 
-# Email from workers
+# Email in workers
 
-Workers can send email through Ploy Email with a binding. Ploy sends from your
+Workers can send email through Ploy Email with a binding, and receive email
+sent to your domains in an `email()` handler. Ploy sends from your
 organization's verified domains and applies the same approval, suppression and
 limits as every other email your organization sends.
 
@@ -39,6 +40,7 @@ email:
 | `binding`      | Name of the binding in your worker's `env`, uppercase with underscores. Required when `from` or `allowed_from` is set.                               |
 | `from`         | Default sender, `hello@acme.com` or `Acme <hello@acme.com>`. Used when `send()` is called without `from`.                                            |
 | `allowed_from` | Senders the worker may use: exact addresses or a whole domain as `*@domain`. Without it, any address on a verified domain of the organization works. |
+| `receive`      | Addresses or whole domains (`*@domain`) whose email is delivered to the worker's `email()` handler. See [Receiving email](#receiving-email).         |
 
 The settings are taken from your production deployment's `ploy.yaml`. Preview
 deployments use the same settings as production.
@@ -112,8 +114,90 @@ try {
 | `recipient_rate_limited` | Too many emails to the same address within an hour.                         |
 | `send_failed`            | The email could not be sent. Retrying later may work.                       |
 
+## Receiving email
+
+List the addresses your worker receives email at under `email.receive`, and
+export an `email()` handler:
+
+```yaml title="ploy.yaml"
+email:
+  binding: EMAIL
+  receive:
+    - "support@acme.ploy.email"
+    - "*@in.acme.com"
+```
+
+```typescript title="src/index.ts"
+export default {
+	async email(message, env, ctx) {
+		const subject = message.headers.get("subject") ?? "";
+		if (subject.toLowerCase().includes("unsubscribe")) {
+			message.setReject("Unsubscribe requests are handled elsewhere");
+			return;
+		}
+		await message.forward("team@acme.com");
+		await message.reply({
+			text: "Thanks for your message, we'll get back to you soon.",
+		});
+	},
+} satisfies Ploy;
+```
+
+A pattern is either an exact address or a whole domain as `*@domain`. When
+both match, the exact address wins. Each address can belong to only one
+project of your organization; a deployment that claims an address another
+project already receives at fails with an error in the build logs. Like the
+other `email` settings, `receive` is taken from your production deployment.
+
+Email arrives at the project's production deployment. The `binding` key is
+only needed if the worker also calls `send()`.
+
+### The message
+
+| Property                            | Description                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `from`                              | The envelope sender.                                                                             |
+| `to`                                | The address the email was received at.                                                           |
+| `headers`                           | The message headers as a `Headers` object.                                                       |
+| `raw`                               | The full message in MIME format, as a `ReadableStream`.                                          |
+| `rawSize`                           | The size of the raw message in bytes.                                                            |
+| `setReject(reason)`                 | Marks the email as rejected. It shows as rejected in the dashboard; the sender is not notified.  |
+| `forward(to, headers?)`             | Forwards the email. It is sent from the address it was received at, with the sender as Reply-To. |
+| `reply({ subject?, text?, html? })` | Replies to the sender from the address the email was received at, in the same thread.            |
+
+`forward()` and `reply()` send email, so they need [email access](/email#request-access)
+and count towards your daily limit like `send()`. Messages up to 25 MB are
+delivered; up to 10 MB can be forwarded.
+
+### Delivery
+
+Ploy delivers every email at least once. When the handler throws or the
+deployment cannot be reached, Ploy tries again after 30 seconds, 2 minutes and
+10 minutes before marking the email as failed. Email classified as spam or
+containing a virus, and email to addresses no project receives at, is not
+delivered. The **Email** page in the dashboard lists the received emails of
+the last 30 days with their status.
+
+### Your own domain
+
+Your `<name>.ploy.email` domain receives email without any setup. To receive at
+a custom domain, verify it, then turn on **Receive email** for it on the
+**Email** page. This adds an MX record to the domain's records:
+
+| Type | Name       | Value                                  | Priority |
+| ---- | ---------- | -------------------------------------- | -------- |
+| MX   | `<domain>` | `inbound-smtp.us-east-1.amazonaws.com` | 10       |
+
+On Ploy DNS the record is added for you. The MX record sends all of the
+domain's email to Ploy, so use a subdomain such as `in.acme.com` rather than a
+domain whose mailboxes you already use.
+
 ## Local development
 
 Under [`ploy dev`](/cli/dev), nothing is sent. `send()` checks the message
 against your `ploy.yaml` like in production, and every email lands in the
 local inbox: open the dev dashboard and go to **Email** to read it.
+
+To test your `email()` handler, use **Send test email** on the same page. The
+email is delivered to your local worker; its replies and forwards land in the
+local inbox.

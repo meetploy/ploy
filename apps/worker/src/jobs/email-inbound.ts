@@ -1,0 +1,221 @@
+import {
+	and,
+	db,
+	EmailInboundStatus,
+	eq,
+	inArray,
+	lte,
+	OrganizationStatus,
+	ProjectStatus,
+	sql,
+	tables,
+} from "@meetploy/db";
+import { getInboundEmail, InboundEmailTooLargeError } from "@meetploy/email";
+import { logger } from "@meetploy/logger";
+import { EMAIL_TRIGGER_HEADER } from "@meetploy/shared";
+import { handlerInternalFetch } from "@meetploy/tools";
+
+type InboundRow = typeof tables.emailInbound.$inferSelect;
+
+/** Messages claimed per run. */
+const BATCH_SIZE = 10;
+/** How long a claimed message is hidden from other runs while it is delivered. */
+const LEASE_MS = 5 * 60 * 1000;
+/** Waits before the 2nd, 3rd and 4th attempt; then the message has failed. */
+export const EMAIL_RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000];
+/** One delivery attempt, bounded so a slow handler cannot stall the job. */
+const DELIVERY_TIMEOUT_MS = 2 * 60 * 1000;
+
+interface HandlerResult {
+	success?: boolean;
+	rejected?: string;
+	code?: string;
+	error?: string;
+}
+
+async function claimDueMessages(): Promise<InboundRow[]> {
+	const due = db
+		.select({ id: tables.emailInbound.id })
+		.from(tables.emailInbound)
+		.where(
+			and(
+				eq(tables.emailInbound.status, EmailInboundStatus.RECEIVED),
+				lte(tables.emailInbound.nextAttemptAt, new Date()),
+			),
+		)
+		.orderBy(tables.emailInbound.nextAttemptAt)
+		.limit(BATCH_SIZE)
+		.for("update", { skipLocked: true });
+
+	return await db
+		.update(tables.emailInbound)
+		.set({
+			attempts: sql`${tables.emailInbound.attempts} + 1`,
+			nextAttemptAt: new Date(Date.now() + LEASE_MS),
+		})
+		.where(inArray(tables.emailInbound.id, due))
+		.returning();
+}
+
+async function finish(
+	row: InboundRow,
+	values: Partial<typeof tables.emailInbound.$inferInsert>,
+): Promise<void> {
+	await db
+		.update(tables.emailInbound)
+		.set({ nextAttemptAt: null, ...values })
+		.where(eq(tables.emailInbound.id, row.id));
+}
+
+/** Schedules another attempt, or fails the message once retries run out. */
+async function retryOrFail(row: InboundRow, error: string): Promise<void> {
+	const delay = EMAIL_RETRY_DELAYS_MS[row.attempts - 1];
+	if (delay === undefined) {
+		await finish(row, {
+			status: EmailInboundStatus.FAILED,
+			error: error.slice(0, 1000),
+		});
+		return;
+	}
+	await db
+		.update(tables.emailInbound)
+		.set({
+			nextAttemptAt: new Date(Date.now() + delay),
+			error: error.slice(0, 1000),
+		})
+		.where(eq(tables.emailInbound.id, row.id));
+}
+
+async function parseResult(response: Response): Promise<HandlerResult> {
+	try {
+		return (await response.json()) as HandlerResult;
+	} catch {
+		return {};
+	}
+}
+
+/**
+ * Delivers one received message to the `email()` handler of its project's
+ * production deployment, like a cron trigger: the raw message is the body,
+ * the envelope travels in trusted `X-Ploy-Email-*` headers.
+ */
+export async function deliverInboundEmail(row: InboundRow): Promise<void> {
+	const project = row.projectId
+		? await db.query.project.findFirst({
+				where: { id: { eq: row.projectId } },
+				columns: { status: true, deploymentUrl: true },
+				with: { organization: { columns: { status: true } } },
+			})
+		: undefined;
+	if (
+		!project ||
+		project.status !== ProjectStatus.ACTIVE ||
+		project.organization?.status !== OrganizationStatus.ACTIVE
+	) {
+		await finish(row, {
+			status: EmailInboundStatus.DROPPED,
+			error: "The project or organization is not active.",
+		});
+		return;
+	}
+	if (!row.s3Bucket || !row.s3Key) {
+		await finish(row, {
+			status: EmailInboundStatus.FAILED,
+			error: "The stored message has expired.",
+		});
+		return;
+	}
+
+	let raw: Uint8Array;
+	try {
+		raw = await getInboundEmail(row.s3Bucket, row.s3Key);
+	} catch (error) {
+		if (error instanceof InboundEmailTooLargeError) {
+			await finish(row, {
+				status: EmailInboundStatus.DROPPED,
+				error: error.message,
+			});
+			return;
+		}
+		logger.warn("Could not read an inbound email", {
+			inboundId: row.id,
+			err: error instanceof Error ? error : new Error(String(error)),
+		});
+		await retryOrFail(row, "The message could not be read. Retrying.");
+		return;
+	}
+
+	let response: Response;
+	try {
+		response = await handlerInternalFetch(
+			project.deploymentUrl,
+			"/_ploy/email/trigger",
+			{
+				method: "POST",
+				headers: {
+					[EMAIL_TRIGGER_HEADER]: "true",
+					"X-Ploy-Email-Id": row.id,
+					"X-Ploy-Email-From": row.envelopeFrom,
+					"X-Ploy-Email-To": row.recipient,
+					"X-Ploy-Host": project.deploymentUrl,
+					"X-Trace-Id": row.id,
+					"Content-Type": "message/rfc822",
+				},
+				body: new Uint8Array(raw),
+				signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
+			},
+		);
+	} catch (error) {
+		await retryOrFail(
+			row,
+			`The deployment could not be reached: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return;
+	}
+
+	const result = await parseResult(response);
+	if (response.ok && result.success) {
+		await finish(row, {
+			status: result.rejected
+				? EmailInboundStatus.REJECTED
+				: EmailInboundStatus.DELIVERED,
+			rejectReason: result.rejected?.slice(0, 1000) ?? null,
+			error: null,
+			size: raw.byteLength,
+			deliveredAt: new Date(),
+		});
+		return;
+	}
+	if (result.code === "no_email_handler") {
+		await finish(row, {
+			status: EmailInboundStatus.FAILED,
+			size: raw.byteLength,
+			error: result.error ?? "The deployment has no email() handler.",
+		});
+		return;
+	}
+	await retryOrFail(
+		row,
+		result.error ?? `The email() handler failed (HTTP ${response.status}).`,
+	);
+}
+
+/**
+ * Delivers received email that is due: new messages right away, failed
+ * attempts after a backoff of 30 seconds, 2 minutes and 10 minutes.
+ */
+export async function processEmailInboundJob(): Promise<void> {
+	const rows = await claimDueMessages();
+	await Promise.all(
+		rows.map(async (row) => {
+			try {
+				await deliverInboundEmail(row);
+			} catch (error) {
+				logger.error("Inbound email delivery failed", {
+					inboundId: row.id,
+					err: error instanceof Error ? error : new Error(String(error)),
+				});
+			}
+		}),
+	);
+}

@@ -978,6 +978,7 @@ const INVOCATION_LABELS: Record<WorkerInvocationKind, string> = {
 	queue: "Queue message",
 	timer: "Timer",
 	workflow: "Workflow execution",
+	email: "Email delivery",
 };
 
 /**
@@ -1916,12 +1917,17 @@ export function generateWrapperCode(config: WrapperConfig): string {
 
 	// Ploy Email: the facade's endpoint is pinned to this deployment, and the
 	// scoped internal service only accepts paths below it.
-	if (config.emailBinding?.bindingName) {
+	const emailEndpoint = JSON.stringify(
+		`http://internal${emailRuntimePath(config.projectId, config.deploymentId)}`,
+	);
+	if (config.emailBinding) {
 		imports.push(
-			'import { initializeEmail } from "./__ploy_runtime/email-runtime.js";',
+			'import { initializeEmail, createInboundEmail } from "./__ploy_runtime/email-runtime.js";',
 		);
+	}
+	if (config.emailBinding?.bindingName) {
 		envInjections.push(
-			`userEnv[${JSON.stringify(config.emailBinding.bindingName)}] = initializeEmail(withDiagnosticContext(platformEnv.__ployInternal, request), ${JSON.stringify(`http://internal${emailRuntimePath(config.projectId, config.deploymentId)}`)});`,
+			`userEnv[${JSON.stringify(config.emailBinding.bindingName)}] = initializeEmail(withDiagnosticContext(platformEnv.__ployInternal, request), ${emailEndpoint});`,
 		);
 	}
 
@@ -2013,6 +2019,44 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	const scheduledSource = config.handlersKey
 		? '(ployHandlers && typeof ployHandlers.scheduled === "function" ? ployHandlers : userWorkerModule)'
 		: "userWorkerModule";
+
+	// Received email, delivered by the platform's email-inbound job on the
+	// trusted internal path. Like cron triggers it never falls through to the
+	// fetch handler.
+	const emailSource = config.handlersKey
+		? '(ployHandlers && typeof ployHandlers.email === "function" ? ployHandlers : userWorkerModule)'
+		: "userWorkerModule";
+	const noEmailHandlerResponse = `new Response(JSON.stringify({ success: false, code: "no_email_handler", error: "No email handler found in this deployment. Export an email(message, env, ctx) handler to receive email." }), {
+				status: 501,
+				headers: { "Content-Type": "application/json" },
+			})`;
+	const emailTriggerHandler = `
+		if (trustedInternal && request.headers.get("X-Ploy-Email-Trigger") === "true") {${
+			config.emailBinding
+				? `
+			const emailHandlerModule = ${emailSource};
+			if (!emailHandlerModule || typeof emailHandlerModule.email !== "function") {
+				return ${noEmailHandlerResponse};
+			}
+			const inbound = await createInboundEmail(request, withDiagnosticContext(platformEnv.__ployInternal, request), ${emailEndpoint});
+			try {
+				await emailHandlerModule.email(inbound.message, userEnv, ctx);
+				return new Response(JSON.stringify(inbound.result()), {
+					headers: { "Content-Type": "application/json" },
+				});
+			} catch (error) {
+				if (isServiceUnavailableError(error)) {
+					return createServiceUnavailableResponse(error, request);
+				}
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				});
+			}`
+				: `
+			return ${noEmailHandlerResponse};`
+		}
+		}`;
 
 	// Build queue message delivery handler if there are queue bindings
 	const queueMessageHandler =
@@ -2262,6 +2306,7 @@ export default {
 		${queueMessageHandler}
 		${workflowExecutionHandler}
 		${timerFireHandler}
+		${emailTriggerHandler}
 
 		// Handle internal cron trigger delivery requests. These must never fall
 		// through to the user fetch handler — a framework fetch (e.g. Next.js)
@@ -3036,7 +3081,9 @@ const handler = {
 					const shouldInjectDB =
 						currentRegion === dbPrimaryRegion && hasDBBindings;
 					const hasAuthBinding = !!deployment.authBinding;
-					const hasEmailBinding = !!deployment.emailBinding?.bindingName;
+					// Receive-only projects need the runtime too: forward() and
+					// reply() go through the same scoped endpoint.
+					const hasEmailBinding = !!deployment.emailBinding;
 					const aiToken = hasAI
 						? await createToken(projectId, deploymentId)
 						: undefined;

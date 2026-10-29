@@ -1,0 +1,122 @@
+import { randomBytes } from "node:crypto";
+
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+
+import {
+	db,
+	EmailDomainKind,
+	EmailDomainStatus,
+	eq,
+	tables,
+} from "@meetploy/db";
+
+import { syncEmailBinding } from "./email-bindings.js";
+
+vi.mock("@/utils/add-log-entry.js", () => ({ addLogEntry: vi.fn() }));
+
+const suffix = randomBytes(4).toString("hex");
+const platform = `routes-${suffix}.ploy.email`;
+const custom = `in-${suffix}.example.com`;
+let organizationId: string;
+let support: { id: string; organizationId: string };
+let sales: { id: string; organizationId: string };
+
+async function patterns(projectId: string) {
+	const routes = await db.query.emailRoute.findMany({
+		where: { projectId: { eq: projectId } },
+		orderBy: { pattern: "asc" },
+	});
+	return routes.map((route) => route.pattern);
+}
+
+beforeAll(async () => {
+	const [organization] = await db
+		.insert(tables.organization)
+		.values({ name: `Email routes ${suffix}` })
+		.returning();
+	organizationId = organization.id;
+	const projects = await db
+		.insert(tables.project)
+		.values(
+			["support", "sales"].map((name) => ({
+				name: `${name}-${suffix}`,
+				organizationId,
+				deploymentUrl: `${name}-${suffix}.example.test`,
+			})),
+		)
+		.returning();
+	support = { id: projects[0].id, organizationId };
+	sales = { id: projects[1].id, organizationId };
+	await db.insert(tables.emailDomain).values([
+		{
+			organizationId,
+			domain: platform,
+			kind: EmailDomainKind.PLATFORM,
+			status: EmailDomainStatus.VERIFIED,
+		},
+		{
+			organizationId,
+			domain: custom,
+			kind: EmailDomainKind.CUSTOM,
+			status: EmailDomainStatus.VERIFIED,
+		},
+	]);
+});
+
+afterAll(async () => {
+	await db
+		.delete(tables.organization)
+		.where(eq(tables.organization.id, organizationId));
+});
+
+describe("syncEmailBinding receive routes", () => {
+	test("stores normalized patterns for the project", async () => {
+		await syncEmailBinding("dep", support, {
+			receive: [`Support@${platform}`, `*@${platform}`],
+		});
+		expect(await patterns(support.id)).toEqual([
+			`*@${platform}`,
+			`support@${platform}`,
+		]);
+		const binding = await db.query.projectEmailBinding.findFirst({
+			where: { projectId: { eq: support.id } },
+		});
+		expect(binding?.bindingName).toBeNull();
+	});
+
+	test("fails when another project already receives at a pattern", async () => {
+		await expect(
+			syncEmailBinding("dep", sales, { receive: [`support@${platform}`] }),
+		).rejects.toThrow(`already receives email for project 'support-${suffix}'`);
+		expect(await patterns(sales.id)).toEqual([]);
+	});
+
+	test("fails for custom domains that do not receive", async () => {
+		await expect(
+			syncEmailBinding("dep", sales, { receive: [`*@${custom}`] }),
+		).rejects.toThrow("does not receive email yet");
+
+		await db
+			.update(tables.emailDomain)
+			.set({ receivingEnabled: true })
+			.where(eq(tables.emailDomain.domain, custom));
+		await syncEmailBinding("dep", sales, { receive: [`*@${custom}`] });
+		expect(await patterns(sales.id)).toEqual([`*@${custom}`]);
+	});
+
+	test("fails for domains of other organizations", async () => {
+		await expect(
+			syncEmailBinding("dep", sales, { receive: ["hi@elsewhere.example.org"] }),
+		).rejects.toThrow("is not an email domain of this organization");
+	});
+
+	test("a deploy without email removes the routes", async () => {
+		await syncEmailBinding("dep", support, undefined);
+		expect(await patterns(support.id)).toEqual([]);
+		expect(
+			await db.query.projectEmailBinding.findFirst({
+				where: { projectId: { eq: support.id } },
+			}),
+		).toBeUndefined();
+	});
+});

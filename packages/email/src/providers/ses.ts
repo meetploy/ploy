@@ -23,6 +23,7 @@ import type {
 	DomainIdentityStatus,
 	EmailProvider,
 	OutgoingEmail,
+	OutgoingRawEmail,
 } from "@/providers/types.js";
 
 function errorName(error: unknown): string | undefined {
@@ -118,6 +119,26 @@ export function createSesProvider(): EmailProvider {
 								: undefined,
 						},
 					},
+					ConfigurationSetName: configurationSetName(email.purpose),
+					TenantName: email.tenant ?? undefined,
+					EmailTags: Object.entries(email.tags).map(([Name, Value]) => ({
+						Name,
+						Value: tagValue(Value),
+					})),
+				}),
+			);
+			if (!result.MessageId) {
+				throw new Error("SES accepted the message without a message ID");
+			}
+			return { messageId: result.MessageId };
+		},
+
+		async sendRaw(email: OutgoingRawEmail) {
+			const result = await client.send(
+				new SendEmailCommand({
+					FromEmailAddress: email.from,
+					Destination: { ToAddresses: email.to },
+					Content: { Raw: { Data: email.raw } },
 					ConfigurationSetName: configurationSetName(email.purpose),
 					TenantName: email.tenant ?? undefined,
 					EmailTags: Object.entries(email.tags).map(([Name, Value]) => ({

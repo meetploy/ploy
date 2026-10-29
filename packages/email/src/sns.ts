@@ -95,13 +95,15 @@ export function parseSnsMessage(body: string): SnsMessage | null {
 }
 
 /**
- * Verifies that a message really comes from Amazon SNS for Ploy's events
- * topic: the signing certificate must be served by SNS over HTTPS and the
- * signature must cover the canonical fields.
+ * Verifies that a message really comes from Amazon SNS for `topicArn`
+ * (Ploy's events topic by default): the signing certificate must be served by
+ * SNS over HTTPS and the signature must cover the canonical fields.
  */
-export async function verifySnsMessage(message: SnsMessage): Promise<boolean> {
-	const topic = eventsTopicArn();
-	if (!topic || message.TopicArn !== topic) {
+export async function verifySnsMessage(
+	message: SnsMessage,
+	topicArn: string | null = eventsTopicArn(),
+): Promise<boolean> {
+	if (!topicArn || message.TopicArn !== topicArn) {
 		return false;
 	}
 	if (!isSnsUrl(message.SigningCertURL, ".pem")) {
