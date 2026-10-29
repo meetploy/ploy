@@ -3,8 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { authSchemaSql } from "@meetploy/tools/auth";
+
 import { organizationAuthImport } from "./organization-auth-import.js";
-import { authSchemaSql } from "../../../../packages/tools/src/auth/schema.js";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -25,19 +26,6 @@ vi.mock("@meetploy/db", () => ({
 	ProjectStatus: { DELETED: "deleted" },
 }));
 vi.mock("@/lib/db-service-client.js", () => ({ postToDbService: mocks.post }));
-vi.mock("@meetploy/tools/auth", async () => {
-	const password = await import(
-		"../../../../packages/tools/src/auth/password.js"
-	);
-	const schema = await import("../../../../packages/tools/src/auth/schema.js");
-	const types = await import("../../../../packages/tools/src/auth/types.js");
-	return {
-		normalizeImportedPasswordHash: password.normalizeImportedPasswordHash,
-		PLOY_AUTH_TABLES: schema.PLOY_AUTH_TABLES,
-		AUTH_PROVIDER_IDS: types.AUTH_PROVIDER_IDS,
-	};
-});
-
 const endpoint = "/orgs/org/auth-bindings/binding/users/import";
 const user = (id = "source-user", email = "person@example.test") => ({
 	id,

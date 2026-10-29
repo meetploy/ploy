@@ -4,14 +4,14 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { sql } from "@meetploy/db";
-
-import { organizationAuthProviderImport } from "./organization-auth-provider-import.js";
 import {
 	encryptSecret,
 	secretEncryptionContexts,
 	environmentVariable,
 	projectAuthProvider,
-} from "../../../../packages/db/src/schema.js";
+} from "@meetploy/db";
+
+import { organizationAuthProviderImport } from "./organization-auth-provider-import.js";
 
 import type { ServerTypes } from "@/vars.js";
 import type * as DbModule from "@meetploy/db";
@@ -27,13 +27,9 @@ const mocks = vi.hoisted(() => ({
 	returning: vi.fn(),
 }));
 vi.mock("@meetploy/db", async () => {
-	const schema = await import("../../../../packages/db/src/schema.js");
 	const actual = await vi.importActual<typeof DbModule>("@meetploy/db");
 	return {
-		AuthProvider: schema.AuthProvider,
-		ProjectStatus: schema.ProjectStatus,
-		sql: actual.sql,
-		tables: { projectAuthProvider: schema.projectAuthProvider },
+		...actual,
 		db: {
 			query: {
 				userOrganization: { findFirst: mocks.membership },
