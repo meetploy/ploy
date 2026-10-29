@@ -12,6 +12,8 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
+import type { SQLWrapper } from "@meetploy/db";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -41,6 +43,9 @@ interface RetentionGroup {
 	cutoff: Date;
 	organizationIds: string[];
 }
+
+type RetentionTx = Parameters<Parameters<typeof withStatementTimeout>[1]>[0];
+type LogTable = typeof tables.requestLog | typeof tables.liveLog;
 
 async function sleep(ms: number): Promise<void> {
 	await new Promise<void>((resolve) => {
@@ -112,25 +117,43 @@ async function deleteBatched(
 	return { deleted, hasMore: true };
 }
 
-/**
- * Deployment ids belonging to the group's organizations, as a subquery.
- *
- * Kept as a subquery so Postgres resolves it inline; materialising the id list
- * in the worker meant fetching every deployment on the plan once per table,
- * every run.
- */
-function deploymentIdsFor(
-	tx: Parameters<Parameters<typeof withStatementTimeout>[1]>[0],
-	group: RetentionGroup,
-) {
-	return tx
-		.select({ id: tables.deployment.id })
-		.from(tables.deployment)
-		.innerJoin(
-			tables.project,
-			eq(tables.project.id, tables.deployment.projectId),
-		)
-		.where(inArray(tables.project.organizationId, group.organizationIds));
+function logTableName(table: LogTable): string {
+	return table === tables.requestLog ? "request_log" : "live_log";
+}
+
+/** Delete the log rows the `ids` subquery selects, by primary key. */
+async function deleteLogRows(
+	tx: RetentionTx,
+	table: LogTable,
+	ids: SQLWrapper,
+): Promise<number> {
+	if (table === tables.requestLog) {
+		// A diagnostics correlation link only means something while the log
+		// row it points at exists, so it expires with it. Deleting both in
+		// one statement — by primary key, from the ids this batch actually
+		// removed — keeps orphans from accumulating at the rate logs expire,
+		// which no after-the-fact orphan scan can keep up with.
+		const result = await tx.execute<{ count: number }>(sql`
+			with deleted as (
+				delete from ${tables.requestLog}
+				where ${tables.requestLog.id} = ANY(ARRAY(${ids}))
+				returning ${tables.requestLog.requestId}
+			), links as (
+				delete from ${tables.requestLogCorrelation}
+				where ${tables.requestLogCorrelation.requestId} = ANY(ARRAY(
+					select request_id from deleted where request_id is not null
+				))
+			)
+			select count(*)::int as count from deleted`);
+		return result.rows[0]?.count ?? 0;
+	}
+
+	// An array makes this a bounded primary-key lookup, rather than a
+	// semi-join that can scan the entire delete target for a small batch.
+	const result = await tx
+		.delete(table)
+		.where(sql`${table.id} = ANY(ARRAY(${ids}))`);
+	return result.rowCount ?? 0;
 }
 
 /**
@@ -140,13 +163,12 @@ function deploymentIdsFor(
  */
 async function cleanupDeploymentLogs(
 	group: RetentionGroup,
-	table: typeof tables.requestLog | typeof tables.liveLog,
+	table: LogTable,
 	retentionColumn:
 		| typeof tables.requestLog.timestamp
 		| typeof tables.liveLog.createdAt,
 ): Promise<number> {
-	const label = table === tables.requestLog ? "request_log" : "live_log";
-	const { deleted } = await deleteBatched(label, async () => {
+	const { deleted } = await deleteBatched(logTableName(table), async () => {
 		return await withStatementTimeout(DELETE_TIMEOUT_MS, async (tx) => {
 			const expired = tx
 				.select({ id: table.id })
@@ -172,35 +194,65 @@ async function cleanupDeploymentLogs(
 				.where(inArray(tables.project.organizationId, group.organizationIds))
 				.limit(DELETE_BATCH_SIZE);
 
-			if (table === tables.requestLog) {
-				// A diagnostics correlation link only means something while the log
-				// row it points at exists, so it expires with it. Deleting both in
-				// one statement — by primary key, from the ids this batch actually
-				// removed — keeps orphans from accumulating at the rate logs expire,
-				// which no after-the-fact orphan scan can keep up with.
-				const result = await tx.execute<{ count: number }>(sql`
-					with deleted as (
-						delete from ${tables.requestLog}
-						where ${tables.requestLog.id} = ANY(ARRAY(${expiredIds}))
-						returning ${tables.requestLog.requestId}
-					), links as (
-						delete from ${tables.requestLogCorrelation}
-						where ${tables.requestLogCorrelation.requestId} = ANY(ARRAY(
-							select request_id from deleted where request_id is not null
-						))
-					)
-					select count(*)::int as count from deleted`);
-				return result.rows[0]?.count ?? 0;
-			}
-
-			// An array makes this a bounded primary-key lookup, rather than a
-			// semi-join that can scan the entire delete target for a small batch.
-			const result = await tx
-				.delete(table)
-				.where(sql`${table.id} = ANY(ARRAY(${expiredIds}))`);
-			return result.rowCount ?? 0;
+			return await deleteLogRows(tx, table, expiredIds);
 		});
 	});
+
+	return deleted;
+}
+
+/**
+ * Deployments that no longer exist but still own rows in a log table.
+ *
+ * Purging a deleted project cascades its deployments away, and plan retention
+ * reaches logs only through a deployment's organization, so these rows would
+ * otherwise be kept forever. The recursive query is a loose index scan: one
+ * descent of the deployment-leading index per distinct deployment, instead of
+ * reading every log row.
+ */
+async function findOrphanedLogDeployments(table: LogTable): Promise<string[]> {
+	return await withStatementTimeout(DELETE_TIMEOUT_MS, async (tx) => {
+		const result = await tx.execute<{ deployment_id: string }>(sql`
+			with recursive owners as (
+				(select ${table.deploymentId} as id from ${table} order by ${table.deploymentId} limit 1)
+				union all
+				select (
+					select ${table.deploymentId} from ${table}
+					where ${table.deploymentId} > owners.id
+					order by ${table.deploymentId} limit 1
+				)
+				from owners where owners.id is not null
+			)
+			select owners.id as deployment_id from owners
+			where owners.id is not null
+				and not exists (
+					select 1 from ${tables.deployment} where ${tables.deployment.id} = owners.id
+				)`);
+		return result.rows.map((row) => row.deployment_id);
+	});
+}
+
+async function cleanupOrphanedLogs(table: LogTable): Promise<number> {
+	const deploymentIds = await findOrphanedLogDeployments(table);
+	if (deploymentIds.length === 0) {
+		return 0;
+	}
+
+	const { deleted } = await deleteBatched(
+		`${logTableName(table)}:orphaned`,
+		async () =>
+			await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+				deleteLogRows(
+					tx,
+					table,
+					tx
+						.select({ id: table.id })
+						.from(table)
+						.where(inArray(table.deploymentId, deploymentIds))
+						.limit(DELETE_BATCH_SIZE),
+				),
+			),
+	);
 
 	return deleted;
 }
@@ -255,6 +307,57 @@ async function cleanupDbUsageLogs(group: RetentionGroup): Promise<number> {
 }
 
 /**
+ * Delete a plan's expired hour buckets from a composite-key analytics table.
+ *
+ * Rows are addressed by ctid: matching on deployment_id alone also deleted the
+ * deployment's in-window rows. The lateral probe walks each deployment's
+ * primary key from its oldest bucket, so retained rows are never scanned.
+ */
+async function cleanupAnalyticsRows(
+	group: RetentionGroup,
+	table: typeof tables.analyticsVisitor | typeof tables.analyticsBreakdown,
+): Promise<number> {
+	const label =
+		table === tables.analyticsVisitor
+			? "analytics_visitor"
+			: "analytics_breakdown";
+	const { deleted } = await deleteBatched(label, async () => {
+		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) => {
+			const expired = tx
+				.select({ rowId: sql<string>`${table}.ctid`.as("row_id") })
+				.from(table)
+				.where(
+					and(
+						eq(table.deploymentId, tables.deployment.id),
+						lt(table.periodStart, group.cutoff),
+					),
+				)
+				.orderBy(table.periodStart)
+				.limit(DELETE_BATCH_SIZE)
+				.as("expired");
+
+			const expiredRowIds = tx
+				.select({ rowId: expired.rowId })
+				.from(tables.deployment)
+				.innerJoin(
+					tables.project,
+					eq(tables.project.id, tables.deployment.projectId),
+				)
+				.crossJoinLateral(expired)
+				.where(inArray(tables.project.organizationId, group.organizationIds))
+				.limit(DELETE_BATCH_SIZE);
+
+			return tx
+				.delete(table)
+				.where(sql`${table}.ctid = ANY(ARRAY(${expiredRowIds}))`);
+		});
+		return result.rowCount ?? 0;
+	});
+
+	return deleted;
+}
+
+/**
  * Per-visitor rows exist only to make unique-visitor counts additive; the
  * derived totals live in project_analytics_hourly, so these can go as soon as
  * their bucket ages out.
@@ -262,61 +365,13 @@ async function cleanupDbUsageLogs(group: RetentionGroup): Promise<number> {
 async function cleanupAnalyticsVisitors(
 	group: RetentionGroup,
 ): Promise<number> {
-	const { deleted } = await deleteBatched("analytics_visitor", async () => {
-		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
-			tx.delete(tables.analyticsVisitor).where(
-				inArray(
-					tables.analyticsVisitor.deploymentId,
-					tx
-						.select({ id: tables.analyticsVisitor.deploymentId })
-						.from(tables.analyticsVisitor)
-						.where(
-							and(
-								inArray(
-									tables.analyticsVisitor.deploymentId,
-									deploymentIdsFor(tx, group),
-								),
-								lt(tables.analyticsVisitor.periodStart, group.cutoff),
-							),
-						)
-						.limit(DELETE_BATCH_SIZE),
-				),
-			),
-		);
-		return result.rowCount ?? 0;
-	});
-
-	return deleted;
+	return await cleanupAnalyticsRows(group, tables.analyticsVisitor);
 }
 
 async function cleanupAnalyticsBreakdowns(
 	group: RetentionGroup,
 ): Promise<number> {
-	const { deleted } = await deleteBatched("analytics_breakdown", async () => {
-		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
-			tx.delete(tables.analyticsBreakdown).where(
-				inArray(
-					tables.analyticsBreakdown.deploymentId,
-					tx
-						.select({ id: tables.analyticsBreakdown.deploymentId })
-						.from(tables.analyticsBreakdown)
-						.where(
-							and(
-								inArray(
-									tables.analyticsBreakdown.deploymentId,
-									deploymentIdsFor(tx, group),
-								),
-								lt(tables.analyticsBreakdown.periodStart, group.cutoff),
-							),
-						)
-						.limit(DELETE_BATCH_SIZE),
-				),
-			),
-		);
-		return result.rowCount ?? 0;
-	});
-
-	return deleted;
+	return await cleanupAnalyticsRows(group, tables.analyticsBreakdown);
 }
 
 /** Received email is kept for this long on every plan. */
@@ -446,13 +501,15 @@ export async function processLogRetentionJob(): Promise<void> {
 	}
 
 	for (const [step, cleanup] of [
+		["request_log:orphaned", () => cleanupOrphanedLogs(tables.requestLog)],
+		["live_log:orphaned", () => cleanupOrphanedLogs(tables.liveLog)],
 		["email_inbound", cleanupEmailInbound],
 		["email_inbound.s3_key", expireEmailInboundObjects],
 	] as const) {
 		try {
 			const count = await cleanup();
 			if (count > 0) {
-				logger.info("Email retention cleanup completed", { step, count });
+				logger.info("Retention cleanup completed", { step, count });
 			}
 		} catch (error) {
 			logger.warn("Log retention step failed", { table: step, error });

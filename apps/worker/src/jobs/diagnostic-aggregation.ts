@@ -11,6 +11,13 @@ const RETENTION_BATCHES = 25;
 /** Per-statement timeout so a slow delete fails fast. */
 const RETENTION_TIMEOUT_MS = 10_000;
 /**
+ * Correlation pages the orphan sweep checks per hourly run. Log retention
+ * deletes links in the same statement as their log rows, so the sweep is only
+ * a backstop, yet each page probes request_log for 2000 random primary keys.
+ * Three pages a run still covers 144k links a day.
+ */
+const SWEEP_PAGES_PER_RUN = 3;
+/**
  * Where the orphan sweep resumes. The sweep pages through the primary key, so
  * the cursor is the last request_id it looked at.
  */
@@ -194,7 +201,7 @@ async function cleanupExpiredDiagnostics(): Promise<void> {
 async function sweepOrphanedCorrelations(): Promise<void> {
 	let cursor = (await redisClient.get(CORRELATION_CURSOR_KEY)) ?? "";
 	let swept = 0;
-	for (let page = 0; page < RETENTION_BATCHES; page++) {
+	for (let page = 0; page < SWEEP_PAGES_PER_RUN; page++) {
 		const next = await withStatementTimeout(
 			RETENTION_TIMEOUT_MS,
 			async (tx) => {
