@@ -1964,6 +1964,9 @@ importers:
       '@aws-sdk/client-s3':
         specifier: 3.1158.0
         version: 3.1158.0
+      '@aws-sdk/client-ses':
+        specifier: 3.1158.0
+        version: 3.1158.0
       '@aws-sdk/client-sesv2':
         specifier: 3.1158.0
         version: 3.1158.0
@@ -2663,6 +2666,10 @@ packages:
 
   '@aws-sdk/client-s3@3.984.0':
     resolution: {integrity: sha512-7ny2Slr93Y+QniuluvcfWwyDi32zWQfznynL56Tk0vVh7bWrvS/odm8WP2nInKicRVNipcJHY2YInur6Q/9V0A==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-ses@3.1158.0':
+    resolution: {integrity: sha512-znm09TK7QUSYMj266412lnZ/Nx55xYC9xv9D4t+tXltaBHKbSHd/sfXEN9GHiLw/iDuY8MDqGZY1aSWJsBfysw==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-sesv2@3.1158.0':
@@ -17260,6 +17267,17 @@ snapshots:
       '@smithy/util-waiter': 4.5.6
       tslib: 2.8.1
 
+  '@aws-sdk/client-ses@3.1158.0':
+    dependencies:
+      '@aws-sdk/core': 3.978.6
+      '@aws-sdk/credential-provider-node': 3.972.89
+      '@aws-sdk/types': 3.975.0
+      '@smithy/core': 3.37.0
+      '@smithy/fetch-http-handler': 5.8.0
+      '@smithy/node-http-handler': 4.13.0
+      '@smithy/types': 4.19.0
+      tslib: 2.8.1
+
   '@aws-sdk/client-sesv2@3.1158.0':
     dependencies:
       '@aws-sdk/core': 3.978.6
@@ -17638,13 +17656,13 @@ snapshots:
     dependencies:
       '@aws-sdk/types': 3.893.0
       '@aws-sdk/xml-builder': 3.894.0
-      '@smithy/core': 3.17.1
+      '@smithy/core': 3.37.0
       '@smithy/node-config-provider': 4.3.3
       '@smithy/property-provider': 4.2.3
       '@smithy/protocol-http': 5.3.3
       '@smithy/signature-v4': 5.3.3
       '@smithy/smithy-client': 4.9.1
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-base64': 4.3.0
       '@smithy/util-middleware': 4.2.3
       '@smithy/util-utf8': 4.2.0
@@ -17912,7 +17930,7 @@ snapshots:
       '@smithy/credential-provider-imds': 4.2.3
       '@smithy/property-provider': 4.2.3
       '@smithy/shared-ini-file-loader': 4.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
     transitivePeerDependencies:
       - aws-crt
@@ -18145,7 +18163,7 @@ snapshots:
       '@aws-sdk/util-arn-parser': 3.893.0
       '@smithy/node-config-provider': 4.3.3
       '@smithy/protocol-http': 5.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-config-provider': 4.2.0
       tslib: 2.8.1
 
@@ -18175,7 +18193,7 @@ snapshots:
     dependencies:
       '@aws-sdk/types': 3.893.0
       '@smithy/protocol-http': 5.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@aws-sdk/middleware-expect-continue@3.972.28':
@@ -18193,7 +18211,7 @@ snapshots:
       '@smithy/is-array-buffer': 4.2.0
       '@smithy/node-config-provider': 4.3.3
       '@smithy/protocol-http': 5.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-middleware': 4.2.3
       '@smithy/util-stream': 4.5.4
       '@smithy/util-utf8': 4.2.0
@@ -18222,7 +18240,7 @@ snapshots:
     dependencies:
       '@aws-sdk/types': 3.893.0
       '@smithy/protocol-http': 5.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@aws-sdk/middleware-host-header@3.914.0':
@@ -18240,7 +18258,7 @@ snapshots:
   '@aws-sdk/middleware-location-constraint@3.893.0':
     dependencies:
       '@aws-sdk/types': 3.893.0
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@aws-sdk/middleware-location-constraint@3.972.25':
@@ -18263,7 +18281,7 @@ snapshots:
   '@aws-sdk/middleware-logger@3.893.0':
     dependencies:
       '@aws-sdk/types': 3.893.0
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@aws-sdk/middleware-logger@3.914.0':
@@ -18297,7 +18315,7 @@ snapshots:
       '@aws-sdk/types': 3.893.0
       '@aws/lambda-invoke-store': 0.0.1
       '@smithy/protocol-http': 5.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@aws-sdk/middleware-recursion-detection@3.919.0':
@@ -18335,12 +18353,12 @@ snapshots:
       '@aws-sdk/core': 3.899.0
       '@aws-sdk/types': 3.893.0
       '@aws-sdk/util-arn-parser': 3.893.0
-      '@smithy/core': 3.17.1
+      '@smithy/core': 3.37.0
       '@smithy/node-config-provider': 4.3.3
       '@smithy/protocol-http': 5.3.3
       '@smithy/signature-v4': 5.3.3
       '@smithy/smithy-client': 4.9.1
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-config-provider': 4.2.0
       '@smithy/util-middleware': 4.2.3
       '@smithy/util-stream': 4.5.4
@@ -18401,7 +18419,7 @@ snapshots:
   '@aws-sdk/middleware-ssec@3.893.0':
     dependencies:
       '@aws-sdk/types': 3.893.0
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@aws-sdk/middleware-ssec@3.972.25':
@@ -18432,9 +18450,9 @@ snapshots:
       '@aws-sdk/core': 3.899.0
       '@aws-sdk/types': 3.893.0
       '@aws-sdk/util-endpoints': 3.895.0
-      '@smithy/core': 3.17.1
+      '@smithy/core': 3.37.0
       '@smithy/protocol-http': 5.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@aws-sdk/middleware-user-agent@3.916.0':
@@ -18605,7 +18623,7 @@ snapshots:
     dependencies:
       '@aws-sdk/types': 3.893.0
       '@smithy/node-config-provider': 4.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-config-provider': 4.2.0
       '@smithy/util-middleware': 4.2.3
       tslib: 2.8.1
@@ -18637,7 +18655,7 @@ snapshots:
       '@aws-sdk/types': 3.893.0
       '@smithy/protocol-http': 5.3.3
       '@smithy/signature-v4': 5.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@aws-sdk/signature-v4-multi-region@3.984.0':
@@ -18753,7 +18771,7 @@ snapshots:
 
   '@aws-sdk/types@3.893.0':
     dependencies:
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@aws-sdk/types@3.914.0':
@@ -18790,7 +18808,7 @@ snapshots:
   '@aws-sdk/util-endpoints@3.895.0':
     dependencies:
       '@aws-sdk/types': 3.893.0
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/url-parser': 4.2.3
       '@smithy/util-endpoints': 3.2.3
       tslib: 2.8.1
@@ -18832,7 +18850,7 @@ snapshots:
   '@aws-sdk/util-user-agent-browser@3.893.0':
     dependencies:
       '@aws-sdk/types': 3.893.0
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       bowser: 2.12.1
       tslib: 2.8.1
 
@@ -18868,7 +18886,7 @@ snapshots:
       '@aws-sdk/middleware-user-agent': 3.899.0
       '@aws-sdk/types': 3.893.0
       '@smithy/node-config-provider': 4.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@aws-sdk/util-user-agent-node@3.916.0':
@@ -18899,7 +18917,7 @@ snapshots:
 
   '@aws-sdk/xml-builder@3.894.0':
     dependencies:
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       fast-xml-parser: 5.2.5
       tslib: 2.8.1
 
@@ -19212,7 +19230,7 @@ snapshots:
 
   '@cloudflare/vite-plugin@1.30.0(vite@6.3.5(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1))(wrangler@4.149.0(@types/node@24.3.3))':
     dependencies:
-      '@cloudflare/unenv-preset': 2.16.0(unenv@2.0.0-rc.24)(workerd@1.20261012.1)
+      '@cloudflare/unenv-preset': 2.16.0(unenv@2.0.0-rc.24)(workerd@1.20260317.1)
       miniflare: 4.20260317.1
       unenv: 2.0.0-rc.24
       vite: 6.3.5(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1)
@@ -19225,7 +19243,7 @@ snapshots:
 
   '@cloudflare/vite-plugin@1.30.0(vite@6.3.6(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.8.1))(wrangler@4.149.0(@types/node@24.3.3))':
     dependencies:
-      '@cloudflare/unenv-preset': 2.16.0(unenv@2.0.0-rc.24)(workerd@1.20261012.1)
+      '@cloudflare/unenv-preset': 2.16.0(unenv@2.0.0-rc.24)(workerd@1.20260317.1)
       miniflare: 4.20260317.1
       unenv: 2.0.0-rc.24
       vite: 6.3.6(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.8.1)
@@ -19251,7 +19269,7 @@ snapshots:
 
   '@cloudflare/vite-plugin@1.30.0(vite@8.0.0(@types/node@24.3.3)(esbuild@0.27.3)(jiti@2.6.1)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1))(wrangler@4.149.0(@types/node@24.3.3))':
     dependencies:
-      '@cloudflare/unenv-preset': 2.16.0(unenv@2.0.0-rc.24)(workerd@1.20261012.1)
+      '@cloudflare/unenv-preset': 2.16.0(unenv@2.0.0-rc.24)(workerd@1.20260317.1)
       miniflare: 4.20260317.1
       unenv: 2.0.0-rc.24
       vite: 8.0.0(@types/node@24.3.3)(esbuild@0.27.3)(jiti@2.6.1)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1)
@@ -23710,7 +23728,7 @@ snapshots:
   '@smithy/config-resolver@4.4.0':
     dependencies:
       '@smithy/node-config-provider': 4.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-config-provider': 4.2.0
       '@smithy/util-endpoints': 3.2.3
       '@smithy/util-middleware': 4.2.3
@@ -23739,7 +23757,7 @@ snapshots:
     dependencies:
       '@smithy/middleware-serde': 4.2.3
       '@smithy/protocol-http': 5.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-base64': 4.3.0
       '@smithy/util-body-length-browser': 4.2.0
       '@smithy/util-middleware': 4.2.3
@@ -23791,7 +23809,7 @@ snapshots:
   '@smithy/eventstream-serde-browser@4.2.3':
     dependencies:
       '@smithy/eventstream-serde-universal': 4.2.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/eventstream-serde-browser@4.4.6':
@@ -23801,7 +23819,7 @@ snapshots:
 
   '@smithy/eventstream-serde-config-resolver@4.3.3':
     dependencies:
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/eventstream-serde-config-resolver@4.5.6':
@@ -23812,7 +23830,7 @@ snapshots:
   '@smithy/eventstream-serde-node@4.2.3':
     dependencies:
       '@smithy/eventstream-serde-universal': 4.2.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/eventstream-serde-node@4.4.6':
@@ -23846,7 +23864,7 @@ snapshots:
     dependencies:
       '@smithy/protocol-http': 5.3.3
       '@smithy/querystring-builder': 4.2.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-base64': 4.3.0
       tslib: 2.8.1
 
@@ -23860,7 +23878,7 @@ snapshots:
     dependencies:
       '@smithy/chunked-blob-reader': 5.2.0
       '@smithy/chunked-blob-reader-native': 4.2.0
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/hash-blob-browser@4.4.6':
@@ -23884,7 +23902,7 @@ snapshots:
 
   '@smithy/hash-node@4.2.3':
     dependencies:
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-buffer-from': 4.2.0
       '@smithy/util-utf8': 4.2.0
       tslib: 2.8.1
@@ -23896,7 +23914,7 @@ snapshots:
 
   '@smithy/hash-stream-node@4.2.0':
     dependencies:
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-utf8': 4.2.0
       tslib: 2.8.1
 
@@ -23917,7 +23935,7 @@ snapshots:
 
   '@smithy/invalid-dependency@4.2.3':
     dependencies:
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/invalid-dependency@4.4.6':
@@ -23935,7 +23953,7 @@ snapshots:
 
   '@smithy/md5-js@4.2.3':
     dependencies:
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-utf8': 4.2.0
       tslib: 2.8.1
 
@@ -23959,7 +23977,7 @@ snapshots:
   '@smithy/middleware-content-length@4.2.3':
     dependencies:
       '@smithy/protocol-http': 5.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/middleware-content-length@4.4.6':
@@ -23990,11 +24008,11 @@ snapshots:
 
   '@smithy/middleware-endpoint@4.3.5':
     dependencies:
-      '@smithy/core': 3.17.1
+      '@smithy/core': 3.37.0
       '@smithy/middleware-serde': 4.2.3
       '@smithy/node-config-provider': 4.3.3
       '@smithy/shared-ini-file-loader': 4.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/url-parser': 4.2.3
       '@smithy/util-middleware': 4.2.3
       tslib: 2.8.1
@@ -24035,7 +24053,7 @@ snapshots:
       '@smithy/protocol-http': 5.3.3
       '@smithy/service-error-classification': 4.2.3
       '@smithy/smithy-client': 4.9.1
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-middleware': 4.2.3
       '@smithy/util-retry': 4.2.3
       '@smithy/uuid': 1.1.0
@@ -24060,7 +24078,7 @@ snapshots:
   '@smithy/middleware-serde@4.2.3':
     dependencies:
       '@smithy/protocol-http': 5.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/middleware-serde@4.4.6':
@@ -24080,7 +24098,7 @@ snapshots:
 
   '@smithy/middleware-stack@4.2.3':
     dependencies:
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/middleware-stack@4.4.6':
@@ -24106,7 +24124,7 @@ snapshots:
     dependencies:
       '@smithy/property-provider': 4.2.3
       '@smithy/shared-ini-file-loader': 4.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/node-config-provider@4.5.6':
@@ -24141,7 +24159,7 @@ snapshots:
       '@smithy/abort-controller': 4.2.3
       '@smithy/protocol-http': 5.3.3
       '@smithy/querystring-builder': 4.2.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/property-provider@2.2.0':
@@ -24171,7 +24189,7 @@ snapshots:
 
   '@smithy/protocol-http@5.3.3':
     dependencies:
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/protocol-http@5.5.6':
@@ -24279,11 +24297,11 @@ snapshots:
 
   '@smithy/smithy-client@4.9.1':
     dependencies:
-      '@smithy/core': 3.17.1
+      '@smithy/core': 3.37.0
       '@smithy/middleware-endpoint': 4.3.5
       '@smithy/middleware-stack': 4.2.3
       '@smithy/protocol-http': 5.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       '@smithy/util-stream': 4.5.4
       tslib: 2.8.1
 
@@ -24318,7 +24336,7 @@ snapshots:
   '@smithy/url-parser@4.2.3':
     dependencies:
       '@smithy/querystring-parser': 4.2.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/url-parser@4.4.6':
@@ -24406,7 +24424,7 @@ snapshots:
     dependencies:
       '@smithy/property-provider': 4.2.3
       '@smithy/smithy-client': 4.9.1
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/util-defaults-mode-browser@4.5.6':
@@ -24441,7 +24459,7 @@ snapshots:
       '@smithy/node-config-provider': 4.3.3
       '@smithy/property-provider': 4.2.3
       '@smithy/smithy-client': 4.9.1
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/util-defaults-mode-node@4.4.6':
@@ -24458,7 +24476,7 @@ snapshots:
   '@smithy/util-endpoints@3.2.3':
     dependencies:
       '@smithy/node-config-provider': 4.3.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/util-endpoints@3.6.6':
@@ -24486,7 +24504,7 @@ snapshots:
 
   '@smithy/util-middleware@4.2.3':
     dependencies:
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/util-middleware@4.4.6':
@@ -24509,7 +24527,7 @@ snapshots:
   '@smithy/util-retry@4.2.3':
     dependencies:
       '@smithy/service-error-classification': 4.2.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/util-retry@4.5.6':
@@ -24530,9 +24548,9 @@ snapshots:
 
   '@smithy/util-stream@4.5.4':
     dependencies:
-      '@smithy/fetch-http-handler': 5.3.4
-      '@smithy/node-http-handler': 4.4.3
-      '@smithy/types': 4.8.0
+      '@smithy/fetch-http-handler': 5.8.0
+      '@smithy/node-http-handler': 4.13.0
+      '@smithy/types': 4.19.0
       '@smithy/util-base64': 4.3.0
       '@smithy/util-buffer-from': 4.2.0
       '@smithy/util-hex-encoding': 4.2.0
@@ -24576,7 +24594,7 @@ snapshots:
   '@smithy/util-waiter@4.2.3':
     dependencies:
       '@smithy/abort-controller': 4.2.3
-      '@smithy/types': 4.8.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/util-waiter@4.5.6':
@@ -25942,6 +25960,7 @@ snapshots:
       magic-string: 0.30.17
     optionalDependencies:
       vite: 6.3.6(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.8.1)
+    optional: true
 
   '@vitest/mocker@3.2.3(vite@6.3.6(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1))':
     dependencies:
@@ -25992,7 +26011,7 @@ snapshots:
       sirv: 3.0.2
       tinyglobby: 0.2.15
       tinyrainbow: 2.0.0
-      vitest: 3.2.3(@types/debug@4.1.12)(@types/node@24.3.3)(@vitest/ui@3.2.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.8.1)
+      vitest: 3.2.3(@types/debug@4.1.12)(@types/node@24.3.3)(@vitest/ui@3.2.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1)
 
   '@vitest/utils@2.0.5':
     dependencies:
@@ -33388,6 +33407,7 @@ snapshots:
       - terser
       - tsx
       - yaml
+    optional: true
 
   vite-node@3.2.3(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1):
     dependencies:
@@ -33595,6 +33615,7 @@ snapshots:
       - terser
       - tsx
       - yaml
+    optional: true
 
   vitest@3.2.3(@types/debug@4.1.12)(@types/node@24.3.3)(@vitest/ui@3.2.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1):
     dependencies:

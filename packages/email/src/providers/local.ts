@@ -54,6 +54,16 @@ function smtpSent(info: { messageId: string }): ProviderSendResult {
 export function createLogProvider(): EmailProvider {
 	return {
 		name: "log",
+		async sendBounce(input) {
+			// Do not log the original message, sender, recipient, or receiver ID.
+			logger.info(
+				"Delivery status notification simulated (EMAIL_PROVIDER=log)",
+				{
+					reason: input.reason,
+				},
+			);
+			return { messageId: logged().messageId };
+		},
 		...unverifiedDomains(),
 		async send(email: OutgoingEmail) {
 			logger.info("Email not sent (EMAIL_PROVIDER=log)", {
@@ -91,6 +101,7 @@ export function createSmtpProvider(): EmailProvider {
 
 	return {
 		name: "smtp",
+		// No native DSN support: never fabricate an ordinary SMTP auto-reply.
 		...unverifiedDomains(),
 		async send(email: OutgoingEmail) {
 			const info = await transport.sendMail({

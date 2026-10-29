@@ -264,12 +264,12 @@ describe("sendEmail", () => {
 });
 
 describe("successful send bookkeeping", () => {
-	test("does not fail a delivered email when its log cannot be written", async () => {
+	test("does not retry an accepted email when provider-ID bookkeeping fails", async () => {
 		await db
 			.update(tables.emailAccess)
 			.set({ status: EmailAccessStatus.APPROVED })
 			.where(eq(tables.emailAccess.organizationId, organizationId));
-		const insert = vi.spyOn(db, "insert").mockImplementationOnce(() => {
+		const update = vi.spyOn(db, "update").mockImplementationOnce(() => {
 			throw new Error("Email log unavailable");
 		});
 		try {
@@ -277,9 +277,9 @@ describe("successful send bookkeeping", () => {
 			expect(sent.id).toBeTruthy();
 			expect(sent.ids).toEqual([sent.id]);
 			expect(sent.messageId).toBeTruthy();
-			expect(insert).toHaveBeenCalledOnce();
+			expect(update).toHaveBeenCalledOnce();
 		} finally {
-			insert.mockRestore();
+			update.mockRestore();
 		}
 	});
 });

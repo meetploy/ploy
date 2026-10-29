@@ -22,6 +22,7 @@ import type { Mailbox } from "@meetploy/shared";
 
 type InboundRow = Pick<
 	typeof tables.emailInbound.$inferSelect,
+	| "id"
 	| "organizationId"
 	| "projectId"
 	| "recipient"
@@ -174,6 +175,7 @@ export async function forwardInboundEmail(
 
 	if (!input.relayReplies) {
 		const sent = await sendRawEmail({
+			inboundId: row.id,
 			organizationId: row.organizationId,
 			projectId: row.projectId,
 			purpose: EmailPurpose.WORKER,
@@ -201,6 +203,7 @@ export async function forwardInboundEmail(
 	});
 	try {
 		const sent = await sendRawEmail({
+			inboundId: row.id,
 			organizationId: row.organizationId,
 			projectId: row.projectId,
 			purpose: EmailPurpose.WORKER,

@@ -29,12 +29,20 @@ import type * as EmailPackage from "@meetploy/email";
 
 const recipient = `support@queue-${randomBytes(6).toString("hex")}.example.com`;
 
-const { getInboundEmail, handlerInternalFetch, TooLarge } = vi.hoisted(() => {
+const {
+	getInboundEmail,
+	handlerInternalFetch,
+	TooLarge,
+	queueOwnerFailure,
+	queueSenderFailure,
+} = vi.hoisted(() => {
 	class TooLarge extends Error {}
 	return {
 		getInboundEmail: vi.fn(),
 		handlerInternalFetch: vi.fn(),
 		TooLarge,
+		queueOwnerFailure: vi.fn().mockResolvedValue(undefined),
+		queueSenderFailure: vi.fn().mockResolvedValue(undefined),
 	};
 });
 
@@ -42,6 +50,8 @@ vi.mock("@meetploy/email", async () => ({
 	...(await vi.importActual<typeof EmailPackage>("@meetploy/email")),
 	getInboundEmail,
 	InboundEmailTooLargeError: TooLarge,
+	queueOwnerFailure,
+	queueSenderFailure,
 }));
 
 vi.mock("@meetploy/tools", () => ({ handlerInternalFetch }));
@@ -158,6 +168,8 @@ describe("email-inbound job", () => {
 					.where(eq(tables.emailRoute.projectId, projectId));
 			}
 			await processEmailInboundJob();
+			expect(queueSenderFailure).not.toHaveBeenCalled();
+			expect(queueOwnerFailure).not.toHaveBeenCalled();
 			expect(getInboundEmail).not.toHaveBeenCalled();
 			expect(handlerInternalFetch).not.toHaveBeenCalled();
 			expect(await reload(row.id)).toMatchObject({
@@ -192,6 +204,26 @@ describe("email-inbound job", () => {
 		});
 	});
 
+	test("does not overwrite an asynchronous permanent forward failure on completion", async () => {
+		const row = await seed();
+		handlerInternalFetch.mockImplementationOnce(async () => {
+			await db
+				.update(tables.emailInbound)
+				.set({
+					status: EmailInboundStatus.FAILED,
+					error: "The forwarded message could not be delivered.",
+					nextAttemptAt: null,
+				})
+				.where(eq(tables.emailInbound.id, row.id));
+			return Response.json({ success: true });
+		});
+		await processEmailInboundJob();
+		expect(await reload(row.id)).toMatchObject({
+			status: EmailInboundStatus.FAILED,
+			error: "The forwarded message could not be delivered.",
+		});
+	});
+
 	test("records a rejection from setReject()", async () => {
 		const row = await seed();
 		handlerInternalFetch.mockResolvedValue(
@@ -203,7 +235,10 @@ describe("email-inbound job", () => {
 		expect(await reload(row.id)).toMatchObject({
 			status: EmailInboundStatus.REJECTED,
 			rejectReason: "Unknown sender",
+			failureNotificationsAllowed: false,
 		});
+		expect(queueSenderFailure).not.toHaveBeenCalled();
+		expect(queueOwnerFailure).not.toHaveBeenCalled();
 	});
 
 	test("retries a failing handler with backoff, then fails", async () => {
@@ -224,6 +259,9 @@ describe("email-inbound job", () => {
 			expect(current!.nextAttemptAt!.getTime()).toBeGreaterThanOrEqual(
 				before + EMAIL_RETRY_DELAYS_MS[attempt - 1] - 1000,
 			);
+			expect(queueOwnerFailure).toHaveBeenCalledTimes(1);
+			expect(queueOwnerFailure).toHaveBeenCalledWith(row.id, expect.anything());
+			expect(queueSenderFailure).not.toHaveBeenCalled();
 			await db
 				.update(tables.emailInbound)
 				.set({ nextAttemptAt: new Date(Date.now() - 1000) })
@@ -235,6 +273,12 @@ describe("email-inbound job", () => {
 			status: EmailInboundStatus.FAILED,
 			attempts: EMAIL_RETRY_DELAYS_MS.length + 1,
 		});
+		expect(queueOwnerFailure).toHaveBeenCalledTimes(1);
+		expect(queueSenderFailure).toHaveBeenCalledExactlyOnceWith(
+			row.id,
+			"delivery_failed",
+			expect.anything(),
+		);
 	});
 
 	test("fails without retry when the deployment has no email() handler", async () => {
@@ -252,6 +296,15 @@ describe("email-inbound job", () => {
 			status: EmailInboundStatus.FAILED,
 			error: "No handler",
 		});
+		expect(queueOwnerFailure).toHaveBeenCalledExactlyOnceWith(
+			row.id,
+			expect.anything(),
+		);
+		expect(queueSenderFailure).toHaveBeenCalledExactlyOnceWith(
+			row.id,
+			"delivery_failed",
+			expect.anything(),
+		);
 	});
 
 	test("drops messages that are too large", async () => {
@@ -265,6 +318,40 @@ describe("email-inbound job", () => {
 			status: EmailInboundStatus.DROPPED,
 			error: "too large",
 		});
+		expect(queueOwnerFailure).not.toHaveBeenCalled();
+		expect(queueSenderFailure).not.toHaveBeenCalled();
+	});
+
+	test("alerts once on a first storage failure but keeps the retry schedule", async () => {
+		const row = await seed();
+		getInboundEmail.mockRejectedValueOnce(new Error("storage unavailable"));
+		await processEmailInboundJob();
+		expect(await reload(row.id)).toMatchObject({
+			status: EmailInboundStatus.RECEIVED,
+			attempts: 1,
+		});
+		expect(queueOwnerFailure).toHaveBeenCalledExactlyOnceWith(
+			row.id,
+			expect.anything(),
+		);
+		expect(queueSenderFailure).not.toHaveBeenCalled();
+	});
+
+	test("expired storage is terminal and notifies sender and owner", async () => {
+		const row = await seed({ s3Key: null });
+		await processEmailInboundJob();
+		expect(await reload(row.id)).toMatchObject({
+			status: EmailInboundStatus.FAILED,
+		});
+		expect(queueOwnerFailure).toHaveBeenCalledExactlyOnceWith(
+			row.id,
+			expect.anything(),
+		);
+		expect(queueSenderFailure).toHaveBeenCalledExactlyOnceWith(
+			row.id,
+			"delivery_failed",
+			expect.anything(),
+		);
 	});
 
 	describe("relayed replies", () => {
@@ -368,4 +455,35 @@ describe("email-inbound job", () => {
 		expect(handlerInternalFetch).not.toHaveBeenCalled();
 		expect((await reload(row.id))?.attempts).toBe(0);
 	});
+});
+
+test("a terminal delivery failure and its notification outbox commit together", async () => {
+	const row = await seed({ s3Key: null });
+	queueSenderFailure.mockRejectedValueOnce(
+		new Error("notification outbox unavailable"),
+	);
+	await processEmailInboundJob();
+	expect(await reload(row.id)).toMatchObject({
+		status: EmailInboundStatus.RECEIVED,
+		error: null,
+	});
+});
+
+test("an interrupted first-failure alert can be recovered on the next delivery attempt", async () => {
+	const row = await seed();
+	getInboundEmail.mockRejectedValue(new Error("storage unavailable"));
+	queueOwnerFailure.mockRejectedValueOnce(
+		new Error("notification outbox unavailable"),
+	);
+	await processEmailInboundJob();
+	expect(await reload(row.id)).toMatchObject({
+		status: EmailInboundStatus.RECEIVED,
+		error: null,
+	});
+	await db
+		.update(tables.emailInbound)
+		.set({ nextAttemptAt: new Date(0) })
+		.where(eq(tables.emailInbound.id, row.id));
+	await processEmailInboundJob();
+	expect(queueOwnerFailure).toHaveBeenCalledTimes(2);
 });

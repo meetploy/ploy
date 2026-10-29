@@ -14,6 +14,8 @@ import {
 	getInboundEmail,
 	InboundEmailTooLargeError,
 	resolveInboundRecipient,
+	queueOwnerFailure,
+	queueSenderFailure,
 	EmailError,
 	isReplyRelayAddress,
 	relayReply,
@@ -21,6 +23,8 @@ import {
 import { logger } from "@meetploy/logger";
 import { EMAIL_TRIGGER_HEADER } from "@meetploy/shared";
 import { handlerInternalFetch } from "@meetploy/tools";
+
+import type { EmailNotificationDatabase } from "@meetploy/email";
 
 type InboundRow = typeof tables.emailInbound.$inferSelect;
 
@@ -67,30 +71,69 @@ async function claimDueMessages(): Promise<InboundRow[]> {
 async function finish(
 	row: InboundRow,
 	values: Partial<typeof tables.emailInbound.$inferInsert>,
-): Promise<void> {
-	await db
+	database: Pick<EmailNotificationDatabase, "update"> = db,
+): Promise<boolean> {
+	const updated = await database
 		.update(tables.emailInbound)
 		.set({ nextAttemptAt: null, ...values })
-		.where(eq(tables.emailInbound.id, row.id));
+		.where(
+			and(
+				eq(tables.emailInbound.id, row.id),
+				values.status === EmailInboundStatus.REJECTED
+					? inArray(tables.emailInbound.status, [
+							EmailInboundStatus.RECEIVED,
+							EmailInboundStatus.FAILED,
+						])
+					: eq(tables.emailInbound.status, EmailInboundStatus.RECEIVED),
+			),
+		)
+		.returning({ id: tables.emailInbound.id });
+	return updated.length > 0;
+}
+
+async function finishFailure(
+	row: InboundRow,
+	values: { error: string; size?: number },
+): Promise<void> {
+	await db.transaction(async (tx) => {
+		const changed = await finish(
+			row,
+			{ ...values, status: EmailInboundStatus.FAILED },
+			tx,
+		);
+		if (changed && row.error === null) {
+			await queueOwnerFailure(row.id, tx);
+		}
+		await queueSenderFailure(row.id, "delivery_failed", tx);
+	});
 }
 
 /** Schedules another attempt, or fails the message once retries run out. */
 async function retryOrFail(row: InboundRow, error: string): Promise<void> {
 	const delay = EMAIL_RETRY_DELAYS_MS[row.attempts - 1];
 	if (delay === undefined) {
-		await finish(row, {
-			status: EmailInboundStatus.FAILED,
-			error: error.slice(0, 1000),
-		});
+		await finishFailure(row, { error: error.slice(0, 1000) });
 		return;
 	}
-	await db
-		.update(tables.emailInbound)
-		.set({
-			nextAttemptAt: new Date(Date.now() + delay),
-			error: error.slice(0, 1000),
-		})
-		.where(eq(tables.emailInbound.id, row.id));
+	await db.transaction(async (tx) => {
+		const updated = await tx
+			.update(tables.emailInbound)
+			.set({
+				nextAttemptAt: new Date(Date.now() + delay),
+				error: error.slice(0, 1000),
+			})
+			.where(
+				and(
+					eq(tables.emailInbound.id, row.id),
+					eq(tables.emailInbound.status, EmailInboundStatus.RECEIVED),
+				),
+			)
+			.returning({ id: tables.emailInbound.id });
+		// A rolled-back first failure leaves error null, even if a new claim raised attempts.
+		if (updated.length > 0 && row.error === null) {
+			await queueOwnerFailure(row.id, tx);
+		}
+	});
 }
 
 /**
@@ -184,10 +227,7 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
 		return;
 	}
 	if (!row.s3Bucket || !row.s3Key) {
-		await finish(row, {
-			status: EmailInboundStatus.FAILED,
-			error: "The stored message has expired.",
-		});
+		await finishFailure(row, { error: "The stored message has expired." });
 		return;
 	}
 
@@ -249,6 +289,7 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
 			status: result.rejected
 				? EmailInboundStatus.REJECTED
 				: EmailInboundStatus.DELIVERED,
+			...(result.rejected ? { failureNotificationsAllowed: false } : {}),
 			rejectReason: result.rejected?.slice(0, 1000) ?? null,
 			error: null,
 			size: raw.byteLength,
@@ -257,8 +298,7 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
 		return;
 	}
 	if (result.code === "no_email_handler") {
-		await finish(row, {
-			status: EmailInboundStatus.FAILED,
+		await finishFailure(row, {
 			size: raw.byteLength,
 			error: result.error ?? "The deployment has no email() handler.",
 		});

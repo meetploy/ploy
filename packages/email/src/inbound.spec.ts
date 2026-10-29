@@ -520,10 +520,10 @@ describe("reply relay", () => {
 				"It ships today.",
 			].join("\r\n"),
 		);
-		const result = await relayReply(
-			{ organizationId, recipient: relay.address },
-			reply,
-		);
+		const accepted = replyNotification(relay.address);
+		await recordInboundEmail(accepted);
+		const [storedReply] = await rows(accepted.sesMessageId);
+		const result = await relayReply(storedReply, reply);
 		if (!("sent" in result)) {
 			throw new Error(`expected a relayed reply, got ${result.dropped}`);
 		}
@@ -534,6 +534,7 @@ describe("reply relay", () => {
 			fromAddress: `support@${domain}`,
 			toAddress: "jane@example.com",
 			subject: "Re: Where is my order?",
+			inboundId: storedReply.id,
 		});
 		const updated = await db.query.emailReplyRelay.findFirst({
 			where: { id: { eq: relay.id } },
@@ -708,8 +709,12 @@ describe("relay bookkeeping", () => {
 				expiresAt: new Date(Date.now() + 60_000),
 			})
 			.returning();
-		const update = vi.spyOn(db, "update").mockImplementationOnce(() => {
-			throw new Error("Relay bookkeeping unavailable");
+		const originalUpdate = db.update.bind(db);
+		const update = vi.spyOn(db, "update").mockImplementation((table) => {
+			if (table === tables.emailReplyRelay) {
+				throw new Error("Relay bookkeeping unavailable");
+			}
+			return originalUpdate(table);
 		});
 		try {
 			const result = await relayReply(
@@ -717,7 +722,7 @@ describe("relay bookkeeping", () => {
 				new TextEncoder().encode("Subject: Re: Help\r\n\r\nShips today"),
 			);
 			expect(result).toHaveProperty("sent.id");
-			expect(update).toHaveBeenCalledOnce();
+			expect(update).toHaveBeenCalledWith(tables.emailReplyRelay);
 		} finally {
 			update.mockRestore();
 		}

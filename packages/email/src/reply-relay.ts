@@ -167,7 +167,7 @@ export function replyRelayRefusal(
  * or throws an `EmailError` when sending is refused.
  */
 export async function relayReply(
-	row: { organizationId: string; recipient: string },
+	row: { id?: string; organizationId: string; recipient: string },
 	raw: Uint8Array,
 ): Promise<{ dropped: string } | { sent: SentEmail }> {
 	const relay = await findReplyRelay(row.recipient);
@@ -184,6 +184,7 @@ export async function relayReply(
 	}
 	const references = messageIds(relay.references);
 	const sent = await sendRawEmail({
+		inboundId: row.id,
 		organizationId: relay.organizationId,
 		projectId: relay.projectId,
 		purpose: EmailPurpose.WORKER,

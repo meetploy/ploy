@@ -72,6 +72,13 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "email-delivery-notifications",
+		label: "Email failure notifications",
+		description:
+			"Sends rate-limited SES delivery-failure reports and owner alerts.",
+		kind: "job",
+	},
+	{
 		id: "email-inbound",
 		label: "Inbound email delivery",
 		description:
