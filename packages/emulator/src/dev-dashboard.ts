@@ -33,9 +33,10 @@ export interface DevDashboardOptions {
 	 */
 	verbose?: boolean;
 	/**
-	 * Where cron triggers are delivered. A Next.js dev server receives them on
-	 * its /ploy-handler route, which dispatches to the project's `scheduled`
-	 * handler. Without it, declared cron triggers never fire locally.
+	 * Where cron triggers and test emails are delivered. A Next.js dev server
+	 * receives them on its /ploy-handler route, which dispatches to the
+	 * project's `scheduled` and `email` handlers. Without it, declared cron
+	 * triggers never fire locally.
 	 */
 	cronWorkerUrl?: string;
 }

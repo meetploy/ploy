@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createEmailCommand } from "./email.js";
+
+const mockClient = {
+	GET: vi.fn(),
+	POST: vi.fn(),
+	PATCH: vi.fn(),
+	DELETE: vi.fn(),
+};
+
+vi.mock("@/lib/api-client.js", () => ({
+	getApiClient: vi.fn(() => Promise.resolve(mockClient)),
+	ApiClientError: class ApiClientError extends Error {
+		public status: number;
+		public code?: string;
+		public constructor(message: string, status: number, code?: string) {
+			super(message);
+			this.status = status;
+			this.code = code;
+		}
+	},
+}));
+
+function ok(data: unknown, status = 200) {
+	return { data, error: undefined, response: { status } };
+}
+
+const domain = {
+	id: "dom1",
+	domain: "mail.example.com",
+	kind: "custom",
+	status: "pending",
+	createdAt: "2026-01-01T00:00:00.000Z",
+	verifiedAt: null,
+	lastCheckedAt: null,
+	lastError: null,
+	managedDns: false,
+	receivingEnabled: false,
+	recordsCheckedAt: null,
+	records: [
+		{
+			purpose: "dmarc",
+			type: "TXT",
+			name: "_dmarc.mail.example.com",
+			value: "v=DMARC1; p=none;",
+			priority: null,
+			optional: true,
+			check: { status: "missing", found: [], hint: null },
+		},
+	],
+};
+
+const overview = {
+	access: {
+		status: "approved",
+		useCase: "Receipts",
+		reviewNote: null,
+		projectDailyLimit: 100,
+		createdAt: "2026-01-01T00:00:00.000Z",
+		reviewedAt: null,
+	},
+	domains: [domain],
+};
+
+function runEmail(args: string[]): Promise<unknown> {
+	return createEmailCommand().parseAsync(args, { from: "user" });
+}
+
+describe("email command", () => {
+	let output: string[];
+	let errors: string[];
+	const originalLog = console.log;
+	const originalError = console.error;
+	const originalExit = process.exit.bind(process);
+
+	beforeEach(() => {
+		output = [];
+		errors = [];
+		console.log = (...args: unknown[]) => {
+			output.push(args.map(String).join(" "));
+		};
+		console.error = (...args: unknown[]) => {
+			errors.push(args.map(String).join(" "));
+		};
+		process.exit = vi.fn((code?: number) => {
+			throw new Error(`process.exit(${String(code)})`);
+		}) as never;
+		vi.clearAllMocks();
+	});
+
+	afterEach(() => {
+		console.log = originalLog;
+		console.error = originalError;
+		process.exit = originalExit;
+	});
+
+	it("shows access and the records of each domain", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok(overview));
+
+		await runEmail(["show", "--org", "org1"]);
+
+		const text = output.join("\n");
+		expect(text).toContain("Email access: approved");
+		expect(text).toContain("mail.example.com  (dom1)");
+		expect(text).toContain(
+			"TXT   _dmarc.mail.example.com  v=DMARC1; p=none;  [missing] (optional)",
+		);
+		expect(mockClient.GET).toHaveBeenCalledWith("/orgs/{orgId}/email", {
+			params: { path: { orgId: "org1" } },
+		});
+	});
+
+	it("outputs JSON with --json", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok(overview));
+
+		await runEmail(["show", "--org", "org1", "--json"]);
+
+		expect(JSON.parse(output.join("\n"))).toEqual(overview);
+	});
+
+	it("requests access with a use case", async () => {
+		mockClient.POST.mockResolvedValueOnce(ok({ access: overview.access }));
+
+		await runEmail([
+			"request-access",
+			"--org",
+			"org1",
+			"--use-case",
+			"Receipts",
+		]);
+
+		expect(mockClient.POST).toHaveBeenCalledWith("/orgs/{orgId}/email/access", {
+			params: { path: { orgId: "org1" } },
+			body: { useCase: "Receipts" },
+		});
+	});
+
+	it("adds a domain", async () => {
+		mockClient.POST.mockResolvedValueOnce(ok({ domain }, 201));
+
+		await runEmail(["domain", "add", "mail.example.com", "--org", "org1"]);
+
+		expect(mockClient.POST).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/domains",
+			{
+				params: { path: { orgId: "org1" } },
+				body: { domain: "mail.example.com" },
+			},
+		);
+		expect(output.join("\n")).toContain("Records to add at your DNS provider");
+	});
+
+	it("verifies a domain referenced by name", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok(overview));
+		mockClient.POST.mockResolvedValueOnce(ok({ domain }));
+
+		await runEmail(["domain", "verify", "Mail.Example.com", "--org", "org1"]);
+
+		expect(mockClient.POST).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/domains/{domainId}/verify",
+			{ params: { path: { orgId: "org1", domainId: "dom1" } } },
+		);
+	});
+
+	it("turns receiving on", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok(overview));
+		mockClient.PATCH.mockResolvedValueOnce(
+			ok({ domain: { ...domain, receivingEnabled: true } }),
+		);
+
+		await runEmail(["domain", "receiving", "dom1", "on", "--org", "org1"]);
+
+		expect(mockClient.PATCH).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/domains/{domainId}",
+			{
+				params: { path: { orgId: "org1", domainId: "dom1" } },
+				body: { receivingEnabled: true },
+			},
+		);
+	});
+
+	it("rejects an unknown receiving state", async () => {
+		await expect(
+			runEmail(["domain", "receiving", "dom1", "maybe", "--org", "org1"]),
+		).rejects.toThrow("process.exit(1)");
+		expect(mockClient.PATCH).not.toHaveBeenCalled();
+	});
+
+	it("only removes a domain with --yes", async () => {
+		mockClient.GET.mockResolvedValue(ok(overview));
+		mockClient.DELETE.mockResolvedValueOnce(ok({ success: true }));
+
+		await expect(
+			runEmail(["domain", "remove", "mail.example.com", "--org", "org1"]),
+		).rejects.toThrow("process.exit(1)");
+		expect(mockClient.DELETE).not.toHaveBeenCalled();
+
+		await runEmail([
+			"domain",
+			"remove",
+			"mail.example.com",
+			"--org",
+			"org1",
+			"--yes",
+		]);
+		expect(mockClient.DELETE).toHaveBeenCalledWith(
+			"/orgs/{orgId}/email/domains/{domainId}",
+			{ params: { path: { orgId: "org1", domainId: "dom1" } } },
+		);
+	});
+
+	it("reports API errors with a hint", async () => {
+		mockClient.GET.mockResolvedValueOnce({
+			data: undefined,
+			error: { message: "Forbidden" },
+			response: { status: 403 },
+		});
+
+		await expect(runEmail(["show", "--org", "org1"])).rejects.toThrow(
+			"process.exit(1)",
+		);
+		expect(errors.join("\n")).toContain("Error: Forbidden");
+		expect(errors.join("\n")).toContain("owners and admins");
+	});
+});

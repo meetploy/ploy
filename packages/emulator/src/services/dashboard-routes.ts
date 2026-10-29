@@ -32,8 +32,9 @@ export interface DashboardWorkspaceProject {
 	config: PloyConfig;
 	workerUrl?: string;
 	/**
-	 * Target for cron triggers when the project has no dispatchable worker
-	 * URL — a Next.js app receives them on its /ploy-handler route.
+	 * Target for cron triggers and test emails when the project has no
+	 * dispatchable worker URL — a Next.js app receives them on its
+	 * /ploy-handler route.
 	 */
 	cronWorkerUrl?: string;
 }
@@ -41,7 +42,10 @@ export interface DashboardWorkspaceProject {
 export interface DashboardRoutesOptions {
 	workspace?: DashboardWorkspaceProject[];
 	workerUrl?: string;
-	/** Cron-only dispatch target, preferred over `workerUrl` for triggers. */
+	/**
+	 * Next.js /ploy-handler route: preferred over `workerUrl` for cron
+	 * triggers, and the fallback for test emails.
+	 */
 	cronWorkerUrl?: string;
 	/** Shared sandbox manager, used to expose live sandbox insights. */
 	sandboxManager?: SandboxManager;
@@ -289,7 +293,13 @@ export function createDashboardRoutes(
 					emailPatternMatches(pattern.toLowerCase(), input.to),
 				),
 			);
-			const workerUrl = project?.workerUrl ?? options.workerUrl;
+			// A Next.js app has no worker URL; its /ploy-handler route runs
+			// the email() handler instead.
+			const workerUrl =
+				project?.workerUrl ??
+				project?.cronWorkerUrl ??
+				options.workerUrl ??
+				options.cronWorkerUrl;
 			if (!workerUrl) {
 				return c.json({ error: "Worker URL not configured" }, 500);
 			}

@@ -1,7 +1,7 @@
 /**
  * Ploy development handler for Next.js.
  *
- * This module provides route handlers for queue, workflow, and cron
+ * This module provides route handlers for queue, workflow, cron, and email
  * processing during local development. It eliminates the need for users to create
  * their own handler routes.
  *
@@ -15,6 +15,10 @@
  */
 
 import { getPloyContext } from "./context.js";
+import {
+	createEmailError,
+	createInboundEmailMessage,
+} from "./email-inbound-runtime.js";
 import { importPloyHandlers } from "./handlers-source.js";
 import {
 	createWorkflowRuntime,
@@ -24,6 +28,7 @@ import {
 
 import type { PloyEnv } from "./types.js";
 import type {
+	EmailHandler,
 	ExecutionContext,
 	QueueMessageEvent,
 	ScheduledEvent,
@@ -56,6 +61,7 @@ interface PloyHandlers {
 		env: PloyEnv,
 		ctx: ExecutionContext,
 	) => void | Promise<void>;
+	email?: EmailHandler<PloyEnv>;
 }
 
 /**
@@ -335,13 +341,14 @@ export async function GET(): Promise<Response> {
 		hasQueueHandler: !!handlers?.message,
 		hasWorkflowHandlers: !!handlers?.workflows,
 		hasScheduledHandler: !!handlers?.scheduled,
+		hasEmailHandler: !!handlers?.email,
 		workflowNames: handlers?.workflows ? Object.keys(handlers.workflows) : [],
 	});
 }
 
 /**
- * POST handler - processes queue messages, workflow executions, and cron
- * triggers.
+ * POST handler - processes queue messages, workflow executions, cron
+ * triggers, and received emails.
  */
 export async function POST(request: Request): Promise<Response> {
 	// Check for queue message delivery
@@ -359,8 +366,68 @@ export async function POST(request: Request): Promise<Response> {
 		return await handleCronTrigger(request);
 	}
 
+	if (request.headers.get("X-Ploy-Email-Trigger") === "true") {
+		return await handleEmailTrigger(request);
+	}
+
 	return createResponse(
 		{ success: false, error: "Unknown request type" },
 		{ status: 400 },
 	);
+}
+/**
+ * Handle a received email from `ploy dev`'s "Send test email". Mirrors the
+ * production wrapper: the envelope arrives in `X-Ploy-Email-*` headers, the
+ * raw message is the body, and reply()/forward() go to the emulator.
+ */
+async function handleEmailTrigger(request: Request): Promise<Response> {
+	const handlers = await getHandlers();
+	if (!handlers?.email) {
+		return createResponse(
+			{
+				success: false,
+				code: "no_email_handler",
+				error:
+					"No email handler registered. Export an email(message, env, ctx) handler to receive email.",
+			},
+			{ status: 501 },
+		);
+	}
+
+	const apiUrl = process.env.PLOY_MOCK_SERVER_URL ?? "http://localhost:4003";
+	const inbound = await createInboundEmailMessage(
+		request,
+		async (path, init) => {
+			const response = await fetch(`${apiUrl}/email/${path}`, init);
+			const data = (await response.json().catch(() => null)) as {
+				code?: string;
+				message?: string;
+			} | null;
+			if (!response.ok) {
+				throw createEmailError(response.status, data);
+			}
+			return data;
+		},
+		createEmailError,
+	);
+
+	try {
+		const { env, ctx: requestCtx } = getPloyContext();
+		const ctx: ExecutionContext = requestCtx ?? {
+			waitUntil: () => {},
+			passThroughOnException: () => {},
+		};
+		await handlers.email(inbound.message, env, ctx);
+		return createResponse(inbound.result());
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.error("[Ploy Handler] Email error:", error);
+		return createResponse(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			{ status: 500 },
+		);
+	}
 }

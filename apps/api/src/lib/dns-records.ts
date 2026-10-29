@@ -28,9 +28,18 @@ export const dnsRecordTypeSchema = z.enum([
 	"caa",
 ]);
 
+/**
+ * Record type as written by a caller, in any case: the email API and most DNS
+ * tooling use upper case ("TXT"), records are stored lower case.
+ */
+export const dnsRecordTypeInputSchema = z
+	.string()
+	.transform((type) => type.toLowerCase())
+	.pipe(dnsRecordTypeSchema);
+
 export const createDnsRecordSchema = z.object({
 	name: dnsRecordNameSchema,
-	type: dnsRecordTypeSchema,
+	type: dnsRecordTypeInputSchema,
 	content: z.string().min(1),
 	ttl: z.number().min(60).max(86400).default(3600),
 	priority: z.number().optional(),

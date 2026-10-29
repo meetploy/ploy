@@ -69,6 +69,11 @@ If the domain's DNS is managed by Ploy (added under **Domains** in the
 dashboard with Ploy-managed DNS), Ploy adds all of these records for you. The dashboard marks the domain as **Records managed by Ploy DNS** and
 there is nothing to copy.
 
+That includes the DMARC record: Ploy adds `_dmarc.<domain>` with
+`v=DMARC1; p=none;`, a monitoring-only policy, when the zone has no DMARC
+record of its own. A DMARC record you already have is never replaced. To use a
+stricter policy, add your own `_dmarc` record before adding the email domain.
+
 ### Checking records
 
 DNS changes can take a while to show up. Ploy checks pending domains

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
 	db,
 	DnsManagementMode,
+	DnsRecordType,
 	DomainVerificationStatus,
 	EmailDomainKind,
 	eq,
@@ -17,6 +18,7 @@ import {
 	emailDomainDnsRecords,
 	refreshEmailDomain,
 	removeEmailDomain,
+	setEmailDomainReceiving,
 	storedRecordChecks,
 } from "./domains.js";
 
@@ -178,5 +180,68 @@ describe("email records on Ploy DNS", () => {
 			where: { organizationDomainId: { eq: zoneId } },
 		});
 		expect(remaining.filter((record) => record.emailDomainId)).toEqual([]);
+	});
+
+	test("writes DMARC and keeps it when receiving changes", async () => {
+		const { row } = await addCustomDomain(
+			organizationId,
+			`dmarc.${zoneDomain}`,
+		);
+		const dmarcWhere = {
+			organizationDomainId: { eq: zoneId },
+			name: { eq: "_dmarc.dmarc" },
+			type: DnsRecordType.TXT,
+		};
+
+		const written = await db.query.dnsRecord.findMany({ where: dmarcWhere });
+		expect(written.map((record) => record.content)).toEqual([
+			"v=DMARC1; p=none;",
+		]);
+		expect(written[0].emailDomainId).toBe(row.id);
+
+		await setEmailDomainReceiving(row, true);
+		const afterReceiving = await db.query.dnsRecord.findMany({
+			where: { emailDomainId: { eq: row.id } },
+		});
+		expect(
+			afterReceiving
+				.filter((record) => record.type === DnsRecordType.TXT)
+				.map((record) => record.name),
+		).toContain("_dmarc.dmarc");
+		expect(
+			afterReceiving.some(
+				(record) => record.type === DnsRecordType.MX && record.name === "dmarc",
+			),
+		).toBe(true);
+
+		await removeEmailDomain(row);
+		expect(await db.query.dnsRecord.findMany({ where: dmarcWhere })).toEqual(
+			[],
+		);
+	});
+
+	test("never replaces the customer's DMARC record", async () => {
+		await db.insert(tables.dnsRecord).values({
+			organizationDomainId: zoneId,
+			name: "_dmarc.own",
+			type: DnsRecordType.TXT,
+			content: "v=DMARC1; p=reject;",
+			ttl: 3600,
+		});
+
+		const { row } = await addCustomDomain(organizationId, `own.${zoneDomain}`);
+		await setEmailDomainReceiving(row, true);
+
+		const dmarc = await db.query.dnsRecord.findMany({
+			where: {
+				organizationDomainId: { eq: zoneId },
+				name: { eq: "_dmarc.own" },
+			},
+		});
+		expect(
+			dmarc.map(({ content, emailDomainId }) => ({ content, emailDomainId })),
+		).toEqual([{ content: "v=DMARC1; p=reject;", emailDomainId: null }]);
+
+		await removeEmailDomain(row);
 	});
 });

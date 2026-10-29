@@ -90,6 +90,21 @@ describe("createDnsRecordSchema", () => {
 				.success,
 		).toBe(false);
 	});
+
+	test("accepts record types in any case and stores them lower case", () => {
+		for (const type of ["TXT", "txt", "Mx", "CNAME"]) {
+			const parsed = createDnsRecordSchema.parse({
+				name: "_dmarc",
+				type,
+				content: "v=DMARC1; p=none;",
+			});
+			expect(parsed.type).toBe(type.toLowerCase());
+		}
+		expect(
+			createDnsRecordSchema.safeParse({ name: "@", type: "SOA", content: "x" })
+				.success,
+		).toBe(false);
+	});
 });
 
 describe("classifyImportCandidates", () => {
