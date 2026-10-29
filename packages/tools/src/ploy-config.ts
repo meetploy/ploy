@@ -93,6 +93,11 @@ export interface PloyEmailConfig {
 	 * any address on a verified domain of the organization is allowed.
 	 */
 	allowed_from?: string[];
+	/**
+	 * Addresses (`support@acme.ploy.email`) or whole domains (`*@in.acme.com`)
+	 * whose mail is delivered to the worker's `email()` handler.
+	 */
+	receive?: string[];
 }
 
 /** Maximum user-configurable workflow timeout: 60 minutes. */
@@ -1113,6 +1118,22 @@ function validateEmailConfig(
 		}
 	}
 
+	if (email.receive !== undefined) {
+		if (!Array.isArray(email.receive)) {
+			throw new Error(
+				`'email.receive' in ${configFile} must be a list of addresses or '*@domain' patterns`,
+			);
+		}
+		for (const pattern of email.receive) {
+			if (normalizeEmailPattern(pattern) === null) {
+				throw new Error(
+					`Invalid receive pattern '${String(pattern)}' in email.receive in ${configFile}. ` +
+						`Use an address (support@acme.ploy.email) or a whole domain (*@in.acme.com).`,
+				);
+			}
+		}
+	}
+
 	if (email.from !== undefined) {
 		const from =
 			typeof email.from === "string" ? parseMailbox(email.from) : null;
@@ -1125,7 +1146,11 @@ function validateEmailConfig(
 		if (
 			email.allowed_from?.length &&
 			!isSenderAllowed(
-				{ defaultFrom: null, allowedFrom: email.allowed_from, receive: [] },
+				{
+					defaultFrom: null,
+					allowedFrom: email.allowed_from,
+					receive: email.receive ?? [],
+				},
 				from.address,
 			)
 		) {

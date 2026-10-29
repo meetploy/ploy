@@ -68,6 +68,17 @@ describe("verifySnsMessage", () => {
 		).toBe(false);
 	});
 
+	test("checks the topic it is given instead of the events topic", async () => {
+		const inbound = "arn:aws:sns:us-east-1:123456789012:ploy-email-inbound";
+		expect(await verifySnsMessage(signed(), inbound)).toBe(false);
+		expect(await verifySnsMessage(signed({ TopicArn: inbound }), inbound)).toBe(
+			true,
+		);
+		expect(await verifySnsMessage(signed({ TopicArn: inbound }), null)).toBe(
+			false,
+		);
+	});
+
 	test("rejects certificates not served by SNS", async () => {
 		expect(
 			await verifySnsMessage(

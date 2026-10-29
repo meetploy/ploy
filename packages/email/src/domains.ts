@@ -65,11 +65,21 @@ export async function findManagedDnsDomain(
 	return matches[0] ?? null;
 }
 
+/**
+ * Whether mail to the domain is accepted for routing to workers: always for
+ * the organization's ploy.email domain, for custom domains once enabled.
+ */
+export function isReceivingDomain(
+	row: Pick<EmailDomainRow, "kind" | "receivingEnabled">,
+): boolean {
+	return row.kind === EmailDomainKind.PLATFORM || row.receivingEnabled;
+}
+
 /** DNS records the domain needs, given what Ploy already knows about it. */
 export function emailDomainDnsRecords(
 	row: Pick<
 		EmailDomainRow,
-		"domain" | "kind" | "dkimTokens" | "mailFromDomain"
+		"domain" | "kind" | "dkimTokens" | "mailFromDomain" | "receivingEnabled"
 	>,
 ): EmailDnsRecord[] {
 	return emailDomainRecords({
@@ -77,6 +87,7 @@ export function emailDomainDnsRecords(
 		dkimTokens: row.dkimTokens,
 		mailFromDomain: row.mailFromDomain,
 		includeDmarc: row.kind === EmailDomainKind.CUSTOM,
+		receiving: isReceivingDomain(row),
 	});
 }
 
@@ -287,6 +298,45 @@ export async function addCustomDomain(
 		await writeManagedRecords(row, zone);
 	}
 	return { row, managedDns: zone !== null };
+}
+
+/**
+ * Turns receiving on or off for a custom domain. On Ploy DNS the MX record is
+ * written or removed with the other records; otherwise the customer adds it.
+ */
+export async function setEmailDomainReceiving(
+	row: EmailDomainRow,
+	enabled: boolean,
+): Promise<EmailDomainRow> {
+	if (row.kind !== EmailDomainKind.CUSTOM) {
+		throw new EmailError(
+			"invalid_domain",
+			"The organization's ploy.email domain always receives email.",
+		);
+	}
+	const [updated] = await db
+		.update(tables.emailDomain)
+		.set({ receivingEnabled: enabled })
+		.where(eq(tables.emailDomain.id, row.id))
+		.returning();
+	const zone = await findManagedDnsDomain(updated.organizationId, row.domain);
+	if (zone) {
+		await writeManagedRecords(updated, zone);
+	}
+	return updated;
+}
+
+/**
+ * Publishes a ploy.email domain's records again. Unchanged records are left
+ * alone, so this also adds records introduced after the domain was created,
+ * such as the inbound MX.
+ */
+export async function republishPlatformDomain(
+	row: EmailDomainRow,
+): Promise<void> {
+	if (row.kind === EmailDomainKind.PLATFORM) {
+		await publishPlatformRecords(emailDomainDnsRecords(row));
+	}
 }
 
 /**

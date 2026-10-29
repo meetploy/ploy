@@ -82,6 +82,7 @@ describe("job CPU limits", () => {
 			queue: 9000,
 			timer: DEFAULT_WORKER_JOB_CPU_LIMIT_MS.timer.pro,
 			workflow: DEFAULT_WORKER_JOB_CPU_LIMIT_MS.workflow.pro,
+			email: DEFAULT_WORKER_JOB_CPU_LIMIT_MS.email.pro,
 		});
 		expect(resolveWorkerCpuLimitMs("pro", env)).toBe(
 			DEFAULT_WORKER_CPU_LIMIT_MS.pro,

@@ -8,7 +8,13 @@ export function isPaidPlan(plan: string | null | undefined): plan is PaidPlan {
 
 export type OrganizationPlanName = "free" | PaidPlan;
 
-export const WORKER_JOB_KINDS = ["cron", "queue", "timer", "workflow"] as const;
+export const WORKER_JOB_KINDS = [
+	"cron",
+	"queue",
+	"timer",
+	"workflow",
+	"email",
+] as const;
 
 /** Background invocations the platform delivers to a deployment. */
 export type WorkerJobKind = (typeof WORKER_JOB_KINDS)[number];
@@ -38,6 +44,9 @@ export function workerInvocationKind(
 	}
 	if (header("X-Ploy-Timer-Fire")) {
 		return "timer";
+	}
+	if (header("X-Ploy-Email-Trigger") === "true") {
+		return "email";
 	}
 	return "request";
 }
@@ -70,6 +79,7 @@ export const DEFAULT_WORKER_JOB_CPU_LIMIT_MS: Record<
 	queue: { free: 5_000, pro: 30_000, enterprise: 300_000 },
 	timer: { free: 5_000, pro: 30_000, enterprise: 300_000 },
 	workflow: { free: 15_000, pro: 300_000, enterprise: 900_000 },
+	email: { free: 5_000, pro: 30_000, enterprise: 300_000 },
 };
 
 /** CPU limit per background invocation kind; an absent kind has no limit. */

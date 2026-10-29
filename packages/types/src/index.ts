@@ -110,8 +110,11 @@ export type {
 	EmailBinding,
 	EmailError,
 	EmailErrorCode,
+	EmailHandler,
+	EmailReplyOptions,
 	EmailSendOptions,
 	EmailSendResult,
+	PloyEmailMessage,
 } from "./email.js";
 
 // AI binding types

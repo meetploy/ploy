@@ -8,6 +8,8 @@ import { parseWorkerEmail, WorkerEmailError } from "@meetploy/shared";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
+import type { WorkerEmailSenderPolicy } from "@meetploy/shared";
+import type { Context } from "hono";
 
 const MAX_EMULATOR_EMAILS = 200;
 
@@ -150,14 +152,17 @@ export function createEmulatorEmailRoutes(
 	const policy = {
 		defaultFrom: config.email?.from ?? null,
 		allowedFrom: config.email?.allowed_from ?? [],
-		receive: [],
+		receive: config.email?.receive ?? [],
 	};
 
-	app.post("/send", async (c) => {
-		const body: unknown = await c.req.json().catch(() => null);
+	function capture(
+		c: Context,
+		body: unknown,
+		emailPolicy: WorkerEmailSenderPolicy,
+	): Response {
 		let email;
 		try {
-			email = parseWorkerEmail(body, policy);
+			email = parseWorkerEmail(body, emailPolicy);
 		} catch (error) {
 			if (error instanceof WorkerEmailError) {
 				return c.json(
@@ -167,12 +172,11 @@ export function createEmulatorEmailRoutes(
 			}
 			throw error;
 		}
-		const from = email.from.name
-			? `${email.from.name} <${email.from.address}>`
-			: email.from.address;
 		const id = captureEmulatorEmail(db, {
 			purpose: "worker",
-			from,
+			from: email.from.name
+				? `${email.from.name} <${email.from.address}>`
+				: email.from.address,
 			to: email.to,
 			cc: email.cc,
 			bcc: email.bcc,
@@ -184,7 +188,123 @@ export function createEmulatorEmailRoutes(
 			`Worker email from ${email.from.address} to ${[...email.to, ...email.cc, ...email.bcc].join(", ")}: ${email.subject}`,
 		);
 		return c.json({ id });
+	}
+
+	app.post("/send", async (c) => {
+		return capture(c, await c.req.json().catch(() => null), policy);
+	});
+
+	app.post("/inbound/:id/reply", async (c) => {
+		const inbound = testInbound.get(c.req.param("id"));
+		if (!inbound) {
+			return c.json({ message: "Received email not found" }, 404);
+		}
+		const options: unknown = await c.req.json().catch(() => null);
+		const subject = /^re:/i.test(inbound.subject)
+			? inbound.subject
+			: `Re: ${inbound.subject}`;
+		return capture(
+			c,
+			{
+				subject,
+				...(typeof options === "object" && options !== null ? options : {}),
+				from: inbound.to,
+				to: inbound.from,
+				headers: {
+					"In-Reply-To": inbound.messageId,
+					References: inbound.messageId,
+				},
+			},
+			{ defaultFrom: null, allowedFrom: [], receive: [] },
+		);
+	});
+
+	app.post("/inbound/:id/forward", async (c) => {
+		const inbound = testInbound.get(c.req.param("id"));
+		if (!inbound) {
+			return c.json({ message: "Received email not found" }, 404);
+		}
+		const raw = await c.req.text();
+		const rcptTo = c.req.query("to") ?? "";
+		const text = raw.slice(raw.search(/\r?\n\r?\n/) + 1).trim();
+		return capture(
+			c,
+			{
+				from: `${inbound.from} via Ploy <${inbound.to}>`,
+				to: rcptTo,
+				replyTo: inbound.from,
+				subject: inbound.subject,
+				text: text || "(empty message)",
+			},
+			{ defaultFrom: null, allowedFrom: [], receive: [] },
+		);
 	});
 
 	return app;
+}
+
+interface TestInboundEmail {
+	from: string;
+	to: string;
+	subject: string;
+	messageId: string;
+}
+
+/** Test emails sent from the dev dashboard, so reply() and forward() work. */
+const testInbound = new Map<string, TestInboundEmail>();
+const MAX_TEST_INBOUND = 100;
+
+/** A minimal plain-text MIME message. */
+export function buildTestEmail(
+	input: Omit<TestInboundEmail, "messageId"> & { text: string },
+	messageId: string,
+): string {
+	const line = (value: string) => value.replace(/[\r\n]+/g, " ");
+	return [
+		`From: ${line(input.from)}`,
+		`To: ${line(input.to)}`,
+		`Subject: ${line(input.subject)}`,
+		`Message-ID: ${messageId}`,
+		`Date: ${new Date().toUTCString()}`,
+		"MIME-Version: 1.0",
+		"Content-Type: text/plain; charset=utf-8",
+		"",
+		input.text.replace(/\r?\n/g, "\r\n"),
+	].join("\r\n");
+}
+
+/**
+ * Delivers a test email to the local worker's `email()` handler the way the
+ * platform does in production, without any mail server.
+ */
+export async function sendTestInboundEmail(
+	workerUrl: string,
+	input: Omit<TestInboundEmail, "messageId"> & { text: string },
+): Promise<{ id: string; status: number; result: unknown }> {
+	const id = randomUUID();
+	const messageId = `<${id}@ploy.dev>`;
+	testInbound.set(id, { ...input, messageId });
+	if (testInbound.size > MAX_TEST_INBOUND) {
+		const oldest = testInbound.keys().next().value;
+		if (oldest) {
+			testInbound.delete(oldest);
+		}
+	}
+
+	const response = await fetch(workerUrl, {
+		method: "POST",
+		headers: {
+			"X-Ploy-Email-Trigger": "true",
+			"X-Ploy-Email-Id": id,
+			"X-Ploy-Email-From": input.from,
+			"X-Ploy-Email-To": input.to,
+			"Content-Type": "message/rfc822",
+		},
+		body: buildTestEmail(input, messageId),
+	});
+	const result: unknown = await response.json().catch(() => null);
+	log(
+		`Test email to ${input.to} → email() ${response.ok ? "handled" : `failed (${response.status})`}`,
+	);
+	return { id, status: response.status, result };
 }

@@ -4,7 +4,10 @@ import { fileURLToPath } from "node:url";
 
 import { getWorkflowName } from "@/config/ploy-config.js";
 
-import { normalizeAuthEmailTemplates } from "@meetploy/shared";
+import {
+	emailPatternMatches,
+	normalizeAuthEmailTemplates,
+} from "@meetploy/shared";
 
 import {
 	EMULATOR_AUTH_TABLE_NAMES,
@@ -15,6 +18,7 @@ import {
 	clearEmulatorEmails,
 	getEmulatorEmail,
 	listEmulatorEmails,
+	sendTestInboundEmail,
 } from "./email-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -257,6 +261,39 @@ export function createDashboardRoutes(
 		app.delete("/api/auth/emails", (c) => {
 			clearEmulatorEmails(dbManager.emulatorDb);
 			return c.json({ success: true });
+		});
+	}
+
+	// Send a test email to the worker's email() handler.
+	if (config.email) {
+		app.post("/api/email/test", async (c) => {
+			const body = (await c.req.json().catch(() => null)) as {
+				from?: unknown;
+				to?: unknown;
+				subject?: unknown;
+				text?: unknown;
+			} | null;
+			const field = (value: unknown) =>
+				typeof value === "string" ? value.trim() : "";
+			const input = {
+				from: field(body?.from),
+				to: field(body?.to),
+				subject: field(body?.subject),
+				text: typeof body?.text === "string" ? body.text : "",
+			};
+			if (!input.from || !input.to) {
+				return c.json({ error: "From and To are required" }, 400);
+			}
+			const project = workspace?.find((p) =>
+				p.config.email?.receive?.some((pattern) =>
+					emailPatternMatches(pattern.toLowerCase(), input.to),
+				),
+			);
+			const workerUrl = project?.workerUrl ?? options.workerUrl;
+			if (!workerUrl) {
+				return c.json({ error: "Worker URL not configured" }, 500);
+			}
+			return c.json(await sendTestInboundEmail(workerUrl, input));
 		});
 	}
 

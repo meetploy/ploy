@@ -319,6 +319,61 @@ async function cleanupAnalyticsBreakdowns(
 	return deleted;
 }
 
+/** Received email is kept for this long on every plan. */
+const EMAIL_INBOUND_RETENTION_DAYS = 30;
+/** The stored raw messages expire after this long, so their keys are cleared. */
+const EMAIL_INBOUND_OBJECT_DAYS = 14;
+
+async function cleanupEmailInbound(): Promise<number> {
+	const cutoff = new Date(Date.now() - EMAIL_INBOUND_RETENTION_DAYS * DAY_MS);
+	const { deleted } = await deleteBatched("email_inbound", async () => {
+		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+			tx
+				.delete(tables.emailInbound)
+				.where(
+					inArray(
+						tables.emailInbound.id,
+						tx
+							.select({ id: tables.emailInbound.id })
+							.from(tables.emailInbound)
+							.where(lt(tables.emailInbound.createdAt, cutoff))
+							.limit(DELETE_BATCH_SIZE),
+					),
+				),
+		);
+		return result.rowCount ?? 0;
+	});
+	return deleted;
+}
+
+async function expireEmailInboundObjects(): Promise<number> {
+	const cutoff = new Date(Date.now() - EMAIL_INBOUND_OBJECT_DAYS * DAY_MS);
+	const { deleted } = await deleteBatched("email_inbound.s3_key", async () => {
+		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+			tx
+				.update(tables.emailInbound)
+				.set({ s3Key: null })
+				.where(
+					inArray(
+						tables.emailInbound.id,
+						tx
+							.select({ id: tables.emailInbound.id })
+							.from(tables.emailInbound)
+							.where(
+								and(
+									lt(tables.emailInbound.createdAt, cutoff),
+									isNotNull(tables.emailInbound.s3Key),
+								),
+							)
+							.limit(DELETE_BATCH_SIZE),
+					),
+				),
+		);
+		return result.rowCount ?? 0;
+	});
+	return deleted;
+}
+
 /**
  * Enforce per-plan data retention on the log and analytics detail tables.
  * Runs as a locked worker job; deletes happen in small batches so the cleanup
@@ -387,6 +442,21 @@ export async function processLogRetentionJob(): Promise<void> {
 				visitorsDeleted,
 				breakdownsDeleted,
 			});
+		}
+	}
+
+	for (const [step, cleanup] of [
+		["email_inbound", cleanupEmailInbound],
+		["email_inbound.s3_key", expireEmailInboundObjects],
+	] as const) {
+		try {
+			const count = await cleanup();
+			if (count > 0) {
+				logger.info("Email retention cleanup completed", { step, count });
+			}
+		} catch (error) {
+			logger.warn("Log retention step failed", { table: step, error });
+			failures.push({ step, error });
 		}
 	}
 

@@ -567,6 +567,7 @@ describe("invocationKind", () => {
 		["X-Ploy-Queue-Message", "msg_1", "queue"],
 		["X-Ploy-Workflow-Execute", "exec_1", "workflow"],
 		["X-Ploy-Timer-Fire", "true", "timer"],
+		["X-Ploy-Email-Trigger", "true", "email"],
 	])("classifies a trusted %s request", (header, value, kind) => {
 		expect(
 			invocationKind(

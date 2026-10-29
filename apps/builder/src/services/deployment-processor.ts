@@ -1535,7 +1535,11 @@ async function performDeployment(
 			// Email settings are project-wide like crons: only production deploys
 			// change them, so a preview cannot widen the sender policy pre-merge.
 			if (isProduction) {
-				await syncEmailBinding(deploymentId, projectId, ployConfig.email);
+				await syncEmailBinding(
+					deploymentId,
+					{ id: projectId, organizationId: project.organizationId },
+					ployConfig.email,
+				);
 			}
 		} else {
 			logger.warn(

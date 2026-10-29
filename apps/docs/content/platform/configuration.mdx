@@ -460,7 +460,7 @@ agentRules: false
 **Type:** `object`
 **Required:** No
 
-Adds a [Ploy Email binding](/email/workers) so worker code can send email.
+Configures [Ploy Email](/email/workers) for the worker: a binding to send email, and the addresses it receives email at.
 
 ```yaml
 email:
@@ -473,6 +473,7 @@ email:
 - **`binding`**: name of the binding in `env`. Required when `from` or `allowed_from` is set.
 - **`from`**: default sender for `send()`.
 - **`allowed_from`**: senders the worker may use, as exact addresses or `*@domain`. Without it, any address on a verified domain of the organization is allowed.
+- **`receive`**: addresses or whole domains (`*@domain`) whose email is delivered to the worker's `email()` handler. See [Receiving email](/email/workers#receiving-email).
 
 Only production deployments update these settings; preview deployments use the production settings.
 
