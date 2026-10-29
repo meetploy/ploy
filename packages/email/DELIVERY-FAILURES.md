@@ -55,8 +55,9 @@ retry uncertain outcomes.
 
 ## Configuration and permissions
 
-`EMAIL_BOUNCE_SENDER` defaults to `mailer-daemon@${EMAIL_PLATFORM_DOMAIN}`
-(`mailer-daemon@ploy.email` on hosted Ploy). It must be a verified SES identity.
+Native reports use `mailer-daemon@${EMAIL_PLATFORM_DOMAIN}`
+(`mailer-daemon@ploy.email` on hosted Ploy), using the existing platform-domain
+setting. It must be a verified SES identity.
 The runtime role needs this permission in addition to its existing v2 sending
 permissions; `ses:SendEmail` does not imply `ses:SendBounce`:
 

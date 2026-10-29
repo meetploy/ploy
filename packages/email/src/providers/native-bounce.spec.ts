@@ -225,11 +225,10 @@ describe("local bounce capabilities and configuration", () => {
 		);
 	});
 
-	test("defaults bounce sender to the platform domain and allows configuration", () => {
+	test("derives the bounce sender from the existing platform domain", () => {
 		vi.stubEnv("EMAIL_PLATFORM_DOMAIN", "Example.COM");
-		vi.stubEnv("EMAIL_BOUNCE_SENDER", undefined);
 		expect(getDeliveryFailureSender()).toBe("mailer-daemon@example.com");
-		vi.stubEnv("EMAIL_BOUNCE_SENDER", "postmaster@verified.example");
-		expect(getDeliveryFailureSender()).toBe("postmaster@verified.example");
+		vi.stubEnv("EMAIL_PLATFORM_DOMAIN", undefined);
+		expect(getDeliveryFailureSender()).toBe("mailer-daemon@ploy.email");
 	});
 });

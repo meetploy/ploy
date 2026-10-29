@@ -22,9 +22,7 @@ export function platformEmailDomain(): string {
 
 /** Verified platform identity used as the From header of native DSNs. */
 export function getDeliveryFailureSender(): string {
-	return (
-		process.env.EMAIL_BOUNCE_SENDER ?? `mailer-daemon@${platformEmailDomain()}`
-	);
+	return `mailer-daemon@${platformEmailDomain()}`;
 }
 
 /**
