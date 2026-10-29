@@ -35,9 +35,13 @@ type Serialize<T> = T extends Date
 		? { [K in keyof T]: Serialize<T[K]> }
 		: SerializeEnum<T>;
 
-// Monthly usage accounting stays internal to billing; the API never returns it.
+// Monthly usage accounting stays internal to billing, and the log retention
+// override is set by platform admins; the API never returns either.
 export type Organization = Serialize<
-	Omit<DbOrganization, "usageCpuMs" | "usagePeriodStart" | "usageLimitedAt">
+	Omit<
+		DbOrganization,
+		"usageCpuMs" | "usagePeriodStart" | "usageLimitedAt" | "logRetentionDays"
+	>
 > & {
 	userRole: `${OrganizationRole}`;
 };
