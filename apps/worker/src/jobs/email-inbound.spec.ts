@@ -10,12 +10,24 @@ import {
 	vi,
 } from "vitest";
 
-import { db, EmailInboundStatus, eq, tables } from "@meetploy/db";
+import {
+	db,
+	EmailInboundStatus,
+	eq,
+	tables,
+	EmailAccessStatus,
+	EmailDomainKind,
+	EmailDomainStatus,
+} from "@meetploy/db";
 
 import {
 	EMAIL_RETRY_DELAYS_MS,
 	processEmailInboundJob,
 } from "./email-inbound.js";
+
+import type * as EmailPackage from "@meetploy/email";
+
+const recipient = `support@queue-${randomBytes(6).toString("hex")}.example.com`;
 
 const { getInboundEmail, handlerInternalFetch, TooLarge } = vi.hoisted(() => {
 	class TooLarge extends Error {}
@@ -26,7 +38,8 @@ const { getInboundEmail, handlerInternalFetch, TooLarge } = vi.hoisted(() => {
 	};
 });
 
-vi.mock("@meetploy/email", () => ({
+vi.mock("@meetploy/email", async () => ({
+	...(await vi.importActual<typeof EmailPackage>("@meetploy/email")),
 	getInboundEmail,
 	InboundEmailTooLargeError: TooLarge,
 }));
@@ -46,7 +59,7 @@ async function seed(
 			organizationId,
 			projectId,
 			sesMessageId: `ses-${randomBytes(6).toString("hex")}`,
-			recipient: "support@acme.ploy.email",
+			recipient,
 			envelopeFrom: "bounce@example.com",
 			subject: "Hi",
 			s3Bucket: "bucket",
@@ -77,6 +90,13 @@ beforeAll(async () => {
 		})
 		.returning();
 	projectId = project.id;
+	await db.insert(tables.emailDomain).values({
+		organizationId,
+		domain: recipient.split("@")[1],
+		kind: EmailDomainKind.CUSTOM,
+		status: EmailDomainStatus.VERIFIED,
+		receivingEnabled: true,
+	});
 });
 
 afterAll(async () => {
@@ -88,6 +108,22 @@ afterAll(async () => {
 beforeEach(async () => {
 	vi.clearAllMocks();
 	await db
+		.update(tables.emailDomain)
+		.set({
+			status: EmailDomainStatus.VERIFIED,
+			receivingEnabled: true,
+		})
+		.where(eq(tables.emailDomain.organizationId, organizationId));
+	await db
+		.delete(tables.emailAccess)
+		.where(eq(tables.emailAccess.organizationId, organizationId));
+	await db
+		.delete(tables.emailRoute)
+		.where(eq(tables.emailRoute.projectId, projectId));
+	await db
+		.insert(tables.emailRoute)
+		.values({ organizationId, projectId, pattern: recipient });
+	await db
 		.delete(tables.emailInbound)
 		.where(eq(tables.emailInbound.organizationId, organizationId));
 	getInboundEmail.mockResolvedValue(
@@ -96,6 +132,40 @@ beforeEach(async () => {
 });
 
 describe("email-inbound job", () => {
+	test.each(["disabled", "unverified", "suspended", "unrouted"])(
+		"revokes a queued delivery when the receiver becomes %s",
+		async (state) => {
+			const row = await seed();
+			if (state === "disabled") {
+				await db
+					.update(tables.emailDomain)
+					.set({ receivingEnabled: false })
+					.where(eq(tables.emailDomain.organizationId, organizationId));
+			} else if (state === "unverified") {
+				await db
+					.update(tables.emailDomain)
+					.set({ status: EmailDomainStatus.FAILED })
+					.where(eq(tables.emailDomain.organizationId, organizationId));
+			} else if (state === "suspended") {
+				await db.insert(tables.emailAccess).values({
+					organizationId,
+					useCase: "Support receiving",
+					status: EmailAccessStatus.SUSPENDED,
+				});
+			} else {
+				await db
+					.delete(tables.emailRoute)
+					.where(eq(tables.emailRoute.projectId, projectId));
+			}
+			await processEmailInboundJob();
+			expect(getInboundEmail).not.toHaveBeenCalled();
+			expect(handlerInternalFetch).not.toHaveBeenCalled();
+			expect(await reload(row.id)).toMatchObject({
+				status: EmailInboundStatus.DROPPED,
+			});
+		},
+	);
+
 	test("delivers the raw message to the production deployment", async () => {
 		const row = await seed();
 		handlerInternalFetch.mockResolvedValue(Response.json({ success: true }));
@@ -113,7 +183,7 @@ describe("email-inbound job", () => {
 			"X-Ploy-Email-Trigger": "true",
 			"X-Ploy-Email-Id": row.id,
 			"X-Ploy-Email-From": "bounce@example.com",
-			"X-Ploy-Email-To": "support@acme.ploy.email",
+			"X-Ploy-Email-To": recipient,
 		});
 		expect(await reload(row.id)).toMatchObject({
 			status: EmailInboundStatus.DELIVERED,

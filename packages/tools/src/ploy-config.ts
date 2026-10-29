@@ -78,6 +78,10 @@ export interface PloyAuthConfig {
 	 * Must be uppercase with underscores.
 	 */
 	binding: string;
+	/** Seed new production auth bindings only; defaults false. Dashboard settings win on redeploy. */
+	allow_signups?: boolean;
+	/** Seed new production auth bindings only; defaults false. */
+	require_email_verification?: boolean;
 }
 
 /**
@@ -1076,6 +1080,15 @@ export function validatePloyConfig(
 				`Invalid auth binding name '${config.auth.binding}' in ${configFile}. ` +
 					`Binding names must be uppercase with underscores (e.g., AUTH_DB, AUTH)`,
 			);
+		}
+	}
+
+	for (const key of ["allow_signups", "require_email_verification"] as const) {
+		if (
+			config.auth?.[key] !== undefined &&
+			typeof config.auth[key] !== "boolean"
+		) {
+			throw new Error(`'auth.${key}' in ${configFile} must be true or false`);
 		}
 	}
 

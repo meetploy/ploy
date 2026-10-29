@@ -1,0 +1,1 @@
+ALTER TABLE "project_auth_binding" ADD COLUMN "schema_ready" boolean DEFAULT true NOT NULL;
