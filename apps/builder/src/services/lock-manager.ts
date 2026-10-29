@@ -69,9 +69,17 @@ export type ShutdownCause = "signal" | "crash";
 
 let shutdownCause: ShutdownCause | null = null;
 
+/**
+ * Stops new deployment jobs; running ones continue so a draining builder can
+ * finish them. Pending deployments stay queued for the other builders.
+ */
+export function stopAcceptingDeployments(): void {
+	shutdownRequested = true;
+}
+
 /** Stops new deployment jobs and flags every running one to abort. */
 export function requestShutdown(cause: ShutdownCause = "signal"): void {
-	shutdownRequested = true;
+	stopAcceptingDeployments();
 	shutdownCause ??= cause;
 	for (const deployment of runningDeployments.values()) {
 		deployment.shutdownRequested = true;

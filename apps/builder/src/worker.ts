@@ -4,13 +4,18 @@ import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { checkCancelledDeployments } from "./services/cancel-manager.js";
-import { processPendingDeployments } from "./services/deployment-processor.js";
+import {
+	inFlightDeploymentCount,
+	processPendingDeployments,
+} from "./services/deployment-processor.js";
 import { cancelAllBuilds } from "./services/executor/sandbox.js";
 import { failInterruptedDeployments } from "./services/interrupted-deployments.js";
 import {
+	isShutdownRequested,
 	requestShutdown,
 	runningDeployments,
 	Semaphore,
+	stopAcceptingDeployments,
 	type ShutdownCause,
 } from "./services/lock-manager.js";
 import { cleanupDeletedProjects } from "./services/project-cleanup.js";
@@ -40,8 +45,18 @@ const MAX_CONCURRENT_DEPLOYMENTS = process.env.MAX_CONCURRENT_DEPLOYMENTS
 	? parseInt(process.env.MAX_CONCURRENT_DEPLOYMENTS, 10)
 	: 3;
 
+// How long a builder stopped by SIGTERM (rollout, scale-down) lets running
+// deployments finish before aborting them, while other builders take the new
+// ones. Aborting fails each deployment and starts it over elsewhere. Off by
+// default: only enable it where the process manager waits that long before
+// killing the builder (Docker and supervisord wait 10s).
+const BUILD_DRAIN_TIMEOUT_MS = Number(
+	process.env.BUILDER_BUILD_DRAIN_TIMEOUT_MS ?? 0,
+);
+
 // How long aborted jobs get to stop their sandboxes and fail themselves before
-// the worker fails whatever is left. Keep well below the pod's
+// the worker fails whatever is left. BUILD_DRAIN_TIMEOUT_MS plus this, plus
+// stopping the sandboxes, must stay below the pod's
 // terminationGracePeriodSeconds.
 const SHUTDOWN_DRAIN_MS = Number(
 	process.env.BUILDER_SHUTDOWN_DRAIN_MS ?? 60_000,
@@ -59,6 +74,42 @@ let minutelyIntervalId: NodeJS.Timeout | null = null;
 let aggregatedIntervalId: NodeJS.Timeout | null = null;
 let timeoutCheckIntervalId: NodeJS.Timeout | null = null;
 let deploymentSemaphore: Semaphore | null = null;
+let drainAborted = false;
+
+/** Lets running deployments finish; pending ones stay queued for others. */
+async function drainRunningBuilds(): Promise<void> {
+	stopAcceptingDeployments();
+	// Jobs leave runningDeployments before releasing their locks, so wait on
+	// the dispatched jobs: exiting earlier would leave their branches locked.
+	if (BUILD_DRAIN_TIMEOUT_MS <= 0 || inFlightDeploymentCount() === 0) {
+		return;
+	}
+	logger.info("Waiting for running deployments to finish before stopping", {
+		count: inFlightDeploymentCount(),
+		timeoutMs: BUILD_DRAIN_TIMEOUT_MS,
+	});
+	const deadline = Date.now() + BUILD_DRAIN_TIMEOUT_MS;
+	while (
+		inFlightDeploymentCount() > 0 &&
+		Date.now() < deadline &&
+		!drainAborted
+	) {
+		await new Promise((resolve) => setTimeout(resolve, 500));
+	}
+	logger.info("Finished waiting for running deployments", {
+		remaining: inFlightDeploymentCount(),
+	});
+}
+
+/**
+ * Ends a drain early: the deployments still running are aborted. Records the
+ * cause first so a crash isn't reported as a restart, which would exempt the
+ * deployment from the automatic redeploy limit.
+ */
+export function abortDrain(cause: ShutdownCause): void {
+	requestShutdown(cause);
+	drainAborted = true;
+}
 
 async function cancelRunningBuilds(cause: ShutdownCause): Promise<void> {
 	logger.info("Cancelling all running builds", {
@@ -132,10 +183,14 @@ export async function startWorker() {
 
 	while (!shouldStop) {
 		try {
-			await runBackgroundTask(
-				{ serviceName: "ploy-builder", action: "process-deployments" },
-				() => processPendingDeployments(deploymentSemaphore),
-			);
+			// A draining builder only finishes its running deployments.
+			const draining = isShutdownRequested();
+			if (!draining) {
+				await runBackgroundTask(
+					{ serviceName: "ploy-builder", action: "process-deployments" },
+					() => processPendingDeployments(deploymentSemaphore),
+				);
+			}
 
 			// Stop any in-progress builds that were canceled via the API.
 			await runBackgroundTask(
@@ -143,17 +198,19 @@ export async function startWorker() {
 				checkCancelledDeployments,
 			);
 
-			// Remove storage files and rows of soft-deleted projects.
-			await runBackgroundTask(
-				{ serviceName: "ploy-builder", action: "cleanup-projects" },
-				cleanupDeletedProjects,
-			);
+			if (!draining) {
+				// Remove storage files and rows of soft-deleted projects.
+				await runBackgroundTask(
+					{ serviceName: "ploy-builder", action: "cleanup-projects" },
+					cleanupDeletedProjects,
+				);
 
-			// Copy repository history for queued source moves.
-			await runBackgroundTask(
-				{ serviceName: "ploy-builder", action: "source-migrations" },
-				processPendingSourceMigrations,
-			);
+				// Copy repository history for queued source moves.
+				await runBackgroundTask(
+					{ serviceName: "ploy-builder", action: "source-migrations" },
+					processPendingSourceMigrations,
+				);
+			}
 
 			if (!shouldStop) {
 				await new Promise((resolve) => {
@@ -179,13 +236,17 @@ export async function startWorker() {
 
 export async function stopWorker(
 	cause: ShutdownCause = "signal",
+	{ drain = false }: { drain?: boolean } = {},
 ): Promise<void> {
 	if (!isWorkerRunning) {
 		logger.info("Worker is not running");
 		return;
 	}
 
-	logger.info("Stopping worker...");
+	logger.info("Stopping worker...", { drain });
+	if (drain && cause === "signal") {
+		await drainRunningBuilds();
+	}
 	shouldStop = true;
 
 	// Stop statistics calculator intervals
