@@ -1519,6 +1519,7 @@ export const liveLog = snakeCase.table(
 		index("live_log_unbilled_created_at_idx")
 			.on(table.createdAt)
 			.where(sql`${table.billedAt} is null`),
+		index("live_log_kind_idx").on(table.kind),
 		index("live_log_trace_id_idx").on(table.traceId),
 	],
 );
@@ -1574,11 +1575,16 @@ export const requestLog = snakeCase.table(
 			table.deploymentId,
 			table.timestamp,
 		),
+		index("request_log_created_at_idx").on(table.createdAt),
 		index("request_log_processed_at_idx").on(table.processedAt),
 		index("request_log_billed_at_idx").on(table.billedAt),
 		index("request_log_unbilled_created_at_idx")
 			.on(table.createdAt)
 			.where(sql`${table.billedAt} is null`),
+		index("request_log_timestamp_deployment_idx").on(
+			table.timestamp,
+			table.deploymentId,
+		),
 		index("request_log_trace_id_idx").on(table.traceId),
 	],
 );
@@ -1903,6 +1909,9 @@ export const dbUsageLog = snakeCase.table(
 		metadata: jsonb(),
 	},
 	(table) => [
+		index("db_usage_log_organization_id_idx").on(table.organizationId),
+		index("db_usage_log_database_id_idx").on(table.databaseId),
+		index("db_usage_log_processed_at_idx").on(table.processedAt),
 		// Retention deletes one plan's expired rows by organization and age. A
 		// created_at-only scan walks every retained Enterprise row first.
 		index("db_usage_log_organization_id_created_at_idx").on(
@@ -1916,6 +1925,7 @@ export const dbUsageLog = snakeCase.table(
 		index("db_usage_log_insights_processed_at_idx").on(
 			table.insightsProcessedAt,
 		),
+		index("db_usage_log_created_at_idx").on(table.createdAt),
 	],
 );
 
