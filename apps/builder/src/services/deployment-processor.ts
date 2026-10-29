@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -27,6 +26,11 @@ import {
 } from "@meetploy/shared";
 import { SourceAuthError } from "@meetploy/source";
 
+import {
+	assertProductionAuth,
+	prepareAuthDatabase,
+	syncAuthBinding,
+} from "./auth-provisioning.js";
 import { initializeAuthSchema } from "./auth-schema.js";
 import { cleanupDynamicBuildDirectory } from "./build.js";
 import {
@@ -488,6 +492,9 @@ async function performDeployment(
 		await throwIfCancelled(deploymentId);
 		// Process ploy.yaml config after successful build
 		const ployConfig = normalizePloyConfig(buildResult.ployConfig);
+		// Fail before any binding or schema side effects. Previews never inherit
+		// production auth; isolated preview auth is not implemented yet.
+		assertProductionAuth(isProduction, ployConfig?.auth);
 		let effectiveProjectKind = projectKind;
 
 		logger.info("Extracted ployConfig from build result", {
@@ -648,7 +655,7 @@ async function performDeployment(
 
 			// Process database bindings from ploy.yaml
 			const desiredDatabaseBindings: DesiredBinding[] = [];
-			if (ployConfig.db) {
+			if (isProduction && ployConfig.db) {
 				addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
@@ -661,6 +668,11 @@ async function performDeployment(
 				});
 
 				for (const [bindingName, dbName] of Object.entries(ployConfig.db)) {
+					// Auth owns its database selection; do not first allocate an
+					// organization-shared DB under the auth binding's name.
+					if (bindingName === ployConfig.auth?.binding) {
+						continue;
+					}
 					// Find or create the database in the organization
 					let database = await db.query.database.findFirst({
 						where: {
@@ -1397,148 +1409,82 @@ async function performDeployment(
 					`Creating auth binding: ${ployConfig.auth.binding}`,
 				);
 				const authBindingName = ployConfig.auth.binding;
-				// Derive database name from binding name (e.g., AUTH_DB -> auth_db)
-				const authDbName = authBindingName.toLowerCase();
-
-				logger.info("Processing auth configuration from ploy.yaml", {
-					bindingName: authBindingName,
-					dbName: authDbName,
-				});
-
-				// Find or create the database for auth
-				let database = await db.query.database.findFirst({
-					where: {
-						organizationId: { eq: project.organizationId },
-						name: { eq: authDbName },
-					},
-				});
-
-				if (!database) {
-					// Auto-create the database
-					const [newDatabase] = await db
-						.insert(tables.database)
-						.values({
-							name: authDbName,
-							organizationId: project.organizationId,
-							region: "us-central1",
-						})
-						.returning();
-
-					database = newDatabase;
-					logger.info("Auto-created database for auth from ploy.yaml", {
-						databaseId: database.id,
-						name: authDbName,
-						organizationId: project.organizationId,
-					});
+				const databaseId = await prepareAuthDatabase(
+					project.organizationId,
+					projectId,
+					authBindingName,
+				);
+				// Direct execution initializes before publishing either binding.
+				// The isolated migrator publishes only after schemaReady becomes true.
+				if (migrationExecutor() !== "migrator") {
+					if (!process.env.DB_URL) {
+						throw new Error("DB_URL is required to initialize Ploy Auth");
+					}
+					await initializeAuthSchema(databaseId, process.env.DB_URL);
+					await db
+						.update(tables.projectAuthBinding)
+						.set({ schemaReady: true })
+						.where(
+							and(
+								eq(tables.projectAuthBinding.projectId, projectId),
+								eq(tables.projectAuthBinding.databaseId, databaseId),
+							),
+						);
 				}
-
-				await ensureDatabasePlacement({
-					databaseId: database.id,
-				});
 
 				desiredDatabaseBindings.push({
 					bindingName: authBindingName,
-					targetId: database.id,
+					targetId: databaseId,
 				});
 				desiredAuthBindings.push({
 					bindingName: authBindingName,
-					targetId: database.id,
+					targetId: databaseId,
 				});
 			}
 
-			await syncBindings(
-				deploymentId,
-				projectId,
-				"database binding",
-				await db.query.projectDatabaseBinding.findMany({
-					where: {
-						projectId: { eq: projectId },
-					},
-				}),
-				desiredDatabaseBindings,
-				(binding) =>
-					(binding as typeof tables.projectDatabaseBinding.$inferSelect)
-						.databaseId,
-				async (bindingName, targetId) => {
-					await db.insert(tables.projectDatabaseBinding).values({
-						projectId,
-						databaseId: targetId,
-						bindingName,
-					});
-				},
-				async (bindingId, _bindingName, targetId) => {
-					await db
-						.update(tables.projectDatabaseBinding)
-						.set({ databaseId: targetId })
-						.where(eq(tables.projectDatabaseBinding.id, bindingId));
-				},
-				async (bindingId) => {
-					await db
-						.delete(tables.projectDatabaseBinding)
-						.where(eq(tables.projectDatabaseBinding.id, bindingId));
-				},
-			);
-
-			await syncBindings(
-				deploymentId,
-				projectId,
-				"auth binding",
-				await db.query.projectAuthBinding.findMany({
-					where: {
-						projectId: { eq: projectId },
-					},
-				}),
-				desiredAuthBindings,
-				(binding) =>
-					(binding as typeof tables.projectAuthBinding.$inferSelect).databaseId,
-				async (bindingName, targetId) => {
-					const jwtSecret = crypto.randomBytes(32).toString("hex");
-
-					await db.insert(tables.projectAuthBinding).values({
-						projectId,
-						databaseId: targetId,
-						bindingName,
-						jwtSecret,
-					});
-
-					// With the isolated migrator, it initializes auth schemas for
-					// every deployment of the project instead.
-					const dbServiceUrl = process.env.DB_URL;
-					if (migrationExecutor() === "migrator") {
-						logger.info("Auth schema initialization deferred to migrator", {
-							deploymentId,
-							targetId,
-						});
-					} else if (dbServiceUrl) {
-						try {
-							await initializeAuthSchema(targetId, dbServiceUrl);
-						} catch (error) {
-							logger.error(
-								"Failed to initialize auth schema, continuing deployment",
-								error instanceof Error ? error : new Error(String(error)),
-							);
-						}
-					} else {
-						logger.warn(
-							"DB_URL not configured, skipping auth schema initialization",
-						);
-					}
-				},
-				async (bindingId, bindingName, targetId) => {
-					await db
-						.update(tables.projectAuthBinding)
-						.set({
+			// Database/auth bindings are project-wide production state. Even an
+			// auth-less preview must not remove or change existing bindings.
+			if (isProduction) {
+				await syncAuthBinding({
+					isProduction,
+					projectId,
+					auth: ployConfig.auth,
+					databaseId: desiredAuthBindings[0]?.targetId,
+					schemaReady: migrationExecutor() !== "migrator",
+				});
+				await syncBindings(
+					deploymentId,
+					projectId,
+					"database binding",
+					await db.query.projectDatabaseBinding.findMany({
+						where: {
+							projectId: { eq: projectId },
+						},
+					}),
+					desiredDatabaseBindings,
+					(binding) =>
+						(binding as typeof tables.projectDatabaseBinding.$inferSelect)
+							.databaseId,
+					async (bindingName, targetId) => {
+						await db.insert(tables.projectDatabaseBinding).values({
+							projectId,
 							databaseId: targetId,
 							bindingName,
-						})
-						.where(eq(tables.projectAuthBinding.id, bindingId));
-				},
-				async (bindingId) => {
-					await db
-						.delete(tables.projectAuthBinding)
-						.where(eq(tables.projectAuthBinding.id, bindingId));
-				},
-			);
+						});
+					},
+					async (bindingId, _bindingName, targetId) => {
+						await db
+							.update(tables.projectDatabaseBinding)
+							.set({ databaseId: targetId })
+							.where(eq(tables.projectDatabaseBinding.id, bindingId));
+					},
+					async (bindingId) => {
+						await db
+							.delete(tables.projectDatabaseBinding)
+							.where(eq(tables.projectDatabaseBinding.id, bindingId));
+					},
+				);
+			}
 
 			// Email settings are project-wide like crons: only production deploys
 			// change them, so a preview cannot widen the sender policy pre-merge.
@@ -1584,7 +1530,27 @@ async function performDeployment(
 			(binding) => !authBindingNames.has(binding.bindingName),
 		);
 
-		if (migrationExecutor() === "migrator") {
+		// A redeploy must retry interrupted initialization even if the binding
+		// already exists or no ploy.yaml was found. Never initialize on previews.
+		if (
+			isProduction &&
+			!ployConfig &&
+			authBindings.length > 0 &&
+			migrationExecutor() !== "migrator"
+		) {
+			if (!process.env.DB_URL) {
+				throw new Error("DB_URL is required to initialize Ploy Auth");
+			}
+			for (const binding of authBindings) {
+				await initializeAuthSchema(binding.databaseId, process.env.DB_URL);
+				await db
+					.update(tables.projectAuthBinding)
+					.set({ schemaReady: true })
+					.where(eq(tables.projectAuthBinding.id, binding.id));
+			}
+		}
+
+		if (isProduction && migrationExecutor() === "migrator") {
 			// The isolated migrator applies database changes from the repository
 			// at this commit; the build output only feeds a mismatch warning.
 			const applyMigrations = isProduction && hasMigrationTargets;

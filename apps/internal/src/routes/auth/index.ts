@@ -167,11 +167,12 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	const deploymentId = c.req.param("deploymentId") ?? "";
 	const deployment = await db.query.deployment.findFirst({
 		where: { id: deploymentId, projectId },
-		columns: { id: true },
+		columns: { id: true, branch: true },
 		with: {
 			project: {
 				columns: { organizationId: true, name: true },
 				with: {
+					repository: { columns: { defaultBranch: true } },
 					organization: {
 						columns: { id: true },
 						with: {
@@ -193,6 +194,12 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	if (!deployment?.project) {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
+	// Enforce branch isolation at the credential service too: callers can reach
+	// these routes directly without going through deployment binding resolution.
+	const defaultBranch = deployment.project.repository?.defaultBranch;
+	if (!defaultBranch || deployment.branch !== defaultBranch) {
+		throw new HTTPException(404, { message: "Auth binding not found" });
+	}
 	setDiagnosticOrganization(c, deployment.project.organizationId);
 
 	const binding = await db.query.projectAuthBinding.findFirst({
@@ -204,7 +211,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			},
 		},
 	});
-	if (!binding) {
+	if (!binding || !binding.schemaReady) {
 		throw new HTTPException(404, { message: "Auth binding not found" });
 	}
 

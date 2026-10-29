@@ -14,6 +14,7 @@ import {
 import { logger } from "@meetploy/logger";
 import { MAX_WORKER_EMAIL_RECIPIENTS } from "@meetploy/shared";
 
+import type { ProviderSendResult } from "@/providers/types.js";
 import type { EmailPurpose } from "@meetploy/db";
 import type { Mailbox } from "@meetploy/shared";
 
@@ -42,6 +43,8 @@ export interface SentEmail {
 	/** One Ploy message ID per recipient, in to, cc, bcc order. */
 	ids: string[];
 	providerMessageId: string;
+	/** The Message-ID header, `<…>`, that replies refer to. */
+	messageId: string;
 }
 
 /** Whether the organization may send email at all. */
@@ -210,7 +213,7 @@ async function deliver(
 		purpose: EmailPurpose;
 		tenant: string;
 		tags: Record<string, string>;
-	}) => Promise<{ messageId: string }>,
+	}) => Promise<ProviderSendResult>,
 ): Promise<SentEmail> {
 	const rows = authorized.recipients.map((toAddress) => ({
 		organizationId: input.organizationId,
@@ -223,8 +226,9 @@ async function deliver(
 	}));
 
 	let providerMessageId: string;
+	let messageId: string;
 	try {
-		({ messageId: providerMessageId } = await send({
+		({ messageId: providerMessageId, headerMessageId: messageId } = await send({
 			purpose: input.purpose,
 			tenant: tenantName(input.organizationId),
 			tags: {
@@ -255,7 +259,7 @@ async function deliver(
 		.values(rows.map((row) => ({ ...row, providerMessageId })))
 		.returning({ id: tables.emailMessage.id });
 	const ids = inserted.map((row) => row.id);
-	return { id: ids[0], ids, providerMessageId };
+	return { id: ids[0], ids, providerMessageId, messageId };
 }
 
 /**

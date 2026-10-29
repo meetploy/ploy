@@ -103,6 +103,7 @@ describe("sendEmail", () => {
 			toAddress: "user@example.com",
 			status: EmailMessageStatus.SENT,
 		});
+		expect(sent.messageId).toBe(`<${sent.providerMessageId}@localhost>`);
 	});
 
 	test("refuses senders on domains the organization has not verified", async () => {

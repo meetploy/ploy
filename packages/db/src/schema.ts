@@ -2365,6 +2365,8 @@ export const projectAuthBinding = snakeCase.table(
 		jwtSecret: encryptedText(
 			secretEncryptionContexts.projectAuthJwtSecret,
 		).notNull(), // Per-project secret for signing JWTs
+		// Existing bindings remain usable; new provisioning explicitly starts false.
+		schemaReady: boolean().notNull().default(true),
 		// Auth settings
 		accessTokenExpiry: integer().notNull().default(3600), // 1 hour in seconds
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
@@ -3161,6 +3163,9 @@ export const projectEmailBinding = snakeCase.table("project_email_binding", {
 	fromAddress: text(),
 	// `email.allowed_from` patterns; empty allows any verified-domain sender.
 	allowedFrom: text().array().notNull().default([]),
+	// Receive-only `<random>@in.ploy.email` address from `email.inbox`. Kept
+	// across deploys; needs no email access.
+	inboxAddress: text().unique(),
 });
 
 // Which project receives mail for an address (`support@acme.ploy.email`) or a

@@ -24,6 +24,8 @@ export interface WorkerSendInput {
 export interface WorkerSendResult {
 	/** Ploy message ID of the first recipient. */
 	id: string;
+	/** The Message-ID header, which replies quote in In-Reply-To. */
+	messageId: string;
 }
 
 /**
@@ -59,5 +61,5 @@ export async function sendWorkerEmail(
 		text: email.text,
 		headers: email.headers,
 	});
-	return { id: sent.id };
+	return { id: sent.id, messageId: sent.messageId };
 }

@@ -36,14 +36,33 @@ auth:
   binding: AUTH_DB
 ```
 
-On the next deployment Ploy:
+On the next production deployment Ploy:
 
-1. Finds or creates the organization database named after the binding (`AUTH_DB` → `auth_db`) and binds it to your worker as `AUTH_DB`.
+1. Finds the project's existing auth database or creates a new project-specific database and binds it to your worker as `AUTH_DB`. New projects do not share auth databases merely because they use the same binding name.
 2. Creates the auth tables (`ploy_users`, `ploy_sessions`, `ploy_identities`, `ploy_passkeys`, `ploy_tokens`) in that database.
 3. Generates a per-project secret for signing session tokens. It is encrypted at rest and never exposed to your code.
 4. Serves the auth endpoints at `/_ploy/auth/*` and adds the `PLOY_AUTH` binding for server-side checks.
 
-Email and password sign-in works immediately. Turn on other methods from the dashboard.
+Auth becomes available only after its database schema is ready. New production
+setups start with sign-up closed. Enable **Allow sign-ups** in the dashboard,
+or explicitly seed the initial settings in `ploy.yaml`:
+
+```yaml
+auth:
+  binding: AUTH_DB
+  allow_signups: true
+  require_email_verification: true
+```
+
+These options only seed a new setup. Redeploying does not overwrite settings
+you changed in the dashboard. Requiring email verification also needs
+[configured auth email](/auth/emails).
+
+<Callout type="warn">
+	Deployed previews cannot use production auth or its database. A preview
+	declaring `auth` fails with an explicit error until isolated preview auth is
+	available. Use `ploy dev` to test auth locally.
+</Callout>
 
 ## Configure sign-in methods
 

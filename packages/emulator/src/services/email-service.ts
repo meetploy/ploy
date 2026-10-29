@@ -11,6 +11,23 @@ import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { WorkerEmailSenderPolicy } from "@meetploy/shared";
 import type { Context } from "hono";
 
+/** `email.inbox` addresses only receive, like in production. */
+const INBOX_EMAIL_DOMAIN = "in.ploy.email";
+
+function isInboxAddress(address: string): boolean {
+	return address.toLowerCase().endsWith(`@${INBOX_EMAIL_DOMAIN}`);
+}
+
+function inboxRefused(c: Context, action: string): Response {
+	return c.json(
+		{
+			code: "invalid_sender",
+			message: `Email received at an inbox address cannot be ${action}. Receive at an address on your ploy.email or custom domain to send from it.`,
+		},
+		400,
+	);
+}
+
 const MAX_EMULATOR_EMAILS = 200;
 
 export type EmulatorEmailPurpose = "auth" | "worker";
@@ -187,7 +204,7 @@ export function createEmulatorEmailRoutes(
 		log(
 			`Worker email from ${email.from.address} to ${[...email.to, ...email.cc, ...email.bcc].join(", ")}: ${email.subject}`,
 		);
-		return c.json({ id });
+		return c.json({ id, messageId: `<${id}@localhost>` });
 	}
 
 	app.post("/send", async (c) => {
@@ -198,6 +215,9 @@ export function createEmulatorEmailRoutes(
 		const inbound = testInbound.get(c.req.param("id"));
 		if (!inbound) {
 			return c.json({ message: "Received email not found" }, 404);
+		}
+		if (isInboxAddress(inbound.to)) {
+			return inboxRefused(c, "replied to");
 		}
 		const options: unknown = await c.req.json().catch(() => null);
 		const subject = /^re:/i.test(inbound.subject)
@@ -223,6 +243,9 @@ export function createEmulatorEmailRoutes(
 		const inbound = testInbound.get(c.req.param("id"));
 		if (!inbound) {
 			return c.json({ message: "Received email not found" }, 404);
+		}
+		if (isInboxAddress(inbound.to)) {
+			return inboxRefused(c, "forwarded");
 		}
 		const raw = await c.req.text();
 		const rcptTo = c.req.query("to") ?? "";

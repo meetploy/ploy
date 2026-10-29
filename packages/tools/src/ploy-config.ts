@@ -78,6 +78,10 @@ export interface PloyAuthConfig {
 	 * Must be uppercase with underscores.
 	 */
 	binding: string;
+	/** Seed new production auth bindings only; defaults false. Dashboard settings win on redeploy. */
+	allow_signups?: boolean;
+	/** Seed new production auth bindings only; defaults false. */
+	require_email_verification?: boolean;
 }
 
 /**
@@ -98,6 +102,12 @@ export interface PloyEmailConfig {
 	 * whose mail is delivered to the worker's `email()` handler.
 	 */
 	receive?: string[];
+	/**
+	 * Gives the project a private receive-only address
+	 * (`<random>@in.ploy.email`) delivered to its `email()` handler. Works
+	 * without email access.
+	 */
+	inbox?: boolean;
 }
 
 /** Maximum user-configurable workflow timeout: 60 minutes. */
@@ -1073,6 +1083,15 @@ export function validatePloyConfig(
 		}
 	}
 
+	for (const key of ["allow_signups", "require_email_verification"] as const) {
+		if (
+			config.auth?.[key] !== undefined &&
+			typeof config.auth[key] !== "boolean"
+		) {
+			throw new Error(`'auth.${key}' in ${configFile} must be true or false`);
+		}
+	}
+
 	validateEmailConfig(config.email, configFile);
 
 	return validatedConfig;
@@ -1116,6 +1135,10 @@ function validateEmailConfig(
 				);
 			}
 		}
+	}
+
+	if (email.inbox !== undefined && typeof email.inbox !== "boolean") {
+		throw new Error(`'email.inbox' in ${configFile} must be true or false`);
 	}
 
 	if (email.receive !== undefined) {

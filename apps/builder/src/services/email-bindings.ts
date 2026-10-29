@@ -8,7 +8,13 @@ import {
 	eq,
 	tables,
 } from "@meetploy/db";
-import { emailPatternDomain, normalizeEmailPattern } from "@meetploy/shared";
+import { generateInboxAddress } from "@meetploy/email";
+import {
+	emailPatternDomain,
+	emailPatternMatches,
+	normalizeEmailPattern,
+	parseMailbox,
+} from "@meetploy/shared";
 
 import type { PloyEmailConfig } from "@meetploy/tools";
 
@@ -150,17 +156,39 @@ export async function syncEmailBinding(
 			`Creating email binding: ${email.binding}${email.from ? ` (from ${email.from})` : ""}`,
 		);
 	}
-	if (patterns.length > 0) {
+
+	const from = email.from ? parseMailbox(email.from) : null;
+	if (
+		from &&
+		!patterns.some((pattern) => emailPatternMatches(pattern, from.address))
+	) {
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.WARNING,
+			`email.from ${from.address} does not receive email, so replies to it are dropped. Add it to email.receive, or pass a replyTo that does.`,
+		);
+	}
+
+	const existing = await db.query.projectEmailBinding.findFirst({
+		where: { projectId: { eq: project.id } },
+		columns: { inboxAddress: true },
+	});
+	const inboxAddress = email.inbox
+		? (existing?.inboxAddress ?? generateInboxAddress())
+		: null;
+	const addresses = inboxAddress ? [...patterns, inboxAddress] : patterns;
+	if (addresses.length > 0) {
 		addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`Receiving email at: ${patterns.join(", ")}`,
+			`Receiving email at: ${addresses.join(", ")}`,
 		);
 	}
 	const values = {
 		bindingName: email.binding ?? null,
 		fromAddress: email.from ?? null,
 		allowedFrom: email.allowed_from ?? [],
+		inboxAddress,
 	};
 	await db
 		.insert(tables.projectEmailBinding)

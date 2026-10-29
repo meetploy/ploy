@@ -56,6 +56,13 @@ export function consumeDailyQuota(
 	);
 }
 
+/** Emails the inboxes of one organization may receive per UTC day. */
+export const INBOX_DAILY_LIMIT = 1000;
+
+export function consumeInboxQuota(organizationId: string): Promise<boolean> {
+	return consumeDailyQuota(organizationId, "inbox", INBOX_DAILY_LIMIT);
+}
+
 export function consumeRecipientQuota(
 	organizationId: string,
 	recipient: string,

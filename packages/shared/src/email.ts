@@ -74,29 +74,50 @@ export function emailPatternDomain(pattern: string): string {
 	return pattern.slice(pattern.lastIndexOf("@") + 1).toLowerCase();
 }
 
-/** Whether `address` (a bare address) matches a normalized pattern. */
+/**
+ * The address without its `+tag`: `support+order-42@acme.com` is delivered
+ * like `support@acme.com`, so workers can tag a conversation into the
+ * address they send from and see it again on the reply.
+ */
+export function untaggedEmailAddress(address: string): string {
+	const normalized = address.trim().toLowerCase();
+	const at = normalized.lastIndexOf("@");
+	const plus = normalized.indexOf("+");
+	return plus > 0 && plus < at
+		? normalized.slice(0, plus) + normalized.slice(at)
+		: normalized;
+}
+
+/**
+ * Whether `address` (a bare address) matches a normalized pattern. An exact
+ * pattern also matches the address with a `+tag`.
+ */
 export function emailPatternMatches(pattern: string, address: string): boolean {
 	const normalized = address.trim().toLowerCase();
 	if (isWildcardEmailPattern(pattern)) {
 		return normalized.endsWith(`@${pattern.slice(2)}`);
 	}
-	return normalized === pattern;
+	return normalized === pattern || untaggedEmailAddress(normalized) === pattern;
 }
 
 /**
- * The route responsible for `address`: an exact address beats a domain
- * wildcard.
+ * The route responsible for `address`: the exact address beats the address
+ * without its `+tag`, which beats a domain wildcard.
  */
 export function matchEmailRoute<T extends { pattern: string }>(
 	routes: readonly T[],
 	address: string,
 ): T | null {
 	const normalized = address.trim().toLowerCase();
-	return (
+	const untagged = untaggedEmailAddress(normalized);
+	const exact = (candidate: string) =>
 		routes.find(
 			(route) =>
-				!isWildcardEmailPattern(route.pattern) && route.pattern === normalized,
-		) ??
+				!isWildcardEmailPattern(route.pattern) && route.pattern === candidate,
+		);
+	return (
+		exact(normalized) ??
+		exact(untagged) ??
 		routes.find(
 			(route) =>
 				isWildcardEmailPattern(route.pattern) &&

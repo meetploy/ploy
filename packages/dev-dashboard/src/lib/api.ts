@@ -10,6 +10,7 @@ export interface PloyEmailConfig {
 	from?: string;
 	allowed_from?: string[];
 	receive?: string[];
+	inbox?: boolean;
 }
 
 export interface PloyConfig {
