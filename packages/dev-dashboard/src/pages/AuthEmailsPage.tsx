@@ -131,9 +131,11 @@ function TestEmailCard({
 								? send.error.message
 								: outcome?.rejected
 									? `Rejected: ${outcome.rejected}`
-									: outcome?.success
-										? "Handled by email()"
-										: (outcome?.error ?? "")}
+									: outcome?.relayed
+										? "Relayed to the original sender"
+										: outcome?.success
+											? "Handled by email()"
+											: (outcome?.error ?? "")}
 						</span>
 					</div>
 				</form>
@@ -178,6 +180,12 @@ function EmailPreview({ id }: { id: string }) {
 					<div>
 						<span className="text-muted-foreground">Bcc: </span>
 						{email.bcc}
+					</div>
+				)}
+				{email.replyTo && (
+					<div>
+						<span className="text-muted-foreground">Reply-To: </span>
+						{email.replyTo}
 					</div>
 				)}
 				<div>

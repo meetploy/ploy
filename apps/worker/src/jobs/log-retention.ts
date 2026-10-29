@@ -398,6 +398,28 @@ async function cleanupEmailInbound(): Promise<number> {
 	return deleted;
 }
 
+async function cleanupEmailReplyRelays(): Promise<number> {
+	const now = new Date();
+	const { deleted } = await deleteBatched("email_reply_relay", async () => {
+		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) =>
+			tx
+				.delete(tables.emailReplyRelay)
+				.where(
+					inArray(
+						tables.emailReplyRelay.id,
+						tx
+							.select({ id: tables.emailReplyRelay.id })
+							.from(tables.emailReplyRelay)
+							.where(lt(tables.emailReplyRelay.expiresAt, now))
+							.limit(DELETE_BATCH_SIZE),
+					),
+				),
+		);
+		return result.rowCount ?? 0;
+	});
+	return deleted;
+}
+
 async function expireEmailInboundObjects(): Promise<number> {
 	const cutoff = new Date(Date.now() - EMAIL_INBOUND_OBJECT_DAYS * DAY_MS);
 	const { deleted } = await deleteBatched("email_inbound.s3_key", async () => {
@@ -503,6 +525,7 @@ export async function processLogRetentionJob(): Promise<void> {
 		["live_log:orphaned", () => cleanupOrphanedLogs(tables.liveLog)],
 		["email_inbound", cleanupEmailInbound],
 		["email_inbound.s3_key", expireEmailInboundObjects],
+		["email_reply_relay", cleanupEmailReplyRelays],
 	] as const) {
 		try {
 			const count = await cleanup();

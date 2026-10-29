@@ -132,7 +132,8 @@ CREATE TABLE IF NOT EXISTS auth_emails (
   purpose TEXT NOT NULL DEFAULT 'auth',
   from_address TEXT,
   cc_address TEXT,
-  bcc_address TEXT
+  bcc_address TEXT,
+  reply_to_address TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_auth_emails_created
@@ -398,6 +399,7 @@ function ensureTableCompatibility(db: SqliteDatabase): void {
 		from_address: "TEXT",
 		cc_address: "TEXT",
 		bcc_address: "TEXT",
+		reply_to_address: "TEXT",
 	});
 	ensureColumns(db, "workflow_executions", {
 		dispatched_at: "INTEGER",

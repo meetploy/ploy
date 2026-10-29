@@ -12,6 +12,7 @@ import {
 
 import { provisionPlatformDomain } from "./domains.js";
 import { parseInboundNotification, recordInboundEmail } from "./inbound.js";
+import { isReplyRelayAddress, relayReply } from "./reply-relay.js";
 import { forwardInboundEmail, replyToInboundEmail } from "./worker-inbound.js";
 
 import type { EmailError } from "./errors.js";
@@ -350,5 +351,192 @@ describe("reply and forward", () => {
 				}),
 			),
 		).toBe("invalid_request");
+	});
+});
+
+describe("reply relay", () => {
+	const forwardRaw = new TextEncoder().encode(
+		[
+			'From: "Jane" <jane@example.com>',
+			`To: support@${domain}`,
+			"Cc: other@example.com",
+			"References: <older@example.com>",
+			"Subject: Where is my order?",
+			"",
+			"Hello",
+		].join("\r\n"),
+	);
+
+	async function forwardWithRelay() {
+		const parsed = parseInboundNotification(notification())!;
+		await recordInboundEmail(parsed);
+		const row = (await rows(parsed.sesMessageId)).find(
+			(candidate) => candidate.projectId === projectId,
+		)!;
+		await forwardInboundEmail(
+			{ ...row, projectId },
+			{
+				rcptTo: "Me <me@example.org>",
+				raw: forwardRaw,
+				headers: {},
+				relayReplies: true,
+			},
+		);
+		const relay = await db.query.emailReplyRelay.findFirst({
+			where: { projectId: { eq: projectId } },
+			orderBy: { createdAt: "desc" },
+		});
+		return relay!;
+	}
+
+	function replyNotification(
+		address: string,
+		overrides: { from?: string; source?: string; dmarc?: string } = {},
+	) {
+		const base = notification();
+		return parseInboundNotification({
+			...base,
+			mail: {
+				...base.mail,
+				source: overrides.source ?? "me@example.org",
+				commonHeaders: {
+					...base.mail.commonHeaders,
+					from: [overrides.from ?? "Me <me@example.org>"],
+					subject: "Re: Where is my order?",
+				},
+			},
+			receipt: {
+				...base.receipt,
+				recipients: [address],
+				spfVerdict: { status: "PASS" },
+				dmarcVerdict: { status: overrides.dmarc ?? "PASS" },
+			},
+		})!;
+	}
+
+	test("creates a relay that replies as the receiving address", async () => {
+		const relay = await forwardWithRelay();
+		expect(relay).toMatchObject({
+			organizationId,
+			sender: `support@${domain}`,
+			replier: "me@example.org",
+			recipient: '"Jane" <jane@example.com>',
+			inReplyTo: "<order-1@example.com>",
+			references: "<older@example.com> <order-1@example.com>",
+		});
+		expect(relay.address).toMatch(
+			new RegExp(`^support\\+ploy-[0-9a-f]{20}@${domain.replace(".", "\\.")}$`),
+		);
+		expect(isReplyRelayAddress(relay.address)).toBe(true);
+	});
+
+	test("routes authenticated replies from the forward target", async () => {
+		const relay = await forwardWithRelay();
+		const parsed = replyNotification(relay.address.toUpperCase());
+		await recordInboundEmail(parsed);
+		expect(await rows(parsed.sesMessageId)).toMatchObject([
+			{
+				recipient: relay.address,
+				projectId,
+				status: EmailInboundStatus.RECEIVED,
+				error: null,
+			},
+		]);
+	});
+
+	test("drops replies from anyone else or without authentication", async () => {
+		const relay = await forwardWithRelay();
+		const stranger = replyNotification(relay.address, {
+			from: "mallory@example.net",
+			source: "mallory@example.net",
+		});
+		const spoofed = replyNotification(relay.address, {
+			dmarc: "FAIL",
+			source: "bounce@mailer.example.net",
+		});
+		await recordInboundEmail(stranger);
+		await recordInboundEmail(spoofed);
+		const [strangerRow] = await rows(stranger.sesMessageId);
+		const [spoofedRow] = await rows(spoofed.sesMessageId);
+		expect(strangerRow.status).toBe(EmailInboundStatus.DROPPED);
+		expect(strangerRow.error).toContain("forwarded to");
+		expect(spoofedRow.status).toBe(EmailInboundStatus.DROPPED);
+		expect(spoofedRow.error).toContain("authentication");
+	});
+
+	test("accepts aligned SPF when the domain has no DMARC policy", async () => {
+		const relay = await forwardWithRelay();
+		const parsed = replyNotification(relay.address, { dmarc: "GRAY" });
+		await recordInboundEmail(parsed);
+		const [row] = await rows(parsed.sesMessageId);
+		expect(row.status).toBe(EmailInboundStatus.RECEIVED);
+	});
+
+	test("ignores unknown and expired relay addresses", async () => {
+		const relay = await forwardWithRelay();
+		await db
+			.update(tables.emailReplyRelay)
+			.set({ expiresAt: new Date(Date.now() - 1000) })
+			.where(eq(tables.emailReplyRelay.id, relay.id));
+		const expired = replyNotification(relay.address);
+		const unknown = replyNotification(
+			`support+ploy-${randomBytes(10).toString("hex")}@${domain}`,
+		);
+		await recordInboundEmail(expired);
+		await recordInboundEmail(unknown);
+		expect(await rows(expired.sesMessageId)).toEqual([]);
+		expect(await rows(unknown.sesMessageId)).toEqual([]);
+	});
+
+	test("relays the reply to the original sender", async () => {
+		const relay = await forwardWithRelay();
+		const reply = new TextEncoder().encode(
+			[
+				"From: Me <me@example.org>",
+				`To: ${relay.address}`,
+				"Subject: Re: Where is my order?",
+				"Content-Type: text/plain",
+				"",
+				"It ships today.",
+			].join("\r\n"),
+		);
+		const result = await relayReply(
+			{ organizationId, recipient: relay.address },
+			reply,
+		);
+		if (!("sent" in result)) {
+			throw new Error(`expected a relayed reply, got ${result.dropped}`);
+		}
+		const message = await db.query.emailMessage.findFirst({
+			where: { id: { eq: result.sent.id } },
+		});
+		expect(message).toMatchObject({
+			fromAddress: `support@${domain}`,
+			toAddress: "jane@example.com",
+			subject: "Re: Where is my order?",
+		});
+		const updated = await db.query.emailReplyRelay.findFirst({
+			where: { id: { eq: relay.id } },
+		});
+		expect(updated!.references).toContain(result.sent.messageId);
+		expect(updated!.expiresAt.getTime()).toBeGreaterThanOrEqual(
+			relay.expiresAt.getTime(),
+		);
+	});
+
+	test("does not relay automatic replies or expired relays", async () => {
+		const relay = await forwardWithRelay();
+		const vacation = new TextEncoder().encode(
+			"Auto-Submitted: auto-replied\r\nSubject: Out of office\r\n\r\nAway",
+		);
+		expect(
+			await relayReply({ organizationId, recipient: relay.address }, vacation),
+		).toEqual({ dropped: "Automatic replies are not relayed." });
+		expect(
+			await relayReply(
+				{ organizationId: "someone-else", recipient: relay.address },
+				forwardRaw,
+			),
+		).toEqual({ dropped: "The reply address has expired." });
 	});
 });

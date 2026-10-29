@@ -68,6 +68,18 @@ export interface EmailReplyOptions {
 	html?: string;
 }
 
+/** Options for forwarding a received email. */
+export interface EmailForwardOptions {
+	/**
+	 * Lets `rcptTo` answer as the address the email was received at. Reply-To
+	 * becomes a private address on the receiving domain; replies from `rcptTo`
+	 * to it are sent on to the original sender, from the receiving address and
+	 * in the same thread, without revealing `rcptTo`. The address works for
+	 * 30 days after its last use.
+	 */
+	relayReplies?: boolean;
+}
+
 /**
  * An email received at an address in `email.receive` or the `email.inbox`
  * address, passed to the worker's `email()` handler.
@@ -96,6 +108,7 @@ export interface PloyEmailMessage {
 	forward: (
 		rcptTo: string,
 		headers?: Headers | Record<string, string>,
+		options?: EmailForwardOptions,
 	) => Promise<void>;
 	/** Replies to the sender from the address the email was received at. */
 	reply: (options: EmailReplyOptions) => Promise<EmailSendResult>;

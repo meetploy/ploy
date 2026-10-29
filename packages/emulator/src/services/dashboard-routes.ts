@@ -18,6 +18,7 @@ import {
 	clearEmulatorEmails,
 	getEmulatorEmail,
 	listEmulatorEmails,
+	relayTestReply,
 	sendTestInboundEmail,
 } from "./email-service.js";
 
@@ -287,6 +288,10 @@ export function createDashboardRoutes(
 			};
 			if (!input.from || !input.to) {
 				return c.json({ error: "From and To are required" }, 400);
+			}
+			const relayed = relayTestReply(dbManager.emulatorDb, input);
+			if (relayed) {
+				return c.json(relayed);
 			}
 			const project = workspace?.find((p) =>
 				p.config.email?.receive?.some((pattern) =>

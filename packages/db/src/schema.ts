@@ -574,6 +574,8 @@ export enum EmailInboundStatus {
 	FAILED = "failed",
 	/** Never delivered: no route, spam, a virus, or too large. */
 	DROPPED = "dropped",
+	/** A reply to a relayed forward, sent on to the original sender. */
+	RELAYED = "relayed",
 }
 
 export enum EmailSuppressionReason {
@@ -3245,6 +3247,44 @@ export const emailInbound = snakeCase.table(
 			table.status,
 			table.nextAttemptAt,
 		),
+	],
+);
+
+// A private reply address from `forward(to, headers, { relayReplies: true })`.
+// Mail that `replier` sends to `address` goes on to `recipient` from `sender`,
+// so the forward target answers as the address the email was received at.
+export const emailReplyRelay = snakeCase.table(
+	"email_reply_relay",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// `support+ploy-<token>@acme.com`, lowercase.
+		address: text().notNull().unique(),
+		// Where the forwarded email was received; relayed replies are sent from it.
+		sender: text().notNull(),
+		// The forward target, the only address whose replies are relayed.
+		replier: text().notNull(),
+		// The original sender, who receives relayed replies.
+		recipient: text().notNull(),
+		// Threading headers for relayed replies.
+		inReplyTo: text(),
+		references: text(),
+		// Extended on every relayed reply.
+		expiresAt: timestamp().notNull(),
+	},
+	(table) => [
+		index("email_reply_relay_project_id_idx").on(table.projectId),
+		index("email_reply_relay_expires_at_idx").on(table.expiresAt),
 	],
 );
 

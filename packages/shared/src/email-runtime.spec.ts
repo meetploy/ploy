@@ -9,7 +9,11 @@ interface InboundMessage {
 	raw: ReadableStream<Uint8Array>;
 	rawSize: number;
 	setReject: (reason: string) => void;
-	forward: (rcptTo: string, headers?: Record<string, string>) => Promise<void>;
+	forward: (
+		rcptTo: string,
+		headers?: Record<string, string>,
+		options?: { relayReplies?: boolean },
+	) => Promise<void>;
 	reply: (options: { text: string }) => Promise<{ id: string }>;
 }
 
@@ -102,6 +106,13 @@ describe("createInboundEmail", () => {
 		expect(
 			(forwardCall[1]?.headers as Record<string, string>)["X-Email-Headers"],
 		).toBe('{"X-Ticket":"42"}');
+
+		await message.forward("me@example.org", undefined, {
+			relayReplies: true,
+		});
+		expect(scoped.fetch.mock.calls[2]?.[0]).toBe(
+			"http://internal/runtime/p/d/email/inbound/in_1/forward?to=me%40example.org&relay=1",
+		);
 	});
 
 	it("throws refusals as EmailError with the platform's code", async () => {

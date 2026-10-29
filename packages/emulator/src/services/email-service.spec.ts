@@ -10,6 +10,7 @@ import {
 	createEmulatorEmailRoutes,
 	getEmulatorEmail,
 	listEmulatorEmails,
+	relayTestReply,
 	sendTestInboundEmail,
 } from "./email-service.js";
 
@@ -124,6 +125,69 @@ describe("emulator email", () => {
 			to: "jane@example.com",
 			subject: "Re: Help",
 		});
+	});
+
+	it("relays the forward target's reply to the original sender", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => Response.json({ success: true })),
+		);
+		const { id } = await sendTestInboundEmail("http://worker", {
+			from: "jane@example.com",
+			to: "support@acme.ploy.email",
+			subject: "Help",
+			text: "Where is my order?",
+		});
+		vi.unstubAllGlobals();
+
+		const forward = await routes().request(
+			`http://localhost/inbound/${id}/forward?to=me%40example.org&relay=1`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "message/rfc822" },
+				body: "Subject: Help\r\n\r\nWhere is my order?",
+			},
+		);
+		expect(forward.status).toBe(200);
+		const forwarded = getEmulatorEmail(
+			manager.emulatorDb,
+			listEmulatorEmails(manager.emulatorDb)[0].id,
+		);
+		expect(forwarded?.to).toBe("me@example.org");
+		const relayAddress = forwarded?.replyTo;
+		expect(relayAddress).toMatch(
+			/^support\+ploy-[0-9a-f]{20}@acme\.ploy\.email$/,
+		);
+
+		expect(
+			relayTestReply(manager.emulatorDb, {
+				from: "mallory@example.net",
+				to: relayAddress!,
+				subject: "Re: Help",
+				text: "Hi",
+			})?.result.success,
+		).toBe(false);
+		expect(
+			relayTestReply(manager.emulatorDb, {
+				from: "Me@Example.org",
+				to: relayAddress!,
+				subject: "Re: Help",
+				text: "It ships today",
+			})?.result,
+		).toEqual({ success: true, relayed: true });
+		expect(listEmulatorEmails(manager.emulatorDb)[0]).toMatchObject({
+			from: "support@acme.ploy.email",
+			to: "jane@example.com",
+			subject: "Re: Help",
+		});
+		expect(
+			relayTestReply(manager.emulatorDb, {
+				from: "jane@example.com",
+				to: "support@acme.ploy.email",
+				subject: "Hi",
+				text: "Hi",
+			}),
+		).toBeNull();
 	});
 
 	it("refuses malformed messages with a code", async () => {

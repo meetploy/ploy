@@ -180,6 +180,7 @@ emailRoutes.post(
 				rcptTo: c.req.query("to") ?? "",
 				raw,
 				headers,
+				relayReplies: c.req.query("relay") === "1",
 			}),
 		);
 	},

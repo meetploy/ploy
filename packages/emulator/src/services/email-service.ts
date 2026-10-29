@@ -1,10 +1,14 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { Hono } from "hono";
 
 import { log } from "@/utils/logger.js";
 
-import { parseWorkerEmail, WorkerEmailError } from "@meetploy/shared";
+import {
+	parseWorkerEmail,
+	untaggedEmailAddress,
+	WorkerEmailError,
+} from "@meetploy/shared";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
@@ -45,6 +49,7 @@ export interface EmulatorEmailSummary {
 export interface EmulatorEmail extends EmulatorEmailSummary {
 	cc: string | null;
 	bcc: string | null;
+	replyTo: string | null;
 	html: string;
 	text: string;
 }
@@ -57,6 +62,7 @@ interface EmulatorEmailRow {
 	to_address: string;
 	cc_address: string | null;
 	bcc_address: string | null;
+	reply_to_address: string | null;
 	subject: string;
 	html: string;
 	text: string;
@@ -68,6 +74,7 @@ export interface CapturedEmail {
 	to: string[];
 	cc?: string[];
 	bcc?: string[];
+	replyTo?: string | null;
 	subject: string;
 	html: string;
 	text: string;
@@ -87,7 +94,7 @@ export function captureEmulatorEmail(
 ): string {
 	const id = randomUUID();
 	db.prepare(
-		"INSERT INTO auth_emails (id, created_at, purpose, from_address, to_address, cc_address, bcc_address, subject, html, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT INTO auth_emails (id, created_at, purpose, from_address, to_address, cc_address, bcc_address, reply_to_address, subject, html, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 	).run(
 		id,
 		new Date().toISOString(),
@@ -96,6 +103,7 @@ export function captureEmulatorEmail(
 		email.to.join(", "),
 		joinAddresses(email.cc),
 		joinAddresses(email.bcc),
+		email.replyTo ?? null,
 		email.subject,
 		email.html,
 		email.text,
@@ -146,6 +154,7 @@ export function getEmulatorEmail(
 				...summary(row),
 				cc: row.cc_address,
 				bcc: row.bcc_address,
+				replyTo: row.reply_to_address,
 				html: row.html,
 				text: row.text,
 			}
@@ -197,6 +206,7 @@ export function createEmulatorEmailRoutes(
 			to: email.to,
 			cc: email.cc,
 			bcc: email.bcc,
+			replyTo: email.replyTo?.address ?? null,
 			subject: email.subject,
 			html: email.html,
 			text: email.text,
@@ -250,12 +260,16 @@ export function createEmulatorEmailRoutes(
 		const raw = await c.req.text();
 		const rcptTo = c.req.query("to") ?? "";
 		const text = raw.slice(raw.search(/\r?\n\r?\n/) + 1).trim();
+		const replyTo =
+			c.req.query("relay") === "1"
+				? createTestReplyRelay(inbound, rcptTo)
+				: inbound.from;
 		return capture(
 			c,
 			{
 				from: `${inbound.from} via Ploy <${inbound.to}>`,
 				to: rcptTo,
-				replyTo: inbound.from,
+				replyTo,
 				subject: inbound.subject,
 				text: text || "(empty message)",
 			},
@@ -276,6 +290,84 @@ interface TestInboundEmail {
 /** Test emails sent from the dev dashboard, so reply() and forward() work. */
 const testInbound = new Map<string, TestInboundEmail>();
 const MAX_TEST_INBOUND = 100;
+
+interface TestReplyRelay {
+	/** The address the forwarded email was received at. */
+	sender: string;
+	/** The forward target, the only address whose replies are relayed. */
+	replier: string;
+	/** The original sender. */
+	recipient: string;
+	subject: string;
+}
+
+/** Relay addresses from `forward(to, headers, { relayReplies: true })`. */
+const testReplyRelays = new Map<string, TestReplyRelay>();
+
+/** Creates a relay address next to the receiving address, like production. */
+function createTestReplyRelay(
+	inbound: TestInboundEmail,
+	replier: string,
+): string {
+	const untagged = untaggedEmailAddress(inbound.to);
+	const at = untagged.lastIndexOf("@");
+	const address = `${untagged.slice(0, at)}+ploy-${randomBytes(10).toString("hex")}${untagged.slice(at)}`;
+	testReplyRelays.set(address, {
+		sender: inbound.to,
+		replier: replier.trim().toLowerCase(),
+		recipient: inbound.from,
+		subject: inbound.subject,
+	});
+	if (testReplyRelays.size > MAX_TEST_INBOUND) {
+		const oldest = testReplyRelays.keys().next().value;
+		if (oldest) {
+			testReplyRelays.delete(oldest);
+		}
+	}
+	return address;
+}
+
+/**
+ * Relays a test email sent to a relay address, like production: only the
+ * forward target may reply, and the reply lands in the local inbox from the
+ * receiving address to the original sender. Returns null for other addresses.
+ */
+export function relayTestReply(
+	db: SqliteDatabase,
+	input: Omit<TestInboundEmail, "messageId"> & { text: string },
+): {
+	id: string;
+	status: number;
+	result: { success: boolean; relayed?: boolean; error?: string };
+} | null {
+	const relay = testReplyRelays.get(input.to.trim().toLowerCase());
+	if (!relay) {
+		return null;
+	}
+	if (input.from.trim().toLowerCase() !== relay.replier) {
+		return {
+			id: "",
+			status: 403,
+			result: {
+				success: false,
+				error:
+					"Only the address the email was forwarded to can reply through this address.",
+			},
+		};
+	}
+	const id = captureEmulatorEmail(db, {
+		purpose: "worker",
+		from: relay.sender,
+		to: [relay.recipient],
+		subject:
+			input.subject ||
+			(/^re:/i.test(relay.subject) ? relay.subject : `Re: ${relay.subject}`),
+		html: "",
+		text: input.text,
+	});
+	log(`Relayed reply from ${input.from} to ${relay.recipient}`);
+	return { id, status: 200, result: { success: true, relayed: true } };
+}
 
 /** A minimal plain-text MIME message. */
 export function buildTestEmail(

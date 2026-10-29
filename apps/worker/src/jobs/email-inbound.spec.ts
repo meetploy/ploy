@@ -267,6 +267,86 @@ describe("email-inbound job", () => {
 		});
 	});
 
+	describe("relayed replies", () => {
+		const domain = recipient.split("@")[1];
+		const relayAddress = `support+ploy-${randomBytes(10).toString("hex")}@${domain}`;
+
+		beforeEach(async () => {
+			await db
+				.delete(tables.emailReplyRelay)
+				.where(eq(tables.emailReplyRelay.projectId, projectId));
+			await db.insert(tables.emailReplyRelay).values({
+				organizationId,
+				projectId,
+				address: relayAddress,
+				sender: recipient,
+				replier: "me@example.org",
+				recipient: '"Jane" <jane@example.com>',
+				inReplyTo: "<order-1@example.com>",
+				references: "<order-1@example.com>",
+				expiresAt: new Date(Date.now() + 60_000),
+			});
+			getInboundEmail.mockResolvedValue(
+				new TextEncoder().encode(
+					"From: me@example.org\r\nSubject: Re: Hi\r\n\r\nShips today",
+				),
+			);
+		});
+
+		test("sends the reply on instead of delivering it", async () => {
+			await db.insert(tables.emailAccess).values({
+				organizationId,
+				useCase: "Support receiving",
+				status: EmailAccessStatus.APPROVED,
+			});
+			const row = await seed({ recipient: relayAddress });
+
+			await processEmailInboundJob();
+
+			expect(handlerInternalFetch).not.toHaveBeenCalled();
+			expect(await reload(row.id)).toMatchObject({
+				status: EmailInboundStatus.RELAYED,
+				error: null,
+			});
+			const sent = await db.query.emailMessage.findFirst({
+				where: { organizationId: { eq: organizationId } },
+				orderBy: { createdAt: "desc" },
+			});
+			expect(sent).toMatchObject({
+				fromAddress: recipient,
+				toAddress: "jane@example.com",
+				subject: "Re: Hi",
+			});
+		});
+
+		test("fails without retry when sending is refused", async () => {
+			const row = await seed({ recipient: relayAddress });
+
+			await processEmailInboundJob();
+
+			expect(await reload(row.id)).toMatchObject({
+				status: EmailInboundStatus.FAILED,
+				nextAttemptAt: null,
+				error: "Email sending is not enabled for this organization.",
+			});
+		});
+
+		test("drops replies to an expired relay", async () => {
+			const row = await seed({ recipient: relayAddress });
+			await db
+				.update(tables.emailReplyRelay)
+				.set({ expiresAt: new Date(Date.now() - 1000) })
+				.where(eq(tables.emailReplyRelay.address, relayAddress));
+
+			await processEmailInboundJob();
+
+			expect(handlerInternalFetch).not.toHaveBeenCalled();
+			expect(await reload(row.id)).toMatchObject({
+				status: EmailInboundStatus.DROPPED,
+			});
+		});
+	});
+
 	test("leaves messages that are not due alone", async () => {
 		const row = await seed({ nextAttemptAt: new Date(Date.now() + 60_000) });
 

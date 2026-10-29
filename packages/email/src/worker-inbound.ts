@@ -1,7 +1,12 @@
 import { formatMailbox, parseMailbox } from "@/addresses.js";
 import { EmailError } from "@/errors.js";
 import { isInboxAddress } from "@/inbox.js";
-import { messageHeader, rewriteForwardedMessage } from "@/mime.js";
+import {
+	messageHeader,
+	replyReferences,
+	rewriteForwardedMessage,
+} from "@/mime.js";
+import { createReplyRelay, deleteReplyRelay } from "@/reply-relay.js";
 import { sendEmail, sendRawEmail } from "@/send.js";
 
 import { EmailPurpose } from "@meetploy/db";
@@ -13,6 +18,7 @@ import {
 } from "@meetploy/shared";
 
 import type { tables } from "@meetploy/db";
+import type { Mailbox } from "@meetploy/shared";
 
 type InboundRow = Pick<
 	typeof tables.emailInbound.$inferSelect,
@@ -49,7 +55,7 @@ function threadId(messageId: string | null): string | null {
 }
 
 /** Who a reply goes to: Reply-To, then From, then the envelope sender. */
-function replyRecipient(row: InboundRow): string {
+function replyMailbox(row: InboundRow): Mailbox {
 	const mailbox =
 		(row.replyTo ? parseMailbox(row.replyTo) : null) ??
 		(row.fromAddress ? parseMailbox(row.fromAddress) : null) ??
@@ -60,7 +66,7 @@ function replyRecipient(row: InboundRow): string {
 			"The received email has no address to reply to.",
 		);
 	}
-	return mailbox.address;
+	return mailbox;
 }
 
 /**
@@ -86,7 +92,7 @@ export async function replyToInboundEmail(
 				subject: defaultSubject,
 				...input,
 				from: row.recipient,
-				to: replyRecipient(row),
+				to: replyMailbox(row).address,
 				cc: undefined,
 				bcc: undefined,
 				replyTo: undefined,
@@ -119,10 +125,19 @@ export async function replyToInboundEmail(
  * Reply-To. The raw message comes from the worker, which received it from
  * Ploy; the sender is pinned to the project's own receiving address, so this
  * allows nothing `send()` does not.
+ *
+ * With `relayReplies`, Reply-To is a private relay address instead, To is the
+ * forward target and Cc is dropped: the target's reply goes back through Ploy
+ * and on to the original sender, from the address the email was received at.
  */
 export async function forwardInboundEmail(
 	row: InboundRow & { projectId: string },
-	input: { rcptTo: string; raw: Uint8Array; headers: unknown },
+	input: {
+		rcptTo: string;
+		raw: Uint8Array;
+		headers: unknown;
+		relayReplies?: boolean;
+	},
 ): Promise<{ id: string }> {
 	assertSendsFromRecipient(row, "forwarded");
 	if (input.raw.byteLength > MAX_FORWARD_EMAIL_BYTES) {
@@ -154,19 +169,54 @@ export async function forwardInboundEmail(
 	if (!recipient) {
 		throw new EmailError("invalid_sender", "The receiving address is invalid.");
 	}
-	const raw = rewriteForwardedMessage(input.raw, {
-		from: formatMailbox({ ...recipient, name }),
-		replyTo: original ? formatMailbox(original) : null,
-		headers,
-	});
-	const sent = await sendRawEmail({
+	const from = formatMailbox({ ...recipient, name });
+	const subject = messageHeader(input.raw, "subject") ?? row.subject;
+
+	if (!input.relayReplies) {
+		const sent = await sendRawEmail({
+			organizationId: row.organizationId,
+			projectId: row.projectId,
+			purpose: EmailPurpose.WORKER,
+			from: recipient.address,
+			to: [target.address],
+			subject,
+			raw: rewriteForwardedMessage(input.raw, {
+				from,
+				replyTo: original ? formatMailbox(original) : null,
+				headers,
+			}),
+		});
+		return { id: sent.id };
+	}
+
+	const parentId = threadId(row.messageId);
+	const relay = await createReplyRelay({
 		organizationId: row.organizationId,
 		projectId: row.projectId,
-		purpose: EmailPurpose.WORKER,
-		from: recipient.address,
-		to: [target.address],
-		subject: messageHeader(input.raw, "subject") ?? row.subject,
-		raw,
+		receivedAt: row.recipient,
+		replier: target.address,
+		recipient: replyMailbox(row),
+		inReplyTo: parentId,
+		references: replyReferences(input.raw, parentId),
 	});
-	return { id: sent.id };
+	try {
+		const sent = await sendRawEmail({
+			organizationId: row.organizationId,
+			projectId: row.projectId,
+			purpose: EmailPurpose.WORKER,
+			from: recipient.address,
+			to: [target.address],
+			subject,
+			raw: rewriteForwardedMessage(input.raw, {
+				from,
+				replyTo: relay.address,
+				to: target.address,
+				headers,
+			}),
+		});
+		return { id: sent.id };
+	} catch (error) {
+		await deleteReplyRelay(relay.id);
+		throw error;
+	}
 }

@@ -462,6 +462,7 @@ export interface AuthEmailSummary {
 export interface AuthEmail extends AuthEmailSummary {
 	cc: string | null;
 	bcc: string | null;
+	replyTo: string | null;
 	html: string;
 	text: string;
 }
@@ -499,6 +500,8 @@ export interface TestEmailResult {
 	result: {
 		success?: boolean;
 		rejected?: string;
+		/** Sent to a relay address and relayed to the original sender. */
+		relayed?: boolean;
 		error?: string;
 	} | null;
 }

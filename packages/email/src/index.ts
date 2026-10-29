@@ -12,6 +12,7 @@ export * from "./sns.js";
 export * from "./inbound.js";
 export * from "./inbox.js";
 export * from "./mime.js";
+export * from "./reply-relay.js";
 export * from "./s3.js";
 export * from "./worker-inbound.js";
 export * from "./worker-send.js";
