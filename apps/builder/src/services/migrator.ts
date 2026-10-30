@@ -79,7 +79,7 @@ export async function processDeploymentMigration(
 		deployment.branch !== project.repository.defaultBranch
 	) {
 		throw new Error(
-			`Auth and DB migrations only run for the production branch ${project.repository?.defaultBranch ?? "(repository missing)"}; isolated preview auth is not implemented`,
+			`Auth and DB migrations only run for the production branch ${project.repository?.defaultBranch ?? "(repository missing)"}; previews reuse production auth without applying migrations`,
 		);
 	}
 

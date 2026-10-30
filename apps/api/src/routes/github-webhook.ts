@@ -285,6 +285,17 @@ githubWebhook.post("/webhook", async (c) => {
 		const payload = JSON.parse(body);
 		logger.debug("Webhook payload received", { deliveryId, eventType });
 
+		if (
+			eventType === "pull_request" &&
+			(!payload.repository?.id ||
+				payload.pull_request?.head?.repo?.id !== payload.repository.id)
+		) {
+			return c.json({
+				message: "Fork pull requests do not deploy",
+				processed: false,
+			});
+		}
+
 		// Check if we already processed this webhook (deduplication)
 		const existingWebhook = await db.query.githubWebhook.findFirst({
 			where: {

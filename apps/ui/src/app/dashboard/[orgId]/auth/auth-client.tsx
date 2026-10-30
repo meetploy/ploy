@@ -537,6 +537,9 @@ function AuthSettingsPanel({
 	const emailApproved = email?.access?.status === "approved";
 	const [allowSignups, setAllowSignups] = useState(authBinding.allowSignups);
 	const [requireName, setRequireName] = useState(authBinding.requireName);
+	const [previewsEnabled, setPreviewsEnabled] = useState(
+		authBinding.previewsEnabled,
+	);
 	const [sessionDays, setSessionDays] = useState(
 		String(authBinding.sessionExpiry / SECONDS_PER_DAY),
 	);
@@ -568,6 +571,7 @@ function AuthSettingsPanel({
 		emailCodeEnabled !== authBinding.emailCodeEnabled ||
 		allowSignups !== authBinding.allowSignups ||
 		requireName !== authBinding.requireName ||
+		previewsEnabled !== authBinding.previewsEnabled ||
 		sessionExpiry !== authBinding.sessionExpiry ||
 		emailChanged ||
 		templatesChanged ||
@@ -600,6 +604,7 @@ function AuthSettingsPanel({
 				emailCodeEnabled,
 				allowSignups,
 				requireName,
+				previewsEnabled,
 				sessionExpiry,
 				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
 				...(emailChanged
@@ -731,6 +736,13 @@ function AuthSettingsPanel({
 						description="Require metadata.name during password and passkey sign-up."
 						checked={requireName}
 						onCheckedChange={setRequireName}
+						disabled={disabled}
+					/>
+					<SettingRow
+						title="Enable on previews"
+						description="Previews use production users, sessions and database. Only trusted repository branches may deploy. Changes to preview database bindings apply after redeployment."
+						checked={previewsEnabled}
+						onCheckedChange={setPreviewsEnabled}
 						disabled={disabled}
 					/>
 					<div className="max-w-xs space-y-2">

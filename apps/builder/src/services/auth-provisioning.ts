@@ -5,18 +5,6 @@ import { db, ensureDatabasePlacement, eq, tables } from "@meetploy/db";
 import type { PloyConfig } from "@meetploy/tools/build";
 
 type AuthConfig = NonNullable<PloyConfig["auth"]>;
-
-export function assertProductionAuth(
-	isProduction: boolean,
-	auth?: AuthConfig,
-): void {
-	if (!isProduction && auth) {
-		throw new Error(
-			"Ploy Auth is unavailable in previews until isolated preview auth is implemented. Preview deployments cannot use production auth.",
-		);
-	}
-}
-
 // Insert-only defaults: redeploys must preserve settings changed in the dashboard.
 export function newAuthSettings(auth?: AuthConfig): {
 	allowSignups: boolean;
@@ -73,7 +61,6 @@ export async function syncAuthBinding(options: {
 	schemaReady: boolean;
 }): Promise<void> {
 	const { isProduction, projectId, auth, databaseId, schemaReady } = options;
-	assertProductionAuth(isProduction, auth);
 	if (!isProduction) {
 		return;
 	}

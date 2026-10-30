@@ -27,7 +27,7 @@ import {
 	type ScopedServiceProps,
 } from "@/scoped-service.js";
 import { createToken } from "@/token.js";
-import { userWorkerId } from "@/worker-id.js";
+import { userWorkerId, workerBindingIdentity } from "@/worker-id.js";
 
 import {
 	buildRedirectUrl,
@@ -3043,6 +3043,7 @@ const handler = {
 				].join(",");
 				const loaderId = [
 					id,
+					`bindings:${workerBindingIdentity(deployment)}`,
 					serviceTargets ? `sv${String(serviceDepth)}:${serviceTargets}` : null,
 				]
 					.filter((part) => part !== null)

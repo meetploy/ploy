@@ -1,18 +1,21 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
-	assertProductionAuth,
 	prepareAuthDatabase,
 	newAuthSettings,
+	syncAuthBinding,
 } from "./auth-provisioning.js";
 
-const { auth, binding, databases, placement, insert } = vi.hoisted(() => ({
-	auth: vi.fn(),
-	binding: vi.fn(),
-	databases: vi.fn(),
-	placement: vi.fn(),
-	insert: vi.fn(),
-}));
+const { auth, binding, databases, placement, insert, update, remove } =
+	vi.hoisted(() => ({
+		auth: vi.fn(),
+		binding: vi.fn(),
+		databases: vi.fn(),
+		placement: vi.fn(),
+		insert: vi.fn(),
+		update: vi.fn(),
+		remove: vi.fn(),
+	}));
 vi.mock("@meetploy/db", () => ({
 	db: {
 		query: {
@@ -23,8 +26,10 @@ vi.mock("@meetploy/db", () => ({
 		insert: () => ({
 			values: (value: unknown) => ({ returning: () => insert(value) }),
 		}),
+		update,
+		delete: remove,
 	},
-	tables: { database: {} },
+	tables: { database: {}, projectAuthBinding: {} },
 	ensureDatabasePlacement: placement,
 }));
 
@@ -83,15 +88,23 @@ describe("production auth provisioning", () => {
 		).toEqual({ allowSignups: false, requireEmailVerification: true });
 	});
 
-	test("preview auth config fails before provisioning; production config is allowed", () => {
-		expect(() => assertProductionAuth(false, { binding: "AUTH_DB" })).toThrow(
-			/isolated preview auth/i,
-		);
-		expect(() => assertProductionAuth(false, undefined)).not.toThrow();
-		expect(() =>
-			assertProductionAuth(true, { binding: "AUTH_DB" }),
-		).not.toThrow();
-		expect(insert).not.toHaveBeenCalled();
-		expect(placement).not.toHaveBeenCalled();
-	});
+	test.each([{ binding: "AUTH_DB", allow_signups: true }, undefined])(
+		"previews leave the production auth binding untouched (auth %o)",
+		async (config) => {
+			await expect(
+				syncAuthBinding({
+					isProduction: false,
+					projectId: "project",
+					auth: config,
+					databaseId: "preview-db",
+					schemaReady: true,
+				}),
+			).resolves.toBeUndefined();
+			expect(auth).not.toHaveBeenCalled();
+			expect(insert).not.toHaveBeenCalled();
+			expect(update).not.toHaveBeenCalled();
+			expect(remove).not.toHaveBeenCalled();
+			expect(placement).not.toHaveBeenCalled();
+		},
+	);
 });

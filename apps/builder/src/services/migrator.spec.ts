@@ -462,7 +462,9 @@ describe("processDeploymentMigration", () => {
 				{ id: "run", deploymentId, applyMigrations: false } as never,
 				{ dbServiceUrl: "http://db.test", workDir: root },
 			),
-		).rejects.toThrow("isolated preview auth is not implemented");
+		).rejects.toThrow(
+			"previews reuse production auth without applying migrations",
+		);
 		expect(execDatabaseQueryMock).not.toHaveBeenCalled();
 	});
 
