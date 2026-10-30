@@ -1534,19 +1534,25 @@ export class SandboxManager {
 			if (this.isBusy(record.id)) {
 				return false;
 			}
-			// Likewise keep it alive while a background process is still running —
-			// suspending would stop the container and kill the process.
 			if (
 				record.containerId &&
-				(await this.hasLiveProcesses(record.containerId))
+				(await this.runtime.state(record.containerId)) === "running"
 			) {
-				return false;
-			}
-			if (record.containerId) {
-				if (record.externalId.startsWith(BUILD_SANDBOX_PREFIX)) {
-					await this.scrubBuildFiles(record.containerId);
+				try {
+					// Suspending would kill any live background process.
+					if (await this.hasLiveProcesses(record.containerId)) {
+						return false;
+					}
+					if (record.externalId.startsWith(BUILD_SANDBOX_PREFIX)) {
+						await this.scrubBuildFiles(record.containerId);
+					}
+					await this.runtime.stop(record.containerId);
+				} catch (error) {
+					// The provider can archive it between the state check and cleanup.
+					if ((await this.runtime.state(record.containerId)) === "running") {
+						throw error;
+					}
 				}
-				await this.runtime.stop(record.containerId);
 			}
 			await this.store.update(record.id, { status: "sleeping" });
 			return true;
