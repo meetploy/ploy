@@ -324,3 +324,212 @@ describe("email access", () => {
 		});
 	});
 });
+
+describe("email project filter", () => {
+	const filterKey = crypto.randomUUID().slice(0, 8);
+	const memberEmail = `email-filter-member-${filterKey}@example.com`;
+	const outsiderEmail = `email-filter-outsider-${filterKey}@example.com`;
+	let memberId: string;
+	let organizationId: string;
+	let otherOrganizationId: string;
+	let selectedProjectId: string;
+	let siblingProjectId: string;
+	let foreignProjectId: string;
+
+	beforeAll(async () => {
+		const [member, outsider] = await db
+			.insert(tables.user)
+			.values([{ email: memberEmail }, { email: outsiderEmail }])
+			.returning();
+		memberId = member.id;
+		const [org, otherOrg] = await db
+			.insert(tables.organization)
+			.values([
+				{ name: `Email Filter ${filterKey}` },
+				{ name: `Email Filter Other ${filterKey}` },
+			])
+			.returning();
+		organizationId = org.id;
+		otherOrganizationId = otherOrg.id;
+		await db.insert(tables.userOrganization).values([
+			{ userId: memberId, organizationId, role: OrganizationRole.VIEWER },
+			{
+				userId: outsider.id,
+				organizationId: otherOrganizationId,
+				role: OrganizationRole.OWNER,
+			},
+		]);
+
+		const [selected, sibling, foreign] = await db
+			.insert(tables.project)
+			.values(
+				[
+					["selected", organizationId],
+					["sibling", organizationId],
+					["foreign", otherOrganizationId],
+				].map(([name, orgId]) => ({
+					name: `${name}-${filterKey}`,
+					organizationId: orgId,
+					deploymentUrl: `${name}-${filterKey}.example.test`,
+				})),
+			)
+			.returning();
+		selectedProjectId = selected.id;
+		siblingProjectId = sibling.id;
+		foreignProjectId = foreign.id;
+
+		await db.insert(tables.emailRoute).values([
+			{
+				organizationId,
+				projectId: selectedProjectId,
+				pattern: `selected@filter-${filterKey}.ploy.email`,
+			},
+			{
+				organizationId,
+				projectId: siblingProjectId,
+				pattern: `sibling@filter-${filterKey}.ploy.email`,
+			},
+			{
+				organizationId: otherOrganizationId,
+				projectId: foreignProjectId,
+				pattern: `foreign@filter-${filterKey}.ploy.email`,
+			},
+		]);
+		await db.insert(tables.projectEmailBinding).values(
+			[selectedProjectId, siblingProjectId, foreignProjectId].map(
+				(projectId, index) => ({
+					projectId,
+					inboxAddress: `inbox-${index}-${filterKey}@in.ploy.email`,
+				}),
+			),
+		);
+
+		const base = Date.UTC(2026, 0, 1);
+		const inbound = (
+			orgId: string,
+			projectId: string,
+			name: string,
+			seconds: number,
+		) => ({
+			organizationId: orgId,
+			projectId,
+			sesMessageId: `ses-${name}-${filterKey}`,
+			recipient: `${name}@filter-${filterKey}.ploy.email`,
+			envelopeFrom: "bounce@example.com",
+			subject: name,
+			createdAt: new Date(base + seconds * 1000),
+		});
+		await db
+			.insert(tables.emailInbound)
+			.values([
+				...Array.from({ length: 101 }, (_, index) =>
+					inbound(
+						organizationId,
+						selectedProjectId,
+						`selected-${index}`,
+						index,
+					),
+				),
+				...Array.from({ length: 5 }, (_, index) =>
+					inbound(
+						organizationId,
+						siblingProjectId,
+						`sibling-${index}`,
+						1000 + index,
+					),
+				),
+				inbound(otherOrganizationId, foreignProjectId, "foreign", 2000),
+			]);
+	});
+
+	afterAll(async () => {
+		for (const id of [organizationId, otherOrganizationId]) {
+			await db
+				.delete(tables.organization)
+				.where(eq(tables.organization.id, id));
+		}
+		for (const userEmail of [memberEmail, outsiderEmail]) {
+			await db.delete(tables.user).where(eq(tables.user.email, userEmail));
+		}
+	});
+
+	test("routes list only the selected project's routes and inbox", async () => {
+		const response = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/routes?projectId=${selectedProjectId}`,
+		);
+		expect(response.status).toBe(200);
+		const { routes } = (await response.json()) as {
+			routes: { pattern: string; projectId: string; inbox: boolean }[];
+		};
+		expect(routes).toEqual([
+			expect.objectContaining({
+				pattern: `selected@filter-${filterKey}.ploy.email`,
+				projectId: selectedProjectId,
+				inbox: false,
+			}),
+			expect.objectContaining({
+				pattern: `inbox-0-${filterKey}@in.ploy.email`,
+				projectId: selectedProjectId,
+				inbox: true,
+			}),
+		]);
+
+		const all = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/routes`,
+		);
+		const allBody = (await all.json()) as { routes: { projectId: string }[] };
+		expect(allBody.routes).toHaveLength(4);
+		expect(new Set(allBody.routes.map((route) => route.projectId))).toEqual(
+			new Set([selectedProjectId, siblingProjectId]),
+		);
+	});
+
+	test("inbound returns the selected project's latest 100 after filtering", async () => {
+		const response = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/inbound?projectId=${selectedProjectId}`,
+		);
+		expect(response.status).toBe(200);
+		const { messages } = (await response.json()) as {
+			messages: { subject: string; projectId: string }[];
+		};
+		expect(messages.map((message) => message.subject)).toEqual(
+			Array.from({ length: 100 }, (_, index) => `selected-${100 - index}`),
+		);
+		expect(
+			messages.every((message) => message.projectId === selectedProjectId),
+		).toBe(true);
+	});
+
+	test("another organization's project discloses nothing", async () => {
+		const routes = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/routes?projectId=${foreignProjectId}`,
+		);
+		expect(routes.status).toBe(200);
+		expect(await routes.json()).toEqual({ routes: [] });
+
+		const inbound = await call(
+			memberId,
+			"GET",
+			`/orgs/${organizationId}/email/inbound?projectId=${foreignProjectId}`,
+		);
+		expect(inbound.status).toBe(200);
+		expect(await inbound.json()).toEqual({ messages: [] });
+
+		for (const path of ["routes", "inbound"]) {
+			const response = await call(
+				memberId,
+				"GET",
+				`/orgs/${otherOrganizationId}/email/${path}?projectId=${foreignProjectId}`,
+			);
+			expect(response.status).toBe(404);
+		}
+	});
+});

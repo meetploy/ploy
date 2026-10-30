@@ -64,6 +64,7 @@ import { useUser } from "@/hooks/useUser";
 import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
 import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
+import { useDashboardContext } from "@/lib/dashboard-context";
 import Logo from "@/lib/icons/Logo";
 import { buildUrlWithParams } from "@/lib/navigation-utils";
 
@@ -125,6 +126,7 @@ const PROJECT_NAVIGATION: readonly NavItem[] = [
 ] as const;
 
 const PROJECT_RESOURCES: readonly NavItem[] = [
+	{ href: "email", label: "Email", icon: Mail },
 	{
 		href: "database",
 		label: "Database",
@@ -461,10 +463,13 @@ function ProjectResourcesSection({
 	onNavClick: () => void;
 }) {
 	const { buildUrl } = useDashboardNavigation();
+	const { selectedProject } = useDashboardContext();
 
 	return (
 		<ResourcesSection
-			items={PROJECT_RESOURCES}
+			items={PROJECT_RESOURCES.filter(
+				(item) => item.href !== "email" || selectedProject?.kind === "dynamic",
+			)}
 			getHref={buildUrl}
 			isActive={isActive}
 			onNavClick={onNavClick}
