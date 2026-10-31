@@ -288,3 +288,14 @@ test.each([
 		openPrivateProfile({ ...profile, [field]: "other" }, envelope, [key]),
 	).toThrow("PROFILE_AUTHENTICATION_FAILED");
 });
+test("profile reinstall generation is separate from canonical connection version", () => {
+	const generationProfile = { ...profile, generation: 7 };
+	const generationLease = { ...lease, generation: 7 };
+	expect(() =>
+		validateExecutionLease(
+			generationLease,
+			{ ...authority, profile: generationProfile },
+			now,
+		),
+	).not.toThrow();
+});

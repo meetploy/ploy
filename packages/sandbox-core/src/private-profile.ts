@@ -12,12 +12,16 @@ export type PrivateProfileErrorCode =
 	| "PROFILE_INVALID"
 	| "PROFILE_EXPIRED"
 	| "PROFILE_REVOKED"
+	| "PROFILE_NOT_FOUND"
 	| "PROFILE_AUTHENTICATION_FAILED"
 	| "LEASE_INVALID"
 	| "LEASE_EXPIRED"
 	| "LEASE_REVOKED"
+	| "LEASE_NOT_FOUND"
+	| "CONNECTION_BUSY"
 	| "PROTECTION_UNAVAILABLE"
-	| "REVOCATION_INCOMPLETE";
+	| "REVOCATION_INCOMPLETE"
+	| "PRIVATE_PROFILE_OPERATION_UNCERTAIN";
 export class PrivateProfileError extends Error {
 	public constructor(public readonly code: PrivateProfileErrorCode) {
 		super(code);

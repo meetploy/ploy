@@ -11,6 +11,7 @@ const NAME=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 function fail(code){throw new Error(code)}
 function id(value){if(typeof value!=='string'||!ID.test(value))fail('PROFILE_INVALID');return value}
 function sealDir(dir,mode=0o550,gid=UID){
+ const root=fs.lstatSync('/');if(root.uid!==0||!root.isDirectory()||(root.mode&0o022)!==0)fail('PROTECTION_UNAVAILABLE');
  const parts=dir.split('/').filter(Boolean);let p='';
  for(let i=0;i<parts.length;i++){
   p+='/'+parts[i];
@@ -62,7 +63,7 @@ async function revoke(state){
  if(actorPids().length!==0)fail('REVOCATION_INCOMPLETE');
  const dir=ROOT+'/private-profiles/'+id(state.profileId);
  fs.rmSync(dir,{recursive:true,force:true});
- return {sandboxId:state.sandboxId,stopped:true,descendantsStopped:true,profileRemoved:!fs.existsSync(dir),fenceInstalled:fs.existsSync(fence),protectionKind:'root-owned-file'};
+ return {sandboxId:state.sandboxId,leaseId:state.leaseId,scopeHash:state.scopeHash,stopped:true,descendantsStopped:true,profileRemoved:!fs.existsSync(dir),fenceInstalled:fs.existsSync(fence),protectionKind:'root-owned-file'};
  }finally{unlock()}
 }
 function actorArgs(code){return ['--reuid='+UID,'--regid='+UID,'--clear-groups','--no-new-privs','--bounding-set=-all',process.execPath,'--input-type=module','-e',code]}
@@ -74,11 +75,19 @@ function kernelProof(dir,state){
  if(result.status!==0||result.error)fail('PROTECTION_UNAVAILABLE');
  const proof=JSON.parse(result.stdout);
  if(fs.readFileSync(file,'utf8')!=='dummy-kernel-proof'||proof.denied.length!==6)fail('PROTECTION_UNAVAILABLE');
- fs.unlinkSync(file);return {kind:'linux-kernel-root-owned-file',uid:UID,noNewPrivs:true,clearedGroups:true,denied:proof.denied};
+ fs.unlinkSync(file);
+ const parent=fs.lstatSync(dir);
+ for(const name of fs.readdirSync(dir)){
+  const st=fs.lstatSync(dir+'/'+name);
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.uid!==0||st.gid!==UID||(st.mode&0o777)!==0o440)fail('PROTECTION_UNAVAILABLE');
+ }
+ if(parent.uid!==0||parent.gid!==UID||(parent.mode&0o777)!==0o550)fail('PROTECTION_UNAVAILABLE');
+ return {kind:'linux-kernel-root-owned-file',sourceKind:'root-owned-file',uid:UID,agentUid:UID,agentGid:UID,noNewPrivs:true,clearedGroups:true,effectiveCapabilitiesEmpty:true,writableStateSeparated:true,agentReadAllowed:true,agentWriteDenied:true,agentUnlinkDenied:true,agentRenameDenied:true,agentChmodDenied:true,fileUid:0,fileGid:UID,fileMode:'0440',fileLinks:1,fileSymlink:false,parentUid:0,parentGid:UID,parentMode:'0550',ancestorsRootProtected:true,denied:proof.denied};
 }
 async function install(input){
  if(process.getuid()!==0)fail('PROTECTION_UNAVAILABLE');
  for(const value of [input.leaseId,input.profileId,input.sandboxId])id(value);
+ if(typeof input.scopeHash!=='string'||!/^[a-f0-9]{64}$/.test(input.scopeHash))fail('LEASE_INVALID');
  if(!Number.isSafeInteger(input.expiresAt)||input.expiresAt<=Date.now()+1000)fail('LEASE_EXPIRED');
  if(!Array.isArray(input.files)||input.files.length<1||input.files.length>16)fail('PROFILE_INVALID');
  const names=new Set();let bytes=0;const files=[];
@@ -92,7 +101,7 @@ async function install(input){
  const dir=ROOT+'/private-profiles/'+input.profileId;
  // Reuse is forbidden, including partial installs and pre-existing links.
  fs.mkdirSync(dir,{mode:0o700});
- const state={leaseId:input.leaseId,profileId:input.profileId,sandboxId:input.sandboxId,expiresAt:input.expiresAt};
+ const state={leaseId:input.leaseId,profileId:input.profileId,sandboxId:input.sandboxId,scopeHash:input.scopeHash,expiresAt:input.expiresAt};
  try{
   const home=ROOT+'/agent-state/'+input.leaseId;fs.mkdirSync(home,{mode:0o700});fs.chownSync(home,UID,UID);
   for(const name of ['config','data','cache','tmp']){fs.mkdirSync(home+'/'+name,{mode:0o700});fs.chownSync(home+'/'+name,UID,UID)}

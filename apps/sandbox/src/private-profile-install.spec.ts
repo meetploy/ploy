@@ -29,6 +29,7 @@ function fixture(expiresInMs = 30_000) {
 			leaseId: "lease",
 			profileId: "profile",
 			sandboxId: "sandbox",
+			scopeHash: "a".repeat(64),
 			expiresAt: Date.now() + expiresInMs,
 			files: [
 				{
@@ -105,10 +106,7 @@ describe.skipIf(!enabled)(
 						"/run/ploy/private-profiles/profile",
 					),
 				).toBe("0:10001:550");
-				const killCode =
-					"try{process.kill(" +
-					receipt.watchdog.pid +
-					",'SIGKILL');process.exit(1)}catch(e){if(e.code!=='EPERM')throw e}";
+				const killCode = `try{process.kill(${receipt.watchdog.pid},'SIGKILL');process.exit(1)}catch(e){if(e.code!=='EPERM')throw e}`;
 				f.exec(
 					"node",
 					"/run/ploy/controls/lease.mjs",

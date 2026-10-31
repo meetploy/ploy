@@ -90,7 +90,7 @@ export function validateExecutionLease(
 		lease.revokedAt !== null ||
 		authority.connectionRevokedAt !== null ||
 		authority.profileRevokedAt !== null ||
-		lease.generation !== authority.connectionGeneration
+		lease.version !== authority.connectionGeneration
 	) {
 		throw new PrivateProfileError("LEASE_REVOKED");
 	}
