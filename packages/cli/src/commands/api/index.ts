@@ -11,10 +11,11 @@ import { createEmailCommand } from "./email.js";
 import { createLogsCommand } from "./logs.js";
 import { createOrgCommand } from "./org.js";
 import { createProjectCommand } from "./project.js";
+import { registerRepositoryBrokerCommands } from "./repository-broker.js";
 import { createRepositoryCommand } from "./repository.js";
 
 export function createApiCommand(): Command {
-	return new Command("api")
+	const command = new Command("api")
 		.description("Interact with the Ploy API from the command line")
 		.addCommand(createOrgCommand())
 		.addCommand(createProjectCommand())
@@ -41,4 +42,6 @@ export function createApiCommand(): Command {
 				"    PLOY_API_URL    API base URL (default: https://api.meetploy.com)",
 			].join("\n"),
 		);
+	registerRepositoryBrokerCommands(command);
+	return command;
 }

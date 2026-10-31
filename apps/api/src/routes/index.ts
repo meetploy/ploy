@@ -1,6 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 
 import { apiAuth as auth } from "@/auth/config.js";
+import { repositoryBrokerRoutes } from "@/services/repository-broker-native.js";
 
 import { db } from "@meetploy/db";
 
@@ -44,7 +45,10 @@ import workflowRoutes from "./workflows.js";
 
 import type { ServerTypes } from "@/vars.js";
 
-export const routes = new OpenAPIHono<ServerTypes>();
+export const routes = new OpenAPIHono<ServerTypes>().route(
+	"/repository-broker",
+	repositoryBrokerRoutes.publicRoutes,
+);
 
 // Middleware to verify authentication
 routes.use("/*", async (c, next) => {
@@ -139,6 +143,7 @@ routes.route("/search", search);
 // which each of these routers applies to itself. Admin-only endpoints belong
 // here rather than behind a per-route check somewhere else in the tree.
 routes.route("/admin", adminStats);
+routes.route("/orgs", repositoryBrokerRoutes.managementRoutes);
 routes.route("/admin", adminOrganizations);
 routes.route("/admin", adminProcesses);
 routes.route("/admin", adminInviteCodes);

@@ -71,6 +71,7 @@ const DEVELOPMENT_ENCRYPTION_KEY =
 const SECRET_HKDF_INFO = "ploy-secret-envelope-kek:v1";
 
 export const secretEncryptionContexts = {
+	repositoryBrokerToken: "repository_broker_lease.token",
 	accountAccessToken: "account.access_token",
 	accountRefreshToken: "account.refresh_token",
 	accountIdToken: "account.id_token",
@@ -2465,6 +2466,110 @@ export const queueMessage = snakeCase.table(
 );
 
 // Message delivery tracking
+
+export const serviceRepositoryBroker = snakeCase.table(
+	"service_repository_broker",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText()
+			.notNull()
+			.unique()
+			.references(() => project.id, { onDelete: "cascade" }),
+		nativeClientId: text().notNull(),
+		nativeClientRevision: integer().notNull(),
+		issuer: text().notNull(),
+		serviceTokenHash: text().notNull(),
+		version: integer().notNull().default(1),
+		enabled: boolean().notNull().default(false),
+		publishEnabled: boolean().notNull().default(false),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp().notNull().defaultNow(),
+	},
+);
+export const repositoryBrokerGrant = snakeCase.table(
+	"repository_broker_grant",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		brokerId: cText()
+			.notNull()
+			.references(() => serviceRepositoryBroker.id, { onDelete: "cascade" }),
+		brokerVersion: integer().notNull(),
+		ownerUserId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		clientId: text().notNull(),
+		tenantId: text().notNull(),
+		repositoryId: cText().references(() => repository.id, {
+			onDelete: "cascade",
+		}),
+		repositorySnapshot: jsonb().$type<{
+			githubId: number;
+			installationId: string;
+			fullName: string;
+		}>(),
+		providerRepositoryId: text(),
+		permissions: text().array().notNull(),
+		version: integer().notNull().default(1),
+		status: text().notNull().default("pending"),
+		consentHash: text(),
+		consentExpiresAt: timestamp().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(t) => [
+		index("repository_broker_grant_owner_idx").on(t.brokerId, t.ownerUserId),
+		uniqueIndex("repository_broker_grant_active_repo_idx")
+			.on(t.brokerId, t.ownerUserId, t.tenantId, t.providerRepositoryId)
+			.where(sql`${t.status} = 'active'`),
+	],
+);
+export const repositoryBrokerLease = snakeCase.table(
+	"repository_broker_lease",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		brokerId: cText().notNull(),
+		grantId: cText().notNull(),
+		tenantId: text().notNull(),
+		ownerUserId: text().notNull(),
+		taskId: text().notNull(),
+		taskBindingKey: text().unique(),
+		operationKey: text().unique(),
+		commandId: text(),
+		publicationStatus: text(),
+		publicationResult: jsonb().$type<{
+			number: number;
+			url: string;
+			headSha: string;
+			base: string;
+		}>(),
+		status: text().notNull().default("pending"),
+		scopeHash: text().notNull(),
+		operation: text().notNull(),
+		commandHash: text(),
+		token: encryptedText(secretEncryptionContexts.repositoryBrokerToken),
+		expiresAt: timestamp().notNull(),
+		credentialExpiresAt: timestamp(),
+		credentialExpiryObserved: boolean().notNull().default(false),
+		nextCleanupAt: timestamp().notNull().defaultNow(),
+		revokedAt: timestamp(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(t) => [
+		index("repository_broker_lease_cleanup_idx")
+			.on(t.nextCleanupAt, t.expiresAt)
+			.where(sql`${t.revokedAt} IS NULL AND ${t.operation} <> 'bind'`),
+		index("repository_broker_lease_task_idx").on(
+			t.brokerId,
+			t.taskId,
+			t.commandId,
+		),
+		index("repository_broker_lease_grant_idx").on(t.grantId),
+	],
+);
+
 export const queueMessageDelivery = snakeCase.table(
 	"queue_message_delivery",
 	{
