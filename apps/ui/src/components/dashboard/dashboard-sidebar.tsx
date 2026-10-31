@@ -219,14 +219,10 @@ const ORGANIZATION_NAVIGATION: readonly NavItem[] = [
 		label: "Domains",
 		icon: Globe,
 	},
-	{
-		href: "email",
-		label: "Email",
-		icon: Mail,
-	},
 ] as const;
 
 const ORGANIZATION_RESOURCES: readonly NavItem[] = [
+	{ href: "email", label: "Email", icon: Mail },
 	{
 		href: "databases",
 		label: "Databases",
