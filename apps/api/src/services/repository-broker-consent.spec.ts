@@ -1,7 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { HTTPException } from "hono/http-exception";
+import { beforeEach, describe, expect, it, vi, afterEach } from "vitest";
+
+import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { hashBrokerSecret } from "./repository-broker-policy.js";
-import { approveRepositoryConsent } from "./repository-broker.js";
+import {
+	approveRepositoryConsent,
+	configureBroker,
+} from "./repository-broker.js";
 
 const f = vi.hoisted(() => {
 	const trace: string[] = [];
@@ -32,6 +38,7 @@ const f = vi.hoisted(() => {
 	};
 	const repo = {
 		id: "internal-repo-row",
+		userId: "owner",
 		fullName: "owner/private",
 		githubId: 99,
 		githubInstallationId: "installation",
@@ -77,7 +84,11 @@ const f = vi.hoisted(() => {
 						!state.consumed && where.ownerUserId === "owner" ? g : undefined,
 				),
 			},
-			repository: { findMany: vi.fn(async () => [repo]) },
+			repository: {
+				findMany: vi.fn(async (_query: { where: { userId: string } }) => [
+					repo,
+				]),
+			},
 			githubInstallation: {
 				findMany: vi.fn(async () => [installation]),
 				findFirst: vi.fn(async () => installation),
@@ -184,5 +195,92 @@ describe("one-use owner-selected connection consent", () => {
 			approveRepositoryConsent("pending", ticket, "owner", "another-row"),
 		).rejects.toThrow();
 		expect(f.trace).toHaveLength(0);
+	});
+});
+
+describe("public owner consent without service organization membership", () => {
+	beforeEach(() => {
+		f.trace.length = 0;
+		Object.assign(f.state, {
+			consumed: false,
+			stale: false,
+			rejectConsume: false,
+		});
+		f.g.consentHash = hashBrokerSecret(ticket);
+		f.g.consentExpiresAt = new Date(Date.now() + 300000);
+		f.g.expiresAt = new Date(Date.now() + 3600000);
+		f.repo.fullName = "customer-org/private";
+		f.db.transaction.mockClear();
+		f.db.query.githubInstallation.findMany.mockClear();
+		f.db.query.repository.findMany
+			.mockReset()
+			.mockImplementation(async ({ where }) =>
+				[
+					f.repo,
+					{
+						...f.repo,
+						id: "foreign-repo",
+						userId: "foreign-owner",
+						fullName: "another-org/private",
+					},
+				].filter((repo) => repo.userId === where.userId),
+			);
+		vi.mocked(assertOrganizationManager)
+			.mockReset()
+			.mockRejectedValue(
+				new HTTPException(403, {
+					message: "Not an operator organization member",
+				}),
+			);
+	});
+	afterEach(() => {
+		vi.mocked(assertOrganizationManager).mockReset();
+		f.repo.fullName = "owner/private";
+		f.db.query.repository.findMany.mockReset().mockResolvedValue([f.repo]);
+	});
+	it("approves the nonmember owner's private repository in their own GitHub organization", async () => {
+		const selection = await approveRepositoryConsent(
+			"pending",
+			ticket,
+			"owner",
+			f.repo.id,
+		);
+		expect(selection.repository).toMatchObject({
+			id: "github_99",
+			url: "https://github.com/customer-org/private.git",
+			permissions: ["read", "publish"],
+		});
+		expect(selection.binding.identity.subject).toBe("owner");
+		expect(f.db.query.repository.findMany).toHaveBeenCalledWith({
+			where: { userId: "owner", provider: "github", status: "active" },
+		});
+		expect(f.db.query.githubInstallation.findMany).toHaveBeenCalledWith({
+			where: { userId: "owner", deleted: false, suspendedAt: { isNull: true } },
+		});
+		expect(assertOrganizationManager).not.toHaveBeenCalled();
+	});
+	it("rejects another owner's repository even when it names an available installation", async () => {
+		await expect(
+			approveRepositoryConsent("pending", ticket, "owner", "foreign-repo"),
+		).rejects.toMatchObject({ status: 403 });
+		expect(f.db.transaction).not.toHaveBeenCalled();
+		expect(f.trace).toHaveLength(0);
+		expect(assertOrganizationManager).not.toHaveBeenCalled();
+	});
+	it("still requires organization-manager authority to provision service credentials", async () => {
+		await expect(
+			configureBroker("owner", f.b.organizationId, f.b.projectId, {
+				nativeClientId: f.b.nativeClientId,
+				nativeClientRevision: 1,
+				serviceSecret: "s".repeat(43),
+				enabled: false,
+				publishEnabled: false,
+			}),
+		).rejects.toMatchObject({ status: 403 });
+		expect(assertOrganizationManager).toHaveBeenCalledWith(
+			"owner",
+			f.b.organizationId,
+		);
+		expect(f.db.transaction).not.toHaveBeenCalled();
 	});
 });

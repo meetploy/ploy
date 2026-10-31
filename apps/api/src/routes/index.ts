@@ -1,5 +1,3 @@
-import { OpenAPIHono } from "@hono/zod-openapi";
-
 import { apiAuth as auth } from "@/auth/config.js";
 import { repositoryBrokerRoutes } from "@/services/repository-broker-native.js";
 
@@ -34,6 +32,7 @@ import { projectSource } from "./project-source.js";
 import projects from "./projects.js";
 import queueRoutes from "./queues.js";
 import { repositories } from "./repositories.js";
+import { createRepositoryBrokerPublicGateway } from "./repository-broker.js";
 import sandboxRoutes from "./sandboxes.js";
 import search from "./search.js";
 import stateRoutes from "./state.js";
@@ -43,10 +42,7 @@ import { user } from "./user.js";
 import { vercel } from "./vercel.js";
 import workflowRoutes from "./workflows.js";
 
-import type { ServerTypes } from "@/vars.js";
-
-export const routes = new OpenAPIHono<ServerTypes>().route(
-	"/repository-broker",
+export const routes = createRepositoryBrokerPublicGateway(
 	repositoryBrokerRoutes.publicRoutes,
 );
 

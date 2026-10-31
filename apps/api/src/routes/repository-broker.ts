@@ -643,3 +643,12 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 	);
 	return { publicRoutes, managementRoutes };
 }
+
+export function createRepositoryBrokerPublicGateway(
+	publicRoutes: OpenAPIHono<ServerTypes>,
+) {
+	return new OpenAPIHono<ServerTypes>().route(
+		"/repository-broker",
+		publicRoutes,
+	);
+}

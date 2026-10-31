@@ -1,7 +1,15 @@
 import { HTTPException } from "hono/http-exception";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, afterEach } from "vitest";
 
-import { createRepositoryBrokerRoutes } from "./repository-broker.js";
+import { assertOrganizationManager } from "@/middleware/organization-role.js";
+
+import {
+	createRepositoryBrokerRoutes,
+	createRepositoryBrokerPublicGateway,
+} from "./repository-broker.js";
+
+import type { ServerTypes } from "@/vars.js";
+import type { Context } from "hono";
 
 const f = vi.hoisted(() => ({
 	b: {
@@ -256,5 +264,105 @@ describe("repository broker HTTP authority", () => {
 			"frame-ancestors 'none'",
 		);
 		expect(r.headers.get("referrer-policy")).toBe("no-referrer");
+	});
+});
+function nonmemberGateway() {
+	const { publicRoutes, managementRoutes, auth } = fixture();
+	const gateway = createRepositoryBrokerPublicGateway(publicRoutes);
+	const maintainerMembership = vi.fn((c: Context<ServerTypes>) =>
+		c.json({ message: "Operator organization membership required" }, 403),
+	);
+	gateway.use("/*", maintainerMembership);
+	gateway.route("/orgs", managementRoutes);
+	return { gateway, maintainerMembership, auth };
+}
+
+describe("public repository consent outside operator organization middleware", () => {
+	beforeEach(() => {
+		vi.stubEnv("REPOSITORY_BROKER_ENABLED", "true");
+		vi.mocked(assertOrganizationManager).mockRejectedValue(
+			new HTTPException(403, {
+				message: "Not an operator organization member",
+			}),
+		);
+		f.start.mockReset().mockResolvedValue({
+			consentId: "consent",
+			consentUrl: "http://localhost:4002/repository-broker/consent/consent",
+			expiresAt: Date.now() + 300000,
+		});
+		f.pending.mockReset().mockResolvedValue({
+			b: f.b,
+			g: {
+				permissions: ["read", "publish"],
+				tenantId: "customer-tenant",
+				expiresAt: new Date(Date.now() + 3600000),
+			},
+		});
+		f.eligible
+			.mockReset()
+			.mockResolvedValue([
+				{ id: "owned-repo", fullName: "customer-org/private", private: true },
+			]);
+		f.approve.mockReset().mockResolvedValue({});
+	});
+	afterEach(() => {
+		vi.mocked(assertOrganizationManager).mockReset();
+		vi.unstubAllEnvs();
+	});
+	it("lets a verified nonmember request and approve their selected private repository", async () => {
+		const { gateway, maintainerMembership, auth } = nonmemberGateway();
+		const requested = await gateway.request(
+			"/repository-broker/broker/consents",
+			json({
+				tenantId: "customer-tenant",
+				permissions: ["read", "publish"],
+				ttlSeconds: 3600,
+			}),
+		);
+		expect(requested.status).toBe(200);
+		const page = await gateway.request(
+			`/repository-broker/consent/consent?ticket=${"t".repeat(43)}`,
+			{ headers: { Cookie: "session=customer-browser" } },
+		);
+		expect(page.status).toBe(200);
+		expect(await page.text()).toContain("customer-org/private");
+		const approved = await gateway.request(
+			"/repository-broker/consent/consent",
+			{
+				method: "POST",
+				headers: {
+					Origin: f.b.issuer,
+					Cookie: "session=customer-browser",
+					"Content-Type": "application/x-www-form-urlencoded",
+				},
+				body: new URLSearchParams({
+					ticket: "t".repeat(43),
+					repositoryId: "owned-repo",
+					confirmation: "ALLOW",
+				}),
+			},
+		);
+		expect(approved.status).toBe(200);
+		expect(auth.nativeUserinfo).toHaveBeenCalledWith(
+			"native-token",
+			f.b.nativeClientId,
+		);
+		expect(f.approve).toHaveBeenCalledWith(
+			"consent",
+			"t".repeat(43),
+			principal.sub,
+			"owned-repo",
+		);
+		expect(maintainerMembership).not.toHaveBeenCalled();
+		expect(assertOrganizationManager).not.toHaveBeenCalled();
+	});
+	it("keeps project service-credential management behind operator authorization", async () => {
+		const { gateway, maintainerMembership } = nonmemberGateway();
+		const response = await gateway.request(
+			"/orgs/org/projects/project/repository-broker",
+			{ headers: { Cookie: "session=customer-browser" } },
+		);
+		expect(response.status).toBe(403);
+		expect(maintainerMembership).toHaveBeenCalledTimes(1);
 	});
 });
