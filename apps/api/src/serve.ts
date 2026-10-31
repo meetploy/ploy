@@ -17,6 +17,7 @@ import { redisClient } from "./auth/config.js";
 import { app } from "./index.js";
 import { sendInstallationBeacon } from "./lib/beacon.js";
 import { validateProductionSecrets } from "./lib/secrets.js";
+import { startRepositoryBrokerCleanup } from "./services/repository-broker-cleanup.js";
 
 import type { NodeSDK } from "@opentelemetry/sdk-node";
 
@@ -54,6 +55,7 @@ async function startServer() {
 	}
 
 	await encryptStoredSecrets();
+	startRepositoryBrokerCleanup();
 
 	// Send installation beacon for self-hosted tracking
 	// This runs in the background and won't block startup

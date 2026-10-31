@@ -206,6 +206,9 @@ importers:
       dotenv:
         specifier: 16.5.0
         version: 16.5.0
+      drizzle-orm:
+        specifier: 1.0.0-rc.4
+        version: 1.0.0-rc.4(@cloudflare/workers-types@4.20251221.0)(@libsql/client@0.17.3)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@12.6.2)(pg@8.16.3)(zod@4.6.7)
       drizzle-zod:
         specifier: 0.7.1
         version: 0.7.1(drizzle-orm@1.0.0-rc.4(@cloudflare/workers-types@4.20251221.0)(@libsql/client@0.17.3)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@12.6.2)(pg@8.16.3)(zod@4.6.7))(zod@4.6.7)
@@ -26040,7 +26043,6 @@ snapshots:
       magic-string: 0.30.17
     optionalDependencies:
       vite: 6.3.6(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.8.1)
-    optional: true
 
   '@vitest/mocker@3.2.3(vite@6.3.6(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1))':
     dependencies:
@@ -26091,7 +26093,7 @@ snapshots:
       sirv: 3.0.2
       tinyglobby: 0.2.15
       tinyrainbow: 2.0.0
-      vitest: 3.2.3(@types/debug@4.1.12)(@types/node@24.3.3)(@vitest/ui@3.2.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1)
+      vitest: 3.2.3(@types/debug@4.1.12)(@types/node@24.3.3)(@vitest/ui@3.2.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.8.1)
 
   '@vitest/utils@2.0.5':
     dependencies:
@@ -33519,7 +33521,6 @@ snapshots:
       - terser
       - tsx
       - yaml
-    optional: true
 
   vite-node@3.2.3(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1):
     dependencies:
@@ -33727,7 +33728,6 @@ snapshots:
       - terser
       - tsx
       - yaml
-    optional: true
 
   vitest@3.2.3(@types/debug@4.1.12)(@types/node@24.3.3)(@vitest/ui@3.2.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1):
     dependencies:

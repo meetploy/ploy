@@ -524,7 +524,7 @@ async function creationRetryPostgresOracle(): Promise<void> {
 	expect(new Set(f.requests.map((request) => request.key)).size).toBe(1);
 	expect(new Set(f.requests.map((request) => request.body)).size).toBe(1);
 	expect(record.creationAttempt?.allocatedHandle).toBe(record.containerId);
-	expect(Object.keys(record.creationAttempt!).sort()).toEqual([
+	expect(Object.keys(record.creationAttempt).sort()).toEqual([
 		"allocatedHandle",
 		"binding",
 		"createdAt",
