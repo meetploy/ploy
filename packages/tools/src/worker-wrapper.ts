@@ -345,6 +345,12 @@ export function generateWorkerWrapperCode(
           headers: { "Content-Type": "application/json" }
         });
       } catch (error) {
+          if (error instanceof Error && error.name === "WorkflowAcknowledgementError") {
+            return new Response(JSON.stringify({ success: false, acknowledgementPending: true, error: error.message }), {
+              status: 202,
+              headers: { "Content-Type": "application/json" }
+            });
+          }
         return new Response(JSON.stringify({ success: false, error: String(error) }), {
           status: 500,
           headers: { "Content-Type": "application/json" }

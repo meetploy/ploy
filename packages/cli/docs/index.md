@@ -29,6 +29,30 @@ Run `ploy types` after changing bindings. It generates the project's environment
 
 Inspect the installed package exports and type declarations before using an API. Do not guess configuration keys, bindings, method names, pricing, limits, or plan availability.
 
+## Canonical operator identity and private values
+
+`ploy auth whoami --json` verifies the current login and prints only `{ issuer, subject }`. These are the canonical Ploy API issuer and user identity, not an email address, GitHub repository owner, session token or automatic application-tenant permission.
+
+Use `ploy api project env set <projectId> <key> --stdin` to provision sensitive values without putting them in process arguments. Input is exact UTF-8, noninteractive, capped at 1 MiB, and cannot be combined with a positional value. List/get output is redacted by default, including JSON; `--reveal` is an explicit sensitive-output operation. Avoid shell tracing and protect stdout when revealing credentials.
+
+## Native desktop clients
+
+`ploy api native-oauth client` manages persistent, organization-owned public clients. Creation returns an immutable namespaced client ID; configure the app with that exact ID instead of assuming a global name. Owner/admin confirmation is required for policy changes, revocation and deletion. Registry clients require explicit browser consent; public identity login is opt-in and never grants organization membership, platform access or repository permissions. Existing environment registrations remain compatible.
+
+## Approved project runtimes
+
+`ploy api project sandbox-policy` reads, sets or disables a project/org-owned digest-pinned Docker recipe. The default `isolated` profile adds no capabilities. The explicit `task-supervisor` profile retains all-capability drop and no-new-privileges, adding only CHOWN, SETUID, SETGID, KILL and DAC_OVERRIDE. Policy selection is not hardening attestation.
+
+`ploy api project sandbox-recipe` prepares, inspects, advances, activates and cleans up supported provider-native setup operations. Source/artifact hashes, approved software manifests and actual immutable snapshot identity are distinct from an OCI image digest. Managed native canary recipes explicitly use a small machine and at most 600 seconds; they cannot silently inherit a 24-hour or larger-machine default. Activation does not enable application task admission or claim verified isolation. Global stock runtime defaults and unrelated projects are unchanged.
+
+## Task AI credentials
+
+`ploy api ai` uses the existing platform login and requires owner/admin membership of the exact `--org` and project. `configure <projectId> --org <id> --enabled true` enables an already eligible project's AI flag, never upgrades or funds it. `models <projectId> --org <id> --json` reads the actual upstream catalog without inference; do not guess model IDs, cost, or availability.
+
+`delegate <projectId> --org <id> --tenant <id> --task <id> --models <exact-model...> --ttl-seconds 60 --max-requests 1 --json` issues a task-only credential, with a maximum lifetime of 600 seconds and expiry no later than the operator session. `--json` intentionally outputs that sensitive task token: protect stdout. `revoke <projectId> <grantId> --org <id> --yes` durably blocks future admissions, not accepted in-flight inference.
+
+For unattended services, declare `ai: true` in `ploy.yaml` and use the platform-managed `env.AI.delegate(scope)` / `env.AI.revoke(grantId)` capability in the trusted worker. Do not bootstrap a service from a short-lived CLI task grant or put a platform CLI session, broad project credential, provider key, or signing secret in a task sandbox. Each renewal is a new bounded grant; authorize task ownership and revoke old grants explicitly. The gateway does not replay or retry prompts automatically.
+
 ## Ploy conventions
 
 - Use TypeScript and top-level ESM imports.

@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 
 import * as logger from "@/utils/logger.js";
 
-import { WORKFLOW_SUSPENDABLE_HEADER } from "@meetploy/shared";
+import {
+	WORKFLOW_SUSPENDABLE_HEADER,
+	WORKFLOW_ACKNOWLEDGEMENT_PENDING,
+} from "@meetploy/shared";
 
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
@@ -138,6 +141,7 @@ const MAX_CONSECUTIVE_INVOCATIONS = 50;
 
 interface WorkflowDispatchResult {
 	success?: boolean;
+	acknowledgementPending?: boolean;
 	error?: string;
 	// Set by a runtime that stopped after a step; runtimes that predate
 	// suspension run to completion and never set it.
@@ -193,7 +197,7 @@ export function createWorkflowDispatcher(
 	const runInvocation = async (executionId: string): Promise<boolean> => {
 		const execution = db
 			.prepare(
-				`SELECT workflow_name, status, input, dispatch_url FROM workflow_executions WHERE id = ?`,
+				`SELECT workflow_name, status, input, dispatch_url, error FROM workflow_executions WHERE id = ?`,
 			)
 			.get(executionId) as
 			| {
@@ -201,10 +205,15 @@ export function createWorkflowDispatcher(
 					status: string;
 					input: string | null;
 					dispatch_url: string | null;
+					error: string | null;
 			  }
 			| undefined;
 		const target = workerUrl ?? execution?.dispatch_url;
-		if (execution?.status !== "running" || !target) {
+		if (
+			execution?.status !== "running" ||
+			!target ||
+			execution.error === WORKFLOW_ACKNOWLEDGEMENT_PENDING
+		) {
 			return false;
 		}
 
@@ -246,6 +255,18 @@ export function createWorkflowDispatcher(
 		const result = (await response
 			.json()
 			.catch(() => ({}))) as WorkflowDispatchResult;
+		if (result.acknowledgementPending === true) {
+			try {
+				db.prepare(
+					"UPDATE workflow_executions SET error = ?, resume_at = NULL WHERE id = ? AND status = 'running'",
+				).run(WORKFLOW_ACKNOWLEDGEMENT_PENDING, executionId);
+			} catch (error) {
+				logger.warn(
+					`Failed to persist uncertain workflow acknowledgement: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+			return false;
+		}
 		if (!response.ok || result.success === false) {
 			// The runtime marks the execution failed itself; this covers a
 			// worker that failed before the runtime ran.
@@ -312,10 +333,12 @@ export function startWorkflowResumePolling(
 			const due = db
 				.prepare(
 					`SELECT id FROM workflow_executions
-					 WHERE status = 'running' AND resume_at IS NOT NULL AND resume_at <= ?
+					 WHERE status = 'running' AND resume_at IS NOT NULL AND resume_at <= ? AND COALESCE(error, '') <> ?
 					 ORDER BY created_at`,
 				)
-				.all(Date.now()) as Array<{ id: string }>;
+				.all(Date.now(), WORKFLOW_ACKNOWLEDGEMENT_PENDING) as Array<{
+				id: string;
+			}>;
 			for (const { id } of due) {
 				void dispatcher.dispatch(id);
 			}
@@ -921,9 +944,9 @@ export function startWorkflowTimeoutEnforcement(
 					const timedOutCandidates = db
 						.prepare(
 							`SELECT id, workflow_name, started_at FROM workflow_executions
-							 WHERE status = 'running' AND started_at < ?`,
+							 WHERE status = 'running' AND started_at < ? AND COALESCE(error, '') <> ?`,
 						)
-						.all(queryThreshold) as Array<{
+						.all(queryThreshold, WORKFLOW_ACKNOWLEDGEMENT_PENDING) as Array<{
 						id: string;
 						workflow_name: string;
 						started_at: number;
@@ -963,9 +986,12 @@ export function startWorkflowTimeoutEnforcement(
 							`SELECT ws.id, ws.execution_id, ws.step_name, ws.step_index, ws.created_at, we.workflow_name
 							 FROM workflow_steps ws
 							 JOIN workflow_executions we ON we.id = ws.execution_id
-							 WHERE ws.status = 'running' AND ws.created_at < ?`,
+							 WHERE ws.status = 'running' AND ws.created_at < ? AND COALESCE(we.error, '') <> ?`,
 						)
-						.all(stepQueryThreshold) as Array<{
+						.all(
+							stepQueryThreshold,
+							WORKFLOW_ACKNOWLEDGEMENT_PENDING,
+						) as Array<{
 						id: number;
 						execution_id: string;
 						step_name: string;
@@ -1032,10 +1058,14 @@ export function startStalledWorkflowRecovery(
 				.prepare(
 					`SELECT id FROM workflow_executions
 					 WHERE status = 'running' AND resume_at IS NULL
-					 AND COALESCE(dispatched_at, started_at) < ?
+					 AND COALESCE(dispatched_at, started_at) < ? AND COALESCE(error, '') <> ?
 					 AND (? OR dispatch_url IS NOT NULL)`,
 				)
-				.all(queryThreshold, dispatcher.hasDefaultTarget ? 1 : 0) as Array<{
+				.all(
+					queryThreshold,
+					WORKFLOW_ACKNOWLEDGEMENT_PENDING,
+					dispatcher.hasDefaultTarget ? 1 : 0,
+				) as Array<{
 				id: string;
 			}>;
 

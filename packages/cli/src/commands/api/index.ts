@@ -4,11 +4,13 @@
 
 import { Command } from "commander";
 
+import { createAiCommand } from "./ai.js";
 import { createAuthCommand } from "./auth.js";
 import { createDbCommand } from "./db.js";
 import { createDeploymentCommand } from "./deployment.js";
 import { createEmailCommand } from "./email.js";
 import { createLogsCommand } from "./logs.js";
+import { createNativeOauthCommand } from "./native-oauth.js";
 import { createOrgCommand } from "./org.js";
 import { createProjectCommand } from "./project.js";
 import { createRepositoryCommand } from "./repository.js";
@@ -24,6 +26,8 @@ export function createApiCommand(): Command {
 		.addCommand(createDbCommand())
 		.addCommand(createEmailCommand())
 		.addCommand(createAuthCommand())
+		.addCommand(createAiCommand())
+		.addCommand(createNativeOauthCommand())
 		.addHelpText(
 			"after",
 			[

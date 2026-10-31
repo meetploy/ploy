@@ -1,10 +1,22 @@
 import { randomUUID } from "node:crypto";
 
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { createWorkflowHandlers } from "@/services/workflow-service.js";
+import {
+	createWorkflowHandlers,
+	createWorkflowDispatcher,
+	startStalledWorkflowRecovery as startCanonicalRecovery,
+	startWorkflowTimeoutEnforcement,
+} from "@/services/workflow-service.js";
 import { openDatabase, type SqliteDatabase } from "@/utils/sqlite-db.js";
+
+import {
+	createWorkflowRuntime as createCanonicalRuntime,
+	formatErrorForStorage,
+} from "@meetploy/shared";
+
+import type { WorkflowRuntimeStep } from "@meetploy/shared";
 
 /**
  * Integration tests for the workflow runtime retry behavior.
@@ -500,3 +512,222 @@ describe("workflow runtime retry — dashboard API contract", () => {
 		expect(step.error).toBe("Service unavailable");
 	});
 });
+describe("real runtime acknowledgement round-trip", () => {
+	test("lost persisted completion acknowledgements are safe to repeat and replay", async () => {
+		const db = openDatabase(":memory:");
+		try {
+			db.exec(SCHEMA);
+			const app = createTestApp(db);
+			const executionId = randomUUID();
+			db.prepare(
+				"INSERT INTO workflow_executions (id, workflow_name, status) VALUES (?, 'ack_test', 'running')",
+			).run(executionId);
+			const lost = new Set(["step/complete", "complete"]);
+			const requests: string[] = [];
+			const runtime = createWorkflowRuntime(async (path, body) => {
+				requests.push(path);
+				const response = await app.request("/workflow/" + path, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body,
+				});
+				if (lost.delete(path)) {
+					throw new Error("response lost after database commit");
+				}
+				return response;
+			});
+			let callbacks = 0;
+			const workflow = async ({
+				step,
+			}: {
+				step: ReturnType<typeof runtime.createStepContext>;
+			}) =>
+				await step.run(
+					"charge",
+					() => {
+						callbacks++;
+						return { receipt: "charged" };
+					},
+					{ retries: false },
+				);
+			expect(
+				await runtime.executeWorkflow(executionId, workflow, {}, {}),
+			).toEqual({ receipt: "charged" });
+			expect(
+				await runtime.executeWorkflow(executionId, workflow, {}, {}),
+			).toEqual({ receipt: "charged" });
+			expect(callbacks).toBe(1);
+			expect(getStep(db, executionId, "charge")).toMatchObject({
+				status: "completed",
+				attempt: 1,
+				max_retries: 0,
+				error: null,
+			});
+			expect(
+				db
+					.prepare("SELECT status FROM workflow_executions WHERE id = ?")
+					.get(executionId),
+			).toEqual({ status: "completed" });
+			expect(requests.filter((path) => path === "step/complete")).toHaveLength(
+				2,
+			);
+			expect(
+				requests.filter(
+					(path) => path.includes("fail") || path.includes("retry"),
+				),
+			).toHaveLength(0);
+		} finally {
+			db.close();
+		}
+	});
+	test("persisted sleep completion is skipped by a fresh step context", async () => {
+		const db = openDatabase(":memory:");
+		try {
+			db.exec(SCHEMA);
+			const app = createTestApp(db);
+			const executionId = randomUUID();
+			db.prepare(
+				"INSERT INTO workflow_executions (id, workflow_name, status) VALUES (?, 'sleep_test', 'running')",
+			).run(executionId);
+			let completions = 0;
+			const runtime = createWorkflowRuntime(async (path, body) => {
+				if (path === "step/complete") {
+					completions++;
+				}
+				return await app.request("/workflow/" + path, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body,
+				});
+			});
+			await runtime.createStepContext(executionId).sleep(0);
+			// A replay must return the stored completion, not create/complete the sleep again.
+			await runtime.createStepContext(executionId).sleep(0);
+			expect(completions).toBe(1);
+			expect(getStep(db, executionId, "__sleep_0").status).toBe("completed");
+		} finally {
+			db.close();
+		}
+	});
+});
+test("dispatch acknowledgement uncertainty is held out of recovery and timeouts", async () => {
+	vi.useFakeTimers();
+	const db = openDatabase(":memory:");
+	let recovery: NodeJS.Timeout | undefined;
+	let timeouts: NodeJS.Timeout | undefined;
+	try {
+		db.exec(SCHEMA);
+		const dispatch = vi.fn(async () =>
+			Response.json(
+				{
+					success: false,
+					acknowledgementPending: true,
+					error: "Workflow acknowledgement failed: complete",
+				},
+				{ status: 202 },
+			),
+		);
+		vi.stubGlobal("fetch", dispatch);
+		const id = await createWorkflowExecutor(db).triggerWorkflow(
+			"test_workflow",
+			{},
+			"http://worker",
+		);
+		await vi.advanceTimersByTimeAsync(0);
+		db.prepare(
+			"UPDATE workflow_executions SET started_at = 1 WHERE id = ?",
+		).run(id);
+		db.prepare(
+			"INSERT INTO workflow_steps (execution_id, step_name, step_index, status, created_at) VALUES (?, 'effect', 0, 'running', 1)",
+		).run(id);
+		recovery = startStalledWorkflowRecovery(db, "http://worker", 100, 1);
+		timeouts = startWorkflowTimeoutEnforcement(db, 100, {
+			defaultTimeoutS: 1,
+			defaultStepTimeoutS: 1,
+			perWorkflow: {},
+			perWorkflowStep: {},
+		});
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(dispatch).toHaveBeenCalledTimes(1);
+		expect(
+			db
+				.prepare("SELECT status, error FROM workflow_executions WHERE id = ?")
+				.get(id),
+		).toEqual({
+			status: "running",
+			error: "[ploy:workflow-acknowledgement-pending]",
+		});
+		expect(getStep(db, id, "effect").status).toBe("running");
+	} finally {
+		if (recovery) {
+			clearInterval(recovery);
+		}
+		if (timeouts) {
+			clearInterval(timeouts);
+		}
+		db.close();
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+	}
+});
+function createWorkflowRuntime(
+	post: (path: string, body: string) => Promise<Response>,
+) {
+	const runtime = createCanonicalRuntime({
+		post,
+		formatError: formatErrorForStorage,
+	});
+	return {
+		...runtime,
+		createStepContext: (executionId: string): WorkflowRuntimeStep => ({
+			run: <T>(
+				name: string,
+				fn: () => T | Promise<T>,
+				options?: { retries?: number | false },
+			) =>
+				runtime.executeWorkflow(
+					executionId,
+					({ step }) => step.run(name, fn, options),
+					{},
+					{},
+				) as Promise<T>,
+			sleep: async (ms: number) => {
+				await runtime.executeWorkflow(
+					executionId,
+					async ({ step }) => {
+						await step.sleep(ms);
+						return null;
+					},
+					{},
+					{},
+				);
+			},
+		}),
+	};
+}
+function createWorkflowExecutor(db: SqliteDatabase) {
+	return {
+		triggerWorkflow: async (name: string, input: unknown, url: string) => {
+			const id = randomUUID();
+			const now = Math.floor(Date.now() / 1000);
+			db.prepare(
+				"INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at) VALUES (?, ?, 'running', ?, ?, ?)",
+			).run(id, name, JSON.stringify(input), now, now);
+			void createWorkflowDispatcher(db, url).dispatch(id);
+			return id;
+		},
+	};
+}
+function startStalledWorkflowRecovery(
+	db: SqliteDatabase,
+	url: string,
+	intervalMs: number,
+	stallTimeoutS: number,
+) {
+	return startCanonicalRecovery(
+		db,
+		createWorkflowDispatcher(db, url),
+		intervalMs,
+		stallTimeoutS,
+	);
+}

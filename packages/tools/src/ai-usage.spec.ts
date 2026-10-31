@@ -84,3 +84,32 @@ describe("AI usage durability", () => {
 		expect(insert).toHaveBeenCalledOnce();
 	});
 });
+
+it("persists authoritative tenant/task/grant metadata in billing and live logs", async () => {
+	const values = vi.fn().mockReturnValue({
+		onConflictDoNothing: () => ({
+			returning: async () => [{ id: event.id }],
+		}),
+	});
+	mocks.transaction.mockImplementation(async (callback) =>
+		callback({ insert: () => ({ values }) }),
+	);
+	await persistAIUsage({
+		...event,
+		deploymentId: "deployment",
+		tenantId: "tenant",
+		taskId: "task",
+		grantId: "grant",
+	});
+	expect(values).toHaveBeenCalledTimes(2);
+	for (const [row] of values.mock.calls) {
+		expect(row).toMatchObject({
+			metadata: {
+				tenantId: "tenant",
+				taskId: "task",
+				grantId: "grant",
+				deploymentId: "deployment",
+			},
+		});
+	}
+});

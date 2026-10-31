@@ -359,3 +359,97 @@ describe("stream forwarding", () => {
 		},
 	);
 });
+
+describe("stateless Responses proxy", () => {
+	async function responses(payload: unknown, routes = publicRoutes) {
+		return await routes.request("https://ploy.test/ai/v1/responses", {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${token}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(payload),
+		});
+	}
+	it.each([publicRoutes, internalRoutes])(
+		"forwards JSON response with forced stateless storage and unchanged model",
+		async (routes) => {
+			mocks.fetch.mockResolvedValue(
+				Response.json({
+					id: "resp_test",
+					object: "response",
+					status: "completed",
+					model: "model/test",
+					output: [],
+					usage: { input_tokens: 12, output_tokens: 8, cost: "0.04" },
+				}),
+			);
+			const response = await responses(
+				{ model: "model/test", input: "private prompt" },
+				routes,
+			);
+			expect(response.status).toBe(200);
+			expect((await response.json()).id).toBe("resp_test");
+			const [target, init] = mocks.fetch.mock.calls[0] as [URL, RequestInit];
+			expect(target.pathname).toBe("/v1/responses");
+			expect(JSON.parse(String(init.body))).toEqual({
+				model: "model/test",
+				input: "private prompt",
+				store: false,
+			});
+			expect(mocks.record).toHaveBeenCalledWith(
+				expect.objectContaining({
+					inputTokens: 12,
+					outputTokens: 8,
+					cost: "0.04",
+					finalUsageMissing: false,
+				}),
+			);
+		},
+	);
+	it.each([
+		{ store: true },
+		{ background: true },
+		{ previous_response_id: "other-tenant" },
+		{ conversation: "other-tenant" },
+	])("rejects stateful shared-account operations %j", async (options) => {
+		expect(
+			(await responses({ model: "model/test", input: "prompt", ...options }))
+				.status,
+		).toBe(400);
+		expect(mocks.fetch).not.toHaveBeenCalled();
+	});
+	it("forwards SSE bytes and meters nested terminal response usage", async () => {
+		const body =
+			'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"private text"}\n\nevent: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_test","model":"model/test","status":"completed","usage":{"input_tokens":12,"output_tokens":8,"cost":"0.04"}}}\n\n';
+		mocks.fetch.mockResolvedValue(
+			new Response(body, { headers: { "content-type": "text/event-stream" } }),
+		);
+		const response = await responses({
+			model: "model/test",
+			input: "prompt",
+			stream: true,
+		});
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe(body);
+		expect(mocks.record).toHaveBeenCalledWith(
+			expect.objectContaining({
+				inputTokens: 12,
+				outputTokens: 8,
+				cost: "0.04",
+				finalUsageMissing: false,
+				outcome: "completed",
+			}),
+		);
+	});
+	it("does not expose response retrieval or deletion", async () => {
+		for (const method of ["GET", "DELETE"]) {
+			const response = await publicRoutes.request(
+				"https://ploy.test/ai/v1/responses/resp_other",
+				{ method, headers: { authorization: `Bearer ${token}` } },
+			);
+			expect(response.status).toBe(404);
+		}
+		expect(mocks.fetch).not.toHaveBeenCalled();
+	});
+});

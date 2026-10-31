@@ -14,3 +14,4 @@ export * from "./worker-wrapper.js";
 export * from "./xxhash64.js";
 export * from "./ai-gateway.js";
 export * from "./ai-usage.js";
+export * from "./ai-delegation.js";

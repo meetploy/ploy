@@ -247,7 +247,6 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 	const apiUrl = process.env.PLOY_MOCK_SERVER_URL ?? "http://localhost:4003";
 	const workflowName = request.headers.get("X-Ploy-Workflow-Name");
 	const executionId = request.headers.get("X-Ploy-Execution-Id");
-
 	const handlers = await getHandlers();
 	if (!handlers?.workflows) {
 		return createResponse(
@@ -261,45 +260,48 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			{ status: 400 },
 		);
 	}
-
 	const runtime = createWorkflowRuntime({
 		post: (path, body) =>
 			fetch(`${apiUrl}/workflow/${path}`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body,
+				signal: AbortSignal.timeout(15000),
 			}),
 		formatError: formatErrorForStorage,
 	});
-	const fail = (error: Error) =>
-		fetch(`${apiUrl}/workflow/fail`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ executionId, error: error.message }),
-		}).catch(() => {});
-
 	try {
 		const input: unknown = await request.json();
 		const { env } = getPloyContext();
-
 		const workflowEntry = handlers.workflows[workflowName];
-		const workflowFn = workflowEntry?.handler;
-		if (typeof workflowFn !== "function") {
-			const error = new Error(
-				workflowName in handlers.workflows
-					? `Invalid workflow definition for: ${workflowName}. Expected { handler: Function, onError?: Function }.`
-					: `Unknown workflow: ${workflowName}`,
-			);
-			await fail(error);
+		if (typeof workflowEntry?.handler !== "function") {
+			const error = new Error(`Invalid or unknown workflow: ${workflowName}`);
+			await runtime
+				.executeWorkflow(
+					executionId,
+					() => {
+						throw error;
+					},
+					input,
+					env,
+					0,
+				)
+				.catch((failure: unknown) => {
+					if (
+						failure instanceof Error &&
+						failure.name === "WorkflowAcknowledgementError"
+					) {
+						throw failure;
+					}
+				});
 			return createResponse(
 				{ success: false, error: error.message },
 				{ status: 400 },
 			);
 		}
-
 		const output = await runtime.executeWorkflow(
 			executionId,
-			workflowFn,
+			workflowEntry.handler,
 			input,
 			env,
 			0,
@@ -318,14 +320,15 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		}
 		return createResponse({ success: true, output });
 	} catch (error) {
-		// eslint-disable-next-line no-console
-		console.error("[Ploy Handler] Workflow error:", error);
+		const acknowledgementPending =
+			error instanceof Error && error.name === "WorkflowAcknowledgementError";
 		return createResponse(
 			{
 				success: false,
+				...(acknowledgementPending ? { acknowledgementPending: true } : {}),
 				error: error instanceof Error ? error.message : String(error),
 			},
-			{ status: 500 },
+			{ status: acknowledgementPending ? 202 : 500 },
 		);
 	}
 }

@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, afterEach, vi } from "vitest";
 
 import {
 	FORMAT_ERROR_FOR_STORAGE_JS,
@@ -299,3 +299,292 @@ describe("createWorkflowRuntime", () => {
 		).toBe(true);
 	});
 });
+afterEach(() => {
+	vi.useRealTimers();
+});
+describe("durable suspension acknowledgement safety", () => {
+	it("retains the persisted wake deadline when a sleep completion reply is lost", async () => {
+		vi.useFakeTimers();
+		const broker = createBroker();
+		let lost = false;
+		const runtime = createWorkflowRuntime({
+			...broker.transport,
+			post: async (path, body) => {
+				const response = await broker.transport.post(path, body);
+				if (path === "step/complete" && !lost) {
+					lost = true;
+					throw new Error("reply lost after commit");
+				}
+				return response;
+			},
+		});
+		const started = Date.now();
+		const result = runtime.executeWorkflow(
+			"exec",
+			({ step }) => step.sleep(60000),
+			{},
+			{},
+			0,
+			undefined,
+			{ suspendable: true },
+		);
+		await vi.runAllTimersAsync();
+		const output = await result;
+		expect(runtime.isSuspended(output)).toBe(true);
+		expect((output as { resumeAt: number }).resumeAt).toBe(started + 60000);
+		const completions = broker.calls.filter(
+			(call) => call.path === "step/complete",
+		);
+		expect(completions).toHaveLength(2);
+		expect(completions[0].body).toEqual(completions[1].body);
+		expect(Date.now() - started).toBe(100);
+		expect(broker.count("fail")).toBe(0);
+	});
+	it.each(["step", "sleep"])(
+		"exhausted %s completion acknowledgement cannot turn into suspension or failure",
+		async (kind) => {
+			vi.useFakeTimers();
+			const broker = createBroker();
+			const paths: string[] = [];
+			const runtime = createWorkflowRuntime({
+				...broker.transport,
+				post: async (path, body) => {
+					paths.push(path);
+					return path === "step/complete"
+						? new Response("unavailable", { status: 503 })
+						: await broker.transport.post(path, body);
+				},
+			});
+			const callback = vi.fn(() => "effect succeeded");
+			const onError = vi.fn();
+			const result = runtime
+				.executeWorkflow(
+					"exec",
+					async ({ step }) => {
+						try {
+							if (kind === "step") {
+								await step.run("effect", callback, { retries: false });
+							} else {
+								await step.sleep(60000);
+							}
+						} catch {
+							/* Even a caught acknowledgement error must keep the invocation uncertain. */
+						}
+						return "caught";
+					},
+					{},
+					{},
+					0,
+					onError,
+					{ suspendable: true },
+				)
+				.catch((error: unknown) => error);
+			await vi.runAllTimersAsync();
+			const error = await result;
+			expect(error).toBeInstanceOf(Error);
+			expect((error as Error).name).toBe("WorkflowAcknowledgementError");
+			expect(runtime.isSuspended(error)).toBe(false);
+			expect(paths.filter((path) => path === "step/complete")).toHaveLength(3);
+			expect(
+				paths.filter(
+					(path) =>
+						path === "fail" || path === "step/fail" || path === "complete",
+				),
+			).toHaveLength(0);
+			expect(callback).toHaveBeenCalledTimes(kind === "step" ? 1 : 0);
+			expect(onError).not.toHaveBeenCalled();
+		},
+	);
+});
+it("preserves durable sleep deadlines beyond the process-local timer limit", async () => {
+	const broker = createBroker();
+	const runtime = createWorkflowRuntime(broker.transport);
+	const durationMs = 365 * 24 * 60 * 60 * 1000;
+	const started = Date.now();
+	const output = await runtime.executeWorkflow(
+		"exec",
+		({ step }) => step.sleep(durationMs),
+		{},
+		{},
+		0,
+		undefined,
+		{ suspendable: true },
+	);
+	expect(runtime.isSuspended(output)).toBe(true);
+	expect((output as { resumeAt: number }).resumeAt).toBeGreaterThanOrEqual(
+		started + durationMs,
+	);
+	expect(broker.count("fail")).toBe(0);
+});
+function registerAcknowledgementProtocolCases() {
+	it("preserves the exact HTTP rejection body without treating a negative response as proof of no commit", async () => {
+		const broker = createBroker();
+		const body = JSON.stringify({ success: false, error: "output too large" });
+		const paths: string[] = [];
+		const callback = vi.fn(async () => "side effect succeeded");
+		const onError = vi.fn();
+		const runtime = createWorkflowRuntime({
+			...broker.transport,
+			post: async (path, value) => {
+				paths.push(path);
+				return path === "step/complete"
+					? new Response(body, { status: 400 })
+					: await broker.transport.post(path, value);
+			},
+		});
+		const error = await runtime
+			.executeWorkflow(
+				"exec",
+				({ step }) => step.run("effect", callback, { retries: 3 }),
+				{},
+				{},
+				3,
+				onError,
+			)
+			.catch((failure: unknown) => failure);
+		expect(error).toBeInstanceOf(Error);
+		expect((error as Error).name).toBe("WorkflowAcknowledgementError");
+		expect(((error as Error).cause as Error).message).toBe("HTTP 400: " + body);
+		expect(callback).toHaveBeenCalledTimes(1);
+		expect(paths).toEqual(["step/start", "step/complete"]);
+		expect(onError).not.toHaveBeenCalled();
+	});
+	it("keeps a workflow uncertain when a negative HTTP 500 reply follows a committed step", async () => {
+		vi.useFakeTimers();
+		const broker = createBroker();
+		const callback = vi.fn(async () => "side effect succeeded");
+		const onError = vi.fn();
+		const errorBody = JSON.stringify({
+			success: false,
+			error: "database connection lost after commit",
+		});
+		const runtime = createWorkflowRuntime({
+			...broker.transport,
+			post: async (path, body) => {
+				const result = await broker.transport.post(path, body);
+				return path === "step/complete"
+					? new Response(errorBody, { status: 500 })
+					: result;
+			},
+		});
+		const result = runtime
+			.executeWorkflow(
+				"exec",
+				({ step }) => step.run("effect", callback, { retries: 3 }),
+				{},
+				{},
+				3,
+				onError,
+			)
+			.catch((failure: unknown) => failure);
+		await vi.runAllTimersAsync();
+		const error = await result;
+		expect((error as Error).name).toBe("WorkflowAcknowledgementError");
+		expect(((error as Error).cause as Error).message).toBe(
+			"HTTP 500: " + errorBody,
+		);
+		expect(broker.steps.get("effect")).toEqual({
+			completed: true,
+			output: "side effect succeeded",
+		});
+		expect(callback).toHaveBeenCalledTimes(1);
+		expect(broker.count("step/complete")).toBe(3);
+		expect(broker.count("step/retry")).toBe(0);
+		expect(broker.count("step/fail")).toBe(0);
+		expect(broker.count("fail")).toBe(0);
+		expect(broker.count("complete")).toBe(0);
+		expect(onError).not.toHaveBeenCalled();
+	});
+	it("retains the original transport Error object as the acknowledgement cause", async () => {
+		vi.useFakeTimers();
+		const broker = createBroker();
+		const transportError = new Error("original transport fault");
+		const callback = vi.fn(async () => "side effect succeeded");
+		const runtime = createWorkflowRuntime({
+			...broker.transport,
+			post: async (path, body) => {
+				if (path === "step/complete") {
+					throw transportError;
+				}
+				return await broker.transport.post(path, body);
+			},
+		});
+		const result = runtime
+			.executeWorkflow(
+				"exec",
+				({ step }) => step.run("effect", callback),
+				{},
+				{},
+			)
+			.catch((failure: unknown) => failure);
+		await vi.runAllTimersAsync();
+		const error = await result;
+		expect((error as Error).name).toBe("WorkflowAcknowledgementError");
+		expect((error as Error).cause).toBe(transportError);
+		expect(callback).toHaveBeenCalledTimes(1);
+	});
+	it("bounds internal response diagnostics without appending request data", async () => {
+		const broker = createBroker();
+		const runtime = createWorkflowRuntime({
+			...broker.transport,
+			post: async (path, body) =>
+				path === "step/complete"
+					? new Response("internal failure " + "x".repeat(20000), {
+							status: 400,
+						})
+					: await broker.transport.post(path, body),
+		});
+		const error = await runtime
+			.executeWorkflow(
+				"exec",
+				({ step }) =>
+					step.run("effect", async () => "done", {
+						input: { secret: "request-data-must-not-appear" },
+					}),
+				{},
+				{},
+			)
+			.catch((failure: unknown) => failure);
+		const cause = (error as Error).cause as Error;
+		expect(cause.message).toHaveLength(
+			"HTTP 400: ".length + 8192 + " [truncated]".length,
+		);
+		expect(cause.message.endsWith(" [truncated]")).toBe(true);
+		expect(cause.message).not.toContain("request-data-must-not-appear");
+		expect(broker.count("fail")).toBe(0);
+	});
+	it("preserves application rejection details without assuming a pre-commit rejection contract", async () => {
+		const broker = createBroker();
+		const rejection = { success: false, error: "validation rejected" };
+		const callback = vi.fn(async () => "done");
+		const onError = vi.fn();
+		const runtime = createWorkflowRuntime({
+			...broker.transport,
+			post: async (path, body) =>
+				path === "step/complete"
+					? Response.json(rejection)
+					: await broker.transport.post(path, body),
+		});
+		const error = await runtime
+			.executeWorkflow(
+				"exec",
+				({ step }) => step.run("effect", callback),
+				{},
+				{},
+				3,
+				onError,
+			)
+			.catch((failure: unknown) => failure);
+		expect((error as Error).name).toBe("WorkflowAcknowledgementError");
+		expect(((error as Error).cause as Error).message).toBe(
+			"Acknowledgement rejected: " + JSON.stringify(rejection),
+		);
+		expect(callback).toHaveBeenCalledTimes(1);
+		expect(broker.count("fail")).toBe(0);
+		expect(onError).not.toHaveBeenCalled();
+	});
+}
+describe(
+	"workflow acknowledgement rejection protocol",
+	registerAcknowledgementProtocolCases,
+);

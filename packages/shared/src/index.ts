@@ -50,3 +50,5 @@ export * from "./build-enums.js";
 export * from "./request-diagnostics.js";
 export * from "./request-attribution.js";
 export * from "./request-failure.js";
+export * from "./sandbox-policy.js";
+export * from "./ai-delegation-client.js";

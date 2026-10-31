@@ -6,6 +6,7 @@ import { Command } from "commander";
 
 import { loginCommand } from "./login.js";
 import { logoutCommand } from "./logout.js";
+import { whoamiCommand } from "./whoami.js";
 
 export function createAuthCommand(): Command {
 	const auth = new Command("auth").description(
@@ -44,6 +45,16 @@ export function createAuthCommand(): Command {
 		)
 		.action(async () => {
 			await logoutCommand();
+		});
+
+	auth
+		.command("whoami")
+		.description(
+			"Show verified canonical issuer and subject without credentials or profile data",
+		)
+		.option("--json", "Output safe identity metadata as JSON")
+		.action(async (options: { json?: boolean }) => {
+			await whoamiCommand(options);
 		});
 
 	return auth;

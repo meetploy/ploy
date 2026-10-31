@@ -283,6 +283,10 @@ function createWorkflowStep() {
 function createMockAi(baseUrl: string, token: string): Ai {
 	return {
 		aiGatewayLogId: null,
+		delegate: () =>
+			Promise.reject(new Error("AI delegation is not implemented in tests")),
+		revoke: () =>
+			Promise.reject(new Error("AI revocation is not implemented in tests")),
 		gateway: () => ({
 			run: () =>
 				Promise.reject(new Error("AI gateway is not implemented in tests")),
