@@ -19,7 +19,7 @@
  *    environment (GitHub token, secrets, agent logins): every create and resume
  *    passes noEnv.
  */
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
@@ -540,36 +540,66 @@ export class BoatRuntime implements SandboxRuntime {
 		}
 		validateBoatEnv(spec.env);
 		const prev = spec.previousHandle;
-		if (prev && (await this.reusePrevious(prev, spec, ttlSeconds))) {
+		if (
+			!spec.creationPending &&
+			prev &&
+			(await this.reusePrevious(prev, spec, ttlSeconds))
+		) {
 			if (explicitTemplate) {
 				await this.verifyTemplate(spec.template, spec.templateSnapshotId);
 			}
 			return prev;
 		}
 		await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+		const request = {
+			org: this.org,
+			createSandboxRequest: {
+				ttlSeconds,
+				env: Object.fromEntries(
+					Object.entries(spec.env).sort(([a], [b]) =>
+						a < b ? -1 : a > b ? 1 : 0,
+					),
+				),
+				noEnv: true,
+				type: (spec.machineType ?? this.machineType) as
+					| CreateSandboxRequestTypeEnum
+					| undefined,
+				from: spec.template ?? this.template,
+			},
+		};
+		if (!spec.reserveCreation) {
+			throw new Error("Boat create requires a persisted creation reservation");
+		}
+		const idempotencyKey = await spec.reserveCreation(
+			boatCreationRequestHash(request),
+			{
+				snapshotId: spec.templateSnapshotId ?? this.templateSnapshotId ?? null,
+				profile: spec.capabilityProfile ?? null,
+			},
+		);
+		if (
+			typeof idempotencyKey !== "string" ||
+			!/^[\x21-\x7e]{1,255}$/.test(idempotencyKey)
+		) {
+			throw new Error(
+				"Boat creation reservation returned an invalid idempotency key",
+			);
+		}
 		const created = await this.call("create", () =>
-			this.api.create({
-				org: this.org,
-				createSandboxRequest: {
-					ttlSeconds,
-					env: spec.env,
-					noEnv: true,
-					type: (spec.machineType ?? this.machineType) as
-						| CreateSandboxRequestTypeEnum
-						| undefined,
-					from: spec.template ?? this.template,
-				},
-			}),
+			this.api.create({ ...request, idempotencyKey }),
 		);
 		const sandboxId = created.sandbox.id;
+		await spec.onAllocated?.(sandboxId);
 		try {
 			await this.waitFor(sandboxId, RUNNING_STATES);
 			if (explicitTemplate) {
 				await this.verifyTemplate(spec.template, spec.templateSnapshotId);
 			}
 		} catch (error) {
-			// Don't strand a machine that already holds this launch's env.
-			await this.destroy(sandboxId).catch(() => undefined);
+			// A persisted allocation remains recoverable even if readiness is uncertain.
+			if (!spec.onAllocated) {
+				await this.destroy(sandboxId).catch(() => undefined);
+			}
 			throw error;
 		}
 		// Mark it as Ploy's so the retention sweeper can find orphans. Optional:
@@ -1332,6 +1362,44 @@ export class BoatRuntime implements SandboxRuntime {
 		}
 		return true;
 	}
+
+	public async inspectState(
+		handle: string,
+	): Promise<
+		| "running"
+		| "stopped"
+		| "transitioning"
+		| "missing"
+		| "destroyed"
+		| "unknown"
+	> {
+		if (!isBoatId(handle)) {
+			return "unknown";
+		}
+		try {
+			const info = await this.api.get({ sandboxId: handle });
+			switch (info?.sandbox?.state) {
+				case "running":
+				case "ready":
+				case "idle":
+					return "running";
+				case "archived":
+					return "stopped";
+				case "init":
+				case "provisioning":
+				case "provisioned":
+				case "cloning":
+				case "archiving":
+					return "transitioning";
+				case "cancelled":
+					return "destroyed";
+				default:
+					return "unknown";
+			}
+		} catch (error) {
+			return isNotFound(error) ? "missing" : "unknown";
+		}
+	}
 }
 
 /**
@@ -1375,4 +1443,19 @@ async function isActionForbidden(error: unknown): Promise<boolean> {
 		"code" in body &&
 		body.code === "api_key_action_forbidden"
 	);
+}
+
+function boatCreationRequestHash(request: {
+	org?: string;
+	createSandboxRequest: unknown;
+}): string {
+	const canonical = JSON.stringify(request, (_key: string, value: unknown) => {
+		if (value && typeof value === "object" && !Array.isArray(value)) {
+			return Object.fromEntries(
+				Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+			);
+		}
+		return value;
+	});
+	return `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
 }

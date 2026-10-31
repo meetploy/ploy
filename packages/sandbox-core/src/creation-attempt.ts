@@ -1,0 +1,88 @@
+import { randomUUID } from "node:crypto";
+
+import type {
+	SandboxCreationAttempt,
+	SandboxCreationBinding,
+} from "@meetploy/shared";
+
+/** Local uncertainty bound, not a claim about the provider's undocumented key-retention duration. */
+export const SANDBOX_CREATION_RETRY_MS = 10 * 60 * 1000;
+
+function validAttempt(value: unknown): value is SandboxCreationAttempt {
+	if (!value || typeof value !== "object") {
+		return false;
+	}
+	const attempt = value as Record<string, unknown>;
+	const binding = attempt.binding as Record<string, unknown> | undefined;
+	return (
+		attempt.version === 1 &&
+		typeof attempt.key === "string" &&
+		/^[A-Za-z0-9_-]{1,128}$/.test(attempt.key) &&
+		typeof attempt.requestHash === "string" &&
+		/^[a-f0-9]{64}$/.test(attempt.requestHash) &&
+		typeof attempt.createdAt === "number" &&
+		Number.isSafeInteger(attempt.createdAt) &&
+		attempt.createdAt > 0 &&
+		typeof attempt.provider === "string" &&
+		Boolean(attempt.provider) &&
+		(attempt.allocatedHandle === null ||
+			typeof attempt.allocatedHandle === "string") &&
+		(attempt.policyKey === null || typeof attempt.policyKey === "string") &&
+		Boolean(binding) &&
+		(binding!.snapshotId === null || typeof binding!.snapshotId === "string") &&
+		(binding!.profile === null ||
+			binding!.profile === "isolated" ||
+			binding!.profile === "task-supervisor")
+	);
+}
+
+/** Called only at the actual provider-create boundary, after a prior known unit is confirmed unusable. */
+export function reserveSandboxCreation(
+	current: unknown,
+	requestHash: string,
+	provider: string,
+	binding: SandboxCreationBinding,
+	policyKey: string | null,
+	now = Date.now(),
+): SandboxCreationAttempt {
+	if (!/^[a-f0-9]{64}$/.test(requestHash)) {
+		throw new Error("Invalid provider creation fingerprint");
+	}
+	if (current !== undefined && current !== null && !validAttempt(current)) {
+		throw new Error(
+			"Stored provider creation attempt is invalid; reconciliation required",
+		);
+	}
+	if (current && validAttempt(current) && current.allocatedHandle === null) {
+		if (
+			current.requestHash !== requestHash ||
+			current.provider !== provider ||
+			current.binding.snapshotId !== binding.snapshotId ||
+			current.binding.profile !== binding.profile ||
+			current.policyKey !== policyKey
+		) {
+			throw new Error(
+				"Provider creation input changed during an uncertain attempt; reconciliation required",
+			);
+		}
+		if (
+			now < current.createdAt ||
+			now - current.createdAt >= SANDBOX_CREATION_RETRY_MS
+		) {
+			throw new Error(
+				"Provider creation uncertainty deadline reached; reconciliation required without a new key",
+			);
+		}
+		return current;
+	}
+	return {
+		version: 1,
+		key: randomUUID(),
+		requestHash,
+		createdAt: now,
+		provider,
+		binding: { ...binding },
+		policyKey,
+		allocatedHandle: null,
+	};
+}

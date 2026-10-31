@@ -85,6 +85,7 @@ function toRecord(row: SandboxRow): SandboxRecord {
 		volumeName: row.volumeName,
 		image: row.image,
 		launchPolicyKey: row.launchPolicyKey,
+		creationAttempt: row.creationAttempt,
 		lastActiveAt: row.lastActiveAt,
 		projectId: row.projectId,
 		organizationId: row.organizationId,
@@ -169,6 +170,9 @@ export const dbStore: SandboxStore = {
 		}
 		if (patch.launchPolicyKey !== undefined) {
 			set.launchPolicyKey = patch.launchPolicyKey;
+		}
+		if (patch.creationAttempt !== undefined) {
+			set.creationAttempt = patch.creationAttempt;
 		}
 		if (patch.image !== undefined) {
 			set.image = patch.image;

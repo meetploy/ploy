@@ -39,6 +39,7 @@ import type {
 	RequestAttribution,
 	DiagnosticEvent,
 	WorkerJobKind,
+	SandboxCreationAttempt,
 } from "@meetploy/shared";
 
 export {
@@ -2222,6 +2223,7 @@ export const sandbox = snakeCase.table(
 		volumeName: text().notNull(),
 		image: text().notNull(),
 		launchPolicyKey: text(),
+		creationAttempt: jsonb().$type<SandboxCreationAttempt>(),
 		sleepAfterS: integer().notNull().default(600),
 		keepAlive: boolean().notNull().default(false),
 		lastActiveAt: timestamp().notNull().defaultNow(),

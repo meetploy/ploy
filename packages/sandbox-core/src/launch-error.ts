@@ -1,9 +1,9 @@
 export interface SandboxLaunchContext {
 	sandboxId: string;
 	projectId: string;
-	containerId: string;
+	containerId: string | null;
 	provider: string;
-	phase: "receipt" | "environment" | "readiness";
+	phase: "creation" | "receipt" | "environment" | "readiness";
 }
 
 export class SandboxLaunchError extends Error {

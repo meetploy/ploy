@@ -38,4 +38,4 @@ jobs:
           set -eux
           ${{ inputs.cmd }}
         env:
-          TURBO_CONCURRENCY: 4
+          TURBO_CONCURRENCY: ${{ contains(inputs.cmd, 'pnpm lint') && '2' || '4' }}

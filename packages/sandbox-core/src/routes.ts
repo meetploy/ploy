@@ -2,6 +2,7 @@ import { Hono } from "hono";
 
 import { BUILD_SANDBOX_PREFIX, verifySandboxToken } from "@meetploy/shared";
 
+import { validateInspectionOptions } from "./inspection.js";
 import { SandboxLaunchError } from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
 import { ProcessStartError } from "./process-start.js";
@@ -15,6 +16,7 @@ import type {
 	SandboxLaunchOptions,
 	SandboxScope,
 	SandboxProcessStartRequest,
+	SandboxInspectOptions,
 } from "@meetploy/shared";
 import type { Context } from "hono";
 
@@ -721,6 +723,42 @@ export function createSandboxRoutes(
 			);
 		} catch (error) {
 			return serverError("processes/start", error, log);
+		}
+	});
+
+	routes.post("/:externalId/inspect", async (c: Context) => {
+		const body = await c.req.json<{
+			scope: SandboxScope;
+			processId?: unknown;
+			markerPath?: unknown;
+		}>();
+		const resolved = await resolveScope(c, body.scope);
+		if (!resolved) {
+			return unauthorized(c);
+		}
+		if (body.processId !== undefined && typeof body.processId !== "string") {
+			return badRequest("processId must be a string");
+		}
+		if (body.markerPath !== undefined && typeof body.markerPath !== "string") {
+			return badRequest("markerPath must be an absolute string");
+		}
+		const inspectionOptions: SandboxInspectOptions = {
+			processId: body.processId,
+			markerPath: body.markerPath,
+		};
+		try {
+			validateInspectionOptions(inspectionOptions);
+		} catch (error) {
+			return badRequest(
+				error instanceof Error ? error.message : "Invalid inspection options",
+			);
+		}
+		try {
+			return Response.json(
+				await manager.inspect(resolved.scope, inspectionOptions),
+			);
+		} catch (error) {
+			return serverError("inspect", error, log);
 		}
 	});
 
