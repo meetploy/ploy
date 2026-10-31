@@ -13,9 +13,9 @@ Write a docs page that documents one surface of the product — a dashboard page
 
 ## Prerequisites
 
-- The dev stack must be running: `docker compose up -d` then `pnpm dev` — UI on :3002, API on :4002, Docs on :3005. Run `pnpm run setup` first if the DB is stale.
-- Playwright MCP for screenshots.
-- **A local account**: the seed (`packages/db/src/seed.ts`) creates `admin@example.com` with a GitHub OAuth account but **no password**, so you cannot just log in as it. Either sign up a fresh account at `http://localhost:3002/signup` using the seeded invite code `555`, or set a password on the seeded user first. Don't document a login path you haven't actually walked.
+- Load `.agents/skills/local-test-environment/SKILL.md`; run `pnpm local:setup` then `pnpm local:dev` for an isolated UI (:3002) and API (:4002), with local Ploy Git source storage and MinIO deployment storage. Do not reset the shared stack with `pnpm setup`. Start Docs separately on :3005 only if needed.
+- Playwright MCP for screenshots. If the browser is unavailable, report that limitation; do not invent screenshots or confuse it with an auth blocker.
+- **A local account**: sign in at `http://localhost:3002/login` with `admin@example.com` / `ploy-local-password`. The seed provides a verified owner account with a real password credential; no GitHub or email delivery is needed. For a fresh signup, `pnpm local:invite` prints a new one-use signup link. Do not rely on invite `555` remaining unused. Run `pnpm local:check` before browser work to verify login/signup and storage readiness.
 - URL patterns: org-level pages are `/dashboard/<orgId>/<page>` (e.g. `databases`, `domains`, `logs`, `workflows`, `settings`), project pages are `/dashboard/<orgId>/<projectId>/...`, and deployments live at `/deployment/<deploymentId>`. The seeded org is `test-org-id` with project `test-project-id`.
 
 ## Step 1 — Understand the page
