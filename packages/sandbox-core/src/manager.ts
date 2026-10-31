@@ -1500,6 +1500,16 @@ export class SandboxManager {
 	async destroy(scope: SandboxScope, idleBefore?: Date): Promise<boolean> {
 		const protectedRecord = await this.store.find(scope);
 		if (protectedRecord?.protectedLease) {
+			if (
+				idleBefore &&
+				(protectedRecord.protectedLease.expiresAt > Date.now() ||
+					(protectedRecord.status !== "sleeping" &&
+						protectedRecord.status !== "stopped") ||
+					protectedRecord.lastActiveAt >= idleBefore ||
+					this.isBusy(protectedRecord.id))
+			) {
+				return false;
+			}
 			if (!this.protectedOperations) {
 				throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 			}

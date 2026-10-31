@@ -205,5 +205,13 @@ function protectedManagerTests() {
 		expect(f.resolve).not.toHaveBeenCalled();
 		expect(f.initialize).not.toHaveBeenCalled();
 	});
+	test("retention cannot turn a stale idle candidate into revocation of a live protected lease", async () => {
+		const f = fixture();
+		await f.manager.ensureRunning(scope);
+		expect(await f.manager.destroy(scope, new Date(Date.now() + 1000))).toBe(
+			false,
+		);
+		expect(f.runtime.destroy).not.toHaveBeenCalled();
+	});
 }
 describe("protected sandbox manager boundary", protectedManagerTests);
