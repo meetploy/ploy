@@ -27,6 +27,7 @@ export const WORKFLOW_SUSPENDABLE_HEADER = "X-Ploy-Workflow-Suspendable";
 
 export interface WorkflowRuntimeResponse {
 	ok: boolean;
+	status?: number;
 	json: () => Promise<unknown>;
 	text: () => Promise<string>;
 }
@@ -57,7 +58,7 @@ export interface WorkflowResume {
 }
 
 export interface WorkflowStepOptions {
-	retries?: number;
+	retries?: number | false;
 	input?: unknown;
 }
 
@@ -143,10 +144,95 @@ export function createWorkflowRuntime(
 	interface InvocationState {
 		ranStep: boolean;
 		suspension: Suspension | null;
+		acknowledgementError: Error | null;
 	}
 
-	const post = (path: string, payload: unknown) =>
-		options.post(path, JSON.stringify(payload));
+	const currentFailure = (
+		state: InvocationState,
+		includeSuspension = false,
+	): Error | null =>
+		state.acknowledgementError ?? (includeSuspension ? state.suspension : null);
+	class WorkflowAcknowledgementError extends Error {
+		public constructor(path: string, cause: unknown) {
+			super("Workflow acknowledgement failed: " + path, { cause });
+			this.name = "WorkflowAcknowledgementError";
+		}
+	}
+	const acknowledge = async (
+		path: string,
+		payload: unknown,
+	): Promise<WorkflowRuntimeResponse> => {
+		let body: string;
+		try {
+			body = JSON.stringify(payload);
+		} catch (error) {
+			throw new WorkflowAcknowledgementError(path, error);
+		}
+		const repeatable = [
+			"step/complete",
+			"step/fail",
+			"complete",
+			"fail",
+		].includes(path);
+		for (let attempt = 0; ; attempt++) {
+			let retryable = true;
+			try {
+				const response = await options.post(path, body);
+				const status = response.status ?? (response.ok ? 200 : undefined);
+				retryable =
+					status === undefined ||
+					status === 408 ||
+					status === 429 ||
+					status >= 500;
+				if (!response.ok) {
+					const text = await response.text();
+					const detail =
+						text.length > 8192 ? text.slice(0, 8192) + " [truncated]" : text;
+					throw new Error(
+						(status === undefined ? "HTTP failure" : "HTTP " + String(status)) +
+							(detail ? ": " + detail : ""),
+					);
+				}
+				retryable = true;
+				const result = (await response.json()) as {
+					success?: boolean;
+					alreadyCompleted?: boolean;
+				} | null;
+				if (
+					!result ||
+					typeof result !== "object" ||
+					result.success === false ||
+					(result.success !== true &&
+						!(
+							path === "step/start" &&
+							typeof result.alreadyCompleted === "boolean"
+						))
+				) {
+					retryable = false;
+					const text = JSON.stringify(result);
+					throw new Error(
+						"Acknowledgement rejected: " +
+							(text && text.length > 8192
+								? text.slice(0, 8192) + " [truncated]"
+								: text),
+					);
+				}
+				return {
+					ok: true,
+					status,
+					json: async () => result,
+					text: async () => JSON.stringify(result),
+				};
+			} catch (error) {
+				if (!repeatable || !retryable || attempt >= 2) {
+					throw new WorkflowAcknowledgementError(path, error);
+				}
+				await new Promise<void>((resolve) => {
+					setTimeout(resolve, 100 * 2 ** attempt);
+				});
+			}
+		}
+	};
 
 	const inLogContext = <T>(context: WorkflowLogContext, fn: () => T): T =>
 		withLogContext ? withLogContext(context, fn) : fn();
@@ -166,8 +252,8 @@ export function createWorkflowRuntime(
 		});
 	};
 
-	const startStep = async (body: Record<string, unknown>) => {
-		const response = await post("step/start", body);
+	const startStepRequest = async (body: Record<string, unknown>) => {
+		const response = await acknowledge("step/start", body);
 		if (!response.ok) {
 			throw new Error(`Failed to start step: ${await response.text()}`);
 		}
@@ -177,10 +263,9 @@ export function createWorkflowRuntime(
 		};
 	};
 
-	// A result the broker did not save would make every replay run the step
-	// again, so failing to save it fails the workflow.
-	const completeStep = async (body: Record<string, unknown>) => {
-		const response = await post("step/complete", body);
+	// Uncertain completion is an acknowledgement error, never a callback failure.
+	const completeStepRequest = async (body: Record<string, unknown>) => {
+		const response = await acknowledge("step/complete", body);
 		if (!response.ok) {
 			throw new Error(`Failed to save step result: ${await response.text()}`);
 		}
@@ -203,6 +288,23 @@ export function createWorkflowRuntime(
 		resume: WorkflowResume | null | undefined,
 		state: InvocationState,
 	): WorkflowRuntimeStep => {
+		const guardAcknowledgement = async <T>(
+			fn: () => Promise<T>,
+		): Promise<T> => {
+			try {
+				return await fn();
+			} catch (error) {
+				state.acknowledgementError =
+					error instanceof Error ? error : new Error(String(error));
+				throw error;
+			}
+		};
+		const post = (path: string, body: unknown) =>
+			guardAcknowledgement(() => acknowledge(path, body));
+		const startStep = (body: Record<string, unknown>) =>
+			guardAcknowledgement(() => startStepRequest(body));
+		const completeStep = (body: Record<string, unknown>) =>
+			guardAcknowledgement(() => completeStepRequest(body));
 		const suspendable = resume?.suspendable === true;
 		const completedSteps =
 			resume?.completedSteps && typeof resume.completedSteps === "object"
@@ -232,6 +334,9 @@ export function createWorkflowRuntime(
 				fn: () => T | Promise<T>,
 				options?: WorkflowStepOptions,
 			): Promise<T> {
+				if (state.acknowledgementError) {
+					throw state.acknowledgementError;
+				}
 				const currentStepIndex = stepIndex++;
 				if (state.suspension) {
 					throw state.suspension;
@@ -243,7 +348,13 @@ export function createWorkflowRuntime(
 				if (suspendable && state.ranStep) {
 					suspend(null);
 				}
-				const maxRetries = options?.retries ?? defaultRetries;
+				const maxRetries =
+					options?.retries === false ? 0 : (options?.retries ?? defaultRetries);
+				if (!Number.isSafeInteger(maxRetries) || maxRetries < 0) {
+					throw new Error(
+						"Step retries must be a non-negative safe integer or false",
+					);
+				}
 				const logContext = (attempt: number): WorkflowLogContext => ({
 					workflowExecutionId: executionId,
 					stepName,
@@ -276,6 +387,10 @@ export function createWorkflowRuntime(
 					try {
 						result = await inLogContext(logContext(attempt + 1), () => fn());
 					} catch (error) {
+						const interruption = currentFailure(state, true);
+						if (interruption) {
+							throw interruption;
+						}
 						lastError =
 							error instanceof Error ? error : new Error(String(error));
 						if (attempt < maxRetries) {
@@ -359,6 +474,19 @@ export function createWorkflowRuntime(
 			},
 
 			async sleep(durationMs: number): Promise<void> {
+				if (state.acknowledgementError) {
+					throw state.acknowledgementError;
+				}
+				if (
+					!Number.isFinite(durationMs) ||
+					durationMs < 0 ||
+					(!suspendable && durationMs > 2147483647) ||
+					(suspendable && Date.now() + durationMs > 8640000000000000)
+				) {
+					throw new Error(
+						"Sleep duration must be finite, non-negative, and within the supported timer/deadline range",
+					);
+				}
 				const sleepStepIndex = stepIndex++;
 				const stepName = `__sleep_${String(sleepStepIndex)}`;
 				if (state.suspension) {
@@ -459,7 +587,11 @@ export function createWorkflowRuntime(
 			) => unknown,
 			resume?: WorkflowResume | null,
 		): Promise<unknown> {
-			const state: InvocationState = { ranStep: false, suspension: null };
+			const state: InvocationState = {
+				ranStep: false,
+				suspension: null,
+				acknowledgementError: null,
+			};
 			const step = createStepContext(
 				executionId,
 				defaultRetries,
@@ -475,14 +607,19 @@ export function createWorkflowRuntime(
 				[suspendedMarker]: true,
 				resumeAt: suspension.resumeAt,
 			});
+			let output: unknown;
 			try {
-				const output = await workflowFn(context);
+				output = await workflowFn(context);
+				if (state.acknowledgementError) {
+					throw state.acknowledgementError;
+				}
 				if (state.suspension) {
 					return suspended(state.suspension);
 				}
-				await post("complete", { executionId, output });
-				return output;
 			} catch (error) {
+				if (state.acknowledgementError) {
+					throw state.acknowledgementError;
+				}
 				if (state.suspension) {
 					return suspended(state.suspension);
 				}
@@ -497,12 +634,18 @@ export function createWorkflowRuntime(
 						console.error("[workflow] onError hook threw:", hookError);
 					}
 				}
-				await post("fail", {
+				const acknowledgementFailure = currentFailure(state);
+				if (acknowledgementFailure) {
+					throw acknowledgementFailure;
+				}
+				await acknowledge("fail", {
 					executionId,
 					error: formatError(error),
 				});
 				throw error;
 			}
+			await acknowledge("complete", { executionId, output });
+			return output;
 		},
 
 		isSuspended(value: unknown): value is WorkflowSuspended {

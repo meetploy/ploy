@@ -1,0 +1,188 @@
+import { randomUUID } from "node:crypto";
+
+import { db, sql, tables } from "@meetploy/db";
+import { createDelegatedAIToken, isAIDelegationScope } from "@meetploy/shared";
+
+import type { AITokenPayload } from "@meetploy/shared";
+
+function failure(status: number, message: string): Response {
+	return Response.json({ error: true, status, message }, { status });
+}
+
+export async function readAIObject(
+	request: Request,
+	limit = 16 * 1024 * 1024,
+): Promise<Record<string, unknown> | Response> {
+	const reader = request.body?.getReader();
+	const decoder = new TextDecoder("utf-8", { fatal: true });
+	let text = "";
+	let size = 0;
+	try {
+		if (reader) {
+			while (true) {
+				const { done, value } = await reader.read();
+				if (done) {
+					break;
+				}
+				size += value.byteLength;
+				if (size > limit) {
+					await reader.cancel();
+					return failure(413, "AI request body too large");
+				}
+				text += decoder.decode(value, { stream: true });
+			}
+		}
+		text += decoder.decode();
+		const parsed: unknown = JSON.parse(text);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			return failure(400, "AI request requires a JSON object");
+		}
+		return parsed as Record<string, unknown>;
+	} catch {
+		return failure(400, "AI request requires a JSON object");
+	} finally {
+		reader?.releaseLock();
+	}
+}
+
+export async function handleAIDelegation(
+	request: Request,
+	parent: AITokenPayload,
+	path: string,
+): Promise<Response> {
+	if (request.method !== "POST") {
+		return failure(404, "AI endpoint not available");
+	}
+	if (
+		parent.typ === "ai-delegated" ||
+		parent.delegation ||
+		!/^Bearer\s+\S+$/i.test(request.headers.get("authorization") ?? "")
+	) {
+		return failure(
+			403,
+			"Only project AI Bearer credentials may manage delegations",
+		);
+	}
+	const input = await readAIObject(request, 64 * 1024);
+	if (input instanceof Response) {
+		return input;
+	}
+	if (path === "/delegate/revoke") {
+		if (
+			typeof input.grantId !== "string" ||
+			!input.grantId ||
+			input.grantId.length > 256
+		) {
+			return failure(400, "grantId is required");
+		}
+		const revoked = await revokeAIDelegation(
+			parent.projectId,
+			input.grantId,
+			parent.deploymentId,
+		);
+		return revoked
+			? Response.json({ revoked: true })
+			: failure(404, "AI delegation not found");
+	}
+	const result = await issueAIDelegation(parent, input);
+	return result instanceof Response ? result : Response.json(result);
+}
+
+export async function consumeAIDelegation(
+	payload: AITokenPayload,
+): Promise<Response | undefined> {
+	const scope = payload.delegation;
+	if (!scope) {
+		return;
+	}
+	const table = tables.aiDelegation;
+	const grant = await db.query.aiDelegation.findFirst({
+		where: {
+			id: scope.grantId,
+			projectId: payload.projectId,
+			tenantId: scope.tenantId,
+			taskId: scope.taskId,
+			revokedAt: { isNull: true },
+			expiresAt: { gt: new Date() },
+		},
+	});
+	if (
+		!grant ||
+		grant.deploymentId !== (payload.deploymentId ?? null) ||
+		grant.expiresAt.getTime() !== payload.exp
+	) {
+		return failure(403, "AI delegation revoked or unavailable");
+	}
+	const windowMs = (scope.rate?.windowSeconds ?? 600) * 1000;
+	const reset = sql`(${table.rateWindowStart} IS NULL OR ${table.rateWindowStart} <= now() - ${windowMs} * interval '1 millisecond')`;
+	const accepted = await db
+		.update(table)
+		.set({
+			requestCount: sql`${table.requestCount} + 1`,
+			rateWindowStart: sql`CASE WHEN ${reset} THEN now() ELSE ${table.rateWindowStart} END`,
+			rateWindowCount: sql`CASE WHEN ${reset} THEN 1 ELSE ${table.rateWindowCount} + 1 END`,
+		})
+		.where(
+			sql`${table.id} = ${scope.grantId} AND ${table.revokedAt} IS NULL AND ${table.expiresAt} > now() AND ${scope.maxRequests === undefined ? sql`true` : sql`${table.requestCount} < ${scope.maxRequests}`} AND ${scope.rate === undefined ? sql`true` : sql`(${reset} OR ${table.rateWindowCount} < ${scope.rate.requests})`}`,
+		)
+		.returning({ id: table.id });
+	if (!accepted.length) {
+		return failure(
+			429,
+			"AI delegation revoked, expired or request limit exceeded",
+		);
+	}
+	return undefined;
+}
+export async function revokeAIDelegation(
+	projectId: string,
+	grantId: string,
+	deploymentId?: string,
+): Promise<boolean> {
+	const revoked = await db
+		.update(tables.aiDelegation)
+		.set({ revokedAt: new Date() })
+		.where(
+			sql`${tables.aiDelegation.id} = ${grantId} AND ${tables.aiDelegation.projectId} = ${projectId} AND ${deploymentId ? sql`${tables.aiDelegation.deploymentId} = ${deploymentId}` : sql`true`}`,
+		)
+		.returning({ id: tables.aiDelegation.id });
+	return revoked.length > 0;
+}
+export async function issueAIDelegation(
+	parent: AITokenPayload,
+	input: Record<string, unknown>,
+): Promise<{ token: string; grantId: string; expiresAt: number } | Response> {
+	const scope = {
+		grantId: randomUUID(),
+		tenantId: input.tenantId,
+		taskId: input.taskId,
+		models: input.models,
+		maxRequests: input.maxRequests,
+		rate: input.rate,
+	};
+	if (
+		!isAIDelegationScope(scope) ||
+		!Number.isInteger(input.ttlSeconds) ||
+		Number(input.ttlSeconds) < 1 ||
+		Number(input.ttlSeconds) > 600
+	) {
+		return failure(
+			400,
+			"Invalid delegation scope: tenantId, taskId, models and ttlSeconds (1..600) are required",
+		);
+	}
+	const result = await createDelegatedAIToken(
+		parent,
+		scope,
+		Number(input.ttlSeconds),
+	);
+	await db.insert(tables.aiDelegation).values({
+		id: scope.grantId,
+		projectId: parent.projectId,
+		deploymentId: parent.deploymentId,
+		tenantId: scope.tenantId,
+		taskId: scope.taskId,
+		expiresAt: new Date(result.expiresAt),
+	});
+	return { ...result, grantId: scope.grantId };
+}

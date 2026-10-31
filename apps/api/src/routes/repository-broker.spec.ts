@@ -269,7 +269,7 @@ describe("repository broker HTTP authority", () => {
 function nonmemberGateway() {
 	const { publicRoutes, managementRoutes, auth } = fixture();
 	const gateway = createRepositoryBrokerPublicGateway(publicRoutes);
-	const maintainerMembership = vi.fn((c: Context<ServerTypes>) =>
+	const maintainerMembership = vi.fn(async (c: Context<ServerTypes>) =>
 		c.json({ message: "Operator organization membership required" }, 403),
 	);
 	gateway.use("/*", maintainerMembership);

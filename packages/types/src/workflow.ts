@@ -94,9 +94,11 @@ export interface WorkflowBinding {
  */
 export interface WorkflowStepOptions {
 	/**
-	 * Number of times to retry the step on failure.
+	 * Number of callback retries after failure. Use false (or 0) for non-idempotent side effects.
+	 * Completion acknowledgement retries never rerun a successful callback.
+	 * This does not guarantee exactly-once effects across process crashes or replay.
 	 */
-	retries?: number;
+	retries?: number | false;
 
 	/**
 	 * Optional serializable input snapshot to persist for this step.
@@ -122,7 +124,9 @@ export interface WorkflowStep {
 	) => Promise<T>;
 
 	/**
-	 * Sleep for a specified duration.
+	 * Persist a wake-up deadline and suspend when supported by the dispatcher.
+	 * Replay reuses the deadline and skips elapsed completed sleeps. Legacy
+	 * non-suspendable callers use a process-local timer without host-failure durability.
 	 * @param ms - The duration to sleep in milliseconds.
 	 * @returns A promise that resolves after the specified duration.
 	 */

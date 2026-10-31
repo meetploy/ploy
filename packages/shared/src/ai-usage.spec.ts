@@ -305,3 +305,78 @@ describe("AI usage normalization", () => {
 		expect(observer.finalUsageReceived).toBe(true);
 	});
 });
+
+describe("Responses usage normalization", () => {
+	it("reads nested completed SSE envelope", () => {
+		const observer = observe(
+			sse({
+				type: "response.completed",
+				response: {
+					model: "responses-model",
+					usage: { input_tokens: 11, output_tokens: 9, cost: "0.2" },
+				},
+			}),
+			"text/event-stream",
+		);
+		expect(observer.usage).toMatchObject({
+			model: "responses-model",
+			inputTokens: 11,
+			outputTokens: 9,
+			cost: "0.2",
+		});
+		expect(observer.finalUsageReceived).toBe(true);
+	});
+	it.each(["response.failed", "response.incomplete"])(
+		"records %s with usage as an upstream failure",
+		(type) => {
+			const observer = observe(
+				sse({
+					type,
+					response: {
+						status: type.slice("response.".length),
+						usage: { input_tokens: 11, output_tokens: 9 },
+					},
+				}),
+				"text/event-stream",
+			);
+			expect(observer.upstreamFailed).toBe(true);
+			expect(observer.finalUsageReceived).toBe(true);
+			expect(observer.usage).toMatchObject({
+				inputTokens: 11,
+				outputTokens: 9,
+				cost: null,
+			});
+		},
+	);
+	it("does not mistake in-progress usage for final usage", () => {
+		const observer = observe(
+			sse({
+				type: "response.in_progress",
+				response: { model: "responses-model", usage: { input_tokens: 11 } },
+			}),
+			"text/event-stream",
+		);
+		expect(observer.finalUsageReceived).toBe(false);
+	});
+	it.each(["failed", "incomplete"])(
+		"recognizes JSON status %s without retaining private response output",
+		(status) => {
+			const observer = observe(
+				JSON.stringify({
+					object: "response",
+					status,
+					error: null,
+					model: "responses-model",
+					output: [{ content: "private" }],
+					usage: { input_tokens: 11, output_tokens: 9 },
+				}),
+			);
+			expect(observer.upstreamFailed).toBe(true);
+			expect(observer.usage).toMatchObject({
+				model: "responses-model",
+				inputTokens: 11,
+				outputTokens: 9,
+			});
+		},
+	);
+});

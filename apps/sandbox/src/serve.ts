@@ -13,6 +13,7 @@ import {
 	startSandboxIdleSweeper,
 } from "@meetploy/sandbox-core";
 
+import { createBoatRecipeRoutes } from "./boat-recipe-routes.js";
 import { BoatRuntime } from "./boat-runtime.js";
 import { trackInFlightRequests } from "./drain.js";
 import { manager, provider, refreshAiTokens, runtime } from "./manager.js";
@@ -20,7 +21,7 @@ import { ensureEgressProxy, isolationEnabled } from "./network.js";
 import { sweepRetention, sweepAbandonedBuilds } from "./retention.js";
 import { authorizeSandboxScope } from "./scope.js";
 
-const app = new Hono();
+const app = new Hono().route("/v1/recipes", createBoatRecipeRoutes());
 app.use("*", createDiagnosticMiddleware("sandbox"));
 
 // Health check

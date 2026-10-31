@@ -116,7 +116,7 @@ function fakeApi(overrides: Record<string, unknown> = {}) {
 			operation: { status: "completed" },
 		}),
 		getNamedSnapshot: record("getNamedSnapshot", {
-			snapshot: { snapshotId: "snap-current" },
+			snapshot: { status: "ready", snapshotId: "snap-current" },
 		}),
 		...overrides,
 	};

@@ -2222,6 +2222,7 @@ export const sandbox = snakeCase.table(
 		// Named volume backing the sandbox filesystem; survives stop for resume
 		volumeName: text().notNull(),
 		image: text().notNull(),
+		launchPolicyKey: text(),
 		sleepAfterS: integer().notNull().default(600),
 		keepAlive: boolean().notNull().default(false),
 		lastActiveAt: timestamp().notNull().defaultNow(),
@@ -2466,6 +2467,186 @@ export const queueMessage = snakeCase.table(
 );
 
 // Message delivery tracking
+
+export const nativeOauthCode = snakeCase.table(
+	"native_oauth_code",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		codeHash: text().notNull().unique(),
+		registrationRevision: integer(),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		clientId: text().notNull(),
+		redirectUri: text().notNull(),
+		codeChallenge: text().notNull(),
+		scope: text().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [index("native_oauth_code_user_id_idx").on(table.userId)],
+);
+
+export const nativeOauthGrant = snakeCase.table(
+	"native_oauth_grant",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		clientId: text().notNull(),
+		scope: text().notNull(),
+		registrationRevision: integer(),
+		expiresAt: timestamp().notNull(),
+		revokedAt: timestamp(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [index("native_oauth_grant_user_id_idx").on(table.userId)],
+);
+
+export const nativeOauthCredential = snakeCase.table(
+	"native_oauth_credential",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		grantId: cText()
+			.notNull()
+			.references(() => nativeOauthGrant.id, { onDelete: "cascade" }),
+		accessHash: text().notNull().unique(),
+		refreshHash: text().notNull().unique(),
+		accessExpiresAt: timestamp().notNull(),
+		usedAt: timestamp(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [index("native_oauth_credential_grant_id_idx").on(table.grantId)],
+);
+
+export const nativeOauthClient = snakeCase.table(
+	"native_oauth_client",
+	{
+		clientId: text().primaryKey(),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		name: text().notNull(),
+		redirectUris: text().array().notNull(),
+		scopes: text().array().notNull(),
+		revision: integer().notNull().default(1),
+		allowPublicLogin: boolean().notNull().default(false),
+		deletedAt: timestamp(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	(table) => [
+		index("native_oauth_client_organization_id_idx").on(table.organizationId),
+	],
+);
+
+export const nativeOauthConsent = snakeCase.table(
+	"native_oauth_consent",
+	{
+		tokenHash: text().primaryKey(),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		clientId: text()
+			.notNull()
+			.references(() => nativeOauthClient.clientId, { onDelete: "cascade" }),
+		registrationRevision: integer().notNull(),
+		redirectUri: text().notNull(),
+		codeChallenge: text().notNull(),
+		scope: text().notNull(),
+		state: text().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [index("native_oauth_consent_client_id_idx").on(table.clientId)],
+);
+
+export const aiDelegation = snakeCase.table("ai_delegation", {
+	id: cText().primaryKey(),
+	projectId: cText()
+		.notNull()
+		.references(() => project.id, { onDelete: "cascade" }),
+	deploymentId: cText().references(() => deployment.id, {
+		onDelete: "cascade",
+	}),
+	tenantId: text().notNull(),
+	taskId: text().notNull(),
+	expiresAt: timestamp({ withTimezone: true }).notNull(),
+	revokedAt: timestamp({ withTimezone: true }),
+	createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+	requestCount: integer().notNull().default(0),
+	rateWindowStart: timestamp({ withTimezone: true }),
+	rateWindowCount: integer().notNull().default(0),
+});
+
+export const sandboxProjectPolicy = snakeCase.table(
+	"sandbox_project_policy",
+	{
+		projectId: cText()
+			.primaryKey()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		provider: text().notNull().default("docker"),
+		sourceKind: text().notNull().default("docker-image"),
+		image: text(),
+		templateName: text(),
+		templateSnapshotId: text(),
+		provenance: jsonb().$type<Record<string, unknown>>(),
+		capabilityProfile: text().notNull().default("isolated"),
+		revision: integer().notNull().default(1),
+		disabledAt: timestamp(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	(table) => [
+		index("sandbox_project_policy_organization_idx").on(table.organizationId),
+	],
+);
+
+export const sandboxRecipeOperation = snakeCase.table(
+	"sandbox_recipe_operation",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "restrict" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "restrict" }),
+		idempotencyKey: text().notNull(),
+		recipeHash: text().notNull(),
+		sourceDigest: text().notNull(),
+		recipe: jsonb().$type<Record<string, unknown>>().notNull(),
+		state: jsonb().$type<Record<string, unknown>>().notNull(),
+		phase: text().notNull().default("pending"),
+		errorCode: text(),
+		leaseOwner: text(),
+		leaseUntil: timestamp(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	(table) => [
+		unique("sandbox_recipe_operation_idempotency_unique").on(
+			table.organizationId,
+			table.projectId,
+			table.idempotencyKey,
+		),
+		index("sandbox_recipe_operation_project_idx").on(table.projectId),
+	],
+);
 
 export const serviceRepositoryBroker = snakeCase.table(
 	"service_repository_broker",

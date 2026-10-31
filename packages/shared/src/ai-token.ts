@@ -8,12 +8,21 @@ const PLACEHOLDER_SECRETS = new Set([
 ]);
 const MIN_PRODUCTION_SECRET_LENGTH = 32;
 
+export interface AIDelegationScope {
+	grantId: string;
+	tenantId: string;
+	taskId: string;
+	models: string[];
+	maxRequests?: number;
+	rate?: { requests: number; windowSeconds: number };
+}
+
 export interface AITokenPayload {
-	/** Token kind; separates AI tokens from sandbox scope tokens. */
-	typ?: "ai";
+	typ?: "ai" | "ai-delegated";
 	projectId: string;
 	deploymentId?: string;
 	exp: number;
+	delegation?: AIDelegationScope;
 }
 
 /**
@@ -60,10 +69,19 @@ function isAITokenPayload(value: unknown): value is AITokenPayload {
 	// A sandbox scope token is signed with the same secret; reject its kind (or,
 	// for tokens issued before `typ`, its organizationId) so it can't be replayed
 	// as an AI token.
-	if (payload.typ !== undefined && payload.typ !== "ai") {
+	if (
+		payload.typ !== undefined &&
+		payload.typ !== "ai" &&
+		payload.typ !== "ai-delegated"
+	) {
 		return false;
 	}
-	if ("organizationId" in payload) {
+	if (
+		(payload.typ === "ai-delegated"
+			? !isAIDelegationScope(payload.delegation)
+			: payload.delegation !== undefined) ||
+		"organizationId" in payload
+	) {
 		return false;
 	}
 	return (
@@ -99,28 +117,7 @@ export async function createAIToken(
 		payload.deploymentId = deploymentId;
 	}
 
-	const payloadStr = JSON.stringify(payload);
-	const payloadB64 = base64UrlEncode(payloadStr);
-	const encoder = new TextEncoder();
-	const key = await crypto.subtle.importKey(
-		"raw",
-		encoder.encode(getPloyTokenSecret()),
-		{ name: "HMAC", hash: "SHA-256" },
-		false,
-		["sign"],
-	);
-
-	const signature = await crypto.subtle.sign(
-		"HMAC",
-		key,
-		encoder.encode(payloadB64),
-	);
-
-	const signatureB64 = base64UrlEncode(
-		String.fromCharCode(...new Uint8Array(signature)),
-	);
-
-	return `${payloadB64}.${signatureB64}`;
+	return await signAIToken(payload);
 }
 
 export interface AITokenDiagnostics {
@@ -161,7 +158,7 @@ export function diagnoseAIToken(token: string): AITokenDiagnostics {
 	}
 
 	try {
-		const payload = JSON.parse(base64UrlDecode(parts[0]));
+		const payload = JSON.parse(decodeAITokenPayload(parts[0]));
 		if (!isAITokenPayload(payload)) {
 			return {
 				format: "malformed",
@@ -228,7 +225,7 @@ export async function verifyAIToken(
 			return null;
 		}
 
-		const payloadStr = base64UrlDecode(payloadB64);
+		const payloadStr = decodeAITokenPayload(payloadB64);
 		const payload = JSON.parse(payloadStr);
 
 		if (!isAITokenPayload(payload)) {
@@ -247,4 +244,95 @@ export async function verifyAIToken(
 
 		return null;
 	}
+}
+
+export function isAIDelegationScope(
+	value: unknown,
+): value is AIDelegationScope {
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		return false;
+	}
+	const scope = value as Record<string, unknown>;
+	const id = (v: unknown): v is string =>
+		typeof v === "string" && v.length > 0 && v.length <= 256;
+	const positive = (v: unknown): v is number =>
+		Number.isSafeInteger(v) && Number(v) > 0 && Number(v) <= 2_147_483_647;
+	const rate = scope.rate as Record<string, unknown> | undefined;
+	return (
+		id(scope.grantId) &&
+		id(scope.tenantId) &&
+		id(scope.taskId) &&
+		Array.isArray(scope.models) &&
+		scope.models.length > 0 &&
+		scope.models.length <= 100 &&
+		scope.models.every(id) &&
+		(scope.maxRequests === undefined || positive(scope.maxRequests)) &&
+		(rate === undefined ||
+			(rate !== null &&
+				typeof rate === "object" &&
+				positive(rate.requests) &&
+				positive(rate.windowSeconds) &&
+				rate.windowSeconds <= 600)) &&
+		new TextEncoder().encode(JSON.stringify(scope)).byteLength <= 4096
+	);
+}
+
+export async function createDelegatedAIToken(
+	parent: AITokenPayload,
+	scope: AIDelegationScope,
+	ttlSeconds: number,
+): Promise<{ token: string; expiresAt: number }> {
+	if (
+		parent.typ === "ai-delegated" ||
+		parent.delegation ||
+		!isAIDelegationScope(scope) ||
+		!Number.isInteger(ttlSeconds) ||
+		ttlSeconds < 1 ||
+		ttlSeconds > 600 ||
+		!Number.isFinite(parent.exp) ||
+		parent.exp <= Date.now()
+	) {
+		throw new Error("Invalid AI delegation scope or parent");
+	}
+	const expiresAt = Math.min(parent.exp, Date.now() + ttlSeconds * 1000);
+	const payload: AITokenPayload = {
+		typ: "ai-delegated",
+		projectId: parent.projectId,
+		deploymentId: parent.deploymentId,
+		exp: expiresAt,
+		delegation: scope,
+	};
+	if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > 4608) {
+		throw new Error("AI delegation token is too large");
+	}
+	const token = await signAIToken(payload);
+	return { token, expiresAt };
+}
+
+async function signAIToken(payload: AITokenPayload): Promise<string> {
+	const payloadB64 = base64UrlEncode(
+		String.fromCharCode(...new TextEncoder().encode(JSON.stringify(payload))),
+	);
+	const encoder = new TextEncoder();
+	const key = await crypto.subtle.importKey(
+		"raw",
+		encoder.encode(getPloyTokenSecret()),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign"],
+	);
+	const signature = await crypto.subtle.sign(
+		"HMAC",
+		key,
+		encoder.encode(payloadB64),
+	);
+	return `${payloadB64}.${base64UrlEncode(String.fromCharCode(...new Uint8Array(signature)))}`;
+}
+function decodeAITokenPayload(value: string): string {
+	return new TextDecoder("utf-8", { fatal: true }).decode(
+		Uint8Array.from(base64UrlDecode(value), (c) => c.charCodeAt(0)),
+	);
+}
+export function aiTokenEpoch(now = Date.now()): number {
+	return Math.floor(now / (DEFAULT_TTL_MS / 2));
 }

@@ -15,6 +15,9 @@ export interface AIUsageEvent extends AIUsage {
 	organizationId: string;
 	projectId: string;
 	deploymentId?: string;
+	tenantId?: string;
+	taskId?: string;
+	grantId?: string;
 	route: string;
 	method: string;
 	status: number;
@@ -234,11 +237,22 @@ export class AIUsageObserver {
 
 	private observe(value: unknown, complete: boolean): void {
 		const root = object(value);
-		if (root.type === "error" || root.error) {
+		const responseEvent =
+			typeof root.type === "string" && root.type.startsWith("response.");
+		const response = responseEvent ? object(root.response) : root;
+		if (
+			root.type === "error" ||
+			root.error ||
+			root.type === "response.failed" ||
+			root.type === "response.incomplete" ||
+			response.status === "failed" ||
+			response.status === "incomplete" ||
+			response.error
+		) {
 			this.upstreamFailed = true;
 		}
 		const envelope =
-			root.type === "message_start" ? object(root.message) : root;
+			root.type === "message_start" ? object(root.message) : response;
 		const usage = object(envelope.usage);
 		const providerMetadata = object(envelope.providerMetadata);
 		const gateway = object(providerMetadata.gateway);
@@ -289,6 +303,9 @@ export class AIUsageObserver {
 				complete ||
 				root.type === "finish" ||
 				root.type === "message_delta" ||
+				root.type === "response.completed" ||
+				root.type === "response.failed" ||
+				root.type === "response.incomplete" ||
 				(Array.isArray(root.choices) &&
 					(root.choices.length === 0 ||
 						root.choices.every(

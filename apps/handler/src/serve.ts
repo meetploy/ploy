@@ -42,6 +42,8 @@ import {
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 	type WorkerInvocationKind,
 	workerInvocationKind,
+	AI_DELEGATION_RUNTIME_CODE,
+	aiTokenEpoch,
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
@@ -603,6 +605,7 @@ export function initializeTimer(service, endpoint, deploymentHost) {
 
 // Ploy context runtime code - provides AsyncLocalStorage-based context for Next.js apps
 const AI_RUNTIME_CODE = `
+${AI_DELEGATION_RUNTIME_CODE}
 function __ployCreateAiErrorMessage(_status, bodyText, fallback) {
 	if (!bodyText) {
 		return fallback;
@@ -680,6 +683,7 @@ function __ployAssertSupportedAiRunOptions(options) {
 export function initializeAI(service, baseUrl, token) {
 	return {
 		aiGatewayLogId: null,
+		...__ployInitializeAiDelegation(service, baseUrl, token),
 		gateway(gatewayId) {
 			return {
 				async run() {
@@ -2125,6 +2129,12 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
+				if (error instanceof Error && error.name === "WorkflowAcknowledgementError") {
+					return new Response(JSON.stringify({ success: false, acknowledgementPending: true, error: error.message }), {
+						status: 202,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
 				if (isServiceUnavailableError(error)) {
 					return createServiceUnavailableResponse(error, request);
 				}
@@ -3027,6 +3037,7 @@ const handler = {
 					}
 				}
 
+				// Sandbox and AI credentials live one hour; rotate cached workers without replaying existing requests.
 				// A worker the loader has cached keeps the service-binding targets it
 				// was loaded with, so those targets are part of its identity: a new
 				// deployment of a bound project loads a fresh copy of this worker
@@ -3044,6 +3055,8 @@ const handler = {
 				const loaderId = [
 					id,
 					`bindings:${workerBindingIdentity(deployment)}`,
+
+					hasAI ? `a${String(aiTokenEpoch())}` : null,
 					serviceTargets ? `sv${String(serviceDepth)}:${serviceTargets}` : null,
 				]
 					.filter((part) => part !== null)
@@ -3564,3 +3577,6 @@ const platformDependencyFailure: ResponseAttribution = {
 	error_code: "dependency_unavailable",
 	attribution: "confirmed",
 };
+export function aiRuntimeCode(): string {
+	return AI_RUNTIME_CODE;
+}

@@ -1,0 +1,166 @@
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { HTTPException } from "hono/http-exception";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { sandboxRecipeRoutes } from "./sandbox-recipes.js";
+
+import type { ServerTypes } from "@/vars.js";
+import type * as DatabaseModule from "@meetploy/db";
+
+const mocks = vi.hoisted(() => ({
+	project: vi.fn(),
+	authorize: vi.fn(),
+	fetch: vi.fn(),
+	userId: "user-fixture" as string | undefined,
+}));
+vi.mock("@meetploy/db", async (original) => ({
+	...(await original<typeof DatabaseModule>()),
+	db: { query: { project: { findFirst: mocks.project } } },
+}));
+vi.mock("../middleware/organization-role.js", () => ({
+	assertOrganizationManager: mocks.authorize,
+}));
+vi.mock("../lib/sandbox-service-client.js", () => ({
+	getSandboxAuthToken: () => "private-platform-key",
+	getSandboxServiceBaseUrl: () => "http://sandbox.internal",
+}));
+
+const input = {
+	organizationId: "org-fixture",
+	confirmation: "project-fixture",
+	sourceKind: "boat-setup",
+	idempotencyKey: "operation-key-fixture",
+	setupScript: "printf fixture",
+	sourceDigest: `sha256:${"a".repeat(64)}`,
+	runtimeBundleDigest: `sha256:${"b".repeat(64)}`,
+	cliVersions: { fixture: "1.2.3" },
+	artifacts: [
+		{
+			name: "runtime.mjs",
+			sha256: `sha256:${"b".repeat(64)}`,
+			contentBase64: "Zml4dHVyZQ==",
+		},
+	],
+};
+const operation = {
+	id: "operation-fixture",
+	organizationId: "org-fixture",
+	projectId: "project-fixture",
+	provider: "boat",
+	sourceKind: "boat-setup",
+	phase: "pending",
+	sourceDigest: input.sourceDigest,
+	errorCode: null,
+	expiresAt: new Date().toISOString(),
+	templateName: "ploy-project-fixture",
+	templateSnapshotId: null,
+	provenance: null,
+	verifiedIsolation: false,
+};
+function app() {
+	const app = new OpenAPIHono<ServerTypes>();
+	app.use("*", async (c, next) => {
+		if (mocks.userId) {
+			c.set("user", { id: mocks.userId } as never);
+		}
+		await next();
+	});
+	return app.route("/projects", sandboxRecipeRoutes);
+}
+function prepare(body = input) {
+	return app().request("/projects/project-fixture/sandbox-recipes", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	mocks.userId = "user-fixture";
+	mocks.project.mockResolvedValue({
+		id: "project-fixture",
+		organizationId: "org-fixture",
+	});
+	mocks.authorize.mockResolvedValue(undefined);
+	mocks.fetch.mockResolvedValue(Response.json({ operation }));
+	vi.stubGlobal("fetch", mocks.fetch);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("authenticated project native recipe API", () => {
+	test("requires platform user authentication", async () => {
+		mocks.userId = undefined;
+		expect((await prepare()).status).toBe(401);
+		expect(mocks.fetch).not.toHaveBeenCalled();
+	});
+	test("project org is pinned from current ownership, not arbitrary request scope", async () => {
+		mocks.project.mockResolvedValue(undefined);
+		expect((await prepare()).status).toBe(404);
+		expect(mocks.project).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					id: "project-fixture",
+					organizationId: "org-fixture",
+				}),
+			}),
+		);
+		expect(mocks.fetch).not.toHaveBeenCalled();
+	});
+	test("requires owner/admin before any private service operation", async () => {
+		mocks.authorize.mockRejectedValue(new HTTPException(403));
+		expect((await prepare()).status).toBe(403);
+		expect(mocks.fetch).not.toHaveBeenCalled();
+	});
+	test("requires explicit exact project confirmation", async () => {
+		expect((await prepare({ ...input, confirmation: "other" })).status).toBe(
+			400,
+		);
+		expect(mocks.fetch).not.toHaveBeenCalled();
+	});
+	test.each([
+		{ image: "registry/task@sha256:fake" },
+		{ templateSnapshotId: "arbitrary-snapshot" },
+		{ provenance: { verifiedIsolation: true } },
+		{ capAdd: ["SYS_ADMIN"] },
+	])(
+		"does not accept caller-asserted image/snapshot/provenance/capabilities %j",
+		async (extra) => {
+			expect((await prepare({ ...input, ...extra })).status).toBe(400);
+			expect(mocks.fetch).not.toHaveBeenCalled();
+		},
+	);
+	test("forwards only to configured private platform service with static helper auth", async () => {
+		const response = await prepare();
+		expect(response.status).toBe(200);
+		const [url, options] = mocks.fetch.mock.calls[0];
+		expect(String(url)).toBe("http://sandbox.internal/v1/recipes/prepare");
+		expect(options.headers.Authorization).toBe("Bearer private-platform-key");
+		expect(JSON.parse(options.body)).toMatchObject({
+			organizationId: "org-fixture",
+			projectId: "project-fixture",
+		});
+		const text = await response.text();
+		expect(text).not.toContain(input.setupScript);
+		expect(text).not.toContain(input.artifacts[0].contentBase64);
+	});
+	test("rejects a mismatched service scope even after platform authorization", async () => {
+		mocks.fetch.mockResolvedValue(
+			Response.json({
+				operation: { ...operation, projectId: "another-project" },
+			}),
+		);
+		expect((await prepare()).status).toBe(503);
+	});
+	test("GET status is read-only and does not forward confirmation or artifact bytes", async () => {
+		const response = await app().request(
+			"/projects/project-fixture/sandbox-recipes/operation-fixture?organizationId=org-fixture",
+		);
+		expect(response.status).toBe(200);
+		const [url, options] = mocks.fetch.mock.calls[0];
+		expect(String(url)).toContain("projectId=project-fixture");
+		expect(String(url)).toContain("organizationId=org-fixture");
+		expect(options.method).toBe("GET");
+		expect(options.body).toBeUndefined();
+	});
+});
