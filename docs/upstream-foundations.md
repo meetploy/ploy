@@ -15,7 +15,7 @@ Generic Ploy capabilities for authenticated desktop clients and unattended servi
 
 ## Important implementation entry points
 
-- Repository broker: `apps/api/src/{routes,services}/repository-broker*.ts`, `packages/source/src/repository-broker.ts`, `packages/cli/src/commands/api/repository-broker.ts`. Its generated three-table followup migration is `20261031162224_repository_broker`, parented by the cloud foundation graph; provider-token columns use the existing encrypted secret storage type.
+- Repository broker: `apps/api/src/{routes,services}/repository-broker*.ts`, `packages/source/src/repository-broker.ts`, `packages/cli/src/commands/api/repository-broker.ts`. Its generated three-table followup migration is `20261031180716_repository_broker`, regenerated after merged main `06b4151` on the applied two-folder cloud foundation/creation-attempt graph; provider-token columns use the existing encrypted secret storage type.
 - Native routes/services: `apps/api/src/routes/oauth{,-native,-native-clients}.ts`, `apps/api/src/services/native-oauth{,-policy,-registry,-consent}.ts`.
 - AI management/runtime: `apps/api/src/{routes,services}/ai-management.ts`, `packages/shared/src/ai-delegation-client.ts`, `packages/tools/src/ai-{delegation,gateway,usage}.ts`, `apps/handler/src/serve.ts`.
 - Runtime policy/recipe/operator routes: `apps/api/src/routes/sandbox-{policy,recipes,operations}.ts`, `apps/sandbox/src/{project-policy,boat-project-policy,boat-recipe,boat-recipe-routes}.ts`.

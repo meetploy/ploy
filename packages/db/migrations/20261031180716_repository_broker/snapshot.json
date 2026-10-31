@@ -1,9 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "d060be3b-fff1-4b28-ae0d-c54d9b17825a",
+  "id": "dba51dcf-658c-4243-a92e-f659febc466c",
   "prevIds": [
-    "e3f4b077-528b-4e97-a3f2-afdea0ed2c56"
+    "ffc6989f-ee5a-4c85-9527-20e6bb34b35b"
   ],
   "ddl": [
     {
@@ -11831,6 +11831,19 @@
       "generated": null,
       "identity": null,
       "name": "launch_policy_key",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sandbox"
+    },
+    {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "creation_attempt",
       "entityType": "columns",
       "schema": "public",
       "table": "sandbox"
