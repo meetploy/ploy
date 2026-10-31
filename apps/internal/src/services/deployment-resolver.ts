@@ -23,6 +23,8 @@ import {
 	type WorkerJobCpuLimitsMs,
 } from "@meetploy/shared";
 
+import { canUseProductionAuth } from "./auth-access.js";
+
 interface DatabaseBinding {
 	bindingName: string;
 	databaseId: string;
@@ -344,7 +346,12 @@ async function getProjectWithBindings(projectId: string) {
 				},
 			},
 			authBinding: {
-				columns: { bindingName: true, databaseId: true, schemaReady: true },
+				columns: {
+					bindingName: true,
+					databaseId: true,
+					schemaReady: true,
+					previewsEnabled: true,
+				},
 			},
 			emailBinding: { columns: { bindingName: true } },
 		},
@@ -422,6 +429,7 @@ async function resolveProjectBindings(
 				commitSha: true,
 				branch: true,
 				skewProtection: true,
+				sourceVerified: true,
 			},
 		}),
 	]);
@@ -434,15 +442,14 @@ async function resolveProjectBindings(
 	}, {});
 
 	const authBindingRow = projectWithBindings?.authBinding;
-	// Production auth belongs only to the repository's actual default branch,
-	// regardless of the hostname used to resolve this deployment. Fail closed
-	// when branch metadata is unavailable or the auth schema is not ready,
-	// and block every alias of the auth DB.
+	// Block every alias of the auth database when preview access is disabled
+	// or the builder has not verified this deployment's repository ancestry.
 	const defaultBranch = projectWithBindings?.repository?.defaultBranch;
-	const isProduction = Boolean(
-		defaultBranch && deployment?.branch === defaultBranch,
+	const canUseAuth = canUseProductionAuth(
+		deployment,
+		defaultBranch,
+		authBindingRow,
 	);
-	const canUseAuth = isProduction && authBindingRow?.schemaReady === true;
 	const databaseBindings: DatabaseBinding[] = (
 		projectWithBindings?.databaseBindings ?? []
 	)

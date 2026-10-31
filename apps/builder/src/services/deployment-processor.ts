@@ -26,11 +26,7 @@ import {
 } from "@meetploy/shared";
 import { SourceAuthError } from "@meetploy/source";
 
-import {
-	assertProductionAuth,
-	prepareAuthDatabase,
-	syncAuthBinding,
-} from "./auth-provisioning.js";
+import { prepareAuthDatabase, syncAuthBinding } from "./auth-provisioning.js";
 import { initializeAuthSchema } from "./auth-schema.js";
 import { cleanupDynamicBuildDirectory } from "./build.js";
 import {
@@ -43,6 +39,7 @@ import {
 	IN_PROGRESS_STATUSES,
 	isNextDeployment,
 } from "./deployment-queue.js";
+import { verifyDeploymentSource } from "./deployment-source.js";
 import { deploymentDeadline } from "./deployment-timeout.js";
 import { syncEmailBinding } from "./email-bindings.js";
 import {
@@ -323,6 +320,17 @@ async function performDeployment(
 	const customBuildCommand = project.buildCommand ?? undefined;
 	const customOutDir = project.outputDirectory ?? undefined;
 
+	const deployment = await db.query.deployment.findFirst({
+		where: { id: { eq: deploymentId }, projectId: { eq: projectId } },
+	});
+	if (!deployment) {
+		throw new Error(`Deployment not found: ${deploymentId}`);
+	}
+	if (deployment.commitSha !== commitSha) {
+		throw new Error("Deployment commit does not match the requested build");
+	}
+	await verifyDeploymentSource(repository, project, deployment);
+
 	// Fetch environment variables for the project
 	const environmentVariablesRecords =
 		await db.query.environmentVariable.findMany({
@@ -339,19 +347,6 @@ async function performDeployment(
 		acc[variable.key] = variable.value;
 		return acc;
 	}, {});
-
-	// Fetch deployment info to enrich with PLOY URLs
-	const deployment = await db.query.deployment.findFirst({
-		where: {
-			id: {
-				eq: deploymentId,
-			},
-		},
-	});
-
-	if (!deployment) {
-		throw new Error(`Deployment not found: ${deploymentId}`);
-	}
 
 	// Check for custom domain
 	const customDomainRecord = await db.query.customDomain.findFirst({
@@ -492,9 +487,7 @@ async function performDeployment(
 		await throwIfCancelled(deploymentId);
 		// Process ploy.yaml config after successful build
 		const ployConfig = normalizePloyConfig(buildResult.ployConfig);
-		// Fail before any binding or schema side effects. Previews never inherit
-		// production auth; isolated preview auth is not implemented yet.
-		assertProductionAuth(isProduction, ployConfig?.auth);
+
 		let effectiveProjectKind = projectKind;
 
 		logger.info("Extracted ployConfig from build result", {
@@ -1402,7 +1395,7 @@ async function performDeployment(
 
 			// Process auth configuration from ploy.yaml
 			const desiredAuthBindings: DesiredBinding[] = [];
-			if (ployConfig.auth) {
+			if (isProduction && ployConfig.auth) {
 				addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,

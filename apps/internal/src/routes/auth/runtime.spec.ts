@@ -407,3 +407,79 @@ describe("auth email sender", () => {
 		]);
 	});
 });
+describe("shared production auth in trusted previews", () => {
+	it.each([
+		[true, true, 200],
+		[true, false, 404],
+		[false, true, 404],
+	])(
+		"verified=%s previewsEnabled=%s returns %s",
+		async (sourceVerified, previewsEnabled, status) => {
+			sqlite.db = new DatabaseSync(":memory:");
+			findDeployment.mockReset();
+			findBinding.mockReset();
+			findDeployment.mockResolvedValue({
+				id: "preview",
+				branch: "feature",
+				sourceVerified,
+				project: {
+					organizationId: "org_1",
+					name: "Shop",
+					repository: { defaultBranch: "main" },
+				},
+			});
+			findBinding.mockResolvedValue(binding({ previewsEnabled }));
+			const response = await app.request("/runtime/proj_1/preview/auth/config");
+			expect(response.status).toBe(status);
+			sqlite.db.close();
+		},
+	);
+});
+it("a verified preview signs into the production account without changing its settings", async () => {
+	sqlite.db = new DatabaseSync(":memory:");
+	findDeployment.mockReset();
+	findBinding.mockReset();
+	const project = {
+		organizationId: "org_1",
+		name: "Shop",
+		repository: { defaultBranch: "main" },
+	};
+	findDeployment
+		.mockResolvedValueOnce({ id: "production", branch: "main", project })
+		.mockResolvedValue({
+			id: "preview",
+			branch: "feature",
+			sourceVerified: true,
+			project,
+		});
+	const sharedBinding = binding({
+		databaseId: `shared-preview-${Math.random()}`,
+		previewsEnabled: true,
+	});
+	findBinding.mockResolvedValue(sharedBinding);
+	const credentials = {
+		email: "preview-account@example.com",
+		password: "password123",
+	};
+	const signup = await app.request("/runtime/proj_1/production/auth/signup", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(credentials),
+	});
+	expect(signup.status).toBe(200);
+	const account = (await signup.json()) as { user: { id: string } };
+	const signin = await app.request("/runtime/proj_1/preview/auth/signin", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(credentials),
+	});
+	expect(signin.status).toBe(200);
+	expect(((await signin.json()) as { user: { id: string } }).user.id).toBe(
+		account.user.id,
+	);
+	expect(signin.headers.get("Set-Cookie")).toContain("ploy_session=");
+	findBinding.mockResolvedValue({ ...sharedBinding, previewsEnabled: false });
+	const disabled = await app.request("/runtime/proj_1/preview/auth/config");
+	expect(disabled.status).toBe(404);
+	sqlite.db.close();
+});

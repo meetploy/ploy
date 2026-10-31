@@ -125,7 +125,7 @@ describe("auth binding publication", () => {
 	});
 
 	test("previews cannot create, replace, delete, or rename production auth bindings", async () => {
-		const before = await binding(projectIds[0]);
+		const before = await Promise.all(projectIds.map(binding));
 		await expect(
 			syncAuthBinding({
 				isProduction: false,
@@ -134,13 +134,14 @@ describe("auth binding publication", () => {
 				databaseId: "wrong",
 				schemaReady: true,
 			}),
-		).rejects.toThrow(/isolated preview auth/);
-		await syncAuthBinding({
-			isProduction: false,
-			projectId: projectIds[0],
-			schemaReady: false,
-		});
-		expect(await binding(projectIds[0])).toEqual(before);
+		).resolves.toBeUndefined();
+		await expect(
+			syncAuthBinding({
+				isProduction: false,
+				projectId: projectIds[0],
+				schemaReady: false,
+			}),
+		).resolves.toBeUndefined();
 		await expect(
 			syncAuthBinding({
 				isProduction: false,
@@ -148,6 +149,7 @@ describe("auth binding publication", () => {
 				auth: { binding: "NEW" },
 				schemaReady: true,
 			}),
-		).rejects.toThrow(/isolated preview auth/);
+		).resolves.toBeUndefined();
+		expect(await Promise.all(projectIds.map(binding))).toEqual(before);
 	});
 });

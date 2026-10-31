@@ -1184,6 +1184,7 @@ export const deployment = snakeCase.table(
 		githubDeploymentId: bigint({ mode: "number" }),
 		uploadDirSize: bigint({ mode: "number" }),
 		clearCache: boolean().notNull().default(false),
+		sourceVerified: boolean().notNull().default(false),
 		skewProtection: boolean().notNull().default(true),
 	},
 	(table) => [
@@ -2366,6 +2367,7 @@ export const projectAuthBinding = snakeCase.table(
 		).notNull(), // Per-project secret for signing JWTs
 		// Existing bindings remain usable; new provisioning explicitly starts false.
 		schemaReady: boolean().notNull().default(true),
+		previewsEnabled: boolean().notNull().default(true),
 		// Auth settings
 		accessTokenExpiry: integer().notNull().default(3600), // 1 hour in seconds
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds

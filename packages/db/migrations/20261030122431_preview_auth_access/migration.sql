@@ -1,0 +1,2 @@
+ALTER TABLE "deployment" ADD COLUMN "source_verified" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "project_auth_binding" ADD COLUMN "previews_enabled" boolean DEFAULT true NOT NULL;

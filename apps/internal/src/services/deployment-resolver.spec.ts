@@ -244,6 +244,8 @@ describe("production auth isolation", () => {
 			auth?: boolean;
 			onlyAuthDatabases?: boolean;
 			schemaReady?: boolean;
+			sourceVerified?: boolean;
+			previewsEnabled?: boolean;
 		} = {},
 	) {
 		const deploymentFindFirst = vi
@@ -261,14 +263,22 @@ describe("production auth isolation", () => {
 					organization: { status: "active" },
 				},
 			})
-			.mockResolvedValueOnce({ id: "deployment", branch });
+			.mockResolvedValueOnce({
+				id: "deployment",
+				branch,
+				sourceVerified: options.sourceVerified ?? false,
+			});
 		const projectFindFirst = vi.fn().mockResolvedValue({
 			id: "project",
 			repository: defaultBranch ? { defaultBranch } : null,
 			authBinding:
 				options.auth === false
 					? null
-					: { ...authBinding, schemaReady: options.schemaReady ?? true },
+					: {
+							...authBinding,
+							schemaReady: options.schemaReady ?? true,
+							previewsEnabled: options.previewsEnabled ?? true,
+						},
 			databaseBindings: [
 				...authDatabaseBindings,
 				...(options.onlyAuthDatabases ? [] : [applicationDatabase]),
@@ -333,10 +343,46 @@ describe("production auth isolation", () => {
 				with: {
 					repository: { columns: { defaultBranch: true } },
 					authBinding: {
-						columns: { bindingName: true, databaseId: true, schemaReady: true },
+						columns: {
+							bindingName: true,
+							databaseId: true,
+							schemaReady: true,
+							previewsEnabled: true,
+						},
 					},
 				},
 			});
+		},
+	);
+
+	it("preserves auth and all database bindings on a verified preview with previews enabled", async () => {
+		mockAuthDeployment("feature", "main", {
+			sourceVerified: true,
+			previewsEnabled: true,
+		});
+
+		const result = await resolveRuntimeDeployment("project", "deployment");
+
+		expect(result.authBinding).toEqual(authBinding);
+		expect(result.databaseBindings).toEqual([
+			...authDatabaseBindings,
+			applicationDatabase,
+		]);
+	});
+
+	it.each([
+		{ sourceVerified: true, previewsEnabled: false },
+		{ sourceVerified: false, previewsEnabled: true },
+		{ sourceVerified: true, previewsEnabled: true, schemaReady: false },
+	])(
+		"omits production auth and every database alias on a preview with %o",
+		async (options) => {
+			mockAuthDeployment("feature", "main", options);
+
+			const result = await resolveRuntimeDeployment("project", "deployment");
+
+			expect(result.authBinding).toBeUndefined();
+			expect(result.databaseBindings).toEqual([applicationDatabase]);
 		},
 	);
 

@@ -1,6 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 
 import { redisClient } from "@/redis.js";
+import { canUseProductionAuth } from "@/services/auth-access.js";
 import { dbService } from "@/services/db.js";
 
 import {
@@ -167,7 +168,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	const deploymentId = c.req.param("deploymentId") ?? "";
 	const deployment = await db.query.deployment.findFirst({
 		where: { id: deploymentId, projectId },
-		columns: { id: true, branch: true },
+		columns: { id: true, branch: true, sourceVerified: true },
 		with: {
 			project: {
 				columns: { organizationId: true, name: true },
@@ -194,10 +195,13 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	if (!deployment?.project) {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
-	// Enforce branch isolation at the credential service too: callers can reach
-	// these routes directly without going through deployment binding resolution.
+	// Check source trust here too: direct callers bypass binding resolution.
 	const defaultBranch = deployment.project.repository?.defaultBranch;
-	if (!defaultBranch || deployment.branch !== defaultBranch) {
+	if (
+		!defaultBranch ||
+		!deployment.branch ||
+		(deployment.branch !== defaultBranch && !deployment.sourceVerified)
+	) {
 		throw new HTTPException(404, { message: "Auth binding not found" });
 	}
 	setDiagnosticOrganization(c, deployment.project.organizationId);
@@ -211,7 +215,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			},
 		},
 	});
-	if (!binding || !binding.schemaReady) {
+	if (!binding || !canUseProductionAuth(deployment, defaultBranch, binding)) {
 		throw new HTTPException(404, { message: "Auth binding not found" });
 	}
 
