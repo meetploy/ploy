@@ -274,6 +274,33 @@ function privateProfileApiTests() {
 		);
 		expect(invalid.status).toBe(502);
 	});
+	test("generates concrete OpenAPI schemas for every private operation", () => {
+		const document = createPrivateProfileRoutes(
+			mocks.operate,
+		).getOpenAPIDocument({
+			openapi: "3.0.0",
+			info: { title: "fixture", version: "1" },
+		});
+		expect(Object.keys(document.paths ?? {})).toHaveLength(10);
+	});
+	test("hosted proof has no user-verified or arbitrary-command admission", async () => {
+		for (const field of [
+			{ verified: true },
+			{ observations: { rootWatchdogExpired: true } },
+			{ command: "untrusted" },
+			{ files: base.files },
+		]) {
+			const response = await app().request(
+				request("private-profile-proofs/proof/advance", {
+					organizationId: "org",
+					confirmation: "project",
+					...field,
+				}),
+			);
+			expect(response.status).toBe(400);
+		}
+		expect(mocks.operate).not.toHaveBeenCalled();
+	});
 }
 describe(
 	"generic private protected profile API contract",

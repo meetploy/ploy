@@ -333,5 +333,17 @@ function privateServiceTests() {
 		);
 		expect(result.receipts).toHaveLength(1);
 	});
+	test("a changed enforcement-source digest refuses new execution without replaying initialization", async () => {
+		const f = fixture();
+		const profile = await f.service.provision(f.input);
+		await f.service.reserve("project", profile.profileId, f.leaseInput);
+		await f.service.launch("project", "lease", "sandbox");
+		const lease = f.leases.get("lease")!;
+		lease.sourceHash = "b".repeat(64);
+		await expect(f.service.assertExecution("project", "lease")).rejects.toThrow(
+			"PROTECTION_UNAVAILABLE",
+		);
+		expect(f.initialize).toHaveBeenCalledOnce();
+	});
 }
 describe("private profile service lifecycle", privateServiceTests);

@@ -46,6 +46,9 @@ function privateProfileCliTests() {
 			"lease-stop",
 			"lease-metadata",
 			"revoke",
+			"capabilities",
+			"proof",
+			"proof-metadata",
 		]);
 		for (const command of root.commands) {
 			expect(command.options.map((o) => o.long)).not.toContain("--content");

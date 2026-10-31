@@ -21,6 +21,17 @@ import {
 
 import type { ServerTypes } from "@/vars.js";
 
+const proofView = z.object({
+	proofId: privateResourceId,
+	phase: z.string(),
+	available: z.boolean(),
+	reason: z.string(),
+	sourceHash: z.string(),
+	leaseId: privateResourceId,
+	sandboxId: privateResourceId,
+	hardNotAfter: z.number().int().positive(),
+});
+
 export type PrivateProfileOperation =
 	| "provision"
 	| "metadata"
@@ -30,7 +41,8 @@ export type PrivateProfileOperation =
 	| "lease-stop"
 	| "revoke"
 	| "capabilities"
-	| "proof";
+	| "proof"
+	| "proof-metadata";
 export type PrivateProfileOperations = (
 	action: PrivateProfileOperation,
 	scope: { organizationId: string; projectId: string; resourceId?: string },
@@ -118,6 +130,10 @@ export function createPrivateProfileRoutes(
 			return undefined;
 		},
 	});
+	routes.use("*", async (c, next) => {
+		c.header("Cache-Control", "no-store");
+		await next();
+	});
 	routes.use(
 		"*",
 		bodyLimit({
@@ -160,7 +176,8 @@ export function createPrivateProfileRoutes(
 				? 404
 				: code === "PROFILE_INVALID" || code === "LEASE_INVALID"
 					? 400
-					: code === "PROTECTION_UNAVAILABLE"
+					: code === "PROTECTION_UNAVAILABLE" ||
+						  code === "ROOT_EXEC_UNCONFIRMED"
 						? 503
 						: code === "PRIVATE_PROFILE_OPERATION_UNCERTAIN"
 							? 502
@@ -394,6 +411,76 @@ export function createPrivateProfileRoutes(
 						sourceHash: z.string(),
 					})
 					.parse(value),
+				200,
+			);
+		},
+	);
+	routes.openapi(
+		createRoute({
+			method: "post",
+			path: "/{projectId}/private-profile-proofs/{proofId}/advance",
+			request: {
+				params: projectParams.extend({ proofId: privateResourceId }),
+				body: {
+					required: true,
+					content: {
+						"application/json": {
+							schema: z
+								.object({
+									organizationId: privateResourceId,
+									confirmation: privateResourceId,
+								})
+								.strict(),
+						},
+					},
+				},
+			},
+			responses: response(proofView),
+		}),
+		async (c) => {
+			const p = c.req.valid("param"),
+				input = c.req.valid("json");
+			if (input.confirmation !== p.projectId) {
+				throw new HTTPException(400, {
+					message: "Exact project confirmation required",
+				});
+			}
+			return c.json(
+				proofView.parse(
+					await invoke(
+						"proof",
+						c.get("user")?.id,
+						p.projectId,
+						p.proofId,
+						input,
+					),
+				),
+				200,
+			);
+		},
+	);
+	routes.openapi(
+		createRoute({
+			method: "get",
+			path: "/{projectId}/private-profile-proofs/{proofId}",
+			request: {
+				params: projectParams.extend({ proofId: privateResourceId }),
+				query,
+			},
+			responses: response(proofView),
+		}),
+		async (c) => {
+			const p = c.req.valid("param");
+			return c.json(
+				proofView.parse(
+					await invoke(
+						"proof-metadata",
+						c.get("user")?.id,
+						p.projectId,
+						p.proofId,
+						c.req.valid("query"),
+					),
+				),
 				200,
 			);
 		},

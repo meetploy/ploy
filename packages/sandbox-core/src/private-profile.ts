@@ -6,6 +6,8 @@ import {
 	randomBytes,
 } from "node:crypto";
 
+export const PROFILE_WATCHDOG_MARGIN_MS = 10_000;
+
 export const PRIVATE_PROFILE_ROOT = "/run/ploy/private-profiles";
 export const PROFILE_EXPIRY_BUFFER_MS = 60_000;
 export type PrivateProfileErrorCode =
@@ -20,6 +22,7 @@ export type PrivateProfileErrorCode =
 	| "LEASE_NOT_FOUND"
 	| "CONNECTION_BUSY"
 	| "PROTECTION_UNAVAILABLE"
+	| "ROOT_EXEC_UNCONFIRMED"
 	| "REVOCATION_INCOMPLETE"
 	| "PRIVATE_PROFILE_OPERATION_UNCERTAIN";
 export class PrivateProfileError extends Error {

@@ -234,6 +234,9 @@ export class PrivateProfileService {
 		const scope = connectionScope(profile);
 		return await this.store.withConnectionLock(scope, async () => {
 			const now = this.clock();
+			if (!Number.isSafeInteger(input.expiresAt) || input.expiresAt <= now) {
+				throw new PrivateProfileError("LEASE_INVALID");
+			}
 			const state = await this.store.connection(scope);
 			if (
 				!state ||
@@ -309,6 +312,12 @@ export class PrivateProfileService {
 				throw new PrivateProfileError("LEASE_INVALID");
 			}
 			this.validate(lease, profile, state, this.clock());
+			if (
+				lease.status === "ready" &&
+				lease.sourceHash !== this.platform.sourceHash
+			) {
+				throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
+			}
 			if (lease.status === "ready") {
 				return executionLeaseMetadata(lease);
 			}
@@ -335,9 +344,12 @@ export class PrivateProfileService {
 				lease.sourceHash = proof.sourceHash;
 				await this.store.saveLease(lease);
 				return executionLeaseMetadata(lease);
-			} catch {
+			} catch (error) {
 				lease.status = "failed";
 				await this.store.saveLease(lease);
+				if (error instanceof PrivateProfileError) {
+					throw error;
+				}
 				throw new PrivateProfileError("PRIVATE_PROFILE_OPERATION_UNCERTAIN");
 			}
 		});
@@ -346,6 +358,12 @@ export class PrivateProfileService {
 		const lease = await this.requireLease(projectId, leaseId);
 		const profile = await this.requireProfile(projectId, lease.profileId);
 		const state = await this.store.connection(connectionScope(profile));
+		if (
+			lease.status === "ready" &&
+			lease.sourceHash !== this.platform.sourceHash
+		) {
+			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
+		}
 		if (!state || lease.status !== "ready") {
 			throw new PrivateProfileError("LEASE_REVOKED");
 		}

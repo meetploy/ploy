@@ -16,12 +16,29 @@ import {
 import { createBoatRecipeRoutes } from "./boat-recipe-routes.js";
 import { BoatRuntime } from "./boat-runtime.js";
 import { trackInFlightRequests } from "./drain.js";
-import { manager, provider, refreshAiTokens, runtime } from "./manager.js";
+import {
+	manager,
+	provider,
+	refreshAiTokens,
+	runtime,
+	privateProfiles,
+	dbStore,
+} from "./manager.js";
 import { ensureEgressProxy, isolationEnabled } from "./network.js";
+import { createPrivateProfileControlRoutes } from "./private-profile-routes.js";
 import { sweepRetention, sweepAbandonedBuilds } from "./retention.js";
 import { authorizeSandboxScope } from "./scope.js";
 
-const app = new Hono().route("/v1/recipes", createBoatRecipeRoutes());
+const app = new Hono()
+	.route(
+		"/v1/sandboxes/_private_profiles/private-profiles",
+		createPrivateProfileControlRoutes(privateProfiles, {
+			runtime,
+			manager,
+			store: dbStore,
+		}),
+	)
+	.route("/v1/recipes", createBoatRecipeRoutes());
 app.use("*", createDiagnosticMiddleware("sandbox"));
 
 // Health check

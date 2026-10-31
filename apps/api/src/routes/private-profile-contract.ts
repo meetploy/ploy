@@ -137,21 +137,19 @@ const stopFields = {
 	fenceInstalled: z.literal(true),
 };
 export const privateProfileStopSchema = z.discriminatedUnion("protectionKind", [
-	z.object({
-		...stopFields,
-		protectionKind: z.literal("root-owned-file"),
-		mountDetached: z.never().optional(),
-	}),
-	z.object({
-		...stopFields,
-		protectionKind: z.literal("not-installed"),
-		mountDetached: z.never().optional(),
-	}),
-	z.object({
-		...stopFields,
-		protectionKind: z.literal("readonly-mount"),
-		mountDetached: z.literal(true),
-	}),
+	z
+		.object({ ...stopFields, protectionKind: z.literal("root-owned-file") })
+		.strict(),
+	z
+		.object({ ...stopFields, protectionKind: z.literal("not-installed") })
+		.strict(),
+	z
+		.object({
+			...stopFields,
+			protectionKind: z.literal("readonly-mount"),
+			mountDetached: z.literal(true),
+		})
+		.strict(),
 ]);
 export const privateProfileLeaseMetaSchema = z.object({
 	leaseId: privateResourceId,
@@ -205,6 +203,7 @@ export const privateProfileErrorCodes = [
 	"LEASE_NOT_FOUND",
 	"CONNECTION_BUSY",
 	"PROTECTION_UNAVAILABLE",
+	"ROOT_EXEC_UNCONFIRMED",
 	"REVOCATION_INCOMPLETE",
 	"PRIVATE_PROFILE_OPERATION_UNCERTAIN",
 ] as const;

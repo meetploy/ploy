@@ -2222,6 +2222,7 @@ export const sandbox = snakeCase.table(
 		volumeName: text().notNull(),
 		image: text().notNull(),
 		launchPolicyKey: text(),
+		protectedLease: jsonb().$type<Record<string, unknown>>(),
 		sleepAfterS: integer().notNull().default(600),
 		keepAlive: boolean().notNull().default(false),
 		lastActiveAt: timestamp().notNull().defaultNow(),
@@ -2644,6 +2645,110 @@ export const sandboxRecipeOperation = snakeCase.table(
 			table.idempotencyKey,
 		),
 		index("sandbox_recipe_operation_project_idx").on(table.projectId),
+	],
+);
+export const privateProfileConnection = snakeCase.table(
+	"private_profile_connection",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		ownerId: text().notNull(),
+		connectionId: text().notNull(),
+		version: integer().notNull(),
+		revokedThroughVersion: integer().notNull().default(0),
+		nextProfileGeneration: integer().notNull().default(1),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	(table) => [
+		primaryKey({
+			columns: [table.projectId, table.ownerId, table.connectionId],
+		}),
+	],
+);
+export const privateProtectedProfile = snakeCase.table(
+	"private_protected_profile",
+	{
+		id: text().primaryKey(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		ownerId: text().notNull(),
+		connectionId: text().notNull(),
+		version: integer().notNull(),
+		generation: integer().notNull(),
+		binding: jsonb().$type<Record<string, unknown>>().notNull(),
+		ciphertext: text().notNull(),
+		files: jsonb().$type<string[]>().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		revokedAt: timestamp(),
+	},
+	(table) => [
+		index("private_profile_connection_idx").on(
+			table.projectId,
+			table.ownerId,
+			table.connectionId,
+			table.version,
+		),
+	],
+);
+export const sandboxExecutionLease = snakeCase.table(
+	"sandbox_execution_lease",
+	{
+		id: text().primaryKey(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		ownerId: text().notNull(),
+		connectionId: text().notNull(),
+		version: integer().notNull(),
+		sandboxExternalId: text().notNull(),
+		active: boolean().notNull().default(true),
+		binding: jsonb().$type<Record<string, unknown>>().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		uniqueIndex("sandbox_lease_active_connection_idx")
+			.on(table.projectId, table.ownerId, table.connectionId)
+			.where(sql`${table.active} = true`),
+		index("sandbox_lease_project_idx").on(table.projectId),
+	],
+);
+export const privateProfileProtectionEvidence = snakeCase.table(
+	"private_profile_protection_evidence",
+	{
+		id: text().primaryKey(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		sourceHash: text().notNull(),
+		provider: text().notNull(),
+		templateSnapshotId: text().notNull(),
+		observations: jsonb().$type<Record<string, unknown>>().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		index("private_profile_evidence_project_idx").on(
+			table.projectId,
+			table.sourceHash,
+		),
 	],
 );
 

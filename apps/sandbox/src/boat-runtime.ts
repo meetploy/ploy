@@ -40,6 +40,8 @@ import {
 	SandboxOutputBuffer,
 	shellQuote,
 	type SandboxLogger,
+	remainingLeaseTtlSeconds,
+	PrivateProfileError,
 } from "@meetploy/sandbox-core";
 import { isPrivateIpAddress } from "@meetploy/shared";
 
@@ -534,7 +536,15 @@ export class BoatRuntime implements SandboxRuntime {
 				"Boat per-launch recipes require both template and snapshot pin",
 			);
 		}
-		const ttlSeconds = spec.ttlSeconds ?? this.ttlSeconds;
+		const requestedTtl = spec.ttlSeconds ?? this.ttlSeconds;
+		const ttlSeconds =
+			spec.absoluteExpiresAt !== undefined
+				? remainingLeaseTtlSeconds(
+						spec.absoluteExpiresAt,
+						Date.now(),
+						requestedTtl ?? undefined,
+					)
+				: requestedTtl;
 		if (explicitTemplate) {
 			await this.verifyTemplate(spec.template, spec.templateSnapshotId);
 		}
@@ -546,12 +556,15 @@ export class BoatRuntime implements SandboxRuntime {
 			}
 			return prev;
 		}
+		if (prev && spec.absoluteExpiresAt !== undefined) {
+			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
+		}
 		await this.verifyTemplate(spec.template, spec.templateSnapshotId);
 		const created = await this.call("create", () =>
 			this.api.create({
 				org: this.org,
 				createSandboxRequest: {
-					ttlSeconds,
+					ttlSeconds: this.leaseTtl(spec, ttlSeconds, "create"),
 					env: spec.env,
 					noEnv: true,
 					type: (spec.machineType ?? this.machineType) as
@@ -1269,7 +1282,7 @@ export class BoatRuntime implements SandboxRuntime {
 					resumeRequest: {
 						env: spec.env,
 						noEnv: true,
-						ttlSeconds,
+						ttlSeconds: this.leaseTtl(spec, ttlSeconds, "resume"),
 						// Resume restores onto a fresh machine, so a requested size
 						// change costs nothing extra.
 						type: type as ResumeRequestTypeEnum | undefined,
@@ -1331,6 +1344,44 @@ export class BoatRuntime implements SandboxRuntime {
 			return false;
 		}
 		return true;
+	}
+
+	private readonly leaseRequests = new Map<
+		string,
+		{
+			operation: "create" | "resume";
+			requestedAt: number;
+			expiresAt: number;
+			ttlSeconds: number;
+		}
+	>();
+
+	public absoluteLeaseReceipt(recordId: string) {
+		const receipt = this.leaseRequests.get(recordId);
+		return receipt ? { ...receipt } : undefined;
+	}
+
+	private leaseTtl(
+		spec: RuntimeLaunchSpec,
+		requested: number | null | undefined,
+		operation: "create" | "resume",
+	): number | null | undefined {
+		if (spec.absoluteExpiresAt === undefined) {
+			return requested;
+		}
+		const requestedAt = Date.now();
+		const ttlSeconds = remainingLeaseTtlSeconds(
+			spec.absoluteExpiresAt,
+			requestedAt,
+			requested ?? undefined,
+		);
+		this.leaseRequests.set(spec.id, {
+			operation,
+			requestedAt,
+			expiresAt: spec.absoluteExpiresAt,
+			ttlSeconds,
+		});
+		return ttlSeconds;
 	}
 }
 

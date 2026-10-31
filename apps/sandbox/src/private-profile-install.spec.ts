@@ -54,9 +54,21 @@ function fixture(expiresInMs = 30_000) {
 	);
 	docker("cp", helper, container + ":/tmp/helper.mjs");
 	docker("cp", input, container + ":/tmp/input.json");
-	const exec = (...args: string[]) => docker("exec", container, ...args);
+	const exec = (...args: string[]) =>
+		docker(
+			"exec",
+			container,
+			...(args[0] === "kill"
+				? ["sh", "-c", 'kill "$@"', "sh", ...args.slice(1)]
+				: args),
+		);
+	const stageInput = (value: unknown) => {
+		writeFileSync(input, JSON.stringify(value));
+		docker("cp", input, container + ":/tmp/input.json");
+	};
 	return {
 		container,
+		stageInput,
 		exec,
 		install: () =>
 			JSON.parse(
@@ -236,3 +248,60 @@ test("kernel helper source is content addressed, not a manual verified boolean",
 	expect(PRIVATE_PROFILE_HELPER_SHA256).toMatch(/^[a-f0-9]{64}$/);
 	expect(PRIVATE_PROFILE_HELPER_SOURCE).not.toContain("dummy-profile");
 });
+test.skipIf(!enabled)(
+	"re-arms a lost root watchdog on resume without extending the absolute deadline or starting an actor",
+	() => {
+		const f = fixture();
+		try {
+			const initial = f.install();
+			f.exec("kill", "-KILL", String(initial.watchdog.pid));
+			expect(() =>
+				f.exec("node", "/run/ploy/controls/lease.mjs", "run", "lease", "true"),
+			).toThrow();
+			const resumed = JSON.parse(
+				f.exec("node", "/run/ploy/controls/lease.mjs", "resume", "lease"),
+			) as { expiresAt: number; watchdog: { pid: number } };
+			expect(resumed.expiresAt).toBe(initial.expiresAt);
+			expect(resumed.watchdog.pid).not.toBe(initial.watchdog.pid);
+			f.exec("node", "/run/ploy/controls/lease.mjs", "run", "lease", "true");
+		} finally {
+			f.cleanup();
+		}
+	},
+	20_000,
+);
+test.skipIf(!enabled)(
+	"a VM cannot install a second idle lease into the same actor UID",
+	() => {
+		const f = fixture();
+		try {
+			f.install();
+			f.stageInput({
+				leaseId: "other-lease",
+				profileId: "other-profile",
+				sandboxId: "sandbox",
+				scopeHash: "b".repeat(64),
+				expiresAt: Date.now() + 20000,
+				files: [
+					{
+						name: "auth.json",
+						contentBase64: Buffer.from("dummy-other-profile").toString(
+							"base64",
+						),
+					},
+				],
+			});
+			expect(() => f.install()).toThrow();
+			expect(() =>
+				f.exec(
+					"test",
+					"-e",
+					"/run/ploy/private-profiles/other-profile/auth.json",
+				),
+			).toThrow();
+		} finally {
+			f.cleanup();
+		}
+	},
+	20_000,
+);

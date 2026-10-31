@@ -12,6 +12,7 @@ import { createEmailCommand } from "./email.js";
 import { createLogsCommand } from "./logs.js";
 import { createNativeOauthCommand } from "./native-oauth.js";
 import { createOrgCommand } from "./org.js";
+import { createPrivateProfileCommand } from "./private-profile.js";
 import { createProjectCommand } from "./project.js";
 import { createRepositoryCommand } from "./repository.js";
 
@@ -28,6 +29,7 @@ export function createApiCommand(): Command {
 		.addCommand(createAuthCommand())
 		.addCommand(createAiCommand())
 		.addCommand(createNativeOauthCommand())
+		.addCommand(createPrivateProfileCommand())
 		.addHelpText(
 			"after",
 			[

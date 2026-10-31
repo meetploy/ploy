@@ -10,7 +10,10 @@ export type PrivateProfileAction =
 	| "lease-launch"
 	| "lease-stop"
 	| "lease-metadata"
-	| "revoke";
+	| "revoke"
+	| "capabilities"
+	| "proof"
+	| "proof-metadata";
 export interface PrivateProfileOptions {
 	org: string;
 	stdin?: boolean;
@@ -69,6 +72,8 @@ const fields = [
 	"available",
 	"reason",
 	"sourceHash",
+	"proofId",
+	"phase",
 ];
 function record(value: unknown): Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -182,6 +187,7 @@ export async function runPrivateProfile(
 			profileId: resourceId ?? "",
 			leaseId: resourceId ?? "",
 			connectionId: resourceId ?? "",
+			proofId: resourceId ?? "",
 		},
 		query: { organizationId: options.org },
 	};
@@ -206,6 +212,18 @@ export async function runPrivateProfile(
 		if (action === "lease") {
 			endpoint += "/{profileId}/leases";
 		}
+	} else if (action === "capabilities") {
+		endpoint = "/projects/{projectId}/private-profile-capabilities";
+		method = "GET";
+	} else if (action === "proof-metadata") {
+		endpoint = "/projects/{projectId}/private-profile-proofs/{proofId}";
+		method = "GET";
+	} else if (action === "proof") {
+		if (options.confirm !== projectId) {
+			throw new ApiClientError("Explicit project confirmation required", 400);
+		}
+		endpoint = "/projects/{projectId}/private-profile-proofs/{proofId}/advance";
+		body = { ...body, confirmation: projectId };
 	} else if (action === "metadata") {
 		endpoint += "/{profileId}";
 		method = "GET";
@@ -267,6 +285,7 @@ export async function runPrivateProfile(
 			"LEASE_NOT_FOUND",
 			"CONNECTION_BUSY",
 			"PROTECTION_UNAVAILABLE",
+			"ROOT_EXEC_UNCONFIRMED",
 			"REVOCATION_INCOMPLETE",
 		];
 		throw new ApiClientError(
@@ -290,11 +309,14 @@ export function createPrivateProfileCommand(): Command {
 		"lease-stop",
 		"lease-metadata",
 		"revoke",
+		"capabilities",
+		"proof",
+		"proof-metadata",
 	] as const) {
 		const command = root
 			.command(
 				action +
-					(action === "provision"
+					(action === "provision" || action === "capabilities"
 						? " <projectId>"
 						: " <projectId> <resourceId>"),
 			)
@@ -309,7 +331,8 @@ export function createPrivateProfileCommand(): Command {
 		if (
 			action === "lease-launch" ||
 			action === "lease-stop" ||
-			action === "revoke"
+			action === "revoke" ||
+			action === "proof"
 		) {
 			command.requiredOption("--confirm <projectId>", "Confirm exact project");
 		}

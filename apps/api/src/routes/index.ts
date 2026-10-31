@@ -1,6 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 
 import { apiAuth as auth } from "@/auth/config.js";
+import { relayPrivateProfiles } from "@/services/private-profiles.js";
 
 import { db } from "@meetploy/db";
 
@@ -30,6 +31,7 @@ import { nativeOauthClients } from "./oauth-native-clients.js";
 import orgAnalyticsRoutes from "./org-analytics.js";
 import organizationDomains from "./organization-domains.js";
 import organization from "./organization.js";
+import { createPrivateProfileRoutes } from "./private-profiles.js";
 import projectErrorsRoutes from "./project-errors.js";
 import { projectSource } from "./project-source.js";
 import projects from "./projects.js";
@@ -149,6 +151,7 @@ routes.route("/projects", sandboxPolicyRoutes);
 routes.route("/projects", sandboxRecipeRoutes);
 routes.route("/admin", adminStats);
 routes.route("/projects", sandboxOperationRoutes);
+routes.route("/projects", createPrivateProfileRoutes(relayPrivateProfiles));
 routes.route("/admin", adminOrganizations);
 routes.route("/admin", adminProcesses);
 routes.route("/admin", adminInviteCodes);

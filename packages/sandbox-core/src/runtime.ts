@@ -62,6 +62,8 @@ export interface RuntimeLaunchSpec
 	id: string;
 	/** Owning project id, for provider labels/scoping. */
 	projectId: string;
+	/** Trusted absolute lease deadline; provider-relative TTL must be re-clipped on every create/resume. */
+	absoluteExpiresAt?: number;
 	/** Container image (Docker); hosted providers with fixed machines ignore it. */
 	image: string;
 	/** Named persistent volume (Docker); ignored by hosted providers. */
@@ -88,6 +90,15 @@ export interface RuntimeLaunchSpec
 export interface SandboxRuntime {
 	/** Provider identifier, e.g. "docker" | "boat". */
 	readonly name: string;
+	/** Metadata about the actual latest absolute-TTL provider request (not evidence of kernel enforcement). */
+	absoluteLeaseReceipt?: (recordId: string) =>
+		| {
+				operation: "create" | "resume";
+				requestedAt: number;
+				expiresAt: number;
+				ttlSeconds: number;
+		  }
+		| undefined;
 	/**
 	 * Working directory sandboxes run in. Used to resolve relative cwd/paths.
 	 * Absolute for Docker (a mounted volume); provider-relative otherwise.
