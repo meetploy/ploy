@@ -545,6 +545,7 @@ export class BoatRuntime implements SandboxRuntime {
 						requestedTtl ?? undefined,
 					)
 				: requestedTtl;
+
 		if (explicitTemplate) {
 			await this.verifyTemplate(spec.template, spec.templateSnapshotId);
 		}
@@ -1428,6 +1429,7 @@ export class BoatRuntime implements SandboxRuntime {
 		});
 		return ttlSeconds;
 	}
+
 	public async inspectState(
 		handle: string,
 	): Promise<

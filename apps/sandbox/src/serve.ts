@@ -39,6 +39,7 @@ const app = new Hono()
 		}),
 	)
 	.route("/v1/recipes", createBoatRecipeRoutes());
+
 app.use("*", createDiagnosticMiddleware("sandbox"));
 
 // Health check

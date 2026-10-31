@@ -544,6 +544,7 @@ export class SandboxManager {
 				}
 				await this.protectedOperations.initialize(scope, record);
 			}
+
 			phase = "readiness";
 			record = await this.store.update(record.id, {
 				containerId,
@@ -1906,6 +1907,7 @@ export class SandboxManager {
 		const cwd = actor?.options.cwd ?? this.resolveCwd(session, options.cwd);
 		const env =
 			actor?.options.env ?? this.resolveEnv(record.id, session, options.env);
+
 		return await this.withInFlight(record.id, async () => {
 			const prepared = await this.runtime.exec(
 				containerId,
@@ -1915,6 +1917,7 @@ export class SandboxManager {
 					cwd,
 					env,
 					actor ? ":" : this.withSecretEnv(":"),
+
 					`${this.runtime.workdir}/.ploy-process-claims/${processId}`,
 					containerId,
 				),
