@@ -95,6 +95,7 @@ export function createPrivateProfileExecution(
 				row.observations.rootWatchdogExpired === true &&
 				row.observations.providerStopped === true &&
 				row.observations.profileRemoved === true &&
+				row.observations.platformControlWriteDenied === true &&
 				row.observations.nativePromptsSubmitted === 0,
 		);
 		return {
@@ -379,13 +380,19 @@ export function createPrivateProfileExecution(
 				const transportDir = posix.dirname(runtime.secretEnvFile);
 				const prepared = await runtime.exec(
 					record.containerId,
-					`umask 077; mkdir -p -- ${shellQuote(transportDir)} && chmod 700 -- ${shellQuote(transportDir)} && /usr/bin/id -u`,
+					`umask 077; mkdir -p -- ${shellQuote(transportDir)} && chmod 700 -- ${shellQuote(transportDir)} && /usr/bin/id -u && /usr/bin/id -g`,
 					{ timeoutMs: 10000 },
 				);
-				const transportUid = Number(prepared.stdout.trim());
+				const transportIds = prepared.stdout.trim().split(/\s+/);
+				const transportUid = Number(transportIds[0]),
+					controlGid = Number(transportIds[1]);
 				if (
 					prepared.exitCode !== 0 ||
+					transportIds.length !== 2 ||
 					!Number.isSafeInteger(transportUid) ||
+					!Number.isSafeInteger(controlGid) ||
+					controlGid < 0 ||
+					controlGid === 10001 ||
 					transportUid < 0 ||
 					transportUid === 10001
 				) {
@@ -417,6 +424,8 @@ export function createPrivateProfileExecution(
 						sandboxId: ref.sandboxId,
 						scopeHash: ref.scopeHash,
 						expiresAt: ref.expiresAt - PROFILE_WATCHDOG_MARGIN_MS,
+						controlUid: transportUid,
+						controlGid,
 						files: ctx.payload.files,
 					}),
 				);

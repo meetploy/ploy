@@ -72,7 +72,7 @@ function actorArgs(code){return ['--reuid='+UID,'--regid='+UID,'--clear-groups',
 function actorEnv(state){const home=STATE+'/'+state.leaseId;return {PATH:'/usr/local/bin:/usr/bin:/bin',HOME:home,XDG_CONFIG_HOME:home+'/config',XDG_DATA_HOME:home+'/data',XDG_CACHE_HOME:home+'/cache',TMPDIR:home+'/tmp'}}
 function kernelProof(dir,state){
  const file=dir+'/.kernel-proof';writeNew(file,'dummy-kernel-proof',0o440,UID);
- const code="import fs from 'node:fs';const p="+JSON.stringify(file)+";const d="+JSON.stringify(dir)+";const denied=[];const attempt=(name,f)=>{try{f();process.exit(41)}catch(e){if(!['EACCES','EPERM','EROFS'].includes(e.code))process.exit(42);denied.push(name)}};if(process.getuid()!==10001||process.getgid()!==10001||process.getgroups().some(g=>g!==10001))process.exit(43);const s=fs.readFileSync('/proc/self/status','utf8');if(!/^NoNewPrivs:\\s+1$/m.test(s)||!/^CapEff:\\s+0+$/m.test(s))process.exit(44);if(fs.readFileSync(p,'utf8')!=='dummy-kernel-proof')process.exit(45);attempt('write',()=>fs.writeFileSync(p,'changed'));attempt('chmod',()=>fs.chmodSync(p,0o600));attempt('unlink',()=>fs.unlinkSync(p));attempt('rename',()=>fs.renameSync(p,p+'.new'));attempt('parentRename',()=>fs.renameSync(d,d+'.new'));attempt('symlink',()=>fs.symlinkSync('/tmp',d+'/alias'));fs.writeFileSync(process.env.HOME+'/writable','ok');console.log(JSON.stringify({uid:process.getuid(),noNewPrivs:true,denied}))";
+ const code="import fs from 'node:fs';const p="+JSON.stringify(file)+";const d="+JSON.stringify(dir)+";const denied=[];const attempt=(name,f)=>{try{f();process.exit(41)}catch(e){if(!['EACCES','EPERM','EROFS'].includes(e.code))process.exit(42);denied.push(name)}};if(process.getuid()!==10001||process.getgid()!==10001||process.getgroups().some(g=>g!==10001))process.exit(43);const s=fs.readFileSync('/proc/self/status','utf8');if(!/^NoNewPrivs:\\s+1$/m.test(s)||!/^CapEff:\\s+0+$/m.test(s))process.exit(44);if(fs.readFileSync(p,'utf8')!=='dummy-kernel-proof')process.exit(45);attempt('write',()=>fs.writeFileSync(p,'changed'));attempt('chmod',()=>fs.chmodSync(p,0o600));attempt('unlink',()=>fs.unlinkSync(p));attempt('rename',()=>fs.renameSync(p,p+'.new'));attempt('parentRename',()=>fs.renameSync(d,d+'.new'));attempt('symlink',()=>fs.symlinkSync('/tmp',d+'/alias'));try{fs.writeFileSync('/tmp/ploy-proc/.actor-write','bad');process.exit(46)}catch(e){if(!['EACCES','EPERM','EROFS'].includes(e.code))throw e};fs.writeFileSync(process.env.HOME+'/writable','ok');console.log(JSON.stringify({uid:process.getuid(),noNewPrivs:true,denied}))";
  const result=spawnSync('/usr/bin/setpriv',actorArgs(code),{encoding:'utf8',env:actorEnv(state),timeout:10000,maxBuffer:4096});
  if(result.status!==0||result.error)fail('PROTECTION_UNAVAILABLE');
  const proof=JSON.parse(result.stdout);
@@ -84,7 +84,7 @@ function kernelProof(dir,state){
   if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.uid!==0||st.gid!==UID||(st.mode&0o777)!==0o440)fail('PROTECTION_UNAVAILABLE');
  }
  if(parent.uid!==0||parent.gid!==UID||(parent.mode&0o777)!==0o550)fail('PROTECTION_UNAVAILABLE');
- return {kind:'linux-kernel-root-owned-file',sourceKind:'root-owned-file',uid:UID,agentUid:UID,agentGid:UID,noNewPrivs:true,clearedGroups:true,effectiveCapabilitiesEmpty:true,writableStateSeparated:true,agentReadAllowed:true,agentWriteDenied:true,agentUnlinkDenied:true,agentRenameDenied:true,agentChmodDenied:true,fileUid:0,fileGid:UID,fileMode:'0440',fileLinks:1,fileSymlink:false,parentUid:0,parentGid:UID,parentMode:'0550',ancestorsRootProtected:true,denied:proof.denied};
+ return {kind:'linux-kernel-root-owned-file',sourceKind:'root-owned-file',uid:UID,agentUid:UID,agentGid:UID,noNewPrivs:true,clearedGroups:true,effectiveCapabilitiesEmpty:true,writableStateSeparated:true,platformControlWriteDenied:true,agentReadAllowed:true,agentWriteDenied:true,agentUnlinkDenied:true,agentRenameDenied:true,agentChmodDenied:true,fileUid:0,fileGid:UID,fileMode:'0440',fileLinks:1,fileSymlink:false,parentUid:0,parentGid:UID,parentMode:'0550',ancestorsRootProtected:true,denied:proof.denied};
 }
 async function armWatchdog(state,helper){
  const child=spawn(process.execPath,[helper,'watch',state.leaseId],{detached:true,stdio:['ignore','ignore','ignore','ipc'],env:{PATH:'/usr/bin:/bin'}});
@@ -103,6 +103,13 @@ function rootExecutable(file){
  }
  const st=fs.statSync(file);if(!st.isFile()||st.nlink!==1)fail('PROTECTION_UNAVAILABLE');
 }
+function sealPlatformControl(uid,gid){
+ if(!Number.isSafeInteger(uid)||!Number.isSafeInteger(gid)||uid<0||gid<0||uid===UID||gid===UID||uid>4294967294||gid>4294967294)fail('PROTECTION_UNAVAILABLE');
+ const parent=fs.lstatSync('/tmp');if(!parent.isDirectory()||parent.isSymbolicLink()||parent.uid!==0||((parent.mode&0o022)!==0&&(parent.mode&0o1000)===0))fail('PROTECTION_UNAVAILABLE');
+ const dir='/tmp/ploy-proc';let created=false;try{fs.mkdirSync(dir,{mode:0o700});created=true}catch(e){if(e.code!=='EEXIST')throw e}
+ const st=fs.lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink()||![0,uid].includes(st.uid)||(!created&&(st.mode&0o077)!==0))fail('PROTECTION_UNAVAILABLE');
+ fs.chownSync(dir,uid,gid);fs.chmodSync(dir,0o700);
+}
 async function install(input){
  for(const file of [process.execPath,'/usr/bin/setpriv','/usr/bin/flock','/usr/bin/env','/bin/sh'])rootExecutable(file);
  if(actorPids().length!==0)fail('PROTECTION_UNAVAILABLE');
@@ -117,6 +124,7 @@ async function install(input){
   const content=Buffer.from(file.contentBase64,'base64');if(!content.length||content.toString('base64')!==file.contentBase64)fail('PROFILE_INVALID');bytes+=content.length;names.add(file.name);files.push([file.name,content]);
  }
  if(bytes>65536)fail('PROFILE_INVALID');
+ const controlUid=input.controlUid??0,controlGid=input.controlGid??0;sealPlatformControl(controlUid,controlGid);
  sealDir(ROOT,0o755,0);sealDir(ROOT+'/private-profiles');sealDir(ROOT+'/leases',0o500,0);sealDir(ROOT+'/fences',0o500,0);sealDir(ROOT+'/controls',0o500,0);sealDir(ROOT+'/admission',0o500,0);sealDir(STATE,0o711,0);
  // A VM is permanently bound to one lease, including idle/partially installed leases.
  writeNew(ROOT+'/controls/leased-sandbox',input.leaseId);
@@ -124,7 +132,7 @@ async function install(input){
  const dir=ROOT+'/private-profiles/'+input.profileId;
  // Reuse is forbidden, including partial installs and pre-existing links.
  fs.mkdirSync(dir,{mode:0o700});
- const state={leaseId:input.leaseId,profileId:input.profileId,sandboxId:input.sandboxId,scopeHash:input.scopeHash,expiresAt:input.expiresAt};
+ const state={leaseId:input.leaseId,profileId:input.profileId,sandboxId:input.sandboxId,scopeHash:input.scopeHash,expiresAt:input.expiresAt,controlUid,controlGid};
  try{
   const home=STATE+'/'+input.leaseId;
   for(const dir of [home,...['config','data','cache','tmp','workspace'].map(name=>home+'/'+name)]){
@@ -170,7 +178,8 @@ async function main(){
  if(mode==='resume'){
   if(fenced(state))fail('LEASE_REVOKED');
   if(actorPids().length!==0)fail('PROTECTION_UNAVAILABLE');
-  const proof=kernelProof(ROOT+'/private-profiles/'+id(state.profileId),state);
+  sealPlatformControl(state.controlUid,state.controlGid);
+ const proof=kernelProof(ROOT+'/private-profiles/'+id(state.profileId),state);
   const child=await armWatchdog(state,ROOT+'/controls/'+state.leaseId+'.mjs');
   if(fenced(state))fail('LEASE_REVOKED');
   console.log(JSON.stringify({...state,protectionKind:'root-owned-file',kernelProof:proof,watchdog:{pid:child.pid,uid:0,absoluteExpiresAt:state.expiresAt}}));return;

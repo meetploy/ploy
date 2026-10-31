@@ -102,7 +102,10 @@ function fixture() {
 			) => ({ hardNotAfter: input.expiresAt }),
 		),
 		launch: vi.fn(async () => ({
-			protection: { sourceKind: "root-owned-file" },
+			protection: {
+				sourceKind: "root-owned-file",
+				platformControlWriteDenied: true,
+			},
 		})),
 		stop: vi.fn(async () => receipt),
 		revoke: vi.fn(async () => ({ receipts: [receipt] })),

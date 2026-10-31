@@ -366,8 +366,12 @@ export async function advancePrivateProfileProof(
 				if (!stopped.profileRemoved || !stopped.descendantsStopped) {
 					throw new PrivateProfileError("REVOCATION_INCOMPLETE");
 				}
+				if (state.kernelProtection?.platformControlWriteDenied !== true) {
+					throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
+				}
 				state = {
 					...state,
+					platformControlWriteDenied: true,
 					kind: "hosted-kernel-and-absolute-expiry",
 					phase: "complete",
 					reason: "HOSTED_PROOF_RECORDED",

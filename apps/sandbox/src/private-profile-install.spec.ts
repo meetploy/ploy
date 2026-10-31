@@ -305,3 +305,74 @@ test.skipIf(!enabled)(
 	},
 	20_000,
 );
+test.skipIf(!enabled)(
+	"an actor cannot preplant or rewrite privileged process bookkeeping",
+	() => {
+		const f = fixture();
+		try {
+			f.install();
+			f.exec(
+				"node",
+				"/run/ploy/controls/lease.mjs",
+				"run",
+				"lease",
+				"node",
+				"-e",
+				"const fs=require('fs');try{fs.mkdirSync('/tmp/ploy-proc',{recursive:true,mode:0o777});fs.writeFileSync('/tmp/ploy-proc/run.sh','untrusted-control',{flag:'wx'});process.exit(42)}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e}",
+			);
+		} finally {
+			f.cleanup();
+		}
+	},
+	20_000,
+);
+test.skipIf(!enabled)(
+	"the platform controller can write bookkeeping while the actor cannot",
+	() => {
+		const f = fixture();
+		try {
+			f.stageInput({
+				leaseId: "lease",
+				profileId: "profile",
+				sandboxId: "sandbox",
+				scopeHash: "a".repeat(64),
+				expiresAt: Date.now() + 20000,
+				controlUid: 1000,
+				controlGid: 1000,
+				files: [
+					{
+						name: "auth.json",
+						contentBase64: Buffer.from("dummy-controller-profile").toString(
+							"base64",
+						),
+					},
+				],
+			});
+			f.install();
+			docker(
+				"exec",
+				"--user",
+				"1000:1000",
+				f.container,
+				"node",
+				"-e",
+				"require('fs').writeFileSync('/tmp/ploy-proc/controller','trusted-control')",
+			);
+			expect(f.exec("stat", "-c", "%u:%g:%a", "/tmp/ploy-proc")).toBe(
+				"1000:1000:700",
+			);
+			f.exec(
+				"node",
+				"/run/ploy/controls/lease.mjs",
+				"run",
+				"lease",
+				"node",
+				"-e",
+				"try{require('fs').writeFileSync('/tmp/ploy-proc/controller','untrusted');process.exit(42)}catch(e){if(e.code!=='EACCES')throw e}",
+			);
+		} finally {
+			f.cleanup();
+		}
+	},
+	20_000,
+);
