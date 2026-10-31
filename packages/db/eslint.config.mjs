@@ -6,4 +6,13 @@ export default [
 	{
 		ignores: ["drizzle.config.ts"],
 	},
+	{
+		files: ["test/**/*.ts"],
+		languageOptions: {
+			parserOptions: {
+				project: "./tsconfig.test.json",
+				tsconfigRootDir: import.meta.dirname,
+			},
+		},
+	},
 ];

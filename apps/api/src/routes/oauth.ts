@@ -5,8 +5,10 @@ import { z } from "zod";
 
 import { apiAuth as auth } from "@/auth/config.js";
 
-import { db, eq, tables } from "@meetploy/db";
+import { db, tables, sql } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+
+import { nativeOauth } from "./oauth-native.js";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -301,25 +303,34 @@ oauth.openapi(token, async (c) => {
 		);
 	}
 
-	await db
-		.update(tables.oauthAuthorizationCode)
-		.set({ used: true })
-		.where(eq(tables.oauthAuthorizationCode.id, authCode.id));
-
 	const sessionToken = crypto.randomBytes(32).toString("base64url");
 	const sessionExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
-	await db.insert(tables.session).values({
-		token: sessionToken,
-		userId: authCode.userId,
-		expiresAt: sessionExpiresAt,
-		ipAddress:
-			c.req.header("cf-connecting-ip") ||
-			c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
-			c.req.header("x-real-ip") ||
-			null,
-		userAgent: c.req.header("user-agent") || null,
-	});
+	const consumed = await consumeLegacyCode(
+		authCode.id,
+		client_id,
+		redirect_uri,
+		{
+			token: sessionToken,
+			userId: authCode.userId,
+			expiresAt: sessionExpiresAt,
+			ipAddress:
+				c.req.header("cf-connecting-ip") ||
+				c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
+				c.req.header("x-real-ip") ||
+				null,
+			userAgent: c.req.header("user-agent") || null,
+		},
+	);
+	if (!consumed) {
+		return c.json(
+			{
+				error: "invalid_grant",
+				error_description: "Invalid authorization code",
+			},
+			400 as const,
+		);
+	}
 
 	logger.info("OAuth access token issued", {
 		userId: authCode.userId,
@@ -408,3 +419,35 @@ oauth.openapi(userinfo, async (c) => {
 		200 as const,
 	);
 });
+
+oauth.route("/native", nativeOauth);
+async function consumeLegacyCode(
+	codeId: string,
+	clientId: string,
+	redirectUri: string,
+	session: typeof tables.session.$inferInsert,
+): Promise<boolean> {
+	return await db.transaction(async (tx) => {
+		const [consumed] = await tx
+			.update(tables.oauthAuthorizationCode)
+			.set({ used: true })
+			.where(
+				sql`
+			${tables.oauthAuthorizationCode.id} = ${codeId}
+			AND ${tables.oauthAuthorizationCode.clientId} = ${clientId}
+			AND ${tables.oauthAuthorizationCode.redirectUri} = ${redirectUri}
+			AND ${tables.oauthAuthorizationCode.used} = false
+			AND ${tables.oauthAuthorizationCode.expiresAt} > ${new Date().toISOString()}
+		`,
+			)
+			.returning({
+				id: tables.oauthAuthorizationCode.id,
+				expiresAt: tables.oauthAuthorizationCode.expiresAt,
+			});
+		if (!consumed || consumed.expiresAt.getTime() <= Date.now()) {
+			return false;
+		}
+		await tx.insert(tables.session).values(session);
+		return true;
+	});
+}

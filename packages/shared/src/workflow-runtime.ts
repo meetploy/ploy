@@ -108,6 +108,7 @@ function createRuntime(serviceUrl: string) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
+        signal: AbortSignal.timeout(15000),
       }),
     formatError: formatErrorForStorage,
   });
@@ -130,3 +131,6 @@ export async function executeWorkflow(
   return createRuntime(serviceUrl).executeWorkflow(executionId, workflowFn, input, env, defaultRetries, onError, resume);
 }
 `;
+
+export const WORKFLOW_ACKNOWLEDGEMENT_PENDING =
+	"[ploy:workflow-acknowledgement-pending]";

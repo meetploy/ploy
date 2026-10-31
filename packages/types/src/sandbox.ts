@@ -62,8 +62,8 @@ export interface SandboxProcessInfo {
 	pid: number | null;
 	/** The command the process was started with. */
 	command: string;
-	/** "running" while alive; "completed" on exit 0; "failed" otherwise. */
-	status: "running" | "completed" | "failed";
+	/** "unknown" means launch outcome is uncertain; never blindly replay the command. */
+	status: "running" | "completed" | "failed" | "unknown";
 	/** Exit code once finished; null while still running. */
 	exitCode: number | null;
 	/** ISO timestamp of when the process was started. */
@@ -96,7 +96,7 @@ export interface SandboxSession {
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
 	startProcess: (
 		command: string,
-		options?: SandboxExecOptions,
+		options?: SandboxProcessOptions,
 	) => Promise<SandboxProcessInfo>;
 	listProcesses: () => Promise<SandboxProcessInfo[]>;
 	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
@@ -131,7 +131,7 @@ export interface SandboxClient {
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
 	startProcess: (
 		command: string,
-		options?: SandboxExecOptions,
+		options?: SandboxProcessOptions,
 	) => Promise<SandboxProcessInfo>;
 	listProcesses: () => Promise<SandboxProcessInfo[]>;
 	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
@@ -148,4 +148,8 @@ export interface SandboxClient {
  */
 export interface SandboxBinding {
 	get: (id: string) => SandboxClient;
+}
+export interface SandboxProcessOptions extends SandboxExecOptions {
+	/** Stable caller-owned id. Reusing it ensures at-most-once launch while sandbox files survive. */
+	processId?: string;
 }

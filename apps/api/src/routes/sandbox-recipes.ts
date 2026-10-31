@@ -1,0 +1,382 @@
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
+
+import {
+	getSandboxAuthToken,
+	getSandboxServiceBaseUrl,
+} from "@/lib/sandbox-service-client.js";
+import { assertOrganizationManager } from "@/middleware/organization-role.js";
+
+import { db, ProjectStatus } from "@meetploy/db";
+
+import type { ServerTypes } from "@/vars.js";
+
+export const sandboxRecipeRoutes = new OpenAPIHono<ServerTypes>();
+sandboxRecipeRoutes.use("*", bodyLimit({ maxSize: 8 * 1024 * 1024 }));
+const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+const scopeSchema = z
+	.object({
+		organizationId: z.string().min(1).max(128),
+		confirmation: z.string().min(1),
+	})
+	.strict();
+const prepareSchema = scopeSchema
+	.extend({
+		sourceKind: z.literal("boat-setup"),
+		idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
+		setupScript: z.string().min(1).max(32768),
+		sourceDigest: digest,
+		runtimeBundleDigest: digest,
+		cliVersions: z.record(
+			z.string().min(1).max(128),
+			z.string().min(1).max(128),
+		),
+		artifacts: z
+			.array(
+				z
+					.object({
+						name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/),
+						sha256: digest,
+						contentBase64: z.string().max(2_800_000),
+					})
+					.strict(),
+			)
+			.min(1)
+			.max(4),
+	})
+	.strict();
+const projectParams = z.object({ projectId: z.string().min(1).max(128) });
+const operationParams = projectParams.extend({
+	operationId: z.string().min(1).max(128),
+});
+const resultSchema = z.object({
+	operation: z.object({
+		id: z.string(),
+		organizationId: z.string(),
+		projectId: z.string(),
+		provider: z.literal("boat"),
+		sourceKind: z.literal("boat-setup"),
+		phase: z.string(),
+		sourceDigest: z.string(),
+		errorCode: z.string().nullable(),
+		expiresAt: z.string(),
+		templateName: z.string(),
+		templateSnapshotId: z.string().nullable(),
+		provenance: z.record(z.string(), z.unknown()).nullable(),
+		machineCleanup: z
+			.enum(["not-started", "pending", "completed"])
+			.default("not-started"),
+		verifiedIsolation: z.literal(false),
+	}),
+	policy: z
+		.object({
+			provider: z.literal("boat"),
+			sourceKind: z.literal("boat-setup"),
+			image: z.null(),
+			templateName: z.string(),
+			templateSnapshotId: z.string(),
+			capabilityProfile: z.literal("isolated"),
+			revision: z.number(),
+			executionLimits: z
+				.object({
+					machineType: z.literal("small"),
+					ttlSeconds: z.number().int().min(1).max(600),
+				})
+				.strict(),
+			verifiedImageIsolation: z.literal(false),
+		})
+		.optional(),
+});
+const result = {
+	description:
+		"Native Boat recipe operation; NOT OCI import or isolation attestation",
+	content: { "application/json": { schema: resultSchema } },
+};
+const error = {
+	description: "Authorization, scope, admission or provider error",
+	content: {
+		"application/json": { schema: z.object({ message: z.string() }) },
+	},
+};
+const responses = {
+	200: result,
+	400: error,
+	401: error,
+	403: error,
+	404: error,
+	409: error,
+	413: error,
+	503: error,
+};
+
+async function authorize(
+	userId: string | undefined,
+	projectId: string,
+	organizationId: string,
+) {
+	if (!userId) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+	const project = await db.query.project.findFirst({
+		where: {
+			id: projectId,
+			organizationId,
+			status: { ne: ProjectStatus.DELETED },
+		},
+		columns: { id: true, organizationId: true },
+	});
+	if (!project) {
+		throw new HTTPException(404, {
+			message: "Recipe project not found in organization",
+		});
+	}
+	await assertOrganizationManager(userId, project.organizationId);
+	return project;
+}
+
+async function requestRecipe(
+	method: "GET" | "POST",
+	path: string,
+	owner: { organizationId: string; id: string },
+	body?: Record<string, unknown>,
+) {
+	const token = getSandboxAuthToken();
+	if (!token) {
+		throw new HTTPException(503, {
+			message: "Private recipe service authorization is not configured",
+		});
+	}
+	const url = new URL(`${getSandboxServiceBaseUrl()}/v1/recipes/${path}`);
+	if (method === "GET") {
+		url.searchParams.set("organizationId", owner.organizationId);
+		url.searchParams.set("projectId", owner.id);
+	}
+	let response: Response;
+	try {
+		response = await fetch(url, {
+			method,
+			headers: {
+				Authorization: `Bearer ${token}`,
+				"Content-Type": "application/json",
+			},
+			body: body
+				? JSON.stringify({
+						...body,
+						organizationId: owner.organizationId,
+						projectId: owner.id,
+					})
+				: undefined,
+			signal: AbortSignal.timeout(25_000),
+			redirect: "error",
+		});
+	} catch {
+		throw new HTTPException(503, {
+			message:
+				"Recipe service unavailable; use the same operation and idempotency key to reconcile",
+		});
+	}
+	if (!response.ok) {
+		const status = [400, 401, 403, 404, 409, 413].includes(response.status)
+			? response.status
+			: 503;
+		throw new HTTPException(status as 400 | 401 | 403 | 404 | 409 | 413 | 503, {
+			message:
+				status === 409
+					? "Recipe admission or step conflict; inspect status before retrying"
+					: "Recipe service rejected this scoped operation",
+		});
+	}
+	const data = resultSchema.safeParse(await response.json());
+	if (
+		!data.success ||
+		data.data.operation.organizationId !== owner.organizationId ||
+		data.data.operation.projectId !== owner.id
+	) {
+		throw new HTTPException(503, {
+			message: "Recipe service returned an invalid or mismatched scope",
+		});
+	}
+	return data.data;
+}
+
+sandboxRecipeRoutes.openapi(
+	createRoute({
+		method: "post",
+		path: "/{projectId}/sandbox-recipes",
+		request: {
+			params: projectParams,
+			body: {
+				required: true,
+				content: { "application/json": { schema: prepareSchema } },
+			},
+		},
+		responses,
+	}),
+	async (c) => {
+		const input = c.req.valid("json");
+		const owner = await authorize(
+			c.get("user")?.id,
+			c.req.valid("param").projectId,
+			input.organizationId,
+		);
+		if (input.confirmation !== owner.id) {
+			throw new HTTPException(400, {
+				message: "Confirm exact project ID before approving source bytes",
+			});
+		}
+		c.header("Cache-Control", "no-store");
+		return c.json(await requestRecipe("POST", "prepare", owner, input), 200);
+	},
+);
+
+sandboxRecipeRoutes.openapi(
+	createRoute({
+		method: "get",
+		path: "/{projectId}/sandbox-recipes/{operationId}",
+		request: {
+			params: operationParams,
+			query: z.object({ organizationId: z.string().min(1) }),
+		},
+		responses,
+	}),
+	async (c) => {
+		const { projectId, operationId } = c.req.valid("param");
+		const owner = await authorize(
+			c.get("user")?.id,
+			projectId,
+			c.req.valid("query").organizationId,
+		);
+		c.header("Cache-Control", "no-store");
+		return c.json(
+			await requestRecipe("GET", encodeURIComponent(operationId), owner),
+			200,
+		);
+	},
+);
+
+sandboxRecipeRoutes.openapi(
+	createRoute({
+		method: "post",
+		path: "/{projectId}/sandbox-recipes/{operationId}/advance",
+		request: {
+			params: operationParams,
+			body: {
+				required: true,
+				content: { "application/json": { schema: scopeSchema } },
+			},
+		},
+		responses,
+	}),
+	async (c) => {
+		const { projectId, operationId } = c.req.valid("param");
+		const input = c.req.valid("json");
+		const owner = await authorize(
+			c.get("user")?.id,
+			projectId,
+			input.organizationId,
+		);
+		if (input.confirmation !== owner.id) {
+			throw new HTTPException(400, {
+				message:
+					"Confirm exact project ID before advancing recipe provisioning",
+			});
+		}
+		c.header("Cache-Control", "no-store");
+		return c.json(
+			await requestRecipe(
+				"POST",
+				`${encodeURIComponent(operationId)}/advance`,
+				owner,
+				input,
+			),
+			200,
+		);
+	},
+);
+
+sandboxRecipeRoutes.openapi(
+	createRoute({
+		method: "post",
+		path: "/{projectId}/sandbox-recipes/{operationId}/cleanup",
+		request: {
+			params: operationParams,
+			body: {
+				required: true,
+				content: {
+					"application/json": {
+						schema: scopeSchema.extend({
+							cleanupConfirmation: z.literal("DELETE"),
+						}),
+					},
+				},
+			},
+		},
+		responses,
+	}),
+	async (c) => {
+		const { projectId, operationId } = c.req.valid("param");
+		const input = c.req.valid("json");
+		const owner = await authorize(
+			c.get("user")?.id,
+			projectId,
+			input.organizationId,
+		);
+		if (input.confirmation !== owner.id) {
+			throw new HTTPException(400, {
+				message:
+					"Confirm exact project ID before cleaning up its owned recipe builder",
+			});
+		}
+		c.header("Cache-Control", "no-store");
+		return c.json(
+			await requestRecipe(
+				"POST",
+				`${encodeURIComponent(operationId)}/cleanup`,
+				owner,
+				input,
+			),
+			200,
+		);
+	},
+);
+
+sandboxRecipeRoutes.openapi(
+	createRoute({
+		method: "post",
+		path: "/{projectId}/sandbox-recipes/{operationId}/activate",
+		request: {
+			params: operationParams,
+			body: {
+				required: true,
+				content: { "application/json": { schema: scopeSchema } },
+			},
+		},
+		responses,
+	}),
+	async (c) => {
+		const { projectId, operationId } = c.req.valid("param");
+		const input = c.req.valid("json");
+		const owner = await authorize(
+			c.get("user")?.id,
+			projectId,
+			input.organizationId,
+		);
+		if (input.confirmation !== owner.id) {
+			throw new HTTPException(400, {
+				message:
+					"Confirm exact project ID to select its native software recipe",
+			});
+		}
+		c.header("Cache-Control", "no-store");
+		return c.json(
+			await requestRecipe(
+				"POST",
+				`${encodeURIComponent(operationId)}/activate`,
+				owner,
+				input,
+			),
+			200,
+		);
+	},
+);

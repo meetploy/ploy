@@ -2,7 +2,9 @@ import { Hono } from "hono";
 
 import { BUILD_SANDBOX_PREFIX, verifySandboxToken } from "@meetploy/shared";
 
+import { SandboxLaunchError } from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
+import { ProcessStartError } from "./process-start.js";
 
 import type { SandboxManager } from "./manager.js";
 import type {
@@ -12,6 +14,7 @@ import type {
 	SandboxFileWriteRequest,
 	SandboxLaunchOptions,
 	SandboxScope,
+	SandboxProcessStartRequest,
 } from "@meetploy/shared";
 import type { Context } from "hono";
 
@@ -67,6 +70,20 @@ function serverError(
 	logger: SandboxLogger = defaultLogger,
 	isBuild = false,
 ) {
+	const launchContext =
+		error instanceof SandboxLaunchError ? error.context : {};
+	if (error instanceof ProcessStartError) {
+		const status =
+			error.code === "invalid_process_id"
+				? 400
+				: error.code === "process_conflict"
+					? 409
+					: 503;
+		return Response.json(
+			{ error: error.message, code: error.code },
+			{ status },
+		);
+	}
 	if (
 		(action === "launch" || action === "resume") &&
 		error instanceof Error &&
@@ -113,6 +130,7 @@ function serverError(
 		logger.warn(`Sandbox ${action} failed: provider unavailable`, {
 			error: message,
 			requestId,
+			...launchContext,
 		});
 		return Response.json(
 			{
@@ -126,6 +144,7 @@ function serverError(
 	logger.error(`Sandbox ${action} failed`, {
 		error: message,
 		requestId,
+		...launchContext,
 	});
 	return Response.json(
 		isProduction()
@@ -681,7 +700,7 @@ export function createSandboxRoutes(
 	});
 
 	routes.post("/:externalId/processes/start", async (c: Context) => {
-		const body = await c.req.json<SandboxExecRequest>();
+		const body = await c.req.json<SandboxProcessStartRequest>();
 		const resolved = await resolveScope(c, body.scope);
 		if (!resolved) {
 			return unauthorized(c);

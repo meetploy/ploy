@@ -9,7 +9,11 @@ import {
 } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
-import { TRACE_ID_HEADER, formatErrorForStorage } from "@meetploy/shared";
+import {
+	TRACE_ID_HEADER,
+	formatErrorForStorage,
+	WORKFLOW_ACKNOWLEDGEMENT_PENDING,
+} from "@meetploy/shared";
 import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
@@ -89,6 +93,7 @@ export function buildWorkflowExecutionHeaders(execution: {
 
 interface WorkflowDispatchResult {
 	success?: boolean;
+	acknowledgementPending?: boolean;
 	error?: string;
 	// Set by a runtime that stopped after a step; runtimes that predate
 	// suspension run to completion and never set it.
@@ -153,7 +158,7 @@ export async function suspendExecution(
 		);
 }
 
-async function processWorkflowExecution(
+export async function processWorkflowExecution(
 	execution: typeof tables.workflowExecution.$inferSelect,
 ): Promise<void> {
 	// Bounded so one long workflow returns its turn to the poller now and then.
@@ -174,6 +179,7 @@ async function runWorkflowInvocation(
 ): Promise<boolean> {
 	inFlightExecutions.add(execution.id);
 	let continueNow = false;
+	let acknowledgementPending = false;
 
 	try {
 		if (!execution.deploymentHost) {
@@ -290,6 +296,26 @@ async function runWorkflowInvocation(
 		}
 
 		const result = (await response!.json()) as WorkflowDispatchResult;
+		if (result.acknowledgementPending === true) {
+			acknowledgementPending = true;
+			await db
+				.update(tables.workflowExecution)
+				.set({ errorMessage: WORKFLOW_ACKNOWLEDGEMENT_PENDING, resumeAt: null })
+				.where(
+					and(
+						eq(tables.workflowExecution.id, execution.id),
+						eq(
+							tables.workflowExecution.status,
+							WorkflowExecutionStatus.RUNNING,
+						),
+					),
+				);
+			logger.warn(
+				"Workflow completion acknowledgement uncertain; automatic replay paused",
+				{ executionId: execution.id },
+			);
+			return false;
+		}
 		if (!result.success) {
 			throw new Error(result.error || "Workflow execution failed");
 		}
@@ -310,6 +336,10 @@ async function runWorkflowInvocation(
 			executionId: execution.id,
 			error: fullError,
 		});
+		if (acknowledgementPending) {
+			// Even a failed hold write cannot turn an uncertain successful callback into failure.
+			return false;
+		}
 		// The workflow runtime should have already marked it as failed
 		// But let's ensure it's marked if there was a network error.
 		// Only update if still RUNNING to avoid overwriting a cancellation.
@@ -342,6 +372,10 @@ async function recoverStalledWorkflows(): Promise<void> {
 		where: {
 			status: WorkflowExecutionStatus.RUNNING,
 			dispatchedAt: { lt: stallThreshold },
+			OR: [
+				{ errorMessage: { isNull: true } },
+				{ errorMessage: { ne: WORKFLOW_ACKNOWLEDGEMENT_PENDING } },
+			],
 		},
 		limit: 10,
 		orderBy: (t, { asc }) => asc(t.dispatchedAt),
@@ -385,6 +419,7 @@ async function recoverStalledWorkflows(): Promise<void> {
 				.where(
 					and(
 						eq(tables.workflowExecution.id, execution.id),
+						sql`COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING}`,
 						eq(
 							tables.workflowExecution.status,
 							WorkflowExecutionStatus.RUNNING,
@@ -404,6 +439,10 @@ async function recoverOrphanedRunningExecutions(): Promise<void> {
 		where: {
 			status: WorkflowExecutionStatus.RUNNING,
 			dispatchedAt: { lt: orphanedThreshold },
+			OR: [
+				{ errorMessage: { isNull: true } },
+				{ errorMessage: { ne: WORKFLOW_ACKNOWLEDGEMENT_PENDING } },
+			],
 		},
 		limit: 10,
 		orderBy: (t, { asc }) => asc(t.dispatchedAt),
@@ -445,6 +484,7 @@ async function recoverOrphanedRunningExecutions(): Promise<void> {
 			.where(
 				and(
 					eq(tables.workflowExecution.id, execution.id),
+					sql`COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING}`,
 					eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
 				),
 			);
@@ -471,6 +511,7 @@ async function enforceWorkflowTimeouts(): Promise<void> {
 		.where(
 			and(
 				inArray(tables.workflowExecution.status, STARTED_STATUSES),
+				sql`COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING}`,
 				sql`${tables.workflowExecution.startedAt} < NOW() - MAKE_INTERVAL(secs => COALESCE(${tables.workflow.timeoutS}, ${DEFAULT_WORKFLOW_TIMEOUT_S}))`,
 			),
 		)
@@ -493,6 +534,7 @@ async function enforceWorkflowTimeouts(): Promise<void> {
 			.where(
 				and(
 					eq(tables.workflowExecution.id, execution.id),
+					sql`COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING}`,
 					inArray(tables.workflowExecution.status, STARTED_STATUSES),
 				),
 			);
@@ -527,6 +569,7 @@ async function enforceStepTimeouts(): Promise<void> {
 					tables.workflowStepExecution.status,
 					WorkflowStepExecutionStatus.RUNNING,
 				),
+				sql`COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING}`,
 				sql`${tables.workflowStepExecution.createdAt} < NOW() - MAKE_INTERVAL(secs => COALESCE(${tables.workflow.stepTimeoutS}, ${DEFAULT_STEP_TIMEOUT_S}))`,
 			),
 		)
@@ -550,6 +593,7 @@ async function enforceStepTimeouts(): Promise<void> {
 			.where(
 				and(
 					eq(tables.workflowStepExecution.id, step.stepId),
+					sql`EXISTS (SELECT 1 FROM ${tables.workflowExecution} WHERE ${tables.workflowExecution.id} = ${tables.workflowStepExecution.workflowExecutionId} AND COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING})`,
 					eq(
 						tables.workflowStepExecution.status,
 						WorkflowStepExecutionStatus.RUNNING,
@@ -568,6 +612,7 @@ async function enforceStepTimeouts(): Promise<void> {
 			.where(
 				and(
 					eq(tables.workflowExecution.id, step.executionId),
+					sql`COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING}`,
 					eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
 				),
 			);
@@ -801,6 +846,7 @@ async function markInFlightStepsAsPending(): Promise<void> {
 					.where(
 						and(
 							eq(tables.workflowExecution.id, executionId),
+							sql`COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING}`,
 							eq(
 								tables.workflowExecution.status,
 								WorkflowExecutionStatus.RUNNING,

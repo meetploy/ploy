@@ -5,6 +5,8 @@ import { Readable } from "node:stream";
  * a named volume that survives stop/resume. This wraps the `docker.ts` primitives
  * behind the SandboxRuntime interface so SandboxManager stays provider-agnostic.
  */
+import { sandboxCapabilities } from "@meetploy/shared";
+
 import {
 	containerStartedAt,
 	containerState,
@@ -83,6 +85,12 @@ export class DockerRuntime implements SandboxRuntime {
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
+		sandboxCapabilities(spec.capabilityProfile);
+		if (spec.capabilityProfile === "task-supervisor" && !spec.harden) {
+			throw new Error(
+				"Task supervisor capabilities require hardened sandbox execution",
+			);
+		}
 		await createVolume(spec.volumeName);
 		// Remove any stale container with the same name before (re)launching so a
 		// suspended/exited instance is recreated fresh against its volume.
@@ -96,6 +104,7 @@ export class DockerRuntime implements SandboxRuntime {
 			labels: { "ploy.sandbox": spec.id, "ploy.project": spec.projectId },
 			network: spec.network,
 			harden: spec.harden,
+			capabilityProfile: spec.capabilityProfile,
 			resources: spec.resources,
 		});
 	}

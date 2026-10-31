@@ -12,8 +12,16 @@ import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 import { printDeploymentUrls } from "./deployment.js";
 import { createLogsCommand } from "./logs.js";
 import { fetchOrganizations } from "./org.js";
+import { createSandboxPolicyCommand } from "./sandbox-policy.js";
+import { createSandboxRecipeCommand } from "./sandbox-recipe.js";
+import { createSandboxCommand } from "./sandbox.js";
 
 import type { paths } from "@/lib/api/v1.js";
+
+export interface EnvReadOptions {
+	json?: boolean;
+	reveal?: boolean;
+}
 
 type ListProjectsResponse =
 	paths["/orgs/{id}/projects"]["get"]["responses"]["200"]["content"]["application/json"];
@@ -70,6 +78,7 @@ export interface ProjectCreateOptions {
 
 export interface EnvSetOptions {
 	plaintext?: boolean;
+	stdin?: boolean;
 }
 
 export function createProjectCommand(): Command {
@@ -204,6 +213,9 @@ export function createProjectCommand(): Command {
 		});
 
 	project.addCommand(createLogsCommand());
+	project.addCommand(createSandboxPolicyCommand());
+	project.addCommand(createSandboxRecipeCommand());
+	project.addCommand(createSandboxCommand());
 
 	const env = project
 		.command("env")
@@ -212,33 +224,49 @@ export function createProjectCommand(): Command {
 	env
 		.command("list <projectId>")
 		.alias("ls")
-		.description("List environment variables")
+		.description("List environment variables (values redacted by default)")
 		.option("--json", "Output as JSON")
-		.action(async (projectId: string, options: { json?: boolean }) => {
+		.option("--reveal", "Explicitly reveal values returned by the API")
+		.action(async (projectId: string, options: EnvReadOptions) => {
 			await listEnv(projectId, options);
 		});
 
 	env
 		.command("get <projectId> <key>")
-		.description("Show a single environment variable")
-		.action(async (projectId: string, key: string) => {
-			await getEnv(projectId, key);
+		.description(
+			"Show a single environment variable (value redacted by default)",
+		)
+		.option("--json", "Output as JSON")
+		.option("--reveal", "Explicitly reveal the value returned by the API")
+		.action(async (projectId: string, key: string, options: EnvReadOptions) => {
+			await getEnv(projectId, key, options);
 		});
 
 	env
-		.command("set <projectId> <key> <value>")
+		.command("set <projectId> <key> [value]")
 		.alias("add")
-		.description("Create or update an environment variable")
+		.description(
+			"Create or update an environment variable (metadata output only)",
+		)
+		.option(
+			"--stdin",
+			"Read the exact value from non-interactive stdin instead of an argument",
+		)
 		.option("--plaintext", "Store the value as plaintext instead of a secret")
 		// Values such as NODE_OPTIONS="--max-old-space-size=6144" start with a
 		// dash; take them as the value instead of rejecting an unknown option.
 		// (A "--" separator can't be used: the CLI strips it for pnpm scripts.)
 		.allowUnknownOption()
+		.configureOutput({
+			writeErr: () => {
+				console.error("Error: Invalid environment variable arguments.");
+			},
+		})
 		.action(
 			async (
 				projectId: string,
 				key: string,
-				value: string,
+				value: string | undefined,
 				options: EnvSetOptions,
 			) => {
 				await setEnv(projectId, key, value, options);
@@ -538,127 +566,114 @@ export async function listProjects(options: ProjectListOptions): Promise<void> {
 
 export async function listEnv(
 	projectId: string,
-	options: { json?: boolean },
+	options: EnvReadOptions = {},
 ): Promise<void> {
 	try {
 		const client = await getApiClient();
 		const { data, error, response } = (await client.GET(
 			"/environment-variables/{projectId}",
-			{
-				params: { path: { projectId } },
-			},
-		)) as {
-			data?: ListEnvResponse;
-			error?: { message?: string };
-			response: Response;
-		};
-
+			{ params: { path: { projectId } } },
+		)) as { data?: ListEnvResponse; error?: unknown; response: Response };
 		if (error || !data) {
 			throw new ApiClientError(
-				error?.message ?? "Failed to list environment variables",
+				"Unable to list environment variables",
 				response.status,
 			);
 		}
-
-		const variables = data.variables;
-
+		const variables = data.variables.map((variable) =>
+			environmentMetadata(variable, options.reveal),
+		);
 		if (options.json) {
-			console.log(JSON.stringify(variables ?? [], null, 2));
+			console.log(JSON.stringify(variables, null, 2));
 			return;
 		}
-
-		if (!variables || variables.length === 0) {
+		if (variables.length === 0) {
 			console.log("No environment variables found.");
 			return;
 		}
-
 		console.log("");
 		console.log("Environment Variables");
 		console.log("=====================");
 		console.log("");
 		console.log("KEY".padEnd(30) + "KIND".padEnd(12) + "VALUE");
 		console.log("-".repeat(70));
-
-		for (const v of variables) {
-			const key = v.key.padEnd(30);
-			const kind = v.kind.padEnd(12);
-			const value = v.kind === "secret" ? "(hidden)" : (v.value ?? "");
-			console.log(`${key}${kind}${value}`);
+		for (const variable of variables) {
+			console.log(
+				`${variable.key.padEnd(30)}${variable.kind.padEnd(12)}${variable.value ?? "(unavailable)"}`,
+			);
 		}
 		console.log("");
 	} catch (error) {
-		if (error instanceof ApiClientError) {
-			console.error(`Error: ${error.message}`);
-			if (error.status === 404) {
-				console.error(
-					"The project was not found. Run 'ploy api project list' to see available project IDs.",
-				);
-			}
-		} else {
-			throw error;
-		}
-		process.exit(1);
+		reportEnvironmentError("list", error);
 	}
 }
 
-export async function getEnv(projectId: string, key: string): Promise<void> {
+export async function getEnv(
+	projectId: string,
+	key: string,
+	options: EnvReadOptions = {},
+): Promise<void> {
 	try {
 		const client = await getApiClient();
 		const { data, error, response } = (await client.GET(
 			"/environment-variables/{projectId}",
-			{
-				params: { path: { projectId } },
-			},
-		)) as {
-			data?: ListEnvResponse;
-			error?: { message?: string };
-			response: Response;
-		};
-
+			{ params: { path: { projectId } } },
+		)) as { data?: ListEnvResponse; error?: unknown; response: Response };
 		if (error || !data) {
 			throw new ApiClientError(
-				error?.message ?? "Failed to fetch environment variables",
+				"Unable to fetch environment variables",
 				response.status,
 			);
 		}
-
-		const variable = data.variables.find((v) => v.key === key);
+		const variable = data.variables.find((variable) => variable.key === key);
 		if (!variable) {
 			console.error(`Error: Environment variable '${key}' not found.`);
 			process.exit(1);
 		}
-
-		if (variable.kind === "secret") {
+		if (options.json) {
+			console.log(
+				JSON.stringify(environmentMetadata(variable, options.reveal), null, 2),
+			);
+			return;
+		}
+		if (!options.reveal) {
+			console.log("[REDACTED]");
+			return;
+		}
+		if (variable.value === null || variable.value === undefined) {
 			console.log(
 				`${key} is a secret; its value is hidden and cannot be read back.`,
 			);
 		} else {
-			console.log(variable.value ?? "");
+			console.log(variable.value);
 		}
 	} catch (error) {
-		if (error instanceof ApiClientError) {
-			console.error(`Error: ${error.message}`);
-			if (error.status === 404) {
-				console.error(
-					"The project was not found. Run 'ploy api project list' to see available project IDs.",
-				);
-			}
-		} else {
-			throw error;
-		}
-		process.exit(1);
+		reportEnvironmentError("get", error);
 	}
 }
 
 export async function setEnv(
 	projectId: string,
 	key: string,
-	value: string,
+	value: string | undefined,
 	options: EnvSetOptions,
 ): Promise<void> {
+	if (options.stdin && value !== undefined) {
+		console.error("Error: Pass either a value argument or --stdin, not both.");
+		process.exit(1);
+	}
+	if (!options.stdin && value === undefined) {
+		console.error(
+			"Error: A value argument is required unless --stdin is used.",
+		);
+		process.exit(1);
+	}
 	const kind = options.plaintext ? "plaintext" : "secret";
 
 	try {
+		const environmentValue = options.stdin
+			? await readEnvironmentValue()
+			: (value ?? "");
 		const client = await getApiClient();
 
 		// Look up an existing variable with this key to decide create vs update
@@ -688,7 +703,7 @@ export async function setEnv(
 				"/environment-variables/{projectId}/{variableId}",
 				{
 					params: { path: { projectId, variableId: existing.id } },
-					body: { value, kind },
+					body: { value: environmentValue, kind },
 				},
 			)) as {
 				data?: UpdateEnvResponse;
@@ -709,7 +724,7 @@ export async function setEnv(
 				"/environment-variables/{projectId}",
 				{
 					params: { path: { projectId } },
-					body: { key, value, kind },
+					body: { key, value: environmentValue, kind },
 				},
 			)) as {
 				data?: CreateEnvResponse;
@@ -727,17 +742,7 @@ export async function setEnv(
 			console.log(`Created ${key} (${kind}).`);
 		}
 	} catch (error) {
-		if (error instanceof ApiClientError) {
-			console.error(`Error: ${error.message}`);
-			if (error.status === 404) {
-				console.error(
-					"The project was not found. Run 'ploy api project list' to see available project IDs.",
-				);
-			}
-		} else {
-			throw error;
-		}
-		process.exit(1);
+		reportEnvironmentError("set", error);
 	}
 }
 
@@ -790,17 +795,7 @@ export async function removeEnv(projectId: string, key: string): Promise<void> {
 
 		console.log(`Deleted ${key}.`);
 	} catch (error) {
-		if (error instanceof ApiClientError) {
-			console.error(`Error: ${error.message}`);
-			if (error.status === 404) {
-				console.error(
-					"The project was not found. Run 'ploy api project list' to see available project IDs.",
-				);
-			}
-		} else {
-			throw error;
-		}
-		process.exit(1);
+		reportEnvironmentError("remove", error);
 	}
 }
 
@@ -915,6 +910,59 @@ async function confirmProjectName(expected: string): Promise<boolean> {
 		rl.close();
 	}
 }
+async function readEnvironmentValue(): Promise<string> {
+	if (process.stdin.isTTY) {
+		throw new Error(
+			"Environment values must be piped through non-interactive stdin",
+		);
+	}
+	const chunks: Buffer[] = [];
+	let length = 0;
+	for await (const chunk of process.stdin) {
+		const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+		length += bytes.length;
+		if (length > 1024 * 1024) {
+			throw new Error("Environment input exceeds the size limit");
+		}
+		chunks.push(bytes);
+	}
+	return new TextDecoder("utf-8", { fatal: true }).decode(
+		Buffer.concat(chunks),
+	);
+}
+
+function reportEnvironmentError(action: string, error: unknown): never {
+	// Server/network errors may reflect submitted or stored secrets. Never print their text.
+	const status =
+		error instanceof ApiClientError &&
+		Number.isInteger(error.status) &&
+		error.status >= 100 &&
+		error.status <= 599
+			? error.status
+			: undefined;
+	console.error(
+		`Error: Unable to ${action} environment variables${status ? ` (HTTP ${String(status)})` : ""}.`,
+	);
+	if (status === 404) {
+		console.error(
+			"The project was not found. Run 'ploy api project list' to see available project IDs.",
+		);
+	}
+	process.exit(1);
+}
+
+function environmentMetadata(
+	variable: ListEnvResponse["variables"][number],
+	reveal = false,
+) {
+	return {
+		id: variable.id,
+		key: variable.key,
+		kind: variable.kind,
+		value: reveal ? (variable.value ?? null) : "[REDACTED]",
+	};
+}
+
 export async function deleteProject(
 	projectId: string,
 	options: ProjectDeleteOptions,

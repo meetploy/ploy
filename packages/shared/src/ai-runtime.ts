@@ -1,4 +1,7 @@
+import { AI_DELEGATION_RUNTIME_CODE } from "./ai-delegation-client.js";
+
 export const AI_RUNTIME_CODE = `
+${AI_DELEGATION_RUNTIME_CODE}
 function __ployCreateAiErrorMessage(_status, bodyText, fallback) {
 	if (!bodyText) {
 		return fallback;
@@ -99,6 +102,7 @@ function __ployAssertSupportedAiRunOptions(options) {
 export function initializeAI(baseUrl, token) {
 	return {
 		aiGatewayLogId: null,
+		...__ployInitializeAiDelegation({ fetch: (url, init) => fetch(url, init) }, baseUrl, token),
 		gateway(gatewayId) {
 			return {
 				async run() {

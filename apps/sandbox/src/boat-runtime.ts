@@ -512,10 +512,38 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
+		// Boat exposes neither OCI import nor a constrained root-supervisor profile.
+		// Validate before reuse as well: an old machine cannot satisfy a new policy.
+		if (spec.capabilityProfile && spec.capabilityProfile !== "isolated") {
+			throw new Error(
+				"Boat task-supervisor isolation is not verified or supported",
+			);
+		}
+		if (spec.image?.includes("@")) {
+			throw new Error(
+				"Boat cannot execute an approved OCI image; use a separately approved native Boat setup recipe",
+			);
+		}
+		const explicitTemplate =
+			spec.template !== undefined || spec.templateSnapshotId !== undefined;
+		if (
+			explicitTemplate &&
+			(!spec.template?.trim() || !spec.templateSnapshotId?.trim())
+		) {
+			throw new Error(
+				"Boat per-launch recipes require both template and snapshot pin",
+			);
+		}
 		const ttlSeconds = spec.ttlSeconds ?? this.ttlSeconds;
+		if (explicitTemplate) {
+			await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+		}
 		validateBoatEnv(spec.env);
 		const prev = spec.previousHandle;
 		if (prev && (await this.reusePrevious(prev, spec, ttlSeconds))) {
+			if (explicitTemplate) {
+				await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+			}
 			return prev;
 		}
 		await this.verifyTemplate(spec.template, spec.templateSnapshotId);
@@ -536,6 +564,9 @@ export class BoatRuntime implements SandboxRuntime {
 		const sandboxId = created.sandbox.id;
 		try {
 			await this.waitFor(sandboxId, RUNNING_STATES);
+			if (explicitTemplate) {
+				await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+			}
 		} catch (error) {
 			// Don't strand a machine that already holds this launch's env.
 			await this.destroy(sandboxId).catch(() => undefined);
@@ -992,7 +1023,7 @@ export class BoatRuntime implements SandboxRuntime {
 		const { snapshot } = await this.call("getNamedSnapshot", () =>
 			this.api.getNamedSnapshot({ name: template }),
 		);
-		if (snapshot.snapshotId !== pin) {
+		if (snapshot.status !== "ready" || snapshot.snapshotId !== pin) {
 			throw new Error(
 				`Boat template ${template} changed (snapshot ${snapshot.snapshotId ?? "none"}, expected ${pin}); refusing to launch`,
 			);
@@ -1252,6 +1283,7 @@ export class BoatRuntime implements SandboxRuntime {
 				// Boat refuses to shrink a sandbox whose data won't fit the smaller
 				// disk; keep its current size rather than losing the filesystem.
 				if (
+					spec.image?.startsWith("boat-template:") ||
 					!spec.machineType ||
 					!(error instanceof Error) ||
 					!/type_too_small/.test(error.message)
@@ -1267,7 +1299,10 @@ export class BoatRuntime implements SandboxRuntime {
 			await this.waitFor(handle, RUNNING_STATES);
 			return true;
 		} catch (error) {
-			if (await this.canResume(handle).catch(() => true)) {
+			if (
+				spec.image?.startsWith("boat-template:") ||
+				(await this.canResume(handle).catch(() => true))
+			) {
 				throw error;
 			}
 			return false;

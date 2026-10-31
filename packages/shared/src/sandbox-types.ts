@@ -1,3 +1,5 @@
+import type { SandboxCapabilityProfile } from "./sandbox-policy.js";
+
 export const BUILD_SANDBOX_PREFIX = "ploy-build:";
 
 /**
@@ -62,8 +64,8 @@ export interface SandboxProcessInfo {
 	pid: number | null;
 	/** The command the process was started with. */
 	command: string;
-	/** "running" while alive; "completed" on exit 0; "failed" otherwise. */
-	status: "running" | "completed" | "failed";
+	/** "unknown" means launch outcome is uncertain; never blindly replay the command. */
+	status: "running" | "completed" | "failed" | "unknown";
 	/** Exit code once finished; null while still running. */
 	exitCode: number | null;
 	/** ISO timestamp of when the process was started. */
@@ -91,7 +93,7 @@ export interface SandboxClient {
 	/** Start a long-running command in the background; returns immediately. */
 	startProcess: (
 		command: string,
-		options?: ExecOptions,
+		options?: ProcessOptions,
 	) => Promise<SandboxProcessInfo>;
 	/** List the background processes started in this sandbox. */
 	listProcesses: () => Promise<SandboxProcessInfo[]>;
@@ -135,7 +137,7 @@ export interface SandboxSession {
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
 	startProcess: (
 		command: string,
-		options?: ExecOptions,
+		options?: ProcessOptions,
 	) => Promise<SandboxProcessInfo>;
 	listProcesses: () => Promise<SandboxProcessInfo[]>;
 	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
@@ -172,6 +174,9 @@ export interface SandboxLaunchOptions {
 	ttlSeconds?: number;
 	resources?: { memoryMb: number; cpus: number; pids: number };
 	image?: string;
+	/** Trusted operator recipe only; customer worker launch options cannot set this. */
+	capabilityProfile?: SandboxCapabilityProfile;
+	launchPolicyKey?: string;
 	sleepAfterS?: number;
 	keepAlive?: boolean;
 	envVars?: Record<string, string>;
@@ -207,4 +212,11 @@ export interface SandboxInfo {
 	id: string;
 	externalId: string;
 	status: SandboxLifecycleStatus;
+}
+export interface ProcessOptions extends ExecOptions {
+	/** Stable caller-owned id. Reusing it ensures at-most-once launch while sandbox files survive. */
+	processId?: string;
+}
+export interface SandboxProcessStartRequest extends SandboxExecRequest {
+	options?: ProcessOptions;
 }

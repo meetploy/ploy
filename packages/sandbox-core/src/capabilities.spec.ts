@@ -1,0 +1,92 @@
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+import { runContainer } from "./docker.js";
+
+import type { SandboxCapabilityProfile } from "@meetploy/shared";
+
+const mocks = vi.hoisted(() => ({ spawn: vi.fn() }));
+vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
+const options = {
+	name: "test",
+	image: "approved@sha256:example",
+	volumeName: "volume",
+	env: {},
+	harden: true,
+};
+beforeEach(() => {
+	mocks.spawn.mockReset();
+	mocks.spawn.mockImplementation(() => {
+		const child = Object.assign(new EventEmitter(), {
+			stdout: new PassThrough(),
+			stderr: new PassThrough(),
+			stdin: new PassThrough(),
+			kill: vi.fn(),
+		});
+		child.stdin.on("finish", () =>
+			queueMicrotask(() => {
+				child.stdout.emit("data", Buffer.from("container-id\n"));
+				child.emit("close", 0);
+			}),
+		);
+		return child;
+	});
+});
+
+function capabilityTests() {
+	test("legacy hardened defaults still drop ALL capabilities with no additions", async () => {
+		expect(await runContainer(options)).toBe("container-id");
+		const args = mocks.spawn.mock.calls[0][1] as string[];
+		expect(args).toEqual(
+			expect.arrayContaining([
+				"--cap-drop",
+				"ALL",
+				"--security-opt",
+				"no-new-privileges",
+			]),
+		);
+		expect(args).not.toContain("--cap-add");
+	});
+	test("trusted supervisor profile adds exactly the proven five capabilities", async () => {
+		await runContainer({ ...options, capabilityProfile: "task-supervisor" });
+		const args = mocks.spawn.mock.calls[0][1] as string[];
+		const additions = args.flatMap((value, index) =>
+			value === "--cap-add" ? [args[index + 1]] : [],
+		);
+		expect(additions).toEqual([
+			"CHOWN",
+			"SETUID",
+			"SETGID",
+			"KILL",
+			"DAC_OVERRIDE",
+		]);
+		expect(args).toEqual(
+			expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges"]),
+		);
+		expect(args).not.toContain("--privileged");
+		expect(args).not.toContain("SYS_ADMIN");
+	});
+	test("supervisor capabilities fail before Docker if hardening is disabled", async () => {
+		await expect(
+			runContainer({
+				...options,
+				harden: false,
+				capabilityProfile: "task-supervisor",
+			}),
+		).rejects.toThrow("require hardened");
+		expect(mocks.spawn).not.toHaveBeenCalled();
+	});
+	test("arbitrary capability profiles cannot cross the runtime boundary", async () => {
+		await expect(
+			runContainer({
+				...options,
+				capabilityProfile: "SYS_ADMIN" as SandboxCapabilityProfile,
+			}),
+		).rejects.toThrow("Unsupported");
+		expect(mocks.spawn).not.toHaveBeenCalled();
+	});
+}
+
+describe("sandbox capability boundary", capabilityTests);
