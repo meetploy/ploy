@@ -9,6 +9,7 @@ import {
 	ProjectStatus,
 	sql,
 	tables,
+	LiveLogLevel,
 } from "@meetploy/db";
 import {
 	getInboundEmail,
@@ -71,8 +72,11 @@ async function claimDueMessages(): Promise<InboundRow[]> {
 async function finish(
 	row: InboundRow,
 	values: Partial<typeof tables.emailInbound.$inferInsert>,
-	database: Pick<EmailNotificationDatabase, "update"> = db,
+	database?: EmailNotificationDatabase,
 ): Promise<boolean> {
+	if (!database) {
+		return await db.transaction((tx) => finish(row, values, tx));
+	}
 	const updated = await database
 		.update(tables.emailInbound)
 		.set({ nextAttemptAt: null, ...values })
@@ -88,6 +92,14 @@ async function finish(
 			),
 		)
 		.returning({ id: tables.emailInbound.id });
+	if (
+		updated.length > 0 &&
+		values.status === EmailInboundStatus.FAILED &&
+		values.error &&
+		row.error === null
+	) {
+		await recordInboundFailure(row, values.error, database);
+	}
 	return updated.length > 0;
 }
 
@@ -131,6 +143,7 @@ async function retryOrFail(row: InboundRow, error: string): Promise<void> {
 			.returning({ id: tables.emailInbound.id });
 		// A rolled-back first failure leaves error null, even if a new claim raised attempts.
 		if (updated.length > 0 && row.error === null) {
+			await recordInboundFailure(row, error, tx);
 			await queueOwnerFailure(row.id, tx);
 		}
 	});
@@ -328,4 +341,35 @@ export async function processEmailInboundJob(): Promise<void> {
 			}
 		}),
 	);
+}
+async function recordInboundFailure(
+	row: InboundRow,
+	error: string,
+	database: EmailNotificationDatabase,
+): Promise<void> {
+	if (!row.projectId) {
+		return;
+	}
+	const project = await database.query.project.findFirst({
+		where: { id: row.projectId, organizationId: row.organizationId },
+		columns: { latestDeploymentId: true },
+	});
+	if (!project?.latestDeploymentId) {
+		return;
+	}
+	await database.insert(tables.liveLog).values({
+		deploymentId: project.latestDeploymentId,
+		requestUrl: "/_ploy/email/trigger",
+		level: LiveLogLevel.ERROR,
+		message: { message: `EmailDeliveryError: ${error.slice(0, 1000)}` },
+		metadata: {
+			source: "email",
+			projectId: row.projectId,
+			organizationId: row.organizationId,
+			inboundId: row.id,
+			attempt: row.attempts,
+		},
+		traceId: row.id,
+		processedAt: new Date(),
+	});
 }

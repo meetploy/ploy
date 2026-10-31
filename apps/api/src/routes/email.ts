@@ -97,6 +97,14 @@ const emailInboundSchema = z.object({
 	deliveredAt: z.date().nullable(),
 });
 
+const projectFilterQuerySchema = z.object({
+	projectId: z.string().min(1).optional(),
+});
+
+function projectFilter(projectId: string | undefined) {
+	return projectId ? { projectId: { eq: projectId } } : {};
+}
+
 const emailAccessSchema = z.object({
 	status: z.nativeEnum(EmailAccessStatus),
 	useCase: z.string(),
@@ -431,7 +439,10 @@ email.openapi(updateDomainRoute, async (c) => {
 const listRoutesRoute = createRoute({
 	method: "get",
 	path: "/{orgId}/email/routes",
-	request: { params: z.object({ orgId: z.string() }) },
+	request: {
+		params: z.object({ orgId: z.string() }),
+		query: projectFilterQuerySchema,
+	},
 	responses: {
 		200: {
 			content: {
@@ -448,17 +459,19 @@ const listRoutesRoute = createRoute({
 email.openapi(listRoutesRoute, async (c) => {
 	const user = requireUser(c.get("user"));
 	const { orgId } = c.req.valid("param");
+	const { projectId } = c.req.valid("query");
 	await assertMember(user.id, orgId);
 
 	const [routes, inboxes] = await Promise.all([
 		db.query.emailRoute.findMany({
-			where: { organizationId: { eq: orgId } },
+			where: { organizationId: { eq: orgId }, ...projectFilter(projectId) },
 			orderBy: { pattern: "asc" },
 			with: { project: { columns: { name: true } } },
 		}),
 		db.query.projectEmailBinding.findMany({
 			where: {
 				inboxAddress: { isNotNull: true },
+				...projectFilter(projectId),
 				project: { organizationId: { eq: orgId } },
 			},
 			orderBy: { inboxAddress: "asc" },
@@ -499,7 +512,10 @@ email.openapi(listRoutesRoute, async (c) => {
 const listInboundRoute = createRoute({
 	method: "get",
 	path: "/{orgId}/email/inbound",
-	request: { params: z.object({ orgId: z.string() }) },
+	request: {
+		params: z.object({ orgId: z.string() }),
+		query: projectFilterQuerySchema,
+	},
 	responses: {
 		200: {
 			content: {
@@ -507,7 +523,8 @@ const listInboundRoute = createRoute({
 					schema: z.object({ messages: z.array(emailInboundSchema) }),
 				},
 			},
-			description: "The organization's latest 100 received emails.",
+			description:
+				"The organization's latest 100 received emails, optionally of one project.",
 		},
 	},
 });
@@ -515,10 +532,11 @@ const listInboundRoute = createRoute({
 email.openapi(listInboundRoute, async (c) => {
 	const user = requireUser(c.get("user"));
 	const { orgId } = c.req.valid("param");
+	const { projectId } = c.req.valid("query");
 	await assertMember(user.id, orgId);
 
 	const messages = await db.query.emailInbound.findMany({
-		where: { organizationId: { eq: orgId } },
+		where: { organizationId: { eq: orgId }, ...projectFilter(projectId) },
 		orderBy: { createdAt: "desc" },
 		limit: 100,
 		with: { project: { columns: { name: true } } },

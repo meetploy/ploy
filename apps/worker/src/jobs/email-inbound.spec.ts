@@ -19,6 +19,8 @@ import {
 	EmailDomainKind,
 	EmailDomainStatus,
 } from "@meetploy/db";
+import * as emailService from "@meetploy/email";
+import { groupErrorEvents } from "@meetploy/shared";
 
 import {
 	EMAIL_RETRY_DELAYS_MS,
@@ -487,3 +489,102 @@ test("an interrupted first-failure alert can be recovered on the next delivery a
 	await processEmailInboundJob();
 	expect(queueOwnerFailure).toHaveBeenCalledTimes(2);
 });
+
+test("records a typed project error once when delivery first fails", async () => {
+	const deploymentId = `email-error-${suffix}`;
+	await db
+		.update(tables.project)
+		.set({ latestDeploymentId: deploymentId })
+		.where(eq(tables.project.id, projectId));
+	try {
+		const row = await seed();
+		getInboundEmail.mockRejectedValue(new Error("storage unavailable"));
+		await processEmailInboundJob();
+		const logs = await db.query.liveLog.findMany({
+			where: { deploymentId, traceId: row.id },
+		});
+		expect(logs).toHaveLength(1);
+		expect(logs[0]).toMatchObject({
+			level: "error",
+			requestUrl: "/_ploy/email/trigger",
+			message: {
+				message: "EmailDeliveryError: The message could not be read. Retrying.",
+			},
+			metadata: { source: "email", inboundId: row.id, projectId },
+		});
+		await db
+			.update(tables.emailInbound)
+			.set({ nextAttemptAt: new Date(0) })
+			.where(eq(tables.emailInbound.id, row.id));
+		await processEmailInboundJob();
+		expect(
+			await db.query.liveLog.findMany({
+				where: { deploymentId, traceId: row.id },
+			}),
+		).toHaveLength(1);
+	} finally {
+		await db
+			.delete(tables.liveLog)
+			.where(eq(tables.liveLog.deploymentId, deploymentId));
+		await db
+			.update(tables.project)
+			.set({ latestDeploymentId: null })
+			.where(eq(tables.project.id, projectId));
+	}
+});
+
+test.each(["send_failed", "access_not_approved"] as const)(
+	"exposes relay %s failures in project error logs",
+	async (code) => {
+		const deploymentId = `relay-error-${suffix}`;
+		const address = `support+ploy-${randomBytes(10).toString("hex")}@${recipient.split("@")[1]}`;
+		await db
+			.update(tables.project)
+			.set({ latestDeploymentId: deploymentId })
+			.where(eq(tables.project.id, projectId));
+		await db.insert(tables.emailReplyRelay).values({
+			organizationId,
+			projectId,
+			address,
+			sender: recipient,
+			replier: "reply@example.org",
+			recipient: "sender@example.org",
+			expiresAt: new Date(Date.now() + 60_000),
+		});
+		const relay = vi
+			.spyOn(emailService, "relayReply")
+			.mockRejectedValue(
+				new emailService.EmailError(code, "The email could not be sent."),
+			);
+		try {
+			const row = await seed({ recipient: address });
+			await processEmailInboundJob();
+			const logs = await db.query.liveLog.findMany({
+				where: { deploymentId, traceId: row.id },
+			});
+			expect(logs).toHaveLength(1);
+			expect(logs[0].level).toBe("error");
+			const grouped = groupErrorEvents(
+				logs.map((log) => ({ ...log, timestamp: log.timestamp.toISOString() })),
+			);
+			expect(grouped.issues[0]).toMatchObject({
+				type: "EmailDeliveryError",
+				count: 1,
+			});
+			expect((await reload(row.id))?.status).toBe(
+				code === "send_failed"
+					? EmailInboundStatus.RECEIVED
+					: EmailInboundStatus.FAILED,
+			);
+		} finally {
+			relay.mockRestore();
+			await db
+				.delete(tables.liveLog)
+				.where(eq(tables.liveLog.deploymentId, deploymentId));
+			await db
+				.update(tables.project)
+				.set({ latestDeploymentId: null })
+				.where(eq(tables.project.id, projectId));
+		}
+	},
+);
