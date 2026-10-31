@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { PROFILE_WATCHDOG_MARGIN_MS } from "@meetploy/sandbox-core";
+import {
+	PROFILE_WATCHDOG_MARGIN_MS,
+	PrivateProfileError,
+} from "@meetploy/sandbox-core";
 
 import { advancePrivateProfileProof } from "./private-profile-proof.js";
 import { PRIVATE_PROFILE_SOURCE_SHA256 } from "./private-profile-source.js";
@@ -259,6 +262,34 @@ function proofTests() {
 		expect(PRIVATE_PROFILE_SOURCE_SHA256).not.toBe("b".repeat(64));
 		await expect(f.advance()).rejects.toThrow("PROFILE_INVALID");
 		expect(f.service.launch).not.toHaveBeenCalled();
+	});
+	test("pending storage erase remains unavailable and cleanup-only retry survives absolute lease expiry", async () => {
+		const f = fixture();
+		await f.advance();
+		await f.advance();
+		await f.advance();
+		const end = Number(mocks.row?.observations.hardNotAfter);
+		f.setTime(end - PROFILE_WATCHDOG_MARGIN_MS + 1);
+		await f.advance();
+		f.setRunning(false);
+		f.setTime(end);
+		f.service.stop.mockRejectedValueOnce(
+			new PrivateProfileError("REVOCATION_INCOMPLETE"),
+		);
+		const pending = await f.advance();
+		expect(pending).toMatchObject({
+			phase: "cleanup",
+			available: false,
+			reason: "REVOCATION_INCOMPLETE",
+		});
+		expect(mocks.row?.observations.kind).toBe("hosted-proof-operation");
+		expect(f.service.revoke).not.toHaveBeenCalled();
+		f.setTime(end + 3600000);
+		const done = await f.advance();
+		expect(done).toMatchObject({ phase: "complete", available: true });
+		expect(f.service.launch).toHaveBeenCalledOnce();
+		expect(f.manager.startProcess).toHaveBeenCalledTimes(2);
+		expect(f.service.stop).toHaveBeenCalledTimes(2);
 	});
 }
 describe(

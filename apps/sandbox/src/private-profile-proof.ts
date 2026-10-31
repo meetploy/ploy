@@ -156,7 +156,10 @@ export async function advancePrivateProfileProof(
 			if (state.phase === "initializing" || state.phase === "transitioning") {
 				throw new PrivateProfileError("PRIVATE_PROFILE_OPERATION_UNCERTAIN");
 			}
-			if (Date.now() > state.hardNotAfter + 15000) {
+			if (
+				state.phase !== "cleanup" &&
+				Date.now() > state.hardNotAfter + 15000
+			) {
 				throw new PrivateProfileError("LEASE_EXPIRED");
 			}
 			if (state.phase === "pending") {
@@ -362,11 +365,33 @@ export async function advancePrivateProfileProof(
 				if (providerState !== "stopped" && providerState !== "missing") {
 					throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 				}
-				const stopped = await execution.service.stop(
-					scope.projectId,
-					state.leaseId,
-					state.sandboxId,
-				);
+				state.providerStopObservation = {
+					state: providerState,
+					observedAt: Date.now(),
+				};
+				state.phase = "cleanup";
+				state.reason = "REVOCATION_INCOMPLETE";
+				await save();
+			}
+			if (state.phase === "cleanup") {
+				let stopped: Awaited<ReturnType<typeof execution.service.stop>>;
+				try {
+					stopped = await execution.service.stop(
+						scope.projectId,
+						state.leaseId,
+						state.sandboxId,
+					);
+				} catch (error) {
+					if (
+						error instanceof PrivateProfileError &&
+						error.code === "REVOCATION_INCOMPLETE"
+					) {
+						state.reason = "REVOCATION_INCOMPLETE";
+						await save();
+						return view();
+					}
+					throw error;
+				}
 				if (!stopped.profileRemoved || !stopped.descendantsStopped) {
 					throw new PrivateProfileError("REVOCATION_INCOMPLETE");
 				}

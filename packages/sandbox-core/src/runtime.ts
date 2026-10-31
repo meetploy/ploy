@@ -173,8 +173,14 @@ export interface SandboxRuntime {
 	writeFile: (handle: string, path: string, content: string) => Promise<void>;
 	/** Stop (suspend) an instance; its filesystem survives for a later launch. */
 	stop: (handle: string) => Promise<void>;
-	/** Permanently destroy an instance and its persistent storage. */
+	/** Request permanent destruction; some backends return at acceptance. Custody requires a completed destroyTracked receipt. */
 	destroy: (handle: string | null, volumeName: string) => Promise<void>;
+	/** Custody cleanup: persist accepted background erase before polling; pending is not storage removal. */
+	destroyTracked?: (
+		handle: string,
+		previous: RuntimeDeletionReceipt | undefined,
+		persist: (receipt: RuntimeDeletionReceipt) => Promise<void>,
+	) => Promise<RuntimeDeletionReceipt>;
 }
 /** Precise read-only evidence; coarse exited is deliberately not stopped. */
 export type SandboxInspectionState =
@@ -184,3 +190,11 @@ export type SandboxInspectionState =
 	| "missing"
 	| "destroyed"
 	| "unknown";
+export interface RuntimeDeletionReceipt {
+	provider: string;
+	handle: string;
+	operationId: string;
+	acceptedAt: number;
+	status: "pending" | "completed";
+	completedAt?: number;
+}

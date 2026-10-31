@@ -243,6 +243,71 @@ function pgTests() {
 			(await privateProfileStore.connection(f.scope))?.revokedThroughVersion,
 		).toBe(0);
 	});
+	test("accepted erase receipt survives missing API row and keeps the SQL slot active until erase completion", async () => {
+		const f = fixture(),
+			profile = await f.service.provision(f.input);
+		await f.service.reserve(project, profile.profileId, f.lease);
+		const lease = await privateProfileStore.lease(project, f.lease.leaseId);
+		lease!.status = "stopping";
+		lease!.revokedAt = Date.now();
+		lease!.deletionReceipt = {
+			provider: "boat",
+			handle: "bx_pgfixture",
+			operationId: "erase-pg-durable",
+			acceptedAt: Date.now(),
+			status: "pending",
+			leaseId: lease!.leaseId,
+			sandboxId: lease!.sandboxId,
+			scopeHash: lease!.scopeHash,
+		};
+		await privateProfileStore.saveLease(lease!);
+		await db
+			.delete(tables.sandboxExecutionLease)
+			.where(sql`${tables.sandboxExecutionLease.id}=${f.lease.leaseId}`);
+		f.stop.mockImplementationOnce(async (current) => {
+			expect(current.deletionReceipt?.operationId).toBe("erase-pg-durable");
+			throw new Error("erase poll unavailable");
+		});
+		await expect(f.service.revoke(f.scope, 1)).rejects.toThrow(
+			"REVOCATION_INCOMPLETE",
+		);
+		const pending = await db.query.sandboxExecutionLease.findFirst({
+			where: { id: f.lease.leaseId },
+		});
+		expect(pending?.active).toBe(true);
+		expect(pending?.binding.deletionReceipt).toMatchObject({
+			operationId: "erase-pg-durable",
+			status: "pending",
+		});
+		const refs = await privateProfileStore.sandboxLeases(f.scope, 1);
+		expect(refs[0].deletionReceipt?.operationId).toBe("erase-pg-durable");
+		f.stop.mockImplementationOnce(async (current) => {
+			current.deletionReceipt = {
+				...current.deletionReceipt!,
+				status: "completed",
+				completedAt: Date.now(),
+			};
+			return {
+				leaseId: current.leaseId,
+				sandboxId: current.sandboxId,
+				scopeHash: current.scopeHash,
+				stopped: true,
+				descendantsStopped: true,
+				profileRemoved: true,
+				fenceInstalled: true,
+				protectionKind: "root-owned-file" as const,
+			};
+		});
+		expect((await f.service.revoke(f.scope, 1)).receipts).toHaveLength(1);
+		const completed = await db.query.sandboxExecutionLease.findFirst({
+			where: { id: f.lease.leaseId },
+		});
+		expect(completed?.active).toBe(false);
+		expect(completed?.binding.deletionReceipt).toMatchObject({
+			operationId: "erase-pg-durable",
+			status: "completed",
+		});
+	});
 }
 describe.skipIf(!enabled)(
 	"actual local PostgreSQL private profile lifecycle",

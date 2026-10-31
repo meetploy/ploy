@@ -18,6 +18,8 @@ import {
 	type PrivateProfilePayload,
 } from "./private-profile.js";
 
+import type { RuntimeDeletionReceipt } from "./runtime.js";
+
 export type PrivateLeaseStatus =
 	| "reserved"
 	| "provisioning"
@@ -40,6 +42,11 @@ export interface StoredExecutionLease extends ExecutionLeaseBinding {
 	sourceHash?: string;
 	protection?: Record<string, unknown>;
 	stopReceipt?: LeaseStopReceipt;
+	deletionReceipt?: RuntimeDeletionReceipt & {
+		leaseId: string;
+		sandboxId: string;
+		scopeHash: string;
+	};
 	provisioningReceipt?: {
 		provider: string;
 		handle: string;
@@ -156,6 +163,7 @@ export function executionLeaseMetadata(lease: StoredExecutionLease) {
 		revokedAt: _revokedAt,
 		requestedExpiresAt: _requestedExpiresAt,
 		provisioningReceipt: _provisioningReceipt,
+		deletionReceipt: _deletionReceipt,
 		expiresAt,
 		...meta
 	} = lease;
@@ -462,6 +470,7 @@ export class PrivateProfileService {
 		lease: StoredExecutionLease,
 	): Promise<LeaseStopReceipt> {
 		if (lease.stopReceipt) {
+			this.assertDeletionCompletion(lease);
 			assertLeaseStopReceipt(lease.stopReceipt);
 			return lease.stopReceipt;
 		}
@@ -469,6 +478,7 @@ export class PrivateProfileService {
 		lease.status = "stopping";
 		await this.store.saveLease(lease);
 		const receipt = await this.platform.stop(lease);
+		this.assertDeletionCompletion(lease);
 		assertLeaseStopReceipt(receipt);
 		if (
 			receipt.leaseId !== lease.leaseId ||
@@ -518,5 +528,23 @@ export class PrivateProfileService {
 			throw new PrivateProfileError("LEASE_NOT_FOUND");
 		}
 		return lease;
+	}
+
+	private assertDeletionCompletion(lease: StoredExecutionLease): void {
+		const receipt = lease.deletionReceipt;
+		if (!receipt) {
+			return;
+		}
+		if (
+			receipt.leaseId !== lease.leaseId ||
+			receipt.sandboxId !== lease.sandboxId ||
+			receipt.scopeHash !== lease.scopeHash ||
+			receipt.status !== "completed" ||
+			!Number.isSafeInteger(receipt.completedAt) ||
+			!receipt.completedAt ||
+			receipt.completedAt <= 0
+		) {
+			throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+		}
 	}
 }

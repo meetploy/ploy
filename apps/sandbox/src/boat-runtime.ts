@@ -58,6 +58,7 @@ import type {
 	RuntimeLaunchSpec,
 	SandboxRuntime,
 	SandboxRuntimeState,
+	RuntimeDeletionReceipt,
 } from "@meetploy/sandbox-core";
 
 const DEFAULT_BASE_PATH = "https://boat.dev/api/v1";
@@ -1466,6 +1467,114 @@ export class BoatRuntime implements SandboxRuntime {
 		} catch (error) {
 			return isNotFound(error) ? "missing" : "unknown";
 		}
+	}
+
+	public async destroyTracked(
+		handle: string,
+		previous: RuntimeDeletionReceipt | undefined,
+		persist: (receipt: RuntimeDeletionReceipt) => Promise<void>,
+	): Promise<RuntimeDeletionReceipt> {
+		if (!isBoatId(handle)) {
+			throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+		}
+		let receipt: RuntimeDeletionReceipt;
+		if (previous) {
+			if (
+				previous.provider !== this.name ||
+				previous.handle !== handle ||
+				typeof previous.operationId !== "string" ||
+				previous.operationId.length < 1 ||
+				previous.operationId.length > 255 ||
+				Array.from(previous.operationId).some(
+					(c) => c.charCodeAt(0) < 33 || c.charCodeAt(0) > 126,
+				) ||
+				!Number.isSafeInteger(previous.acceptedAt) ||
+				previous.acceptedAt <= 0 ||
+				!["pending", "completed"].includes(previous.status)
+			) {
+				throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+			}
+			receipt = { ...previous };
+			if (receipt.status === "completed") {
+				if (
+					!Number.isSafeInteger(receipt.completedAt) ||
+					!receipt.completedAt ||
+					receipt.completedAt <= 0
+				) {
+					throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+				}
+				return receipt;
+			}
+		} else {
+			let operationId: string;
+			try {
+				const accepted = await this.api.deleteSandbox(
+					{ sandboxId: handle, xAsciiConfirmDelete: handle },
+					{ signal: AbortSignal.timeout(CONTROL_TIMEOUT_MS) },
+				);
+				operationId = accepted.operation.id;
+			} catch {
+				throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+			}
+			if (
+				typeof operationId !== "string" ||
+				operationId.length < 1 ||
+				operationId.length > 255 ||
+				Array.from(operationId).some(
+					(c) => c.charCodeAt(0) < 33 || c.charCodeAt(0) > 126,
+				)
+			) {
+				throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+			}
+			receipt = {
+				provider: this.name,
+				handle,
+				operationId,
+				acceptedAt: Date.now(),
+				status: "pending",
+			};
+			// This must durably commit before the first fallible erase-status request.
+			await persist({ ...receipt });
+		}
+		let result: Awaited<ReturnType<BoatApi["getDeletionOperation"]>>;
+		try {
+			result = await this.api.getDeletionOperation(
+				{ operationId: receipt.operationId },
+				{ signal: AbortSignal.timeout(CONTROL_TIMEOUT_MS) },
+			);
+		} catch {
+			throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+		}
+		const operation = result.operation;
+		if (
+			!operation ||
+			operation.id !== receipt.operationId ||
+			operation.kind !== "sandbox" ||
+			operation.targetId !== handle
+		) {
+			throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+		}
+		if (operation.status !== "completed") {
+			if (!["pending", "processing", "blocked"].includes(operation.status)) {
+				throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+			}
+			return receipt;
+		}
+		const completedAt =
+			operation.completedAt instanceof Date
+				? operation.completedAt.getTime()
+				: NaN;
+		if (!Number.isSafeInteger(completedAt) || completedAt <= 0) {
+			throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+		}
+		const completed: RuntimeDeletionReceipt = {
+			...receipt,
+			status: "completed",
+			completedAt,
+		};
+		await persist({ ...completed });
+		this.privateDirs.delete(handle);
+		return completed;
 	}
 }
 

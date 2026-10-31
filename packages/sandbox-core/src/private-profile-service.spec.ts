@@ -382,5 +382,33 @@ function privateServiceTests() {
 			"bx_allocated",
 		);
 	});
+	test("a pending durable erase journal cannot be bypassed by a backend positive stop receipt", async () => {
+		const f = fixture();
+		const profile = await f.service.provision(f.input);
+		await f.service.reserve("project", profile.profileId, f.leaseInput);
+		const lease = await f.store.lease("project", "lease");
+		lease!.deletionReceipt = {
+			provider: "boat",
+			handle: "bx_fixture",
+			operationId: "erase-pending",
+			acceptedAt: Date.now(),
+			status: "pending",
+			leaseId: "lease",
+			sandboxId: "sandbox",
+			scopeHash: lease!.scopeHash,
+		};
+		await f.store.saveLease(lease!);
+		await expect(f.service.stop("project", "lease", "sandbox")).rejects.toThrow(
+			"REVOCATION_INCOMPLETE",
+		);
+		expect(f.leases.get("lease")?.status).toBe("stopping");
+		expect(f.leases.get("lease")?.stopReceipt).toBeUndefined();
+		expect(f.refs.get("lease")?.deletionReceipt?.operationId).toBe(
+			"erase-pending",
+		);
+		expect(
+			await f.service.leaseMetadata("project", "lease"),
+		).not.toHaveProperty("deletionReceipt");
+	});
 }
 describe("private profile service lifecycle", privateServiceTests);

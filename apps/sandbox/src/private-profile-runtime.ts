@@ -180,12 +180,25 @@ export function createPrivateProfileExecution(
 						throw new PrivateProfileError("REVOCATION_INCOMPLETE");
 					}
 					const fallback = record.protectedLease.provisioningReceipt;
+					const deletion =
+						record.protectedLease.deletionReceipt ?? lease.deletionReceipt;
+					if (
+						deletion &&
+						(deletion.leaseId !== lease.leaseId ||
+							deletion.sandboxId !== lease.sandboxId ||
+							deletion.scopeHash !== lease.scopeHash ||
+							deletion.provider !== runtime.name)
+					) {
+						throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+					}
 					const handle =
 						record.containerId ??
 						(record.creationAttempt?.provider === runtime.name
 							? record.creationAttempt.allocatedHandle
 							: null) ??
-						(fallback?.provider === runtime.name ? fallback.handle : null);
+						(fallback?.provider === runtime.name ? fallback.handle : null) ??
+						deletion?.handle ??
+						null;
 					if (!handle) {
 						if (record.creationAttempt) {
 							throw new PrivateProfileError("REVOCATION_INCOMPLETE");
@@ -204,7 +217,7 @@ export function createPrivateProfileExecution(
 									: ("not-installed" as const),
 						};
 					}
-					if ((await runtime.state(handle)) === "running") {
+					if (!deletion && (await runtime.state(handle)) === "running") {
 						// A missing/partial helper is not treated as proof: full provider destruction below is mandatory.
 						try {
 							await runtime.exec(
@@ -214,7 +227,47 @@ export function createPrivateProfileExecution(
 							);
 						} catch {}
 					}
-					await runtime.destroy(handle, record.volumeName);
+					if (
+						!runtime.destroyTracked ||
+						(deletion && deletion.handle !== handle)
+					) {
+						throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+					}
+					if (deletion) {
+						lease.deletionReceipt = deletion;
+					}
+					const erase = await runtime.destroyTracked(
+						handle,
+						deletion,
+						async (receipt) => {
+							if (
+								receipt.provider !== runtime.name ||
+								receipt.handle !== handle ||
+								(deletion && receipt.operationId !== deletion.operationId)
+							) {
+								throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+							}
+							lease.deletionReceipt = {
+								...receipt,
+								leaseId: lease.leaseId,
+								sandboxId: lease.sandboxId,
+								scopeHash: lease.scopeHash,
+							};
+							await privateProfileStore.saveLease(lease);
+						},
+					);
+					if (
+						erase.provider !== runtime.name ||
+						erase.handle !== handle ||
+						erase.status !== "completed" ||
+						!Number.isSafeInteger(erase.completedAt) ||
+						!erase.completedAt ||
+						lease.deletionReceipt?.status !== "completed" ||
+						lease.deletionReceipt.operationId !== erase.operationId ||
+						lease.deletionReceipt.completedAt !== erase.completedAt
+					) {
+						throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+					}
 					if ((await runtime.inspectState?.(handle)) !== "missing") {
 						throw new PrivateProfileError("REVOCATION_INCOMPLETE");
 					}
