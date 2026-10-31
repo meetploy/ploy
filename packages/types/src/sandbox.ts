@@ -111,6 +111,9 @@ export interface SandboxSession {
  */
 export interface SandboxClient {
 	readonly id: string;
+	readonly capabilities?: SandboxInspectionCapabilities;
+	/** Non-waking observation; never launches, resumes or refreshes idle activity. */
+	inspect: (options?: SandboxInspectOptions) => Promise<SandboxInspection>;
 	exec: (
 		command: string,
 		options?: SandboxExecOptions,
@@ -147,9 +150,32 @@ export interface SandboxClient {
  * sandbox by id, returning a client scoped to it.
  */
 export interface SandboxBinding {
+	readonly capabilities?: SandboxInspectionCapabilities;
 	get: (id: string) => SandboxClient;
 }
 export interface SandboxProcessOptions extends SandboxExecOptions {
 	/** Stable caller-owned id. Reusing it ensures at-most-once launch while sandbox files survive. */
 	processId?: string;
+}
+export interface SandboxInspectionCapabilities {
+	readonly readOnlyInspection: true;
+}
+export interface SandboxInspectOptions {
+	processId?: string;
+	/** Absolute path inside this sandbox, never a command. */
+	markerPath?: string;
+}
+export type SandboxInspectionState =
+	| "running"
+	| "stopped"
+	| "transitioning"
+	| "missing"
+	| "destroyed"
+	| "unknown";
+export interface SandboxInspection {
+	state: SandboxInspectionState;
+	knownStopped: boolean;
+	reservation: "none" | "pending" | "allocated" | "destroyed";
+	process: SandboxProcessInfo | null;
+	markerPresent: boolean | null;
 }

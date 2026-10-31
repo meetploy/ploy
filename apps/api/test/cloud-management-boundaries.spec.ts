@@ -66,7 +66,7 @@ async function prepare(): Promise<void> {
 	const value = process.env.DATABASE_URL;
 	if (!isNativeOAuthTestDatabaseUrl(value)) {
 		throw new Error(
-			"Mount smoke requires a validated local ploytest or ploytest_* database",
+			"Mount smoke requires a local PostgreSQL ploytest or ploytest_* DATABASE_URL without query or fragment",
 		);
 	}
 	validated = true;

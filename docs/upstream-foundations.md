@@ -23,11 +23,13 @@ Generic Ploy capabilities for authenticated desktop clients and unattended servi
 - Canonical workflow engine: `packages/shared/src/workflow-step-runtime.ts`, its synchronized Next.js source copy, `packages/shared/src/workflow-runtime.ts`, `apps/handler/src/workflow-runtime-code.ts`, broker polling and emulator workflow service.
 - CLI: `packages/cli/src/commands/api/{ai,native-oauth,sandbox,sandbox-policy,sandbox-recipe,project}.ts`, `packages/cli/src/commands/auth/whoami.ts`. Private values use stdin; identity output contains only verified issuer and subject. Environment lists/getters are redacted unless explicitly revealed.
 - Public interfaces: `packages/types/src/{ai,sandbox,workflow}.ts`, shared binding types and Start/Next.js adapters.
-- Additive database graph: `packages/db/migrations/20261031141528_cloud_foundations/`. Eight new empty tables and one nullable `sandbox.launch_policy_key` column; no unrelated organization-limit/DNS migration branches, data resets or history-table indexes.
+- Additive database graph: `packages/db/migrations/20261031141528_cloud_foundations/`. Eight new empty tables plus nullable sandbox policy/creation metadata. Provider creation attempts are added by a separate reviewed `sandbox_creation_attempts` migration; the original foundation snapshot is not rewritten. No unrelated organization-limit/DNS branches, data resets or history-table indexes.
 
 ## Launch recovery
 
 A provider can create a VM successfully and then fail while uploading private initialization files. The manager persists the owned provider handle and policy generation as `provisioning` **before** that upload. Provider liveness alone is not readiness: a retry reinitializes the same known unit and marks it `running` only after configuration succeeds.
+
+Before an actual provider create, the manager also commits a unique attempt key, canonical request fingerprint and snapshot/profile/policy binding. Unknown create replies retain that key across restarts; input drift or the 10-minute local uncertainty deadline holds the operation instead of minting another key. Provider allocation is recorded before readiness polling as well as private file upload. A new key is permitted only at a confirmed new-create boundary or an explicit completed destruction/new lifecycle. Unknown allocations cannot be falsely acknowledged as destroyed.
 
 The PostgreSQL store uses a session advisory lock and autocommit on one checked-out connection. Wrapping external allocation and initialization in one SQL transaction would roll back the receipt on an upload failure and cause duplicate/orphan compute. Isolated PostgreSQL tests use a one-connection pool and temporary tables to exercise this exact failure and avoid hidden second-connection deadlocks.
 

@@ -315,6 +315,8 @@ test("the Boat SDK receives bounded native fields despite larger global defaults
 	});
 	await runtime.launch({
 		...selected,
+		reserveCreation: async () => "fixture-persisted-create-key",
+		onAllocated: async () => undefined,
 		id: "sandbox-fixture",
 		projectId: scope.projectId,
 		image: selected.image!,

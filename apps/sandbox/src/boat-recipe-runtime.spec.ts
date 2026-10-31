@@ -10,6 +10,8 @@ const spec = {
 	image: "",
 	volumeName: "",
 	env: {},
+	reserveCreation: async () => "fixture-persisted-create-key",
+	onAllocated: async () => undefined,
 };
 
 function fixture() {
@@ -96,7 +98,7 @@ describe("Boat recipe launch safety", () => {
 	});
 });
 
-test("project template drift during create destroys only the just-created machine", async () => {
+test("project template drift during create preserves the persisted allocation for cleanup", async () => {
 	const { api, runtime } = fixture();
 	api.getNamedSnapshot
 		.mockResolvedValueOnce({
@@ -116,7 +118,7 @@ test("project template drift during create destroys only the just-created machin
 			templateSnapshotId: "snapshot-project",
 		}),
 	).rejects.toThrow("changed");
-	expect(destroy).toHaveBeenCalledWith("bx_testtest");
+	expect(destroy).not.toHaveBeenCalled();
 });
 
 test("project template drift during resume is rejected without deleting existing work", async () => {

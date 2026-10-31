@@ -50,18 +50,39 @@ export async function consumeNativeConsent(
 	approve: boolean,
 ): Promise<{ redirectUri: string; state: string; code?: string } | null> {
 	return await db.transaction(async (tx) => {
+		const tokenHash = nativeTokenHash(ticket);
+		const candidate = await tx.query.nativeOauthConsent.findFirst({
+			where: { tokenHash, userId, expiresAt: { gt: new Date() } },
+		});
+		if (!candidate) {
+			return null;
+		}
+		// Registry mutations lock the client before its tickets; use the same order.
+		const locked = await tx.execute<{ client_id: string }>(
+			sql`SELECT client_id FROM ${tables.nativeOauthClient} WHERE client_id = ${candidate.clientId} AND deleted_at IS NULL FOR SHARE`,
+		);
+		if (!locked.rows[0]) {
+			return null;
+		}
 		const [consent] = await tx
 			.delete(tables.nativeOauthConsent)
 			.where(
-				sql`${tables.nativeOauthConsent.tokenHash} = ${nativeTokenHash(ticket)} AND ${tables.nativeOauthConsent.userId} = ${userId}`,
+				sql`
+				${tables.nativeOauthConsent.tokenHash} = ${tokenHash}
+				AND ${tables.nativeOauthConsent.userId} = ${userId}
+				AND ${tables.nativeOauthConsent.clientId} = ${candidate.clientId}
+				AND ${tables.nativeOauthConsent.registrationRevision} = ${candidate.registrationRevision}
+				AND ${tables.nativeOauthConsent.redirectUri} = ${candidate.redirectUri}
+				AND ${tables.nativeOauthConsent.codeChallenge} = ${candidate.codeChallenge}
+				AND ${tables.nativeOauthConsent.scope} = ${candidate.scope}
+				AND ${tables.nativeOauthConsent.state} = ${candidate.state}
+				AND ${tables.nativeOauthConsent.expiresAt} > ${new Date().toISOString()}
+			`,
 			)
 			.returning();
 		if (!consent || consent.expiresAt.getTime() <= Date.now()) {
 			return null;
 		}
-		await tx.execute(
-			sql`SELECT client_id FROM ${tables.nativeOauthClient} WHERE client_id = ${consent.clientId} FOR SHARE`,
-		);
 		const client = await resolveNativeClient(consent.clientId, tx);
 		if (
 			!client ||

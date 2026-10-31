@@ -26,3 +26,19 @@ export function sandboxCapabilities(
 	}
 	throw new Error("Unsupported sandbox capability profile");
 }
+
+export interface SandboxCreationBinding {
+	snapshotId: string | null;
+	profile: SandboxCapabilityProfile | null;
+}
+
+export interface SandboxCreationAttempt {
+	version: 1;
+	key: string;
+	requestHash: string;
+	createdAt: number;
+	provider: string;
+	binding: SandboxCreationBinding;
+	policyKey: string | null;
+	allocatedHandle: string | null;
+}
