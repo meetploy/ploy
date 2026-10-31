@@ -185,7 +185,7 @@ function persistedCreateTests() {
 			org: "wallet-fixture",
 		});
 		expect(reserve).toHaveBeenCalledWith(
-			`sha256:${createHash("sha256").update(expected).digest("hex")}`,
+			createHash("sha256").update(expected).digest("hex"),
 			{ snapshotId: null, profile: null },
 		);
 		expect(f.api.create.mock.calls[0][0].createSandboxRequest?.env).toEqual({

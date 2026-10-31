@@ -1457,5 +1457,5 @@ function boatCreationRequestHash(request: {
 		}
 		return value;
 	});
-	return `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
+	return createHash("sha256").update(canonical).digest("hex");
 }
