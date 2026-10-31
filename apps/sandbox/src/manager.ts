@@ -26,11 +26,13 @@ import {
 	proxyEnv,
 	type SandboxNetwork,
 } from "./network.js";
+import { createPrivateProfileExecution } from "./private-profile-runtime.js";
 import {
 	projectSandboxPolicy,
 	resolveProjectLaunch,
 } from "./project-policy.js";
 
+import type { StoredExecutionLease } from "@meetploy/sandbox-core";
 import type {
 	SandboxLaunchOptions,
 	SandboxLifecycleStatus,
@@ -59,6 +61,11 @@ function createRuntime(): SandboxRuntime {
 }
 
 export const runtime = createRuntime();
+export const privateProfiles = createPrivateProfileExecution(
+	runtime,
+	() => manager,
+	() => dbStore,
+);
 
 /** The active sandbox provider name (e.g. "docker" | "boat"). */
 export const provider = runtime.name;
@@ -85,6 +92,8 @@ function toRecord(row: SandboxRow): SandboxRecord {
 		volumeName: row.volumeName,
 		image: row.image,
 		launchPolicyKey: row.launchPolicyKey,
+		protectedLease:
+			row.protectedLease as unknown as StoredExecutionLease | null,
 		creationAttempt: row.creationAttempt,
 		lastActiveAt: row.lastActiveAt,
 		projectId: row.projectId,
@@ -323,7 +332,11 @@ export async function refreshAiTokens(): Promise<number> {
 	for (const row of rows) {
 		const key = `${row.projectId}:${row.externalId}`;
 		const issuedAt = aiTokenIssuedAt.get(key) ?? 0;
-		if (!row.containerId || Date.now() - issuedAt < AI_TOKEN_TTL_MS / 2) {
+		if (
+			row.protectedLease ||
+			!row.containerId ||
+			Date.now() - issuedAt < AI_TOKEN_TTL_MS / 2
+		) {
 			continue;
 		}
 		try {
@@ -346,6 +359,16 @@ async function prepareLaunch(
 	scope: SandboxScope,
 	launch: SandboxLaunchOptions | undefined,
 ): Promise<LaunchPreparation> {
+	const existing = await dbStore.find(scope);
+	if (existing?.protectedLease) {
+		return {
+			env: {
+				PLOY_SANDBOX_ID: scope.externalId,
+				PLOY_PROJECT_ID: scope.projectId,
+				PLOY_ORGANIZATION_ID: scope.organizationId,
+			},
+		};
+	}
 	// Docker-level network isolation only applies to the Docker runtime; hosted
 	// providers handle isolation themselves.
 	const isBuild = scope.externalId.startsWith("ploy-build:");
@@ -369,6 +392,7 @@ async function prepareLaunch(
 
 export const manager = new SandboxManager({
 	store: dbStore,
+	protectedOperations: privateProfiles.operations,
 	prepareLaunch,
 	runtime,
 	defaultImage: DEFAULT_IMAGE,
@@ -414,7 +438,7 @@ async function hasProjectSandboxPolicy(
 	}
 	return Boolean(configured || stored);
 }
-export async function resolveConfiguredProjectLaunch(
+export async function resolveBaseProjectLaunch(
 	scope: SandboxScope,
 	launch: SandboxLaunchOptions | undefined,
 	existing: SandboxRecord | null,
@@ -467,5 +491,16 @@ export async function resolveConfiguredProjectLaunch(
 						| "task-supervisor",
 				}
 			: undefined,
+	);
+}
+export async function resolveConfiguredProjectLaunch(
+	scope: SandboxScope,
+	launch: SandboxLaunchOptions | undefined,
+	existing: SandboxRecord | null,
+): Promise<SandboxLaunchOptions | undefined> {
+	return await privateProfiles.resolveLease(
+		scope,
+		existing,
+		await resolveBaseProjectLaunch(scope, launch, existing),
 	);
 }

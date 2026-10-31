@@ -45,6 +45,12 @@ Use `ploy api project env set <projectId> <key> --stdin` to provision sensitive 
 
 `ploy api project sandbox-recipe` prepares, inspects, advances, activates and cleans up supported provider-native setup operations. Source/artifact hashes, approved software manifests and actual immutable snapshot identity are distinct from an OCI image digest. Managed native canary recipes explicitly use a small machine and at most 600 seconds; they cannot silently inherit a 24-hour or larger-machine default. Activation does not enable application task admission or claim verified isolation. Global stock runtime defaults and unrelated projects are unchanged.
 
+## Private protected-file profiles
+
+`ploy api private-profile` provisions encrypted, project/owner/connection-bound files via `provision --stdin`, reads metadata without resuming a VM, reserves an absolute `lease`, initializes with `lease-launch`, and confirms fenced cleanup with `lease-stop` or connection-wide `revoke`. Raw profile bytes never belong in environment settings, command text, process arguments or templates. Boat protection is accurately labeled `root-owned-file`, not a Docker read-only mount; the actor runs as UID/GID 10001 with separate writable state.
+
+Inspect `capabilities` first. Hosted execution remains unavailable until the fixed-dummy `proof` workflow records actual source/template-bound kernel and absolute-expiry observations; no operator `verified` flag enables it. Generic platform protection does not establish a vendor's subscription approval or native CLI compatibility. Lost initialization or cleanup responses require reconciliation of the same lease and authoritative connection revoke, never prompt replay or a fresh unbounded create key.
+
 ## Task AI credentials
 
 `ploy api ai` uses the existing platform login and requires owner/admin membership of the exact `--org` and project. `configure <projectId> --org <id> --enabled true` enables an already eligible project's AI flag, never upgrades or funds it. `models <projectId> --org <id> --json` reads the actual upstream catalog without inference; do not guess model IDs, cost, or availability.

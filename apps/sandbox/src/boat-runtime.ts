@@ -40,6 +40,8 @@ import {
 	SandboxOutputBuffer,
 	shellQuote,
 	type SandboxLogger,
+	remainingLeaseTtlSeconds,
+	PrivateProfileError,
 } from "@meetploy/sandbox-core";
 import { isPrivateIpAddress } from "@meetploy/shared";
 
@@ -56,6 +58,7 @@ import type {
 	RuntimeLaunchSpec,
 	SandboxRuntime,
 	SandboxRuntimeState,
+	RuntimeDeletionReceipt,
 } from "@meetploy/sandbox-core";
 
 const DEFAULT_BASE_PATH = "https://boat.dev/api/v1";
@@ -534,7 +537,16 @@ export class BoatRuntime implements SandboxRuntime {
 				"Boat per-launch recipes require both template and snapshot pin",
 			);
 		}
-		const ttlSeconds = spec.ttlSeconds ?? this.ttlSeconds;
+		const requestedTtl = spec.ttlSeconds ?? this.ttlSeconds;
+		const ttlSeconds =
+			spec.absoluteExpiresAt !== undefined
+				? remainingLeaseTtlSeconds(
+						spec.absoluteExpiresAt,
+						Date.now(),
+						requestedTtl ?? undefined,
+					)
+				: requestedTtl;
+
 		if (explicitTemplate) {
 			await this.verifyTemplate(spec.template, spec.templateSnapshotId);
 		}
@@ -550,11 +562,14 @@ export class BoatRuntime implements SandboxRuntime {
 			}
 			return prev;
 		}
+		if (prev && spec.absoluteExpiresAt !== undefined) {
+			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
+		}
 		await this.verifyTemplate(spec.template, spec.templateSnapshotId);
 		const request = {
 			org: this.org,
 			createSandboxRequest: {
-				ttlSeconds,
+				ttlSeconds: this.leaseTtl(spec, ttlSeconds, "create"),
 				env: Object.fromEntries(
 					Object.entries(spec.env).sort(([a], [b]) =>
 						a < b ? -1 : a > b ? 1 : 0,
@@ -585,9 +600,24 @@ export class BoatRuntime implements SandboxRuntime {
 				"Boat creation reservation returned an invalid idempotency key",
 			);
 		}
-		const created = await this.call("create", () =>
-			this.api.create({ ...request, idempotencyKey }),
-		);
+		const created = await this.call("create", () => {
+			if (spec.absoluteExpiresAt !== undefined) {
+				const ttl = request.createSandboxRequest.ttlSeconds;
+				if (
+					typeof ttl !== "number" ||
+					remainingLeaseTtlSeconds(spec.absoluteExpiresAt, Date.now()) < ttl
+				) {
+					throw new PrivateProfileError("PRIVATE_PROFILE_OPERATION_UNCERTAIN");
+				}
+				this.leaseRequests.set(spec.id, {
+					operation: "create",
+					requestedAt: Date.now(),
+					expiresAt: spec.absoluteExpiresAt,
+					ttlSeconds: ttl,
+				});
+			}
+			return this.api.create({ ...request, idempotencyKey });
+		});
 		const sandboxId = created.sandbox.id;
 		await spec.onAllocated?.(sandboxId);
 		try {
@@ -1299,7 +1329,7 @@ export class BoatRuntime implements SandboxRuntime {
 					resumeRequest: {
 						env: spec.env,
 						noEnv: true,
-						ttlSeconds,
+						ttlSeconds: this.leaseTtl(spec, ttlSeconds, "resume"),
 						// Resume restores onto a fresh machine, so a requested size
 						// change costs nothing extra.
 						type: type as ResumeRequestTypeEnum | undefined,
@@ -1363,6 +1393,44 @@ export class BoatRuntime implements SandboxRuntime {
 		return true;
 	}
 
+	private readonly leaseRequests = new Map<
+		string,
+		{
+			operation: "create" | "resume";
+			requestedAt: number;
+			expiresAt: number;
+			ttlSeconds: number;
+		}
+	>();
+
+	public absoluteLeaseReceipt(recordId: string) {
+		const receipt = this.leaseRequests.get(recordId);
+		return receipt ? { ...receipt } : undefined;
+	}
+
+	private leaseTtl(
+		spec: RuntimeLaunchSpec,
+		requested: number | null | undefined,
+		operation: "create" | "resume",
+	): number | null | undefined {
+		if (spec.absoluteExpiresAt === undefined) {
+			return requested;
+		}
+		const requestedAt = Date.now();
+		const ttlSeconds = remainingLeaseTtlSeconds(
+			spec.absoluteExpiresAt,
+			requestedAt,
+			requested ?? undefined,
+		);
+		this.leaseRequests.set(spec.id, {
+			operation,
+			requestedAt,
+			expiresAt: spec.absoluteExpiresAt,
+			ttlSeconds,
+		});
+		return ttlSeconds;
+	}
+
 	public async inspectState(
 		handle: string,
 	): Promise<
@@ -1399,6 +1467,114 @@ export class BoatRuntime implements SandboxRuntime {
 		} catch (error) {
 			return isNotFound(error) ? "missing" : "unknown";
 		}
+	}
+
+	public async destroyTracked(
+		handle: string,
+		previous: RuntimeDeletionReceipt | undefined,
+		persist: (receipt: RuntimeDeletionReceipt) => Promise<void>,
+	): Promise<RuntimeDeletionReceipt> {
+		if (!isBoatId(handle)) {
+			throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+		}
+		let receipt: RuntimeDeletionReceipt;
+		if (previous) {
+			if (
+				previous.provider !== this.name ||
+				previous.handle !== handle ||
+				typeof previous.operationId !== "string" ||
+				previous.operationId.length < 1 ||
+				previous.operationId.length > 255 ||
+				Array.from(previous.operationId).some(
+					(c) => c.charCodeAt(0) < 33 || c.charCodeAt(0) > 126,
+				) ||
+				!Number.isSafeInteger(previous.acceptedAt) ||
+				previous.acceptedAt <= 0 ||
+				!["pending", "completed"].includes(previous.status)
+			) {
+				throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+			}
+			receipt = { ...previous };
+			if (receipt.status === "completed") {
+				if (
+					!Number.isSafeInteger(receipt.completedAt) ||
+					!receipt.completedAt ||
+					receipt.completedAt <= 0
+				) {
+					throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+				}
+				return receipt;
+			}
+		} else {
+			let operationId: string;
+			try {
+				const accepted = await this.api.deleteSandbox(
+					{ sandboxId: handle, xAsciiConfirmDelete: handle },
+					{ signal: AbortSignal.timeout(CONTROL_TIMEOUT_MS) },
+				);
+				operationId = accepted.operation.id;
+			} catch {
+				throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+			}
+			if (
+				typeof operationId !== "string" ||
+				operationId.length < 1 ||
+				operationId.length > 255 ||
+				Array.from(operationId).some(
+					(c) => c.charCodeAt(0) < 33 || c.charCodeAt(0) > 126,
+				)
+			) {
+				throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+			}
+			receipt = {
+				provider: this.name,
+				handle,
+				operationId,
+				acceptedAt: Date.now(),
+				status: "pending",
+			};
+			// This must durably commit before the first fallible erase-status request.
+			await persist({ ...receipt });
+		}
+		let result: Awaited<ReturnType<BoatApi["getDeletionOperation"]>>;
+		try {
+			result = await this.api.getDeletionOperation(
+				{ operationId: receipt.operationId },
+				{ signal: AbortSignal.timeout(CONTROL_TIMEOUT_MS) },
+			);
+		} catch {
+			throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+		}
+		const operation = result.operation;
+		if (
+			!operation ||
+			operation.id !== receipt.operationId ||
+			operation.kind !== "sandbox" ||
+			operation.targetId !== handle
+		) {
+			throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+		}
+		if (operation.status !== "completed") {
+			if (!["pending", "processing", "blocked"].includes(operation.status)) {
+				throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+			}
+			return receipt;
+		}
+		const completedAt =
+			operation.completedAt instanceof Date
+				? operation.completedAt.getTime()
+				: NaN;
+		if (!Number.isSafeInteger(completedAt) || completedAt <= 0) {
+			throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+		}
+		const completed: RuntimeDeletionReceipt = {
+			...receipt,
+			status: "completed",
+			completedAt,
+		};
+		await persist({ ...completed });
+		this.privateDirs.delete(handle);
+		return completed;
 	}
 }
 
