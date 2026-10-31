@@ -1,3 +1,5 @@
+import { createAIDelegationClient } from "@meetploy/shared";
+
 import type { Ai, AiGateway, AiRunOptions } from "@meetploy/types";
 
 interface AiRunError extends Error {
@@ -189,6 +191,11 @@ export function createAiBinding(baseUrl: string, token: string): Ai {
 
 	return {
 		aiGatewayLogId: null,
+		...createAIDelegationClient(
+			{ fetch: (url, init) => fetch(url, init) },
+			baseUrl,
+			token,
+		),
 		gateway(gatewayId: string): AiGateway {
 			return {
 				async run(_request: unknown | unknown[]): Promise<Response> {

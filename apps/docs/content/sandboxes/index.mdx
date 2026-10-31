@@ -229,7 +229,7 @@ interface SandboxProcessInfo {
 	id: string; // process id — persist this to check back later
 	pid: number | null; // process group id inside the sandbox
 	command: string;
-	status: "running" | "completed" | "failed";
+	status: "running" | "completed" | "failed" | "unknown";
 	exitCode: number | null; // set once the process finishes
 	startedAt: string; // ISO timestamp
 }
@@ -237,8 +237,8 @@ interface SandboxProcessInfo {
 
 ### startProcess(command, options?) — Start in the Background
 
-Same `options` as `exec()` (`cwd`, `env`, `timeoutMs`). Returns as soon as the
-process is launched.
+Accepts `cwd` and `env`, plus an optional caller-chosen `processId`. Background
+processes are not limited by `timeoutMs`. Returns as soon as launch is acknowledged.
 
 ```typescript
 const proc = await sandbox.startProcess("python worker.py", {
@@ -246,6 +246,39 @@ const proc = await sandbox.startProcess("python worker.py", {
 	env: { WORKERS: "4" },
 });
 ```
+
+### Retry-safe starts
+
+Persist a unique operation id **before** making the request, then supply that same
+`processId` on every retry (also supported on sessions):
+
+```typescript
+const proc = await sandbox.startProcess("node supervisor.js", {
+	processId: "task-42-launch-1",
+});
+```
+
+Ids must match `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`. Within a retained sandbox, the
+same id and effective command/cwd/environment identify one launch. Concurrent
+requests, a lost provider acknowledgement, a control-plane restart, and retries
+after command completion cannot execute it twice. A different specification
+returns HTTP 409 (`process_conflict`). Missing acknowledgements or partial
+preparation return HTTP 503 (`process_uncertain`); unsafe ids return HTTP 400
+(`invalid_process_id`). A transport error is also an uncertain outcome.
+
+Reconcile with `getProcess(id)` and logs, or retry **only the same id**. Status
+`unknown` means no trustworthy live pid or exit was recorded; it is not permission
+to replay. Incomplete preparation fails closed. Launch claims persist in
+`.ploy-process-claims` under the sandbox working directory; a replacement
+container against the same volume refuses to replay an old launch. Keep these
+claims until the sandbox is destroyed. They are not automatically pruned.
+
+This is at-most-once launch, not exactly-once completion: a crash between claiming
+and starting can leave an operation unexecuted and requiring explicit recovery.
+Destroyed/lost volumes erase the claims, process files can be modified by code
+inside the sandbox, and this does not make processes survive host failure. Never
+recreate an uncertain task on a fresh sandbox as an automatic retry. Calls that
+omit `processId` retain the original behavior: each call starts a new process.
 
 ### listProcesses() / getProcess(id) — Inspect
 

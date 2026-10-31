@@ -116,7 +116,7 @@ function fakeApi(overrides: Record<string, unknown> = {}) {
 			operation: { status: "completed" },
 		}),
 		getNamedSnapshot: record("getNamedSnapshot", {
-			snapshot: { snapshotId: "snap-current" },
+			snapshot: { status: "ready", snapshotId: "snap-current" },
 		}),
 		...overrides,
 	};
@@ -532,6 +532,8 @@ describe("BoatRuntime launch", () => {
 		image: "",
 		volumeName: "",
 		env: { PLOY_SANDBOX_ID: "x" },
+		reserveCreation: async () => "fixture-persisted-create-key",
+		onAllocated: async () => undefined,
 	};
 
 	test("preserves an existing errored sandbox and its snapshots", async () => {
@@ -620,15 +622,13 @@ describe("BoatRuntime launch", () => {
 		});
 	});
 
-	test("deletes a sandbox that never became ready", async () => {
+	test("preserves a persisted allocation that never became ready", async () => {
 		const { api, calls } = fakeApi({
 			get: () => Promise.resolve({ sandbox: { state: "error" } }),
 		});
 		const boat = new BoatRuntime({ api });
 		await expect(boat.launch(spec)).rejects.toThrow("entered state error");
-		expect(calls.find((c) => c.method === "deleteSandbox")?.args).toMatchObject(
-			{ sandboxId: "bx_newnewne" },
-		);
+		expect(calls.some((c) => c.method === "deleteSandbox")).toBe(false);
 	});
 });
 
@@ -730,6 +730,8 @@ describe("BoatRuntime resume after Boat expired the snapshots", () => {
 		volumeName: "",
 		env: { PLOY_SANDBOX_ID: "x" },
 		previousHandle: "bx_stopped",
+		reserveCreation: async () => "fixture-persisted-create-key",
+		onAllocated: async () => undefined,
 	};
 	const sandboxState = (state: string, snapshotAvailable?: boolean) => ({
 		sandbox: { id: "bx_stopped", state, snapshotAvailable },

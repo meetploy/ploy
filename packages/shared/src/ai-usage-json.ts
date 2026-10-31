@@ -16,6 +16,7 @@ const fields = new Set([
 	"modelId",
 	"provider",
 	"type",
+	"status",
 	"message.model",
 	"metadata.used_model",
 	"metadata.used_provider",

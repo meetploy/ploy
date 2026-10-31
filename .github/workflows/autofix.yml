@@ -5,6 +5,8 @@ on: pull_request
 jobs:
   autofix:
     runs-on: ubuntu-latest
+    env:
+      TURBO_CONCURRENCY: 2
 
     if: ${{ github.actor == 'steebchen' || github.actor == 'smakosh' }}
 
@@ -14,9 +16,6 @@ jobs:
         with:
           token: ${{ secrets.GH_TOKEN }}
           format-command: |
-            changed_migrations=$(git diff --name-only -M --diff-filter=A origin/main HEAD -- 'packages/db/migrations/*.sql' | wc -l)
-            echo "Changed migrations: $changed_migrations"
-            if [ "$changed_migrations" -gt 1 ]; then
-              git restore --source=origin/main packages/db/migrations/
-            fi
+            # Preserve reviewed folder identities; they are the migrator's tracking keys.
+            pnpm migrations:check
             pnpm migrations && pnpm build:core && pnpm install && pnpm generate && pnpm format

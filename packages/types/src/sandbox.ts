@@ -62,8 +62,8 @@ export interface SandboxProcessInfo {
 	pid: number | null;
 	/** The command the process was started with. */
 	command: string;
-	/** "running" while alive; "completed" on exit 0; "failed" otherwise. */
-	status: "running" | "completed" | "failed";
+	/** "unknown" means launch outcome is uncertain; never blindly replay the command. */
+	status: "running" | "completed" | "failed" | "unknown";
 	/** Exit code once finished; null while still running. */
 	exitCode: number | null;
 	/** ISO timestamp of when the process was started. */
@@ -96,7 +96,7 @@ export interface SandboxSession {
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
 	startProcess: (
 		command: string,
-		options?: SandboxExecOptions,
+		options?: SandboxProcessOptions,
 	) => Promise<SandboxProcessInfo>;
 	listProcesses: () => Promise<SandboxProcessInfo[]>;
 	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
@@ -111,6 +111,9 @@ export interface SandboxSession {
  */
 export interface SandboxClient {
 	readonly id: string;
+	readonly capabilities?: SandboxInspectionCapabilities;
+	/** Non-waking observation; never launches, resumes or refreshes idle activity. */
+	inspect: (options?: SandboxInspectOptions) => Promise<SandboxInspection>;
 	exec: (
 		command: string,
 		options?: SandboxExecOptions,
@@ -131,7 +134,7 @@ export interface SandboxClient {
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
 	startProcess: (
 		command: string,
-		options?: SandboxExecOptions,
+		options?: SandboxProcessOptions,
 	) => Promise<SandboxProcessInfo>;
 	listProcesses: () => Promise<SandboxProcessInfo[]>;
 	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
@@ -147,5 +150,32 @@ export interface SandboxClient {
  * sandbox by id, returning a client scoped to it.
  */
 export interface SandboxBinding {
+	readonly capabilities?: SandboxInspectionCapabilities;
 	get: (id: string) => SandboxClient;
+}
+export interface SandboxProcessOptions extends SandboxExecOptions {
+	/** Stable caller-owned id. Reusing it ensures at-most-once launch while sandbox files survive. */
+	processId?: string;
+}
+export interface SandboxInspectionCapabilities {
+	readonly readOnlyInspection: true;
+}
+export interface SandboxInspectOptions {
+	processId?: string;
+	/** Absolute path inside this sandbox, never a command. */
+	markerPath?: string;
+}
+export type SandboxInspectionState =
+	| "running"
+	| "stopped"
+	| "transitioning"
+	| "missing"
+	| "destroyed"
+	| "unknown";
+export interface SandboxInspection {
+	state: SandboxInspectionState;
+	knownStopped: boolean;
+	reservation: "none" | "pending" | "allocated" | "destroyed";
+	process: SandboxProcessInfo | null;
+	markerPresent: boolean | null;
 }

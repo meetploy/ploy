@@ -1,4 +1,7 @@
-import type { SandboxLaunchOptions } from "@meetploy/shared";
+import type {
+	SandboxLaunchOptions,
+	SandboxCreationBinding,
+} from "@meetploy/shared";
 /**
  * Provider abstraction for the sandbox runtime. SandboxManager owns all the
  * provider-agnostic orchestration (persistence, scoping, sessions, idle-suspend,
@@ -56,6 +59,7 @@ export interface RuntimeLaunchSpec
 		| "machineType"
 		| "ttlSeconds"
 		| "resources"
+		| "capabilityProfile"
 	> {
 	/** Stable ploy sandbox record id (Docker derives container/volume names). */
 	id: string;
@@ -77,6 +81,15 @@ export interface RuntimeLaunchSpec
 	 * providers resume the prior instance so its filesystem survives.
 	 */
 	previousHandle?: string | null;
+	/** Reconcile an unknown provider create before adopting any old handle. */
+	creationPending?: boolean;
+	/** Persist a key/body/context binding before the actual provider create request. */
+	reserveCreation?: (
+		requestHash: string,
+		binding?: SandboxCreationBinding,
+	) => Promise<string>;
+	/** Persist the provider receipt before readiness polling or private initialization. */
+	onAllocated?: (handle: string) => Promise<void>;
 }
 
 /**
@@ -109,6 +122,8 @@ export interface SandboxRuntime {
 	launch: (spec: RuntimeLaunchSpec) => Promise<string>;
 	/** Current lifecycle state of a handle. */
 	state: (handle: string) => Promise<SandboxRuntimeState>;
+	/** Optional authoritative GET-only state lookup. Must never create, wake or poll readiness. */
+	inspectState?: (handle: string) => Promise<SandboxInspectionState>;
 	/** When the instance was last (re)started, for age-based recreation. */
 	startedAt: (handle: string) => Promise<Date | null>;
 	/** Run a command to completion. */
@@ -150,3 +165,11 @@ export interface SandboxRuntime {
 	/** Permanently destroy an instance and its persistent storage. */
 	destroy: (handle: string | null, volumeName: string) => Promise<void>;
 }
+/** Precise read-only evidence; coarse exited is deliberately not stopped. */
+export type SandboxInspectionState =
+	| "running"
+	| "stopped"
+	| "transitioning"
+	| "missing"
+	| "destroyed"
+	| "unknown";

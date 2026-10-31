@@ -2,15 +2,23 @@ import { randomUUID } from "node:crypto";
 
 import { BUILD_SANDBOX_PREFIX } from "@meetploy/shared";
 
+import { reserveSandboxCreation } from "./creation-attempt.js";
 import { DockerRuntime } from "./docker-runtime.js";
 import { shellQuote } from "./docker.js";
 import { DEFAULT_IMAGE } from "./image.js";
+import { inspectSandbox } from "./inspection.js";
+import { SandboxLaunchError } from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
 import {
 	enqueueSandboxOutput,
 	SANDBOX_OUTPUT_LIMIT,
 	SandboxOutputBuffer,
 } from "./output.js";
+import {
+	prepareProcessScript,
+	ProcessStartError,
+	validateProcessId,
+} from "./process-start.js";
 
 import type { RuntimeExecStream, SandboxRuntime } from "./runtime.js";
 import type {
@@ -18,7 +26,12 @@ import type {
 	ExecResult,
 	FileEntry,
 	GitCheckoutOptions,
+	ProcessOptions,
+	SandboxCreationAttempt,
+	SandboxCreationBinding,
 	SandboxInfo,
+	SandboxInspection,
+	SandboxInspectOptions,
 	SandboxLaunchOptions,
 	SandboxLifecycleStatus,
 	SandboxProcessInfo,
@@ -84,6 +97,8 @@ export interface SandboxRecord {
 	status: SandboxLifecycleStatus;
 	volumeName: string;
 	image: string;
+	launchPolicyKey?: string | null;
+	creationAttempt?: SandboxCreationAttempt | null;
 	/** Last time a command/file op ran; used to tell active from idle. */
 	lastActiveAt: Date;
 	/** Owning project/org, so the idle sweeper can take the lifecycle lock. */
@@ -182,6 +197,15 @@ export interface SandboxManagerOptions {
 	logger?: SandboxLogger;
 	/** Stream container command output to stderr live (useful under `ploy dev`). */
 	logExec?: boolean;
+	/** Apply operator-owned launch policy before every launch or reuse. */
+	resolveLaunch?: (
+		scope: SandboxScope,
+		launch: SandboxLaunchOptions | undefined,
+		existing: SandboxRecord | null,
+	) =>
+		| SandboxLaunchOptions
+		| undefined
+		| Promise<SandboxLaunchOptions | undefined>;
 }
 
 interface SessionState {
@@ -215,6 +239,7 @@ export class SandboxManager {
 	private readonly lifecycleLocks = new Map<string, Promise<unknown>>();
 
 	constructor(options: SandboxManagerOptions) {
+		this.resolveLaunch = options.resolveLaunch;
 		this.store = options.store;
 		this.prepareLaunch = options.prepareLaunch;
 		this.runtime =
@@ -294,46 +319,50 @@ export class SandboxManager {
 		launch?: SandboxLaunchOptions,
 	): Promise<SandboxRecord> {
 		const existing = await this.store.find(scope);
+		if (this.resolveLaunch) {
+			launch = await this.resolveLaunch(scope, launch, existing);
+		}
 		const image = launch?.image ?? existing?.image ?? this.defaultImage;
-
-		// Fast path: a live container already exists.
-		if (existing && existing.status !== "destroyed" && existing.containerId) {
+		const pendingCreation = Boolean(
+			existing?.creationAttempt &&
+				existing.creationAttempt.allocatedHandle === null,
+		);
+		let initializingHandle: string | null = null;
+		if (
+			!pendingCreation &&
+			existing &&
+			existing.status !== "destroyed" &&
+			existing.containerId
+		) {
 			const state = await this.runtime.state(existing.containerId);
 			if (state === "running") {
-				// Recreate a container that has outlived maxContainerAgeMs so it picks
-				// up a refreshed image — but only when idle, so we never tear down a
-				// container mid-command. Otherwise keep using the live one.
-				if (
+				if (existing.status !== "running") {
+					initializingHandle = existing.containerId;
+				} else if (
 					!(await this.isStale(existing.containerId)) ||
 					this.isBusy(existing.id)
 				) {
 					await this.store.touch(existing.id);
 					return existing;
+				} else {
+					this.logger.info("Recreating aged sandbox container", {
+						sandboxId: existing.id,
+						externalId: existing.externalId,
+					});
 				}
-				this.logger.info("Recreating aged sandbox container", {
-					sandboxId: existing.id,
-					externalId: existing.externalId,
-				});
 			}
-			// "exited" (suspended/stopped) or "missing" → recreate against the
-			// existing volume below so the env is rebuilt fresh (egress proxy URL,
-			// AI token); `docker start` would resume with the stale launch env.
 		}
-
 		const prep = await this.prepareLaunch(scope, launch);
-
-		// Obtain a record with a resolved volume name (new, revived, or recreated).
-		// The runtime creates the backing volume during launch().
 		let record: SandboxRecord;
 		if (existing) {
-			const vol =
+			const volumeName =
 				existing.volumeName && existing.volumeName !== "pending"
 					? existing.volumeName
 					: this.volumeName(existing.id);
 			record = await this.store.update(existing.id, {
 				status: "provisioning",
 				image,
-				volumeName: vol,
+				volumeName,
 				...idleSettings(launch),
 			});
 		} else {
@@ -343,40 +372,164 @@ export class SandboxManager {
 				sleepAfterS: launch?.sleepAfterS ?? this.defaultSleepAfterS,
 				keepAlive: launch?.keepAlive ?? false,
 			});
-			const vol = this.volumeName(record.id);
-			record = await this.store.update(record.id, { volumeName: vol });
+			record = await this.store.update(record.id, {
+				volumeName: this.volumeName(record.id),
+			});
 		}
-
-		const containerId = await this.runtime.launch({
-			id: record.id,
+		let receiptPersisted = false;
+		const persistReceipt = async (handle: string): Promise<void> => {
+			if (receiptPersisted && record.containerId !== handle) {
+				throw new Error("Provider returned conflicting allocation receipts");
+			}
+			const context = {
+				sandboxId: record.id,
+				projectId: scope.projectId,
+				containerId: handle,
+				provider: this.runtime.name,
+			};
+			const creationAttempt = record.creationAttempt
+				? { ...record.creationAttempt, allocatedHandle: handle }
+				: null;
+			this.logger.info("Sandbox provider handle acquired", context);
+			try {
+				record = await this.store.update(record.id, {
+					containerId: handle,
+					status: "provisioning",
+					image,
+					launchPolicyKey: launch?.launchPolicyKey ?? null,
+					creationAttempt,
+				});
+				receiptPersisted = true;
+			} catch (cause) {
+				if (handle !== existing?.containerId) {
+					try {
+						const current = await this.store.find(scope);
+						if (
+							current?.id === record.id &&
+							current.status === "provisioning" &&
+							(current.containerId === null ||
+								current.containerId === existing?.containerId)
+						) {
+							await this.runtime.stop(handle);
+							await this.store.update(record.id, {
+								containerId: handle,
+								status: "sleeping",
+								image,
+								launchPolicyKey: launch?.launchPolicyKey ?? null,
+								creationAttempt,
+							});
+						}
+					} catch {
+						this.logger.error(
+							"Sandbox receipt requires operator reconciliation",
+							{ ...context, phase: "receipt" },
+						);
+					}
+				}
+				throw new SandboxLaunchError(cause, { ...context, phase: "receipt" });
+			}
+		};
+		const reserveCreation = async (
+			requestHash: string,
+			binding: SandboxCreationBinding = {
+				snapshotId: launch?.templateSnapshotId ?? null,
+				profile: launch?.capabilityProfile ?? null,
+			},
+		): Promise<string> => {
+			try {
+				const attempt = reserveSandboxCreation(
+					record.creationAttempt,
+					requestHash,
+					this.runtime.name,
+					binding,
+					launch?.launchPolicyKey ?? null,
+				);
+				if (record.creationAttempt !== attempt) {
+					record = await this.store.update(record.id, {
+						creationAttempt: attempt,
+						status: "provisioning",
+					});
+				}
+				return attempt.key;
+			} catch (cause) {
+				throw new SandboxLaunchError(cause, {
+					sandboxId: record.id,
+					projectId: scope.projectId,
+					containerId: null,
+					provider: this.runtime.name,
+					phase: "creation",
+				});
+			}
+		};
+		let containerId: string;
+		try {
+			containerId =
+				initializingHandle ??
+				(await this.runtime.launch({
+					id: record.id,
+					projectId: scope.projectId,
+					image,
+					volumeName: record.volumeName,
+					env: prep.env,
+					network: prep.network,
+					harden: prep.harden || launch?.capabilityProfile !== undefined,
+					capabilityProfile: launch?.capabilityProfile,
+					previousHandle: existing?.containerId ?? null,
+					creationPending: pendingCreation,
+					reserveCreation,
+					onAllocated: persistReceipt,
+					template: launch?.template,
+					templateSnapshotId: launch?.templateSnapshotId,
+					machineType: launch?.machineType,
+					ttlSeconds: launch?.ttlSeconds,
+					resources: launch?.resources,
+				}));
+		} catch (cause) {
+			if (cause instanceof SandboxLaunchError) {
+				throw cause;
+			}
+			throw new SandboxLaunchError(cause, {
+				sandboxId: record.id,
+				projectId: scope.projectId,
+				containerId:
+					record.creationAttempt?.allocatedHandle ??
+					existing?.containerId ??
+					null,
+				provider: this.runtime.name,
+				phase: "creation",
+			});
+		}
+		if (!receiptPersisted) {
+			await persistReceipt(containerId);
+		} else if (record.containerId !== containerId) {
+			throw new Error(
+				"Provider allocation identity changed after durable receipt",
+			);
+		}
+		const context = {
+			sandboxId: record.id,
 			projectId: scope.projectId,
-			image,
-			volumeName: record.volumeName,
-			env: prep.env,
-			network: prep.network,
-			harden: prep.harden,
-			previousHandle: existing?.containerId ?? null,
-			template: launch?.template,
-			templateSnapshotId: launch?.templateSnapshotId,
-			machineType: launch?.machineType,
-			ttlSeconds: launch?.ttlSeconds,
-			resources: launch?.resources,
-		});
-
-		await this.writeLaunchEnv(containerId, prep);
-
-		record = await this.store.update(record.id, {
 			containerId,
-			status: "running",
-			image,
-		});
-
+			provider: this.runtime.name,
+		};
+		let phase: "environment" | "readiness" = "environment";
+		try {
+			await this.writeLaunchEnv(containerId, prep);
+			phase = "readiness";
+			record = await this.store.update(record.id, {
+				containerId,
+				status: "running",
+				image,
+				launchPolicyKey: launch?.launchPolicyKey ?? null,
+			});
+		} catch (cause) {
+			throw new SandboxLaunchError(cause, { ...context, phase });
+		}
 		this.logger.info("Sandbox launched", {
 			sandboxId: record.id,
-			externalId: scope.externalId,
+			externalId: existing?.externalId ?? scope.externalId,
 			projectId: scope.projectId,
 		});
-
 		return record;
 	}
 
@@ -730,6 +883,7 @@ export class SandboxManager {
 	// --- Background processes: fire-and-forget commands observed later by id. ---
 
 	private procDir(processId: string): string {
+		validateProcessId(processId);
 		return `${this.runtime.procDir}/${processId}`;
 	}
 
@@ -743,10 +897,20 @@ export class SandboxManager {
 	async startProcess(
 		scope: SandboxScope,
 		command: string,
-		options?: ExecOptions,
+		options?: ProcessOptions,
 		launch?: SandboxLaunchOptions,
 		sessionId?: string,
 	): Promise<SandboxProcessInfo> {
+		if (options?.processId !== undefined) {
+			validateProcessId(options.processId);
+			return await this.ensureProcess(
+				scope,
+				command,
+				options,
+				launch,
+				sessionId,
+			);
+		}
 		const record = await this.ensureRunning(scope, launch);
 		if (!record.containerId) {
 			throw new Error("Sandbox container not available");
@@ -1350,11 +1514,20 @@ export class SandboxManager {
 			) {
 				return false;
 			}
+			if (
+				existing.creationAttempt &&
+				existing.creationAttempt.allocatedHandle === null
+			) {
+				throw new Error(
+					"Provider creation outcome is unknown; reconcile the same creation attempt before destruction",
+				);
+			}
 			await this.runtime.destroy(existing.containerId, existing.volumeName);
 			this.runtimeEnv.delete(existing.id);
 			await this.store.update(existing.id, {
 				status: "destroyed",
 				containerId: null,
+				creationAttempt: null,
 			});
 			this.logger.info("Sandbox destroyed", { sandboxId: existing.id });
 			return true;
@@ -1594,6 +1767,91 @@ export class SandboxManager {
 		}
 		return await this.hasLiveProcesses(existing.containerId);
 	}
+
+	private async ensureProcess(
+		scope: SandboxScope,
+		command: string,
+		options: ProcessOptions,
+		launch?: SandboxLaunchOptions,
+		sessionId?: string,
+	): Promise<SandboxProcessInfo> {
+		const record = await this.ensureRunning(scope, launch);
+		if (!record.containerId) {
+			throw new Error("Sandbox container not available");
+		}
+		const containerId = record.containerId;
+		const processId = options.processId!;
+		const dir = this.procDir(processId);
+		const session = this.getSession(scope, sessionId);
+		const cwd = this.resolveCwd(session, options.cwd);
+		const env = this.resolveEnv(record.id, session, options.env);
+		return await this.withInFlight(record.id, async () => {
+			const prepared = await this.runtime.exec(
+				containerId,
+				prepareProcessScript(
+					dir,
+					command,
+					cwd,
+					env,
+					this.withSecretEnv(":"),
+					`${this.runtime.workdir}/.ploy-process-claims/${processId}`,
+					containerId,
+				),
+			);
+			if (prepared.exitCode === 73) {
+				throw new ProcessStartError(
+					"process_conflict",
+					"processId already belongs to a different command, cwd or environment",
+				);
+			}
+			if (prepared.truncated || prepared.exitCode !== 0) {
+				throw new ProcessStartError(
+					"process_uncertain",
+					"Process preparation is incomplete or uncertain; reconcile the same processId, never blindly launch a new one",
+				);
+			}
+			// Retrying delivery is safe: run.sh claims its launch exactly once inside the sandbox.
+			try {
+				await this.runtime.execDetached(
+					containerId,
+					`setsid sh ${shellQuote(`${dir}/run.sh`)}`,
+					{ cwd, env },
+				);
+			} catch {
+				throw new ProcessStartError(
+					"process_uncertain",
+					"Process launch acknowledgement was lost; inspect or retry only the same processId",
+				);
+			}
+			await this.readProcessPid(containerId, dir);
+			await this.store.touch(record.id);
+			const process = await this.peekProcess(scope, processId);
+			if (!process) {
+				throw new ProcessStartError(
+					"process_uncertain",
+					"Process launch outcome is unknown; reconcile the same processId",
+				);
+			}
+			return process;
+		});
+	}
+
+	private readonly resolveLaunch: SandboxManagerOptions["resolveLaunch"];
+
+	/** Read-only observation under the lifecycle lock; never refreshes activity or launch credentials. */
+	public async inspect(
+		scope: SandboxScope,
+		options: SandboxInspectOptions = {},
+	): Promise<SandboxInspection> {
+		return await this.withLifecycleLock(scope, () =>
+			inspectSandbox(scope, options, {
+				store: this.store,
+				runtime: this.runtime,
+				peekProcess: (processScope, processId) =>
+					this.peekProcess(processScope, processId),
+			}),
+		);
+	}
 }
 
 /** Convenience id generator for in-memory stores. */
@@ -1616,6 +1874,8 @@ for d in "$base"/*/; do
     st="exited:$(cat "$d/exit")"
   elif [ -n "$pgid" ] && kill -0 "$pgid" 2>/dev/null; then
     st="running"
+  elif [ -f "$d/fingerprint" ]; then
+    st="unknown"
   else
     st="dead"
   fi
@@ -1664,6 +1924,8 @@ function parseProcessLines(stdout: string): SandboxProcessInfo[] {
 			if (state?.startsWith("exited:")) {
 				exitCode = Number.parseInt(state.slice("exited:".length), 10);
 				status = exitCode === 0 ? "completed" : "failed";
+			} else if (state === "unknown") {
+				status = "unknown";
 			} else if (state === "dead") {
 				status = "failed";
 			}

@@ -10,6 +10,7 @@ import adminOrganizations from "./admin-organizations.js";
 import adminProcesses from "./admin-processes.js";
 import adminStats from "./admin-stats.js";
 import agent from "./agent.js";
+import { aiManagementRoutes } from "./ai-management.js";
 import analyticsRoutes from "./analytics.js";
 import billing from "./billing.js";
 import cacheRoutes from "./cache.js";
@@ -25,6 +26,7 @@ import environmentVariables from "./environment-variables.js";
 import fsRoutes from "./fs.js";
 import { github } from "./github.js";
 import { invitations } from "./invitations.js";
+import { nativeOauthClients } from "./oauth-native-clients.js";
 import orgAnalyticsRoutes from "./org-analytics.js";
 import organizationDomains from "./organization-domains.js";
 import organization from "./organization.js";
@@ -33,6 +35,9 @@ import { projectSource } from "./project-source.js";
 import projects from "./projects.js";
 import queueRoutes from "./queues.js";
 import { repositories } from "./repositories.js";
+import { sandboxOperationRoutes } from "./sandbox-operations.js";
+import { sandboxPolicyRoutes } from "./sandbox-policy.js";
+import { sandboxRecipeRoutes } from "./sandbox-recipes.js";
 import sandboxRoutes from "./sandboxes.js";
 import search from "./search.js";
 import stateRoutes from "./state.js";
@@ -138,7 +143,12 @@ routes.route("/search", search);
 // Everything under /admin is gated on ADMIN_FULL_ACCESS_EMAILS by `adminMiddleware`,
 // which each of these routers applies to itself. Admin-only endpoints belong
 // here rather than behind a per-route check somewhere else in the tree.
+routes.route("/orgs", aiManagementRoutes);
+routes.route("/orgs", nativeOauthClients);
+routes.route("/projects", sandboxPolicyRoutes);
+routes.route("/projects", sandboxRecipeRoutes);
 routes.route("/admin", adminStats);
+routes.route("/projects", sandboxOperationRoutes);
 routes.route("/admin", adminOrganizations);
 routes.route("/admin", adminProcesses);
 routes.route("/admin", adminInviteCodes);

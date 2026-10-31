@@ -34,6 +34,8 @@ export interface AiGateway {
 
 export interface Ai {
 	aiGatewayLogId: string | null;
+	delegate: (input: AiDelegationOptions) => Promise<AiDelegationResult>;
+	revoke: (grantId: string) => Promise<{ revoked: true }>;
 	gateway: (gatewayId: string) => AiGateway;
 	run: ((
 		model: string,
@@ -51,4 +53,19 @@ export interface Ai {
 			inputs: Record<string, unknown>,
 			options?: AiRunOptions,
 		) => Promise<T>);
+}
+
+export interface AiDelegationOptions {
+	tenantId: string;
+	taskId: string;
+	models: string[];
+	ttlSeconds: number;
+	maxRequests?: number;
+	rate?: { requests: number; windowSeconds: number };
+}
+
+export interface AiDelegationResult {
+	token: string;
+	grantId: string;
+	expiresAt: number;
 }

@@ -5,6 +5,7 @@ import { describe, expect, test, vi } from "vitest";
 import { gitAuthEnv, SandboxManager, type SandboxRecord } from "./manager.js";
 import { SANDBOX_OUTPUT_LIMIT } from "./output.js";
 
+import type { SandboxManagerOptions } from "./manager.js";
 import type {
 	RuntimeExecResult,
 	RuntimeExecStream,
@@ -76,10 +77,12 @@ function managerWith(
 	runtime: SandboxRuntime,
 	record: SandboxRecord | null = null,
 	logExec = false,
+	resolveLaunch?: SandboxManagerOptions["resolveLaunch"],
 ): SandboxManager {
 	return new SandboxManager({
 		runtime,
 		logExec,
+		resolveLaunch,
 		prepareLaunch: () => Promise.resolve({ env: {} }),
 		store: {
 			find: () => Promise.resolve(record),
@@ -857,3 +860,46 @@ test.each(["state", "cleanup", "stop", "recheck"] as const)(
 		);
 	},
 );
+function launchPolicyBoundaryTests() {
+	test("operator policy runs before reusing a live container", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const record: SandboxRecord = {
+			id: "rec",
+			externalId: scope.externalId,
+			containerId: "running",
+			status: "running",
+			volumeName: "volume",
+			image: "legacy:latest",
+			lastActiveAt: new Date(),
+		};
+		const policy = vi.fn(() => {
+			throw new Error("Operator policy denied recipe");
+		});
+		const state = vi.spyOn(runtime, "state");
+		const manager = managerWith(runtime, record, false, policy);
+		await expect(manager.launch(scope)).rejects.toThrow(
+			"Operator policy denied recipe",
+		);
+		await expect(manager.exec(scope, "do-not-run")).rejects.toThrow(
+			"Operator policy denied recipe",
+		);
+		await expect(
+			manager.startProcess(scope, "do-not-run", { processId: "task-launch" }),
+		).rejects.toThrow("Operator policy denied recipe");
+		expect(state).not.toHaveBeenCalled();
+		expect(policy).toHaveBeenCalledWith(scope, undefined, record);
+	});
+	test("operator policy chooses the image before a record is created", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const launch = vi.spyOn(runtime, "launch");
+		const manager = managerWith(runtime, null, false, () => ({
+			image: "approved@sha256:digest",
+		}));
+		await manager.launch(scope);
+		expect(launch).toHaveBeenCalledWith(
+			expect.objectContaining({ image: "approved@sha256:digest" }),
+		);
+	});
+}
+
+describe("central launch policy boundary", launchPolicyBoundaryTests);
