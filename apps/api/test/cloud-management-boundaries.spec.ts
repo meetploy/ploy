@@ -64,12 +64,9 @@ async function assertDenied(token: string | undefined, status: number) {
 
 async function prepare(): Promise<void> {
 	const value = process.env.DATABASE_URL;
-	if (
-		!isNativeOAuthTestDatabaseUrl(value) ||
-		new URL(value!).pathname !== "/ploytest_cloud_foundations"
-	) {
+	if (!isNativeOAuthTestDatabaseUrl(value)) {
 		throw new Error(
-			"Mount smoke requires dedicated local ploytest_cloud_foundations database",
+			"Mount smoke requires a validated local ploytest or ploytest_* database",
 		);
 	}
 	validated = true;
