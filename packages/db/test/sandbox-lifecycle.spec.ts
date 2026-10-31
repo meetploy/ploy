@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -6,9 +8,16 @@ import { dbStore } from "../../../apps/sandbox/src/manager.js";
 import { SandboxManager } from "../../sandbox-core/src/manager.js";
 import { relations } from "../src/relations.js";
 
-import type { SandboxRuntime } from "../../sandbox-core/src/runtime.js";
+import type {
+	SandboxRuntime,
+	RuntimeLaunchSpec,
+} from "../../sandbox-core/src/runtime.js";
 import type { db as Database } from "../src/db.js";
-import type { SandboxScope } from "@meetploy/shared";
+import type {
+	SandboxScope,
+	SandboxLaunchOptions,
+	SandboxCreationAttempt,
+} from "@meetploy/shared";
 
 beforeAll(prepareFixture);
 afterAll(closeFixture);
@@ -236,7 +245,7 @@ async function prepareFixture(): Promise<void> {
 		id text PRIMARY KEY, created_at timestamp NOT NULL DEFAULT now(), updated_at timestamp NOT NULL DEFAULT now(),
 		organization_id text NOT NULL, project_id text NOT NULL, external_id text NOT NULL,
 		status text NOT NULL DEFAULT 'provisioning', container_id text, volume_name text NOT NULL, image text NOT NULL,
-		launch_policy_key text, sleep_after_s integer NOT NULL DEFAULT 600, keep_alive boolean NOT NULL DEFAULT false,
+		launch_policy_key text, creation_attempt jsonb, sleep_after_s integer NOT NULL DEFAULT 600, keep_alive boolean NOT NULL DEFAULT false,
 		last_active_at timestamp NOT NULL DEFAULT now(), UNIQUE(project_id, external_id)
 	)`);
 }
@@ -337,4 +346,340 @@ async function assertDiscardedUnlockFailure(
 		fixture.pool = priorPool;
 		fixture.database = priorDatabase;
 	}
+}
+function creationProvider(
+	externalId: string,
+	options: {
+		lostAcks?: number;
+		legacyNoReservation?: boolean;
+		failAfterReceipt?: boolean;
+	} = {},
+) {
+	const target = scope(externalId);
+	const units = new Map<string, { handle: string; body: string }>();
+	const live = new Set<string>();
+	const requests: { key: string; body: string; requestHash: string }[] = [];
+	const receipts: string[] = [];
+	const writes: string[] = [];
+	let lostAcks = options.lostAcks ?? 2;
+	let afterReceiptFailure = options.failAfterReceipt ?? false;
+	let prepGeneration = 0;
+	const launch = vi.fn(async (spec: RuntimeLaunchSpec) => {
+		const body = JSON.stringify({
+			org: "fixture-provider-org",
+			createSandboxRequest: {
+				ttlSeconds: spec.ttlSeconds ?? 300,
+				env: { ...spec.env },
+				noEnv: true,
+				type: spec.machineType ?? "small",
+				from: spec.template ?? "fixture-template",
+			},
+		});
+		const requestHash = createHash("sha256").update(body).digest("hex");
+		expect(JSON.parse(body).createSandboxRequest.env).toEqual({});
+		const binding = {
+			snapshotId: spec.templateSnapshotId ?? null,
+			profile: spec.capabilityProfile ?? null,
+		};
+		let key: string;
+		if (options.legacyNoReservation) {
+			key = `legacy-create-${requests.length + 1}`;
+		} else {
+			expect(spec.reserveCreation).toBeTypeOf("function");
+			key = await spec.reserveCreation!(requestHash, binding);
+			const stored = await dbStore.find(target);
+			expect(stored?.creationAttempt).toMatchObject({
+				key,
+				requestHash,
+				provider: "boat",
+				binding,
+				policyKey: "creation-policy-A",
+				allocatedHandle: null,
+			});
+			expect(stored?.status).toBe("provisioning");
+		}
+		requests.push({ key, body, requestHash });
+		let unit = units.get(key);
+		if (!unit) {
+			unit = { handle: `fixture-vm-${units.size + 1}`, body };
+			units.set(key, unit);
+			live.add(unit.handle);
+		} else {
+			expect(unit.body).toBe(body);
+		}
+		if (lostAcks-- > 0) {
+			throw new Error("provider committed VM but create ACK was lost");
+		}
+		expect(live.has(unit.handle)).toBe(true);
+		expect(spec.onAllocated).toBeTypeOf("function");
+		await spec.onAllocated!(unit.handle);
+		const receipt = await dbStore.find(target);
+		expect(receipt).toMatchObject({
+			containerId: unit.handle,
+			status: "provisioning",
+			launchPolicyKey: "creation-policy-A",
+		});
+		if (!options.legacyNoReservation) {
+			expect(receipt?.creationAttempt?.allocatedHandle).toBe(unit.handle);
+		}
+		receipts.push(unit.handle);
+		if (afterReceiptFailure) {
+			afterReceiptFailure = false;
+			throw new Error("provider readiness ACK lost after allocation receipt");
+		}
+		return unit.handle;
+	});
+	const runtime: SandboxRuntime = {
+		name: "boat",
+		workdir: "/workspace",
+		procDir: "/processes",
+		secretEnvFile: "/private.env",
+		isAvailable: async () => true,
+		launch,
+		state: async (handle) => (live.has(handle) ? "running" : "missing"),
+		startedAt: async () => null,
+		exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+		execStream: () => {
+			throw new Error("unused fixture stream");
+		},
+		execDetached: async () => {},
+		writeFile: vi.fn(async (handle, _path, content) => {
+			expect(receipts).toContain(handle);
+			expect(await dbStore.find(target)).toMatchObject({
+				containerId: handle,
+				status: "provisioning",
+			});
+			writes.push(content);
+		}),
+		stop: vi.fn(async () => {}),
+		destroy: vi.fn(async (handle) => {
+			if (handle) {
+				live.delete(handle);
+			}
+		}),
+	};
+	const launchOptions: SandboxLaunchOptions = {
+		image: "boat-template:snapshot-A",
+		template: "fixture-template",
+		templateSnapshotId: "snapshot-A",
+		capabilityProfile: "isolated",
+		machineType: "small",
+		ttlSeconds: 300,
+		launchPolicyKey: "creation-policy-A",
+	};
+	const manager = () =>
+		new SandboxManager({
+			store: dbStore,
+			runtime,
+			prepareLaunch: async () => {
+				prepGeneration += 1;
+				return {
+					env: {},
+					privateEnv: { PRIVATE_BOOT: `private-token-${prepGeneration}` },
+					secretEnv: { PRIVATE_AUTH: `secret-token-${prepGeneration}` },
+				};
+			},
+		});
+	return {
+		target,
+		units,
+		live,
+		requests,
+		receipts,
+		writes,
+		runtime,
+		launchOptions,
+		manager,
+	};
+}
+
+describe.skipIf(process.env.PLOY_SANDBOX_LIFECYCLE_DB_TEST !== "1")(
+	"durable provider creation with PostgreSQL and process restarts",
+	creationPostgresCases,
+);
+
+async function creationRetryPostgresOracle(): Promise<void> {
+	const f = creationProvider("creation-restart");
+	let firstAttempt: SandboxCreationAttempt | null | undefined;
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		await expect(
+			f.manager().ensureRunning(f.target, f.launchOptions),
+		).rejects.toThrow();
+		const pending = await dbStore.find(f.target);
+		expect(pending).toMatchObject({
+			status: "provisioning",
+			containerId: null,
+		});
+		expect(pending?.creationAttempt?.allocatedHandle).toBeNull();
+		if (!firstAttempt) {
+			firstAttempt = pending?.creationAttempt;
+		} else {
+			expect(pending?.creationAttempt).toEqual(firstAttempt);
+		}
+	}
+	const record = await f.manager().ensureRunning(f.target, f.launchOptions);
+	expect(record.status).toBe("running");
+	expect(f.requests).toHaveLength(3);
+	expect(f.units.size).toBe(1);
+	expect(new Set(f.requests.map((request) => request.key)).size).toBe(1);
+	expect(new Set(f.requests.map((request) => request.body)).size).toBe(1);
+	expect(record.creationAttempt?.allocatedHandle).toBe(record.containerId);
+	expect(Object.keys(record.creationAttempt!).sort()).toEqual([
+		"allocatedHandle",
+		"binding",
+		"createdAt",
+		"key",
+		"policyKey",
+		"provider",
+		"requestHash",
+		"version",
+	]);
+	expect(f.receipts).toEqual([record.containerId]);
+	expect(f.writes.join("\n")).toContain("private-token-3");
+	expect(f.writes.join("\n")).toContain("secret-token-3");
+	expect(JSON.stringify(record.creationAttempt)).not.toMatch(
+		/private-token|secret-token|PRIVATE_BOOT|PRIVATE_AUTH|"env"/,
+	);
+	expect(fixture.pool.totalCount).toBe(1);
+	expect(fixture.pool.waitingCount).toBe(0);
+}
+async function legacyCreationNegativeControl(): Promise<void> {
+	const f = creationProvider("creation-legacy-control", {
+		legacyNoReservation: true,
+	});
+	for (let retry = 0; retry < 2; retry += 1) {
+		await expect(
+			f.manager().ensureRunning(f.target, f.launchOptions),
+		).rejects.toThrow();
+	}
+	await expect(
+		f.manager().ensureRunning(f.target, f.launchOptions),
+	).resolves.toMatchObject({ status: "running" });
+	expect(f.units.size).toBe(3);
+	expect(new Set(f.requests.map((request) => request.key)).size).toBe(3);
+	expect((await dbStore.find(f.target))?.creationAttempt).toBeNull();
+}
+async function destroyedCreationGetsFreshKey(): Promise<void> {
+	const f = creationProvider("creation-destroyed", { lostAcks: 0 });
+	const first = await f.manager().ensureRunning(f.target, f.launchOptions);
+	const oldKey = first.creationAttempt!.key;
+	await expect(f.manager().destroy(f.target)).resolves.toBe(true);
+	expect(await dbStore.find(f.target)).toMatchObject({
+		status: "destroyed",
+		containerId: null,
+		creationAttempt: null,
+	});
+	expect(f.units.get(oldKey)?.handle).toBe(first.containerId);
+	const next = await f.manager().ensureRunning(f.target, f.launchOptions);
+	expect(next.creationAttempt?.key).not.toBe(oldKey);
+	expect(next.containerId).not.toBe(first.containerId);
+	expect(f.units.size).toBe(2);
+	expect(f.live.size).toBe(1);
+	expect(new Set(f.requests.map((request) => request.body)).size).toBe(1);
+}
+async function uncertainCreationRejectsDrift(
+	label: string,
+	patch: Partial<SandboxLaunchOptions>,
+): Promise<void> {
+	const f = creationProvider(`creation-drift-${label}`);
+	await expect(
+		f.manager().ensureRunning(f.target, f.launchOptions),
+	).rejects.toThrow();
+	const attempt = (await dbStore.find(f.target))?.creationAttempt;
+	await expect(
+		f.manager().ensureRunning(f.target, { ...f.launchOptions, ...patch }),
+	).rejects.toMatchObject({
+		context: { phase: "creation" },
+		cause: expect.objectContaining({
+			message: expect.stringContaining("changed"),
+		}),
+	});
+	expect(f.requests).toHaveLength(1);
+	expect(f.units.size).toBe(1);
+	expect((await dbStore.find(f.target))?.creationAttempt).toEqual(attempt);
+}
+async function expiredCreationRemainsSticky(): Promise<void> {
+	const f = creationProvider("creation-deadline");
+	await expect(
+		f.manager().ensureRunning(f.target, f.launchOptions),
+	).rejects.toThrow();
+	const record = (await dbStore.find(f.target))!;
+	const expired = {
+		...record.creationAttempt!,
+		createdAt: Date.now() - 10 * 60 * 1000 - 1,
+	};
+	await dbStore.update(record.id, { creationAttempt: expired });
+	for (let retry = 0; retry < 2; retry += 1) {
+		await expect(
+			f.manager().ensureRunning(f.target, f.launchOptions),
+		).rejects.toMatchObject({
+			context: { phase: "creation" },
+			cause: expect.objectContaining({
+				message: expect.stringContaining("deadline"),
+			}),
+		});
+	}
+	await expect(f.manager().destroy(f.target)).rejects.toThrow("unknown");
+	expect((await dbStore.find(f.target))?.creationAttempt).toEqual(expired);
+	expect(f.requests).toHaveLength(1);
+	expect(f.units.size).toBe(1);
+}
+async function allocatedReceiptSurvivesReadinessFailure(): Promise<void> {
+	const f = creationProvider("creation-known-receipt", {
+		lostAcks: 0,
+		failAfterReceipt: true,
+	});
+	await expect(
+		f.manager().ensureRunning(f.target, f.launchOptions),
+	).rejects.toMatchObject({
+		context: { containerId: "fixture-vm-1", provider: "boat" },
+	});
+	const receipt = (await dbStore.find(f.target))!;
+	expect(receipt).toMatchObject({
+		status: "provisioning",
+		containerId: "fixture-vm-1",
+	});
+	expect(receipt.creationAttempt?.allocatedHandle).toBe(receipt.containerId);
+	await expect(
+		f.manager().ensureRunning(f.target, f.launchOptions),
+	).resolves.toMatchObject({
+		status: "running",
+		containerId: receipt.containerId,
+	});
+	expect(f.requests).toHaveLength(1);
+	expect(f.units.size).toBe(1);
+	expect(f.runtime.launch).toHaveBeenCalledOnce();
+	expect(f.runtime.stop).not.toHaveBeenCalled();
+	expect(f.runtime.destroy).not.toHaveBeenCalled();
+}
+function creationPostgresCases(): void {
+	it(
+		"retries two lost create ACKs across new managers without creating a second VM",
+		creationRetryPostgresOracle,
+	);
+	it(
+		"legacy provider without reservation reproduces three VMs as a negative control",
+		legacyCreationNegativeControl,
+	);
+	it(
+		"destroy and recreate uses a fresh key while provider retains its old key mapping",
+		destroyedCreationGetsFreshKey,
+	);
+	it.each([
+		["wire", { ttlSeconds: 301 }],
+		["snapshot", { templateSnapshotId: "snapshot-B" }],
+		["profile", { capabilityProfile: "task-supervisor" }],
+		["policy", { launchPolicyKey: "creation-policy-B" }],
+	] as const)(
+		"%s drift rejects before another provider request or key",
+		uncertainCreationRejectsDrift,
+	);
+	it(
+		"ten-minute uncertainty deadline stays closed across restarts and cannot be reset by destroy",
+		expiredCreationRemainsSticky,
+	);
+	it(
+		"onAllocated receipt survives a lost readiness ACK without a new provider create",
+		allocatedReceiptSurvivesReadinessFailure,
+	);
 }

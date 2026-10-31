@@ -11,6 +11,7 @@ const spec = {
 	volumeName: "",
 	env: {},
 	ttlSeconds: 600,
+	reserveCreation: async () => "private-profile-create-key",
 };
 afterEach(() => vi.restoreAllMocks());
 function leaseBoatTests() {
@@ -96,6 +97,25 @@ function leaseBoatTests() {
 				absoluteExpiresAt: Date.now() + 60000,
 			}),
 		).rejects.toThrow("PROTECTION_UNAVAILABLE");
+		expect(create).not.toHaveBeenCalled();
+	});
+	test("reservation delay never changes a pinned create body or sends an extended old TTL", async () => {
+		let now = 2_000_000_000_000;
+		vi.spyOn(Date, "now").mockImplementation(() => now);
+		const create = vi.fn();
+		const reserveCreation = vi.fn(async () => {
+			now += 2000;
+			return "same-create-key";
+		});
+		const api = { create } as unknown as BoatApi;
+		await expect(
+			new BoatRuntime({ api }).launch({
+				...spec,
+				absoluteExpiresAt: now + 10999,
+				reserveCreation,
+			}),
+		).rejects.toThrow("PRIVATE_PROFILE_OPERATION_UNCERTAIN");
+		expect(reserveCreation).toHaveBeenCalledOnce();
 		expect(create).not.toHaveBeenCalled();
 	});
 }

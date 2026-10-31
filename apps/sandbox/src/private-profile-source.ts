@@ -23,11 +23,20 @@ const sources = [
 		"private-profile",
 		"execution-lease",
 		"private-profile-service",
+		"creation-attempt",
+		"process-start",
+		"docker",
 		"manager",
 		"runtime",
 	].map((name) => join(core, name + ".js")),
 ];
 /** Binds hosted observations to actual deployed enforcement code, not an operator verification flag. */
 export const PRIVATE_PROFILE_SOURCE_SHA256 = createHash("sha256")
-	.update(Buffer.concat(sources.map((file) => readFileSync(file))))
+	.update(
+		JSON.stringify(
+			sources.map((file) =>
+				createHash("sha256").update(readFileSync(file)).digest("hex"),
+			),
+		),
+	)
 	.digest("hex");

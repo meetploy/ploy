@@ -11,3 +11,4 @@ export * from "./runtime.js";
 export * from "./private-profile.js";
 export * from "./execution-lease.js";
 export * from "./private-profile-service.js";
+export * from "./launch-error.js";

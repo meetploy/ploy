@@ -345,5 +345,42 @@ function privateServiceTests() {
 		);
 		expect(f.initialize).toHaveBeenCalledOnce();
 	});
+	test("a failed initialization retains its allocated provider receipt in sandbox refs, not public metadata", async () => {
+		const f = fixture();
+		const profile = await f.service.provision(f.input);
+		await f.service.reserve("project", profile.profileId, f.leaseInput);
+		f.initialize.mockImplementationOnce(async () => {
+			const saved = await f.store.lease("project", "lease");
+			saved!.provisioningReceipt = {
+				provider: "boat",
+				handle: "bx_allocated",
+				acquiredAt: Date.now(),
+			};
+			await f.store.saveLease(saved!);
+			throw new Error("fixture-readiness-failure");
+		});
+		await expect(
+			f.service.launch("project", "lease", "sandbox"),
+		).rejects.toThrow("PRIVATE_PROFILE_OPERATION_UNCERTAIN");
+		expect(f.refs.get("lease")?.provisioningReceipt?.handle).toBe(
+			"bx_allocated",
+		);
+		expect(
+			await f.service.leaseMetadata("project", "lease"),
+		).not.toHaveProperty("provisioningReceipt");
+		f.leases.clear();
+		await f.service.revoke(
+			{
+				projectId: "project",
+				organizationId: "org",
+				ownerId: "owner",
+				connectionId: "connection",
+			},
+			1,
+		);
+		expect(f.stop.mock.calls[0][0].provisioningReceipt?.handle).toBe(
+			"bx_allocated",
+		);
+	});
 }
 describe("private profile service lifecycle", privateServiceTests);

@@ -40,6 +40,11 @@ export interface StoredExecutionLease extends ExecutionLeaseBinding {
 	sourceHash?: string;
 	protection?: Record<string, unknown>;
 	stopReceipt?: LeaseStopReceipt;
+	provisioningReceipt?: {
+		provider: string;
+		handle: string;
+		acquiredAt: number;
+	};
 }
 export interface PrivateConnectionScope {
 	organizationId: string;
@@ -150,6 +155,7 @@ export function executionLeaseMetadata(lease: StoredExecutionLease) {
 	const {
 		revokedAt: _revokedAt,
 		requestedExpiresAt: _requestedExpiresAt,
+		provisioningReceipt: _provisioningReceipt,
 		expiresAt,
 		...meta
 	} = lease;
@@ -345,6 +351,12 @@ export class PrivateProfileService {
 				await this.store.saveLease(lease);
 				return executionLeaseMetadata(lease);
 			} catch (error) {
+				const saved = await this.store.lease(projectId, leaseId);
+				if (saved) {
+					lease.provisioningReceipt = saved.provisioningReceipt;
+					lease.protection = saved.protection;
+					lease.sourceHash = saved.sourceHash;
+				}
 				lease.status = "failed";
 				await this.store.saveLease(lease);
 				if (error instanceof PrivateProfileError) {

@@ -23,6 +23,7 @@ import {
 	shellQuote,
 	stopContainer,
 	writeFileInContainer,
+	inspectContainerState,
 } from "./docker.js";
 import { ensureSandboxImage } from "./image.js";
 import { defaultLogger, type SandboxLogger } from "./log.js";
@@ -34,6 +35,7 @@ import type {
 	RuntimeLaunchSpec,
 	SandboxRuntime,
 	SandboxRuntimeState,
+	SandboxInspectionState,
 } from "./runtime.js";
 
 export interface DockerRuntimeOptions {
@@ -197,5 +199,9 @@ export class DockerRuntime implements SandboxRuntime {
 			await removeContainer(handle);
 		}
 		await removeVolume(volumeName);
+	}
+
+	public inspectState(handle: string): Promise<SandboxInspectionState> {
+		return inspectContainerState(handle);
 	}
 }

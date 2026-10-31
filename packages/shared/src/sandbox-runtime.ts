@@ -6,6 +6,8 @@
  * the behavior is identical regardless of how the worker is bundled.
  */
 export const SANDBOX_RUNTIME_CODE = `
+const __ploySandboxInspectionCapabilities = Object.freeze({ readOnlyInspection: true });
+
 function __ploySandboxEndpoint(serviceUrl, id, action) {
 	const base = serviceUrl.endsWith("/") ? serviceUrl : serviceUrl + "/";
 	return base + "v1/sandboxes/" + encodeURIComponent(id) + "/" + action;
@@ -109,6 +111,7 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 	const scopeBase = hasServiceBinding ? scopeOrToken : serviceUrlOrScope;
 	const token = hasServiceBinding ? maybeToken : scopeOrToken;
 	return {
+		get capabilities() { return __ploySandboxInspectionCapabilities; },
 		get(id) {
 			const scope = {
 				organizationId: scopeBase.organizationId,
@@ -119,6 +122,14 @@ export function initializeSandbox(bindingName, serviceOrUrl, serviceUrlOrScope, 
 			};
 			return {
 				id: id,
+				get capabilities() { return __ploySandboxInspectionCapabilities; },
+				async inspect(options) {
+					const r = await __ploySandboxCall(service, serviceUrl, id, "inspect", {
+						processId: options?.processId,
+						markerPath: options?.markerPath,
+					}, scope, token);
+					return await r.json();
+				},
 				...__ploySandboxMethods(service, serviceUrl, id, scope, token),
 				async createSession(options) {
 					const r = await __ploySandboxCall(service, serviceUrl, id, "sessions", { options: options }, scope, token);

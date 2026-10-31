@@ -107,6 +107,9 @@ export interface SandboxClient {
 	killProcess: (processId: string) => Promise<void>;
 	createSession: (options?: SandboxSessionOptions) => Promise<SandboxSession>;
 	destroy: () => Promise<void>;
+	readonly capabilities?: SandboxInspectionCapabilities;
+	/** Observe without creating, resuming, refreshing credentials or touching idle activity. */
+	inspect: (options?: SandboxInspectOptions) => Promise<SandboxInspection>;
 }
 
 export interface SandboxSessionOptions {
@@ -206,6 +209,35 @@ export interface SandboxFileReadRequest {
 	scope: SandboxScope;
 	path: string;
 	sessionId?: string;
+}
+export interface SandboxInspectionCapabilities {
+	readonly readOnlyInspection: true;
+}
+export interface SandboxInspectOptions {
+	processId?: string;
+	/** Absolute path inside this sandbox; never a shell command. */
+	markerPath?: string;
+}
+export type SandboxInspectionState =
+	| "running"
+	| "stopped"
+	| "transitioning"
+	| "missing"
+	| "destroyed"
+	| "unknown";
+export interface SandboxInspection {
+	state: SandboxInspectionState;
+	/** True only after an authoritative fully-stopped provider observation. */
+	knownStopped: boolean;
+	/** DB reservation evidence, independent from provider liveness. */
+	reservation: "none" | "pending" | "allocated" | "destroyed";
+	process: SandboxProcessInfo | null;
+	/** null means unobserved, unsupported or inaccessible; false means definite absence. */
+	markerPresent: boolean | null;
+}
+export interface SandboxNamespace {
+	readonly capabilities?: SandboxInspectionCapabilities;
+	get: (id: string) => SandboxClient;
 }
 
 export interface SandboxInfo {

@@ -94,6 +94,7 @@ function toRecord(row: SandboxRow): SandboxRecord {
 		launchPolicyKey: row.launchPolicyKey,
 		protectedLease:
 			row.protectedLease as unknown as StoredExecutionLease | null,
+		creationAttempt: row.creationAttempt,
 		lastActiveAt: row.lastActiveAt,
 		projectId: row.projectId,
 		organizationId: row.organizationId,
@@ -178,6 +179,9 @@ export const dbStore: SandboxStore = {
 		}
 		if (patch.launchPolicyKey !== undefined) {
 			set.launchPolicyKey = patch.launchPolicyKey;
+		}
+		if (patch.creationAttempt !== undefined) {
+			set.creationAttempt = patch.creationAttempt;
 		}
 		if (patch.image !== undefined) {
 			set.image = patch.image;

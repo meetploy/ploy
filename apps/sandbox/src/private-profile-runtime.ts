@@ -20,6 +20,7 @@ import {
 	type StoredPrivateProfile,
 	PROFILE_WATCHDOG_MARGIN_MS,
 	openPrivateProfile,
+	SandboxLaunchError,
 } from "@meetploy/sandbox-core";
 
 import { PRIVATE_PROFILE_HELPER_SOURCE } from "./private-profile-install.js";
@@ -134,9 +135,28 @@ export function createPrivateProfileExecution(
 			capability,
 			policyNotAfter,
 			initialize: async (lease, profile, payload) => {
-				await initContext.run({ lease, profile, payload }, async () => {
-					await getManager().ensureRunning(scopeFor(lease));
-				});
+				try {
+					await initContext.run({ lease, profile, payload }, async () => {
+						await getManager().ensureRunning(scopeFor(lease));
+					});
+				} catch (error) {
+					if (
+						error instanceof SandboxLaunchError &&
+						error.context.containerId
+					) {
+						const saved = (await privateProfileStore.lease(
+							lease.projectId,
+							lease.leaseId,
+						)) ?? { ...lease };
+						saved.provisioningReceipt = {
+							provider: runtime.name,
+							handle: error.context.containerId,
+							acquiredAt: Date.now(),
+						};
+						await privateProfileStore.saveLease(saved);
+					}
+					throw error;
+				}
 				const saved = await privateProfileStore.lease(
 					lease.projectId,
 					lease.leaseId,
@@ -158,8 +178,17 @@ export function createPrivateProfileExecution(
 					) {
 						throw new PrivateProfileError("REVOCATION_INCOMPLETE");
 					}
-					const handle = record.containerId;
+					const fallback = record.protectedLease.provisioningReceipt;
+					const handle =
+						record.containerId ??
+						(record.creationAttempt?.provider === runtime.name
+							? record.creationAttempt.allocatedHandle
+							: null) ??
+						(fallback?.provider === runtime.name ? fallback.handle : null);
 					if (!handle) {
+						if (record.creationAttempt) {
+							throw new PrivateProfileError("REVOCATION_INCOMPLETE");
+						}
 						return {
 							leaseId: lease.leaseId,
 							scopeHash: lease.scopeHash,

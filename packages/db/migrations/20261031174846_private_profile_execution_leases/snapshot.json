@@ -1,9 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "e7faceae-3e36-4a6d-a086-f31f13ce8bc3",
+  "id": "cec4d262-2fff-4a3e-b6e6-20d330cd571a",
   "prevIds": [
-    "e3f4b077-528b-4e97-a3f2-afdea0ed2c56"
+    "ffc6989f-ee5a-4c85-9527-20e6bb34b35b"
   ],
   "ddl": [
     {
@@ -11733,6 +11733,19 @@
       "generated": null,
       "identity": null,
       "name": "protected_lease",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sandbox"
+    },
+    {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "creation_attempt",
       "entityType": "columns",
       "schema": "public",
       "table": "sandbox"
