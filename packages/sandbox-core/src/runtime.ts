@@ -65,6 +65,8 @@ export interface RuntimeLaunchSpec
 	id: string;
 	/** Owning project id, for provider labels/scoping. */
 	projectId: string;
+	/** Trusted absolute lease deadline; provider-relative TTL must be re-clipped on every create/resume. */
+	absoluteExpiresAt?: number;
 	/** Container image (Docker); hosted providers with fixed machines ignore it. */
 	image: string;
 	/** Named persistent volume (Docker); ignored by hosted providers. */
@@ -100,6 +102,15 @@ export interface RuntimeLaunchSpec
 export interface SandboxRuntime {
 	/** Provider identifier, e.g. "docker" | "boat". */
 	readonly name: string;
+	/** Metadata about the actual latest absolute-TTL provider request (not evidence of kernel enforcement). */
+	absoluteLeaseReceipt?: (recordId: string) =>
+		| {
+				operation: "create" | "resume";
+				requestedAt: number;
+				expiresAt: number;
+				ttlSeconds: number;
+		  }
+		| undefined;
 	/**
 	 * Working directory sandboxes run in. Used to resolve relative cwd/paths.
 	 * Absolute for Docker (a mounted volume); provider-relative otherwise.
@@ -162,8 +173,14 @@ export interface SandboxRuntime {
 	writeFile: (handle: string, path: string, content: string) => Promise<void>;
 	/** Stop (suspend) an instance; its filesystem survives for a later launch. */
 	stop: (handle: string) => Promise<void>;
-	/** Permanently destroy an instance and its persistent storage. */
+	/** Request permanent destruction; some backends return at acceptance. Custody requires a completed destroyTracked receipt. */
 	destroy: (handle: string | null, volumeName: string) => Promise<void>;
+	/** Custody cleanup: persist accepted background erase before polling; pending is not storage removal. */
+	destroyTracked?: (
+		handle: string,
+		previous: RuntimeDeletionReceipt | undefined,
+		persist: (receipt: RuntimeDeletionReceipt) => Promise<void>,
+	) => Promise<RuntimeDeletionReceipt>;
 }
 /** Precise read-only evidence; coarse exited is deliberately not stopped. */
 export type SandboxInspectionState =
@@ -173,3 +190,11 @@ export type SandboxInspectionState =
 	| "missing"
 	| "destroyed"
 	| "unknown";
+export interface RuntimeDeletionReceipt {
+	provider: string;
+	handle: string;
+	operationId: string;
+	acceptedAt: number;
+	status: "pending" | "completed";
+	completedAt?: number;
+}

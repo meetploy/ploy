@@ -231,11 +231,7 @@ async function prepareFixture(): Promise<void> {
 		return;
 	}
 	fixture.pool = new pg.Pool({
-		host: "127.0.0.1",
-		port: 5433,
-		user: "postgres",
-		password: "pw",
-		database: "ploytest",
+		connectionString: lifecycleTestConnectionString(),
 		max: 1,
 		connectionTimeoutMillis: 1000,
 		idleTimeoutMillis: 60000,
@@ -245,7 +241,7 @@ async function prepareFixture(): Promise<void> {
 		id text PRIMARY KEY, created_at timestamp NOT NULL DEFAULT now(), updated_at timestamp NOT NULL DEFAULT now(),
 		organization_id text NOT NULL, project_id text NOT NULL, external_id text NOT NULL,
 		status text NOT NULL DEFAULT 'provisioning', container_id text, volume_name text NOT NULL, image text NOT NULL,
-		launch_policy_key text, creation_attempt jsonb, sleep_after_s integer NOT NULL DEFAULT 600, keep_alive boolean NOT NULL DEFAULT false,
+		launch_policy_key text, creation_attempt jsonb, protected_lease jsonb, sleep_after_s integer NOT NULL DEFAULT 600, keep_alive boolean NOT NULL DEFAULT false,
 		last_active_at timestamp NOT NULL DEFAULT now(), UNIQUE(project_id, external_id)
 	)`);
 }
@@ -289,11 +285,7 @@ async function assertDiscardedUnlockFailure(
 	const priorPool = fixture.pool;
 	const priorDatabase = fixture.database;
 	const isolated = new pg.Pool({
-		host: "127.0.0.1",
-		port: 5433,
-		user: "postgres",
-		password: "pw",
-		database: "ploytest",
+		connectionString: lifecycleTestConnectionString(),
 		max: 1,
 		connectionTimeoutMillis: 1000,
 	});
@@ -524,7 +516,7 @@ async function creationRetryPostgresOracle(): Promise<void> {
 	expect(new Set(f.requests.map((request) => request.key)).size).toBe(1);
 	expect(new Set(f.requests.map((request) => request.body)).size).toBe(1);
 	expect(record.creationAttempt?.allocatedHandle).toBe(record.containerId);
-	expect(Object.keys(record.creationAttempt!).sort()).toEqual([
+	expect(Object.keys(record.creationAttempt).sort()).toEqual([
 		"allocatedHandle",
 		"binding",
 		"createdAt",
@@ -682,4 +674,22 @@ function creationPostgresCases(): void {
 		"onAllocated receipt survives a lost readiness ACK without a new provider create",
 		allocatedReceiptSurvivesReadinessFailure,
 	);
+}
+function lifecycleTestConnectionString(): string {
+	let url: URL;
+	try {
+		url = new URL(process.env.DATABASE_URL ?? "");
+	} catch {
+		throw new Error("Explicit owned local PostgreSQL fixture URL required");
+	}
+	if (
+		!["postgres:", "postgresql:"].includes(url.protocol) ||
+		!["127.0.0.1", "localhost"].includes(url.hostname) ||
+		!/^[/]ploytest(?:_[a-z0-9_]+)?$/.test(url.pathname) ||
+		url.search ||
+		url.hash
+	) {
+		throw new Error("Explicit owned local PostgreSQL fixture URL required");
+	}
+	return url.toString();
 }

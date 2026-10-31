@@ -1,6 +1,6 @@
-import { OpenAPIHono } from "@hono/zod-openapi";
-
 import { apiAuth as auth } from "@/auth/config.js";
+import { relayPrivateProfiles } from "@/services/private-profiles.js";
+import { repositoryBrokerRoutes } from "@/services/repository-broker-native.js";
 
 import { db } from "@meetploy/db";
 
@@ -30,11 +30,13 @@ import { nativeOauthClients } from "./oauth-native-clients.js";
 import orgAnalyticsRoutes from "./org-analytics.js";
 import organizationDomains from "./organization-domains.js";
 import organization from "./organization.js";
+import { createPrivateProfileRoutes } from "./private-profiles.js";
 import projectErrorsRoutes from "./project-errors.js";
 import { projectSource } from "./project-source.js";
 import projects from "./projects.js";
 import queueRoutes from "./queues.js";
 import { repositories } from "./repositories.js";
+import { createRepositoryBrokerPublicGateway } from "./repository-broker.js";
 import { sandboxOperationRoutes } from "./sandbox-operations.js";
 import { sandboxPolicyRoutes } from "./sandbox-policy.js";
 import { sandboxRecipeRoutes } from "./sandbox-recipes.js";
@@ -47,9 +49,9 @@ import { user } from "./user.js";
 import { vercel } from "./vercel.js";
 import workflowRoutes from "./workflows.js";
 
-import type { ServerTypes } from "@/vars.js";
-
-export const routes = new OpenAPIHono<ServerTypes>();
+export const routes = createRepositoryBrokerPublicGateway(
+	repositoryBrokerRoutes.publicRoutes,
+);
 
 // Middleware to verify authentication
 routes.use("/*", async (c, next) => {
@@ -149,6 +151,8 @@ routes.route("/projects", sandboxPolicyRoutes);
 routes.route("/projects", sandboxRecipeRoutes);
 routes.route("/admin", adminStats);
 routes.route("/projects", sandboxOperationRoutes);
+routes.route("/orgs", repositoryBrokerRoutes.managementRoutes);
+routes.route("/projects", createPrivateProfileRoutes(relayPrivateProfiles));
 routes.route("/admin", adminOrganizations);
 routes.route("/admin", adminProcesses);
 routes.route("/admin", adminInviteCodes);
