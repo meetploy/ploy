@@ -230,6 +230,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Always use top-level `import`, never use require or dynamic imports
 - Use conventional commit message format and limit the commit message title to max 50 characters
 - Use the local `pull-request` skill for opening pull requests, writing/updating PR titles and descriptions, syncing a branch with main, and embedding screenshots in a PR body
+- Write pull request links in full (`https://github.com/meetploy/ploy/pull/<n>`) in every PR status, summary and handoff, never as a bare `#<n>`; a commit hash does not replace the PR link.
 - When writing pull request titles, use the conventional commit message format and limit to max 50 characters
 - When creating a pull request, always write/update both the PR title and description; if the PR's scope changes in later commits, update the title and description to reflect the final scope before handing it off
 - Always open pull requests as normal ready-for-review PRs, not draft PRs, unless the user explicitly asks for a draft
