@@ -9,6 +9,14 @@ import {
 
 import type { LeaseInput } from "./repository-broker-policy.js";
 
+vi.mock("./repository-broker-fence.js", () => ({
+	db: f.db,
+	withRepositoryBrokerConnection: async (
+		_id: string,
+		callback: (signal: AbortSignal) => Promise<unknown>,
+	) => await callback(new AbortController().signal),
+}));
+
 const f = vi.hoisted(() => {
 	type Row = Record<string, unknown>;
 	const leases: Row[] = [];
@@ -93,7 +101,28 @@ const f = vi.hoisted(() => {
 		publicationResult: "lease.publicationResult",
 	};
 	const db = {
+		transaction: vi.fn(
+			async (
+				callback: (tx: {
+					execute: (query: unknown) => Promise<{ rows: unknown[] }>;
+				}) => Promise<unknown>,
+			) => await callback({ execute: async () => ({ rows: [] }) }),
+		),
 		query: {
+			organization: {
+				findFirst: vi.fn(async () => ({
+					id: b.organizationId,
+					status: "active",
+				})),
+			},
+			nativeOauthClient: {
+				findFirst: vi.fn(async () => ({
+					clientId: b.nativeClientId,
+					organizationId: b.organizationId,
+					revision: b.nativeClientRevision,
+					deletedAt: null,
+				})),
+			},
 			serviceRepositoryBroker: { findFirst: vi.fn(async () => b) },
 			project: { findFirst: vi.fn(async () => ({ id: "project" })) },
 			repositoryBrokerGrant: { findFirst: vi.fn(async () => g) },
@@ -154,6 +183,7 @@ const f = vi.hoisted(() => {
 							(!condition.text.includes("= 'pending'") ||
 								l.status === "pending") &&
 							(!condition.text.includes("IS NULL") ||
+								condition.text.includes("= 'checking'") ||
 								!condition.values.includes("lease.publicationStatus") ||
 								l.publicationStatus === null) &&
 							(!condition.text.includes("IS NULL") ||

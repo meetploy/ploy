@@ -31,6 +31,8 @@ import {
 	revokeRepositoryCommand,
 	revokeRepositoryLease,
 	startRepositoryConsent,
+	createBrokerPullRequest,
+	revokeRepositoryGrant,
 } from "./repository-broker.js";
 
 import type { LeaseInput } from "./repository-broker-policy.js";
@@ -449,3 +451,371 @@ describe("repository broker with isolated PostgreSQL and scoped native identity"
 		expect(provider.mint).toHaveBeenCalledTimes(1);
 	});
 });
+async function assertNoPublicationAfterRevocation(
+	kind: "task" | "command" | "lease" | "client" | "broker" | "grant",
+) {
+	const { b, selection } = await selected();
+	const command = {
+		operation: "pr" as const,
+		commandId: randomUUID(),
+		expectedRevision: "b".repeat(40),
+		expectedContentHash: "c".repeat(64),
+		confirm: true as const,
+		branch: "task/fenced-publication",
+		base: "main",
+		title: "Fixture publication",
+	};
+	const input: LeaseInput = {
+		...scope(selection.binding),
+		operation: "pr",
+		command,
+	};
+	let entered!: () => void, resume!: () => void;
+	const comparing = new Promise<void>((resolve) => {
+			entered = resolve;
+		}),
+		barrier = new Promise<void>((resolve) => {
+			resume = resolve;
+		});
+	let posts = 0;
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (url.endsWith("/pulls") && init?.method === "POST") {
+				posts++;
+				return new Response(
+					JSON.stringify({
+						number: 1,
+						html_url: "https://github.com/customer-org/private/pull/1",
+						head: {
+							sha: command.expectedRevision,
+							ref: command.branch,
+							repo: { id: githubId },
+						},
+						base: { ref: "main" },
+					}),
+				);
+			}
+			if (url.includes("/compare/")) {
+				entered();
+				await barrier;
+				return new Response(JSON.stringify({ status: "ahead" }));
+			}
+			if (url.includes("/git/ref/heads/")) {
+				return new Response(
+					JSON.stringify({
+						object: {
+							sha: url.endsWith("main")
+								? "d".repeat(40)
+								: command.expectedRevision,
+							type: "commit",
+						},
+					}),
+				);
+			}
+			return new Response(
+				JSON.stringify({ id: githubId, full_name: "customer-org/private" }),
+			);
+		}),
+	);
+	provider.revoke.mockResolvedValue(false);
+	const outcome = createBrokerPullRequest(b, input).then(
+		() => "published",
+		() => "fenced",
+	);
+	try {
+		await comparing;
+		if (kind === "task" || kind === "command") {
+			const result = await revokeRepositoryCommand(b, {
+				tenantId: input.tenantId,
+				identity: input.identity,
+				taskId: input.taskId,
+				...(kind === "command" ? { commandId: command.commandId } : {}),
+			});
+			expect(result.pending).toBe(true);
+		} else if (kind === "lease") {
+			const row = await db.query.repositoryBrokerLease.findFirst({
+				where: { brokerId, taskId: input.taskId, operation: "pr" },
+			});
+			expect((await revokeRepositoryLease(b.id, row!.id)).pending).toBe(true);
+		} else if (kind === "client") {
+			await db
+				.update(tables.nativeOauthClient)
+				.set({ revision: b.nativeClientRevision + 1 })
+				.where(sql`${tables.nativeOauthClient.clientId} = ${clientId}`);
+		} else if (kind === "broker") {
+			await db
+				.update(tables.serviceRepositoryBroker)
+				.set({ version: b.version + 1 })
+				.where(sql`${tables.serviceRepositoryBroker.id} = ${brokerId}`);
+		} else {
+			await revokeRepositoryGrant(
+				b,
+				selection.binding.authorizationId,
+				ownerId,
+			);
+		}
+		resume();
+		await outcome;
+		expect(posts).toBe(0);
+	} finally {
+		resume();
+		vi.unstubAllGlobals();
+		if (kind === "client") {
+			await db
+				.update(tables.nativeOauthClient)
+				.set({ revision: b.nativeClientRevision })
+				.where(sql`${tables.nativeOauthClient.clientId} = ${clientId}`);
+		}
+		if (kind === "broker") {
+			await db
+				.update(tables.serviceRepositoryBroker)
+				.set({ version: b.version })
+				.where(sql`${tables.serviceRepositoryBroker.id} = ${brokerId}`);
+		}
+	}
+}
+
+describe("publication handoff cannot cross committed revocation", () => {
+	it.each(["task", "command"] as const)(
+		"never dispatches a new PR after %s revocation even when upstream token deletion fails",
+		assertNoPublicationAfterRevocation,
+	);
+});
+
+describe("publication authority is reloaded at final dispatch", () => {
+	it.each(["lease", "client", "broker", "grant"] as const)(
+		"does not dispatch after the %s fence changes during preflight",
+		assertNoPublicationAfterRevocation,
+	);
+});
+async function assertPublicationOutcome(mode: "success" | "lost-ack") {
+	const { b, selection } = await selected();
+	const command = {
+		operation: "pr" as const,
+		commandId: randomUUID(),
+		expectedRevision: "b".repeat(40),
+		expectedContentHash: "c".repeat(64),
+		confirm: true as const,
+		branch: "task/single-connection",
+		base: "main",
+		title: "Fixture publication",
+	};
+	const input: LeaseInput = {
+		...scope(selection.binding),
+		operation: "pr",
+		command,
+	};
+	let posts = 0;
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (url.endsWith("/pulls") && init?.method === "POST") {
+				posts++;
+				if (mode === "lost-ack") {
+					throw new Error("Fixture response lost after dispatch");
+				}
+				return new Response(
+					JSON.stringify({
+						number: 1,
+						html_url: "https://github.com/customer-org/private/pull/1",
+						head: {
+							sha: command.expectedRevision,
+							ref: command.branch,
+							repo: { id: githubId },
+						},
+						base: { ref: "main" },
+					}),
+				);
+			}
+			if (url.includes("/compare/")) {
+				return new Response(JSON.stringify({ status: "ahead" }));
+			}
+			if (url.includes("/git/ref/heads/")) {
+				return new Response(
+					JSON.stringify({
+						object: {
+							sha: url.endsWith("main")
+								? "d".repeat(40)
+								: command.expectedRevision,
+							type: "commit",
+						},
+					}),
+				);
+			}
+			return new Response(
+				JSON.stringify({ id: githubId, full_name: "customer-org/private" }),
+			);
+		}),
+	);
+	try {
+		if (mode === "success") {
+			const result = await createBrokerPullRequest(b, input);
+			expect(result.pullRequest.number).toBe(1);
+			expect(result.revocation).toMatchObject({
+				revoked: true,
+				pending: false,
+			});
+		} else {
+			await expect(createBrokerPullRequest(b, input)).rejects.toThrow(
+				"inspect",
+			);
+			expect(
+				await revokeRepositoryCommand(b, {
+					...input,
+					commandId: command.commandId,
+				}),
+			).toMatchObject({ revoked: true, pending: true, uncertain: true });
+			await expect(createBrokerPullRequest(b, input)).rejects.toThrow(
+				"already attempted",
+			);
+		}
+		const row = await db.query.repositoryBrokerLease.findFirst({
+			where: { brokerId, taskId: input.taskId, operation: "pr" },
+		});
+		expect(row?.publicationStatus).toBe(
+			mode === "success" ? "created" : "uncertain",
+		);
+		expect(row?.token).toBeNull();
+		expect(posts).toBe(1);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+}
+async function assertRevocationCannotAcknowledgeAcrossDispatch(
+	kind: "command" | "client" | "command-lost-ack",
+) {
+	const { b, selection } = await selected();
+	const command = {
+		operation: "pr" as const,
+		commandId: randomUUID(),
+		expectedRevision: "b".repeat(40),
+		expectedContentHash: "c".repeat(64),
+		confirm: true as const,
+		branch: "task/locked-dispatch",
+		base: "main",
+		title: "Fixture publication",
+	};
+	const input: LeaseInput = {
+		...scope(selection.binding),
+		operation: "pr",
+		command,
+	};
+	let entered!: () => void, resume!: () => void;
+	const posting = new Promise<void>((resolve) => {
+			entered = resolve;
+		}),
+		barrier = new Promise<void>((resolve) => {
+			resume = resolve;
+		});
+	let posts = 0,
+		acknowledged = false;
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (url.endsWith("/pulls") && init?.method === "POST") {
+				posts++;
+				entered();
+				await barrier;
+				if (kind === "command-lost-ack") {
+					throw new Error("Fixture response lost after dispatch");
+				}
+				return new Response(
+					JSON.stringify({
+						number: 1,
+						html_url: "https://github.com/customer-org/private/pull/1",
+						head: {
+							sha: command.expectedRevision,
+							ref: command.branch,
+							repo: { id: githubId },
+						},
+						base: { ref: "main" },
+					}),
+				);
+			}
+			if (url.includes("/compare/")) {
+				return new Response(JSON.stringify({ status: "ahead" }));
+			}
+			if (url.includes("/git/ref/heads/")) {
+				return new Response(
+					JSON.stringify({
+						object: {
+							sha: url.endsWith("main")
+								? "d".repeat(40)
+								: command.expectedRevision,
+							type: "commit",
+						},
+					}),
+				);
+			}
+			return new Response(
+				JSON.stringify({ id: githubId, full_name: "customer-org/private" }),
+			);
+		}),
+	);
+	const publication = createBrokerPullRequest(b, input);
+	try {
+		await posting;
+		const revocation = (
+			kind !== "client"
+				? revokeRepositoryCommand(b, { ...input, commandId: command.commandId })
+				: db
+						.update(tables.nativeOauthClient)
+						.set({ revision: b.nativeClientRevision + 1 })
+						.where(sql`${tables.nativeOauthClient.clientId} = ${clientId}`)
+		).then((value) => {
+			acknowledged = true;
+			return value;
+		});
+		let blocked = false;
+		for (let i = 0; i < 100 && !blocked; i++) {
+			const rows = await db.execute<{ blocked: boolean }>(
+				sql`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid() AND (query LIKE '%repository_broker_lease%' OR query LIKE '%native_oauth_client%')) AS blocked`,
+			);
+			blocked = rows.rows[0].blocked;
+		}
+		expect(blocked).toBe(true);
+		expect(acknowledged).toBe(false);
+		expect(posts).toBe(1);
+		resume();
+		if (kind === "command-lost-ack") {
+			await expect(publication).rejects.toThrow("inspect");
+			expect(await revocation).toMatchObject({
+				revoked: true,
+				pending: true,
+				uncertain: true,
+			});
+		} else {
+			await publication;
+			await revocation;
+		}
+		expect(acknowledged).toBe(true);
+		expect(posts).toBe(1);
+	} finally {
+		resume();
+		await publication.catch(() => undefined);
+		vi.unstubAllGlobals();
+		if (kind === "client") {
+			await db
+				.update(tables.nativeOauthClient)
+				.set({ revision: b.nativeClientRevision })
+				.where(sql`${tables.nativeOauthClient.clientId} = ${clientId}`);
+		}
+	}
+}
+
+describe("publication dispatch durability", () => {
+	it("commits successful publication using one checked-out database connection", () =>
+		assertPublicationOutcome("success"));
+	it("retains unknown publication after token revocation and never replays a lost dispatch acknowledgement", () =>
+		assertPublicationOutcome("lost-ack"));
+	it
+		.skipIf(process.env.DB_POOL_MAX === "1")
+		.each(["command", "client"] as const)(
+		"does not acknowledge %s revocation while a dispatch already owns its row fence",
+		assertRevocationCannotAcknowledgeAcrossDispatch,
+	);
+});
+
+it("never acknowledges an unknown already-dispatched PR as completed cancellation after token deletion", () =>
+	assertRevocationCannotAcknowledgeAcrossDispatch("command-lost-ack"));

@@ -6,7 +6,6 @@ import { z } from "zod";
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import {
-	db,
 	sql,
 	serviceRepositoryBroker,
 	repositoryBrokerGrant,
@@ -20,6 +19,10 @@ import {
 	revokeSelectedRepositoryCredential,
 } from "@meetploy/source";
 
+import {
+	db,
+	withRepositoryBrokerConnection,
+} from "./repository-broker-fence.js";
 import {
 	assertLeasePermission,
 	assertRepositoryGrant,
@@ -592,16 +595,19 @@ export async function issueRepositoryLease(b: Broker, input: LeaseInput) {
 	}
 }
 export async function revokeRepositoryLease(brokerId: string, id: string) {
-	const lease = await db.query.repositoryBrokerLease.findFirst({
+	let lease = await db.query.repositoryBrokerLease.findFirst({
 		where: { id, brokerId },
 	});
 	if (!lease || lease.operation === "bind") {
 		throw new HTTPException(404, { message: "Lease not found" });
 	}
 	if (lease.revokedAt || lease.status === "revoked") {
-		return { revoked: true, pending: false, uncertain: false };
+		const uncertain =
+			lease.publicationStatus === "creating" ||
+			lease.publicationStatus === "uncertain";
+		return { revoked: true, pending: uncertain, uncertain };
 	}
-	await db
+	const [fenced] = await db
 		.update(repositoryBrokerLease)
 		.set({
 			expiresAt: new Date(),
@@ -610,7 +616,29 @@ export async function revokeRepositoryLease(brokerId: string, id: string) {
 		})
 		.where(
 			sql`${repositoryBrokerLease.id} = ${id} AND ${repositoryBrokerLease.revokedAt} IS NULL`,
-		);
+		)
+		.returning();
+	const currentLease =
+		fenced ??
+		(await db.query.repositoryBrokerLease.findFirst({
+			where: { id, brokerId },
+		}));
+	if (!currentLease) {
+		throw new HTTPException(409, {
+			message:
+				"Credential cleanup state changed; revocation is not acknowledged",
+		});
+	}
+	lease = currentLease;
+	if (lease.revokedAt || lease.status === "revoked") {
+		const uncertain =
+			lease.publicationStatus === "creating" ||
+			lease.publicationStatus === "uncertain";
+		return { revoked: true, pending: uncertain, uncertain };
+	}
+	const publicationUncertain =
+		lease.publicationStatus === "creating" ||
+		lease.publicationStatus === "uncertain";
 	if (
 		!lease.token &&
 		(!lease.credentialExpiryObserved ||
@@ -642,8 +670,8 @@ export async function revokeRepositoryLease(brokerId: string, id: string) {
 	}
 	return {
 		revoked,
-		pending: !revoked,
-		uncertain: !lease.token,
+		pending: !revoked || publicationUncertain,
+		uncertain: !lease.token || publicationUncertain,
 		...(lease.credentialExpiresAt
 			? { safeAfter: lease.credentialExpiresAt.getTime() }
 			: {}),
@@ -734,6 +762,7 @@ export async function createBrokerPullRequest(b: Broker, input: LeaseInput) {
 	}
 	let result: { number: number; url: string } | undefined;
 	let failure: Error | undefined;
+	let dispatched = false;
 	try {
 		const { g } = await authorizeRepository(await findBroker(b.id), input);
 		const { repo } = await selectedRepository(g);
@@ -786,79 +815,18 @@ export async function createBrokerPullRequest(b: Broker, input: LeaseInput) {
 		if (!["ahead", "identical"].includes(comparison.status || "")) {
 			deny("Published head is not descended from the task source");
 		}
-		await authorizeRepository(await findBroker(b.id), input);
-		if (Date.now() >= lease.leaseExpiresAt) {
-			deny("Admission lease expired");
-		}
-		await db
-			.update(repositoryBrokerLease)
-			.set({ publicationStatus: "creating" })
-			.where(sql`${repositoryBrokerLease.id} = ${lease.grantId}`);
-		const response = await fetch(`${api}/pulls`, {
-			method: "POST",
+		const publication = await dispatchBrokerPullRequest(
+			b,
+			input,
+			lease,
+			repo,
 			headers,
-			body: JSON.stringify({
-				title: input.command.title,
-				body: input.command.body || "",
-				head: input.command.branch,
-				base: input.command.base,
-			}),
-			redirect: "error",
-			signal: AbortSignal.timeout(15000),
-		});
-		if (!response.ok) {
-			throw new HTTPException(409, {
-				message:
-					"Pull request was not created; inspect the repository before retrying",
-			});
-		}
-		const value = z
-			.object({
-				number: z.number().int().positive(),
-				html_url: z.string().url(),
-				head: z
-					.object({
-						sha: z.string(),
-						ref: z.string(),
-						repo: z.object({ id: z.number() }),
-					})
-					.optional(),
-				base: z.object({ ref: z.string() }).optional(),
-			})
-			.parse(await response.json());
-		const resultUrl = new URL(value.html_url);
-		if (
-			resultUrl.origin !== "https://github.com" ||
-			resultUrl.username ||
-			resultUrl.password ||
-			resultUrl.search ||
-			resultUrl.hash ||
-			resultUrl.pathname.toLowerCase() !==
-				`/${repo.fullName.toLowerCase()}/pull/${value.number}`
-		) {
-			throw new HTTPException(502, {
-				message: "Invalid pull request response",
-			});
-		}
-		result = { number: value.number, url: value.html_url };
-		const matches =
-			value.head?.sha === input.command.expectedRevision &&
-			value.head?.ref === input.command.branch &&
-			value.head?.repo?.id === repo.githubId &&
-			value.base?.ref === input.command.base;
-		await db
-			.update(repositoryBrokerLease)
-			.set({
-				publicationStatus: matches ? "created" : "head_changed",
-				publicationResult: {
-					...result,
-					headSha:
-						typeof value.head?.sha === "string" ? value.head.sha : "unknown",
-					base: input.command.base,
-				},
-			})
-			.where(sql`${repositoryBrokerLease.id} = ${lease.grantId}`);
-		if (!matches) {
+			() => {
+				dispatched = true;
+			},
+		);
+		result = { number: publication.number, url: publication.url };
+		if (!publication.headMatches) {
 			throw new HTTPException(409, {
 				message:
 					"Pull request exists but its head or base changed; inspect command status before proceeding",
@@ -867,7 +835,7 @@ export async function createBrokerPullRequest(b: Broker, input: LeaseInput) {
 	} catch (error) {
 		await db
 			.update(repositoryBrokerLease)
-			.set({ publicationStatus: "uncertain" })
+			.set({ publicationStatus: dispatched ? "uncertain" : "cancelled" })
 			.where(
 				sql`${repositoryBrokerLease.id} = ${lease.grantId} AND ${repositoryBrokerLease.publicationResult} IS NULL`,
 			)
@@ -1053,4 +1021,233 @@ async function finalizeKnownRepositoryLease(
 		.where(sql`${repositoryBrokerLease.id} = ${id}`)
 		.catch(() => undefined);
 	return { revoked, pending: !revoked };
+}
+
+type IssuedRepositoryLease = Awaited<ReturnType<typeof issueRepositoryLease>>;
+async function assertPublicationDispatchCurrent(
+	b: Broker,
+	input: LeaseInput,
+	lease: IssuedRepositoryLease,
+	phase: "checking" | "creating",
+	expected: Awaited<ReturnType<typeof selectedRepository>>["repo"],
+) {
+	const current = await findBroker(b.id);
+	if (
+		!current.enabled ||
+		!current.publishEnabled ||
+		current.version !== b.version ||
+		current.nativeClientId !== b.nativeClientId ||
+		current.nativeClientRevision !== b.nativeClientRevision ||
+		current.issuer !== brokerIssuer()
+	) {
+		deny("Service connection changed before publication");
+	}
+	const organization = await db.query.organization.findFirst({
+		where: { id: current.organizationId },
+	});
+	if (!organization || organization.status !== "active") {
+		deny("Service organization changed before publication");
+	}
+	const client = await db.query.nativeOauthClient.findFirst({
+		where: {
+			clientId: current.nativeClientId,
+			organizationId: current.organizationId,
+			revision: current.nativeClientRevision,
+			deletedAt: { isNull: true },
+		},
+	});
+	if (!client) {
+		deny("Native client connection changed before publication");
+	}
+	const { g } = await authorizeRepository(current, input);
+	try {
+		assertLeasePermission(
+			current,
+			{ ...g, repositoryId: g.providerRepositoryId },
+			input,
+		);
+	} catch {
+		deny();
+	}
+	const { repo } = await selectedRepository(g);
+	if (
+		repo.id !== expected.id ||
+		repo.githubId !== expected.githubId ||
+		repo.githubInstallationId !== expected.githubInstallationId ||
+		repo.fullName !== expected.fullName
+	) {
+		deny("Repository connection changed before publication");
+	}
+	const binding = await db.query.repositoryBrokerLease.findFirst({
+		where: { taskBindingKey: taskBindingKey(b.id, input.taskId) },
+	});
+	const operation = await db.query.repositoryBrokerLease.findFirst({
+		where: { id: lease.grantId, brokerId: b.id },
+	});
+	const scopeHash = taskScopeHash(input);
+	if (
+		!binding ||
+		binding.status !== "bound" ||
+		binding.revokedAt ||
+		binding.scopeHash !== scopeHash ||
+		binding.grantId !== g.id ||
+		binding.tenantId !== input.tenantId ||
+		binding.ownerUserId !== input.identity.subject ||
+		!operation ||
+		operation.status !== "issued" ||
+		operation.revokedAt ||
+		operation.publicationStatus !== phase ||
+		operation.scopeHash !== scopeHash ||
+		operation.grantId !== g.id ||
+		operation.taskId !== input.taskId ||
+		operation.tenantId !== input.tenantId ||
+		operation.ownerUserId !== input.identity.subject ||
+		operation.operation !== "pr" ||
+		operation.commandHash !== commandHash(input) ||
+		operation.commandId !== input.command?.commandId ||
+		operation.token !== lease.token ||
+		operation.expiresAt.getTime() <= Date.now() ||
+		!operation.credentialExpiryObserved ||
+		!operation.credentialExpiresAt ||
+		operation.credentialExpiresAt.getTime() <= Date.now()
+	) {
+		deny("Publication cancelled, expired or fenced before dispatch");
+	}
+}
+async function dispatchBrokerPullRequest(
+	b: Broker,
+	input: LeaseInput,
+	lease: IssuedRepositoryLease,
+	expected: Awaited<ReturnType<typeof selectedRepository>>["repo"],
+	headers: Record<string, string>,
+	markDispatched: () => void,
+) {
+	return await withRepositoryBrokerConnection(b.id, async (fenceSignal) => {
+		await assertPublicationDispatchCurrent(
+			b,
+			input,
+			lease,
+			"checking",
+			expected,
+		);
+		// Commit intent before the transaction: rollback or a crash must not reopen dispatch.
+		const [intent] = await db
+			.update(repositoryBrokerLease)
+			.set({ publicationStatus: "creating" })
+			.where(
+				sql`${repositoryBrokerLease.id} = ${lease.grantId} AND ${repositoryBrokerLease.status} = 'issued' AND ${repositoryBrokerLease.revokedAt} IS NULL AND ${repositoryBrokerLease.publicationStatus} = 'checking'`,
+			)
+			.returning();
+		if (!intent) {
+			deny("Publication cancelled before dispatch intent");
+		}
+		// Revocation/configuration writes contend on these rows. All helpers use this same client.
+		return await db.transaction(async (tx) => {
+			await tx.execute(
+				sql`SELECT client_id FROM native_oauth_client WHERE client_id = ${b.nativeClientId} FOR SHARE`,
+			);
+			await tx.execute(
+				sql`SELECT id FROM organization WHERE id = ${b.organizationId} FOR SHARE`,
+			);
+			await tx.execute(
+				sql`SELECT id FROM project WHERE id = ${b.projectId} FOR SHARE`,
+			);
+			await tx.execute(
+				sql`SELECT id FROM service_repository_broker WHERE id = ${b.id} FOR SHARE`,
+			);
+			await tx.execute(
+				sql`SELECT id FROM repository_broker_grant WHERE id = ${input.authorizationId} FOR SHARE`,
+			);
+			await tx.execute(
+				sql`SELECT id FROM repository_broker_lease WHERE task_binding_key = ${taskBindingKey(b.id, input.taskId)} FOR UPDATE`,
+			);
+			await tx.execute(
+				sql`SELECT id FROM repository_broker_lease WHERE id = ${lease.grantId} FOR UPDATE`,
+			);
+			await tx.execute(
+				sql`SELECT id FROM github_installation WHERE id = ${expected.githubInstallationId} FOR SHARE`,
+			);
+			await tx.execute(
+				sql`SELECT id FROM repository WHERE id = ${expected.id} FOR SHARE`,
+			);
+			await assertPublicationDispatchCurrent(
+				b,
+				input,
+				lease,
+				"creating",
+				expected,
+			);
+			const command = input.command!;
+			if (fenceSignal.aborted) {
+				deny("Publication fence connection lost before dispatch");
+			}
+			markDispatched();
+			const response = await fetch(
+				`https://api.github.com/repos/${expected.fullName}/pulls`,
+				{
+					method: "POST",
+					headers,
+					body: JSON.stringify({
+						title: command.title,
+						body: command.body || "",
+						head: command.branch,
+						base: command.base,
+					}),
+					redirect: "error",
+					signal: AbortSignal.any([fenceSignal, AbortSignal.timeout(15000)]),
+				},
+			);
+			if (!response.ok) {
+				throw new HTTPException(409, {
+					message: "Pull request outcome requires inspection before retrying",
+				});
+			}
+			const value = z
+				.object({
+					number: z.number().int().positive(),
+					html_url: z.string().url(),
+					head: z
+						.object({
+							sha: z.string(),
+							ref: z.string(),
+							repo: z.object({ id: z.number() }),
+						})
+						.optional(),
+					base: z.object({ ref: z.string() }).optional(),
+				})
+				.parse(await response.json());
+			const url = new URL(value.html_url);
+			if (
+				url.origin !== "https://github.com" ||
+				url.username ||
+				url.password ||
+				url.search ||
+				url.hash ||
+				url.pathname.toLowerCase() !==
+					`/${expected.fullName.toLowerCase()}/pull/${value.number}`
+			) {
+				throw new HTTPException(502, {
+					message: "Invalid pull request response",
+				});
+			}
+			const matches =
+				value.head?.sha === command.expectedRevision &&
+				value.head?.ref === command.branch &&
+				value.head?.repo?.id === expected.githubId &&
+				value.base?.ref === command.base;
+			const result = { number: value.number, url: value.html_url };
+			await db
+				.update(repositoryBrokerLease)
+				.set({
+					publicationStatus: matches ? "created" : "head_changed",
+					publicationResult: {
+						...result,
+						headSha: value.head?.sha || "unknown",
+						base: command.base!,
+					},
+				})
+				.where(sql`${repositoryBrokerLease.id} = ${lease.grantId}`);
+			return { ...result, headMatches: matches };
+		});
+	});
 }
