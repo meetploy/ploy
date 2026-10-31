@@ -135,6 +135,7 @@ function fixture() {
 			running = false;
 		}),
 		state: async () => (running ? "running" : "exited"),
+		inspectState: async () => (running ? "running" : "stopped"),
 		exec: vi.fn(async (_handle: string, command: string) => ({
 			exitCode: 0,
 			stderr: "",

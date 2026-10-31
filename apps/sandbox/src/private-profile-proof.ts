@@ -352,11 +352,15 @@ export async function advancePrivateProfileProof(
 				if (!record?.containerId) {
 					throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 				}
-				if ((await runtime.state(record.containerId)) === "running") {
+				const providerState = await runtime.inspectState?.(record.containerId);
+				if (providerState === "running" || providerState === "transitioning") {
 					if (Date.now() > state.hardNotAfter + 10000) {
 						throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 					}
 					return view();
+				}
+				if (providerState !== "stopped" && providerState !== "missing") {
+					throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 				}
 				const stopped = await execution.service.stop(
 					scope.projectId,

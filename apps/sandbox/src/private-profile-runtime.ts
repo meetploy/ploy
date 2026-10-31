@@ -215,7 +215,7 @@ export function createPrivateProfileExecution(
 						} catch {}
 					}
 					await runtime.destroy(handle, record.volumeName);
-					if ((await runtime.state(handle)) !== "missing") {
+					if ((await runtime.inspectState?.(handle)) !== "missing") {
 						throw new PrivateProfileError("REVOCATION_INCOMPLETE");
 					}
 					await store.update(record.id, {
