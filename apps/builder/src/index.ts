@@ -5,8 +5,7 @@ import {
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
-import { missingGitHubOAuthConfig } from "./utils/github-oauth-config.js";
-import { startWorker, stopWorker } from "./worker.js";
+import { abortDrain, startWorker, stopWorker } from "./worker.js";
 
 import type { ShutdownCause } from "./services/lock-manager.js";
 
@@ -20,16 +19,26 @@ const sdk = initializeInstrumentation({
 	projectId: process.env.GOOGLE_CLOUD_PROJECT,
 });
 
-async function gracefulShutdown(cause: ShutdownCause): Promise<void> {
+/**
+ * SIGTERM (rollout, scale-down) lets running deployments finish first; SIGINT
+ * and crashes abort them, also ending a drain already under way.
+ */
+async function gracefulShutdown(
+	cause: ShutdownCause,
+	{ drain = false }: { drain?: boolean } = {},
+): Promise<void> {
 	if (isShuttingDown) {
+		if (!drain) {
+			abortDrain(cause);
+		}
 		return;
 	}
 
 	isShuttingDown = true;
-	logger.info("Received shutdown signal, stopping worker...", { cause });
+	logger.info("Received shutdown signal, stopping worker...", { cause, drain });
 
 	try {
-		await stopWorker(cause);
+		await stopWorker(cause, { drain });
 		await shutdownInstrumentation(sdk);
 		logger.info("Worker stopped gracefully");
 		process.exit(0);
@@ -43,7 +52,7 @@ async function gracefulShutdown(cause: ShutdownCause): Promise<void> {
 }
 
 // Handle graceful shutdown
-process.on("SIGTERM", () => void gracefulShutdown("signal"));
+process.on("SIGTERM", () => void gracefulShutdown("signal", { drain: true }));
 process.on("SIGINT", () => void gracefulShutdown("signal"));
 
 // Handle uncaught exceptions
@@ -66,13 +75,6 @@ process.on("warning", (warning) => {
 
 // Start the worker
 logger.info("Starting worker application...");
-const missingOAuthConfig = missingGitHubOAuthConfig();
-if (missingOAuthConfig.length > 0) {
-	logger.error(
-		"GitHub OAuth credentials missing; expired GitHub user tokens can't be refreshed and those deployments will fail",
-		{ missing: missingOAuthConfig },
-	);
-}
 startWorker().catch((error: unknown) => {
 	logger.error(
 		"Failed to start worker",

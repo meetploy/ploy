@@ -3,6 +3,7 @@
  * Core types for defining Ploy handlers and exports.
  */
 
+import type { EmailHandler } from "./email.js";
 import type { QueueMessageEvent } from "./queue.js";
 import type { ScheduledHandler } from "./scheduled.js";
 import type { TimerEvent } from "./timer.js";
@@ -114,6 +115,15 @@ export interface PloyHandler<TEnv = unknown> {
 	 * @param ctx - Execution context.
 	 */
 	scheduled?: ScheduledHandler<TEnv>;
+
+	/**
+	 * Handle email received at the addresses in `email.receive` or the
+	 * project's `email.inbox` address.
+	 * @param message - The received email.
+	 * @param env - Environment bindings.
+	 * @param ctx - Execution context.
+	 */
+	email?: EmailHandler<TEnv>;
 }
 
 /**

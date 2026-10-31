@@ -2,6 +2,7 @@ import {
 	AI_RUNTIME_CODE,
 	CACHE_RUNTIME_CODE,
 	DB_RUNTIME_CODE,
+	EMAIL_RUNTIME_CODE,
 	FS_RUNTIME_CODE,
 	QUEUE_RUNTIME_CODE,
 	SANDBOX_RUNTIME_CODE,
@@ -9,6 +10,7 @@ import {
 	STATE_RUNTIME_CODE,
 	TIMER_RUNTIME_CODE,
 	WORKFLOW_RUNTIME_CODE,
+	WORKFLOW_SUSPENDABLE_HEADER,
 } from "@meetploy/shared";
 
 import {
@@ -51,6 +53,7 @@ export const PLOY_RUNTIME_MODULES: Record<string, string> = {
 	__ploy_ai_runtime__: AI_RUNTIME_CODE,
 	__ploy_sandbox_runtime__: SANDBOX_RUNTIME_CODE,
 	__ploy_service_runtime__: SERVICE_RUNTIME_CODE,
+	__ploy_email_runtime__: EMAIL_RUNTIME_CODE,
 };
 
 /**
@@ -153,7 +156,7 @@ export function generateWorkerWrapperCode(
 
 	if (config.workflow) {
 		imports.push(
-			'import { initializeWorkflow, createStepContext, executeWorkflow } from "__ploy_workflow_runtime__";',
+			'import { initializeWorkflow, executeWorkflow, isWorkflowSuspended } from "__ploy_workflow_runtime__";',
 		);
 		for (const [bindingName, value] of Object.entries(config.workflow)) {
 			const workflowName = getWorkflowName(value);
@@ -248,6 +251,44 @@ export function generateWorkerWrapperCode(
     }`;
 	}
 
+	// Ploy Email: the emulator captures every email into the local inbox, and
+	// its dashboard delivers test emails to the email() handler.
+	let emailHandlerCode = "";
+	if (config.email && mockServiceUrl) {
+		const emailService = "{ fetch: (url, init) => fetch(url, init) }";
+		const emailEndpoint = JSON.stringify(`${mockServiceUrl}/email/`);
+		imports.push(
+			'import { initializeEmail, createInboundEmail } from "__ploy_email_runtime__";',
+		);
+		if (config.email.binding) {
+			bindings.push(
+				`  ${config.email.binding}: initializeEmail(${emailService}, ${emailEndpoint}),`,
+			);
+		}
+		emailHandlerCode = `
+  // Handle received email delivery
+  if (request.headers.get("X-Ploy-Email-Trigger") === "true") {
+    if (typeof userWorker.email !== "function") {
+      return new Response(JSON.stringify({ success: false, code: "no_email_handler", error: "No email handler defined" }), {
+        status: 501,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+    const inbound = await createInboundEmail(request, ${emailService}, ${emailEndpoint});
+    try {
+      await userWorker.email(inbound.message, injectedEnv, ctx);
+      return new Response(JSON.stringify(inbound.result()), {
+        headers: { "Content-Type": "application/json" }
+      });
+    } catch (error) {
+      return new Response(JSON.stringify({ success: false, error: String(error) }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+  }`;
+	}
+
 	// Build workflow retries lookup map
 	let workflowRetriesMap = "{}";
 	if (config.workflow) {
@@ -285,15 +326,21 @@ export function generateWorkerWrapperCode(
         });
       }
       try {
-        await executeWorkflow(
+        const output = await executeWorkflow(
           executionId,
           workflowFn,
           input,
           injectedEnv,
           "${mockServiceUrl}",
           defaultRetries,
-          onErrorFn
+          onErrorFn,
+          { suspendable: request.headers.get("${WORKFLOW_SUSPENDABLE_HEADER}") === "true" }
         );
+        if (isWorkflowSuspended(output)) {
+          return new Response(JSON.stringify({ success: true, suspended: true, resumeAt: output.resumeAt }), {
+            headers: { "Content-Type": "application/json" }
+          });
+        }
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json" }
         });
@@ -449,6 +496,7 @@ export default {
   async fetch(request, env, ctx) {
     const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
     ${cronHandlerCode}
+    ${emailHandlerCode}
     ${timerHandlerCode}
     ${workflowHandlerCode}
     ${queueHandlerCode}${authProxyCode}

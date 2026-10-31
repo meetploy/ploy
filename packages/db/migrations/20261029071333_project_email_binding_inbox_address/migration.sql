@@ -1,0 +1,2 @@
+ALTER TABLE "project_email_binding" ADD COLUMN "inbox_address" text;--> statement-breakpoint
+ALTER TABLE "project_email_binding" ADD CONSTRAINT "project_email_binding_inbox_address_key" UNIQUE("inbox_address");

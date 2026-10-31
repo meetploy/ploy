@@ -2,6 +2,9 @@ import { EmailPurpose } from "@meetploy/db";
 
 export type EmailProviderName = "ses" | "smtp" | "log";
 
+/** SES SendBounce only accepts messages received within the preceding 24h. */
+export const SES_BOUNCE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 const PROVIDERS: readonly EmailProviderName[] = ["ses", "smtp", "log"];
 
 /** Which provider sends mail. `log` (the default) only logs messages. */
@@ -15,6 +18,21 @@ export function emailProviderName(): EmailProviderName {
 /** Parent domain of every organization's default sending subdomain. */
 export function platformEmailDomain(): string {
 	return (process.env.EMAIL_PLATFORM_DOMAIN ?? "ploy.email").toLowerCase();
+}
+
+/** Verified platform identity used as the From header of native DSNs. */
+export function getDeliveryFailureSender(): string {
+	return `mailer-daemon@${platformEmailDomain()}`;
+}
+
+/**
+ * Shared domain of the projects' receive-only inbox addresses
+ * (`<random>@in.ploy.email`). Nothing sends from it, so it needs no approval.
+ */
+export function inboxEmailDomain(): string {
+	return (
+		process.env.EMAIL_INBOX_DOMAIN ?? `in.${platformEmailDomain()}`
+	).toLowerCase();
 }
 
 export function sesRegion(): string {
@@ -43,6 +61,16 @@ export function configurationSetNames(): string[] {
 /** SNS topic SES publishes delivery events to; other topics are rejected. */
 export function eventsTopicArn(): string | null {
 	return process.env.EMAIL_SNS_TOPIC_ARN || null;
+}
+
+/** SNS topic SES publishes received mail to; other topics are rejected. */
+export function inboundTopicArn(): string | null {
+	return process.env.EMAIL_INBOUND_SNS_TOPIC_ARN || null;
+}
+
+/** S3 bucket SES stores received mail in, under `inbound/`. */
+export function inboundBucket(): string | null {
+	return process.env.EMAIL_INBOUND_BUCKET || null;
 }
 
 /** Cloud DNS zone holding the platform domain's records, e.g. `ploy-email`. */

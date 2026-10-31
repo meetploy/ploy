@@ -16,7 +16,10 @@ import {
 import { promisify } from "node:util";
 
 import {
+	isSenderAllowed,
+	normalizeEmailPattern,
 	parseCronExpression,
+	parseMailbox,
 	validateDeploySkipMarkers,
 	validateIgnoredBranchesPattern,
 } from "@meetploy/shared";
@@ -75,6 +78,36 @@ export interface PloyAuthConfig {
 	 * Must be uppercase with underscores.
 	 */
 	binding: string;
+	/** Seed new production auth bindings only; defaults false. Dashboard settings win on redeploy. */
+	allow_signups?: boolean;
+	/** Seed new production auth bindings only; defaults false. */
+	require_email_verification?: boolean;
+}
+
+/**
+ * Configuration for Ploy Email: sending from worker code.
+ */
+export interface PloyEmailConfig {
+	/** Binding name for sending, e.g. `EMAIL` for `env.EMAIL.send()`. */
+	binding?: string;
+	/** Default sender, e.g. `Acme <hello@acme.ploy.email>`. */
+	from?: string;
+	/**
+	 * Senders the worker may use: exact addresses or `*@domain`. When unset,
+	 * any address on a verified domain of the organization is allowed.
+	 */
+	allowed_from?: string[];
+	/**
+	 * Addresses (`support@acme.ploy.email`) or whole domains (`*@in.acme.com`)
+	 * whose mail is delivered to the worker's `email()` handler.
+	 */
+	receive?: string[];
+	/**
+	 * Gives the project a private receive-only address
+	 * (`<random>@in.ploy.email`) delivered to its `email()` handler. Works
+	 * without email access.
+	 */
+	inbox?: boolean;
 }
 
 /** Maximum user-configurable workflow timeout: 60 minutes. */
@@ -231,6 +264,7 @@ export interface PloyConfig {
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
 	auth?: PloyAuthConfig;
+	email?: PloyEmailConfig;
 	assets?: PloyAssetsConfig;
 	compatibility_flags?: string[];
 	compatibility_date?: string;
@@ -1049,7 +1083,111 @@ export function validatePloyConfig(
 		}
 	}
 
+	for (const key of ["allow_signups", "require_email_verification"] as const) {
+		if (
+			config.auth?.[key] !== undefined &&
+			typeof config.auth[key] !== "boolean"
+		) {
+			throw new Error(`'auth.${key}' in ${configFile} must be true or false`);
+		}
+	}
+
+	validateEmailConfig(config.email, configFile);
+
 	return validatedConfig;
+}
+
+function validateEmailConfig(
+	email: PloyEmailConfig | undefined,
+	configFile: string,
+): void {
+	if (email === undefined) {
+		return;
+	}
+	if (typeof email !== "object" || email === null || Array.isArray(email)) {
+		throw new Error(`'email' in ${configFile} must be an object`);
+	}
+
+	if (email.binding !== undefined) {
+		if (
+			typeof email.binding !== "string" ||
+			!BINDING_NAME_REGEX.test(email.binding)
+		) {
+			throw new Error(
+				`Invalid email binding name '${String(email.binding)}' in ${configFile}. ` +
+					`Binding names must be uppercase with underscores (e.g., EMAIL)`,
+			);
+		}
+		validateReservedBindingName(email.binding, "email", configFile);
+	}
+
+	if (email.allowed_from !== undefined) {
+		if (!Array.isArray(email.allowed_from)) {
+			throw new Error(
+				`'email.allowed_from' in ${configFile} must be a list of addresses or '*@domain' patterns`,
+			);
+		}
+		for (const pattern of email.allowed_from) {
+			if (normalizeEmailPattern(pattern) === null) {
+				throw new Error(
+					`Invalid sender pattern '${String(pattern)}' in email.allowed_from in ${configFile}. ` +
+						`Use an address (support@acme.com) or a whole domain (*@acme.com).`,
+				);
+			}
+		}
+	}
+
+	if (email.inbox !== undefined && typeof email.inbox !== "boolean") {
+		throw new Error(`'email.inbox' in ${configFile} must be true or false`);
+	}
+
+	if (email.receive !== undefined) {
+		if (!Array.isArray(email.receive)) {
+			throw new Error(
+				`'email.receive' in ${configFile} must be a list of addresses or '*@domain' patterns`,
+			);
+		}
+		for (const pattern of email.receive) {
+			if (normalizeEmailPattern(pattern) === null) {
+				throw new Error(
+					`Invalid receive pattern '${String(pattern)}' in email.receive in ${configFile}. ` +
+						`Use an address (support@acme.ploy.email) or a whole domain (*@in.acme.com).`,
+				);
+			}
+		}
+	}
+
+	if (email.from !== undefined) {
+		const from =
+			typeof email.from === "string" ? parseMailbox(email.from) : null;
+		if (!from) {
+			throw new Error(
+				`Invalid 'email.from' '${String(email.from)}' in ${configFile}. ` +
+					`Use an address like hello@acme.com or Acme <hello@acme.com>.`,
+			);
+		}
+		if (
+			email.allowed_from?.length &&
+			!isSenderAllowed(
+				{
+					defaultFrom: null,
+					allowedFrom: email.allowed_from,
+					receive: email.receive ?? [],
+				},
+				from.address,
+			)
+		) {
+			throw new Error(
+				`'email.from' ${from.address} in ${configFile} is not covered by email.allowed_from`,
+			);
+		}
+	}
+
+	if ((email.from !== undefined || email.allowed_from) && !email.binding) {
+		throw new Error(
+			`'email.binding' is required in ${configFile} when email.from or email.allowed_from is set`,
+		);
+	}
 }
 
 export interface LoadedPloyConfigFile extends ResolvedPloyConfig {
@@ -1303,7 +1441,8 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.timer ??
 		config.ai ??
 		config.agentSDK ??
-		config.auth
+		config.auth ??
+		config.email
 	);
 }
 

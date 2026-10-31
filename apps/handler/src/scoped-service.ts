@@ -8,9 +8,18 @@
 // that deployment may call. The props are fixed by the trusted handler when the
 // worker is loaded; nothing inside the isolate can widen them.
 
-import { REQUEST_ID_HEADER } from "@meetploy/shared";
+import {
+	REQUEST_ID_HEADER,
+	createSandboxToken,
+	SANDBOX_TOKEN_TTL_MS,
+} from "@meetploy/shared";
 
-export type ScopedServiceName = "db" | "broker" | "internal" | "primary";
+export type ScopedServiceName =
+	| "db"
+	| "broker"
+	| "internal"
+	| "primary"
+	| "sandbox";
 
 export interface ScopedServiceProps {
 	service: ScopedServiceName;
@@ -20,6 +29,19 @@ export interface ScopedServiceProps {
 	prefixes?: string[];
 	/** Headers forced onto every forwarded request; other X-Ploy-* headers are removed. */
 	headers?: Record<string, string>;
+	/** Deployment whose worker holds this binding; pins failure evidence to it. */
+	deploymentId?: string;
+	/**
+	 * Scope the handler signs into the sandbox token it attaches to each call,
+	 * so the loaded worker never holds a token that can expire.
+	 */
+	sandboxScope?: SandboxScope;
+}
+
+export interface SandboxScope {
+	organizationId: string;
+	projectId: string;
+	deploymentId: string;
 }
 
 export interface ScopedServiceTargets {
@@ -27,6 +49,7 @@ export interface ScopedServiceTargets {
 	broker: Fetcher;
 	internal: Fetcher;
 	primary: Fetcher;
+	sandbox: Fetcher;
 }
 
 interface Fetcher {
@@ -44,7 +67,9 @@ export interface RuntimeScopeConfig {
 		name: string;
 	}[];
 	hasAuthBinding: boolean;
+	hasEmailBinding: boolean;
 	hasAssetsBinding: boolean;
+	hasSandboxBindings?: boolean;
 }
 
 const encode = encodeURIComponent;
@@ -74,6 +99,13 @@ export function authRuntimePath(
 	return `/runtime/${encode(projectId)}/${encode(deploymentId)}/auth/`;
 }
 
+export function emailRuntimePath(
+	projectId: string,
+	deploymentId: string,
+): string {
+	return `/runtime/${encode(projectId)}/${encode(deploymentId)}/email/`;
+}
+
 export function runtimeServiceScopes(
 	config: RuntimeScopeConfig,
 ): Partial<Record<ScopedServiceName, ScopedServiceProps>> {
@@ -84,6 +116,7 @@ export function runtimeServiceScopes(
 			paths: config.databaseIds.map((databaseId) =>
 				databaseRuntimePath(config.organizationId, databaseId),
 			),
+			deploymentId: config.deploymentId,
 		};
 	}
 	if (config.brokerResources.length > 0) {
@@ -101,17 +134,33 @@ export function runtimeServiceScopes(
 			),
 		};
 	}
-	if (config.hasAuthBinding) {
-		scopes.internal = {
-			service: "internal",
-			prefixes: [authRuntimePath(config.projectId, config.deploymentId)],
-		};
+	const internalPrefixes = [
+		...(config.hasAuthBinding
+			? [authRuntimePath(config.projectId, config.deploymentId)]
+			: []),
+		...(config.hasEmailBinding
+			? [emailRuntimePath(config.projectId, config.deploymentId)]
+			: []),
+	];
+	if (internalPrefixes.length > 0) {
+		scopes.internal = { service: "internal", prefixes: internalPrefixes };
 	}
 	if (config.hasAssetsBinding) {
 		scopes.primary = {
 			service: "primary",
 			prefixes: ["/"],
 			headers: { "X-Ploy-Asset-Fetch": config.deploymentId },
+		};
+	}
+	if (config.hasSandboxBindings) {
+		scopes.sandbox = {
+			service: "sandbox",
+			prefixes: ["/v1/sandboxes/"],
+			sandboxScope: {
+				organizationId: config.organizationId,
+				projectId: config.projectId,
+				deploymentId: config.deploymentId,
+			},
 		};
 	}
 	return scopes;
@@ -176,7 +225,43 @@ export async function fetchScopedService(
 			{ status: 403, headers: { "Content-Type": "application/json" } },
 		);
 	}
+	if (props?.sandboxScope) {
+		const headers = new Headers(scoped.headers);
+		headers.set(
+			"Authorization",
+			`Bearer ${await sandboxScopeToken(props.sandboxScope)}`,
+		);
+		return await target.fetch(new Request(scoped, { headers }));
+	}
 	return await target.fetch(scoped);
+}
+
+const MAX_CACHED_SANDBOX_TOKENS = 1024;
+const sandboxTokens = new Map<string, { token: string; refreshAt: number }>();
+
+/**
+ * Signed token for a sandbox scope, reused for half its lifetime so every
+ * token the handler sends has at least half its lifetime left.
+ */
+export async function sandboxScopeToken(
+	scope: SandboxScope,
+	now = Date.now(),
+): Promise<string> {
+	const key = `${scope.organizationId}/${scope.projectId}/${scope.deploymentId}`;
+	const cached = sandboxTokens.get(key);
+	if (cached && cached.refreshAt > now) {
+		return cached.token;
+	}
+	const token = await createSandboxToken(
+		scope.organizationId,
+		scope.projectId,
+		scope.deploymentId,
+	);
+	if (sandboxTokens.size >= MAX_CACHED_SANDBOX_TOKENS) {
+		sandboxTokens.clear();
+	}
+	sandboxTokens.set(key, { token, refreshAt: now + SANDBOX_TOKEN_TTL_MS / 2 });
+	return token;
 }
 
 /** Handler entrypoint that serves service-binding calls. */

@@ -1,8 +1,9 @@
-import { pbkdf2Sync } from "node:crypto";
+import { pbkdf2Sync, scryptSync } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { normalizeImportedPasswordHash } from "./password.js";
 import { createMemoryRateLimiter } from "./rate-limit.js";
 import { createAuthRoutes, resolveRedirect } from "./routes.js";
 import { PLOY_AUTH_TABLES } from "./schema.js";
@@ -50,6 +51,7 @@ function setup(
 			passwordEnabled: true,
 			passkeyEnabled: true,
 			magicLinkEnabled: false,
+			emailCodeEnabled: false,
 			allowSignups: true,
 			requireName: false,
 			sessionExpiry: 3600,
@@ -220,6 +222,7 @@ describe("config", () => {
 			emailVerificationRequired: false,
 			passwordResetEnabled: false,
 			magicLink: false,
+			emailCode: false,
 			providers: [{ id: "github", name: "GitHub" }],
 		});
 		expect(body).not.toContain("secret");
@@ -854,6 +857,317 @@ describe("magic links", () => {
 	});
 });
 
+async function requestCode(
+	context: ReturnType<typeof withInbox>,
+	body: Record<string, unknown>,
+) {
+	const res = await context.app.request("/email-code", json(body));
+	await settle();
+	return res;
+}
+
+function codeIn(message: AuthEmailMessage | undefined): string {
+	const match = /Your code: (\d{6})/.exec(message?.text ?? "");
+	if (!match) {
+		throw new Error("no code in email");
+	}
+	return match[1];
+}
+
+const verifyCode = (
+	context: ReturnType<typeof withInbox>,
+	email: string,
+	code: string,
+) => context.app.request("/email-code/verify", json({ email, code }));
+
+/** A 6-digit code that differs from `code`. */
+const wrong = (code: string) =>
+	String((Number(code) + 1) % 1_000_000).padStart(6, "0");
+
+describe("email codes", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("signs an existing user in with the emailed code, once", async () => {
+		const context = withInbox({ emailCodeEnabled: true });
+		const { app, inbox, store } = context;
+		await app.request("/signup", signupBody("a@example.com"));
+		inbox.length = 0;
+
+		const res = await requestCode(context, { email: "A@example.com" });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ success: true });
+		expect(inbox).toHaveLength(1);
+		const code = codeIn(inbox[0]);
+		expect(inbox[0]).toMatchObject({
+			to: "a@example.com",
+			subject: `${code} is your Test App sign-in code`,
+		});
+		expect(inbox[0].text).toContain("This code expires in 10 minutes");
+		expect(inbox[0].text).not.toContain("https://");
+		expect(inbox[0].html).toContain(`>${code}</p>`);
+
+		const stored = store.db
+			.prepare("SELECT purpose, token_hash FROM ploy_tokens")
+			.all() as { purpose: string; token_hash: string }[];
+		expect(stored).toHaveLength(1);
+		expect(stored[0].purpose).toBe("email_code");
+		expect(stored[0].token_hash).not.toContain(code);
+		expect(stored[0].token_hash).not.toBe(hashToken(code));
+
+		const bad = await verifyCode(context, "a@example.com", wrong(code));
+		expect(bad.status).toBe(400);
+		expect(await bad.json()).toMatchObject({ code: "invalid_code" });
+
+		const ok = await verifyCode(context, "A@example.com", code);
+		expect(ok.status).toBe(200);
+		expect(await ok.json()).toMatchObject({
+			user: { email: "a@example.com", emailVerified: true },
+		});
+		const session = cookieValue(ok, SESSION_COOKIE);
+		const me = await app.request("/me", {
+			headers: { Authorization: `Bearer ${session}` },
+		});
+		expect(me.status).toBe(200);
+
+		const reuse = await verifyCode(context, "a@example.com", code);
+		expect(reuse.status).toBe(400);
+		expect(await reuse.json()).toMatchObject({ code: "invalid_code" });
+		expect(cookieValue(reuse, SESSION_COOKIE)).toBeUndefined();
+	});
+
+	it("creates the account for a new address with the request's metadata", async () => {
+		const context = withInbox({ emailCodeEnabled: true, requireName: true });
+		const { inbox, store } = context;
+		const nameless = await requestCode(context, { email: "new@example.com" });
+		expect(nameless.status).toBe(400);
+		expect(await nameless.json()).toMatchObject({ code: "name_required" });
+		expect(inbox).toHaveLength(0);
+
+		await requestCode(context, {
+			email: "new@example.com",
+			metadata: { name: "New User" },
+		});
+		const code = codeIn(inbox[0]);
+		expect(inbox[0].subject).toBe(
+			`${code} is your code to finish signing up for Test App`,
+		);
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+
+		const verify = await verifyCode(context, "new@example.com", code);
+		expect(verify.status).toBe(200);
+		expect(await verify.json()).toMatchObject({
+			user: {
+				email: "new@example.com",
+				emailVerified: true,
+				hasPassword: false,
+				metadata: { name: "New User" },
+			},
+		});
+		expect(cookieValue(verify, SESSION_COOKIE)).toBeTruthy();
+	});
+
+	it("invalidates a code after five wrong guesses", async () => {
+		const context = withInbox({ emailCodeEnabled: true });
+		await requestCode(context, { email: "a@example.com" });
+		const code = codeIn(context.inbox[0]);
+		for (let i = 0; i < 5; i++) {
+			const res = await verifyCode(context, "a@example.com", wrong(code));
+			expect(await res.json()).toMatchObject({ code: "invalid_code" });
+		}
+		const locked = await verifyCode(context, "a@example.com", code);
+		expect(locked.status).toBe(400);
+		expect(await locked.json()).toMatchObject({ code: "too_many_attempts" });
+		const after = await verifyCode(context, "a@example.com", code);
+		expect(await after.json()).toMatchObject({ code: "invalid_code" });
+		expect(
+			context.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_tokens").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("rejects expired codes", async () => {
+		const context = withInbox({ emailCodeEnabled: true });
+		await requestCode(context, { email: "a@example.com" });
+		const code = codeIn(context.inbox[0]);
+		travel(11 * 60);
+		const res = await verifyCode(context, "a@example.com", code);
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({ code: "invalid_code" });
+	});
+
+	it("keeps only the newest code of an address", async () => {
+		const context = withInbox({ emailCodeEnabled: true });
+		await requestCode(context, { email: "a@example.com" });
+		await requestCode(context, { email: "a@example.com" });
+		const [first, second] = context.inbox.map(codeIn);
+		expect(
+			context.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_tokens").get(),
+		).toEqual({ n: 1 });
+		if (first !== second) {
+			const old = await verifyCode(context, "a@example.com", first);
+			expect(await old.json()).toMatchObject({ code: "invalid_code" });
+		}
+		const latest = await verifyCode(context, "a@example.com", second);
+		expect(latest.status).toBe(200);
+	});
+
+	it("answers the same for unknown addresses", async () => {
+		const context = withInbox({ emailCodeEnabled: true, allowSignups: false });
+		await context.app.request("/config");
+		context.store.db
+			.prepare(
+				"INSERT INTO ploy_users (id, email, email_verified, password_hash, created_at, updated_at) VALUES ('u1', 'known@example.com', 1, '', 'now', 'now')",
+			)
+			.run();
+		const unknown = await requestCode(context, { email: "nobody@example.com" });
+		const known = await requestCode(context, { email: "known@example.com" });
+		expect(unknown.status).toBe(200);
+		expect(await unknown.json()).toEqual(await known.json());
+		expect(context.inbox.map((m) => m.to)).toEqual(["known@example.com"]);
+
+		const guessUnknown = await verifyCode(
+			context,
+			"nobody@example.com",
+			"123456",
+		);
+		const guessKnown = await verifyCode(
+			context,
+			"known@example.com",
+			wrong(codeIn(context.inbox[0])),
+		);
+		expect(guessUnknown.status).toBe(guessKnown.status);
+		expect(await guessUnknown.json()).toEqual(await guessKnown.json());
+	});
+
+	it("claims an unverified password account", async () => {
+		const context = withInbox({
+			emailCodeEnabled: true,
+			requireEmailVerification: true,
+		});
+		await context.app.request("/signup", signupBody("a@example.com"));
+		context.inbox.length = 0;
+		await requestCode(context, { email: "a@example.com" });
+		const verify = await verifyCode(
+			context,
+			"a@example.com",
+			codeIn(context.inbox[0]),
+		);
+		expect(verify.status).toBe(200);
+		expect(await verify.json()).toMatchObject({
+			user: { emailVerified: true, hasPassword: false },
+		});
+	});
+
+	it("sends the link and the code in one email when both are enabled", async () => {
+		const context = withInbox({
+			emailCodeEnabled: true,
+			magicLinkEnabled: true,
+		});
+		await requestMagicLink(context, { email: "a@example.com" });
+		expect(context.inbox).toHaveLength(1);
+		const code = codeIn(context.inbox[0]);
+		expect(context.inbox[0].subject).toContain(code);
+		expect(context.inbox[0].text).toContain(
+			"This code and link expire in 10 minutes",
+		);
+		const { token } = lastMagicLink(context);
+		const viaLink = await context.app.request(
+			"/magic-link/verify",
+			json({ token }),
+		);
+		expect(viaLink.status).toBe(200);
+
+		await requestCode(context, { email: "a@example.com" });
+		expect(context.inbox).toHaveLength(2);
+		expect(lastMagicLink(context).token).toBeTruthy();
+		const viaCode = await verifyCode(
+			context,
+			"a@example.com",
+			codeIn(context.inbox[1]),
+		);
+		expect(viaCode.status).toBe(200);
+	});
+
+	it("is unavailable while disabled or without a sender", async () => {
+		const disabled = await withInbox().app.request(
+			"/email-code",
+			json({ email: "a@example.com" }),
+		);
+		expect(disabled.status).toBe(403);
+		expect(await disabled.json()).toMatchObject({
+			code: "email_code_disabled",
+		});
+		const noSender = setup({ emailCodeEnabled: true });
+		expect(await (await noSender.app.request("/config")).json()).toMatchObject({
+			emailCode: false,
+		});
+		const res = await noSender.app.request(
+			"/email-code/verify",
+			json({ email: "a@example.com", code: "123456" }),
+		);
+		expect(await res.json()).toMatchObject({ code: "email_unavailable" });
+		const withSender = withInbox({ emailCodeEnabled: true });
+		expect(
+			await (await withSender.app.request("/config")).json(),
+		).toMatchObject({ emailCode: true });
+	});
+});
+
+describe("email templates", () => {
+	it("applies overrides as escaped text with placeholders", async () => {
+		const { app, inbox } = withInbox({
+			emailTemplates: {
+				verify_email: {
+					subject: "Welcome to {{app_name}}, {{email}}",
+					heading: "<b>Hello</b>",
+					body: 'Click <a href="x">here</a>.\n\nOr open {{link}} within {{expires_in}}. {{unknown}} {{code}}',
+					buttonLabel: "Confirm {{app_name}}",
+				},
+			},
+		});
+		await app.request("/signup", signupBody("a@example.com"));
+		const [message] = inbox;
+		expect(message.subject).toBe("Welcome to Test App, a@example.com");
+		expect(message.html).toContain("&lt;b&gt;Hello&lt;/b&gt;");
+		expect(message.html).not.toContain("<b>Hello</b>");
+		expect(message.html).not.toContain('<a href="x">');
+		expect(message.html).toContain("Click &lt;a href=&quot;x&quot;&gt;here");
+		expect(message.text).toContain("within 24 hours. {{unknown}} {{code}}");
+		expect(message.text).toContain("Or open https://app.example.com/");
+		expect(message.html).toContain(">Confirm Test App</a>");
+		// The default footer and the link stay.
+		expect(message.text).toContain("This link expires in 24 hours");
+		expect(linkIn(message).pathname).toBe("/_ploy/auth/email/verify");
+	});
+
+	it("keeps the code prominent under a custom code template", async () => {
+		const context = withInbox({
+			emailCodeEnabled: true,
+			emailTemplates: {
+				email_code: { subject: "Code {{code}}", body: "Hi {{email}}" },
+				magic_link: { subject: "unused" },
+			},
+		});
+		await requestCode(context, { email: "a@example.com" });
+		const [message] = context.inbox;
+		const code = codeIn(message);
+		expect(message.subject).toBe(`Code ${code}`);
+		expect(message.text).toContain("Hi a@example.com");
+		expect(message.html).toContain(`>${code}</p>`);
+	});
+
+	it("ignores empty fields", async () => {
+		const { app, inbox } = withInbox({
+			emailTemplates: { verify_email: { subject: "  ", body: "" } },
+		});
+		await app.request("/signup", signupBody("a@example.com"));
+		expect(inbox[0].subject).toBe("Verify your email for Test App");
+	});
+});
+
 describe("password change", () => {
 	const change = (cookie: string | undefined, body: Record<string, unknown>) =>
 		json(body, { Cookie: `${SESSION_COOKIE}=${cookie}` });
@@ -1224,5 +1538,103 @@ describe("passkeys", () => {
 			json({}, { Origin: "https://app.example.com" }),
 		);
 		expect(res.status).toBe(403);
+	});
+});
+
+describe("imported credentials", () => {
+	it("signs in a Better Auth user with the same ID and upgrades the hash once", async () => {
+		const { app, store } = setup({ allowSignups: false });
+		await app.request("/config");
+		const password = "migrated-ｐａｓｓword";
+		const salt = "00112233445566778899aabbccddeeff";
+		const key = scryptSync(password.normalize("NFKC"), salt, 64, {
+			N: 16384,
+			r: 16,
+			p: 1,
+			maxmem: 64 * 1024 * 1024,
+		});
+		const hash = normalizeImportedPasswordHash(
+			`${salt}:${key.toString("hex")}`,
+			"better-auth",
+		);
+		store.db
+			.prepare(
+				"INSERT INTO ploy_users (id, email, email_verified, password_hash) VALUES (?, ?, 1, ?)",
+			)
+			.run("existing-app-user-id", "migrated@example.com", hash);
+		const signin = await app.request(
+			"/signin",
+			json({ email: "migrated@example.com", password }),
+		);
+		expect(signin.status).toBe(200);
+		expect(await signin.json()).toMatchObject({
+			user: { id: "existing-app-user-id", emailVerified: true },
+		});
+		const upgraded = store.db
+			.prepare("SELECT password_hash FROM ploy_users WHERE id = ?")
+			.get("existing-app-user-id") as { password_hash: string };
+		expect(upgraded.password_hash).toMatch(/^scrypt\$16384\$8\$5\$/);
+		const again = await app.request(
+			"/signin",
+			json({ email: "migrated@example.com", password }),
+		);
+		expect(again.status).toBe(200);
+		expect(
+			store.db
+				.prepare("SELECT password_hash FROM ploy_users WHERE id = ?")
+				.get("existing-app-user-id"),
+		).toEqual(upgraded);
+	});
+});
+
+describe("imported social accounts", () => {
+	it("keeps the imported ID when the provider email changes and sign-ups are closed", async () => {
+		const { app, store } = setup(
+			{
+				allowSignups: false,
+				providers: {
+					google: { clientId: "google-client", clientSecret: "google-secret" },
+				},
+			},
+			{
+				fetch: googleFetch({
+					sub: "source-subject",
+					email: "changed@example.com",
+					email_verified: true,
+				}),
+			},
+		);
+		await app.request("/config");
+		store.db
+			.prepare(
+				"INSERT INTO ploy_users (id, email, email_verified, password_hash) VALUES (?, ?, 1, '')",
+			)
+			.run("source-user-id", "original@example.com");
+		store.db
+			.prepare(
+				"INSERT INTO ploy_identities (id, user_id, provider, provider_user_id, email, email_verified) VALUES (?, ?, 'google', ?, ?, 1)",
+			)
+			.run(
+				"imported-identity",
+				"source-user-id",
+				"source-subject",
+				"original@example.com",
+			);
+		const callback = await googleSignIn(app);
+		expect(callback.status).toBe(302);
+		expect(callback.headers.get("Location")).toBe(
+			"https://app.example.com/welcome",
+		);
+		const token = cookieValue(callback, SESSION_COOKIE);
+		expect(token).toBeTruthy();
+		const me = await app.request("/me", {
+			headers: { Cookie: `${SESSION_COOKIE}=${token}` },
+		});
+		expect(await me.json()).toMatchObject({
+			user: { id: "source-user-id", email: "original@example.com" },
+		});
+		expect(
+			store.db.prepare("SELECT count(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 1 });
 	});
 });

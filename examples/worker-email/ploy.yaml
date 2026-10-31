@@ -1,0 +1,10 @@
+kind: dynamic
+build: pnpm build
+out: dist
+email:
+  binding: EMAIL
+  from: "Example <hello@example.ploy.email>"
+  allowed_from:
+    - "*@example.ploy.email"
+  receive:
+    - "support@example.ploy.email"

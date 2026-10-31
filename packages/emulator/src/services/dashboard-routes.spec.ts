@@ -17,7 +17,10 @@ CREATE TABLE IF NOT EXISTS workflow_executions (
   error TEXT,
   started_at INTEGER,
   completed_at INTEGER,
-  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+  created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  dispatched_at INTEGER,
+  resume_at INTEGER,
+  dispatch_url TEXT
 );
 
 CREATE TABLE IF NOT EXISTS workflow_steps (
@@ -331,5 +334,48 @@ describe("dashboard cron trigger route", () => {
 		expect(await response.json()).toEqual({
 			error: "Worker URL not configured; cannot trigger cron",
 		});
+	});
+});
+
+describe("dashboard test email route", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	test("delivers a test email to a Next.js dev server's handler route", async () => {
+		const db = openDatabase(":memory:");
+		const requests: { url: string; headers: Record<string, string> }[] = [];
+		vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+			requests.push({ url, headers: init.headers as Record<string, string> });
+			return Promise.resolve(Response.json({ success: true }));
+		});
+		const app = new Hono();
+		createDashboardRoutes(
+			app,
+			{ emulatorDb: db, getDatabase: () => db, close: () => {} },
+			{ email: { receive: ["support@acme.ploy.email"] } },
+			{ cronWorkerUrl: "http://localhost:3000/ploy-handler" },
+		);
+
+		const response = await app.request("/api/email/test", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				from: "jane@example.com",
+				to: "support@acme.ploy.email",
+				subject: "Help",
+				text: "Hello",
+			}),
+		});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			status: 200,
+			result: { success: true },
+		});
+		expect(requests).toHaveLength(1);
+		expect(requests[0].url).toBe("http://localhost:3000/ploy-handler");
+		expect(requests[0].headers["X-Ploy-Email-Trigger"]).toBe("true");
+		db.close();
 	});
 });

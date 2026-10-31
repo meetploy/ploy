@@ -77,10 +77,13 @@ app.route("/runtime/:projectId/:deploymentId/auth", authRoutes);
 function binding(overrides: Record<string, unknown> = {}) {
 	return {
 		databaseId: "db_1",
+		schemaReady: true,
 		jwtSecret: "secret",
 		passwordEnabled: true,
 		passkeyEnabled: false,
 		magicLinkEnabled: false,
+		emailCodeEnabled: false,
+		emailTemplates: null,
 		allowSignups: true,
 		requireName: false,
 		sessionExpiry: 3600,
@@ -113,19 +116,116 @@ function binding(overrides: Record<string, unknown> = {}) {
 describe("deployment auth runtime", () => {
 	beforeEach(() => {
 		sqlite.db = new DatabaseSync(":memory:");
+		findDeployment.mockReset();
+		findBinding.mockReset();
 		sendEmail.mockReset();
 		sendEmail.mockResolvedValue({ id: "m1", providerMessageId: "p1" });
 		findDeployment.mockResolvedValue({
 			id: "dep_1",
+			branch: "main",
 			project: {
 				organizationId: "org_1",
 				name: "Shop",
+				repository: { defaultBranch: "main" },
 				organization: { id: "org_1", emailAccess: null, emailDomains: [] },
 			},
 		});
 		findBinding.mockResolvedValue(
 			binding({ databaseId: `db_${Math.random().toString(36).slice(2)}` }),
 		);
+	});
+
+	it.each([
+		["feature", "main"],
+		["main", "release"],
+		["main", undefined],
+		[undefined, "main"],
+	])(
+		"rejects direct auth for branch %s (default %s) before reading credentials",
+		async (branch, defaultBranch) => {
+			findDeployment.mockResolvedValue({
+				id: "dep_1",
+				branch,
+				project: {
+					organizationId: "org_1",
+					name: "Shop",
+					repository: defaultBranch ? { defaultBranch } : null,
+				},
+			});
+
+			for (const endpoint of ["config", "oauth/github", "signup"]) {
+				const res = await app.request(
+					`/runtime/proj_1/dep_1/auth/${endpoint}`,
+					{
+						method: endpoint === "signup" ? "POST" : "GET",
+						headers: {
+							"Content-Type": "application/json",
+							"X-Ploy-Public-Origin": "https://production.example.com",
+						},
+						...(endpoint === "signup"
+							? {
+									body: JSON.stringify({
+										email: "a@example.com",
+										password: "password123",
+									}),
+								}
+							: {}),
+					},
+				);
+				expect(res.status).toBe(404);
+				expect(res.headers.get("Set-Cookie")).toBeNull();
+			}
+			expect(findBinding).not.toHaveBeenCalled();
+			expect(sendEmail).not.toHaveBeenCalled();
+			expect(
+				sqlite
+					.db!.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+					.all(),
+			).toEqual([]);
+		},
+	);
+
+	it("rejects pending production auth without creating tables or sessions", async () => {
+		findBinding.mockResolvedValue(binding({ schemaReady: false }));
+
+		for (const endpoint of ["config", "oauth/github", "signup"]) {
+			const res = await app.request(`/runtime/proj_1/dep_1/auth/${endpoint}`, {
+				method: endpoint === "signup" ? "POST" : "GET",
+				headers: { "Content-Type": "application/json" },
+				...(endpoint === "signup"
+					? {
+							body: JSON.stringify({
+								email: "a@example.com",
+								password: "password123",
+							}),
+						}
+					: {}),
+			});
+			expect(res.status).toBe(404);
+			expect(res.headers.get("Set-Cookie")).toBeNull();
+		}
+		expect(sendEmail).not.toHaveBeenCalled();
+		expect(
+			sqlite
+				.db!.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+				.all(),
+		).toEqual([]);
+	});
+
+	it("allows ready production auth on a non-main default branch", async () => {
+		findDeployment.mockResolvedValue({
+			id: "dep_1",
+			branch: "release",
+			project: {
+				organizationId: "org_1",
+				name: "Shop",
+				repository: { defaultBranch: "release" },
+			},
+		});
+
+		const res = await app.request("/runtime/proj_1/dep_1/auth/config");
+
+		expect(res.status).toBe(200);
 	});
 
 	it("serves only the enabled methods for the project", async () => {
@@ -138,6 +238,7 @@ describe("deployment auth runtime", () => {
 			emailVerificationRequired: false,
 			passwordResetEnabled: false,
 			magicLink: false,
+			emailCode: false,
 			providers: [{ id: "github", name: "GitHub" }],
 		});
 		expect(findBinding).toHaveBeenCalledWith(
@@ -183,9 +284,11 @@ describe("deployment auth runtime", () => {
 	it("sends auth emails through Ploy Email once the organization is approved", async () => {
 		findDeployment.mockResolvedValue({
 			id: "dep_1",
+			branch: "main",
 			project: {
 				organizationId: "org_1",
 				name: "Shop",
+				repository: { defaultBranch: "main" },
 				organization: {
 					id: "org_1",
 					emailAccess: { status: EmailAccessStatus.APPROVED },
@@ -198,6 +301,10 @@ describe("deployment auth runtime", () => {
 				databaseId: `db_${Math.random().toString(36).slice(2)}`,
 				requireEmailVerification: true,
 				magicLinkEnabled: true,
+				emailCodeEnabled: true,
+				emailTemplates: {
+					verify_email: { subject: "Welcome to {{app_name}}" },
+				},
 			}),
 		);
 		const config = await app.request("/runtime/proj_1/dep_1/auth/config");
@@ -205,6 +312,7 @@ describe("deployment auth runtime", () => {
 			emailVerificationRequired: true,
 			passwordResetEnabled: true,
 			magicLink: true,
+			emailCode: true,
 		});
 		const res = await app.request("/runtime/proj_1/dep_1/auth/signup", {
 			method: "POST",
@@ -222,6 +330,7 @@ describe("deployment auth runtime", () => {
 				purpose: "auth",
 				from: "Shop <noreply@shop.ploy.email>",
 				to: "a@example.com",
+				subject: expect.stringMatching(/^Welcome to /),
 			}),
 		);
 	});
@@ -297,4 +406,80 @@ describe("auth email sender", () => {
 			"Shop Team <hello@shop.ploy.email>",
 		]);
 	});
+});
+describe("shared production auth in trusted previews", () => {
+	it.each([
+		[true, true, 200],
+		[true, false, 404],
+		[false, true, 404],
+	])(
+		"verified=%s previewsEnabled=%s returns %s",
+		async (sourceVerified, previewsEnabled, status) => {
+			sqlite.db = new DatabaseSync(":memory:");
+			findDeployment.mockReset();
+			findBinding.mockReset();
+			findDeployment.mockResolvedValue({
+				id: "preview",
+				branch: "feature",
+				sourceVerified,
+				project: {
+					organizationId: "org_1",
+					name: "Shop",
+					repository: { defaultBranch: "main" },
+				},
+			});
+			findBinding.mockResolvedValue(binding({ previewsEnabled }));
+			const response = await app.request("/runtime/proj_1/preview/auth/config");
+			expect(response.status).toBe(status);
+			sqlite.db.close();
+		},
+	);
+});
+it("a verified preview signs into the production account without changing its settings", async () => {
+	sqlite.db = new DatabaseSync(":memory:");
+	findDeployment.mockReset();
+	findBinding.mockReset();
+	const project = {
+		organizationId: "org_1",
+		name: "Shop",
+		repository: { defaultBranch: "main" },
+	};
+	findDeployment
+		.mockResolvedValueOnce({ id: "production", branch: "main", project })
+		.mockResolvedValue({
+			id: "preview",
+			branch: "feature",
+			sourceVerified: true,
+			project,
+		});
+	const sharedBinding = binding({
+		databaseId: `shared-preview-${Math.random()}`,
+		previewsEnabled: true,
+	});
+	findBinding.mockResolvedValue(sharedBinding);
+	const credentials = {
+		email: "preview-account@example.com",
+		password: "password123",
+	};
+	const signup = await app.request("/runtime/proj_1/production/auth/signup", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(credentials),
+	});
+	expect(signup.status).toBe(200);
+	const account = (await signup.json()) as { user: { id: string } };
+	const signin = await app.request("/runtime/proj_1/preview/auth/signin", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(credentials),
+	});
+	expect(signin.status).toBe(200);
+	expect(((await signin.json()) as { user: { id: string } }).user.id).toBe(
+		account.user.id,
+	);
+	expect(signin.headers.get("Set-Cookie")).toContain("ploy_session=");
+	findBinding.mockResolvedValue({ ...sharedBinding, previewsEnabled: false });
+	const disabled = await app.request("/runtime/proj_1/preview/auth/config");
+	expect(disabled.status).toBe(404);
+	sqlite.db.close();
 });

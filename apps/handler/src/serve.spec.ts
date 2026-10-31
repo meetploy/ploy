@@ -196,6 +196,7 @@ describe("tryServeDynamicAsset", () => {
 		pathname: string,
 		manifest: BuildManifest,
 		headers: Record<string, string> = {},
+		options: { staticSite?: boolean } = {},
 	) {
 		return tryServeDynamicAsset(
 			store.s3Client,
@@ -203,8 +204,88 @@ describe("tryServeDynamicAsset", () => {
 			pathname,
 			new Request(`https://app.example${pathname}`, { headers }),
 			manifest,
+			options,
 		);
 	}
+
+	it("caches content-hashed assets for a year and revalidates the rest", async () => {
+		const store = createAssetStore(
+			indexed(["/assets/index-BxT3nq9a.js", "/about.html", "/favicon.ico"]),
+		);
+
+		const hashed = await serve(
+			store,
+			"/assets/index-BxT3nq9a.js",
+			indexedManifest,
+		);
+		expect(hashed?.headers.get("Cache-Control")).toBe(
+			"public, max-age=31536000, immutable",
+		);
+		const page = await serve(store, "/about", indexedManifest);
+		expect(page?.headers.get("Cache-Control")).toBe(
+			"public, max-age=0, must-revalidate",
+		);
+		const favicon = await serve(store, "/favicon.ico", indexedManifest);
+		expect(favicon?.headers.get("Cache-Control")).toBe(
+			"public, max-age=3600, s-maxage=14400",
+		);
+	});
+
+	describe("static sites", () => {
+		const staticSite = { staticSite: true };
+
+		it("serves directory indexes and falls back to the root index", async () => {
+			const store = createAssetStore(
+				indexed(["/index.html", "/docs/index.html", "/about.html"]),
+			);
+
+			const docs = await serve(store, "/docs", indexedManifest, {}, staticSite);
+			expect(await docs?.text()).toBe("body of /docs/index.html");
+
+			// No `.html` candidate and no Accept header needed for the fallback.
+			const about = await serve(
+				store,
+				"/about",
+				indexedManifest,
+				{},
+				staticSite,
+			);
+			expect(await about?.text()).toBe("body of /index.html");
+			expect(about?.headers.get("Cache-Control")).toBe(
+				"public, max-age=0, must-revalidate",
+			);
+
+			expect(store.s3Client.getObjectResponse).toHaveBeenCalledTimes(2);
+		});
+
+		it("skips storage for indexed misses", async () => {
+			const store = createAssetStore(indexed(["/index.html"]));
+
+			expect(
+				await serve(store, "/missing.png", indexedManifest, {}, staticSite),
+			).toBeNull();
+			expect(store.s3Client.getObjectResponse).not.toHaveBeenCalled();
+		});
+
+		it("probes storage for builds without an index", async () => {
+			const store = createAssetStore({ "assets/index.html": "home" });
+
+			const response = await serve(
+				store,
+				"/settings",
+				{ version: 1 },
+				{},
+				staticSite,
+			);
+
+			expect(await response?.text()).toBe("home");
+			expect(store.s3Client.getObject).not.toHaveBeenCalled();
+			expect(store.s3Client.getObjectResponse.mock.calls).toEqual([
+				[`${store.fsDir}assets/settings/index.html`],
+				[`${store.fsDir}assets/index.html`],
+			]);
+		});
+	});
 
 	it("runs the worker without asset lookups when the index has no match", async () => {
 		const store = createAssetStore(indexed(["/about.html"]));
@@ -486,6 +567,7 @@ describe("invocationKind", () => {
 		["X-Ploy-Queue-Message", "msg_1", "queue"],
 		["X-Ploy-Workflow-Execute", "exec_1", "workflow"],
 		["X-Ploy-Timer-Fire", "true", "timer"],
+		["X-Ploy-Email-Trigger", "true", "email"],
 	])("classifies a trusted %s request", (header, value, kind) => {
 		expect(
 			invocationKind(
@@ -961,7 +1043,7 @@ describe("generateWrapperCode worker boundary", () => {
 				vars: { PUBLIC_VALUE: "visible" },
 				__ployDb: { fetch: vi.fn() },
 				__ployBroker: { fetch: vi.fn() },
-				__ployInternalAuth: { fetch: vi.fn() },
+				__ployInternal: { fetch: vi.fn() },
 				__ployPrimary: { fetch: vi.fn() },
 				__ployAi: { fetch: vi.fn() },
 				__ploySandbox: { fetch: vi.fn() },
@@ -1103,7 +1185,7 @@ describe("generateWrapperCode worker boundary", () => {
 			vars: { PUBLIC_VALUE: "visible" },
 			__ployBroker: { fetch: vi.fn() },
 			__ployDb: { fetch: vi.fn() },
-			__ployInternalAuth: { fetch: vi.fn() },
+			__ployInternal: { fetch: vi.fn() },
 		};
 
 		const workflowResponse = await wrapper.fetch(

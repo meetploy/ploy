@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { redisClient } from "@meetploy/cache";
-import { db, sql, tables, DeploymentStatus } from "@meetploy/db";
+import { db, eq, sql, tables, DeploymentStatus } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { readRequestLogPage } from "../../api/src/lib/request-diagnostics.js";
@@ -363,6 +363,21 @@ describe("durable request diagnostics", () => {
 		await db.execute(
 			sql`update request_diagnostic set timestamp = now() - interval '4 days' where request_id = ${requestId}`,
 		);
+		// An organization's retention override outlives the Free plan default.
+		await db
+			.update(tables.organization)
+			.set({ logRetentionDays: 10 })
+			.where(eq(tables.organization.id, organizationId));
+		await processDiagnosticRetention();
+		expect(
+			await db.query.requestDiagnostic.findFirst({
+				where: { requestId: { eq: requestId } },
+			}),
+		).toBeDefined();
+		await db
+			.update(tables.organization)
+			.set({ logRetentionDays: null })
+			.where(eq(tables.organization.id, organizationId));
 		await processDiagnosticRetention();
 		expect(
 			await db.query.requestDiagnostic.findFirst({

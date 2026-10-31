@@ -27,7 +27,7 @@ const forgotPasswordSchema = z.object({
 export default function ForgotPassword() {
 	const [isLoading, setIsLoading] = useState(false);
 	const [isSubmitted, setIsSubmitted] = useState(false);
-	const { forgetPassword } = useAuth();
+	const { requestPasswordReset } = useAuth();
 
 	const form = useForm<z.infer<typeof forgotPasswordSchema>>({
 		resolver: zodResolver(forgotPasswordSchema),
@@ -39,7 +39,7 @@ export default function ForgotPassword() {
 	async function handleSubmit(values: z.infer<typeof forgotPasswordSchema>) {
 		setIsLoading(true);
 		try {
-			await forgetPassword({
+			await requestPasswordReset({
 				email: values.email,
 				redirectTo: "/reset-password",
 			});

@@ -28,6 +28,7 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useDashboardNavigation } from "@/hooks/useDashboardNavigation";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -80,7 +81,7 @@ const ORGANIZATION_PAGES: readonly PageEntry[] = [
 	{
 		href: "email",
 		label: "Email",
-		keywords: "smtp sending domains",
+		keywords: "smtp sending domains receiving inbound inbox routes messages",
 		icon: Mail,
 	},
 	{
@@ -140,6 +141,12 @@ const PROJECT_PAGES: readonly PageEntry[] = [
 		keywords: "traffic",
 		icon: BarChart3,
 	},
+	{
+		href: "email",
+		label: "Email",
+		keywords: "receiving inbound inbox routes messages",
+		icon: Mail,
+	},
 	{ href: "database", label: "Database", keywords: "sql", icon: Database },
 	{ href: "queues", label: "Queues", icon: ListChecks },
 	{ href: "state", label: "State", icon: Archive },
@@ -193,19 +200,6 @@ function matchesPage(page: PageEntry, query: string): boolean {
 		.split(/\s+/)
 		.filter(Boolean)
 		.every((word) => haystack.includes(word));
-}
-
-function useDebouncedValue<T>(value: T, delayMs: number): T {
-	const [debounced, setDebounced] = useState(value);
-	useEffect(() => {
-		const timer = setTimeout(() => {
-			setDebounced(value);
-		}, delayMs);
-		return () => {
-			clearTimeout(timer);
-		};
-	}, [value, delayMs]);
-	return debounced;
 }
 
 function Kbd({ children }: { children: React.ReactNode }) {
@@ -365,6 +359,12 @@ export function CommandPalette({ className }: { className?: string }) {
 			prefix: string,
 		) =>
 			pages
+				.filter(
+					(page) =>
+						prefix !== "project" ||
+						page.href !== "email" ||
+						selectedProject?.kind === "dynamic",
+				)
 				.filter((page) => !trimmedQuery || matchesPage(page, trimmedQuery))
 				.map<PaletteItem>((page) => ({
 					id: `${prefix}-${page.href || "root"}`,
@@ -484,6 +484,7 @@ export function CommandPalette({ className }: { className?: string }) {
 		searchData?.results,
 		selectedOrganization,
 		selectedProject?.name,
+		selectedProject?.kind,
 		chat.messages,
 		navigate,
 		askAi,

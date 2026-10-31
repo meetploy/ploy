@@ -167,6 +167,19 @@ ploy api repository delete <repository-id> --org <organization-id>
 ploy api db list
 ploy api db tables <database>
 ploy api db analytics <database>
+
+# Email (access and sending domains)
+ploy api email show --org <organization-id>
+ploy api email request-access --org <organization-id> --use-case "Sign-in emails"
+ploy api email domain add mail.example.com --org <organization-id>
+ploy api email domain verify mail.example.com --org <organization-id>
+ploy api email domain receiving mail.example.com on --org <organization-id>
+ploy api email domain remove mail.example.com --org <organization-id> --yes
+
+# Auth settings (one auth binding per project with auth)
+ploy api auth list --org <organization-id>
+ploy api auth update <project> --org <organization-id> --email-domain mail.example.com --require-email-verification
+ploy api auth email-preview <project> --org <organization-id> --kind verify_email
 ```
 
 **Deployment options:** `--project <id>` (required for list), `--branch <name>`, `--commit <sha>`, `--limit <n>`
@@ -176,6 +189,10 @@ ploy api db analytics <database>
 **Repository delete options:** `--org <id>` (required), `--yes`, `--json`. A repository still used by a project cannot be deleted; delete the project first. Restricted to organization owners and admins.
 
 **Database options:** `--org <id>` (required), `--project <id>`, `--period <24h|7d|30d>`, `--limit <n>`, `--schema`
+
+**Email options:** `--org <id>` (required), `--json`. A domain is referenced by name or ID. Removing a domain needs `--yes`.
+
+**Auth update options:** `--[no-]allow-signups`, `--[no-]require-name`, `--[no-]password`, `--[no-]passkey`, `--[no-]magic-link`, `--[no-]email-code`, `--[no-]require-email-verification`, `--session-expiry <seconds>`, `--email-domain <domain|none>`, `--email-from-local-part <local>`, `--email-from-name <name>`, `--templates <file.json>`, `--json`. Only the settings you pass change. A binding is referenced by its ID, project ID, or project name; it exists after the first deployment with `auth` in `ploy.yaml`.
 
 ---
 

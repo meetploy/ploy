@@ -1,6 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 
 import { redisClient } from "@/redis.js";
+import { canUseProductionAuth } from "@/services/auth-access.js";
 import { dbService } from "@/services/db.js";
 
 import {
@@ -167,11 +168,12 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	const deploymentId = c.req.param("deploymentId") ?? "";
 	const deployment = await db.query.deployment.findFirst({
 		where: { id: deploymentId, projectId },
-		columns: { id: true },
+		columns: { id: true, branch: true, sourceVerified: true },
 		with: {
 			project: {
 				columns: { organizationId: true, name: true },
 				with: {
+					repository: { columns: { defaultBranch: true } },
 					organization: {
 						columns: { id: true },
 						with: {
@@ -193,6 +195,15 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	if (!deployment?.project) {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
+	// Check source trust here too: direct callers bypass binding resolution.
+	const defaultBranch = deployment.project.repository?.defaultBranch;
+	if (
+		!defaultBranch ||
+		!deployment.branch ||
+		(deployment.branch !== defaultBranch && !deployment.sourceVerified)
+	) {
+		throw new HTTPException(404, { message: "Auth binding not found" });
+	}
 	setDiagnosticOrganization(c, deployment.project.organizationId);
 
 	const binding = await db.query.projectAuthBinding.findFirst({
@@ -204,7 +215,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			},
 		},
 	});
-	if (!binding) {
+	if (!binding || !canUseProductionAuth(deployment, defaultBranch, binding)) {
 		throw new HTTPException(404, { message: "Auth binding not found" });
 	}
 
@@ -231,11 +242,13 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			passwordEnabled: binding.passwordEnabled,
 			passkeyEnabled: binding.passkeyEnabled,
 			magicLinkEnabled: binding.magicLinkEnabled,
+			emailCodeEnabled: binding.emailCodeEnabled,
 			allowSignups: binding.allowSignups,
 			requireName: binding.requireName,
 			sessionExpiry: binding.sessionExpiry,
 			requireEmailVerification: binding.requireEmailVerification,
 			providers,
+			emailTemplates: binding.emailTemplates,
 		},
 		authBaseUrl: origin ? `${origin}/_ploy/auth` : null,
 		appOrigin: origin,

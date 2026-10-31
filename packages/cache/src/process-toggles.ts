@@ -72,9 +72,37 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "email-delivery-notifications",
+		label: "Email failure notifications",
+		description:
+			"Sends rate-limited SES delivery-failure reports and owner alerts.",
+		kind: "job",
+	},
+	{
+		id: "email-inbound",
+		label: "Inbound email delivery",
+		description:
+			"Delivers received email to the email() handler of the project's production deployment, with retries.",
+		kind: "job",
+	},
+	{
 		id: "log-retention",
 		label: "Log retention",
 		description: "Deletes logs that fall outside the configured retention.",
+		kind: "job",
+	},
+	{
+		id: "dns-sync",
+		label: "DNS zone sync",
+		description:
+			"Reconciles Ploy-managed DNS records into the authoritative DNS zone.",
+		kind: "job",
+	},
+	{
+		id: "dns-delegation",
+		label: "DNS delegation check",
+		description:
+			"Verifies managed-zone domains once their nameservers point at Ploy.",
 		kind: "job",
 	},
 	{

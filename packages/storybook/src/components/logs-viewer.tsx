@@ -452,6 +452,10 @@ const TRIGGERS: Record<WorkerJobKind, { label: string; description: string }> =
 			label: "workflow",
 			description: "Invoked to run a workflow step",
 		},
+		email: {
+			label: "email",
+			description: "Invoked to deliver a received email",
+		},
 	};
 
 function InternalBadge({

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getPloyContext } from "./context.js";
 import { initPloyForDev } from "./dev.js";
 
-import type { StateBinding } from "@meetploy/types";
+import type { EmailBinding, StateBinding } from "@meetploy/types";
 
 describe("initPloyForDev state bindings", () => {
 	const ployContextKey = "__PLOY_DEV_CONTEXT__";
@@ -268,6 +268,49 @@ describe("initPloyForDev state bindings", () => {
 			process.chdir(originalCwd);
 			await rm(projectDir, { recursive: true, force: true });
 		}
+	});
+
+	it("injects the email binding, which sends through the emulator", async () => {
+		await writeFile(
+			join(scratchDir, "ploy.yaml"),
+			[
+				"kind: nextjs",
+				"email:",
+				"  binding: EMAIL",
+				'  from: "hello@acme.ploy.email"',
+				"",
+			].join("\n"),
+		);
+		const sent: { url: string; body: unknown }[] = [];
+		globalThis.fetch = (async (url: string, init: RequestInit) => {
+			const body: unknown = JSON.parse(String(init.body));
+			sent.push({ url, body });
+			return (body as { to: string }).to === "blocked@example.com"
+				? Response.json(
+						{ code: "recipient_suppressed", message: "Suppressed" },
+						{ status: 400 },
+					)
+				: Response.json({ id: "email_1", messageId: "<email_1@localhost>" });
+		}) as typeof fetch;
+
+		await initPloyForDev();
+		const { env } = getPloyContext() as { env: { EMAIL: EmailBinding } };
+
+		expect(
+			await env.EMAIL.send({
+				to: "jane@example.com",
+				subject: "Hi",
+				text: "x",
+			}),
+		).toEqual({ id: "email_1", messageId: "<email_1@localhost>" });
+		expect(sent[0].url).toBe("https://mock/email/send");
+		await expect(
+			env.EMAIL.send({ to: "blocked@example.com", subject: "Hi", text: "x" }),
+		).rejects.toMatchObject({
+			name: "EmailError",
+			code: "recipient_suppressed",
+			status: 400,
+		});
 	});
 
 	it("reuses the active Next.js request context waitUntil hook", async () => {

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import * as logger from "@/utils/logger.js";
 
+import { WORKFLOW_SUSPENDABLE_HEADER } from "@meetploy/shared";
+
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
@@ -131,40 +133,234 @@ function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
 	return retryAttempts;
 }
 
-export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
+/** Invocations run back to back before an execution waits for the poller. */
+const MAX_CONSECUTIVE_INVOCATIONS = 50;
+
+interface WorkflowDispatchResult {
+	success?: boolean;
+	error?: string;
+	// Set by a runtime that stopped after a step; runtimes that predate
+	// suspension run to completion and never set it.
+	suspended?: boolean;
+	resumeAt?: number | null;
+}
+
+export interface WorkflowDispatcher {
+	/** Whether executions without their own dispatch URL have a target. */
+	hasDefaultTarget: boolean;
+	/**
+	 * Runs the execution's invocations one step at a time until it finishes,
+	 * fails, or sleeps on step.sleep().
+	 */
+	dispatch: (executionId: string) => Promise<void>;
+	/** Whether an invocation of the execution is in flight. */
+	isActive: (executionId: string) => boolean;
+}
+
+function isLoopbackUrl(value: string): boolean {
+	try {
+		const url = new URL(value);
+		return (
+			(url.protocol === "http:" || url.protocol === "https:") &&
+			["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+		);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Dispatches workflow executions like the production broker: each invocation
+ * may stop after one step, and the next one starts right away, or once a
+ * sleep ends. Executions go to `workerUrl`, or to the dispatch URL their
+ * trigger registered (the Next.js dev handler).
+ */
+export function createWorkflowDispatcher(
+	db: SqliteDatabase,
+	workerUrl?: string,
+): WorkflowDispatcher {
+	const active = new Set<string>();
+
+	const markFailed = (executionId: string, error: string) => {
+		db.prepare(
+			`UPDATE workflow_executions
+			 SET status = 'failed', error = ?, completed_at = ?
+			 WHERE id = ? AND status = 'running'`,
+		).run(error, Math.floor(Date.now() / 1000), executionId);
+	};
+
+	/** Returns true when the next step should run right away. */
+	const runInvocation = async (executionId: string): Promise<boolean> => {
+		const execution = db
+			.prepare(
+				`SELECT workflow_name, status, input, dispatch_url FROM workflow_executions WHERE id = ?`,
+			)
+			.get(executionId) as
+			| {
+					workflow_name: string;
+					status: string;
+					input: string | null;
+					dispatch_url: string | null;
+			  }
+			| undefined;
+		const target = workerUrl ?? execution?.dispatch_url;
+		if (execution?.status !== "running" || !target) {
+			return false;
+		}
+
+		let input: unknown = null;
+		if (execution.input) {
+			try {
+				input = JSON.parse(execution.input);
+			} catch {
+				markFailed(executionId, "Malformed workflow input payload");
+				return false;
+			}
+		}
+
+		db.prepare(
+			`UPDATE workflow_executions SET dispatched_at = ?, resume_at = NULL WHERE id = ?`,
+		).run(Math.floor(Date.now() / 1000), executionId);
+
+		let response: Response;
+		try {
+			response = await fetch(target, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Workflow-Execution": "true",
+					"X-Ploy-Workflow-Name": execution.workflow_name,
+					"X-Ploy-Execution-Id": executionId,
+					[WORKFLOW_SUSPENDABLE_HEADER]: "true",
+				},
+				body: JSON.stringify(input),
+			});
+		} catch (err) {
+			// Stalled recovery dispatches it again.
+			logger.warn(
+				`Failed to dispatch workflow execution ${executionId}: ${err instanceof Error ? err.message : String(err)}`,
+			);
+			return false;
+		}
+
+		const result = (await response
+			.json()
+			.catch(() => ({}))) as WorkflowDispatchResult;
+		if (!response.ok || result.success === false) {
+			// The runtime marks the execution failed itself; this covers a
+			// worker that failed before the runtime ran.
+			markFailed(
+				executionId,
+				result.error ?? `Worker returned ${String(response.status)}`,
+			);
+			return false;
+		}
+		if (result.suspended !== true) {
+			return false;
+		}
+
+		const resumeAt =
+			typeof result.resumeAt === "number" && Number.isFinite(result.resumeAt)
+				? result.resumeAt
+				: null;
+		if (resumeAt === null || resumeAt <= Date.now()) {
+			return true;
+		}
+		// Sleeping does not count toward the workflow's timeout.
+		db.prepare(
+			`UPDATE workflow_executions
+			 SET resume_at = ?, dispatched_at = NULL, started_at = started_at + ?
+			 WHERE id = ? AND status = 'running'`,
+		).run(resumeAt, Math.round((resumeAt - Date.now()) / 1000), executionId);
+		return false;
+	};
+
+	return {
+		hasDefaultTarget: workerUrl !== undefined,
+		isActive: (executionId) => active.has(executionId),
+		async dispatch(executionId) {
+			if (active.has(executionId)) {
+				return;
+			}
+			active.add(executionId);
+			try {
+				for (let i = 0; i < MAX_CONSECUTIVE_INVOCATIONS; i++) {
+					if (!(await runInvocation(executionId))) {
+						return;
+					}
+				}
+				// Hand the execution to the resume poller so one long workflow
+				// cannot loop here forever.
+				db.prepare(
+					`UPDATE workflow_executions SET resume_at = ? WHERE id = ? AND status = 'running'`,
+				).run(Date.now(), executionId);
+			} finally {
+				active.delete(executionId);
+			}
+		},
+	};
+}
+
+/** Dispatches executions whose step.sleep() has ended. */
+export function startWorkflowResumePolling(
+	db: SqliteDatabase,
+	dispatcher: WorkflowDispatcher,
+	intervalMs = 1000,
+): NodeJS.Timeout {
+	return setInterval(() => {
+		try {
+			const due = db
+				.prepare(
+					`SELECT id FROM workflow_executions
+					 WHERE status = 'running' AND resume_at IS NOT NULL AND resume_at <= ?
+					 ORDER BY created_at`,
+				)
+				.all(Date.now()) as Array<{ id: string }>;
+			for (const { id } of due) {
+				void dispatcher.dispatch(id);
+			}
+		} catch (err) {
+			logger.warn(
+				`Failed to resume sleeping workflows: ${err instanceof Error ? err.message : String(err)}`,
+			);
+		}
+	}, intervalMs);
+}
+
+export function createWorkflowHandlers(
+	db: SqliteDatabase,
+	dispatcher?: WorkflowDispatcher,
+) {
 	const triggerHandler = async (c: Context) => {
 		try {
 			const body: {
 				workflowName: string;
 				input: unknown;
+				// Where the Next.js dev handler wants executions sent.
+				dispatchUrl?: string;
 			} = await c.req.json();
 			const { workflowName, input } = body;
+			const dispatchUrl =
+				typeof body.dispatchUrl === "string" && isLoopbackUrl(body.dispatchUrl)
+					? body.dispatchUrl
+					: null;
 
 			const id = randomUUID();
 			const now = Math.floor(Date.now() / 1000);
 
 			db.prepare(
-				`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
-				 VALUES (?, ?, 'running', ?, ?, ?)`,
-			).run(id, workflowName, JSON.stringify(input), now, now);
+				`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at, dispatch_url)
+				 VALUES (?, ?, 'running', ?, ?, ?, ?)`,
+			).run(id, workflowName, JSON.stringify(input), now, now, dispatchUrl);
 
-			// Fire off the workflow execution to the worker (fire and forget)
-			if (workerUrl) {
-				fetch(workerUrl, {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						"X-Ploy-Workflow-Execution": "true",
-						"X-Ploy-Workflow-Name": workflowName,
-						"X-Ploy-Execution-Id": id,
-					},
-					body: JSON.stringify(input),
-				}).catch(() => {
-					// Ignore errors - the workflow will be marked as failed via the fail endpoint
-				});
+			const dispatched =
+				dispatcher !== undefined &&
+				(dispatcher.hasDefaultTarget || dispatchUrl !== null);
+			if (dispatched) {
+				void dispatcher.dispatch(id);
 			}
 
-			return c.json({ success: true, executionId: id });
+			return c.json({ success: true, executionId: id, dispatched });
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			return c.json({ success: false, error: message }, 500);
@@ -818,127 +1014,46 @@ export function startWorkflowTimeoutEnforcement(
 	);
 }
 
+/**
+ * Emergency fallback for a worker killed mid-invocation: dispatches again an
+ * execution whose last invocation started before the stall timeout. Sleeping
+ * executions are left to the resume poller.
+ */
 export function startStalledWorkflowRecovery(
 	db: SqliteDatabase,
-	workerUrl: string,
+	dispatcher: WorkflowDispatcher,
 	intervalMs = 5000,
 	stallTimeoutS: number = DEFAULT_STALL_TIMEOUT_S,
 ): NodeJS.Timeout {
-	let isRunning = false;
-	return setInterval(
-		() =>
-			void (async () => {
-				if (isRunning) {
-					return;
+	return setInterval(() => {
+		try {
+			const queryThreshold = Math.floor(Date.now() / 1000) - stallTimeoutS;
+			const stalledExecutions = db
+				.prepare(
+					`SELECT id FROM workflow_executions
+					 WHERE status = 'running' AND resume_at IS NULL
+					 AND COALESCE(dispatched_at, started_at) < ?
+					 AND (? OR dispatch_url IS NOT NULL)`,
+				)
+				.all(queryThreshold, dispatcher.hasDefaultTarget ? 1 : 0) as Array<{
+				id: string;
+			}>;
+
+			for (const { id } of stalledExecutions) {
+				if (dispatcher.isActive(id)) {
+					continue;
 				}
-				isRunning = true;
-				try {
-					const now = Math.floor(Date.now() / 1000);
-					const queryThreshold = now - stallTimeoutS;
-
-					const stalledExecutions = db
-						.prepare(
-							`SELECT id, workflow_name, input, started_at FROM workflow_executions
-							 WHERE status = 'running' AND started_at < ?`,
-						)
-						.all(queryThreshold) as Array<{
-						id: string;
-						workflow_name: string;
-						input: string | null;
-						started_at: number;
-					}>;
-
-					for (const execution of stalledExecutions) {
-						// Parse input before resetting steps to avoid leaving
-						// the execution in an unrecoverable state on malformed payload
-						let input: unknown = null;
-						if (execution.input) {
-							try {
-								input = JSON.parse(execution.input);
-							} catch {
-								// Mark execution as failed to prevent infinite recovery loop
-								db.prepare(
-									`UPDATE workflow_executions SET status = 'failed', error = 'Malformed workflow input payload', completed_at = ? WHERE id = ?`,
-								).run(now, execution.id);
-								continue;
-							}
-						}
-
-						// Reset any RUNNING steps back to pending so they can re-execute
-						db.prepare(
-							`UPDATE workflow_steps SET status = 'pending', error = NULL
-							 WHERE execution_id = ? AND status = 'running'`,
-						).run(execution.id);
-
-						try {
-							const response = await fetch(workerUrl, {
-								method: "POST",
-								headers: {
-									"Content-Type": "application/json",
-									"X-Ploy-Workflow-Execution": "true",
-									"X-Ploy-Workflow-Name": execution.workflow_name,
-									"X-Ploy-Execution-Id": execution.id,
-								},
-								body: JSON.stringify(input),
-							});
-
-							if (response.ok) {
-								// Only update started_at after successful dispatch
-								db.prepare(
-									`UPDATE workflow_executions SET started_at = ? WHERE id = ?`,
-								).run(Math.floor(Date.now() / 1000), execution.id);
-							}
-						} catch {
-							// Dispatch failed - leave started_at unchanged so recovery retries sooner
-						}
-					}
-				} catch (err) {
-					logger.warn(
-						`Failed to recover stalled workflows: ${err instanceof Error ? err.message : String(err)}`,
-					);
-				} finally {
-					isRunning = false;
-				}
-			})(),
-		intervalMs,
-	);
-}
-
-export interface WorkflowExecutor {
-	triggerWorkflow: (
-		workflowName: string,
-		input: unknown,
-		workerUrl: string,
-	) => Promise<string>;
-}
-
-export function createWorkflowExecutor(db: SqliteDatabase): WorkflowExecutor {
-	return {
-		triggerWorkflow(
-			workflowName: string,
-			input: unknown,
-			workerUrl: string,
-		): Promise<string> {
-			const id = randomUUID();
-			const now = Math.floor(Date.now() / 1000);
-
-			db.prepare(
-				`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
-				 VALUES (?, ?, 'running', ?, ?, ?)`,
-			).run(id, workflowName, JSON.stringify(input), now, now);
-
-			fetch(workerUrl, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					"X-Ploy-Workflow-Execution": "true",
-					"X-Ploy-Workflow-Name": workflowName,
-					"X-Ploy-Execution-Id": id,
-				},
-				body: JSON.stringify(input),
-			}).catch(() => {});
-
-			return Promise.resolve(id);
-		},
-	};
+				// Reset any RUNNING steps back to pending so they can re-execute
+				db.prepare(
+					`UPDATE workflow_steps SET status = 'pending', error = NULL
+					 WHERE execution_id = ? AND status = 'running'`,
+				).run(id);
+				void dispatcher.dispatch(id);
+			}
+		} catch (err) {
+			logger.warn(
+				`Failed to recover stalled workflows: ${err instanceof Error ? err.message : String(err)}`,
+			);
+		}
+	}, intervalMs);
 }

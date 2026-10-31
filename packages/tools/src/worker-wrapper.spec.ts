@@ -21,3 +21,36 @@ describe("generateWorkerWrapperCode auth", () => {
 		expect(code).not.toContain("/_ploy/auth");
 	});
 });
+
+describe("generateWorkerWrapperCode email", () => {
+	it("injects the email binding pointed at the emulator inbox", () => {
+		const code = generateWorkerWrapperCode(
+			{ email: { binding: "MAILER" } },
+			"http://localhost:4003",
+		);
+		expect(code).toContain(
+			'import { initializeEmail, createInboundEmail } from "__ploy_email_runtime__";',
+		);
+		expect(code).toContain(
+			'MAILER: initializeEmail({ fetch: (url, init) => fetch(url, init) }, "http://localhost:4003/email/"),',
+		);
+	});
+
+	it("delivers received email to email() without a send binding", () => {
+		const code = generateWorkerWrapperCode(
+			{ email: { receive: ["support@acme.ploy.email"] } },
+			"http://localhost:4003",
+		);
+		expect(code).not.toContain("initializeEmail(");
+		expect(code).toContain(
+			'request.headers.get("X-Ploy-Email-Trigger") === "true"',
+		);
+		expect(code).toContain("await userWorker.email(inbound.message");
+	});
+
+	it("leaves projects without email unchanged", () => {
+		const code = generateWorkerWrapperCode({}, "http://localhost:4003");
+		expect(code).not.toContain("__ploy_email_runtime__");
+		expect(code).not.toContain("X-Ploy-Email-Trigger");
+	});
+});

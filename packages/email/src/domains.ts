@@ -1,4 +1,5 @@
 import { platformEmailDomain } from "@/config.js";
+import { checkEmailDnsRecords } from "@/dns-check.js";
 import { EmailError } from "@/errors.js";
 import {
 	publishPlatformRecords,
@@ -17,9 +18,12 @@ import {
 	eq,
 	tables,
 } from "@meetploy/db";
+import { queueDomainSync } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 
+import type { RecordCheck } from "@/dns-check.js";
 import type { EmailDnsRecord } from "@/records.js";
+import type { EmailDomainRecordChecks } from "@meetploy/db";
 
 export type EmailDomainRow = typeof tables.emailDomain.$inferSelect;
 type OrganizationDomainRow = typeof tables.organizationDomain.$inferSelect;
@@ -61,11 +65,21 @@ export async function findManagedDnsDomain(
 	return matches[0] ?? null;
 }
 
+/**
+ * Whether mail to the domain is accepted for routing to workers: always for
+ * the organization's ploy.email domain, for custom domains once enabled.
+ */
+export function isReceivingDomain(
+	row: Pick<EmailDomainRow, "kind" | "receivingEnabled">,
+): boolean {
+	return row.kind === EmailDomainKind.PLATFORM || row.receivingEnabled;
+}
+
 /** DNS records the domain needs, given what Ploy already knows about it. */
 export function emailDomainDnsRecords(
 	row: Pick<
 		EmailDomainRow,
-		"domain" | "kind" | "dkimTokens" | "mailFromDomain"
+		"domain" | "kind" | "dkimTokens" | "mailFromDomain" | "receivingEnabled"
 	>,
 ): EmailDnsRecord[] {
 	return emailDomainRecords({
@@ -73,7 +87,58 @@ export function emailDomainDnsRecords(
 		dkimTokens: row.dkimTokens,
 		mailFromDomain: row.mailFromDomain,
 		includeDmarc: row.kind === EmailDomainKind.CUSTOM,
+		receiving: isReceivingDomain(row),
 	});
+}
+
+/** Checks a custom domain's records against public DNS, for storing. */
+async function checkDomainRecords(
+	row: EmailDomainRow,
+): Promise<EmailDomainRecordChecks | undefined> {
+	if (row.kind !== EmailDomainKind.CUSTOM) {
+		return undefined;
+	}
+	const records = emailDomainDnsRecords(row);
+	const checks = await checkEmailDnsRecords(row.domain, records);
+	return {
+		checkedAt: new Date().toISOString(),
+		records: records.map((record, index) => ({
+			type: record.type,
+			name: record.name,
+			value: record.value,
+			...checks[index],
+		})),
+	};
+}
+
+/**
+ * The stored check of each record, aligned with `records`. Checks are dropped
+ * when the record set changed since they ran.
+ */
+export function storedRecordChecks(
+	row: Pick<EmailDomainRow, "recordChecks">,
+	records: EmailDnsRecord[],
+): { checkedAt: Date | null; checks: (RecordCheck | undefined)[] } {
+	const stored = row.recordChecks;
+	const current =
+		stored?.records.length === records.length &&
+		stored.records.every(
+			(check, index) =>
+				check.type === records[index].type &&
+				check.name === records[index].name &&
+				check.value === records[index].value,
+		);
+	if (!stored || !current) {
+		return { checkedAt: null, checks: records.map(() => undefined) };
+	}
+	return {
+		checkedAt: new Date(stored.checkedAt),
+		checks: stored.records.map(({ status, found, hint }) => ({
+			status,
+			found,
+			hint,
+		})),
+	};
 }
 
 function relativeName(fqdn: string, zone: string): string {
@@ -88,20 +153,24 @@ const RECORD_TYPES: Record<EmailDnsRecord["type"], DnsRecordType> = {
 
 /**
  * Writes the email records into the organization's Ploy DNS zone. A DMARC
- * record is only added when the domain has none, never replaced.
+ * record is only added when the domain has none of the customer's own, never
+ * replaced. The DMARC record Ploy wrote earlier is rewritten with the rest.
  */
 async function writeManagedRecords(
 	row: EmailDomainRow,
 	zone: OrganizationDomainRow,
 ): Promise<void> {
-	const existingDmarc = await db.query.dnsRecord.findFirst({
+	const dmarcRecords = await db.query.dnsRecord.findMany({
 		where: {
 			organizationDomainId: { eq: zone.id },
 			name: { eq: relativeName(`_dmarc.${row.domain}`, zone.domain) },
 			type: DnsRecordType.TXT,
 		},
-		columns: { id: true },
+		columns: { emailDomainId: true },
 	});
+	const existingDmarc = dmarcRecords.some(
+		(record) => record.emailDomainId !== row.id,
+	);
 	const records = emailDomainDnsRecords(row).filter(
 		(record) => record.purpose !== "dmarc" || !existingDmarc,
 	);
@@ -125,6 +194,8 @@ async function writeManagedRecords(
 			})),
 		);
 	});
+
+	queueDomainSync(zone.id);
 }
 
 async function createIdentity(row: EmailDomainRow): Promise<EmailDomainRow> {
@@ -233,11 +304,54 @@ export async function addCustomDomain(
 	return { row, managedDns: zone !== null };
 }
 
-/** Re-reads verification from the provider and stores the result. */
+/**
+ * Turns receiving on or off for a custom domain. On Ploy DNS the MX record is
+ * written or removed with the other records; otherwise the customer adds it.
+ */
+export async function setEmailDomainReceiving(
+	row: EmailDomainRow,
+	enabled: boolean,
+): Promise<EmailDomainRow> {
+	if (row.kind !== EmailDomainKind.CUSTOM) {
+		throw new EmailError(
+			"invalid_domain",
+			"The organization's ploy.email domain always receives email.",
+		);
+	}
+	const [updated] = await db
+		.update(tables.emailDomain)
+		.set({ receivingEnabled: enabled })
+		.where(eq(tables.emailDomain.id, row.id))
+		.returning();
+	const zone = await findManagedDnsDomain(updated.organizationId, row.domain);
+	if (zone) {
+		await writeManagedRecords(updated, zone);
+	}
+	return updated;
+}
+
+/**
+ * Publishes a ploy.email domain's records again. Unchanged records are left
+ * alone, so this also adds records introduced after the domain was created,
+ * such as the inbound MX.
+ */
+export async function republishPlatformDomain(
+	row: EmailDomainRow,
+): Promise<void> {
+	if (row.kind === EmailDomainKind.PLATFORM) {
+		await publishPlatformRecords(emailDomainDnsRecords(row));
+	}
+}
+
+/**
+ * Re-reads verification from the provider and, for custom domains, checks
+ * each record against public DNS, then stores both.
+ */
 export async function refreshEmailDomain(
 	row: EmailDomainRow,
 ): Promise<EmailDomainRow> {
 	const now = new Date();
+	const recordChecks = await checkDomainRecords(row);
 	try {
 		const status = await emailProvider().getDomainIdentityStatus(row.domain);
 		const next = status.verified
@@ -263,6 +377,7 @@ export async function refreshEmailDomain(
 						: row.verifiedAt,
 				lastCheckedAt: now,
 				lastError: status.error,
+				recordChecks,
 			})
 			.where(eq(tables.emailDomain.id, row.id))
 			.returning();
@@ -274,7 +389,7 @@ export async function refreshEmailDomain(
 		});
 		const [updated] = await db
 			.update(tables.emailDomain)
-			.set({ lastCheckedAt: now })
+			.set({ lastCheckedAt: now, recordChecks })
 			.where(eq(tables.emailDomain.id, row.id))
 			.returning();
 		return updated;
@@ -287,5 +402,14 @@ export async function removeEmailDomain(row: EmailDomainRow): Promise<void> {
 	if (row.kind === EmailDomainKind.PLATFORM) {
 		await removePlatformRecords(emailDomainDnsRecords(row));
 	}
+	const managedRecords = await db.query.dnsRecord.findMany({
+		where: { emailDomainId: { eq: row.id } },
+		columns: { organizationDomainId: true },
+	});
 	await db.delete(tables.emailDomain).where(eq(tables.emailDomain.id, row.id));
+	for (const zoneId of new Set(
+		managedRecords.map((record) => record.organizationDomainId),
+	)) {
+		queueDomainSync(zoneId);
+	}
 }

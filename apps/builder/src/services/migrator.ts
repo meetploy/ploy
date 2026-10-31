@@ -1,6 +1,6 @@
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
-import { BuildLogLevel, db, DeploymentStatus, tables } from "@meetploy/db";
+import { BuildLogLevel, db, DeploymentStatus, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { initializeAuthSchema } from "./auth-schema.js";
@@ -72,6 +72,16 @@ export async function processDeploymentMigration(
 		throw new Error(`Deployment is ${deployment.status}`);
 	}
 	const deploymentId = deployment.id;
+	// Reject previews BEFORE auth schema access, including auth-only runs.
+	// The bindings below are shared production state, never preview resources.
+	if (
+		!project.repository ||
+		deployment.branch !== project.repository.defaultBranch
+	) {
+		throw new Error(
+			`Auth and DB migrations only run for the production branch ${project.repository?.defaultBranch ?? "(repository missing)"}; previews reuse production auth without applying migrations`,
+		);
+	}
 
 	const [databaseBindings, authBindings] = await Promise.all([
 		db.query.projectDatabaseBinding.findMany({
@@ -84,6 +94,12 @@ export async function processDeploymentMigration(
 
 	for (const binding of authBindings) {
 		await initializeAuthSchema(binding.databaseId, options.dbServiceUrl);
+		// Failed or interrupted initialization leaves new bindings unavailable;
+		// every redeploy retries the idempotent schema before publishing them.
+		await db
+			.update(tables.projectAuthBinding)
+			.set({ schemaReady: true })
+			.where(eq(tables.projectAuthBinding.id, binding.id));
 	}
 
 	if (!run.applyMigrations) {

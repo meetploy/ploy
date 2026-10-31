@@ -18,6 +18,13 @@
 import { DB_ERROR_RUNTIME_CODE } from "./db-error.js";
 import { SERVICE_UNAVAILABLE_RUNTIME_CODE } from "./service-unavailable-runtime.js";
 
+/**
+ * How long the handler waits for the db service before failing a call. The
+ * production runtime inside the worker gives up a second later, so the
+ * trusted side of the binding is the one that observes the timeout.
+ */
+export const DB_SERVICE_TIMEOUT_MS = 10_000;
+
 export const DB_RUNTIME_CODE = `${DB_ERROR_RUNTIME_CODE}
 
 function getFirstValueOrThrow(
@@ -230,7 +237,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
 export const DB_RUNTIME_CODE_PRODUCTION = `${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 ${DB_ERROR_RUNTIME_CODE}
 
-var DB_FETCH_TIMEOUT_MS = 10000;
+var DB_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS + 1000)};
 
 function getFirstValueOrThrow(row, colName) {
 	if (!(colName in row)) {

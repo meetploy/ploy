@@ -5,16 +5,20 @@ import {
 	AlertCircle,
 	CheckCircle2,
 	Clock,
+	Inbox,
 	Loader2,
 	Mail,
 	PauseCircle,
 	Plus,
 	RefreshCw,
+	Reply,
 	Server,
 	ShieldCheck,
 	Trash2,
 	XCircle,
 } from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -42,6 +46,7 @@ import {
 	DialogTrigger,
 	Input,
 	Label,
+	Switch,
 	Table,
 	TableBody,
 	TableCell,
@@ -50,6 +55,11 @@ import {
 	TableRow,
 	Tag,
 	Textarea,
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
 } from "@meetploy/storybook";
 
 import type { paths } from "@/lib/api/v1";
@@ -60,6 +70,8 @@ type EmailAccess = NonNullable<EmailResponse["access"]>;
 type EmailDomain = EmailResponse["domains"][number];
 type EmailDnsRecord = EmailDomain["records"][number];
 type RecordCheck = NonNullable<EmailDnsRecord["check"]>;
+type EmailInbound =
+	paths["/orgs/{orgId}/email/inbound"]["get"]["responses"][200]["content"]["application/json"]["messages"][number];
 
 const USE_CASE_MIN = 20;
 const USE_CASE_MAX = 2000;
@@ -86,7 +98,7 @@ export function EmailClient({ orgId, initialEmailData }: Props) {
 	const { selectedOrganization } = useDashboardContext();
 	const canManage = canManageOrganization(selectedOrganization?.userRole);
 
-	const { data, isLoading } = api.useQuery(
+	const { data, isLoading, isError, refetch } = api.useQuery(
 		"get",
 		"/orgs/{orgId}/email",
 		{ params: { path: { orgId } } },
@@ -102,6 +114,19 @@ export function EmailClient({ orgId, initialEmailData }: Props) {
 	}
 
 	const access = data?.access ?? null;
+	if (isError) {
+		return (
+			<Alert variant="destructive">
+				<AlertCircle />
+				<AlertTitle>Unable to load email settings</AlertTitle>
+				<AlertDescription>
+					<Button variant="outline" size="sm" onClick={() => void refetch()}>
+						Try again
+					</Button>
+				</AlertDescription>
+			</Alert>
+		);
+	}
 
 	return (
 		<div className="flex flex-col">
@@ -109,7 +134,7 @@ export function EmailClient({ orgId, initialEmailData }: Props) {
 				<div>
 					<h1 className="text-3xl font-bold tracking-tight">Email</h1>
 					<p className="text-sm text-muted-foreground mt-1">
-						Send transactional email from your projects
+						Send and receive email in your projects
 					</p>
 				</div>
 
@@ -121,8 +146,15 @@ export function EmailClient({ orgId, initialEmailData }: Props) {
 						canManage={canManage}
 					/>
 				) : (
-					<AccessSection orgId={orgId} access={access} canManage={canManage} />
+					<>
+						<AccessSection
+							orgId={orgId}
+							access={access}
+							canManage={canManage}
+						/>
+					</>
 				)}
+				<OrganizationReceivingSection orgId={orgId} />
 			</div>
 		</div>
 	);
@@ -385,10 +417,11 @@ function ApprovedSection({
 							<Tag variant="blue" icon={<ShieldCheck className="h-3 w-3" />}>
 								Managed by Ploy
 							</Tag>
+							<ReceivingTag />
 						</div>
 						<CardDescription>
-							Your organization's built-in sending domain. Ploy manages its DNS
-							records, so it works without any setup.
+							Your organization's built-in email domain. Ploy manages its DNS
+							records, so sending and receiving work without any setup.
 						</CardDescription>
 					</CardHeader>
 				</Card>
@@ -417,6 +450,300 @@ function ApprovedSection({
 				))
 			)}
 		</>
+	);
+}
+
+function ReceivingTag() {
+	return (
+		<Tag variant="success" icon={<Inbox className="h-3 w-3" />}>
+			Receiving
+		</Tag>
+	);
+}
+
+function InboundStatusTag({ status }: { status: EmailInbound["status"] }) {
+	switch (status) {
+		case "delivered":
+			return (
+				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
+					Delivered
+				</Tag>
+			);
+		case "relayed":
+			return (
+				<Tag variant="success" icon={<Reply className="h-3 w-3" />}>
+					Relayed
+				</Tag>
+			);
+		case "rejected":
+			return <Tag icon={<XCircle className="h-3 w-3" />}>Rejected</Tag>;
+		case "failed":
+			return (
+				<Tag variant="error" icon={<AlertCircle className="h-3 w-3" />}>
+					Failed
+				</Tag>
+			);
+		case "dropped":
+			return <Tag icon={<XCircle className="h-3 w-3" />}>Dropped</Tag>;
+		default:
+			return <Tag icon={<Clock className="h-3 w-3" />}>Delivering</Tag>;
+	}
+}
+
+/** Where received email goes, and what arrived recently. */
+function ReceivingSection({
+	orgId,
+	projectId,
+}: {
+	orgId: string;
+	projectId?: string;
+}) {
+	const api = useApi();
+	const params = { path: { orgId }, query: { projectId } };
+	const routes = api.useQuery("get", "/orgs/{orgId}/email/routes", { params });
+	const inbound = api.useQuery("get", "/orgs/{orgId}/email/inbound", {
+		params,
+	});
+	const routeList = routes.data?.routes ?? [];
+	const messages = inbound.data?.messages ?? [];
+	return (
+		<>
+			<div className="pt-2">
+				<h2 className="text-xl font-semibold tracking-tight">Receiving</h2>
+				<p className="text-sm text-muted-foreground mt-1">
+					Projects receive email in an email() handler, at the addresses listed
+					under email.receive in their ploy.yaml. With email.inbox: true a
+					project also gets a private inbox address, which works without email
+					access.
+				</p>
+			</div>
+			<Card>
+				<CardHeader>
+					<CardTitle>Routes</CardTitle>
+					<CardDescription>
+						{projectId
+							? "Addresses and domains delivering email to this project’s production deployment."
+							: "Addresses and domains that deliver email to a project, from each project’s production deployment."}
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					{routes.isLoading ? (
+						<div
+							role="status"
+							className="flex items-center gap-2 text-sm text-muted-foreground"
+						>
+							<Loader2 className="h-5 w-5 animate-spin" />
+							Loading routes…
+						</div>
+					) : routes.isError ? (
+						<Alert variant="destructive">
+							<AlertCircle />
+							<AlertTitle>Unable to load routes</AlertTitle>
+							<AlertDescription>
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() => void routes.refetch()}
+								>
+									Try again
+								</Button>
+							</AlertDescription>
+						</Alert>
+					) : routeList.length === 0 ? (
+						<p className="text-sm text-muted-foreground">
+							{projectId
+								? "This project has no email routes. Configure email.receive or email.inbox in ploy.yaml and deploy to production."
+								: "No project receives email yet. Configure email.receive or email.inbox in a project’s ploy.yaml and deploy to production."}
+						</p>
+					) : (
+						<div className="overflow-x-auto rounded-md border">
+							<Table>
+								<TableHeader>
+									<TableRow>
+										<TableHead>Address</TableHead>
+										<TableHead>Project</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{routeList.map((route) => (
+										<TableRow key={route.id}>
+											<TableCell className="font-mono text-sm">
+												<div className="flex flex-wrap items-center gap-2">
+													<span className="break-all">{route.pattern}</span>
+													{route.inbox && (
+														<Tag icon={<Inbox className="h-3 w-3" />}>
+															Inbox
+														</Tag>
+													)}
+												</div>
+											</TableCell>
+											<TableCell className="text-sm">
+												<Link
+													href={`/dashboard/${orgId}/${route.projectId}/email`}
+													className="font-medium hover:underline underline-offset-4"
+												>
+													{route.projectName}
+												</Link>
+											</TableCell>
+										</TableRow>
+									))}
+								</TableBody>
+							</Table>
+						</div>
+					)}
+				</CardContent>
+			</Card>
+			<Card>
+				<CardHeader>
+					<CardTitle>Inbound</CardTitle>
+					<CardDescription>
+						{projectId
+							? "The latest 100 emails received by this project."
+							: "The latest 100 received emails across all projects."}
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					{inbound.isLoading ? (
+						<div
+							role="status"
+							className="flex items-center gap-2 text-sm text-muted-foreground"
+						>
+							<Loader2 className="h-5 w-5 animate-spin" />
+							Loading messages…
+						</div>
+					) : inbound.isError ? (
+						<Alert variant="destructive">
+							<AlertCircle />
+							<AlertTitle>Unable to load received email</AlertTitle>
+							<AlertDescription>
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() => void inbound.refetch()}
+								>
+									Try again
+								</Button>
+							</AlertDescription>
+						</Alert>
+					) : messages.length === 0 ? (
+						<p className="text-sm text-muted-foreground">
+							{projectId
+								? "This project has not received any email yet."
+								: "No email received yet."}
+						</p>
+					) : (
+						<div className="overflow-x-auto rounded-md border">
+							<Table>
+								<TableHeader>
+									<TableRow>
+										<TableHead>Received</TableHead>
+										<TableHead>Message</TableHead>
+										<TableHead>Project</TableHead>
+										<TableHead>Status</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{messages.map((message) => (
+										<TableRow key={message.id}>
+											<TableCell className="align-top whitespace-nowrap text-xs text-muted-foreground">
+												{formatDateTime(message.createdAt)}
+											</TableCell>
+											<TableCell className="align-top whitespace-normal">
+												<div className="text-sm">{message.subject || "—"}</div>
+												<div className="text-xs text-muted-foreground break-all">
+													{message.from} →{" "}
+													<span className="font-mono">{message.recipient}</span>
+												</div>
+											</TableCell>
+											<TableCell className="align-top text-sm">
+												{message.projectId ? (
+													<Link
+														href={`/dashboard/${orgId}/${message.projectId}/email`}
+														className="font-medium hover:underline underline-offset-4"
+													>
+														{message.projectName ?? "Project"}
+													</Link>
+												) : (
+													"—"
+												)}
+											</TableCell>
+											<TableCell className="align-top whitespace-normal">
+												<div className="flex max-w-64 flex-col items-start gap-1">
+													<InboundStatusTag status={message.status} />
+													{(message.rejectReason ?? message.error) && (
+														<span className="text-xs text-muted-foreground">
+															{message.rejectReason ?? message.error}
+														</span>
+													)}
+												</div>
+											</TableCell>
+										</TableRow>
+									))}
+								</TableBody>
+							</Table>
+						</div>
+					)}
+				</CardContent>
+			</Card>
+		</>
+	);
+}
+
+/** Turns receiving on or off for a custom domain (owners and admins). */
+function ReceivingToggle({
+	orgId,
+	domain,
+	canManage,
+}: {
+	orgId: string;
+	domain: EmailDomain;
+	canManage: boolean;
+}) {
+	const api = useApi();
+	const { update } = useInvalidateEmail(orgId);
+	const mutation = api.useMutation(
+		"patch",
+		"/orgs/{orgId}/email/domains/{domainId}",
+		{
+			onSuccess: (result) => {
+				update((current) => ({
+					...current,
+					domains: current.domains.map((d) =>
+						d.id === result.domain.id ? result.domain : d,
+					),
+				}));
+				toast.success(
+					result.domain.receivingEnabled
+						? `${result.domain.domain} now receives email`
+						: `${result.domain.domain} no longer receives email`,
+				);
+			},
+		},
+	);
+
+	return (
+		<div className="flex items-start justify-between gap-4 rounded-md border p-3">
+			<div className="space-y-0.5">
+				<Label>Receive email</Label>
+				<p className="text-sm text-muted-foreground">
+					Routes all mail for {domain.domain} to your projects with an MX
+					record. Use a subdomain such as in.example.com, so the mailboxes on
+					your main domain keep working.
+					{!canManage && " Only owners and admins can change this."}
+				</p>
+			</div>
+			<Switch
+				aria-label="Receive email"
+				checked={domain.receivingEnabled}
+				disabled={!canManage || mutation.isPending}
+				onCheckedChange={(checked) => {
+					mutation.mutate({
+						params: { path: { orgId, domainId: domain.id } },
+						body: { receivingEnabled: checked },
+					});
+				}}
+			/>
+		</div>
 	);
 }
 
@@ -533,9 +860,6 @@ function CustomDomainCard({
 }) {
 	const api = useApi();
 	const { invalidate, update } = useInvalidateEmail(orgId);
-	const [checkedRecords, setCheckedRecords] = useState<EmailDnsRecord[] | null>(
-		null,
-	);
 	const [confirmRemove, setConfirmRemove] = useState(false);
 
 	const verifyMutation = api.useMutation(
@@ -543,7 +867,6 @@ function CustomDomainCard({
 		"/orgs/{orgId}/email/domains/{domainId}/verify",
 		{
 			onSuccess: (result) => {
-				setCheckedRecords(result.domain.records);
 				update((current) => ({
 					...current,
 					domains: current.domains.map((d) =>
@@ -574,8 +897,6 @@ function CustomDomainCard({
 		},
 	);
 
-	const records = checkedRecords ?? domain.records;
-
 	return (
 		<Card>
 			<CardHeader>
@@ -591,6 +912,7 @@ function CustomDomainCard({
 									Records managed by Ploy DNS
 								</Tag>
 							)}
+							{domain.receivingEnabled && <ReceivingTag />}
 						</div>
 						<CardDescription>
 							{domain.lastCheckedAt
@@ -643,10 +965,17 @@ function CustomDomainCard({
 						<AlertDescription>{domain.lastError}</AlertDescription>
 					</Alert>
 				)}
+				{domain.status === "verified" && (
+					<ReceivingToggle
+						orgId={orgId}
+						domain={domain}
+						canManage={canManage}
+					/>
+				)}
 				{domain.managedDns ? (
 					<p className="text-sm text-muted-foreground">
 						This domain uses Ploy DNS, so Ploy adds and maintains the DNS
-						records it needs for sending.
+						records it needs for sending and receiving.
 					</p>
 				) : (
 					<>
@@ -655,7 +984,13 @@ function CustomDomainCard({
 							if your provider appends the domain automatically, enter only the
 							part before it.
 						</p>
-						<DnsRecordsTable records={records} />
+						<DnsRecordsTable records={domain.records} />
+						{domain.recordsCheckedAt && (
+							<p className="text-xs text-muted-foreground">
+								Record status checked against public DNS{" "}
+								{formatDateTime(domain.recordsCheckedAt)}
+							</p>
+						)}
 					</>
 				)}
 			</CardContent>
@@ -823,5 +1158,145 @@ function RecordCheckTag({ check }: { check: RecordCheck }) {
 		<Tag variant="warning" icon={<Clock className="h-3 w-3" />}>
 			Missing
 		</Tag>
+	);
+}
+function OrganizationReceivingSection({ orgId }: { orgId: string }) {
+	const api = useApi();
+	const searchParams = useSearchParams();
+	const router = useRouter();
+	const pathname = usePathname();
+	const projectParam = searchParams.get("project");
+	const projectId =
+		projectParam && projectParam !== "all" ? projectParam : undefined;
+	const projects = api.useQuery("get", "/orgs/{id}/projects", {
+		params: { path: { id: orgId } },
+	});
+	const projectList = projects.data?.projects ?? [];
+	return (
+		<>
+			<div className="space-y-2 pt-2">
+				<Label htmlFor="email-project-filter">Project</Label>
+				<Select
+					value={projectId ?? "all"}
+					disabled={projects.isLoading || projects.isError}
+					onValueChange={(value) => {
+						const params = new URLSearchParams(searchParams.toString());
+						if (value === "all") {
+							params.delete("project");
+						} else {
+							params.set("project", value);
+						}
+						const query = params.toString();
+						router.push(query ? `${pathname}?${query}` : pathname, {
+							scroll: false,
+						});
+					}}
+				>
+					<SelectTrigger id="email-project-filter" className="w-full sm:w-64">
+						<SelectValue
+							placeholder={
+								projects.isLoading ? "Loading projects…" : "All projects"
+							}
+						/>
+					</SelectTrigger>
+					<SelectContent>
+						<SelectItem value="all">All projects</SelectItem>
+						{projectId &&
+							!projectList.some((project) => project.id === projectId) && (
+								<SelectItem value={projectId}>Selected project</SelectItem>
+							)}
+						{projectList.map((project) => (
+							<SelectItem key={project.id} value={project.id}>
+								{project.name}
+							</SelectItem>
+						))}
+					</SelectContent>
+				</Select>
+				{projects.isError && (
+					<Alert variant="destructive">
+						<AlertCircle />
+						<AlertTitle>Unable to load projects</AlertTitle>
+						<AlertDescription>
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={() => void projects.refetch()}
+							>
+								Try again
+							</Button>
+						</AlertDescription>
+					</Alert>
+				)}
+			</div>
+			<ReceivingSection orgId={orgId} projectId={projectId} />
+		</>
+	);
+}
+export function ProjectEmailClient({
+	orgId,
+	projectId,
+}: {
+	orgId: string;
+	projectId: string;
+}) {
+	const api = useApi();
+	const project = api.useQuery("get", "/projects/{id}", {
+		params: { path: { id: projectId } },
+	});
+	return (
+		<div className="space-y-4 pt-6">
+			<div>
+				<h1 className="text-3xl font-bold tracking-tight">
+					{project.data?.project.name
+						? `${project.data.project.name} · Email`
+						: "Project email"}
+				</h1>
+				<p className="text-sm text-muted-foreground mt-1">
+					Email routes and received messages for this project.
+				</p>
+			</div>
+			<Alert>
+				<Mail />
+				<AlertTitle>Organization email settings</AlertTitle>
+				<AlertDescription>
+					<p>
+						Sending access and domains are shared across your organization.
+						Manage sending domains, DNS records, and receiving access in{" "}
+						<Link
+							href={`/dashboard/${orgId}/email`}
+							className="font-medium underline underline-offset-4"
+						>
+							organization email settings
+						</Link>
+						.
+					</p>
+				</AlertDescription>
+			</Alert>
+			{project.isLoading ? (
+				<div
+					role="status"
+					className="flex items-center gap-2 py-8 text-sm text-muted-foreground"
+				>
+					<Loader2 className="h-5 w-5 animate-spin" />
+					Loading project…
+				</div>
+			) : project.isError ? (
+				<Alert variant="destructive">
+					<AlertCircle />
+					<AlertTitle>Unable to load project</AlertTitle>
+					<AlertDescription>
+						<Button
+							variant="outline"
+							size="sm"
+							onClick={() => void project.refetch()}
+						>
+							Try again
+						</Button>
+					</AlertDescription>
+				</Alert>
+			) : (
+				<ReceivingSection orgId={orgId} projectId={projectId} />
+			)}
+		</div>
 	);
 }

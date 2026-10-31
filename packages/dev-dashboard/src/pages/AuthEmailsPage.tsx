@@ -1,11 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Send, Trash2 } from "lucide-react";
+import { useState, type ChangeEvent } from "react";
 
 import { EmptyState, LoadingState, PageHeader } from "@/components/shared";
-import { clearAuthEmails, fetchAuthEmail, fetchAuthEmails } from "@/lib/api";
+import {
+	clearAuthEmails,
+	fetchAuthEmail,
+	fetchAuthEmails,
+	fetchConfig,
+	sendTestEmail,
+	type TestEmailInput,
+} from "@/lib/api";
 
 import {
+	Badge,
 	Button,
 	Card,
 	CardContent,
@@ -13,12 +21,15 @@ import {
 	CardHeader,
 	CardTitle,
 	cn,
+	Input,
+	Label,
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
+	Textarea,
 } from "@meetploy/storybook";
 
 /**
@@ -30,6 +41,107 @@ function previewDocument(html: string): string {
 	return /<head[^>]*>/i.test(html)
 		? html.replace(/<head[^>]*>/i, (head) => `${head}${base}`)
 		: `${base}${html}`;
+}
+
+/** Delivers a test email to the worker's email() handler. */
+function TestEmailCard({
+	receive,
+	inbox,
+}: {
+	receive: string[];
+	inbox: boolean;
+}) {
+	const queryClient = useQueryClient();
+	const defaultTo = receive[0]?.startsWith("*@")
+		? `test${receive[0].slice(1)}`
+		: (receive[0] ?? (inbox ? "inbox@in.ploy.email" : ""));
+	const [form, setForm] = useState<TestEmailInput>({
+		from: "sender@example.com",
+		to: defaultTo,
+		subject: "Hello",
+		text: "This is a test email from the Ploy dev dashboard.",
+	});
+	const send = useMutation({
+		mutationFn: sendTestEmail,
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({ queryKey: ["auth-emails"] });
+		},
+	});
+	const update =
+		(key: keyof TestEmailInput) =>
+		(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+			setForm({ ...form, [key]: event.target.value });
+		};
+	const outcome = send.data?.result;
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>Send test email</CardTitle>
+				<CardDescription>
+					Delivers an email to your worker&apos;s email() handler, as if it
+					arrived at an address in email.receive or the project&apos;s inbox
+					address. Replies and forwards land in the inbox below.
+				</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<form
+					className="grid gap-3 md:grid-cols-2"
+					onSubmit={(event) => {
+						event.preventDefault();
+						send.mutate(form);
+					}}
+				>
+					<div className="space-y-1">
+						<Label htmlFor="test-email-from">From</Label>
+						<Input
+							id="test-email-from"
+							value={form.from}
+							onChange={update("from")}
+						/>
+					</div>
+					<div className="space-y-1">
+						<Label htmlFor="test-email-to">To</Label>
+						<Input id="test-email-to" value={form.to} onChange={update("to")} />
+					</div>
+					<div className="space-y-1 md:col-span-2">
+						<Label htmlFor="test-email-subject">Subject</Label>
+						<Input
+							id="test-email-subject"
+							value={form.subject}
+							onChange={update("subject")}
+						/>
+					</div>
+					<div className="space-y-1 md:col-span-2">
+						<Label htmlFor="test-email-text">Text</Label>
+						<Textarea
+							id="test-email-text"
+							rows={3}
+							value={form.text}
+							onChange={update("text")}
+						/>
+					</div>
+					<div className="flex items-center gap-3 md:col-span-2">
+						<Button type="submit" size="sm" disabled={send.isPending}>
+							<Send className="mr-2 h-4 w-4" />
+							Send
+						</Button>
+						<span className="text-sm text-muted-foreground">
+							{send.error
+								? send.error.message
+								: outcome?.rejected
+									? `Rejected: ${outcome.rejected}`
+									: outcome?.relayed
+										? "Relayed to the original sender"
+										: outcome?.success
+											? "Handled by email()"
+											: (outcome?.error ?? "")}
+						</span>
+					</div>
+				</form>
+			</CardContent>
+		</Card>
+	);
 }
 
 function EmailPreview({ id }: { id: string }) {
@@ -48,10 +160,34 @@ function EmailPreview({ id }: { id: string }) {
 	return (
 		<div className="space-y-3">
 			<div className="space-y-1 text-sm">
+				{email.from && (
+					<div>
+						<span className="text-muted-foreground">From: </span>
+						{email.from}
+					</div>
+				)}
 				<div>
 					<span className="text-muted-foreground">To: </span>
 					{email.to}
 				</div>
+				{email.cc && (
+					<div>
+						<span className="text-muted-foreground">Cc: </span>
+						{email.cc}
+					</div>
+				)}
+				{email.bcc && (
+					<div>
+						<span className="text-muted-foreground">Bcc: </span>
+						{email.bcc}
+					</div>
+				)}
+				{email.replyTo && (
+					<div>
+						<span className="text-muted-foreground">Reply-To: </span>
+						{email.replyTo}
+					</div>
+				)}
 				<div>
 					<span className="text-muted-foreground">Subject: </span>
 					{email.subject}
@@ -60,13 +196,15 @@ function EmailPreview({ id }: { id: string }) {
 					{new Date(email.createdAt).toLocaleString()}
 				</div>
 			</div>
-			<iframe
-				title={email.subject}
-				sandbox="allow-popups allow-popups-to-escape-sandbox"
-				srcDoc={previewDocument(email.html)}
-				className="h-[560px] w-full rounded-md border bg-white"
-			/>
-			<details className="text-sm">
+			{email.html ? (
+				<iframe
+					title={email.subject}
+					sandbox="allow-popups allow-popups-to-escape-sandbox"
+					srcDoc={previewDocument(email.html)}
+					className="h-[560px] w-full rounded-md border bg-white"
+				/>
+			) : null}
+			<details className="text-sm" open={!email.html}>
 				<summary className="cursor-pointer text-muted-foreground">
 					Plain text
 				</summary>
@@ -85,6 +223,10 @@ export function AuthEmailsPage() {
 		queryKey: ["auth-emails"],
 		queryFn: fetchAuthEmails,
 		refetchInterval: 3000,
+	});
+	const { data: config } = useQuery({
+		queryKey: ["config"],
+		queryFn: fetchConfig,
 	});
 	const clear = useMutation({
 		mutationFn: clearAuthEmails,
@@ -113,13 +255,19 @@ export function AuthEmailsPage() {
 						Clear inbox
 					</Button>
 				</PageHeader>
+				{config?.email && (
+					<TestEmailCard
+						receive={config.email.receive ?? []}
+						inbox={config.email.inbox ?? false}
+					/>
+				)}
 				<div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
 					<Card>
 						<CardHeader>
 							<CardTitle>Inbox</CardTitle>
 							<CardDescription>
-								Verification and password reset emails from Ploy Auth. Under
-								ploy dev nothing is sent; every email lands here.
+								Emails from Ploy Auth and from your worker&apos;s email binding.
+								Under ploy dev nothing is sent; every email lands here.
 							</CardDescription>
 						</CardHeader>
 						<CardContent>
@@ -127,13 +275,15 @@ export function AuthEmailsPage() {
 								<LoadingState />
 							) : emails.length === 0 ? (
 								<EmptyState>
-									No emails yet. Sign up or request a password reset to see one.
+									No emails yet. Send one from your worker, sign up or request a
+									password reset to see one.
 								</EmptyState>
 							) : (
 								<Table>
 									<TableHeader>
 										<TableRow>
 											<TableHead>Time</TableHead>
+											<TableHead>Type</TableHead>
 											<TableHead>To</TableHead>
 											<TableHead>Subject</TableHead>
 										</TableRow>
@@ -152,6 +302,11 @@ export function AuthEmailsPage() {
 											>
 												<TableCell className="whitespace-nowrap text-xs text-muted-foreground">
 													{new Date(email.createdAt).toLocaleTimeString()}
+												</TableCell>
+												<TableCell>
+													<Badge variant="outline">
+														{email.purpose === "worker" ? "Worker" : "Auth"}
+													</Badge>
 												</TableCell>
 												<TableCell className="text-sm">{email.to}</TableCell>
 												<TableCell className="text-sm">

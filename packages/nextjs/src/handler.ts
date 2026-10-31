@@ -1,7 +1,7 @@
 /**
  * Ploy development handler for Next.js.
  *
- * This module provides route handlers for queue, workflow, and cron
+ * This module provides route handlers for queue, workflow, cron, and email
  * processing during local development. It eliminates the need for users to create
  * their own handler routes.
  *
@@ -15,10 +15,20 @@
  */
 
 import { getPloyContext } from "./context.js";
+import {
+	createEmailError,
+	createInboundEmailMessage,
+} from "./email-inbound-runtime.js";
 import { importPloyHandlers } from "./handlers-source.js";
+import {
+	createWorkflowRuntime,
+	formatErrorForStorage,
+	WORKFLOW_SUSPENDABLE_HEADER,
+} from "./workflow-step-runtime.js";
 
 import type { PloyEnv } from "./types.js";
 import type {
+	EmailHandler,
 	ExecutionContext,
 	QueueMessageEvent,
 	ScheduledEvent,
@@ -51,47 +61,7 @@ interface PloyHandlers {
 		env: PloyEnv,
 		ctx: ExecutionContext,
 	) => void | Promise<void>;
-}
-
-const MAX_ERROR_CAUSE_DEPTH = 5;
-
-function formatErrorForStorage(error: unknown): string {
-	if (!(error instanceof Error)) {
-		return String(error);
-	}
-
-	let result = error.stack ?? `${error.name}: ${error.message}`;
-	const seen = new Set<unknown>();
-	let cause: unknown = error.cause;
-	let depth = 0;
-
-	while (
-		cause !== null &&
-		cause !== undefined &&
-		depth < MAX_ERROR_CAUSE_DEPTH
-	) {
-		if (seen.has(cause)) {
-			result += "\n\nCaused by: [cycle detected in error causes]";
-			break;
-		}
-		seen.add(cause);
-
-		if (cause instanceof Error) {
-			result += `\n\nCaused by: ${cause.stack ?? `${cause.name}: ${cause.message}`}`;
-			cause = cause.cause;
-		} else {
-			result += `\n\nCaused by: ${typeof cause === "string" ? cause : JSON.stringify(cause)}`;
-			break;
-		}
-
-		depth++;
-	}
-
-	if (cause !== null && cause !== undefined && depth >= MAX_ERROR_CAUSE_DEPTH) {
-		result += "\n\nCaused by: [additional error causes truncated]";
-	}
-
-	return result;
+	email?: EmailHandler<PloyEnv>;
 }
 
 /**
@@ -269,14 +239,14 @@ async function handleCronTrigger(request: Request): Promise<Response> {
 }
 
 /**
- * Handle workflow execution from the workflow dispatcher.
+ * Handle workflow execution from the workflow dispatcher. A dispatch with the
+ * suspendable header runs one new step and answers `{ suspended: true }` so
+ * the emulator dispatches the next one, matching production.
  */
 async function handleWorkflowExecution(request: Request): Promise<Response> {
 	const apiUrl = process.env.PLOY_MOCK_SERVER_URL ?? "http://localhost:4003";
-	let executionId: string | null = null;
-	let workflowName: string | null = null;
-	let input: unknown = {};
-	let step: WorkflowStep | null = null;
+	const workflowName = request.headers.get("X-Ploy-Workflow-Name");
+	const executionId = request.headers.get("X-Ploy-Execution-Id");
 
 	const handlers = await getHandlers();
 	if (!handlers?.workflows) {
@@ -285,259 +255,71 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			{ status: 404 },
 		);
 	}
+	if (!workflowName || !executionId) {
+		return createResponse(
+			{ success: false, error: "Missing workflow headers" },
+			{ status: 400 },
+		);
+	}
 
-	try {
-		workflowName = request.headers.get("X-Ploy-Workflow-Name");
-		executionId = request.headers.get("X-Ploy-Execution-Id");
-
-		if (!workflowName || !executionId) {
-			return createResponse(
-				{ success: false, error: "Missing workflow headers" },
-				{ status: 400 },
-			);
-		}
-
-		input = await request.json();
-
-		// eslint-disable-next-line no-console
-		console.log("[Ploy Handler] Starting workflow:", {
-			workflowName,
-			executionId,
-		});
-
-		const { env } = getPloyContext();
-
-		if (!(workflowName in handlers.workflows)) {
-			const errorMessage = `Unknown workflow: ${workflowName}`;
-			await fetch(`${apiUrl}/workflow/fail`, {
+	const runtime = createWorkflowRuntime({
+		post: (path, body) =>
+			fetch(`${apiUrl}/workflow/${path}`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, error: errorMessage }),
-			});
-			return createResponse(
-				{ success: false, error: errorMessage },
-				{ status: 400 },
-			);
-		}
+				body,
+			}),
+		formatError: formatErrorForStorage,
+	});
+	const fail = (error: Error) =>
+		fetch(`${apiUrl}/workflow/fail`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ executionId, error: error.message }),
+		}).catch(() => {});
 
-		// Create the step context
-		const execId = executionId;
-		let stepIndex = 0;
-
-		step = {
-			async run<T>(
-				stepName: string,
-				fn: () => T | Promise<T>,
-				options?: { retries?: number; input?: unknown },
-			): Promise<T> {
-				const currentStepIndex = stepIndex++;
-				const maxRetries = options?.retries ?? 0;
-
-				const startResponse = await fetch(`${apiUrl}/workflow/step/start`, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						executionId: execId,
-						stepName,
-						stepIndex: currentStepIndex,
-						input: options?.input,
-					}),
-				});
-
-				if (!startResponse.ok) {
-					throw new Error(
-						`Failed to start step: ${await startResponse.text()}`,
-					);
-				}
-
-				const startResult = (await startResponse.json()) as {
-					success: boolean;
-					alreadyCompleted?: boolean;
-					output?: T;
-				};
-
-				if (startResult.alreadyCompleted) {
-					return startResult.output as T;
-				}
-
-				const startTime = Date.now();
-				let lastError: Error | null = null;
-
-				for (let attempt = 0; attempt <= maxRetries; attempt++) {
-					try {
-						const result = await fn();
-						const durationMs = Date.now() - startTime;
-
-						await fetch(`${apiUrl}/workflow/step/complete`, {
-							method: "POST",
-							headers: { "Content-Type": "application/json" },
-							body: JSON.stringify({
-								executionId: execId,
-								stepName,
-								input: options?.input,
-								output: result,
-								durationMs,
-								attempt: attempt + 1,
-								maxRetries,
-							}),
-						});
-
-						return result;
-					} catch (error) {
-						lastError =
-							error instanceof Error ? error : new Error(String(error));
-						if (attempt < maxRetries) {
-							const durationMs = Date.now() - startTime;
-							const retryResponse = await fetch(
-								`${apiUrl}/workflow/step/retry`,
-								{
-									method: "POST",
-									headers: { "Content-Type": "application/json" },
-									body: JSON.stringify({
-										executionId: execId,
-										stepName,
-										input: options?.input,
-										error: formatErrorForStorage(lastError),
-										durationMs,
-										attempt: attempt + 1,
-										maxRetries,
-									}),
-								},
-							);
-
-							if (!retryResponse.ok) {
-								throw new Error(
-									`Failed to record step retry: ${await retryResponse.text()}`,
-								);
-							}
-
-							await new Promise<void>((resolve) => {
-								setTimeout(
-									resolve,
-									Math.min(1000 * Math.pow(2, attempt), 30000),
-								);
-							});
-						}
-					}
-				}
-
-				const durationMs = Date.now() - startTime;
-				await fetch(`${apiUrl}/workflow/step/fail`, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						executionId: execId,
-						stepName,
-						input: options?.input,
-						error: formatErrorForStorage(
-							lastError ?? new Error("Step execution failed"),
-						),
-						durationMs,
-						attempt: maxRetries + 1,
-						maxRetries,
-					}),
-				});
-
-				throw lastError ?? new Error("Step execution failed");
-			},
-
-			async sleep(durationMs: number): Promise<void> {
-				const sleepStepName = `__sleep_${String(stepIndex++)}`;
-
-				await fetch(`${apiUrl}/workflow/step/start`, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						executionId: execId,
-						stepName: sleepStepName,
-						stepIndex: stepIndex - 1,
-						input: { sleptMs: durationMs },
-					}),
-				});
-
-				await new Promise<void>((resolve) => {
-					setTimeout(resolve, durationMs);
-				});
-
-				await fetch(`${apiUrl}/workflow/step/complete`, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						executionId: execId,
-						stepName: sleepStepName,
-						input: { sleptMs: durationMs },
-						output: { sleptMs: durationMs },
-						durationMs,
-						attempt: 1,
-						maxRetries: 0,
-					}),
-				});
-			},
-		};
+	try {
+		const input: unknown = await request.json();
+		const { env } = getPloyContext();
 
 		const workflowEntry = handlers.workflows[workflowName];
 		const workflowFn = workflowEntry?.handler;
 		if (typeof workflowFn !== "function") {
-			throw new Error(
-				`Invalid workflow definition for: ${workflowName}. Expected { handler: Function, onError?: Function }.`,
+			const error = new Error(
+				workflowName in handlers.workflows
+					? `Invalid workflow definition for: ${workflowName}. Expected { handler: Function, onError?: Function }.`
+					: `Unknown workflow: ${workflowName}`,
+			);
+			await fail(error);
+			return createResponse(
+				{ success: false, error: error.message },
+				{ status: 400 },
 			);
 		}
-		const context = { input, step, env };
-		const output = await workflowFn(context);
 
-		// Mark workflow as complete
-		await fetch(`${apiUrl}/workflow/complete`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ executionId, output }),
-		});
-
-		// eslint-disable-next-line no-console
-		console.log("[Ploy Handler] Workflow completed:", output);
-
+		const output = await runtime.executeWorkflow(
+			executionId,
+			workflowFn,
+			input,
+			env,
+			0,
+			workflowEntry.onError,
+			{
+				suspendable:
+					request.headers.get(WORKFLOW_SUSPENDABLE_HEADER) === "true",
+			},
+		);
+		if (runtime.isSuspended(output)) {
+			return createResponse({
+				success: true,
+				suspended: true,
+				resumeAt: output.resumeAt,
+			});
+		}
 		return createResponse({ success: true, output });
 	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.error("[Ploy Handler] Workflow error:", error);
-
-		// Call onError hook if defined
-		if (workflowName && workflowName in handlers.workflows) {
-			const catchOnError = handlers.workflows[workflowName]?.onError;
-			if (catchOnError) {
-				try {
-					const err = error instanceof Error ? error : new Error(String(error));
-					const { env: catchEnv } = getPloyContext();
-					const errorStep: WorkflowStep = step ?? {
-						run: () => {
-							throw new Error("Cannot run steps in onError handler");
-						},
-						sleep: () => {
-							throw new Error("Cannot sleep in onError handler");
-						},
-					};
-					await catchOnError(err, {
-						input,
-						step: errorStep,
-						env: catchEnv,
-					});
-				} catch (onErrorError) {
-					// eslint-disable-next-line no-console
-					console.error("[Ploy Handler] onError handler failed:", onErrorError);
-				}
-			}
-		}
-
-		if (executionId) {
-			await fetch(`${apiUrl}/workflow/fail`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					executionId,
-					error: error instanceof Error ? error.message : String(error),
-				}),
-			}).catch(() => {});
-		}
-
 		return createResponse(
 			{
 				success: false,
@@ -559,13 +341,14 @@ export async function GET(): Promise<Response> {
 		hasQueueHandler: !!handlers?.message,
 		hasWorkflowHandlers: !!handlers?.workflows,
 		hasScheduledHandler: !!handlers?.scheduled,
+		hasEmailHandler: !!handlers?.email,
 		workflowNames: handlers?.workflows ? Object.keys(handlers.workflows) : [],
 	});
 }
 
 /**
- * POST handler - processes queue messages, workflow executions, and cron
- * triggers.
+ * POST handler - processes queue messages, workflow executions, cron
+ * triggers, and received emails.
  */
 export async function POST(request: Request): Promise<Response> {
 	// Check for queue message delivery
@@ -583,8 +366,68 @@ export async function POST(request: Request): Promise<Response> {
 		return await handleCronTrigger(request);
 	}
 
+	if (request.headers.get("X-Ploy-Email-Trigger") === "true") {
+		return await handleEmailTrigger(request);
+	}
+
 	return createResponse(
 		{ success: false, error: "Unknown request type" },
 		{ status: 400 },
 	);
+}
+/**
+ * Handle a received email from `ploy dev`'s "Send test email". Mirrors the
+ * production wrapper: the envelope arrives in `X-Ploy-Email-*` headers, the
+ * raw message is the body, and reply()/forward() go to the emulator.
+ */
+async function handleEmailTrigger(request: Request): Promise<Response> {
+	const handlers = await getHandlers();
+	if (!handlers?.email) {
+		return createResponse(
+			{
+				success: false,
+				code: "no_email_handler",
+				error:
+					"No email handler registered. Export an email(message, env, ctx) handler to receive email.",
+			},
+			{ status: 501 },
+		);
+	}
+
+	const apiUrl = process.env.PLOY_MOCK_SERVER_URL ?? "http://localhost:4003";
+	const inbound = await createInboundEmailMessage(
+		request,
+		async (path, init) => {
+			const response = await fetch(`${apiUrl}/email/${path}`, init);
+			const data = (await response.json().catch(() => null)) as {
+				code?: string;
+				message?: string;
+			} | null;
+			if (!response.ok) {
+				throw createEmailError(response.status, data);
+			}
+			return data;
+		},
+		createEmailError,
+	);
+
+	try {
+		const { env, ctx: requestCtx } = getPloyContext();
+		const ctx: ExecutionContext = requestCtx ?? {
+			waitUntil: () => {},
+			passThroughOnException: () => {},
+		};
+		await handlers.email(inbound.message, env, ctx);
+		return createResponse(inbound.result());
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.error("[Ploy Handler] Email error:", error);
+		return createResponse(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			{ status: 500 },
+		);
+	}
 }

@@ -1,3 +1,4 @@
+import { processEmailDeliveryNotifications } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 
 import { processAnalyticsAggregationJob } from "./analytics-aggregator.js";
@@ -6,7 +7,9 @@ import {
 	processDiagnosticAggregation,
 	processDiagnosticRetention,
 } from "./diagnostic-aggregation.js";
+import { processDnsDelegationJob, processDnsSyncJob } from "./dns-sync.js";
 import { processEmailDomainsJob } from "./email-domains.js";
+import { processEmailInboundJob } from "./email-inbound.js";
 import { processInsightsAggregationJob } from "./insights-aggregator.js";
 import { processLogRetentionJob } from "./log-retention.js";
 
@@ -50,10 +53,34 @@ export const JOBS: WorkerJob[] = [
 		execute: processEmailDomainsJob,
 	},
 	{
+		name: "email-delivery-notifications",
+		lockKey: "worker:email-delivery-notifications:lock",
+		intervalMs: 1000,
+		execute: processEmailDeliveryNotifications,
+	},
+	{
+		name: "email-inbound",
+		lockKey: "worker:email-inbound:lock",
+		intervalMs: 5000,
+		execute: processEmailInboundJob,
+	},
+	{
 		name: "log-retention",
 		lockKey: "worker:log-retention:lock",
 		intervalMs: 60 * 60 * 1000, // hourly
 		execute: processLogRetentionJob,
+	},
+	{
+		name: "dns-sync",
+		lockKey: "worker:dns-sync:lock",
+		intervalMs: 30000,
+		execute: processDnsSyncJob,
+	},
+	{
+		name: "dns-delegation",
+		lockKey: "worker:dns-delegation:lock",
+		intervalMs: 5 * 60 * 1000,
+		execute: processDnsDelegationJob,
 	},
 ];
 

@@ -16,6 +16,7 @@
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
+		"@better-auth/passkey": "catalog:",
 		"@hono/node-server": "^1.19.0",
 		"@hono/swagger-ui": "^0.5.1",
 		"@hono/zod-openapi": "^1.2.0",
@@ -23,6 +24,7 @@
 		"@llmgateway/ai-sdk-provider": "3.8.1",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
+		"@meetploy/dns": "workspace:*",
 		"@meetploy/email": "workspace:*",
 		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
@@ -50,7 +52,7 @@
 		"stripe": "18.1.1",
 		"unique-names-generator": "4.7.1",
 		"yaml": "2.8.1",
-		"zod": "4.3.5",
+		"zod": "4.6.7",
 		"zod-openapi": "^5.4.6"
 	},
 	"devDependencies": {

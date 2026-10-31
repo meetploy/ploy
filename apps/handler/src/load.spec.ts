@@ -110,6 +110,11 @@ describe("loadModulesFromFiles", () => {
 					type: "data",
 					content: new Uint8Array([0, 97, 115, 109]),
 				},
+				{
+					path: "server/font.ttf.bin",
+					type: "data",
+					content: new Uint8Array([1, 2, 3]),
+				},
 			],
 		});
 		s3Mocks.getObjectResponse.mockResolvedValue(
@@ -141,14 +146,61 @@ describe("loadModulesFromFiles", () => {
 		expect(result.modules[`${prefix}server/chunk.cjs`]).toEqual({
 			cjs: "module.exports = {};",
 		});
+		// Wasm loads as a compiled `wasm` module: a `data` module would hand the
+		// worker raw bytes that workerd refuses to compile at runtime.
+		const wasmModule = result.modules[`${prefix}server/module.wasm`];
+		expect(wasmModule.data).toBeUndefined();
+		expect(Array.from(new Uint8Array(wasmModule.wasm!))).toEqual([
+			0, 97, 115, 109,
+		]);
+		expect(result.modules[`${prefix}server/module.wasm?module`]).toEqual(
+			wasmModule,
+		);
 		expect(
 			Array.from(
-				new Uint8Array(result.modules[`${prefix}server/module.wasm`].data!),
+				new Uint8Array(result.modules[`${prefix}server/font.ttf.bin`].data!),
 			),
-		).toEqual([0, 97, 115, 109]);
-		expect(result.modules[`${prefix}server/module.wasm?module`]).toEqual(
-			result.modules[`${prefix}server/module.wasm`],
-		);
+		).toEqual([1, 2, 3]);
+	});
+
+	it("registers wasm objects as compiled modules without a module pack", async () => {
+		const prefix = "sites/project/deployment/";
+		s3Mocks.getObject.mockImplementation(async (key: string) => {
+			if (key === `${prefix}worker.js`) {
+				return "export default {};";
+			}
+			return null;
+		});
+		s3Mocks.getObjectResponse.mockImplementation(async (key: string) => {
+			if (key === `${prefix}resvg.wasm`) {
+				return new Response(new Uint8Array([0, 97, 115, 109]));
+			}
+			if (key === `${prefix}font.ttf.bin`) {
+				return new Response(new Uint8Array([1, 2, 3]));
+			}
+			return null;
+		});
+		s3Mocks.listObjects.mockResolvedValue([
+			{ Key: `${prefix}resvg.wasm` },
+			{ Key: `${prefix}font.ttf.bin` },
+		]);
+
+		const result = await loadModulesFromFiles(prefix, {
+			S3_BUCKET: "ploy",
+			S3_REGION: "us-east-1",
+			S3_ACCESS_KEY_ID: "access-key",
+			S3_SECRET_ACCESS_KEY: "secret-key",
+		});
+
+		const wasmModule = result.modules[`${prefix}resvg.wasm`];
+		expect(Object.keys(wasmModule)).toEqual(["wasm"]);
+		expect(Array.from(new Uint8Array(wasmModule.wasm!))).toEqual([
+			0, 97, 115, 109,
+		]);
+		expect(result.modules[`${prefix}resvg.wasm?module`]).toEqual(wasmModule);
+		expect(Object.keys(result.modules[`${prefix}font.ttf.bin`])).toEqual([
+			"data",
+		]);
 	});
 
 	it("falls back to individual objects when the module pack is missing", async () => {

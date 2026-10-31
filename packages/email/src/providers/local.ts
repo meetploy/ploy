@@ -4,7 +4,12 @@ import nodemailer from "nodemailer";
 
 import { logger } from "@meetploy/logger";
 
-import type { EmailProvider, OutgoingEmail } from "@/providers/types.js";
+import type {
+	EmailProvider,
+	OutgoingEmail,
+	OutgoingRawEmail,
+	ProviderSendResult,
+} from "@/providers/types.js";
 
 /**
  * Providers without domain verification: any domain is accepted as soon as it
@@ -35,19 +40,49 @@ function unverifiedDomains(): Pick<
 	};
 }
 
+function logged(): ProviderSendResult {
+	const messageId = `log-${randomUUID()}`;
+	return { messageId, headerMessageId: `<${messageId}@localhost>` };
+}
+
+/** SMTP returns the Message-ID header it set; it doubles as the ID. */
+function smtpSent(info: { messageId: string }): ProviderSendResult {
+	return { messageId: info.messageId, headerMessageId: info.messageId };
+}
+
 /** Logs messages instead of sending them (local development and tests). */
 export function createLogProvider(): EmailProvider {
 	return {
 		name: "log",
+		async sendBounce(input) {
+			// Do not log the original message, sender, recipient, or receiver ID.
+			logger.info(
+				"Delivery status notification simulated (EMAIL_PROVIDER=log)",
+				{
+					reason: input.reason,
+				},
+			);
+			return { messageId: logged().messageId };
+		},
 		...unverifiedDomains(),
 		async send(email: OutgoingEmail) {
 			logger.info("Email not sent (EMAIL_PROVIDER=log)", {
 				from: email.from,
 				to: email.to,
+				cc: email.cc,
+				bcc: email.bcc,
 				subject: email.subject,
 				text: email.text,
 			});
-			return { messageId: `log-${randomUUID()}` };
+			return logged();
+		},
+		async sendRaw(email: OutgoingRawEmail) {
+			logger.info("Raw email not sent (EMAIL_PROVIDER=log)", {
+				from: email.from,
+				to: email.to,
+				size: email.raw.byteLength,
+			});
+			return logged();
 		},
 	};
 }
@@ -66,17 +101,28 @@ export function createSmtpProvider(): EmailProvider {
 
 	return {
 		name: "smtp",
+		// No native DSN support: never fabricate an ordinary SMTP auto-reply.
 		...unverifiedDomains(),
 		async send(email: OutgoingEmail) {
 			const info = await transport.sendMail({
 				from: email.from,
 				to: email.to,
+				cc: email.cc,
+				bcc: email.bcc,
 				replyTo: email.replyTo,
 				subject: email.subject,
-				html: email.html,
-				text: email.text,
+				html: email.html || undefined,
+				text: email.text || undefined,
+				headers: email.headers,
 			});
-			return { messageId: info.messageId };
+			return smtpSent(info);
+		},
+		async sendRaw(email: OutgoingRawEmail) {
+			const info = await transport.sendMail({
+				envelope: { from: email.from, to: email.to },
+				raw: Buffer.from(email.raw),
+			});
+			return smtpSent(info);
 		},
 	};
 }

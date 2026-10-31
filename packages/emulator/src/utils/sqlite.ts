@@ -47,7 +47,12 @@ CREATE TABLE IF NOT EXISTS workflow_executions (
   error TEXT,
   started_at INTEGER,
   completed_at INTEGER,
-  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+  created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  dispatched_at INTEGER,
+  -- Epoch milliseconds a step.sleep() ends at; the other times are seconds.
+  resume_at INTEGER,
+  -- Dispatch target registered by the Next.js dev handler.
+  dispatch_url TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_workflow_executions_status
@@ -109,20 +114,26 @@ CREATE TABLE IF NOT EXISTS auth_settings (
   allow_signups INTEGER NOT NULL DEFAULT 1,
   require_email_verification INTEGER NOT NULL DEFAULT 0,
   require_name INTEGER NOT NULL DEFAULT 0,
+  email_templates TEXT,
   updated_at INTEGER DEFAULT (strftime('%s', 'now'))
 );
 
 -- Insert default settings if not exists
 INSERT OR IGNORE INTO auth_settings (id) VALUES (1);
 
--- Auth emails captured locally instead of being sent
+-- Auth and worker emails captured locally instead of being sent
 CREATE TABLE IF NOT EXISTS auth_emails (
   id TEXT PRIMARY KEY,
   created_at TEXT NOT NULL,
   to_address TEXT NOT NULL,
   subject TEXT NOT NULL,
   html TEXT NOT NULL,
-  text TEXT NOT NULL
+  text TEXT NOT NULL,
+  purpose TEXT NOT NULL DEFAULT 'auth',
+  from_address TEXT,
+  cc_address TEXT,
+  bcc_address TEXT,
+  reply_to_address TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_auth_emails_created
@@ -221,7 +232,7 @@ export function initializeDatabases(
 	const emulatorDb = openDatabase(join(dataDir, "emulator.db"));
 	emulatorDb.pragma("journal_mode = WAL");
 	emulatorDb.exec(EMULATOR_SCHEMA);
-	ensureStateTableCompatibility(emulatorDb);
+	ensureTableCompatibility(emulatorDb);
 
 	function getDatabase(bindingName: string): SqliteDatabase {
 		let db = databases.get(bindingName);
@@ -359,25 +370,40 @@ VALUES ('${escapedFilename}');
 	}
 }
 
-function ensureStateTableCompatibility(db: SqliteDatabase): void {
-	const columns = db
-		.prepare(`PRAGMA table_info("state_entries")`)
-		.all() as Array<{
+/** Adds columns introduced after a table was first created. */
+function ensureColumns(
+	db: SqliteDatabase,
+	table: string,
+	columns: Record<string, string>,
+): void {
+	const existing = db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{
 		name: string;
 	}>;
-	const columnNames = new Set(columns.map((column) => column.name));
-
-	if (!columnNames.has("metadata")) {
-		db.exec(`ALTER TABLE state_entries ADD COLUMN metadata TEXT`);
+	const columnNames = new Set(existing.map((column) => column.name));
+	for (const [name, definition] of Object.entries(columns)) {
+		if (!columnNames.has(name)) {
+			db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+		}
 	}
+}
 
-	if (!columnNames.has("expiration")) {
-		db.exec(`ALTER TABLE state_entries ADD COLUMN expiration INTEGER`);
-	}
-
-	if (!columnNames.has("encoding")) {
-		db.exec(
-			`ALTER TABLE state_entries ADD COLUMN encoding TEXT NOT NULL DEFAULT 'text'`,
-		);
-	}
+function ensureTableCompatibility(db: SqliteDatabase): void {
+	ensureColumns(db, "state_entries", {
+		metadata: "TEXT",
+		expiration: "INTEGER",
+		encoding: "TEXT NOT NULL DEFAULT 'text'",
+	});
+	ensureColumns(db, "auth_settings", { email_templates: "TEXT" });
+	ensureColumns(db, "auth_emails", {
+		purpose: "TEXT NOT NULL DEFAULT 'auth'",
+		from_address: "TEXT",
+		cc_address: "TEXT",
+		bcc_address: "TEXT",
+		reply_to_address: "TEXT",
+	});
+	ensureColumns(db, "workflow_executions", {
+		dispatched_at: "INTEGER",
+		resume_at: "INTEGER",
+		dispatch_url: "TEXT",
+	});
 }

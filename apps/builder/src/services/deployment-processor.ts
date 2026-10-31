@@ -1,13 +1,11 @@
-import crypto from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
-import { describeGitHubTokenFailure } from "@/utils/github-oauth-config.js";
 import { deriveNextServerActionsEncryptionKey } from "@/utils/next-encryption-key.js";
 
-import { renewLock, ProjectStatus } from "@meetploy/db";
+import { renewLock } from "@meetploy/db";
 import {
 	and,
 	BuildLogLevel,
@@ -28,6 +26,7 @@ import {
 } from "@meetploy/shared";
 import { SourceAuthError } from "@meetploy/source";
 
+import { prepareAuthDatabase, syncAuthBinding } from "./auth-provisioning.js";
 import { initializeAuthSchema } from "./auth-schema.js";
 import { cleanupDynamicBuildDirectory } from "./build.js";
 import {
@@ -40,7 +39,9 @@ import {
 	IN_PROGRESS_STATUSES,
 	isNextDeployment,
 } from "./deployment-queue.js";
+import { verifyDeploymentSource } from "./deployment-source.js";
 import { deploymentDeadline } from "./deployment-timeout.js";
+import { syncEmailBinding } from "./email-bindings.js";
 import {
 	usesSandbox,
 	branchBuildLockKey,
@@ -56,6 +57,7 @@ import {
 import {
 	createStatusReporter,
 	formatFailureDescription,
+	GITHUB_ACCESS_ERROR_MESSAGE,
 } from "./github-status-reporter.js";
 import {
 	redeployedMessage,
@@ -82,8 +84,13 @@ import {
 	mapKindToProjectKind,
 	normalizePloyConfig,
 	getServiceProject,
-	getServiceBranch,
 } from "./ploy-config.js";
+import {
+	parseServiceBindingTargetId,
+	resolveServiceBindingTargets,
+	serviceBindingTargetId,
+	ServiceBindingTargetError,
+} from "./service-bindings.js";
 import { uploadToS3 } from "./upload.js";
 
 import type { Semaphore } from "./lock-manager.js";
@@ -96,6 +103,14 @@ const PENDING_BATCH_SIZE = 50;
 
 /** Deployments this builder has started and not finished, so polls skip them. */
 const dispatchedDeployments = new Set<string>();
+
+/**
+ * Deployment jobs still running, counted until they have fully unwound and
+ * released their locks (unlike `runningDeployments`, which they leave first).
+ */
+export function inFlightDeploymentCount(): number {
+	return dispatchedDeployments.size;
+}
 
 /** "42s" or "5m 53s". */
 function formatQueueWait(ms: number): string {
@@ -305,6 +320,17 @@ async function performDeployment(
 	const customBuildCommand = project.buildCommand ?? undefined;
 	const customOutDir = project.outputDirectory ?? undefined;
 
+	const deployment = await db.query.deployment.findFirst({
+		where: { id: { eq: deploymentId }, projectId: { eq: projectId } },
+	});
+	if (!deployment) {
+		throw new Error(`Deployment not found: ${deploymentId}`);
+	}
+	if (deployment.commitSha !== commitSha) {
+		throw new Error("Deployment commit does not match the requested build");
+	}
+	await verifyDeploymentSource(repository, project, deployment);
+
 	// Fetch environment variables for the project
 	const environmentVariablesRecords =
 		await db.query.environmentVariable.findMany({
@@ -321,19 +347,6 @@ async function performDeployment(
 		acc[variable.key] = variable.value;
 		return acc;
 	}, {});
-
-	// Fetch deployment info to enrich with PLOY URLs
-	const deployment = await db.query.deployment.findFirst({
-		where: {
-			id: {
-				eq: deploymentId,
-			},
-		},
-	});
-
-	if (!deployment) {
-		throw new Error(`Deployment not found: ${deploymentId}`);
-	}
 
 	// Check for custom domain
 	const customDomainRecord = await db.query.customDomain.findFirst({
@@ -474,6 +487,7 @@ async function performDeployment(
 		await throwIfCancelled(deploymentId);
 		// Process ploy.yaml config after successful build
 		const ployConfig = normalizePloyConfig(buildResult.ployConfig);
+
 		let effectiveProjectKind = projectKind;
 
 		logger.info("Extracted ployConfig from build result", {
@@ -533,6 +547,31 @@ async function performDeployment(
 					? `Processing bindings from ploy.yaml: ${bindingSummary}`
 					: "ploy.yaml found but no bindings declared",
 			);
+
+			// Resolve service binding targets before writing any binding, so a bad
+			// target fails the deployment without leaving the other bindings half
+			// synced.
+			let desiredServiceBindings: DesiredBinding[] = [];
+			if (isProduction && ployConfig.service) {
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Creating service bindings: ${Object.entries(ployConfig.service)
+						.map(([k, v]) => `${k} -> ${getServiceProject(v)}`)
+						.join(", ")}`,
+				);
+				try {
+					desiredServiceBindings = await resolveServiceBindingTargets(
+						project.organizationId,
+						ployConfig.service,
+					);
+				} catch (error) {
+					if (error instanceof ServiceBindingTargetError) {
+						addLogEntry(deploymentId, BuildLogLevel.ERROR, error.message);
+					}
+					throw error;
+				}
+			}
 			// Update project kind based on ploy.yaml if specified
 			if (ployConfig.kind) {
 				const newProjectKind = mapKindToProjectKind(ployConfig.kind);
@@ -609,7 +648,7 @@ async function performDeployment(
 
 			// Process database bindings from ploy.yaml
 			const desiredDatabaseBindings: DesiredBinding[] = [];
-			if (ployConfig.db) {
+			if (isProduction && ployConfig.db) {
 				addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
@@ -622,6 +661,11 @@ async function performDeployment(
 				});
 
 				for (const [bindingName, dbName] of Object.entries(ployConfig.db)) {
+					// Auth owns its database selection; do not first allocate an
+					// organization-shared DB under the auth binding's name.
+					if (bindingName === ployConfig.auth?.binding) {
+						continue;
+					}
 					// Find or create the database in the organization
 					let database = await db.query.database.findFirst({
 						where: {
@@ -1187,53 +1231,10 @@ async function performDeployment(
 				},
 			);
 
-			// Process service bindings from ploy.yaml. The target is another project
-			// in the same organization and is never auto-created, so an unknown
-			// target fails the deployment instead of silently dropping the binding.
+			// Service bindings were resolved before any binding was written.
 			// Bindings are project-wide and the production deployment calls through
 			// them, so only production deploys may change them, like cron bindings:
 			// a branch push must not retarget production's calls.
-			const desiredServiceBindings: DesiredBinding[] = [];
-			if (isProduction && ployConfig.service) {
-				addLogEntry(
-					deploymentId,
-					BuildLogLevel.INFO,
-					`Creating service bindings: ${Object.entries(ployConfig.service)
-						.map(([k, v]) => `${k} -> ${getServiceProject(v)}`)
-						.join(", ")}`,
-				);
-
-				for (const [bindingName, value] of Object.entries(ployConfig.service)) {
-					const targetProjectName = getServiceProject(value);
-					const targetProjects = await db.query.project.findMany({
-						where: {
-							organizationId: { eq: project.organizationId },
-							name: { eq: targetProjectName },
-							status: { eq: ProjectStatus.ACTIVE },
-						},
-						columns: { id: true },
-						limit: 2,
-					});
-					const targetProject = targetProjects[0];
-
-					if (!targetProject || targetProjects.length > 1) {
-						const message = targetProject
-							? `Service binding ${bindingName} targets project '${targetProjectName}', but more than one project in this organization has that name. Rename one of them.`
-							: `Service binding ${bindingName} targets project '${targetProjectName}', which does not exist in this organization`;
-						addLogEntry(deploymentId, BuildLogLevel.ERROR, message);
-						throw new Error(message);
-					}
-
-					desiredServiceBindings.push({
-						bindingName,
-						targetId: serviceBindingTargetId(
-							targetProject.id,
-							getServiceBranch(value),
-						),
-					});
-				}
-			}
-
 			if (isProduction) {
 				await syncBindings(
 					deploymentId,
@@ -1394,155 +1395,99 @@ async function performDeployment(
 
 			// Process auth configuration from ploy.yaml
 			const desiredAuthBindings: DesiredBinding[] = [];
-			if (ployConfig.auth) {
+			if (isProduction && ployConfig.auth) {
 				addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
 					`Creating auth binding: ${ployConfig.auth.binding}`,
 				);
 				const authBindingName = ployConfig.auth.binding;
-				// Derive database name from binding name (e.g., AUTH_DB -> auth_db)
-				const authDbName = authBindingName.toLowerCase();
-
-				logger.info("Processing auth configuration from ploy.yaml", {
-					bindingName: authBindingName,
-					dbName: authDbName,
-				});
-
-				// Find or create the database for auth
-				let database = await db.query.database.findFirst({
-					where: {
-						organizationId: { eq: project.organizationId },
-						name: { eq: authDbName },
-					},
-				});
-
-				if (!database) {
-					// Auto-create the database
-					const [newDatabase] = await db
-						.insert(tables.database)
-						.values({
-							name: authDbName,
-							organizationId: project.organizationId,
-							region: "us-central1",
-						})
-						.returning();
-
-					database = newDatabase;
-					logger.info("Auto-created database for auth from ploy.yaml", {
-						databaseId: database.id,
-						name: authDbName,
-						organizationId: project.organizationId,
-					});
+				const databaseId = await prepareAuthDatabase(
+					project.organizationId,
+					projectId,
+					authBindingName,
+				);
+				// Direct execution initializes before publishing either binding.
+				// The isolated migrator publishes only after schemaReady becomes true.
+				if (migrationExecutor() !== "migrator") {
+					if (!process.env.DB_URL) {
+						throw new Error("DB_URL is required to initialize Ploy Auth");
+					}
+					await initializeAuthSchema(databaseId, process.env.DB_URL);
+					await db
+						.update(tables.projectAuthBinding)
+						.set({ schemaReady: true })
+						.where(
+							and(
+								eq(tables.projectAuthBinding.projectId, projectId),
+								eq(tables.projectAuthBinding.databaseId, databaseId),
+							),
+						);
 				}
-
-				await ensureDatabasePlacement({
-					databaseId: database.id,
-				});
 
 				desiredDatabaseBindings.push({
 					bindingName: authBindingName,
-					targetId: database.id,
+					targetId: databaseId,
 				});
 				desiredAuthBindings.push({
 					bindingName: authBindingName,
-					targetId: database.id,
+					targetId: databaseId,
 				});
 			}
 
-			await syncBindings(
-				deploymentId,
-				projectId,
-				"database binding",
-				await db.query.projectDatabaseBinding.findMany({
-					where: {
-						projectId: { eq: projectId },
-					},
-				}),
-				desiredDatabaseBindings,
-				(binding) =>
-					(binding as typeof tables.projectDatabaseBinding.$inferSelect)
-						.databaseId,
-				async (bindingName, targetId) => {
-					await db.insert(tables.projectDatabaseBinding).values({
-						projectId,
-						databaseId: targetId,
-						bindingName,
-					});
-				},
-				async (bindingId, _bindingName, targetId) => {
-					await db
-						.update(tables.projectDatabaseBinding)
-						.set({ databaseId: targetId })
-						.where(eq(tables.projectDatabaseBinding.id, bindingId));
-				},
-				async (bindingId) => {
-					await db
-						.delete(tables.projectDatabaseBinding)
-						.where(eq(tables.projectDatabaseBinding.id, bindingId));
-				},
-			);
-
-			await syncBindings(
-				deploymentId,
-				projectId,
-				"auth binding",
-				await db.query.projectAuthBinding.findMany({
-					where: {
-						projectId: { eq: projectId },
-					},
-				}),
-				desiredAuthBindings,
-				(binding) =>
-					(binding as typeof tables.projectAuthBinding.$inferSelect).databaseId,
-				async (bindingName, targetId) => {
-					const jwtSecret = crypto.randomBytes(32).toString("hex");
-
-					await db.insert(tables.projectAuthBinding).values({
-						projectId,
-						databaseId: targetId,
-						bindingName,
-						jwtSecret,
-					});
-
-					// With the isolated migrator, it initializes auth schemas for
-					// every deployment of the project instead.
-					const dbServiceUrl = process.env.DB_URL;
-					if (migrationExecutor() === "migrator") {
-						logger.info("Auth schema initialization deferred to migrator", {
-							deploymentId,
-							targetId,
-						});
-					} else if (dbServiceUrl) {
-						try {
-							await initializeAuthSchema(targetId, dbServiceUrl);
-						} catch (error) {
-							logger.error(
-								"Failed to initialize auth schema, continuing deployment",
-								error instanceof Error ? error : new Error(String(error)),
-							);
-						}
-					} else {
-						logger.warn(
-							"DB_URL not configured, skipping auth schema initialization",
-						);
-					}
-				},
-				async (bindingId, bindingName, targetId) => {
-					await db
-						.update(tables.projectAuthBinding)
-						.set({
+			// Database/auth bindings are project-wide production state. Even an
+			// auth-less preview must not remove or change existing bindings.
+			if (isProduction) {
+				await syncAuthBinding({
+					isProduction,
+					projectId,
+					auth: ployConfig.auth,
+					databaseId: desiredAuthBindings[0]?.targetId,
+					schemaReady: migrationExecutor() !== "migrator",
+				});
+				await syncBindings(
+					deploymentId,
+					projectId,
+					"database binding",
+					await db.query.projectDatabaseBinding.findMany({
+						where: {
+							projectId: { eq: projectId },
+						},
+					}),
+					desiredDatabaseBindings,
+					(binding) =>
+						(binding as typeof tables.projectDatabaseBinding.$inferSelect)
+							.databaseId,
+					async (bindingName, targetId) => {
+						await db.insert(tables.projectDatabaseBinding).values({
+							projectId,
 							databaseId: targetId,
 							bindingName,
-						})
-						.where(eq(tables.projectAuthBinding.id, bindingId));
-				},
-				async (bindingId) => {
-					await db
-						.delete(tables.projectAuthBinding)
-						.where(eq(tables.projectAuthBinding.id, bindingId));
-				},
-			);
+						});
+					},
+					async (bindingId, _bindingName, targetId) => {
+						await db
+							.update(tables.projectDatabaseBinding)
+							.set({ databaseId: targetId })
+							.where(eq(tables.projectDatabaseBinding.id, bindingId));
+					},
+					async (bindingId) => {
+						await db
+							.delete(tables.projectDatabaseBinding)
+							.where(eq(tables.projectDatabaseBinding.id, bindingId));
+					},
+				);
+			}
+
+			// Email settings are project-wide like crons: only production deploys
+			// change them, so a preview cannot widen the sender policy pre-merge.
+			if (isProduction) {
+				await syncEmailBinding(
+					deploymentId,
+					{ id: projectId, organizationId: project.organizationId },
+					ployConfig.email,
+				);
+			}
 		} else {
 			logger.warn(
 				"No ploy.yaml config found in build result, skipping binding processing",
@@ -1578,7 +1523,27 @@ async function performDeployment(
 			(binding) => !authBindingNames.has(binding.bindingName),
 		);
 
-		if (migrationExecutor() === "migrator") {
+		// A redeploy must retry interrupted initialization even if the binding
+		// already exists or no ploy.yaml was found. Never initialize on previews.
+		if (
+			isProduction &&
+			!ployConfig &&
+			authBindings.length > 0 &&
+			migrationExecutor() !== "migrator"
+		) {
+			if (!process.env.DB_URL) {
+				throw new Error("DB_URL is required to initialize Ploy Auth");
+			}
+			for (const binding of authBindings) {
+				await initializeAuthSchema(binding.databaseId, process.env.DB_URL);
+				await db
+					.update(tables.projectAuthBinding)
+					.set({ schemaReady: true })
+					.where(eq(tables.projectAuthBinding.id, binding.id));
+			}
+		}
+
+		if (isProduction && migrationExecutor() === "migrator") {
 			// The isolated migrator applies database changes from the repository
 			// at this commit; the build output only feeds a mismatch warning.
 			const applyMigrations = isProduction && hasMigrationTargets;
@@ -1966,7 +1931,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			if (!(reportError instanceof SourceAuthError)) {
 				throw reportError;
 			}
-			logger.error("No GitHub token found for deployment", {
+			logger.error("No GitHub credential to report deployment", {
 				userId: repository.userId,
 				repositoryId,
 			});
@@ -1974,7 +1939,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			addLogEntry(
 				deploymentId,
 				BuildLogLevel.ERROR,
-				describeGitHubTokenFailure(),
+				GITHUB_ACCESS_ERROR_MESSAGE,
 			);
 
 			// Mark deployment as failed
@@ -2312,26 +2277,4 @@ export async function processPendingDeployments(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 	}
-}
-/**
- * syncBindings compares a single target id per binding, so a service
- * binding's target project and branch are encoded into one key: retargeting
- * the binding or changing its branch both register as an update.
- */
-function serviceBindingTargetId(
-	targetProjectId: string,
-	targetBranch: string | null | undefined,
-): string {
-	return `${targetProjectId}#${targetBranch ?? ""}`;
-}
-
-function parseServiceBindingTargetId(targetId: string): {
-	targetProjectId: string;
-	targetBranch: string | null;
-} {
-	const separator = targetId.indexOf("#");
-	return {
-		targetProjectId: targetId.slice(0, separator),
-		targetBranch: targetId.slice(separator + 1) || null,
-	};
 }

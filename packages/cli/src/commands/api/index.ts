@@ -4,8 +4,10 @@
 
 import { Command } from "commander";
 
+import { createAuthCommand } from "./auth.js";
 import { createDbCommand } from "./db.js";
 import { createDeploymentCommand } from "./deployment.js";
+import { createEmailCommand } from "./email.js";
 import { createLogsCommand } from "./logs.js";
 import { createOrgCommand } from "./org.js";
 import { createProjectCommand } from "./project.js";
@@ -20,6 +22,8 @@ export function createApiCommand(): Command {
 		.addCommand(createDeploymentCommand())
 		.addCommand(createLogsCommand())
 		.addCommand(createDbCommand())
+		.addCommand(createEmailCommand())
+		.addCommand(createAuthCommand())
 		.addHelpText(
 			"after",
 			[

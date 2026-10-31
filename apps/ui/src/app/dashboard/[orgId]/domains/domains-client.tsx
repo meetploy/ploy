@@ -70,6 +70,8 @@ interface OrganizationDomain {
 	nsVerifiedAt: string | null;
 	createdAt: string;
 	assignedNameservers: string[] | null;
+	dnsSyncStatus: "pending" | "synced" | "failed";
+	dnsSyncError: string | null;
 }
 
 interface Props {
@@ -96,6 +98,7 @@ export function DomainsClient({
 	const [verifyingNsDomainId, setVerifyingNsDomainId] = useState<string | null>(
 		null,
 	);
+	const [syncingDomainId, setSyncingDomainId] = useState<string | null>(null);
 	const [movingDomain, setMovingDomain] = useState<OrganizationDomain | null>(
 		null,
 	);
@@ -213,6 +216,25 @@ export function DomainsClient({
 		},
 	);
 
+	const syncDomainMutation = api.useMutation(
+		"post",
+		"/orgs/{orgId}/domains/{domainId}/sync",
+		{
+			onSuccess: () => {
+				const queryKey = api.queryOptions("get", "/orgs/{orgId}/domains", {
+					params: { path: { orgId } },
+				}).queryKey;
+				void queryClient.invalidateQueries({ queryKey });
+				toast.success("DNS records synced");
+				setSyncingDomainId(null);
+			},
+			onError: () => {
+				toast.error("DNS sync failed. Ploy will keep retrying.");
+				setSyncingDomainId(null);
+			},
+		},
+	);
+
 	const moveDomainMutation = api.useMutation(
 		"patch",
 		"/orgs/{orgId}/domains/{domainId}/move",
@@ -277,6 +299,13 @@ export function DomainsClient({
 		});
 	};
 
+	const handleSyncDomain = (domainId: string) => {
+		setSyncingDomainId(domainId);
+		syncDomainMutation.mutate({
+			params: { path: { orgId, domainId } },
+		});
+	};
+
 	const handleVerifyNs = (domainId: string) => {
 		setVerifyingNsDomainId(domainId);
 		verifyNsMutation.mutate({
@@ -290,6 +319,20 @@ export function DomainsClient({
 		// For Ploy-managed DNS, NS verification is the key status
 		if (domain.dnsManagementMode === "ploy_managed") {
 			if (domain.nsVerified) {
+				if (domain.dnsSyncStatus === "failed") {
+					return (
+						<Tag variant="error" icon={<AlertCircle className="h-3 w-3" />}>
+							Sync failed
+						</Tag>
+					);
+				}
+				if (domain.dnsSyncStatus === "pending") {
+					return (
+						<Tag variant="warning" icon={<Clock className="h-3 w-3" />}>
+							Propagating
+						</Tag>
+					);
+				}
 				return (
 					<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
 						Active
@@ -574,6 +617,27 @@ export function DomainsClient({
 																	<Loader2 className="h-4 w-4 animate-spin" />
 																) : (
 																	"Check NS"
+																)}
+															</Button>
+														)}
+													{/* Retry a failed zone sync */}
+													{canManageDomains &&
+														domain.dnsManagementMode === "ploy_managed" &&
+														domain.nsVerified &&
+														domain.dnsSyncStatus === "failed" && (
+															<Button
+																variant="outline"
+																size="sm"
+																onClick={() => {
+																	handleSyncDomain(domain.id);
+																}}
+																disabled={syncingDomainId === domain.id}
+																title={domain.dnsSyncError ?? undefined}
+															>
+																{syncingDomainId === domain.id ? (
+																	<Loader2 className="h-4 w-4 animate-spin" />
+																) : (
+																	"Retry sync"
 																)}
 															</Button>
 														)}

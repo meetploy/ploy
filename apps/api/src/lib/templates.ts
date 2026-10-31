@@ -62,20 +62,15 @@ function getFilesRecursively(dir: string, baseDir: string): TemplateFile[] {
 }
 
 export function getTemplateFiles(template: TemplateType): TemplateFile[] {
-	const templateDir = join(
-		__dirname,
-		"..",
-		"..",
-		"..",
-		"..",
-		"templates",
-		template,
-	);
+	const candidates = templateRoots().map((root) => join(root, template));
+	const templateDir = candidates.find((dir) => existsSync(dir));
 
 	logger.info("Loading template files", { template, templateDir });
 
-	if (!existsSync(templateDir)) {
-		throw new Error(`Template directory not found: ${templateDir}`);
+	if (!templateDir) {
+		throw new Error(
+			`Template directory not found; looked in ${candidates.join(", ")}`,
+		);
 	}
 
 	const files = getFilesRecursively(templateDir, templateDir);
@@ -121,4 +116,16 @@ export function getTemplateFiles(template: TemplateType): TemplateFile[] {
 
 export function isValidTemplate(template: string): template is TemplateType {
 	return (TEMPLATE_TYPES as readonly string[]).includes(template);
+}
+/**
+ * Where the project templates live: the repository root in the monorepo
+ * (apps/api/dist/lib -> templates) and next to the API in the split image,
+ * which copies them to /app/templates.
+ */
+function templateRoots(): string[] {
+	return [
+		process.env.PLOY_TEMPLATES_DIR,
+		join(__dirname, "..", "..", "..", "..", "templates"),
+		join(__dirname, "..", "..", "templates"),
+	].filter((dir): dir is string => Boolean(dir));
 }

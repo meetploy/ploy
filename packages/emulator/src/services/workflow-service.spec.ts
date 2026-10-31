@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { openDatabase, type SqliteDatabase } from "@/utils/sqlite-db.js";
 
 import {
+	createWorkflowDispatcher,
 	createWorkflowHandlers,
 	startStalledWorkflowRecovery,
+	startWorkflowResumePolling,
 	startWorkflowTimeoutEnforcement,
 } from "./workflow-service.js";
 
@@ -21,7 +23,10 @@ CREATE TABLE IF NOT EXISTS workflow_executions (
   error TEXT,
   started_at INTEGER,
   completed_at INTEGER,
-  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+  created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  dispatched_at INTEGER,
+  resume_at INTEGER,
+  dispatch_url TEXT
 );
 
 CREATE TABLE IF NOT EXISTS workflow_steps (
@@ -333,7 +338,7 @@ describe("stalled workflow recovery", () => {
 
 		const interval = startStalledWorkflowRecovery(
 			db,
-			"http://localhost:9999",
+			createWorkflowDispatcher(db, "http://localhost:9999"),
 			100,
 		);
 
@@ -349,11 +354,15 @@ describe("stalled workflow recovery", () => {
 			.get(executionId, "stuck_step") as { status: string };
 		expect(step.status).toBe("pending");
 
-		// The execution should have a fresh started_at (re-dispatched)
+		// The re-dispatch is recorded, and started_at keeps counting toward the
+		// workflow's total timeout.
 		const execution = db
-			.prepare(`SELECT started_at FROM workflow_executions WHERE id = ?`)
-			.get(executionId) as { started_at: number };
-		expect(execution.started_at).toBeGreaterThan(oneHundredTenMinutesAgo);
+			.prepare(
+				`SELECT started_at, dispatched_at FROM workflow_executions WHERE id = ?`,
+			)
+			.get(executionId) as { started_at: number; dispatched_at: number };
+		expect(execution.dispatched_at).toBeGreaterThan(oneHundredTenMinutesAgo);
+		expect(execution.started_at).toBe(oneHundredTenMinutesAgo);
 
 		// fetch should have been called to re-dispatch the workflow
 		expect(fetchSpy).toHaveBeenCalledWith(
@@ -383,7 +392,7 @@ describe("stalled workflow recovery", () => {
 
 		const interval = startStalledWorkflowRecovery(
 			db,
-			"http://localhost:9999",
+			createWorkflowDispatcher(db, "http://localhost:9999"),
 			100,
 		);
 
@@ -431,7 +440,7 @@ describe("stalled workflow recovery", () => {
 
 		const interval = startStalledWorkflowRecovery(
 			db,
-			"http://localhost:9999",
+			createWorkflowDispatcher(db, "http://localhost:9999"),
 			100,
 		);
 
@@ -458,7 +467,7 @@ describe("stalled workflow recovery", () => {
 		// Use a 5-minute stall timeout — should recover
 		const interval = startStalledWorkflowRecovery(
 			db,
-			"http://localhost:9999",
+			createWorkflowDispatcher(db, "http://localhost:9999"),
 			100,
 			300, // 5 minutes
 		);
@@ -923,5 +932,192 @@ describe("workflow step retry tracking", () => {
 		expect(step.status).toBe("completed");
 		expect(step.attempt).toBe(1);
 		expect(step.max_retries).toBe(3);
+	});
+});
+
+describe("suspendable workflow dispatch", () => {
+	const workerUrl = "http://localhost:9999";
+	let db: SqliteDatabase;
+
+	beforeEach(() => {
+		db = openDatabase(":memory:");
+		db.exec(SCHEMA);
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+		db.close();
+	});
+
+	function insertRunning(startedAt = Math.floor(Date.now() / 1000)) {
+		const id = randomUUID();
+		db.prepare(
+			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
+			 VALUES (?, 'wf', 'running', ?, ?, ?)`,
+		).run(id, JSON.stringify({ n: 1 }), startedAt, startedAt);
+		return id;
+	}
+
+	function getExecution(id: string) {
+		return db
+			.prepare(
+				`SELECT status, error, started_at, dispatched_at, resume_at FROM workflow_executions WHERE id = ?`,
+			)
+			.get(id) as {
+			status: string;
+			error: string | null;
+			started_at: number;
+			dispatched_at: number | null;
+			resume_at: number | null;
+		};
+	}
+
+	function stubWorker(...results: Array<Record<string, unknown>>) {
+		const fetchSpy = vi.fn((_url: string, _init: RequestInit) => {
+			const result = results.shift() ?? { success: true };
+			return Promise.resolve(
+				Response.json(result, { status: result.success === false ? 500 : 200 }),
+			);
+		});
+		vi.stubGlobal("fetch", fetchSpy);
+		return fetchSpy;
+	}
+
+	test("dispatches the next step right away after a suspension", async () => {
+		const fetchSpy = stubWorker(
+			{ success: true, suspended: true, resumeAt: null },
+			{ success: true, suspended: true, resumeAt: null },
+			{ success: true },
+		);
+		const id = insertRunning();
+
+		await createWorkflowDispatcher(db, workerUrl).dispatch(id);
+
+		expect(fetchSpy).toHaveBeenCalledTimes(3);
+		const headers = fetchSpy.mock.calls[0]?.[1].headers as Record<
+			string,
+			string
+		>;
+		expect(headers["X-Ploy-Workflow-Suspendable"]).toBe("true");
+		expect(headers["X-Ploy-Execution-Id"]).toBe(id);
+		expect(fetchSpy.mock.calls[0]?.[1].body).toBe(JSON.stringify({ n: 1 }));
+		expect(getExecution(id).dispatched_at).not.toBeNull();
+	});
+
+	test("a runtime that does not suspend runs the workflow in one invocation", async () => {
+		const fetchSpy = stubWorker({ success: true });
+		const id = insertRunning();
+
+		await createWorkflowDispatcher(db, workerUrl).dispatch(id);
+
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+		expect(getExecution(id).resume_at).toBeNull();
+	});
+
+	test("a sleep holds no invocation and resumes once it ends", async () => {
+		const resumeAt = Date.now() + 60_000;
+		const fetchSpy = stubWorker(
+			{ success: true, suspended: true, resumeAt },
+			{ success: true },
+		);
+		const startedAt = Math.floor(Date.now() / 1000) - 10;
+		const id = insertRunning(startedAt);
+		const dispatcher = createWorkflowDispatcher(db, workerUrl);
+
+		await dispatcher.dispatch(id);
+
+		const sleeping = getExecution(id);
+		expect(sleeping.status).toBe("running");
+		expect(sleeping.resume_at).toBe(resumeAt);
+		expect(sleeping.dispatched_at).toBeNull();
+		// Sleeping does not count toward the workflow's timeout.
+		expect(sleeping.started_at).toBe(startedAt + 60);
+
+		const interval = startWorkflowResumePolling(db, dispatcher, 1000);
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(31_000);
+		clearInterval(interval);
+
+		expect(fetchSpy).toHaveBeenCalledTimes(2);
+		expect(getExecution(id).resume_at).toBeNull();
+	});
+
+	test("stalled recovery leaves sleeping executions to the resume poller", async () => {
+		const fetchSpy = stubWorker();
+		const longAgo = Math.floor(Date.now() / 1000) - 200 * 60;
+		const id = insertRunning(longAgo);
+		db.prepare(`UPDATE workflow_executions SET resume_at = ? WHERE id = ?`).run(
+			Date.now() + 60_000,
+			id,
+		);
+
+		const interval = startStalledWorkflowRecovery(
+			db,
+			createWorkflowDispatcher(db, workerUrl),
+			100,
+		);
+		await vi.advanceTimersByTimeAsync(200);
+		clearInterval(interval);
+
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
+	test("stops dispatching a cancelled execution", async () => {
+		const id = insertRunning();
+		const fetchSpy = vi.fn(() => {
+			db.prepare(
+				`UPDATE workflow_executions SET status = 'cancelled' WHERE id = ?`,
+			).run(id);
+			return Promise.resolve(
+				Response.json({ success: true, suspended: true, resumeAt: null }),
+			);
+		});
+		vi.stubGlobal("fetch", fetchSpy);
+
+		await createWorkflowDispatcher(db, workerUrl).dispatch(id);
+
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+		expect(getExecution(id).status).toBe("cancelled");
+	});
+
+	test("marks the execution failed when the worker fails before the runtime", async () => {
+		stubWorker({ success: false, error: "Invalid workflow definition" });
+		const id = insertRunning();
+
+		await createWorkflowDispatcher(db, workerUrl).dispatch(id);
+
+		expect(getExecution(id)).toMatchObject({
+			status: "failed",
+			error: "Invalid workflow definition",
+		});
+	});
+
+	test("trigger dispatches to a loopback dispatch URL only", async () => {
+		const fetchSpy = stubWorker();
+		const handlers = createWorkflowHandlers(db, createWorkflowDispatcher(db));
+		const app = new Hono();
+		app.post("/workflow/trigger", handlers.triggerHandler);
+
+		const local = await post(app, "/workflow/trigger", {
+			workflowName: "wf",
+			input: {},
+			dispatchUrl: "http://localhost:3000/ploy-handler",
+		});
+		expect(await local.json()).toMatchObject({ dispatched: true });
+		const remote = await post(app, "/workflow/trigger", {
+			workflowName: "wf",
+			input: {},
+			dispatchUrl: "http://example.com/ploy-handler",
+		});
+		expect(await remote.json()).toMatchObject({ dispatched: false });
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+		expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+			"http://localhost:3000/ploy-handler",
+		);
 	});
 });

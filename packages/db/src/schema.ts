@@ -35,6 +35,7 @@ import {
 } from "@meetploy/shared/build-enums";
 
 import type {
+	AuthEmailTemplates,
 	RequestAttribution,
 	DiagnosticEvent,
 	WorkerJobKind,
@@ -512,6 +513,17 @@ export enum DnsManagementMode {
 	THIRD_PARTY = "third_party",
 }
 
+export enum DnsProvider {
+	SELF_HOSTED = "self_hosted",
+	GOOGLE_CLOUD_DNS = "google_cloud_dns",
+}
+
+export enum DnsSyncStatus {
+	PENDING = "pending",
+	SYNCED = "synced",
+	FAILED = "failed",
+}
+
 export enum StorageBackend {
 	LIBSQL = "libsql",
 }
@@ -551,6 +563,19 @@ export enum EmailMessageStatus {
 	COMPLAINED = "complained",
 	REJECTED = "rejected",
 	FAILED = "failed",
+}
+
+export enum EmailInboundStatus {
+	/** Waiting for delivery to the project's worker. */
+	RECEIVED = "received",
+	DELIVERED = "delivered",
+	/** The worker called `setReject()`. */
+	REJECTED = "rejected",
+	FAILED = "failed",
+	/** Never delivered: no route, spam, a virus, or too large. */
+	DROPPED = "dropped",
+	/** A reply to a relayed forward, sent on to the original sender. */
+	RELAYED = "relayed",
 }
 
 export enum EmailSuppressionReason {
@@ -675,6 +700,14 @@ export const dnsManagementModeEnum = pgEnum(
 	"dns_management_mode",
 	enumToPgEnum(DnsManagementMode),
 );
+export const dnsProviderEnum = pgEnum(
+	"dns_provider",
+	enumToPgEnum(DnsProvider),
+);
+export const dnsSyncStatusEnum = pgEnum(
+	"dns_sync_status",
+	enumToPgEnum(DnsSyncStatus),
+);
 export const storageBackendEnum = pgEnum(
 	"storage_backend",
 	enumToPgEnum(StorageBackend),
@@ -702,6 +735,10 @@ export const emailPurposeEnum = pgEnum(
 export const emailMessageStatusEnum = pgEnum(
 	"email_message_status",
 	enumToPgEnum(EmailMessageStatus),
+);
+export const emailInboundStatusEnum = pgEnum(
+	"email_inbound_status",
+	enumToPgEnum(EmailInboundStatus),
 );
 export const emailSuppressionReasonEnum = pgEnum(
 	"email_suppression_reason",
@@ -844,10 +881,11 @@ export const organization = snakeCase.table(
 		assignedNameservers: text().array(),
 		// Build sandbox size; null uses the platform default.
 		buildMachineType: buildMachineTypeEnum(),
+		// Log and analytics retention in days; null uses the plan default.
+		logRetentionDays: integer(),
 	},
 	(table) => [
-		// The builder scans for soft-deleted organizations once a second, and log
-		// retention groups organizations by plan hourly.
+		// The builder scans for soft-deleted organizations once a second.
 		index("organization_status_idx").on(table.status),
 		index("organization_plan_idx").on(table.plan),
 	],
@@ -950,6 +988,7 @@ export const passkey = snakeCase.table(
 		deviceType: text(),
 		backedUp: boolean(),
 		transports: text(),
+		aaguid: text(),
 	},
 	(table) => [index("passkey_user_id_idx").on(table.userId)],
 );
@@ -1145,6 +1184,7 @@ export const deployment = snakeCase.table(
 		githubDeploymentId: bigint({ mode: "number" }),
 		uploadDirSize: bigint({ mode: "number" }),
 		clearCache: boolean().notNull().default(false),
+		sourceVerified: boolean().notNull().default(false),
 		skewProtection: boolean().notNull().default(true),
 	},
 	(table) => [
@@ -1482,7 +1522,6 @@ export const liveLog = snakeCase.table(
 		index("live_log_unbilled_created_at_idx")
 			.on(table.createdAt)
 			.where(sql`${table.billedAt} is null`),
-		index("live_log_kind_idx").on(table.kind),
 		index("live_log_trace_id_idx").on(table.traceId),
 	],
 );
@@ -1538,12 +1577,14 @@ export const requestLog = snakeCase.table(
 			table.deploymentId,
 			table.timestamp,
 		),
-		index("request_log_created_at_idx").on(table.createdAt),
 		index("request_log_processed_at_idx").on(table.processedAt),
 		index("request_log_billed_at_idx").on(table.billedAt),
 		index("request_log_unbilled_created_at_idx")
 			.on(table.createdAt)
 			.where(sql`${table.billedAt} is null`),
+		// The request log views order by timestamp across a project's deployments
+		// and stop at the first page; without this index they read and sort every
+		// matching row (17 s for a busy organization's last day).
 		index("request_log_timestamp_deployment_idx").on(
 			table.timestamp,
 			table.deploymentId,
@@ -1872,9 +1913,12 @@ export const dbUsageLog = snakeCase.table(
 		metadata: jsonb(),
 	},
 	(table) => [
-		index("db_usage_log_organization_id_idx").on(table.organizationId),
-		index("db_usage_log_database_id_idx").on(table.databaseId),
-		index("db_usage_log_processed_at_idx").on(table.processedAt),
+		// Retention deletes one plan's expired rows by organization and age. A
+		// created_at-only scan walks every retained Enterprise row first.
+		index("db_usage_log_organization_id_created_at_idx").on(
+			table.organizationId,
+			table.createdAt,
+		),
 		index("db_usage_log_billed_at_idx").on(table.billedAt),
 		index("db_usage_log_unbilled_created_at_idx")
 			.on(table.createdAt)
@@ -1882,7 +1926,6 @@ export const dbUsageLog = snakeCase.table(
 		index("db_usage_log_insights_processed_at_idx").on(
 			table.insightsProcessedAt,
 		),
-		index("db_usage_log_created_at_idx").on(table.createdAt),
 	],
 );
 
@@ -2322,6 +2365,9 @@ export const projectAuthBinding = snakeCase.table(
 		jwtSecret: encryptedText(
 			secretEncryptionContexts.projectAuthJwtSecret,
 		).notNull(), // Per-project secret for signing JWTs
+		// Existing bindings remain usable; new provisioning explicitly starts false.
+		schemaReady: boolean().notNull().default(true),
+		previewsEnabled: boolean().notNull().default(true),
 		// Auth settings
 		accessTokenExpiry: integer().notNull().default(3600), // 1 hour in seconds
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
@@ -2331,6 +2377,7 @@ export const projectAuthBinding = snakeCase.table(
 		passwordEnabled: boolean().notNull().default(true),
 		passkeyEnabled: boolean().notNull().default(false),
 		magicLinkEnabled: boolean().notNull().default(false),
+		emailCodeEnabled: boolean().notNull().default(false),
 		sessionExpiry: integer().notNull().default(604800),
 		// Sender for auth emails; null sends from the org's ploy.email domain.
 		emailDomainId: cText().references(() => emailDomain.id, {
@@ -2338,6 +2385,8 @@ export const projectAuthBinding = snakeCase.table(
 		}),
 		emailFromLocalPart: text().notNull().default("noreply"),
 		emailFromName: text(),
+		// Per-email wording overrides; rendered as escaped plain text.
+		emailTemplates: jsonb().$type<AuthEmailTemplates>(),
 	},
 	(table) => [
 		index("project_auth_binding_project_id_idx").on(table.projectId),
@@ -2592,12 +2641,26 @@ export const organizationDomain = snakeCase.table(
 		assignedNameservers: text().array(),
 		// Nameservers the domain was delegated to before switching to Ploy
 		previousNameservers: text().array(),
+		dnsProvider: dnsProviderEnum().notNull().default(DnsProvider.SELF_HOSTED),
+		dnsZoneRef: text(),
+		dnsSyncStatus: dnsSyncStatusEnum().notNull().default(DnsSyncStatus.PENDING),
+		dnsSyncedAt: timestamp(),
+		dnsSyncError: text(),
+		dnsRevision: integer().notNull().default(0),
+		dnsSyncedRevision: integer().notNull().default(0),
+		dnsSyncAttempts: integer().notNull().default(0),
+		dnsSyncRetryAt: timestamp(),
+		nsCheckedAt: timestamp(),
 	},
 	(table) => [
 		index("organization_domain_org_id_idx").on(table.organizationId),
 		index("organization_domain_domain_idx").on(table.domain),
 		index("organization_domain_verification_status_idx").on(
 			table.verificationStatus,
+		),
+		index("organization_domain_dns_sync_idx").on(
+			table.dnsManagementMode,
+			table.dnsSyncStatus,
 		),
 	],
 );
@@ -2988,6 +3051,21 @@ export const emailAccess = snakeCase.table(
 	(table) => [index("email_access_status_idx").on(table.status)],
 );
 
+export interface EmailRecordCheck {
+	// The record that was checked, so a changed record set drops stale checks.
+	type: string;
+	name: string;
+	value: string;
+	status: "ok" | "missing" | "mismatch";
+	found: string[];
+	hint: string | null;
+}
+
+export interface EmailDomainRecordChecks {
+	checkedAt: string;
+	records: EmailRecordCheck[];
+}
+
 // A domain an organization sends email from: its <org>.ploy.email subdomain
 // or a custom domain it verified.
 export const emailDomain = snakeCase.table(
@@ -3010,9 +3088,14 @@ export const emailDomain = snakeCase.table(
 		// Easy DKIM tokens; each becomes <token>._domainkey.<domain>.
 		dkimTokens: text().array().notNull().default([]),
 		mailFromDomain: text(),
+		// Custom domains only: whether the domain's MX points at Ploy Email.
+		// Platform domains always receive.
+		receivingEnabled: boolean().notNull().default(false),
 		verifiedAt: timestamp(),
 		lastCheckedAt: timestamp(),
 		lastError: text(),
+		// Public DNS check of each record, in record order; custom domains only.
+		recordChecks: jsonb().$type<EmailDomainRecordChecks>(),
 	},
 	(table) => [
 		index("email_domain_org_id_idx").on(table.organizationId),
@@ -3034,6 +3117,8 @@ export const emailMessage = snakeCase.table(
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		// Logical history reference: retain it after inbound retention without a large-table FK scan.
+		inboundId: cText(),
 		emailDomainId: cText().references(() => emailDomain.id, {
 			onDelete: "set null",
 		}),
@@ -3042,10 +3127,15 @@ export const emailMessage = snakeCase.table(
 		toAddress: text().notNull(),
 		subject: text().notNull(),
 		status: emailMessageStatusEnum().notNull().default(EmailMessageStatus.SENT),
-		providerMessageId: text().unique(),
+		// Shared by the rows of one email sent to several recipients.
+		providerMessageId: text(),
 		error: text(),
 	},
 	(table) => [
+		uniqueIndex("email_message_provider_message_recipient_unique").on(
+			table.providerMessageId,
+			table.toAddress,
+		),
 		index("email_message_org_created_idx").on(
 			table.organizationId,
 			table.createdAt,
@@ -3054,6 +3144,191 @@ export const emailMessage = snakeCase.table(
 			table.projectId,
 			table.createdAt,
 		),
+	],
+);
+
+// A project's Ploy Email settings from the `email` section of its ploy.yaml,
+// synced on every deploy. The send path enforces them for worker email.
+export const projectEmailBinding = snakeCase.table("project_email_binding", {
+	id: cText().primaryKey().$defaultFn(shortid),
+	createdAt: timestamp().notNull().defaultNow(),
+	updatedAt: timestamp()
+		.notNull()
+		.defaultNow()
+		.$onUpdate(() => new Date()),
+	projectId: cText()
+		.notNull()
+		.unique()
+		.references(() => project.id, { onDelete: "cascade" }),
+	// env.<bindingName> in the worker; null when the project only receives.
+	bindingName: text(),
+	// Default sender (`email.from`).
+	fromAddress: text(),
+	// `email.allowed_from` patterns; empty allows any verified-domain sender.
+	allowedFrom: text().array().notNull().default([]),
+	// Receive-only `<random>@in.ploy.email` address from `email.inbox`. Kept
+	// across deploys; needs no email access.
+	inboxAddress: text().unique(),
+});
+
+// Which project receives mail for an address (`support@acme.ploy.email`) or a
+// whole domain (`*@in.acme.com`), from `email.receive` in its production
+// ploy.yaml. A pattern belongs to at most one project of the organization.
+export const emailRoute = snakeCase.table(
+	"email_route",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// Normalized: lowercase address or `*@domain`.
+		pattern: text().notNull(),
+	},
+	(table) => [
+		uniqueIndex("email_route_org_pattern_unique").on(
+			table.organizationId,
+			table.pattern,
+		),
+		index("email_route_project_id_idx").on(table.projectId),
+	],
+);
+
+// One row per received message and recipient. History table: keep reads
+// indexed.
+export const emailInbound = snakeCase.table(
+	"email_inbound",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		// Null when no project routes the recipient.
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		sesMessageId: text().notNull(),
+		sesReceivedAt: timestamp(),
+		// Fail closed for historical rows and unauthenticated/automated mail.
+		failureNotificationsAllowed: boolean().notNull().default(false),
+		recipient: text().notNull(),
+		// SMTP MAIL FROM.
+		envelopeFrom: text().notNull(),
+		// From, Reply-To and Message-ID headers, used for replies.
+		fromAddress: text(),
+		replyTo: text(),
+		messageId: text(),
+		subject: text().notNull().default(""),
+		s3Bucket: text(),
+		// Cleared once the stored message has expired.
+		s3Key: text(),
+		size: integer(),
+		status: emailInboundStatusEnum()
+			.notNull()
+			.default(EmailInboundStatus.RECEIVED),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp(),
+		rejectReason: text(),
+		error: text(),
+		deliveredAt: timestamp(),
+	},
+	(table) => [
+		uniqueIndex("email_inbound_message_recipient_unique").on(
+			table.sesMessageId,
+			table.recipient,
+		),
+		index("email_inbound_org_created_idx").on(
+			table.organizationId,
+			table.createdAt,
+		),
+		index("email_inbound_status_next_attempt_idx").on(
+			table.status,
+			table.nextAttemptAt,
+		),
+	],
+);
+
+// Durable outbox. A sending row is never reclaimed: SES has no idempotency key,
+// so an interrupted/ambiguous dispatch cannot safely be retried.
+export const emailDeliveryNotification = snakeCase.table(
+	"email_delivery_notification",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		inboundId: cText()
+			.notNull()
+			.references(() => emailInbound.id, { onDelete: "cascade" }),
+		kind: text().$type<"sender_failure" | "owner_alert">().notNull(),
+		reason: text().$type<"mailbox_missing" | "delivery_failed">(),
+		dedupeKey: text().notNull().unique(),
+		status: text()
+			.$type<"pending" | "sending" | "sent" | "suppressed" | "failed">()
+			.notNull()
+			.default("pending"),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp().notNull().defaultNow(),
+		lastError: text(),
+		providerMessageId: text(),
+		sentAt: timestamp(),
+	},
+	(table) => [
+		index("email_delivery_notification_inbound_id_idx").on(table.inboundId),
+		index("email_delivery_notification_status_next_attempt_idx").on(
+			table.status,
+			table.nextAttemptAt,
+		),
+	],
+);
+
+// A private reply address from `forward(to, headers, { relayReplies: true })`.
+// Mail that `replier` sends to `address` goes on to `recipient` from `sender`,
+// so the forward target answers as the address the email was received at.
+export const emailReplyRelay = snakeCase.table(
+	"email_reply_relay",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// `support+ploy-<token>@acme.com`, lowercase.
+		address: text().notNull().unique(),
+		// Where the forwarded email was received; relayed replies are sent from it.
+		sender: text().notNull(),
+		// The forward target, the only address whose replies are relayed.
+		replier: text().notNull(),
+		// The original sender, who receives relayed replies.
+		recipient: text().notNull(),
+		// Threading headers for relayed replies.
+		inReplyTo: text(),
+		references: text(),
+		// Extended on every relayed reply.
+		expiresAt: timestamp().notNull(),
+	},
+	(table) => [
+		index("email_reply_relay_project_id_idx").on(table.projectId),
+		index("email_reply_relay_expires_at_idx").on(table.expiresAt),
 	],
 );
 

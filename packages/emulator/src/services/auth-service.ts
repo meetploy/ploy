@@ -7,9 +7,12 @@ import {
 	createAuthRoutes,
 	createMemoryRateLimiter,
 	type AuthEmailSender,
+	type AuthEmailTemplates,
 	type AuthSettings,
 	type AuthStore,
 } from "@meetploy/tools/auth";
+
+import { captureEmulatorEmail } from "./email-service.js";
 
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
@@ -17,6 +20,23 @@ import type { Context } from "hono";
 export const EMULATOR_AUTH_TABLES = authTables("auth_");
 
 export const EMULATOR_AUTH_TABLE_NAMES = Object.values(EMULATOR_AUTH_TABLES);
+
+/** Email template overrides saved from the dev dashboard, if valid JSON. */
+export function parseEmulatorEmailTemplates(
+	raw: string | null | undefined,
+): AuthEmailTemplates | null {
+	if (!raw) {
+		return null;
+	}
+	try {
+		const value = JSON.parse(raw) as unknown;
+		return value && typeof value === "object" && !Array.isArray(value)
+			? (value as AuthEmailTemplates)
+			: null;
+	} catch {
+		return null;
+	}
+}
 
 const EMULATOR_AUTH_SECRET = "ploy-emulator-dev-secret";
 
@@ -71,29 +91,6 @@ export function emulatorAuthProviders(
 	return providers;
 }
 
-const MAX_EMULATOR_EMAILS = 200;
-
-export interface EmulatorEmailSummary {
-	id: string;
-	createdAt: string;
-	to: string;
-	subject: string;
-}
-
-export interface EmulatorEmail extends EmulatorEmailSummary {
-	html: string;
-	text: string;
-}
-
-interface EmulatorEmailRow {
-	id: string;
-	created_at: string;
-	to_address: string;
-	subject: string;
-	html: string;
-	text: string;
-}
-
 /**
  * Captures auth emails into the emulator's local inbox, shown in the dev
  * dashboard, and prints the link so it can be followed from the terminal.
@@ -101,19 +98,14 @@ interface EmulatorEmailRow {
 export function emulatorEmailSender(db: SqliteDatabase): AuthEmailSender {
 	return {
 		send(message) {
-			db.prepare(
-				"INSERT INTO auth_emails (id, created_at, to_address, subject, html, text) VALUES (?, ?, ?, ?, ?, ?)",
-			).run(
-				randomUUID(),
-				new Date().toISOString(),
-				message.to,
-				message.subject,
-				message.html,
-				message.text,
-			);
-			db.prepare(
-				"DELETE FROM auth_emails WHERE id NOT IN (SELECT id FROM auth_emails ORDER BY created_at DESC LIMIT ?)",
-			).run(MAX_EMULATOR_EMAILS);
+			captureEmulatorEmail(db, {
+				purpose: "auth",
+				from: null,
+				to: [message.to],
+				subject: message.subject,
+				html: message.html,
+				text: message.text,
+			});
 			const link = /https?:\/\/\S+/.exec(message.text)?.[0];
 			log(
 				`Auth email to ${message.to}: ${message.subject}${link ? ` → ${link}` : ""}`,
@@ -121,46 +113,6 @@ export function emulatorEmailSender(db: SqliteDatabase): AuthEmailSender {
 			return Promise.resolve();
 		},
 	};
-}
-
-export function listEmulatorEmails(db: SqliteDatabase): EmulatorEmailSummary[] {
-	const rows = db
-		.prepare(
-			"SELECT id, created_at, to_address, subject FROM auth_emails ORDER BY created_at DESC",
-		)
-		.all() as Pick<
-		EmulatorEmailRow,
-		"id" | "created_at" | "to_address" | "subject"
-	>[];
-	return rows.map((row) => ({
-		id: row.id,
-		createdAt: row.created_at,
-		to: row.to_address,
-		subject: row.subject,
-	}));
-}
-
-export function getEmulatorEmail(
-	db: SqliteDatabase,
-	id: string,
-): EmulatorEmail | null {
-	const row = db.prepare("SELECT * FROM auth_emails WHERE id = ?").get(id) as
-		| EmulatorEmailRow
-		| undefined;
-	return row
-		? {
-				id: row.id,
-				createdAt: row.created_at,
-				to: row.to_address,
-				subject: row.subject,
-				html: row.html,
-				text: row.text,
-			}
-		: null;
-}
-
-export function clearEmulatorEmails(db: SqliteDatabase): void {
-	db.prepare("DELETE FROM auth_emails").run();
 }
 
 function sqliteStore(db: SqliteDatabase): AuthStore {
@@ -237,7 +189,7 @@ export function createEmulatorAuthRoutes(
 		resolveRuntime: (c) => {
 			const settings = db
 				.prepare(
-					"SELECT session_token_expiry, allow_signups, require_name, require_email_verification FROM auth_settings WHERE id = 1",
+					"SELECT session_token_expiry, allow_signups, require_name, require_email_verification, email_templates FROM auth_settings WHERE id = 1",
 				)
 				.get() as
 				| {
@@ -245,6 +197,7 @@ export function createEmulatorAuthRoutes(
 						allow_signups: number;
 						require_name: number;
 						require_email_verification: number;
+						email_templates: string | null;
 				  }
 				| undefined;
 			const appOrigin =
@@ -262,11 +215,15 @@ export function createEmulatorAuthRoutes(
 					passwordEnabled: true,
 					passkeyEnabled: true,
 					magicLinkEnabled: true,
+					emailCodeEnabled: true,
 					allowSignups: (settings?.allow_signups ?? 1) === 1,
 					requireName: settings?.require_name === 1,
 					sessionExpiry: settings?.session_token_expiry ?? 604800,
 					requireEmailVerification: settings?.require_email_verification === 1,
 					providers,
+					emailTemplates: parseEmulatorEmailTemplates(
+						settings?.email_templates,
+					),
 				},
 				authBaseUrl: authBaseUrl(c),
 				appOrigin,

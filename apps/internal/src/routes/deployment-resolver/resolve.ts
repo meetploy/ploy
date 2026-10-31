@@ -139,6 +139,9 @@ const resolveDeploymentRoute = createRoute({
 								databaseId: z.string(),
 							})
 							.optional(),
+						emailBinding: z
+							.object({ bindingName: z.string().nullable() })
+							.optional(),
 						sandboxBindings: z
 							.array(
 								z.object({
@@ -169,6 +172,7 @@ const resolveDeploymentRoute = createRoute({
 								queue: z.number().int().positive().optional(),
 								timer: z.number().int().positive().optional(),
 								workflow: z.number().int().positive().optional(),
+								email: z.number().int().positive().optional(),
 							})
 							.optional(),
 						usageLimited: z.boolean().optional(),
@@ -201,6 +205,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		workflowBindings: result.workflowBindings,
 		timerBindings: result.timerBindings,
 		authBinding: result.authBinding,
+		emailBinding: result.emailBinding,
 		sandboxBindings: result.sandboxBindings,
 		serviceBindings: result.serviceBindings,
 		unavailableServiceBindings: result.unavailableServiceBindings,

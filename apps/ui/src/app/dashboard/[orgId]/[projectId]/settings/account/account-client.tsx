@@ -24,7 +24,7 @@ import {
 
 export function AccountClient() {
 	const { user } = useUser();
-	const { signIn } = useAuth();
+	const { linkSocial } = useAuth();
 	const config = useAppConfig();
 
 	const [name, setName] = useState(user?.name ?? "");
@@ -86,10 +86,13 @@ export function AccountClient() {
 	const handleConnectGitHub = async () => {
 		setIsConnectingGitHub(true);
 		try {
-			await signIn.social({
+			const { error } = await linkSocial({
 				provider: "github",
 				callbackURL: config.authCallbackUrl,
 			});
+			if (error) {
+				throw new Error(error.message ?? "Failed to connect to GitHub");
+			}
 			toast({
 				title: "Success",
 				description: "GitHub account connected successfully.",

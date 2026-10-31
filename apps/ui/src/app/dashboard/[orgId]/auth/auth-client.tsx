@@ -3,12 +3,12 @@
 import {
 	Copy,
 	Fingerprint,
+	Hash,
 	KeyRound,
 	Link2,
 	Mail,
 	MailCheck,
-	Settings,
-	Users,
+	Database,
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
@@ -30,16 +30,18 @@ import {
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-	Tabs,
-	TabsContent,
-	TabsList,
-	TabsTrigger,
 	Label,
 	Input,
 	Switch,
 	Button,
 	Textarea,
 } from "@meetploy/storybook";
+
+import {
+	EmailTemplatesSettings,
+	serializeTemplates,
+	templateDrafts,
+} from "./email-templates";
 
 import type { paths } from "@/lib/api/v1";
 import type { ReactNode } from "react";
@@ -170,6 +172,20 @@ function SettingRow({
 				disabled={disabled}
 			/>
 		</div>
+	);
+}
+
+function EmailSenderHint({ orgId, method }: { orgId: string; method: string }) {
+	return (
+		<p className="ml-7 text-xs text-muted-foreground">
+			{method} are not offered until email is enabled for this organization.{" "}
+			<Link
+				href={`/dashboard/${orgId}/email`}
+				className="text-primary hover:underline"
+			>
+				Set up email
+			</Link>
+		</p>
 	);
 }
 
@@ -508,9 +524,22 @@ function AuthSettingsPanel({
 	const [magicLinkEnabled, setMagicLinkEnabled] = useState(
 		authBinding.magicLinkEnabled,
 	);
+	const [emailCodeEnabled, setEmailCodeEnabled] = useState(
+		authBinding.emailCodeEnabled,
+	);
+	const [templates, setTemplates] = useState(() =>
+		templateDrafts(authBinding.emailTemplates),
+	);
+	const savedTemplates = serializeTemplates(templates);
+	const templatesChanged =
+		JSON.stringify(savedTemplates) !==
+		JSON.stringify(serializeTemplates(authBinding.emailTemplates));
 	const emailApproved = email?.access?.status === "approved";
 	const [allowSignups, setAllowSignups] = useState(authBinding.allowSignups);
 	const [requireName, setRequireName] = useState(authBinding.requireName);
+	const [previewsEnabled, setPreviewsEnabled] = useState(
+		authBinding.previewsEnabled,
+	);
 	const [sessionDays, setSessionDays] = useState(
 		String(authBinding.sessionExpiry / SECONDS_PER_DAY),
 	);
@@ -539,15 +568,19 @@ function AuthSettingsPanel({
 		passwordEnabled !== authBinding.passwordEnabled ||
 		passkeyEnabled !== authBinding.passkeyEnabled ||
 		magicLinkEnabled !== authBinding.magicLinkEnabled ||
+		emailCodeEnabled !== authBinding.emailCodeEnabled ||
 		allowSignups !== authBinding.allowSignups ||
 		requireName !== authBinding.requireName ||
+		previewsEnabled !== authBinding.previewsEnabled ||
 		sessionExpiry !== authBinding.sessionExpiry ||
 		emailChanged ||
+		templatesChanged ||
 		changedProviders.length > 0;
 	const hasSignInMethod =
 		passwordEnabled ||
 		passkeyEnabled ||
 		magicLinkEnabled ||
+		emailCodeEnabled ||
 		Object.values(providers).some((p) => p.enabled);
 
 	const handleSave = async () => {
@@ -568,9 +601,12 @@ function AuthSettingsPanel({
 				passwordEnabled,
 				passkeyEnabled,
 				magicLinkEnabled,
+				emailCodeEnabled,
 				allowSignups,
 				requireName,
+				previewsEnabled,
 				sessionExpiry,
+				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
 				...(emailChanged
 					? {
 							requireEmailVerification: emailSettings.requireVerification,
@@ -646,16 +682,20 @@ function AuthSettingsPanel({
 							icon={<Link2 className="mt-0.5 h-4 w-4 text-muted-foreground" />}
 						/>
 						{magicLinkEnabled && email && !emailApproved && (
-							<p className="ml-7 text-xs text-muted-foreground">
-								Sign-in links are not offered until email is enabled for this
-								organization.{" "}
-								<Link
-									href={`/dashboard/${orgId}/email`}
-									className="text-primary hover:underline"
-								>
-									Set up email
-								</Link>
-							</p>
+							<EmailSenderHint orgId={orgId} method="Sign-in links" />
+						)}
+					</div>
+					<div className="space-y-2">
+						<SettingRow
+							title="Email code"
+							description="Email a 6-digit one-time code, for users who read mail on another device. With magic links on too, one email carries both."
+							checked={emailCodeEnabled}
+							onCheckedChange={setEmailCodeEnabled}
+							disabled={disabled}
+							icon={<Hash className="mt-0.5 h-4 w-4 text-muted-foreground" />}
+						/>
+						{emailCodeEnabled && email && !emailApproved && (
+							<EmailSenderHint orgId={orgId} method="Sign-in codes" />
 						)}
 					</div>
 					<div className="space-y-3">
@@ -698,6 +738,13 @@ function AuthSettingsPanel({
 						onCheckedChange={setRequireName}
 						disabled={disabled}
 					/>
+					<SettingRow
+						title="Enable on previews"
+						description="Previews use production users, sessions and database. Only trusted repository branches may deploy. Changes to preview database bindings apply after redeployment."
+						checked={previewsEnabled}
+						onCheckedChange={setPreviewsEnabled}
+						disabled={disabled}
+					/>
 					<div className="max-w-xs space-y-2">
 						<Label htmlFor="sessionExpiry">Session lifetime (days)</Label>
 						<Input
@@ -725,6 +772,14 @@ function AuthSettingsPanel({
 				email={email}
 				draft={emailSettings}
 				onChange={setEmailSettings}
+				disabled={disabled}
+			/>
+
+			<EmailTemplatesSettings
+				orgId={orgId}
+				authBindingId={authBinding.id}
+				drafts={templates}
+				onChange={setTemplates}
 				disabled={disabled}
 			/>
 
@@ -1054,74 +1109,45 @@ export function OrganizationAuthClient({
 				)}
 
 				{currentAuthBinding && orgId && (
-					<Tabs defaultValue="settings">
-						<TabsList>
-							<TabsTrigger value="settings">
-								<Settings className="mr-2 h-4 w-4" />
-								Settings
-							</TabsTrigger>
-							<TabsTrigger value="users">
-								<Users className="mr-2 h-4 w-4" />
-								Users
-							</TabsTrigger>
-						</TabsList>
-
-						<TabsContent value="settings" className="mt-4">
-							<AuthSettingsPanel
-								key={`${currentAuthBinding.id}:${currentAuthBinding.updatedAt}`}
-								orgId={orgId}
-								authBinding={currentAuthBinding}
-								email={organizationEmail}
-								onUpdate={handleUpdateSettings}
-								isUpdating={updateMutation.isPending}
-								canManage={canManage}
-							/>
-						</TabsContent>
-
-						<TabsContent value="users" className="mt-4">
-							<Card>
-								<CardHeader>
-									<CardTitle>User Management</CardTitle>
-									<CardDescription>
-										View and manage users for this project. Users are stored in
-										the{" "}
-										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
-											ploy_users
-										</code>{" "}
-										table in your database.
-									</CardDescription>
-								</CardHeader>
-								<CardContent>
-									<p className="text-sm text-muted-foreground">
-										Linked Google, Apple and GitHub accounts live in{" "}
-										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
-											ploy_identities
-										</code>
-										, passkeys in{" "}
-										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
-											ploy_passkeys
-										</code>
-										, hashed sign-in link tokens in{" "}
-										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
-											ploy_tokens
-										</code>
-										. Use the{" "}
-										<a
-											href={`/dashboard/${orgId}/databases?db=${currentAuthBinding.databaseId}`}
-											className="text-primary hover:underline"
-										>
-											Database
-										</a>{" "}
-										page to query them, or join{" "}
-										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
-											ploy_users.id
-										</code>{" "}
-										from your own tables.
-									</p>
-								</CardContent>
-							</Card>
-						</TabsContent>
-					</Tabs>
+					<>
+						<section
+							aria-labelledby="auth-user-data"
+							className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3"
+						>
+							<div>
+								<h3 id="auth-user-data" className="text-sm font-medium">
+									User data
+								</h3>
+								<p className="text-sm text-muted-foreground">
+									Browse users and sign-in data in your auth database.
+								</p>
+							</div>
+							<Button
+								variant="outline"
+								size="sm"
+								className="max-w-full"
+								render={
+									<Link
+										href={`/dashboard/${orgId}/databases?db=${currentAuthBinding.databaseId}&tab=tables&table=ploy_users`}
+									/>
+								}
+							>
+								<Database className="mr-2 h-4 w-4" />
+								<span className="truncate">
+									{currentAuthBinding.databaseName}
+								</span>
+							</Button>
+						</section>
+						<AuthSettingsPanel
+							key={`${currentAuthBinding.id}:${currentAuthBinding.updatedAt}`}
+							orgId={orgId}
+							authBinding={currentAuthBinding}
+							email={organizationEmail}
+							onUpdate={handleUpdateSettings}
+							isUpdating={updateMutation.isPending}
+							canManage={canManage}
+						/>
+					</>
 				)}
 			</div>
 		</div>

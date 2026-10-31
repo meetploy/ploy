@@ -6,16 +6,26 @@ import {
 	classifyImportCandidates,
 	createDnsRecordSchema,
 	dnsRecordNameSchema,
+	dnsRecordTypeInputSchema,
 	dnsRecordTypeSchema,
 	findRecordsMissingInPloy,
 	getDnsRecordConflict,
 	getFlattenCnameError,
 	insertDnsRecords,
 	lookupExternalNameservers,
+	requiresExclusiveCname,
 } from "@/lib/dns-records.js";
 import { requireOrgRoleForMutations } from "@/middleware/organization-role.js";
 
-import { db, DnsManagementMode, DnsRecordType, eq, tables } from "@meetploy/db";
+import {
+	db,
+	DnsManagementMode,
+	DnsRecordType,
+	eq,
+	tables,
+	type DnsProvider,
+} from "@meetploy/db";
+import { queueDomainSync, dnsRecordContentError } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
 import {
 	parseZoneFile,
@@ -57,7 +67,7 @@ const importCandidateSchema = z.object({
 
 const importRecordSchema = z.object({
 	name: dnsRecordNameSchema,
-	type: dnsRecordTypeSchema,
+	type: dnsRecordTypeInputSchema,
 	content: z.string().min(1),
 	ttl: z.number().min(60).max(86400).default(3600),
 	priority: z.number().nullable().optional(),
@@ -126,6 +136,36 @@ async function verifyDomainAccess(
 	}
 
 	return domain;
+}
+
+// Reject a record that would break the CNAME rules at its name
+async function assertNoRecordConflict(
+	domain: { id: string; dnsProvider: DnsProvider },
+	record: { name: string; type: string; flattenCname: boolean },
+	ignoreRecordId?: string,
+) {
+	const existingAtName = await db.query.dnsRecord.findMany({
+		where: {
+			organizationDomainId: { eq: domain.id },
+			name: { eq: record.name.toLowerCase() },
+			...(ignoreRecordId ? { id: { ne: ignoreRecordId } } : {}),
+		},
+	});
+	const conflict = getDnsRecordConflict(
+		record,
+		existingAtName,
+		requiresExclusiveCname(domain),
+	);
+	if (conflict) {
+		throw new HTTPException(409, { message: conflict });
+	}
+}
+
+function assertValidRecordContent(record: { type: string; content: string }) {
+	const contentError = dnsRecordContentError(record);
+	if (contentError) {
+		throw new HTTPException(400, { message: contentError });
+	}
 }
 
 // List DNS records for a domain
@@ -211,23 +251,13 @@ dnsRecords.openapi(createDnsRecordRoute, async (c) => {
 	await verifyOrgAccess(user.id, orgId);
 	const domain = await verifyDomainAccess(orgId, domainId);
 
-	if (type === "cname" || type === "a" || type === "aaaa") {
-		const existingAtName = await db.query.dnsRecord.findMany({
-			where: {
-				organizationDomainId: { eq: domainId },
-				name: { eq: name.toLowerCase() },
-			},
-		});
-		const conflict = getDnsRecordConflict(type, existingAtName);
-		if (conflict) {
-			throw new HTTPException(409, { message: conflict });
-		}
-	}
-
 	const flattenError = getFlattenCnameError({ name, type, flattenCname });
 	if (flattenError) {
 		throw new HTTPException(400, { message: flattenError });
 	}
+
+	assertValidRecordContent({ type, content });
+	await assertNoRecordConflict(domain, { name, type, flattenCname });
 
 	const [newRecord] = await insertDnsRecords(domain, [
 		{ name, type, content, ttl, priority, flattenCname, proxied },
@@ -277,7 +307,7 @@ dnsRecords.openapi(updateDnsRecordRoute, async (c) => {
 	const updateData = c.req.valid("json");
 
 	await verifyOrgAccess(user.id, orgId);
-	await verifyDomainAccess(orgId, domainId);
+	const domain = await verifyDomainAccess(orgId, domainId);
 
 	const existingRecord = await db.query.dnsRecord.findFirst({
 		where: {
@@ -300,11 +330,32 @@ dnsRecords.openapi(updateDnsRecordRoute, async (c) => {
 		});
 	}
 
+	if (updateData.content !== undefined) {
+		assertValidRecordContent({
+			type: existingRecord.type,
+			content: updateData.content,
+		});
+	}
+
+	if (updateData.flattenCname !== undefined) {
+		await assertNoRecordConflict(
+			domain,
+			{
+				name: existingRecord.name,
+				type: existingRecord.type,
+				flattenCname: updateData.flattenCname,
+			},
+			existingRecord.id,
+		);
+	}
+
 	const [updatedRecord] = await db
 		.update(tables.dnsRecord)
 		.set(updateData)
 		.where(eq(tables.dnsRecord.id, recordId))
 		.returning();
+
+	queueDomainSync(domainId);
 
 	logger.info("DNS record updated", { domainId, recordId, updateData });
 
@@ -358,6 +409,8 @@ dnsRecords.openapi(deleteDnsRecordRoute, async (c) => {
 	}
 
 	await db.delete(tables.dnsRecord).where(eq(tables.dnsRecord.id, recordId));
+
+	queueDomainSync(domainId);
 
 	logger.info("DNS record deleted", {
 		domainId,
@@ -425,6 +478,12 @@ dnsRecords.openapi(createPloyRouteRoute, async (c) => {
 		throw new HTTPException(404, { message: "Project not found" });
 	}
 
+	await assertNoRecordConflict(domain, {
+		name: subdomain,
+		type: "cname",
+		flattenCname: subdomain === "@",
+	});
+
 	// Get the custom domain target (handler address)
 	const customDomainTarget = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 
@@ -444,6 +503,8 @@ dnsRecords.openapi(createPloyRouteRoute, async (c) => {
 			proxied: false,
 		})
 		.returning();
+
+	queueDomainSync(domainId);
 
 	logger.info("Ploy routing record created", {
 		domainId,
@@ -546,6 +607,7 @@ dnsRecords.openapi(scanImportRoute, async (c) => {
 	const records = classifyImportCandidates(
 		await listDomainRecords(domainId),
 		scan.records,
+		requiresExclusiveCname(domain),
 	);
 
 	logger.info("DNS import scan completed", {
@@ -618,6 +680,7 @@ dnsRecords.openapi(parseZoneFileRoute, async (c) => {
 		records: classifyImportCandidates(
 			await listDomainRecords(domainId),
 			parsed.records.slice(0, MAX_ZONE_FILE_RECORDS),
+			requiresExclusiveCname(domain),
 		),
 		warnings,
 	});
@@ -672,6 +735,7 @@ dnsRecords.openapi(importRecordsRoute, async (c) => {
 	const classified = classifyImportCandidates(
 		await listDomainRecords(domainId),
 		records.map((record) => ({ ...record, priority: record.priority ?? null })),
+		requiresExclusiveCname(domain),
 	);
 	const toCreate = classified.filter((record) => record.status === "new");
 
@@ -759,6 +823,7 @@ dnsRecords.openapi(missingRecordsRoute, async (c) => {
 	const missing = classifyImportCandidates(
 		ployRecords,
 		findRecordsMissingInPloy(scan.records, ployRecords),
+		requiresExclusiveCname(domain),
 	);
 
 	return c.json({ checked: true, previousNameservers, missing });
