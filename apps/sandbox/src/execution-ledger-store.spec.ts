@@ -265,6 +265,10 @@ function tests() {
 		"durably holds unknown outcomes and rejects stale CAS/replay/deadline renewal",
 		unknownHoldAndCas,
 	);
+	it(
+		"rejects changed initial request/physical mapping/image while preserving exact unknown retries",
+		rejectInitialBodyDrift,
+	);
 }
 describe.skipIf(!enabled)(
 	"actual owned PG ledger persistence only: NO source authorization or provider calls",
@@ -292,4 +296,62 @@ async function allocationLockContention() {
 		release();
 		await first;
 	}
+}
+async function rejectInitialBodyDrift() {
+	const physical = PRIVATE_EXECUTION_SANDBOX_PREFIX + randomUUID();
+	const variants = [
+		{ ...value.attempt, requestHash: "f".repeat(64) },
+		{ ...value.attempt, idempotencyKey: "different-initial-key" },
+		{ ...value.attempt, sandboxId: `${prefix}-different-sandbox` },
+		{
+			...value.attempt,
+			physicalSandboxId: physical,
+			binding: { ...value.attempt.binding, physicalSandboxId: physical },
+		},
+		{ ...value.attempt, provider: "different-provider" },
+		{
+			...value.attempt,
+			binding: {
+				...value.attempt.binding,
+				platformControllerSha256: "f".repeat(64),
+			},
+		},
+	];
+	for (const candidate of variants) {
+		await expect(
+			store.withAllocationLock(scope, () =>
+				store.reserveInitial(
+					value.parent,
+					executionAttemptRecordSchema.parse(candidate),
+					{ image: "fixture", volumeName: "fixture" },
+				),
+			),
+		).rejects.toThrow("EXECUTION_LEDGER_CONFLICT");
+	}
+	await expect(
+		store.withAllocationLock(scope, () =>
+			store.reserveInitial(value.parent, value.attempt, {
+				image: "different-image",
+				volumeName: "fixture",
+			}),
+		),
+	).rejects.toThrow("EXECUTION_LEDGER_CONFLICT");
+	await expect(
+		store.withAllocationLock(scope, () =>
+			store.reserveInitial(value.parent, value.attempt, {
+				image: "fixture",
+				volumeName: "different-volume",
+			}),
+		),
+	).rejects.toThrow("EXECUTION_LEDGER_CONFLICT");
+	await store.withAllocationLock(scope, () =>
+		store.reserveInitial(value.parent, value.attempt, {
+			image: "fixture",
+			volumeName: "fixture",
+		}),
+	);
+	expect((await store.attempt(scope, value.attempt.id))?.status).toBe(
+		"unknown",
+	);
+	expect((await store.allocation(scope))?.status).toBe("held");
 }

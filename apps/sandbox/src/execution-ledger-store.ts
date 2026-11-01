@@ -317,6 +317,36 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 				) {
 					failure("EXECUTION_LEDGER_CONFLICT");
 				}
+				const attemptRow = await tx.query.executionAttempt.findFirst({
+					where: {
+						id: first.id,
+						allocationId: value.id,
+						organizationId: value.organizationId,
+						projectId: value.projectId,
+					},
+				});
+				if (
+					!attemptRow ||
+					immutableAttemptHash(fromAttempt(attemptRow)) !==
+						immutableAttemptHash(first)
+				) {
+					failure("EXECUTION_LEDGER_CONFLICT");
+				}
+				const sandboxRow = await tx.query.sandbox.findFirst({
+					where: {
+						id: first.sandboxId,
+						organizationId: value.organizationId,
+						projectId: value.projectId,
+						externalId: first.physicalSandboxId,
+					},
+				});
+				if (
+					!sandboxRow ||
+					sandboxRow.image !== sandbox.image ||
+					sandboxRow.volumeName !== sandbox.volumeName
+				) {
+					failure("EXECUTION_LEDGER_CONFLICT");
+				}
 				return;
 			}
 			await tx.insert(tables.executionAllocation).values({
@@ -464,3 +494,14 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 		});
 	},
 };
+function immutableAttemptHash(value: ExecutionAttemptRecord): string {
+	const {
+		status: _status,
+		active: _active,
+		casRevision: _cas,
+		providerHandle: _handle,
+		journal: _journal,
+		...identity
+	} = value;
+	return executionCanonicalHash("attempt-immutable", identity);
+}
