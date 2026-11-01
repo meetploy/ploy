@@ -1419,8 +1419,12 @@ export function authProxyHeaders(
 		"X-Request-Id": context.requestId,
 		"X-Ploy-Attempt-Id": context.attemptId,
 		"X-Ploy-Public-Origin": context.publicOrigin,
+
 		"Content-Type": request.headers.get("Content-Type") ?? "application/json",
 	};
+	if (new URL(request.url).pathname.startsWith("/_ploy/auth/analytics/")) {
+		headers["X-Ploy-Auth-Transport"] = "browser";
+	}
 	for (const name of ["Authorization", "Cookie", "Origin", "Accept"]) {
 		const value = request.headers.get(name);
 		if (value) {

@@ -12,6 +12,7 @@ import {
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
+import { createAuthAnalyticsRoutes } from "./analytics.js";
 import {
 	emailCodeMessage,
 	magicLinkMessage,
@@ -1133,6 +1134,8 @@ export function createAuthRoutes(
 				throw error;
 			}
 		};
+
+	app.route("/analytics", createAuthAnalyticsRoutes());
 
 	app.get(
 		"/config",

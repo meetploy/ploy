@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import {
 	Activity,
 	AlertTriangle,
@@ -17,6 +18,7 @@ import {
 	AnalyticsMetricCard,
 	AnalyticsTopPaths,
 } from "@/components/analytics";
+import { HourlyVisitorEstimateChart } from "@/components/analytics/hourly-visitor-estimate-chart";
 import {
 	AnalyticsTimeRangeSelect,
 	type AnalyticsTimeRange,
@@ -34,6 +36,7 @@ export default function AnalyticsPage({
 	const { projectId } = use(params);
 	const [timeRange, setTimeRange] = useState<AnalyticsTimeRange>("24h");
 	const api = useApi();
+	const queryClient = useQueryClient();
 
 	const {
 		data: summaryData,
@@ -123,14 +126,23 @@ export default function AnalyticsPage({
 	const summary = summaryData?.summary;
 
 	const handleRefresh = () => {
-		refetchSummary();
+		void refetchSummary();
+		void queryClient.invalidateQueries({
+			predicate: (query) =>
+				query.queryKey.some(
+					(part) =>
+						typeof part === "string" &&
+						part.startsWith("/projects/") &&
+						part.includes("/analytics/"),
+				),
+		});
 	};
 
 	return (
 		<div className="space-y-6">
-			<div className="flex items-center justify-between">
+			<div className="flex flex-wrap items-center justify-between gap-4">
 				<div>
-					<h1 className="text-2xl font-bold">Analytics</h1>
+					<h1 className="text-2xl font-bold">Request analytics</h1>
 					<p className="text-muted-foreground text-sm">
 						Monitor your project&apos;s traffic and performance
 					</p>
@@ -153,7 +165,8 @@ export default function AnalyticsPage({
 					isLoading={summaryLoading}
 				/>
 				<AnalyticsMetricCard
-					title="Unique Visitors"
+					title="Hourly visitor estimates"
+					description="Sum of hourly deployment estimates; not unique people"
 					value={summary?.uniqueVisitors?.toLocaleString() ?? "0"}
 					icon={Users}
 					iconColor="text-blue-500"
@@ -223,11 +236,9 @@ export default function AnalyticsPage({
 					isLoading={requestsLoading}
 					color="var(--color-chart-1)"
 				/>
-				<AnalyticsChart
-					title="Unique Visitors Over Time"
+				<HourlyVisitorEstimateChart
 					data={visitorsData?.data ?? []}
 					isLoading={visitorsLoading}
-					color="var(--color-chart-2)"
 				/>
 				<AnalyticsChart
 					title="Pageviews Over Time"

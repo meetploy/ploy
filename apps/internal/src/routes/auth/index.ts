@@ -1,6 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 
 import { redisClient } from "@/redis.js";
+import { resolveAuthAnalyticsRuntime } from "@/services/analytics-identity.js";
 import { canUseProductionAuth } from "@/services/auth-access.js";
 import { dbService } from "@/services/db.js";
 
@@ -234,6 +235,9 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	const origin = parsePublicOrigin(c.req.header("X-Ploy-Public-Origin"));
 	return {
 		scope: projectId,
+		analytics: c.req.path.includes("/auth/analytics/")
+			? await resolveAuthAnalyticsRuntime(projectId, origin)
+			: undefined,
 		store: databaseStore(binding.databaseId),
 		schemaKey: binding.databaseId,
 		tables: PLOY_AUTH_TABLES,

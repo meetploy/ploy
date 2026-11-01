@@ -25,6 +25,22 @@
 			"types": "./dist/auth/index.d.ts",
 			"import": "./dist/auth/index.js"
 		},
+		"./product-analytics": {
+			"types": "./dist/product-analytics.d.ts",
+			"import": "./dist/product-analytics.js"
+		},
+		"./product-analytics-validation": {
+			"types": "./dist/product-analytics-validation.d.ts",
+			"import": "./dist/product-analytics-validation.js"
+		},
+		"./product-analytics-body": {
+			"types": "./dist/product-analytics-body.d.ts",
+			"import": "./dist/product-analytics-body.js"
+		},
+		"./product-analytics-revenue": {
+			"types": "./dist/product-analytics-revenue.d.ts",
+			"import": "./dist/product-analytics-revenue.js"
+		},
 		"./dns-import": {
 			"types": "./dist/dns-import/index.d.ts",
 			"import": "./dist/dns-import/index.js"
@@ -50,7 +66,8 @@
 		"@simplewebauthn/server": "13.1.1",
 		"hono": "4.9.7",
 		"tldts": "7.4.9",
-		"yaml": "2.8.1"
+		"yaml": "2.8.1",
+		"zod": "4.6.7"
 	},
 	"devDependencies": {
 		"@types/node": "24.3.3"
