@@ -1,0 +1,1 @@
+ALTER TABLE "project_auth_binding" ALTER COLUMN "require_email_verification" SET DEFAULT true;

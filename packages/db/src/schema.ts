@@ -2377,7 +2377,7 @@ export const projectAuthBinding = snakeCase.table(
 		accessTokenExpiry: integer().notNull().default(3600), // 1 hour in seconds
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
-		requireEmailVerification: boolean().notNull().default(false), // Require email verification
+		requireEmailVerification: boolean().notNull().default(true), // Require email verification
 		requireName: boolean().notNull().default(false), // Require name during signup
 		passwordEnabled: boolean().notNull().default(true),
 		passkeyEnabled: boolean().notNull().default(false),

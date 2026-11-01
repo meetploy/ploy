@@ -38,7 +38,7 @@ describe("emulator auth", () => {
 			}),
 		});
 		expect(signup.status).toBe(200);
-		expect(signup.headers.get("Set-Cookie")).not.toContain("Secure");
+		expect(signup.headers.get("Set-Cookie")).toBeNull();
 
 		manager.emulatorDb
 			.prepare("UPDATE auth_settings SET allow_signups = 0 WHERE id = 1")
@@ -101,7 +101,7 @@ describe("emulator auth", () => {
 		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
 		const config = await app.request("http://localhost:4003/config");
 		expect(await config.json()).toMatchObject({
-			emailVerificationRequired: false,
+			emailVerificationRequired: true,
 			passwordResetEnabled: true,
 		});
 		await app.request("http://localhost:4003/signup", {
@@ -213,4 +213,53 @@ describe("emulator auth", () => {
 		expect(isLocalOrigin("http://app.localhost:3000")).toBe(true);
 		expect(isLocalOrigin("https://example.com")).toBe(false);
 	});
+});
+
+it("requires verification before issuing a new local session", async () => {
+	const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+	const response = await app.request("http://localhost:4003/signup", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			email: "verify@example.com",
+			password: "password123",
+		}),
+	});
+	expect(response.status).toBe(200);
+	expect(response.headers.get("Set-Cookie")).toBeNull();
+	expect(await response.json()).toMatchObject({
+		emailVerificationRequired: true,
+	});
+});
+
+it("preserves a saved verification opt-out on emulator restart", async () => {
+	manager.emulatorDb
+		.prepare(
+			"UPDATE auth_settings SET require_email_verification = 0 WHERE id = 1",
+		)
+		.run();
+	manager.close();
+	manager = initializeDatabases(dir);
+	const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+	expect(
+		await (await app.request("http://localhost:4003/config")).json(),
+	).toMatchObject({ emailVerificationRequired: false });
+	const response = await app.request("http://localhost:4003/signup", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			email: "optout@example.com",
+			password: "password123",
+		}),
+	});
+	expect(response.status).toBe(200);
+	expect(response.headers.get("Set-Cookie")).toContain("ploy_session=");
+});
+
+it("defaults to verification when the local settings row is absent", async () => {
+	manager.emulatorDb.prepare("DELETE FROM auth_settings WHERE id = 1").run();
+	const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+	expect(
+		await (await app.request("http://localhost:4003/config")).json(),
+	).toMatchObject({ emailVerificationRequired: true });
 });

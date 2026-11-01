@@ -53,7 +53,7 @@ Ploy Auth covers the common auth building blocks with no separate service to run
 **Differences to plan for:**
 
 - **Middleware checks presence, not validity.** Clerk verifies sessions in middleware; Ploy's middleware only checks the cookie, so confirm the user with `currentUser()` or `protect()` in the page.
-- **Email verification is built in.** Ploy Auth sends verification, sign-in link or code, and password reset emails; turn on **Require email verification** to keep unverified users out. See [Emails, sign-in links and passwords](/auth/emails).
+- **Email verification is built in.** Ploy Auth sends verification, sign-in link or code, and password reset emails; **Require email verification** is on by default for new setups to keep unverified users out, and can be turned off under **Auth → Settings → Emails**. See [Emails, sign-in links and passwords](/auth/emails).
 - **Not yet available:** organizations, MFA, phone verification, and impersonation.
 
 ## Moving existing users

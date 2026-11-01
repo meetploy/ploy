@@ -35,7 +35,7 @@ Users who sign in with Google, Apple, or GitHub are verified when the provider c
 
 ### Require a verified email
 
-Turn on **Require email verification** under **Auth → Settings → Emails** to keep unverified password users out:
+**Require email verification** is on by default for new auth setups. Change it under **Auth → Settings → Emails** to opt out or enable it for an older setup; existing settings are unchanged. For a new production binding, `auth.require_email_verification: false` in `ploy.yaml` seeds an opt-out. When verification is required:
 
 - Sign-up still creates the account and sends the link, but responds with `emailVerificationRequired: true` and no session.
 - Password and passkey sign-in for an unverified password account fail with `403` and code `email_not_verified`. The error only appears after the correct password, so it does not reveal which emails have accounts.
@@ -227,4 +227,4 @@ await changePassword({
 
 Under `ploy dev` nothing is sent. Every auth email lands in a local inbox instead: open the dev dashboard and choose **Auth → Emails** to read it and click its links. The terminal also prints each email's link.
 
-Sign-in links and sign-in codes are always on locally, next to passwords and passkeys, so local sign-in emails carry both the link and the code. Email verification is not required locally unless you turn on **Require email verification** in the dev dashboard's auth settings.
+Sign-in links and sign-in codes are always on locally, next to passwords and passkeys, so local sign-in emails carry both the link and the code. Email verification is required by default for new local setups; turn off **Require email verification** in the dev dashboard's auth settings to opt out. Existing local settings are preserved.

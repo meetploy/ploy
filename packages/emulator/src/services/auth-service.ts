@@ -219,7 +219,8 @@ export function createEmulatorAuthRoutes(
 					allowSignups: (settings?.allow_signups ?? 1) === 1,
 					requireName: settings?.require_name === 1,
 					sessionExpiry: settings?.session_token_expiry ?? 604800,
-					requireEmailVerification: settings?.require_email_verification === 1,
+					requireEmailVerification:
+						(settings?.require_email_verification ?? 1) === 1,
 					providers,
 					emailTemplates: parseEmulatorEmailTemplates(
 						settings?.email_templates,

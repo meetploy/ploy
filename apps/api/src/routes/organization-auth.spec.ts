@@ -120,6 +120,7 @@ describe("organization auth binding settings", () => {
 			})
 			.returning();
 		authBindingId = binding.id;
+		expect(binding.requireEmailVerification).toBe(true);
 
 		const [other] = await db
 			.insert(tables.organization)
@@ -414,6 +415,13 @@ describe("organization auth binding settings", () => {
 			emailFromName: "Acme Support",
 		});
 
+		const optOut = await patch(adminId, { requireEmailVerification: false });
+		expect(optOut.status).toBe(200);
+		expect(
+			((await optOut.json()) as { authBinding: Record<string, unknown> })
+				.authBinding.requireEmailVerification,
+		).toBe(false);
+
 		const reset = await patch(adminId, {
 			emailDomainId: null,
 			emailFromName: null,
@@ -422,7 +430,11 @@ describe("organization auth binding settings", () => {
 		expect(
 			((await reset.json()) as { authBinding: Record<string, unknown> })
 				.authBinding,
-		).toMatchObject({ emailDomainId: null, emailFromName: null });
+		).toMatchObject({
+			emailDomainId: null,
+			emailFromName: null,
+			requireEmailVerification: false,
+		});
 	});
 
 	test("rejects sending domains that are unverified or of another organization", async () => {

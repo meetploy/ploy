@@ -54,7 +54,8 @@ auth:
   require_email_verification: true
 ```
 
-These options only seed a new setup. Redeploying does not overwrite settings
+Email verification is required by default for new setups; set
+`require_email_verification: false` to opt out. These options only seed a new setup. Redeploying does not overwrite settings
 you changed in the dashboard. Requiring email verification also needs
 [configured auth email](/auth/emails).
 

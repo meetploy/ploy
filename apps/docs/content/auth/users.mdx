@@ -94,6 +94,6 @@ When you delete a user, also delete or anonymize their rows in your own database
 ## Deployments and environments
 
 - **Auth is production-only.** Previews declaring `auth` are rejected until isolated preview auth is available. Preview deployments cannot use the production auth binding or its database aliases.
-- **Settings apply instantly** to production auth. `auth.allow_signups` and `auth.require_email_verification` in `ploy.yaml` seed a new setup only; dashboard changes are preserved on redeploy. New setups default to sign-ups closed.
+- **Settings apply instantly** to production auth. `auth.allow_signups` and `auth.require_email_verification` in `ploy.yaml` seed a new setup only; dashboard changes are preserved on redeploy. New setups default to sign-ups closed and email verification required. Existing settings, including verification opt-outs, stay unchanged.
 - **Your migrations** run on production deploys of the default branch, after Ploy has created the auth tables.
 - **Local development** with `ploy dev` stores users in a local SQLite database, separate from production. Locally, read users through `PLOY_AUTH` or `/_ploy/auth/me` rather than `env.AUTH_DB`.

@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS auth_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   session_token_expiry INTEGER NOT NULL DEFAULT 604800,
   allow_signups INTEGER NOT NULL DEFAULT 1,
-  require_email_verification INTEGER NOT NULL DEFAULT 0,
+  require_email_verification INTEGER NOT NULL DEFAULT 1,
   require_name INTEGER NOT NULL DEFAULT 0,
   email_templates TEXT,
   updated_at INTEGER DEFAULT (strftime('%s', 'now'))
