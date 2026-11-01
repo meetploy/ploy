@@ -7,7 +7,10 @@ import { shellQuote } from "@meetploy/sandbox-core";
 import { observeGuestSetupDiagnostic } from "./boat-setup-diagnostic.js";
 
 import type { BoatApi } from "@boatdev/sdk";
-import type { GuestReportedSetupDiagnostic } from "@meetploy/shared";
+import type {
+	GuestReportedSetupDiagnostic,
+	BoatRecipeMaintenanceIntent,
+} from "@meetploy/shared";
 
 export const BOAT_RECIPE_EXECUTION_LIMITS = {
 	machineType: "small",
@@ -46,6 +49,10 @@ export interface BoatRecipeState {
 	sandboxId?: string;
 	snapshotId?: string;
 	artifactsUploaded?: boolean;
+	/** Safe staging is distinct from the legacy upload-and-release flag above. */
+	artifactsStaged?: boolean;
+	setupGateReleased?: boolean;
+	maintenance?: BoatRecipeMaintenanceIntent;
 	cleanupOperationId?: string;
 	machineDeleted?: boolean;
 	readonly primaryFailure?: BoatRecipePrimaryFailure;
@@ -189,6 +196,9 @@ export async function advanceBoatRecipe(
 	state: BoatRecipeState,
 	now = Date.now(),
 ): Promise<BoatRecipeState> {
+	if (state.maintenance && state.maintenance.status !== "complete") {
+		throw new BoatRecipeError("boat_recipe_maintenance_uncertain");
+	}
 	const expected = planBoatSetupRecipe(recipe, state.acceptedAt);
 	if (
 		state.recipeHash !== expected.recipeHash ||

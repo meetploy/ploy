@@ -12,6 +12,7 @@ import { db, ProjectStatus } from "@meetploy/db";
 import {
 	NATIVE_SETUP_DIAGNOSTIC_PHASES,
 	NATIVE_SETUP_DIAGNOSTIC_V1,
+	BOAT_RECIPE_MAINTENANCE_ACTIONS,
 } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
@@ -427,3 +428,246 @@ sandboxRecipeRoutes.openapi(
 		);
 	},
 );
+const maintenancePinsSchema = scopeSchema
+	.extend({
+		expectedPhase: z.literal("setup"),
+		expectedSourceDigest: digest,
+		expectedRecipeHash: digest,
+		expectedSandboxId: z.string().regex(/^bx_[A-Za-z0-9_-]{1,125}$/),
+		expectedExpiresAt: z.iso.datetime({ precision: 6 }),
+		expectedCasToken: z.string().regex(/^v1:[0-9]{1,10}$/),
+	})
+	.strict();
+const maintenanceIntentSchema = z
+	.object({
+		version: z.literal(1),
+		id: z.string().uuid(),
+		action: z.enum(["artifact-upload", "setup-start"]),
+		status: z.enum(["intent", "partial", "unknown", "complete"]),
+		acknowledgedArtifacts: z
+			.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/))
+			.max(4),
+		gateReleased: z.boolean(),
+	})
+	.strict();
+const maintenanceViewSchema = z
+	.object({
+		version: z.literal(1),
+		action: z.enum(["view", ...BOAT_RECIPE_MAINTENANCE_ACTIONS]),
+		operationId: z.string().max(128),
+		recipeHash: digest,
+		sourceDigest: digest,
+		sandboxId: z.string().regex(/^bx_[A-Za-z0-9_-]{1,125}$/),
+		expiresAt: z.iso.datetime({ precision: 6 }),
+		casToken: z.string().regex(/^v1:[0-9]{1,10}$/),
+		artifactsStaged: z.boolean(),
+		setupGateReleased: z.boolean(),
+		intent: maintenanceIntentSchema.nullable(),
+		status: z.enum(["ready", "complete", "partial", "unknown", "waiting"]),
+		observation: z
+			.object({
+				providerState: z.enum([
+					"ready",
+					"running",
+					"idle",
+					"pending",
+					"unavailable",
+					"unknown",
+				]),
+				setupStatus: z.enum([
+					"pending",
+					"running",
+					"done",
+					"failed",
+					"unknown",
+				]),
+				holdsCreatorLogins: z.union([z.boolean(), z.literal("unknown")]),
+				exitCode: z.null(),
+				guestReported: z
+					.object({
+						version: z.literal(1),
+						kind: z.literal("guest-reported"),
+						producer: z.literal(NATIVE_SETUP_DIAGNOSTIC_V1.producer),
+						sourceSha256: z.literal(NATIVE_SETUP_DIAGNOSTIC_V1.bodySha256),
+						phase: z.enum(NATIVE_SETUP_DIAGNOSTIC_PHASES),
+						exitCode: z.number().int().min(0).max(255),
+					})
+					.strict()
+					.nullable(),
+			})
+			.strict()
+			.nullable(),
+	})
+	.strict();
+const maintenanceResultSchema = resultSchema.extend({
+	maintenance: maintenanceViewSchema,
+});
+async function requestMaintenance(
+	method: "GET" | "POST",
+	operationId: string,
+	action: "view" | (typeof BOAT_RECIPE_MAINTENANCE_ACTIONS)[number],
+	owner: { id: string; organizationId: string },
+	body?: Record<string, unknown>,
+) {
+	const token = getSandboxAuthToken();
+	if (!token) {
+		throw new HTTPException(503, {
+			message: "Private maintenance authorization unavailable",
+		});
+	}
+	const url = new URL(
+		`${getSandboxServiceBaseUrl()}/v1/recipes/${encodeURIComponent(operationId)}/${action === "view" ? "maintenance" : action}`,
+	);
+	if (method === "GET") {
+		url.searchParams.set("organizationId", owner.organizationId);
+		url.searchParams.set("projectId", owner.id);
+	}
+	let response: Response;
+	try {
+		response = await fetch(url, {
+			method,
+			headers: {
+				Authorization: `Bearer ${token}`,
+				"Content-Type": "application/json",
+			},
+			body: body
+				? JSON.stringify({
+						...body,
+						organizationId: owner.organizationId,
+						projectId: owner.id,
+					})
+				: undefined,
+			signal: AbortSignal.timeout(25000),
+			redirect: "error",
+		});
+	} catch {
+		throw new HTTPException(503, {
+			message:
+				"Maintenance outcome unavailable; inspect exact operation, never replay writes automatically",
+		});
+	}
+	if (!response.ok) {
+		throw new HTTPException(
+			response.status === 400 ? 400 : response.status === 404 ? 404 : 409,
+			{ message: "Scoped recipe maintenance rejected or uncertain" },
+		);
+	}
+	let value: unknown;
+	try {
+		value = await response.json();
+	} catch {
+		throw new HTTPException(503, { message: "Invalid maintenance response" });
+	}
+	const data = maintenanceResultSchema.safeParse(value);
+	if (
+		!data.success ||
+		data.data.operation.id !== operationId ||
+		data.data.operation.organizationId !== owner.organizationId ||
+		data.data.operation.projectId !== owner.id ||
+		data.data.maintenance.operationId !== operationId ||
+		(data.data.maintenance.status === "complete" &&
+			data.data.maintenance.intent !== null &&
+			data.data.maintenance.intent.status !== "complete") ||
+		(action === "artifact-upload" &&
+			data.data.maintenance.status === "complete" &&
+			!data.data.maintenance.artifactsStaged) ||
+		(action === "setup-start" &&
+			data.data.maintenance.status === "complete" &&
+			!data.data.maintenance.setupGateReleased) ||
+		(body && data.data.operation.phase !== body.expectedPhase) ||
+		(body && data.data.maintenance.casToken === body.expectedCasToken) ||
+		!Number.isFinite(Date.parse(data.data.operation.expiresAt)) ||
+		Date.parse(data.data.operation.expiresAt) !==
+			Date.parse(data.data.maintenance.expiresAt) ||
+		data.data.maintenance.action !== action ||
+		data.data.maintenance.recipeHash !==
+			(body?.expectedRecipeHash ?? data.data.maintenance.recipeHash) ||
+		data.data.maintenance.sourceDigest !== data.data.operation.sourceDigest ||
+		(body &&
+			(data.data.maintenance.sourceDigest !== body.expectedSourceDigest ||
+				data.data.maintenance.sandboxId !== body.expectedSandboxId ||
+				data.data.maintenance.expiresAt !== body.expectedExpiresAt))
+	) {
+		throw new HTTPException(503, {
+			message: "Invalid or mismatched maintenance response",
+		});
+	}
+	return data.data;
+}
+function installMaintenanceRoutes() {
+	const maintenanceResponses = {
+		...responses,
+		200: {
+			description: "Scoped maintenance only; no snapshot or activation",
+			content: { "application/json": { schema: maintenanceResultSchema } },
+		},
+	};
+	sandboxRecipeRoutes.openapi(
+		createRoute({
+			method: "get",
+			path: "/{projectId}/sandbox-recipes/{operationId}/maintenance",
+			request: {
+				params: operationParams,
+				query: z
+					.object({ organizationId: z.string().min(1).max(128) })
+					.strict(),
+			},
+			responses: maintenanceResponses,
+		}),
+		async (c) => {
+			const { projectId, operationId } = c.req.valid("param");
+			const owner = await authorize(
+				c.get("user")?.id,
+				projectId,
+				c.req.valid("query").organizationId,
+			);
+			c.header("Cache-Control", "no-store");
+			return c.json(
+				await requestMaintenance("GET", operationId, "view", owner),
+				200,
+			);
+		},
+	);
+	for (const action of BOAT_RECIPE_MAINTENANCE_ACTIONS) {
+		const body =
+			action === "setup-start"
+				? maintenancePinsSchema
+						.extend({ releaseSetupGate: z.literal(true) })
+						.strict()
+				: maintenancePinsSchema;
+		sandboxRecipeRoutes.openapi(
+			createRoute({
+				method: "post",
+				path: `/{projectId}/sandbox-recipes/{operationId}/${action}`,
+				request: {
+					params: operationParams,
+					body: {
+						required: true,
+						content: { "application/json": { schema: body } },
+					},
+				},
+				responses: maintenanceResponses,
+			}),
+			async (c) => {
+				const { projectId, operationId } = c.req.valid("param");
+				const input = c.req.valid("json");
+				const owner = await authorize(
+					c.get("user")?.id,
+					projectId,
+					input.organizationId,
+				);
+				if (input.confirmation !== owner.id) {
+					throw new HTTPException(400, {
+						message: "Confirm exact maintenance project",
+					});
+				}
+				c.header("Cache-Control", "no-store");
+				return c.json(
+					await requestMaintenance("POST", operationId, action, owner, input),
+					200,
+				);
+			},
+		);
+	}
+}
+installMaintenanceRoutes();
