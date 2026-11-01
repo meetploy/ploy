@@ -174,6 +174,19 @@ function unchangedAttempt(
 		failure();
 	}
 	if (
+		before.journal.creation &&
+		executionCanonicalHash(
+			"execution-create-context",
+			before.journal.creation,
+		) !==
+			executionCanonicalHash(
+				"execution-create-context",
+				after.journal.creation ?? null,
+			)
+	) {
+		failure();
+	}
+	if (
 		before.journal.controllerReadyEvidence &&
 		executionCanonicalHash(
 			"controller-ready-evidence",

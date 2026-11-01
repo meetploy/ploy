@@ -478,7 +478,7 @@ export class PrivateExecutionControllerService {
 	}
 }
 
-async function loadControllerSigners(
+export async function loadControllerSigners(
 	issuer: TrustedExecutionIssuer,
 ): Promise<Signers | null> {
 	const request = await platformSigner(issuer);

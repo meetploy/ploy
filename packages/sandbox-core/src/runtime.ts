@@ -67,6 +67,10 @@ export interface RuntimeLaunchSpec
 	projectId: string;
 	/** Trusted absolute lease deadline; provider-relative TTL must be re-clipped on every create/resume. */
 	absoluteExpiresAt?: number;
+	/** Restrictive internal allocation-only mode: no env, reuse, project bootstrap or naming mutation. */
+	controllerBootstrapOnly?: boolean;
+	/** Current signed admission + actual synchronous ALS lock fence at the provider use-site. */
+	assertCreateAuthorized?: () => void;
 	/** Container image (Docker); hosted providers with fixed machines ignore it. */
 	image: string;
 	/** Named persistent volume (Docker); ignored by hosted providers. */
@@ -89,6 +93,7 @@ export interface RuntimeLaunchSpec
 	reserveCreation?: (
 		requestHash: string,
 		binding?: SandboxCreationBinding,
+		privateContext?: PrivateControllerCreationContext,
 	) => Promise<string>;
 	/** Persist the provider receipt before readiness polling or private initialization. */
 	onAllocated?: (handle: string) => Promise<void>;
@@ -197,4 +202,15 @@ export interface RuntimeDeletionReceipt {
 	acceptedAt: number;
 	status: "pending" | "completed";
 	completedAt?: number;
+}
+/** Private platform allocation context; never part of a worker request or an execution grant. */
+export interface PrivateControllerCreationContext {
+	provider: "boat";
+	providerOrg: string;
+	template: string;
+	snapshotId: string;
+	machineType: string;
+	absoluteExpiresAt: number;
+	requestedAt: number;
+	ttlSeconds: number;
 }

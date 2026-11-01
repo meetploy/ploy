@@ -415,14 +415,21 @@ export function createBoatApi(
 	);
 }
 
-async function getBoatState(api: BoatApi, handle: string): Promise<BoatState> {
+async function getBoatState(
+	api: BoatApi,
+	handle: string,
+	assertAuthority?: () => void,
+): Promise<BoatState> {
 	// Records created by another provider (e.g. a Docker container id from
 	// before switching to boat) aren't Boat sandboxes; provision afresh.
 	if (!isBoatId(handle)) {
 		return "missing";
 	}
 	try {
-		const info = await api.get({ sandboxId: handle });
+		const get = api.get;
+		assertAuthority?.();
+		const info = await Reflect.apply(get, api, [{ sandboxId: handle }]);
+		assertAuthority?.();
 		return info.sandbox.state;
 	} catch (error) {
 		if (isNotFound(error)) {
@@ -438,10 +445,11 @@ export async function waitForBoatState(
 	handle: string,
 	targets: ReadonlySet<string> = RUNNING_STATES,
 	timeoutMs = DEFAULT_READY_TIMEOUT_MS,
+	assertAuthority?: () => void,
 ): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
 	for (;;) {
-		const state = await getBoatState(api, handle);
+		const state = await getBoatState(api, handle, assertAuthority);
 		if (targets.has(state)) {
 			return;
 		}
@@ -515,6 +523,24 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
+		const assertAuthority = spec.assertCreateAuthorized;
+		if (
+			spec.controllerBootstrapOnly &&
+			(!assertAuthority ||
+				!this.org ||
+				!spec.template?.trim() ||
+				!spec.templateSnapshotId?.trim() ||
+				!spec.machineType ||
+				spec.absoluteExpiresAt === undefined ||
+				(spec.previousHandle !== null && spec.previousHandle !== undefined) ||
+				spec.creationPending ||
+				Object.keys(spec.env).length !== 0 ||
+				!spec.reserveCreation ||
+				!spec.onAllocated)
+		) {
+			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
+		}
+		assertAuthority?.();
 		// Boat exposes neither OCI import nor a constrained root-supervisor profile.
 		// Validate before reuse as well: an old machine cannot satisfy a new policy.
 		if (spec.capabilityProfile && spec.capabilityProfile !== "isolated") {
@@ -548,7 +574,11 @@ export class BoatRuntime implements SandboxRuntime {
 				: requestedTtl;
 
 		if (explicitTemplate) {
-			await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+			await this.verifyTemplate(
+				spec.template,
+				spec.templateSnapshotId,
+				assertAuthority,
+			);
 		}
 		validateBoatEnv(spec.env);
 		const prev = spec.previousHandle;
@@ -558,14 +588,22 @@ export class BoatRuntime implements SandboxRuntime {
 			(await this.reusePrevious(prev, spec, ttlSeconds))
 		) {
 			if (explicitTemplate) {
-				await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+				await this.verifyTemplate(
+					spec.template,
+					spec.templateSnapshotId,
+					assertAuthority,
+				);
 			}
 			return prev;
 		}
 		if (prev && spec.absoluteExpiresAt !== undefined) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
-		await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+		await this.verifyTemplate(
+			spec.template,
+			spec.templateSnapshotId,
+			assertAuthority,
+		);
 		const request = {
 			org: this.org,
 			createSandboxRequest: {
@@ -585,13 +623,23 @@ export class BoatRuntime implements SandboxRuntime {
 		if (!spec.reserveCreation) {
 			throw new Error("Boat create requires a persisted creation reservation");
 		}
-		const idempotencyKey = await spec.reserveCreation(
-			boatCreationRequestHash(request),
-			{
-				snapshotId: spec.templateSnapshotId ?? this.templateSnapshotId ?? null,
-				profile: spec.capabilityProfile ?? null,
-			},
-		);
+		const binding = {
+			snapshotId: spec.templateSnapshotId ?? this.templateSnapshotId ?? null,
+			profile: spec.capabilityProfile ?? null,
+		};
+		const requestHash = boatCreationRequestHash(request);
+		const idempotencyKey = spec.controllerBootstrapOnly
+			? await spec.reserveCreation(requestHash, binding, {
+					provider: "boat",
+					providerOrg: this.org!,
+					template: spec.template!,
+					snapshotId: spec.templateSnapshotId!,
+					machineType: spec.machineType!,
+					absoluteExpiresAt: spec.absoluteExpiresAt!,
+					requestedAt: this.leaseRequests.get(spec.id)!.requestedAt,
+					ttlSeconds: request.createSandboxRequest.ttlSeconds!,
+				})
+			: await spec.reserveCreation(requestHash, binding);
 		if (
 			typeof idempotencyKey !== "string" ||
 			!/^[\x21-\x7e]{1,255}$/.test(idempotencyKey)
@@ -616,14 +664,22 @@ export class BoatRuntime implements SandboxRuntime {
 					ttlSeconds: ttl,
 				});
 			}
-			return this.api.create({ ...request, idempotencyKey });
+			const create = this.api.create;
+			assertAuthority?.();
+			return Reflect.apply(create, this.api, [{ ...request, idempotencyKey }]);
 		});
 		const sandboxId = created.sandbox.id;
+		// Custody receipt persistence is independent from permission to continue IO.
 		await spec.onAllocated?.(sandboxId);
+		assertAuthority?.();
 		try {
-			await this.waitFor(sandboxId, RUNNING_STATES);
+			await this.waitFor(sandboxId, RUNNING_STATES, assertAuthority);
 			if (explicitTemplate) {
-				await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+				await this.verifyTemplate(
+					spec.template,
+					spec.templateSnapshotId,
+					assertAuthority,
+				);
 			}
 		} catch (error) {
 			// A persisted allocation remains recoverable even if readiness is uncertain.
@@ -631,6 +687,10 @@ export class BoatRuntime implements SandboxRuntime {
 				await this.destroy(sandboxId).catch(() => undefined);
 			}
 			throw error;
+		}
+		assertAuthority?.();
+		if (spec.controllerBootstrapOnly) {
+			return sandboxId;
 		}
 		// Mark it as Ploy's so the retention sweeper can find orphans. Optional:
 		// a key without sandbox.update just skips this.
@@ -669,8 +729,18 @@ export class BoatRuntime implements SandboxRuntime {
 		return getBoatState(this.api, handle);
 	}
 
-	private waitFor(handle: string, targets: ReadonlySet<string>): Promise<void> {
-		return waitForBoatState(this.api, handle, targets, this.readyTimeoutMs);
+	private waitFor(
+		handle: string,
+		targets: ReadonlySet<string>,
+		assertAuthority?: () => void,
+	): Promise<void> {
+		return waitForBoatState(
+			this.api,
+			handle,
+			targets,
+			this.readyTimeoutMs,
+			assertAuthority,
+		);
 	}
 
 	async startedAt(handle: string): Promise<Date | null> {
@@ -1075,14 +1145,18 @@ export class BoatRuntime implements SandboxRuntime {
 	private async verifyTemplate(
 		name = this.template,
 		pin = this.templateSnapshotId,
+		assertAuthority?: () => void,
 	): Promise<void> {
 		if (!name || !pin) {
 			return;
 		}
 		const template = name;
-		const { snapshot } = await this.call("getNamedSnapshot", () =>
-			this.api.getNamedSnapshot({ name: template }),
-		);
+		const { snapshot } = await this.call("getNamedSnapshot", () => {
+			const get = this.api.getNamedSnapshot;
+			assertAuthority?.();
+			return Reflect.apply(get, this.api, [{ name: template }]);
+		});
+		assertAuthority?.();
 		if (snapshot.status !== "ready" || snapshot.snapshotId !== pin) {
 			throw new Error(
 				`Boat template ${template} changed (snapshot ${snapshot.snapshotId ?? "none"}, expected ${pin}); refusing to launch`,

@@ -173,6 +173,7 @@ export const executionAttemptJournalSchema = z
 	.object({
 		schemaVersion: z.literal(2),
 		controllerReadyEvidence: controllerReadyEvidenceSchema.optional(),
+		creation: z.lazy(() => executionCreationContextSchema).optional(),
 		slots: z.partialRecord(
 			executionStageNameSchema,
 			executionJournalSlotSchema,
@@ -247,6 +248,19 @@ export const executionAttemptRecordSchema = z
 	.strict()
 	.superRefine((value, context) => {
 		const source = value.binding.source;
+		const creation = value.journal.creation;
+		if (
+			creation &&
+			(creation.absoluteExpiresAt !== source.executionExpiresAt ||
+				creation.recipe.platformControllerSha256 !==
+					value.binding.platformControllerSha256 ||
+				value.journal.slots.create?.requestHash !== creation.requestHash)
+		) {
+			context.addIssue({
+				code: "custom",
+				message: "Create intent differs from immutable attempt",
+			});
+		}
 		const evidence = value.journal.controllerReadyEvidence;
 		if (evidence) {
 			const install = value.journal.slots["controller-install"];
@@ -374,3 +388,31 @@ export function executionAttemptMatchesAllocation(
 		source.executionExpiresAt === allocation.originalExecutionExpiresAt
 	);
 }
+export const executionControllerRecipeSchema = z
+	.object({
+		provider: z.literal("boat"),
+		providerOrg: id,
+		template: id,
+		snapshotId: id,
+		machineType: id,
+		platformControllerSha256: hash,
+		policyPublicationHash: hash,
+		configurationPolicyRevision: revision,
+	})
+	.strict();
+export const executionCreationContextSchema = z
+	.object({
+		schemaVersion: z.literal(2),
+		requestHash: hash,
+		recipe: executionControllerRecipeSchema,
+		absoluteExpiresAt: time,
+		requestedAt: time,
+		ttlSeconds: z.number().int().min(1).max(86400),
+	})
+	.strict()
+	.refine(
+		(value) =>
+			value.requestedAt < value.absoluteExpiresAt &&
+			value.requestedAt + value.ttlSeconds * 1000 <= value.absoluteExpiresAt,
+		{ message: "Provider create TTL exceeds the immutable deadline" },
+	);

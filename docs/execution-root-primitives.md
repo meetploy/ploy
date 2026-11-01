@@ -90,6 +90,36 @@ the VM file channel. The composition remains unmounted and unavailable; missing
 server-only controller signer material denies before intent/IO. No key enrollment
 or production configuration is performed by this code.
 
+## Private physical-create caller
+
+`execution-allocation-service.ts` composes actual Source proofs, the real persisted
+store and `BoatRuntime.launch` using only an exact server-owned minimal native
+recipe. Missing recipe, changed snapshot/helper/policy pins, missing signers,
+reuse handles or application environment deny. The restrictive private runtime
+mode uses empty env plus `noEnv`, never project bootstrap/resume/name mutation.
+Known handle custody is committed before readiness; only then can the separate
+controller-install phase obtain its own lock and fresh admission.
+
+The exact provider request hash, idempotency key, immutable recipe and TTL context
+are durable before the sole POST. A post-commit store reread detects pending PG
+termination, followed by the synchronous ALS/time fence after SDK method lookup.
+Unknown POST/ACK or unresolved custody never replays POST, adopts a different VM
+or releases the original hold. A known persisted receipt is reread only with
+current Source authorization. Concurrent legitimate termination shares the same
+allocation lock, so it cannot discard custody while the creator still holds it.
+
+Requested relative TTL reserves the entire Source dispatch window plus Boat's
+actual 120-second client provision budget. It never mutates a frozen request to
+fit a late clock. This does **not** prove provider `acceptedAt` or absolute VM
+expiry: a late/ambiguous server acceptance may outlive the client timeout. The
+receipt explicitly reports `providerExpiryVerified: false`. Original application
+absolute deadline enforcement and confirmed physical/storage deletion remain
+independent requirements; this code must not enable hosted execution by itself.
+
+The real-store provisioner factory is runnable in deterministic tests, but remains
+unmounted and requires server-only signer/recipe configuration. No deployment,
+configuration, vendor approval or key enrollment is performed here.
+
 ## Deterministic verification
 
 From this isolated worktree, no provider access is needed:
@@ -101,7 +131,8 @@ pnpm exec vitest run --no-file-parallelism \
   packages/sandbox-core/src/execution-root-snapshot-service.spec.ts \
   apps/sandbox/src/execution-controller-install.spec.ts \
   apps/sandbox/src/execution-controller-runtime.spec.ts \
-  apps/sandbox/src/execution-controller-service.spec.ts
+  apps/sandbox/src/execution-controller-service.spec.ts \
+  apps/sandbox/src/execution-allocation-service.spec.ts
 ```
 
 The helper syntax/hash case runs normally; Linux kernel cases require explicit
@@ -110,8 +141,8 @@ The helper syntax/hash case runs normally; Linux kernel cases require explicit
 no image pull, and removes each container. Kernel tests do not prove provider or
 hosted behavior. Full database tests use separately owned PostgreSQL/Redis fixtures.
 
-Remaining integration is explicit: the actual fresh-admission/provider-create
-pipeline and gated workflow dispatch, a fixed authenticated Root snapshot/trust
-route, queued fixed controls with use-site freshness checks, bounded private recovery
+Remaining integration is explicit: gated workflow/private-route dispatch,
+a fixed authenticated Root snapshot/trust route, queued fixed controls with
+use-site freshness checks, bounded private recovery
 transfer, auth-free restore/current-auth/start/load/publication, tracked physical
 erasure and the actual Phantom adapter. None may be inferred from these tests.
