@@ -520,7 +520,7 @@ export function createDashboardRoutes(
 					return c.json({
 						sessionTokenExpiry: 604800,
 						allowSignups: true,
-						requireEmailVerification: false,
+						requireEmailVerification: true,
 						requireName: false,
 						emailTemplates: null,
 					});

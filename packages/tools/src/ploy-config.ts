@@ -80,7 +80,7 @@ export interface PloyAuthConfig {
 	binding: string;
 	/** Seed new production auth bindings only; defaults false. Dashboard settings win on redeploy. */
 	allow_signups?: boolean;
-	/** Seed new production auth bindings only; defaults false. */
+	/** Seed new production auth bindings only; defaults true. Dashboard settings win on redeploy. */
 	require_email_verification?: boolean;
 }
 

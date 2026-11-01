@@ -31,6 +31,7 @@ vi.mock("@meetploy/db", () => ({
 	},
 	tables: { database: {}, projectAuthBinding: {} },
 	ensureDatabasePlacement: placement,
+	eq: vi.fn(),
 }));
 
 beforeEach(() => {
@@ -75,14 +76,14 @@ describe("production auth provisioning", () => {
 	test("seeds closed by default, only explicit true opens new signups", () => {
 		expect(newAuthSettings(undefined)).toEqual({
 			allowSignups: false,
-			requireEmailVerification: false,
+			requireEmailVerification: true,
 		});
 		expect(
 			newAuthSettings({ binding: "AUTH_DB", allow_signups: false }),
-		).toEqual({ allowSignups: false, requireEmailVerification: false });
+		).toEqual({ allowSignups: false, requireEmailVerification: true });
 		expect(
 			newAuthSettings({ binding: "AUTH_DB", allow_signups: true }),
-		).toEqual({ allowSignups: true, requireEmailVerification: false });
+		).toEqual({ allowSignups: true, requireEmailVerification: true });
 		expect(
 			newAuthSettings({ binding: "AUTH_DB", require_email_verification: true }),
 		).toEqual({ allowSignups: false, requireEmailVerification: true });
@@ -108,3 +109,49 @@ describe("production auth provisioning", () => {
 		},
 	);
 });
+
+test.each([undefined, { binding: "AUTH_DB" }])(
+	"requires email verification by default for new auth (%o)",
+	(config) => {
+		expect(newAuthSettings(config).requireEmailVerification).toBe(true);
+	},
+);
+
+test.each([true, false])(
+	"preserves explicit verification seed %s",
+	(required) => {
+		expect(
+			newAuthSettings({
+				binding: "AUTH_DB",
+				require_email_verification: required,
+			}).requireEmailVerification,
+		).toBe(required);
+	},
+);
+
+test.each([true, false])(
+	"redeploy preserves stored verification %s despite an opposing seed",
+	async (required) => {
+		auth.mockResolvedValue({
+			id: "existing-auth",
+			databaseId: "existing-db",
+			schemaReady: true,
+			requireEmailVerification: required,
+		});
+		const set = vi.fn(() => ({ where: vi.fn().mockResolvedValue(undefined) }));
+		update.mockReturnValue({ set });
+		await syncAuthBinding({
+			isProduction: true,
+			projectId: "project",
+			auth: { binding: "RENAMED_AUTH", require_email_verification: !required },
+			databaseId: "existing-db",
+			schemaReady: true,
+		});
+		expect(set).toHaveBeenCalledWith({
+			bindingName: "RENAMED_AUTH",
+			databaseId: "existing-db",
+			schemaReady: true,
+		});
+		expect(insert).not.toHaveBeenCalled();
+	},
+);

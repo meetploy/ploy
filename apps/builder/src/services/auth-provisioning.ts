@@ -12,7 +12,7 @@ export function newAuthSettings(auth?: AuthConfig): {
 } {
 	return {
 		allowSignups: auth?.allow_signups === true,
-		requireEmailVerification: auth?.require_email_verification === true,
+		requireEmailVerification: auth?.require_email_verification ?? true,
 	};
 }
 
