@@ -22,3 +22,5 @@ export * from "./execution-admission.js";
 export * from "./execution-registration.js";
 export * from "./execution-registration-routes.js";
 export * from "./execution-registration-gateway.js";
+export * from "./execution-root-authorization.js";
+export * from "./execution-root-snapshot-service.js";

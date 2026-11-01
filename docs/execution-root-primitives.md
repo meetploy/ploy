@@ -1,6 +1,6 @@
 # Local execution Root primitives
 
-Status: **internal, unexported and unavailable**. These primitives implement part of
+Status: **internal, unmounted and unavailable**. These primitives implement part of
 `profile-free-execution-recovery.md`, not a provider execution capability. No HTTP
 route, issuer enrollment, VM allocation, application bootstrap, archive transfer,
 credential install, runner start, storage erasure or hosted proof is added.
@@ -61,6 +61,28 @@ policy/authorization revisions, rereads current registry/CAS state, then signs t
 nonce-bound snapshot. Source HTTP implementation `5469b08` was independently reported
 by its owner; local tests here use a synthetic cryptographically authenticated Source,
 not a claim of live Source integration.
+
+## Bounded platform-only Root adapter
+
+`execution-root-platform.ts` composes the actual persisted registry/CAS and committed
+controller evidence with the existing signed Source snapshot service. It independently
+rereads current keys and state before and after proof issuance. One request-start
+250 ms wall/monotonic budget includes initial database reads, signing lookup and
+verification; each held-lock assertion also checks that same budget after awaits.
+A timed-out lookup cannot continue into later lookups or publish a usable permit.
+Same-allocation refreshes invalidate earlier permits, including failed refreshes;
+unrelated allocations cannot invalidate each other. Freshness failures latch, so a
+recovered clock cannot revive a rejected permit. The generation cache is bounded;
+only expired entries are reclaimed. A new scope is refused at live capacity, so
+unrelated failed requests cannot evict a still-valid permit.
+
+This is platform-side composition only. The caller's pin/hash must already come from
+an authenticated backend invocation; this adapter does not authenticate commands,
+install a Root guest transport, mount routes or dispatch any operation. All runtime
+capabilities remain false. An effect caller must release its durable claim lock
+before this adapter reacquires the non-reentrant allocation lock, and must preserve
+exact post-claim CAS/intent provenance. The wire proposal is a separate review
+candidate, not an implemented execution assertion.
 
 ## Existing-handle controller registration caller
 
@@ -132,7 +154,8 @@ pnpm exec vitest run --no-file-parallelism \
   apps/sandbox/src/execution-controller-install.spec.ts \
   apps/sandbox/src/execution-controller-runtime.spec.ts \
   apps/sandbox/src/execution-controller-service.spec.ts \
-  apps/sandbox/src/execution-allocation-service.spec.ts
+  apps/sandbox/src/execution-allocation-service.spec.ts \
+  apps/sandbox/src/execution-root-platform.spec.ts
 ```
 
 The helper syntax/hash case runs normally; Linux kernel cases require explicit
