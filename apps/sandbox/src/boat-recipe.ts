@@ -4,7 +4,10 @@ import { ResponseError } from "@boatdev/sdk";
 
 import { shellQuote } from "@meetploy/sandbox-core";
 
+import { observeGuestSetupDiagnostic } from "./boat-setup-diagnostic.js";
+
 import type { BoatApi } from "@boatdev/sdk";
+import type { GuestReportedSetupDiagnostic } from "@meetploy/shared";
 
 export const BOAT_RECIPE_EXECUTION_LIMITS = {
 	machineType: "small",
@@ -39,15 +42,24 @@ export interface BoatRecipeState {
 	recipeHash: string;
 	templateName: string;
 	acceptedAt: number;
+	readonly operationId?: string;
 	sandboxId?: string;
 	snapshotId?: string;
 	artifactsUploaded?: boolean;
 	cleanupOperationId?: string;
 	machineDeleted?: boolean;
+	readonly primaryFailure?: BoatRecipePrimaryFailure;
+	cleanupErrorCode?:
+		| "boat_provider_retryable"
+		| "boat_recipe_cleanup_requires_reconciled_sandbox"
+		| null;
 }
 
 export class BoatRecipeError extends Error {
-	public constructor(public readonly code: string) {
+	public constructor(
+		public readonly code: string,
+		public readonly primaryFailure?: BoatRecipePrimaryFailure,
+	) {
 		super(code);
 	}
 }
@@ -152,6 +164,7 @@ export function planBoatSetupRecipe(
 	);
 	return {
 		phase: "pending",
+		operationId: recipe.operationId,
 		recipeHash,
 		templateName: `ploy-project-${recipeHash.slice(7, 55)}`,
 		acceptedAt,
@@ -226,7 +239,23 @@ export async function advanceBoatRecipe(
 			throw new BoatRecipeError("boat_recipe_account_credentials_present");
 		}
 		if (sandbox.setupStatus === "failed") {
-			throw new BoatRecipeError("boat_recipe_setup_failed");
+			throw new BoatRecipeError("boat_recipe_setup_failed", {
+				version: 1,
+				code: "boat_recipe_setup_failed",
+				operationId: recipe.operationId,
+				sourceDigest: recipe.sourceDigest,
+				phase: "setup",
+				observedAt: new Date(now).toISOString(),
+				providerState:
+					sandbox.state === "ready"
+						? "ready"
+						: sandbox.state === "running"
+							? "running"
+							: "idle",
+				setupStatus: "failed",
+				exitCode: null,
+				guestReported: observeGuestSetupDiagnostic(recipe, state, sandbox),
+			});
 		}
 		if (sandbox.setupStatus !== "done") {
 			if (state.artifactsUploaded) {
@@ -381,4 +410,17 @@ export async function cleanupBoatRecipe(
 		}
 		throw error;
 	}
+}
+export interface BoatRecipePrimaryFailure {
+	version: 1;
+	code: "boat_recipe_setup_failed";
+	operationId: string;
+	sourceDigest: string;
+	phase: "setup";
+	observedAt: string;
+	providerState: "ready" | "running" | "idle";
+	setupStatus: "failed";
+	/** The current SDK exposes only unstructured stderr, not a typed numeric exit. */
+	exitCode: null;
+	guestReported?: GuestReportedSetupDiagnostic | null;
 }
