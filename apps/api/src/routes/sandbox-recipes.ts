@@ -60,6 +60,28 @@ const resultSchema = z.object({
 		phase: z.string(),
 		sourceDigest: z.string(),
 		errorCode: z.string().nullable(),
+		primaryFailure: z
+			.object({
+				version: z.literal(1),
+				code: z.literal("boat_recipe_setup_failed"),
+				operationId: z.string().min(1).max(128),
+				sourceDigest: digest,
+				phase: z.literal("setup"),
+				observedAt: z.iso.datetime({ precision: 3 }),
+				providerState: z.enum(["ready", "running", "idle"]),
+				setupStatus: z.literal("failed"),
+				exitCode: z.number().int().min(0).max(255).nullable(),
+			})
+			.strict()
+			.nullable()
+			.default(null),
+		cleanupErrorCode: z
+			.enum([
+				"boat_provider_retryable",
+				"boat_recipe_cleanup_requires_reconciled_sandbox",
+			])
+			.nullable()
+			.default(null),
 		expiresAt: z.string(),
 		templateName: z.string(),
 		templateSnapshotId: z.string().nullable(),
@@ -188,10 +210,16 @@ async function requestRecipe(
 		});
 	}
 	const data = resultSchema.safeParse(await response.json());
+	const primaryFailure = data.success
+		? data.data.operation.primaryFailure
+		: null;
 	if (
 		!data.success ||
 		data.data.operation.organizationId !== owner.organizationId ||
-		data.data.operation.projectId !== owner.id
+		data.data.operation.projectId !== owner.id ||
+		(primaryFailure &&
+			(primaryFailure.operationId !== data.data.operation.id ||
+				primaryFailure.sourceDigest !== data.data.operation.sourceDigest))
 	) {
 		throw new HTTPException(503, {
 			message: "Recipe service returned an invalid or mismatched scope",

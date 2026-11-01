@@ -34,6 +34,13 @@ export function recipeOperationView(row: Operation) {
 		phase: row.phase,
 		sourceDigest: row.sourceDigest,
 		errorCode: row.errorCode,
+		primaryFailure: primaryFailureView(row),
+		cleanupErrorCode:
+			state.cleanupErrorCode === "boat_provider_retryable" ||
+			state.cleanupErrorCode ===
+				"boat_recipe_cleanup_requires_reconciled_sandbox"
+				? state.cleanupErrorCode
+				: null,
 		expiresAt: row.expiresAt.toISOString(),
 		templateName: state.templateName,
 		templateSnapshotId: state.snapshotId ?? null,
@@ -338,7 +345,8 @@ async function mutateRecipeOperation(
 		});
 	}
 	let state = leased.state as unknown as BoatRecipeState;
-	let errorCode: string | null = null;
+	const originalErrorCode = row.phase === "failed" ? row.errorCode : null;
+	let errorCode: string | null = cleanup ? originalErrorCode : null;
 	let failed = cleanup && row.phase !== "ready";
 	try {
 		state = await (cleanup ? cleanupBoatRecipe : advanceBoatRecipe)(
@@ -346,13 +354,41 @@ async function mutateRecipeOperation(
 			leased.recipe as unknown as BoatSetupRecipe,
 			state,
 		);
+		if (cleanup) {
+			state = { ...state, cleanupErrorCode: null };
+		}
 		if (failed) {
-			errorCode = "boat_recipe_cancelled";
+			errorCode ??= "boat_recipe_cancelled";
 		}
 	} catch (error) {
 		failed = failed || error instanceof BoatRecipeError;
-		errorCode =
+		const code =
 			error instanceof BoatRecipeError ? error.code : "boat_provider_retryable";
+		if (cleanup) {
+			state = {
+				...state,
+				cleanupErrorCode:
+					code === "boat_recipe_cleanup_requires_reconciled_sandbox"
+						? code
+						: "boat_provider_retryable",
+			};
+			errorCode = originalErrorCode ?? code;
+		} else {
+			errorCode = code;
+			if (
+				error instanceof BoatRecipeError &&
+				error.primaryFailure &&
+				state.primaryFailure === undefined
+			) {
+				const primaryFailure = primaryFailureView({
+					...leased,
+					state: { primaryFailure: error.primaryFailure },
+				});
+				if (primaryFailure) {
+					state = { ...state, primaryFailure };
+				}
+			}
+		}
 	}
 	const [saved] = await db
 		.update(table)
@@ -483,4 +519,50 @@ async function activateNativeRecipe(row: Operation, api: BoatApi) {
 		}
 		return saved;
 	});
+}
+function primaryFailureView(
+	row: Operation,
+): NonNullable<BoatRecipeState["primaryFailure"]> | null {
+	const value = row.state.primaryFailure;
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		return null;
+	}
+	const failure = value as Record<string, unknown>;
+	const { operationId, sourceDigest, observedAt, providerState, exitCode } =
+		failure;
+	if (
+		failure.version !== 1 ||
+		failure.code !== "boat_recipe_setup_failed" ||
+		operationId !== row.id ||
+		sourceDigest !== row.sourceDigest ||
+		failure.phase !== "setup" ||
+		failure.setupStatus !== "failed" ||
+		typeof observedAt !== "string" ||
+		observedAt.length !== 24 ||
+		!Number.isFinite(Date.parse(observedAt)) ||
+		new Date(observedAt).toISOString() !== observedAt ||
+		(providerState !== "ready" &&
+			providerState !== "running" &&
+			providerState !== "idle") ||
+		(exitCode !== null &&
+			!(
+				typeof exitCode === "number" &&
+				Number.isInteger(exitCode) &&
+				exitCode >= 0 &&
+				exitCode <= 255
+			))
+	) {
+		return null;
+	}
+	return {
+		version: 1,
+		code: "boat_recipe_setup_failed",
+		operationId,
+		sourceDigest,
+		phase: "setup",
+		observedAt,
+		providerState,
+		setupStatus: "failed",
+		exitCode,
+	};
 }

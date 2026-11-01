@@ -164,3 +164,74 @@ describe("authenticated project native recipe API", () => {
 		expect(options.body).toBeUndefined();
 	});
 });
+
+describe("native recipe failure receipt API projection", () => {
+	const failure = {
+		version: 1,
+		code: "boat_recipe_setup_failed",
+		operationId: operation.id,
+		sourceDigest: operation.sourceDigest,
+		phase: "setup",
+		observedAt: "2026-10-31T23:50:29.360Z",
+		providerState: "ready",
+		setupStatus: "failed",
+		exitCode: null,
+	};
+	const status = () =>
+		app().request(
+			"/projects/project-fixture/sandbox-recipes/operation-fixture?organizationId=org-fixture",
+		);
+	test("preserves sanitized primary and cleanup metadata through the public boundary", async () => {
+		mocks.fetch.mockResolvedValue(
+			Response.json({
+				operation: {
+					...operation,
+					phase: "failed",
+					errorCode: "boat_recipe_setup_failed",
+					primaryFailure: failure,
+					cleanupErrorCode: "boat_provider_retryable",
+				},
+			}),
+		);
+		const response = await status();
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			operation: {
+				primaryFailure: failure,
+				cleanupErrorCode: "boat_provider_retryable",
+				verifiedIsolation: false,
+			},
+		});
+	});
+	test("legacy service metadata explicitly reports that no receipt is retained", async () => {
+		const response = await status();
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			operation: { primaryFailure: null, cleanupErrorCode: null },
+		});
+	});
+	test.each([
+		{ operationId: "foreign-operation" },
+		{ sourceDigest: `sha256:${"c".repeat(64)}` },
+		{ exitCode: "7" },
+		{ exitCode: -1 },
+		{ exitCode: 256 },
+		{ stderr: "private-provider-output-do-not-return" },
+	])(
+		"rejects malformed or differently bound private failure receipts: %j",
+		async (extra) => {
+			mocks.fetch.mockResolvedValue(
+				Response.json({
+					operation: {
+						...operation,
+						phase: "failed",
+						primaryFailure: { ...failure, ...extra },
+					},
+				}),
+			);
+			const response = await status();
+			expect(response.status).toBe(503);
+			expect(await response.text()).not.toContain("private-provider-output");
+		},
+	);
+});
