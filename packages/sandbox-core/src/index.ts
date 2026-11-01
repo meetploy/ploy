@@ -24,3 +24,4 @@ export * from "./execution-registration-routes.js";
 export * from "./execution-registration-gateway.js";
 export * from "./execution-root-authorization.js";
 export * from "./execution-root-snapshot-service.js";
+export * from "./execution-control.js";
