@@ -241,14 +241,23 @@ export function fixture() {
 				throw new Error("evidence CAS rejected");
 			}
 			attempt = executionAttemptRecordSchema.parse(structuredClone(next));
-			allocation.status =
-				attempt.status === "unknown" ||
-				attempt.status === "failed" ||
-				Object.values(attempt.journal.slots).some(
-					(slot) => slot?.state === "unknown" || slot?.state === "intent",
-				)
-					? "held"
-					: "open";
+			if (allocation.status !== "closed") {
+				allocation.status =
+					attempt.status === "erased"
+						? "open"
+						: attempt.status === "unknown" ||
+							  attempt.status === "failed" ||
+							  (attempt.journal.controlClaims ?? []).some(
+									(claim) =>
+										claim.state === "intent" || claim.state === "unknown",
+							  ) ||
+							  Object.values(attempt.journal.slots).some(
+									(slot) =>
+										slot?.state === "unknown" || slot?.state === "intent",
+							  )
+							? "held"
+							: "open";
+			}
 			if (
 				lostCommitAck &&
 				next.journal.slots["controller-install"]?.state === "committed"

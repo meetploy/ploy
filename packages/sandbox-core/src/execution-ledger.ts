@@ -5,6 +5,10 @@ import {
 	executionCanonicalHash,
 } from "./execution-authority.js";
 import {
+	executionControlClaimsSchema,
+	executionControlStage,
+} from "./execution-control-claim-contract.js";
+import {
 	executionAuthorityKeySchema,
 	initialAdmissionSubjectSchema,
 	recoveryAdmissionSubjectSchema,
@@ -172,6 +176,7 @@ export const executionJournalSlotSchema = z
 export const executionAttemptJournalSchema = z
 	.object({
 		schemaVersion: z.literal(2),
+		controlClaims: executionControlClaimsSchema.optional(),
 		controllerReadyEvidence: controllerReadyEvidenceSchema.optional(),
 		creation: z.lazy(() => executionCreationContextSchema).optional(),
 		slots: z.partialRecord(
@@ -248,6 +253,45 @@ export const executionAttemptRecordSchema = z
 	.strict()
 	.superRefine((value, context) => {
 		const source = value.binding.source;
+		for (const claim of value.journal.controlClaims ?? []) {
+			const stage = executionControlStage[claim.action];
+			const slot = stage ? value.journal.slots[stage] : undefined;
+			const chunk =
+				claim.chunk &&
+				value.journal.chunks.find(
+					(entry) => entry.index === claim.chunk?.index,
+				);
+			const ready = value.journal.controllerReadyEvidence;
+			if (
+				!ready ||
+				value.journal.slots["controller-install"]?.state !== "committed" ||
+				claim.controllerInstanceId !== ready.subject.controllerInstanceId ||
+				claim.rootBootId !== ready.subject.rootBootId ||
+				claim.scopeHash !== value.assignedScopeHash ||
+				claim.claimCasRevision > value.casRevision ||
+				claim.authorityExpiresAt > source.executionExpiresAt ||
+				(stage !== null &&
+					(!slot ||
+						slot.requestHash !== claim.requestHash ||
+						slot.idempotencyKey !== claim.idempotencyKey ||
+						slot.state !== claim.state ||
+						(claim.state === "committed" &&
+							(slot.receiptId !== claim.receiptId ||
+								slot.evidenceHash !== claim.evidenceHash ||
+								slot.completedAt !== claim.completedAt)))) ||
+				(stage === null &&
+					claim.state === "committed" &&
+					(!chunk ||
+						chunk.sha256 !== claim.chunk?.sha256 ||
+						chunk.bytes !== claim.chunk?.encodedBytes))
+			) {
+				context.addIssue({
+					code: "custom",
+					message:
+						"Control claim differs from persisted scope, CAS or stage receipt",
+				});
+			}
+		}
 		const creation = value.journal.creation;
 		if (
 			creation &&

@@ -10,6 +10,7 @@ import {
 	executionAttemptRecordSchema,
 	trustedExecutionIssuerSchema,
 	executionAttemptMatchesAllocation,
+	assertExecutionControlClaimsTransition,
 } from "@meetploy/sandbox-core";
 
 import type {
@@ -199,6 +200,12 @@ function unchangedAttempt(
 	) {
 		failure();
 	}
+	assertExecutionControlClaimsTransition(
+		before.journal.controlClaims ?? [],
+		after.journal.controlClaims ?? [],
+		before.casRevision,
+		after.casRevision,
+	);
 	for (const [name, previous] of Object.entries(before.journal.slots)) {
 		if (!previous) {
 			continue;
@@ -544,13 +551,20 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 				.update(tables.executionAllocation)
 				.set({
 					status:
-						next.status === "unknown" ||
-						next.status === "failed" ||
-						Object.values(next.journal.slots).some(
-							(slot) => slot?.state === "unknown" || slot?.state === "intent",
-						)
-							? "held"
-							: "open",
+						next.status === "erased"
+							? "open"
+							: next.status === "unknown" ||
+								  next.status === "failed" ||
+								  (next.journal.controlClaims ?? []).some(
+										(claim) =>
+											claim.state === "intent" || claim.state === "unknown",
+								  ) ||
+								  Object.values(next.journal.slots).some(
+										(slot) =>
+											slot?.state === "unknown" || slot?.state === "intent",
+								  )
+								? "held"
+								: "open",
 					updatedAt: new Date(),
 				})
 				.where(

@@ -102,6 +102,16 @@ export class PrivateExecutionRootPlatform {
 						issuer.issuerRevision !== pin.revocationRevision ||
 						!evidence ||
 						install?.state !== "committed" ||
+						(attempt.journal.controlClaims ?? []).some(
+							(claim) =>
+								claim.state === "unknown" ||
+								(claim.state === "intent" &&
+									(claim.claimedAt > (this.options.clock ?? Date.now)() ||
+										claim.authorityExpiresAt <=
+											(this.options.clock ?? Date.now)() ||
+										claim.requestHash !== requestHash ||
+										claim.action !== pin.subject.executionAction)),
+						) ||
 						install.evidenceHash !==
 							executionCanonicalHash("controller-ready-evidence", evidence) ||
 						executionCanonicalHash("root-installed-controller", evidence) !==

@@ -168,6 +168,12 @@ export async function readExecutionControlPin(
 					parent.originalExecutionExpiresAt <= now() ||
 					!attempt.active ||
 					!attempt.providerHandle ||
+					(attempt.journal.controlClaims ?? []).some(
+						(claim) =>
+							claim.state === "unknown" ||
+							(claim.state === "intent" &&
+								(claim.claimedAt > now() || claim.authorityExpiresAt <= now())),
+					) ||
 					attempt.status !== stage.status ||
 					!evidence ||
 					install?.state !== "committed" ||

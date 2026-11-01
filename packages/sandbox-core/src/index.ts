@@ -29,3 +29,4 @@ export * from "./execution-control-metadata.js";
 export * from "./execution-control-metadata-service.js";
 export * from "./execution-control-metadata-client.js";
 export * from "./execution-control-metadata-routes.js";
+export * from "./execution-control-claim-contract.js";

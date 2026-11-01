@@ -76,6 +76,7 @@ export async function issueExecutionRootSnapshot(
 	const request = executionRootSnapshotRequestSchema.parse(
 		typeof raw === "string" ? parseExecutionJson(raw) : raw,
 	);
+	let claimExpiresAt = request.expiresAt;
 	const scope = {
 		organizationId: request.pin.subject.organizationId,
 		projectId: request.pin.subject.projectId,
@@ -86,7 +87,7 @@ export async function issueExecutionRootSnapshot(
 		if (
 			!Number.isSafeInteger(wall) ||
 			wall < request.issuedAt ||
-			wall >= request.expiresAt ||
+			wall >= claimExpiresAt ||
 			performance.now() - started >= EXECUTION_ROOT_AUTHORIZATION_BUDGET_MS
 		) {
 			return unavailable();
@@ -199,6 +200,15 @@ export async function issueExecutionRootSnapshot(
 				attempt.casRevision !== request.pin.attemptCasRevision ||
 				!attempt.active ||
 				!attempt.providerHandle ||
+				(attempt.journal.controlClaims ?? []).some(
+					(claim) =>
+						claim.state === "unknown" ||
+						(claim.state === "intent" &&
+							(claim.claimedAt > now() ||
+								claim.authorityExpiresAt <= now() ||
+								claim.requestHash !== request.controlRequestHash ||
+								claim.action !== subject.executionAction)),
+				) ||
 				(own !== undefined && own.state !== "intent") ||
 				pending.some(
 					([name, slot]) =>
@@ -233,6 +243,12 @@ export async function issueExecutionRootSnapshot(
 			) {
 				return unavailable();
 			}
+			for (const claim of attempt.journal.controlClaims ?? []) {
+				if (claim.state === "intent") {
+					claimExpiresAt = Math.min(claimExpiresAt, claim.authorityExpiresAt);
+				}
+			}
+			checkTime();
 			return { allocation, attempt };
 		};
 		const issuer = await readIssuer();
@@ -303,7 +319,7 @@ export async function issueExecutionRootSnapshot(
 				proof,
 			),
 			issuedAt: now(),
-			expiresAt: Math.min(request.expiresAt, proof.expiresAt),
+			expiresAt: Math.min(request.expiresAt, proof.expiresAt, claimExpiresAt),
 		};
 		const snapshot = executionRootSnapshotSchema.parse({
 			...body,
