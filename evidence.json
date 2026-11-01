@@ -1,0 +1,179 @@
+{
+  "asOf": "2026-11-01T19:36:54.508Z",
+  "scope": "Analytics UI and isolated local screenshot evidence only",
+  "worktree": "/tmp/ploy-analytics-revamp",
+  "branch": "feat/product-analytics",
+  "syntheticLocalDataOnly": true,
+  "productionAccess": false,
+  "apiMocks": false,
+  "screenshots": [
+    "before-org-dark.png",
+    "before-org-light.png",
+    "before-project-dark.png",
+    "before-project-light.png",
+    "after-org-product-light.png",
+    "after-org-product-dark.png",
+    "after-org-request-light.png",
+    "after-org-request-dark.png",
+    "after-product-acquisition-light.png",
+    "after-product-acquisition-dark.png",
+    "after-product-audiences-light.png",
+    "after-product-audiences-dark.png",
+    "after-product-developer-settings-light.png",
+    "after-product-developer-settings-dark.png",
+    "after-product-events-light.png",
+    "after-product-events-dark.png",
+    "after-product-funnels-light.png",
+    "after-product-funnels-dark.png",
+    "after-product-mobile-light.png",
+    "after-product-mobile-dark.png",
+    "after-product-overview-light.png",
+    "after-product-overview-dark.png",
+    "after-product-retention-light.png",
+    "after-product-retention-dark.png",
+    "after-product-revenue-light.png",
+    "after-product-revenue-dark.png",
+    "after-product-settings-light.png",
+    "after-product-settings-dark.png",
+    "after-product-tablet-light.png",
+    "after-product-tablet-dark.png",
+    "after-project-request-light.png",
+    "after-project-request-dark.png"
+  ],
+  "viewports": {
+    "desktop": {
+      "width": 1440,
+      "height": 900
+    },
+    "phone": {
+      "width": 390,
+      "height": 844
+    },
+    "tablet": {
+      "width": 768,
+      "height": 1024
+    }
+  },
+  "fixtures": {
+    "publicIngestedBrowserEvents": 87,
+    "explicitlySeededHistoricalEvents": 395,
+    "totalEvents": 482,
+    "anonymousActors": 40,
+    "verifiedActors": 0,
+    "revenueFacts": 16,
+    "revenueNetByCurrency": {
+      "EUR": "248.00",
+      "USD": "943.00"
+    },
+    "note": "Synthetic local fixtures, not live customer activity. No verified identity fixture was forged."
+  },
+  "verification": {
+    "uiTurboBuild": {
+      "passed": true,
+      "tasks": 14,
+      "job": "job-26"
+    },
+    "uiTypecheck": {
+      "passed": true
+    },
+    "uiLint": {
+      "passed": true,
+      "existingWarnings": 1,
+      "warningFile": "apps/ui/src/app/dashboard/[orgId]/analytics/project-breakdown.tsx"
+    },
+    "unitTests": {
+      "passed": 16,
+      "files": [
+        "apps/ui/src/lib/analytics-format.spec.ts",
+        "apps/ui/src/lib/product-analytics-series.spec.ts"
+      ]
+    },
+    "eventFilter": {
+      "name": "started_trial",
+      "matchedEvents": 154,
+      "allVisibleRowsMatched": true
+    },
+    "eventPagination": {
+      "passed": true,
+      "secondPage": "26–50 of 154"
+    },
+    "eventInspection": {
+      "passed": true,
+      "propertiesAndDimensionsVisible": true
+    },
+    "funnel": {
+      "passed": true,
+      "conversionWindowHours": 1,
+      "firstStepActors": 40,
+      "finalStepActors": 18,
+      "conversionRate": 0.45
+    },
+    "retention": {
+      "passed": true,
+      "timezone": "UTC",
+      "incompletePeriodsNull": true,
+      "cohortSize": 40
+    },
+    "cohort": {
+      "passed": true,
+      "event": "created_workspace",
+      "actors": 18
+    },
+    "developerPermissions": {
+      "actualLocalRole": "developer",
+      "collectionFieldsDisabled": true,
+      "createKeyAbsent": true,
+      "deleteAnalyticsAbsent": true
+    },
+    "destructiveConfirmation": {
+      "disabledUntilExactDELETE": true,
+      "enabledAfterExactDELETE": true,
+      "canceled": true,
+      "dataDeleted": false
+    },
+    "visitorTooltip": {
+      "sharedAcrossOrgAndProject": true,
+      "content": "Hourly deployment estimates; not distinct people across the selected period."
+    },
+    "responsive": {
+      "phone": {
+        "documentWidth": 390,
+        "viewportWidth": 390,
+        "h1TopBefore": 141,
+        "stickyHeaderBottomBefore": 153,
+        "h1TopAfter": 197,
+        "stickyHeaderBottomAfter": 157,
+        "horizontalOverflow": false
+      },
+      "tablet": {
+        "documentWidth": 768,
+        "viewportWidth": 768,
+        "h1Top": 125,
+        "headerBottom": 101
+      }
+    }
+  },
+  "captureNotes": [
+    "Dev chrome hidden in screenshots.",
+    "SVG dash animation disabled for screenshots only: embedded full-page capture resizes the viewport and otherwise resets Recharts animation mid-capture. Live SVG paths and computed strokes were independently verified.",
+    "Original BEFORE files remain unchanged; baseline full-page captures may show axes without animated lines.",
+    "Product timeline uses UTC and fills genuinely absent hourly buckets with zero without carrying actors forward.",
+    "Raw publish keys and revenue signing secrets were never captured. Only synthetic key prefixes/source names appear."
+  ],
+  "cleanup": {
+    "uiApiProcessesStopped": true,
+    "ownDockerContainersAndNetworkRemoved": true,
+    "postgresRedisHeldForCoordinatorSecurityTests": false,
+    "temporaryFixtureScriptsRemoved": true,
+    "worktreeAndScreenshotAssetsPreservedForCoordinatorPR": true,
+    "localSyntheticVolumesAndGitFixtureRemoved": true,
+    "removedDockerVolumes": [
+      "ploy-local-test-analytics-ui_minio-data",
+      "ploy-local-test-analytics-ui_postgres-data"
+    ],
+    "removedGitFixture": ".local-test/ploy-local-test-analytics-ui",
+    "sharedStackTouched": false,
+    "coordinatorRelease": "lm_r8w.234; final root build, unit, 12 targeted E2E, lint, UI generation and migration checks passed after privacy fixes."
+  },
+  "commit": "Not committed; coordinator owns commit/push/PR"
+}
