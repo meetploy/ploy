@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
 
 import { executionCanonicalHash } from "./execution-authority.js";
 import {
@@ -26,7 +26,12 @@ import type {
 	ExecutionRootSnapshotRequest,
 } from "./execution-root-authorization.js";
 
+afterEach(() => vi.restoreAllMocks());
+
 function fixture() {
+	// Synthetic signed Source/ledger tests must not benchmark host scheduler load.
+	// Real/adversarial request-start freshness is covered by the Root gate suite.
+	vi.spyOn(performance, "now").mockReturnValue(100);
 	const hash = "a".repeat(64);
 	const keys = (
 		["platform-request", "controller-evidence", "backend-response"] as const
