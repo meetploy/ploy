@@ -13,3 +13,7 @@ export * from "./execution-lease.js";
 export * from "./private-profile-service.js";
 export * from "./launch-error.js";
 export * from "./execution-authority.js";
+export * from "./execution-proof-contract.js";
+export * from "./execution-proof-auth.js";
+export * from "./execution-proof-digests.js";
+export * from "./execution-proof-client.js";
