@@ -167,6 +167,9 @@ importers:
       '@meetploy/mcp':
         specifier: workspace:*
         version: link:../../packages/mcp
+      '@meetploy/sandbox-core':
+        specifier: workspace:*
+        version: link:../../packages/sandbox-core
       '@meetploy/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -26060,7 +26063,6 @@ snapshots:
       magic-string: 0.30.17
     optionalDependencies:
       vite: 6.3.6(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.8.1)
-    optional: true
 
   '@vitest/mocker@3.2.3(vite@6.3.6(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1))':
     dependencies:
@@ -26111,7 +26113,7 @@ snapshots:
       sirv: 3.0.2
       tinyglobby: 0.2.15
       tinyrainbow: 2.0.0
-      vitest: 3.2.3(@types/debug@4.1.12)(@types/node@24.3.3)(@vitest/ui@3.2.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1)
+      vitest: 3.2.3(@types/debug@4.1.12)(@types/node@24.3.3)(@vitest/ui@3.2.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.8.1)
 
   '@vitest/utils@2.0.5':
     dependencies:
@@ -33543,7 +33545,6 @@ snapshots:
       - terser
       - tsx
       - yaml
-    optional: true
 
   vite-node@3.2.3(@types/node@24.3.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1):
     dependencies:
@@ -33751,7 +33752,6 @@ snapshots:
       - terser
       - tsx
       - yaml
-    optional: true
 
   vitest@3.2.3(@types/debug@4.1.12)(@types/node@24.3.3)(@vitest/ui@3.2.3)(jiti@2.6.1)(lightningcss@1.32.0)(terser@5.40.0)(tsx@4.20.6)(yaml@2.9.1):
     dependencies:

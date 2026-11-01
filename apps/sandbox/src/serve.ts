@@ -16,6 +16,7 @@ import {
 import { createBoatRecipeRoutes } from "./boat-recipe-routes.js";
 import { BoatRuntime } from "./boat-runtime.js";
 import { trackInFlightRequests } from "./drain.js";
+import { createPlatformExecutionRegistrationRoutes } from "./execution-registration.js";
 import {
 	manager,
 	provider,
@@ -38,7 +39,11 @@ const app = new Hono()
 			store: dbStore,
 		}),
 	)
-	.route("/v1/recipes", createBoatRecipeRoutes());
+	.route("/v1/recipes", createBoatRecipeRoutes())
+	.route(
+		"/v1/sandboxes/_private_execution/registration",
+		createPlatformExecutionRegistrationRoutes(),
+	);
 
 app.use("*", createDiagnosticMiddleware("sandbox"));
 

@@ -19,3 +19,6 @@ export * from "./execution-proof-digests.js";
 export * from "./execution-proof-client.js";
 export * from "./execution-ledger.js";
 export * from "./execution-admission.js";
+export * from "./execution-registration.js";
+export * from "./execution-registration-routes.js";
+export * from "./execution-registration-gateway.js";

@@ -1,4 +1,5 @@
 import { apiAuth as auth } from "@/auth/config.js";
+import { executionRegistrationGateway } from "@/services/execution-registration.js";
 import { relayPrivateProfiles } from "@/services/private-profiles.js";
 import { repositoryBrokerRoutes } from "@/services/repository-broker-native.js";
 
@@ -51,7 +52,7 @@ import workflowRoutes from "./workflows.js";
 
 export const routes = createRepositoryBrokerPublicGateway(
 	repositoryBrokerRoutes.publicRoutes,
-);
+).route("/execution-backends", executionRegistrationGateway);
 
 // Middleware to verify authentication
 routes.use("/*", async (c, next) => {
