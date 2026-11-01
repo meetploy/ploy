@@ -1,0 +1,466 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import { drizzle } from "drizzle-orm/node-postgres";
+
+import { db, pool, relations, sql, tables, SandboxStatus } from "@meetploy/db";
+import {
+	ExecutionAuthorityError,
+	executionCanonicalHash,
+	executionAllocationRecordSchema,
+	executionAttemptRecordSchema,
+	trustedExecutionIssuerSchema,
+} from "@meetploy/sandbox-core";
+
+import type {
+	ExecutionAllocationRecord,
+	ExecutionAttemptRecord,
+	ExecutionLedgerScope,
+	ExecutionLedgerStore,
+} from "@meetploy/sandbox-core";
+
+type Database = Omit<typeof db, "$client">;
+interface LockedContext {
+	database: Database;
+	scope: ExecutionLedgerScope;
+	lost: boolean;
+}
+const current = new AsyncLocalStorage<LockedContext>();
+function failure(code = "EXECUTION_LEDGER_INVALID"): never {
+	throw new ExecutionAuthorityError(code);
+}
+function database(): Database {
+	const context = current.getStore();
+	if (context?.lost) {
+		return failure("EXECUTION_LEDGER_UNCERTAIN");
+	}
+	return context?.database ?? db;
+}
+function locked(scope: ExecutionLedgerScope): void {
+	const context = current.getStore();
+	if (
+		!context ||
+		context.lost ||
+		context.scope.allocationId !== scope.allocationId ||
+		context.scope.organizationId !== scope.organizationId ||
+		context.scope.projectId !== scope.projectId
+	) {
+		failure();
+	}
+}
+function fromAllocation(
+	row: typeof tables.executionAllocation.$inferSelect,
+): ExecutionAllocationRecord {
+	const {
+		createdAt: _createdAt,
+		updatedAt: _updatedAt,
+		originalExecutionExpiresAt,
+		...value
+	} = row;
+	return executionAllocationRecordSchema.parse({
+		...value,
+		originalExecutionExpiresAt: originalExecutionExpiresAt.getTime(),
+	});
+}
+function fromAttempt(
+	row: typeof tables.executionAttempt.$inferSelect,
+): ExecutionAttemptRecord {
+	const { createdAt: _createdAt, updatedAt: _updatedAt, ...value } = row;
+	return executionAttemptRecordSchema.parse(value);
+}
+function scopeFor(allocation: ExecutionAllocationRecord): ExecutionLedgerScope {
+	return {
+		organizationId: allocation.organizationId,
+		projectId: allocation.projectId,
+		allocationId: allocation.id,
+	};
+}
+function attemptMatches(
+	allocation: ExecutionAllocationRecord,
+	attempt: ExecutionAttemptRecord,
+): void {
+	if (
+		attempt.allocationId !== allocation.id ||
+		attempt.organizationId !== allocation.organizationId ||
+		attempt.projectId !== allocation.projectId ||
+		attempt.binding.source.tenantId !== allocation.tenantId ||
+		attempt.binding.source.taskOwnerId !== allocation.taskOwnerId ||
+		attempt.binding.source.taskId !== allocation.taskId ||
+		attempt.binding.source.executionExpiresAt !==
+			allocation.originalExecutionExpiresAt ||
+		attempt.binding.source.parentContentHash !== allocation.parentContentHash
+	) {
+		failure();
+	}
+}
+async function issuer(
+	organizationId: string,
+	projectId: string,
+	issuerId: string,
+) {
+	const row = await database().query.trustedBackendIssuer.findFirst({
+		where: { id: issuerId, organizationId, projectId },
+	});
+	if (!row) {
+		return null;
+	}
+	const { createdAt: _createdAt, updatedAt: _updatedAt, ...value } = row;
+	return trustedExecutionIssuerSchema.parse(value);
+}
+async function allocation(scope: ExecutionLedgerScope) {
+	const row = await database().query.executionAllocation.findFirst({
+		where: {
+			id: scope.allocationId,
+			organizationId: scope.organizationId,
+			projectId: scope.projectId,
+		},
+	});
+	return row ? fromAllocation(row) : null;
+}
+async function attempt(scope: ExecutionLedgerScope, attemptId: string) {
+	const row = await database().query.executionAttempt.findFirst({
+		where: {
+			id: attemptId,
+			allocationId: scope.allocationId,
+			organizationId: scope.organizationId,
+			projectId: scope.projectId,
+		},
+	});
+	return row ? fromAttempt(row) : null;
+}
+async function insertAttempt(
+	tx: Database,
+	value: ExecutionAttemptRecord,
+	sandbox: { image: string; volumeName: string },
+) {
+	await tx.insert(tables.sandbox).values({
+		id: value.sandboxId,
+		organizationId: value.organizationId,
+		projectId: value.projectId,
+		externalId: value.physicalSandboxId,
+		status: SandboxStatus.PROVISIONING,
+		volumeName: sandbox.volumeName,
+		image: sandbox.image,
+		keepAlive: false,
+	});
+	await tx.insert(tables.executionAttempt).values(value);
+}
+function unchangedAttempt(
+	before: ExecutionAttemptRecord,
+	after: ExecutionAttemptRecord,
+): void {
+	const {
+		status: _oldStatus,
+		active: _oldActive,
+		casRevision: _oldCas,
+		providerHandle: _oldHandle,
+		journal: _oldJournal,
+		...old
+	} = before;
+	const {
+		status: _newStatus,
+		active: _newActive,
+		casRevision: _newCas,
+		providerHandle: _newHandle,
+		journal: _newJournal,
+		...next
+	} = after;
+	if (
+		executionCanonicalHash("attempt-immutable", old) !==
+			executionCanonicalHash("attempt-immutable", next) ||
+		(before.providerHandle !== null &&
+			before.providerHandle !== after.providerHandle)
+	) {
+		failure();
+	}
+	for (const [name, previous] of Object.entries(before.journal.slots)) {
+		if (!previous) {
+			continue;
+		}
+		const nextSlot =
+			after.journal.slots[name as keyof typeof after.journal.slots];
+		if (
+			!nextSlot ||
+			previous.requestHash !== nextSlot.requestHash ||
+			previous.idempotencyKey !== nextSlot.idempotencyKey ||
+			(previous.state === "committed" &&
+				executionCanonicalHash("journal-slot", previous) !==
+					executionCanonicalHash("journal-slot", nextSlot)) ||
+			(previous.state === "unknown" && nextSlot.state === "intent")
+		) {
+			failure();
+		}
+	}
+	for (const previous of before.journal.chunks) {
+		const nextChunk = after.journal.chunks.find(
+			(chunk) => chunk.index === previous.index,
+		);
+		if (
+			!nextChunk ||
+			executionCanonicalHash("chunk-journal", previous) !==
+				executionCanonicalHash("chunk-journal", nextChunk)
+		) {
+			failure();
+		}
+	}
+}
+
+/** No enrollment method, no remote effects, no implicit cleanup and no permission booleans. */
+export const executionLedgerStore: ExecutionLedgerStore = {
+	issuer,
+	allocation,
+	attempt,
+	async withAllocationLock(scope, run) {
+		if (current.getStore()) {
+			return failure();
+		}
+		const client = await pool.connect();
+		const context: LockedContext = {
+			database: drizzle({ client, relations }),
+			scope,
+			lost: false,
+		};
+		const key = JSON.stringify([
+			"profile-free-execution-v2",
+			scope.organizationId,
+			scope.projectId,
+			scope.allocationId,
+		]);
+		let acquired = false;
+		let discard = false;
+		const lost = () => {
+			context.lost = true;
+		};
+		client.on("error", lost);
+		try {
+			const result = await client.query<{ locked: boolean }>(
+				"SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked",
+				[key],
+			);
+			acquired = result.rows[0]?.locked;
+			if (!acquired) {
+				return failure("EXECUTION_LEDGER_BUSY");
+			}
+			const value = await current.run(context, run);
+			if (context.lost) {
+				return failure("EXECUTION_LEDGER_UNCERTAIN");
+			}
+			return value;
+		} finally {
+			if (acquired) {
+				try {
+					const result = await client.query<{ unlocked: boolean }>(
+						"SELECT pg_advisory_unlock(hashtextextended($1,0)) AS unlocked",
+						[key],
+					);
+					discard = !result.rows[0]?.unlocked;
+				} catch {
+					discard = true;
+				}
+			}
+			client.removeListener("error", lost);
+			client.release(discard || context.lost);
+		}
+	},
+	async reserveInitial(rawAllocation, rawAttempt, sandbox) {
+		const value = executionAllocationRecordSchema.parse(rawAllocation);
+		const first = executionAttemptRecordSchema.parse(rawAttempt);
+		const scope = scopeFor(value);
+		locked(scope);
+		attemptMatches(value, first);
+		if (
+			value.currentAttemptId !== first.id ||
+			first.epoch !== 1 ||
+			first.status !== "reserved" ||
+			!first.active
+		) {
+			failure();
+		}
+		await database().transaction(async (tx) => {
+			await tx.execute(
+				sql`SELECT id FROM trusted_backend_issuer WHERE id=${value.issuerId} AND organization_id=${value.organizationId} AND project_id=${value.projectId} FOR SHARE`,
+			);
+			const row = await tx.query.trustedBackendIssuer.findFirst({
+				where: {
+					id: value.issuerId,
+					organizationId: value.organizationId,
+					projectId: value.projectId,
+				},
+			});
+			if (row) {
+				const {
+					createdAt: _createdAt,
+					updatedAt: _updatedAt,
+					...metadata
+				} = row;
+				trustedExecutionIssuerSchema.parse(metadata);
+			}
+			if (
+				!row ||
+				row.status !== "active" ||
+				row.issuerRevision !== value.issuerRevisionAtAdmission ||
+				row.keyRevision !== value.issuerKeyRevisionAtAdmission ||
+				row.trustedBackendOwnerId !== value.trustedBackendOwnerId ||
+				row.backendPrincipalId !== value.binding.initial.backendPrincipalId
+			) {
+				failure();
+			}
+			const existing = await tx.query.executionAllocation.findFirst({
+				where: { id: value.id },
+			});
+			if (existing) {
+				const old = fromAllocation(existing);
+				if (
+					executionCanonicalHash("allocation-binding", old.binding) !==
+						executionCanonicalHash("allocation-binding", value.binding) ||
+					old.organizationId !== value.organizationId ||
+					old.projectId !== value.projectId
+				) {
+					failure("EXECUTION_LEDGER_CONFLICT");
+				}
+				return;
+			}
+			await tx.insert(tables.executionAllocation).values({
+				...value,
+				originalExecutionExpiresAt: new Date(value.originalExecutionExpiresAt),
+			});
+			await insertAttempt(tx, first, sandbox);
+		});
+	},
+	async reserveNext(scope, expectedCasRevision, rawAttempt, sandbox) {
+		locked(scope);
+		const next = executionAttemptRecordSchema.parse(rawAttempt);
+		await database().transaction(async (tx) => {
+			await tx.execute(
+				sql`SELECT id FROM execution_allocation WHERE id=${scope.allocationId} AND organization_id=${scope.organizationId} AND project_id=${scope.projectId} FOR UPDATE`,
+			);
+			const row = await tx.query.executionAllocation.findFirst({
+				where: {
+					id: scope.allocationId,
+					organizationId: scope.organizationId,
+					projectId: scope.projectId,
+				},
+			});
+			if (!row) {
+				failure();
+			}
+			const parent = fromAllocation(row);
+			attemptMatches(parent, next);
+			if (
+				parent.casRevision !== expectedCasRevision ||
+				parent.status !== "open" ||
+				!parent.currentAttemptId ||
+				parent.originalExecutionExpiresAt <= Date.now() ||
+				next.status !== "reserved" ||
+				!next.active
+			) {
+				failure("EXECUTION_LEDGER_CAS_CONFLICT");
+			}
+			const previousRow = await tx.query.executionAttempt.findFirst({
+				where: {
+					id: parent.currentAttemptId,
+					allocationId: parent.id,
+					organizationId: scope.organizationId,
+					projectId: scope.projectId,
+				},
+			});
+			if (!previousRow) {
+				failure();
+			}
+			const previous = fromAttempt(previousRow);
+			const erase = previous.journal.slots.erase;
+			if (
+				previous.active ||
+				previous.status !== "erased" ||
+				!erase ||
+				erase.state !== "committed" ||
+				!erase.receiptId ||
+				!erase.evidenceHash ||
+				!erase.completedAt ||
+				next.epoch !== previous.epoch + 1 ||
+				next.bootId === previous.bootId ||
+				next.id === previous.id
+			) {
+				failure();
+			}
+			await insertAttempt(tx, next, sandbox);
+			await tx
+				.update(tables.executionAllocation)
+				.set({
+					currentAttemptId: next.id,
+					casRevision: parent.casRevision + 1,
+					updatedAt: new Date(),
+				})
+				.where(
+					sql`${tables.executionAllocation.id}=${parent.id} AND ${tables.executionAllocation.casRevision}=${expectedCasRevision}`,
+				);
+		});
+	},
+	async updateAttempt(scope, expectedCasRevision, rawAttempt) {
+		locked(scope);
+		const next = executionAttemptRecordSchema.parse(rawAttempt);
+		await database().transaction(async (tx) => {
+			const row = await tx.query.executionAttempt.findFirst({
+				where: {
+					id: next.id,
+					allocationId: scope.allocationId,
+					organizationId: scope.organizationId,
+					projectId: scope.projectId,
+				},
+			});
+			if (!row) {
+				failure();
+			}
+			const before = fromAttempt(row);
+			unchangedAttempt(before, next);
+			if (
+				before.casRevision !== expectedCasRevision ||
+				next.casRevision !== expectedCasRevision + 1 ||
+				(before.status === "erased" && next.status !== "erased")
+			) {
+				failure("EXECUTION_LEDGER_CAS_CONFLICT");
+			}
+			if (next.status === "erased") {
+				const erase = next.journal.slots.erase;
+				if (
+					!erase ||
+					erase.state !== "committed" ||
+					!erase.receiptId ||
+					!erase.evidenceHash ||
+					!erase.completedAt ||
+					(before.providerHandle !== null && !erase.providerOperationId)
+				) {
+					failure();
+				}
+			}
+			const rows = await tx
+				.update(tables.executionAttempt)
+				.set({
+					status: next.status,
+					active: next.active,
+					casRevision: next.casRevision,
+					providerHandle: next.providerHandle,
+					journal: next.journal,
+					updatedAt: new Date(),
+				})
+				.where(
+					sql`${tables.executionAttempt.id}=${next.id} AND ${tables.executionAttempt.casRevision}=${expectedCasRevision}`,
+				)
+				.returning({ id: tables.executionAttempt.id });
+			if (rows.length !== 1) {
+				failure("EXECUTION_LEDGER_CAS_CONFLICT");
+			}
+			await tx
+				.update(tables.executionAllocation)
+				.set({
+					status:
+						next.status === "unknown" || next.status === "failed"
+							? "held"
+							: "open",
+					updatedAt: new Date(),
+				})
+				.where(
+					sql`${tables.executionAllocation.id}=${scope.allocationId} AND ${tables.executionAllocation.currentAttemptId}=${next.id}`,
+				);
+		});
+	},
+};

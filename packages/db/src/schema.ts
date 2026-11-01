@@ -26,6 +26,7 @@ import {
 	timestamp,
 	unique,
 	uniqueIndex,
+	foreignKey,
 } from "drizzle-orm/pg-core";
 
 import {
@@ -2855,6 +2856,200 @@ export const repositoryBrokerLease = snakeCase.table(
 			t.commandId,
 		),
 		index("repository_broker_lease_grant_idx").on(t.grantId),
+	],
+);
+
+/** Profile-free backend execution metadata. No credentials/private keys or custody-profile rows. */
+export const trustedBackendIssuer = snakeCase.table(
+	"trusted_backend_issuer",
+	{
+		id: text().primaryKey(),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "restrict" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "restrict" }),
+		trustedBackendOwnerId: text().notNull(),
+		backendPrincipalId: text().notNull(),
+		backendDeploymentId: text().notNull(),
+		issuerRevision: bigint({ mode: "number" }).notNull(),
+		keyRevision: bigint({ mode: "number" }).notNull(),
+		publicKey: text().notNull(),
+		certifiedResourceOwnerScopeHash: text().notNull(),
+		status: text().notNull(),
+		publicMetadata: jsonb().$type<Record<string, unknown>>().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		unique("trusted_backend_issuer_project_identity_unique").on(
+			table.organizationId,
+			table.projectId,
+			table.id,
+		),
+		index("trusted_backend_issuer_deployment_idx").on(
+			table.projectId,
+			table.backendDeploymentId,
+		),
+		check(
+			"trusted_backend_issuer_revisions_check",
+			sql`${table.issuerRevision} > 0 AND ${table.issuerRevision} <= 9007199254740991 AND ${table.keyRevision} > 0 AND ${table.keyRevision} <= 9007199254740991`,
+		),
+		check(
+			"trusted_backend_issuer_status_check",
+			sql`${table.status} IN ('active', 'revoked')`,
+		),
+		check(
+			"trusted_backend_issuer_metadata_object_check",
+			sql`jsonb_typeof(${table.publicMetadata}) = 'object'`,
+		),
+	],
+);
+
+export const executionAllocation = snakeCase.table(
+	"execution_allocation",
+	{
+		id: text().primaryKey(),
+		issuerId: text().notNull(),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "restrict" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "restrict" }),
+		trustedBackendOwnerId: text().notNull(),
+		taskOwnerId: text().notNull(),
+		tenantId: text().notNull(),
+		taskId: text().notNull(),
+		logicalSandboxId: text().notNull(),
+		issuerRevisionAtAdmission: bigint({ mode: "number" }).notNull(),
+		issuerKeyRevisionAtAdmission: bigint({ mode: "number" }).notNull(),
+		parentContentHash: text().notNull(),
+		parentContentRevision: bigint({ mode: "number" }).notNull(),
+		binding: jsonb().$type<Record<string, unknown>>().notNull(),
+		originalExecutionExpiresAt: timestamp().notNull(),
+		currentAttemptId: text(),
+		casRevision: bigint({ mode: "number" }).notNull(),
+		status: text().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		unique("execution_allocation_scoped_id_unique").on(
+			table.id,
+			table.organizationId,
+			table.projectId,
+		),
+		foreignKey({
+			name: "execution_allocation_issuer_scope_fk",
+			columns: [table.issuerId, table.organizationId, table.projectId],
+			foreignColumns: [
+				trustedBackendIssuer.id,
+				trustedBackendIssuer.organizationId,
+				trustedBackendIssuer.projectId,
+			],
+		}).onDelete("restrict"),
+		unique("execution_allocation_logical_identity_unique").on(
+			table.organizationId,
+			table.projectId,
+			table.trustedBackendOwnerId,
+			table.taskOwnerId,
+			table.tenantId,
+			table.taskId,
+			table.logicalSandboxId,
+		),
+		index("execution_allocation_issuer_idx").on(table.issuerId),
+		check(
+			"execution_allocation_revisions_check",
+			sql`${table.casRevision} > 0 AND ${table.casRevision} <= 9007199254740991 AND ${table.parentContentRevision} > 0 AND ${table.parentContentRevision} <= 9007199254740991 AND ${table.issuerRevisionAtAdmission} > 0 AND ${table.issuerRevisionAtAdmission} <= 9007199254740991 AND ${table.issuerKeyRevisionAtAdmission} > 0 AND ${table.issuerKeyRevisionAtAdmission} <= 9007199254740991`,
+		),
+		check(
+			"execution_allocation_status_check",
+			sql`${table.status} IN ('open', 'held', 'closed')`,
+		),
+		check(
+			"execution_allocation_binding_object_check",
+			sql`jsonb_typeof(${table.binding}) = 'object'`,
+		),
+	],
+);
+
+export const executionAttempt = snakeCase.table(
+	"execution_attempt",
+	{
+		id: text().primaryKey(),
+		allocationId: text().notNull(),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "restrict" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "restrict" }),
+		sandboxId: cText()
+			.notNull()
+			.references(() => sandbox.id, { onDelete: "restrict" }),
+		physicalSandboxId: text().notNull(),
+		epoch: bigint({ mode: "number" }).notNull(),
+		bootId: text().notNull(),
+		assignedScopeHash: text().notNull(),
+		requestHash: text().notNull(),
+		idempotencyKey: text().notNull(),
+		provider: text().notNull(),
+		providerHandle: text(),
+		active: boolean().notNull(),
+		casRevision: bigint({ mode: "number" }).notNull(),
+		status: text().notNull(),
+		binding: jsonb().$type<Record<string, unknown>>().notNull(),
+		journal: jsonb().$type<Record<string, unknown>>().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		foreignKey({
+			name: "execution_attempt_allocation_scope_fk",
+			columns: [table.allocationId, table.organizationId, table.projectId],
+			foreignColumns: [
+				executionAllocation.id,
+				executionAllocation.organizationId,
+				executionAllocation.projectId,
+			],
+		}).onDelete("restrict"),
+		unique("execution_attempt_allocation_epoch_unique").on(
+			table.allocationId,
+			table.epoch,
+		),
+		unique("execution_attempt_physical_namespace_unique").on(
+			table.physicalSandboxId,
+		),
+		unique("execution_attempt_sandbox_unique").on(table.sandboxId),
+		unique("execution_attempt_idempotency_unique").on(
+			table.allocationId,
+			table.idempotencyKey,
+		),
+		unique("execution_attempt_boot_unique").on(
+			table.organizationId,
+			table.projectId,
+			table.bootId,
+		),
+		uniqueIndex("execution_attempt_provider_handle_unique")
+			.on(table.provider, table.providerHandle)
+			.where(sql`${table.providerHandle} IS NOT NULL`),
+		uniqueIndex("execution_attempt_active_slot_unique")
+			.on(table.allocationId)
+			.where(sql`${table.active} = true`),
+		check(
+			"execution_attempt_revisions_check",
+			sql`${table.epoch} > 0 AND ${table.epoch} <= 9007199254740991 AND ${table.casRevision} > 0 AND ${table.casRevision} <= 9007199254740991`,
+		),
+		check(
+			"execution_attempt_status_check",
+			sql`${table.status} IN ('reserved', 'allocating', 'controller-ready', 'restoring', 'auth-installed', 'starting', 'ready', 'stopping', 'erasing', 'erased', 'unknown', 'failed')`,
+		),
+		check(
+			"execution_attempt_metadata_object_check",
+			sql`jsonb_typeof(${table.binding}) = 'object' AND jsonb_typeof(${table.journal}) = 'object'`,
+		),
 	],
 );
 

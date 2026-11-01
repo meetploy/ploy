@@ -5,6 +5,8 @@ import { BUILD_SANDBOX_PREFIX } from "@meetploy/shared";
 import { reserveSandboxCreation } from "./creation-attempt.js";
 import { DockerRuntime } from "./docker-runtime.js";
 import { shellQuote } from "./docker.js";
+import { ExecutionAuthorityError } from "./execution-authority.js";
+import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "./execution-ledger.js";
 import { DEFAULT_IMAGE } from "./image.js";
 import { inspectSandbox } from "./inspection.js";
 import { SandboxLaunchError } from "./launch-error.js";
@@ -316,6 +318,7 @@ export class SandboxManager {
 		scope: SandboxScope,
 		task: () => Promise<T>,
 	): Promise<T> {
+		assertGenericExecutionScope(scope);
 		const key = JSON.stringify([scope.projectId, scope.externalId]);
 		let prior = this.lifecycleLocks.get(key);
 		while (prior) {
@@ -592,6 +595,7 @@ export class SandboxManager {
 	}
 
 	async info(scope: SandboxScope): Promise<SandboxInfo | null> {
+		assertGenericExecutionScope(scope);
 		const existing = await this.store.find(scope);
 		if (!existing) {
 			return null;
@@ -612,16 +616,21 @@ export class SandboxManager {
 			return [];
 		}
 		const records = await this.store.list();
-		return records.map((record) => ({
-			id: record.id,
-			externalId: record.externalId,
-			status: record.status,
-			image: record.image,
-			containerId: record.containerId,
-			sessionCount: this.countSessions(record.externalId),
-			lastActiveAt: record.lastActiveAt.toISOString(),
-			active: this.isBusy(record.id),
-		}));
+		return records
+			.filter(
+				(record) =>
+					!record.externalId.startsWith(PRIVATE_EXECUTION_SANDBOX_PREFIX),
+			)
+			.map((record) => ({
+				id: record.id,
+				externalId: record.externalId,
+				status: record.status,
+				image: record.image,
+				containerId: record.containerId,
+				sessionCount: this.countSessions(record.externalId),
+				lastActiveAt: record.lastActiveAt.toISOString(),
+				active: this.isBusy(record.id),
+			}));
 	}
 
 	private countSessions(externalId: string): number {
@@ -1590,6 +1599,7 @@ export class SandboxManager {
 	}
 
 	async destroy(scope: SandboxScope, idleBefore?: Date): Promise<boolean> {
+		assertGenericExecutionScope(scope);
 		const protectedRecord = await this.store.find(scope);
 		if (protectedRecord?.protectedLease) {
 			if (
@@ -1642,6 +1652,7 @@ export class SandboxManager {
 	}
 
 	async stop(scope: SandboxScope): Promise<void> {
+		assertGenericExecutionScope(scope);
 		const protectedRecord = await this.store.find(scope);
 		if (protectedRecord?.protectedLease) {
 			if (!this.protectedOperations) {
@@ -1681,6 +1692,9 @@ export class SandboxManager {
 		const idle = await this.store.listIdle();
 		let suspended = 0;
 		for (const record of idle) {
+			if (record.externalId.startsWith(PRIVATE_EXECUTION_SANDBOX_PREFIX)) {
+				continue;
+			}
 			try {
 				if (await this.suspendIfIdle(record)) {
 					suspended += 1;
@@ -2105,3 +2119,8 @@ for d in "$base"/*/; do
   rm -rf "$d"
 done
 exit 0`;
+function assertGenericExecutionScope(scope: SandboxScope): void {
+	if (scope.externalId.startsWith(PRIVATE_EXECUTION_SANDBOX_PREFIX)) {
+		throw new ExecutionAuthorityError("PRIVATE_EXECUTION_PURPOSE_REQUIRED");
+	}
+}

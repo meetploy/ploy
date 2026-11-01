@@ -1,0 +1,313 @@
+import { z } from "zod";
+
+import { isCanonicalExecutionPublicKey } from "./execution-authority.js";
+import {
+	executionAuthorityKeySchema,
+	initialAdmissionSubjectSchema,
+	recoveryAdmissionSubjectSchema,
+} from "./execution-proof-contract.js";
+
+const id = z.string().regex(/^[A-Za-z0-9_.:-]{1,200}$/);
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+const revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+const time = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+export const PRIVATE_EXECUTION_SANDBOX_PREFIX = "_ploy:private-execution:v2:";
+
+export const trustedExecutionIssuerSchema = z
+	.object({
+		id,
+		organizationId: id,
+		projectId: id,
+		trustedBackendOwnerId: id,
+		backendPrincipalId: id,
+		backendDeploymentId: id,
+		issuerRevision: revision,
+		keyRevision: revision,
+		publicKey: z.string().refine(isCanonicalExecutionPublicKey),
+		certifiedResourceOwnerScopeHash: hash,
+		status: z.enum(["active", "revoked"]),
+		publicMetadata: z
+			.object({
+				schemaVersion: z.literal(2),
+				backendOrigin: z
+					.string()
+					.max(2048)
+					.refine((value) => {
+						try {
+							const url = new URL(value);
+							return (
+								url.protocol === "https:" &&
+								!url.username &&
+								!url.password &&
+								!url.search &&
+								!url.hash &&
+								url.pathname === "/"
+							);
+						} catch {
+							return false;
+						}
+					}),
+				delegationHash: hash,
+				keys: z.array(executionAuthorityKeySchema).min(1).max(64),
+				requestKeyId: id,
+				requestPrivateKeyRef: id,
+			})
+			.strict(),
+	})
+	.strict()
+	.superRefine((value, context) => {
+		const matching = value.publicMetadata.keys.filter(
+			(key) =>
+				key.role === "backend-response" &&
+				key.issuerId === value.id &&
+				key.issuerRevision === value.issuerRevision &&
+				key.keyRevision === value.keyRevision &&
+				key.publicKey === value.publicKey,
+		);
+		if (
+			matching.length !== 1 ||
+			value.publicMetadata.keys.some(
+				(key) =>
+					key.organizationId !== value.organizationId ||
+					key.projectId !== value.projectId ||
+					key.backendDeploymentId !== value.backendDeploymentId ||
+					key.delegationHash !== value.publicMetadata.delegationHash,
+			)
+		) {
+			context.addIssue({
+				code: "custom",
+				message: "Issuer/public key metadata scope mismatch",
+			});
+		}
+	});
+
+export const executionAllocationBindingSchema = z
+	.object({
+		schemaVersion: z.literal(2),
+		initial: initialAdmissionSubjectSchema,
+		logicalSandboxId: id,
+		issuerRevisionAtAdmission: revision,
+		issuerKeyRevisionAtAdmission: revision,
+	})
+	.strict();
+export const executionAllocationRecordSchema = z
+	.object({
+		id,
+		issuerId: id,
+		organizationId: id,
+		projectId: id,
+		trustedBackendOwnerId: id,
+		taskOwnerId: id,
+		tenantId: id,
+		taskId: id,
+		logicalSandboxId: id,
+		issuerRevisionAtAdmission: revision,
+		issuerKeyRevisionAtAdmission: revision,
+		parentContentHash: hash,
+		parentContentRevision: revision,
+		binding: executionAllocationBindingSchema,
+		originalExecutionExpiresAt: time,
+		currentAttemptId: id.nullable(),
+		casRevision: revision,
+		status: z.enum(["open", "held", "closed"]),
+	})
+	.strict()
+	.superRefine((value, context) => {
+		const initial = value.binding.initial;
+		if (
+			value.id !== initial.allocationId ||
+			value.issuerId !== initial.allocationIssuerId ||
+			value.organizationId !== initial.organizationId ||
+			value.projectId !== initial.projectId ||
+			value.trustedBackendOwnerId !== initial.trustedBackendOwnerId ||
+			value.taskOwnerId !== initial.taskOwnerId ||
+			value.tenantId !== initial.tenantId ||
+			value.taskId !== initial.taskId ||
+			value.logicalSandboxId !== value.binding.logicalSandboxId ||
+			value.originalExecutionExpiresAt !== initial.executionExpiresAt ||
+			value.parentContentHash !== initial.parentContentHash ||
+			value.parentContentRevision !== initial.parentContentRevision ||
+			value.issuerRevisionAtAdmission !==
+				value.binding.issuerRevisionAtAdmission ||
+			value.issuerKeyRevisionAtAdmission !==
+				value.binding.issuerKeyRevisionAtAdmission
+		) {
+			context.addIssue({
+				code: "custom",
+				message: "Immutable allocation binding differs from indexed scope",
+			});
+		}
+	});
+
+export const executionStageNameSchema = z.enum([
+	"create",
+	"controller-install",
+	"application-bootstrap",
+	"manifest",
+	"restore",
+	"auth",
+	"start",
+	"load",
+	"publication",
+	"stop",
+	"erase",
+]);
+export type ExecutionStageName = z.infer<typeof executionStageNameSchema>;
+export const executionJournalSlotSchema = z
+	.object({
+		requestHash: hash,
+		idempotencyKey: id,
+		state: z.enum(["intent", "unknown", "committed", "failed"]),
+		receiptId: id.optional(),
+		providerOperationId: id.optional(),
+		acceptedAt: time.optional(),
+		completedAt: time.optional(),
+		evidenceHash: hash.optional(),
+	})
+	.strict();
+export const executionAttemptJournalSchema = z
+	.object({
+		schemaVersion: z.literal(2),
+		slots: z.partialRecord(
+			executionStageNameSchema,
+			executionJournalSlotSchema,
+		),
+		chunks: z
+			.array(
+				z
+					.object({
+						index: z.number().int().min(0).max(255),
+						sha256: hash,
+						bytes: z.number().int().min(1).max(262144),
+					})
+					.strict(),
+			)
+			.max(256),
+	})
+	.strict()
+	.refine(
+		(value) =>
+			new Set(value.chunks.map((chunk) => chunk.index)).size ===
+			value.chunks.length,
+		{ message: "Duplicate recovery chunk journal index" },
+	);
+export const executionAttemptBindingSchema = z
+	.object({
+		schemaVersion: z.literal(2),
+		source: z.union([
+			initialAdmissionSubjectSchema,
+			recoveryAdmissionSubjectSchema,
+		]),
+		physicalSandboxId: id.refine((value) =>
+			value.startsWith(PRIVATE_EXECUTION_SANDBOX_PREFIX),
+		),
+		assignedScopeHash: hash,
+		platformControllerSha256: hash,
+	})
+	.strict();
+export const executionAttemptRecordSchema = z
+	.object({
+		id,
+		allocationId: id,
+		organizationId: id,
+		projectId: id,
+		sandboxId: id,
+		physicalSandboxId: id,
+		epoch: revision,
+		bootId: id,
+		assignedScopeHash: hash,
+		requestHash: hash,
+		idempotencyKey: id,
+		provider: id,
+		providerHandle: id.nullable(),
+		active: z.boolean(),
+		casRevision: revision,
+		status: z.enum([
+			"reserved",
+			"allocating",
+			"controller-ready",
+			"restoring",
+			"auth-installed",
+			"starting",
+			"ready",
+			"stopping",
+			"erasing",
+			"erased",
+			"unknown",
+			"failed",
+		]),
+		binding: executionAttemptBindingSchema,
+		journal: executionAttemptJournalSchema,
+	})
+	.strict()
+	.superRefine((value, context) => {
+		const source = value.binding.source;
+		if (
+			value.id !== source.attemptId ||
+			value.allocationId !== source.allocationId ||
+			value.organizationId !== source.organizationId ||
+			value.projectId !== source.projectId ||
+			value.epoch !== source.epoch ||
+			value.bootId !== source.bootId ||
+			value.physicalSandboxId !== value.binding.physicalSandboxId ||
+			value.assignedScopeHash !== value.binding.assignedScopeHash ||
+			value.active !== (value.status !== "erased")
+		) {
+			context.addIssue({
+				code: "custom",
+				message: "Attempt/unknown-hold binding differs from indexed scope",
+			});
+		}
+	});
+
+export type TrustedExecutionIssuer = z.infer<
+	typeof trustedExecutionIssuerSchema
+>;
+export type ExecutionAllocationRecord = z.infer<
+	typeof executionAllocationRecordSchema
+>;
+export type ExecutionAttemptRecord = z.infer<
+	typeof executionAttemptRecordSchema
+>;
+export type ExecutionJournalSlot = z.infer<typeof executionJournalSlotSchema>;
+export interface ExecutionLedgerScope {
+	organizationId: string;
+	projectId: string;
+	allocationId: string;
+}
+
+/** Persistence only, NEVER permission. Every operation/control still needs live signed source proof. */
+export interface ExecutionLedgerStore {
+	issuer: (
+		organizationId: string,
+		projectId: string,
+		issuerId: string,
+	) => Promise<TrustedExecutionIssuer | null>;
+	withAllocationLock: <T>(
+		scope: ExecutionLedgerScope,
+		run: () => Promise<T>,
+	) => Promise<T>;
+	allocation: (
+		scope: ExecutionLedgerScope,
+	) => Promise<ExecutionAllocationRecord | null>;
+	attempt: (
+		scope: ExecutionLedgerScope,
+		attemptId: string,
+	) => Promise<ExecutionAttemptRecord | null>;
+	reserveInitial: (
+		allocation: ExecutionAllocationRecord,
+		attempt: ExecutionAttemptRecord,
+		sandbox: { image: string; volumeName: string },
+	) => Promise<void>;
+	reserveNext: (
+		scope: ExecutionLedgerScope,
+		expectedCasRevision: number,
+		attempt: ExecutionAttemptRecord,
+		sandbox: { image: string; volumeName: string },
+	) => Promise<void>;
+	updateAttempt: (
+		scope: ExecutionLedgerScope,
+		expectedCasRevision: number,
+		attempt: ExecutionAttemptRecord,
+	) => Promise<void>;
+}

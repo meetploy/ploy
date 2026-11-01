@@ -17,3 +17,4 @@ export * from "./execution-proof-contract.js";
 export * from "./execution-proof-auth.js";
 export * from "./execution-proof-digests.js";
 export * from "./execution-proof-client.js";
+export * from "./execution-ledger.js";
