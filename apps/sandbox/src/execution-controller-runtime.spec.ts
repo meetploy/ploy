@@ -460,3 +460,15 @@ it("holds an uncertain staging write without retry or another provider command",
 	expect(f.runtime.writeFile).toHaveBeenCalledTimes(1);
 	expect(f.runtime.exec).not.toHaveBeenCalled();
 });
+
+it("rejects a different immutable parent revision before hashing an intent or ANY provider IO", async () => {
+	const f = fixture();
+	f.attempt.binding.source.parentContentRevision++;
+	expect(() =>
+		executionControllerInstallRequestHash(f.allocation, f.attempt),
+	).toThrow();
+	await expect(f.adapter.install(f.allocation, f.attempt)).rejects.toThrow();
+	expect(f.runtime.inspectState).not.toHaveBeenCalled();
+	expect(f.runtime.writeFile).not.toHaveBeenCalled();
+	expect(f.runtime.exec).not.toHaveBeenCalled();
+});

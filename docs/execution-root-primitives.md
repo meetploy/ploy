@@ -62,15 +62,46 @@ nonce-bound snapshot. Source HTTP implementation `5469b08` was independently rep
 by its owner; local tests here use a synthetic cryptographically authenticated Source,
 not a claim of live Source integration.
 
+## Existing-handle controller registration caller
+
+`execution-controller-service.ts` composes the real persisted ledger, current
+signed Source initial/recovery-admission proofs, server-only signers and the fixed
+Boat IO port. It requires an already committed physical create handle/receipt;
+it does not allocate or adopt a VM. Every inspection, private write and installer
+command rechecks the actual lock/store and a fresh signed Source proof. A proof
+cannot replace the original allocation actor or parent hash/revision. Its retained
+wall/monotonic lease is checked after awaited reads, immediately before and after
+IO, before evidence signing/CAS, and after lock release before returning a receipt.
+The real store rechecks that lease around transactional awaits. A separate
+synchronous held-scope assertion comes from the actual store's immutable
+AsyncLocalStorage context, not an execution permission boolean. It is checked
+after awaited reads and after each runtime method lookup before invocation;
+error and unexpected-end events latch authority loss. Only time freshness is
+checked after a healthy lock release. Losing PostgreSQL authority or proof
+freshness during staging prevents later installer dispatch;
+expiry after physical IO retains unknown/hold and never replays installation.
+
+Installation intent is durable before IO. Readiness is signed only after fresh
+post-observation checks, and the full assigned signed evidence/digest is committed
+once in the bounded attempt journal. Lost provider or persistence acknowledgements
+never replay installation; completed receipts are reread only with current
+admission. Evidence cannot be cleared or replaced. No server signing key enters
+the VM file channel. The composition remains unmounted and unavailable; missing
+server-only controller signer material denies before intent/IO. No key enrollment
+or production configuration is performed by this code.
+
 ## Deterministic verification
 
 From this isolated worktree, no provider access is needed:
 
 ```sh
+PLOY_EXECUTION_LEDGER_PG_TEST=0 RUN_EXECUTION_CONTROLLER_KERNEL_TESTS=0 \
 pnpm exec vitest run --no-file-parallelism \
   packages/sandbox-core/src/execution-root-authorization.spec.ts \
   packages/sandbox-core/src/execution-root-snapshot-service.spec.ts \
-  apps/sandbox/src/execution-controller-install.spec.ts
+  apps/sandbox/src/execution-controller-install.spec.ts \
+  apps/sandbox/src/execution-controller-runtime.spec.ts \
+  apps/sandbox/src/execution-controller-service.spec.ts
 ```
 
 The helper syntax/hash case runs normally; Linux kernel cases require explicit
@@ -79,8 +110,8 @@ The helper syntax/hash case runs normally; Linux kernel cases require explicit
 no image pull, and removes each container. Kernel tests do not prove provider or
 hosted behavior. Full database tests use separately owned PostgreSQL/Redis fixtures.
 
-Remaining integration is explicit: durable provider create/controller-install
-journaling and signed registration, a fixed authenticated Root snapshot/trust route,
-queued fixed controls with use-site freshness checks, bounded private recovery
+Remaining integration is explicit: the actual fresh-admission/provider-create
+pipeline and gated workflow dispatch, a fixed authenticated Root snapshot/trust
+route, queued fixed controls with use-site freshness checks, bounded private recovery
 transfer, auth-free restore/current-auth/start/load/publication, tracked physical
 erasure and the actual Phantom adapter. None may be inferred from these tests.

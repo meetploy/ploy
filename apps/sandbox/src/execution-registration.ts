@@ -38,7 +38,7 @@ async function findIssuer(
 	const { createdAt: _createdAt, updatedAt: _updatedAt, ...value } = row;
 	return trustedExecutionIssuerSchema.parse(value);
 }
-async function platformSigner(
+export async function platformSigner(
 	issuer: TrustedExecutionIssuer,
 ): Promise<ExecutionRegistrationPlatformSigner | null> {
 	// Server-only private material; no request, VM, settings or SQLite fallback and no auto-enrollment.

@@ -1,10 +1,14 @@
 import { z } from "zod";
 
-import { isCanonicalExecutionPublicKey } from "./execution-authority.js";
+import {
+	isCanonicalExecutionPublicKey,
+	executionCanonicalHash,
+} from "./execution-authority.js";
 import {
 	executionAuthorityKeySchema,
 	initialAdmissionSubjectSchema,
 	recoveryAdmissionSubjectSchema,
+	controllerReadyEvidenceSchema,
 } from "./execution-proof-contract.js";
 
 const id = z.string().regex(/^[A-Za-z0-9_.:-]{1,200}$/);
@@ -168,6 +172,7 @@ export const executionJournalSlotSchema = z
 export const executionAttemptJournalSchema = z
 	.object({
 		schemaVersion: z.literal(2),
+		controllerReadyEvidence: controllerReadyEvidenceSchema.optional(),
 		slots: z.partialRecord(
 			executionStageNameSchema,
 			executionJournalSlotSchema,
@@ -242,6 +247,33 @@ export const executionAttemptRecordSchema = z
 	.strict()
 	.superRefine((value, context) => {
 		const source = value.binding.source;
+		const evidence = value.journal.controllerReadyEvidence;
+		if (evidence) {
+			const install = value.journal.slots["controller-install"];
+			const subject = evidence.subject;
+			if (
+				!install ||
+				install.state !== "committed" ||
+				install.receiptId !== subject.controllerRegistrationId ||
+				install.evidenceHash !==
+					executionCanonicalHash("controller-ready-evidence", evidence) ||
+				evidence.platformControllerSha256 !==
+					value.binding.platformControllerSha256 ||
+				subject.physicalSandboxId !== value.physicalSandboxId ||
+				subject.assignedScopeHash !== value.assignedScopeHash ||
+				Object.entries(source).some(
+					([field, expected]) =>
+						field in subject &&
+						subject[field as keyof typeof subject] !== expected,
+				)
+			) {
+				context.addIssue({
+					code: "custom",
+					message:
+						"Controller evidence differs from committed attempt/installation",
+				});
+			}
+		}
 		if (
 			value.id !== source.attemptId ||
 			value.allocationId !== source.allocationId ||
@@ -278,6 +310,8 @@ export interface ExecutionLedgerScope {
 
 /** Persistence only, NEVER permission. Every operation/control still needs live signed source proof. */
 export interface ExecutionLedgerStore {
+	/** Internal synchronous authority from the actual held ALS context; required for effectful callers. */
+	assertAllocationLock?: (scope: ExecutionLedgerScope) => void;
 	issuer: (
 		organizationId: string,
 		projectId: string,
@@ -309,5 +343,34 @@ export interface ExecutionLedgerStore {
 		scope: ExecutionLedgerScope,
 		expectedCasRevision: number,
 		attempt: ExecutionAttemptRecord,
+		/** Synchronous internal admission fence, rechecked around awaited transactional work. */
+		assertAdmissionFresh?: () => void,
 	) => Promise<void>;
+}
+/** Immutable original allocation scope; a fresh Source proof cannot substitute these pins. */
+export function executionAttemptMatchesAllocation(
+	allocation: ExecutionAllocationRecord,
+	attempt: ExecutionAttemptRecord,
+): boolean {
+	const source = attempt.binding.source;
+	const original = allocation.binding.initial;
+	return (
+		attempt.allocationId === allocation.id &&
+		attempt.organizationId === allocation.organizationId &&
+		attempt.projectId === allocation.projectId &&
+		source.organizationId === allocation.organizationId &&
+		source.projectId === allocation.projectId &&
+		source.allocationId === allocation.id &&
+		source.allocationIssuerId === allocation.issuerId &&
+		source.trustedBackendOwnerId === allocation.trustedBackendOwnerId &&
+		source.backendPrincipalId === original.backendPrincipalId &&
+		source.taskOwnerId === allocation.taskOwnerId &&
+		source.tenantId === allocation.tenantId &&
+		source.taskId === allocation.taskId &&
+		source.repositoryAuthorizationId === original.repositoryAuthorizationId &&
+		source.conversationId === original.conversationId &&
+		source.parentContentHash === allocation.parentContentHash &&
+		source.parentContentRevision === allocation.parentContentRevision &&
+		source.executionExpiresAt === allocation.originalExecutionExpiresAt
+	);
 }

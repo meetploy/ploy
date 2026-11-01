@@ -9,6 +9,7 @@ import {
 	executionCanonicalHash,
 	parseExecutionJson,
 	shellQuote,
+	executionAttemptMatchesAllocation,
 } from "@meetploy/sandbox-core";
 
 import {
@@ -100,6 +101,7 @@ function assignment(
 	allocation = executionAllocationRecordSchema.parse(allocation);
 	attempt = executionAttemptRecordSchema.parse(attempt);
 	if (
+		!executionAttemptMatchesAllocation(allocation, attempt) ||
 		allocation.currentAttemptId !== attempt.id ||
 		allocation.id !== attempt.allocationId ||
 		allocation.organizationId !== attempt.organizationId ||

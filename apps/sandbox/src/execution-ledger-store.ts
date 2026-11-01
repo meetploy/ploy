@@ -9,6 +9,7 @@ import {
 	executionAllocationRecordSchema,
 	executionAttemptRecordSchema,
 	trustedExecutionIssuerSchema,
+	executionAttemptMatchesAllocation,
 } from "@meetploy/sandbox-core";
 
 import type {
@@ -85,17 +86,7 @@ function attemptMatches(
 	allocation: ExecutionAllocationRecord,
 	attempt: ExecutionAttemptRecord,
 ): void {
-	if (
-		attempt.allocationId !== allocation.id ||
-		attempt.organizationId !== allocation.organizationId ||
-		attempt.projectId !== allocation.projectId ||
-		attempt.binding.source.tenantId !== allocation.tenantId ||
-		attempt.binding.source.taskOwnerId !== allocation.taskOwnerId ||
-		attempt.binding.source.taskId !== allocation.taskId ||
-		attempt.binding.source.executionExpiresAt !==
-			allocation.originalExecutionExpiresAt ||
-		attempt.binding.source.parentContentHash !== allocation.parentContentHash
-	) {
+	if (!executionAttemptMatchesAllocation(allocation, attempt)) {
 		failure();
 	}
 }
@@ -107,6 +98,7 @@ async function issuer(
 	const row = await database().query.trustedBackendIssuer.findFirst({
 		where: { id: issuerId, organizationId, projectId },
 	});
+	database();
 	if (!row) {
 		return null;
 	}
@@ -121,6 +113,7 @@ async function allocation(scope: ExecutionLedgerScope) {
 			projectId: scope.projectId,
 		},
 	});
+	database();
 	return row ? fromAllocation(row) : null;
 }
 async function attempt(scope: ExecutionLedgerScope, attemptId: string) {
@@ -132,6 +125,7 @@ async function attempt(scope: ExecutionLedgerScope, attemptId: string) {
 			projectId: scope.projectId,
 		},
 	});
+	database();
 	return row ? fromAttempt(row) : null;
 }
 async function insertAttempt(
@@ -179,6 +173,19 @@ function unchangedAttempt(
 	) {
 		failure();
 	}
+	if (
+		before.journal.controllerReadyEvidence &&
+		executionCanonicalHash(
+			"controller-ready-evidence",
+			before.journal.controllerReadyEvidence,
+		) !==
+			executionCanonicalHash(
+				"controller-ready-evidence",
+				after.journal.controllerReadyEvidence ?? null,
+			)
+	) {
+		failure();
+	}
 	for (const [name, previous] of Object.entries(before.journal.slots)) {
 		if (!previous) {
 			continue;
@@ -217,6 +224,7 @@ function unchangedAttempt(
 
 /** No enrollment method, no remote effects, no implicit cleanup and no permission booleans. */
 export const executionLedgerStore: ExecutionLedgerStore = {
+	assertAllocationLock: locked,
 	issuer,
 	allocation,
 	attempt,
@@ -227,22 +235,24 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 		const client = await pool.connect();
 		const context: LockedContext = {
 			database: drizzle({ client, relations }),
-			scope,
+			scope: Object.freeze({ ...scope }),
 			lost: false,
 			closed: false,
 		};
 		const key = JSON.stringify([
 			"profile-free-execution-v2",
-			scope.organizationId,
-			scope.projectId,
-			scope.allocationId,
+			context.scope.organizationId,
+			context.scope.projectId,
+			context.scope.allocationId,
 		]);
 		let acquired = false;
 		let discard = false;
+		let value: Awaited<ReturnType<typeof run>>;
 		const lost = () => {
 			context.lost = true;
 		};
 		client.on("error", lost);
+		client.on("end", lost);
 		try {
 			const result = await client.query<{ locked: boolean }>(
 				"SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked",
@@ -252,11 +262,10 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 			if (!acquired) {
 				return failure("EXECUTION_LEDGER_BUSY");
 			}
-			const value = await current.run(context, run);
+			value = await current.run(context, run);
 			if (context.lost) {
 				return failure("EXECUTION_LEDGER_UNCERTAIN");
 			}
-			return value;
 		} finally {
 			context.closed = true;
 			if (acquired) {
@@ -271,8 +280,13 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 				}
 			}
 			client.removeListener("error", lost);
+			client.removeListener("end", lost);
 			client.release(discard || context.lost);
 		}
+		if (discard || context.lost) {
+			return failure("EXECUTION_LEDGER_UNCERTAIN");
+		}
+		return value;
 	},
 	async reserveInitial(rawAllocation, rawAttempt, sandbox) {
 		const value = executionAllocationRecordSchema.parse(rawAllocation);
@@ -438,8 +452,14 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 				);
 		});
 	},
-	async updateAttempt(scope, expectedCasRevision, rawAttempt) {
+	async updateAttempt(
+		scope,
+		expectedCasRevision,
+		rawAttempt,
+		assertAdmissionFresh,
+	) {
 		locked(scope);
+		assertAdmissionFresh?.();
 		const next = executionAttemptRecordSchema.parse(rawAttempt);
 		await database().transaction(async (tx) => {
 			const row = await tx.query.executionAttempt.findFirst({
@@ -450,9 +470,22 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 					projectId: scope.projectId,
 				},
 			});
+			assertAdmissionFresh?.();
 			if (!row) {
 				failure();
 			}
+			const parent = await tx.query.executionAllocation.findFirst({
+				where: {
+					id: scope.allocationId,
+					organizationId: scope.organizationId,
+					projectId: scope.projectId,
+				},
+			});
+			assertAdmissionFresh?.();
+			if (!parent) {
+				failure();
+			}
+			attemptMatches(fromAllocation(parent), next);
 			const before = fromAttempt(row);
 			unchangedAttempt(before, next);
 			if (
@@ -475,6 +508,7 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 					failure();
 				}
 			}
+			assertAdmissionFresh?.();
 			const rows = await tx
 				.update(tables.executionAttempt)
 				.set({
@@ -489,6 +523,7 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 					sql`${tables.executionAttempt.id}=${next.id} AND ${tables.executionAttempt.casRevision}=${expectedCasRevision}`,
 				)
 				.returning({ id: tables.executionAttempt.id });
+			assertAdmissionFresh?.();
 			if (rows.length !== 1) {
 				failure("EXECUTION_LEDGER_CAS_CONFLICT");
 			}
@@ -508,7 +543,9 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 				.where(
 					sql`${tables.executionAllocation.id}=${scope.allocationId} AND ${tables.executionAllocation.currentAttemptId}=${next.id} AND ${tables.executionAllocation.status}<>'closed'`,
 				);
+			assertAdmissionFresh?.();
 		});
+		assertAdmissionFresh?.();
 	},
 };
 function immutableAttemptHash(value: ExecutionAttemptRecord): string {
