@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
 
 import { db, pool, tables } from "@meetploy/db";
 import {
@@ -269,6 +269,22 @@ function tests() {
 		"rejects changed initial request/physical mapping/image while preserving exact unknown retries",
 		rejectInitialBodyDrift,
 	);
+	it(
+		"does not release an allocation hold when a stage label changes but journal evidence remains unknown",
+		unresolvedJournalKeepsAllocationHeld,
+	);
+	it(
+		"cannot replace or clear an accepted provider erase operation or its FIRST acceptance time",
+		acceptedProviderOperationCannotChange,
+	);
+	it(
+		"does not reopen an explicitly closed allocation when late metadata is reconciled",
+		reconciliationCannotReopenClosedAllocation,
+	);
+	it(
+		"rejects detached read/write continuations after normal unlock before touching a reborrowed client",
+		releasedAsyncContextIsNotAuthority,
+	);
 }
 describe.skipIf(!enabled)(
 	"actual owned PG ledger persistence only: NO source authorization or provider calls",
@@ -354,4 +370,132 @@ async function rejectInitialBodyDrift() {
 		"unknown",
 	);
 	expect((await store.allocation(scope))?.status).toBe("held");
+}
+async function unresolvedJournalKeepsAllocationHeld() {
+	const current = (await store.attempt(scope, value.attempt.id))!;
+	const next = executionAttemptRecordSchema.parse({
+		...current,
+		casRevision: current.casRevision + 1,
+		status: "erasing",
+		journal: {
+			...current.journal,
+			slots: {
+				...current.journal.slots,
+				erase: {
+					requestHash: "e".repeat(64),
+					idempotencyKey: "single-erase",
+					state: "unknown",
+					providerOperationId: "accepted-erase-A",
+					acceptedAt: 1000,
+				},
+			},
+		},
+	});
+	await store.withAllocationLock(scope, () =>
+		store.updateAttempt(scope, current.casRevision, next),
+	);
+	expect((await store.allocation(scope))?.status).toBe("held");
+}
+async function acceptedProviderOperationCannotChange() {
+	const current = (await store.attempt(scope, value.attempt.id))!;
+	const original = current.journal.slots.erase!;
+	for (const patch of [
+		{ providerOperationId: "different-erase-B" },
+		{ acceptedAt: 1001 },
+		{ providerOperationId: undefined },
+	]) {
+		const candidate = executionAttemptRecordSchema.parse({
+			...current,
+			casRevision: current.casRevision + 1,
+			journal: {
+				...current.journal,
+				slots: { ...current.journal.slots, erase: { ...original, ...patch } },
+			},
+		});
+		await expect(
+			store.withAllocationLock(scope, () =>
+				store.updateAttempt(scope, current.casRevision, candidate),
+			),
+		).rejects.toThrow();
+	}
+	expect((await store.attempt(scope, current.id))?.journal.slots.erase).toEqual(
+		original,
+	);
+}
+async function reconciliationCannotReopenClosedAllocation() {
+	await pool.query(
+		"UPDATE execution_allocation SET status='closed' WHERE id=$1 AND organization_id=$2 AND project_id=$3",
+		[scope.allocationId, org, project],
+	);
+	const current = (await store.attempt(scope, value.attempt.id))!;
+	const next = executionAttemptRecordSchema.parse({
+		...current,
+		casRevision: current.casRevision + 1,
+	});
+	await store.withAllocationLock(scope, () =>
+		store.updateAttempt(scope, current.casRevision, next),
+	);
+	expect((await store.allocation(scope))?.status).toBe("closed");
+}
+async function releasedAsyncContextIsNotAuthority() {
+	let release!: () => void;
+	const barrier = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let detached: Promise<unknown[]> | undefined;
+	let probe: { count: () => number; restore: () => void } | undefined;
+	pool.on("acquire", function capture(client) {
+		pool.removeListener("acquire", capture);
+		const query = vi.spyOn(client, "query");
+		probe = {
+			count: () => query.mock.calls.length,
+			restore: () => query.mockRestore(),
+		};
+	});
+	try {
+		await store.withAllocationLock(scope, async () => {
+			const current = (await store.attempt(scope, value.attempt.id))!;
+			const next = executionAttemptRecordSchema.parse({
+				...current,
+				casRevision: current.casRevision + 1,
+			});
+			detached = (async () => {
+				await barrier;
+				const errors: unknown[] = [];
+				try {
+					await store.allocation(scope);
+					errors.push(null);
+				} catch (error) {
+					errors.push(error);
+				}
+				try {
+					await store.updateAttempt(scope, current.casRevision, next);
+					errors.push(null);
+				} catch (error) {
+					errors.push(error);
+				}
+				return errors;
+			})();
+		});
+		if (!probe || !detached) {
+			throw new Error("Allocation lock/client fixture was not captured");
+		}
+		const activeProbe = probe;
+		const oldContinuation = detached;
+		await store.withAllocationLock(scope, async () => {
+			const before = activeProbe.count();
+			release();
+			const errors = await oldContinuation;
+			for (const error of errors) {
+				expect(error).toMatchObject({
+					message: "EXECUTION_LEDGER_LOCK_CLOSED",
+				});
+			}
+			expect(activeProbe.count()).toBe(before);
+		});
+	} finally {
+		release();
+		await detached;
+		probe?.restore();
+	}
 }

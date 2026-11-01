@@ -23,6 +23,7 @@ interface LockedContext {
 	database: Database;
 	scope: ExecutionLedgerScope;
 	lost: boolean;
+	closed: boolean;
 }
 const current = new AsyncLocalStorage<LockedContext>();
 function failure(code = "EXECUTION_LEDGER_INVALID"): never {
@@ -30,6 +31,9 @@ function failure(code = "EXECUTION_LEDGER_INVALID"): never {
 }
 function database(): Database {
 	const context = current.getStore();
+	if (context?.closed) {
+		return failure("EXECUTION_LEDGER_LOCK_CLOSED");
+	}
 	if (context?.lost) {
 		return failure("EXECUTION_LEDGER_UNCERTAIN");
 	}
@@ -37,6 +41,9 @@ function database(): Database {
 }
 function locked(scope: ExecutionLedgerScope): void {
 	const context = current.getStore();
+	if (context?.closed) {
+		failure("EXECUTION_LEDGER_LOCK_CLOSED");
+	}
 	if (
 		!context ||
 		context.lost ||
@@ -182,6 +189,10 @@ function unchangedAttempt(
 			!nextSlot ||
 			previous.requestHash !== nextSlot.requestHash ||
 			previous.idempotencyKey !== nextSlot.idempotencyKey ||
+			(previous.providerOperationId !== undefined &&
+				previous.providerOperationId !== nextSlot.providerOperationId) ||
+			(previous.acceptedAt !== undefined &&
+				previous.acceptedAt !== nextSlot.acceptedAt) ||
 			(previous.state === "committed" &&
 				executionCanonicalHash("journal-slot", previous) !==
 					executionCanonicalHash("journal-slot", nextSlot)) ||
@@ -218,6 +229,7 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 			database: drizzle({ client, relations }),
 			scope,
 			lost: false,
+			closed: false,
 		};
 		const key = JSON.stringify([
 			"profile-free-execution-v2",
@@ -246,6 +258,7 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 			}
 			return value;
 		} finally {
+			context.closed = true;
 			if (acquired) {
 				try {
 					const result = await client.query<{ unlocked: boolean }>(
@@ -483,13 +496,17 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 				.update(tables.executionAllocation)
 				.set({
 					status:
-						next.status === "unknown" || next.status === "failed"
+						next.status === "unknown" ||
+						next.status === "failed" ||
+						Object.values(next.journal.slots).some(
+							(slot) => slot?.state === "unknown" || slot?.state === "intent",
+						)
 							? "held"
 							: "open",
 					updatedAt: new Date(),
 				})
 				.where(
-					sql`${tables.executionAllocation.id}=${scope.allocationId} AND ${tables.executionAllocation.currentAttemptId}=${next.id}`,
+					sql`${tables.executionAllocation.id}=${scope.allocationId} AND ${tables.executionAllocation.currentAttemptId}=${next.id} AND ${tables.executionAllocation.status}<>'closed'`,
 				);
 		});
 	},
