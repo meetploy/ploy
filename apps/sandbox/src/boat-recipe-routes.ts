@@ -15,6 +15,7 @@ import {
 	cleanupBoatRecipe,
 } from "./boat-recipe.js";
 import { createBoatApi } from "./boat-runtime.js";
+import { projectGuestSetupDiagnostic } from "./boat-setup-diagnostic.js";
 
 import type { BoatRecipeState, BoatSetupRecipe } from "./boat-recipe.js";
 import type { BoatApi } from "@boatdev/sdk";
@@ -535,6 +536,8 @@ function primaryFailureView(
 		failure.code !== "boat_recipe_setup_failed" ||
 		operationId !== row.id ||
 		sourceDigest !== row.sourceDigest ||
+		row.recipe.operationId !== row.id ||
+		row.recipe.sourceDigest !== row.sourceDigest ||
 		failure.phase !== "setup" ||
 		failure.setupStatus !== "failed" ||
 		typeof observedAt !== "string" ||
@@ -544,13 +547,7 @@ function primaryFailureView(
 		(providerState !== "ready" &&
 			providerState !== "running" &&
 			providerState !== "idle") ||
-		(exitCode !== null &&
-			!(
-				typeof exitCode === "number" &&
-				Number.isInteger(exitCode) &&
-				exitCode >= 0 &&
-				exitCode <= 255
-			))
+		exitCode !== null
 	) {
 		return null;
 	}
@@ -564,5 +561,9 @@ function primaryFailureView(
 		providerState,
 		setupStatus: "failed",
 		exitCode,
+		guestReported: projectGuestSetupDiagnostic(
+			row.recipe as unknown as BoatSetupRecipe,
+			failure.guestReported,
+		),
 	};
 }

@@ -9,6 +9,10 @@ import {
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db, ProjectStatus } from "@meetploy/db";
+import {
+	NATIVE_SETUP_DIAGNOSTIC_PHASES,
+	NATIVE_SETUP_DIAGNOSTIC_V1,
+} from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -70,7 +74,19 @@ const resultSchema = z.object({
 				observedAt: z.iso.datetime({ precision: 3 }),
 				providerState: z.enum(["ready", "running", "idle"]),
 				setupStatus: z.literal("failed"),
-				exitCode: z.number().int().min(0).max(255).nullable(),
+				exitCode: z.null(),
+				guestReported: z
+					.object({
+						version: z.literal(1),
+						kind: z.literal("guest-reported"),
+						producer: z.literal(NATIVE_SETUP_DIAGNOSTIC_V1.producer),
+						sourceSha256: z.literal(NATIVE_SETUP_DIAGNOSTIC_V1.bodySha256),
+						phase: z.enum(NATIVE_SETUP_DIAGNOSTIC_PHASES),
+						exitCode: z.number().int().min(0).max(255),
+					})
+					.strict()
+					.nullable()
+					.default(null),
 			})
 			.strict()
 			.nullable()
@@ -219,7 +235,10 @@ async function requestRecipe(
 		data.data.operation.projectId !== owner.id ||
 		(primaryFailure &&
 			(primaryFailure.operationId !== data.data.operation.id ||
-				primaryFailure.sourceDigest !== data.data.operation.sourceDigest))
+				primaryFailure.sourceDigest !== data.data.operation.sourceDigest ||
+				(primaryFailure.guestReported &&
+					primaryFailure.sourceDigest !==
+						`sha256:${NATIVE_SETUP_DIAGNOSTIC_V1.entrySha256}`)))
 	) {
 		throw new HTTPException(503, {
 			message: "Recipe service returned an invalid or mismatched scope",

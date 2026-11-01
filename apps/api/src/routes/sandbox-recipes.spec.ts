@@ -2,6 +2,8 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { NATIVE_SETUP_DIAGNOSTIC_V1 as diagnosticProducer } from "@meetploy/shared";
+
 import { sandboxRecipeRoutes } from "./sandbox-recipes.js";
 
 import type { ServerTypes } from "@/vars.js";
@@ -234,4 +236,120 @@ describe("native recipe failure receipt API projection", () => {
 			expect(await response.text()).not.toContain("private-provider-output");
 		},
 	);
+});
+
+describe("guest-reported recipe diagnostics are not provider or isolation proof", () => {
+	const guestReported = {
+		version: 1,
+		kind: "guest-reported",
+		producer: diagnosticProducer.producer,
+		sourceSha256: diagnosticProducer.bodySha256,
+		phase: "complete",
+		exitCode: 0,
+	};
+	const primaryFailure = {
+		version: 1,
+		code: "boat_recipe_setup_failed",
+		operationId: operation.id,
+		sourceDigest: `sha256:${diagnosticProducer.entrySha256}`,
+		phase: "setup",
+		observedAt: "2026-10-31T23:50:29.360Z",
+		providerState: "ready",
+		setupStatus: "failed",
+		exitCode: null,
+		guestReported,
+	};
+	const failedOperation = {
+		...operation,
+		sourceDigest: primaryFailure.sourceDigest,
+		phase: "failed",
+		errorCode: "boat_recipe_setup_failed",
+		primaryFailure,
+	};
+	const status = () =>
+		app().request(
+			"/projects/project-fixture/sandbox-recipes/operation-fixture?organizationId=org-fixture",
+		);
+	test("guest completion preserves contradictory SDK failure and unknown provider exit", async () => {
+		mocks.fetch.mockResolvedValue(
+			Response.json({ operation: failedOperation }),
+		);
+		const response = await status();
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			operation: {
+				phase: "failed",
+				verifiedIsolation: false,
+				primaryFailure: {
+					setupStatus: "failed",
+					exitCode: null,
+					guestReported,
+				},
+			},
+		});
+	});
+	test.each([
+		{ sourceSha256: diagnosticProducer.entrySha256 },
+		{ producer: "unknown-producer" },
+		{ kind: "provider-verified" },
+		{ phase: "arbitrary-private-error" },
+		{ exitCode: "127" },
+		{ exitCode: 256 },
+		{ stderr: "private-provider-output-do-not-return" },
+	])("rejects malformed or unbound guest projections: %j", async (extra) => {
+		mocks.fetch.mockResolvedValue(
+			Response.json({
+				operation: {
+					...failedOperation,
+					primaryFailure: {
+						...primaryFailure,
+						guestReported: { ...guestReported, ...extra },
+					},
+				},
+			}),
+		);
+		const response = await status();
+		expect(response.status).toBe(503);
+		expect(await response.text()).not.toContain("private-provider-output");
+	});
+	test("a known body frame cannot authorize an unknown entry wrapper", async () => {
+		const sourceDigest = `sha256:${"d".repeat(64)}`;
+		mocks.fetch.mockResolvedValue(
+			Response.json({
+				operation: {
+					...failedOperation,
+					sourceDigest,
+					primaryFailure: { ...primaryFailure, sourceDigest },
+				},
+			}),
+		);
+		expect((await status()).status).toBe(503);
+	});
+});
+
+test("numeric guest information cannot masquerade as a verified provider exit", async () => {
+	mocks.fetch.mockResolvedValue(
+		Response.json({
+			operation: {
+				...operation,
+				phase: "failed",
+				primaryFailure: {
+					version: 1,
+					code: "boat_recipe_setup_failed",
+					operationId: operation.id,
+					sourceDigest: operation.sourceDigest,
+					phase: "setup",
+					observedAt: "2026-10-31T23:50:29.360Z",
+					providerState: "ready",
+					setupStatus: "failed",
+					exitCode: 7,
+					guestReported: null,
+				},
+			},
+		}),
+	);
+	const response = await app().request(
+		"/projects/project-fixture/sandbox-recipes/operation-fixture?organizationId=org-fixture",
+	);
+	expect(response.status).toBe(503);
 });

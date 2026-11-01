@@ -4,7 +4,10 @@ import { ResponseError } from "@boatdev/sdk";
 
 import { shellQuote } from "@meetploy/sandbox-core";
 
+import { observeGuestSetupDiagnostic } from "./boat-setup-diagnostic.js";
+
 import type { BoatApi } from "@boatdev/sdk";
+import type { GuestReportedSetupDiagnostic } from "@meetploy/shared";
 
 export const BOAT_RECIPE_EXECUTION_LIMITS = {
 	machineType: "small",
@@ -39,6 +42,7 @@ export interface BoatRecipeState {
 	recipeHash: string;
 	templateName: string;
 	acceptedAt: number;
+	readonly operationId?: string;
 	sandboxId?: string;
 	snapshotId?: string;
 	artifactsUploaded?: boolean;
@@ -160,6 +164,7 @@ export function planBoatSetupRecipe(
 	);
 	return {
 		phase: "pending",
+		operationId: recipe.operationId,
 		recipeHash,
 		templateName: `ploy-project-${recipeHash.slice(7, 55)}`,
 		acceptedAt,
@@ -249,6 +254,7 @@ export async function advanceBoatRecipe(
 							: "idle",
 				setupStatus: "failed",
 				exitCode: null,
+				guestReported: observeGuestSetupDiagnostic(recipe, state, sandbox),
 			});
 		}
 		if (sandbox.setupStatus !== "done") {
@@ -415,5 +421,6 @@ export interface BoatRecipePrimaryFailure {
 	providerState: "ready" | "running" | "idle";
 	setupStatus: "failed";
 	/** The current SDK exposes only unstructured stderr, not a typed numeric exit. */
-	exitCode: number | null;
+	exitCode: null;
+	guestReported?: GuestReportedSetupDiagnostic | null;
 }
