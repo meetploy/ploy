@@ -189,3 +189,43 @@ describe("Ploy native sandbox recipe CLI", () => {
 		);
 	});
 });
+
+test("read-only recipe status preserves sanitized failure metadata without another provisioning call", async () => {
+	const primaryFailure = {
+		version: 1,
+		code: "boat_recipe_setup_failed",
+		operationId: "operation-fixture",
+		sourceDigest: digest,
+		phase: "setup",
+		observedAt: "2026-10-31T23:50:29.360Z",
+		providerState: "ready",
+		setupStatus: "failed",
+		exitCode: null,
+	};
+	mocks.get.mockResolvedValue({
+		data: {
+			operation: {
+				id: "operation-fixture",
+				phase: "failed",
+				errorCode: "boat_recipe_setup_failed",
+				primaryFailure,
+				cleanupErrorCode: null,
+				machineCleanup: "completed",
+			},
+		},
+		response: new Response(null, { status: 200 }),
+	});
+	const result = await runSandboxRecipe(
+		"status",
+		"project-fixture",
+		{ org: "org-fixture" },
+		"operation-fixture",
+	);
+	expect(result.operation).toMatchObject({
+		primaryFailure,
+		cleanupErrorCode: null,
+		machineCleanup: "completed",
+	});
+	expect(mocks.get).toHaveBeenCalledOnce();
+	expect(mocks.post).not.toHaveBeenCalled();
+});

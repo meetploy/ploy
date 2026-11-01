@@ -1,6 +1,8 @@
 import { ResponseError } from "@boatdev/sdk";
 import { describe, expect, test, vi } from "vitest";
 
+import { NATIVE_SETUP_DIAGNOSTIC_V1 as diagnosticProducer } from "@meetploy/shared";
+
 import {
 	advanceBoatRecipe,
 	boatRecipeProvenance,
@@ -351,4 +353,26 @@ describe("owned recipe machine cleanup", () => {
 		expect(deleted.machineDeleted).toBe(true);
 		expect(api.deleteSandbox).toHaveBeenCalledOnce();
 	});
+});
+
+test("claimed diagnostic producer identities cannot bypass actual setup-byte validation", async () => {
+	const f = fixture();
+	const input = recipe();
+	const state = setupState(input);
+	input.sourceDigest = `sha256:${diagnosticProducer.entrySha256}`;
+	f.api.get.mockResolvedValue({
+		sandbox: {
+			id: "bx_builder",
+			state: "ready",
+			holdsCreatorLogins: false,
+			setupStatus: "failed",
+			setupError: `${diagnosticProducer.prefix}${JSON.stringify({ version: 1, phase: "complete", exitCode: 0, sourceSha256: diagnosticProducer.bodySha256 })}`,
+		},
+	});
+	await expect(
+		advanceBoatRecipe(f.client, input, state, now + 1),
+	).rejects.toThrow("source_digest_mismatch");
+	expect(f.api.get).not.toHaveBeenCalled();
+	expect(f.api.create).not.toHaveBeenCalled();
+	expect(f.api.saveNamedSnapshot).not.toHaveBeenCalled();
 });
