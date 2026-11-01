@@ -769,3 +769,17 @@ it(
 	"binds signed initial funding to the original immutable policy receipt",
 	initialFundingPolicyReferenceMustMatch,
 );
+function privatePemIsNotPublicMetadata() {
+	const f = fixture();
+	const request = signExecutionProofRequest(f.initial, f.requestKey);
+	const keys = f.context.keys.map((key) =>
+		key.role === "platform-request" ? { ...key, publicKey: f.requestKey } : key,
+	);
+	expect(() =>
+		verifyPlatformExecutionProofRequest(request, { ...f.context, keys }, 1001),
+	).toThrow();
+}
+it(
+	"rejects a PRIVATE KEY PEM masquerading as public trust metadata",
+	privatePemIsNotPublicMetadata,
+);

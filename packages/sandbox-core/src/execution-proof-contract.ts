@@ -1,6 +1,9 @@
 import { z } from "zod";
 
-import { executionCanonicalHash } from "./execution-authority.js";
+import {
+	executionCanonicalHash,
+	isCanonicalExecutionPublicKey,
+} from "./execution-authority.js";
 
 export const EXECUTION_PROOF_PATH = "/internal/authority/v2/proof";
 export const EXECUTION_READY_PUBLICATION_PATH =
@@ -404,7 +407,13 @@ export const executionAuthorityKeySchema = z
 			"operator-policy",
 			"backend-response",
 		]),
-		publicKey: z.string().min(40).max(4096),
+		publicKey: z
+			.string()
+			.min(40)
+			.max(4096)
+			.refine(isCanonicalExecutionPublicKey, {
+				message: "Canonical Ed25519 SPKI PUBLIC KEY PEM required",
+			}),
 		backendDeploymentId: id,
 		organizationId: id,
 		projectId: id,

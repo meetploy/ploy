@@ -149,7 +149,10 @@ export function verifyExecutionSignature(
 	publicKey: string,
 ): boolean {
 	try {
-		if (!/^[A-Za-z0-9_-]{86}$/.test(signature) || publicKey.length > 4096) {
+		if (
+			!/^[A-Za-z0-9_-]{86}$/.test(signature) ||
+			!isCanonicalExecutionPublicKey(publicKey)
+		) {
 			return false;
 		}
 		const key = createPublicKey(publicKey);
@@ -161,6 +164,24 @@ export function verifyExecutionSignature(
 			decoded.length === 64 &&
 			decoded.toString("base64url") === signature &&
 			verify(null, executionSignedBytes(value), key, decoded)
+		);
+	} catch {
+		return false;
+	}
+}
+export function isCanonicalExecutionPublicKey(publicKey: string): boolean {
+	if (
+		publicKey.length > 4096 ||
+		!publicKey.startsWith("-----BEGIN PUBLIC KEY-----\n") ||
+		!publicKey.endsWith("-----END PUBLIC KEY-----\n")
+	) {
+		return false;
+	}
+	try {
+		const key = createPublicKey(publicKey);
+		return (
+			key.asymmetricKeyType === "ed25519" &&
+			key.export({ type: "spki", format: "pem" }).toString() === publicKey
 		);
 	} catch {
 		return false;
