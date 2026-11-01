@@ -25,3 +25,7 @@ export * from "./execution-registration-gateway.js";
 export * from "./execution-root-authorization.js";
 export * from "./execution-root-snapshot-service.js";
 export * from "./execution-control.js";
+export * from "./execution-control-metadata.js";
+export * from "./execution-control-metadata-service.js";
+export * from "./execution-control-metadata-client.js";
+export * from "./execution-control-metadata-routes.js";
