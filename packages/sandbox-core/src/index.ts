@@ -30,3 +30,5 @@ export * from "./execution-control-metadata-service.js";
 export * from "./execution-control-metadata-client.js";
 export * from "./execution-control-metadata-routes.js";
 export * from "./execution-control-claim-contract.js";
+export * from "./execution-workspace-admission.js";
+export * from "./execution-workspace-reservation.js";

@@ -8,6 +8,7 @@ import {
 	ExecutionRootAuthorizationGate,
 	executionRootAuthorizationPinSchema,
 	issueExecutionRootSnapshot,
+	assertExecutionWorkspaceRecoveryBinding,
 } from "@meetploy/sandbox-core";
 
 import { loadControllerSigners } from "./execution-controller-service.js";
@@ -85,6 +86,7 @@ export class PrivateExecutionRootPlatform {
 					const parent = executionAllocationRecordSchema.parse(parentRaw),
 						attempt = executionAttemptRecordSchema.parse(attemptRaw),
 						issuer = trustedExecutionIssuerSchema.parse(issuerRaw);
+					assertExecutionWorkspaceRecoveryBinding(attempt);
 					const evidence = attempt.journal.controllerReadyEvidence;
 					const install = attempt.journal.slots["controller-install"];
 					if (
