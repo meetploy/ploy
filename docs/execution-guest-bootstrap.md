@@ -1,0 +1,27 @@
+# Fixed guest bootstrap kernel primitive
+
+Status: local and unmounted. The existing installed minimal controller does not import this module. This is not an authenticated Root command server, platform stage-receipt producer, Source paused-ACK writer, live provider adapter or execution permit. No operator bootstrap hash is configured/published and all availability gates remain separate.
+
+## Actual implementation
+
+`execution-guest-bootstrap.ts` emits a fixed Linux Root application-only installer/launcher. It runs only in the protected controller's actual PID/start/Root scope verified by the private guest journal. Its own protected program bytes must match the independently supplied application-bootstrap pin; the sibling journal's exact program hash is embedded. Application runtime bytes have their own distinct pin. Neither pin aliases controller-ready evidence.
+
+- Before mutation, reject a wrong runtime digest, unsupported descriptor, wrong Source origin/actor, provider/config extras or any existing UID 10001 actor. No caller-selected command, executable, directory or config path exists.
+- Persist the original signed-assertion nonce/idempotency/intent and dispatch barriers before installation. Create fresh fixed application/home/private directories; old state is not adopted.
+- Copy the same pinned bytes into `/opt/ploy/application/paused.mjs` and `runtime.mjs`, as separate immutable Root-owned single-link files. Only the fixed paused filename is launched now. The normal entry is not started by this primitive.
+- Open a fixed Root-owned 0600 config with no-follow/read-only semantics and pass **FD3**, never a secret in argv/environment. Pass a separate inherited duplex **FD4** for bounded metadata. The fixed environment is only PATH, HOME and LANG.
+- Spawn the fixed Node binary through fixed `setpriv`: UID/GID 10001, cleared supplementary groups, no-new-privileges, all inheritable/ambient/bounding capabilities dropped. Node disables addons and uses the image's Root-owned OpenSSL CA store; test-only loopback certificates are not a production change.
+- Observe actual `/proc` UID/GID/groups/capabilities/environment/argv and PID start ticks. Durably write the protected PID/start/config/artifact record before Root START can be sent. Confirm no child descriptor still references the config inode; a closed FD3 number can legitimately be reused, so number nonexistence is not the invariant.
+- Root START must be the exact canonical fixed Source frame for the actual runtime/config hashes and can be delivered once, after the PID journal. Reads do not reconstruct handles. Bad frames, unknown state or drift hold the attempt. Cleanup targets only the privately owned child with matching start identity.
+
+The caller is the future fixed authenticated Root dispatcher. It must independently verify actual current Source/Ploy three-part proof, actual committed claim/private original business body, original time budget, stage and manifest constraints before each effect; none of the bookkeeping or returned facts substitutes for that authority. Returned local facts are not signed `noAgent`/`noProviderAuth`, a current-registration proof, a completed application-bootstrap receipt or a Source ACK. Those require their separate genuine producers and reads.
+
+Private config bytes must already be inside the trusted Root process. Boat's current non-home file-write implementation stages under user home: **do not provision plaintext config/token bytes through it**. The proposed Root-RAM recipient envelope/signed provisioning grant and actual authenticated delivery remain separate, unimplemented gates.
+
+## Verification and exact scope
+
+Seven actual Linux cases use owned network-disabled Node 22 containers: Root PID-before-START ordering, real UID/capability isolation, malformed artifacts/config/origin denial before writes, bad START hold and owned cleanup, pre-existing actor denial, immutable PID-record symlink rejection, private config path denial to UID 10001 and independent immutable runtime copies. Root inspection requires actual kernel permission to read another UID's proc state; fixtures add SYS_PTRACE only within their private container PID namespace. A provider that cannot support the required inspection must deny, not downgrade.
+
+The separate `guest-source-kernel.test.mjs` harness runs the **actual identical built Source bundle** under UID 10001, validates its strict private FD3/FD4 entry, proves zero Source calls until the actual Root PID journal and START, then proxies only an owned TLS loopback metadata request to the **actual host Source SQL/HMAC FIRST-claim implementation**. It verifies the real runtime's matching OwnClaim hint and stops before paused ACK. Source signing/HMAC keys stay host-side; TLS keys are public synthetic fixture transport. The fixture uses no model, provider or external network and explicitly does not prove Ploy state, hosted isolation, positive physical deletion, bootstrap stage completion, actual Root signing or Source ACK.
+
+A formatter's clipped tool output once corrupted an uncommitted initializer with a literal omission marker. Independent Node syntax tests caught it before any publication. Root recovered the exact last verified built program, transported formatting in individually bounded/hash-checked chunks, verified the whole program digest, and reran the original kernel/Source integration tests. Never reuse rendered or clipped tool output as whole source.
