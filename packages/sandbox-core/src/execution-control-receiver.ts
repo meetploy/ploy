@@ -374,6 +374,10 @@ export async function claimExecutionControl(
 				controllerInstanceId: a.controllerInstanceId,
 				rootBootId: a.rootBootId,
 				requestHash: a.requestHash,
+				executionAssertionHash: executionCanonicalHash(
+					"execution-control-assertion",
+					a,
+				),
 				idempotencyKey: a.idempotencyKey,
 				nonceHash: executionCanonicalHash("execution-control-nonce", a.nonce),
 				planOperationId: plan.operationId,

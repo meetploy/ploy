@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { executionCanonicalHash } from "./execution-authority.js";
 import { claimExecutionControl } from "./execution-control-receiver.js";
 import { executionControlReceiverFixture } from "./testing/execution-control-receiver.fixture.js";
 
@@ -81,7 +82,7 @@ async function persistedFixture() {
 			),
 		});
 		await db.insert(tables.executionAttempt).values(f.attempt());
-		return { ...f, options: { ...f.options, store }, cleanup, store };
+		return { ...f, options: { ...f.options, store }, cleanup, store, pool };
 	} catch (error) {
 		await cleanup();
 		throw error;
@@ -94,6 +95,13 @@ async function actualClaimAndReopen() {
 		const row = await f.store.attempt(f.scope, f.request.assertion.attemptId);
 		expect(row?.casRevision).toBe(receipt.claimCasRevision);
 		expect(row?.journal.controlClaims).toHaveLength(1);
+		expect(row?.journal.controlClaims?.[0]).toHaveProperty(
+			"executionAssertionHash",
+			executionCanonicalHash(
+				"execution-control-assertion",
+				f.request.assertion,
+			),
+		);
 		expect(row?.journal.controlClaims?.[0].requestHash).toBe(
 			f.request.assertion.requestHash,
 		);
@@ -138,4 +146,63 @@ describe.skipIf(process.env.PLOY_EXECUTION_LEDGER_PG_TEST !== "1")(
 			actualConcurrentClaim,
 		);
 	},
+);
+async function actualImmutableAssertionBirth(legacy: boolean) {
+	const f = await persistedFixture();
+	try {
+		await claimExecutionControl(f.request, f.options);
+		const id = f.request.assertion.attemptId;
+		let before = (await f.store.attempt(f.scope, id))!;
+		expect(before.journal.controlClaims?.[0].executionAssertionHash).toBe(
+			executionCanonicalHash(
+				"execution-control-assertion",
+				f.request.assertion,
+			),
+		);
+		if (legacy) {
+			const journal = structuredClone(before.journal);
+			delete journal.controlClaims![0].executionAssertionHash;
+			await f.pool.query(
+				"UPDATE execution_attempt SET journal=$1::jsonb WHERE id=$2 AND organization_id=$3 AND project_id=$4",
+				[
+					JSON.stringify(journal),
+					id,
+					f.scope.organizationId,
+					f.scope.projectId,
+				],
+			);
+			before = (await f.store.attempt(f.scope, id))!;
+			expect(before.journal.controlClaims?.[0]).not.toHaveProperty(
+				"executionAssertionHash",
+			);
+		}
+		for (const change of legacy ? ["backfill"] : ["drop", "change"]) {
+			await f.store.withAllocationLock(f.scope, async () => {
+				const next = structuredClone(before);
+				next.casRevision++;
+				if (change === "drop") {
+					delete next.journal.controlClaims![0].executionAssertionHash;
+				} else {
+					next.journal.controlClaims![0].executionAssertionHash = "f".repeat(
+						64,
+					);
+				}
+				await expect(
+					f.store.updateAttempt(f.scope, before.casRevision, next),
+				).rejects.toThrow("EXECUTION_CONTROL_CLAIM_CONFLICT");
+			});
+			expect(await f.store.attempt(f.scope, id)).toEqual(before);
+		}
+	} finally {
+		await f.cleanup();
+	}
+}
+
+it.skipIf(process.env.PLOY_EXECUTION_LEDGER_PG_TEST !== "1")(
+	"ACTUAL PostgreSQL never drops or replaces NEW-birth full signed assertion provenance",
+	() => actualImmutableAssertionBirth(false),
+);
+it.skipIf(process.env.PLOY_EXECUTION_LEDGER_PG_TEST !== "1")(
+	"ACTUAL PostgreSQL reads hashless legacy metadata but never backfills provenance",
+	() => actualImmutableAssertionBirth(true),
 );

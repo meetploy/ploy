@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { executionCanonicalHash } from "./execution-authority.js";
 import { claimExecutionControl } from "./execution-control-receiver.js";
 import { signExecutionControlRequest } from "./execution-control.js";
 import { executionControlReceiverFixture } from "./testing/execution-control-receiver.fixture.js";
@@ -201,6 +202,28 @@ function receiverTests() {
 		expect(f.transport).toHaveBeenCalledTimes(1);
 		expect(f.options.store.updateAttempt).not.toHaveBeenCalled();
 	});
+	it.each([
+		"bootstrap-pinned",
+		"transfer-chunk",
+		"restore",
+		"install-current-auth",
+		"start-restored",
+	] as const)(
+		"persists the FULL signed %s assertion at NEW authenticated claim birth",
+		async (action) => {
+			const f = executionControlReceiverFixture(action);
+			await claimExecutionControl(f.request, f.options);
+			const a = f.request.assertion;
+			expect(f.attempt().journal.controlClaims?.[0]).toHaveProperty(
+				"executionAssertionHash",
+				executionCanonicalHash("execution-control-assertion", a),
+			);
+			const { signature: _signature, ...unsigned } = a;
+			expect(executionCanonicalHash("execution-control-assertion", a)).not.toBe(
+				executionCanonicalHash("execution-control-assertion", unsigned),
+			);
+		},
+	);
 }
 describe(
 	"private authenticated durable claim receiver, no Root effects or grant",
