@@ -334,7 +334,10 @@ export class ExecutionGuestRecipient {
 		this.#phase = "observed";
 		return structuredClone(this.#observation);
 	}
-	provision(encoded: string): {
+	provision(
+		encoded: string,
+		transportWindow?: RootRecipientTransportWindow,
+	): {
 		state: "committed";
 		provisionId: string;
 		envelopeHash: string;
@@ -389,8 +392,16 @@ export class ExecutionGuestRecipient {
 			this.#trust,
 			startedWall,
 		);
-		const expiresAt = Math.min(grant.expiresAt, evidence.expiresAt);
-		const provisionEnd = startedMono + expiresAt - startedWall;
+		const outer = recipientTransportWindow(transportWindow);
+		const expiresAt = Math.min(
+			grant.expiresAt,
+			evidence.expiresAt,
+			outer?.expiresAt ?? Infinity,
+		);
+		const provisionEnd = Math.min(
+			startedMono + expiresAt - startedWall,
+			outer?.monotonicEnd ?? Infinity,
+		);
 		const assertProvisionWindow = () => {
 			this.#assertObservationWindow();
 			if (Date.now() >= expiresAt || performance.now() >= provisionEnd) {
@@ -463,3 +474,40 @@ export class ExecutionGuestRecipient {
 	}
 }
 const createdRecipientBoots = new Set<string>();
+interface RootRecipientTransportWindow {
+	expiresAt: number;
+	monotonicEnd: number;
+}
+function recipientTransportWindow(
+	raw: RootRecipientTransportWindow | undefined,
+): RootRecipientTransportWindow | undefined {
+	if (raw === undefined) {
+		return undefined;
+	}
+	if (
+		raw === null ||
+		Object.getPrototypeOf(raw) !== Object.prototype ||
+		Reflect.ownKeys(raw).length !== 2
+	) {
+		unavailable();
+	}
+	const fields = Object.getOwnPropertyDescriptors(raw);
+	if (
+		Object.keys(fields).sort().join(",") !== "expiresAt,monotonicEnd" ||
+		!Object.hasOwn(fields.expiresAt, "value") ||
+		!Object.hasOwn(fields.monotonicEnd, "value")
+	) {
+		unavailable();
+	}
+	const expiresAt = fields.expiresAt.value as number,
+		monotonicEnd = fields.monotonicEnd.value as number;
+	if (
+		!Number.isSafeInteger(expiresAt) ||
+		expiresAt < 0 ||
+		!Number.isFinite(monotonicEnd) ||
+		monotonicEnd < 0
+	) {
+		unavailable();
+	}
+	return { expiresAt, monotonicEnd };
+}
