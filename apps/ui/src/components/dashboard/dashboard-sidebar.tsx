@@ -115,7 +115,12 @@ const PROJECT_NAVIGATION: readonly NavItem[] = [
 	},
 	{
 		href: "analytics",
-		label: "Analytics",
+		label: "Request analytics",
+		icon: BarChart3,
+	},
+	{
+		href: "product-analytics",
+		label: "Product analytics",
 		icon: BarChart3,
 	},
 	{
@@ -206,7 +211,12 @@ const ORGANIZATION_NAVIGATION: readonly NavItem[] = [
 	},
 	{
 		href: "analytics",
-		label: "Analytics",
+		label: "Request analytics",
+		icon: BarChart3,
+	},
+	{
+		href: "product-analytics",
+		label: "Product analytics",
 		icon: BarChart3,
 	},
 	{

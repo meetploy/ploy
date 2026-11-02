@@ -1,3 +1,4 @@
+import type { AuthAnalyticsRuntime } from "./analytics.js";
 import type { AuthEmailTemplates } from "@meetploy/shared";
 
 export {
@@ -131,6 +132,7 @@ export interface AuthRuntime {
 	/** Reports a failed send; auth requests never fail because of one. */
 	onEmailError?: (error: unknown, kind: string) => void;
 	fetch?: typeof fetch;
+	analytics?: AuthAnalyticsRuntime;
 }
 
 export interface StoredUser {

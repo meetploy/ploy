@@ -72,6 +72,9 @@ const DEVELOPMENT_ENCRYPTION_KEY =
 const SECRET_HKDF_INFO = "ploy-secret-envelope-kek:v1";
 
 export const secretEncryptionContexts = {
+	productAnalyticsPseudonymSecret: "product_analytics_config.pseudonym_secret",
+	productAnalyticsRevenueSigningSecret:
+		"product_analytics_revenue_source.signing_secret",
 	repositoryBrokerToken: "repository_broker_lease.token",
 	accountAccessToken: "account.access_token",
 	accountRefreshToken: "account.refresh_token",
@@ -2855,6 +2858,219 @@ export const repositoryBrokerLease = snakeCase.table(
 			t.commandId,
 		),
 		index("repository_broker_lease_grant_idx").on(t.grantId),
+	],
+);
+
+export interface ProductAnalyticsPropertyRule {
+	type: "string" | "number" | "boolean";
+	required?: boolean;
+	redact?: boolean;
+}
+export interface ProductAnalyticsEventSchema {
+	name: string;
+	version: number;
+	properties: Record<string, ProductAnalyticsPropertyRule>;
+}
+export const productAnalyticsConfig = snakeCase.table(
+	"product_analytics_config",
+	{
+		projectId: cText()
+			.primaryKey()
+			.references(() => project.id, { onDelete: "cascade" }),
+		enabled: boolean().notNull().default(false),
+		authIdentityEnabled: boolean().notNull().default(false),
+		allowedOrigins: jsonb().$type<string[]>().notNull().default([]),
+		eventSchemas: jsonb()
+			.$type<ProductAnalyticsEventSchema[]>()
+			.notNull()
+			.default([]),
+		monthlyEventLimit: integer().notNull().default(10000),
+		retentionDays: integer().notNull().default(30),
+		pseudonymSecret: encryptedText(
+			secretEncryptionContexts.productAnalyticsPseudonymSecret,
+		).notNull(),
+		updatedAt: timestamp().notNull().defaultNow(),
+	},
+	(t) => [
+		check(
+			"product_analytics_config_limits",
+			sql`${t.monthlyEventLimit} BETWEEN 1 AND 50000 AND ${t.retentionDays} BETWEEN 1 AND 30`,
+		),
+	],
+);
+export const productAnalyticsKey = snakeCase.table(
+	"product_analytics_key",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		kind: text().$type<"browser" | "server">().notNull(),
+		name: text().notNull(),
+		keyHash: text().notNull().unique(),
+		prefix: text().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		revokedAt: timestamp(),
+	},
+	(t) => [
+		index("product_analytics_key_project_idx").on(t.projectId),
+		check(
+			"product_analytics_key_kind",
+			sql`${t.kind} IN ('browser', 'server')`,
+		),
+	],
+);
+export const productAnalyticsEvent = snakeCase.table(
+	"product_analytics_event",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		eventId: text().notNull(),
+		name: text().notNull(),
+		version: integer().notNull(),
+		occurredAt: timestamp().notNull(),
+		receivedAt: timestamp().notNull().defaultNow(),
+		expiresAt: timestamp().notNull(),
+		anonymousId: text().notNull(),
+		actorId: text(),
+		source: text().$type<"browser" | "server">().notNull(),
+		properties: jsonb()
+			.$type<Record<string, string | number | boolean | null>>()
+			.notNull(),
+		dimensions: jsonb().$type<Record<string, string>>().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.eventId] }),
+		index("product_analytics_event_project_time_idx").on(
+			t.projectId,
+			t.occurredAt,
+		),
+		index("product_analytics_event_expiry_idx").on(t.expiresAt),
+	],
+);
+export const productAnalyticsBudget = snakeCase.table(
+	"product_analytics_budget",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		month: text().notNull(),
+		events: integer().notNull().default(0),
+	},
+	(t) => [primaryKey({ columns: [t.projectId, t.month] })],
+);
+
+export interface ProductAnalyticsRevenuePayload {
+	eventId: string;
+	kind: "purchase" | "refund" | "subscription";
+	occurredAt: string;
+	currency: string;
+	amountMinor: number;
+	referenceHash: string;
+	subscriptionStatus?: "active" | "paused" | "canceled";
+}
+export const productAnalyticsRevenueSource = snakeCase.table(
+	"product_analytics_revenue_source",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		name: text().notNull(),
+		signingSecret: encryptedText(
+			secretEncryptionContexts.productAnalyticsRevenueSigningSecret,
+		).notNull(),
+		lawfulBasisAcknowledgedAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		revokedAt: timestamp(),
+	},
+	(t) => [
+		index("product_analytics_revenue_source_project_idx").on(t.projectId),
+	],
+);
+export const productAnalyticsRevenueInbox = snakeCase.table(
+	"product_analytics_revenue_inbox",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		sourceId: cText()
+			.notNull()
+			.references(() => productAnalyticsRevenueSource.id, {
+				onDelete: "cascade",
+			}),
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		eventId: text().notNull(),
+		payloadHash: text().notNull(),
+		payload: jsonb().$type<ProductAnalyticsRevenuePayload>().notNull(),
+		receivedAt: timestamp().notNull().defaultNow(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		unique("product_analytics_revenue_inbox_source_event").on(
+			t.sourceId,
+			t.eventId,
+		),
+		index("product_analytics_revenue_inbox_expiry_idx").on(t.expiresAt),
+	],
+);
+export const productAnalyticsRevenueOutbox = snakeCase.table(
+	"product_analytics_revenue_outbox",
+	{
+		inboxId: cText()
+			.primaryKey()
+			.references(() => productAnalyticsRevenueInbox.id, {
+				onDelete: "cascade",
+			}),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(t) => [
+		index("product_analytics_revenue_outbox_created_idx").on(t.createdAt),
+	],
+);
+export const productAnalyticsRevenueFact = snakeCase.table(
+	"product_analytics_revenue_fact",
+	{
+		sourceId: cText()
+			.notNull()
+			.references(() => productAnalyticsRevenueSource.id, {
+				onDelete: "cascade",
+			}),
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		eventId: text().notNull(),
+		kind: text().$type<"purchase" | "refund" | "subscription">().notNull(),
+		occurredAt: timestamp().notNull(),
+		receivedAt: timestamp().notNull(),
+		expiresAt: timestamp().notNull(),
+		currency: text().notNull(),
+		amountMinor: bigint({ mode: "number" }).notNull(),
+		referenceHash: text().notNull(),
+		subscriptionStatus: text().$type<"active" | "paused" | "canceled">(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.sourceId, t.eventId] }),
+		index("product_analytics_revenue_fact_project_time_idx").on(
+			t.projectId,
+			t.occurredAt,
+		),
+		index("product_analytics_revenue_fact_expiry_idx").on(t.expiresAt),
+		check(
+			"product_analytics_revenue_fact_amount",
+			sql`${t.amountMinor} BETWEEN 0 AND 1000000000000`,
+		),
 	],
 );
 

@@ -50,7 +50,7 @@ export function DashboardLayoutClient({
 			selectedOrganization={selectedOrganization}
 			selectedProject={selectedProject}
 		>
-			<div className="flex min-h-screen w-full flex-col">
+			<div className="flex min-h-screen w-full flex-col pt-14 sm:pt-0">
 				<MobileHeader />
 				<div className="flex flex-1">
 					<DashboardSidebar
