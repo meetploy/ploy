@@ -6,6 +6,7 @@ import { HTTPException } from "hono/http-exception";
 
 import { db, ProjectStatus, shortid, sql, tables } from "@meetploy/db";
 
+import { createBoatRecipeMaintenanceRoutes } from "./boat-recipe-maintenance-routes.js";
 import {
 	advanceBoatRecipe,
 	boatRecipeProvenance,
@@ -117,6 +118,13 @@ export function createBoatRecipeRoutes(options: { api?: BoatApi } = {}) {
 		await next();
 	});
 	routes.use("*", bodyLimit({ maxSize: 8 * 1024 * 1024 }));
+	routes.route(
+		"/",
+		createBoatRecipeMaintenanceRoutes({
+			api: () => options.api ?? createBoatApi(),
+			operationView: recipeOperationView,
+		}),
+	);
 	routes.post("/prepare", async (c) => {
 		requireProvider();
 		const body = await c.req.json<Record<string, unknown>>();
