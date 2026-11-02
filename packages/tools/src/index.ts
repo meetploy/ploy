@@ -15,3 +15,4 @@ export * from "./xxhash64.js";
 export * from "./ai-gateway.js";
 export * from "./ai-usage.js";
 export * from "./ai-delegation.js";
+export * from "./product-analytics-maintenance.js";

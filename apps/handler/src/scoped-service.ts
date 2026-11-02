@@ -170,6 +170,15 @@ export function isScopedPathAllowed(
 	props: ScopedServiceProps,
 	pathname: string,
 ): boolean {
+	if (props.service === "internal") {
+		try {
+			if (/\/auth\/analytics(?:\/|$)/.test(decodeURIComponent(pathname))) {
+				return false;
+			}
+		} catch {
+			return false;
+		}
+	}
 	if (props.paths?.includes(pathname)) {
 		return true;
 	}

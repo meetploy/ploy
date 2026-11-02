@@ -5,6 +5,7 @@
 import { Command } from "commander";
 
 import { createAiCommand } from "./ai.js";
+import { createAnalyticsCommand } from "./analytics.js";
 import { createAuthCommand } from "./auth.js";
 import { createDbCommand } from "./db.js";
 import { createDeploymentCommand } from "./deployment.js";
@@ -29,6 +30,7 @@ export function createApiCommand(): Command {
 		.addCommand(createEmailCommand())
 		.addCommand(createAuthCommand())
 		.addCommand(createAiCommand())
+		.addCommand(createAnalyticsCommand())
 		.addCommand(createNativeOauthCommand())
 		.addCommand(createPrivateProfileCommand())
 		.addHelpText(

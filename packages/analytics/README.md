@@ -1,0 +1,126 @@
+# @meetploy/analytics
+
+Vendor-neutral, dependency-free TypeScript event SDK and deterministic product-query engine. Event names and property meanings are application-defined; no domain-specific event taxonomy is built in.
+
+This new package is not available on npm until its first release. Publication metadata and scoped semantic-release configuration are prepared; npm trusted publishing setup and the actual release remain rollout prerequisites. Neither publication nor registry setup is performed by this implementation. Until release, use the workspace package exports.
+
+## Browser
+
+```typescript
+import { createAnalyticsClient } from "@meetploy/analytics/client";
+
+const analytics = createAnalyticsClient({
+  endpoint: "https://analytics.example/v1/product-analytics/ingest",
+  publicKey: "pa_pub_example",
+});
+
+// Call only after your consent UI has obtained analytics consent.
+analytics.setConsent(true);
+analytics.track("artifact.saved", { kind: "note" });
+await analytics.flush();
+
+// Rotate the anonymous identity and discard queued events on account changes.
+analytics.reset();
+// Revoke consent, discard queued events, cancel delivery and forget identity.
+analytics.setConsent(false);
+await analytics.teardown();
+```
+
+Consent defaults off. No browser globals, cookies, storage, URL, IP address, user agent, user identity, or group membership are collected automatically. Anonymous identity is random and memory-only, even after consent: a new SDK instance starts a new identity. `reset()` preserves consent but rotates identity. Repeated consent grants are idempotent. Revocation cannot retract a request already received by the server.
+
+Use `normalizeBrowserContext(href, referrer?)` from the root export only when explicitly choosing to send navigation context. It strips current URL query/fragment, reduces referrer to its HTTP(S) origin, and retains only bounded campaign labels (`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`). Review pathname and campaign labels for personal data before calling: this helper is not a universal PII classifier. Prefer route templates such as `/documents/:id` rather than user-specific paths. SDK context accepts paths without query/fragment; all unexpected context keys are discarded.
+
+## Server
+
+```typescript
+import { createAnalyticsServer } from "@meetploy/analytics/server";
+
+const analytics = createAnalyticsServer({
+  endpoint: "https://analytics.example/v1/product-analytics/ingest",
+  secretKey: "pa_srv_example",
+});
+analytics.setConsent(true);
+analytics.track("artifact.generated", {
+  anonymousId: "application-generated-opaque-id",
+  properties: { kind: "note" },
+});
+await analytics.teardown({ flush: true });
+```
+
+Never send a server key to a browser. Browser and server key types are distinct and checked on construction. Server consent is the application's responsibility: do not enable a shared producer for people who have not consented. Neither producer supports client-claimed verified user, organization, or group identity. Extra identity fields are never serialized. Verified identity requires a separate trusted authentication flow, not an SDK property.
+
+## Optional verified Ploy Auth adapter
+
+The generic client remains anonymous and cookie-free. Import the separate `@meetploy/analytics/ploy-auth` adapter only for applications using Ploy Auth:
+
+```typescript
+import { createPloyAuthAnalyticsClient } from "@meetploy/analytics/ploy-auth";
+
+const analytics = createPloyAuthAnalyticsClient({
+  authOrigin: "https://app.example",
+  endpoint: "https://analytics.example/v1/product-analytics/ingest",
+  publicKey: "pa_pub_example",
+});
+await analytics.setConsent(true); // Anonymous collection consent only.
+analytics.track("artifact.opened");
+
+// Invoke only from a separate, explicit identity-consent action.
+await analytics.identifyPloyAuth();
+analytics.track("artifact.saved");
+await analytics.flush();
+
+// Purge queued identity data, revoke session identity consent, rotate the ID,
+// and resume anonymous collection if collection consent is still enabled.
+await analytics.resetPloyAuth();
+// Disable all collection and revoke identity consent instead:
+await analytics.setConsent(false);
+await analytics.teardown();
+```
+
+The adapter never accepts user, organization or group claims. The trusted first-party Auth service derives verified identity from the live email-verified session. Calling `identifyPloyAuth()` first drops unsent anonymous events and rotates the anonymous ID: it never aliases earlier anonymous history to a verified account. Tracking is blocked while explicit identity consent is pending or failed. Call `resetPloyAuth()` on sign-out/account changes; a verified request rejected by Auth blocks further tracking instead of silently downgrading or renewing consent.
+
+Only this optional adapter uses credentialed requests to the configured `authOrigin`. It calls `POST /_ploy/auth/analytics/consent` once per explicit opt-in with `{consent:true,anonymousId}`, retaining the returned opaque `consentToken` in memory only (at most 15 minutes, capped by the session). Each batch and delivery retry calls `/grant` with `{consentToken}` for a fresh single-use 60-second grant, then `/events` with `{grant,batch}`. Retried event IDs remain stable; grants are never reused. Consent is never automatically renewed. Auth token responses are bounded to 4 KiB and all requests have deadlines. `/revoke` receives only `{consent:false}` and invalidates the live session's consent across all tabs and anonymous IDs; an old consent token cannot regrant after revocation.
+
+Reset/revoke discard local queues and credentials immediately, even if the network revoke fails. Await these methods and handle errors if server acknowledgement is required. Requests already committed cannot be retracted. Identity reset/revocation does **not** delete previously stored analytics; use the separately authorized data-deletion flow. Teardown clears local tokens but is not a server revocation action; revoke explicitly before teardown when desired. `getAnonymousId()` on the generic client exposes only its current memory-only random ID, never a verified identity.
+
+## Wire contract v1
+
+`POST` to the explicit endpoint, `Authorization: Bearer <key>`, JSON:
+
+```json
+{
+  "version": 1,
+  "consent": true,
+  "events": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "artifact.saved",
+      "version": 1,
+      "timestamp": "2026-01-01T00:00:00.000Z",
+      "anonymousId": "opaque-random-id",
+      "properties": { "kind": "note" }
+    }
+  ]
+}
+```
+
+The event schema version (1–1000) is independent of the envelope version. Event names match `[a-zA-Z][a-zA-Z0-9_.-]{0,63}`. Properties are at most 20 own scalar fields (string, finite number, boolean, null), keys matching `[a-zA-Z][a-zA-Z0-9_]{0,47}`, strings at most 256 characters. Event catalog configuration and stricter backend validation/redaction still apply. The ingest service accepts timestamps at most 24 hours old or 5 minutes in the future; the SDK uses capture time and does not offer backdating.
+
+Batches contain at most 20 events and 16 KiB of UTF-8 JSON. Queue capacity defaults to 1,000 events (including in-flight events); `track()` returns false when disabled or full and throws for invalid data. Retryable failures are network failures, timeouts, HTTP 429 and HTTP 5xx. Other HTTP errors are terminal. Event IDs, timestamps and serialized bodies remain unchanged across retries. The backend deduplicates event IDs within a project and returns HTTP 202 after committing ingestion.
+
+Delivery defaults: 3 attempts, 5-second request timeout, 250 ms exponential backoff capped at 10 seconds, 10-second periodic flush, 15-second whole-flush deadline. Every setting has a finite maximum. A flush processes only the queue present when it started; events added during it remain pending. Expired/failed batches are dropped after the bounded attempt budget; unsent batches remain queued after a flush deadline. `FlushResult` reports sent, dropped and pending counts. Teardown discards anything left and returns pending zero. These are in-memory, best-effort producers, not durable queues or exactly-once delivery systems. Automatic process-exit/page lifecycle handlers are intentionally absent: call flush or teardown explicitly. All requests omit cookies and referrer and reject redirects. `fetch`, clock and UUID factory are injectable for deterministic tests.
+
+## Exact historical queries
+
+Import `computeFunnel`, `computeRetention`, `computeCohort` and `computeBreakdown` from `@meetploy/analytics/engine`. Never import package source across workspaces; package exports resolve built declarations and JavaScript.
+
+Every query requires trusted `organizationId`, `projectId` and a half-open `[from, to)` cohort window. Stored events require those same scope identifiers plus trusted pseudonymous `actorId`, event ID, name, event timestamp and optional scalar properties. The engine independently discards other tenants/projects. Scope values still must come from server authorization; the pure engine is not an authorization service. Identical event IDs within a scope are deduplicated; conflicting duplicates fail.
+
+Supply `EventHistory` with `events`, coverage `from`/`to`, `complete: true` and no sampling. Coverage is an assertion made by the storage adapter: it must read the full bounded historical set, not a latest-N/realtime list, and must fail if a limit truncates that set. Incomplete/sampled input and histories larger than 100,000 events are rejected, never silently approximated. Exactness means distinct actors within this asserted retained history, not all-time people or verified humans. Retention expiry, late arrival, deleted data, multiple browser instances and missing instrumentation affect results. The engine does not infer completeness, stitch users, consult an external clock, or resolve identity.
+
+- **Funnels:** `steps: EventSelector[]`, `conversionWindowMs`. Each actor who matches the first step inside the cohort window counts once in the denominator. Any ordered matching path can convert, including paths beginning at repeated first steps. Each next step must have a strictly greater event timestamp; tied timestamps never establish order. The conversion deadline is inclusive and measured from the chosen first step. Conversions may happen after the cohort end; complete history must cover `query.to + conversionWindowMs`. Every step rate is relative to the first-step denominator, zero for an empty denominator.
+- **Retention:** `entry`, `returning`, `interval: day | week | month`, `periods`. Cohort entry is the first matching event **within the selected window**, not necessarily the actor's lifetime first event. Calendar periods use UTC midnight, Monday-start weeks and calendar months, never rolling 24-hour intervals. Period zero is the entry calendar bucket. Return events before an actor's entry are excluded. An actor counts once per bucket; returns exactly at its exclusive end belong to the next bucket. Buckets not fully covered by history's exclusive end return `actors: null, rate: null`, not zero. Rates use the full cohort size.
+- **Cohorts:** reusable declarative `event` conditions with `minCount`/`maxCount`, nested `and`/`or` (up to 64 nodes, depth 8). Definitions may be saved by the application and recomputed. Without an explicit universe, zero-occurrence rules apply only to actors with some observed event in the selected window. Optional `QueryScope.actorIds` supplies a trusted, already tenant/project-scoped actor universe, including actors with zero events; the caller must authorize this universe. Use returned `actorIds` on another query to reuse a materialized cohort; an empty list selects nobody. Query and cohort windows remain explicit.
+- **Properties/grouping:** exact scalar `eq`, `neq`, `in`, `exists`, and numeric `gt/gte/lt/lte` filters. Missing differs from explicit null; `neq` does not match missing. Property names are literal keys, not dotted paths. Breakdown allows up to three property dimensions and 10,000 result groups. Missing and null share a null grouping bucket. Optional `sumProperty` sums finite numeric values without imposing event/currency semantics; use integer minor units for financial amounts and group by currency yourself. Unsafe integer inputs/sums and non-finite sums are rejected; fractional values still use JavaScript floating-point arithmetic.
+
+All ordering is timestamp/code-unit based and deterministic for the same input. Bounds deliberately reject oversized queries: narrow the historical window rather than feeding sampled data into an exact result.

@@ -11,6 +11,7 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { resolveLogRetentionDays } from "@meetploy/shared";
+import { cleanupExpiredProductAnalytics } from "@meetploy/tools";
 
 import type { SQLWrapper } from "@meetploy/db";
 
@@ -523,6 +524,15 @@ export async function processLogRetentionJob(): Promise<void> {
 	for (const [step, cleanup] of [
 		["request_log:orphaned", () => cleanupOrphanedLogs(tables.requestLog)],
 		["live_log:orphaned", () => cleanupOrphanedLogs(tables.liveLog)],
+		[
+			"product_analytics_event",
+			async () =>
+				(
+					await deleteBatched("product_analytics_event", () =>
+						cleanupExpiredProductAnalytics(DELETE_BATCH_SIZE),
+					)
+				).deleted,
+		],
 		["email_inbound", cleanupEmailInbound],
 		["email_inbound.s3_key", expireEmailInboundObjects],
 		["email_reply_relay", cleanupEmailReplyRelays],

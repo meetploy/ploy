@@ -19,3 +19,22 @@ export function formatMilliseconds(ms: number | null | undefined): string {
 	}
 	return `${(ms / 3_600_000).toFixed(1)}h`;
 }
+export function formatRevenueMinor(
+	value: string | number,
+	currency: string,
+): string {
+	const digits =
+		new Intl.NumberFormat("en-US", {
+			style: "currency",
+			currency,
+		}).resolvedOptions().maximumFractionDigits ?? 2;
+	const minor = BigInt(value);
+	const negative = minor < BigInt(0);
+	const absolute = negative ? -minor : minor;
+	const scale = BigInt(Math.pow(10, digits));
+	const whole = (absolute / scale).toLocaleString("en-US");
+	const fraction = digits
+		? `.${(absolute % scale).toString().padStart(digits, "0")}`
+		: "";
+	return `${currency} ${negative ? "−" : ""}${whole}${fraction}`;
+}
