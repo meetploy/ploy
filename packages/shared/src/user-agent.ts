@@ -12,7 +12,7 @@ export const BROWSER_UA_PATTERN =
  * Bot/crawler patterns to exclude from pageview counting.
  */
 export const BOT_UA_PATTERN =
-	"bot|crawl|spider|slurp|googlebot|bingbot|yandex|baidu|duckduck|facebookexternalhit|twitterbot|linkedinbot|whatsapp|telegrambot|discordbot|slack|curl|wget|python|java|php|ruby|perl|go-http|node-fetch|axios|postman|insomnia|httpie";
+	"bot|crawl|spider|slurp|googlebot|bingbot|yandex|baidu|duckduck|facebookexternalhit|twitterbot|linkedinbot|whatsapp|telegrambot|discordbot|slack|curl|wget|python|java|php|ruby|perl|go-http|node-fetch|axios|postman|insomnia|httpie|headless|lighthouse|phantomjs|selenium|webdriver|puppeteer|playwright|pingdom|uptime|monitor|scanner|preview";
 
 const BROWSER_REGEX = new RegExp(BROWSER_UA_PATTERN, "i");
 const BOT_REGEX = new RegExp(BOT_UA_PATTERN, "i");

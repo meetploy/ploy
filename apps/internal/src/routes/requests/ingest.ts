@@ -3,11 +3,19 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { resolveDeploymentId } from "@/services/deployment-resolver.js";
-import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
+import {
+	trackPageview,
+	type PageviewIdentity,
+} from "@/services/visitor-identity.js";
+import { inferContentType } from "@/utils/content-type.js";
 
 import { publishRequestLogEntry } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
-import { WORKER_JOB_KINDS, type WorkerJobKind } from "@meetploy/shared";
+import {
+	isPageviewRequest,
+	WORKER_JOB_KINDS,
+	type WorkerJobKind,
+} from "@meetploy/shared";
 
 import type { QueuedRequestLogEntry } from "@meetploy/cache";
 
@@ -25,6 +33,22 @@ function clampToInt32(value: number | undefined): number | undefined {
 function mediaType(contentType: string | undefined): string | undefined {
 	const type = contentType?.split(";")[0].trim().toLowerCase();
 	return type || undefined;
+}
+
+// Visitor and session tracking is best effort: a Redis failure must not drop
+// the request log, so the pageview is kept without an identity.
+async function identifyPageview(
+	host: string,
+	ip: string,
+	userAgent: string,
+	timestamp: Date,
+): Promise<PageviewIdentity | undefined> {
+	try {
+		return await trackPageview({ host, ip, userAgent, timestamp });
+	} catch (error) {
+		logger.error("Failed to identify pageview visitor", { host, err: error });
+		return undefined;
+	}
 }
 
 const ingestRoute = createRoute({
@@ -123,20 +147,30 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		const parsedUrl = new URL(payload.url);
 		const path = parsedUrl.pathname + parsedUrl.search;
 
-		// Compute visitor hash for analytics
-		const typedHashVisitor = hashVisitor as (
-			ip: string,
-			userAgent: string,
-		) => string;
-		const visitorHash: string | undefined =
-			payload.clientIp && payload.userAgent
-				? typedHashVisitor(payload.clientIp, payload.userAgent)
-				: undefined;
-
 		// workerd builds before ploy.8 do not report the response's Content-Type
 		const typedInferContentType = inferContentType as (path: string) => string;
 		const responseContentType: string =
 			mediaType(payload.responseContentType) ?? typedInferContentType(path);
+
+		const timestamp = payload.eventTimestamp
+			? new Date(payload.eventTimestamp)
+			: new Date(payload.createdAt);
+		const isPageview = isPageviewRequest({
+			method: payload.method,
+			statusCode: payload.statusCode,
+			responseContentType,
+			headers: payload.headers,
+			internal: Boolean(payload.callerDeploymentId || payload.trigger),
+		});
+		const identity =
+			isPageview && payload.clientIp && payload.userAgent
+				? await identifyPageview(
+						host,
+						payload.clientIp,
+						payload.userAgent,
+						timestamp,
+					)
+				: undefined;
 
 		// Publish request log to Redis stream for async processing
 		// Use pre-generated id and createdAt from handler to ensure accurate timing
@@ -158,13 +192,14 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			requestSize: clampToInt32(payload.requestSize),
 			responseSize: clampToInt32(payload.responseSize),
 			outcome: payload.outcome,
-			timestamp: payload.eventTimestamp
-				? new Date(payload.eventTimestamp).toISOString()
-				: payload.createdAt,
+			timestamp: timestamp.toISOString(),
 			// Analytics fields
 			responseContentType,
 			origin: payload.origin,
-			visitorHash,
+			isPageview,
+			visitorHash: identity?.visitorHash,
+			newVisitor: identity?.newVisitor,
+			sessionPageview: identity?.sessionPageview,
 			traceId: payload.traceId,
 			requestId: payload.requestId,
 			handlerPod: payload.handlerPod,

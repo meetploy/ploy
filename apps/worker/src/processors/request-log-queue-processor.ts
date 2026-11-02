@@ -103,7 +103,10 @@ async function processEntries(
 		origin: entry.origin,
 		requestSize: entry.requestSize,
 		responseSize: entry.responseSize,
+		isPageview: entry.isPageview ?? false,
 		visitorHash: entry.visitorHash,
+		newVisitor: entry.newVisitor ?? false,
+		sessionPageview: entry.sessionPageview,
 		// Classified once here so the aggregate query never has to run regexes
 		// against the headers jsonb.
 		isBrowser: isBrowserUserAgent(readUserAgent(entry.headers)),

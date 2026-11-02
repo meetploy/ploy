@@ -8,6 +8,8 @@ type AnalyticsHour = Pick<
 	| "totalRequests"
 	| "uniqueVisitors"
 	| "pageviews"
+	| "sessions"
+	| "multiPageSessions"
 	| "errors"
 	| "totalRequestSize"
 	| "totalResponseSize"
@@ -21,14 +23,28 @@ export const analyticsTimeRangeSchema = z
 	.default("24h");
 
 export const analyticsSummarySchema = z.object({
-	totalRequests: z.number(),
+	totalRequests: z
+		.number()
+		.describe(
+			"All requests: pageviews plus assets, API calls, prefetches, bots and service calls.",
+		),
 	uniqueVisitors: z
 		.number()
 		.describe(
-			"Deprecated name: sum of per-deployment hourly visitor estimates, not distinct people across the selected range.",
+			"Cookieless visitors: distinct per site per UTC day (daily-salted hash of IP and user agent), summed across days.",
 		),
-
-	pageviews: z.number(),
+	pageviews: z
+		.number()
+		.describe(
+			"HTML page navigations by browsers, excluding bots, prefetches, assets and API calls.",
+		),
+	sessions: z
+		.number()
+		.describe("Visits: runs of pageviews with no gap over 30 minutes."),
+	bounceRate: z
+		.number()
+		.nullable()
+		.describe("Share of sessions with a single pageview, from 0 to 1."),
 	errors: z.number(),
 	// Request plus response body bytes, as a decimal string (may exceed 2^53).
 	totalBandwidth: z.string(),
@@ -55,6 +71,7 @@ export type AnalyticsSummary = z.infer<typeof analyticsSummarySchema>;
 export const analyticsMetricSchema = z.enum([
 	"requests",
 	"visitors",
+	"sessions",
 	"pageviews",
 	"errors",
 	"bandwidth",
@@ -67,8 +84,9 @@ export type AnalyticsMetric = z.infer<typeof analyticsMetricSchema>;
 export const EMPTY_ANALYTICS_SUMMARY: AnalyticsSummary = {
 	totalRequests: 0,
 	uniqueVisitors: 0,
-
 	pageviews: 0,
+	sessions: 0,
+	bounceRate: null,
 	errors: 0,
 	totalBandwidth: "0",
 	totalRequestBytes: "0",
@@ -94,13 +112,15 @@ export function summarizeAnalyticsHours(
 	let timedRequests = 0;
 	let sumWallTime = 0;
 	let sumCpuTime = 0;
+	let multiPageSessions = 0;
 	const summary = { ...EMPTY_ANALYTICS_SUMMARY };
 
 	for (const hour of hours) {
 		summary.totalRequests += hour.totalRequests;
 		summary.uniqueVisitors += hour.uniqueVisitors;
-
 		summary.pageviews += hour.pageviews;
+		summary.sessions += hour.sessions;
+		multiPageSessions += hour.multiPageSessions;
 		summary.errors += hour.errors;
 		totalRequestBytes += BigInt(hour.totalRequestSize || 0);
 		totalResponseBytes += BigInt(hour.totalResponseSize || 0);
@@ -111,6 +131,11 @@ export function summarizeAnalyticsHours(
 
 	return {
 		...summary,
+		// A session's second pageview can land in a later hour than its start.
+		bounceRate:
+			summary.sessions > 0
+				? Math.max(0, summary.sessions - multiPageSessions) / summary.sessions
+				: null,
 		totalBandwidth: (totalRequestBytes + totalResponseBytes).toString(),
 		totalRequestBytes: totalRequestBytes.toString(),
 		totalResponseBytes: totalResponseBytes.toString(),
@@ -153,6 +178,8 @@ function metricValue(summary: AnalyticsSummary, metric: AnalyticsMetric) {
 			return summary.totalRequests;
 		case "visitors":
 			return summary.uniqueVisitors;
+		case "sessions":
+			return summary.sessions;
 		case "pageviews":
 			return summary.pageviews;
 		case "errors":

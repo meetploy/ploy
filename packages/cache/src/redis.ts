@@ -231,7 +231,14 @@ export interface QueuedRequestLogEntry {
 	origin?: string;
 	requestSize?: number;
 	responseSize?: number;
+	// Human page navigation; see isPageviewRequest().
+	isPageview?: boolean;
+	// Daily-salted visitor hash, set for pageviews only.
 	visitorHash?: string;
+	// First pageview of the visitor on this site in the UTC day.
+	newVisitor?: boolean;
+	// Position of the pageview in its session; 1 starts a session.
+	sessionPageview?: number;
 	traceId?: string;
 	requestId?: string;
 	handlerPod?: string;

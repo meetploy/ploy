@@ -431,8 +431,7 @@ orgAnalyticsRoutes.openapi(getOrgStatusCodesRoute, async (c) => {
 // GET /orgs/{orgId}/analytics/projects
 // ============================================================================
 
-// Metrics worth comparing between projects. Visitors are left out: unique
-// visitors are counted per deployment, so they cannot be summed across time.
+// Infrastructure metrics worth comparing between projects.
 const PROJECT_BREAKDOWN_METRICS = [
 	"requests",
 	"errors",

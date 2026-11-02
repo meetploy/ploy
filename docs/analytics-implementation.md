@@ -4,7 +4,7 @@ This is an implementation ledger, not a claim that the entire analytics roadmap 
 
 ## Separate products and trust boundaries
 
-- **Request analytics** remain the existing operational request/hourly aggregation APIs and screens. The legacy `uniqueVisitors` response stays compatible. It is the sum of per-deployment hourly visitor estimates, not distinct people over the selected period. The schema and UI explain that definition.
+- **Request analytics** remain the zero-instrumentation request/hourly aggregation APIs and screens. They separate traffic from people without cookies or a client script; see [Request analytics: traffic, pageviews, visitors and sessions](#request-analytics-traffic-pageviews-visitors-and-sessions).
 - **Customer product analytics** have their own opt-in configuration, versioned ingestion, project credentials, retained event history, queries, SDK and dashboard. They do not use Ploy's own-dashboard PostHog telemetry. There is no forwarding to PostHog or another analytics vendor.
 - Publish-only browser keys are intentionally public and are not proof that a visitor, event, geographic location, or consent statement is genuine. Exact origin allowlisting limits browser use; it is not authentication of a human. Server keys reject browser Origin headers and do not authorize management, identity impersonation, or revenue facts.
 - Project scope comes from credentials or verified deployment configuration, never an event's project/user/group/organization fields. Dashboard reads require project membership; management mutations require organization owner/admin authorization. Destructive controls require explicit `DELETE` confirmation on both server and UI.
@@ -26,7 +26,7 @@ The store boundary and versioned SDK wire format leave room for an unsampled war
 
 | Stage | This change | Deliberately not represented as complete |
 | --- | --- | --- |
-| Operational compatibility | Existing request analytics retained; truthful hourly visitor-estimate labels and schema description | Cross-hour distinct-human counts from legacy aggregate estimates |
+| Request analytics | Cookieless pageviews, daily unique visitors, 30-minute sessions and bounce rate from edge request metadata | Cross-day or cross-device people; data-center IP bot lists; recounting history recorded before this method |
 | Generic event capture | Explicit browser consent, cookie-free anonymous SDK, server SDK, stable retry IDs, bounded batches, registered arbitrary event names and scalar property schemas, versioning and redaction | Automatic capture of arbitrary DOM/input values; unrestricted schema/property growth |
 | Acquisition | Normalized path, referrer host, UTM fields, declared country/device; no raw IP, full query string or user-agent storage | Cryptographically verified country/device; fingerprinting; cross-device human identity |
 | Identity | Separate opt-in Ploy Auth adapter and narrow live-session verification transport; project/purpose-separated pseudonymous actor IDs; revoke invalidates consent and pending grants | Retroactive anonymous-history merging, cross-device aliases, unverified client user IDs; group/org identity where Auth has no verified membership model |
@@ -35,6 +35,17 @@ The store boundary and versioned SDK wire format leave room for an unsampled war
 | Privacy | Disabled-by-default collection, schema allowlisting/redaction, pseudonyms, per-project retention, bounded expiry cleanup, scoped management/deletion and consent revocation | A universal PII detector; retroactive individual erasure workflow; legal compliance certification |
 | Reliability and cost | Best-effort browser bot screening, no statistical sampling, query completeness checks, live/history views, hard event/rate/body/cardinality/retention/query limits | Guaranteed bot exclusion, delivery from blocked/offline clients, infinite retention/throughput, cross-tenant availability guarantees under global load shedding |
 | Portability | Stable generic SDK, JSON export and CLI reads, storage adapter boundary, signed revenue bridge | Continuous outbound connectors, complete bulk archive/backfill/resumable export, vendor-specific integration certification |
+
+## Request analytics: traffic, pageviews, visitors and sessions
+
+Request analytics follow the server-side equivalents of Plausible, Fathom, Pirsch and Cloudflare Web Analytics:
+
+- **Requests** are all traffic: assets, API calls, prefetches, bots, service-binding calls and jobs.
+- **Pageviews** (`isPageviewRequest()` in `@meetploy/shared`) are successful `GET` HTML document navigations (`Sec-Fetch-Dest: document`, `Sec-Fetch-Mode: navigate` where sent) or Next.js client navigations (`RSC: 1`). Prefetch/prerender (`Sec-Purpose`, `Purpose`, `X-Purpose`, `X-Moz`, `Next-Router-Prefetch`), bot or HTTP-client user agents, requests without `Accept-Language`, and internal calls are excluded.
+- **Visitors** are `HMAC-SHA256(daily salt, host, IP, user agent)`, unique per site per UTC day. The salt is random, stored only in Redis and expires after two days, so hashes cannot later be linked to an IP or across days. Multi-day ranges sum daily uniques, as Plausible does. Same browser behind one NAT merges; a changed IP or user agent splits.
+- **Sessions** end after 30 minutes without a pageview, in event time. A session active at UTC midnight continues under the new day's hash while the visitor counts again for the new day. **Bounce rate** is the share of sessions with one pageview.
+
+Ingest classifies each request and keeps per-visitor state in Redis (`analytics:visitor:<hash>`, expiring an hour after its UTC day). The aggregator only counts flags (`new_visitor`, `session_pageview`), so counts stay additive in hourly buckets. If Redis is unavailable, the pageview is kept without visitor or session attribution. Hourly buckets written before this method used per-deployment hourly hashes and are not recomputed.
 
 ## Important semantics
 

@@ -58,10 +58,10 @@ async function ensureCursor(): Promise<void> {
  * hour is no longer lost — nothing is keyed to "the current hour" any more.
  *
  * Every counter is additive, so the upsert adds this batch's contribution to
- * whatever is already stored, and `maxWallTime`/`maxCpuTime` merge with `greatest`. Unique
- * visitors are made additive by recording each hash once in `analytics_visitor`
- * and counting only the rows actually inserted. Nothing rescans rows a previous
- * run already accounted for, which is what makes the cost proportional to new
+ * whatever is already stored, and `maxWallTime`/`maxCpuTime` merge with `greatest`. Visitors
+ * and sessions are additive because ingest flags the request that first sees a
+ * visitor that day (`new_visitor`) and each pageview's position in its session
+ * (`session_pageview`). Nothing rescans rows a previous run already accounted for, which is what makes the cost proportional to new
  * traffic rather than to the size of the hour.
  *
  * The watermark is read and written entirely in SQL. Round-tripping it through a
@@ -86,8 +86,9 @@ async function aggregateRequestLogs(): Promise<number> {
 				rl.response_size,
 				rl.wall_time,
 				rl.cpu_time,
-				rl.is_browser,
-				rl.visitor_hash,
+				rl.is_pageview,
+				rl.new_visitor,
+				rl.session_pageview,
 				rl.outcome
 			from request_log as rl
 			where rl.processed_at > coalesce(
@@ -117,24 +118,12 @@ async function aggregateRequestLogs(): Promise<number> {
 				r.response_size,
 				r.wall_time,
 				r.cpu_time,
-				r.is_browser,
-				r.visitor_hash,
+				r.is_pageview,
+				r.new_visitor,
+				r.session_pageview,
 				${requestFailureCauseSql(sql`r.outcome`, sql`r.status_code`)} as failure_cause
 			from raw as r
 			join deployment as d on d.id = r.deployment_id
-		),
-		inserted_visitors as (
-			insert into analytics_visitor (deployment_id, period_start, visitor_hash)
-			select distinct b.deployment_id, b.period_start, b.visitor_hash
-			from batch as b
-			where b.visitor_hash is not null and b.visitor_hash <> ''
-			on conflict do nothing
-			returning deployment_id, period_start
-		),
-		visitor_counts as (
-			select deployment_id, period_start, count(*)::int as new_visitors
-			from inserted_visitors
-			group by deployment_id, period_start
 		),
 		totals as (
 			select
@@ -142,11 +131,10 @@ async function aggregateRequestLogs(): Promise<number> {
 				b.deployment_id,
 				b.period_start,
 				count(*)::int as total_requests,
-				count(*) filter (
-					where b.status_code between 200 and 299
-						and b.response_content_type like '%text/html%'
-						and b.is_browser
-				)::int as pageviews,
+				count(*) filter (where b.is_pageview)::int as pageviews,
+				count(*) filter (where b.new_visitor)::int as unique_visitors,
+				count(*) filter (where b.session_pageview = 1)::int as sessions,
+				count(*) filter (where b.session_pageview = 2)::int as multi_page_sessions,
 				count(*) filter (where b.status_code >= 500)::int as request_errors,
 				coalesce(sum(b.request_size), 0)::bigint as total_request_size,
 				coalesce(sum(b.response_size), 0)::bigint as total_response_size,
@@ -169,6 +157,7 @@ async function aggregateRequestLogs(): Promise<number> {
 			insert into project_analytics_hourly (
 				id, period_start, project_id, deployment_id,
 				total_requests, unique_visitors, pageviews,
+				sessions, multi_page_sessions,
 				errors, request_errors, live_log_errors,
 				total_request_size, total_response_size,
 				timed_requests, sum_wall_time, max_wall_time,
@@ -180,7 +169,8 @@ async function aggregateRequestLogs(): Promise<number> {
 			select
 				gen_random_uuid()::text,
 				t.period_start, t.project_id, t.deployment_id,
-				t.total_requests, coalesce(v.new_visitors, 0), t.pageviews,
+				t.total_requests, t.unique_visitors, t.pageviews,
+				t.sessions, t.multi_page_sessions,
 				t.request_errors, t.request_errors, 0,
 				t.total_request_size, t.total_response_size,
 				t.timed_requests, t.sum_wall_time, t.max_wall_time,
@@ -189,12 +179,12 @@ async function aggregateRequestLogs(): Promise<number> {
 				t.failed_exception, t.failed_timeout, t.failed_application,
 				t.failed_platform, now()
 			from totals as t
-			left join visitor_counts as v
-				on v.deployment_id = t.deployment_id and v.period_start = t.period_start
 			on conflict (project_id, deployment_id, period_start) do update set
 				total_requests = project_analytics_hourly.total_requests + excluded.total_requests,
 				unique_visitors = project_analytics_hourly.unique_visitors + excluded.unique_visitors,
 				pageviews = project_analytics_hourly.pageviews + excluded.pageviews,
+				sessions = project_analytics_hourly.sessions + excluded.sessions,
+				multi_page_sessions = project_analytics_hourly.multi_page_sessions + excluded.multi_page_sessions,
 				errors = project_analytics_hourly.errors + excluded.request_errors,
 				request_errors = project_analytics_hourly.request_errors + excluded.request_errors,
 				total_request_size = project_analytics_hourly.total_request_size + excluded.total_request_size,

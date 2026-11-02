@@ -1,21 +1,3 @@
-import crypto from "node:crypto";
-
-const VISITOR_HASH_SALT =
-	process.env.VISITOR_HASH_SALT ?? "default-salt-change-in-production";
-
-/**
- * Hash visitor identity (IP + user agent) for unique visitor tracking.
- * Uses SHA-256 with a global salt to anonymize the data.
- */
-export function hashVisitor(ip: string, userAgent: string): string {
-	const combined = `${ip}:${userAgent}`;
-	return crypto
-		.createHash("sha256")
-		.update(combined + VISITOR_HASH_SALT)
-		.digest("hex")
-		.substring(0, 32);
-}
-
 /**
  * Content type mapping from file extensions.
  * Used to infer response content type when not available from response headers.

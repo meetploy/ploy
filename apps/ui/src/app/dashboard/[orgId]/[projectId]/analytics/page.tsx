@@ -7,6 +7,7 @@ import {
 	Cpu,
 	Eye,
 	HardDrive,
+	MousePointerClick,
 	RefreshCw,
 	Timer,
 	Users,
@@ -18,11 +19,11 @@ import {
 	AnalyticsMetricCard,
 	AnalyticsTopPaths,
 } from "@/components/analytics";
-import { HourlyVisitorEstimateChart } from "@/components/analytics/hourly-visitor-estimate-chart";
 import {
 	AnalyticsTimeRangeSelect,
 	type AnalyticsTimeRange,
 } from "@/components/analytics/time-range-select";
+import { VisitorsChart } from "@/components/analytics/visitors-chart";
 import { formatBytes, formatMilliseconds } from "@/lib/analytics-format";
 import { useApi } from "@/lib/fetch-client";
 
@@ -157,23 +158,37 @@ export default function AnalyticsPage({
 			</div>
 
 			{/* Metric Cards */}
-			<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+			<div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
 				<AnalyticsMetricCard
 					title="Total Requests"
+					description="All traffic, incl. assets, APIs and bots"
 					value={summary?.totalRequests?.toLocaleString() ?? "0"}
 					icon={Activity}
 					isLoading={summaryLoading}
 				/>
 				<AnalyticsMetricCard
-					title="Hourly visitor estimates"
-					description="Sum of hourly deployment estimates; not unique people"
+					title="Visitors"
+					description="Unique per day, without cookies"
 					value={summary?.uniqueVisitors?.toLocaleString() ?? "0"}
 					icon={Users}
 					iconColor="text-blue-500"
 					isLoading={summaryLoading}
 				/>
 				<AnalyticsMetricCard
+					title="Sessions"
+					description={
+						summary?.bounceRate === null || summary?.bounceRate === undefined
+							? "Visits; 30 min inactivity ends one"
+							: `${Math.round(summary.bounceRate * 100)}% bounce rate`
+					}
+					value={summary?.sessions?.toLocaleString() ?? "0"}
+					icon={MousePointerClick}
+					iconColor="text-indigo-500"
+					isLoading={summaryLoading}
+				/>
+				<AnalyticsMetricCard
 					title="Pageviews"
+					description="Page navigations by real browsers"
 					value={summary?.pageviews?.toLocaleString() ?? "0"}
 					icon={Eye}
 					iconColor="text-green-500"
@@ -236,7 +251,7 @@ export default function AnalyticsPage({
 					isLoading={requestsLoading}
 					color="var(--color-chart-1)"
 				/>
-				<HourlyVisitorEstimateChart
+				<VisitorsChart
 					data={visitorsData?.data ?? []}
 					isLoading={visitorsLoading}
 				/>

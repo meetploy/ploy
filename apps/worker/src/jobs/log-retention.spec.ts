@@ -87,9 +87,6 @@ async function cleanup(): Promise<void> {
 		.delete(tables.liveLog)
 		.where(inArray(tables.liveLog.deploymentId, allDeploymentIds));
 	await db
-		.delete(tables.analyticsVisitor)
-		.where(inArray(tables.analyticsVisitor.deploymentId, allDeploymentIds));
-	await db
 		.delete(tables.analyticsBreakdown)
 		.where(inArray(tables.analyticsBreakdown.deploymentId, allDeploymentIds));
 	await db
@@ -356,11 +353,6 @@ describe("log retention", () => {
 			new Date(Math.floor(Date.now() / 3_600_000 - hours) * 3_600_000);
 		const free = deploymentId(OrganizationPlan.FREE);
 		const pro = deploymentId(OrganizationPlan.PRO);
-		await db.insert(tables.analyticsVisitor).values([
-			{ deploymentId: free, periodStart: hoursAgo(24 * 5), visitorHash: "a" },
-			{ deploymentId: free, periodStart: hoursAgo(1), visitorHash: "a" },
-			{ deploymentId: pro, periodStart: hoursAgo(24 * 30), visitorHash: "a" },
-		]);
 		await db.insert(tables.analyticsBreakdown).values([
 			{
 				deploymentId: free,
@@ -376,26 +368,22 @@ describe("log retention", () => {
 				key: "/",
 				count: 2,
 			},
+			{
+				deploymentId: pro,
+				periodStart: hoursAgo(24 * 30),
+				dimension: "path",
+				key: "/",
+				count: 3,
+			},
 		]);
 
 		await processLogRetentionJob();
 
-		const visitors = await db.query.analyticsVisitor.findMany({
-			where: { deploymentId: { in: allDeploymentIds } },
-		});
-		expect(
-			visitors.map((row) => [row.deploymentId, row.periodStart]).sort(),
-		).toEqual(
-			[
-				[free, hoursAgo(1)],
-				[pro, hoursAgo(24 * 30)],
-			].sort(),
-		);
 		const breakdowns = await db.query.analyticsBreakdown.findMany({
 			where: { deploymentId: { in: allDeploymentIds } },
 			columns: { count: true },
 		});
-		expect(breakdowns).toEqual([{ count: 2 }]);
+		expect(breakdowns.map((row) => row.count).sort()).toEqual([2, 3]);
 	});
 
 	test("deletes logs of deployments that no longer exist", async () => {

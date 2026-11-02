@@ -14,14 +14,14 @@ import {
 	TooltipTrigger,
 } from "@meetploy/storybook";
 
-export function HourlyVisitorEstimateChart({
+export function VisitorsChart({
 	data,
 	isLoading,
 }: Pick<AnalyticsChartProps, "data" | "isLoading">) {
 	return (
 		<div className="relative">
 			<AnalyticsChart
-				title="Hourly visitor estimates over time"
+				title="Visitors Over Time"
 				data={data}
 				isLoading={isLoading}
 				color="var(--color-chart-2)"
@@ -32,7 +32,7 @@ export function HourlyVisitorEstimateChart({
 						render={
 							<button
 								type="button"
-								aria-label="About hourly visitor estimates"
+								aria-label="How visitors are counted"
 								className="text-muted-foreground hover:text-foreground absolute top-4 right-6 rounded p-1"
 							/>
 						}
@@ -40,9 +40,9 @@ export function HourlyVisitorEstimateChart({
 						<Info className="h-4 w-4" />
 					</TooltipTrigger>
 					<TooltipContent>
-						The same visitor can count again in another hour or deployment.
-						These are hourly deployment estimates, not distinct people across
-						the selected period.
+						Each visitor counts once per site per UTC day, in the hour of their
+						first pageview. Identified without cookies by a daily-rotating hash
+						of IP and user agent; bots and non-page requests are excluded.
 					</TooltipContent>
 				</Tooltip>
 			</TooltipProvider>

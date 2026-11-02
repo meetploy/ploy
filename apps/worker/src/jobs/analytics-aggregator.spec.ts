@@ -31,7 +31,9 @@ interface LogInput {
 	id: string;
 	timestamp: Date;
 	processedAt: SQL;
-	visitorHash?: string;
+	isPageview?: boolean;
+	newVisitor?: boolean;
+	sessionPageview?: number;
 	statusCode?: number;
 	path?: string;
 	wallTime?: number;
@@ -54,7 +56,9 @@ async function insertRequestLog(input: LogInput): Promise<void> {
 		processedAt: input.processedAt,
 		wallTime: input.wallTime ?? 10,
 		cpuTime: input.cpuTime ?? 2,
-		visitorHash: input.visitorHash,
+		isPageview: input.isPageview ?? false,
+		newVisitor: input.newVisitor ?? false,
+		sessionPageview: input.sessionPageview,
 		isBrowser: input.isBrowser ?? true,
 		responseContentType: input.responseContentType ?? "text/html",
 		outcome: input.outcome === undefined ? "ok" : input.outcome,
@@ -87,7 +91,6 @@ async function setCursor(at: SQL): Promise<void> {
 
 async function cleanup(): Promise<void> {
 	await db.delete(tables.analyticsBreakdown);
-	await db.delete(tables.analyticsVisitor);
 	await db.delete(tables.projectAnalyticsHourly);
 	await db.delete(tables.requestLog);
 	await db.delete(tables.liveLog);
@@ -138,7 +141,9 @@ describe("analytics aggregator", () => {
 			id: "agg-1",
 			timestamp: HOUR,
 			processedAt: ingestAt(0),
-			visitorHash: "visitor-a",
+			isPageview: true,
+			newVisitor: true,
+			sessionPageview: 1,
 			wallTime: 30,
 			cpuTime: 4,
 		});
@@ -146,7 +151,6 @@ describe("analytics aggregator", () => {
 			id: "agg-2",
 			timestamp: new Date("2026-03-01T10:30:00.000Z"),
 			processedAt: ingestAt(1),
-			visitorHash: "visitor-b",
 			statusCode: 500,
 			wallTime: 10,
 			cpuTime: 1,
@@ -157,7 +161,8 @@ describe("analytics aggregator", () => {
 		const bucket = await getBucket(HOUR);
 		expect(bucket).toBeDefined();
 		expect(bucket?.totalRequests).toBe(2);
-		expect(bucket?.uniqueVisitors).toBe(2);
+		expect(bucket?.uniqueVisitors).toBe(1);
+		expect(bucket?.sessions).toBe(1);
 		expect(bucket?.requestErrors).toBe(1);
 		expect(bucket?.errors).toBe(1);
 		expect(bucket?.sumWallTime).toBe(40);
@@ -165,7 +170,7 @@ describe("analytics aggregator", () => {
 		expect(bucket?.timedRequests).toBe(2);
 		expect(bucket?.sumCpuTime).toBe(5);
 		expect(bucket?.maxCpuTime).toBe(4);
-		// One 2xx text/html browser request.
+		// Only rows flagged as pageviews at ingest count.
 		expect(bucket?.pageviews).toBe(1);
 	});
 
@@ -203,7 +208,9 @@ describe("analytics aggregator", () => {
 			id: "agg-3",
 			timestamp: HOUR,
 			processedAt: ingestAt(0),
-			visitorHash: "visitor-a",
+			isPageview: true,
+			newVisitor: true,
+			sessionPageview: 1,
 		});
 
 		await processAnalyticsAggregationJob();
@@ -215,14 +222,16 @@ describe("analytics aggregator", () => {
 		expect(bucket?.uniqueVisitors).toBe(1);
 	});
 
-	test("counts a repeat visitor only once across runs", async () => {
+	test("counts visitors and sessions from ingest flags across runs", async () => {
 		await setCursor(ingestAt(-1));
 
 		await insertRequestLog({
 			id: "agg-4",
 			timestamp: HOUR,
 			processedAt: ingestAt(0),
-			visitorHash: "visitor-a",
+			isPageview: true,
+			newVisitor: true,
+			sessionPageview: 1,
 		});
 		await processAnalyticsAggregationJob();
 
@@ -232,13 +241,17 @@ describe("analytics aggregator", () => {
 			id: "agg-5",
 			timestamp: new Date("2026-03-01T10:40:00.000Z"),
 			processedAt: ingestAt(2),
-			visitorHash: "visitor-a",
+			isPageview: true,
+			sessionPageview: 2,
 		});
 		await processAnalyticsAggregationJob();
 
 		const bucket = await getBucket(HOUR);
 		expect(bucket?.totalRequests).toBe(2);
+		expect(bucket?.pageviews).toBe(2);
 		expect(bucket?.uniqueVisitors).toBe(1);
+		expect(bucket?.sessions).toBe(1);
+		expect(bucket?.multiPageSessions).toBe(1);
 	});
 
 	test("puts a late-arriving row in its own historical bucket", async () => {
@@ -248,7 +261,6 @@ describe("analytics aggregator", () => {
 			id: "agg-6",
 			timestamp: HOUR,
 			processedAt: ingestAt(0),
-			visitorHash: "visitor-a",
 		});
 		await processAnalyticsAggregationJob();
 
@@ -260,7 +272,6 @@ describe("analytics aggregator", () => {
 			id: "agg-7",
 			timestamp: EARLIER_HOUR,
 			processedAt: ingestAt(2),
-			visitorHash: "visitor-c",
 		});
 		await processAnalyticsAggregationJob();
 

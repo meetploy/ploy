@@ -305,21 +305,17 @@ async function cleanupDbUsageLogs(group: RetentionGroup): Promise<number> {
 }
 
 /**
- * Delete a plan's expired hour buckets from a composite-key analytics table.
+ * Delete a plan's expired analytics_breakdown hour buckets.
  *
  * Rows are addressed by ctid: matching on deployment_id alone also deleted the
  * deployment's in-window rows. The lateral probe walks each deployment's
  * primary key from its oldest bucket, so retained rows are never scanned.
  */
-async function cleanupAnalyticsRows(
+async function cleanupAnalyticsBreakdowns(
 	group: RetentionGroup,
-	table: typeof tables.analyticsVisitor | typeof tables.analyticsBreakdown,
 ): Promise<number> {
-	const label =
-		table === tables.analyticsVisitor
-			? "analytics_visitor"
-			: "analytics_breakdown";
-	const { deleted } = await deleteBatched(label, async () => {
+	const table = tables.analyticsBreakdown;
+	const { deleted } = await deleteBatched("analytics_breakdown", async () => {
 		const result = await withStatementTimeout(DELETE_TIMEOUT_MS, (tx) => {
 			const expired = tx
 				.select({ rowId: sql<string>`${table}.ctid`.as("row_id") })
@@ -353,23 +349,6 @@ async function cleanupAnalyticsRows(
 	});
 
 	return deleted;
-}
-
-/**
- * Per-visitor rows exist only to make unique-visitor counts additive; the
- * derived totals live in project_analytics_hourly, so these can go as soon as
- * their bucket ages out.
- */
-async function cleanupAnalyticsVisitors(
-	group: RetentionGroup,
-): Promise<number> {
-	return await cleanupAnalyticsRows(group, tables.analyticsVisitor);
-}
-
-async function cleanupAnalyticsBreakdowns(
-	group: RetentionGroup,
-): Promise<number> {
-	return await cleanupAnalyticsRows(group, tables.analyticsBreakdown);
 }
 
 /** Received email is kept for this long on every plan. */
@@ -490,11 +469,6 @@ export async function processLogRetentionJob(): Promise<void> {
 			group,
 			cleanupDbUsageLogs,
 		);
-		const visitorsDeleted = await runStep(
-			"analytics_visitor",
-			group,
-			cleanupAnalyticsVisitors,
-		);
 		const breakdownsDeleted = await runStep(
 			"analytics_breakdown",
 			group,
@@ -505,7 +479,6 @@ export async function processLogRetentionJob(): Promise<void> {
 			requestLogsDeleted +
 			liveLogsDeleted +
 			dbUsageLogsDeleted +
-			visitorsDeleted +
 			breakdownsDeleted;
 		if (totalDeleted > 0) {
 			logger.info("Log retention cleanup completed for group", {
@@ -515,7 +488,6 @@ export async function processLogRetentionJob(): Promise<void> {
 				requestLogsDeleted,
 				liveLogsDeleted,
 				dbUsageLogsDeleted,
-				visitorsDeleted,
 				breakdownsDeleted,
 			});
 		}

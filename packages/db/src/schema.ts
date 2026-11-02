@@ -1561,7 +1561,15 @@ export const requestLog = snakeCase.table(
 		origin: text(),
 		requestSize: integer(),
 		responseSize: integer(),
+		// Human page navigation (see isPageviewRequest() in @meetploy/shared),
+		// as opposed to assets, API calls, prefetches, bots and service calls.
+		isPageview: boolean().notNull().default(false),
+		// Cookieless daily-salted visitor hash; set on pageviews only.
 		visitorHash: text(),
+		// First pageview of this visitor on the site in the UTC day.
+		newVisitor: boolean().notNull().default(false),
+		// Position of the pageview in its 30-minute session; 1 starts a session.
+		sessionPageview: integer(),
 		// Bot/browser classification, computed once at ingest from the user-agent
 		// header. Precomputed because the aggregate query would otherwise run two
 		// non-indexable regexes against the headers jsonb for every row.
@@ -3338,8 +3346,13 @@ export const projectAnalyticsHourly = snakeCase.table(
 		deploymentId: cText().notNull(),
 		// Core metrics
 		totalRequests: integer().notNull().default(0),
+		// Visitors first seen in this hour, counted once per site per UTC day.
 		uniqueVisitors: integer().notNull().default(0),
 		pageviews: integer().notNull().default(0),
+		// Sessions started in this hour, and those that reached a second
+		// pageview; bounces are sessions minus multiPageSessions.
+		sessions: integer().notNull().default(0),
+		multiPageSessions: integer().notNull().default(0),
 		errors: integer().notNull().default(0),
 		requestErrors: integer().notNull().default(0),
 		liveLogErrors: integer().notNull().default(0),
@@ -3400,26 +3413,6 @@ export const analyticsCursor = snakeCase.table("analytics_cursor", {
 		.defaultNow()
 		.$onUpdate(() => new Date()),
 });
-
-// Distinct visitors per (deployment, hour). Counting distinct visitor hashes is
-// not additive, so instead each hash is recorded once and the number of rows
-// actually inserted becomes the increment applied to
-// project_analytics_hourly.uniqueVisitors. Exact and incremental.
-export const analyticsVisitor = snakeCase.table(
-	"analytics_visitor",
-	{
-		// No FK: follows the high-volume analytics tables.
-		deploymentId: cText().notNull(),
-		periodStart: timestamp().notNull(),
-		visitorHash: text().notNull(),
-	},
-	(table) => [
-		primaryKey({
-			columns: [table.deploymentId, table.periodStart, table.visitorHash],
-		}),
-		index("analytics_visitor_period_idx").on(table.periodStart),
-	],
-);
 
 export const AnalyticsDimension = {
 	CONTENT_TYPE: "content_type",
