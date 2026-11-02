@@ -185,3 +185,42 @@ it("bounds transfer indices and refuses mixed immutable manifests", () => {
 		}).success,
 	).toBe(false);
 });
+
+it("retains immutable original full assertion provenance without upgrading hashless legacy metadata", () => {
+	const legacy = claim();
+	const born = executionControlClaimSchema.parse({
+		...legacy,
+		executionAssertionHash: "e".repeat(64),
+	});
+	expect(executionControlClaimSchema.parse(legacy)).not.toHaveProperty(
+		"executionAssertionHash",
+	);
+	expect(() =>
+		assertExecutionControlClaimsTransition([], [born], 3, 4),
+	).not.toThrow();
+	expect(() =>
+		assertExecutionControlClaimsTransition([legacy], [legacy], 4, 5),
+	).not.toThrow();
+	expect(() =>
+		assertExecutionControlClaimsTransition([legacy], [born], 4, 5),
+	).toThrow("EXECUTION_CONTROL_CLAIM_CONFLICT");
+	expect(() =>
+		assertExecutionControlClaimsTransition([born], [legacy], 4, 5),
+	).toThrow("EXECUTION_CONTROL_CLAIM_CONFLICT");
+	expect(() =>
+		assertExecutionControlClaimsTransition(
+			[born],
+			[{ ...born, executionAssertionHash: "f".repeat(64) }],
+			4,
+			5,
+		),
+	).toThrow("EXECUTION_CONTROL_CLAIM_CONFLICT");
+	expect(() =>
+		assertExecutionControlClaimsTransition(
+			[born],
+			[{ ...born, state: "unknown" }],
+			4,
+			5,
+		),
+	).not.toThrow();
+});

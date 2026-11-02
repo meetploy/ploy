@@ -20,6 +20,8 @@ export const executionControlClaimSchema = z
 		controllerInstanceId: id,
 		rootBootId: id,
 		requestHash: hash,
+		/** NEW authenticated claim birth only; absence on historical passive metadata never backfills. */
+		executionAssertionHash: hash.optional(),
 		idempotencyKey: id,
 		nonceHash: hash,
 		planOperationId: id,
