@@ -10,6 +10,7 @@ import {
 	executionAllocationRecordSchema,
 	executionAttemptRecordSchema,
 	trustedExecutionIssuerSchema,
+	assertExecutionWorkspaceRecoveryBinding,
 } from "./execution-ledger.js";
 import { ExecutionProofClient } from "./execution-proof-client.js";
 import {
@@ -130,6 +131,7 @@ export async function issueExecutionRootSnapshot(
 			}
 			const allocation = executionAllocationRecordSchema.parse(rawAllocation);
 			const attempt = executionAttemptRecordSchema.parse(rawAttempt);
+			assertExecutionWorkspaceRecoveryBinding(attempt);
 			const subject = request.pin.subject;
 			const source = attempt.binding.source;
 			const registration = subject.controllerReadyEvidence;

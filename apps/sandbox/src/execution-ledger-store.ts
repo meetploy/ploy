@@ -11,6 +11,7 @@ import {
 	trustedExecutionIssuerSchema,
 	executionAttemptMatchesAllocation,
 	assertExecutionControlClaimsTransition,
+	assertExecutionWorkspaceRecoveryBinding,
 } from "@meetploy/sandbox-core";
 
 import type {
@@ -150,6 +151,18 @@ function unchangedAttempt(
 	before: ExecutionAttemptRecord,
 	after: ExecutionAttemptRecord,
 ): void {
+	if (
+		executionCanonicalHash(
+			"workspace-recovery-journal",
+			before.journal.recoveryAdmissionV3 ?? null,
+		) !==
+		executionCanonicalHash(
+			"workspace-recovery-journal",
+			after.journal.recoveryAdmissionV3 ?? null,
+		)
+	) {
+		failure("EXECUTION_WORKSPACE_BINDING_IMMUTABLE");
+	}
 	const {
 		status: _oldStatus,
 		active: _oldActive,
@@ -403,13 +416,30 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 			await insertAttempt(tx, first, sandbox);
 		});
 	},
-	async reserveNext(scope, expectedCasRevision, rawAttempt, sandbox) {
-		locked(scope);
+	async reserveNext(
+		scope,
+		expectedCasRevision,
+		rawAttempt,
+		sandbox,
+		assertAdmissionFresh,
+	) {
+		const check = () => {
+			locked(scope);
+			assertAdmissionFresh?.();
+			locked(scope);
+		};
+		check();
 		const next = executionAttemptRecordSchema.parse(rawAttempt);
+		assertExecutionWorkspaceRecoveryBinding(next);
+		if (!next.journal.recoveryAdmissionV3) {
+			failure("EXECUTION_WORKSPACE_BINDING_REQUIRED");
+		}
 		await database().transaction(async (tx) => {
+			check();
 			await tx.execute(
 				sql`SELECT id FROM execution_allocation WHERE id=${scope.allocationId} AND organization_id=${scope.organizationId} AND project_id=${scope.projectId} FOR UPDATE`,
 			);
+			check();
 			const row = await tx.query.executionAllocation.findFirst({
 				where: {
 					id: scope.allocationId,
@@ -417,6 +447,7 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 					projectId: scope.projectId,
 				},
 			});
+			check();
 			if (!row) {
 				failure();
 			}
@@ -440,12 +471,15 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 					projectId: scope.projectId,
 				},
 			});
+			check();
 			if (!previousRow) {
 				failure();
 			}
-			const previous = fromAttempt(previousRow);
-			const erase = previous.journal.slots.erase;
+			const previous = fromAttempt(previousRow),
+				erase = previous.journal.slots.erase,
+				source = next.binding.source;
 			if (
+				!("predecessorAttemptId" in source) ||
 				previous.active ||
 				previous.status !== "erased" ||
 				!erase ||
@@ -455,12 +489,18 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 				!erase.completedAt ||
 				next.epoch !== previous.epoch + 1 ||
 				next.bootId === previous.bootId ||
-				next.id === previous.id
+				next.id === previous.id ||
+				source.predecessorAttemptId !== previous.id ||
+				source.predecessorEpoch !== previous.epoch ||
+				source.predecessorBootId !== previous.bootId ||
+				source.predecessorErasureReceiptId !== erase.receiptId
 			) {
 				failure();
 			}
+			check();
 			await insertAttempt(tx, next, sandbox);
-			await tx
+			check();
+			const updated = await tx
 				.update(tables.executionAllocation)
 				.set({
 					currentAttemptId: next.id,
@@ -469,8 +509,14 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 				})
 				.where(
 					sql`${tables.executionAllocation.id}=${parent.id} AND ${tables.executionAllocation.casRevision}=${expectedCasRevision}`,
-				);
+				)
+				.returning({ id: tables.executionAllocation.id });
+			check();
+			if (updated.length !== 1) {
+				failure("EXECUTION_LEDGER_CAS_CONFLICT");
+			}
 		});
+		check();
 	},
 	async updateAttempt(
 		scope,

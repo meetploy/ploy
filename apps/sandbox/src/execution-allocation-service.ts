@@ -12,6 +12,7 @@ import {
 	parseExecutionJson,
 	remainingLeaseTtlSeconds,
 	trustedExecutionIssuerSchema,
+	assertExecutionWorkspaceRecoveryBinding,
 } from "@meetploy/sandbox-core";
 
 import { PROVISION_TIMEOUT_MS } from "./boat-runtime.js";
@@ -87,6 +88,7 @@ export class PrivateExecutionAllocationService {
 			}
 			const allocation = executionAllocationRecordSchema.parse(parentRow);
 			let attempt = executionAttemptRecordSchema.parse(first);
+			assertExecutionWorkspaceRecoveryBinding(attempt);
 			if (
 				!executionAttemptMatchesAllocation(allocation, attempt) ||
 				allocation.currentAttemptId !== attemptId ||
@@ -181,6 +183,7 @@ export class PrivateExecutionAllocationService {
 				}
 				const parent = executionAllocationRecordSchema.parse(parentRaw),
 					current = executionAttemptRecordSchema.parse(row);
+				assertExecutionWorkspaceRecoveryBinding(current);
 				if (
 					!executionAttemptMatchesAllocation(parent, current) ||
 					parent.currentAttemptId !== attemptId ||

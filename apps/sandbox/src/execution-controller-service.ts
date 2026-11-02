@@ -12,6 +12,7 @@ import {
 	trustedExecutionIssuerSchema,
 	verifyExecutionSignature,
 	executionAttemptMatchesAllocation,
+	assertExecutionWorkspaceRecoveryBinding,
 } from "@meetploy/sandbox-core";
 
 import {
@@ -114,6 +115,7 @@ export class PrivateExecutionControllerService {
 			}
 			const allocation = executionAllocationRecordSchema.parse(rawAllocation);
 			let attempt = executionAttemptRecordSchema.parse(rawAttempt);
+			assertExecutionWorkspaceRecoveryBinding(attempt);
 			if (!executionAttemptMatchesAllocation(allocation, attempt)) {
 				return unknown();
 			}
@@ -196,6 +198,7 @@ export class PrivateExecutionControllerService {
 				}
 				const parent = executionAllocationRecordSchema.parse(parentRow);
 				const current = executionAttemptRecordSchema.parse(attemptRow);
+				assertExecutionWorkspaceRecoveryBinding(current);
 				if (
 					!executionAttemptMatchesAllocation(parent, current) ||
 					parent.id !== scope.allocationId ||

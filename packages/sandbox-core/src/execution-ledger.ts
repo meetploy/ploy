@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
 	isCanonicalExecutionPublicKey,
 	executionCanonicalHash,
+	ExecutionAuthorityError,
 } from "./execution-authority.js";
 import {
 	executionControlClaimsSchema,
@@ -14,6 +15,10 @@ import {
 	recoveryAdmissionSubjectSchema,
 	controllerReadyEvidenceSchema,
 } from "./execution-proof-contract.js";
+import {
+	executionWorkspaceRecoveryAdmissionDescriptorSchema,
+	verifyWorkspaceRecoveryAdmissionSubject,
+} from "./execution-workspace-admission.js";
 
 const id = z.string().regex(/^[A-Za-z0-9_.:-]{1,200}$/);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -177,6 +182,8 @@ export const executionAttemptJournalSchema = z
 	.object({
 		schemaVersion: z.literal(2),
 		controlClaims: executionControlClaimsSchema.optional(),
+		recoveryAdmissionV3:
+			executionWorkspaceRecoveryAdmissionDescriptorSchema.optional(),
 		controllerReadyEvidence: controllerReadyEvidenceSchema.optional(),
 		creation: z.lazy(() => executionCreationContextSchema).optional(),
 		slots: z.partialRecord(
@@ -253,6 +260,20 @@ export const executionAttemptRecordSchema = z
 	.strict()
 	.superRefine((value, context) => {
 		const source = value.binding.source;
+		if (value.journal.recoveryAdmissionV3 !== undefined) {
+			try {
+				verifyWorkspaceRecoveryAdmissionSubject(
+					value.journal.recoveryAdmissionV3,
+					source,
+				);
+			} catch {
+				context.addIssue({
+					code: "custom",
+					message:
+						"Workspace recovery descriptor differs from the actual attempt subject",
+				});
+			}
+		}
 		for (const claim of value.journal.controlClaims ?? []) {
 			const stage = executionControlStage[claim.action];
 			const slot = stage ? value.journal.slots[stage] : undefined;
@@ -396,6 +417,7 @@ export interface ExecutionLedgerStore {
 		expectedCasRevision: number,
 		attempt: ExecutionAttemptRecord,
 		sandbox: { image: string; volumeName: string },
+		assertAdmissionFresh?: () => void,
 	) => Promise<void>;
 	updateAttempt: (
 		scope: ExecutionLedgerScope,
@@ -460,3 +482,17 @@ export const executionCreationContextSchema = z
 			value.requestedAt + value.ttlSeconds * 1000 <= value.absoluteExpiresAt,
 		{ message: "Provider create TTL exceeds the immutable deadline" },
 	);
+export function assertExecutionWorkspaceRecoveryBinding(
+	attempt: ExecutionAttemptRecord,
+): void {
+	if (!("backupBindingHash" in attempt.binding.source)) {
+		return;
+	}
+	if (!attempt.journal.recoveryAdmissionV3) {
+		throw new ExecutionAuthorityError("EXECUTION_WORKSPACE_BINDING_REQUIRED");
+	}
+	verifyWorkspaceRecoveryAdmissionSubject(
+		attempt.journal.recoveryAdmissionV3,
+		attempt.binding.source,
+	);
+}

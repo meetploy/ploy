@@ -92,3 +92,27 @@ export function deriveWorkspaceRecoveryExecutionAdmission(raw: unknown) {
 		return invalid();
 	}
 }
+export function verifyWorkspaceRecoveryAdmissionSubject(
+	rawDescriptor: unknown,
+	rawSubject: unknown,
+) {
+	const derived = deriveWorkspaceRecoveryExecutionAdmission(rawDescriptor);
+	try {
+		const input =
+			typeof rawSubject === "string"
+				? parseExecutionJson(rawSubject)
+				: rawSubject;
+		executionSignedBytes(input);
+		const subject = recoveryAdmissionSubjectSchema.parse(input);
+		if (
+			!executionSignedBytes(subject).equals(
+				executionSignedBytes(derived.subject),
+			)
+		) {
+			throw new ExecutionAuthorityError("EXECUTION_WORKSPACE_BINDING_MISMATCH");
+		}
+		return derived;
+	} catch {
+		throw new ExecutionAuthorityError("EXECUTION_WORKSPACE_BINDING_MISMATCH");
+	}
+}
