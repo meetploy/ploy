@@ -8,6 +8,14 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./root-transport": {
+			"types": "./dist/execution-root-transport.d.ts",
+			"import": "./dist/execution-root-transport.js"
+		},
+		"./root-provision": {
+			"types": "./dist/execution-root-provision.d.ts",
+			"import": "./dist/execution-root-provision.js"
 		}
 	},
 	"module": "./dist/index.js",
