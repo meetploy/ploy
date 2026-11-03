@@ -28,6 +28,10 @@
 		"./initial-lifecycle": {
 			"types": "./dist/execution-initial-lifecycle.d.ts",
 			"import": "./dist/execution-initial-lifecycle.js"
+		},
+		"./initial-state": {
+			"types": "./dist/execution-initial-state.d.ts",
+			"import": "./dist/execution-initial-state.js"
 		}
 	},
 	"module": "./dist/index.js",
