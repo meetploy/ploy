@@ -41,10 +41,14 @@ async function inject(
 		config?: WebAnalyticsConfig;
 	} = {},
 ) {
-	const request = new Request(
-		`${ORIGIN}${options.pathname ?? "/"}`,
-		options.request,
-	);
+	// A browser page navigation unless the test says otherwise.
+	const request = new Request(`${ORIGIN}${options.pathname ?? "/"}`, {
+		...options.request,
+		headers: {
+			"Sec-Fetch-Dest": "document",
+			...options.request?.headers,
+		},
+	});
 	const prepared = prepareWebAnalyticsRequest(request, {
 		config: options.config ?? config,
 		pathname: options.pathname ?? "/",
@@ -113,6 +117,40 @@ describe("injectWebAnalytics", () => {
 			},
 		});
 		expect(request.headers.get("If-None-Match")).toBeNull();
+	});
+
+	it.each<[string, Record<string, string>, boolean]>([
+		["a browser navigation", { "Sec-Fetch-Dest": "document" }, true],
+		["an iframe", { "Sec-Fetch-Dest": "iframe" }, true],
+		["a metadata-less HTML client", { Accept: "text/html,*/*;q=0.8" }, true],
+		[
+			"a browser fetch()",
+			{ "Sec-Fetch-Dest": "empty", Accept: "text/html" },
+			false,
+		],
+		["a JSON API client", { Accept: "application/json" }, false],
+		["HTML at q=0", { Accept: "text/html;q=0, application/json" }, false],
+		["a wildcard-only client", { Accept: "*/*" }, false],
+		["a client without Accept", {}, false],
+	])("prepares %s: %s", (_name, headers, expected) => {
+		const request = new Request(`${ORIGIN}/api/items`, {
+			headers: {
+				...headers,
+				"If-None-Match": '"json-v1"',
+				"If-Modified-Since": "Mon, 01 Jan 2024 00:00:00 GMT",
+			},
+		});
+		expect(
+			prepareWebAnalyticsRequest(request, {
+				config,
+				pathname: "/api/items",
+				trustedInternal: false,
+			}),
+		).toBe(expected);
+		if (!expected) {
+			expect(request.headers.get("If-None-Match")).toBe('"json-v1"');
+			expect(request.headers.get("If-Modified-Since")).not.toBeNull();
+		}
 	});
 
 	it("leaves validators alone while auto-injection is off", async () => {

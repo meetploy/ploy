@@ -512,6 +512,23 @@ function looksLikeText(bytes: Uint8Array): boolean {
 	return i < bytes.length && bytes[i] === 0x3c;
 }
 
+/** Whether an Accept header explicitly asks for HTML (`text/html`, q > 0). */
+function acceptsHtml(accept: string | null): boolean {
+	return (accept ?? "").split(",").some((range) => {
+		const [type, ...params] = range.split(";").map((part) => part.trim());
+		if (type?.toLowerCase() !== "text/html") {
+			return false;
+		}
+		const quality = params.find((param) => /^q\s*=/i.test(param));
+		return quality === undefined || Number(quality.split("=")[1]?.trim()) > 0;
+	});
+}
+
+/**
+ * Only page loads are candidates: browsers mark them with Sec-Fetch-Dest;
+ * clients without fetch metadata must explicitly accept HTML. API calls and
+ * other fetches keep their validators untouched.
+ */
 function eligibleRequest(
 	request: Request,
 	pathname: string,
@@ -522,7 +539,9 @@ function eligibleRequest(
 		!trustedInternal &&
 		request.method === "GET" &&
 		!pathname.startsWith("/_ploy/") &&
-		(fetchDest === null || ["document", "iframe", "frame"].includes(fetchDest))
+		(fetchDest === null
+			? acceptsHtml(request.headers.get("Accept"))
+			: ["document", "iframe", "frame"].includes(fetchDest))
 	);
 }
 
