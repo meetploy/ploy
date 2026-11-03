@@ -314,7 +314,7 @@ const SESSION_SCRIPT = [
 	"local now=tonumber(ARGV[3]) local idle=tonumber(ARGV[4])",
 	"for j=1,2 do local snap=ARGV[4+j] if snap~='-' and (redis.call('GET',KEYS[3+j]) or '')~=snap then return {'',-1} end end",
 	"local function parse(k) local v=redis.call('GET',k) if not v then return nil end local a,b,c=string.match(v,'^([^|]+)|(%d+)|(%d+)$') if not a then return nil end return a,tonumber(b),tonumber(c) end",
-	"local function live(k) local s,d,f=parse(k) if s and d>now and f-idle<=now then return s end return nil end",
+	"local function live(k) local s,d,f=parse(k) if s and d>now and f-idle<now then return s end return nil end",
 	"local function keep(k,s) local o,d,f=parse(k) local dl=tonumber(ARGV[2]) local fs=now if o==s then dl=math.max(d,dl) fs=math.min(f,now) end redis.call('SET',k,s..'|'..string.format('%d',dl)..'|'..string.format('%d',fs),'PXAT',string.format('%d',dl)) end",
 	"local s=live(KEYS[1]) if s then keep(KEYS[1],s) return {s,0} end",
 	"for j=2,3 do if KEYS[j]~=KEYS[1] then s=live(KEYS[j]) if s then keep(KEYS[1],s) keep(KEYS[j],s) return {s,0} end end end",

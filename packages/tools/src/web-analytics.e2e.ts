@@ -344,6 +344,16 @@ describe("sessions and identity", () => {
 		expect(new Set((await events()).map((e) => e.sessionId)).size).toBe(1);
 	});
 
+	test("splits events exactly 30 minutes apart in either order", async () => {
+		await send(0, { ip: "198.51.100.64" });
+		await send(30 * MINUTE, { ip: "198.51.100.64" });
+		await send(30 * MINUTE, { ip: "198.51.100.65" });
+		await send(0, { ip: "198.51.100.65" });
+		const rows = await sessions();
+		expect(rows).toHaveLength(4);
+		expect(rows.every((session) => session.pageviews === 1)).toBe(true);
+	});
+
 	test("does not join a next-day session more than 30 minutes later", async () => {
 		base = day + DAY;
 		await send(31 * MINUTE, { ip: "198.51.100.63" });
