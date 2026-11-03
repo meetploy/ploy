@@ -216,6 +216,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 ### Database Operations
 
 - Use the local `migrations` skill for migration generation, review, edits, and merge conflicts.
+- `runMigrations()` requires an explicit nonblank `DATABASE_URL` before constructing a database client; it never falls back to a development target. For isolated tests, verify the resolved host, port and database belong to the owned fixture before importing/running the migrator. A container readiness check alone does not bind the Node process to that database.
 - Use Drizzle ORM with latest object syntax
 - The schema uses camelCase in TypeScript but the actual database columns are snake_case (tables are declared with `snakeCase.table()` from `drizzle-orm/pg-core`). When writing raw SQL, always use snake_case column names (e.g. `user_id`, not `userId`).
 - For reads: Use `db().query.<table>.findMany()` or `db().query.<table>.findFirst()`

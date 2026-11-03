@@ -295,8 +295,8 @@ export class RootGuestBootstrap {
 		pinned(SELF, this.#expected.journal.bootstrapSha256, 1048576);
 		pinned(JOURNAL, JOURNAL_SHA, 1048576);
 	}
-	prepare(descriptorJson, runtime, rawConfig) {
-		let intent;
+	reserveBootstrap(descriptorJson, runtime, rawConfig) {
+		let intent, runtimeCopy, configCopy;
 		try {
 			this.#current();
 			if (
@@ -305,52 +305,73 @@ export class RootGuestBootstrap {
 				!Buffer.isBuffer(runtime) ||
 				runtime.length < 1 ||
 				runtime.length > 16777216 ||
-				digest(runtime) !== this.#expected.journal.applicationRuntimeSha256
-			)
-				fail();
+				!Buffer.isBuffer(rawConfig) ||
+				rawConfig.length < 1 ||
+				rawConfig.length > 65536
+			) fail();
+			runtimeCopy = Buffer.from(runtime);
+			configCopy = Buffer.from(rawConfig);
+			if (digest(runtimeCopy) !== this.#expected.journal.applicationRuntimeSha256) fail();
 			const descriptor = JSON.parse(descriptorJson);
-			if (
-				descriptor.action !== "bootstrap-pinned" ||
-				descriptor.index !== null ||
-				actors().length !== 0
-			)
-				fail();
-			const { configSha256 } = parseConfig(rawConfig, this.#expected);
+			if (descriptor.action !== "bootstrap-pinned" || descriptor.index !== null || actors().length !== 0) fail();
+			const { configSha256 } = parseConfig(configCopy, this.#expected);
 			intent = this.#journal.reserve(descriptor);
-			this.#journal.markDispatched(intent);
+			const handle = Object.freeze({});
+			this.#handles.set(handle, {
+				intent, configSha256, runtime: runtimeCopy, config: configCopy,
+				phase: "reserved", child: undefined, pid: undefined, start: undefined,
+			});
+			return handle;
+		} catch {
+			runtimeCopy?.fill(0);
+			configCopy?.fill(0);
+			if (intent) this.#invalid = true;
+			fail();
+		}
+	}
+	dispatchReserved(handle) {
+		const state = this.#handles.get(handle);
+		if (!state || state.phase !== "reserved") fail();
+		state.phase = "dispatching";
+		try {
+			this.#current();
+			if (actors().length !== 0 || digest(state.runtime) !== this.#expected.journal.applicationRuntimeSha256 || parseConfig(state.config, this.#expected).configSha256 !== state.configSha256) fail();
+			this.#journal.markDispatched(state.intent);
 			makeDirectory("/opt/ploy", 0o755, "/opt");
 			makeDirectory(APPLICATION, 0o755, "/opt/ploy", true);
 			makeDirectory(PRIVATE, 0o500, BASE, true);
 			makeDirectory(HOME, 0o755, "/home", true);
-			writeFresh(PAUSED, runtime, 0o444, APPLICATION);
-			writeFresh(NORMAL, runtime, 0o444, APPLICATION);
-			writeFresh(CONFIG, rawConfig, 0o600, PRIVATE);
-			const a = pinned(
-					PAUSED,
-					this.#expected.journal.applicationRuntimeSha256,
-					16777216,
-				),
-				b = pinned(
-					NORMAL,
-					this.#expected.journal.applicationRuntimeSha256,
-					16777216,
-				);
+			writeFresh(PAUSED, state.runtime, 0o444, APPLICATION);
+			writeFresh(NORMAL, state.runtime, 0o444, APPLICATION);
+			writeFresh(CONFIG, state.config, 0o600, PRIVATE);
+			const a = pinned(PAUSED, this.#expected.journal.applicationRuntimeSha256, 16777216),
+				b = pinned(NORMAL, this.#expected.journal.applicationRuntimeSha256, 16777216);
 			if (a.inode === b.inode && a.device === b.device) fail();
 			this.#current();
-			const handle = Object.freeze({});
-			this.#handles.set(handle, {
-				intent,
-				configSha256,
-				phase: "prepared",
-				child: undefined,
-				pid: undefined,
-				start: undefined,
-			});
+			state.phase = "prepared";
 			return handle;
 		} catch {
-			if (intent) this.#invalid = true;
+			state.phase = "failed";
+			this.#invalid = true;
 			fail();
+		} finally {
+			state.runtime?.fill(0);
+			state.config?.fill(0);
+			state.runtime = undefined;
+			state.config = undefined;
 		}
+	}
+	cancelReserved(handle) {
+		const state = this.#handles.get(handle);
+		if (!state || state.phase !== "reserved") fail();
+		state.phase = "cancelled";
+		state.runtime?.fill(0);
+		state.config?.fill(0);
+		state.runtime = undefined;
+		state.config = undefined;
+	}
+	prepare(descriptorJson, runtime, rawConfig) {
+		return this.dispatchReserved(this.reserveBootstrap(descriptorJson, runtime, rawConfig));
 	}
 	async spawnPaused(handle) {
 		const state = this.#handles.get(handle);
