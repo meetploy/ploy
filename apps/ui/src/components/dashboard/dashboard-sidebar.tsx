@@ -115,7 +115,7 @@ const PROJECT_NAVIGATION: readonly NavItem[] = [
 	},
 	{
 		href: "analytics",
-		label: "Request analytics",
+		label: "Analytics",
 		icon: BarChart3,
 	},
 	{

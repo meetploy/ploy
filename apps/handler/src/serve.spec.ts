@@ -1434,6 +1434,117 @@ describe("generateWrapperCode worker boundary", () => {
 	});
 });
 
+describe("web analytics routing", () => {
+	const siteToken = `wa_${"e".repeat(32)}`;
+	function env(
+		webAnalytics: { siteToken: string; autoInject: boolean } | undefined,
+		page = "<html><head></head><body>hi</body></html>",
+	) {
+		const internal = vi.fn(async () => new Response("{}"));
+		const userFetch = vi.fn(
+			async () =>
+				new Response(page, {
+					headers: { "Content-Type": "text/html; charset=utf-8" },
+				}),
+		);
+		return {
+			internal,
+			userFetch,
+			value: {
+				RESPONSE_COMPRESSION: "edge",
+				internal: { fetch: internal },
+				loader: {
+					get: () => ({ getEntrypoint: () => ({ fetch: userFetch }) }),
+				},
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({
+						manifest: null,
+						deployment: {
+							projectId: "project",
+							organizationId: "org",
+							deploymentId: "deployment",
+							projectKind: "dynamic",
+							webAnalytics,
+						},
+					}),
+				},
+			} as never,
+		};
+	}
+
+	it("injects the tracker into worker HTML only while enabled", async () => {
+		const enabled = env({ siteToken, autoInject: true });
+		const response = await serveModule.default.fetch(
+			new Request("https://site.example/", {
+				headers: { "Sec-Fetch-Dest": "document" },
+			}),
+			enabled.value,
+			{} as never,
+		);
+		expect(await response.text()).toContain(
+			`<script defer src="/_ploy/insights/script.js" data-ploy-site="${siteToken}"></script></head>`,
+		);
+		const disabled = env(undefined);
+		const plain = await serveModule.default.fetch(
+			new Request("https://site.example/"),
+			disabled.value,
+			{} as never,
+		);
+		expect(await plain.text()).not.toContain("_ploy/insights");
+	});
+
+	it("serves the tracker and forwards beacons with the resolved scope", async () => {
+		const enabled = env({ siteToken, autoInject: false });
+		const script = await serveModule.default.fetch(
+			new Request("https://site.example/_ploy/insights/script.js"),
+			enabled.value,
+			{} as never,
+		);
+		expect(script.status).toBe(200);
+		expect(enabled.userFetch).not.toHaveBeenCalled();
+		const request = new Request("https://site.example/_ploy/insights/event", {
+			method: "POST",
+			headers: {
+				Origin: "http://site.example",
+				"User-Agent": "Mozilla/5.0 Firefox/131.0",
+			},
+			body: JSON.stringify({
+				v: 1,
+				site: siteToken,
+				id: "00000000-0000-4000-8000-000000000001",
+				path: "/",
+				nav: "load",
+			}),
+		});
+		Object.defineProperty(request, "cf", {
+			value: { clientIp: "198.51.100.9" },
+		});
+		const beacon = await serveModule.default.fetch(
+			request,
+			enabled.value,
+			{} as never,
+		);
+		expect(beacon.status).toBe(204);
+		const [, init] = enabled.internal.mock.calls[0] as unknown as [
+			string,
+			RequestInit,
+		];
+		expect(JSON.parse(init.body as string)).toMatchObject({
+			projectId: "project",
+			deploymentId: "deployment",
+			host: "site.example",
+			clientIp: "198.51.100.9",
+		});
+		const disabled = env(undefined);
+		const missing = await serveModule.default.fetch(
+			new Request("https://site.example/_ploy/insights/script.js"),
+			disabled.value,
+			{} as never,
+		);
+		expect(missing.status).toBe(404);
+	});
+});
+
 describe("trusted deployment resolution", () => {
 	it("preserves trusted correlation on platform startup failures", async () => {
 		const requestId = crypto.randomUUID();

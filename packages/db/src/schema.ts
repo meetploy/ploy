@@ -3421,6 +3421,69 @@ export const analyticsVisitor = snakeCase.table(
 	],
 );
 
+// Browser web analytics: opt-in, cookieless pageview beacons. Kept apart from
+// the request (Traffic) tables above; never stores raw IPs or user agents.
+export const webAnalyticsSite = snakeCase.table("web_analytics_site", {
+	projectId: cText()
+		.primaryKey()
+		.references(() => project.id, { onDelete: "cascade" }),
+	enabled: boolean().notNull().default(false),
+	autoInject: boolean().notNull().default(true),
+	// Public, publish-only site capability embedded in the tracking snippet.
+	siteToken: text().notNull().unique(),
+	createdAt: timestamp().notNull().defaultNow(),
+	updatedAt: timestamp().notNull().defaultNow(),
+});
+
+export const webAnalyticsEvent = snakeCase.table(
+	"web_analytics_event",
+	{
+		// No FK: high-volume table; rows expire with retention.
+		projectId: cText().notNull(),
+		eventId: text().notNull(),
+		deploymentId: cText().notNull(),
+		occurredAt: timestamp().notNull(),
+		// Daily, site-scoped HMAC; the salt lives only in Redis until midnight UTC.
+		visitorHash: text().notNull(),
+		sessionId: text().notNull(),
+		path: text().notNull(),
+		referrerHost: text(),
+		device: text().notNull(),
+		browser: text().notNull(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.eventId] }),
+		index("web_analytics_event_project_time_idx").on(t.projectId, t.occurredAt),
+		index("web_analytics_event_expiry_idx").on(t.expiresAt),
+	],
+);
+
+export const webAnalyticsSession = snakeCase.table(
+	"web_analytics_session",
+	{
+		projectId: cText().notNull(),
+		sessionId: text().notNull(),
+		startedAt: timestamp().notNull(),
+		lastSeenAt: timestamp().notNull(),
+		pageviews: integer().notNull().default(1),
+		entryPath: text().notNull(),
+		exitPath: text().notNull(),
+		referrerHost: text(),
+		device: text().notNull(),
+		browser: text().notNull(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.sessionId] }),
+		index("web_analytics_session_project_start_idx").on(
+			t.projectId,
+			t.startedAt,
+		),
+		index("web_analytics_session_expiry_idx").on(t.expiresAt),
+	],
+);
+
 export const AnalyticsDimension = {
 	CONTENT_TYPE: "content_type",
 	ORIGIN: "origin",

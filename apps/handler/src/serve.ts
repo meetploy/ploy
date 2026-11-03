@@ -27,6 +27,10 @@ import {
 	type ScopedServiceProps,
 } from "@/scoped-service.js";
 import { createToken } from "@/token.js";
+import {
+	handleWebAnalyticsRequest,
+	injectWebAnalytics,
+} from "@/web-analytics.js";
 import { userWorkerId, workerBindingIdentity } from "@/worker-id.js";
 
 import {
@@ -40,6 +44,7 @@ import {
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
+	WEB_ANALYTICS_PREFIX,
 	type WorkerInvocationKind,
 	workerInvocationKind,
 	AI_DELEGATION_RUNTIME_CODE,
@@ -1439,6 +1444,13 @@ export function authProxyHeaders(
 	return headers;
 }
 
+/** The visitor IP set by the edge ingress; never a client-supplied header. */
+function trustedClientIp(request: Request): string | undefined {
+	const clientIp = (request as Request & { cf?: { clientIp?: unknown } }).cf
+		?.clientIp;
+	return typeof clientIp === "string" && clientIp ? clientIp : undefined;
+}
+
 export function resolvePublicProtocol(env: {
 	PUBLIC_PROTOCOL?: string;
 	NODE_ENV?: string;
@@ -2778,7 +2790,21 @@ const handler = {
 			const id = userWorkerId(projectId, deploymentId);
 			const fsDir = `sites/${projectId}/${deploymentId}/`;
 
+			const publicOrigin = `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`;
 			const response = await (async (): Promise<Response> => {
+				if (pathname.startsWith(WEB_ANALYTICS_PREFIX)) {
+					return await handleWebAnalyticsRequest(event, pathname, {
+						config: deployment.webAnalytics,
+						trustedInternal,
+						publicOrigin,
+						host,
+						clientIp: trustedClientIp(request),
+						projectId,
+						deploymentId,
+						internal: env.internal,
+					});
+				}
+
 				// Handle Ploy Auth routes (/_ploy/auth/*)
 				if (pathname.startsWith("/_ploy/auth/")) {
 					const authBinding = deployment.authBinding;
@@ -2806,7 +2832,7 @@ const handler = {
 								headers: authProxyHeaders(event, {
 									requestId,
 									attemptId,
-									publicOrigin: `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`,
+									publicOrigin,
 								}),
 								body:
 									event.method !== "GET" && event.method !== "HEAD"
@@ -3505,7 +3531,12 @@ const handler = {
 				throw error;
 			});
 			const observedResponse = withTraceHeaders(
-				response,
+				await injectWebAnalytics(event, response, {
+					config: deployment.webAnalytics,
+					pathname,
+					trustedInternal,
+					publicOrigin,
+				}),
 				projectId,
 				deploymentId,
 			);

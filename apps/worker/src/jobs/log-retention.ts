@@ -12,6 +12,7 @@ import {
 import { logger } from "@meetploy/logger";
 import { resolveLogRetentionDays } from "@meetploy/shared";
 import { cleanupExpiredProductAnalytics } from "@meetploy/tools";
+import { cleanupExpiredWebAnalytics } from "@meetploy/tools/web-analytics";
 
 import type { SQLWrapper } from "@meetploy/db";
 
@@ -530,6 +531,15 @@ export async function processLogRetentionJob(): Promise<void> {
 				(
 					await deleteBatched("product_analytics_event", () =>
 						cleanupExpiredProductAnalytics(DELETE_BATCH_SIZE),
+					)
+				).deleted,
+		],
+		[
+			"web_analytics",
+			async () =>
+				(
+					await deleteBatched("web_analytics", () =>
+						cleanupExpiredWebAnalytics(DELETE_BATCH_SIZE),
 					)
 				).deleted,
 		],

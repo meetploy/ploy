@@ -738,4 +738,10 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.projectCronBinding.id,
 		}),
 	},
+	webAnalyticsSite: {
+		project: r.one.project({
+			from: r.webAnalyticsSite.projectId,
+			to: r.project.id,
+		}),
+	},
 }));

@@ -178,7 +178,7 @@ export function ProductAnalyticsDashboard({
 					href={`/dashboard/${orgId}/${projectId}/analytics`}
 					className="text-primary inline-flex items-center gap-1 font-medium"
 				>
-					Request analytics
+					Traffic and web analytics
 					<ArrowUpRight className="h-3 w-3" />
 				</Link>
 			</div>

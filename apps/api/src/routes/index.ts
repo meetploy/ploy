@@ -50,6 +50,7 @@ import { storageRepositories } from "./storage-repositories.js";
 import { userInvitations } from "./user-invitations.js";
 import { user } from "./user.js";
 import { vercel } from "./vercel.js";
+import { webAnalyticsRoutes } from "./web-analytics.js";
 import workflowRoutes from "./workflows.js";
 
 export const routes = createRepositoryBrokerPublicGateway(
@@ -159,6 +160,7 @@ routes.route("/projects", createPrivateProfileRoutes(relayPrivateProfiles));
 routes.route("/projects", productAnalyticsRoutes);
 routes.route("/projects", productAnalyticsQueryRoutes);
 routes.route("/projects", productAnalyticsRevenueRoutes);
+routes.route("/projects", webAnalyticsRoutes);
 routes.route("/admin", adminOrganizations);
 routes.route("/admin", adminProcesses);
 routes.route("/admin", adminInviteCodes);

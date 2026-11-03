@@ -8,6 +8,7 @@
 		"move-source",
 		"env-vars",
 		"skew-protection",
+		"web-analytics",
 		"monorepos",
 		"deploy-to-ploy"
 	]

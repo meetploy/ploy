@@ -25,6 +25,7 @@ import { resolveRoutes } from "./routes/deployment-resolver/resolve.js";
 import { emailRoutes } from "./routes/email/index.js";
 import { logsRoutes } from "./routes/logs/ingest.js";
 import { requestsRoutes } from "./routes/requests/ingest.js";
+import { webAnalyticsRoutes } from "./routes/web-analytics/events.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -205,6 +206,7 @@ app.route("/runtime/:projectId/:deploymentId/email", emailRoutes);
 app.route("/deployment-resolver", resolveRoutes);
 app.route("/logs", logsRoutes);
 app.route("/requests", requestsRoutes);
+app.route("/web-analytics", webAnalyticsRoutes);
 
 app.doc("/json", config);
 
