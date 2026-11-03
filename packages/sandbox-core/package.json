@@ -24,6 +24,10 @@
 		"./private-root-custody": {
 			"types": "./dist/execution-root-custody-private.d.ts",
 			"import": "./dist/execution-root-custody-private.js"
+		},
+		"./initial-lifecycle": {
+			"types": "./dist/execution-initial-lifecycle.d.ts",
+			"import": "./dist/execution-initial-lifecycle.js"
 		}
 	},
 	"module": "./dist/index.js",
