@@ -22,7 +22,9 @@ import type {
 	ExecutionLedgerStore,
 } from "@meetploy/sandbox-core";
 
-export function fixture() {
+export function fixture(
+	platformControllerSha256: string = EXECUTION_CONTROLLER_HELPER_SHA256,
+) {
 	const hash = "a".repeat(64);
 	const keyPairs = (
 		["platform-request", "controller-evidence", "backend-response"] as const
@@ -153,7 +155,7 @@ export function fixture() {
 			source,
 			physicalSandboxId: "_ploy:private-execution:v2:physical",
 			assignedScopeHash: hash,
-			platformControllerSha256: EXECUTION_CONTROLLER_HELPER_SHA256,
+			platformControllerSha256,
 		},
 		journal: {
 			schemaVersion: 2,
@@ -444,6 +446,7 @@ export function fixture() {
 export async function ownedPgFixture(
 	checkParentRevision: boolean = false,
 	reservedOnly: boolean = false,
+	platformControllerSha256: string = EXECUTION_CONTROLLER_HELPER_SHA256,
 ) {
 	const url = new URL(process.env.DATABASE_URL ?? "");
 	if (
@@ -454,7 +457,7 @@ export async function ownedPgFixture(
 	) {
 		throw new Error("Owned local fixture required");
 	}
-	const f = fixture();
+	const f = fixture(platformControllerSha256);
 	const prefix = `controller-service-${randomUUID()}`;
 	const organizationId = `${prefix}-org`,
 		projectId = `${prefix}-project`,

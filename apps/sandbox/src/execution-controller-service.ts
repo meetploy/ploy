@@ -13,16 +13,25 @@ import {
 	verifyExecutionSignature,
 	executionAttemptMatchesAllocation,
 	assertExecutionWorkspaceRecoveryBinding,
+	executionRegistrationPublicTrust,
 } from "@meetploy/sandbox-core";
 
+import {
+	PrivateBoatBundledControllerRuntime,
+	executionBundledControllerInstallRequestHash,
+} from "./execution-bundled-controller-runtime.js";
+import { executionControllerBundleMaterial } from "./execution-controller-bundle.js";
 import {
 	executionControllerInstallRequestHash,
 	PrivateBoatExecutionControllerRuntime,
 } from "./execution-controller-runtime.js";
 import { executionLedgerStore } from "./execution-ledger-store.js";
+import { executionOperatorConfiguration } from "./execution-operator-config.js";
 import { platformSigner } from "./execution-registration.js";
 
 import type { BoatRuntime } from "./boat-runtime.js";
+import type { ExecutionControllerBundle } from "./execution-controller-bundle.js";
+import type { ExecutionOperatorConfiguration } from "./execution-operator-config.js";
 import type {
 	ControllerReadyEvidence,
 	ExecutionAttemptRecord,
@@ -43,6 +52,10 @@ export interface PrivateExecutionControllerServiceOptions {
 	loadSigners: (issuer: TrustedExecutionIssuer) => Promise<Signers | null>;
 	transport?: typeof fetch;
 	clock?: () => number;
+	bundledController?: {
+		bundle: ExecutionControllerBundle;
+		operatorConfiguration: unknown;
+	};
 }
 function unknown(): never {
 	throw new ExecutionAuthorityError("EXECUTION_CONTROLLER_UNKNOWN");
@@ -88,9 +101,14 @@ function evidenceKey(
 
 /** Platform allocation pipeline only; reservation proof is NOT an application/Root execution grant. */
 export class PrivateExecutionControllerService {
+	readonly #bundled: ReturnType<typeof bundledConfiguration> | undefined;
 	public constructor(
 		private readonly options: PrivateExecutionControllerServiceOptions,
-	) {}
+	) {
+		if (options.bundledController !== undefined) {
+			this.#bundled = bundledConfiguration(options.bundledController);
+		}
+	}
 	public async install(
 		scope: ExecutionLedgerScope,
 		attemptId: string,
@@ -277,12 +295,31 @@ export class PrivateExecutionControllerService {
 				return { assertFresh: assertCurrent, assertTime: assertFresh };
 			};
 			const initialAdmission = await guard();
+			const bundled = this.#bundled;
+			const publicBootstrap = bundled
+				? {
+						trust: executionRegistrationPublicTrust(issuer),
+						operatorOrigin: bundled.operator.operatorOrigin,
+					}
+				: undefined;
+			const bundledHash = bundled
+				? executionBundledControllerInstallRequestHash(
+						allocation,
+						attempt,
+						bundled.bundle,
+						publicBootstrap,
+					)
+				: undefined;
+			initialAdmission.assertFresh();
 			const previous = attempt.journal.slots["controller-install"];
 			if (
 				previous?.state === "committed" &&
 				attempt.journal.controllerReadyEvidence
 			) {
 				initialAdmission.assertFresh();
+				if (bundledHash !== undefined && previous.requestHash !== bundledHash) {
+					return unknown();
+				}
 				return {
 					evidence: attempt.journal.controllerReadyEvidence,
 					assertFresh: initialAdmission.assertTime,
@@ -291,10 +328,9 @@ export class PrivateExecutionControllerService {
 			if (previous || attempt.status !== "allocating") {
 				return unknown();
 			}
-			const requestHash = executionControllerInstallRequestHash(
-				allocation,
-				attempt,
-			);
+			const requestHash =
+				bundledHash ??
+				executionControllerInstallRequestHash(allocation, attempt);
 			const intent = {
 				requestHash,
 				idempotencyKey: `controller-install:${randomUUID()}`,
@@ -317,41 +353,114 @@ export class PrivateExecutionControllerService {
 			);
 			initialAdmission.assertFresh();
 			attempt = intended;
+			const ioWindow = bundled
+				? { wall: now(), mono: performance.now() }
+				: undefined;
+			let ioClosed = false;
+			const assertIoFresh = () => {
+				if (!ioWindow) {
+					return Infinity;
+				}
+				const wall = now(),
+					elapsed = performance.now() - ioWindow.mono;
+				if (
+					ioClosed ||
+					!Number.isSafeInteger(wall) ||
+					!Number.isSafeInteger(ioWindow.wall) ||
+					!Number.isFinite(elapsed) ||
+					elapsed < 0 ||
+					wall < ioWindow.wall ||
+					wall >= allocation.originalExecutionExpiresAt ||
+					wall - ioWindow.wall >= 30000 ||
+					elapsed >=
+						Math.min(
+							30000,
+							allocation.originalExecutionExpiresAt - ioWindow.wall,
+						)
+				) {
+					ioClosed = true;
+					return unknown();
+				}
+				return Math.min(
+					30000 - (wall - ioWindow.wall),
+					allocation.originalExecutionExpiresAt - wall,
+					Math.min(
+						30000,
+						allocation.originalExecutionExpiresAt - ioWindow.wall,
+					) - elapsed,
+				);
+			};
 			try {
 				// Every port boundary rechecks the ACTUAL lock/store and a fresh signed Source proof.
 				// PG loss during staging cannot dispatch the later privileged installer command.
 				const runtime = this.options.runtime;
-				const adapter = new PrivateBoatExecutionControllerRuntime({
-					name: runtime.name,
-					inspectState: async (handle) => {
-						const admission = await guard();
-						const inspect = runtime.inspectState;
-						admission.assertFresh();
-						const state = await Reflect.apply(inspect, runtime, [handle]);
-						admission.assertFresh();
-						return state;
-					},
-					writeFile: async (handle, path, content) => {
-						const admission = await guard();
-						const write = runtime.writeFile;
-						admission.assertFresh();
-						await Reflect.apply(write, runtime, [handle, path, content]);
-						admission.assertFresh();
-					},
-					exec: async (handle, command, options) => {
-						const admission = await guard();
-						const execute = runtime.exec;
-						admission.assertFresh();
-						const result = await Reflect.apply(execute, runtime, [
-							handle,
-							command,
-							options,
-						]);
-						admission.assertFresh();
-						return result;
-					},
-				});
-				const observation = await adapter.install(allocation, attempt);
+				const guardedRuntime: PrivateExecutionControllerServiceOptions["runtime"] =
+					{
+						name: runtime.name,
+						inspectState: async (handle) => {
+							assertIoFresh();
+							const admission = await guard();
+							const inspect = runtime.inspectState;
+							admission.assertFresh();
+							assertIoFresh();
+							const state = await Reflect.apply(inspect, runtime, [handle]);
+							admission.assertFresh();
+							assertIoFresh();
+							return state;
+						},
+						writeFile: async (handle, path, content) => {
+							assertIoFresh();
+							const admission = await guard();
+							const write = runtime.writeFile;
+							admission.assertFresh();
+							assertIoFresh();
+							await Reflect.apply(write, runtime, [handle, path, content]);
+							admission.assertFresh();
+							assertIoFresh();
+						},
+						exec: async (handle, command, options) => {
+							assertIoFresh();
+							const admission = await guard();
+							const execute = runtime.exec;
+							admission.assertFresh();
+							assertIoFresh();
+							let execOptions = options;
+							if (bundled) {
+								const requestedTimeout = options?.timeoutMs ?? 20000;
+								admission.assertFresh();
+								const remaining = assertIoFresh();
+								const timeoutMs = Math.floor(
+									Math.min(20000, requestedTimeout, remaining),
+								);
+								if (
+									!Number.isFinite(requestedTimeout) ||
+									requestedTimeout <= 0 ||
+									timeoutMs < 1
+								) {
+									return unknown();
+								}
+								execOptions = { timeoutMs };
+							}
+							const result = await Reflect.apply(execute, runtime, [
+								handle,
+								command,
+								execOptions,
+							]);
+							admission.assertFresh();
+							assertIoFresh();
+							return result;
+						},
+					};
+				const observation = bundled
+					? await new PrivateBoatBundledControllerRuntime(
+							guardedRuntime,
+							bundled.bundle,
+							publicBootstrap,
+						).install(allocation, attempt, ioWindow)
+					: await new PrivateBoatExecutionControllerRuntime(
+							guardedRuntime,
+						).install(allocation, attempt);
+				ioClosed = true;
 				const finalAdmission = await guard();
 				const currentIssuer = await readIssuer();
 				finalAdmission.assertFresh();
@@ -447,6 +556,7 @@ export class PrivateExecutionControllerService {
 				finalAdmission.assertFresh();
 				return { evidence, assertFresh: finalAdmission.assertTime };
 			} catch {
+				ioClosed = true;
 				try {
 					const row = await store.attempt(scope, attemptId);
 					if (row) {
@@ -530,4 +640,31 @@ export function createPrivatePlatformExecutionControllerService(
 		runtime,
 		loadSigners: loadControllerSigners,
 	});
+}
+function bundledConfiguration(raw: unknown): Readonly<{
+	bundle: ExecutionControllerBundle;
+	operator: ExecutionOperatorConfiguration;
+}> {
+	if (
+		!raw ||
+		typeof raw !== "object" ||
+		Object.getPrototypeOf(raw) !== Object.prototype ||
+		Reflect.ownKeys(raw).length !== 2
+	) {
+		return unknown();
+	}
+	const fields = Object.getOwnPropertyDescriptors(raw);
+	if (
+		Object.keys(fields).sort().join(",") !== "bundle,operatorConfiguration" ||
+		!Object.hasOwn(fields.bundle, "value") ||
+		!Object.hasOwn(fields.operatorConfiguration, "value")
+	) {
+		return unknown();
+	}
+	const operator = executionOperatorConfiguration(
+		fields.operatorConfiguration.value,
+	);
+	const bundle = fields.bundle.value as ExecutionControllerBundle;
+	executionControllerBundleMaterial(bundle);
+	return Object.freeze({ bundle, operator });
 }
