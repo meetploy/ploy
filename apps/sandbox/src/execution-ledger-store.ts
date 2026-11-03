@@ -14,6 +14,11 @@ import {
 	assertExecutionWorkspaceRecoveryBinding,
 } from "@meetploy/sandbox-core";
 import {
+	assertExecutionInitialJournalTransition,
+	initialLifecycleHoldsAllocation,
+	initialLifecycleTeardownConfirmed,
+} from "@meetploy/sandbox-core/initial-journal";
+import {
 	assertRootTransportTransition,
 	rootTransportHoldsAllocation,
 } from "@meetploy/sandbox-core/private-root-custody";
@@ -261,6 +266,7 @@ function unchangedAttempt(
 		before.journal.rootTransport,
 		after.journal.rootTransport,
 	);
+	assertExecutionInitialJournalTransition(before, after);
 }
 
 /** No enrollment method, no remote effects, no implicit cleanup and no permission booleans. */
@@ -569,7 +575,10 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 			) {
 				failure("EXECUTION_LEDGER_CAS_CONFLICT");
 			}
-			if (next.status === "erased") {
+			if (
+				next.status === "erased" &&
+				!initialLifecycleTeardownConfirmed(next)
+			) {
 				const erase = next.journal.slots.erase;
 				if (
 					!erase ||
@@ -610,6 +619,7 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 							: next.status === "unknown" ||
 								  next.status === "failed" ||
 								  rootTransportHoldsAllocation(next.journal.rootTransport) ||
+								  initialLifecycleHoldsAllocation(next) ||
 								  (next.journal.controlClaims ?? []).some(
 										(claim) =>
 											claim.state === "intent" || claim.state === "unknown",

@@ -10,6 +10,10 @@ import {
 	executionControlStage,
 } from "./execution-control-claim-contract.js";
 import {
+	executionInitialJournalSchema,
+	assertExecutionInitialJournalBinding,
+} from "./execution-initial-journal.js";
+import {
 	executionAuthorityKeySchema,
 	initialAdmissionSubjectSchema,
 	recoveryAdmissionSubjectSchema,
@@ -182,6 +186,7 @@ export const executionJournalSlotSchema = z
 export const executionAttemptJournalSchema = z
 	.object({
 		schemaVersion: z.literal(2),
+		initialLifecycle: z.lazy(() => executionInitialJournalSchema).optional(),
 		controlClaims: executionControlClaimsSchema.optional(),
 		rootTransport: z.lazy(() => executionRootTransportJournalSchema).optional(),
 		recoveryAdmissionV3:
@@ -262,6 +267,14 @@ export const executionAttemptRecordSchema = z
 	.strict()
 	.superRefine((value, context) => {
 		const source = value.binding.source;
+		try {
+			assertExecutionInitialJournalBinding(value);
+		} catch {
+			context.addIssue({
+				code: "custom",
+				message: "Initial lifecycle journal differs from actual attempt",
+			});
+		}
 		const custody = value.journal.rootTransport;
 		if (custody) {
 			const target = custody.target,

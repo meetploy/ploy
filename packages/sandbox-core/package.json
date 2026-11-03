@@ -32,6 +32,10 @@
 		"./initial-state": {
 			"types": "./dist/execution-initial-state.d.ts",
 			"import": "./dist/execution-initial-state.js"
+		},
+		"./initial-journal": {
+			"types": "./dist/execution-initial-journal.d.ts",
+			"import": "./dist/execution-initial-journal.js"
 		}
 	},
 	"module": "./dist/index.js",
