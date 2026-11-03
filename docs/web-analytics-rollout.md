@@ -17,6 +17,12 @@ Web Analytics is a separate, opt-in browser-event pipeline. Existing request log
 
 The collector defaults to 6,000 pageview beacons per project per minute and 60 per estimated visitor per minute. These are abuse-protection thresholds, not plan entitlements. Operators can override them with positive integer `WEB_ANALYTICS_SITE_EVENTS_PER_MINUTE` and `WEB_ANALYTICS_VISITOR_EVENTS_PER_MINUTE` values. No environment change is needed for the default-off rollout.
 
+## Trusted proxy prerequisite
+
+Native socket metadata is a peer endpoint, not automatically a visitor IP. Direct mode removes its ephemeral port. Behind a reverse proxy, set the handler-only `WEB_ANALYTICS_TRUSTED_PROXY_CIDRS` to the verified proxy source CIDRs; default is no trust. Only matching peers may supply a single bare canonical `X-Real-IP`, which the proxy must overwrite. Missing/malformed trusted metadata drops the beacon; arbitrary `X-Forwarded-For` is ignored. Restrict the public listener to those proxies; never infer trust from private addressing alone.
+
+For hosted us-central1, [infra PR #1686](https://github.com/polarlightsllc/infra/pull/1686) supplies the regional binding alongside the existing Caddy overwrite and public-listener NetworkPolicy. Confirm that prerequisite has actually rolled out before shipping the dependent app image. Other regions must configure their own verified CIDRs.
+
 ## Pre-merge gates
 
 1. Generate and review an additive migration containing only new Web Analytics tables/indexes. Keep `analytics_visitor` and existing request-analytics columns intact. Run the migration conflict check against current `main`.
