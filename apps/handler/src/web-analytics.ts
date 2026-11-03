@@ -342,6 +342,15 @@ export function findInjectionPoint(
 				if (close === -1) {
 					return { action: "more" };
 				}
+				// "<!--" inside a script enters the escaped tokenizer states,
+				// where an inner "<script" can hide the real end tag. Rather
+				// than emulate them, leave such pages to the manual snippet.
+				if (
+					name === "script" &&
+					text.slice(tagEnd + 1, close).includes("<!--")
+				) {
+					return { action: "skip", reason: "script-escape" };
+				}
 				i = close;
 				continue;
 			}

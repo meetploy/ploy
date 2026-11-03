@@ -198,6 +198,16 @@ describe("injectWebAnalytics", () => {
 		expect(coalesced.text).toContain(`${TAG}</head>`);
 	});
 
+	it("leaves scripts in escaped tokenizer states untouched", async () => {
+		const html =
+			'<html><head><script><!--\nconst embedded = "<script></script></head>";\nwindow.ok = 1;\n//--></script></head><body>OK</body></html>';
+		for (const size of [1, 13, html.length]) {
+			expect((await inject(chunked(html, size))).text).toBe(html);
+		}
+		const plainComment = `<head><!-- a --><script>const a = "x";</script></head>`;
+		expect((await inject(plainComment)).text).toContain(`${TAG}</head>`);
+	});
+
 	it("never injects into plaintext content", async () => {
 		const html = "<html><plaintext></head><body>";
 		expect((await inject(html)).text).toBe(html);

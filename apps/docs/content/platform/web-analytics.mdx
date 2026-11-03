@@ -27,7 +27,7 @@ While enabled, Ploy adds one deferred script tag to successful (`200`) HTML docu
 <script defer src="/_ploy/insights/script.js" data-ploy-site="wa_…"></script>
 ```
 
-The tag goes before `</head>`, or before `<body>` when the page has no head end tag. Ploy does not add it to other content types, `HEAD` requests, error responses, `fetch()` requests for HTML fragments, downloads, responses marked `Cache-Control: no-transform`, or pages that already contain a tag for the script in their head.
+The tag goes before `</head>`, or before `<body>` when the page has no head end tag. Ploy does not add it to other content types, `HEAD` requests, error responses, `fetch()` requests for HTML fragments, downloads, responses marked `Cache-Control: no-transform`, pages that already contain a tag for the script in their head, or pages whose head has an inline script wrapped in an HTML comment (`<!--`). Use the manual snippet for those pages.
 
 Turn off **Add the script to HTML pages automatically** to add the tag yourself.
 
