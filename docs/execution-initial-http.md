@@ -1,6 +1,6 @@
 # Private INITIAL HTTP adapters
 
-Status: **CODE candidate, full six-case HTTPS qualification pending**. No deployment, production listener, configuration change, hosted qualification or cloud availability is authorized. The committed Host/v1 dependency is `8f894d2c`; the immutable Source dependency is `701ef9b`.
+Status: **local six-case HTTPS composition qualified; hosted execution remains unqualified**. No deployment, production listener, configuration change, hosted qualification or cloud availability is authorized. The committed Host/v1 dependency is `8f894d2c`; the immutable Source dependency is `701ef9b`.
 
 ## Fixed connection
 
@@ -30,6 +30,8 @@ PLOY_INITIAL_HTTP_PG=1 PLOY_INITIAL_HTTP_SOURCE_ROOT=/path/to/clean-source-701ef
 
 The native test target is the separately verified Root-owned loopback PostgreSQL17.11 fixture on32849, with its exact role/database/data directory and normal WAL/fsync settings; Redis remains the owned32846 fixture. This command is not permission to create/reconfigure services or use default/shared databases.
 
-Qualification remains **mixed**. Individual connection/fault cases passed, but no complete six-case green run is claimed. Numeric ROOTCAUSE-ONLY instrumentation identified a real Source initial-state response exceeding250ms while the shared10-CPU host had load above100. Full HTTPS retries are paused until an isolated work slot; no deadlines, signatures, effect order or clocks were changed to obtain a pass. A longer setup hook covers module loading/TLS fixture creation only. Instrumented runs are never qualification.
+Root independently completed **all six uninstrumented HTTPS cases:6 passed,0 failed,0 skipped in11.07s**, against exact committed HTTP snapshot `9d14cc61` and clean Source `701ef9b`, with verified native PostgreSQL/cache targets and diagnostics disabled. This covers real TLS/private HTTP and signature proofs, independent lost-before-delivery READ/direct STOP, lost START acknowledgement, denied-execution cleanup and transport authentication. No deadlines, signatures, effect order, clocks or retry policy changed. This is local code-connection qualification, not hosted execution approval.
+
+Earlier runs remain **mixed historical evidence**, not erased or combined into a full pass. ROOTCAUSE-ONLY diagnostics found a Source initial-state response exceeding250ms while shared10-CPU host load exceeded100; load before the successful serialized run was11/17/34. A longer setup hook covers module loading/TLS fixture creation only. Instrumented runs are never qualification.
 
 Original Docker/WAL failures and all mixed runs remain evidence. Local TLS/CAS/lock tests are not hosted TLS, image isolation, physical erasure or production-availability proof. Owned fixtures remain retained until their owners release them.
