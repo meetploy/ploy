@@ -4,6 +4,7 @@ import { WEB_ANALYTICS_SCRIPT } from "@meetploy/shared";
 
 import {
 	findInjectionPoint,
+	prepareWebAnalyticsRequest,
 	handleWebAnalyticsRequest,
 	injectWebAnalytics,
 	type WebAnalyticsConfig,
@@ -40,8 +41,17 @@ async function inject(
 		config?: WebAnalyticsConfig;
 	} = {},
 ) {
+	const request = new Request(
+		`${ORIGIN}${options.pathname ?? "/"}`,
+		options.request,
+	);
+	const prepared = prepareWebAnalyticsRequest(request, {
+		config: options.config ?? config,
+		pathname: options.pathname ?? "/",
+		trustedInternal: options.trustedInternal ?? false,
+	});
 	const response = await injectWebAnalytics(
-		new Request(`${ORIGIN}${options.pathname ?? "/"}`, options.request),
+		request,
 		new Response(body, {
 			status: options.status ?? 200,
 			headers: {
@@ -51,12 +61,11 @@ async function inject(
 		}),
 		{
 			config: options.config ?? config,
-			pathname: options.pathname ?? "/",
-			trustedInternal: options.trustedInternal ?? false,
+			prepared,
 			publicOrigin: ORIGIN,
 		},
 	);
-	return { response, text: await response.text() };
+	return { request, response, text: await response.text() };
 }
 
 describe("injectWebAnalytics", () => {
@@ -68,7 +77,90 @@ describe("injectWebAnalytics", () => {
 		});
 		expect(text).toBe(page.replace("</head>", `${TAG}</head>`));
 		expect(response.headers.get("Content-Length")).toBeNull();
-		expect(response.headers.get("ETag")).toBe('W/"v1"');
+		expect(response.headers.get("ETag")).toBe(
+			`W/"v1-ploy-wa-${SITE.slice(3, 15)}s"`,
+		);
+	});
+
+	it("revalidates injected pages against the origin and current token", async () => {
+		const key = SITE.slice(3, 15);
+		const { request, response } = await inject(null, {
+			status: 304,
+			headers: {
+				ETag: '"v1"',
+				"Last-Modified": "Mon, 01 Jan 2024 00:00:00 GMT",
+			},
+			request: {
+				headers: {
+					"If-None-Match": `"raw", W/"v1-ploy-wa-${key}s", W/"v0-ploy-wa-${"z".repeat(12)}s", W/"w2-ploy-wa-${key}w"`,
+					"If-Modified-Since": "Mon, 01 Jan 2024 00:00:00 GMT",
+				},
+			},
+		});
+		expect(request.headers.get("If-None-Match")).toBe('"v1", W/"w2"');
+		expect(request.headers.get("If-Modified-Since")).toBeNull();
+		expect(response.status).toBe(304);
+		expect(response.headers.get("ETag")).toBe(`W/"v1-ploy-wa-${key}s"`);
+		expect(response.headers.get("Last-Modified")).toBeNull();
+	});
+
+	it("forces a full page when the cache predates the current token", async () => {
+		const { request } = await inject(page, {
+			request: {
+				headers: {
+					"If-None-Match": `"v1", W/"v1-ploy-wa-${"z".repeat(12)}s"`,
+				},
+			},
+		});
+		expect(request.headers.get("If-None-Match")).toBeNull();
+	});
+
+	it("leaves validators alone while auto-injection is off", async () => {
+		const { request } = await inject(page, {
+			config: { siteToken: SITE, autoInject: false },
+			request: { headers: { "If-None-Match": '"v1"' } },
+		});
+		expect(request.headers.get("If-None-Match")).toBe('"v1"');
+	});
+
+	it.each([
+		[
+			"a header",
+			"text/html; charset=iso-2022-jp",
+			"<head></head><body>OK</body>",
+		],
+		[
+			"a meta tag",
+			"text/html",
+			'<head><meta charset="iso-2022-jp"><title>\u001b$B</title></head>!\u001b(B</title></head><body>OK</body>',
+		],
+		[
+			"an http-equiv tag",
+			"text/html",
+			'<head><meta http-equiv="Content-Type" content="text/html; charset=shift_jis"></head>',
+		],
+		["an unknown label", "text/html; charset=x-made-up", "<head></head>"],
+		[
+			"an undeclared escape sequence",
+			"text/html",
+			"<head><title>\u001b$B</title></head>!\u001b(B</title></head>",
+		],
+	])(
+		"serves stateful or unknown encodings from %s untouched",
+		async (_name, type, html) => {
+			const { text } = await inject(chunked(html, 7), {
+				headers: { "Content-Type": type },
+			});
+			expect(text).toBe(html);
+		},
+	);
+
+	it("injects for ASCII-compatible encodings", async () => {
+		const html = '<head><meta charset="windows-1252"></head>';
+		const { text } = await inject(html, {
+			headers: { "Content-Type": "text/html; charset=ISO-8859-1" },
+		});
+		expect(text).toContain(`${TAG}</head>`);
 	});
 
 	it("handles streamed documents split inside tags", async () => {
@@ -116,7 +208,7 @@ describe("injectWebAnalytics", () => {
 			new Response(bytes, {
 				headers: { "Content-Type": "text/html", "Content-Encoding": "br" },
 			}),
-			{ config, pathname: "/", trustedInternal: false, publicOrigin: ORIGIN },
+			{ config, prepared: true, publicOrigin: ORIGIN },
 		);
 		expect(response.headers.get("Content-Encoding")).toBe("br");
 		expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);

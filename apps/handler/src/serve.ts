@@ -30,6 +30,7 @@ import { createToken } from "@/token.js";
 import {
 	handleWebAnalyticsRequest,
 	injectWebAnalytics,
+	prepareWebAnalyticsRequest,
 } from "@/web-analytics.js";
 import { userWorkerId, workerBindingIdentity } from "@/worker-id.js";
 
@@ -44,6 +45,8 @@ import {
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
+	parseCidrList,
+	resolveTrustedClientIp,
 	WEB_ANALYTICS_PREFIX,
 	type WorkerInvocationKind,
 	workerInvocationKind,
@@ -1341,6 +1344,8 @@ interface Env extends DiagnosticEnv {
 	RESPONSE_COMPRESSION?: string;
 	WORKER_STARTUP_CPU_LIMIT_MS?: string;
 	TENANT_CPU_SHARE_LIMIT?: string;
+	/** Ingress proxy ranges allowed to set X-Real-IP for web analytics. */
+	WEB_ANALYTICS_TRUSTED_PROXY_CIDRS?: string;
 }
 
 const throttledTenants = new ThrottledTenants();
@@ -1444,11 +1449,29 @@ export function authProxyHeaders(
 	return headers;
 }
 
-/** The visitor IP set by the edge ingress; never a client-supplied header. */
-function trustedClientIp(request: Request): string | undefined {
-	const clientIp = (request as Request & { cf?: { clientIp?: unknown } }).cf
-		?.clientIp;
-	return typeof clientIp === "string" && clientIp ? clientIp : undefined;
+/**
+ * The visitor IP for web analytics: the runtime's socket peer, or the
+ * `X-Real-IP` of a peer inside WEB_ANALYTICS_TRUSTED_PROXY_CIDRS (the ingress
+ * overwrites that header). A malformed range list trusts no proxy and counts
+ * nothing, rather than guessing.
+ */
+function webAnalyticsClientIp(
+	request: Request,
+	env: Pick<Env, "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS">,
+): string | undefined {
+	let trustedProxies: ReturnType<typeof parseCidrList>;
+	try {
+		trustedProxies = parseCidrList(env.WEB_ANALYTICS_TRUSTED_PROXY_CIDRS);
+	} catch {
+		return undefined;
+	}
+	return (
+		resolveTrustedClientIp(
+			(request as Request & { cf?: { clientIp?: unknown } }).cf?.clientIp,
+			request.headers.get("X-Real-IP"),
+			trustedProxies,
+		) ?? undefined
+	);
 }
 
 export function resolvePublicProtocol(env: {
@@ -2791,6 +2814,11 @@ const handler = {
 			const fsDir = `sites/${projectId}/${deploymentId}/`;
 
 			const publicOrigin = `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`;
+			const webAnalyticsPrepared = prepareWebAnalyticsRequest(event, {
+				config: deployment.webAnalytics,
+				pathname,
+				trustedInternal,
+			});
 			const response = await (async (): Promise<Response> => {
 				if (pathname.startsWith(WEB_ANALYTICS_PREFIX)) {
 					return await handleWebAnalyticsRequest(event, pathname, {
@@ -2798,7 +2826,7 @@ const handler = {
 						trustedInternal,
 						publicOrigin,
 						host,
-						clientIp: trustedClientIp(request),
+						clientIp: webAnalyticsClientIp(request, env),
 						projectId,
 						deploymentId,
 						internal: env.internal,
@@ -3533,8 +3561,7 @@ const handler = {
 			const observedResponse = withTraceHeaders(
 				await injectWebAnalytics(event, response, {
 					config: deployment.webAnalytics,
-					pathname,
-					trustedInternal,
+					prepared: webAnalyticsPrepared,
 					publicOrigin,
 				}),
 				projectId,

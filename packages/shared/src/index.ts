@@ -41,6 +41,7 @@ export * from "./trace-event.js";
 export * from "./trace-id.js";
 export * from "./unified-log.js";
 export * from "./url-validation.js";
+export * from "./client-ip.js";
 export * from "./user-agent.js";
 export * from "./web-analytics.js";
 export * from "./workflow-runtime.js";

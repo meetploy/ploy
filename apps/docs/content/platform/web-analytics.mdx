@@ -27,7 +27,7 @@ While enabled, Ploy adds one deferred script tag to successful (`200`) HTML docu
 <script defer src="/_ploy/insights/script.js" data-ploy-site="wa_…"></script>
 ```
 
-The tag goes before `</head>`, or before `<body>` when the page has no head end tag. Ploy does not add it to other content types, `HEAD` requests, error responses, `fetch()` requests for HTML fragments, downloads, responses marked `Cache-Control: no-transform`, pages that already contain a tag for the script in their head, or pages whose head has an inline script wrapped in an HTML comment (`<!--`). Use the manual snippet for those pages.
+The tag goes before `</head>`, or before `<body>` when the page has no head end tag. Ploy does not add it to other content types, `HEAD` requests, error responses, `fetch()` requests for HTML fragments, downloads, responses marked `Cache-Control: no-transform`, pages that already contain a tag for the script in their head, pages whose head has an inline script wrapped in an HTML comment (`<!--`), or pages in a character encoding other than UTF-8, ASCII, ISO-8859-1/15 or Windows-1252. Use the manual snippet for those pages.
 
 Turn off **Add the script to HTML pages automatically** to add the tag yourself.
 
@@ -80,13 +80,13 @@ The script counts a pageview when a page is first shown, on single-page-app navi
 - Web analytics never stores raw IP addresses or user agents; it keeps the path, referring host, device type and browser family. Traffic request logs are separate and follow their own retention.
 - Query strings and fragments are never collected. Path segments that look like IDs, email addresses or tokens are replaced, for example `/reset/:token`.
 - Browsers with Global Privacy Control or Do Not Track enabled send nothing.
-- Data follows your organization's log retention.
+- Data follows your organization's current log retention: shortening it also hides and removes older web analytics data.
 
 Whether you need consent for analytics depends on your jurisdiction and use; not using cookies does not by itself make collection consent-free.
 
 ## Disabling and deleting data
 
-**Disable web analytics** stops collection; stored data remains until it expires. **Delete data** disables web analytics, invalidates the existing tracking snippet and permanently deletes all stored pageviews and sessions for the project. It requires typing `DELETE` and does not affect Traffic.
+**Disable web analytics** stops collection; stored data remains until it expires, and owners and admins can still delete it. **Delete data** disables web analytics, invalidates the existing tracking snippet and permanently deletes all stored pageviews and sessions for the project. It requires typing `DELETE` and does not affect Traffic.
 
 <Callout type="warn">
 	Deleting web analytics data cannot be undone. After deleting, enabling web

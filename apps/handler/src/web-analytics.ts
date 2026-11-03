@@ -245,6 +245,54 @@ function findEndTag(text: string, name: string, from: number): number {
 	return -1;
 }
 
+/**
+ * Encodings in which the ASCII bytes of markup mean what they look like and
+ * no byte sequence changes state. Anything else (ISO-2022-*, UTF-16, unknown
+ * labels) is served untouched.
+ */
+const ASCII_COMPATIBLE_CHARSETS = new Set([
+	"utf-8",
+	"utf8",
+	"unicode-1-1-utf-8",
+	"unicode11utf8",
+	"unicode20utf8",
+	"x-unicode20utf8",
+	"us-ascii",
+	"ascii",
+	"ansi_x3.4-1968",
+	"iso-8859-1",
+	"iso8859-1",
+	"iso_8859-1",
+	"iso88591",
+	"latin1",
+	"l1",
+	"cp819",
+	"ibm819",
+	"csisolatin1",
+	"iso-ir-100",
+	"windows-1252",
+	"cp1252",
+	"x-cp1252",
+	"iso-8859-15",
+	"iso8859-15",
+	"iso_8859-15",
+	"latin9",
+]);
+
+function declaredCharset(attributes: Map<string, string>): string | null {
+	const charset = attributes.get("charset");
+	if (charset !== undefined) {
+		return charset.trim().toLowerCase();
+	}
+	if (attributes.get("http-equiv")?.trim().toLowerCase() === "content-type") {
+		const match = /charset\s*=\s*["']?([^"';\s]+)/i.exec(
+			attributes.get("content") ?? "",
+		);
+		return match ? match[1].toLowerCase() : null;
+	}
+	return null;
+}
+
 const RAW_TEXT_ELEMENTS = new Set([
 	"script",
 	"style",
@@ -274,6 +322,11 @@ export function findInjectionPoint(
 	bytes: Uint8Array,
 	origin: string,
 ): InjectionDecision {
+	// An escape byte can switch a stateful encoding such as ISO-2022-JP,
+	// whether declared or detected by the browser.
+	if (bytes.includes(0x1b)) {
+		return { action: "skip", reason: "charset" };
+	}
 	const text = latin1(bytes).toLowerCase();
 	const metaPolicies: string[] = [];
 	let i = 0;
@@ -317,6 +370,10 @@ export function findInjectionPoint(
 			const tag = latin1(bytes.subarray(lt, tagEnd + 1));
 			if (name === "meta") {
 				const attributes = parseAttributes(tag);
+				const charset = declaredCharset(attributes);
+				if (charset !== null && !ASCII_COMPATIBLE_CHARSETS.has(charset)) {
+					return { action: "skip", reason: "charset" };
+				}
 				if (
 					attributes.get("http-equiv")?.trim().toLowerCase() ===
 					"content-security-policy"
@@ -455,37 +512,106 @@ function looksLikeText(bytes: Uint8Array): boolean {
 	return i < bytes.length && bytes[i] === 0x3c;
 }
 
-function eligible(
+function eligibleRequest(
 	request: Request,
-	response: Response,
 	pathname: string,
 	trustedInternal: boolean,
 ): boolean {
 	const fetchDest = request.headers.get("Sec-Fetch-Dest");
+	return (
+		!trustedInternal &&
+		request.method === "GET" &&
+		!pathname.startsWith("/_ploy/") &&
+		(fetchDest === null || ["document", "iframe", "frame"].includes(fetchDest))
+	);
+}
+
+function eligible(response: Response): boolean {
 	const mediaType = response.headers
 		.get("Content-Type")
 		?.split(";", 1)[0]
 		?.trim()
 		.toLowerCase();
-	const charset = /charset\s*=\s*"?([^";\s]+)/i
-		.exec(response.headers.get("Content-Type") ?? "")?.[1]
-		?.toLowerCase();
 	return (
-		!trustedInternal &&
-		request.method === "GET" &&
 		response.status === 200 &&
 		response.body !== null &&
 		mediaType === "text/html" &&
-		!(charset && charset.startsWith("utf-16")) &&
-		!pathname.startsWith("/_ploy/") &&
-		(fetchDest === null ||
-			["document", "iframe", "frame"].includes(fetchDest)) &&
 		!response.headers.has("Content-Range") &&
 		!/attachment/i.test(response.headers.get("Content-Disposition") ?? "") &&
 		!(response.headers.get("Cache-Control") ?? "")
 			.split(",")
 			.some((directive) => directive.trim().toLowerCase() === "no-transform")
 	);
+}
+
+const ENTITY_TAG_MARKER = "-ploy-wa-";
+
+/** Identifies the snippet's site token inside validators; the token is public. */
+function siteKey(siteToken: string): string {
+	return siteToken.slice(3, 15);
+}
+
+/**
+ * The validator of an injected page: the origin's tag, marked with the site
+ * token, so a cached page is revalidated against both the origin content and
+ * the current web analytics settings.
+ */
+export function injectedEntityTag(
+	entityTag: string,
+	siteToken: string,
+): string | null {
+	const match = /^(W\/)?"([^"]*)"$/.exec(entityTag.trim());
+	if (!match) {
+		return null;
+	}
+	return `W/"${match[2]}${ENTITY_TAG_MARKER}${siteKey(siteToken)}${match[1] ? "w" : "s"}"`;
+}
+
+function originEntityTag(tag: string, siteToken: string): string | null {
+	const match = /^W\/"(.*)-ploy-wa-([A-Za-z0-9_-]{12})([ws])"$/.exec(tag);
+	if (!match || match[2] !== siteKey(siteToken)) {
+		return null;
+	}
+	return match[3] === "w" ? `W/"${match[1]}"` : `"${match[1]}"`;
+}
+
+/**
+ * Rewrite a page request's validators before it reaches the origin. A cached
+ * copy is only reusable if it was injected for the current site token: its
+ * marked tag is translated back to the origin's, while plain tags (pages
+ * cached before web analytics was enabled), tags of an older token and
+ * If-Modified-Since are dropped so the origin sends a full page to inject.
+ * Returns whether the response may be injected.
+ */
+export function prepareWebAnalyticsRequest(
+	request: Request,
+	options: {
+		config: WebAnalyticsConfig | undefined;
+		pathname: string;
+		trustedInternal: boolean;
+	},
+): boolean {
+	const { config } = options;
+	if (
+		!config?.autoInject ||
+		!isWebAnalyticsSiteToken(config.siteToken) ||
+		!eligibleRequest(request, options.pathname, options.trustedInternal)
+	) {
+		return false;
+	}
+	request.headers.delete("If-Modified-Since");
+	const ifNoneMatch = request.headers.get("If-None-Match");
+	if (ifNoneMatch !== null) {
+		const tags = [...ifNoneMatch.matchAll(/(?:W\/)?"[^"]*"/g)]
+			.map((match) => originEntityTag(match[0], config.siteToken))
+			.filter((tag): tag is string => tag !== null);
+		if (tags.length > 0) {
+			request.headers.set("If-None-Match", tags.join(", "));
+		} else {
+			request.headers.delete("If-None-Match");
+		}
+	}
+	return true;
 }
 
 /**
@@ -500,16 +626,41 @@ export async function injectWebAnalytics(
 	response: Response,
 	options: {
 		config: WebAnalyticsConfig | undefined;
-		pathname: string;
-		trustedInternal: boolean;
+		/** From {@link prepareWebAnalyticsRequest}. */
+		prepared: boolean;
 		publicOrigin: string;
 	},
 ): Promise<Response> {
 	const { config } = options;
+	if (!options.prepared || !config) {
+		return response;
+	}
+	if (response.status === 304) {
+		// Only a marked validator of the current token reaches the origin, so
+		// the cached copy is an injected page: keep its validator marked.
+		const headers = new Headers(response.headers);
+		const entityTag = headers.get("ETag");
+		const marked = entityTag
+			? injectedEntityTag(entityTag, config.siteToken)
+			: null;
+		if (marked) {
+			headers.set("ETag", marked);
+		} else {
+			headers.delete("ETag");
+		}
+		headers.delete("Last-Modified");
+		return new Response(null, {
+			status: 304,
+			statusText: response.statusText,
+			headers,
+		});
+	}
+	const charset = /charset\s*=\s*"?([^";\s]+)/i
+		.exec(response.headers.get("Content-Type") ?? "")?.[1]
+		?.toLowerCase();
 	if (
-		!config?.autoInject ||
-		!isWebAnalyticsSiteToken(config.siteToken) ||
-		!eligible(request, response, options.pathname, options.trustedInternal) ||
+		!eligible(response) ||
+		(charset !== undefined && !ASCII_COMPATIBLE_CHARSETS.has(charset)) ||
 		!cspAllowsWebAnalytics(
 			response.headers.has("Content-Security-Policy")
 				? [response.headers.get("Content-Security-Policy")!]
@@ -559,9 +710,15 @@ export async function injectWebAnalytics(
 	headers.delete("Content-Encoding");
 	headers.delete("Content-Length");
 	const entityTag = headers.get("ETag");
-	if (entityTag?.startsWith('"')) {
-		headers.set("ETag", `W/${entityTag}`);
+	const marked = entityTag
+		? injectedEntityTag(entityTag, config.siteToken)
+		: null;
+	if (marked) {
+		headers.set("ETag", marked);
+	} else {
+		headers.delete("ETag");
 	}
+	headers.delete("Last-Modified");
 	const snippet = new TextEncoder().encode(
 		webAnalyticsSnippet(config.siteToken),
 	);
