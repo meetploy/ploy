@@ -220,17 +220,22 @@ function WebAnalyticsDisabled({
 			<CardContent className="space-y-4">
 				<PrivacyNotes />
 				{canManage ? (
-					<Button
-						disabled={save.isPending}
-						onClick={() =>
-							save.mutate({
-								params: { path: { id: projectId } },
-								body: { enabled: true, autoInject: config.autoInject },
-							})
-						}
-					>
-						{save.isPending ? "Enabling…" : "Enable web analytics"}
-					</Button>
+					<div className="flex flex-wrap gap-2">
+						<Button
+							disabled={save.isPending}
+							onClick={() =>
+								save.mutate({
+									params: { path: { id: projectId } },
+									body: { enabled: true, autoInject: config.autoInject },
+								})
+							}
+						>
+							{save.isPending ? "Enabling…" : "Enable web analytics"}
+						</Button>
+						{config.siteToken && (
+							<DeleteWebAnalyticsData projectId={projectId} />
+						)}
+					</div>
 				) : (
 					<p className="text-muted-foreground text-sm">
 						Only organization owners and admins can enable web analytics.
@@ -261,19 +266,28 @@ function WebAnalyticsReport({
 	const loading = summary.isLoading;
 	const hourly = data?.bucket === "hour";
 	const empty = !loading && data?.pageviews === 0;
+	const retry = () => void summary.refetch();
+	const show = (value: number | undefined) =>
+		summary.error ? "—" : (value?.toLocaleString() ?? "0");
 
 	return (
 		<div className="space-y-6">
 			{summary.error && (
-				<p role="alert" className="text-destructive text-sm">
+				<div
+					role="alert"
+					className="text-destructive flex items-center gap-3 text-sm"
+				>
 					Web analytics could not be loaded.
-				</p>
+					<Button variant="outline" size="sm" onClick={retry}>
+						Retry
+					</Button>
+				</div>
 			)}
 			<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
 				<AnalyticsMetricCard
 					title="Estimated visitors"
 					description="Distinct daily visitor hashes; not verified people"
-					value={data?.visitors.toLocaleString() ?? "0"}
+					value={show(data?.visitors)}
 					icon={Users}
 					iconColor="text-blue-500"
 					isLoading={loading}
@@ -281,7 +295,7 @@ function WebAnalyticsReport({
 				<AnalyticsMetricCard
 					title="Pageviews"
 					description="Browser pageview beacons"
-					value={data?.pageviews.toLocaleString() ?? "0"}
+					value={show(data?.pageviews)}
 					icon={Eye}
 					iconColor="text-green-500"
 					isLoading={loading}
@@ -289,7 +303,7 @@ function WebAnalyticsReport({
 				<AnalyticsMetricCard
 					title="Sessions"
 					description="Started in this period"
-					value={data?.sessions.toLocaleString() ?? "0"}
+					value={show(data?.sessions)}
 					icon={MousePointerClick}
 					iconColor="text-purple-500"
 					isLoading={loading}
@@ -402,6 +416,24 @@ function WebAnalyticsBreakdown({
 			},
 		},
 	);
+	const retry = () => void breakdown.refetch();
+	if (breakdown.error) {
+		return (
+			<Card>
+				<CardHeader>
+					<CardTitle className="text-base">{title}</CardTitle>
+				</CardHeader>
+				<CardContent className="flex items-center gap-3 text-sm">
+					<p role="alert" className="text-destructive">
+						{title} could not be loaded.
+					</p>
+					<Button variant="outline" size="sm" onClick={retry}>
+						Retry
+					</Button>
+				</CardContent>
+			</Card>
+		);
+	}
 	return (
 		<AnalyticsTopPaths
 			title={title}
@@ -416,6 +448,38 @@ function WebAnalyticsBreakdown({
 	);
 }
 
+function DeleteWebAnalyticsData({ projectId }: { projectId: string }) {
+	const api = useApi();
+	const invalidate = useWebAnalyticsKeys(projectId);
+	const [deleteError, setDeleteError] = useState<string>();
+	const remove = api.useMutation("delete", "/projects/{id}/web-analytics/data");
+	return (
+		<DestructiveConfirmation
+			title="Delete web analytics data"
+			description="This disables web analytics, rotates the site token and permanently deletes all stored pageviews and sessions for this project. Traffic data is not affected."
+			trigger="Delete data"
+			pending={remove.isPending}
+			error={deleteError}
+			onConfirm={(done) => {
+				setDeleteError(undefined);
+				remove.mutate(
+					{
+						params: { path: { id: projectId } },
+						body: { confirmation: "DELETE" },
+					},
+					{
+						onSuccess: () => {
+							done();
+							void invalidate();
+						},
+						onError: () => setDeleteError("The data could not be deleted."),
+					},
+				);
+			}}
+		/>
+	);
+}
+
 function WebAnalyticsSettings({
 	projectId,
 	config,
@@ -425,11 +489,7 @@ function WebAnalyticsSettings({
 	config: WebAnalyticsConfig;
 	canManage: boolean;
 }) {
-	const api = useApi();
 	const save = useSaveConfig(projectId);
-	const invalidate = useWebAnalyticsKeys(projectId);
-	const [deleteError, setDeleteError] = useState<string>();
-	const remove = api.useMutation("delete", "/projects/{id}/web-analytics/data");
 	const update = (body: { enabled: boolean; autoInject: boolean }) =>
 		save.mutate({ params: { path: { id: projectId } }, body });
 
@@ -490,30 +550,7 @@ function WebAnalyticsSettings({
 						>
 							Disable web analytics
 						</Button>
-						<DestructiveConfirmation
-							title="Delete web analytics data"
-							description="This disables web analytics, rotates the site token and permanently deletes all stored pageviews and sessions for this project. Traffic data is not affected."
-							trigger="Delete data"
-							pending={remove.isPending}
-							error={deleteError}
-							onConfirm={(done) => {
-								setDeleteError(undefined);
-								remove.mutate(
-									{
-										params: { path: { id: projectId } },
-										body: { confirmation: "DELETE" },
-									},
-									{
-										onSuccess: () => {
-											done();
-											void invalidate();
-										},
-										onError: () =>
-											setDeleteError("The data could not be deleted."),
-									},
-								);
-							}}
-						/>
+						<DeleteWebAnalyticsData projectId={projectId} />
 					</div>
 				) : (
 					<p className="text-muted-foreground text-sm">

@@ -6,7 +6,7 @@ import { verifyProjectAccess } from "@/lib/project-access.js";
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db } from "@meetploy/db";
-import { webAnalyticsSnippet } from "@meetploy/shared";
+import { resolveLogRetentionDays, webAnalyticsSnippet } from "@meetploy/shared";
 import {
 	deleteWebAnalyticsData,
 	saveWebAnalyticsSite,
@@ -105,6 +105,19 @@ async function authorize(
 		await assertOrganizationManager(user.id, project.organizationId);
 	}
 	return project;
+}
+
+/** The organization's current retention window bounds every report. */
+async function retentionCutoff(organizationId: string): Promise<Date> {
+	const organization = await db.query.organization.findFirst({
+		where: { id: organizationId },
+		columns: { plan: true, logRetentionDays: true },
+	});
+	const days = resolveLogRetentionDays(
+		organization?.plan,
+		organization?.logRetentionDays,
+	);
+	return new Date(Date.now() - days * DAY_MS);
 }
 
 function resolveRange(query: {
@@ -223,9 +236,12 @@ webAnalyticsRoutes.openapi(
 	}),
 	async (c) => {
 		const { id } = c.req.valid("param");
-		await authorize(c, id);
+		const project = await authorize(c, id);
 		const range = resolveRange(c.req.valid("query"));
-		const summary = await webAnalyticsSummary(id, range);
+		const summary = await webAnalyticsSummary(id, {
+			...range,
+			notBefore: await retentionCutoff(project.organizationId),
+		});
 		return c.json(
 			{
 				from: range.from.toISOString(),
@@ -254,12 +270,15 @@ webAnalyticsRoutes.openapi(
 	}),
 	async (c) => {
 		const { id } = c.req.valid("param");
-		await authorize(c, id);
+		const project = await authorize(c, id);
 		const query = c.req.valid("query");
 		const range = resolveRange(query);
 		const rows = await webAnalyticsBreakdown(
 			id,
-			range,
+			{
+				...range,
+				notBefore: await retentionCutoff(project.organizationId),
+			},
 			query.dimension,
 			query.limit,
 		);

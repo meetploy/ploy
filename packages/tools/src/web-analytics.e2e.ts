@@ -23,6 +23,7 @@ import {
 
 import {
 	cleanupExpiredWebAnalytics,
+	cleanupWebAnalyticsBeyondRetention,
 	deleteWebAnalyticsData,
 	ingestWebAnalyticsBeacon,
 	saveWebAnalyticsSite,
@@ -313,6 +314,43 @@ describe("sessions and identity", () => {
 		});
 	});
 
+	test("joins first-ever events either side of midnight in any order", async () => {
+		base = day + DAY;
+		expect(await send(1, { ip: "198.51.100.61", path: "/after" })).toBe(
+			"accepted",
+		);
+		expect(await send(-1, { ip: "198.51.100.61", path: "/before" })).toBe(
+			"accepted",
+		);
+		const stored = await events();
+		expect(stored[0].visitorHash).not.toBe(stored[1].visitorHash);
+		expect(new Set(stored.map((e) => e.sessionId)).size).toBe(1);
+		const [session] = await sessions();
+		expect(session).toMatchObject({
+			pageviews: 2,
+			entryPath: "/before",
+			exitPath: "/after",
+		});
+	});
+
+	test("joins concurrent first events either side of midnight", async () => {
+		base = day + DAY;
+		await Promise.all([
+			send(2, { ip: "198.51.100.62" }),
+			send(-2, { ip: "198.51.100.62" }),
+			send(3, { ip: "198.51.100.62" }),
+			send(-3, { ip: "198.51.100.62" }),
+		]);
+		expect(new Set((await events()).map((e) => e.sessionId)).size).toBe(1);
+	});
+
+	test("does not join a next-day session more than 30 minutes later", async () => {
+		base = day + DAY;
+		await send(31 * MINUTE, { ip: "198.51.100.63" });
+		await send(-MINUTE, { ip: "198.51.100.63" });
+		expect(await sessions()).toHaveLength(2);
+	});
+
 	test("orders the session start by event time, not commit order", async () => {
 		await send(60 * 1000, { ip: "198.51.100.70", path: "/second" });
 		await send(0, { ip: "198.51.100.70", path: "/first" });
@@ -347,6 +385,7 @@ describe("reports", () => {
 			from: at(0),
 			to: at(60 * MINUTE),
 			bucket: "hour",
+			notBefore: new Date(0),
 		});
 		expect(summary).toMatchObject({ pageviews: 2, visitors: 2 });
 		expect(summary.series).toHaveLength(1);
@@ -365,6 +404,7 @@ describe("reports", () => {
 			from: at(0),
 			to: at(60 * MINUTE),
 			bucket: "hour",
+			notBefore: new Date(0),
 		});
 		expect(summary).toMatchObject({
 			pageviews: 3,
@@ -377,7 +417,7 @@ describe("reports", () => {
 		expect(
 			await webAnalyticsBreakdown(
 				projectA,
-				{ from: at(0), to: at(60 * MINUTE) },
+				{ from: at(0), to: at(60 * MINUTE), notBefore: new Date(0) },
 				"entry",
 				10,
 			),
@@ -395,6 +435,7 @@ describe("reports", () => {
 			from: new Date(day),
 			to: new Date(day + 2 * DAY),
 			bucket: "day",
+			notBefore: new Date(0),
 		});
 		expect(summary).toMatchObject({ pageviews: 2, visitors: 2, sessions: 2 });
 		expect(summary.series.map((point) => point.visitors)).toEqual([1, 1]);
@@ -414,10 +455,34 @@ describe("reports", () => {
 			from: at(-MINUTE),
 			to: at(MINUTE),
 			bucket: "hour",
+			notBefore: new Date(0),
 		});
 		expect(summary).toMatchObject({ pageviews: 0, sessions: 0 });
 		expect(await cleanupExpiredWebAnalytics(100)).toBeGreaterThanOrEqual(2);
 		expect(await events()).toHaveLength(0);
+	});
+});
+
+describe("retention", () => {
+	test("applies the organization's current retention to existing rows", async () => {
+		await send(0, { ip: "198.51.100.120" });
+		await send(2 * 60 * MINUTE, { ip: "198.51.100.121" });
+		const cutoff = at(60 * MINUTE);
+		const summary = await webAnalyticsSummary(projectA, {
+			from: at(-MINUTE),
+			to: at(3 * 60 * MINUTE),
+			bucket: "hour",
+			notBefore: cutoff,
+		});
+		expect(summary).toMatchObject({ pageviews: 1, visitors: 1, sessions: 1 });
+		expect(
+			await cleanupWebAnalyticsBeyondRetention(["other-org"], cutoff, 100),
+		).toBe(0);
+		expect(
+			await cleanupWebAnalyticsBeyondRetention([organizationId], cutoff, 100),
+		).toBe(2);
+		expect(await events()).toHaveLength(1);
+		expect(await sessions()).toHaveLength(1);
 	});
 });
 

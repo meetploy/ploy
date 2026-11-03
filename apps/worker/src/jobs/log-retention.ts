@@ -12,7 +12,10 @@ import {
 import { logger } from "@meetploy/logger";
 import { resolveLogRetentionDays } from "@meetploy/shared";
 import { cleanupExpiredProductAnalytics } from "@meetploy/tools";
-import { cleanupExpiredWebAnalytics } from "@meetploy/tools/web-analytics";
+import {
+	cleanupExpiredWebAnalytics,
+	cleanupWebAnalyticsBeyondRetention,
+} from "@meetploy/tools/web-analytics";
 
 import type { SQLWrapper } from "@meetploy/db";
 
@@ -373,6 +376,20 @@ async function cleanupAnalyticsBreakdowns(
 	return await cleanupAnalyticsRows(group, tables.analyticsBreakdown);
 }
 
+/** Web analytics rows older than the organization's current retention. */
+async function cleanupWebAnalyticsRetention(
+	group: RetentionGroup,
+): Promise<number> {
+	const { deleted } = await deleteBatched("web_analytics_retention", () =>
+		cleanupWebAnalyticsBeyondRetention(
+			group.organizationIds,
+			group.cutoff,
+			DELETE_BATCH_SIZE,
+		),
+	);
+	return deleted;
+}
+
 /** Received email is kept for this long on every plan. */
 const EMAIL_INBOUND_RETENTION_DAYS = 30;
 /** The stored raw messages expire after this long, so their keys are cleared. */
@@ -502,7 +519,14 @@ export async function processLogRetentionJob(): Promise<void> {
 			cleanupAnalyticsBreakdowns,
 		);
 
+		const webAnalyticsDeleted = await runStep(
+			"web_analytics",
+			group,
+			cleanupWebAnalyticsRetention,
+		);
+
 		const totalDeleted =
+			webAnalyticsDeleted +
 			requestLogsDeleted +
 			liveLogsDeleted +
 			dbUsageLogsDeleted +
@@ -518,6 +542,7 @@ export async function processLogRetentionJob(): Promise<void> {
 				dbUsageLogsDeleted,
 				visitorsDeleted,
 				breakdownsDeleted,
+				webAnalyticsDeleted,
 			});
 		}
 	}

@@ -35,7 +35,14 @@ vi.mock("@/middleware/organization-role.js", () => ({
 	}),
 }));
 vi.mock("@meetploy/db", () => ({
-	db: { query: { webAnalyticsSite: { findFirst: mocks.findSite } } },
+	db: {
+		query: {
+			webAnalyticsSite: { findFirst: mocks.findSite },
+			organization: {
+				findFirst: vi.fn(async () => ({ plan: "free", logRetentionDays: 3 })),
+			},
+		},
+	},
 }));
 vi.mock("@meetploy/tools/web-analytics", () => ({
 	WEB_ANALYTICS_DIMENSIONS: ["path", "entry", "referrer", "device", "browser"],
@@ -193,6 +200,14 @@ describe("web analytics routes", () => {
 		);
 		expect(reversed.status).toBe(400);
 		expect(mocks.summary).toHaveBeenCalledTimes(2);
+		const notBefore = (mocks.summary.mock.calls[0][1] as { notBefore: Date })
+			.notBefore;
+		expect(Date.now() - notBefore.getTime()).toBeGreaterThanOrEqual(
+			3 * 24 * 60 * 60 * 1000 - 5000,
+		);
+		expect(Date.now() - notBefore.getTime()).toBeLessThan(
+			3 * 24 * 60 * 60 * 1000 + 5000,
+		);
 	});
 
 	test("validates breakdown dimensions and limits", async () => {
@@ -204,7 +219,7 @@ describe("web analytics routes", () => {
 		expect(await response.json()).toEqual({ dimension: "referrer", rows: [] });
 		expect(mocks.breakdown).toHaveBeenCalledWith(
 			"project-1",
-			expect.objectContaining({ bucket: "hour" }),
+			expect.objectContaining({ bucket: "hour", notBefore: expect.any(Date) }),
 			"referrer",
 			5,
 		);

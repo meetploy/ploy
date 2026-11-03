@@ -3,6 +3,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { getSWRCache, invalidateSWRCache } from "@meetploy/cache";
 import {
 	db,
+	project,
 	sql,
 	webAnalyticsEvent,
 	webAnalyticsSession,
@@ -302,15 +303,21 @@ const UUID_PATTERN =
 // Returns the existing salt, or stores the candidate until its absolute expiry.
 const SALT_SCRIPT =
 	"local v=redis.call('GET',KEYS[1]) if v then return v end redis.call('SET',KEYS[1],ARGV[1],'PXAT',ARGV[2]) return ARGV[1]";
-// Values are "<sessionId>|<idle deadline>". Continue today's live session;
-// else carry yesterday's across midnight (leaving its key for in-flight
-// events of the old day); else start one. Liveness compares the stored
-// deadline with the event time, and deadlines only ever move later.
+// Session values are "<sessionId>|<idle deadline>|<first event time>".
+// KEYS: own, previous-day and next-day session keys, then the previous- and
+// next-day salt keys. ARGV: new id, deadline, event time, idle ms, and the
+// neighbor salts the hashes were computed from ("-" = not consulted, "" =
+// missing). If a neighbor salt appeared or changed since that snapshot the
+// script writes nothing and asks for a retry, so two events either side of
+// midnight always see each other's session whatever order they run in.
 const SESSION_SCRIPT = [
-	"local function live(k) local v=redis.call('GET',k) if not v then return nil end local i=string.find(v,'|',1,true) if not i or tonumber(string.sub(v,i+1))<=tonumber(ARGV[3]) then return nil end return string.sub(v,1,i-1) end",
-	"local function keep(k,s) local v=redis.call('GET',k) local e=0 if v then local i=string.find(v,'|',1,true) if i and string.sub(v,1,i-1)==s then e=tonumber(string.sub(v,i+1)) or 0 end end local x=math.max(e,tonumber(ARGV[2])) redis.call('SET',k,s..'|'..string.format('%d',x),'PXAT',string.format('%d',x)) end",
+	"local now=tonumber(ARGV[3]) local idle=tonumber(ARGV[4])",
+	"for j=1,2 do local snap=ARGV[4+j] if snap~='-' and (redis.call('GET',KEYS[3+j]) or '')~=snap then return {'',-1} end end",
+	"local function parse(k) local v=redis.call('GET',k) if not v then return nil end local a,b,c=string.match(v,'^([^|]+)|(%d+)|(%d+)$') if not a then return nil end return a,tonumber(b),tonumber(c) end",
+	"local function live(k) local s,d,f=parse(k) if s and d>now and f-idle<=now then return s end return nil end",
+	"local function keep(k,s) local o,d,f=parse(k) local dl=tonumber(ARGV[2]) local fs=now if o==s then dl=math.max(d,dl) fs=math.min(f,now) end redis.call('SET',k,s..'|'..string.format('%d',dl)..'|'..string.format('%d',fs),'PXAT',string.format('%d',dl)) end",
 	"local s=live(KEYS[1]) if s then keep(KEYS[1],s) return {s,0} end",
-	"if KEYS[2]~=KEYS[1] then s=live(KEYS[2]) if s then keep(KEYS[1],s) keep(KEYS[2],s) return {s,0} end end",
+	"for j=2,3 do if KEYS[j]~=KEYS[1] then s=live(KEYS[j]) if s then keep(KEYS[1],s) keep(KEYS[j],s) return {s,0} end end end",
 	"keep(KEYS[1],ARGV[1]) return {ARGV[1],1}",
 ].join(" ");
 const RATE_SCRIPT =
@@ -347,8 +354,9 @@ function rateLimits() {
 
 /**
  * Daily site-scoped visitor identity. Today's salt is created on demand and
- * expires at an absolute time after midnight; yesterday's is only ever read
- * (never recreated) so a session that crosses midnight can continue.
+ * expires at an absolute time after midnight. Near midnight the adjacent
+ * day's salt is only ever read (never created or recreated) so a session that
+ * crosses midnight continues, in whichever order the two sides arrive.
  */
 export async function resolveWebAnalyticsIdentity(
 	store: WebAnalyticsStore,
@@ -366,10 +374,11 @@ export async function resolveWebAnalyticsIdentity(
 	const { projectId, clientIp, userAgent, now } = input;
 	const prefix = `wa:{${projectId}}`;
 	const dayStart = startOfUtcDay(now);
+	const saltKey = (day: number) => `${prefix}:salt:${utcDay(day)}`;
 	const salt = await store.eval(
 		SALT_SCRIPT,
 		1,
-		`${prefix}:salt:${utcDay(now)}`,
+		saltKey(now),
 		randomBytes(32).toString("base64url"),
 		dayStart + DAY_MS + WEB_ANALYTICS_SALT_GRACE_MS,
 	);
@@ -377,36 +386,58 @@ export async function resolveWebAnalyticsIdentity(
 		throw new Error("Web analytics salt unavailable");
 	}
 	const hash = visitorHash(salt, projectId, clientIp, userAgent);
-	let previousHash = hash;
-	if (now - dayStart < WEB_ANALYTICS_SALT_GRACE_MS) {
-		const previousSalt = await store.get(
-			`${prefix}:salt:${utcDay(dayStart - 1)}`,
+	const neighbors = [
+		{
+			key: saltKey(dayStart - 1),
+			consult: now - dayStart < WEB_ANALYTICS_SALT_GRACE_MS,
+		},
+		{
+			key: saltKey(dayStart + DAY_MS),
+			consult: dayStart + DAY_MS - now <= WEB_ANALYTICS_SALT_GRACE_MS,
+		},
+	];
+	for (let attempt = 0; attempt < 5; attempt++) {
+		const snapshots = await Promise.all(
+			neighbors.map(async (neighbor) =>
+				neighbor.consult ? ((await store.get(neighbor.key)) ?? "") : "-",
+			),
 		);
-		if (previousSalt) {
-			previousHash = visitorHash(previousSalt, projectId, clientIp, userAgent);
+		const sessionKeys = snapshots.map(
+			(snapshot) =>
+				`${prefix}:session:${
+					snapshot && snapshot !== "-"
+						? visitorHash(snapshot, projectId, clientIp, userAgent)
+						: hash
+				}`,
+		);
+		const session = await store.eval(
+			SESSION_SCRIPT,
+			5,
+			`${prefix}:session:${hash}`,
+			...sessionKeys,
+			...neighbors.map((neighbor) => neighbor.key),
+			randomUUID(),
+			now + WEB_ANALYTICS_SESSION_IDLE_MS,
+			now,
+			WEB_ANALYTICS_SESSION_IDLE_MS,
+			...snapshots,
+		);
+		if (
+			!Array.isArray(session) ||
+			typeof session[0] !== "string" ||
+			typeof session[1] !== "number"
+		) {
+			throw new Error("Web analytics session unavailable");
+		}
+		if (session[1] !== -1) {
+			return {
+				visitorHash: hash,
+				sessionId: session[0],
+				newSession: session[1] === 1,
+			};
 		}
 	}
-	const session = await store.eval(
-		SESSION_SCRIPT,
-		2,
-		`${prefix}:session:${hash}`,
-		`${prefix}:session:${previousHash}`,
-		randomUUID(),
-		now + WEB_ANALYTICS_SESSION_IDLE_MS,
-		now,
-	);
-	if (
-		!Array.isArray(session) ||
-		typeof session[0] !== "string" ||
-		typeof session[1] !== "number"
-	) {
-		throw new Error("Web analytics session unavailable");
-	}
-	return {
-		visitorHash: hash,
-		sessionId: session[0],
-		newSession: session[1] === 1,
-	};
+	throw new Error("Web analytics session contended");
 }
 
 async function admit(
@@ -599,10 +630,62 @@ export async function cleanupExpiredWebAnalytics(
 	});
 }
 
+/**
+ * Delete rows older than the organizations' current retention window, in one
+ * bounded batch per table. Rows keep the expiry they were collected with, so
+ * this is what applies a shortened retention (downgrade or override) to data
+ * that already exists. Sessions go with the cohort: by their start time.
+ */
+export async function cleanupWebAnalyticsBeyondRetention(
+	organizationIds: readonly string[],
+	cutoff: Date,
+	limit = 2000,
+): Promise<number> {
+	if (organizationIds.length === 0) {
+		return 0;
+	}
+	const bounded = Math.max(1, Math.min(10_000, Math.floor(limit)));
+	const before = cutoff.toISOString();
+	const organizations = sql`ARRAY[${sql.join(
+		organizationIds.map((id) => sql`${id}`),
+		sql`, `,
+	)}]::text[]`;
+	return await withStatementTimeout(30_000, async (tx) => {
+		const events = await tx.execute(sql`
+			delete from ${webAnalyticsEvent} where ctid = any(array(
+				select e.ctid from ${project} p
+				cross join lateral (
+					select ctid from ${webAnalyticsEvent}
+					where project_id = p.id and occurred_at < ${before}::timestamp
+					order by occurred_at limit ${bounded}
+				) e
+				where p.organization_id = any(${organizations})
+				limit ${bounded}
+			))`);
+		const sessions = await tx.execute(sql`
+			delete from ${webAnalyticsSession} where ctid = any(array(
+				select s.ctid from ${project} p
+				cross join lateral (
+					select ctid from ${webAnalyticsSession}
+					where project_id = p.id and started_at < ${before}::timestamp
+					order by started_at limit ${bounded}
+				) s
+				where p.organization_id = any(${organizations})
+				limit ${bounded}
+			))`);
+		return (events.rowCount ?? 0) + (sessions.rowCount ?? 0);
+	});
+}
+
 export interface WebAnalyticsRange {
 	from: Date;
 	to: Date;
 	bucket: "hour" | "day";
+	/**
+	 * The organization's current retention cutoff: older rows are hidden even
+	 * if they have not been cleaned up yet or were collected under a longer one.
+	 */
+	notBefore: Date;
 }
 
 export interface WebAnalyticsSummary {
@@ -635,6 +718,7 @@ export async function webAnalyticsSummary(
 	const from = range.from.toISOString();
 	const to = range.to.toISOString();
 	const now = new Date().toISOString();
+	const notBefore = range.notBefore.toISOString();
 	const bucket = sql.raw(range.bucket === "hour" ? "'hour'" : "'day'");
 	return await withStatementTimeout(10_000, async (tx) => {
 		const totals = await tx.execute<{
@@ -646,6 +730,7 @@ export async function webAnalyticsSummary(
 			from ${webAnalyticsEvent}
 			where project_id = ${projectId}
 				and occurred_at >= ${from}::timestamp and occurred_at < ${to}::timestamp
+				and occurred_at >= ${notBefore}::timestamp
 				and expires_at > ${now}::timestamp`);
 		const cohort = await tx.execute<{
 			sessions: number;
@@ -660,6 +745,7 @@ export async function webAnalyticsSummary(
 			from ${webAnalyticsSession}
 			where project_id = ${projectId}
 				and started_at >= ${from}::timestamp and started_at < ${to}::timestamp
+				and started_at >= ${notBefore}::timestamp
 				and expires_at > ${now}::timestamp`);
 		const eventSeries = await tx.execute<{
 			start: number;
@@ -672,6 +758,7 @@ export async function webAnalyticsSummary(
 			from ${webAnalyticsEvent}
 			where project_id = ${projectId}
 				and occurred_at >= ${from}::timestamp and occurred_at < ${to}::timestamp
+				and occurred_at >= ${notBefore}::timestamp
 				and expires_at > ${now}::timestamp
 			group by 1`);
 		const sessionSeries = await tx.execute<{ start: number; sessions: number }>(
@@ -681,6 +768,7 @@ export async function webAnalyticsSummary(
 			from ${webAnalyticsSession}
 			where project_id = ${projectId}
 				and started_at >= ${from}::timestamp and started_at < ${to}::timestamp
+				and started_at >= ${notBefore}::timestamp
 				and expires_at > ${now}::timestamp
 			group by 1`,
 		);
@@ -750,13 +838,14 @@ export type WebAnalyticsDimension = (typeof WEB_ANALYTICS_DIMENSIONS)[number];
  */
 export async function webAnalyticsBreakdown(
 	projectId: string,
-	range: Pick<WebAnalyticsRange, "from" | "to">,
+	range: Pick<WebAnalyticsRange, "from" | "to" | "notBefore">,
 	dimension: WebAnalyticsDimension,
 	limit: number,
 ): Promise<{ key: string | null; count: number; visitors: number | null }[]> {
 	const from = range.from.toISOString();
 	const to = range.to.toISOString();
 	const now = new Date().toISOString();
+	const notBefore = range.notBefore.toISOString();
 	const bounded = Math.max(1, Math.min(50, Math.floor(limit)));
 	return await withStatementTimeout(10_000, async (tx) => {
 		if (dimension === "entry" || dimension === "referrer") {
@@ -769,6 +858,7 @@ export async function webAnalyticsBreakdown(
 				from ${webAnalyticsSession}
 				where project_id = ${projectId}
 					and started_at >= ${from}::timestamp and started_at < ${to}::timestamp
+				and started_at >= ${notBefore}::timestamp
 				and expires_at > ${now}::timestamp
 				group by 1 order by 2 desc, 1 asc nulls first limit ${bounded}`,
 			);
@@ -785,6 +875,7 @@ export async function webAnalyticsBreakdown(
 			from ${webAnalyticsEvent}
 			where project_id = ${projectId}
 				and occurred_at >= ${from}::timestamp and occurred_at < ${to}::timestamp
+				and occurred_at >= ${notBefore}::timestamp
 				and expires_at > ${now}::timestamp
 			group by 1 order by 2 desc, 1 asc limit ${bounded}`);
 		return result.rows;
