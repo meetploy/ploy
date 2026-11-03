@@ -352,3 +352,58 @@ test.runIf(enabled)(
 	"private config is FD-only and identical runtime copies are immutable independent inodes",
 	privateConfigurationNeverBecomesAnActorPath,
 );
+function existingAgentDeniesFreshBootstrap() {
+	const f = fixture();
+	try {
+		docker(
+			"exec",
+			"-d",
+			"--user=10002:10002",
+			f.id,
+			"node",
+			"-e",
+			"setInterval(()=>{},1000)",
+		);
+		expect(f.call({ mode: "prepare", descriptor: descriptor() }).ok).toBe(
+			false,
+		);
+		expect(
+			f.exec(
+				"node",
+				"-e",
+				"console.log(require('node:fs').existsSync('/opt/ploy/application'))",
+			),
+		).toBe("false");
+	} finally {
+		f.close();
+	}
+}
+function additionalAgentInvalidatesPhysicalObservation() {
+	const f = fixture();
+	try {
+		const prepared = f.call({ mode: "prepare", descriptor: descriptor() }),
+			handle = prepared.result.handle;
+		expect(f.call({ mode: "spawn", handle }).ok).toBe(true);
+		docker(
+			"exec",
+			"-d",
+			"--user=10002:10002",
+			f.id,
+			"node",
+			"-e",
+			"setInterval(()=>{},1000)",
+		);
+		expect(f.call({ mode: "observe", handle }).ok).toBe(false);
+		expect(f.call({ mode: "stop", handle }).ok).toBe(true);
+	} finally {
+		f.close();
+	}
+}
+test.runIf(enabled)(
+	"an existing UID10002 agent denies fresh bootstrap before writes",
+	existingAgentDeniesFreshBootstrap,
+);
+test.runIf(enabled)(
+	"an additional UID10002 agent invalidates the single-actor observation",
+	additionalAgentInvalidatesPhysicalObservation,
+);

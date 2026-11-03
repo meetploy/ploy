@@ -166,7 +166,7 @@ function actors() {
 			const text = fs.readFileSync("/proc/" + id + "/status", "utf8");
 			if (/^State:\s+Z/m.test(text)) continue;
 			const match = text.match(/^Uid:\s+(.+)$/m);
-			if (match && match[1].trim().split(/\s+/).map(Number).includes(10001))
+			if (match && match[1].trim().split(/\s+/).map(Number).some((uid) => uid === 10001 || uid === 10002))
 				found.push(Number(id));
 		} catch (e) {
 			if (e.code !== "ENOENT" && e.code !== "ESRCH") throw e;
