@@ -335,13 +335,7 @@ export async function describeBoatError(error: unknown): Promise<string> {
 		}
 		return parts.join(": ");
 	}
-	let code = "";
-	try {
-		const body = (await error.response.clone().json()) as { code?: string };
-		code = body.code ?? "";
-	} catch {
-		// Non-JSON error body; the status alone is still useful.
-	}
+	const { code } = await captureBoatErrorFacts(error);
 	return `HTTP ${String(error.response.status)}${code ? ` ${code}` : ""}`;
 }
 
@@ -355,17 +349,7 @@ export async function isRetryableDirectFailure(
 	if (!(error instanceof ResponseError) || error.response.status !== 502) {
 		return false;
 	}
-	const body = (await error.response
-		.clone()
-		.json()
-		.catch(() => null)) as {
-		code?: string;
-		error?: { details?: { retryable?: boolean } };
-	} | null;
-	return (
-		body?.code === "sandbox_direct_failed" &&
-		body.error?.details?.retryable === true
-	);
+	return (await captureBoatErrorFacts(error)).retryableDirect;
 }
 
 /**
@@ -854,27 +838,32 @@ export class BoatRuntime implements SandboxRuntime {
 		path: string,
 		content: string,
 	): Promise<void> {
-		// Boat's files API only accepts paths that resolve under the user's home.
-		// Stage other paths through a private file too: Boat retains command text,
-		// so even encoded contents must never be embedded in a command.
-		if (path.startsWith(`${HOME_DIR}/${PRIVATE_DIR}/`)) {
+		try {
+			// Boat retains command text: payloads must travel only through the files API.
+			if (path.startsWith(`${HOME_DIR}/${PRIVATE_DIR}/`)) {
+				await this.ensurePrivateDir(handle);
+			}
+			if (!path.startsWith("/") || path.startsWith(`${HOME_DIR}/`)) {
+				await this.writeApiFile(handle, path, content);
+				return;
+			}
 			await this.ensurePrivateDir(handle);
-		}
-		if (!path.startsWith("/") || path.startsWith(`${HOME_DIR}/`)) {
-			await this.writeApiFile(handle, path, content);
-			return;
-		}
-		await this.ensurePrivateDir(handle);
-		const staged = `${HOME_DIR}/${PRIVATE_DIR}/env/${randomUUID()}.file`;
-		await this.writeApiFile(handle, staged, content);
-		const slash = path.lastIndexOf("/");
-		const dir = slash > 0 ? path.slice(0, slash) : "";
-		const mkdir = dir ? `mkdir -p -- ${shellQuote(dir)} && ` : "";
-		const cleanup = shellQuote(`rm -f -- ${shellQuote(staged)}`);
-		const script = `trap ${cleanup} EXIT; ${mkdir}cat -- ${shellQuote(staged)} > ${shellQuote(path)}`;
-		const res = await this.command(handle, script, { timeoutMs: 30_000 });
-		if (!res.success) {
-			throw new Error(`boat writeFile failed: ${res.stderr}`);
+			const staged = `${HOME_DIR}/${PRIVATE_DIR}/env/${randomUUID()}.file`;
+			await this.writeApiFile(handle, staged, content);
+			const slash = path.lastIndexOf("/");
+			const dir = slash > 0 ? path.slice(0, slash) : "";
+			const mkdir = dir ? `mkdir -p -- ${shellQuote(dir)} && ` : "";
+			const cleanup = shellQuote(`rm -f -- ${shellQuote(staged)}`);
+			const script = `trap ${cleanup} EXIT; ${mkdir}cat -- ${shellQuote(staged)} > ${shellQuote(path)}`;
+			const res = await this.command(handle, script, { timeoutMs: 30_000 });
+			if (!res.success) {
+				throw new BoatFileWriteError();
+			}
+		} catch (error) {
+			// A provider error, command stderr or cause may echo the private payload.
+			throw error instanceof BoatFileWriteError
+				? error
+				: new BoatFileWriteError();
 		}
 	}
 
@@ -901,16 +890,7 @@ export class BoatRuntime implements SandboxRuntime {
 			if (!(error instanceof ResponseError) || error.response.status !== 400) {
 				throw error;
 			}
-			const body: unknown = await error.response
-				.clone()
-				.json()
-				.catch(() => null);
-			if (
-				!body ||
-				typeof body !== "object" ||
-				!("code" in body) ||
-				body.code !== "stop_failed"
-			) {
+			if ((await captureBoatErrorFacts(error)).code !== "stop_failed") {
 				throw error;
 			}
 			// A provider TTL can archive the sandbox between our read and stop.
@@ -990,18 +970,7 @@ export class BoatRuntime implements SandboxRuntime {
 				) {
 					throw error;
 				}
-				const body = (await error.response
-					.clone()
-					.json()
-					.catch(() => null)) as {
-					code?: string;
-					message?: string;
-				} | null;
-				if (
-					body?.code !== "artifact_failed" ||
-					typeof body.message !== "string" ||
-					!/^Artifact is too large \(\d+ bytes > \d+\)\.?$/.test(body.message)
-				) {
+				if (!(await captureBoatErrorFacts(error)).artifactTooLarge) {
 					throw error;
 				}
 			}
@@ -1195,26 +1164,33 @@ export class BoatRuntime implements SandboxRuntime {
 		content: string,
 	): Promise<void> {
 		const signal = AbortSignal.timeout(CONTROL_TIMEOUT_MS);
-		await this.call("writeFile", async () => {
-			for (let attempt = 0; ; attempt++) {
-				try {
-					await this.api.writeFile(
-						{
-							sandboxId: handle,
-							fileWriteRequest: { path, content, encoding: "utf8" },
-						},
-						{ signal },
-					);
-					return;
-				} catch (error) {
-					if (attempt >= 2 || !(await isRetryableDirectFailure(error))) {
-						throw error;
+		try {
+			await this.call("writeFile", async () => {
+				for (let attempt = 0; ; attempt++) {
+					try {
+						await this.api.writeFile(
+							{
+								sandboxId: handle,
+								fileWriteRequest: { path, content, encoding: "utf8" },
+							},
+							{ signal },
+						);
+						return;
+					} catch (error) {
+						if (attempt >= 2 || !(await isRetryableDirectFailure(error))) {
+							throw error;
+						}
+						// PUT replaces identical bytes; commands are never retried.
+						await delay(250 * 2 ** attempt, undefined, { signal });
 					}
-					// PUT replaces the same file with identical bytes; commands are never retried.
-					await delay(250 * 2 ** attempt, undefined, { signal });
 				}
-			}
-		});
+			});
+		} catch (error) {
+			// Also protects env staging, whose caller does not go through writeFile.
+			throw error instanceof BoatFileWriteError
+				? error
+				: new BoatFileWriteError();
+		}
 	}
 
 	/** Run a Boat API call, turning failures into errors with status and code. */
@@ -1257,6 +1233,10 @@ export class BoatRuntime implements SandboxRuntime {
 		try {
 			return await fn();
 		} catch (error) {
+			if (operation === "writeFile") {
+				// Preserve only this fixed, explicitly retryable provider enum; never raw text or cause.
+				throw new BoatFileWriteError(await isRetryableDirectFailure(error));
+			}
 			const message = await describeBoatError(error);
 			const failure = new Error(`boat ${operation} failed: ${message}`, {
 				cause: error,
@@ -1683,15 +1663,8 @@ async function isActionForbidden(error: unknown): Promise<boolean> {
 	if (!(error instanceof ResponseError) || error.response.status !== 403) {
 		return false;
 	}
-	const body: unknown = await error.response
-		.clone()
-		.json()
-		.catch(() => null);
 	return (
-		typeof body === "object" &&
-		body !== null &&
-		"code" in body &&
-		body.code === "api_key_action_forbidden"
+		(await captureBoatErrorFacts(error)).code === "api_key_action_forbidden"
 	);
 }
 
@@ -1708,4 +1681,82 @@ function boatCreationRequestHash(request: {
 		return value;
 	});
 	return createHash("sha256").update(canonical).digest("hex");
+}
+class BoatFileWriteError extends Error {
+	public readonly code = "BOAT_FILE_WRITE_FAILED";
+	public constructor(transient = false) {
+		super(
+			transient
+				? "boat writeFile failed: HTTP 502 sandbox_direct_failed"
+				: "boat writeFile failed: BOAT_FILE_WRITE_FAILED",
+		);
+	}
+}
+interface BoatErrorFacts {
+	readonly code: string;
+	readonly retryableDirect: boolean;
+	readonly artifactTooLarge: boolean;
+}
+const boatErrorFactsCache = new WeakMap<Response, Promise<BoatErrorFacts>>();
+const emptyBoatErrorFacts: BoatErrorFacts = Object.freeze({
+	code: "",
+	retryableDirect: false,
+	artifactTooLarge: false,
+});
+function captureBoatErrorFacts(error: ResponseError): Promise<BoatErrorFacts> {
+	const response = error.response;
+	const cached = boatErrorFactsCache.get(response);
+	if (cached) {
+		return cached;
+	}
+	let finish!: (facts: BoatErrorFacts) => void;
+	const pending = new Promise<BoatErrorFacts>((resolve) => {
+		finish = resolve;
+	});
+	// Publish before the first clone/read so concurrent consumers share one parse.
+	boatErrorFactsCache.set(response, pending);
+	void (async () => {
+		try {
+			if (response.bodyUsed || response.body?.locked) {
+				finish(emptyBoatErrorFacts);
+				return;
+			}
+			const body = (await response.clone().json()) as {
+				code?: unknown;
+				message?: unknown;
+				error?: { details?: { retryable?: unknown } };
+			} | null;
+			const allowed = new Set([
+				"sandbox_direct_failed",
+				"artifact_failed",
+				"stop_failed",
+				"api_key_action_forbidden",
+				"rate_limited",
+				"limit_reached",
+				"no_ready_machine",
+				"type_too_small",
+				"unknown_error",
+			]);
+			const code =
+				typeof body?.code === "string" && allowed.has(body.code)
+					? body.code
+					: "";
+			finish(
+				Object.freeze({
+					code,
+					retryableDirect:
+						response.status === 502 &&
+						code === "sandbox_direct_failed" &&
+						body?.error?.details?.retryable === true,
+					artifactTooLarge:
+						code === "artifact_failed" &&
+						typeof body?.message === "string" &&
+						/^Artifact is too large \(\d+ bytes > \d+\)\.?$/.test(body.message),
+				}),
+			);
+		} catch {
+			finish(emptyBoatErrorFacts);
+		}
+	})();
+	return pending;
 }
