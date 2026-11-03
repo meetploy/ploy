@@ -25,12 +25,18 @@ import { ExecutionProofClient } from "./execution-proof-client.js";
 import { executionRegistrationPublicTrust } from "./execution-registration.js";
 import { executionRootAuthorizationPinSchema } from "./execution-root-authorization.js";
 
+import type { ExecutionControlClaim } from "./execution-control-claim-contract.js";
+import type { ExecutionControlPlanReply } from "./execution-control-plan.js";
 import type { ExecutionControlRequest } from "./execution-control.js";
 import type {
 	ExecutionLedgerScope,
 	ExecutionStageName,
+	ExecutionAllocationRecord,
+	ExecutionAttemptRecord,
+	TrustedExecutionIssuer,
 } from "./execution-ledger.js";
 import type { ExecutionProofClientOptions } from "./execution-proof-client.js";
+import type { ExecutionProofResponse } from "./execution-proof-contract.js";
 import type { ExecutionRegistrationPublicTrust } from "./execution-registration.js";
 import type { ExecutionRootSnapshotServiceOptions } from "./execution-root-snapshot-service.js";
 
@@ -54,10 +60,15 @@ function unavailable(): never {
 	throw new ExecutionAuthorityError("EXECUTION_CONTROL_CLAIM_UNAVAILABLE");
 }
 /** Private authenticated intent receiver ONLY. It cannot invoke Root, transfer bytes, start an agent or return an effect permit. */
-export async function claimExecutionControl(
+async function claimControlInternal(
 	raw: unknown,
 	options: ExecutionControlReceiverOptions,
-): Promise<ExecutionControlClaimReceipt> {
+	capture: boolean,
+): Promise<{
+	receipt: ExecutionControlClaimReceipt;
+	birth?: CapturedExecutionControlBirth;
+}> {
+	let pendingBirth: CapturedExecutionControlBirth | undefined;
 	const clock = options.clock ?? Date.now,
 		monotonic = options.monotonic ?? (() => performance.now());
 	const wallStart = clock(),
@@ -107,12 +118,56 @@ export async function claimExecutionControl(
 					(wall < sourceWindow.wallStart ||
 						wall - sourceWindow.wallStart >= 250 ||
 						mono < sourceWindow.monotonicStart ||
-						mono - sourceWindow.monotonicStart >= 250))
+						mono - sourceWindow.monotonicStart >= 250 ||
+						(capture &&
+							mono - sourceWindow.monotonicStart >=
+								Math.min(
+									250,
+									authorizationExpiresAt - sourceWindow.wallStart,
+								))))
 			) {
 				closed = true;
 				abort.abort();
 				return unavailable();
 			}
+		};
+		let ownedSourceBudget = 250;
+		const shortenOwnedSourceWindow = () => {
+			if (!capture || !sourceWindow) {
+				return;
+			}
+			const next = Math.min(
+				ownedSourceBudget,
+				authorizationExpiresAt - sourceWindow.wallStart,
+			);
+			sourceWindow.expiresAt = Math.min(
+				sourceWindow.expiresAt,
+				authorizationExpiresAt,
+			);
+			if (next >= ownedSourceBudget) {
+				return;
+			}
+			ownedSourceBudget = next;
+			if (sourceTimer !== undefined) {
+				clearTimeout(sourceTimer);
+			}
+			const remaining = () =>
+				Math.min(
+					ownedSourceBudget - (clock() - sourceWindow!.wallStart),
+					ownedSourceBudget - (monotonic() - sourceWindow!.monotonicStart),
+				);
+			const wake = () => {
+				if (!closed && remaining() > 0) {
+					sourceTimer = setTimeout(wake, Math.max(0, remaining()));
+					return;
+				}
+				closed = true;
+				abort.abort();
+				rejectDeadline?.(
+					new ExecutionAuthorityError("EXECUTION_CONTROL_CLAIM_UNAVAILABLE"),
+				);
+			};
+			sourceTimer = setTimeout(wake, Math.max(0, remaining()));
 		};
 		const lock = options.store.assertAllocationLock;
 		if (!lock) {
@@ -301,6 +356,7 @@ export async function claimExecutionControl(
 				proof.expiresAt,
 			);
 			assertLock();
+			shortenOwnedSourceWindow();
 			const planClient = new ExecutionControlPlanClient({
 				origin: issuer.publicMetadata.backendOrigin,
 				signer: requestSigner,
@@ -324,6 +380,7 @@ export async function claimExecutionControl(
 			assertLock();
 			authorizationExpiresAt = Math.min(authorizationExpiresAt, plan.expiresAt);
 			assertLock();
+			shortenOwnedSourceWindow();
 			const currentIssuer = await readIssuer(),
 				current = await readState();
 			if (
@@ -422,14 +479,43 @@ export async function claimExecutionControl(
 				assertLock,
 			);
 			assertLock();
-			return {
+			const receipt: ExecutionControlClaimReceipt = {
 				claimId: claim.id,
 				allocationId: scope.allocationId,
 				attemptId: next.id,
 				claimCasRevision: next.casRevision,
 				requestHash: a.requestHash,
-				runtimeAvailable: false as const,
+				runtimeAvailable: false,
 			};
+			if (capture) {
+				pendingBirth = structuredClone({
+					receipt,
+					request,
+					issuer: currentIssuer,
+					allocation: current.parent,
+					before: current.attempt,
+					after: next,
+					claim,
+					sourceAuthorization: proof,
+					sourcePlan: plan,
+					window: {
+						wallStart,
+						monotonicStart: started,
+						deadline,
+						sourceWallStart: sourceWindow.wallStart,
+						sourceMonotonicStart: sourceWindow.monotonicStart,
+						expiresAt: Math.min(
+							deadline,
+							authorizationExpiresAt,
+							sourceWindow.wallStart + 250,
+						),
+					},
+				});
+				// The in-process wire result must be the exact result of this fresh callback, not a reconstructed receipt.
+				pendingBirth.receipt = receipt;
+				assertLock();
+			}
+			return receipt;
 		});
 		const timeout = new Promise<never>((_resolve, reject) => {
 			rejectDeadline = reject;
@@ -450,7 +536,17 @@ export async function claimExecutionControl(
 		const receipt = await Promise.race([operation, timeout]);
 		check();
 		// COMMIT and release the claim lock before any future Root/snapshot lock can be acquired.
-		return receipt;
+		if (!capture) {
+			return { receipt };
+		}
+		if (!pendingBirth || pendingBirth.receipt !== receipt) {
+			return unavailable();
+		}
+		assertBirthWindow(pendingBirth, options);
+		const birth = freezeBirth(pendingBirth);
+		check();
+		assertBirthWindow(birth, options);
+		return { receipt, birth };
 	} catch {
 		closed = true;
 		abort.abort();
@@ -523,5 +619,94 @@ function authenticateEnvelope(
 		!verifyExecutionSignature(unsigned, signature, keys[0].publicKey)
 	) {
 		return unavailable();
+	}
+}
+export interface CapturedExecutionControlBirth {
+	receipt: ExecutionControlClaimReceipt;
+	request: ExecutionControlRequest;
+	issuer: TrustedExecutionIssuer;
+	allocation: ExecutionAllocationRecord;
+	before: ExecutionAttemptRecord;
+	after: ExecutionAttemptRecord;
+	claim: ExecutionControlClaim;
+	sourceAuthorization: ExecutionProofResponse;
+	sourcePlan: ExecutionControlPlanReply;
+	window: {
+		wallStart: number;
+		monotonicStart: number;
+		deadline: number;
+		sourceWallStart: number;
+		sourceMonotonicStart: number;
+		expiresAt: number;
+	};
+}
+function assertBirthWindow(
+	birth: CapturedExecutionControlBirth,
+	options: Pick<ExecutionControlReceiverOptions, "clock" | "monotonic">,
+): void {
+	const wall = (options.clock ?? Date.now)(),
+		mono = (options.monotonic ?? (() => performance.now()))(),
+		w = birth.window;
+	const total = w.deadline - w.wallStart,
+		source = Math.min(250, w.expiresAt - w.sourceWallStart);
+	if (
+		!Number.isSafeInteger(wall) ||
+		!Number.isFinite(mono) ||
+		wall < w.wallStart ||
+		wall < w.sourceWallStart ||
+		wall >= w.expiresAt ||
+		mono < w.monotonicStart ||
+		mono < w.sourceMonotonicStart ||
+		mono - w.monotonicStart >= total ||
+		mono - w.sourceMonotonicStart >= source ||
+		total <= 0 ||
+		source <= 0
+	) {
+		unavailable();
+	}
+}
+function freezeBirth<T>(value: T): T {
+	if (value !== null && typeof value === "object") {
+		for (const item of Object.values(value)) {
+			freezeBirth(item);
+		}
+		Object.freeze(value);
+	}
+	return value;
+}
+export async function claimExecutionControl(
+	raw: unknown,
+	options: ExecutionControlReceiverOptions,
+): Promise<ExecutionControlClaimReceipt> {
+	return (await claimControlInternal(raw, options, false)).receipt;
+}
+/** Private provenance capture only. Generic stores/callbacks can simulate this class; its brand alone is NOT Host authority or a Root permit. */
+export class OwnedExecutionControlClaimReceiver {
+	readonly #options: ExecutionControlReceiverOptions;
+	readonly #births = new WeakMap<object, CapturedExecutionControlBirth>();
+	public constructor(options: ExecutionControlReceiverOptions) {
+		this.#options = Object.freeze({ ...options });
+	}
+	public async claim(raw: unknown): Promise<object> {
+		const result = await claimControlInternal(raw, this.#options, true);
+		if (!result.birth) {
+			unavailable();
+		}
+		assertBirthWindow(result.birth, this.#options);
+		const token = Object.freeze({});
+		this.#births.set(token, result.birth);
+		return token;
+	}
+	public take(token: object): CapturedExecutionControlBirth {
+		const birth = this.#births.get(token);
+		this.#births.delete(token);
+		if (!birth) {
+			unavailable();
+		}
+		assertBirthWindow(birth, this.#options);
+		return birth;
+	}
+	public close(token: object): void {
+		this.#births.delete(token);
 	}
 }
