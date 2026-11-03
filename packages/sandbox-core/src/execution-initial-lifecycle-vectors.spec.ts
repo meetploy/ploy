@@ -33,6 +33,7 @@ function vectorTests() {
 			requestHash: string;
 			canonicalUnsignedRequest: string;
 			carrier: unknown;
+			absentStart?: "not-started" | "teardown-confirmed";
 		}>,
 	)(
 		"independent public golden $name authenticates exact canonical bytes and hash",
@@ -66,7 +67,11 @@ function vectorTests() {
 					vector.name.endsWith("-pre-start"),
 				);
 			expect(request).toEqual(vector.request);
-			expect(f.reply(request)).toEqual(vector.response);
+			expect(
+				vector.absentStart
+					? f.replyAbsentStart(request, vector.absentStart)
+					: f.reply(request),
+			).toEqual(vector.response);
 		},
 	);
 }

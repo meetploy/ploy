@@ -44,6 +44,11 @@ import {
 	signExecutionInitialStateResponse,
 } from "@meetploy/sandbox-core/initial-state";
 
+import {
+	assertInitialHostPgEnvironment,
+	verifyInitialHostPgIdentity,
+} from "./execution-initial-host-target.fixture.js";
+
 import type {
 	ExecutionInitialAdmissionDescriptor,
 	ExecutionRegistrationPublicTrust,
@@ -56,40 +61,13 @@ import type {
 } from "@meetploy/sandbox-core/initial-lifecycle";
 
 export function assertInitialHostPgTargets() {
-	const url = new URL(process.env.DATABASE_URL ?? "");
-	if (
-		url.protocol !== "postgres:" ||
-		url.hostname !== "127.0.0.1" ||
-		url.port !== "32845" ||
-		url.pathname !== "/ploytest_initial_host" ||
-		url.username !== "postgres" ||
-		url.password !== "PUBLIC-fixture-only" ||
-		url.search ||
-		url.hash
-	) {
-		throw Error("Exact owned initial-host PostgreSQL fixture required");
-	}
-	for (const family of ["EDGE_REDIS", "REDIS", "REDIS_STREAMS"]) {
-		for (const [suffix, value] of Object.entries({
-			HOST: "127.0.0.1",
-			PORT: "32846",
-			PASSWORD: "PUBLIC-fixture-only",
-		})) {
-			if (process.env[`${family}_${suffix}`] !== value) {
-				throw Error(`Exact owned initial-host ${family}_${suffix} required`);
-			}
-		}
-	}
-	if (
-		process.env.REDIS_URL !== "redis://:PUBLIC-fixture-only@127.0.0.1:32846"
-	) {
-		throw Error("Exact owned initial-host Redis URL required");
-	}
+	assertInitialHostPgEnvironment();
 }
 
 /** PUBLIC SYNTHETIC keys/Source/provider only. Ledger, advisory locks and closed service are real. */
 export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 	assertInitialHostPgTargets();
+	await verifyInitialHostPgIdentity((sql) => pool.query(sql));
 	const base = material
 			? {
 					derived: deriveInitialExecutionAdmission(material.descriptor),

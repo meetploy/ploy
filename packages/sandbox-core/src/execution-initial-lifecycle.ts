@@ -799,7 +799,16 @@ export function verifyExecutionInitialLifecycleResponse(
 					: request.action === "provision"
 						? null
 						: request.originalStartCommitment;
-			if (!same(value.originalStartCommitment, commitment)) {
+			const absentStartContext =
+				(request.action === "read" || request.action === "stop") &&
+				request.originalStartCommitment !== null &&
+				value.originalStartCommitment === null &&
+				((request.action === "read" && value.result.state === "not-started") ||
+					value.result.state === "teardown-confirmed");
+			if (
+				!same(value.originalStartCommitment, commitment) &&
+				!absentStartContext
+			) {
 				return invalid();
 			}
 			if (
@@ -818,7 +827,7 @@ export function verifyExecutionInitialLifecycleResponse(
 			}
 			if (
 				request.action === "read" &&
-				request.originalStartCommitment !== null &&
+				value.originalStartCommitment !== null &&
 				value.result.state === "not-started"
 			) {
 				return invalid();

@@ -12,21 +12,26 @@ const selections = [
 	["read", true],
 	["stop", true],
 ] as const;
-const cases = selections.map(([action, preStart]) => {
-	const request = f.request(action, preStart),
-		response = f.reply(request);
-	const { signature: _signature, ...unsigned } = request;
-	return {
-		name: `${action}${preStart ? "-pre-start" : ""}`,
-		request,
-		response,
-		expected: f.expected(preStart),
-		requestHash: executionInitialLifecycleRequestHash(request),
-		canonicalUnsignedRequest: executionSignedBytes(unsigned).toString("utf8"),
-		carrier:
-			action === "start" ? { request, config: f.configBytes } : { request },
-	};
-});
+const cases = [
+	...selections.map(([action, preStart]) => {
+		const request = f.request(action, preStart),
+			response = f.reply(request);
+		const { signature: _signature, ...unsigned } = request;
+		return {
+			name: `${action}${preStart ? "-pre-start" : ""}`,
+			request,
+			response,
+			expected: f.expected(preStart),
+			requestHash: executionInitialLifecycleRequestHash(request),
+			canonicalUnsignedRequest: executionSignedBytes(unsigned).toString("utf8"),
+			carrier:
+				action === "start" ? { request, config: f.configBytes } : { request },
+		};
+	}),
+	absentVector("read", "not-started"),
+	absentVector("read", "teardown-confirmed"),
+	absentVector("stop", "teardown-confirmed"),
+];
 writeFileSync(
 	new URL(
 		"../packages/sandbox-core/src/execution-initial-lifecycle.vectors.json",
@@ -44,3 +49,21 @@ writeFileSync(
 		2,
 	) + "\n",
 );
+function absentVector(
+	action: "read" | "stop",
+	absentStart: "not-started" | "teardown-confirmed",
+) {
+	const request = f.request(action),
+		response = f.replyAbsentStart(request, absentStart);
+	const { signature: _signature, ...unsigned } = request;
+	return {
+		name: `${action}-${absentStart}-absent-start`,
+		absentStart,
+		request,
+		response,
+		expected: f.expected(),
+		requestHash: executionInitialLifecycleRequestHash(request),
+		canonicalUnsignedRequest: executionSignedBytes(unsigned).toString("utf8"),
+		carrier: { request },
+	};
+}

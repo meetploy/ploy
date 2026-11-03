@@ -898,3 +898,39 @@ async function duplicateAbortPreservesActiveOwner() {
 	const read = await service.handle(web({ request: request("read") }));
 	expect((await read.json()).result.state).toBe("supervisor-running");
 }
+beforeDeliveryContextTests();
+function beforeDeliveryContextTests() {
+	for (const action of ["read", "stop"] as const) {
+		test(`undelivered intended START permits original-resource ${action} without accepting a slot`, async () => {
+			const service = createService();
+			await provisions(service);
+			const response = await service.handle(web({ request: request(action) }));
+			expect(response.status).toBe(200);
+			const body = await response.json();
+			expect(body.result.state).toBe(
+				action === "read" ? "not-started" : "teardown-confirmed",
+			);
+			expect(body.originalStartCommitment).toBeNull();
+			expect(state.row.journal.initialLifecycle.start).toBeUndefined();
+			expect(state.writes).toBe(0);
+		});
+	}
+	test("late intended START after original-resource STOP never creates a slot or dispatches config", async () => {
+		const service = createService();
+		await provisions(service);
+		const stopped = await service.handle(web({ request: request("stop") }));
+		expect((await stopped.json()).result.state).toBe("teardown-confirmed");
+		const before = structuredClone(state.row),
+			commands = state.commands.length;
+		const response = await service.handle(
+			web({ request: request("start"), config: state.fixture.configBytes }),
+		);
+		expect(response.status).toBe(200);
+		expect((await response.json()).result.state).toBe("unavailable");
+		expect(state.row).toEqual(before);
+		expect(state.row.journal.initialLifecycle.start).toBeUndefined();
+		expect(state.writes).toBe(0);
+		expect(state.commands).toHaveLength(commands);
+		expect(state.deleteCalls).toBe(1);
+	});
+}

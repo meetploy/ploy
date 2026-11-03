@@ -1,5 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import {
+	initialHostPgPins,
+	assertInitialHostPgEnvironment,
+	verifyInitialHostPgIdentity,
+} from "./testing/execution-initial-host-target.fixture.js";
+
 import type { initialHostPgFixture } from "./testing/execution-initial-host-pg.fixture.js";
 import type * as Database from "@meetploy/db";
 
@@ -47,58 +53,17 @@ async function revoke(f: Fixture, kind: "funding" | "head" | "live") {
 }
 function initialHostPgTests() {
 	beforeAll(async () => {
-		const pins: Record<string, string> = {
-			DATABASE_URL:
-				"postgres://postgres:PUBLIC-fixture-only@127.0.0.1:32845/ploytest_initial_host",
-			REDIS_URL: "redis://:PUBLIC-fixture-only@127.0.0.1:32846",
-		};
-		for (const family of ["EDGE_REDIS", "REDIS", "REDIS_STREAMS"]) {
-			for (const [suffix, value] of Object.entries({
-				HOST: "127.0.0.1",
-				PORT: "32846",
-				PASSWORD: "PUBLIC-fixture-only",
-			})) {
-				pins[`${family}_${suffix}`] = value;
-			}
-		}
+		const pins = initialHostPgPins(process.env.DATABASE_URL);
 		for (const [key, value] of Object.entries(pins)) {
 			savedEnv[key] = process.env[key];
 			process.env[key] = value;
 		}
 		// No DB/cache client or fixture import occurs until every effective target is pinned and verified.
-		const url = new URL(process.env.DATABASE_URL!);
-		expect([
-			url.protocol,
-			url.hostname,
-			url.port,
-			url.pathname,
-			url.username,
-			url.password,
-			url.search,
-			url.hash,
-		]).toEqual([
-			"postgres:",
-			"127.0.0.1",
-			"32845",
-			"/ploytest_initial_host",
-			"postgres",
-			"PUBLIC-fixture-only",
-			"",
-			"",
-		]);
-		for (const [key, value] of Object.entries(pins)) {
-			expect(process.env[key], key).toBe(value);
-		}
+		assertInitialHostPgEnvironment();
 		fixture = (await import("./testing/execution-initial-host-pg.fixture.js"))
 			.initialHostPgFixture;
 		database = await import("@meetploy/db");
-		const actual = await database.pool.query(
-			"SELECT current_database() AS name, inet_server_port() AS port",
-		);
-		expect(actual.rows[0]).toEqual({
-			name: "ploytest_initial_host",
-			port: 5432,
-		});
+		await verifyInitialHostPgIdentity((sql) => database.pool.query(sql));
 	});
 	afterEach(async () => {
 		await current?.cleanup();
@@ -340,6 +305,40 @@ function initialHostPgTests() {
 					.filter((call) => call.method === "DELETE")
 					.map((call) => call.path),
 			).toEqual([`/sandboxes/${f.handle}`]);
+		},
+	);
+	it.each(["read", "stop"] as const)(
+		"undelivered intended START retains original custody for %s without accepting a slot",
+		async (action) => {
+			const f = await provision(),
+				request = f.request(action),
+				response = await f.send(request);
+			expect(response.status).toBe(200);
+			expect(response.body.result.state).toBe(
+				action === "read" ? "not-started" : "teardown-confirmed",
+			);
+			if (response.body.action !== "read" && response.body.action !== "stop") {
+				throw Error("Expected signed original-resource control response");
+			}
+			expect(response.body.originalStartCommitment).toBeNull();
+			const row = await f.independent();
+			expect(row.journal.initialLifecycle?.start).toBeUndefined();
+			expect(configWrites(f)).toHaveLength(0);
+			if (action === "stop") {
+				if (request.action !== "stop") {
+					throw Error("Expected signed STOP fixture");
+				}
+				expect(
+					row.journal.initialLifecycle?.stop?.request.originalStartCommitment,
+				).toEqual(request.originalStartCommitment);
+				const count = f.calls.length;
+				const late = await f.send(f.request("start"), true);
+				expect(late.body.result.state).toBe("unavailable");
+				expect(f.calls).toHaveLength(count);
+				expect(
+					(await f.independent()).journal.initialLifecycle?.start,
+				).toBeUndefined();
+			}
 		},
 	);
 }

@@ -804,7 +804,10 @@ export function createPrivateExecutionInitialLifecycleService() {
 					trust: executionRegistrationPublicTrust(frame.issuer),
 					now: Date.now(),
 					initial: frame.initial,
-					originalStartCommitment,
+					// An absent Host slot does not adopt the caller's intended START.
+					originalStartCommitment: journal.start
+						? originalStartCommitment
+						: request.originalStartCommitment,
 				});
 			}
 			if (request.action === "read") {
@@ -1030,7 +1033,10 @@ export function createPrivateExecutionInitialLifecycleService() {
 		} else if (request.action === "provision") {
 			originalStartCommitment = null;
 		} else if (request.action !== "describe") {
-			originalStartCommitment = request.originalStartCommitment;
+			const actualStart = frame.row?.journal.initialLifecycle?.start;
+			originalStartCommitment = actualStart
+				? commitment(actualStart.request)
+				: null;
 		}
 		const body = signExecutionInitialLifecycleResponse(
 			{

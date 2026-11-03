@@ -340,6 +340,25 @@ export function initialLifecycleFixture() {
 			pem(platform),
 		);
 	};
+	const replyAbsentStart = (
+		input: ExecutionInitialLifecycleRequest,
+		state: "not-started" | "teardown-confirmed",
+	) => {
+		if (
+			(input.action !== "read" && input.action !== "stop") ||
+			(input.action === "stop" && state === "not-started")
+		) {
+			throw Error("Invalid absent START fixture");
+		}
+		const { signature: _signature, ...body } = reply(input);
+		const template = reply(
+			request(state === "not-started" ? "read" : "stop", true),
+		);
+		return signExecutionInitialLifecycleResponse(
+			{ ...body, originalStartCommitment: null, result: template.result },
+			pem(platform),
+		);
+	};
 	return {
 		derived,
 		trust,
@@ -358,6 +377,7 @@ export function initialLifecycleFixture() {
 		expected,
 		ready,
 		reply,
+		replyAbsentStart,
 		configExpected: {
 			apiUrl: config.apiUrl,
 			initialAgentHash,

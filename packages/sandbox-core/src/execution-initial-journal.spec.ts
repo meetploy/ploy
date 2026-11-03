@@ -376,5 +376,70 @@ function journalTests() {
 			}),
 		).toThrow();
 	});
+	test("STOP retains intended context without fabricating START and forbids later backfill", () => {
+		const f = fixture(),
+			before = f.complete();
+		const next = executionAttemptRecordSchema.parse({
+			...before,
+			casRevision: before.casRevision + 1,
+			journal: {
+				...before.journal,
+				initialLifecycle: {
+					...before.journal.initialLifecycle!,
+					stop: { request: f.stop, state: "intent" },
+				},
+			},
+		});
+		expect(() =>
+			assertExecutionInitialJournalTransition(before, next),
+		).not.toThrow();
+		expect(next.journal.initialLifecycle!.start).toBeUndefined();
+		expect(
+			next.journal.initialLifecycle!.stop!.request.originalStartCommitment,
+		).toEqual(f.commitment);
+		if (f.start.action !== "start") {
+			throw Error("Expected signed START fixture");
+		}
+		const late = {
+			...next,
+			casRevision: next.casRevision + 1,
+			journal: {
+				...next.journal,
+				initialLifecycle: {
+					...next.journal.initialLifecycle!,
+					start: {
+						request: f.start,
+						stagingId: "33333333-3333-4333-8333-333333333333",
+						state: "intent" as const,
+					},
+				},
+			},
+		};
+		expect(() => assertExecutionInitialJournalTransition(next, late)).toThrow();
+	});
+	test("an existing accepted START never accepts a different nonnull STOP context", () => {
+		const f = fixture();
+		const stop = signExecutionInitialLifecycleRequest(
+			{
+				...unsigned(f.stop),
+				originalStartCommitment: {
+					...f.commitment,
+					configSha256: "0".repeat(64),
+				},
+			},
+			f.backendPrivate,
+		);
+		expect(() =>
+			executionInitialJournalSchema.parse({
+				...f.complete().journal.initialLifecycle,
+				start: {
+					request: f.start,
+					stagingId: "33333333-3333-4333-8333-333333333333",
+					state: "intent",
+				},
+				stop: { request: stop, state: "intent" },
+			}),
+		).toThrow();
+	});
 }
 journalTests();

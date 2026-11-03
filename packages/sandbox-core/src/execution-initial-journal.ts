@@ -160,7 +160,8 @@ export const executionInitialJournalSchema = z
 					}
 				: null;
 			if (
-				!same(value.stop.request.originalStartCommitment, expected) ||
+				(value.start &&
+					!same(value.stop.request.originalStartCommitment, expected)) ||
 				(value.stop.state === "completed" &&
 					value.stop.deletion?.status !== "completed") ||
 				(value.stop.state === "pending" &&

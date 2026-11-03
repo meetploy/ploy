@@ -548,5 +548,49 @@ function lifecycleTests() {
 			),
 		).toThrow();
 	});
+	test.each([
+		["read", "not-started"],
+		["read", "teardown-confirmed"],
+		["stop", "teardown-confirmed"],
+	] as const)(
+		"absent accepted START preserves intended context for %s %s",
+		(action, state) => {
+			const f = initialLifecycleFixture(),
+				request = f.request(action),
+				response = f.replyAbsentStart(request, state);
+			expect(request).toHaveProperty("originalStartCommitment", f.commitment);
+			expect(response).toHaveProperty("originalStartCommitment", null);
+			expect(
+				verifyExecutionInitialLifecycleResponse(
+					response,
+					request,
+					f.expected(),
+				),
+			).toEqual(response);
+		},
+	);
+	test.each(["supervisor-running", "unavailable", "unknown"] as const)(
+		"absent accepted START cannot borrow caller context for %s",
+		(state) => {
+			const f = initialLifecycleFixture(),
+				request = f.request("read"),
+				original = f.replyAbsentStart(request, "teardown-confirmed");
+			const result =
+				state === "supervisor-running"
+					? { state, stagingCleanup: "confirmed", processObservedAt: f.at + 5 }
+					: { state, reason: "owner-unavailable" };
+			const response = signExecutionInitialLifecycleResponse(
+				{ ...withoutSignature(original), result },
+				f.platformPrivate,
+			);
+			expect(() =>
+				verifyExecutionInitialLifecycleResponse(
+					response,
+					request,
+					f.expected(),
+				),
+			).toThrow();
+		},
+	);
 }
 lifecycleTests();
