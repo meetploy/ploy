@@ -518,22 +518,6 @@ export async function ingestWebAnalyticsBeacon(
 		return "duplicate";
 	}
 	{
-		const identity = await resolveWebAnalyticsIdentity(store, {
-			projectId: input.projectId,
-			clientIp: input.clientIp,
-			userAgent: input.userAgent,
-			now,
-		});
-		if (
-			!(await admit(
-				store,
-				`wa:{${input.projectId}}:visitor:${identity.visitorHash}`,
-				limits.visitor,
-				now,
-			))
-		) {
-			return "rate_limited";
-		}
 		const { device, browser } = classifyWebAnalyticsUserAgent(input.userAgent);
 		const referrerHost = sanitizeWebAnalyticsReferrer(beacon.ref, input.host);
 		const occurredAt = new Date(now);
@@ -549,6 +533,35 @@ export async function ingestWebAnalyticsBeacon(
 				for share`);
 			if (authoritative.rows.length === 0) {
 				return "disabled" as const;
+			}
+			// Serialize deliveries of this one event and consult the stored
+			// events before touching any session state: a replay whose Redis
+			// marker was lost (or a concurrent duplicate, which waits here for
+			// the first to commit) must not extend or join a session.
+			await tx.execute(
+				sql`select pg_advisory_xact_lock(hashtextextended(${`${input.projectId}:${beacon.id}`}, 0))`,
+			);
+			const existing = await tx.execute(sql`
+				select 1 from ${webAnalyticsEvent}
+				where project_id = ${input.projectId} and event_id = ${beacon.id}`);
+			if (existing.rows.length > 0) {
+				return "duplicate" as const;
+			}
+			const identity = await resolveWebAnalyticsIdentity(store, {
+				projectId: input.projectId,
+				clientIp: input.clientIp,
+				userAgent: input.userAgent,
+				now,
+			});
+			if (
+				!(await admit(
+					store,
+					`wa:{${input.projectId}}:visitor:${identity.visitorHash}`,
+					limits.visitor,
+					now,
+				))
+			) {
+				return "rate_limited" as const;
 			}
 			const rows = await tx
 				.insert(webAnalyticsEvent)
@@ -606,7 +619,7 @@ export async function ingestWebAnalyticsBeacon(
 				});
 			return "accepted" as const;
 		});
-		if (inserted !== "disabled") {
+		if (inserted === "accepted" || inserted === "duplicate") {
 			await store.set(committedKey, "1", "PXAT", now + DEDUP_TTL_MS);
 		}
 		return inserted;

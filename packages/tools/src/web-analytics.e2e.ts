@@ -209,6 +209,36 @@ describe("ingestion", () => {
 		expect(session.lastSeenAt.getTime()).toBe(base);
 	});
 
+	test("a replay whose Redis marker was lost never touches the session", async () => {
+		const id = randomUUID();
+		const ip = "198.51.100.40";
+		expect(await send(0, { id, ip })).toBe("accepted");
+		await redisClient.del(`wa:{${projectA}}:event:${id}`);
+		expect(await send(29 * MINUTE, { id, ip })).toBe("duplicate");
+		expect(await send(31 * MINUTE, { ip })).toBe("accepted");
+		const rows = await sessions();
+		expect(rows).toHaveLength(2);
+		expect(rows.every((session) => session.pageviews === 1)).toBe(true);
+	});
+
+	test("concurrent duplicates at an idle boundary leave one session", async () => {
+		const id = randomUUID();
+		const ip = "198.51.100.41";
+		expect(await send(0, { ip })).toBe("accepted");
+		await redisClient.del(
+			...(await redisClient.keys(`wa:{${projectA}}:event:*`)),
+		);
+		const outcomes = await Promise.all([
+			send(29 * MINUTE, { id, ip }),
+			send(29 * MINUTE + 2000, { id, ip }),
+			send(29 * MINUTE + 1000, { id, ip }),
+		]);
+		expect(outcomes.filter((o) => o === "accepted")).toHaveLength(1);
+		expect(await send(60 * MINUTE, { ip })).toBe("accepted");
+		const rows = await sessions();
+		expect(rows.map((session) => session.pageviews)).toEqual([2, 1]);
+	});
+
 	test("never acknowledges an event the database did not commit", async () => {
 		const id = randomUUID();
 		await db
