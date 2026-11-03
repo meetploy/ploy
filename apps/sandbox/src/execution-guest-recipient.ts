@@ -1,4 +1,9 @@
-import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
+import {
+	createHash,
+	generateKeyPairSync,
+	randomUUID,
+	randomBytes,
+} from "node:crypto";
 import {
 	constants,
 	closeSync,
@@ -12,8 +17,11 @@ import {
 	openSync,
 	readFileSync,
 	writeFileSync,
+	readSync,
 } from "node:fs";
+import { request as httpsRequest } from "node:https";
 import { performance } from "node:perf_hooks";
+import { checkServerIdentity } from "node:tls";
 
 import {
 	executionRegistrationPublicTrustSchema,
@@ -34,6 +42,13 @@ import {
 	rootTransportEnvelopeSchema,
 } from "@meetploy/sandbox-core/root-transport";
 
+import {
+	buildRootTrustReadRequest,
+	verifyRootTrustReadReply,
+	ROOT_TRUST_REPLY_BYTES,
+} from "./execution-root-trust-read.js";
+
+import type { RootTrustReadReply } from "./execution-root-trust-read.js";
 import type {
 	ControllerReadyEvidence,
 	ExecutionRegistrationPublicTrust,
@@ -41,6 +56,7 @@ import type {
 import type {
 	RootBootTarget,
 	RootRecipientObservation,
+	RootTransportContext,
 } from "@meetploy/sandbox-core/root-transport";
 import type { KeyObject } from "node:crypto";
 
@@ -70,20 +86,50 @@ function protectedPath(path: string): void {
 }
 function readPrivate(path: string, mode: number, max: number): Buffer {
 	protectedPath(path);
-	const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+	const fd = openSync(
+		path,
+		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+	);
 	try {
-		const s = fstatSync(fd);
+		const before = fstatSync(fd);
 		if (
-			!s.isFile() ||
-			s.uid !== 0 ||
-			s.gid !== 0 ||
-			s.nlink !== 1 ||
-			(s.mode & 0o777) !== mode ||
-			s.size > max
+			!before.isFile() ||
+			before.uid !== 0 ||
+			before.gid !== 0 ||
+			before.nlink !== 1 ||
+			(before.mode & 0o777) !== mode ||
+			before.size > max
 		) {
 			unavailable();
 		}
-		return readFileSync(fd);
+		const bytes = Buffer.alloc(max + 1);
+		let count = 0,
+			part = 0;
+		while (
+			(part = readSync(fd, bytes, count, bytes.length - count, null)) > 0
+		) {
+			count += part;
+			if (count > max) {
+				unavailable();
+			}
+		}
+		const after = fstatSync(fd);
+		if (
+			!after.isFile() ||
+			after.uid !== 0 ||
+			after.gid !== 0 ||
+			after.nlink !== 1 ||
+			(after.mode & 0o777) !== mode ||
+			after.dev !== before.dev ||
+			after.ino !== before.ino ||
+			after.size !== before.size ||
+			after.mtimeMs !== before.mtimeMs ||
+			after.ctimeMs !== before.ctimeMs ||
+			count !== before.size
+		) {
+			unavailable();
+		}
+		return bytes.subarray(0, count);
 	} finally {
 		closeSync(fd);
 	}
@@ -211,6 +257,7 @@ export class ExecutionGuestRecipient {
 	#quarantine(): never {
 		this.#phase = "unknown";
 		this.#key = undefined;
+		this.#abortReads();
 		return unavailable();
 	}
 	#assertController(): void {
@@ -455,6 +502,10 @@ export class ExecutionGuestRecipient {
 				0o400,
 			);
 			assertProvisionWindow();
+			this.#committedRead = Object.freeze({
+				context: rootTransportContextSchema.parse(context),
+				...receipt,
+			});
 			this.#phase = "committed";
 			return receipt;
 		} catch {
@@ -471,6 +522,249 @@ export class ExecutionGuestRecipient {
 	close(): void {
 		this.#key = undefined;
 		this.#phase = "closed";
+		this.#abortReads();
+	}
+
+	#committedRead: CommittedRootRead | undefined;
+	readonly #pendingReads = new Set<() => void>();
+
+	#abortReads(): void {
+		const pending = [...this.#pendingReads];
+		this.#pendingReads.clear();
+		for (const stop of pending) {
+			stop();
+		}
+	}
+
+	public fixedMetadataReader(): FixedGuestMetadataReader {
+		if (arguments.length !== 0) {
+			unavailable();
+		}
+		const secret = this.#readOwnerSecret();
+		secret.fill(0);
+		return Object.freeze({
+			readCurrentTrust: async (
+				...args: never[]
+			): Promise<RootTrustReadReply> => {
+				if (args.length !== 0) {
+					unavailable();
+				}
+				return await this.#readCurrentTrust();
+			},
+		});
+	}
+
+	#readOwnerSecret(): Buffer {
+		this.#assertController();
+		const committed = this.#committedRead;
+		if (this.#phase !== "committed" || !committed) {
+			this.#quarantine();
+		}
+		try {
+			const receipt = parseExecutionJson(
+				readPrivate(`${ROOT}/provision.receipt`, 0o400, 32768).toString("utf8"),
+			);
+			if (!same(receipt, committed)) {
+				this.#quarantine();
+			}
+			const secret = readPrivate(SECRET, 0o600, 32);
+			if (secret.length !== 32 || digest(secret) !== committed.ticketHash) {
+				secret.fill(0);
+				this.#quarantine();
+			}
+			this.#assertController();
+			return secret;
+		} catch {
+			return this.#quarantine();
+		}
+	}
+
+	async #readCurrentTrust(): Promise<RootTrustReadReply> {
+		const enteredMono = performance.now(),
+			enteredWall = Date.now();
+		const deadline = Math.min(
+				enteredWall + 250,
+				this.#target.originalExecutionExpiresAt,
+			),
+			end = Math.min(enteredMono + deadline - enteredWall, this.#executionEnd);
+		const check = () => {
+			this.#assertController();
+			if (
+				Date.now() < enteredWall ||
+				Date.now() >= deadline ||
+				performance.now() < enteredMono ||
+				performance.now() >= end
+			) {
+				unavailable();
+			}
+		};
+		let secret: Buffer | undefined, ca: Buffer | undefined;
+		try {
+			check();
+			secret = this.#readOwnerSecret();
+			check();
+			ca = readFixedSystemCa();
+			check();
+			const committed = this.#committedRead;
+			if (!committed) {
+				unavailable();
+			}
+			const query = buildRootTrustReadRequest({
+				version: 1,
+				authorityClass: "root-control-trust-request",
+				context: committed.context,
+				nonce: randomBytes(32).toString("base64url"),
+				issuedAt: enteredWall,
+				expiresAt: deadline,
+			});
+			const bytes = executionSignedBytes(query),
+				caHash = digest(ca);
+			check();
+			const raw = await new Promise<Buffer>((resolve, reject) => {
+				let closed = false,
+					timer: ReturnType<typeof setTimeout> | undefined,
+					responseBytes = 0;
+				const chunks: Buffer[] = [],
+					headers: Record<string, string> = {
+						Authorization: `Root-Transport ${secret!.toString("base64url")}`,
+						"Content-Type": "application/json",
+						"Content-Length": String(bytes.length),
+					};
+				const request = httpsRequest(
+					new URL("/execution-backends/root-control-trust", this.#origin),
+					{
+						method: "POST",
+						maxHeaderSize: 16384,
+						agent: false,
+						ca,
+						rejectUnauthorized: true,
+						checkServerIdentity,
+						headers,
+					},
+				);
+				const stop = () => {
+					if (closed) {
+						return;
+					}
+					closed = true;
+					if (timer) {
+						clearTimeout(timer);
+					}
+					this.#pendingReads.delete(stop);
+					delete headers.Authorization;
+					request.destroy();
+					reject(new Error("EXECUTION_GUEST_METADATA_READ_UNAVAILABLE"));
+				};
+				this.#pendingReads.add(stop);
+				const wake = () => {
+					if (closed) {
+						return;
+					}
+					try {
+						check();
+						timer = setTimeout(
+							wake,
+							Math.max(
+								0,
+								Math.min(deadline - Date.now(), end - performance.now()),
+							),
+						);
+					} catch {
+						stop();
+					}
+				};
+				timer = setTimeout(
+					wake,
+					Math.max(0, Math.min(deadline - Date.now(), end - performance.now())),
+				);
+				request.on("error", stop);
+				request.once("response", (response) => {
+					response.on("error", stop);
+					response.once("aborted", stop);
+					if (
+						response.statusCode !== 200 ||
+						(response.headers["content-encoding"] !== undefined &&
+							response.headers["content-encoding"] !== "identity")
+					) {
+						response.destroy();
+						stop();
+						return;
+					}
+					response.on("data", (chunk) => {
+						if (closed) {
+							return;
+						}
+						try {
+							check();
+							const part = Buffer.from(chunk);
+							responseBytes += part.length;
+							if (responseBytes > ROOT_TRUST_REPLY_BYTES) {
+								unavailable();
+							}
+							chunks.push(part);
+						} catch {
+							response.destroy();
+							stop();
+						}
+					});
+					response.once("end", () => {
+						if (closed) {
+							return;
+						}
+						try {
+							check();
+							const result = Buffer.concat(chunks);
+							closed = true;
+							if (timer) {
+								clearTimeout(timer);
+							}
+							this.#pendingReads.delete(stop);
+							delete headers.Authorization;
+							resolve(result);
+						} catch {
+							stop();
+						}
+					});
+					response.once("close", () => {
+						if (!response.complete) {
+							stop();
+						}
+					});
+				});
+				request.once("close", () => {
+					if (!closed) {
+						stop();
+					}
+				});
+				check();
+				request.end(bytes);
+			});
+			check();
+			const reply = verifyRootTrustReadReply(
+				new TextDecoder("utf-8", { fatal: true }).decode(raw),
+				query,
+				this.#trust,
+				Date.now(),
+			);
+			const afterSecret = this.#readOwnerSecret();
+			afterSecret.fill(0);
+			check();
+			const afterCa = readFixedSystemCa();
+			try {
+				if (digest(afterCa) !== caHash) {
+					unavailable();
+				}
+			} finally {
+				afterCa.fill(0);
+			}
+			check();
+			return reply;
+		} catch {
+			throw new Error("EXECUTION_GUEST_METADATA_READ_UNAVAILABLE");
+		} finally {
+			secret?.fill(0);
+			ca?.fill(0);
+		}
 	}
 }
 const createdRecipientBoots = new Set<string>();
@@ -510,4 +804,82 @@ function recipientTransportWindow(
 		unavailable();
 	}
 	return { expiresAt, monotonicEnd };
+}
+interface CommittedRootRead {
+	context: RootTransportContext;
+	state: "committed";
+	provisionId: string;
+	envelopeHash: string;
+	ticketHash: string;
+}
+export interface FixedGuestMetadataReader {
+	readCurrentTrust: () => Promise<RootTrustReadReply>;
+}
+function readFixedSystemCa(): Buffer {
+	const path = "/etc/ssl/certs/ca-certificates.crt",
+		max = 1048576;
+	protectedPath(path);
+	const fd = openSync(
+		path,
+		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+	);
+	try {
+		const before = fstatSync(fd);
+		if (
+			!before.isFile() ||
+			before.uid !== 0 ||
+			before.gid !== 0 ||
+			before.nlink !== 1 ||
+			(before.mode & 0o022) !== 0 ||
+			before.size <= 0 ||
+			before.size > max
+		) {
+			unavailable();
+		}
+		const bytes = Buffer.alloc(max + 1);
+		let count = 0,
+			part = 0;
+		while (
+			(part = readSync(fd, bytes, count, bytes.length - count, null)) > 0
+		) {
+			count += part;
+			if (count > max) {
+				unavailable();
+			}
+		}
+		const after = fstatSync(fd);
+		if (
+			after.uid !== 0 ||
+			after.gid !== 0 ||
+			after.nlink !== 1 ||
+			after.dev !== before.dev ||
+			after.ino !== before.ino ||
+			after.size !== before.size ||
+			after.mtimeMs !== before.mtimeMs ||
+			after.ctimeMs !== before.ctimeMs ||
+			(after.mode & 0o022) !== 0 ||
+			count !== before.size
+		) {
+			unavailable();
+		}
+		const result = bytes.subarray(0, count),
+			text = new TextDecoder("utf-8", { fatal: true }).decode(result);
+		const certificates = text.match(
+			/-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----/g,
+		);
+		if (
+			!certificates?.length ||
+			text
+				.replace(
+					/-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----/g,
+					"",
+				)
+				.trim() !== ""
+		) {
+			unavailable();
+		}
+		return result;
+	} finally {
+		closeSync(fd);
+	}
 }
