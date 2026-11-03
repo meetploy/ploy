@@ -8,8 +8,12 @@ import { logger } from "@meetploy/logger";
  * This function connects to the database and applies all pending migrations
  */
 export async function runMigrations(): Promise<void> {
-	const databaseUrl =
-		process.env.DATABASE_URL ?? "postgres://postgres:pw@localhost:5433/ploy";
+	const databaseUrl = process.env.DATABASE_URL;
+	if (!databaseUrl?.trim()) {
+		throw new Error(
+			"DATABASE_URL must be explicitly set before running migrations",
+		);
+	}
 
 	logger.info("Starting database migrations");
 
