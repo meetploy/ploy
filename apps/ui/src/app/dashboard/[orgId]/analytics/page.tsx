@@ -24,8 +24,6 @@ export default async function OrgAnalyticsPage({ params }: Props) {
 	const [
 		initialSummary,
 		initialRequests,
-		initialVisitors,
-		initialPageviews,
 		initialErrors,
 		initialTopPaths,
 		initialProjects,
@@ -43,26 +41,6 @@ export default async function OrgAnalyticsPage({ params }: Props) {
 				params: {
 					path: { orgId },
 					query: { timeRange: DEFAULT_TIME_RANGE, metric: "requests" },
-				},
-			},
-		),
-		fetchServerData<TimeseriesResponse>(
-			"GET",
-			"/orgs/{orgId}/analytics/timeseries",
-			{
-				params: {
-					path: { orgId },
-					query: { timeRange: DEFAULT_TIME_RANGE, metric: "visitors" },
-				},
-			},
-		),
-		fetchServerData<TimeseriesResponse>(
-			"GET",
-			"/orgs/{orgId}/analytics/timeseries",
-			{
-				params: {
-					path: { orgId },
-					query: { timeRange: DEFAULT_TIME_RANGE, metric: "pageviews" },
 				},
 			},
 		),
@@ -103,8 +81,6 @@ export default async function OrgAnalyticsPage({ params }: Props) {
 			orgId={orgId}
 			initialSummary={initialSummary}
 			initialRequests={initialRequests}
-			initialVisitors={initialVisitors}
-			initialPageviews={initialPageviews}
 			initialErrors={initialErrors}
 			initialTopPaths={initialTopPaths}
 			initialProjects={initialProjects}
