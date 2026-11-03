@@ -355,7 +355,9 @@ function injectionStream(
 	snippet: Uint8Array,
 	origin: string,
 ): TransformStream<Uint8Array, Uint8Array> {
-	let pending = new Uint8Array();
+	// One preallocated buffer: appending a chunk copies only that chunk.
+	const buffer = new Uint8Array(MAX_SCAN_BYTES);
+	let length = 0;
 	let settled = false;
 	let scans = 0;
 	let scannedLength = 0;
@@ -363,6 +365,7 @@ function injectionStream(
 		controller: TransformStreamDefaultController<Uint8Array>,
 		decision: InjectionDecision | null,
 	) => {
+		const pending = buffer.slice(0, length);
 		if (decision?.action === "inject") {
 			controller.enqueue(pending.subarray(0, decision.at));
 			controller.enqueue(snippet);
@@ -371,7 +374,7 @@ function injectionStream(
 			controller.enqueue(pending);
 		}
 		settled = true;
-		pending = new Uint8Array();
+		length = 0;
 	};
 	return new TransformStream({
 		transform(chunk, controller) {
@@ -381,22 +384,19 @@ function injectionStream(
 			}
 			// Only the first MAX_SCAN_BYTES of the document are ever scanned;
 			// the rest of an oversized chunk passes through untouched.
-			const room = MAX_SCAN_BYTES - pending.length;
-			const head = chunk.subarray(0, room);
-			const joined = new Uint8Array(pending.length + head.length);
-			joined.set(pending);
-			joined.set(head, pending.length);
-			pending = joined;
-			const remainder = chunk.subarray(room);
-			const full = pending.length >= MAX_SCAN_BYTES;
+			const head = chunk.subarray(0, MAX_SCAN_BYTES - length);
+			buffer.set(head, length);
+			length += head.length;
+			const remainder = chunk.subarray(head.length);
+			const full = length >= MAX_SCAN_BYTES;
 			if (
 				full ||
 				head.includes(0x3e) ||
-				pending.length - scannedLength >= RESCAN_BYTES
+				length - scannedLength >= RESCAN_BYTES
 			) {
 				scans++;
-				scannedLength = pending.length;
-				const decision = findInjectionPoint(pending, origin);
+				scannedLength = length;
+				const decision = findInjectionPoint(buffer.subarray(0, length), origin);
 				if (decision.action !== "more" || full || scans >= MAX_SCANS) {
 					settle(controller, decision);
 				}
@@ -412,8 +412,8 @@ function injectionStream(
 			if (!settled) {
 				settle(
 					controller,
-					scannedLength < pending.length && scans < MAX_SCANS
-						? findInjectionPoint(pending, origin)
+					scannedLength < length && scans < MAX_SCANS
+						? findInjectionPoint(buffer.subarray(0, length), origin)
 						: null,
 				);
 			}
