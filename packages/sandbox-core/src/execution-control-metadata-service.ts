@@ -20,6 +20,7 @@ import {
 import { ExecutionProofClient } from "./execution-proof-client.js";
 import { executionRegistrationPublicTrust } from "./execution-registration.js";
 import { executionRootAuthorizationPinSchema } from "./execution-root-authorization.js";
+import { rootTransportHoldsAllocation } from "./execution-root-custody.js";
 
 import type { ExecutionControlMetadataReply } from "./execution-control-metadata.js";
 import type {
@@ -168,6 +169,7 @@ export async function readExecutionControlPin(
 					parent.originalExecutionExpiresAt <= now() ||
 					!attempt.active ||
 					!attempt.providerHandle ||
+					rootTransportHoldsAllocation(attempt.journal.rootTransport) ||
 					(attempt.journal.controlClaims ?? []).some(
 						(claim) =>
 							claim.state === "unknown" ||

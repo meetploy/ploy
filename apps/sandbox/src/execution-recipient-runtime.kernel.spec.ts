@@ -28,9 +28,10 @@ import type {
 import type { RootRecipientObservation } from "@meetploy/sandbox-core/root-transport";
 
 const enabled = process.env.RUN_EXECUTION_GUEST_KERNEL_TESTS === "1";
-const pin = {
-	sha256: "dff3598ac024394e2ce69377c64296265f9386dbf7f641294b60c2919d84330e",
-	bytes: 904288,
+/** Root1668 explicit LOCAL TEST-ONLY A-storage descriptor; no production/image/attempt pin or manifest-default adoption. */
+const qualifiedStoragePin = {
+	sha256: "b87a8c944ed50069c14d1f30076d9fb61a928476ef361e6f04f939d86d9ad605",
+	bytes: 909432,
 };
 function docker(...args: string[]): string {
 	return execFileSync("docker", args, {
@@ -82,8 +83,15 @@ async function kernelFixture() {
 			) => Promise<unknown>;
 		};
 	};
-	const bundle = loader.loadExecutionControllerBundle(pin),
+	const bundle = loader.loadExecutionControllerBundle(qualifiedStoragePin),
 		f = fixture();
+	expect(() =>
+		loader.loadExecutionControllerBundle({
+			sha256:
+				"dff3598ac024394e2ce69377c64296265f9386dbf7f641294b60c2919d84330e",
+			bytes: 904288,
+		}),
+	).toThrow("EXECUTION_CONTROLLER_BUNDLE_UNAVAILABLE");
 	const id = docker(
 		"run",
 		"--rm",
@@ -156,7 +164,7 @@ async function kernelFixture() {
 	};
 	try {
 		f.attempt().providerHandle = id;
-		f.attempt().binding.platformControllerSha256 = pin.sha256;
+		f.attempt().binding.platformControllerSha256 = qualifiedStoragePin.sha256;
 		const operatorConfiguration = { operatorOrigin: "https://ploy.invalid" };
 		const service = new serviceModule.PrivateExecutionControllerService({
 			...f.options,

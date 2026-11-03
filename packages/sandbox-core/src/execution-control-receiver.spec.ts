@@ -4,6 +4,7 @@ import { executionCanonicalHash } from "./execution-authority.js";
 import { claimExecutionControl } from "./execution-control-receiver.js";
 import { signExecutionControlRequest } from "./execution-control.js";
 import { executionControlReceiverFixture } from "./testing/execution-control-receiver.fixture.js";
+import { syntheticRootCustody } from "./testing/execution-root-custody.fixture.js";
 
 function receiverTests() {
 	it.each([
@@ -222,6 +223,24 @@ function receiverTests() {
 			expect(executionCanonicalHash("execution-control-assertion", a)).not.toBe(
 				executionCanonicalHash("execution-control-assertion", unsigned),
 			);
+		},
+	);
+	it.each(["observing", "unknown"] as const)(
+		"pending Root custody %s blocks a new claim even if an inconsistent parent says open",
+		async (state) => {
+			const f = executionControlReceiverFixture("bootstrap-pinned");
+			f.attempt().journal.rootTransport = {
+				...syntheticRootCustody(
+					f.allocation,
+					f.attempt(),
+					f.request.assertion.issuedAt,
+				),
+				state,
+			};
+			await expect(
+				claimExecutionControl(f.request, f.options),
+			).rejects.toThrow();
+			expect(f.attempt().journal.controlClaims).toBeUndefined();
 		},
 	);
 }

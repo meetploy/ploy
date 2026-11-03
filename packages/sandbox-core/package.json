@@ -20,6 +20,10 @@
 		"./private-control-claim": {
 			"types": "./dist/execution-control-owned.d.ts",
 			"import": "./dist/execution-control-owned.js"
+		},
+		"./private-root-custody": {
+			"types": "./dist/execution-root-custody-private.d.ts",
+			"import": "./dist/execution-root-custody-private.js"
 		}
 	},
 	"module": "./dist/index.js",

@@ -271,6 +271,23 @@ function bundleTests() {
 			"EXECUTION_CONTROLLER_BUNDLE_UNAVAILABLE",
 		);
 	});
+	it("never treats the original explicitly recognized dff descriptor as a default for another fixed artifact", () => {
+		fixture();
+		const originalDff = Object.freeze({
+			sha256:
+				"dff3598ac024394e2ce69377c64296265f9386dbf7f641294b60c2919d84330e",
+			bytes: 904288,
+		});
+		expect(() => loadExecutionControllerBundle(originalDff)).toThrow(
+			"EXECUTION_CONTROLLER_BUNDLE_UNAVAILABLE",
+		);
+		expect(originalDff).toEqual({
+			sha256:
+				"dff3598ac024394e2ce69377c64296265f9386dbf7f641294b60c2919d84330e",
+			bytes: 904288,
+		});
+		expect(state.opened).toHaveLength(1);
+	});
 }
 describe(
 	"fixed SERVER-only recognized bundle loading; synthetic filesystem NOT Root authority",

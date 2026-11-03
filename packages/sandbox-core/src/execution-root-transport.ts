@@ -22,6 +22,11 @@ import {
 import { executionAssertionSchema } from "./execution-control.js";
 import { controllerReadyEvidenceSchema } from "./execution-proof-contract.js";
 import { executionRegistrationPublicTrustSchema } from "./execution-registration.js";
+import {
+	rootBootTargetSchema,
+	rootTransportContextSchema,
+	rootProcessSchema as processSchema,
+} from "./execution-root-context.js";
 
 import type { ControllerReadyEvidence } from "./execution-proof-contract.js";
 import type { ExecutionRegistrationPublicTrust } from "./execution-registration.js";
@@ -51,28 +56,6 @@ const spki = z
 			return false;
 		}
 	});
-export const rootBootTargetSchema = z
-	.object({
-		organizationId: f.issuerId,
-		projectId: f.issuerId,
-		allocationId: f.allocationId,
-		attemptId: f.attemptId,
-		epoch: f.epoch,
-		bootId: f.bootId,
-		physicalSandboxId: f.issuerId,
-		assignedScopeHash: f.scopeHash,
-		platformControllerSha256: f.contentHash,
-		rootBootId: f.rootBootId,
-		controllerInstanceId: f.controllerInstanceId,
-		originalExecutionExpiresAt: f.expiresAt,
-	})
-	.strict();
-const processSchema = z
-	.object({
-		pid: z.number().int().min(1).max(4194304),
-		startTicks: z.string().regex(/^[0-9]{1,64}$/),
-	})
-	.strict();
 export const rootRecipientObservationSchema = z
 	.object({
 		version: z.literal(1),
@@ -132,42 +115,6 @@ export const platformRootRecipientEvidenceSchema = z
 export type PlatformRootRecipientEvidence = z.infer<
 	typeof platformRootRecipientEvidenceSchema
 >;
-export const rootTransportContextSchema = z
-	.object({
-		protocol: z.literal("ploy-root-transport:v1"),
-		purpose: z.literal("root-control-read"),
-		target: rootBootTargetSchema,
-		rootProcess: processSchema,
-		registration: z
-			.object({
-				controllerRegistrationId: f.idempotencyKey,
-				registrationRevision: f.issuerRevision,
-				backendDeploymentId: f.issuerId,
-			})
-			.strict(),
-		recipientPublicKeySha256: f.contentHash,
-		provisionId: f.idempotencyKey,
-		operatorOrigin: z
-			.string()
-			.max(2048)
-			.refine((v) => {
-				try {
-					const u = new URL(v);
-					return (
-						u.protocol === "https:" &&
-						u.origin === v &&
-						!u.username &&
-						!u.password &&
-						!u.search &&
-						!u.hash &&
-						u.pathname === "/"
-					);
-				} catch {
-					return false;
-				}
-			}),
-	})
-	.strict();
 export type RootTransportContext = z.infer<typeof rootTransportContextSchema>;
 export const rootTransportEnvelopeSchema = z
 	.object({
@@ -574,3 +521,7 @@ export function openRootTransportTicket(
 		plaintext?.fill(0);
 	}
 }
+export {
+	rootBootTargetSchema,
+	rootTransportContextSchema,
+} from "./execution-root-context.js";

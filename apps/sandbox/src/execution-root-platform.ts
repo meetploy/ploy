@@ -10,6 +10,7 @@ import {
 	issueExecutionRootSnapshot,
 	assertExecutionWorkspaceRecoveryBinding,
 } from "@meetploy/sandbox-core";
+import { rootTransportHoldsAllocation } from "@meetploy/sandbox-core/private-root-custody";
 
 import { loadControllerSigners } from "./execution-controller-service.js";
 import { executionLedgerStore } from "./execution-ledger-store.js";
@@ -94,6 +95,7 @@ export class PrivateExecutionRootPlatform {
 						parent.status === "closed" ||
 						!attempt.active ||
 						!attempt.providerHandle ||
+						rootTransportHoldsAllocation(attempt.journal.rootTransport) ||
 						parent.currentAttemptId !== attempt.id ||
 						parent.casRevision !== pin.allocationCasRevision ||
 						attempt.casRevision !== pin.attemptCasRevision ||

@@ -15,6 +15,7 @@ import {
 	recoveryAdmissionSubjectSchema,
 	controllerReadyEvidenceSchema,
 } from "./execution-proof-contract.js";
+import { executionRootTransportJournalSchema } from "./execution-root-custody.js";
 import {
 	executionWorkspaceRecoveryAdmissionDescriptorSchema,
 	verifyWorkspaceRecoveryAdmissionSubject,
@@ -182,6 +183,7 @@ export const executionAttemptJournalSchema = z
 	.object({
 		schemaVersion: z.literal(2),
 		controlClaims: executionControlClaimsSchema.optional(),
+		rootTransport: z.lazy(() => executionRootTransportJournalSchema).optional(),
 		recoveryAdmissionV3:
 			executionWorkspaceRecoveryAdmissionDescriptorSchema.optional(),
 		controllerReadyEvidence: controllerReadyEvidenceSchema.optional(),
@@ -260,6 +262,47 @@ export const executionAttemptRecordSchema = z
 	.strict()
 	.superRefine((value, context) => {
 		const source = value.binding.source;
+		const custody = value.journal.rootTransport;
+		if (custody) {
+			const target = custody.target,
+				ready = value.journal.controllerReadyEvidence,
+				install = value.journal.slots["controller-install"];
+			if (
+				custody.provider !== value.provider ||
+				custody.providerHandle !== value.providerHandle ||
+				target.organizationId !== value.organizationId ||
+				target.projectId !== value.projectId ||
+				target.allocationId !== value.allocationId ||
+				target.attemptId !== value.id ||
+				target.epoch !== value.epoch ||
+				target.bootId !== value.bootId ||
+				target.physicalSandboxId !== value.physicalSandboxId ||
+				target.assignedScopeHash !== value.assignedScopeHash ||
+				target.platformControllerSha256 !==
+					value.binding.platformControllerSha256 ||
+				target.originalExecutionExpiresAt !== source.executionExpiresAt ||
+				!ready ||
+				install?.state !== "committed" ||
+				value.journal.slots.create?.state !== "committed" ||
+				custody.controllerInstallRequestHash !== install.requestHash ||
+				target.rootBootId !== ready.subject.rootBootId ||
+				target.controllerInstanceId !== ready.subject.controllerInstanceId ||
+				("prepared" in custody &&
+					custody.prepared &&
+					(custody.prepared.context.registration.controllerRegistrationId !==
+						ready.subject.controllerRegistrationId ||
+						custody.prepared.context.registration.registrationRevision !==
+							ready.registrationRevision ||
+						custody.prepared.context.registration.backendDeploymentId !==
+							ready.backendDeploymentId))
+			) {
+				context.addIssue({
+					code: "custom",
+					message:
+						"Root transport custody differs from actual immutable attempt/controller",
+				});
+			}
+		}
 		if (value.journal.recoveryAdmissionV3 !== undefined) {
 			try {
 				verifyWorkspaceRecoveryAdmissionSubject(

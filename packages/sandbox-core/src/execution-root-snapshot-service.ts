@@ -19,6 +19,7 @@ import {
 	verifyExecutionRootSnapshot,
 	EXECUTION_ROOT_AUTHORIZATION_BUDGET_MS,
 } from "./execution-root-authorization.js";
+import { rootTransportHoldsAllocation } from "./execution-root-custody.js";
 
 import type {
 	ExecutionLedgerStore,
@@ -202,6 +203,7 @@ export async function issueExecutionRootSnapshot(
 				attempt.casRevision !== request.pin.attemptCasRevision ||
 				!attempt.active ||
 				!attempt.providerHandle ||
+				rootTransportHoldsAllocation(attempt.journal.rootTransport) ||
 				(attempt.journal.controlClaims ?? []).some(
 					(claim) =>
 						claim.state === "unknown" ||

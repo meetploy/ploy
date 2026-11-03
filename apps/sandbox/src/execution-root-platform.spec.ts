@@ -9,6 +9,7 @@ import {
 
 import { PrivateExecutionRootPlatform } from "./execution-root-platform.js";
 import { fixture } from "./testing/execution-controller.fixture.js";
+import { syntheticRootCustody } from "./testing/root-custody.fixture.js";
 
 import type { ExecutionRootAuthorizationPin } from "@meetploy/sandbox-core";
 
@@ -295,3 +296,18 @@ it("never revives a permit after a clock-freshness failure recovers", async () =
 	f.advance(1);
 	expect(() => permit.assertFresh()).toThrow();
 });
+
+it.each(["observing", "unknown"] as const)(
+	"an own Root stage never bypasses independent transport %s custody",
+	async (state) => {
+		const f = await platformFixture();
+		f.attempt().journal.rootTransport = {
+			...syntheticRootCustody(f.allocation, f.attempt(), f.options.clock()),
+			state,
+		};
+		await expect(
+			f.adapter.authorizeTrustedOperation(f.pin, f.hash),
+		).rejects.toThrow();
+		expect(f.transport).not.toHaveBeenCalled();
+	},
+);

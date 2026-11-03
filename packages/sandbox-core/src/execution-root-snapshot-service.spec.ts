@@ -19,6 +19,7 @@ import {
 } from "./execution-proof-contract.js";
 import { ExecutionRootAuthorizationGate } from "./execution-root-authorization.js";
 import { issueExecutionRootSnapshot } from "./execution-root-snapshot-service.js";
+import { syntheticRootCustody } from "./testing/execution-root-custody.fixture.js";
 
 import type { ExecutionLedgerStore } from "./execution-ledger.js";
 import type {
@@ -359,6 +360,7 @@ function fixture() {
 			requestSnapshot: async (actual) =>
 				await issueExecutionRootSnapshot(actual, options),
 		});
+	attempt.journal.controllerReadyEvidence = evidence;
 	return {
 		pin,
 		issuer,
@@ -561,3 +563,25 @@ it("keeps transfer-chunk unavailable until its bounded effect commitment is wire
 	).rejects.toThrow();
 	expect(f.transport).not.toHaveBeenCalled();
 });
+
+it.each(["observing", "unknown"] as const)(
+	"an own stage intent never bypasses independent Root custody %s hold",
+	async (state) => {
+		const f = fixture();
+		f.attempt.journal.rootTransport = {
+			...syntheticRootCustody(f.allocation, f.attempt, 1000),
+			state,
+		};
+		f.allocation.status = "held";
+		f.attempt.journal.slots["application-bootstrap"] = {
+			state: "intent",
+			requestHash: f.request().controlRequestHash,
+			idempotencyKey: "PUBLIC-own-stage",
+		};
+		await expect(
+			issueExecutionRootSnapshot(f.request(), f.options),
+		).rejects.toThrow();
+		expect(f.transport).not.toHaveBeenCalled();
+		expect(f.writes).not.toHaveBeenCalled();
+	},
+);

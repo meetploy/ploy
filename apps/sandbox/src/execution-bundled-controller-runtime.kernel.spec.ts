@@ -19,9 +19,10 @@ import type {
 } from "@meetploy/sandbox-core";
 
 const enabled = process.env.RUN_EXECUTION_GUEST_KERNEL_TESTS === "1";
-const approvedPin = {
-	sha256: "dff3598ac024394e2ce69377c64296265f9386dbf7f641294b60c2919d84330e",
-	bytes: 904288,
+/** Root1668 LOCAL TEST-ONLY A-storage qualification; original dff descriptor is NOT rewritten or published. */
+const qualifiedStoragePin = {
+	sha256: "b87a8c944ed50069c14d1f30076d9fb61a928476ef361e6f04f939d86d9ad605",
+	bytes: 909432,
 };
 function docker(...args: string[]): string {
 	return execFileSync("docker", args, {
@@ -60,7 +61,14 @@ async function kernelFixture() {
 			) => Promise<ExecutionControllerObservation>;
 		};
 	};
-	const bundle = loader.loadExecutionControllerBundle(approvedPin);
+	const bundle = loader.loadExecutionControllerBundle(qualifiedStoragePin);
+	expect(() =>
+		loader.loadExecutionControllerBundle({
+			sha256:
+				"dff3598ac024394e2ce69377c64296265f9386dbf7f641294b60c2919d84330e",
+			bytes: 904288,
+		}),
+	).toThrow("EXECUTION_CONTROLLER_BUNDLE_UNAVAILABLE");
 	const f = fixture();
 	const id = docker(
 		"run",
@@ -137,7 +145,7 @@ async function kernelFixture() {
 	};
 	try {
 		f.attempt().providerHandle = id;
-		f.attempt().binding.platformControllerSha256 = approvedPin.sha256;
+		f.attempt().binding.platformControllerSha256 = qualifiedStoragePin.sha256;
 		const bootstrap = {
 			trust: executionRegistrationPublicTrust(f.issuer),
 			operatorOrigin: "https://ploy.invalid",
@@ -190,7 +198,7 @@ async function actualPortInstall() {
 	const f = await kernelFixture();
 	try {
 		const observed = await f.runtime.install(f.allocation, f.attempt());
-		expect(observed.recipeSha256).toBe(approvedPin.sha256);
+		expect(observed.recipeSha256).toBe(qualifiedStoragePin.sha256);
 		expect(f.state().pid).toBe(observed.pid);
 		expect(f.port.exec).toHaveBeenCalledTimes(1);
 		expect(f.port.writeFile).toHaveBeenCalledTimes(2);
@@ -264,7 +272,9 @@ async function actualPortInstall() {
 			pid: observed.pid,
 			startTicks: observed.processStart,
 		});
-		expect(reply.target.platformControllerSha256).toBe(approvedPin.sha256);
+		expect(reply.target.platformControllerSha256).toBe(
+			qualifiedStoragePin.sha256,
+		);
 	} finally {
 		f.close();
 	}
@@ -278,7 +288,7 @@ async function actualUnknownAck() {
 		);
 		expect(f.port.exec).toHaveBeenCalledTimes(1);
 		expect(f.port.writeFile).toHaveBeenCalledTimes(2);
-		expect(f.state().recipeSha256).toBe(approvedPin.sha256);
+		expect(f.state().recipeSha256).toBe(qualifiedStoragePin.sha256);
 	} finally {
 		f.close();
 	}

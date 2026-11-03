@@ -24,6 +24,7 @@ import {
 import { ExecutionProofClient } from "./execution-proof-client.js";
 import { executionRegistrationPublicTrust } from "./execution-registration.js";
 import { executionRootAuthorizationPinSchema } from "./execution-root-authorization.js";
+import { rootTransportHoldsAllocation } from "./execution-root-custody.js";
 
 import type { ExecutionControlClaim } from "./execution-control-claim-contract.js";
 import type { ExecutionControlPlanReply } from "./execution-control-plan.js";
@@ -242,6 +243,7 @@ async function claimControlInternal(
 					parent.originalExecutionExpiresAt <= clock() ||
 					!attempt.active ||
 					!attempt.providerHandle ||
+					rootTransportHoldsAllocation(attempt.journal.rootTransport) ||
 					attempt.status !== stages[a.action].status ||
 					!("backupBindingHash" in attempt.binding.source) ||
 					request.backupBindingHash !==

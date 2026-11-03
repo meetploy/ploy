@@ -18,6 +18,7 @@ import {
 	fixture,
 	ownedPgFixture,
 } from "./testing/execution-controller.fixture.js";
+import { syntheticRootCustody } from "./testing/root-custody.fixture.js";
 
 import type {
 	ExecutionLedgerStore,
@@ -434,5 +435,20 @@ it.skipIf(process.env.PLOY_EXECUTION_LEDGER_PG_TEST !== "1")(
 		} finally {
 			await owned.cleanup();
 		}
+	},
+);
+
+it.each(["observing", "unknown"] as const)(
+	"independent Root custody %s never becomes a metadata permission on an open parent",
+	async (state) => {
+		const f = await metadataFixture();
+		f.attempt().journal.rootTransport = {
+			...syntheticRootCustody(f.allocation, f.attempt(), f.wall()),
+			state,
+		};
+		await expect(
+			readExecutionControlPin(f.request, f.options),
+		).rejects.toThrow();
+		expect(f.transport).not.toHaveBeenCalled();
 	},
 );

@@ -13,6 +13,10 @@ import {
 	assertExecutionControlClaimsTransition,
 	assertExecutionWorkspaceRecoveryBinding,
 } from "@meetploy/sandbox-core";
+import {
+	assertRootTransportTransition,
+	rootTransportHoldsAllocation,
+} from "@meetploy/sandbox-core/private-root-custody";
 
 import type {
 	ExecutionAllocationRecord,
@@ -253,6 +257,10 @@ function unchangedAttempt(
 			failure();
 		}
 	}
+	assertRootTransportTransition(
+		before.journal.rootTransport,
+		after.journal.rootTransport,
+	);
 }
 
 /** No enrollment method, no remote effects, no implicit cleanup and no permission booleans. */
@@ -601,6 +609,7 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 							? "open"
 							: next.status === "unknown" ||
 								  next.status === "failed" ||
+								  rootTransportHoldsAllocation(next.journal.rootTransport) ||
 								  (next.journal.controlClaims ?? []).some(
 										(claim) =>
 											claim.state === "intent" || claim.state === "unknown",
