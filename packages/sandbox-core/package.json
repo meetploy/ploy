@@ -16,6 +16,10 @@
 		"./root-provision": {
 			"types": "./dist/execution-root-provision.d.ts",
 			"import": "./dist/execution-root-provision.js"
+		},
+		"./private-control-claim": {
+			"types": "./dist/execution-control-owned.d.ts",
+			"import": "./dist/execution-control-owned.js"
 		}
 	},
 	"module": "./dist/index.js",
