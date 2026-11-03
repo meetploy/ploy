@@ -27,6 +27,11 @@ import {
 	type ScopedServiceProps,
 } from "@/scoped-service.js";
 import { createToken } from "@/token.js";
+import {
+	handleWebAnalyticsRequest,
+	injectWebAnalytics,
+	prepareWebAnalyticsRequest,
+} from "@/web-analytics.js";
 import { userWorkerId, workerBindingIdentity } from "@/worker-id.js";
 
 import {
@@ -40,6 +45,9 @@ import {
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
+	parseCidrList,
+	resolveTrustedClientIp,
+	WEB_ANALYTICS_PREFIX,
 	type WorkerInvocationKind,
 	workerInvocationKind,
 	AI_DELEGATION_RUNTIME_CODE,
@@ -1336,6 +1344,8 @@ interface Env extends DiagnosticEnv {
 	RESPONSE_COMPRESSION?: string;
 	WORKER_STARTUP_CPU_LIMIT_MS?: string;
 	TENANT_CPU_SHARE_LIMIT?: string;
+	/** Ingress proxy ranges allowed to set X-Real-IP for web analytics. */
+	WEB_ANALYTICS_TRUSTED_PROXY_CIDRS?: string;
 }
 
 const throttledTenants = new ThrottledTenants();
@@ -1437,6 +1447,31 @@ export function authProxyHeaders(
 		headers["X-Ploy-Client-Ip"] = clientIp;
 	}
 	return headers;
+}
+
+/**
+ * The visitor IP for web analytics: the runtime's socket peer, or the
+ * `X-Real-IP` of a peer inside WEB_ANALYTICS_TRUSTED_PROXY_CIDRS (the ingress
+ * overwrites that header). A malformed range list trusts no proxy and counts
+ * nothing, rather than guessing.
+ */
+function webAnalyticsClientIp(
+	request: Request,
+	env: Pick<Env, "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS">,
+): string | undefined {
+	let trustedProxies: ReturnType<typeof parseCidrList>;
+	try {
+		trustedProxies = parseCidrList(env.WEB_ANALYTICS_TRUSTED_PROXY_CIDRS);
+	} catch {
+		return undefined;
+	}
+	return (
+		resolveTrustedClientIp(
+			(request as Request & { cf?: { clientIp?: unknown } }).cf?.clientIp,
+			request.headers.get("X-Real-IP"),
+			trustedProxies,
+		) ?? undefined
+	);
 }
 
 export function resolvePublicProtocol(env: {
@@ -2778,7 +2813,26 @@ const handler = {
 			const id = userWorkerId(projectId, deploymentId);
 			const fsDir = `sites/${projectId}/${deploymentId}/`;
 
+			const publicOrigin = `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`;
+			const webAnalyticsPrepared = prepareWebAnalyticsRequest(event, {
+				config: deployment.webAnalytics,
+				pathname,
+				trustedInternal,
+			});
 			const response = await (async (): Promise<Response> => {
+				if (pathname.startsWith(WEB_ANALYTICS_PREFIX)) {
+					return await handleWebAnalyticsRequest(event, pathname, {
+						config: deployment.webAnalytics,
+						trustedInternal,
+						publicOrigin,
+						host,
+						clientIp: webAnalyticsClientIp(request, env),
+						projectId,
+						deploymentId,
+						internal: env.internal,
+					});
+				}
+
 				// Handle Ploy Auth routes (/_ploy/auth/*)
 				if (pathname.startsWith("/_ploy/auth/")) {
 					const authBinding = deployment.authBinding;
@@ -2806,7 +2860,7 @@ const handler = {
 								headers: authProxyHeaders(event, {
 									requestId,
 									attemptId,
-									publicOrigin: `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`,
+									publicOrigin,
 								}),
 								body:
 									event.method !== "GET" && event.method !== "HEAD"
@@ -3505,7 +3559,11 @@ const handler = {
 				throw error;
 			});
 			const observedResponse = withTraceHeaders(
-				response,
+				await injectWebAnalytics(event, response, {
+					config: deployment.webAnalytics,
+					prepared: webAnalyticsPrepared,
+					publicOrigin,
+				}),
 				projectId,
 				deploymentId,
 			);

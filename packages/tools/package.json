@@ -41,6 +41,10 @@
 			"types": "./dist/product-analytics-revenue.d.ts",
 			"import": "./dist/product-analytics-revenue.js"
 		},
+		"./web-analytics": {
+			"types": "./dist/web-analytics.d.ts",
+			"import": "./dist/web-analytics.js"
+		},
 		"./dns-import": {
 			"types": "./dist/dns-import/index.d.ts",
 			"import": "./dist/dns-import/index.js"

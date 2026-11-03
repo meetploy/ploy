@@ -102,6 +102,8 @@ export interface ResolvedDeployment {
 	jobCpuLimitsMs?: WorkerJobCpuLimitsMs;
 	// The organization is over its monthly allowance.
 	usageLimited?: boolean;
+	// Opt-in browser web analytics for the project.
+	webAnalytics?: { siteToken: string; autoInject: boolean };
 }
 
 // Timeout for internal deployment resolution calls (ms)

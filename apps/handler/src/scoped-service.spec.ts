@@ -166,6 +166,16 @@ describe("runtime service scopes", () => {
 		);
 	});
 
+	it("never relays trusted web analytics ingestion from customer code", () => {
+		for (const path of [
+			"/web-analytics/events",
+			"/runtime/project/deployment/../../web-analytics/events",
+			"/deployment-resolver/resolve",
+		]) {
+			expect(isScopedPathAllowed(scopes.internal!, path), path).toBe(false);
+		}
+	});
+
 	it("limits email to this deployment alongside auth", () => {
 		const internal = scopes.internal!;
 		expect(
