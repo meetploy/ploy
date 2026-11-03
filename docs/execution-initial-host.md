@@ -1,8 +1,8 @@
 # Closed private INITIAL Host service
 
-Status: **unmounted integration candidate**. No live/provider/image/pin or availability approval. `createPrivateExecutionInitialLifecycleService()` takes NO arguments and closes the actual execution ledger store, actual Boat SDK/runtime, server-only enrolled platform signer and private RAM owner registry. A caller cannot pass a store, clock, transport, permission callback, executable, provider handle or configuration factory.
+Status: **private HTTP CODE candidate; full HTTPS qualification pending**. No live/provider/image/pin or availability approval. `createPrivateExecutionInitialLifecycleService()` takes NO arguments and closes the actual execution ledger store, actual Boat SDK/runtime, server-only enrolled platform signer and private RAM owner registry. A caller cannot pass a store, clock, transport, permission callback, executable, provider handle or configuration factory.
 
-The handler accepts only the reviewed signed `describe/provision/start/read/stop` carrier at `/execution-backends/initial`. It is not connected to `serve.ts` or a public API relay in this unit. Generic private-namespace access remains denied.
+The handler accepts only the reviewed signed `describe/provision/start/read/stop` carrier at `/execution-backends/initial`. The HTTP candidate connects a fixed API relay and a lazy, transport-authenticated private router in repository composition code; no production listener or deployment is authorized. Generic private-namespace access remains denied. See [execution-initial-http.md](execution-initial-http.md) for exact connection, bounds and pending qualification.
 
 ## Authority and data path
 
