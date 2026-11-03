@@ -27,12 +27,21 @@ import type {
 } from "@meetploy/sandbox-core";
 import type { RootRecipientObservation } from "@meetploy/sandbox-core/root-transport";
 
-const enabled = process.env.RUN_EXECUTION_GUEST_KERNEL_TESTS === "1";
-/** Root1668 explicit LOCAL TEST-ONLY A-storage descriptor; no production/image/attempt pin or manifest-default adoption. */
-const qualifiedStoragePin = {
+const historicalStoragePin = Object.freeze({
 	sha256: "b87a8c944ed50069c14d1f30076d9fb61a928476ef361e6f04f939d86d9ad605",
 	bytes: 909432,
-};
+});
+const historicalGuestPin = Object.freeze({
+	sha256: "439c97ce6c9068ac9bf5b2056ef13701d889d6e7bf8656fb799fcb0f1302522e",
+	bytes: 917937,
+});
+
+const enabled = process.env.RUN_EXECUTION_GUEST_KERNEL_TESTS === "1";
+/** Root1822 explicit LOCAL TEST-ONLY merged descriptor; original b87/439c/DFF remain rejected historical pins, never production defaults. */
+const qualifiedMergedPin = Object.freeze({
+	sha256: "73ccfbe0288ae20a9b87998b11863983d758e90e4ab5f3c22d82455a2b0c12a8",
+	bytes: 923084,
+});
 function docker(...args: string[]): string {
 	return execFileSync("docker", args, {
 		encoding: "utf8",
@@ -83,7 +92,13 @@ async function kernelFixture() {
 			) => Promise<unknown>;
 		};
 	};
-	const bundle = loader.loadExecutionControllerBundle(qualifiedStoragePin),
+	expect(() =>
+		loader.loadExecutionControllerBundle(historicalStoragePin),
+	).toThrow("EXECUTION_CONTROLLER_BUNDLE_UNAVAILABLE");
+	expect(() =>
+		loader.loadExecutionControllerBundle(historicalGuestPin),
+	).toThrow("EXECUTION_CONTROLLER_BUNDLE_UNAVAILABLE");
+	const bundle = loader.loadExecutionControllerBundle(qualifiedMergedPin),
 		f = fixture();
 	expect(() =>
 		loader.loadExecutionControllerBundle({
@@ -164,7 +179,7 @@ async function kernelFixture() {
 	};
 	try {
 		f.attempt().providerHandle = id;
-		f.attempt().binding.platformControllerSha256 = qualifiedStoragePin.sha256;
+		f.attempt().binding.platformControllerSha256 = qualifiedMergedPin.sha256;
 		const operatorConfiguration = { operatorOrigin: "https://ploy.invalid" };
 		const service = new serviceModule.PrivateExecutionControllerService({
 			...f.options,

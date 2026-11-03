@@ -18,12 +18,21 @@ import type {
 	ExecutionAttemptRecord,
 } from "@meetploy/sandbox-core";
 
-const enabled = process.env.RUN_EXECUTION_GUEST_KERNEL_TESTS === "1";
-/** Root1668 LOCAL TEST-ONLY A-storage qualification; original dff descriptor is NOT rewritten or published. */
-const qualifiedStoragePin = {
+const historicalStoragePin = Object.freeze({
 	sha256: "b87a8c944ed50069c14d1f30076d9fb61a928476ef361e6f04f939d86d9ad605",
 	bytes: 909432,
-};
+});
+const historicalGuestPin = Object.freeze({
+	sha256: "439c97ce6c9068ac9bf5b2056ef13701d889d6e7bf8656fb799fcb0f1302522e",
+	bytes: 917937,
+});
+
+const enabled = process.env.RUN_EXECUTION_GUEST_KERNEL_TESTS === "1";
+/** Root1822 LOCAL TEST-ONLY merged graph qualification; no production/image/attempt/operator pin or manifest-derived default. */
+const qualifiedMergedPin = Object.freeze({
+	sha256: "73ccfbe0288ae20a9b87998b11863983d758e90e4ab5f3c22d82455a2b0c12a8",
+	bytes: 923084,
+});
 function docker(...args: string[]): string {
 	return execFileSync("docker", args, {
 		encoding: "utf8",
@@ -61,7 +70,13 @@ async function kernelFixture() {
 			) => Promise<ExecutionControllerObservation>;
 		};
 	};
-	const bundle = loader.loadExecutionControllerBundle(qualifiedStoragePin);
+	expect(() =>
+		loader.loadExecutionControllerBundle(historicalStoragePin),
+	).toThrow("EXECUTION_CONTROLLER_BUNDLE_UNAVAILABLE");
+	expect(() =>
+		loader.loadExecutionControllerBundle(historicalGuestPin),
+	).toThrow("EXECUTION_CONTROLLER_BUNDLE_UNAVAILABLE");
+	const bundle = loader.loadExecutionControllerBundle(qualifiedMergedPin);
 	expect(() =>
 		loader.loadExecutionControllerBundle({
 			sha256:
@@ -145,7 +160,7 @@ async function kernelFixture() {
 	};
 	try {
 		f.attempt().providerHandle = id;
-		f.attempt().binding.platformControllerSha256 = qualifiedStoragePin.sha256;
+		f.attempt().binding.platformControllerSha256 = qualifiedMergedPin.sha256;
 		const bootstrap = {
 			trust: executionRegistrationPublicTrust(f.issuer),
 			operatorOrigin: "https://ploy.invalid",
@@ -198,7 +213,7 @@ async function actualPortInstall() {
 	const f = await kernelFixture();
 	try {
 		const observed = await f.runtime.install(f.allocation, f.attempt());
-		expect(observed.recipeSha256).toBe(qualifiedStoragePin.sha256);
+		expect(observed.recipeSha256).toBe(qualifiedMergedPin.sha256);
 		expect(f.state().pid).toBe(observed.pid);
 		expect(f.port.exec).toHaveBeenCalledTimes(1);
 		expect(f.port.writeFile).toHaveBeenCalledTimes(2);
@@ -273,7 +288,7 @@ async function actualPortInstall() {
 			startTicks: observed.processStart,
 		});
 		expect(reply.target.platformControllerSha256).toBe(
-			qualifiedStoragePin.sha256,
+			qualifiedMergedPin.sha256,
 		);
 	} finally {
 		f.close();
@@ -288,7 +303,7 @@ async function actualUnknownAck() {
 		);
 		expect(f.port.exec).toHaveBeenCalledTimes(1);
 		expect(f.port.writeFile).toHaveBeenCalledTimes(2);
-		expect(f.state().recipeSha256).toBe(qualifiedStoragePin.sha256);
+		expect(f.state().recipeSha256).toBe(qualifiedMergedPin.sha256);
 	} finally {
 		f.close();
 	}
