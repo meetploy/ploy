@@ -370,6 +370,7 @@ export default defineCloudflareConfig({});
 export interface BuildNextJsResult {
 	outputDir: string;
 	hasHandlers: boolean;
+	assetConfig?: { binding: string };
 }
 
 export async function buildNextJsProject(
@@ -758,7 +759,22 @@ export async function buildNextJsProject(
 		}
 	}
 
-	return { outputDir, hasHandlers };
+	const assetConfig =
+		options.ployConfig?.nextjs?.cache === "static"
+			? { binding: "ASSETS" }
+			: undefined;
+	if (assetConfig) {
+		await writeFile(
+			join(outputDir, "ploy-manifest.json"),
+			JSON.stringify(
+				{ version: 1, mainModule: "worker.js", assets: assetConfig },
+				null,
+				"\t",
+			),
+			"utf-8",
+		);
+	}
+	return { outputDir, hasHandlers, assetConfig };
 }
 export async function prepareNextJsStaticCache(
 	workingDir: string,

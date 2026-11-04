@@ -3656,10 +3656,17 @@ export function isPrivateNextJsCachePath(pathname: string): boolean {
 	try {
 		const parts: string[] = [];
 		for (const part of decodeURIComponent(pathname).split("/")) {
-			if (part === "..") parts.pop();
-			else if (part && part !== ".") parts.push(part);
+			if (part === "..") {
+				parts.pop();
+			} else if (part && part !== ".") {
+				parts.push(part);
+			}
 		}
 		const path = parts.join("/");
-		return path === "cdn-cgi/_next_cache" || path.startsWith("cdn-cgi/_next_cache/");
-	} catch { return false; }
+		return (
+			path === "cdn-cgi/_next_cache" || path.startsWith("cdn-cgi/_next_cache/")
+		);
+	} catch {
+		return false;
+	}
 }

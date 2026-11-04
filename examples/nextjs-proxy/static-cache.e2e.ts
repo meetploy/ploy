@@ -7,36 +7,37 @@ import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
-import {
-	setupNextJsProject,
-	buildNextJsProject,
-} from "../../apps/builder/src/services/build-nextjs.js";
+import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 
 // Standalone adapter regression: no shared DB, S3, ports, or process cleanup.
 // The handler's scoped ASSETS hop and private paths have separate unit coverage.
 async function assertStaticCache() {
 	const workingDir = import.meta.dirname;
-	const options = {
-		workingDir,
-		buildCommandDir: workingDir,
+	const result = await buildFromDirectory({
 		projectDir: workingDir,
-		packageManager: {
-			name: "pnpm" as const,
-			installCommand: "pnpm install",
-			lockfile: "pnpm-lock.yaml",
-		},
-		ployConfig: {
-			kind: "nextjs" as const,
-			nextjs: { cache: "static" as const },
-		},
-	};
-	await setupNextJsProject(options);
-	await buildNextJsProject(options, "next.config.mjs");
+		projectKind: "dynamic",
+		installDir: join(workingDir, "../.."),
+		ployConfig: { kind: "nextjs", nextjs: { cache: "static" } },
+	});
+	expect(result.error).toBeUndefined();
+	expect(result.success).toBe(true);
+	expect(result).toMatchObject({ assetConfig: { binding: "ASSETS" } });
+	expect(
+		JSON.parse(
+			await readFile(join(result.outputDir, "ploy-manifest.json"), "utf-8"),
+		),
+	).toMatchObject({
+		version: 1,
+		mainModule: "worker.js",
+		assets: { binding: "ASSETS" },
+	});
 	const cacheRoot = join(workingDir, ".open-next/assets/cdn-cgi/_next_cache");
 	const cachedPage = (await readdir(cacheRoot, { recursive: true })).find(
 		(path) => path.endsWith("cached.cache"),
 	);
-	if (!cachedPage) {throw new Error("Prerendered cache asset missing");}
+	if (!cachedPage) {
+		throw new Error("Prerendered cache asset missing");
+	}
 	expect(await readFile(join(cacheRoot, cachedPage), "utf-8")).toContain(
 		"Build-time cached page",
 	);
@@ -44,8 +45,9 @@ async function assertStaticCache() {
 	socket.listen(0, "127.0.0.1");
 	await once(socket, "listening");
 	const address = socket.address();
-	if (address === null || typeof address === "string")
-		{throw new Error("No test port");}
+	if (address === null || typeof address === "string") {
+		throw new Error("No test port");
+	}
 	const port = address.port;
 	await new Promise<void>((resolve, reject) =>
 		socket.close((error) => (error ? reject(error) : resolve())),
@@ -78,7 +80,9 @@ async function assertStaticCache() {
 	try {
 		let ready = false;
 		for (let attempt = 0; attempt < 100; attempt++) {
-			if (child.exitCode !== null) {throw new Error(logs);}
+			if (child.exitCode !== null) {
+				throw new Error(logs);
+			}
 			try {
 				const response = await fetch(origin, {
 					signal: AbortSignal.timeout(1000),
@@ -90,7 +94,9 @@ async function assertStaticCache() {
 				await new Promise((resolve) => setTimeout(resolve, 100));
 			}
 		}
-		if (!ready) {throw new Error(`Adapter did not start: ${logs}`);}
+		if (!ready) {
+			throw new Error(`Adapter did not start: ${logs}`);
+		}
 		for (let attempt = 0; attempt < 2; attempt++) {
 			const html = await fetch(`${origin}/cached`);
 			expect(html.status).toBe(200);
