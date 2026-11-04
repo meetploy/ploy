@@ -1,0 +1,71 @@
+---
+title: Sessions across subdomains
+description: Sign users in once across every subdomain of your verified custom domain.
+icon: Cookie
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Sessions across subdomains
+
+By default the `ploy_session` cookie belongs to the host that set it. A user who signs in on `app.example.com` is signed out on `api.example.com`, even when both serve the same project.
+
+## Share sessions across subdomains
+
+To sign users in once for every subdomain of a domain:
+
+1. Add the subdomains your project serves under **Settings** → **Domains** and verify them, for example `app.example.com` and `api.example.com`.
+2. Open **Auth** → **Settings** in the dashboard, select the project, and under **Sign-ups and sessions** pick the domain in **Share sessions across subdomains**, for example `example.com`.
+3. Save. Only organization owners and admins can change this setting.
+
+From then on, a sign-in on any host under the domain sets the session cookie for the whole domain, so the session is valid on `example.com` and all of its subdomains.
+
+### Which domains are allowed
+
+The list only offers domains your project can safely use, and Ploy checks the domain again when you save it and on every auth request:
+
+- It must be a verified custom domain that serves this project, or a parent of one. `example.com` is allowed once `app.example.com` is verified.
+- It must not cover a custom domain of another organization.
+- Public suffixes such as `com`, `co.uk` or `github.io`, IP addresses, and Ploy's own domains (deployment and preview URLs and `ploy.email` domains) are never allowed. A session cookie on a shared domain would be readable by every other app on it.
+
+If the custom domain is later removed or loses its verification, sessions fall back to the host that set them; no request fails. On hosts outside the domain, such as your default deployment URL, cookies stay host-only.
+
+<Callout type="warn">
+	Every host under the domain receives the session cookie, including other
+	projects of your organization on sibling subdomains. Only share a domain whose
+	subdomains you all control and trust.
+</Callout>
+
+### What changes with a shared domain
+
+| Area              | Behavior                                                                                                                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cookies           | The session and the short-lived sign-in flow cookies are set and cleared for the shared domain. Signing out clears the cookie on every subdomain.          |
+| Redirects         | `redirectTo` may point to any `https` origin under the domain, not just the current host.                                                                  |
+| Origin checks     | Form posts and passkey requests are accepted from sibling origins under the domain, and from nothing broader.                                              |
+| Cross-origin APIs | Pages on a sibling subdomain can call the auth endpoints with credentials, for example `app.example.com` calling `https://auth.example.com/_ploy/auth/me`. |
+| Passkeys          | The passkey relying party becomes the shared domain, so one passkey works on every subdomain. See [Passkeys](/auth/passkeys#domains).                      |
+
+### Changing the setting
+
+New sign-ins use the new setting right away. Existing sessions keep the cookie they were created with until the user signs out or the session expires, so ask users to sign in again if they need the shared session immediately.
+
+Passkeys are bound to their relying party. Passkeys created before you turn sharing on belong to their host, and passkeys created while it is on belong to the shared domain, so after a change users add their passkey again.
+
+## Serving auth from another subdomain
+
+Every host of the project serves `/_ploy/auth/*`. With a shared domain your app can also use the endpoints of a sibling host:
+
+```tsx title="app/providers.tsx"
+<AuthProvider apiUrl="https://auth.example.com/_ploy/auth">
+	{children}
+</AuthProvider>
+```
+
+For Next.js, pass that host's sign-in page as `signInUrl`, for example `authMiddleware({ protectedRoutes, signInUrl: "https://auth.example.com/_ploy/auth/sign-in" })` or `protect({ signInUrl, returnTo })`. Both send users back to the absolute URL of the page they came from. `currentUser()` reads the shared cookie and checks it with the `PLOY_AUTH` binding, so server-side checks work on every host the project serves.
+
+Sessions belong to the project that owns the auth binding. Another project on a sibling subdomain can call the endpoints above from the browser, but its own `PLOY_AUTH` binding does not accept this project's sessions.
+
+## Local development
+
+`ploy dev` supports the same setting in the dev dashboard's auth settings. Locally the domain must be a `localhost` subdomain, for example `myapp.localhost`, which shares the session between `app.myapp.localhost` and `api.myapp.localhost`. Ports never separate cookies, so apps on different `localhost` ports already share a session without it.

@@ -63,6 +63,8 @@ export function PasskeySettings() {
 
 A passkey belongs to the domain it was created on. A passkey made on `app.example.com` works only there, not on your default deployment URL or a preview URL. Point users at one canonical domain for sign-in.
 
+With [shared sessions](/auth/subdomains) on, passkeys belong to the shared domain instead: a passkey created on `app.example.com` with `example.com` shared also works on `api.example.com`. Passkeys created before you change the setting keep their old domain, so users add them again.
+
 <Callout type="info">
 	Passkey requests must come from your app's own pages: Ploy checks the
 	browser's `Origin` against the domain serving `/_ploy/auth`.
