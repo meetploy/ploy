@@ -9,7 +9,6 @@ import {
 	Mail,
 	MailCheck,
 	Database,
-	Webhook,
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
@@ -751,11 +750,10 @@ function AuthSettingsPanel({
 					/>
 					<SettingRow
 						title="Auth hooks"
-						description="Run the auth hooks your app exports (beforeSignUp, beforeSignIn, afterSignUp and more) on every sign-up, sign-in and account event. A before hook that fails or takes longer than 5 seconds blocks that sign-in; after hooks never block it."
+						description="Call the auth hooks your app exports, such as beforeSignUp and afterSignIn. A before hook that fails or takes over 5 seconds blocks the sign-in; after hooks never do."
 						checked={hooksEnabled}
 						onCheckedChange={setHooksEnabled}
 						disabled={disabled}
-						icon={<Webhook className="mt-0.5 h-4 w-4 text-muted-foreground" />}
 					/>
 					<div className="max-w-xs space-y-2">
 						<Label htmlFor="sessionExpiry">Session lifetime (days)</Label>
