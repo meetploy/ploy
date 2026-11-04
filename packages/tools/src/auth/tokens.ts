@@ -6,10 +6,25 @@ import {
 	timingSafeEqual,
 } from "node:crypto";
 
-import type { AuthRuntime } from "./types.js";
+import { AUTH_SESSION_DEFAULTS, AUTH_SESSION_LIMITS } from "@meetploy/shared";
 
-export const DEFAULT_SESSION_EXPIRY = 60 * 60 * 24 * 7;
+import type { PublicUser, AuthRuntime } from "./types.js";
+
+export const DEFAULT_SESSION_EXPIRY = AUTH_SESSION_DEFAULTS.expiry;
+/** A used session is extended at most this often by default. */
+export const DEFAULT_SESSION_UPDATE_AGE = AUTH_SESSION_DEFAULTS.updateAge;
+/** No session outlives this: the longest browsers keep a cookie. */
+export const MAX_SESSION_LIFETIME = AUTH_SESSION_LIMITS.maxLifetime.max;
+export const MAX_SESSION_COOKIE_CACHE_AGE =
+	AUTH_SESSION_LIMITS.cookieCacheMaxAge.max;
 export const SESSION_COOKIE = "ploy_session";
+/** Signed copy of the session's user; see `sessionCookieCacheMaxAge`. */
+export const SESSION_CACHE_COOKIE = "ploy_session_data";
+/**
+ * Present until the session is due for a refresh, so middleware that cannot
+ * set cookies itself knows when to call `/me` and pass on the refreshed cookie.
+ */
+export const SESSION_FRESH_COOKIE = "ploy_session_fresh";
 export const FLOW_COOKIE = "ploy_auth_flow";
 export const FLOW_TTL_SECONDS = 10 * 60;
 export const EMAIL_VERIFICATION_TTL_SECONDS = 24 * 60 * 60;
@@ -57,7 +72,9 @@ export function randomId(bytes = 16): string {
 
 /**
  * Create an HS256 JWT session token. The `jti` is the session row id so the
- * token can be revoked server-side.
+ * token can be revoked server-side. The session expires after
+ * `expiresInSeconds` unless it is extended; the token itself stops working
+ * after `lifetimeSeconds`, the longest the session may be extended to.
  */
 export function createSessionToken(
 	userId: string,
@@ -65,6 +82,7 @@ export function createSessionToken(
 	secret: string,
 	expiresInSeconds: number = DEFAULT_SESSION_EXPIRY,
 	cookieDomain?: string | null,
+	lifetimeSeconds: number = expiresInSeconds,
 ): { token: string; sessionId: string; expiresAt: Date } {
 	const now = Math.floor(Date.now() / 1000);
 	const sessionId = randomId();
@@ -72,7 +90,7 @@ export function createSessionToken(
 		sub: userId,
 		email,
 		iat: now,
-		exp: now + expiresInSeconds,
+		exp: now + Math.max(lifetimeSeconds, expiresInSeconds),
 		jti: sessionId,
 		...(cookieDomain ? { cookieDomain } : {}),
 	};
@@ -80,7 +98,7 @@ export function createSessionToken(
 	return {
 		token: `${data}.${sign(data, secret)}`,
 		sessionId,
-		expiresAt: new Date(payload.exp * 1000),
+		expiresAt: new Date((now + expiresInSeconds) * 1000),
 	};
 }
 
@@ -106,7 +124,7 @@ export function verifySessionToken(
 		typeof payload.sub !== "string" ||
 		typeof payload.exp !== "number" ||
 		typeof payload.jti !== "string" ||
-		payload.exp < Math.floor(Date.now() / 1000)
+		payload.exp <= Math.floor(Date.now() / 1000)
 	) {
 		return null;
 	}
@@ -156,7 +174,7 @@ function verifyPayload<T extends object>(
 	if (!value || typeof value.exp !== "number") {
 		return null;
 	}
-	if (value.exp < Math.floor(Date.now() / 1000)) {
+	if (value.exp <= Math.floor(Date.now() / 1000)) {
 		return null;
 	}
 	return value;
@@ -180,6 +198,41 @@ export function verifyFlow<T extends object>(
 	secret: string,
 ): T | null {
 	return verifyPayload<T>(token, derivedKey(secret, "flow"));
+}
+
+interface SessionCachePayload {
+	sid: string;
+	user: PublicUser;
+}
+
+/**
+ * Signed copy of a session's user for the session cache cookie, so `/me` can
+ * answer without a database read until it expires.
+ */
+export function signSessionCache(
+	value: SessionCachePayload,
+	secret: string,
+	ttlSeconds: number,
+): string {
+	return signPayload(value, derivedKey(secret, "session-cache"), ttlSeconds);
+}
+
+export function verifySessionCache(
+	token: string | undefined,
+	secret: string,
+): SessionCachePayload | null {
+	const payload = verifyPayload<Partial<SessionCachePayload>>(
+		token,
+		derivedKey(secret, "session-cache"),
+	);
+	if (
+		typeof payload?.sid !== "string" ||
+		typeof payload.user !== "object" ||
+		!payload.user
+	) {
+		return null;
+	}
+	return { sid: payload.sid, user: payload.user };
 }
 
 interface EmailVerificationPayload {

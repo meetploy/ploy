@@ -154,7 +154,7 @@ Keep before hooks fast: they run while the user waits. Move slow work, like call
 
 ## Next.js
 
-Export the hooks as `auth` from the same `ploy.ts` that holds your queue and cron handlers:
+Add `auth` to the default handler export in the same `ploy.ts` that holds your queue and cron handlers:
 
 ```typescript title="ploy.ts"
 import type { PloyHandler } from "@meetploy/types";
@@ -193,3 +193,5 @@ For pod affinity, optionally set `HANDLER_HEADLESS_HOST` and `HANDLER_INTERNAL_P
 
 - Users [imported](/auth/migrate) from another provider.
 - Changes made directly to the auth tables in your database, including deleting users.
+- Reading or caching an existing session, renewing its expiry, or synchronizing its cookies; see [sessions](/auth/sessions). These invoke neither `beforeSignIn` nor `afterSignIn`.
+- Refreshing provider access tokens with [`getProviderToken()`](/auth/social#call-the-provider-api).

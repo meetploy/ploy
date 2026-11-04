@@ -16,6 +16,10 @@ import {
 	hashToken,
 	SESSION_COOKIE,
 	createSessionToken,
+	MAX_SESSION_LIFETIME,
+	SESSION_CACHE_COOKIE,
+	SESSION_FRESH_COOKIE,
+	verifySessionToken,
 } from "./tokens.js";
 
 import type {
@@ -3166,8 +3170,10 @@ describe("auth hooks with merged capabilities", () => {
 			email: "scopes-hooks@example.com",
 			email_verified: true,
 		});
-		const { app } = setup(
+		const { app, store } = setup(
 			{
+				sessionExpiry: 3600,
+				sessionUpdateAge: 600,
 				providers: {
 					google: {
 						clientId: "google-client",
@@ -3221,15 +3227,31 @@ describe("auth hooks with merged capabilities", () => {
 		]) {
 			expect(JSON.stringify(events)).not.toContain(credential);
 		}
+		const beforeExpiry = (
+			store.db.prepare("SELECT expires_at FROM ploy_sessions").get() as {
+				expires_at: string;
+			}
+		).expires_at;
 		events.length = 0;
-		const refreshed = await app.request("/provider-token/google", {
-			headers: { Authorization: `Bearer ${token}` },
-		});
-		expect(refreshed.status).toBe(200);
-		expect(await refreshed.json()).toMatchObject({
-			accessToken: "refreshed-fixture",
-		});
-		expect(events).toEqual([]);
+		travel(601);
+		try {
+			const refreshed = await app.request("/provider-token/google", {
+				headers: { Authorization: `Bearer ${token}` },
+			});
+			expect(refreshed.status).toBe(200);
+			expect(await refreshed.json()).toMatchObject({
+				accessToken: "refreshed-fixture",
+			});
+			const afterExpiry = (
+				store.db.prepare("SELECT expires_at FROM ploy_sessions").get() as {
+					expires_at: string;
+				}
+			).expires_at;
+			expect(Date.parse(afterExpiry)).toBeGreaterThan(Date.parse(beforeExpiry));
+			expect(events).toEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 	it("announces shared-domain sign-out once despite a stale host-only cookie", async () => {
 		const events: { name: string; event: object }[] = [];
@@ -3271,5 +3293,111 @@ describe("auth hooks with merged capabilities", () => {
 		expect(cookies.some((cookie) => !cookie.includes("Domain="))).toBe(true);
 		await app.request("/signout", json({}, headers));
 		expect(events).toHaveLength(1);
+	});
+});
+
+describe("auth hooks with session renewal and cache", () => {
+	it("renews and caches the session without sign-in hooks, but checks a real sign-in", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		const start = Date.parse("2026-01-01T00:00:00.000Z");
+		vi.setSystemTime(start);
+		try {
+			const events: { name: string; event: object }[] = [];
+			const { app, runtime, store } = setup(
+				{
+					sessionExpiry: 3600,
+					sessionUpdateAge: 600,
+					sessionMaxLifetime: null,
+					sessionCookieCacheMaxAge: 60,
+				},
+				{
+					cookieDomain: "example.com",
+					validatedCookieDomain: "example.com",
+					hooks: createAuthHooks({
+						call: (name, event) => {
+							events.push({ name, event });
+							return Promise.resolve(Response.json({ success: true }));
+						},
+					}),
+				},
+			);
+			const signup = await app.request(
+				"/signup",
+				json({ email: "renew-hooks@example.com", password: "password123" }),
+			);
+			const token = cookieValue(signup, SESSION_COOKIE);
+			expect(token).toBeTruthy();
+			const payload = verifySessionToken(token!, runtime.secret);
+			expect(payload?.cookieDomain).toBe("example.com");
+			expect(payload!.exp - payload!.iat).toBe(MAX_SESSION_LIFETIME);
+			const expiry = () =>
+				Date.parse(
+					(
+						store.db
+							.prepare(
+								"SELECT expires_at FROM ploy_sessions ORDER BY created_at LIMIT 1",
+							)
+							.get() as { expires_at: string }
+					).expires_at,
+				);
+			expect(expiry()).toBe(start + 3600 * 1000);
+			expect(events).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ name: "beforeSignUp" }),
+					expect.objectContaining({ name: "afterSignIn" }),
+				]),
+			);
+			events.length = 0;
+			vi.setSystemTime(start + 601 * 1000);
+			const renewed = await app.request("/me", {
+				headers: { Cookie: `${SESSION_COOKIE}=${token}` },
+			});
+			expect(renewed.status).toBe(200);
+			expect(expiry()).toBe(start + (601 + 3600) * 1000);
+			expect(cookieValue(renewed, SESSION_COOKIE)).toBe(token);
+			expect(cookieValue(renewed, SESSION_FRESH_COOKIE)).toBe("1");
+			const cache = cookieValue(renewed, SESSION_CACHE_COOKIE);
+			expect(cache).toBeTruthy();
+			const queries = vi.spyOn(store, "query");
+			try {
+				const cached = await app.request("/me", {
+					headers: {
+						Cookie: `${SESSION_COOKIE}=${token}; ${SESSION_CACHE_COOKIE}=${cache}; ${SESSION_FRESH_COOKIE}=1`,
+					},
+				});
+				expect(cached.status).toBe(200);
+				expect(await cached.json()).toMatchObject({
+					user: { email: "renew-hooks@example.com" },
+				});
+				expect(queries).not.toHaveBeenCalled();
+				expect(events).toEqual([]);
+			} finally {
+				queries.mockRestore();
+			}
+			const signin = await app.request(
+				"/signin",
+				json(
+					{ email: "renew-hooks@example.com", password: "password123" },
+					{ Cookie: `${SESSION_COOKIE}=${token}` },
+				),
+			);
+			expect(signin.status).toBe(200);
+			expect(events.map((event) => event.name)).toEqual([
+				"beforeSignIn",
+				"afterSignIn",
+			]);
+			expect(events[1]?.event).toMatchObject({
+				newUser: false,
+				method: "password",
+			});
+			const next = cookieValue(signin, SESSION_COOKIE);
+			expect(next).toBeTruthy();
+			expect(next).not.toBe(token);
+			for (const credential of [token!, next!, "password123"]) {
+				expect(JSON.stringify(events)).not.toContain(credential);
+			}
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

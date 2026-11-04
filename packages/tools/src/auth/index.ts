@@ -8,5 +8,6 @@ export * from "./password.js";
 export * from "./rate-limit.js";
 export * from "./routes.js";
 export * from "./schema.js";
+export * from "./session.js";
 export * from "./tokens.js";
 export * from "./types.js";

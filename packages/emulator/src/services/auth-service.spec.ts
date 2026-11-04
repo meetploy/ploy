@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initializeDatabases, type DatabaseManager } from "@/utils/sqlite.js";
@@ -15,6 +16,7 @@ import {
 	emulatorCookieDomainError,
 	isLocalOrigin,
 } from "./auth-service.js";
+import { createDashboardRoutes } from "./dashboard-routes.js";
 import { getEmulatorEmail, listEmulatorEmails } from "./email-service.js";
 
 let dir: string;
@@ -149,6 +151,35 @@ describe("emulator auth", () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+
+	it("applies the local session settings", async () => {
+		manager.emulatorDb
+			.prepare(
+				"UPDATE auth_settings SET require_email_verification = 0, session_update_age = 0, session_cookie_cache_max_age = 60 WHERE id = 1",
+			)
+			.run();
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const signup = await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				email: "dev@example.com",
+				password: "password123",
+			}),
+		});
+		const session = /ploy_session=([^;]+)/.exec(
+			signup.headers.getSetCookie().join("\n"),
+		)?.[1];
+		expect(signup.headers.getSetCookie()).toContainEqual(
+			expect.stringMatching(/^ploy_session_fresh=1; Max-Age=604800;/),
+		);
+		const me = await app.request("http://localhost:4003/me", {
+			headers: { Cookie: `ploy_session=${session}` },
+		});
+		expect(me.headers.getSetCookie()).toContainEqual(
+			expect.stringMatching(/^ploy_session_data=[^;]+; Max-Age=60;/),
+		);
 	});
 
 	it("issues passkey options for the local app origin", async () => {
@@ -360,6 +391,40 @@ it("defaults to verification when the local settings row is absent", async () =>
 		await (await app.request("http://localhost:4003/config")).json(),
 	).toMatchObject({ emailVerificationRequired: true });
 });
+
+it("migrates legacy short session lifetimes to a refreshable interval", () => {
+	manager.emulatorDb
+		.prepare(
+			"UPDATE auth_settings SET session_token_expiry = 300, session_update_age = 86400 WHERE id = 1",
+		)
+		.run();
+	manager.close();
+	manager = initializeDatabases(dir);
+	expect(
+		manager.emulatorDb
+			.prepare("SELECT session_update_age FROM auth_settings WHERE id = 1")
+			.get(),
+	).toMatchObject({ session_update_age: 150 });
+});
+
+it("normalizes an omitted interval when updating the emulator idle lifetime", async () => {
+	const app = new Hono();
+	createDashboardRoutes(app, manager, { auth: { binding: "AUTH_DB" } });
+	const update = (body: object) =>
+		app.request("/api/auth/settings", {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	const response = await update({ sessionTokenExpiry: 300 });
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({
+		sessionTokenExpiry: 300,
+		sessionUpdateAge: 150,
+	});
+	expect((await update({ sessionUpdateAge: 300 })).status).toBe(400);
+});
+
 describe("shared emulator origin policy", () => {
 	it("uses the serving host rather than Origin to scope cookies", async () => {
 		manager.emulatorDb

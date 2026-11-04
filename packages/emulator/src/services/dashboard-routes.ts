@@ -5,8 +5,11 @@ import { fileURLToPath } from "node:url";
 import { getWorkflowName } from "@/config/ploy-config.js";
 
 import {
+	AUTH_SESSION_DEFAULTS,
+	authSessionSettingsError,
 	emailPatternMatches,
 	normalizeAuthEmailTemplates,
+	authSessionUpdateAge,
 } from "@meetploy/shared";
 import { normalizeCookieDomain } from "@meetploy/tools/auth";
 
@@ -157,6 +160,32 @@ function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
 	}
 
 	return retryAttempts;
+}
+
+interface EmulatorAuthSettingsRow {
+	session_token_expiry: number;
+	session_update_age: number;
+	session_max_lifetime: number | null;
+	session_cookie_cache_max_age: number;
+	allow_signups: number;
+	require_email_verification: number;
+	require_name: number;
+	email_templates: string | null;
+	cookie_domain: string | null;
+}
+
+function serializeEmulatorAuthSettings(settings: EmulatorAuthSettingsRow) {
+	return {
+		sessionTokenExpiry: settings.session_token_expiry,
+		sessionUpdateAge: settings.session_update_age,
+		sessionMaxLifetime: settings.session_max_lifetime,
+		sessionCookieCacheMaxAge: settings.session_cookie_cache_max_age,
+		allowSignups: settings.allow_signups === 1,
+		requireEmailVerification: settings.require_email_verification === 1,
+		requireName: settings.require_name === 1,
+		emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
+		cookieDomain: settings.cookie_domain,
+	};
 }
 
 function projectBindings(p: DashboardWorkspaceProject) {
@@ -507,21 +536,14 @@ export function createDashboardRoutes(
 				const db = dbManager.emulatorDb;
 				const settings = db
 					.prepare("SELECT * FROM auth_settings WHERE id = 1")
-					.get() as
-					| {
-							session_token_expiry: number;
-							allow_signups: number;
-							require_email_verification: number;
-							require_name: number;
-							email_templates: string | null;
-							cookie_domain: string | null;
-							updated_at: number;
-					  }
-					| undefined;
+					.get() as EmulatorAuthSettingsRow | undefined;
 
 				if (!settings) {
 					return c.json({
-						sessionTokenExpiry: 604800,
+						sessionTokenExpiry: AUTH_SESSION_DEFAULTS.expiry,
+						sessionUpdateAge: AUTH_SESSION_DEFAULTS.updateAge,
+						sessionMaxLifetime: null,
+						sessionCookieCacheMaxAge: AUTH_SESSION_DEFAULTS.cookieCacheMaxAge,
 						allowSignups: true,
 						requireEmailVerification: true,
 						requireName: false,
@@ -530,14 +552,7 @@ export function createDashboardRoutes(
 					});
 				}
 
-				return c.json({
-					sessionTokenExpiry: settings.session_token_expiry,
-					allowSignups: settings.allow_signups === 1,
-					requireEmailVerification: settings.require_email_verification === 1,
-					requireName: settings.require_name === 1,
-					emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
-					cookieDomain: settings.cookie_domain,
-				});
+				return c.json(serializeEmulatorAuthSettings(settings));
 			} catch (err) {
 				return c.json(
 					{ error: err instanceof Error ? err.message : String(err) },
@@ -550,6 +565,9 @@ export function createDashboardRoutes(
 			try {
 				const body: {
 					sessionTokenExpiry?: number;
+					sessionUpdateAge?: number;
+					sessionMaxLifetime?: number | null;
+					sessionCookieCacheMaxAge?: number;
 					allowSignups?: boolean;
 					requireEmailVerification?: boolean;
 					requireName?: boolean;
@@ -558,6 +576,39 @@ export function createDashboardRoutes(
 				} = await c.req.json();
 
 				const db = dbManager.emulatorDb;
+				const current = db
+					.prepare("SELECT * FROM auth_settings WHERE id = 1")
+					.get() as EmulatorAuthSettingsRow | undefined;
+				if (body.sessionUpdateAge === undefined) {
+					body.sessionUpdateAge = authSessionUpdateAge({
+						sessionExpiry:
+							body.sessionTokenExpiry ??
+							current?.session_token_expiry ??
+							AUTH_SESSION_DEFAULTS.expiry,
+						sessionUpdateAge: current?.session_update_age,
+					});
+				}
+				const sessionError = authSessionSettingsError({
+					sessionExpiry:
+						body.sessionTokenExpiry ??
+						current?.session_token_expiry ??
+						AUTH_SESSION_DEFAULTS.expiry,
+					sessionUpdateAge:
+						body.sessionUpdateAge ??
+						current?.session_update_age ??
+						AUTH_SESSION_DEFAULTS.updateAge,
+					sessionMaxLifetime:
+						body.sessionMaxLifetime === undefined
+							? (current?.session_max_lifetime ?? null)
+							: body.sessionMaxLifetime,
+					sessionCookieCacheMaxAge:
+						body.sessionCookieCacheMaxAge ??
+						current?.session_cookie_cache_max_age ??
+						AUTH_SESSION_DEFAULTS.cookieCacheMaxAge,
+				});
+				if (sessionError) {
+					return c.json({ error: sessionError }, 400);
+				}
 
 				// Build update query dynamically based on provided fields
 				const updates: string[] = [];
@@ -566,6 +617,18 @@ export function createDashboardRoutes(
 				if (body.sessionTokenExpiry !== undefined) {
 					updates.push("session_token_expiry = ?");
 					values.push(body.sessionTokenExpiry);
+				}
+				if (body.sessionUpdateAge !== undefined) {
+					updates.push("session_update_age = ?");
+					values.push(body.sessionUpdateAge);
+				}
+				if (body.sessionMaxLifetime !== undefined) {
+					updates.push("session_max_lifetime = ?");
+					values.push(body.sessionMaxLifetime);
+				}
+				if (body.sessionCookieCacheMaxAge !== undefined) {
+					updates.push("session_cookie_cache_max_age = ?");
+					values.push(body.sessionCookieCacheMaxAge);
 				}
 				if (body.allowSignups !== undefined) {
 					updates.push("allow_signups = ?");
@@ -603,26 +666,11 @@ export function createDashboardRoutes(
 					db.prepare(sql).run(...values);
 				}
 
-				// Return updated settings
 				const settings = db
 					.prepare("SELECT * FROM auth_settings WHERE id = 1")
-					.get() as {
-					session_token_expiry: number;
-					allow_signups: number;
-					require_email_verification: number;
-					require_name: number;
-					email_templates: string | null;
-					cookie_domain: string | null;
-				};
+					.get() as EmulatorAuthSettingsRow;
 
-				return c.json({
-					sessionTokenExpiry: settings.session_token_expiry,
-					allowSignups: settings.allow_signups === 1,
-					requireEmailVerification: settings.require_email_verification === 1,
-					requireName: settings.require_name === 1,
-					emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
-					cookieDomain: settings.cookie_domain,
-				});
+				return c.json(serializeEmulatorAuthSettings(settings));
 			} catch (err) {
 				return c.json(
 					{ error: err instanceof Error ? err.message : String(err) },

@@ -47,6 +47,9 @@ interface AuthBindingBody {
 		hooksEnabled: boolean;
 		emailTemplates: Record<string, Record<string, string>> | null;
 		sessionExpiry: number;
+		sessionUpdateAge: number;
+		sessionMaxLifetime: number | null;
+		sessionCookieCacheMaxAge: number;
 		providers: {
 			provider: string;
 			enabled: boolean;
@@ -220,6 +223,7 @@ describe("organization auth binding settings", () => {
 			passwordEnabled: true,
 			passkeyEnabled: true,
 			sessionExpiry: 86400,
+			sessionUpdateAge: 43200,
 		});
 		expect(authBinding.providers.find((p) => p.provider === "github")).toEqual({
 			provider: "github",
@@ -321,6 +325,50 @@ describe("organization auth binding settings", () => {
 			providers: { github: { enabled: false } },
 		});
 		expect(response.status).toBe(400);
+	});
+
+	test("saves session refresh settings that fit the session lifetime", async () => {
+		const saved = await patch(adminId, {
+			sessionExpiry: 7 * 86400,
+			sessionUpdateAge: 3600,
+			sessionMaxLifetime: 30 * 86400,
+			sessionCookieCacheMaxAge: 300,
+		});
+		expect(saved.status).toBe(200);
+		expect(((await saved.json()) as AuthBindingBody).authBinding).toMatchObject(
+			{
+				sessionExpiry: 7 * 86400,
+				sessionUpdateAge: 3600,
+				sessionMaxLifetime: 30 * 86400,
+				sessionCookieCacheMaxAge: 300,
+			},
+		);
+
+		expect((await patch(adminId, { sessionUpdateAge: 7 * 86400 })).status).toBe(
+			400,
+		);
+		expect((await patch(adminId, { sessionUpdateAge: 8 * 86400 })).status).toBe(
+			400,
+		);
+		expect((await patch(adminId, { sessionExpiry: 31 * 86400 })).status).toBe(
+			400,
+		);
+		expect(
+			(await patch(adminId, { sessionCookieCacheMaxAge: 3600 })).status,
+		).toBe(400);
+		expect((await patch(developerId, { sessionUpdateAge: 0 })).status).toBe(
+			403,
+		);
+
+		const fixed = await patch(adminId, {
+			sessionUpdateAge: 0,
+			sessionMaxLifetime: null,
+			sessionCookieCacheMaxAge: 0,
+		});
+		expect(fixed.status).toBe(200);
+		expect(((await fixed.json()) as AuthBindingBody).authBinding).toMatchObject(
+			{ sessionUpdateAge: 0, sessionMaxLifetime: null },
+		);
 	});
 
 	test("saves the magic link toggle, which counts as a sign-in method", async () => {

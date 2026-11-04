@@ -172,8 +172,10 @@ Change colors, corner radius, and font with `appearance`, on one component or on
 | `signOut`                                                                               | Revoke the session                                   |
 
 <Callout type="info">
-	The session lives in an `HttpOnly` cookie, so there is no token to store or
-	refresh in the browser. Verify the user on the server with the [`PLOY_AUTH`
+	The session lives in an `HttpOnly` cookie, so your code does not manage
+	tokens. `AuthProvider` checks `/me` when mounted; it is not a background
+	keep-alive timer. Browser `/me` checks renew due [sliding
+	sessions](/auth/sessions). Verify the user on the server with the [`PLOY_AUTH`
 	binding](/auth#server-side-authentication) or the [Next.js
 	helpers](/auth/nextjs).
 </Callout>
