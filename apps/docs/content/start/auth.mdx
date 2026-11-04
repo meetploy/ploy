@@ -348,6 +348,9 @@ Common error responses from auth endpoints:
 | 403    | `signups_disabled`    | Sign-ups are turned off                                                 |
 | 403    | `magic_link_disabled` | Sign-in links are turned off                                            |
 | 403    | `email_unavailable`   | Auth emails are off until email is enabled for the organization         |
+| 403    | `signup_blocked`      | An [auth hook](/auth/hooks) refused the sign-up                         |
+| 403    | `signin_blocked`      | An [auth hook](/auth/hooks) refused the sign-in                         |
+| 503    | `hook_failed`         | An [auth hook](/auth/hooks) failed or timed out, so the request failed  |
 | 409    | `user_exists`         | Email already registered                                                |
 | 429    | `rate_limited`        | Too many attempts; see `Retry-After`                                    |
 

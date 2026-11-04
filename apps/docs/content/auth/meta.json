@@ -12,6 +12,7 @@
 		"social",
 		"passkeys",
 		"users",
+		"hooks",
 		"migrate"
 	]
 }

@@ -1,0 +1,178 @@
+---
+title: Hooks
+description: Run your own code when users sign up, sign in, verify their email, or change their password. Refuse sign-ups, edit new accounts, and sync users to other systems.
+icon: Webhook
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Hooks
+
+Auth hooks let your app take part in sign-up and sign-in. Export them from your worker as `auth`, next to `fetch`, and Ploy Auth calls them for every sign-in method: password, sign-in links and codes, passkeys, and Google, Apple, and GitHub.
+
+- **Before hooks** run before the action and can refuse it. `beforeSignUp` can also change the new account's metadata.
+- **After hooks** are notifications. They run once the action is done and never slow it down or make it fail.
+
+```typescript title="src/index.ts"
+import type { Database, PloyHandler } from "@meetploy/types";
+
+interface Env {
+	DB: Database;
+}
+
+export default {
+	async fetch(request, env) {
+		return new Response("Hello!");
+	},
+	auth: {
+		beforeSignUp(event) {
+			if (!event.email.endsWith("@example.com")) {
+				return { allow: false, message: "Sign up with your work email." };
+			}
+			return { metadata: { ...event.metadata, plan: "free" } };
+		},
+		async afterEmailVerified(event, env) {
+			await addToNewsletter(event.user.email);
+		},
+	},
+} satisfies PloyHandler<Env>;
+```
+
+Hooks run in your deployment, with the same `env` bindings as `fetch`. Ploy calls them over its internal network; they are not reachable from the internet.
+
+## Turn hooks on
+
+Turn on **Auth hooks** under **Auth → Settings → Sign-ups and sessions**. Only organization owners and admins can change it. While it is off, Ploy Auth never calls your worker for auth events. Each project's preview deployments call their own hooks.
+
+`ploy dev` always runs the hooks your local worker exports, so you can try them before turning them on.
+
+## Hooks
+
+| Hook                  | Runs                                                                     | Event fields                              |
+| --------------------- | ------------------------------------------------------------------------ | ----------------------------------------- |
+| `beforeSignUp`        | Before an account is created                                             | `email`, `metadata`, `method`, `provider` |
+| `beforeSignIn`        | Before an existing user gets a session                                   | `user`, `method`, `provider`              |
+| `afterSignUp`         | After an account is created                                              | `user`, `method`, `provider`              |
+| `afterSignIn`         | After a session is created, including the first one after sign-up        | `user`, `method`, `provider`, `newUser`   |
+| `afterSignOut`        | After a user signs out                                                   | `userId`                                  |
+| `afterEmailVerified`  | Once an address is verified, including accounts created already verified | `user`                                    |
+| `afterPasswordReset`  | After a password is reset through the email link                         | `user`                                    |
+| `afterPasswordChange` | After a signed-in user changes or adds a password                        | `user`, `kind` (`changed` or `set`)       |
+| `afterIdentityLinked` | After a Google, Apple, or GitHub account is linked, including on sign-up | `user`, `provider`, `email`               |
+
+Every event also has an `id`, unique per event, an `occurredAt` timestamp, and the client's `ip` when it is known. `user` has the same shape as [`/me`](/auth#endpoints) returns. `method` is one of `password`, `oauth`, `magic_link`, `email_code`, or `passkey`; `provider` is `google`, `apple`, or `github` for `oauth` and `null` otherwise.
+
+Hooks receive `(event, env, ctx)`, like the other handlers. Types for every event are exported from `@meetploy/types`.
+
+### When `beforeSignUp` runs
+
+`beforeSignUp` runs right before the account is created, so it always sees the final email and metadata:
+
+| Method                | Runs when                                                   |
+| --------------------- | ----------------------------------------------------------- |
+| Password              | The sign-up request arrives                                 |
+| Google, Apple, GitHub | The provider sends the user back, for a new account         |
+| Sign-in link or code  | The link or code is used, for an address without an account |
+| Passkey               | The passkey ceremony starts, before the browser prompt      |
+
+A sign-in link or code for a new address is still sent; refusing the sign-up in `beforeSignUp` stops the account from being created when it is used.
+
+`beforeSignIn` does not run for the session that follows a sign-up, since `beforeSignUp` already approved it. For password and passkey sign-in, it only runs after the credential checked out, so it never sees failed attempts.
+
+## Refuse a sign-up or sign-in
+
+Return `{ allow: false }` from a before hook, optionally with a `message` for the user. Returning `false` works too. Returning nothing allows the action.
+
+```typescript
+auth: {
+	async beforeSignUp(event, env) {
+		if (!event.ip) {
+			return;
+		}
+		await env.DB.prepare("INSERT INTO signup_attempts (ip) VALUES (?)")
+			.bind(event.ip)
+			.run();
+		const recent = await env.DB.prepare(
+			"SELECT COUNT(*) AS n FROM signup_attempts WHERE ip = ? AND created_at > datetime('now', '-1 hour')",
+		)
+			.bind(event.ip)
+			.first<{ n: number }>();
+		if ((recent?.n ?? 0) > 5) {
+			return { allow: false, message: "Too many sign-ups. Try again later." };
+		}
+	},
+	async beforeSignIn(event, env) {
+		if (event.user.metadata?.suspended) {
+			return { allow: false, message: "This account is suspended." };
+		}
+	},
+},
+```
+
+A refused request fails with `403` and code `signup_blocked` or `signin_blocked`. JSON requests, `SignInForm`, and `SignUpForm` show your message. Redirect flows (social sign-in and sign-in links opened from email) add `?ploy_auth_error=signup_blocked` or `signin_blocked` and show a generic message, because the error travels in the URL.
+
+## Change the new account
+
+Return `{ metadata }` from `beforeSignUp` to create the account with different metadata. It replaces the metadata entirely, so spread `event.metadata` to keep what the user sent. It must be an object of at most 1 KB as JSON, or `null`.
+
+```typescript
+beforeSignUp(event) {
+	return {
+		metadata: {
+			...event.metadata,
+			name: event.metadata?.name ?? event.email.split("@")[0],
+			signedUpWith: event.method,
+		},
+	};
+},
+```
+
+## Timeouts and failures
+
+<Callout type="warn">
+	Before hooks fail closed. If `beforeSignUp` or `beforeSignIn` throws, returns
+	something invalid, or does not answer within 5 seconds, the sign-up or sign-in
+	fails with `503` and code `hook_failed`, and the user sees "Sign-in is
+	temporarily unavailable." A check that silently passed while your code was
+	broken would let in exactly the users it is meant to stop.
+</Callout>
+
+After hooks run in the background once the response is on its way. Each attempt gets 10 seconds; a hook that throws, times out, or cannot be reached is retried twice, after 2 and 10 seconds. Retries carry the same event `id`, so use it to skip events you already handled. Errors your hooks throw appear in the deployment's logs.
+
+Keep before hooks fast: they run while the user waits. Move slow work, like calling a CRM, to an after hook or a [queue](/queues).
+
+## Next.js
+
+Export the hooks as `auth` from the same `ploy.ts` that holds your queue and cron handlers:
+
+```typescript title="ploy.ts"
+import type { PloyHandler } from "@meetploy/types";
+
+export default {
+	auth: {
+		async afterSignUp(event) {
+			console.log("New user", event.user.email);
+		},
+	},
+} satisfies PloyHandler;
+```
+
+## `@meetploy/start`
+
+Register the hooks with `.auth()`:
+
+```typescript
+import { ploy } from "@meetploy/start";
+
+export default ploy<Env>()
+	.auth({
+		beforeSignUp: (event) =>
+			event.email.endsWith("@example.com") ? undefined : { allow: false },
+	})
+	.build();
+```
+
+## What does not run hooks
+
+- Users [imported](/auth/migrate) from another provider.
+- Changes made directly to the auth tables in your database, including deleting users.
