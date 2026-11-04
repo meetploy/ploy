@@ -14,6 +14,7 @@ import {
 	trustedExecutionIssuerSchema,
 	assertExecutionWorkspaceRecoveryBinding,
 } from "@meetploy/sandbox-core";
+import { assertResourceOwnerCertificateIssuer } from "@meetploy/sandbox-core/resource-owner";
 
 import { PROVISION_TIMEOUT_MS } from "./boat-runtime.js";
 import { EXECUTION_CONTROLLER_HELPER_SHA256 } from "./execution-controller-install.js";
@@ -21,7 +22,8 @@ import {
 	createPrivatePlatformExecutionControllerService,
 	loadControllerSigners,
 } from "./execution-controller-service.js";
-import { executionLedgerStore } from "./execution-ledger-store.js";
+import { executionGrowthLedgerStore } from "./execution-ledger-store.js";
+import { assertNativeResourceOwnerGrowth } from "./execution-resource-owner-preflight.js";
 
 import type { BoatRuntime } from "./boat-runtime.js";
 import type { PrivateExecutionControllerServiceOptions } from "./execution-controller-service.js";
@@ -536,21 +538,48 @@ async function configuredRecipe(
 export function createPrivatePlatformExecutionProvisioner(
 	runtime: BoatRuntime,
 ) {
-	const allocation = new PrivateExecutionAllocationService({
-		store: executionLedgerStore,
-		runtime,
-		loadSigners: loadControllerSigners,
-		loadRecipe: configuredRecipe,
-	});
 	const controller = createPrivatePlatformExecutionControllerService(runtime);
+	const allocate = async (scope: ExecutionLedgerScope, attemptId: string) => {
+		const certificate = await assertNativeResourceOwnerGrowth(scope, attemptId);
+		const native = certificate.projection.native;
+		const scopedRuntime: PrivateExecutionAllocationOptions["runtime"] = {
+			name: runtime.name,
+			launch: (spec) =>
+				runtime.launch({
+					...spec,
+					privateNativeOrganizationId: native.organizationId,
+				}),
+			absoluteLeaseReceipt: (recordId) =>
+				runtime.absoluteLeaseReceipt(recordId),
+		};
+		const allocation = new PrivateExecutionAllocationService({
+			store: executionGrowthLedgerStore,
+			runtime: scopedRuntime,
+			loadSigners: loadControllerSigners,
+			loadRecipe: async (issuer) => {
+				assertResourceOwnerCertificateIssuer(issuer, certificate);
+				const recipe = await configuredRecipe(issuer);
+				// Explicit server recipe must already name the actual certified ID; never silently substitute an alias.
+				if (
+					!recipe ||
+					recipe.providerOrg !== native.organizationId ||
+					recipe.template !== native.templateName ||
+					recipe.snapshotId !== native.templateSnapshotId
+				) {
+					return null;
+				}
+				return recipe;
+			},
+		});
+		return await allocation.allocate(scope, attemptId);
+	};
 	return {
-		allocate: (scope: ExecutionLedgerScope, attemptId: string) =>
-			allocation.allocate(scope, attemptId),
+		allocate,
 		provision: async (
 			scope: ExecutionLedgerScope,
 			attemptId: string,
 		): Promise<ControllerReadyEvidence> => {
-			await allocation.allocate(scope, attemptId); // lock released; controller gets its own fresh authority, never a nested lease.
+			await allocate(scope, attemptId);
 			return await controller.install(scope, attemptId);
 		},
 	};

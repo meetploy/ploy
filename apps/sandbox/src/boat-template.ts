@@ -166,6 +166,11 @@ async function saveTemplate(
 	sandboxId: string,
 	name: string,
 ): Promise<string> {
+	if (name.startsWith("ploy-project-")) {
+		throw Error(
+			"Managed recipe snapshot names are append-only; use the recipe workflow",
+		);
+	}
 	const { sandbox } = await api.get({ sandboxId });
 	if (sandbox.holdsCreatorLogins !== false) {
 		throw new Error(

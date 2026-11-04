@@ -19,6 +19,7 @@ interface Policy {
 	disabledAt: Date | null;
 	createdAt: Date;
 	updatedAt: Date;
+	provenance?: Record<string, unknown> | null;
 }
 const state = vi.hoisted(() => ({
 	user: true,
@@ -283,6 +284,74 @@ function policyApiTests() {
 			verifiedImageIsolation: false,
 		});
 	});
+	test("ordinary policy JSON cannot forge approval as a different still-active owner", async () => {
+		const original = {
+			version: 1,
+			grantId: "PUBLIC-grant",
+			revision: 7,
+			status: "revoked",
+			policyRevision: 3,
+			approvedBy: {
+				userId: "PUBLIC-demoted",
+				membershipId: "PUBLIC-old-member",
+			},
+		};
+		state.row = {
+			...baseline(),
+			revision: 3,
+			provenance: { executionResourceOwnerGrant: original },
+		};
+		const response = await request("PUT", {
+			...input,
+			provenance: {
+				executionResourceOwnerGrant: {
+					...original,
+					revision: 8,
+					status: "active",
+					approvedBy: {
+						userId: "PUBLIC-other-owner",
+						membershipId: "PUBLIC-other-member",
+					},
+				},
+			},
+		});
+		expect(response.status).toBe(400);
+		expect(state.update).not.toHaveBeenCalled();
+		expect(state.row.provenance?.executionResourceOwnerGrant).toEqual(original);
+	});
+	test.each(["active", "revoked"])(
+		"ordinary policy replacement preserves the server %s grant without reapproval",
+		async (status) => {
+			const original = {
+				version: 1,
+				grantId: "PUBLIC-grant",
+				revision: 7,
+				status,
+				policyRevision: 3,
+				approvedBy: {
+					userId: "PUBLIC-original-owner",
+					membershipId: "PUBLIC-original-member",
+				},
+			};
+			state.row = {
+				...baseline(),
+				revision: 3,
+				provenance: {
+					executionResourceOwnerGrant: original,
+					staleNativeMetadata: true,
+				},
+			};
+			expect((await request("PUT", input)).status).toBe(200);
+			expect(state.row.revision).toBe(4);
+			expect(state.row.provenance).toEqual({
+				executionResourceOwnerGrant: original,
+			});
+			expect(
+				(state.row.provenance?.executionResourceOwnerGrant as typeof original)
+					.policyRevision,
+			).toBe(3);
+		},
+	);
 }
 
 describe("project sandbox policy API", policyApiTests);

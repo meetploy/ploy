@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 
 import { db, ProjectStatus, shortid, sql, tables } from "@meetploy/db";
+import { preserveResourceOwnerGrantProvenance } from "@meetploy/sandbox-core/resource-owner";
 
 import { createBoatRecipeMaintenanceRoutes } from "./boat-recipe-maintenance-routes.js";
 import {
@@ -502,7 +503,10 @@ async function activateNativeRecipe(row: Operation, api: BoatApi) {
 			image: null,
 			templateName: provenance.templateName,
 			templateSnapshotId: provenance.templateSnapshotId,
-			provenance,
+			provenance: preserveResourceOwnerGrantProvenance(
+				provenance,
+				existing?.provenance,
+			),
 			capabilityProfile: "isolated",
 			disabledAt: null,
 			updatedAt: new Date(),

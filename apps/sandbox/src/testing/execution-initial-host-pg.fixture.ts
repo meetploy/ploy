@@ -466,7 +466,14 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 					);
 				}
 			}
-			return Response.json({});
+			return Response.json({
+				ok: true,
+				success: true,
+				type: "file.written",
+				path: body.path,
+				encoding: body.encoding ?? "utf8",
+				size: Buffer.byteLength(body.content, body.encoding ?? "utf8"),
+			});
 		}
 		if (path.endsWith("/commands")) {
 			const command = body.command as string;

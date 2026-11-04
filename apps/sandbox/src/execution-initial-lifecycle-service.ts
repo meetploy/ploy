@@ -28,6 +28,7 @@ import {
 	verifyExecutionInitialStateResponse,
 } from "@meetploy/sandbox-core/initial-state";
 
+import { isBoatFileWriteAck } from "./boat-file-write-ack.js";
 import { BoatRuntime, createBoatApi } from "./boat-runtime.js";
 import { createPrivatePlatformExecutionProvisioner } from "./execution-allocation-service.js";
 import { EXECUTION_CONTROLLER_HELPER_SHA256 } from "./execution-controller-install.js";
@@ -37,7 +38,9 @@ import {
 	parseInitialSupervisorResult,
 } from "./execution-initial-supervisor-call.js";
 import { executionLedgerStore as store } from "./execution-ledger-store.js";
+import { assertOriginalNativeHandleScope } from "./execution-original-native-scope.js";
 import { platformSigner } from "./execution-registration.js";
+import { assertNativeResourceOwnerGrowth } from "./execution-resource-owner-preflight.js";
 
 import type { ExecutionInitialSupervisorInput } from "./execution-initial-supervisor.js";
 import type {
@@ -248,6 +251,17 @@ export function createPrivateExecutionInitialLifecycleService() {
 			return unavailable();
 		}
 		authenticate(frame.request, issuer);
+		if (
+			frame.request.action === "provision" ||
+			frame.request.action === "start"
+		) {
+			await store.assertResourceOwnerGrant({
+				organizationId: issuer.organizationId,
+				projectId: issuer.projectId,
+				issuerId: issuer.id,
+			});
+			checkWindow(frame);
+		}
 		return issuer;
 	}
 	async function rows(frame: Frame, custody = false) {
@@ -334,7 +348,7 @@ export function createPrivateExecutionInitialLifecycleService() {
 		checkWindow(frame);
 		lockHeld(frame);
 		const issuer = await readIssuer(frame);
-		const signer = await platformSigner(issuer);
+		const signer = await platformSigner(issuer, "growth");
 		checkWindow(frame);
 		if (!signer) {
 			return unavailable();
@@ -485,6 +499,24 @@ export function createPrivateExecutionInitialLifecycleService() {
 			return unavailable();
 		}
 		await authorizeSdk(frame);
+		if (frame.request.action === "read" || frame.request.action === "stop") {
+			const row = await rows(frame);
+			const deletion = row.journal.initialLifecycle?.stop?.deletion;
+			const statusRead =
+				deletion &&
+				context.init.method === "GET" &&
+				new URL(context.url).pathname.endsWith(
+					`/deletion-operations/${encodeURIComponent(deletion.operationId)}`,
+				);
+			await assertOriginalNativeHandleScope({
+				handle: row.providerHandle,
+				organizationId: row.journal.creation?.recipe.providerOrg,
+				...(statusRead
+					? { acceptedDeletionOperationId: deletion.operationId }
+					: {}),
+			});
+			checkWindow(frame);
+		}
 		assertWitness(frame);
 		return {
 			url: context.url,
@@ -790,6 +822,31 @@ export function createPrivateExecutionInitialLifecycleService() {
 				return observation;
 			});
 		}
+		if (request.action === "start") {
+			await store.withAllocationLock(frame.scope, async () => {
+				const row = await rows(frame),
+					journal = row.journal.initialLifecycle,
+					owner = owners.get(frame.initial!.startId);
+				if (
+					!journal ||
+					!same(journal.provision.request.initial, frame.initial) ||
+					!owner ||
+					owner.invalid ||
+					journal.ownerBootId !== bootId ||
+					journal.start ||
+					journal.stop ||
+					journal.provision.state !== "committed"
+				) {
+					return unavailable();
+				}
+			});
+			// Original request deadline keeps running; native observation precedes the fresh Source witness.
+			await assertNativeResourceOwnerGrowth(
+				frame.scope,
+				frame.initial.subject.attemptId,
+			);
+			checkWindow(frame);
+		}
 		return await store.withAllocationLock(frame.scope, async () => {
 			const row = await rows(frame),
 				journal = row.journal.initialLifecycle;
@@ -910,18 +967,19 @@ export function createPrivateExecutionInitialLifecycleService() {
 			await authorizeSdk(frame);
 			const write = api.writeFile;
 			assertWitness(frame);
+			const fileWriteRequest = {
+				path: `/home/user/.ploy-phantom-staging/${stage.stagingId}/0.json`,
+				content:
+					frame.carrier && "config" in frame.carrier
+						? frame.carrier.config
+						: unavailable(),
+				encoding: "utf8" as const,
+			};
 			try {
-				await Reflect.apply(write, api, [
+				const acknowledgement = await Reflect.apply(write, api, [
 					{
 						sandboxId: current.providerHandle!,
-						fileWriteRequest: {
-							path: `/home/user/.ploy-phantom-staging/${stage.stagingId}/0.json`,
-							content:
-								frame.carrier && "config" in frame.carrier
-									? frame.carrier.config
-									: unavailable(),
-							encoding: "utf8",
-						},
+						fileWriteRequest,
 					},
 					{
 						signal: AbortSignal.any([
@@ -930,6 +988,18 @@ export function createPrivateExecutionInitialLifecycleService() {
 						]),
 					},
 				]);
+				if (
+					!isBoatFileWriteAck(
+						acknowledgement,
+						fileWriteRequest.path,
+						fileWriteRequest.encoding,
+						fileWriteRequest.content,
+					)
+				) {
+					throw new ExecutionAuthorityError(
+						"EXECUTION_INITIAL_DELIVERY_UNKNOWN",
+					);
+				}
 			} catch {
 				throw new ExecutionAuthorityError("EXECUTION_INITIAL_DELIVERY_UNKNOWN");
 			}
@@ -1017,7 +1087,12 @@ export function createPrivateExecutionInitialLifecycleService() {
 	async function reply(frame: Frame, result: unknown) {
 		checkWindow(frame);
 		const issuer = await readIssuer(frame),
-			signer = await platformSigner(issuer);
+			signer = await platformSigner(
+				issuer,
+				frame.request.action === "read" || frame.request.action === "stop"
+					? "cleanup"
+					: "growth",
+			);
 		checkWindow(frame);
 		if (!signer) {
 			return unavailable();

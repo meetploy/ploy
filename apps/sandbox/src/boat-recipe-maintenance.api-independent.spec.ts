@@ -66,8 +66,9 @@ function fixture() {
 				},
 			};
 		}),
-		writeFile: vi.fn(async (_input: unknown) => {
+		writeFile: vi.fn(async (input: unknown): Promise<unknown> => {
 			calls.push("write");
+			return acknowledgedWrite(input);
 		}),
 		getNamedSnapshot: vi.fn(async () => {
 			calls.push("FORBIDDEN:getNamedSnapshot");
@@ -1041,3 +1042,20 @@ test(
 	"initial service read respects original1000ms expiry instead of only generic20s cap",
 	initialReadCannotOutliveOriginalExpiry,
 );
+function acknowledgedWrite(input: unknown) {
+	const { fileWriteRequest: request } = input as {
+		fileWriteRequest: {
+			path: string;
+			content: string;
+			encoding: "base64" | "utf8";
+		};
+	};
+	return {
+		ok: true,
+		success: true,
+		type: "file.written" as const,
+		path: request.path,
+		encoding: request.encoding,
+		size: Buffer.byteLength(request.content, request.encoding),
+	};
+}
