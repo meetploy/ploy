@@ -78,10 +78,10 @@ function setup(
 }
 
 function cookieValue(response: Response, name: string): string | undefined {
-	for (const header of response.headers.getSetCookie()) {
+	for (const header of response.headers.getSetCookie().reverse()) {
 		const [pair] = header.split(";");
 		const [key, value] = pair.split("=");
-		if (key === name) {
+		if (key === name && value) {
 			return value;
 		}
 	}
@@ -1643,6 +1643,370 @@ describe("imported social accounts", () => {
 	});
 });
 
+describe("provider tokens", () => {
+	const CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
+	const providers = {
+		google: {
+			clientId: "google-client",
+			clientSecret: "google-secret",
+			scopes: [CALENDAR],
+		},
+	};
+
+	function tokenFetch(
+		grant: Record<string, unknown>,
+		refresh: () => Response = () =>
+			Response.json({ access_token: "refreshed", expires_in: 3600 }),
+	) {
+		return vi.fn<typeof fetch>((_input, init) => {
+			const body = new URLSearchParams(String(init?.body));
+			if (body.get("grant_type") === "refresh_token") {
+				return Promise.resolve(refresh());
+			}
+			return Promise.resolve(
+				Response.json({
+					id_token: idToken({
+						iss: "https://accounts.google.com",
+						aud: "google-client",
+						sub: "g-tokens",
+						email: "tokens@example.com",
+						email_verified: true,
+					}),
+					...grant,
+				}),
+			);
+		});
+	}
+
+	async function signIn(fetchMock: typeof fetch) {
+		const { app, store } = setup({ providers }, { fetch: fetchMock });
+		const callback = await googleSignIn(app);
+		const session = cookieValue(callback, SESSION_COOKIE)!;
+		const read = (headers: Record<string, string> = {}) =>
+			app.request("/provider-token/google", {
+				headers: { Authorization: `Bearer ${session}`, ...headers },
+			});
+		return { app, store, read };
+	}
+
+	it("stores the tokens encrypted and hands them to server code only", async () => {
+		const { store, read } = await signIn(
+			tokenFetch({
+				access_token: "ya29.secret-access",
+				refresh_token: "1//secret-refresh",
+				expires_in: 3600,
+				scope: `openid email ${CALENDAR}`,
+			}),
+		);
+		const row = store.db
+			.prepare(
+				"SELECT access_token, refresh_token, scopes FROM ploy_identities",
+			)
+			.get() as Record<string, string>;
+		expect(row.access_token).toMatch(/^v1\./);
+		expect(JSON.stringify(row)).not.toContain("secret-access");
+		expect(JSON.stringify(row)).not.toContain("secret-refresh");
+		expect(row.scopes).toBe(`openid email ${CALENDAR}`);
+
+		const response = await read();
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
+		const body = (await response.json()) as Record<string, unknown>;
+		expect(body).toMatchObject({
+			provider: "google",
+			accessToken: "ya29.secret-access",
+			scopes: ["openid", "email", CALENDAR],
+			missingScopes: [],
+		});
+		expect(body).not.toHaveProperty("refreshToken");
+
+		const browserHeaders: Record<string, string>[] = [
+			{ "X-Ploy-Auth-Transport": "browser" },
+			{ "Sec-Fetch-Site": "same-origin" },
+			{ Origin: "https://app.example.com" },
+			{ "X-Forwarded-Host": "localhost:3000" },
+		];
+		for (const headers of browserHeaders) {
+			const browser = await read(headers);
+			expect(browser.status).toBe(403);
+			expect(await browser.json()).toMatchObject({ code: "server_only" });
+		}
+	});
+
+	it("refreshes an expired access token and keeps the refresh token", async () => {
+		const fetchMock = tokenFetch({
+			access_token: "expired",
+			refresh_token: "1//refresh",
+			expires_in: 30,
+			scope: `openid ${CALENDAR}`,
+		});
+		const { read } = await signIn(fetchMock);
+		const response = await read();
+		expect(await response.json()).toMatchObject({
+			accessToken: "refreshed",
+			scopes: ["openid", CALENDAR],
+		});
+		const refreshBody = new URLSearchParams(
+			String(fetchMock.mock.calls.at(-1)?.[1]?.body),
+		);
+		expect(refreshBody.get("refresh_token")).toBe("1//refresh");
+
+		const again = await read();
+		expect(await again.json()).toMatchObject({ accessToken: "refreshed" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("asks for a new sign-in when the refresh fails", async () => {
+		const { read } = await signIn(
+			tokenFetch(
+				{ access_token: "expired", refresh_token: "revoked", expires_in: 1 },
+				() => Response.json({ error: "invalid_grant" }, { status: 400 }),
+			),
+		);
+		const response = await read();
+		expect(response.status).toBe(409);
+		expect(await response.json()).toMatchObject({
+			code: "provider_reauth_required",
+		});
+	});
+
+	it("reports configured scopes the user has not granted", async () => {
+		const { read } = await signIn(
+			tokenFetch({ access_token: "at", scope: "openid email" }),
+		);
+		expect(await (await read()).json()).toMatchObject({
+			missingScopes: [CALENDAR],
+		});
+	});
+
+	it("updates the stored token when the user signs in again", async () => {
+		let grant = 0;
+		const { app, store, read } = await signIn(
+			vi.fn<typeof fetch>(() =>
+				Promise.resolve(
+					Response.json({
+						id_token: idToken({
+							iss: "https://accounts.google.com",
+							aud: "google-client",
+							sub: "g-relink",
+							email: "relink@example.com",
+							email_verified: true,
+						}),
+						access_token: `token-${++grant}`,
+						scope: grant === 1 ? "openid" : `openid ${CALENDAR}`,
+					}),
+				),
+			),
+		);
+		await googleSignIn(app);
+		expect(await (await read()).json()).toMatchObject({
+			accessToken: "token-2",
+			missingScopes: [],
+		});
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_identities").get(),
+		).toEqual({ n: 1 });
+	});
+
+	it("is 404 for a user without a stored token", async () => {
+		const { app } = setup({ providers });
+		const signup = await app.request(
+			"/signup",
+			json({ email: "plain@example.com", password: "password123" }),
+		);
+		const response = await app.request("/provider-token/google", {
+			headers: {
+				Authorization: `Bearer ${cookieValue(signup, SESSION_COOKIE)}`,
+			},
+		});
+		expect(response.status).toBe(404);
+		expect(await response.json()).toMatchObject({
+			code: "provider_not_linked",
+		});
+	});
+
+	it("adds the token columns to an identities table created before them", async () => {
+		const { app, store } = setup();
+		store.db.exec(`CREATE TABLE ploy_identities (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL,
+			provider TEXT NOT NULL,
+			provider_user_id TEXT NOT NULL,
+			email TEXT,
+			email_verified INTEGER NOT NULL DEFAULT 0,
+			profile TEXT,
+			created_at TEXT NOT NULL DEFAULT (datetime('now')),
+			updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+			UNIQUE (provider, provider_user_id)
+		)`);
+		await app.request("/config");
+		const columns = (
+			store.db
+				.prepare("SELECT name FROM pragma_table_info('ploy_identities')")
+				.all() as { name: string }[]
+		).map((column) => column.name);
+		expect(columns).toEqual(
+			expect.arrayContaining([
+				"access_token",
+				"refresh_token",
+				"token_expires_at",
+				"scopes",
+			]),
+		);
+	});
+});
+describe("provider token refresh concurrency", () => {
+	it("serializes rotating refresh grants across route instances", async () => {
+		let refreshes = 0;
+		const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+			const body = new URLSearchParams(String(init?.body));
+			if (body.get("grant_type") === "refresh_token") {
+				refreshes++;
+				return refreshes === 1
+					? Response.json({
+							access_token: "fresh",
+							refresh_token: "rotated",
+							expires_in: 3600,
+						})
+					: Response.json({ error: "invalid_grant" }, { status: 400 });
+			}
+			return Response.json({
+				id_token: idToken({
+					iss: "https://accounts.google.com",
+					aud: "google-client",
+					sub: "race-user",
+					email: "race@example.com",
+					email_verified: true,
+				}),
+				access_token: "old",
+				refresh_token: "once-only",
+				expires_in: 1,
+			});
+		});
+		const { app, runtime } = setup(
+			{
+				providers: {
+					google: { clientId: "google-client", clientSecret: "secret" },
+				},
+			},
+			{ fetch: fetchMock },
+		);
+		const signedIn = await googleSignIn(app);
+		const headers = {
+			Authorization: `Bearer ${cookieValue(signedIn, SESSION_COOKIE)}`,
+		};
+		const replica = createAuthRoutes({
+			resolveRuntime: () => ({ ...runtime }),
+		});
+		const responses = await Promise.all([
+			app.request("/provider-token/google", { headers }),
+			replica.request("/provider-token/google", { headers }),
+		]);
+		expect(responses.map((response) => response.status)).toEqual([200, 200]);
+		expect(refreshes).toBe(1);
+	});
+	it("does not overwrite a new sign-in with an older refresh", async () => {
+		const started = deferredSignal();
+		const release = deferredSignal();
+		let grants = 0;
+		const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+			const body = new URLSearchParams(String(init?.body));
+			if (body.get("grant_type") === "refresh_token") {
+				started.resolve();
+				await release.promise;
+				return Response.json({
+					access_token: "stale-refresh",
+					refresh_token: "stale-refresh-token",
+					expires_in: 3600,
+					scope: "openid",
+				});
+			}
+			return Response.json({
+				id_token: idToken({
+					iss: "https://accounts.google.com",
+					aud: "google-client",
+					sub: "race-user",
+					email: "race@example.com",
+					email_verified: true,
+				}),
+				access_token: ++grants === 1 ? "old" : "new-consent",
+				refresh_token: grants === 1 ? "old-refresh" : "new-refresh",
+				expires_in: grants === 1 ? 1 : 3600,
+				scope: grants === 1 ? "openid" : "openid calendar",
+			});
+		});
+		const { app } = setup(
+			{
+				providers: {
+					google: { clientId: "google-client", clientSecret: "secret" },
+				},
+			},
+			{ fetch: fetchMock },
+		);
+		const signedIn = await googleSignIn(app);
+		const headers = {
+			Authorization: `Bearer ${cookieValue(signedIn, SESSION_COOKIE)}`,
+		};
+		const pending = app.request("/provider-token/google", { headers });
+		await started.promise;
+		await googleSignIn(app);
+		release.resolve();
+		await pending;
+		const response = await app.request("/provider-token/google", { headers });
+		expect(await response.json()).toMatchObject({
+			accessToken: "new-consent",
+			scopes: ["openid", "calendar"],
+		});
+	});
+});
+function deferredSignal() {
+	let resolve!: () => void;
+	const promise = new Promise<void>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve };
+}
+it("refreshes with production stores that only return SELECT rows", async () => {
+	const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+		const refreshing =
+			new URLSearchParams(String(init?.body)).get("grant_type") ===
+			"refresh_token";
+		return Response.json({
+			id_token: idToken({
+				iss: "https://accounts.google.com",
+				aud: "google-client",
+				sub: "store-user",
+				email: "store@example.com",
+				email_verified: true,
+			}),
+			access_token: refreshing ? "fresh" : "old",
+			refresh_token: "refresh",
+			expires_in: refreshing ? 3600 : 1,
+		});
+	});
+	const { app, runtime } = setup(
+		{
+			providers: {
+				google: { clientId: "google-client", clientSecret: "secret" },
+			},
+		},
+		{ fetch: fetchMock },
+	);
+	const query = runtime.store.query.bind(runtime.store);
+	runtime.store.query = async <T>(sql: string, params?: unknown[]) => {
+		const rows = await query<T>(sql, params);
+		return /^(SELECT|PRAGMA|EXPLAIN)\b/i.test(sql.trim()) ? rows : [];
+	};
+	const signedIn = await googleSignIn(app);
+	const response = await app.request("/provider-token/google", {
+		headers: {
+			Authorization: `Bearer ${cookieValue(signedIn, SESSION_COOKIE)}`,
+		},
+	});
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ accessToken: "fresh" });
+});
+
 describe("shared cookie domain", () => {
 	const sibling = "https://auth.example.com";
 
@@ -2069,4 +2433,94 @@ it("expires the previous shared cookie before a host-only sign-in after disablin
 		(await app.request("/me", { headers: { Cookie: current.split(";")[0] } }))
 			.status,
 	).toBe(200);
+});
+function providerIntegrationSetup(cookieDomain: string | undefined) {
+	const fetchMock = vi.fn<typeof fetch>(() =>
+		Promise.resolve(
+			Response.json({
+				id_token: idToken({
+					iss: "https://accounts.google.com",
+					aud: "google-client",
+					sub: "shared-provider-user",
+					email: "provider@example.com",
+					email_verified: true,
+				}),
+				access_token: "provider-user-access",
+				refresh_token: "provider-user-refresh",
+				expires_in: 3600,
+			}),
+		),
+	);
+	return {
+		...setup(
+			{
+				providers: {
+					google: { clientId: "google-client", clientSecret: "secret" },
+				},
+			},
+			{ fetch: fetchMock, cookieDomain },
+		),
+		fetchMock,
+	};
+}
+describe("shared sessions and provider token isolation", () => {
+	it.each(["lost-domain", "disabled-sharing", "forged-signature"])(
+		"rejects %s before looking up provider credentials",
+		async (mode) => {
+			const { app, runtime, store, fetchMock } =
+				providerIntegrationSetup("example.com");
+			const signedIn = await googleSignIn(app);
+			let token = cookieValue(signedIn, SESSION_COOKIE)!;
+			if (mode === "lost-domain") {
+				runtime.validatedCookieDomain = null;
+			} else if (mode === "disabled-sharing") {
+				runtime.cookieDomain = null;
+			} else {
+				const parts = token.split(".");
+				const payload = JSON.parse(
+					Buffer.from(parts[1], "base64url").toString(),
+				) as Record<string, unknown>;
+				payload.email = "forged@example.com";
+				parts[1] = Buffer.from(JSON.stringify(payload)).toString("base64url");
+				const forged = parts.join(".");
+				store.db
+					.prepare(
+						"UPDATE ploy_sessions SET token_hash = ? WHERE token_hash = ?",
+					)
+					.run(hashToken(forged), hashToken(token));
+				token = forged;
+			}
+			const query = vi.spyOn(runtime.store, "query");
+			const response = await app.request("/provider-token/google", {
+				headers: { Authorization: `Bearer ${token}` },
+			});
+			expect(response.status).toBe(401);
+			expect(
+				query.mock.calls.some(([sql]) =>
+					/^SELECT id, access_token/.test(sql.trim()),
+				),
+			).toBe(false);
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+		},
+	);
+	it("selects the verified shared user's provider grant over another user's host cookie", async () => {
+		const { app, runtime } = providerIntegrationSetup(undefined);
+		const host = await app.request(
+			"/signup",
+			json({ email: "host-user@example.com", password: "host-password" }),
+		);
+		const hostToken = cookieValue(host, SESSION_COOKIE);
+		runtime.cookieDomain = "example.com";
+		const shared = await googleSignIn(app);
+		const sharedToken = cookieValue(shared, SESSION_COOKIE);
+		const response = await app.request("/provider-token/google", {
+			headers: {
+				Cookie: `${SESSION_COOKIE}=${hostToken}; ${SESSION_COOKIE}=${sharedToken}`,
+			},
+		});
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			accessToken: "provider-user-access",
+		});
+	});
 });

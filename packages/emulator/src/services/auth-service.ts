@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { error as logError, log } from "@/utils/logger.js";
 
+import { parseAuthScopes } from "@meetploy/shared";
 import {
 	authTables,
 	cookieDomainShapeError,
@@ -96,12 +97,14 @@ export function emulatorAuthProviders(
 		providers.google = {
 			clientId: env.PLOY_AUTH_GOOGLE_CLIENT_ID,
 			clientSecret: env.PLOY_AUTH_GOOGLE_CLIENT_SECRET,
+			scopes: parseAuthScopes(env.PLOY_AUTH_GOOGLE_SCOPES ?? ""),
 		};
 	}
 	if (env.PLOY_AUTH_GITHUB_CLIENT_ID && env.PLOY_AUTH_GITHUB_CLIENT_SECRET) {
 		providers.github = {
 			clientId: env.PLOY_AUTH_GITHUB_CLIENT_ID,
 			clientSecret: env.PLOY_AUTH_GITHUB_CLIENT_SECRET,
+			scopes: parseAuthScopes(env.PLOY_AUTH_GITHUB_SCOPES ?? ""),
 		};
 	}
 	if (

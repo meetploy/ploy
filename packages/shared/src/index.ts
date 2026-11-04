@@ -4,6 +4,7 @@ export * from "./ai-token.js";
 export * from "./asset-cache-control.js";
 export * from "./asset-index.js";
 export * from "./auth-email-templates.js";
+export * from "./auth-scopes.js";
 export * from "./cache-runtime.js";
 export * from "./cron.js";
 export * from "./dashboard-paths.js";

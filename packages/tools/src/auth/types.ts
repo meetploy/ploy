@@ -35,7 +35,7 @@ export interface AuthTables {
 	sessions: string;
 	identities: string;
 	passkeys: string;
-	/** Single-use email link tokens and sign-in codes, stored as hashes. */
+	/** Single-use email credentials and short-lived provider-refresh leases. */
 	tokens: string;
 }
 
@@ -47,6 +47,8 @@ export interface OAuthCredentials {
 	teamId?: string | null;
 	/** Apple only: the key ID of the Sign in with Apple private key. */
 	keyId?: string | null;
+	/** Scopes requested in addition to the ones identity needs. */
+	scopes?: string[] | null;
 }
 
 export interface AuthSettings {

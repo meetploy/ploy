@@ -2431,6 +2431,8 @@ export const projectAuthProvider = snakeCase.table(
 		).notNull(),
 		teamId: text(),
 		keyId: text(),
+		// Requested in addition to the scopes identity needs
+		scopes: text().array().notNull().default([]),
 	},
 	(table) => [
 		unique("project_auth_provider_binding_provider_unique").on(

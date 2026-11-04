@@ -215,12 +215,13 @@ export async function GET(request: Request) {
 }
 ```
 
-| Method               | Returns                                             |
-| -------------------- | --------------------------------------------------- |
-| `getUser(token)`     | The `PloyUser`, or `null` if the session is invalid |
-| `verifyToken(token)` | `true` if the session is valid and not revoked      |
+| Method                              | Returns                                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `getUser(token)`                    | The `PloyUser`, or `null` if the session is invalid                                                          |
+| `verifyToken(token)`                | `true` if the session is valid and not revoked                                                               |
+| `getProviderToken(token, provider)` | The user's [social provider access token](/auth/social#call-the-provider-api) for calling its API, or `null` |
 
-Both check the session against the database, so a signed-out or revoked session is rejected immediately.
+All of them check the session against the database, so a signed-out or revoked session is rejected immediately.
 
 ## Sessions
 

@@ -227,6 +227,9 @@ describe("organization auth binding settings", () => {
 			hasClientSecret: true,
 			teamId: null,
 			keyId: null,
+			scopes: [],
+			supportsCustomScopes: true,
+			identityScopes: ["read:user", "user:email"],
 		});
 
 		const raw = await db.execute<{ client_secret: string }>(
@@ -248,6 +251,52 @@ describe("organization auth binding settings", () => {
 			where: { authBindingId, provider: AuthProvider.GITHUB },
 		});
 		expect(row?.clientSecret).toBe("gh-secret-value");
+	});
+
+	test("saves extra provider scopes without duplicates or identity scopes", async () => {
+		const response = await patch(adminId, {
+			providers: {
+				github: { scopes: ["repo", "read:user", "repo", "read:org"] },
+			},
+		});
+		expect(response.status).toBe(200);
+		const { authBinding } = (await response.json()) as AuthBindingBody;
+		expect(
+			authBinding.providers.find((p) => p.provider === "github"),
+		).toMatchObject({ enabled: true, scopes: ["repo", "read:org"] });
+
+		await patch(adminId, { providers: { github: { enabled: true } } });
+		const row = await db.query.projectAuthProvider.findFirst({
+			where: { authBindingId, provider: AuthProvider.GITHUB },
+		});
+		expect(row?.scopes).toEqual(["repo", "read:org"]);
+
+		const cleared = await patch(adminId, {
+			providers: { github: { scopes: [] } },
+		});
+		const body = (await cleared.json()) as AuthBindingBody;
+		expect(
+			body.authBinding.providers.find((p) => p.provider === "github"),
+		).toMatchObject({ scopes: [] });
+	});
+
+	test("rejects malformed scopes and scopes for Apple", async () => {
+		for (const providers of [
+			{ github: { scopes: ["repo user"] } },
+			{ github: { scopes: ['repo"'] } },
+			{ google: { scopes: Array.from({ length: 51 }, (_, i) => `s${i}`) } },
+			{ apple: { scopes: ["repo"] } },
+		]) {
+			const response = await patch(adminId, { providers });
+			expect(response.status, JSON.stringify(providers)).toBe(400);
+		}
+	});
+
+	test("developers cannot change provider scopes", async () => {
+		const response = await patch(developerId, {
+			providers: { github: { scopes: ["repo"] } },
+		});
+		expect(response.status).toBe(403);
 	});
 
 	test("rejects enabling Apple without its team and key IDs", async () => {
