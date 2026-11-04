@@ -8,6 +8,34 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./root-transport": {
+			"types": "./dist/execution-root-transport.d.ts",
+			"import": "./dist/execution-root-transport.js"
+		},
+		"./root-provision": {
+			"types": "./dist/execution-root-provision.d.ts",
+			"import": "./dist/execution-root-provision.js"
+		},
+		"./private-control-claim": {
+			"types": "./dist/execution-control-owned.d.ts",
+			"import": "./dist/execution-control-owned.js"
+		},
+		"./private-root-custody": {
+			"types": "./dist/execution-root-custody-private.d.ts",
+			"import": "./dist/execution-root-custody-private.js"
+		},
+		"./initial-lifecycle": {
+			"types": "./dist/execution-initial-lifecycle.d.ts",
+			"import": "./dist/execution-initial-lifecycle.js"
+		},
+		"./initial-state": {
+			"types": "./dist/execution-initial-state.d.ts",
+			"import": "./dist/execution-initial-state.js"
+		},
+		"./initial-journal": {
+			"types": "./dist/execution-initial-journal.d.ts",
+			"import": "./dist/execution-initial-journal.js"
 		}
 	},
 	"module": "./dist/index.js",
@@ -23,7 +51,10 @@
 	},
 	"dependencies": {
 		"@meetploy/shared": "workspace:*",
-		"hono": "^4.7.12"
+		"canonicalize": "5.1.0",
+		"hono": "^4.7.12",
+		"jsonc-parser": "3.3.1",
+		"zod": "4.6.7"
 	},
 	"devDependencies": {
 		"typescript": "^5.7.3"

@@ -30,6 +30,7 @@
 		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/mcp": "workspace:*",
+		"@meetploy/sandbox-core": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/source": "workspace:*",
 		"@meetploy/tools": "workspace:*",

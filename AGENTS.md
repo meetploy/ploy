@@ -41,6 +41,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 - `pnpm dev` - Start all development servers (UI on :3002, API on :4002, Docs on :3005)
 - `pnpm build` - Build all applications for production. Always run this after finishing work on a feature.
 - `pnpm build:core` - Build all apps except UI and Docs
+- `pnpm --filter sandbox controller:bundle` - Regenerate the complete internal Root controller artifact after dependencies are built. Normal `pnpm build` also emits `apps/sandbox/dist/guest-controller/{controller.mjs,manifest.json}`; only the full manifest digest may pin a new recognized attempt. This does not select the new installer, register an image, configure an operator origin or enable execution. See `docs/execution-guest-controller.md`.
 - `pnpm clean` - Clean build artifacts and cache directories
 
 To build a single app, ALWAYS use a Turbo filter (e.g. `turbo run build --filter=<app>`). NEVER use `pnpm --filter <app> build` for builds: that runs the app's `tsc` directly without rebuilding workspace dependency packages first, so it compiles against stale `dist/` artifacts and produces spurious errors (e.g. "unknown enum value" or a cascade of `Cannot find module '@meetploy/...'`). Turbo's `build` depends on `^build`, so a Turbo filter builds the dependency packages in topological order first. If an isolated build fails with module-resolution or unknown-enum errors, it's the stale-dist symptom — run `pnpm build` from the root (or rebuild the specific dependency package with a Turbo filter); the `pnpm --filter <app> build` form alone will not fix it.
@@ -215,6 +216,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 ### Database Operations
 
 - Use the local `migrations` skill for migration generation, review, edits, and merge conflicts.
+- `runMigrations()` requires an explicit nonblank `DATABASE_URL` before constructing a database client; it never falls back to a development target. For isolated tests, verify the resolved host, port and database belong to the owned fixture before importing/running the migrator. A container readiness check alone does not bind the Node process to that database.
 - Use Drizzle ORM with latest object syntax
 - The schema uses camelCase in TypeScript but the actual database columns are snake_case (tables are declared with `snakeCase.table()` from `drizzle-orm/pg-core`). When writing raw SQL, always use snake_case column names (e.g. `user_id`, not `userId`).
 - For reads: Use `db().query.<table>.findMany()` or `db().query.<table>.findFirst()`

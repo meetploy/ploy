@@ -1,0 +1,252 @@
+{
+	"kind": "SYNTHETIC-SOURCE-TO-PLOY-METADATA-REGISTRATION-NOT-ROOT-GRANT",
+	"version": 2,
+	"issuer": {
+		"backendDeploymentId": "fixture-deployment",
+		"organizationId": "fixture-org",
+		"projectId": "fixture-project",
+		"trustedBackendOwnerId": "fixture-operator",
+		"backendPrincipalId": "fixture-backend",
+		"allocationIssuerId": "fixture-issuer",
+		"delegationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"keys": [
+			{
+				"issuerId": "fixture-issuer",
+				"issuerRevision": 2,
+				"keyId": "fixture-response-key",
+				"keyRevision": 3,
+				"registryRevision": 4,
+				"role": "backend-response",
+				"publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEASnSpdE7XglrT6lwgpUapgNLYteYFMh1gT3FqH1DjVYU=\n-----END PUBLIC KEY-----\n",
+				"backendDeploymentId": "fixture-deployment",
+				"organizationId": "fixture-org",
+				"projectId": "fixture-project",
+				"delegationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"status": "active"
+			},
+			{
+				"issuerId": "SYNTHETIC-platform",
+				"issuerRevision": 1,
+				"keyId": "platform-request",
+				"keyRevision": 1,
+				"registryRevision": 1,
+				"role": "platform-request",
+				"publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAiAT4H4GcWluSmBxmokP45Hb7lU9D936BQENW7XGVWzY=\n-----END PUBLIC KEY-----\n",
+				"backendDeploymentId": "fixture-deployment",
+				"organizationId": "fixture-org",
+				"projectId": "fixture-project",
+				"delegationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"status": "active"
+			}
+		]
+	},
+	"initial": {
+		"request": {
+			"version": 2,
+			"authorityClass": "backend-execution-request",
+			"purpose": "execution-recovery",
+			"action": "register-initial",
+			"audience": "ploy:execution-admission:v1",
+			"issuerId": "fixture-issuer",
+			"issuerRevision": 2,
+			"keyId": "fixture-response-key",
+			"keyRevision": 3,
+			"registryRevision": 4,
+			"nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+			"issuedAt": 2000,
+			"expiresAt": 32000,
+			"requestHash": "26138cbdd15e8879396ed621d044ec5c12f1256238b5318af8c3595dacfe9537",
+			"descriptor": {
+				"schemaVersion": 2,
+				"route": "private-execution-v2",
+				"admissionRecordId": "SYNTHETIC-FIRST-private-record",
+				"enrollment": {
+					"organizationId": "fixture-org",
+					"projectId": "fixture-project",
+					"trustedBackendOwnerId": "fixture-operator",
+					"backendPrincipalId": "fixture-backend",
+					"backendDeploymentId": "fixture-deployment",
+					"allocationIssuerId": "fixture-issuer",
+					"delegationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"backendResponseSigner": {
+						"role": "backend-response",
+						"issuerId": "fixture-issuer",
+						"keyId": "fixture-response-key",
+						"issuerRevisionAtAdmission": 2,
+						"keyRevisionAtAdmission": 3,
+						"registryRevisionAtAdmission": 4
+					}
+				},
+				"actor": {
+					"tenantId": "fixture-tenant",
+					"taskOwnerId": "fixture-actual-owner",
+					"repositoryAuthorizationId": "fixture-actual-repository-authorization",
+					"taskId": "fixture-task",
+					"conversationId": "fixture-conversation",
+					"logicalSandboxId": "phantom-fixture-task",
+					"attemptId": "fixture-first-attempt",
+					"epoch": 1,
+					"reservedBootId": "fixture-PRIVATE-reserved-boot"
+				},
+				"original": {
+					"storedLegacyCreateRequestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"executionExpiresAt": 100000,
+					"applicationRuntimeSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+				},
+				"funding": {
+					"operation": "create",
+					"tenantId": "fixture-tenant",
+					"taskId": "fixture-task",
+					"reservationId": "fixture-COMMITTED-create-reservation",
+					"storedLegacyBudgetRequestHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+					"heldSandbox": true,
+					"heldTurn": true,
+					"dailyTurnDebit": 1
+				},
+				"policy": {
+					"configurationPolicyRevision": 7,
+					"policyPublicationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"runtimePin": {
+						"kind": "phantom-runtime",
+						"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+					}
+				},
+				"parentContentRevision": 1
+			},
+			"signature": "jwus-hsCaDeRVzR1AXq0A06MJDpczvpy08lq5x7kDq15E4FHjEmfVYdXj9Fs-QlUbvXUKhSqH72c7Vb3zHjmAA"
+		},
+		"response": {
+			"version": 2,
+			"authorityClass": "platform-execution-receipt",
+			"purpose": "execution-recovery",
+			"action": "register-initial",
+			"audience": "backend-execution:fixture-deployment:v2",
+			"platformIssuerId": "SYNTHETIC-platform",
+			"keyId": "platform-request",
+			"keyRevision": 1,
+			"registryRevision": 1,
+			"nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+			"requestHash": "26138cbdd15e8879396ed621d044ec5c12f1256238b5318af8c3595dacfe9537",
+			"issuedAt": 2001,
+			"expiresAt": 32000,
+			"registration": {
+				"registrationId": "abf3c064ab6f40bd9745cf4d24a4290841dff7396a13752e992993fc51562101",
+				"allocationId": "b55c52b34e71c57421b76af3941f0bc189478d0c1d42242308e0259d49c940d6",
+				"attemptId": "fixture-first-attempt",
+				"epoch": 1,
+				"bootId": "fixture-PRIVATE-reserved-boot",
+				"parentContentHash": "840fe4e2a1e662a8bb1445b8d6ff0c3fca371fff2dd0da4e0421715552d01d1b",
+				"reservationIntentHash": "8c74ec183b396ceabb82bd7dbb66d75f295b3a45e906956a5e72799ab5558d87",
+				"originalExecutionExpiresAt": 100000,
+				"state": "reserved"
+			},
+			"signature": "91pDKUBtfrrC95-ZnasEX3Uosp70ExkO5QimukaTzteZSKv-h3ZjfMCKEoUhVi0M6hnR5iXMsbv9l3DdTznkBg"
+		},
+		"verificationNow": 2002
+	},
+	"historicalMetadata": {
+		"request": {
+			"version": 2,
+			"authorityClass": "backend-execution-request",
+			"purpose": "execution-recovery",
+			"action": "initial-metadata",
+			"audience": "ploy:execution-read:v1",
+			"issuerId": "fixture-issuer",
+			"issuerRevision": 2,
+			"keyId": "fixture-response-key",
+			"keyRevision": 3,
+			"registryRevision": 4,
+			"nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+			"issuedAt": 200000,
+			"expiresAt": 230000,
+			"requestHash": "42bb891a42d603db76da041377566ec91fb0a1a66dfc8dbe26c5388b16f314f0",
+			"descriptor": {
+				"schemaVersion": 2,
+				"route": "private-execution-v2",
+				"admissionRecordId": "SYNTHETIC-FIRST-private-record",
+				"enrollment": {
+					"organizationId": "fixture-org",
+					"projectId": "fixture-project",
+					"trustedBackendOwnerId": "fixture-operator",
+					"backendPrincipalId": "fixture-backend",
+					"backendDeploymentId": "fixture-deployment",
+					"allocationIssuerId": "fixture-issuer",
+					"delegationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"backendResponseSigner": {
+						"role": "backend-response",
+						"issuerId": "fixture-issuer",
+						"keyId": "fixture-response-key",
+						"issuerRevisionAtAdmission": 2,
+						"keyRevisionAtAdmission": 3,
+						"registryRevisionAtAdmission": 4
+					}
+				},
+				"actor": {
+					"tenantId": "fixture-tenant",
+					"taskOwnerId": "fixture-actual-owner",
+					"repositoryAuthorizationId": "fixture-actual-repository-authorization",
+					"taskId": "fixture-task",
+					"conversationId": "fixture-conversation",
+					"logicalSandboxId": "phantom-fixture-task",
+					"attemptId": "fixture-first-attempt",
+					"epoch": 1,
+					"reservedBootId": "fixture-PRIVATE-reserved-boot"
+				},
+				"original": {
+					"storedLegacyCreateRequestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"executionExpiresAt": 100000,
+					"applicationRuntimeSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+				},
+				"funding": {
+					"operation": "create",
+					"tenantId": "fixture-tenant",
+					"taskId": "fixture-task",
+					"reservationId": "fixture-COMMITTED-create-reservation",
+					"storedLegacyBudgetRequestHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+					"heldSandbox": true,
+					"heldTurn": true,
+					"dailyTurnDebit": 1
+				},
+				"policy": {
+					"configurationPolicyRevision": 7,
+					"policyPublicationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"runtimePin": {
+						"kind": "phantom-runtime",
+						"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+					}
+				},
+				"parentContentRevision": 1
+			},
+			"signature": "weXB7bvTxwk8Nyum94qHKWLittEfyZ2lFlvZOjUaqYh3Kkx39AzrSp-_UwpzucoMDNmnOvv67yYDqz7wR88mCQ"
+		},
+		"response": {
+			"version": 2,
+			"authorityClass": "platform-execution-receipt",
+			"purpose": "execution-recovery",
+			"action": "initial-metadata",
+			"audience": "backend-execution:fixture-deployment:v2",
+			"platformIssuerId": "SYNTHETIC-platform",
+			"keyId": "platform-request",
+			"keyRevision": 1,
+			"registryRevision": 1,
+			"nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+			"requestHash": "42bb891a42d603db76da041377566ec91fb0a1a66dfc8dbe26c5388b16f314f0",
+			"issuedAt": 200001,
+			"expiresAt": 230000,
+			"registration": {
+				"registrationId": "abf3c064ab6f40bd9745cf4d24a4290841dff7396a13752e992993fc51562101",
+				"allocationId": "b55c52b34e71c57421b76af3941f0bc189478d0c1d42242308e0259d49c940d6",
+				"attemptId": "fixture-first-attempt",
+				"epoch": 1,
+				"bootId": "fixture-PRIVATE-reserved-boot",
+				"parentContentHash": "840fe4e2a1e662a8bb1445b8d6ff0c3fca371fff2dd0da4e0421715552d01d1b",
+				"reservationIntentHash": "8c74ec183b396ceabb82bd7dbb66d75f295b3a45e906956a5e72799ab5558d87",
+				"originalExecutionExpiresAt": 100000,
+				"state": "reserved"
+			},
+			"signature": "6FY9sVpIAKdiJqEXfZUF8eucKjavMDhDKFvfWzeUDL6nQJ1hScSY2P9_VLhK8CrjMQjYtaEPATs0Ym2rYDgSAA"
+		},
+		"verificationNow": 200002
+	},
+	"missingRealFactsOutcome": "DENY-before-metadata-write; no startup-enrollment or provider execution"
+}

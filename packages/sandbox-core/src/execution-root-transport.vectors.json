@@ -1,0 +1,241 @@
+{
+	"kind": "PUBLIC SYNTHETIC ONLY. Private-key and ticket fields are OFF-WIRE test SIDECARS, never enrolled or installed secrets.",
+	"version": 1,
+	"context": {
+		"protocol": "ploy-root-transport:v1",
+		"purpose": "root-control-read",
+		"target": {
+			"organizationId": "fixture-org",
+			"projectId": "fixture-project",
+			"allocationId": "fixture-allocation",
+			"attemptId": "fixture-new-attempt",
+			"epoch": 2,
+			"bootId": "fixture-new-boot",
+			"physicalSandboxId": "fixture-physical",
+			"assignedScopeHash": "8a8f655f7daf985fe03028b5bb1ebdcdcb6d6cefb6d379954d496662583dc8a2",
+			"platformControllerSha256": "9d283451d3329c5293054e545df333868f5d712ba2158193191b029cb240b8c4",
+			"rootBootId": "fixture-root-boot",
+			"controllerInstanceId": "fixture-controller",
+			"originalExecutionExpiresAt": 100000
+		},
+		"rootProcess": {
+			"pid": 1234,
+			"startTicks": "4567"
+		},
+		"registration": {
+			"controllerRegistrationId": "fixture-registration",
+			"registrationRevision": 1,
+			"backendDeploymentId": "fixture-deployment"
+		},
+		"recipientPublicKeySha256": "85b1aff70e92d401ad504cea5c287e2ca47ac8131f93e84f19d0ea7681215cea",
+		"provisionId": "PUBLIC-SYNTHETIC-provision",
+		"operatorOrigin": "https://ploy.invalid"
+	},
+	"evidence": {
+		"version": 1,
+		"authorityClass": "platform-root-recipient-evidence",
+		"purpose": "execution-root-transport",
+		"audience": "ploy:root-transport:fixture-deployment:v1",
+		"platformIssuerId": "fixture-platform",
+		"keyId": "controller-evidence",
+		"keyRevision": 1,
+		"registryRevision": 1,
+		"backendDeploymentId": "fixture-deployment",
+		"observation": {
+			"version": 1,
+			"authorityClass": "root-recipient-observation",
+			"challenge": "cHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHA",
+			"target": {
+				"organizationId": "fixture-org",
+				"projectId": "fixture-project",
+				"allocationId": "fixture-allocation",
+				"attemptId": "fixture-new-attempt",
+				"epoch": 2,
+				"bootId": "fixture-new-boot",
+				"physicalSandboxId": "fixture-physical",
+				"assignedScopeHash": "8a8f655f7daf985fe03028b5bb1ebdcdcb6d6cefb6d379954d496662583dc8a2",
+				"platformControllerSha256": "9d283451d3329c5293054e545df333868f5d712ba2158193191b029cb240b8c4",
+				"rootBootId": "fixture-root-boot",
+				"controllerInstanceId": "fixture-controller",
+				"originalExecutionExpiresAt": 100000
+			},
+			"rootProcess": {
+				"pid": 1234,
+				"startTicks": "4567"
+			},
+			"recipient": {
+				"algorithm": "X25519",
+				"publicKeySpki": "MCowBQYDK2VuAyEAq08ZeZj8xWzG7WjB2TGvm7Ui7AB0PhgfczCRXfSqMXY",
+				"publicKeySha256": "85b1aff70e92d401ad504cea5c287e2ca47ac8131f93e84f19d0ea7681215cea",
+				"provisionId": "PUBLIC-SYNTHETIC-provision"
+			},
+			"observedAt": 2250
+		},
+		"observationHash": "eef329e0955812ad812df8c2d709c4d46f95e4b4c2478309e42f9266244258df",
+		"controllerRegistrationId": "fixture-registration",
+		"registrationRevision": 1,
+		"providerObservationReceiptId": "PUBLIC-SYNTHETIC-owned-provider-observation",
+		"issuedAt": 2251,
+		"expiresAt": 3250,
+		"signature": "DyMH9Ruv0q-FpeanBv6ALkaf98_n2h5wSyTAq5TRE8CWpsE3ev9-_6_xAb0KyBuTYzJmcw26vFNmKBOPogkJAA"
+	},
+	"ready": {
+		"version": 2,
+		"authorityClass": "platform-controller-evidence",
+		"platformIssuerId": "fixture-platform",
+		"keyId": "controller-evidence",
+		"keyRevision": 1,
+		"registryRevision": 1,
+		"backendDeploymentId": "fixture-deployment",
+		"purpose": "execution-recovery",
+		"audience": "phantom:controller-evidence:fixture-deployment:v2",
+		"observedAt": 500,
+		"signature": "jY-JLfN54orcaQpU6X34ARH3vIiaobwaVrVHT4fPR_Ern2CoK4Nc51ajUaVXxfo59HT4u4XXCBn39-Xq7HhaDQ",
+		"kind": "controller-ready",
+		"subject": {
+			"organizationId": "fixture-org",
+			"projectId": "fixture-project",
+			"trustedBackendOwnerId": "fixture-operator",
+			"backendPrincipalId": "fixture-backend-service",
+			"allocationIssuerId": "fixture-backend",
+			"allocationId": "fixture-allocation",
+			"tenantId": "fixture-tenant",
+			"taskOwnerId": "fixture-resource-owner",
+			"repositoryAuthorizationId": "fixture-repository",
+			"taskId": "fixture-task",
+			"conversationId": "fixture-conversation",
+			"attemptId": "fixture-new-attempt",
+			"epoch": 2,
+			"bootId": "fixture-new-boot",
+			"assignedScopeHash": "8a8f655f7daf985fe03028b5bb1ebdcdcb6d6cefb6d379954d496662583dc8a2",
+			"physicalSandboxId": "fixture-physical",
+			"reservationIntentHash": "ae8f67399f0003ef86405ed00546edc07e22a05c0cddd7f42b793612359aa05a",
+			"parentContentHash": "3b3721d856c658735e043ed85b355685b9f14afcbe207843881b616db398c3b8",
+			"parentContentRevision": 1,
+			"executionExpiresAt": 100000,
+			"applicationRuntimeSha256": "3d42516139b79d107b60aa8af2e2836fb783465e95deaf6cab42e34025c7232f",
+			"controllerInstanceId": "fixture-controller",
+			"rootBootId": "fixture-root-boot",
+			"controllerRegistrationId": "fixture-registration"
+		},
+		"platformControllerSha256": "9d283451d3329c5293054e545df333868f5d712ba2158193191b029cb240b8c4",
+		"registrationRevision": 1,
+		"allocationReceiptId": "fixture-allocation-receipt",
+		"providerObservationReceiptId": "fixture-provider-observation",
+		"challengeHash": "ffa9f85839e4b8fb265b5fe88f75aa7fde22fe482c35d2aca1fad19515f382f7"
+	},
+	"trust": {
+		"backendDeploymentId": "fixture-deployment",
+		"organizationId": "fixture-org",
+		"projectId": "fixture-project",
+		"trustedBackendOwnerId": "fixture-operator",
+		"backendPrincipalId": "fixture-backend-service",
+		"allocationIssuerId": "fixture-backend",
+		"delegationHash": "6355be0eada64ff1333df4c89ff975901f9dabe95ce22584d941533d03146211",
+		"keys": [
+			{
+				"issuerId": "fixture-platform",
+				"issuerRevision": 1,
+				"keyId": "platform-request",
+				"keyRevision": 1,
+				"registryRevision": 1,
+				"role": "platform-request",
+				"publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAIvwpd5Lwtv/Av8/bftsMCqFOAlo2XsDjQuhuOCnLdLY=\n-----END PUBLIC KEY-----\n",
+				"backendDeploymentId": "fixture-deployment",
+				"organizationId": "fixture-org",
+				"projectId": "fixture-project",
+				"delegationHash": "6355be0eada64ff1333df4c89ff975901f9dabe95ce22584d941533d03146211",
+				"status": "active"
+			},
+			{
+				"issuerId": "fixture-platform",
+				"issuerRevision": 1,
+				"keyId": "controller-evidence",
+				"keyRevision": 1,
+				"registryRevision": 1,
+				"role": "controller-evidence",
+				"publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=\n-----END PUBLIC KEY-----\n",
+				"backendDeploymentId": "fixture-deployment",
+				"organizationId": "fixture-org",
+				"projectId": "fixture-project",
+				"delegationHash": "6355be0eada64ff1333df4c89ff975901f9dabe95ce22584d941533d03146211",
+				"status": "active"
+			},
+			{
+				"issuerId": "fixture-platform",
+				"issuerRevision": 1,
+				"keyId": "operator-policy",
+				"keyRevision": 1,
+				"registryRevision": 1,
+				"role": "operator-policy",
+				"publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAOdT3B5IpYX0Ytx4eT6+rTj+6F9e56bnupIuh3K6NT3I=\n-----END PUBLIC KEY-----\n",
+				"backendDeploymentId": "fixture-deployment",
+				"organizationId": "fixture-org",
+				"projectId": "fixture-project",
+				"delegationHash": "6355be0eada64ff1333df4c89ff975901f9dabe95ce22584d941533d03146211",
+				"status": "active"
+			},
+			{
+				"issuerId": "fixture-backend",
+				"issuerRevision": 1,
+				"keyId": "backend-response",
+				"keyRevision": 1,
+				"registryRevision": 1,
+				"role": "backend-response",
+				"publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAIVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=\n-----END PUBLIC KEY-----\n",
+				"backendDeploymentId": "fixture-deployment",
+				"organizationId": "fixture-org",
+				"projectId": "fixture-project",
+				"delegationHash": "6355be0eada64ff1333df4c89ff975901f9dabe95ce22584d941533d03146211",
+				"status": "active"
+			}
+		]
+	},
+	"envelope": {
+		"version": 1,
+		"authorityClass": "root-transport-envelope",
+		"context": {
+			"protocol": "ploy-root-transport:v1",
+			"purpose": "root-control-read",
+			"target": {
+				"organizationId": "fixture-org",
+				"projectId": "fixture-project",
+				"allocationId": "fixture-allocation",
+				"attemptId": "fixture-new-attempt",
+				"epoch": 2,
+				"bootId": "fixture-new-boot",
+				"physicalSandboxId": "fixture-physical",
+				"assignedScopeHash": "8a8f655f7daf985fe03028b5bb1ebdcdcb6d6cefb6d379954d496662583dc8a2",
+				"platformControllerSha256": "9d283451d3329c5293054e545df333868f5d712ba2158193191b029cb240b8c4",
+				"rootBootId": "fixture-root-boot",
+				"controllerInstanceId": "fixture-controller",
+				"originalExecutionExpiresAt": 100000
+			},
+			"rootProcess": {
+				"pid": 1234,
+				"startTicks": "4567"
+			},
+			"registration": {
+				"controllerRegistrationId": "fixture-registration",
+				"registrationRevision": 1,
+				"backendDeploymentId": "fixture-deployment"
+			},
+			"recipientPublicKeySha256": "85b1aff70e92d401ad504cea5c287e2ca47ac8131f93e84f19d0ea7681215cea",
+			"provisionId": "PUBLIC-SYNTHETIC-provision",
+			"operatorOrigin": "https://ploy.invalid"
+		},
+		"recipientEvidenceHash": "3efde9105bd380bdfa718468192417626af096647395054b48ae7c6b2f3c1d5c",
+		"algorithm": "X25519-HKDF-SHA256-AES-256-GCM",
+		"senderPublicKeySpki": "MCowBQYDK2VuAyEAzUjQaB6nPwmgD4OFm9EIgN9WgiAZzaPIg-DRUU41sQY",
+		"nonce": "c3Nzc3Nzc3Nzc3Nz",
+		"ciphertext": "1CQxFMFbwbdTVUcQQogRqZhNuXfaj-0ank10Fy2Mwy4",
+		"tag": "I9J2miXRrduteEzhIgGZXw"
+	},
+	"now": 2260,
+	"recipientPrivateKeyPkcs8": "MC4CAQAwBQYDK2VuBCIEIHFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFx",
+	"senderPrivateKeyPkcs8": "MC4CAQAwBQYDK2VuBCIEIHJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJy",
+	"ticketBase64url": "paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaU",
+	"aadCanonical": "{\"domain\":\"ploy-execution:root-transport-envelope:v1\",\"value\":{\"context\":{\"operatorOrigin\":\"https://ploy.invalid\",\"protocol\":\"ploy-root-transport:v1\",\"provisionId\":\"PUBLIC-SYNTHETIC-provision\",\"purpose\":\"root-control-read\",\"recipientPublicKeySha256\":\"85b1aff70e92d401ad504cea5c287e2ca47ac8131f93e84f19d0ea7681215cea\",\"registration\":{\"backendDeploymentId\":\"fixture-deployment\",\"controllerRegistrationId\":\"fixture-registration\",\"registrationRevision\":1},\"rootProcess\":{\"pid\":1234,\"startTicks\":\"4567\"},\"target\":{\"allocationId\":\"fixture-allocation\",\"assignedScopeHash\":\"8a8f655f7daf985fe03028b5bb1ebdcdcb6d6cefb6d379954d496662583dc8a2\",\"attemptId\":\"fixture-new-attempt\",\"bootId\":\"fixture-new-boot\",\"controllerInstanceId\":\"fixture-controller\",\"epoch\":2,\"organizationId\":\"fixture-org\",\"originalExecutionExpiresAt\":100000,\"physicalSandboxId\":\"fixture-physical\",\"platformControllerSha256\":\"9d283451d3329c5293054e545df333868f5d712ba2158193191b029cb240b8c4\",\"projectId\":\"fixture-project\",\"rootBootId\":\"fixture-root-boot\"}},\"recipientEvidenceHash\":\"3efde9105bd380bdfa718468192417626af096647395054b48ae7c6b2f3c1d5c\",\"senderPublicKeySha256\":\"ca144c0d9981deb3d3787caa2492e7e64eac2e30715781755087ee9db0694b05\"}}",
+	"hkdfInfoSha256": "31ddfa35edf7b4b877154e3e8c70a8b518a96add7b4ac1742095da41e36a9a14",
+	"envelopeCanonical": "{\"algorithm\":\"X25519-HKDF-SHA256-AES-256-GCM\",\"authorityClass\":\"root-transport-envelope\",\"ciphertext\":\"1CQxFMFbwbdTVUcQQogRqZhNuXfaj-0ank10Fy2Mwy4\",\"context\":{\"operatorOrigin\":\"https://ploy.invalid\",\"protocol\":\"ploy-root-transport:v1\",\"provisionId\":\"PUBLIC-SYNTHETIC-provision\",\"purpose\":\"root-control-read\",\"recipientPublicKeySha256\":\"85b1aff70e92d401ad504cea5c287e2ca47ac8131f93e84f19d0ea7681215cea\",\"registration\":{\"backendDeploymentId\":\"fixture-deployment\",\"controllerRegistrationId\":\"fixture-registration\",\"registrationRevision\":1},\"rootProcess\":{\"pid\":1234,\"startTicks\":\"4567\"},\"target\":{\"allocationId\":\"fixture-allocation\",\"assignedScopeHash\":\"8a8f655f7daf985fe03028b5bb1ebdcdcb6d6cefb6d379954d496662583dc8a2\",\"attemptId\":\"fixture-new-attempt\",\"bootId\":\"fixture-new-boot\",\"controllerInstanceId\":\"fixture-controller\",\"epoch\":2,\"organizationId\":\"fixture-org\",\"originalExecutionExpiresAt\":100000,\"physicalSandboxId\":\"fixture-physical\",\"platformControllerSha256\":\"9d283451d3329c5293054e545df333868f5d712ba2158193191b029cb240b8c4\",\"projectId\":\"fixture-project\",\"rootBootId\":\"fixture-root-boot\"}},\"nonce\":\"c3Nzc3Nzc3Nzc3Nz\",\"recipientEvidenceHash\":\"3efde9105bd380bdfa718468192417626af096647395054b48ae7c6b2f3c1d5c\",\"senderPublicKeySpki\":\"MCowBQYDK2VuAyEAzUjQaB6nPwmgD4OFm9EIgN9WgiAZzaPIg-DRUU41sQY\",\"tag\":\"I9J2miXRrduteEzhIgGZXw\",\"version\":1}"
+}

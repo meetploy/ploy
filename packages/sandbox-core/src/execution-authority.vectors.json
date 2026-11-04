@@ -1,0 +1,15 @@
+{
+	"kind": "public-codec-interop-vector-not-authorization",
+	"body": {
+		"version": 2,
+		"purpose": "execution-recovery",
+		"nonce": "public-interop-fixture",
+		"audience": "ploy:execution-control:v1",
+		"scopeHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"revision": 1
+	},
+	"canonicalUtf8": "{\"audience\":\"ploy:execution-control:v1\",\"nonce\":\"public-interop-fixture\",\"purpose\":\"execution-recovery\",\"revision\":1,\"scopeHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":2}",
+	"proofRequestHash": "e85b6a9af87abd0083339a3ba7a76873a9f6dff79c70448ab1e8d234e5768ab4",
+	"publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqVD8ardm3FAk82hozpyqkZc1NZNMZ0s3U67yrSU5pOI=\n-----END PUBLIC KEY-----\n",
+	"signature": "aiotH3AtE3mctizTIiqMOu7n8-iX4k94SKAxcvROTYlpcP8SMHInr8dw6qjyX6hPXjdlwxV1AC6slTLmPSN1Cg"
+}

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 
 import { BUILD_SANDBOX_PREFIX, verifySandboxToken } from "@meetploy/shared";
 
+import { PRIVATE_EXECUTION_SANDBOX_PREFIX } from "./execution-ledger.js";
 import { validateInspectionOptions } from "./inspection.js";
 import { SandboxLaunchError } from "./launch-error.js";
 import { defaultLogger, redactCredentials, type SandboxLogger } from "./log.js";
@@ -382,6 +383,11 @@ export function createSandboxRoutes(
 		bodyScope: unknown,
 	): Promise<ResolvedScope | null> {
 		const resolved = await resolveCallerScope(c, bodyScope);
+		if (
+			resolved?.scope.externalId.startsWith(PRIVATE_EXECUTION_SANDBOX_PREFIX)
+		) {
+			return null;
+		}
 		if (
 			resolved &&
 			!resolved.trusted &&

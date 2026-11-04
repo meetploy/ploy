@@ -335,13 +335,7 @@ export async function describeBoatError(error: unknown): Promise<string> {
 		}
 		return parts.join(": ");
 	}
-	let code = "";
-	try {
-		const body = (await error.response.clone().json()) as { code?: string };
-		code = body.code ?? "";
-	} catch {
-		// Non-JSON error body; the status alone is still useful.
-	}
+	const { code } = await captureBoatErrorFacts(error);
 	return `HTTP ${String(error.response.status)}${code ? ` ${code}` : ""}`;
 }
 
@@ -355,17 +349,7 @@ export async function isRetryableDirectFailure(
 	if (!(error instanceof ResponseError) || error.response.status !== 502) {
 		return false;
 	}
-	const body = (await error.response
-		.clone()
-		.json()
-		.catch(() => null)) as {
-		code?: string;
-		error?: { details?: { retryable?: boolean } };
-	} | null;
-	return (
-		body?.code === "sandbox_direct_failed" &&
-		body.error?.details?.retryable === true
-	);
+	return (await captureBoatErrorFacts(error)).retryableDirect;
 }
 
 /**
@@ -415,14 +399,21 @@ export function createBoatApi(
 	);
 }
 
-async function getBoatState(api: BoatApi, handle: string): Promise<BoatState> {
+async function getBoatState(
+	api: BoatApi,
+	handle: string,
+	assertAuthority?: () => void,
+): Promise<BoatState> {
 	// Records created by another provider (e.g. a Docker container id from
 	// before switching to boat) aren't Boat sandboxes; provision afresh.
 	if (!isBoatId(handle)) {
 		return "missing";
 	}
 	try {
-		const info = await api.get({ sandboxId: handle });
+		const get = api.get;
+		assertAuthority?.();
+		const info = await Reflect.apply(get, api, [{ sandboxId: handle }]);
+		assertAuthority?.();
 		return info.sandbox.state;
 	} catch (error) {
 		if (isNotFound(error)) {
@@ -438,10 +429,11 @@ export async function waitForBoatState(
 	handle: string,
 	targets: ReadonlySet<string> = RUNNING_STATES,
 	timeoutMs = DEFAULT_READY_TIMEOUT_MS,
+	assertAuthority?: () => void,
 ): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
 	for (;;) {
-		const state = await getBoatState(api, handle);
+		const state = await getBoatState(api, handle, assertAuthority);
 		if (targets.has(state)) {
 			return;
 		}
@@ -515,6 +507,24 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
+		const assertAuthority = spec.assertCreateAuthorized;
+		if (
+			spec.controllerBootstrapOnly &&
+			(!assertAuthority ||
+				!this.org ||
+				!spec.template?.trim() ||
+				!spec.templateSnapshotId?.trim() ||
+				!spec.machineType ||
+				spec.absoluteExpiresAt === undefined ||
+				(spec.previousHandle !== null && spec.previousHandle !== undefined) ||
+				spec.creationPending ||
+				Object.keys(spec.env).length !== 0 ||
+				!spec.reserveCreation ||
+				!spec.onAllocated)
+		) {
+			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
+		}
+		assertAuthority?.();
 		// Boat exposes neither OCI import nor a constrained root-supervisor profile.
 		// Validate before reuse as well: an old machine cannot satisfy a new policy.
 		if (spec.capabilityProfile && spec.capabilityProfile !== "isolated") {
@@ -548,7 +558,11 @@ export class BoatRuntime implements SandboxRuntime {
 				: requestedTtl;
 
 		if (explicitTemplate) {
-			await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+			await this.verifyTemplate(
+				spec.template,
+				spec.templateSnapshotId,
+				assertAuthority,
+			);
 		}
 		validateBoatEnv(spec.env);
 		const prev = spec.previousHandle;
@@ -558,14 +572,22 @@ export class BoatRuntime implements SandboxRuntime {
 			(await this.reusePrevious(prev, spec, ttlSeconds))
 		) {
 			if (explicitTemplate) {
-				await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+				await this.verifyTemplate(
+					spec.template,
+					spec.templateSnapshotId,
+					assertAuthority,
+				);
 			}
 			return prev;
 		}
 		if (prev && spec.absoluteExpiresAt !== undefined) {
 			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
 		}
-		await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+		await this.verifyTemplate(
+			spec.template,
+			spec.templateSnapshotId,
+			assertAuthority,
+		);
 		const request = {
 			org: this.org,
 			createSandboxRequest: {
@@ -585,13 +607,23 @@ export class BoatRuntime implements SandboxRuntime {
 		if (!spec.reserveCreation) {
 			throw new Error("Boat create requires a persisted creation reservation");
 		}
-		const idempotencyKey = await spec.reserveCreation(
-			boatCreationRequestHash(request),
-			{
-				snapshotId: spec.templateSnapshotId ?? this.templateSnapshotId ?? null,
-				profile: spec.capabilityProfile ?? null,
-			},
-		);
+		const binding = {
+			snapshotId: spec.templateSnapshotId ?? this.templateSnapshotId ?? null,
+			profile: spec.capabilityProfile ?? null,
+		};
+		const requestHash = boatCreationRequestHash(request);
+		const idempotencyKey = spec.controllerBootstrapOnly
+			? await spec.reserveCreation(requestHash, binding, {
+					provider: "boat",
+					providerOrg: this.org!,
+					template: spec.template!,
+					snapshotId: spec.templateSnapshotId!,
+					machineType: spec.machineType!,
+					absoluteExpiresAt: spec.absoluteExpiresAt!,
+					requestedAt: this.leaseRequests.get(spec.id)!.requestedAt,
+					ttlSeconds: request.createSandboxRequest.ttlSeconds!,
+				})
+			: await spec.reserveCreation(requestHash, binding);
 		if (
 			typeof idempotencyKey !== "string" ||
 			!/^[\x21-\x7e]{1,255}$/.test(idempotencyKey)
@@ -616,14 +648,22 @@ export class BoatRuntime implements SandboxRuntime {
 					ttlSeconds: ttl,
 				});
 			}
-			return this.api.create({ ...request, idempotencyKey });
+			const create = this.api.create;
+			assertAuthority?.();
+			return Reflect.apply(create, this.api, [{ ...request, idempotencyKey }]);
 		});
 		const sandboxId = created.sandbox.id;
+		// Custody receipt persistence is independent from permission to continue IO.
 		await spec.onAllocated?.(sandboxId);
+		assertAuthority?.();
 		try {
-			await this.waitFor(sandboxId, RUNNING_STATES);
+			await this.waitFor(sandboxId, RUNNING_STATES, assertAuthority);
 			if (explicitTemplate) {
-				await this.verifyTemplate(spec.template, spec.templateSnapshotId);
+				await this.verifyTemplate(
+					spec.template,
+					spec.templateSnapshotId,
+					assertAuthority,
+				);
 			}
 		} catch (error) {
 			// A persisted allocation remains recoverable even if readiness is uncertain.
@@ -631,6 +671,10 @@ export class BoatRuntime implements SandboxRuntime {
 				await this.destroy(sandboxId).catch(() => undefined);
 			}
 			throw error;
+		}
+		assertAuthority?.();
+		if (spec.controllerBootstrapOnly) {
+			return sandboxId;
 		}
 		// Mark it as Ploy's so the retention sweeper can find orphans. Optional:
 		// a key without sandbox.update just skips this.
@@ -669,8 +713,18 @@ export class BoatRuntime implements SandboxRuntime {
 		return getBoatState(this.api, handle);
 	}
 
-	private waitFor(handle: string, targets: ReadonlySet<string>): Promise<void> {
-		return waitForBoatState(this.api, handle, targets, this.readyTimeoutMs);
+	private waitFor(
+		handle: string,
+		targets: ReadonlySet<string>,
+		assertAuthority?: () => void,
+	): Promise<void> {
+		return waitForBoatState(
+			this.api,
+			handle,
+			targets,
+			this.readyTimeoutMs,
+			assertAuthority,
+		);
 	}
 
 	async startedAt(handle: string): Promise<Date | null> {
@@ -784,27 +838,32 @@ export class BoatRuntime implements SandboxRuntime {
 		path: string,
 		content: string,
 	): Promise<void> {
-		// Boat's files API only accepts paths that resolve under the user's home.
-		// Stage other paths through a private file too: Boat retains command text,
-		// so even encoded contents must never be embedded in a command.
-		if (path.startsWith(`${HOME_DIR}/${PRIVATE_DIR}/`)) {
+		try {
+			// Boat retains command text: payloads must travel only through the files API.
+			if (path.startsWith(`${HOME_DIR}/${PRIVATE_DIR}/`)) {
+				await this.ensurePrivateDir(handle);
+			}
+			if (!path.startsWith("/") || path.startsWith(`${HOME_DIR}/`)) {
+				await this.writeApiFile(handle, path, content);
+				return;
+			}
 			await this.ensurePrivateDir(handle);
-		}
-		if (!path.startsWith("/") || path.startsWith(`${HOME_DIR}/`)) {
-			await this.writeApiFile(handle, path, content);
-			return;
-		}
-		await this.ensurePrivateDir(handle);
-		const staged = `${HOME_DIR}/${PRIVATE_DIR}/env/${randomUUID()}.file`;
-		await this.writeApiFile(handle, staged, content);
-		const slash = path.lastIndexOf("/");
-		const dir = slash > 0 ? path.slice(0, slash) : "";
-		const mkdir = dir ? `mkdir -p -- ${shellQuote(dir)} && ` : "";
-		const cleanup = shellQuote(`rm -f -- ${shellQuote(staged)}`);
-		const script = `trap ${cleanup} EXIT; ${mkdir}cat -- ${shellQuote(staged)} > ${shellQuote(path)}`;
-		const res = await this.command(handle, script, { timeoutMs: 30_000 });
-		if (!res.success) {
-			throw new Error(`boat writeFile failed: ${res.stderr}`);
+			const staged = `${HOME_DIR}/${PRIVATE_DIR}/env/${randomUUID()}.file`;
+			await this.writeApiFile(handle, staged, content);
+			const slash = path.lastIndexOf("/");
+			const dir = slash > 0 ? path.slice(0, slash) : "";
+			const mkdir = dir ? `mkdir -p -- ${shellQuote(dir)} && ` : "";
+			const cleanup = shellQuote(`rm -f -- ${shellQuote(staged)}`);
+			const script = `trap ${cleanup} EXIT; ${mkdir}cat -- ${shellQuote(staged)} > ${shellQuote(path)}`;
+			const res = await this.command(handle, script, { timeoutMs: 30_000 });
+			if (!res.success) {
+				throw new BoatFileWriteError();
+			}
+		} catch (error) {
+			// A provider error, command stderr or cause may echo the private payload.
+			throw error instanceof BoatFileWriteError
+				? error
+				: new BoatFileWriteError();
 		}
 	}
 
@@ -831,16 +890,7 @@ export class BoatRuntime implements SandboxRuntime {
 			if (!(error instanceof ResponseError) || error.response.status !== 400) {
 				throw error;
 			}
-			const body: unknown = await error.response
-				.clone()
-				.json()
-				.catch(() => null);
-			if (
-				!body ||
-				typeof body !== "object" ||
-				!("code" in body) ||
-				body.code !== "stop_failed"
-			) {
+			if ((await captureBoatErrorFacts(error)).code !== "stop_failed") {
 				throw error;
 			}
 			// A provider TTL can archive the sandbox between our read and stop.
@@ -920,18 +970,7 @@ export class BoatRuntime implements SandboxRuntime {
 				) {
 					throw error;
 				}
-				const body = (await error.response
-					.clone()
-					.json()
-					.catch(() => null)) as {
-					code?: string;
-					message?: string;
-				} | null;
-				if (
-					body?.code !== "artifact_failed" ||
-					typeof body.message !== "string" ||
-					!/^Artifact is too large \(\d+ bytes > \d+\)\.?$/.test(body.message)
-				) {
+				if (!(await captureBoatErrorFacts(error)).artifactTooLarge) {
 					throw error;
 				}
 			}
@@ -1075,14 +1114,18 @@ export class BoatRuntime implements SandboxRuntime {
 	private async verifyTemplate(
 		name = this.template,
 		pin = this.templateSnapshotId,
+		assertAuthority?: () => void,
 	): Promise<void> {
 		if (!name || !pin) {
 			return;
 		}
 		const template = name;
-		const { snapshot } = await this.call("getNamedSnapshot", () =>
-			this.api.getNamedSnapshot({ name: template }),
-		);
+		const { snapshot } = await this.call("getNamedSnapshot", () => {
+			const get = this.api.getNamedSnapshot;
+			assertAuthority?.();
+			return Reflect.apply(get, this.api, [{ name: template }]);
+		});
+		assertAuthority?.();
 		if (snapshot.status !== "ready" || snapshot.snapshotId !== pin) {
 			throw new Error(
 				`Boat template ${template} changed (snapshot ${snapshot.snapshotId ?? "none"}, expected ${pin}); refusing to launch`,
@@ -1121,26 +1164,33 @@ export class BoatRuntime implements SandboxRuntime {
 		content: string,
 	): Promise<void> {
 		const signal = AbortSignal.timeout(CONTROL_TIMEOUT_MS);
-		await this.call("writeFile", async () => {
-			for (let attempt = 0; ; attempt++) {
-				try {
-					await this.api.writeFile(
-						{
-							sandboxId: handle,
-							fileWriteRequest: { path, content, encoding: "utf8" },
-						},
-						{ signal },
-					);
-					return;
-				} catch (error) {
-					if (attempt >= 2 || !(await isRetryableDirectFailure(error))) {
-						throw error;
+		try {
+			await this.call("writeFile", async () => {
+				for (let attempt = 0; ; attempt++) {
+					try {
+						await this.api.writeFile(
+							{
+								sandboxId: handle,
+								fileWriteRequest: { path, content, encoding: "utf8" },
+							},
+							{ signal },
+						);
+						return;
+					} catch (error) {
+						if (attempt >= 2 || !(await isRetryableDirectFailure(error))) {
+							throw error;
+						}
+						// PUT replaces identical bytes; commands are never retried.
+						await delay(250 * 2 ** attempt, undefined, { signal });
 					}
-					// PUT replaces the same file with identical bytes; commands are never retried.
-					await delay(250 * 2 ** attempt, undefined, { signal });
 				}
-			}
-		});
+			});
+		} catch (error) {
+			// Also protects env staging, whose caller does not go through writeFile.
+			throw error instanceof BoatFileWriteError
+				? error
+				: new BoatFileWriteError();
+		}
 	}
 
 	/** Run a Boat API call, turning failures into errors with status and code. */
@@ -1183,6 +1233,10 @@ export class BoatRuntime implements SandboxRuntime {
 		try {
 			return await fn();
 		} catch (error) {
+			if (operation === "writeFile") {
+				// Preserve only this fixed, explicitly retryable provider enum; never raw text or cause.
+				throw new BoatFileWriteError(await isRetryableDirectFailure(error));
+			}
 			const message = await describeBoatError(error);
 			const failure = new Error(`boat ${operation} failed: ${message}`, {
 				cause: error,
@@ -1609,15 +1663,8 @@ async function isActionForbidden(error: unknown): Promise<boolean> {
 	if (!(error instanceof ResponseError) || error.response.status !== 403) {
 		return false;
 	}
-	const body: unknown = await error.response
-		.clone()
-		.json()
-		.catch(() => null);
 	return (
-		typeof body === "object" &&
-		body !== null &&
-		"code" in body &&
-		body.code === "api_key_action_forbidden"
+		(await captureBoatErrorFacts(error)).code === "api_key_action_forbidden"
 	);
 }
 
@@ -1634,4 +1681,82 @@ function boatCreationRequestHash(request: {
 		return value;
 	});
 	return createHash("sha256").update(canonical).digest("hex");
+}
+class BoatFileWriteError extends Error {
+	public readonly code = "BOAT_FILE_WRITE_FAILED";
+	public constructor(transient = false) {
+		super(
+			transient
+				? "boat writeFile failed: HTTP 502 sandbox_direct_failed"
+				: "boat writeFile failed: BOAT_FILE_WRITE_FAILED",
+		);
+	}
+}
+interface BoatErrorFacts {
+	readonly code: string;
+	readonly retryableDirect: boolean;
+	readonly artifactTooLarge: boolean;
+}
+const boatErrorFactsCache = new WeakMap<Response, Promise<BoatErrorFacts>>();
+const emptyBoatErrorFacts: BoatErrorFacts = Object.freeze({
+	code: "",
+	retryableDirect: false,
+	artifactTooLarge: false,
+});
+function captureBoatErrorFacts(error: ResponseError): Promise<BoatErrorFacts> {
+	const response = error.response;
+	const cached = boatErrorFactsCache.get(response);
+	if (cached) {
+		return cached;
+	}
+	let finish!: (facts: BoatErrorFacts) => void;
+	const pending = new Promise<BoatErrorFacts>((resolve) => {
+		finish = resolve;
+	});
+	// Publish before the first clone/read so concurrent consumers share one parse.
+	boatErrorFactsCache.set(response, pending);
+	void (async () => {
+		try {
+			if (response.bodyUsed || response.body?.locked) {
+				finish(emptyBoatErrorFacts);
+				return;
+			}
+			const body = (await response.clone().json()) as {
+				code?: unknown;
+				message?: unknown;
+				error?: { details?: { retryable?: unknown } };
+			} | null;
+			const allowed = new Set([
+				"sandbox_direct_failed",
+				"artifact_failed",
+				"stop_failed",
+				"api_key_action_forbidden",
+				"rate_limited",
+				"limit_reached",
+				"no_ready_machine",
+				"type_too_small",
+				"unknown_error",
+			]);
+			const code =
+				typeof body?.code === "string" && allowed.has(body.code)
+					? body.code
+					: "";
+			finish(
+				Object.freeze({
+					code,
+					retryableDirect:
+						response.status === 502 &&
+						code === "sandbox_direct_failed" &&
+						body?.error?.details?.retryable === true,
+					artifactTooLarge:
+						code === "artifact_failed" &&
+						typeof body?.message === "string" &&
+						/^Artifact is too large \(\d+ bytes > \d+\)\.?$/.test(body.message),
+				}),
+			);
+		} catch {
+			finish(emptyBoatErrorFacts);
+		}
+	})();
+	return pending;
 }

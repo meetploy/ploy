@@ -6,7 +6,8 @@
 	"type": "module",
 	"scripts": {
 		"boat:template": "node --no-warnings --enable-source-maps dist/boat-template.js",
-		"build": "tsc && resolve-tspaths && cp src/egress-proxy.cjs dist/egress-proxy.cjs",
+		"build": "tsc && resolve-tspaths && cp src/egress-proxy.cjs dist/egress-proxy.cjs && node ../../scripts/build-execution-guest-controller.mjs",
+		"controller:bundle": "node ../../scripts/build-execution-guest-controller.mjs",
 		"dev": "SANDBOX_NETWORK_ISOLATION=${SANDBOX_NETWORK_ISOLATION:-false} SANDBOX_AI_URL=${SANDBOX_AI_URL:-http://host.docker.internal:4003/ai} tsc-watch --onSuccess 'cp src/egress-proxy.cjs dist/egress-proxy.cjs && npm run start'",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
@@ -22,7 +23,8 @@
 		"@meetploy/shared": "workspace:*",
 		"drizzle-orm": "1.0.0-rc.4",
 		"hono": "^4.7.12",
-		"undici": "^8.11.2"
+		"undici": "^8.11.2",
+		"zod": "4.6.7"
 	},
 	"devDependencies": {
 		"typescript": "^5.7.3"
