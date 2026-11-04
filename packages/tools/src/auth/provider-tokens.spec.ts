@@ -16,10 +16,29 @@ describe("provider token encryption", () => {
 		const sealed = sealProviderToken("secret", "identity-1", "gho_token");
 		expect(openProviderToken("other", "identity-1", sealed)).toBeNull();
 		expect(openProviderToken("secret", "identity-2", sealed)).toBeNull();
+		const payload = Buffer.from(sealed.slice("v1:".length), "base64url");
+		payload[payload.length - 1] ^= 1;
 		expect(
-			openProviderToken("secret", "identity-1", `${sealed.slice(0, -2)}AA`),
+			openProviderToken(
+				"secret",
+				"identity-1",
+				`v1:${payload.toString("base64url")}`,
+			),
 		).toBeNull();
 		expect(openProviderToken("secret", "identity-1", "gho_token")).toBeNull();
 		expect(openProviderToken("secret", "identity-1", null)).toBeNull();
 	});
+});
+it("binds each ciphertext to its token column", () => {
+	const sealed = sealProviderToken(
+		"secret",
+		"identity-1:refresh_token",
+		"refresh",
+	);
+	expect(
+		openProviderToken("secret", "identity-1:access_token", sealed),
+	).toBeNull();
+	expect(openProviderToken("secret", "identity-1:refresh_token", sealed)).toBe(
+		"refresh",
+	);
 });
