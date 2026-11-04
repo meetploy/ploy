@@ -1,4 +1,5 @@
 export * from "./analytics.js";
+export * from "./cookie-domain.js";
 export * from "./emails.js";
 export * from "./hosted-pages.js";
 export * from "./oauth.js";

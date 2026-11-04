@@ -7,11 +7,17 @@ import { EmailAccessStatus, EmailDomainStatus } from "@meetploy/db";
 
 import { authEmailSender, authRoutes } from "./index.js";
 
-const { sqlite, findDeployment, findBinding, sendEmail } = vi.hoisted(() => ({
-	sqlite: { db: null as DatabaseSync | null },
-	findDeployment: vi.fn(),
-	findBinding: vi.fn(),
-	sendEmail: vi.fn(),
+const { sqlite, findDeployment, findBinding, sendEmail, cookieDomainError } =
+	vi.hoisted(() => ({
+		sqlite: { db: null as DatabaseSync | null },
+		findDeployment: vi.fn(),
+		findBinding: vi.fn(),
+		sendEmail: vi.fn(),
+		cookieDomainError: vi.fn(),
+	}));
+
+vi.mock("@meetploy/tools", () => ({
+	projectCookieDomainError: cookieDomainError,
 }));
 
 vi.mock("@meetploy/email", () => ({
@@ -333,6 +339,95 @@ describe("deployment auth runtime", () => {
 				subject: expect.stringMatching(/^Welcome to /),
 			}),
 		);
+	});
+});
+
+describe("shared session domain", () => {
+	function signup(origin: string) {
+		return app.request("/runtime/proj_1/dep_1/auth/signup", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"X-Ploy-Public-Origin": origin,
+			},
+			body: JSON.stringify({ email: "a@example.com", password: "password123" }),
+		});
+	}
+
+	function domainCookies(res: Response): string[] {
+		return res.headers
+			.getSetCookie()
+			.filter((cookie) => cookie.includes("Domain="));
+	}
+
+	beforeEach(() => {
+		sqlite.db = new DatabaseSync(":memory:");
+		cookieDomainError.mockReset();
+		cookieDomainError.mockResolvedValue(null);
+		findDeployment.mockResolvedValue({
+			id: "dep_1",
+			branch: "main",
+			project: {
+				organizationId: "org_1",
+				name: "Shop",
+				repository: { defaultBranch: "main" },
+				organization: { id: "org_1", emailAccess: null, emailDomains: [] },
+			},
+		});
+		findBinding.mockResolvedValue(
+			binding({
+				databaseId: `db_${Math.random().toString(36).slice(2)}`,
+				cookieDomain: "example.com",
+			}),
+		);
+	});
+
+	it("scopes cookies to the domain after re-validating it", async () => {
+		const res = await signup("https://app.example.com");
+		expect(domainCookies(res)).toEqual([
+			expect.stringContaining("Domain=example.com"),
+		]);
+		expect(cookieDomainError).toHaveBeenCalledWith({
+			domain: "example.com",
+			projectId: "proj_1",
+			organizationId: "org_1",
+		});
+	});
+
+	it("falls back to host-only cookies once the domain is no longer valid", async () => {
+		cookieDomainError.mockResolvedValue("not verified");
+		const res = await signup("https://app.example.com");
+		expect(res.status).toBe(200);
+		expect(domainCookies(res)).toEqual([]);
+	});
+
+	it("ignores the domain on hosts outside it", async () => {
+		const res = await signup("https://shop.ploy.app");
+		expect(domainCookies(res)).toEqual([]);
+		expect(cookieDomainError).not.toHaveBeenCalled();
+	});
+
+	it("trusts sibling origins under the domain and nothing broader", async () => {
+		const preflight = (origin: string) =>
+			app.request("/runtime/proj_1/dep_1/auth/signin", {
+				method: "OPTIONS",
+				headers: {
+					Origin: origin,
+					"X-Ploy-Public-Origin": "https://auth.example.com",
+				},
+			});
+		const sibling = await preflight("https://app.example.com");
+		expect(sibling.headers.get("Access-Control-Allow-Origin")).toBe(
+			"https://app.example.com",
+		);
+		for (const origin of [
+			"http://app.example.com",
+			"https://example.com.evil.com",
+			"https://evil.com",
+		]) {
+			const res = await preflight(origin);
+			expect(res.headers.get("Access-Control-Allow-Origin")).toBeNull();
+		}
 	});
 });
 

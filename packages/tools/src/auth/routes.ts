@@ -13,6 +13,7 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
 import { createAuthAnalyticsRoutes } from "./analytics.js";
+import { isHostWithinDomain } from "./cookie-domain.js";
 import {
 	emailCodeMessage,
 	magicLinkMessage,
@@ -109,6 +110,7 @@ interface PasskeyRegisterFlow {
 	origin: string;
 	userId: string;
 	email: string;
+	rpId: string;
 	newUser: boolean;
 	metadata: Record<string, unknown> | null;
 }
@@ -117,6 +119,7 @@ interface PasskeyLoginFlow {
 	kind: "passkey-login";
 	challenge: string;
 	origin: string;
+	rpId: string;
 }
 
 interface StoredPasskey {
@@ -150,6 +153,8 @@ const EMAIL_CODE_PURPOSE = "email_code";
 /** Expired link tokens are kept this long before they are deleted. */
 const EXPIRED_TOKEN_RETENTION_MS = 24 * 60 * 60 * 1000;
 const ERROR_PARAM = "ploy_auth_error";
+const CORS_METHODS = "GET, POST, PATCH, DELETE";
+const CORS_HEADERS = "Content-Type, Authorization";
 const STATUS_PARAM = "ploy_auth_status";
 
 const SCHEMA_CHECK_TTL_MS = 5 * 60 * 1000;
@@ -369,6 +374,53 @@ async function insertUser(
 	};
 }
 
+/** Path and, when configured, the shared parent domain of every auth cookie. */
+function cookieScope(rt: AuthRuntime): { path: "/"; domain?: string } {
+	return rt.cookieDomain
+		? { path: "/", domain: rt.cookieDomain }
+		: { path: "/" };
+}
+
+/**
+ * Expire a cookie under the scope it was set with, and the host-only variant
+ * too, so a cookie set before the domain was configured is cleared as well.
+ */
+function clearCookie(c: AuthContext, rt: AuthRuntime, name: string): void {
+	deleteCookie(c, name, { path: "/" });
+	if (rt.cookieDomain) {
+		deleteCookie(c, name, cookieScope(rt));
+	}
+}
+
+/**
+ * Passkey relying party ID. With a cookie domain it is that parent domain, so
+ * one passkey works on every subdomain that shares the session.
+ */
+function passkeyRpId(rt: AuthRuntime, origin: string): string {
+	const { hostname } = new URL(origin);
+	return rt.cookieDomain && isHostWithinDomain(hostname, rt.cookieDomain)
+		? rt.cookieDomain
+		: hostname;
+}
+
+/**
+ * A sibling origin under the cookie domain that may call the auth routes with
+ * credentials, e.g. app.example.com calling auth.example.com.
+ */
+function corsOrigin(c: AuthContext, rt: AuthRuntime): string | null {
+	const origin = c.req.header("Origin");
+	if (!origin || !rt.cookieDomain || !rt.isAllowedAppOrigin(origin)) {
+		return null;
+	}
+	try {
+		return isHostWithinDomain(new URL(origin).hostname, rt.cookieDomain)
+			? origin
+			: null;
+	} catch {
+		return null;
+	}
+}
+
 async function startSession(
 	c: AuthContext,
 	rt: AuthRuntime,
@@ -385,11 +437,15 @@ async function startSession(
 		 VALUES (?, ?, ?, ?, ?)`,
 		[sessionId, user.id, hashToken(token), expiresAt.toISOString(), now()],
 	);
+	if (rt.cookieDomain) {
+		// A host-only cookie from before the domain was set would shadow this one.
+		deleteCookie(c, SESSION_COOKIE, { path: "/" });
+	}
 	setCookie(c, SESSION_COOKIE, token, {
+		...cookieScope(rt),
 		httpOnly: true,
 		secure: rt.secureCookies,
 		sameSite: "Lax",
-		path: "/",
 		maxAge: rt.settings.sessionExpiry,
 	});
 }
@@ -439,11 +495,11 @@ async function requireUser(
 
 function setFlowCookie(c: AuthContext, rt: AuthRuntime, value: object): void {
 	setCookie(c, FLOW_COOKIE, signFlow(value, rt.secret), {
+		...cookieScope(rt),
 		httpOnly: true,
 		secure: rt.secureCookies,
 		// Apple returns with a cross-site form POST, which drops Lax cookies.
 		sameSite: rt.secureCookies ? "None" : "Lax",
-		path: "/",
 		maxAge: FLOW_TTL_SECONDS,
 	});
 }
@@ -454,7 +510,7 @@ function takeFlow<T extends { kind: string }>(
 	kind: T["kind"],
 ): T {
 	const flow = verifyFlow<T>(getCookie(c, FLOW_COOKIE), rt.secret);
-	deleteCookie(c, FLOW_COOKIE, { path: "/" });
+	clearCookie(c, rt, FLOW_COOKIE);
 	if (flow?.kind !== kind) {
 		throw new AuthHttpError(
 			400,
@@ -1117,9 +1173,28 @@ export function createAuthRoutes(
 
 	app.use("*", async (c, next) => {
 		const rt = await options.resolveRuntime(c);
-		await ensureSchema(rt);
+		if (c.req.method !== "OPTIONS") {
+			await ensureSchema(rt);
+		}
 		c.set("authRuntime", rt);
 		await next();
+		const allowedOrigin = corsOrigin(c, rt);
+		if (allowedOrigin) {
+			c.header("Access-Control-Allow-Origin", allowedOrigin);
+			c.header("Access-Control-Allow-Credentials", "true");
+		}
+		if (rt.cookieDomain) {
+			c.header("Vary", "Origin", { append: true });
+		}
+	});
+
+	app.options("*", (c) => {
+		if (corsOrigin(c, c.get("authRuntime"))) {
+			c.header("Access-Control-Allow-Methods", CORS_METHODS);
+			c.header("Access-Control-Allow-Headers", CORS_HEADERS);
+			c.header("Access-Control-Max-Age", "600");
+		}
+		return c.body(null, 204);
 	});
 
 	const handle =
@@ -1600,7 +1675,7 @@ export function createAuthRoutes(
 					[hashToken(token)],
 				);
 			}
-			deleteCookie(c, SESSION_COOKIE, { path: "/" });
+			clearCookie(c, rt, SESSION_COOKIE);
 			return c.json({ success: true });
 		}),
 	);
@@ -1669,7 +1744,7 @@ export function createAuthRoutes(
 		const providerId = c.req.param("provider") ?? "";
 		const params = c.req.method === "POST" ? await readForm(c) : c.req.query();
 		const flow = verifyFlow<OAuthFlow>(getCookie(c, FLOW_COOKIE), rt.secret);
-		deleteCookie(c, FLOW_COOKIE, { path: "/" });
+		clearCookie(c, rt, FLOW_COOKIE);
 		const fallback = resolveRedirect(rt, undefined);
 		if (
 			flow?.kind !== "oauth" ||
@@ -1725,10 +1800,11 @@ export function createAuthRoutes(
 			requirePasskeys(rt);
 			await rateLimit(rt, "challengePerIp", rt.clientIp);
 			const origin = requestOrigin(c, rt);
+			const rpId = passkeyRpId(rt, origin);
 			const body = await readJson(c);
 			const signedIn = await currentUser(c, rt);
 
-			let flow: Omit<PasskeyRegisterFlow, "challenge">;
+			let flow: Omit<PasskeyRegisterFlow, "challenge" | "rpId">;
 			let excludeCredentials: {
 				id: string;
 				transports?: AuthenticatorTransportFuture[];
@@ -1779,7 +1855,7 @@ export function createAuthRoutes(
 
 			const optionsJSON = await generateRegistrationOptions({
 				rpName: rt.rpName,
-				rpID: new URL(origin).hostname,
+				rpID: rpId,
 				userName: flow.email,
 				userID: new TextEncoder().encode(flow.userId),
 				attestationType: "none",
@@ -1789,7 +1865,11 @@ export function createAuthRoutes(
 					userVerification: "preferred",
 				},
 			});
-			setFlowCookie(c, rt, { ...flow, challenge: optionsJSON.challenge });
+			setFlowCookie(c, rt, {
+				...flow,
+				rpId,
+				challenge: optionsJSON.challenge,
+			});
 			return c.json({ options: optionsJSON });
 		}),
 	);
@@ -1807,7 +1887,7 @@ export function createAuthRoutes(
 					response: body.response as RegistrationResponseJSON,
 					expectedChallenge: flow.challenge,
 					expectedOrigin: flow.origin,
-					expectedRPID: new URL(flow.origin).hostname,
+					expectedRPID: flow.rpId,
 					requireUserVerification: false,
 				});
 			} catch {
@@ -1879,14 +1959,16 @@ export function createAuthRoutes(
 			requirePasskeys(rt);
 			await rateLimit(rt, "challengePerIp", rt.clientIp);
 			const origin = requestOrigin(c, rt);
+			const rpId = passkeyRpId(rt, origin);
 			const optionsJSON = await generateAuthenticationOptions({
-				rpID: new URL(origin).hostname,
+				rpID: rpId,
 				userVerification: "preferred",
 			});
 			const flow: PasskeyLoginFlow = {
 				kind: "passkey-login",
 				challenge: optionsJSON.challenge,
 				origin,
+				rpId,
 			};
 			setFlowCookie(c, rt, flow);
 			return c.json({ options: optionsJSON });
@@ -1925,7 +2007,7 @@ export function createAuthRoutes(
 					response,
 					expectedChallenge: flow.challenge,
 					expectedOrigin: flow.origin,
-					expectedRPID: new URL(flow.origin).hostname,
+					expectedRPID: flow.rpId,
 					requireUserVerification: false,
 					credential: {
 						id: passkey.id,

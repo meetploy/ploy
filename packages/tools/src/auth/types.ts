@@ -122,6 +122,13 @@ export interface AuthRuntime {
 	appOrigin: string | null;
 	/** Whether a browser origin may start passkey or OAuth flows. */
 	isAllowedAppOrigin: (origin: string) => boolean;
+	/**
+	 * Parent domain every auth cookie is scoped to, so one session is valid on
+	 * all of its subdomains. Must already be validated for this project and
+	 * contain the request host. It is also the passkey relying party ID, and
+	 * sibling origins under it may call the auth routes with credentials.
+	 */
+	cookieDomain?: string | null;
 	clientIp: string | null;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;

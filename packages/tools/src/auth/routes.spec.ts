@@ -1638,3 +1638,124 @@ describe("imported social accounts", () => {
 		).toEqual({ n: 1 });
 	});
 });
+
+describe("shared cookie domain", () => {
+	const sibling = "https://auth.example.com";
+
+	function sharedSetup() {
+		return setup(
+			{},
+			{
+				cookieDomain: "example.com",
+				isAllowedAppOrigin: (origin) =>
+					origin === "https://app.example.com" || origin === sibling,
+			},
+		);
+	}
+
+	function setCookies(response: Response, name: string): string[] {
+		return response.headers
+			.getSetCookie()
+			.filter((header) => header.startsWith(`${name}=`));
+	}
+
+	it("scopes the session cookie to the domain and clears the host-only one", async () => {
+		const { app } = sharedSetup();
+		const signup = await app.request(
+			"/signup",
+			json({ email: "a@example.com", password: "password123" }),
+		);
+		const cookies = setCookies(signup, SESSION_COOKIE);
+		expect(cookies).toHaveLength(2);
+		expect(cookies[0]).toContain("Max-Age=0");
+		expect(cookies[0]).not.toContain("Domain=");
+		expect(cookies[1]).toContain("Domain=example.com");
+		expect(cookies[1]).toContain("HttpOnly");
+	});
+
+	it("clears both cookie scopes on sign-out", async () => {
+		const { app } = sharedSetup();
+		const signout = await app.request("/signout", json({}));
+		const cookies = setCookies(signout, SESSION_COOKIE);
+		expect(cookies).toHaveLength(2);
+		expect(cookies.every((cookie) => cookie.includes("Max-Age=0"))).toBe(true);
+		expect(
+			cookies.some((cookie) => cookie.includes("Domain=example.com")),
+		).toBe(true);
+	});
+
+	it("keeps cookies host-only without a domain", async () => {
+		const { app } = setup();
+		const signup = await app.request(
+			"/signup",
+			json({ email: "a@example.com", password: "password123" }),
+		);
+		const cookies = setCookies(signup, SESSION_COOKIE);
+		expect(cookies).toHaveLength(1);
+		expect(cookies[0]).not.toContain("Domain=");
+	});
+
+	it("scopes flow cookies to the domain", async () => {
+		const { app } = sharedSetup();
+		const res = await app.request(
+			"/passkey/login/options",
+			json({}, { Origin: "https://app.example.com" }),
+		);
+		expect(setCookies(res, FLOW_COOKIE)[0]).toContain("Domain=example.com");
+	});
+
+	it("uses the cookie domain as the passkey relying party", async () => {
+		const { app } = sharedSetup();
+		const res = await app.request(
+			"/passkey/login/options",
+			json({}, { Origin: sibling }),
+		);
+		expect(res.status).toBe(200);
+		const { options } = (await res.json()) as { options: { rpId: string } };
+		expect(options.rpId).toBe("example.com");
+	});
+
+	it("answers credentialed CORS for sibling origins only", async () => {
+		const { app } = sharedSetup();
+		const preflight = await app.request("/signin", {
+			method: "OPTIONS",
+			headers: { Origin: sibling },
+		});
+		expect(preflight.status).toBe(204);
+		expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe(sibling);
+		expect(preflight.headers.get("Access-Control-Allow-Credentials")).toBe(
+			"true",
+		);
+		expect(preflight.headers.get("Access-Control-Allow-Headers")).toContain(
+			"Content-Type",
+		);
+
+		const me = await app.request("/me", { headers: { Origin: sibling } });
+		expect(me.headers.get("Access-Control-Allow-Origin")).toBe(sibling);
+
+		const foreign = await app.request("/me", {
+			headers: { Origin: "https://evil.com" },
+		});
+		expect(foreign.headers.get("Access-Control-Allow-Origin")).toBeNull();
+	});
+
+	it("never answers CORS without a cookie domain", async () => {
+		const { app } = setup(
+			{},
+			{ isAllowedAppOrigin: (origin) => origin === sibling },
+		);
+		const preflight = await app.request("/signin", {
+			method: "OPTIONS",
+			headers: { Origin: sibling },
+		});
+		expect(preflight.headers.get("Access-Control-Allow-Origin")).toBeNull();
+	});
+
+	it("redirects to sibling origins the runtime allows", () => {
+		const { runtime } = sharedSetup();
+		expect(resolveRedirect(runtime, `${sibling}/done`)).toBe(`${sibling}/done`);
+		expect(resolveRedirect(runtime, "https://evil.example.org/")).toBe(
+			"https://app.example.com/",
+		);
+	});
+});
