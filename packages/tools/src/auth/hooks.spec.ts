@@ -242,3 +242,44 @@ describe("auth hook transport privacy", () => {
 		);
 	});
 });
+
+describe("elapsed auth hook deadlines", () => {
+	it.each(["call", "body"] as const)(
+		"fails closed when %s work finishes after the deadline before timers run",
+		async (phase) => {
+			const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+			try {
+				const hooks = createAuthHooks({
+					beforeTimeoutMs: 10,
+					call: () => {
+						if (phase === "call") {
+							clock.mockReturnValue(20);
+						}
+						return Promise.resolve(
+							new Response(
+								new ReadableStream<Uint8Array>({
+									pull(controller) {
+										if (phase === "body") {
+											clock.mockReturnValue(20);
+										}
+										controller.enqueue(
+											new TextEncoder().encode(
+												JSON.stringify({ success: true }),
+											),
+										);
+										controller.close();
+									},
+								}),
+							),
+						);
+					},
+				});
+				await expect(hooks.before("beforeSignIn", {})).rejects.toMatchObject({
+					message: "beforeSignIn did not answer within 10ms",
+				});
+			} finally {
+				clock.mockRestore();
+			}
+		},
+	);
+});

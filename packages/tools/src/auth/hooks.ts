@@ -121,12 +121,29 @@ async function invoke(
 	timeoutMs: number,
 ): Promise<unknown> {
 	const controller = new AbortController();
+	const deadline = performance.now() + timeoutMs;
+	const timeoutError = new DOMException(
+		"Auth hook deadline exceeded",
+		"TimeoutError",
+	);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
+		const timeout = new Promise<never>((_resolve, reject) => {
+			timer = setTimeout(() => {
+				controller.abort(timeoutError);
+				reject(timeoutError);
+			}, timeoutMs);
+		});
 		return await Promise.race([
+			timeout,
 			(async () => {
 				const response = await call(name, event, controller.signal);
 				const body = await readHookResponse(response, name, controller.signal);
+				// Completion can beat an overdue timer after the event loop was blocked.
+				if (performance.now() >= deadline) {
+					controller.abort(timeoutError);
+					throw timeoutError;
+				}
 				if (
 					!response.ok ||
 					body?.success !== true ||
@@ -141,16 +158,6 @@ async function invoke(
 				}
 				return body.skipped ? null : (body.result ?? null);
 			})(),
-			new Promise<never>((_resolve, reject) => {
-				timer = setTimeout(() => {
-					const error = new DOMException(
-						"Auth hook deadline exceeded",
-						"TimeoutError",
-					);
-					controller.abort(error);
-					reject(error);
-				}, timeoutMs);
-			}),
 		]);
 	} catch (error) {
 		if (error instanceof AuthHookFailedError) {
