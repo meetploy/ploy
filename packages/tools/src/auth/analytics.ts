@@ -17,6 +17,7 @@ import {
 	verifySessionToken,
 	isCookieDomainTrusted,
 	sharedSessionCookie,
+	sessionCookieDomain,
 } from "./tokens.js";
 
 import type { AuthRuntime } from "./types.js";
@@ -128,10 +129,7 @@ async function verifiedSession(
 	const now = Date.now();
 	if (
 		!payload ||
-		!isCookieDomainTrusted(
-			payload,
-			rt.validatedCookieDomain ?? rt.cookieDomain,
-		) ||
+		!isCookieDomainTrusted(payload, sessionCookieDomain(rt)) ||
 		payload.exp * 1000 <= now
 	) {
 		throw new HTTPException(403, {
@@ -379,7 +377,7 @@ function sessionCookie(c: Context, rt: AuthRuntime): string | undefined {
 		sharedSessionCookie(
 			c.req.header("Cookie"),
 			rt.secret,
-			rt.validatedCookieDomain ?? rt.cookieDomain,
+			sessionCookieDomain(rt),
 		) ?? getCookie(c, SESSION_COOKIE)
 	);
 }

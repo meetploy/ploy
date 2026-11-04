@@ -6,6 +6,8 @@ import {
 	timingSafeEqual,
 } from "node:crypto";
 
+import type { AuthRuntime } from "./types.js";
+
 export const DEFAULT_SESSION_EXPIRY = 60 * 60 * 24 * 7;
 export const SESSION_COOKIE = "ploy_session";
 export const FLOW_COOKIE = "ploy_auth_flow";
@@ -328,4 +330,12 @@ export function sharedSessionCookie(
 		}
 	}
 	return undefined;
+}
+/** An explicit null revokes sharing; only undefined permits the legacy fallback. */
+export function sessionCookieDomain(
+	rt: Pick<AuthRuntime, "cookieDomain" | "validatedCookieDomain">,
+): string | null | undefined {
+	return rt.validatedCookieDomain === undefined
+		? rt.cookieDomain
+		: rt.validatedCookieDomain;
 }

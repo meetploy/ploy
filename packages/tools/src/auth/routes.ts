@@ -62,6 +62,7 @@ import {
 	verifySessionToken,
 	isCookieDomainTrusted,
 	sharedSessionCookie,
+	sessionCookieDomain,
 } from "./tokens.js";
 import {
 	isAuthProviderId,
@@ -460,7 +461,7 @@ function sessionToken(c: AuthContext, rt: AuthRuntime): string | undefined {
 	const shared = sharedSessionCookie(
 		c.req.header("Cookie"),
 		rt.secret,
-		rt.validatedCookieDomain ?? rt.cookieDomain,
+		sessionCookieDomain(rt),
 	);
 	if (shared) {
 		if (cookie !== shared && rt.cookieDomain) {
@@ -487,9 +488,7 @@ async function currentUser(
 	if (!payload) {
 		return null;
 	}
-	if (
-		!isCookieDomainTrusted(payload, rt.validatedCookieDomain ?? rt.cookieDomain)
-	) {
+	if (!isCookieDomainTrusted(payload, sessionCookieDomain(rt))) {
 		clearPreviousCookieScope(c, rt, SESSION_COOKIE, payload.cookieDomain);
 		return null;
 	}
@@ -552,7 +551,7 @@ function takeFlow<T extends { kind: string }>(
 	clearPreviousCookieScope(c, rt, FLOW_COOKIE, flow?.cookieDomain);
 	if (
 		flow?.kind !== kind ||
-		!isCookieDomainTrusted(flow, rt.validatedCookieDomain ?? rt.cookieDomain)
+		!isCookieDomainTrusted(flow, sessionCookieDomain(rt))
 	) {
 		throw new AuthHttpError(
 			400,
@@ -1810,10 +1809,7 @@ export function createAuthRoutes(
 		const fallback = resolveRedirect(rt, undefined);
 		if (
 			flow?.kind !== "oauth" ||
-			!isCookieDomainTrusted(
-				flow,
-				rt.validatedCookieDomain ?? rt.cookieDomain,
-			) ||
+			!isCookieDomainTrusted(flow, sessionCookieDomain(rt)) ||
 			flow.provider !== providerId ||
 			!params.state ||
 			params.state !== flow.state

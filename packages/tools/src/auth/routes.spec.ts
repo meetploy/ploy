@@ -2009,3 +2009,64 @@ it("prefers the shared session over a stale sibling host cookie and revokes it o
 		).status,
 	).toBe(401);
 });
+it("treats an explicitly revoked domain as authoritative over stale request scope", async () => {
+	const { app, runtime, store } = setup(
+		{},
+		{ cookieDomain: "example.com", validatedCookieDomain: "example.com" },
+	);
+	await app.request("/config");
+	const session = createSessionToken(
+		"u",
+		"a@example.com",
+		runtime.secret,
+		3600,
+		"example.com",
+	);
+	store.db
+		.prepare("INSERT INTO ploy_users (id,email) VALUES (?,?)")
+		.run("u", "a@example.com");
+	store.db
+		.prepare(
+			"INSERT INTO ploy_sessions (id,user_id,token_hash,expires_at) VALUES (?,?,?,?)",
+		)
+		.run(
+			session.sessionId,
+			"u",
+			hashToken(session.token),
+			session.expiresAt.toISOString(),
+		);
+	runtime.validatedCookieDomain = null;
+	expect(
+		(
+			await app.request("/me", {
+				headers: { Authorization: `Bearer ${session.token}` },
+			})
+		).status,
+	).toBe(401);
+});
+it("expires the previous shared cookie before a host-only sign-in after disabling sharing", async () => {
+	const { app, runtime } = setup({}, { cookieDomain: "example.com" });
+	const body = { email: "a@example.com", password: "password123" };
+	const signup = await app.request("/signup", json(body));
+	const old = signup.headers
+		.getSetCookie()
+		.find(
+			(value) =>
+				value.startsWith(`${SESSION_COOKIE}=`) && !value.includes("Max-Age=0"),
+		)!
+		.split(";")[0];
+	runtime.cookieDomain = null;
+	const signin = await app.request("/signin", json(body, { Cookie: old }));
+	expect(signin.status).toBe(200);
+	const values = signin.headers
+		.getSetCookie()
+		.filter((value) => value.startsWith(`${SESSION_COOKIE}=`));
+	expect(values[0]).toContain("Domain=example.com");
+	expect(values[0]).toContain("Max-Age=0");
+	const current = values.at(-1)!;
+	expect(current).not.toContain("Domain=");
+	expect(
+		(await app.request("/me", { headers: { Cookie: current.split(";")[0] } }))
+			.status,
+	).toBe(200);
+});
