@@ -510,12 +510,10 @@ function SessionDomainSetting({
 					<SelectValue />
 				</SelectTrigger>
 				<SelectContent>
-					<SelectItem value={HOST_ONLY}>
-						Off: each host has its own session
-					</SelectItem>
+					<SelectItem value={HOST_ONLY}>Off</SelectItem>
 					{options.map((domain) => (
 						<SelectItem key={domain} value={domain}>
-							{domain} and *.{domain}
+							{domain}
 						</SelectItem>
 					))}
 					{unavailable && (
@@ -536,7 +534,7 @@ function SessionDomainSetting({
 						</Link>
 					</>
 				) : (
-					"A session started on one subdomain is valid on all of them, and passkeys work on every subdomain. Every host under the domain receives the session cookie, so only choose a domain whose subdomains you all trust."
+					"Sign users in once on the chosen domain and all of its subdomains; passkeys work on each of them. Every host under it receives the session cookie, so only pick a domain whose subdomains you trust."
 				)}
 			</p>
 			{value !== (authBinding.cookieDomain ?? HOST_ONLY) && (
