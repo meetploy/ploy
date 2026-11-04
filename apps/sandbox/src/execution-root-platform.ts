@@ -13,7 +13,8 @@ import {
 import { rootTransportHoldsAllocation } from "@meetploy/sandbox-core/private-root-custody";
 
 import { loadControllerSigners } from "./execution-controller-service.js";
-import { executionLedgerStore } from "./execution-ledger-store.js";
+import { executionGrowthLedgerStore } from "./execution-ledger-store.js";
+import { assertNativeResourceOwnerGrowth } from "./execution-resource-owner-preflight.js";
 
 import type { PrivateExecutionControllerServiceOptions } from "./execution-controller-service.js";
 import type {
@@ -303,8 +304,25 @@ export class PrivateExecutionRootPlatform {
 
 /** Real persisted current registry + signed Source HTTP composition, deliberately unmounted. */
 export function createPrivateExecutionRootPlatform(): PrivateExecutionRootPlatform {
-	return new PrivateExecutionRootPlatform({
-		store: executionLedgerStore,
+	return new NativeOwnerCheckedRootPlatform({
+		store: executionGrowthLedgerStore,
 		loadSigners: loadControllerSigners,
 	});
+}
+class NativeOwnerCheckedRootPlatform extends PrivateExecutionRootPlatform {
+	public override async authorizeTrustedOperation(
+		pin: ExecutionRootAuthorizationPin,
+		requestHash: string,
+	): ReturnType<PrivateExecutionRootPlatform["authorizeTrustedOperation"]> {
+		const parsed = executionRootAuthorizationPinSchema.parse(pin);
+		await assertNativeResourceOwnerGrowth(
+			{
+				organizationId: parsed.subject.organizationId,
+				projectId: parsed.subject.projectId,
+				allocationId: parsed.subject.allocationId,
+			},
+			parsed.subject.attemptId,
+		);
+		return await super.authorizeTrustedOperation(parsed, requestHash);
+	}
 }

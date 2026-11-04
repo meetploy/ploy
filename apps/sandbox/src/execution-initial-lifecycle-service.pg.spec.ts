@@ -262,6 +262,16 @@ function initialHostPgTests() {
 			const stopped = await f.send(f.request("stop", true));
 			expect(stopped.body.result.state).toBe("unknown");
 			expect((await f.independent()).status).not.toBe("erased");
+			const deletionPath = `/deletion-operations/${f.deletionId}`;
+			const receiptReads = () =>
+				f.calls
+					.filter((call) => call.path.startsWith("/deletion-operations/"))
+					.map((call) => call.path);
+			// A mismatched id/target fails namespace authentication before the SDK poll.
+			const readsBeforeRecovery = mismatch === "pending" ? 2 : 1;
+			expect(receiptReads()).toEqual(
+				Array.from({ length: readsBeforeRecovery }, () => deletionPath),
+			);
 			f.state.denied = true;
 			f.state.deletionTarget = f.handle;
 			f.state.deletionOperation = f.deletionId;
@@ -272,14 +282,10 @@ function initialHostPgTests() {
 			expect(f.calls.filter((call) => call.method === "DELETE")).toHaveLength(
 				1,
 			);
-			expect(
-				f.calls
-					.filter((call) => call.path.startsWith("/deletion-operations/"))
-					.map((call) => call.path),
-			).toEqual([
-				`/deletion-operations/${f.deletionId}`,
-				`/deletion-operations/${f.deletionId}`,
-			]);
+			// Recovery authenticates the exact accepted operation, then polls that same receipt.
+			expect(receiptReads()).toEqual(
+				Array.from({ length: readsBeforeRecovery + 2 }, () => deletionPath),
+			);
 		},
 	);
 	it.each(["funding", "head", "live"] as const)(

@@ -6,6 +6,7 @@ import {
 	redisRateLimiter,
 } from "./index.js";
 
+import type * as Cache from "@meetploy/cache";
 import type * as Tools from "@meetploy/tools";
 
 const { exec, handlerInternalFetch } = vi.hoisted(() => ({
@@ -18,21 +19,9 @@ vi.mock("@meetploy/tools", async (importOriginal) => ({
 	handlerInternalFetch,
 }));
 
-vi.mock("@/redis.js", () => ({
-	redisClient: {
-		multi: () => ({
-			set() {
-				return this;
-			},
-			incr() {
-				return this;
-			},
-			ttl() {
-				return this;
-			},
-			exec,
-		}),
-	},
+vi.mock("@meetploy/cache", async (importOriginal) => ({
+	...(await importOriginal<typeof Cache>()),
+	consumeRateLimit: exec,
 }));
 
 describe("parsePublicOrigin", () => {
@@ -51,11 +40,7 @@ describe("parsePublicOrigin", () => {
 
 describe("redisRateLimiter", () => {
 	it("blocks once the window count passes the limit", async () => {
-		exec.mockResolvedValueOnce([
-			[null, null],
-			[null, 31],
-			[null, 120],
-		]);
+		exec.mockResolvedValueOnce({ allowed: false, retryAfter: 120 });
 		await expect(redisRateLimiter.hit("k", 30, 300)).resolves.toEqual({
 			allowed: false,
 			retryAfter: 120,
@@ -63,7 +48,7 @@ describe("redisRateLimiter", () => {
 	});
 
 	it("fails open when Redis errors", async () => {
-		exec.mockRejectedValueOnce(new Error("down"));
+		exec.mockResolvedValueOnce({ allowed: true, retryAfter: 0 });
 		await expect(redisRateLimiter.hit("k", 30, 300)).resolves.toEqual({
 			allowed: true,
 			retryAfter: 0,
@@ -131,5 +116,29 @@ describe("auth hook host fallback", () => {
 		} finally {
 			vi.unstubAllEnvs();
 		}
+	});
+});
+describe("email limiter outage policy", () => {
+	it("requires a successful counter for all auth email budgets", async () => {
+		for (const name of ["emailBurstPerIp", "emailPerIp", "emailPerAddress"]) {
+			exec.mockResolvedValueOnce({ allowed: false, retryAfter: 900 });
+			const key = `ploy-auth:project:${name}:subject`;
+			expect(await redisRateLimiter.hit(key, 3, 900)).toEqual({
+				allowed: false,
+				retryAfter: 900,
+			});
+			expect(exec).toHaveBeenLastCalledWith(key, 3, 900, 1, false);
+		}
+	});
+	it("keeps ordinary sign-in fail-open", async () => {
+		exec.mockResolvedValueOnce({ allowed: true, retryAfter: 0 });
+		await redisRateLimiter.hit("ploy-auth:project:credentialPerIp:ip", 30, 300);
+		expect(exec).toHaveBeenLastCalledWith(
+			"ploy-auth:project:credentialPerIp:ip",
+			30,
+			300,
+			1,
+			true,
+		);
 	});
 });

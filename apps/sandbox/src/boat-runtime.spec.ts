@@ -97,6 +97,26 @@ function fakeApi(overrides: Record<string, unknown> = {}) {
 		(method: string, result: unknown = {}) =>
 		(args: unknown) => {
 			calls.push({ method, args });
+			if (method === "writeFile") {
+				const request = (
+					args as {
+						fileWriteRequest: {
+							path: string;
+							content: string;
+							encoding?: "utf8" | "base64";
+						};
+					}
+				).fileWriteRequest;
+				const encoding = request.encoding ?? "utf8";
+				return Promise.resolve({
+					ok: true,
+					success: true,
+					type: "file.written",
+					path: request.path,
+					encoding,
+					size: Buffer.byteLength(request.content, encoding),
+				});
+			}
 			return Promise.resolve(result);
 		};
 	const api = {
@@ -460,7 +480,7 @@ describe("BoatRuntime file transport failures", () => {
 			const writeFile = vi
 				.fn()
 				.mockRejectedValueOnce(transportError())
-				.mockResolvedValue({});
+				.mockImplementation(fakeApi().api.writeFile);
 			const { api, calls } = fakeApi({ writeFile });
 			await new BoatRuntime({ api }).writeFile("bx_fixture", path, "");
 			expect(writeFile).toHaveBeenCalledTimes(2);
@@ -475,7 +495,7 @@ describe("BoatRuntime file transport failures", () => {
 		const writeFile = vi
 			.fn()
 			.mockRejectedValueOnce(transportError())
-			.mockResolvedValue({});
+			.mockImplementation(fakeApi().api.writeFile);
 		const { api, calls } = fakeApi({ writeFile });
 		await new BoatRuntime({ api }).exec("bx_fixture", "customer-command", {
 			env: { TOKEN: "synthetic-secret" },

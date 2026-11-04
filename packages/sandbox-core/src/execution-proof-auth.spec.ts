@@ -783,3 +783,80 @@ it(
 	"rejects a PRIVATE KEY PEM masquerading as public trust metadata",
 	privatePemIsNotPublicMetadata,
 );
+async function liveRequestSignerAccess() {
+	for (const enumerable of [false, true]) {
+		const f = fixture();
+		let keyReads = 0;
+		let revoked = false;
+		let revokeDuringTrustRead = false;
+		let proofCalls = 0;
+		let publicationCalls = 0;
+		const requestSigner = {
+			issuerId: "platform",
+			keyId: "platform-request",
+			keyRevision: 1,
+			registryRevision: 1,
+			get privateKey() {
+				keyReads++;
+				if (revoked) {
+					throw Error("PUBLIC_SIGNER_REVOKED");
+				}
+				return f.requestKey;
+			},
+		};
+		Object.defineProperty(requestSigner, "privateKey", { enumerable });
+		const client = new ExecutionProofClient({
+			origin: "https://private-backend.invalid",
+			clock: () => 1000,
+			readCurrentTrust: async () => {
+				if (revokeDuringTrustRead) {
+					revoked = true;
+				}
+				return f.context;
+			},
+			requestSigner,
+			transport: async (url, init) => {
+				expect(String(init?.body)).not.toContain("PRIVATE KEY");
+				if (String(url).endsWith("/ready-publication")) {
+					publicationCalls++;
+					verifyExecutionReadyPublication(String(init?.body), f.context, 1000);
+					throw Error("PUBLIC synthetic acknowledgement loss");
+				}
+				proofCalls++;
+				const request = verifyPlatformExecutionProofRequest(
+					String(init?.body),
+					f.context,
+					1000,
+				);
+				return Response.json(backendReply(f, request, initialProof(), 1000));
+			},
+		});
+		expect(keyReads).toBe(0);
+		requestSigner.keyId = "PUBLIC-mutated-caller-identity";
+		expect(
+			(await client.request("initial-admission", f.initial.subject)).action,
+		).toBe("initial-admission");
+		expect(keyReads).toBe(1);
+		await expect(client.publishReady(publicationSubject(f))).rejects.toThrow(
+			"EXECUTION_PUBLICATION_UNCERTAIN",
+		);
+		expect(keyReads).toBe(2);
+		expect(proofCalls).toBe(1);
+		expect(publicationCalls).toBe(1);
+		revokeDuringTrustRead = true;
+		await expect(
+			client.request("initial-admission", f.initial.subject),
+		).rejects.toThrow("PUBLIC_SIGNER_REVOKED");
+		await expect(client.publishReady(publicationSubject(f))).rejects.toThrow(
+			"PUBLIC_SIGNER_REVOKED",
+		);
+		expect(keyReads).toBe(4);
+		expect(proofCalls).toBe(1);
+		expect(publicationCalls).toBe(1);
+		expect(JSON.stringify(client)).not.toContain("PRIVATE KEY");
+	}
+}
+it(
+	"preserves live signer getters without constructor reads and rechecks revocation before proof and ready sends",
+	liveRequestSignerAccess,
+);

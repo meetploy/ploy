@@ -4,6 +4,7 @@ import { ResponseError } from "@boatdev/sdk";
 
 import { shellQuote } from "@meetploy/sandbox-core";
 
+import { isBoatFileWriteAck } from "./boat-file-write-ack.js";
 import { observeGuestSetupDiagnostic } from "./boat-setup-diagnostic.js";
 
 import type { BoatApi } from "@boatdev/sdk";
@@ -272,7 +273,7 @@ export async function advanceBoatRecipe(
 				return state;
 			}
 			for (const artifact of recipe.artifacts) {
-				await api.writeFile(
+				const acknowledgement = await api.writeFile(
 					{
 						sandboxId: state.sandboxId,
 						fileWriteRequest: {
@@ -283,8 +284,14 @@ export async function advanceBoatRecipe(
 					},
 					options,
 				);
+				assertBoatRecipeWriteAck(
+					acknowledgement,
+					`${BOAT_RECIPE_ARTIFACT_DIR}/${artifact.name}`,
+					"base64",
+					artifact.contentBase64,
+				);
 			}
-			await api.writeFile(
+			const readyAcknowledgement = await api.writeFile(
 				{
 					sandboxId: state.sandboxId,
 					fileWriteRequest: {
@@ -294,6 +301,12 @@ export async function advanceBoatRecipe(
 					},
 				},
 				options,
+			);
+			assertBoatRecipeWriteAck(
+				readyAcknowledgement,
+				`${BOAT_RECIPE_ARTIFACT_DIR}/.ready`,
+				"utf8",
+				"ready",
 			);
 			return { ...state, artifactsUploaded: true };
 		}
@@ -433,4 +446,14 @@ export interface BoatRecipePrimaryFailure {
 	/** The current SDK exposes only unstructured stderr, not a typed numeric exit. */
 	exitCode: null;
 	guestReported?: GuestReportedSetupDiagnostic | null;
+}
+export function assertBoatRecipeWriteAck(
+	value: unknown,
+	path: string,
+	encoding: "base64" | "utf8",
+	content: string,
+): void {
+	if (!isBoatFileWriteAck(value, path, encoding, content)) {
+		throw new BoatRecipeError("boat_recipe_file_write_unacknowledged");
+	}
 }
