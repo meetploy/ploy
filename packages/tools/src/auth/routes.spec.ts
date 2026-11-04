@@ -2480,7 +2480,7 @@ describe("shared sessions and provider token isolation", () => {
 				const payload = JSON.parse(
 					Buffer.from(parts[1], "base64url").toString(),
 				) as Record<string, unknown>;
-				payload.cookieDomain = "other.example.com";
+				payload.email = "forged@example.com";
 				parts[1] = Buffer.from(JSON.stringify(payload)).toString("base64url");
 				const forged = parts.join(".");
 				store.db
