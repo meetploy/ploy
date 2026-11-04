@@ -9,7 +9,24 @@ import type { BoatApi } from "@boatdev/sdk";
 
 const marker = "PUBLIC-SYNTHETIC-FILE-CONTENT-DO-NOT-LOG";
 function fixture(overrides: Record<string, unknown> = {}) {
-	const writeFile = vi.fn().mockResolvedValue({});
+	const writeFile = vi.fn(
+		async ({
+			fileWriteRequest: request,
+		}: {
+			fileWriteRequest: {
+				path: string;
+				content: string;
+				encoding?: "utf8" | "base64";
+			};
+		}) => ({
+			ok: true,
+			success: true,
+			type: "file.written" as const,
+			path: request.path,
+			encoding: request.encoding ?? "utf8",
+			size: Buffer.byteLength(request.content, request.encoding ?? "utf8"),
+		}),
+	);
 	const command = vi
 		.fn()
 		.mockResolvedValue({ stdout: "", stderr: "", success: true, exitCode: 0 });

@@ -51,7 +51,27 @@ function fixture() {
 				setupStatus: "done",
 			},
 		}),
-		writeFile: vi.fn().mockResolvedValue({}),
+		writeFile: vi.fn(
+			async ({
+				fileWriteRequest,
+			}: {
+				fileWriteRequest: {
+					path: string;
+					content: string;
+					encoding: "base64" | "utf8";
+				};
+			}) => ({
+				ok: true,
+				success: true,
+				type: "file.written" as const,
+				path: fileWriteRequest.path,
+				encoding: fileWriteRequest.encoding,
+				size: Buffer.byteLength(
+					fileWriteRequest.content,
+					fileWriteRequest.encoding,
+				),
+			}),
+		),
 		getNamedSnapshot: vi
 			.fn()
 			.mockRejectedValue(

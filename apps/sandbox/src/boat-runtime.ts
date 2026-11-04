@@ -50,6 +50,7 @@ import {
 	DEFAULT_TRANSFER_BYTES,
 	downloadChunkedArtifact,
 } from "./boat-artifact.js";
+import { isBoatFileWriteAck } from "./boat-file-write-ack.js";
 
 import type {
 	RuntimeExecOptions,
@@ -1168,13 +1169,16 @@ export class BoatRuntime implements SandboxRuntime {
 			await this.call("writeFile", async () => {
 				for (let attempt = 0; ; attempt++) {
 					try {
-						await this.api.writeFile(
+						const acknowledgement = await this.api.writeFile(
 							{
 								sandboxId: handle,
 								fileWriteRequest: { path, content, encoding: "utf8" },
 							},
 							{ signal },
 						);
+						if (!isBoatFileWriteAck(acknowledgement, path, "utf8", content)) {
+							throw new BoatFileWriteError();
+						}
 						return;
 					} catch (error) {
 						if (attempt >= 2 || !(await isRetryableDirectFailure(error))) {
