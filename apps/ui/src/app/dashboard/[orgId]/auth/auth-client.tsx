@@ -9,6 +9,7 @@ import {
 	Mail,
 	MailCheck,
 	Database,
+	Webhook,
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
@@ -540,6 +541,7 @@ function AuthSettingsPanel({
 	const [previewsEnabled, setPreviewsEnabled] = useState(
 		authBinding.previewsEnabled,
 	);
+	const [hooksEnabled, setHooksEnabled] = useState(authBinding.hooksEnabled);
 	const [sessionDays, setSessionDays] = useState(
 		String(authBinding.sessionExpiry / SECONDS_PER_DAY),
 	);
@@ -572,6 +574,7 @@ function AuthSettingsPanel({
 		allowSignups !== authBinding.allowSignups ||
 		requireName !== authBinding.requireName ||
 		previewsEnabled !== authBinding.previewsEnabled ||
+		hooksEnabled !== authBinding.hooksEnabled ||
 		sessionExpiry !== authBinding.sessionExpiry ||
 		emailChanged ||
 		templatesChanged ||
@@ -605,6 +608,7 @@ function AuthSettingsPanel({
 				allowSignups,
 				requireName,
 				previewsEnabled,
+				hooksEnabled,
 				sessionExpiry,
 				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
 				...(emailChanged
@@ -744,6 +748,14 @@ function AuthSettingsPanel({
 						checked={previewsEnabled}
 						onCheckedChange={setPreviewsEnabled}
 						disabled={disabled}
+					/>
+					<SettingRow
+						title="Auth hooks"
+						description="Run the auth hooks your app exports (beforeSignUp, beforeSignIn, afterSignUp and more) on every sign-up, sign-in and account event. A before hook that fails or takes longer than 5 seconds blocks that sign-in; after hooks never block it."
+						checked={hooksEnabled}
+						onCheckedChange={setHooksEnabled}
+						disabled={disabled}
+						icon={<Webhook className="mt-0.5 h-4 w-4 text-muted-foreground" />}
 					/>
 					<div className="max-w-xs space-y-2">
 						<Label htmlFor="sessionExpiry">Session lifetime (days)</Label>

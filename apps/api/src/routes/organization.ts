@@ -2361,6 +2361,8 @@ const authBindingSchema = z.object({
 	emailCodeEnabled: z.boolean(),
 	sessionExpiry: z.number(),
 	requireEmailVerification: z.boolean(),
+	/** Call the deployment's `auth` hooks on sign-up, sign-in and other events. */
+	hooksEnabled: z.boolean(),
 	/** Sending domain for auth emails; null uses the org's ploy.email domain. */
 	emailDomainId: z.string().nullable(),
 	emailFromLocalPart: z.string(),
@@ -2397,6 +2399,7 @@ function serializeAuthBinding(
 		emailCodeEnabled: binding.emailCodeEnabled,
 		sessionExpiry: binding.sessionExpiry,
 		requireEmailVerification: binding.requireEmailVerification,
+		hooksEnabled: binding.hooksEnabled,
 		emailDomainId: binding.emailDomainId,
 		emailFromLocalPart: binding.emailFromLocalPart,
 		emailFromName: binding.emailFromName,
@@ -2527,6 +2530,7 @@ const updateAuthBindingSettingsSchema = z.object({
 	emailCodeEnabled: z.boolean().optional(),
 	sessionExpiry: z.number().int().min(300).max(7776000).optional(), // 5 minutes to 90 days
 	requireEmailVerification: z.boolean().optional(),
+	hooksEnabled: z.boolean().optional(),
 	emailDomainId: z.string().min(1).nullable().optional(),
 	emailFromLocalPart: z
 		.string()

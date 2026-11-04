@@ -15,10 +15,14 @@ import {
 import { EmailError, sendEmail } from "@meetploy/email";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import { AUTH_HOOK_HEADER, AUTH_HOOK_PATH } from "@meetploy/shared";
+import { handlerInternalFetch } from "@meetploy/tools";
 import {
+	createAuthHooks,
 	createAuthRoutes,
 	PLOY_AUTH_TABLES,
 	type AuthEmailSender,
+	type AuthHooksRuntime,
 	type AuthRuntime,
 	type AuthSettings,
 	type AuthStore,
@@ -164,6 +168,41 @@ function logEmailError(projectId: string) {
 	};
 }
 
+/**
+ * Calls the deployment's `auth` hooks on the handler's trusted internal path,
+ * pinned to the deployment that serves this auth request.
+ */
+export function deploymentAuthHooks(target: {
+	projectId: string;
+	deploymentId: string;
+	host: string;
+}): AuthHooksRuntime {
+	return createAuthHooks({
+		call: (name, event, signal) =>
+			handlerInternalFetch(target.host, AUTH_HOOK_PATH, {
+				method: "POST",
+				headers: {
+					[AUTH_HOOK_HEADER]: name,
+					"X-Ploy-Host": target.host,
+					"X-Ploy-Project-Id": target.projectId,
+					"X-Ploy-Deployment-Id": target.deploymentId,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ event }),
+				signal,
+			}),
+		onError: (error, attempt) => {
+			logger.warn("Auth hook failed", {
+				projectId: target.projectId,
+				deploymentId: target.deploymentId,
+				hook: error.hook,
+				attempt,
+				error: error.message,
+			});
+		},
+	});
+}
+
 async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	const projectId = c.req.param("projectId") ?? "";
 	const deploymentId = c.req.param("deploymentId") ?? "";
@@ -172,7 +211,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		columns: { id: true, branch: true, sourceVerified: true },
 		with: {
 			project: {
-				columns: { organizationId: true, name: true },
+				columns: { organizationId: true, name: true, deploymentUrl: true },
 				with: {
 					repository: { columns: { defaultBranch: true } },
 					organization: {
@@ -278,6 +317,15 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			},
 		}),
 		onEmailError: logEmailError(projectId),
+		hooks: binding.hooksEnabled
+			? deploymentAuthHooks({
+					projectId,
+					deploymentId,
+					host: origin
+						? new URL(origin).host
+						: deployment.project.deploymentUrl,
+				})
+			: null,
 	};
 }
 

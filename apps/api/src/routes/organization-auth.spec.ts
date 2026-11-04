@@ -44,6 +44,7 @@ interface AuthBindingBody {
 		passkeyEnabled: boolean;
 		magicLinkEnabled: boolean;
 		emailCodeEnabled: boolean;
+		hooksEnabled: boolean;
 		emailTemplates: Record<string, Record<string, string>> | null;
 		sessionExpiry: number;
 		providers: {
@@ -297,6 +298,22 @@ describe("organization auth binding settings", () => {
 		expect(
 			((await restored.json()) as AuthBindingBody).authBinding,
 		).toMatchObject({ emailCodeEnabled: false });
+	});
+
+	test("lets only owners and admins turn auth hooks on and off", async () => {
+		const denied = await patch(developerId, { hooksEnabled: true });
+		expect(denied.status).toBe(403);
+
+		const enabled = await patch(adminId, { hooksEnabled: true });
+		expect(enabled.status).toBe(200);
+		expect(
+			((await enabled.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({ hooksEnabled: true });
+
+		const disabled = await patch(ownerId, { hooksEnabled: false });
+		expect(
+			((await disabled.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({ hooksEnabled: false });
 	});
 
 	test("saves email templates, dropping empty fields, and resets them", async () => {

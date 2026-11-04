@@ -14,6 +14,7 @@
  * @packageDocumentation
  */
 
+import { AUTH_HOOK_HEADER, runAuthHook } from "./auth-hook-runtime.js";
 import { getPloyContext } from "./context.js";
 import {
 	createEmailError,
@@ -28,6 +29,7 @@ import {
 
 import type { PloyEnv } from "./types.js";
 import type {
+	AuthHooks,
 	EmailHandler,
 	ExecutionContext,
 	QueueMessageEvent,
@@ -62,6 +64,7 @@ interface PloyHandlers {
 		ctx: ExecutionContext,
 	) => void | Promise<void>;
 	email?: EmailHandler<PloyEnv>;
+	auth?: AuthHooks<PloyEnv>;
 }
 
 /**
@@ -373,11 +376,38 @@ export async function POST(request: Request): Promise<Response> {
 		return await handleEmailTrigger(request);
 	}
 
+	if (request.headers.get(AUTH_HOOK_HEADER)) {
+		return await handleAuthHook(request);
+	}
+
 	return createResponse(
 		{ success: false, error: "Unknown request type" },
 		{ status: 400 },
 	);
 }
+/**
+ * Run one of the `auth` hooks exported from ploy.ts for the emulator's auth
+ * service, the same way the production wrapper does.
+ */
+async function handleAuthHook(request: Request): Promise<Response> {
+	try {
+		const { env, ctx: requestCtx } = getPloyContext();
+		const ctx: ExecutionContext = requestCtx ?? {
+			waitUntil: () => {},
+			passThroughOnException: () => {},
+		};
+		return await runAuthHook(await getHandlers(), request, env, ctx);
+	} catch (error) {
+		return createResponse(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			{ status: 500 },
+		);
+	}
+}
+
 /**
  * Handle a received email from `ploy dev`'s "Send test email". Mirrors the
  * production wrapper: the envelope arrives in `X-Ploy-Email-*` headers, the
