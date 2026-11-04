@@ -11,6 +11,7 @@ import {
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
 import * as serveModule from "./serve.js";
 import {
+	aiCredentialRuntimeCode,
 	buildWorkerConsoleCode,
 	compressHandlerResponse,
 	compressResponse,
@@ -879,6 +880,8 @@ function instantiateWrapper(
 			env: unknown,
 		) => await workflow({ env, input }),
 		initializeAI: () => ({ run: vi.fn() }),
+		bindAiTokenService: () => undefined,
+		currentAiToken: async () => "scoped-ai-token",
 	};
 	runInNewContext(source, sandbox);
 	return (sandbox.moduleExports as { handler: never }).handler;
@@ -1100,10 +1103,9 @@ describe("generateWrapperCode worker boundary", () => {
 			async (_request: Request, env: unknown) =>
 				new Response(JSON.stringify(env)),
 		);
-		const wrapper = instantiateWrapper(
-			baseWrapperConfig({ hasAI: true, aiToken: "scoped-ai-token" }),
-			{ userWorkerModule: { fetch: appFetch } },
-		);
+		const wrapper = instantiateWrapper(baseWrapperConfig({ hasAI: true }), {
+			userWorkerModule: { fetch: appFetch },
+		});
 
 		const response = await wrapper.fetch(
 			new Request("https://example.com"),
@@ -1121,6 +1123,15 @@ describe("generateWrapperCode worker boundary", () => {
 			AI: expect.any(Object),
 		});
 		expect(userEnv).not.toHaveProperty("__ployAi");
+		expect(userEnv).not.toHaveProperty("__ployAiToken");
+	});
+
+	it("keeps AI tokens out of the wrapper so the cached worker never goes stale", () => {
+		const source = generateWrapperCode(baseWrapperConfig({ hasAI: true }));
+		expect(source).not.toMatch(/eyJ|Bearer/);
+		expect(source.indexOf("ai-credential.js")).toBeLessThan(
+			source.indexOf("import userWorkerModule"),
+		);
 	});
 
 	it("embeds resource scope in fixed private service URLs", () => {
@@ -2158,4 +2169,134 @@ describe("public Next.js cache isolation", () => {
 			expect(await response.text()).toBe("Not Found");
 		},
 	);
+});
+
+describe("aiCredentialRuntimeCode", () => {
+	const HALF_LIFE = 30 * 60 * 1000;
+
+	function loadCredentialModule(now: { value: number }) {
+		const outbound = vi.fn(
+			async (request: Request) =>
+				new Response(
+					JSON.stringify({
+						authorization: request.headers.get("authorization"),
+						apiKey: request.headers.get("x-api-key"),
+					}),
+				),
+		);
+		const tokens = ["fresh-1", "fresh-2"];
+		const tokenService = {
+			fetch: vi.fn(async () =>
+				Response.json({
+					token: tokens.shift(),
+					refreshAt: now.value + HALF_LIFE,
+				}),
+			),
+		};
+		const context: Record<string, unknown> = {
+			Date: { now: () => now.value },
+			Request,
+			Response,
+			Headers,
+			Set,
+			process: { env: { PLOY_AI_TOKEN: "load-token" } },
+			moduleExports: {},
+		};
+		context.globalThis = context;
+		context.fetch = async (input: RequestInfo, init?: RequestInit) =>
+			await outbound(new Request(input, init));
+		const source = aiCredentialRuntimeCode({
+			token: "load-token",
+			refreshAt: now.value + HALF_LIFE,
+		}).replace(/^export /gm, "");
+		runInNewContext(
+			`${source}\nmoduleExports.bindAiTokenService = bindAiTokenService;\nmoduleExports.currentAiToken = currentAiToken;`,
+			context,
+		);
+		const exports = context.moduleExports as {
+			bindAiTokenService: (service: unknown) => void;
+			currentAiToken: () => Promise<string>;
+		};
+		return {
+			...exports,
+			context,
+			tokenService,
+			fetch: context.fetch as typeof fetch,
+		};
+	}
+
+	it("keeps the load token for half its lifetime, then refreshes once", async () => {
+		const now = { value: 1_000 };
+		const runtime = loadCredentialModule(now);
+		runtime.bindAiTokenService(runtime.tokenService);
+
+		expect(await runtime.currentAiToken()).toBe("load-token");
+		now.value += HALF_LIFE - 1;
+		expect(await runtime.currentAiToken()).toBe("load-token");
+		expect(runtime.tokenService.fetch).not.toHaveBeenCalled();
+
+		now.value += 1;
+		const [first, second] = await Promise.all([
+			runtime.currentAiToken(),
+			runtime.currentAiToken(),
+		]);
+		expect([first, second]).toEqual(["fresh-1", "fresh-1"]);
+		expect(runtime.tokenService.fetch).toHaveBeenCalledTimes(1);
+		expect(
+			(runtime.context.process as { env: Record<string, string> }).env
+				.PLOY_AI_TOKEN,
+		).toBe("fresh-1");
+	});
+
+	it("keeps the current token when the refresh fails", async () => {
+		const now = { value: 0 };
+		const runtime = loadCredentialModule(now);
+		runtime.bindAiTokenService({
+			fetch: vi.fn(async () => new Response("down", { status: 503 })),
+		});
+		now.value += HALF_LIFE;
+		expect(await runtime.currentAiToken()).toBe("load-token");
+	});
+
+	it("swaps a token captured at module scope on AI fetches only", async () => {
+		const now = { value: 0 };
+		const runtime = loadCredentialModule(now);
+		runtime.bindAiTokenService(runtime.tokenService);
+		now.value += HALF_LIFE;
+
+		const viaBearer = await runtime.fetch("http://ai/v1/chat/completions", {
+			method: "POST",
+			headers: { Authorization: "Bearer load-token" },
+			body: "{}",
+		});
+		expect(await viaBearer.json()).toEqual({
+			authorization: "Bearer fresh-1",
+			apiKey: null,
+		});
+
+		const viaApiKey = await runtime.fetch(
+			new Request("http://ai/v1/messages", {
+				method: "POST",
+				headers: { "x-api-key": "load-token" },
+			}),
+		);
+		expect(await viaApiKey.json()).toEqual({
+			authorization: null,
+			apiKey: "fresh-1",
+		});
+
+		const delegated = await runtime.fetch("http://ai/v1/chat/completions", {
+			headers: { Authorization: "Bearer task-token" },
+		});
+		expect(await delegated.json()).toMatchObject({
+			authorization: "Bearer task-token",
+		});
+
+		const external = await runtime.fetch("https://example.com/", {
+			headers: { Authorization: "Bearer load-token" },
+		});
+		expect(await external.json()).toMatchObject({
+			authorization: "Bearer load-token",
+		});
+	});
 });
