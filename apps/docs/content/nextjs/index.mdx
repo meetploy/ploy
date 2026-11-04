@@ -85,9 +85,15 @@ cached fetches, or runtime cache writes. Builds reject timed page revalidation;
 other runtime revalidation APIs are not supported by this cache. No writable
 cache, queue, or additional bindings are provisioned.
 
-Ploy generates `open-next.config.ts` during deployment; edits to that generated
-file are overwritten. Configure caching in `ploy.yaml`, without installing an
-OpenNext adapter in your app. Omit `nextjs.cache` or set it to `disabled` to retain
+Ploy generates adapter configuration only when your app does not supply its own.
+Project-owned `open-next.config.ts` files, including edits to generated files,
+are preserved. Do not combine a custom adapter configuration with `nextjs.cache`:
+builds reject the conflicting policies instead of silently replacing your settings.
+To use Ploy's cache policy, remove the project adapter configuration. Custom
+configuration does not automatically stage the build-time cache, provision a
+writable cache, or add service bindings.
+
+Without custom configuration, omit `nextjs.cache` or set it to `disabled` to retain
 the default behavior. `ploy dev` continues to use Next.js's development server;
 validate production caching with a deployment preview.
 
