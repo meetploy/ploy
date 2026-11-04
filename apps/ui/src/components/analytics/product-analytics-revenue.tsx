@@ -1,7 +1,7 @@
 "use client";
 
 import { BadgeDollarSign, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { DestructiveConfirmation } from "@/components/analytics/product-analytics-settings";
 import { formatRevenueMinor } from "@/lib/analytics-format";
@@ -90,6 +90,12 @@ export function ProductRevenueView({
 		offset,
 		...(currency ? { currency } : {}),
 	});
+	const loadedTotal = events.data?.total;
+	useEffect(() => {
+		if (loadedTotal !== undefined && offset > 0 && offset >= loadedTotal) {
+			setOffset(Math.max(0, Math.floor((loadedTotal - 1) / 25) * 25));
+		}
+	}, [loadedTotal, offset]);
 	return (
 		<div className="space-y-6">
 			<div className="border-border rounded-lg border p-4 text-sm">
@@ -276,11 +282,6 @@ export function ProductRevenueView({
 													<DeleteRevenueFact
 														projectId={projectId}
 														fact={event}
-														onDeleted={() => {
-															if (events.data?.events.length === 1) {
-																setOffset(Math.max(0, offset - 25));
-															}
-														}}
 													/>
 												</td>
 											)}
@@ -327,11 +328,9 @@ export function ProductRevenueView({
 function DeleteRevenueFact({
 	projectId,
 	fact,
-	onDeleted,
 }: {
 	projectId: string;
 	fact: RevenueEvent;
-	onDeleted: () => void;
 }) {
 	const remove = useProductMutation<
 		{ success: boolean; deleted: number },
@@ -347,20 +346,12 @@ function DeleteRevenueFact({
 			title={`Delete this ${fact.kind} fact?`}
 			description={`The ${amount} ${fact.kind} from ${fact.occurredAt.replace("T", " ").slice(0, 19)} UTC is permanently removed from revenue totals. If your server signs and sends it again, it is ignored.`}
 			trigger="Delete"
-			triggerLabel={`Delete ${amount} ${fact.kind}`}
+			triggerLabel="Delete revenue fact"
 			triggerVariant="ghost"
 			pending={remove.isPending}
 			error={remove.error?.message}
 			onConfirm={(done) =>
-				remove.mutate(
-					{ confirmation: "DELETE" },
-					{
-						onSuccess: () => {
-							done();
-							onDeleted();
-						},
-					},
-				)
+				remove.mutate({ confirmation: "DELETE" }, { onSuccess: done })
 			}
 		/>
 	);
