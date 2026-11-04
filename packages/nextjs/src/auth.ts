@@ -46,11 +46,26 @@ export function signInUrl(returnTo?: string): string {
  * `Authorization: Bearer` header for API clients.
  */
 export async function getSessionToken(): Promise<string | null> {
+	const list = await headers();
+	const prefix = `${SESSION_COOKIE}=`;
+	const candidates = (list.get("cookie") ?? "")
+		.split(";")
+		.map((part) => part.trim())
+		.filter((part) => part.startsWith(prefix))
+		.map((part) => part.slice(prefix.length));
+	if (candidates.length > 1) {
+		for (const token of candidates) {
+			// This claim is only a selection hint; the binding must verify the token.
+			if (hasSharedDomainClaim(token) && (await loadUser(token))) {
+				return token;
+			}
+		}
+	}
 	const cookie = (await cookies()).get(SESSION_COOKIE)?.value;
 	if (cookie) {
 		return cookie;
 	}
-	const authorization = (await headers()).get("authorization");
+	const authorization = list.get("authorization");
 	return authorization?.startsWith("Bearer ")
 		? authorization.slice(7) || null
 		: null;
@@ -111,12 +126,37 @@ export async function protect(options: ProtectOptions = {}): Promise<PloyUser> {
 	if (user) {
 		return user;
 	}
-	const target = options.signInUrl
-		? options.returnTo
-			? `${options.signInUrl}${options.signInUrl.includes("?") ? "&" : "?"}redirectTo=${encodeURIComponent(options.returnTo)}`
-			: options.signInUrl
-		: signInUrl(options.returnTo);
+	const signIn = options.signInUrl ?? signInUrl();
+	const target = options.returnTo
+		? `${signIn}${signIn.includes("?") ? "&" : "?"}redirectTo=${encodeURIComponent(await absoluteReturnTo(options.returnTo, signIn))}`
+		: signIn;
 	redirect(target);
+}
+
+/**
+ * A relative `returnTo` made absolute when sign-in is hosted on another
+ * origin (e.g. auth.example.com sharing the session with app.example.com),
+ * so the user lands back on this app rather than on the auth host.
+ */
+async function absoluteReturnTo(
+	returnTo: string,
+	signIn: string,
+): Promise<string> {
+	if (!/^https?:\/\//i.test(signIn) || !returnTo.startsWith("/")) {
+		return returnTo;
+	}
+	const list = await headers();
+	const host = (list.get("x-forwarded-host") ?? list.get("host"))
+		?.split(",")[0]
+		?.trim();
+	if (!host) {
+		return returnTo;
+	}
+	const proto = list.get("x-forwarded-proto")?.split(",")[0]?.trim() ?? "https";
+	const origin = `${proto}://${host}`;
+	return new URL(signIn).origin === origin
+		? returnTo
+		: new URL(returnTo, origin).href;
 }
 
 /** Server Component that renders its children only for signed-in users. */
@@ -135,4 +175,24 @@ export async function SignedOut({
 	children: ReactNode;
 }): Promise<ReactNode> {
 	return (await currentUser()) ? null : await children;
+}
+function hasSharedDomainClaim(token: string): boolean {
+	try {
+		const part = token.split(".")[1];
+		if (!part) {
+			return false;
+		}
+		const payload: unknown = JSON.parse(
+			atob(part.replace(/-/g, "+").replace(/_/g, "/")),
+		);
+		return (
+			typeof payload === "object" &&
+			payload !== null &&
+			"cookieDomain" in payload &&
+			typeof payload.cookieDomain === "string" &&
+			payload.cookieDomain.length > 0
+		);
+	} catch {
+		return false;
+	}
 }

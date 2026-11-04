@@ -51,6 +51,12 @@ export function initializeService(service, baseUrl, options = {}) {
 				const value = context?.get(name);
 				if (value && !headers.has(name)) headers.set(name, value);
 			}
+			// The call is one hop deeper than the invocation making it, so the
+			// platform can refuse a binding cycle.
+			const depth = context?.get("X-Ploy-Trusted-Internal") === "true"
+				? context.get("X-Ploy-Service-Depth")
+				: null;
+			if (depth) headers.set("X-Ploy-Service-Depth", depth);
 			return await service.fetch(new Request(request, { headers }));
 		},
 	};

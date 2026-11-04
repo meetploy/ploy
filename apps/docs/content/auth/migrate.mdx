@@ -12,25 +12,25 @@ Ploy Auth covers the common auth building blocks with no separate service to run
 
 ## From Supabase Auth
 
-| Supabase                                      | Ploy Auth                                                                                                               |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `auth.users` table                            | `ploy_users` in your auth database ([Users and data](/auth/users))                                                      |
-| `auth.identities`                             | `ploy_identities`                                                                                                       |
-| `supabase.auth.signUp({ email, password })`   | `useAuth().signUp(email, password)` or `POST /_ploy/auth/signup`                                                        |
-| `supabase.auth.signInWithPassword(...)`       | `useAuth().signIn(email, password)` or `POST /_ploy/auth/signin`                                                        |
-| `supabase.auth.signInWithOAuth({ provider })` | `useAuth().signInWithProvider("google")` or `/_ploy/auth/oauth/google`                                                  |
-| `supabase.auth.getUser()` on the server       | `currentUser()` from `@meetploy/nextjs/auth`, or `env.PLOY_AUTH.getUser(token)`                                         |
-| `@supabase/ssr` cookie clients and middleware | Built in: the `ploy_session` cookie is set by Ploy; use [`authMiddleware`](/auth/nextjs#protect-routes-with-middleware) |
-| Auth UI blocks                                | [`SignInForm`, `SignUpForm`](/auth/components) or the [hosted pages](/auth/hosted-pages)                                |
-| `supabase.auth.signInWithOtp({ email })`      | [Sign-in links](/auth/emails#sign-in-links) or [sign-in codes](/auth/emails#sign-in-codes)                              |
-| `supabase.auth.resetPasswordForEmail(...)`    | [Password reset](/auth/emails#password-reset) via **Forgot password?** or `/_ploy/auth/forgot-password`                 |
-| Provider settings in the Supabase dashboard   | Dashboard → **Auth** → **Settings**                                                                                     |
-| `user_id uuid references auth.users`          | A `user_id TEXT` column in your own database; see [Referencing users](/auth/users#referencing-users-from-your-data)     |
+| Supabase                                      | Ploy Auth                                                                                                                                                                       |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth.users` table                            | `ploy_users` in your auth database ([Users and data](/auth/users))                                                                                                              |
+| `auth.identities`                             | `ploy_identities`                                                                                                                                                               |
+| `supabase.auth.signUp({ email, password })`   | `useAuth().signUp(email, password)` or `POST /_ploy/auth/signup`                                                                                                                |
+| `supabase.auth.signInWithPassword(...)`       | `useAuth().signIn(email, password)` or `POST /_ploy/auth/signin`                                                                                                                |
+| `supabase.auth.signInWithOAuth({ provider })` | `useAuth().signInWithProvider("google")` or `/_ploy/auth/oauth/google`                                                                                                          |
+| `supabase.auth.getUser()` on the server       | `currentUser()` from `@meetploy/nextjs/auth`, or `env.PLOY_AUTH.getUser(token)`                                                                                                 |
+| `@supabase/ssr` cookie clients and middleware | Built in: the `ploy_session` cookie is set by Ploy; use [`authMiddleware`](/auth/nextjs#protect-routes-with-middleware)                                                         |
+| Auth UI blocks                                | [`SignInForm`, `SignUpForm`](/auth/components) or the [hosted pages](/auth/hosted-pages)                                                                                        |
+| `supabase.auth.signInWithOtp({ email })`      | [Sign-in links](/auth/emails#sign-in-links) or [sign-in codes](/auth/emails#sign-in-codes)                                                                                      |
+| `supabase.auth.resetPasswordForEmail(...)`    | [Password reset](/auth/emails#password-reset) via **Forgot password?** or `/_ploy/auth/forgot-password`                                                                         |
+| Provider settings in the Supabase dashboard   | Dashboard → **Auth** → **Settings**                                                                                                                                             |
+| `user_id uuid references auth.users`          | `user_id TEXT REFERENCES ploy_users(id)` in the same database, or an ID reference in a separate database; see [Referencing users](/auth/users#referencing-users-from-your-data) |
 
 **Differences to plan for:**
 
 - **No row-level security.** Access rules live in your server code: resolve the user with `currentUser()` or `PLOY_AUTH`, then filter by `user_id`.
-- **No cross-database foreign key.** Your tables reference users by ID, but the database does not enforce it. Clean up your own rows when you delete a user.
+- **Foreign keys need the same database.** Store application tables alongside `ploy_users` for enforced references and SQL joins; see [sharing the auth database](/auth/users#same-database-foreign-keys-and-joins). If you choose a separate database, reference users by ID and clean up application rows yourself when deleting a user.
 - **Auth emails need a sending domain.** Email verification, sign-in links and codes, and password reset are sent with Ploy Email; see [Emails, sign-in links and passwords](/auth/emails).
 - **Not yet available:** phone sign-in and MFA.
 

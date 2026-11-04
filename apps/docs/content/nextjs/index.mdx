@@ -62,6 +62,35 @@ export default nextConfig;
 	bindings that proxy to the local Ploy emulator.
 </Callout>
 
+## Build-time page cache
+
+By default, Ploy's generated Next.js adapter disables persistent page caching.
+For apps that only need build-time prerenders, opt into a read-only cache:
+
+```yaml title="ploy.yaml"
+kind: nextjs
+nextjs:
+  cache: static
+```
+
+This serves eligible prerendered HTML and React Server Component payloads from
+that deployment's assets without rerendering the page. Middleware, redirects,
+and dynamic routes still run through the Next.js adapter. This is not a public
+HTTP response cache: authenticated or cookie-dependent pages must remain dynamic.
+Ploy's response instrumentation still applies.
+
+The cache is **read-only until the next deployment**. Do not enable it for apps
+that need ISR, on-demand revalidation (`revalidatePath` / `revalidateTag`), mutable
+cached fetches, or runtime cache writes. Builds reject timed page revalidation;
+other runtime revalidation APIs are not supported by this cache. No writable
+cache, queue, or additional bindings are provisioned.
+
+Ploy generates `open-next.config.ts` during deployment; edits to that generated
+file are overwritten. Configure caching in `ploy.yaml`, without installing an
+OpenNext adapter in your app. Omit `nextjs.cache` or set it to `disabled` to retain
+the default behavior. `ploy dev` continues to use Next.js's development server;
+validate production caching with a deployment preview.
+
 ## Usage
 
 Use `getPloyContext()` to access Ploy bindings in Server Components or API routes:

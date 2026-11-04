@@ -45,7 +45,8 @@ export const STATUS_TOKEN_PERMISSIONS = {
 	contents: "read",
 	deployments: "write",
 	statuses: "write",
-	pull_requests: "read",
+	// GitHub authorizes comments on PRs through pull_requests, not issues.
+	pull_requests: "write",
 	issues: "write",
 } as const;
 

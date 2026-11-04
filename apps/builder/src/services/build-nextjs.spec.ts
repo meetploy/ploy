@@ -18,6 +18,7 @@ import {
 	OPENNEXT_CLOUDFLARE_VERSION,
 	patchOpenNextPreviewProps,
 	setupNextJsProject,
+	prepareNextJsStaticCache,
 } from "./build-nextjs.js";
 
 describe("findPloyHandlersFile", () => {
@@ -195,5 +196,113 @@ describe("patchOpenNextPreviewProps", () => {
 
 	it("skips directories without the adapter", async () => {
 		expect(await patchOpenNextPreviewProps([testDir])).toEqual([]);
+	});
+});
+describe("Next.js static cache configuration", () => {
+	let testDir: string;
+	beforeEach(async () => {
+		testDir = join(tmpdir(), `nextjs-static-cache-${String(Date.now())}`);
+		await mkdir(join(testDir, "node_modules/@opennextjs/cloudflare"), {
+			recursive: true,
+		});
+		await mkdir(join(testDir, "node_modules/wrangler"), { recursive: true });
+	});
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+	async function setup(cache?: "static" | "disabled") {
+		const ployConfig = { kind: "nextjs" as const, nextjs: { cache } };
+		await setupNextJsProject({
+			workingDir: testDir,
+			buildCommandDir: testDir,
+			projectDir: testDir,
+			packageManager: {
+				name: "pnpm",
+				installCommand: "pnpm install",
+				lockfile: "pnpm-lock.yaml",
+			},
+			ployConfig,
+		});
+		return await readFile(join(testDir, "open-next.config.ts"), "utf-8");
+	}
+	it("opts into read-only prerenders and cache interception using the ASSETS binding", async () => {
+		const config = await setup("static");
+		expect(config).toContain("static-assets-incremental-cache");
+		expect(config).toContain("incrementalCache: staticAssetsIncrementalCache");
+		expect(config).toContain("enableCacheInterception: true");
+		const wrangler = JSON.parse(
+			await readFile(join(testDir, "wrangler.json"), "utf-8"),
+		) as Record<string, unknown>;
+		expect(wrangler.assets).toEqual({
+			binding: "ASSETS",
+			directory: ".open-next/assets",
+		});
+		expect(wrangler).not.toHaveProperty("r2_buckets");
+		expect(wrangler).not.toHaveProperty("queues");
+	});
+	it("keeps caching disabled by default and removes an earlier opt-in", async () => {
+		expect(await setup()).toContain("defineCloudflareConfig({})");
+		await setup("static");
+		expect(await setup("disabled")).toContain("defineCloudflareConfig({})");
+	});
+});
+describe("prepareNextJsStaticCache", () => {
+	let testDir: string;
+	beforeEach(async () => {
+		testDir = join(tmpdir(), `nextjs-cache-assets-${String(Date.now())}`);
+		await mkdir(join(testDir, ".next"), { recursive: true });
+		await writeFile(
+			join(testDir, ".next/prerender-manifest.json"),
+			JSON.stringify({
+				routes: { "/": { initialRevalidateSeconds: false } },
+				dynamicRoutes: {},
+			}),
+		);
+		await mkdir(join(testDir, ".open-next/cache/build-id/nested"), {
+			recursive: true,
+		});
+		await mkdir(join(testDir, ".open-next/cache/__fetch/build-id"), {
+			recursive: true,
+		});
+		await writeFile(
+			join(testDir, ".open-next/cache/build-id/nested/page.cache"),
+			'{"html":"prerendered"}',
+		);
+		await writeFile(
+			join(testDir, ".open-next/cache/__fetch/build-id/fetch-key"),
+			'{"data":"private fetch payload"}',
+		);
+	});
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+	it("stages prerenders and fetch payloads at the adapter's exact asset URLs", async () => {
+		await prepareNextJsStaticCache(testDir);
+		const root = join(testDir, ".open-next/assets/cdn-cgi/_next_cache");
+		expect(
+			await readFile(join(root, "build-id/nested/page.cache"), "utf-8"),
+		).toBe('{"html":"prerendered"}');
+		expect(
+			await readFile(join(root, "__fetch/build-id/fetch-key"), "utf-8"),
+		).toBe('{"data":"private fetch payload"}');
+	});
+	it.each([
+		{
+			routes: { "/pricing": { initialRevalidateSeconds: 60 } },
+			dynamicRoutes: {},
+		},
+		{ routes: {}, dynamicRoutes: { "/post/[id]": { fallbackRevalidate: 30 } } },
+	])("refuses ISR instead of freezing revalidating pages", async (manifest) => {
+		await writeFile(
+			join(testDir, ".next/prerender-manifest.json"),
+			JSON.stringify(manifest),
+		);
+		await expect(prepareNextJsStaticCache(testDir)).rejects.toThrow(
+			"does not support ISR",
+		);
+	});
+	it("fails the build when the prerender cache cannot be staged", async () => {
+		await rm(join(testDir, ".open-next/cache"), { recursive: true });
+		await expect(prepareNextJsStaticCache(testDir)).rejects.toThrow();
 	});
 });

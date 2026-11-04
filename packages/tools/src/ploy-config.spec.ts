@@ -238,3 +238,53 @@ describe("validatePloyConfig service", () => {
 		expect(() => validatePloyConfig(config)).toThrow(error);
 	});
 });
+describe("validatePloyConfig nextjs cache", () => {
+	test.each(["disabled", "static"] as const)(
+		"accepts %s without adding runtime resource bindings",
+		(cache) => {
+			const config = validatePloyConfig({ kind: "nextjs", nextjs: { cache } });
+			expect(config.nextjs).toEqual({ cache });
+			expect(hasBindings(config)).toBe(false);
+		},
+	);
+	test("does not enable caching by default", () => {
+		expect(validatePloyConfig({ kind: "nextjs" }).nextjs).toBeUndefined();
+	});
+	test.each([
+		null,
+		[],
+		"static",
+		false,
+		{ cache: true },
+		{ cache: "r2" },
+		{ cache: "static", interception: true },
+	])("rejects invalid configuration %j", (nextjs) => {
+		const config = { kind: "nextjs", nextjs } as unknown as PloyConfig;
+		expect(() => validatePloyConfig(config)).toThrow("nextjs");
+	});
+});
+describe("validatePloyConfig nextjs cache", () => {
+	test.each(["disabled", "static"] as const)(
+		"accepts %s without adding runtime resource bindings",
+		(cache) => {
+			const config = validatePloyConfig({ kind: "nextjs", nextjs: { cache } });
+			expect(config.nextjs).toEqual({ cache });
+			expect(hasBindings(config)).toBe(false);
+		},
+	);
+	test("does not enable caching by default", () => {
+		expect(validatePloyConfig({ kind: "nextjs" }).nextjs).toBeUndefined();
+	});
+	test.each([
+		null,
+		[],
+		"static",
+		false,
+		{ cache: true },
+		{ cache: "r2" },
+		{ cache: "static", interception: true },
+	])("rejects invalid configuration %j", (nextjs) => {
+		const config = { kind: "nextjs", nextjs } as unknown as PloyConfig;
+		expect(() => validatePloyConfig(config)).toThrow("nextjs");
+	});
+});

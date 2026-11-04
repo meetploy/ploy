@@ -56,6 +56,7 @@ export async function requestEmailChange(
 		to: canonicalEmail,
 		subject: "Confirm your new Ploy email address",
 		html: `<p>Confirm this email address for your Ploy account. Open this link in the browser where you are signed in.</p><p><a href="${url.toString()}">Confirm email address</a></p><p>This link expires in one hour. If you did not request this change, ignore this email.</p>`,
+		text: `Confirm this email address for your Ploy account. Open this link in the browser where you are signed in:\n\n${url.toString()}\n\nThis link expires in one hour. If you did not request this change, ignore this email.`,
 	});
 	if (!sent) {
 		await db.delete(tables.verification).where(eq(tables.verification.id, id));

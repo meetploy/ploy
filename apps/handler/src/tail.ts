@@ -15,6 +15,7 @@ import {
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
 import {
+	AI_TOKEN_ENTRYPOINT,
 	SERVICE_CALL_MARKER,
 	SERVICE_ENTRYPOINT,
 	type ServiceCallMarker,
@@ -321,7 +322,8 @@ export default {
 		for (const event of events) {
 			// Extract request URL if available
 			const rawRequestUrl = event.event?.request?.url;
-			if (!rawRequestUrl) {
+			// A worker refreshing its AI token is platform bookkeeping, not a request.
+			if (!rawRequestUrl || event.entrypoint === AI_TOKEN_ENTRYPOINT) {
 				continue;
 			}
 

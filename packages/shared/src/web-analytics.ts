@@ -32,7 +32,8 @@ export interface WebAnalyticsBeacon {
 	id: string;
 	path: string;
 	ref?: string;
-	nav: "load" | "spa" | "bfcache";
+	nav: "load" | "spa" | "bfcache" | "context";
+	contextId?: string;
 }
 
 function parseCsp(policy: string): Map<string, string[]> {
@@ -142,8 +143,9 @@ export interface WebAnalyticsTrackerWindow {
 	setTimeout: (callback: () => void, ms: number) => unknown;
 	addEventListener: (
 		type: string,
-		listener: (event: { persisted?: boolean }) => void,
+		listener: (event: { persisted?: boolean; detail?: unknown }) => void,
 	) => void;
+	dispatchEvent?: (event: Event) => boolean;
 	URL: new (url: string) => { hostname: string; protocol: string };
 }
 
@@ -175,13 +177,31 @@ export function webAnalyticsTracker(w: WebAnalyticsTrackerWindow): void {
 	w.__ployInsights = true;
 	const endpoint = "/_ploy/insights/event";
 	let lastPath: string | null = null;
+	let contextId: string | undefined;
+	let currentId: string | undefined;
+	let currentAccepted = false;
 	let waiting = false;
 	let queued: "load" | "spa" | "bfcache" | null = null;
 
-	const deliver = (body: string, attempt: number): void => {
+	const deliver = (
+		body: string,
+		attempt: number,
+		expectedContext = contextId,
+		accepted?: () => void,
+	): void => {
+		if (
+			w.navigator.globalPrivacyControl === true ||
+			w.navigator.doNotTrack === "1" ||
+			(expectedContext !== undefined && expectedContext !== contextId)
+		) {
+			return;
+		}
 		const retry = () => {
 			if (attempt < 2) {
-				w.setTimeout(() => deliver(body, attempt + 1), 1000 * 2 ** attempt);
+				w.setTimeout(
+					() => deliver(body, attempt + 1, expectedContext, accepted),
+					1000 * 2 ** attempt,
+				);
 			}
 		};
 		if (w.fetch) {
@@ -195,6 +215,8 @@ export function webAnalyticsTracker(w: WebAnalyticsTrackerWindow): void {
 			}).then((response) => {
 				if (response.status === 429 || response.status >= 500) {
 					retry();
+				} else if (response.status >= 200 && response.status < 300) {
+					accepted?.();
 				}
 			}, retry);
 		} else {
@@ -202,7 +224,56 @@ export function webAnalyticsTracker(w: WebAnalyticsTrackerWindow): void {
 		}
 	};
 
+	const linkCurrentPage = (): void => {
+		if (
+			!contextId ||
+			!currentId ||
+			!currentAccepted ||
+			lastPath !== w.location.pathname
+		) {
+			return;
+		}
+		deliver(
+			JSON.stringify({
+				v: 1,
+				site,
+				id: currentId,
+				path: w.location.pathname,
+				nav: "context",
+				contextId,
+			}),
+			0,
+		);
+	};
+	w.addEventListener("ploy:analytics-context", (event) => {
+		if (
+			w.navigator.globalPrivacyControl === true ||
+			w.navigator.doNotTrack === "1"
+		) {
+			contextId = undefined;
+			return;
+		}
+		const detail = event.detail;
+		const id =
+			typeof detail === "object" && detail !== null && "id" in detail
+				? detail.id
+				: undefined;
+		contextId =
+			typeof id === "string" &&
+			/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+				? id
+				: undefined;
+		linkCurrentPage();
+	});
+	w.dispatchEvent?.(new Event("ploy:analytics-context-request"));
+
 	const send = (nav: "load" | "spa" | "bfcache"): void => {
+		if (
+			w.navigator.globalPrivacyControl === true ||
+			w.navigator.doNotTrack === "1"
+		) {
+			return;
+		}
 		const path = w.location.pathname;
 		if (nav !== "bfcache" && path === lastPath) {
 			return;
@@ -222,16 +293,31 @@ export function webAnalyticsTracker(w: WebAnalyticsTrackerWindow): void {
 				ref = undefined;
 			}
 		}
+		const id = w.crypto.randomUUID();
+		currentId = id;
+		currentAccepted = false;
+		const sentContext = contextId;
 		deliver(
 			JSON.stringify({
 				v: 1,
 				site,
-				id: w.crypto.randomUUID(),
+				id: currentId,
+				...(contextId ? { contextId } : {}),
 				path,
 				ref,
 				nav,
 			}),
 			0,
+			sentContext,
+			() => {
+				if (currentId !== id) {
+					return;
+				}
+				currentAccepted = true;
+				if (sentContext === undefined) {
+					linkCurrentPage();
+				}
+			},
 		);
 	};
 

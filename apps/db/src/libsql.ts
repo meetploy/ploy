@@ -5,6 +5,8 @@ import {
 	createClient,
 } from "@libsql/client";
 
+import { guardedMigrationStatements } from "./migration.js";
+
 interface DbMeta {
 	duration: number;
 	rows_read: number;
@@ -120,4 +122,13 @@ export async function dumpNamespace(
 	}
 
 	return new Uint8Array(await response.arrayBuffer());
+}
+
+/** libSQL migrate sends OFF, BEGIN, SQL, COMMIT/ROLLBACK, ON on one stream. */
+export async function executeMigration(
+	placement: LibsqlPlacement,
+	statements: string[],
+): Promise<void> {
+	const guarded = guardedMigrationStatements(statements);
+	await getClient(placement).migrate(guarded);
 }

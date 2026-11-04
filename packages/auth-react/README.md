@@ -31,4 +31,6 @@ export function App() {
 
 Enable auth with `auth: { binding: AUTH_DB }` in `ploy.yaml` and choose sign-in methods in the Ploy dashboard. The components show whatever the project has enabled.
 
+For auth hosted on a sibling domain, configure [shared sessions](https://docs.meetploy.com/auth/subdomains), then pass `apiUrl="https://auth.example.com/_ploy/auth"` to `AuthProvider`. Requests include credentials; both origins must use the same scheme and port and fall under the configured domain. All sibling hosts must be trusted. Changing the shared domain requires a [passkey migration](https://docs.meetploy.com/auth/passkeys#domains).
+
 Documentation: [components and theming](https://docs.meetploy.com/auth/components).

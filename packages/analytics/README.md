@@ -30,6 +30,48 @@ Consent defaults off. No browser globals, cookies, storage, URL, IP address, use
 
 Use `normalizeBrowserContext(href, referrer?)` from the root export only when explicitly choosing to send navigation context. It strips current URL query/fragment, reduces referrer to its HTTP(S) origin, and retains only bounded campaign labels (`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`). Review pathname and campaign labels for personal data before calling: this helper is not a universal PII classifier. Prefer route templates such as `/documents/:id` rather than user-specific paths. SDK context accepts paths without query/fragment; all unexpected context keys are discarded.
 
+## Identify signed-in users and connect journeys
+
+In **Analytics → Product analytics → Settings**, owners/admins can separately enable **identified users** and **cross-view correlation**. Both default off. Collection consent remains required. Identity traits are an explicit exception to generic event-property redaction: only a distinct user ID, email and organization ID are accepted. They are encrypted at rest; exact-match searches use project-keyed hashes.
+
+```typescript
+const analytics = createAnalyticsClient({
+  endpoint: "https://analytics.example/v1/product-analytics/ingest",
+  publicKey: "pa_pub_example",
+  correlate: true, // Optional, memory-only bridge to Web analytics and requests.
+});
+
+// Obtain consent for the intended collection and identity/correlation first.
+analytics.setConsent(true);
+analytics.track("signup.started");
+
+// After sign-in, use your application's stable user ID, not an organization ID.
+analytics.identify("user_123", {
+  email: "person@example.com",
+  organizationId: "customer_org_456",
+});
+analytics.track("signup.completed");
+
+// Only these explicitly instrumented, same-origin fetches carry shared context.
+await analytics.fetch("/api/checkout", { method: "POST" });
+await analytics.flush();
+
+// On logout or account switch, rotate context and discard pending old-user data.
+analytics.reset();
+```
+
+`identify(distinctId, traits?)` queues a reserved `$identify` event, then includes a snapshot of the identity on subsequent events. It can be called repeatedly to update email or organization. The organization ID is a filter/group attribute, never a person identifier: two people in one organization remain distinct. Omitting a trait preserves its stored value. Calling `identify` for a different user automatically resets context and discards old queued events. Explicit `reset()` on logout is still required. Invalid traits throw before queueing; no identity is captured before consent. The reserved identify event does not need a registered custom event schema.
+
+The same consenting anonymous context connects signup activity captured before `identify()` to that user. A new SDK instance has a new anonymous context; a later explicit identify() can connect consenting contexts to a browser-asserted profile. Once a profile is server-asserted, browser claims cannot mutate it, attach contexts or extend its expiry: authenticate the user and call server.identify(browserAnonymousId, userId, traits) for each consented context. Server promotion detaches other untrusted browser aliases; their pseudonymous events are retained until expiry and are not reached by that person's later erasure. Nothing reads cookies, local storage, session storage or device fingerprints. Anonymous Web visitor estimates are not used as permanent user IDs.
+
+With correlation enabled in both the project settings and SDK, the tracker links the **current pageview** to the shared context when the SDK opts in, and includes context on subsequent pageviews. The explicit opt-in can associate the currently open pageview even if that one pageview was recorded before the SDK consent action. It does not backfill arbitrary earlier visits or match IP addresses. If your policy requires Web collection and association to start only after consent, disable automatic Web injection and load the manual tracker after consent. `analytics.fetch()` adds the ordinary, untrusted `Ploy-Analytics-Context` header only to same-origin calls and rejects redirects to prevent direct cross-origin leakage. Your worker can see the opaque header: do not forward it to third-party services. It conveys an analytics label, never trusted platform identity. Ordinary `fetch`, navigations, initial document loads, assets and cross-origin calls are not automatically instrumented. Use the wrapper for application API calls, not navigation or OAuth redirects. Global Privacy Control and Do Not Track suppress correlation.
+
+In **Product analytics → People**, search by exact user ID, normalized email or organization ID; an additional organization filter can narrow the result. Open a person's activity to inspect retained product events, linked Web pageviews, and instrumented request metadata. Web analytics also offers a recent-pageview journey inspector. Counts remain separate; correlation does not turn a request into a pageview.
+
+Browser identity is **browser asserted**, not verified authentication: publish-only keys are public and events can be spoofed. Use authenticated application code with a server analytics key for **server asserted** labels, or the separate Ploy Auth adapter for verified actors. Neither labels nor correlation IDs can authorize access to application data. Never trust a browser-supplied email, organization ID or context as proof of the signed-in user.
+
+Server events accept `identity: { distinctId, email?, organizationId? }` in their event options. `server.identify(anonymousId, distinctId, traits?)` sends a profile update without a custom event. Pass the same consented browser context when relating a server-side purchase to a visit; obtain user identity from your authenticated session. A later payment webhook must retain that reference explicitly—it cannot recover the original visitor from an email or IP. Profile and alias data follows the configured product retention; operational request logs retain their separate policy. Consent revocation stops future delivery and clears memory, but does not erase data already received.
+
 ## Server
 
 ```typescript
@@ -47,11 +89,11 @@ analytics.track("artifact.generated", {
 await analytics.teardown({ flush: true });
 ```
 
-Never send a server key to a browser. Browser and server key types are distinct and checked on construction. Server consent is the application's responsibility: do not enable a shared producer for people who have not consented. Neither producer supports client-claimed verified user, organization, or group identity. Extra identity fields are never serialized. Verified identity requires a separate trusted authentication flow, not an SDK property.
+Never send a server key to a browser. Browser and server key types are distinct and checked on construction. Server consent is the application's responsibility: do not enable a shared producer for people who have not consented. Explicit application identity labels require the identified-user feature described above. Unexpected identity fields are rejected or omitted; labels do not become verified authentication. Verified actors require a separate trusted authentication flow, not an SDK property.
 
 ## Optional verified Ploy Auth adapter
 
-The generic client remains anonymous and cookie-free. Import the separate `@meetploy/analytics/ploy-auth` adapter only for applications using Ploy Auth:
+The generic client stays cookie-free and is anonymous unless you explicitly identify a user. Import the separate `@meetploy/analytics/ploy-auth` adapter only for applications using Ploy Auth:
 
 ```typescript
 import { createPloyAuthAnalyticsClient } from "@meetploy/analytics/ploy-auth";
@@ -77,9 +119,9 @@ await analytics.setConsent(false);
 await analytics.teardown();
 ```
 
-The adapter never accepts user, organization or group claims. The trusted first-party Auth service derives verified identity from the live email-verified session. Calling `identifyPloyAuth()` first drops unsent anonymous events and rotates the anonymous ID: it never aliases earlier anonymous history to a verified account. Tracking is blocked while explicit identity consent is pending or failed. Call `resetPloyAuth()` on sign-out/account changes; a verified request rejected by Auth blocks further tracking instead of silently downgrading or renewing consent.
+The adapter never accepts client claims as verified actors. The trusted first-party Auth service derives verified identity from the live email-verified session. Its optional generic identify() method records separate browser-asserted labels only when identified users are enabled; it cannot override the verified Auth actor. Calling `identifyPloyAuth()` first drops unsent anonymous events and rotates the anonymous ID: it never aliases earlier anonymous history to a verified account. Tracking is blocked while explicit identity consent is pending or failed. Call `resetPloyAuth()` on sign-out/account changes; a verified request rejected by Auth blocks further tracking instead of silently downgrading or renewing consent.
 
-Only this optional adapter uses credentialed requests to the configured `authOrigin`. It calls `POST /_ploy/auth/analytics/consent` once per explicit opt-in with `{consent:true,anonymousId}`, retaining the returned opaque `consentToken` in memory only (at most 15 minutes, capped by the session). Each batch and delivery retry calls `/grant` with `{consentToken}` for a fresh single-use 60-second grant, then `/events` with `{grant,batch}`. Retried event IDs remain stable; grants are never reused. Consent is never automatically renewed. Auth token responses are bounded to 4 KiB and all requests have deadlines. `/revoke` receives only `{consent:false}` and invalidates the live session's consent across all tabs and anonymous IDs; an old consent token cannot regrant after revocation.
+Only this optional adapter uses credentialed analytics-delivery requests to the configured `authOrigin`. It calls `POST /_ploy/auth/analytics/consent` once per explicit opt-in with `{consent:true,anonymousId}`, retaining the returned opaque `consentToken` in memory only (at most 15 minutes, capped by the session). Each batch and delivery retry calls `/grant` with `{consentToken}` for a fresh single-use 60-second grant, then `/events` with `{grant,batch}`. Retried event IDs remain stable; grants are never reused. Consent is never automatically renewed. Auth token responses are bounded to 4 KiB and all requests have deadlines. `/revoke` receives only `{consent:false}` and invalidates the live session's consent across all tabs and anonymous IDs; an old consent token cannot regrant after revocation.
 
 Reset/revoke discard local queues and credentials immediately, even if the network revoke fails. Await these methods and handle errors if server acknowledgement is required. Requests already committed cannot be retracted. Identity reset/revocation does **not** delete previously stored analytics; use the separately authorized data-deletion flow. Teardown clears local tokens but is not a server revocation action; revoke explicitly before teardown when desired. `getAnonymousId()` on the generic client exposes only its current memory-only random ID, never a verified identity.
 
@@ -104,11 +146,11 @@ Reset/revoke discard local queues and credentials immediately, even if the netwo
 }
 ```
 
-The event schema version (1–1000) is independent of the envelope version. Event names match `[a-zA-Z][a-zA-Z0-9_.-]{0,63}`. Properties are at most 20 own scalar fields (string, finite number, boolean, null), keys matching `[a-zA-Z][a-zA-Z0-9_]{0,47}`, strings at most 256 characters. Event catalog configuration and stricter backend validation/redaction still apply. The ingest service accepts timestamps at most 24 hours old or 5 minutes in the future; the SDK uses capture time and does not offer backdating.
+The event schema version (1–1000) is independent of the envelope version. Custom event names match `[a-zA-Z][a-zA-Z0-9_.-]{0,63}`; `$identify` is reserved for explicit profile updates. Properties are at most 20 own scalar fields (string, finite number, boolean, null), keys matching `[a-zA-Z][a-zA-Z0-9_]{0,47}`, strings at most 256 characters. Event catalog configuration and stricter backend validation/redaction still apply. The ingest service accepts timestamps at most 24 hours old or 5 minutes in the future; the SDK uses capture time and does not offer backdating.
 
 Batches contain at most 20 events and 16 KiB of UTF-8 JSON. Queue capacity defaults to 1,000 events (including in-flight events); `track()` returns false when disabled or full and throws for invalid data. Retryable failures are network failures, timeouts, HTTP 429 and HTTP 5xx. Other HTTP errors are terminal. Event IDs, timestamps and serialized bodies remain unchanged across retries. The backend deduplicates event IDs within a project and returns HTTP 202 after committing ingestion.
 
-Delivery defaults: 3 attempts, 5-second request timeout, 250 ms exponential backoff capped at 10 seconds, 10-second periodic flush, 15-second whole-flush deadline. Every setting has a finite maximum. A flush processes only the queue present when it started; events added during it remain pending. Expired/failed batches are dropped after the bounded attempt budget; unsent batches remain queued after a flush deadline. `FlushResult` reports sent, dropped and pending counts. Teardown discards anything left and returns pending zero. These are in-memory, best-effort producers, not durable queues or exactly-once delivery systems. Automatic process-exit/page lifecycle handlers are intentionally absent: call flush or teardown explicitly. All requests omit cookies and referrer and reject redirects. `fetch`, clock and UUID factory are injectable for deterministic tests.
+Delivery defaults: 3 attempts, 5-second request timeout, 250 ms exponential backoff capped at 10 seconds, 10-second periodic flush, 15-second whole-flush deadline. Every setting has a finite maximum. A flush processes only the queue present when it started; events added during it remain pending. Expired/failed batches are dropped after the bounded attempt budget; unsent batches remain queued after a flush deadline. `FlushResult` reports sent, dropped and pending counts. Teardown discards anything left and returns pending zero. These are in-memory, best-effort producers, not durable queues or exactly-once delivery systems. Automatic process-exit/page lifecycle handlers are intentionally absent: call flush or teardown explicitly. Analytics delivery requests omit cookies and referrer and reject redirects. The optional analytics.fetch() application-request wrapper preserves ordinary fetch credential/referrer options; it does not read or create tracking cookies, and it forces redirect rejection only when attaching context. `fetch`, clock and UUID factory are injectable for deterministic tests.
 
 ## Exact historical queries
 
