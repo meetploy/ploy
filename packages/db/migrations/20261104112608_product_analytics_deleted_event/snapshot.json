@@ -1,9 +1,10 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "65d1ca0a-abec-4bd0-bb70-b5d74570ce33",
+  "id": "d38181ab-ab24-4aa0-b048-2c09e1f32b0b",
   "prevIds": [
     "149bc92b-744a-4c89-a37e-acc60c64098c",
+    "30d35ead-6be6-48bb-9379-fdba19c9d757",
     "72790e2d-0286-4970-9a3e-53d69dd20001",
     "abeaf35b-06a8-4c2f-82c9-e2e140ccd8ce"
   ],
@@ -10824,6 +10825,45 @@
       "generated": null,
       "identity": null,
       "name": "session_expiry",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "project_auth_binding"
+    },
+    {
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "86400",
+      "generated": null,
+      "identity": null,
+      "name": "session_update_age",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "project_auth_binding"
+    },
+    {
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "session_max_lifetime",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "project_auth_binding"
+    },
+    {
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "0",
+      "generated": null,
+      "identity": null,
+      "name": "session_cookie_cache_max_age",
       "entityType": "columns",
       "schema": "public",
       "table": "project_auth_binding"
