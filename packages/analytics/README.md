@@ -6,7 +6,7 @@ Vendor-neutral, dependency-free TypeScript event SDK and deterministic product-q
 npm install @meetploy/analytics
 ```
 
-ESM only. Entry points: `@meetploy/analytics` (everything), `/client`, `/server`, `/engine`, `/ploy-auth` and `/wire`.
+ESM only. Entry points: `@meetploy/analytics` (SDK and query engine), `/client`, `/correlation` (keyless Web/request helpers), `/server`, `/engine`, `/ploy-auth` and `/wire`.
 
 ## Browser
 
