@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runAuthHook } from "@meetploy/shared";
 
+import { cookieDomainError } from "./cookie-domain.js";
 import { createAuthHooks } from "./hooks.js";
 import { normalizeImportedPasswordHash } from "./password.js";
 import { createMemoryRateLimiter } from "./rate-limit.js";
@@ -22,6 +23,7 @@ import {
 	verifySessionToken,
 } from "./tokens.js";
 
+import type { CookieDomainCoverage } from "./cookie-domain.js";
 import type {
 	AuthEmailMessage,
 	AuthRuntime,
@@ -3400,4 +3402,92 @@ describe("auth hooks with session renewal and cache", () => {
 			vi.useRealTimers();
 		}
 	});
+});
+
+describe("shared session eligibility after domain claims", () => {
+	it.each([true, false])(
+		"keeps pending foreign claims inert and rejects verified claims (serving=%s)",
+		async (serving) => {
+			const covered: CookieDomainCoverage[] = [
+				{
+					domain: "app.example.com",
+					verified: true,
+					serving: true,
+					projectId: "victim-project",
+					organizationId: "victim-org",
+				},
+			];
+			const policy = () =>
+				cookieDomainError({
+					domain: "example.com",
+					projectId: "victim-project",
+					organizationId: "victim-org",
+					covered,
+					platformDomains: ["deploy.example.net"],
+				});
+			const events: { name: string; event: object }[] = [];
+			const { runtime } = setup(
+				{ sessionCookieCacheMaxAge: 60 },
+				{
+					hooks: createAuthHooks({
+						call: (name, event) => {
+							events.push({ name, event });
+							return Promise.resolve(Response.json({ success: true }));
+						},
+					}),
+				},
+			);
+			const app = createAuthRoutes({
+				resolveRuntime: () => {
+					const eligible = policy() === null;
+					return {
+						...runtime,
+						cookieDomain: eligible ? "example.com" : null,
+						validatedCookieDomain: eligible ? "example.com" : null,
+					};
+				},
+			});
+			expect(policy()).toBeNull();
+			const signup = await app.request(
+				"/signup",
+				json({ email: "claims-hooks@example.com", password: "password123" }),
+			);
+			const token = cookieValue(signup, SESSION_COOKIE);
+			expect(token).toBeTruthy();
+			expect(verifySessionToken(token!, runtime.secret)?.cookieDomain).toBe(
+				"example.com",
+			);
+			const warmed = await app.request("/me", {
+				headers: { Cookie: `${SESSION_COOKIE}=${token}` },
+			});
+			expect(warmed.status).toBe(200);
+			const cache = cookieValue(warmed, SESSION_CACHE_COOKIE);
+			expect(cache).toBeTruthy();
+			const cookie = {
+				Cookie: `${SESSION_COOKIE}=${token}; ${SESSION_CACHE_COOKIE}=${cache}; ${SESSION_FRESH_COOKIE}=1`,
+			};
+			const bearer = { Authorization: `Bearer ${token}` };
+			expect((await app.request("/me", { headers: bearer })).status).toBe(200);
+			events.length = 0;
+			const foreign: CookieDomainCoverage = {
+				domain: "random.example.com",
+				verified: false,
+				serving,
+				projectId: "foreign-project",
+				organizationId: "foreign-org",
+			};
+			covered.push(foreign);
+			const pending = await Promise.all([
+				app.request("/me", { headers: cookie }),
+				app.request("/me", { headers: bearer }),
+			]);
+			expect(pending.map((response) => response.status)).toEqual([200, 200]);
+			expect(policy()).toBeNull();
+			foreign.verified = true;
+			expect(policy()).toContain("another organization");
+			expect((await app.request("/me", { headers: cookie })).status).toBe(401);
+			expect((await app.request("/me", { headers: bearer })).status).toBe(401);
+			expect(events).toEqual([]);
+		},
+	);
 });
