@@ -10,6 +10,9 @@ const config :Workerd.Config = (
     ),
     (name = "publicIngress", worker = .publicIngressWorker),
     (name = "internalIngress", worker = .internalIngressWorker),
+    # Private job lane. Only internalIngress holds this capability; the job
+    # process listens on loopback, outside public and customer outbound routing.
+    (name = "jobs", external = (address = "127.0.0.1:8082", http = ())),
     (name = "log", worker = .logWorker),
     (name = "ai", worker = .aiWorker),
     (name = "outbound", worker = .outboundWorker),
@@ -75,7 +78,9 @@ const internalIngressWorker :Workerd.Worker = (
   ],
   compatibilityDate = "2025-09-15",
   bindings = [
-    (name = "core", service = "main")
+    (name = "core", service = "main"),
+    (name = "jobs", service = "jobs"),
+    (name = "HANDLER_JOB_ISOLATION", fromEnvironment = "HANDLER_JOB_ISOLATION")
   ]
 );
 
