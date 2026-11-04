@@ -1962,3 +1962,43 @@ function deferredSignal() {
 	});
 	return { promise, resolve };
 }
+it("refreshes with production stores that only return SELECT rows", async () => {
+	const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+		const refreshing =
+			new URLSearchParams(String(init?.body)).get("grant_type") ===
+			"refresh_token";
+		return Response.json({
+			id_token: idToken({
+				iss: "https://accounts.google.com",
+				aud: "google-client",
+				sub: "store-user",
+				email: "store@example.com",
+				email_verified: true,
+			}),
+			access_token: refreshing ? "fresh" : "old",
+			refresh_token: "refresh",
+			expires_in: refreshing ? 3600 : 1,
+		});
+	});
+	const { app, runtime } = setup(
+		{
+			providers: {
+				google: { clientId: "google-client", clientSecret: "secret" },
+			},
+		},
+		{ fetch: fetchMock },
+	);
+	const query = runtime.store.query.bind(runtime.store);
+	runtime.store.query = async <T>(sql: string, params?: unknown[]) => {
+		const rows = await query<T>(sql, params);
+		return /^(SELECT|PRAGMA|EXPLAIN)\b/i.test(sql.trim()) ? rows : [];
+	};
+	const signedIn = await googleSignIn(app);
+	const response = await app.request("/provider-token/google", {
+		headers: {
+			Authorization: `Bearer ${cookieValue(signedIn, SESSION_COOKIE)}`,
+		},
+	});
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ accessToken: "fresh" });
+});

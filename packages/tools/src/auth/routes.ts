@@ -993,14 +993,15 @@ async function storeProviderTokens(
 	if (!tokens) {
 		return false;
 	}
-	const rows = await rt.store.query<{ id: string }>(
-		`UPDATE ${rt.tables.identities} SET access_token = ?, refresh_token = COALESCE(?, refresh_token), token_expires_at = ?, scopes = ? WHERE id = ?${refresh ? ` AND access_token IS ? AND EXISTS (SELECT 1 FROM ${rt.tables.tokens} WHERE id = ? AND expires_at > ?)` : ""} RETURNING id`,
+	const accessToken = sealProviderToken(
+		rt.secret,
+		tokenBinding(identityId, "access_token"),
+		tokens.accessToken,
+	);
+	await rt.store.execute(
+		`UPDATE ${rt.tables.identities} SET access_token = ?, refresh_token = COALESCE(?, refresh_token), token_expires_at = ?, scopes = ? WHERE id = ?${refresh ? ` AND access_token IS ? AND EXISTS (SELECT 1 FROM ${rt.tables.tokens} WHERE id = ? AND expires_at > ?)` : ""}`,
 		[
-			sealProviderToken(
-				rt.secret,
-				tokenBinding(identityId, "access_token"),
-				tokens.accessToken,
-			),
+			accessToken,
 			tokens.refreshToken
 				? sealProviderToken(
 						rt.secret,
@@ -1013,6 +1014,14 @@ async function storeProviderTokens(
 			identityId,
 			...(refresh ? [refresh.previousAccessToken, refresh.lockId, now()] : []),
 		],
+	);
+	if (!refresh) {
+		return true;
+	}
+	// Production stores do not return rows for mutation statements.
+	const rows = await rt.store.query<{ id: string }>(
+		`SELECT id FROM ${rt.tables.identities} WHERE id = ? AND access_token = ?`,
+		[identityId, accessToken],
 	);
 	return rows.length > 0;
 }
@@ -1074,17 +1083,21 @@ async function usableProviderTokens(
 		}
 		// A database lease also serializes refreshes handled by other replicas.
 		const lockId = randomUUID();
-		const [lock] = await rt.store.query<{ id: string }>(
+		await rt.store.execute(
 			`INSERT INTO ${rt.tables.tokens} (id, purpose, token_hash, email, expires_at)
 			 VALUES (?, 'provider_refresh', ?, '', ?)
 			 ON CONFLICT(token_hash) DO UPDATE SET id = excluded.id, expires_at = excluded.expires_at
-			 WHERE expires_at <= ? RETURNING id`,
+			 WHERE expires_at <= ?`,
 			[
 				lockId,
 				hashToken(`provider-refresh:${identity.id}`),
 				new Date(Date.now() + 15000).toISOString(),
 				now(),
 			],
+		);
+		const [lock] = await rt.store.query<{ id: string }>(
+			`SELECT id FROM ${rt.tables.tokens} WHERE id = ?`,
+			[lockId],
 		);
 		if (!lock) {
 			await new Promise<void>((resolve) => setTimeout(resolve, 100));
