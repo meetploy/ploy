@@ -169,7 +169,7 @@ window.location.href =
 	"/_ploy/auth/oauth/google?redirectTo=" + encodeURIComponent("/dashboard");
 ```
 
-After the provider confirms the user, they land on `redirectTo` with a session cookie. If sign-in fails, they land there with a `ploy_auth_error` query parameter instead. `redirectTo` must be a path or a URL on the same origin; anything else falls back to `/`.
+After the provider confirms the user, they land on `redirectTo` with a session cookie. If sign-in fails, they land there with a `ploy_auth_error` query parameter instead. `redirectTo` must be a path or a URL on the same origin, or a sibling origin on the same scheme and port when [sessions are shared](/auth/subdomains); anything else falls back to `/`.
 
 ### Current user
 
@@ -226,7 +226,7 @@ Both check the session against the database, so a signed-out or revoked session 
 
 - Session tokens are signed with your project's secret and stored only as SHA-256 hashes, so a leaked database does not leak usable sessions.
 - The `ploy_session` cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` on HTTPS.
-- Signing out revokes the session server-side, not just the cookie.
+- Signing out revokes the session server-side, not just the cookie. Browser mutations reject untrusted `Origin` values with `403 invalid_origin`, including same-site sibling attacks.
 - Sessions last for the configured session lifetime (7 days by default).
 - Sessions belong to the host that started them, unless you [share them across subdomains](/auth/subdomains) of a verified custom domain.
 

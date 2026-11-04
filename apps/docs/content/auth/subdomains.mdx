@@ -22,35 +22,39 @@ From then on, a sign-in on any host under the domain sets the session cookie for
 
 ### Which domains are allowed
 
-The list only offers domains your project can safely use, and Ploy checks the domain again when you save it and on every auth request:
+The list offers verified project domains and their parents. Ploy checks eligibility when you save and on every auth request, including server-side binding checks:
 
 - It must be a verified custom domain that serves this project, or a parent of one. `example.com` is allowed once `app.example.com` is verified.
 - It must not cover a custom domain of another organization.
 - Public suffixes such as `com`, `co.uk` or `github.io`, IP addresses, and Ploy's own domains (deployment and preview URLs and `ploy.email` domains) are never allowed. A session cookie on a shared domain would be readable by every other app on it.
 
-If the custom domain is later removed or loses its verification, sessions fall back to the host that set them; no request fails. On hosts outside the domain, such as your default deployment URL, cookies stay host-only.
+If the domain is removed, loses verification, or overlaps another organization, existing shared sessions and sign-in flows are rejected, including bearer-token and server-side binding checks. New sign-ins use host-only cookies. Hosts outside the configured domain, such as your default deployment URL, always set host-only cookies.
 
 <Callout type="warn">
-	Every host under the domain receives the session cookie, including other
-	projects of your organization on sibling subdomains. Only share a domain whose
-	subdomains you all control and trust.
+	Every host under the domain receives the session cookie and may make
+	credentialed auth requests, including other projects or services on sibling
+	subdomains. Verification of one subdomain does not prove control of every
+	sibling: only share a parent domain whose entire subtree you control and
+	trust.
 </Callout>
 
 ### What changes with a shared domain
 
-| Area              | Behavior                                                                                                                                                   |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cookies           | The session and the short-lived sign-in flow cookies are set and cleared for the shared domain. Signing out clears the cookie on every subdomain.          |
-| Redirects         | `redirectTo` may point to any `https` origin under the domain, not just the current host.                                                                  |
-| Origin checks     | Form posts and passkey requests are accepted from sibling origins under the domain, and from nothing broader.                                              |
-| Cross-origin APIs | Pages on a sibling subdomain can call the auth endpoints with credentials, for example `app.example.com` calling `https://auth.example.com/_ploy/auth/me`. |
-| Passkeys          | The passkey relying party becomes the shared domain, so one passkey works on every subdomain. See [Passkeys](/auth/passkeys#domains).                      |
+| Area              | Behavior                                                                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cookies           | The session and the short-lived sign-in flow cookies are set and cleared for the shared domain. Signing out revokes the session for every subdomain and clears the shared cookie plus the current host-only cookie. |
+| Redirects         | `redirectTo` may point to sibling origins with the same scheme and port as the auth host, not just the current host.                                                                                                |
+| Origin checks     | Form posts and passkey requests are accepted from sibling origins under the domain, and from nothing broader.                                                                                                       |
+| Cross-origin APIs | Pages on a sibling subdomain can call the auth endpoints with credentials, for example `app.example.com` calling `https://auth.example.com/_ploy/auth/me`.                                                          |
+| Passkeys          | The passkey relying party becomes the shared domain, so one passkey works on every subdomain. See [Passkeys](/auth/passkeys#domains).                                                                               |
 
 ### Changing the setting
 
-New sign-ins use the new setting right away. Existing sessions keep the cookie they were created with until the user signs out or the session expires, so ask users to sign in again if they need the shared session immediately.
+New sign-ins use the new setting immediately. Existing host-only sessions are not promoted to shared sessions; users sign in again to share them. If a sibling still has an older host-only cookie, Ploy prefers the valid shared session and expires that host-only copy. Shared sessions and pending flows are rejected when their signed domain no longer matches an eligible configured domain. On a host under the former domain, reading a rejected session, signing in again, or signing out expires the old shared cookie.
 
-Passkeys are bound to their relying party. Passkeys created before you turn sharing on belong to their host, and passkeys created while it is on belong to the shared domain, so after a change users add their passkey again.
+A server cannot remove cookies from every browser or from hosts outside its cookie scope. An old Domain cookie can still be delivered to a sibling server until the browser clears it or it expires, even though Ploy rejects it. Before transferring or relinquishing a domain or any sibling host, disable sharing, have users sign out, and allow the previous session lifetime (and the 10-minute flow-cookie lifetime) to elapse. Do not treat removing domain verification as browser-cookie erasure.
+
+Passkeys are bound to their relying party. Before changing the setting, enable an alternative sign-in method and have passkey-only users add a password or link an enabled social provider while their old session still works. After the change, they sign in with that method, add a new passkey under the new relying party, verify it works, and only then remove the old passkey. Changing or disabling an existing shared domain rejects its sessions, so an existing shared session alone is not a migration path. When first enabling sharing, existing host-only sessions remain usable. Plan this before enabling, changing, or disabling sharing.
 
 ## Serving auth from another subdomain
 
@@ -67,5 +71,7 @@ For Next.js, pass that host's sign-in page as `signInUrl`, for example `authMidd
 Sessions belong to the project that owns the auth binding. Another project on a sibling subdomain can call the endpoints above from the browser, but its own `PLOY_AUTH` binding does not accept this project's sessions.
 
 ## Local development
+
+This is a dashboard/API auth-binding setting, not a `ploy.yaml` key. For custom integrations, PATCH the organization auth binding with `cookieDomain: "example.com"` (or `null` to disable it); save-time validation and owner/admin permissions are the same as in the dashboard.
 
 `ploy dev` supports the same setting in the dev dashboard's auth settings. Locally the domain must be a `localhost` subdomain, for example `myapp.localhost`, which shares the session between `app.myapp.localhost` and `api.myapp.localhost`. Ports never separate cookies, so apps on different `localhost` ports already share a session without it.
