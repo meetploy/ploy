@@ -31,4 +31,6 @@ export function App() {
 
 Enable auth with `auth: { binding: AUTH_DB }` in `ploy.yaml` and choose sign-in methods in the Ploy dashboard. The components show whatever the project has enabled.
 
+Sessions use an `HttpOnly` cookie. `AuthProvider` checks `/me` on mount, not on a background timer. Browser `/me` requests renew due sliding sessions; server binding calls only extend their database expiry. Server-only Next.js apps should use the [auth middleware](https://docs.meetploy.com/auth/nextjs#protect-routes-with-middleware) to forward renewed cookies. See [session lifetimes and revocation](https://docs.meetploy.com/auth/sessions), including the 400-day signing-token ceiling and optional cookie-cache delay.
+
 Documentation: [components and theming](https://docs.meetploy.com/auth/components).

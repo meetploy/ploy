@@ -115,6 +115,8 @@ export default {
 
 From React, call it with a plain `fetch("/api/profile")`. Run `ploy types` to add `PLOY_AUTH` to your generated `env.d.ts`.
 
+The binding extends due sessions in the database, but cannot renew browser cookies. `AuthProvider` checks `/_ploy/auth/me` on mount, not on a timer. For a long-lived single-page view, make another same-origin `/me` request before the idle lifetime ends to renew its cookie. See [Sessions](/auth/sessions) for refresh intervals, limits, and revocation behavior.
+
 ## 5. Run it locally
 
 ```bash

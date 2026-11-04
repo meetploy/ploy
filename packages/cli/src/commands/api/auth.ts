@@ -138,7 +138,7 @@ export function createAuthCommand(): Command {
 		)
 		.option(
 			"--session-max-lifetime <seconds>",
-			"Sign users out this long after sign-in however active, or 'none'",
+			"Lower age cap in seconds (3600 to 34560000); 'none' keeps the 400-day token ceiling",
 			parseMaxLifetime,
 		)
 		.option(
@@ -304,7 +304,7 @@ function printBinding(binding: AuthBinding): void {
 		`  Session refresh:      ${binding.sessionUpdateAge > 0 ? `every ${String(binding.sessionUpdateAge)}s` : "off"}`,
 	);
 	console.log(
-		`  Max session age:      ${binding.sessionMaxLifetime === null ? "none" : `${String(binding.sessionMaxLifetime)}s`}`,
+		`  Max session age:      ${binding.sessionMaxLifetime === null ? "400 days (no lower cap)" : `${String(binding.sessionMaxLifetime)}s`}`,
 	);
 	console.log(
 		`  Session cookie cache: ${binding.sessionCookieCacheMaxAge > 0 ? `${String(binding.sessionCookieCacheMaxAge)}s` : "off"}`,

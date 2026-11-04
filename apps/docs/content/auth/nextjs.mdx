@@ -92,7 +92,7 @@ On Next.js 16, name the file `proxy.ts`. A string matches the path and everythin
 	page or route with `currentUser()` or `protect()`.
 </Callout>
 
-Server Components can't set cookies, so middleware also keeps [extended sessions](/auth/sessions#extend-active-sessions) alive in the browser: when a session is due for a refresh, it calls `/_ploy/auth/me` once and passes the renewed `ploy_session` cookie on with the response. This happens at most once per refresh interval for each browser. Pass `refreshSession: false` to turn it off, for example when your client code already calls `/_ploy/auth/me`.
+Server Components can't set cookies, so middleware also keeps [extended sessions](/auth/sessions#extend-active-sessions) alive in the browser: when a session is due for a refresh, it calls `/_ploy/auth/me` once and passes the renewed `ploy_session` cookie on with the response. The `ploy_session_fresh` cookie avoids repeated checks until the next refresh deadline. The response also synchronizes the browser cookie if an earlier server-side binding call already extended the database session. Pass `refreshSession: false` to turn it off, for example when your client code already calls `/_ploy/auth/me`.
 
 ## Local development
 
