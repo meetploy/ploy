@@ -610,6 +610,11 @@ export function DestructiveConfirmation({
 			<Button
 				variant={triggerVariant}
 				size="sm"
+				className={
+					triggerVariant === "ghost"
+						? "text-destructive hover:text-destructive"
+						: undefined
+				}
 				disabled={disabled}
 				aria-label={triggerLabel}
 				onClick={() => {
