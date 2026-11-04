@@ -223,3 +223,22 @@ describe("bounded auth hook responses", () => {
 		expect(events.every((entry) => entry === event)).toBe(true);
 	});
 });
+
+describe("auth hook transport privacy", () => {
+	it("does not include malformed response content in errors or logs", async () => {
+		const onError = vi.fn();
+		const hooks = createAuthHooks({
+			call: () => Promise.resolve(new Response("token123")),
+			onError,
+		});
+		await expect(hooks.before("beforeSignIn", {})).rejects.toThrow(
+			"beforeSignIn returned invalid JSON",
+		);
+		expect(onError).toHaveBeenCalledWith(
+			expect.objectContaining({
+				message: "beforeSignIn returned invalid JSON",
+			}),
+			1,
+		);
+	});
+});

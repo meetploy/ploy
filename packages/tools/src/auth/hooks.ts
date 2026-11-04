@@ -250,7 +250,11 @@ async function readHookResponse(
 			text += decoder.decode(value, { stream: true });
 		}
 		text += decoder.decode();
-		return JSON.parse(text) as AuthHookResponse;
+		try {
+			return JSON.parse(text) as AuthHookResponse;
+		} catch {
+			throw new AuthHookFailedError(name, `${name} returned invalid JSON`);
+		}
 	} catch (error) {
 		cancel();
 		throw error;
