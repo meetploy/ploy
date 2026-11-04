@@ -187,6 +187,7 @@ describe("organization auth binding settings", () => {
 				projectId: otherProject.id,
 				domain: `shop.shared-${key}.example.com`,
 				branch: "main",
+				verified: true,
 			},
 		]);
 	});

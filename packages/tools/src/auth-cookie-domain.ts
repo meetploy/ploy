@@ -10,8 +10,8 @@ import {
 /**
  * Why a project may not share its Ploy Auth session cookie across `domain`,
  * or null when it may. Checked when the setting is saved and again on every
- * auth request, so a domain that is removed, unverified or claimed by another
- * organization stops being used.
+ * auth request, so a domain that is removed, unverified or overlaps a verified
+ * domain of another organization stops being used.
  */
 export async function projectCookieDomainError(input: {
 	domain: string;
