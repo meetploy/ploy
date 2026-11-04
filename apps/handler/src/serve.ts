@@ -1621,19 +1621,30 @@ function buildAssetResponse(
 	asset: AssetResponse,
 	filePath: string,
 	status = 200,
+	request?: Request,
+	etag?: string,
 ): Response {
 	const ext = filePath.substring(filePath.lastIndexOf("."));
-	const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
-	const headers: Record<string, string> = {
-		"Content-Type": contentType,
+	const headers = new Headers({
+		"Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
 		"Cache-Control": getAssetCacheControl(filePath),
-	};
-
-	if (asset.contentEncoding) {
-		headers["Content-Encoding"] = asset.contentEncoding;
+		Vary: "Accept-Encoding",
+	});
+	if (etag) {
+		headers.set("ETag", etag);
 	}
-
-	return new Response(asset.body, {
+	if (status === 304) {
+		return new Response(null, { status, headers });
+	}
+	// Storage fetch bodies are decoded by workerd; keeping the encoding header
+	// lets workerd pass through gzip, removing it serves the identity variant.
+	if (
+		asset.contentEncoding &&
+		(!request || acceptsGzip(request.headers.get("Accept-Encoding")))
+	) {
+		headers.set("Content-Encoding", asset.contentEncoding);
+	}
+	return new Response(request?.method === "HEAD" ? null : asset.body, {
 		status,
 		headers,
 	});
@@ -1734,37 +1745,45 @@ export async function tryServeDynamicAsset(
 	manifest: BuildManifest,
 	{ staticSite = false }: { staticSite?: boolean } = {},
 ): Promise<Response | null> {
+	if (request.method !== "GET" && request.method !== "HEAD") {
+		return null;
+	}
 	// Fetch-cache keys are extensionless exact objects, never HTML/SPA fallbacks.
 	if (isPrivateNextJsCachePath(pathname)) {
 		const asset = await fetchAssetFromS3(s3Client, `${fsDir}assets${pathname}`);
-		return asset ? buildAssetResponse(asset, pathname) : null;
+		return asset ? buildAssetResponse(asset, pathname, 200, request) : null;
 	}
 	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 	const assetIndex = await getAssetIndex(s3Client, fsDir, manifest);
 	const fetchAsset = async (
 		filePath: string,
-	): Promise<AssetResponse | null> => {
-		if (assetIndex && !assetIndex.has(filePath)) {
-			return null;
-		}
-		return await fetchAssetFromS3(s3Client, `${fsDir}assets${filePath}`);
-	};
+		status = 200,
+	): Promise<Response | null> =>
+		await serveStoredAsset(
+			s3Client,
+			fsDir,
+			filePath,
+			request,
+			status,
+			assetIndex,
+		);
 
 	// Static sites keep their original lookup: `<path>/index.html`, then the
 	// root `index.html` for any extensionless miss.
-	const assetCandidates = hasExtension
-		? [pathname]
-		: [
-				...(pathname.endsWith("/") || staticSite ? [] : [`${pathname}.html`]),
-				pathname.endsWith("/")
-					? `${pathname}index.html`
-					: `${pathname}/index.html`,
-			];
+	const assetCandidates =
+		manifest.assets?.htmlHandling === "none" || hasExtension
+			? [pathname]
+			: [
+					...(pathname.endsWith("/") || staticSite ? [] : [`${pathname}.html`]),
+					pathname.endsWith("/")
+						? `${pathname}index.html`
+						: `${pathname}/index.html`,
+				];
 
 	for (const filePath of assetCandidates) {
 		const asset = await fetchAsset(filePath);
 		if (asset) {
-			return buildAssetResponse(asset, filePath);
+			return asset;
 		}
 	}
 
@@ -1776,15 +1795,15 @@ export async function tryServeDynamicAsset(
 	) {
 		const fallbackAsset = await fetchAsset("/index.html");
 		if (fallbackAsset) {
-			return buildAssetResponse(fallbackAsset, "/index.html");
+			return fallbackAsset;
 		}
 	}
 
 	if (manifest.assets?.notFoundHandling === "404-page") {
 		for (const filePath of getNearestNotFoundCandidates(pathname)) {
-			const notFoundAsset = await fetchAsset(filePath);
+			const notFoundAsset = await fetchAsset(filePath, 404);
 			if (notFoundAsset) {
-				return buildAssetResponse(notFoundAsset, filePath, 404);
+				return notFoundAsset;
 			}
 		}
 	}
@@ -3129,12 +3148,16 @@ const handler = {
 					}
 
 					const s3Client = createS3Client(s3Config, env.s3);
-					const asset = await fetchAssetFromS3(
-						s3Client,
-						`${fsDir}assets${pathname}`,
-					);
-					if (asset) {
-						return buildAssetResponse(asset, pathname);
+					if (event.method === "GET" || event.method === "HEAD") {
+						const asset = await serveStoredAsset(
+							s3Client,
+							fsDir,
+							pathname,
+							event,
+						);
+						if (asset) {
+							return asset;
+						}
 					}
 				}
 
@@ -3786,4 +3809,70 @@ if (typeof platformFetch === "function") {
 	};
 }
 `;
+}
+async function assetEntityTag(assetPath: string): Promise<string> {
+	// Deployment objects are immutable. A weak validator identifies their decoded
+	// content across gzip/identity without retaining per-file metadata or keys.
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(assetPath),
+	);
+	const hash = Array.from(new Uint8Array(digest), (byte) =>
+		byte.toString(16).padStart(2, "0"),
+	).join("");
+	return `W/"${hash}"`;
+}
+
+function matchesAssetEntityTag(value: string | null, etag: string): boolean {
+	if (value?.trim() === "*") {
+		return true;
+	}
+	if (!value) {
+		return false;
+	}
+	// Commas inside an opaque tag are not list separators.
+	for (const match of value.matchAll(
+		/(?:^|,)\s*(?:W\/)?("[\x21\x23-\x7e\x80-\xff]*")\s*(?=,|$)/g,
+	)) {
+		if (match[1] === etag.slice(2)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+async function serveStoredAsset(
+	s3Client: Pick<S3mini, "getObjectResponse">,
+	fsDir: string,
+	filePath: string,
+	request: Request,
+	status = 200,
+	index: ReadonlySet<string> | null = null,
+): Promise<Response | null> {
+	if (index && !index.has(filePath)) {
+		return null;
+	}
+	const assetPath = `${fsDir}assets${filePath}`;
+	const etag = await assetEntityTag(assetPath);
+	const notModified =
+		status === 200 &&
+		matchesAssetEntityTag(request.headers.get("If-None-Match"), etag);
+	if (index && notModified) {
+		return buildAssetResponse({ body: null }, filePath, 304, request, etag);
+	}
+	const asset = await fetchAssetFromS3(s3Client, assetPath);
+	if (!asset) {
+		return null;
+	}
+	if (notModified || request.method === "HEAD") {
+		await asset.body?.cancel();
+		asset.body = null;
+	}
+	return buildAssetResponse(
+		asset,
+		filePath,
+		notModified ? 304 : status,
+		request,
+		etag,
+	);
 }

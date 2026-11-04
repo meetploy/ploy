@@ -410,7 +410,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		assetConfig = nextJsResult.assetConfig;
 		assetsDir = join(workingDir, ".open-next", "assets");
 	} else if (isDynamic && isNuxtProject) {
-		outputDir = await buildNuxtProject({
+		const nuxtResult = await buildNuxtProject({
 			workingDir,
 			buildCommandDir,
 			projectDir,
@@ -420,6 +420,9 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 			deploymentId,
 			ployConfig,
 		});
+		outputDir = nuxtResult.outputDir;
+		assetsDir = nuxtResult.assetsDir;
+		assetConfig = nuxtResult.assetConfig;
 	} else if (isDynamic && isViteCloudflareProject) {
 		const viteCloudflareResult = await buildViteCloudflareProject({
 			workingDir,

@@ -13,6 +13,7 @@ import {
 	type PackageManagerName,
 } from "@meetploy/tools/build";
 
+import { writeFrameworkAssetManifest } from "./framework-assets.js";
 import {
 	getCompatibilityFlags,
 	getCompatibilityDate,
@@ -21,6 +22,7 @@ import {
 	type PloyConfig,
 } from "./ploy-config.js";
 
+import type { FrameworkAssetConfig } from "./framework-assets.js";
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
 export interface BuildNuxtOptions {
@@ -66,7 +68,8 @@ export async function setupNuxtProject(
 	"compatibility_date": "${compatibilityDate}",
 	"assets": {
 		"binding": "ASSETS",
-		"directory": ".output/public"
+		"directory": ".output/public",
+		"run_worker_first": ${JSON.stringify(ployConfig?.assets?.run_worker_first ?? true)}
 	}
 }
 `;
@@ -148,9 +151,11 @@ export async function setupNuxtProject(
 	}
 }
 
-export async function buildNuxtProject(
-	options: BuildNuxtOptions,
-): Promise<string> {
+export async function buildNuxtProject(options: BuildNuxtOptions): Promise<{
+	outputDir: string;
+	assetsDir: string;
+	assetConfig: FrameworkAssetConfig;
+}> {
 	const {
 		workingDir,
 		buildCommandDir,
@@ -190,6 +195,13 @@ export async function buildNuxtProject(
 		env: {
 			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
+			NITRO_PRESET: "cloudflare_module",
+			// Nitro's legacy preset imports a KV manifest instead of using ASSETS.
+			COMPATIBILITY_DATE:
+				environmentVariables?.COMPATIBILITY_DATE ??
+				(options.ployConfig
+					? getCompatibilityDate(options.ployConfig)
+					: DEFAULT_COMPATIBILITY_DATE),
 		},
 		deploymentId,
 		command: nuxtBuildCommand,
@@ -356,5 +368,14 @@ export async function buildNuxtProject(
 		);
 	}
 
-	return outputDir;
+	const assetConfig = await writeFrameworkAssetManifest(
+		outputDir,
+		"index.js",
+		options.ployConfig,
+	);
+	return {
+		outputDir,
+		assetsDir: join(workingDir, ".output", "public"),
+		assetConfig,
+	};
 }
