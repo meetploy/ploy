@@ -1,0 +1,44 @@
+import { afterEach, expect, test, vi } from "vitest";
+
+import { execDatabaseQuery } from "./db-service.js";
+
+vi.mock("@meetploy/logger", () => ({
+	logger: { info: vi.fn(), error: vi.fn() },
+}));
+
+afterEach(() => vi.unstubAllGlobals());
+
+test("migration requests use a dedicated operation, never ordinary transactional exec", async () => {
+	const fetch = vi
+		.fn()
+		.mockImplementation(async () => Response.json({ success: true }));
+	vi.stubGlobal("fetch", fetch);
+	await execDatabaseQuery(
+		{ databaseId: "isolated", query: "SELECT 1", migration: true },
+		"http://db.test",
+	);
+	expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+		databaseId: "isolated",
+		query: "SELECT 1",
+		method: "migrate",
+	});
+	await execDatabaseQuery(
+		{ databaseId: "isolated", query: "SELECT 1" },
+		"http://db.test",
+	);
+	expect(JSON.parse(fetch.mock.calls[1][1].body).method).toBe("exec");
+});
+
+test("fails closed against older DB services instead of falling back to exec", async () => {
+	const fetch = vi
+		.fn()
+		.mockResolvedValue(new Response("Unknown method", { status: 400 }));
+	vi.stubGlobal("fetch", fetch);
+	await expect(
+		execDatabaseQuery(
+			{ databaseId: "isolated", query: "DROP TABLE user", migration: true },
+			"http://db.test",
+		),
+	).rejects.toThrow("HTTP 400");
+	expect(fetch).toHaveBeenCalledTimes(1);
+});

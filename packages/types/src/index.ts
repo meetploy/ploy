@@ -122,6 +122,8 @@ export type {
 	BeforeSignUpEvent,
 	BeforeSignUpResult,
 	PloyAuth,
+	PloyAuthProvider,
+	PloyProviderToken,
 	PloyUser,
 } from "./auth.js";
 

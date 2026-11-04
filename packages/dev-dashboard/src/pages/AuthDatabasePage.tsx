@@ -91,6 +91,7 @@ function AuthSettingsPanel({
 		settings.requireEmailVerification,
 	);
 	const [requireName, setRequireName] = useState(settings.requireName);
+	const [cookieDomain, setCookieDomain] = useState(settings.cookieDomain ?? "");
 
 	const handleSave = () => {
 		onUpdate({
@@ -98,6 +99,7 @@ function AuthSettingsPanel({
 			allowSignups,
 			requireEmailVerification,
 			requireName,
+			cookieDomain: cookieDomain.trim() || null,
 		});
 	};
 
@@ -105,7 +107,8 @@ function AuthSettingsPanel({
 		parseInt(sessionTokenExpiry, 10) !== settings.sessionTokenExpiry ||
 		allowSignups !== settings.allowSignups ||
 		requireEmailVerification !== settings.requireEmailVerification ||
-		requireName !== settings.requireName;
+		requireName !== settings.requireName ||
+		(cookieDomain.trim() || null) !== settings.cookieDomain;
 
 	return (
 		<div className="space-y-6">
@@ -124,6 +127,20 @@ function AuthSettingsPanel({
 				<p className="text-xs text-muted-foreground">
 					Current: {formatDuration(parseInt(sessionTokenExpiry, 10) || 0)} (min:
 					1 hour, max: 90 days)
+				</p>
+			</div>
+
+			<div className="space-y-2">
+				<Label htmlFor="cookieDomain">Shared session domain</Label>
+				<Input
+					id="cookieDomain"
+					placeholder="myapp.localhost"
+					value={cookieDomain}
+					onChange={(e) => setCookieDomain(e.target.value)}
+				/>
+				<p className="text-xs text-muted-foreground">
+					Share one session across subdomains, e.g. app.myapp.localhost and
+					api.myapp.localhost. Leave empty to keep sessions on one host.
 				</p>
 			</div>
 

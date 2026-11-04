@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS auth_settings (
   require_email_verification INTEGER NOT NULL DEFAULT 1,
   require_name INTEGER NOT NULL DEFAULT 0,
   email_templates TEXT,
+  cookie_domain TEXT,
   updated_at INTEGER DEFAULT (strftime('%s', 'now'))
 );
 
@@ -393,7 +394,10 @@ function ensureTableCompatibility(db: SqliteDatabase): void {
 		expiration: "INTEGER",
 		encoding: "TEXT NOT NULL DEFAULT 'text'",
 	});
-	ensureColumns(db, "auth_settings", { email_templates: "TEXT" });
+	ensureColumns(db, "auth_settings", {
+		email_templates: "TEXT",
+		cookie_domain: "TEXT",
+	});
 	ensureColumns(db, "auth_emails", {
 		purpose: "TEXT NOT NULL DEFAULT 'auth'",
 		from_address: "TEXT",

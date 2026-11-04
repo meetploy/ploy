@@ -11,6 +11,7 @@
 		"react",
 		"social",
 		"passkeys",
+		"subdomains",
 		"users",
 		"hooks",
 		"migrate"

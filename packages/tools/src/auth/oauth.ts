@@ -1,5 +1,7 @@
 import { createHash, createPrivateKey, sign } from "node:crypto";
 
+import { mergeAuthScopes, parseAuthScopes } from "@meetploy/shared";
+
 import type { AuthProviderId, OAuthCredentials } from "./types.js";
 
 export interface OAuthProfile {
@@ -8,6 +10,30 @@ export interface OAuthProfile {
 	emailVerified: boolean;
 	name: string | null;
 	image: string | null;
+}
+
+/** The provider's tokens for calling its API on the user's behalf. */
+export interface OAuthTokens {
+	accessToken: string;
+	refreshToken: string | null;
+	/** ISO 8601 expiry of the access token; null when it does not expire. */
+	expiresAt: string | null;
+	/** Scopes the user granted. */
+	scopes: string[];
+}
+
+export interface OAuthExchangeResult {
+	profile: OAuthProfile;
+	/** Null when the provider returned no access token. */
+	tokens: OAuthTokens | null;
+}
+
+export interface RefreshOptions {
+	credentials: OAuthCredentials;
+	refreshToken: string;
+	/** Scopes of the current token, kept when the response omits them. */
+	scopes: string[];
+	fetch: typeof fetch;
 }
 
 export interface AuthorizationUrlOptions {
@@ -31,7 +57,9 @@ export interface OAuthProvider {
 	id: AuthProviderId;
 	name: string;
 	authorizationUrl: (options: AuthorizationUrlOptions) => URL;
-	exchange: (options: ExchangeOptions) => Promise<OAuthProfile>;
+	exchange: (options: ExchangeOptions) => Promise<OAuthExchangeResult>;
+	/** Trades a refresh token for a new access token. */
+	refresh: (options: RefreshOptions) => Promise<OAuthTokens>;
 }
 
 export class OAuthError extends Error {
@@ -96,6 +124,82 @@ async function postForm(
 	return data;
 }
 
+/**
+ * Reads the tokens from a token endpoint response. Refresh responses may
+ * leave out the refresh token or the scopes, which then stay unchanged.
+ */
+export function tokensFromResponse(
+	data: Record<string, unknown>,
+	fallback: { refreshToken: string | null; scopes: string[] },
+	now: number = Date.now(),
+): OAuthTokens | null {
+	const accessToken = stringOrNull(data.access_token);
+	if (!accessToken) {
+		return null;
+	}
+	const expiresIn =
+		data.expires_in === undefined ? null : Number(data.expires_in);
+	if (
+		expiresIn !== null &&
+		(!Number.isFinite(expiresIn) ||
+			expiresIn < 0 ||
+			!Number.isFinite(new Date(now + expiresIn * 1000).getTime()))
+	) {
+		throw new OAuthError("Provider returned an invalid token expiry");
+	}
+	return {
+		accessToken,
+		refreshToken: stringOrNull(data.refresh_token) ?? fallback.refreshToken,
+		expiresAt:
+			expiresIn !== null
+				? new Date(now + expiresIn * 1000).toISOString()
+				: null,
+		scopes:
+			typeof data.scope === "string"
+				? parseAuthScopes(data.scope)
+				: fallback.scopes,
+	};
+}
+
+function requestedScopes(
+	provider: AuthProviderId,
+	credentials: OAuthCredentials,
+): string[] {
+	return mergeAuthScopes(provider, credentials.scopes);
+}
+
+function grantedTokens(
+	provider: AuthProviderId,
+	data: Record<string, unknown>,
+	credentials: OAuthCredentials,
+): OAuthTokens | null {
+	return tokensFromResponse(data, {
+		refreshToken: null,
+		scopes: requestedScopes(provider, credentials),
+	});
+}
+
+function refreshWith(
+	tokenUrl: string,
+	clientSecret: (credentials: OAuthCredentials) => string,
+): OAuthProvider["refresh"] {
+	return async ({ credentials, refreshToken, scopes, fetch }) => {
+		const data = await postForm(fetch, tokenUrl, {
+			grant_type: "refresh_token",
+			refresh_token: refreshToken,
+			client_id: credentials.clientId,
+			client_secret: clientSecret(credentials),
+		});
+		const tokens = tokensFromResponse(data, { refreshToken, scopes });
+		if (!tokens) {
+			throw new OAuthError("Provider did not return an access token");
+		}
+		return tokens;
+	};
+}
+
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+
 const google: OAuthProvider = {
 	id: "google",
 	name: "Google",
@@ -104,26 +208,33 @@ const google: OAuthProvider = {
 		url.searchParams.set("client_id", credentials.clientId);
 		url.searchParams.set("redirect_uri", redirectUri);
 		url.searchParams.set("response_type", "code");
-		url.searchParams.set("scope", "openid email profile");
+		url.searchParams.set(
+			"scope",
+			requestedScopes("google", credentials).join(" "),
+		);
 		url.searchParams.set("state", state);
 		url.searchParams.set("code_challenge", codeChallenge(codeVerifier));
 		url.searchParams.set("code_challenge_method", "S256");
 		url.searchParams.set("prompt", "select_account");
+		// API access outlives the one-hour access token only with a refresh token.
+		if (credentials.scopes?.length) {
+			url.searchParams.set("access_type", "offline");
+			// Existing grants do not issue another refresh token without consent.
+			url.searchParams.set("prompt", "consent select_account");
+			url.searchParams.set("include_granted_scopes", "true");
+		}
 		return url;
 	},
+	refresh: refreshWith(GOOGLE_TOKEN_URL, (c) => c.clientSecret),
 	async exchange({ credentials, redirectUri, code, codeVerifier, fetch }) {
-		const tokens = await postForm(
-			fetch,
-			"https://oauth2.googleapis.com/token",
-			{
-				grant_type: "authorization_code",
-				code,
-				redirect_uri: redirectUri,
-				client_id: credentials.clientId,
-				client_secret: credentials.clientSecret,
-				code_verifier: codeVerifier,
-			},
-		);
+		const tokens = await postForm(fetch, GOOGLE_TOKEN_URL, {
+			grant_type: "authorization_code",
+			code,
+			redirect_uri: redirectUri,
+			client_id: credentials.clientId,
+			client_secret: credentials.clientSecret,
+			code_verifier: codeVerifier,
+		});
 		if (typeof tokens.id_token !== "string") {
 			throw new OAuthError("Google did not return an ID token");
 		}
@@ -145,11 +256,14 @@ const google: OAuthProvider = {
 			throw new OAuthError("Google ID token has no subject");
 		}
 		return {
-			providerUserId: sub,
-			email: stringOrNull(claims.email),
-			emailVerified: claims.email_verified === true,
-			name: stringOrNull(claims.name),
-			image: stringOrNull(claims.picture),
+			profile: {
+				providerUserId: sub,
+				email: stringOrNull(claims.email),
+				emailVerified: claims.email_verified === true,
+				name: stringOrNull(claims.name),
+				image: stringOrNull(claims.picture),
+			},
+			tokens: grantedTokens("google", tokens, credentials),
 		};
 	},
 };
@@ -160,6 +274,8 @@ const GITHUB_HEADERS = {
 	"X-GitHub-Api-Version": "2022-11-28",
 };
 
+const GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token";
+
 const github: OAuthProvider = {
 	id: "github",
 	name: "GitHub",
@@ -167,25 +283,26 @@ const github: OAuthProvider = {
 		const url = new URL("https://github.com/login/oauth/authorize");
 		url.searchParams.set("client_id", credentials.clientId);
 		url.searchParams.set("redirect_uri", redirectUri);
-		url.searchParams.set("scope", "read:user user:email");
+		url.searchParams.set(
+			"scope",
+			requestedScopes("github", credentials).join(" "),
+		);
 		url.searchParams.set("state", state);
 		url.searchParams.set("code_challenge", codeChallenge(codeVerifier));
 		url.searchParams.set("code_challenge_method", "S256");
 		url.searchParams.set("allow_signup", "true");
 		return url;
 	},
+	// Only GitHub Apps with expiring user tokens issue refresh tokens.
+	refresh: refreshWith(GITHUB_TOKEN_URL, (c) => c.clientSecret),
 	async exchange({ credentials, redirectUri, code, codeVerifier, fetch }) {
-		const tokens = await postForm(
-			fetch,
-			"https://github.com/login/oauth/access_token",
-			{
-				client_id: credentials.clientId,
-				client_secret: credentials.clientSecret,
-				code,
-				redirect_uri: redirectUri,
-				code_verifier: codeVerifier,
-			},
-		);
+		const tokens = await postForm(fetch, GITHUB_TOKEN_URL, {
+			client_id: credentials.clientId,
+			client_secret: credentials.clientSecret,
+			code,
+			redirect_uri: redirectUri,
+			code_verifier: codeVerifier,
+		});
 		if (typeof tokens.access_token !== "string") {
 			throw new OAuthError("GitHub did not return an access token");
 		}
@@ -217,11 +334,14 @@ const github: OAuthProvider = {
 			emails.find((e) => e.primary && e.verified) ??
 			emails.find((e) => e.verified);
 		return {
-			providerUserId: String(user.id),
-			email: verified?.email ?? null,
-			emailVerified: Boolean(verified),
-			name: user.name ?? user.login,
-			image: user.avatar_url,
+			profile: {
+				providerUserId: String(user.id),
+				email: verified?.email ?? null,
+				emailVerified: Boolean(verified),
+				name: user.name ?? user.login,
+				image: user.avatar_url,
+			},
+			tokens: grantedTokens("github", tokens, credentials),
 		};
 	},
 };
@@ -276,6 +396,8 @@ function appleName(user: string | null | undefined): string | null {
 	}
 }
 
+const APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token";
+
 const apple: OAuthProvider = {
 	id: "apple",
 	name: "Apple",
@@ -284,23 +406,23 @@ const apple: OAuthProvider = {
 		url.searchParams.set("client_id", credentials.clientId);
 		url.searchParams.set("redirect_uri", redirectUri);
 		url.searchParams.set("response_type", "code");
-		url.searchParams.set("scope", "name email");
+		url.searchParams.set(
+			"scope",
+			requestedScopes("apple", credentials).join(" "),
+		);
 		url.searchParams.set("response_mode", "form_post");
 		url.searchParams.set("state", state);
 		return url;
 	},
+	refresh: refreshWith(APPLE_TOKEN_URL, createAppleClientSecret),
 	async exchange({ credentials, redirectUri, code, user, fetch }) {
-		const tokens = await postForm(
-			fetch,
-			"https://appleid.apple.com/auth/token",
-			{
-				grant_type: "authorization_code",
-				code,
-				redirect_uri: redirectUri,
-				client_id: credentials.clientId,
-				client_secret: createAppleClientSecret(credentials),
-			},
-		);
+		const tokens = await postForm(fetch, APPLE_TOKEN_URL, {
+			grant_type: "authorization_code",
+			code,
+			redirect_uri: redirectUri,
+			client_id: credentials.clientId,
+			client_secret: createAppleClientSecret(credentials),
+		});
 		if (typeof tokens.id_token !== "string") {
 			throw new OAuthError("Apple did not return an ID token");
 		}
@@ -316,12 +438,15 @@ const apple: OAuthProvider = {
 			throw new OAuthError("Apple ID token has no subject");
 		}
 		return {
-			providerUserId: sub,
-			email: stringOrNull(claims.email),
-			emailVerified:
-				claims.email_verified === true || claims.email_verified === "true",
-			name: appleName(user),
-			image: null,
+			profile: {
+				providerUserId: sub,
+				email: stringOrNull(claims.email),
+				emailVerified:
+					claims.email_verified === true || claims.email_verified === "true",
+				name: appleName(user),
+				image: null,
+			},
+			tokens: grantedTokens("apple", tokens, credentials),
 		};
 	},
 };

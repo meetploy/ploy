@@ -153,6 +153,39 @@ describe("organization auth binding settings", () => {
 		verifiedDomainId = verified.id;
 		pendingDomainId = pending.id;
 		foreignDomainId = foreign.id;
+
+		const [otherProject] = await db
+			.insert(tables.project)
+			.values({
+				name: `Auth other ${key}`,
+				organizationId: otherOrganizationId,
+				deploymentUrl: `auth-other-${key}`,
+			})
+			.returning();
+		await db.insert(tables.customDomain).values([
+			{
+				projectId: project.id,
+				domain: `app.cd-${key}.example.com`,
+				branch: "main",
+				verified: true,
+			},
+			{
+				projectId: project.id,
+				domain: `app.pending-cd-${key}.example.com`,
+				branch: "main",
+			},
+			{
+				projectId: project.id,
+				domain: `app.shared-${key}.example.com`,
+				branch: "main",
+				verified: true,
+			},
+			{
+				projectId: otherProject.id,
+				domain: `shop.shared-${key}.example.com`,
+				branch: "main",
+			},
+		]);
 	});
 
 	afterAll(async () => {
@@ -195,6 +228,9 @@ describe("organization auth binding settings", () => {
 			hasClientSecret: true,
 			teamId: null,
 			keyId: null,
+			scopes: [],
+			supportsCustomScopes: true,
+			identityScopes: ["read:user", "user:email"],
 		});
 
 		const raw = await db.execute<{ client_secret: string }>(
@@ -216,6 +252,52 @@ describe("organization auth binding settings", () => {
 			where: { authBindingId, provider: AuthProvider.GITHUB },
 		});
 		expect(row?.clientSecret).toBe("gh-secret-value");
+	});
+
+	test("saves extra provider scopes without duplicates or identity scopes", async () => {
+		const response = await patch(adminId, {
+			providers: {
+				github: { scopes: ["repo", "read:user", "repo", "read:org"] },
+			},
+		});
+		expect(response.status).toBe(200);
+		const { authBinding } = (await response.json()) as AuthBindingBody;
+		expect(
+			authBinding.providers.find((p) => p.provider === "github"),
+		).toMatchObject({ enabled: true, scopes: ["repo", "read:org"] });
+
+		await patch(adminId, { providers: { github: { enabled: true } } });
+		const row = await db.query.projectAuthProvider.findFirst({
+			where: { authBindingId, provider: AuthProvider.GITHUB },
+		});
+		expect(row?.scopes).toEqual(["repo", "read:org"]);
+
+		const cleared = await patch(adminId, {
+			providers: { github: { scopes: [] } },
+		});
+		const body = (await cleared.json()) as AuthBindingBody;
+		expect(
+			body.authBinding.providers.find((p) => p.provider === "github"),
+		).toMatchObject({ scopes: [] });
+	});
+
+	test("rejects malformed scopes and scopes for Apple", async () => {
+		for (const providers of [
+			{ github: { scopes: ["repo user"] } },
+			{ github: { scopes: ['repo"'] } },
+			{ google: { scopes: Array.from({ length: 51 }, (_, i) => `s${i}`) } },
+			{ apple: { scopes: ["repo"] } },
+		]) {
+			const response = await patch(adminId, { providers });
+			expect(response.status, JSON.stringify(providers)).toBe(400);
+		}
+	});
+
+	test("developers cannot change provider scopes", async () => {
+		const response = await patch(developerId, {
+			providers: { github: { scopes: ["repo"] } },
+		});
+		expect(response.status).toBe(403);
 	});
 
 	test("rejects enabling Apple without its team and key IDs", async () => {
@@ -517,6 +599,68 @@ describe("organization auth binding settings", () => {
 				((await on.json()) as AuthBindingBody).authBinding.previewsEnabled,
 			).toBe(true);
 		}
+	});
+
+	test("offers the project's verified custom domains and their parents", async () => {
+		const response = await testApp.request(
+			`/orgs/${organizationId}/auth-bindings`,
+			{ headers: { "x-test-user-id": developerId } },
+		);
+		const { authBindings } = (await response.json()) as {
+			authBindings: { id: string; cookieDomainOptions: string[] }[];
+		};
+		const options = authBindings.find(
+			(b) => b.id === authBindingId,
+		)?.cookieDomainOptions;
+		expect(options).toEqual(
+			expect.arrayContaining([
+				`cd-${key}.example.com`,
+				`app.cd-${key}.example.com`,
+			]),
+		);
+		expect(options).not.toContain(`pending-cd-${key}.example.com`);
+	});
+
+	test("shares sessions across a verified custom domain's parent", async () => {
+		const response = await patch(adminId, {
+			cookieDomain: `.CD-${key}.Example.com`,
+		});
+		expect(response.status).toBe(200);
+		const row = await db.query.projectAuthBinding.findFirst({
+			where: { id: authBindingId },
+		});
+		expect(row?.cookieDomain).toBe(`cd-${key}.example.com`);
+
+		const off = await patch(adminId, { cookieDomain: null });
+		expect(off.status).toBe(200);
+		const cleared = await db.query.projectAuthBinding.findFirst({
+			where: { id: authBindingId },
+		});
+		expect(cleared?.cookieDomain).toBeNull();
+	});
+
+	test("rejects cookie domains the project does not own", async () => {
+		for (const cookieDomain of [
+			"com",
+			"co.uk",
+			"ploy.app",
+			"shop.ploy.app",
+			"acme.ploy.email",
+			"127.0.0.1",
+			"evil.com",
+			`pending-cd-${key}.example.com`,
+			`shared-${key}.example.com`,
+		]) {
+			const response = await patch(adminId, { cookieDomain });
+			expect(response.status, cookieDomain).toBe(400);
+		}
+	});
+
+	test("developers cannot change the cookie domain", async () => {
+		const response = await patch(developerId, {
+			cookieDomain: `cd-${key}.example.com`,
+		});
+		expect(response.status).toBe(403);
 	});
 
 	test("developers cannot change preview auth", async () => {

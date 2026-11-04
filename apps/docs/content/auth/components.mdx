@@ -28,6 +28,8 @@ export function App({ children }: { children: React.ReactNode }) {
 
 In Next.js, put it in `app/layout.tsx`. The components are client components, so they work inside Server Component layouts.
 
+`apiUrl` defaults to `/_ploy/auth`. After configuring [shared sessions](/auth/subdomains), use `<AuthProvider apiUrl="https://auth.example.com/_ploy/auth">` to call a sibling auth host. Requests include credentials; the browser origin must have the same scheme and port and be under the shared domain. [Passkeys](/auth/passkeys#domains) must be migrated when that domain changes.
+
 ## Components
 
 | Component     | What it renders                                                                                                        |
@@ -100,7 +102,7 @@ export default function AccountPage() {
 }
 ```
 
-Users can change their password (or set one if their account has none), connect another provider (when it is enabled), disconnect one, add and remove passkeys, and sign out. Ploy refuses to remove the last way a user can sign in.
+Users can change their password (or set one if their account has none), connect another provider (when it is enabled), disconnect one, add and remove passkeys, and sign out. Ploy refuses to remove the last way a user can sign in. Disconnecting a provider also deletes its stored tokens, but does not revoke the grant at the provider. For additional scopes and server-only API access, see [social sign-in](/auth/social#call-the-provider-api).
 
 When [sign-in links](/auth/emails#sign-in-links) are on, `SignInForm` offers **Email me a sign-in link** and then shows a **Check your inbox** screen. When [sign-in codes](/auth/emails#sign-in-codes) are on, it offers **Email me a sign-in code** and then shows **We emailed you a code** with a 6-digit field that accepts pasting. `SignUpForm` offers the same email option next to the password and passkey sign-up. Call `sendMagicLink(email)`, `sendEmailCode(email)`, `verifyEmailCode(email, code)`, and `changePassword({ currentPassword, newPassword })` from `useAuth()` to build your own.
 

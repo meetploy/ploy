@@ -73,9 +73,13 @@ export function authMiddleware(
 			return NextResponse.next();
 		}
 		const target = new URL(signIn, request.url);
+		const returnTo = `${request.nextUrl.pathname}${request.nextUrl.search}`;
+		// Sign-in hosted on another subdomain must send the user back here.
 		target.searchParams.set(
 			"redirectTo",
-			`${request.nextUrl.pathname}${request.nextUrl.search}`,
+			target.origin === request.nextUrl.origin
+				? returnTo
+				: new URL(returnTo, request.nextUrl.origin).href,
 		);
 		return NextResponse.redirect(target);
 	};

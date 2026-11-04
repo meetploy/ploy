@@ -287,7 +287,7 @@ export interface RateLimitOptions {
 }
 
 /**
- * Simple in-memory rate limiter.
+ * Simple in-memory rate limiter, keyed by client IP by default.
  * Note: This only works for single-instance deployments.
  * For production, use Cloudflare's built-in rate limiting or D1/KV for state.
  *
@@ -309,7 +309,12 @@ export function rateLimit(options: RateLimitOptions): Middleware {
 	const { max, windowMs, message = "Too many requests" } = options;
 	const keyGenerator =
 		options.keyGenerator ??
-		((ctx) => ctx.request.headers.get("CF-Connecting-IP") ?? "unknown");
+		// On Ploy the handler sets X-Real-IP to the address the edge observed;
+		// CF-Connecting-IP keeps the key meaningful when deployed elsewhere.
+		((ctx) =>
+			ctx.request.headers.get("X-Real-IP") ??
+			ctx.request.headers.get("CF-Connecting-IP") ??
+			"unknown");
 
 	// In-memory store (resets on worker restart)
 	const store = new Map<string, { count: number; resetTime: number }>();

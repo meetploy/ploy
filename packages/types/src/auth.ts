@@ -18,6 +18,39 @@ export interface PloyAuth {
 	 * @returns true if token signature is valid and not expired
 	 */
 	verifyToken: (token: string) => Promise<boolean>;
+
+	/**
+	 * The signed-in user's access token for a social provider, for calling the
+	 * provider's API from server code. Expired tokens are refreshed when the
+	 * provider issued a refresh token. Never reachable from the browser.
+	 * @param token The user's session token
+	 * @param provider The social provider the user signed in with
+	 * @returns The token, or null when the session is invalid, the user has not
+	 * signed in with the provider, or must sign in with it again
+	 */
+	getProviderToken: (
+		token: string,
+		provider: PloyAuthProvider,
+	) => Promise<PloyProviderToken | null>;
+}
+
+/** Social sign-in providers of Ploy Auth. */
+export type PloyAuthProvider = "google" | "apple" | "github";
+
+/** A provider access token returned by `getProviderToken`. */
+export interface PloyProviderToken {
+	provider: PloyAuthProvider;
+	/** Send as `Authorization: Bearer <accessToken>` to the provider's API. */
+	accessToken: string;
+	/** ISO 8601 expiry, or null when the token does not expire */
+	expiresAt: string | null;
+	/** Scopes the user granted */
+	scopes: string[];
+	/**
+	 * Configured scopes the user has not granted yet, e.g. after the scopes
+	 * were changed. Send the user through the provider's sign-in again.
+	 */
+	missingScopes: string[];
 }
 
 /**

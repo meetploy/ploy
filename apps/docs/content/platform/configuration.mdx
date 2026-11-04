@@ -10,6 +10,8 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Ploy uses a `ploy.yaml` file in the root of your repository to configure build settings and deployment options. This file provides fine-grained control over how your project is built and deployed.
 
+Authentication session settings, including the [shared session domain](/auth/subdomains), are managed in the dashboard or auth-binding API, not as `ploy.yaml` keys.
+
 ---
 
 ## Quick Start
@@ -422,6 +424,8 @@ Enable [Ploy Auth](/auth) for this project:
 auth:
   binding: AUTH_DB
 ```
+
+OAuth provider credentials and [additional scopes](/auth/social#request-additional-scopes) are managed in **Auth → Settings**, not in `ploy.yaml`. For local development, use the provider-specific [`PLOY_AUTH_*` environment variables](/auth/social#local-development). Access and refresh tokens are managed by Ploy; retrieve provider access tokens only through the [server SDK](/auth/social#call-the-provider-api), not a browser fetch.
 
 [Lifecycle hooks](/auth/hooks) are exported in your worker or `ploy.ts`, not declared as a YAML handler or URL. Enable deployed hooks using **Auth → Settings → Auth hooks** (owners and admins only); they default to off. The auth-binding settings API exposes this as `hooksEnabled`. Local `ploy dev` always calls exported hooks.
 

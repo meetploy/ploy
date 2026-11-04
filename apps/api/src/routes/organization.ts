@@ -29,12 +29,20 @@ import {
 import {
 	AUTH_EMAIL_KINDS,
 	AUTH_EMAIL_TEMPLATE_LIMITS,
+	AUTH_PROVIDER_IDENTITY_SCOPES,
+	AUTH_SCOPE_LIMITS,
 	canManageOrganization,
 	isDevAiSandboxProject,
+	isValidAuthScope,
 	normalizeAuthEmailTemplates,
+	supportsCustomAuthScopes,
 } from "@meetploy/shared";
-import { triggerCronBinding } from "@meetploy/tools";
-import { previewAuthEmail } from "@meetploy/tools/auth";
+import {
+	projectCookieDomainError,
+	projectCookieDomainOptions,
+	triggerCronBinding,
+} from "@meetploy/tools";
+import { normalizeCookieDomain, previewAuthEmail } from "@meetploy/tools/auth";
 
 import type { ServerTypes } from "@/vars.js";
 import type { DeploymentStatus } from "@meetploy/db";
@@ -2303,6 +2311,16 @@ const authProviderSchema = z.object({
 	hasClientSecret: z.boolean(),
 	teamId: z.string().nullable(),
 	keyId: z.string().nullable(),
+	/** Requested in addition to the scopes identity needs. */
+	scopes: z
+		.array(z.string())
+		.describe(
+			"Configured additional scopes, excluding identity scopes. Provider access tokens are available only through the server SDK.",
+		),
+	/** Whether the provider accepts scopes beyond identity. */
+	supportsCustomScopes: z.boolean(),
+	/** Always requested, for reading the user's identity. */
+	identityScopes: z.array(z.string()),
 });
 
 const authEmailTemplateSchema = z.object({
@@ -2360,6 +2378,10 @@ const authBindingSchema = z.object({
 	/** 6-digit email sign-in codes; only work while the org can send email. */
 	emailCodeEnabled: z.boolean(),
 	sessionExpiry: z.number(),
+	/** Parent domain the session cookie is shared across; null is host-only. */
+	cookieDomain: z.string().nullable(),
+	/** Verified custom domains of the project and their parents. */
+	cookieDomainOptions: z.array(z.string()),
 	requireEmailVerification: z.boolean(),
 	/** Call the deployment's `auth` hooks on sign-up, sign-in and other events. */
 	hooksEnabled: z.boolean(),
@@ -2381,6 +2403,7 @@ function serializeAuthBinding(
 	binding: AuthBindingRow,
 	project: { name: string; deploymentUrl: string },
 	databaseName: string,
+	cookieDomainOptions: string[],
 ): z.infer<typeof authBindingSchema> {
 	return {
 		id: binding.id,
@@ -2398,6 +2421,8 @@ function serializeAuthBinding(
 		magicLinkEnabled: binding.magicLinkEnabled,
 		emailCodeEnabled: binding.emailCodeEnabled,
 		sessionExpiry: binding.sessionExpiry,
+		cookieDomain: binding.cookieDomain,
+		cookieDomainOptions,
 		requireEmailVerification: binding.requireEmailVerification,
 		hooksEnabled: binding.hooksEnabled,
 		emailDomainId: binding.emailDomainId,
@@ -2413,6 +2438,9 @@ function serializeAuthBinding(
 				hasClientSecret: Boolean(row?.clientSecret),
 				teamId: row?.teamId ?? null,
 				keyId: row?.keyId ?? null,
+				scopes: row?.scopes ?? [],
+				supportsCustomScopes: supportsCustomAuthScopes(provider),
+				identityScopes: [...AUTH_PROVIDER_IDENTITY_SCOPES[provider]],
 			};
 		}),
 		createdAt: binding.createdAt,
@@ -2501,11 +2529,22 @@ organization.openapi(getOrganizationAuthBindings, async (c) => {
 		},
 	});
 
+	const cookieDomainOptions = await projectCookieDomainOptions(
+		authBindings.map((b) => b.projectId),
+	);
+
 	return c.json({
 		authBindings: authBindings.flatMap((b) => {
 			const project = projectMap.get(b.projectId);
 			return project
-				? [serializeAuthBinding(b, project, b.database?.name ?? "Unknown")]
+				? [
+						serializeAuthBinding(
+							b,
+							project,
+							b.database?.name ?? "Unknown",
+							cookieDomainOptions.get(b.projectId) ?? [],
+						),
+					]
 				: [];
 		}),
 	});
@@ -2518,7 +2557,35 @@ const authProviderUpdateSchema = z.object({
 	clientSecret: z.string().trim().min(1).max(8192).optional(),
 	teamId: z.string().trim().max(64).nullable().optional(),
 	keyId: z.string().trim().max(64).nullable().optional(),
+	/** Replaces the extra scopes; identity scopes are always requested. */
+	scopes: z
+		.array(
+			z
+				.string()
+				.trim()
+				.max(AUTH_SCOPE_LIMITS.length)
+				.refine(
+					isValidAuthScope,
+					"Use scope names without spaces, commas, quotes or backslashes",
+				),
+		)
+		.max(AUTH_SCOPE_LIMITS.count)
+		.describe(
+			"Replaces additional OAuth scopes for Google or GitHub; [] clears them. Identity scopes are always requested. Apple only accepts []. Each scope must be an RFC 6749 token without commas, quotes, backslashes or whitespace. Existing grants are not revoked.",
+		)
+		.optional(),
 });
+
+/** The extra scopes to store: deduplicated, without the identity scopes. */
+function customAuthScopes(provider: AuthProvider, scopes: string[]): string[] {
+	if (scopes.length > 0 && !supportsCustomAuthScopes(provider)) {
+		throw new HTTPException(400, {
+			message: `${provider} sign-in does not support custom scopes`,
+		});
+	}
+	const identity: readonly string[] = AUTH_PROVIDER_IDENTITY_SCOPES[provider];
+	return [...new Set(scopes)].filter((scope) => !identity.includes(scope));
+}
 
 const updateAuthBindingSettingsSchema = z.object({
 	allowSignups: z.boolean().optional(),
@@ -2529,6 +2596,8 @@ const updateAuthBindingSettingsSchema = z.object({
 	magicLinkEnabled: z.boolean().optional(),
 	emailCodeEnabled: z.boolean().optional(),
 	sessionExpiry: z.number().int().min(300).max(7776000).optional(), // 5 minutes to 90 days
+	/** Share the session across this domain's subdomains; null is host-only. */
+	cookieDomain: z.string().trim().max(253).nullable().optional(),
 	requireEmailVerification: z.boolean().optional(),
 	hooksEnabled: z.boolean().optional(),
 	emailDomainId: z.string().min(1).nullable().optional(),
@@ -2714,6 +2783,10 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 				update.keyId === undefined
 					? (existing?.keyId ?? null)
 					: update.keyId || null,
+			scopes:
+				update.scopes === undefined
+					? (existing?.scopes ?? [])
+					: customAuthScopes(provider, update.scopes),
 		};
 		if (merged.enabled) {
 			const missing = [
@@ -2771,6 +2844,21 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	if (settings.emailFromName === "") {
 		settings.emailFromName = null;
 	}
+	if (settings.cookieDomain !== undefined) {
+		settings.cookieDomain = settings.cookieDomain
+			? normalizeCookieDomain(settings.cookieDomain)
+			: null;
+		const cookieDomainError =
+			settings.cookieDomain &&
+			(await projectCookieDomainError({
+				domain: settings.cookieDomain,
+				projectId: project.id,
+				organizationId: id,
+			}));
+		if (cookieDomainError) {
+			throw new HTTPException(400, { message: cookieDomainError });
+		}
+	}
 
 	const bindingUpdate: Partial<typeof tables.projectAuthBinding.$inferInsert> =
 		emailTemplates === undefined
@@ -2816,6 +2904,7 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 				updated,
 				project,
 				authBinding.database?.name ?? "Unknown",
+				(await projectCookieDomainOptions([project.id])).get(project.id) ?? [],
 			),
 		},
 		200,

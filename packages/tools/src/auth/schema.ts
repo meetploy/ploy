@@ -14,6 +14,54 @@ export function authTables(prefix: string): AuthTables {
 export const PLOY_AUTH_TABLES = authTables("ploy_");
 
 /**
+ * Provider tokens on an identity. The tokens are sealed with
+ * `sealProviderToken`; `scopes` is the space-separated granted scope list.
+ */
+const IDENTITY_TOKEN_COLUMNS = [
+	"access_token TEXT",
+	"refresh_token TEXT",
+	"token_expires_at TEXT",
+	"scopes TEXT",
+];
+
+export interface AuthSchemaRunner {
+	query: <T>(sql: string) => Promise<T[]>;
+	exec: (sql: string) => Promise<void>;
+}
+
+/**
+ * Creates missing auth tables and adds columns introduced since a database's
+ * tables were created. Safe to run concurrently and repeatedly.
+ */
+export async function migrateAuthSchema(
+	runner: AuthSchemaRunner,
+	tables: AuthTables = PLOY_AUTH_TABLES,
+): Promise<void> {
+	await runner.exec(authSchemaSql(tables));
+	const existing = new Set(
+		(
+			await runner.query<{ name: string }>(
+				`SELECT name FROM pragma_table_info('${tables.identities}')`,
+			)
+		).map((column) => column.name),
+	);
+	for (const column of IDENTITY_TOKEN_COLUMNS) {
+		if (existing.has(column.split(" ")[0])) {
+			continue;
+		}
+		try {
+			await runner.exec(
+				`ALTER TABLE ${tables.identities} ADD COLUMN ${column};`,
+			);
+		} catch (error) {
+			if (!String(error).includes("duplicate column")) {
+				throw error;
+			}
+		}
+	}
+}
+
+/**
  * Idempotent SQLite DDL for the auth tables. `password_hash` is an empty string
  * for accounts without a password (social or passkey only); older databases
  * declare it NOT NULL without a default, so writers always set it explicitly.
@@ -50,6 +98,7 @@ CREATE TABLE IF NOT EXISTS ${identities} (
   profile TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ${IDENTITY_TOKEN_COLUMNS.join(",\n  ")},
   UNIQUE (provider, provider_user_id)
 );
 

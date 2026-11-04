@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "39bce226-b40f-4047-8bfa-2b8ee2315c75",
+  "id": "abeaf35b-06a8-4c2f-82c9-e2e140ccd8ce",
   "prevIds": [
     "66307768-fb8f-4371-a382-10d28c960b3d"
   ],
@@ -10395,14 +10395,14 @@
       "table": "project_auth_binding"
     },
     {
-      "type": "boolean",
+      "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
-      "default": "false",
+      "default": null,
       "generated": null,
       "identity": null,
-      "name": "hooks_enabled",
+      "name": "cookie_domain",
       "entityType": "columns",
       "schema": "public",
       "table": "project_auth_binding"
