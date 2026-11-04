@@ -1,5 +1,6 @@
 const DEFAULT_SECRET = "ploy-ai-token-secret-key-change-in-production";
-const DEFAULT_TTL_MS = 60 * 60 * 1000;
+/** Deployment AI tokens live one hour. */
+export const AI_TOKEN_TTL_MS = 60 * 60 * 1000;
 
 /** Placeholder values that must never sign tokens in production. */
 const PLACEHOLDER_SECRETS = new Set([
@@ -105,7 +106,7 @@ function base64UrlDecode(str: string): string {
 export async function createAIToken(
 	projectId: string,
 	deploymentId?: string,
-	ttlMs = DEFAULT_TTL_MS,
+	ttlMs = AI_TOKEN_TTL_MS,
 ): Promise<string> {
 	const payload: AITokenPayload = {
 		typ: "ai",
@@ -332,7 +333,4 @@ function decodeAITokenPayload(value: string): string {
 	return new TextDecoder("utf-8", { fatal: true }).decode(
 		Uint8Array.from(base64UrlDecode(value), (c) => c.charCodeAt(0)),
 	);
-}
-export function aiTokenEpoch(now = Date.now()): number {
-	return Math.floor(now / (DEFAULT_TTL_MS / 2));
 }

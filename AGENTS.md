@@ -185,7 +185,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - **API Documentation**: OpenAPI/Swagger via @hono/zod-openapi
 - **GitHub Integration**: @octokit/rest for GitHub API, webhooks support
 - **Payments**: Stripe integration
-- **Email**: Nodemailer
+- **Email**: Ploy Email (`@meetploy/email`); account emails are sent from `PLATFORM_EMAIL_FROM` on a verified Ploy Email domain
 - **Build System**: Docker-based build environment for Next.js applications
 - **Analytics**: PostHog
 

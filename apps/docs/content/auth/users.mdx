@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Users and data
 
-Ploy Auth keeps users in a regular Ploy [database](/databases) in your organization, so you can inspect, query, back up, and export them like any other data.
+Ploy Auth keeps your application's users, not Ploy dashboard accounts, in a regular SQLite [database](/databases) in your organization. You can store your own tables in the same database and link them to users with foreign keys; a separate application database is optional.
 
 ## Where users live
 
@@ -22,7 +22,7 @@ Ploy Auth keeps users in a regular Ploy [database](/databases) in your organizat
 | `ploy_passkeys`   | Registered passkeys: `user_id`, credential `id`, `public_key`, signature `counter`, `transports`, `name`, `last_used_at`                                                                                                           |
 | `ploy_tokens`     | Single-use [sign-in links](/auth/emails#sign-in-links): `purpose`, SHA-256 `token_hash`, `email`, `user_id`, `expires_at`, `used_at`                                                                                               |
 
-`password_hash` is an empty string for users who only use social sign-in, passkeys, or sign-in links. Expired tokens are deleted automatically a day after they expire. Sessions, identities, and passkeys reference `ploy_users(id)` with `ON DELETE CASCADE`, so deleting a user removes everything attached to them.
+`password_hash` is an empty string for users who only use social sign-in, passkeys, or sign-in links. Expired tokens are deleted automatically a day after they expire. Sessions, identities, and passkeys reference `ploy_users(id)` with `ON DELETE CASCADE`, so deleting a user removes those auth records. Your own tables follow the deletion policy you define.
 
 Ploy creates and upgrades these tables itself. Treat them as read-only from your code and use the [endpoints](/auth#endpoints) to change accounts.
 
@@ -50,7 +50,53 @@ Owners and admins can [import existing users](/auth/migrate#moving-existing-user
 
 Use `ploy_users.id` as the user key in your own tables. Treat it as an opaque string: older accounts have short IDs and newer ones UUIDs.
 
-Keep your tables in a separate database binding. Ploy applies your [migrations](/databases#migrations) to `db` bindings, never to the auth database:
+### Same database: foreign keys and joins
+
+Use the auth database for your application tables when you want SQLite to enforce relationships to users. `env.AUTH_DB` is a normal database binding: it can query your own tables as well as read the auth tables.
+
+To apply your [migrations](/databases#migrations) to that database, give it a second, non-auth binding:
+
+1. Deploy production with `auth.binding: AUTH_DB` so Ploy initializes auth.
+2. Open **Auth** in the dashboard, select your project, and copy its **Database** name.
+3. Add a `db` binding using that exact database name, then deploy production again:
+
+```yaml title="ploy.yaml"
+auth:
+  binding: AUTH_DB
+db:
+  DB: <your-auth-database-name>
+```
+
+Replace `<your-auth-database-name>` with the name from the dashboard. `AUTH_DB` and `DB` then point to the **same database**, not copies. New auth databases are project-scoped; do not assume the name is `auth_db`. An older setup may still use that name.
+
+Ploy creates or upgrades its auth tables before applying application migrations. The migration runner excludes the **auth binding name**, not every binding pointing at the same database, so it can apply your migrations through `DB`. With only one non-auth binding, use `migrations/`; with multiple non-auth bindings, use `migrations/DB/`.
+
+```sql title="migrations/001_create_posts.sql"
+CREATE TABLE posts (
+  id INTEGER PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES ploy_users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX posts_user_id ON posts(user_id);
+```
+
+The database service enables foreign-key enforcement. Inserts with an unknown `user_id` fail, and deleting a user deletes their posts in this example. Choose your own policy: `ON DELETE RESTRICT` blocks deletion while posts exist; `ON DELETE SET NULL` retains posts but requires a nullable `user_id`. Tables in the same database can also use SQL joins with `ploy_users`.
+
+<Callout type="warn">
+	The bindings are aliases, not permission boundaries: both can write every
+	table in that database. Keep application writes and migrations limited to your
+	own tables. Do not insert, update, delete, rename, or drop Ploy-managed auth
+	tables; use the auth endpoints and dashboard for account changes. Exclude
+	those tables from ORM-generated schema changes and leave
+	`ploy_internal_db_migrations` to Ploy. A foreign key enforces existence, not
+	authorization: resolve the signed-in user on the server and scope application
+	queries to their ID.
+</Callout>
+
+### Separate databases: application-managed references
+
+Keep a separate database if you prefer that separation:
 
 ```yaml title="ploy.yaml"
 kind: dynamic
@@ -89,11 +135,11 @@ const { results } = await env.DB.prepare(
 
 For admin views that need user details next to your data, read `ploy_users` through `env.AUTH_DB` and merge in code. Store app-specific profile data in your own tables keyed by `user_id`, or in `metadata` for a few small fields set at sign-up.
 
-When you delete a user, also delete or anonymize their rows in your own database; Ploy only cascades inside the auth database.
+When you delete a user, also delete or anonymize their rows in the separate application database. SQLite cannot enforce foreign keys or perform ordinary joins across these bindings, and auth deletion does not automatically clean up that database.
 
 ## Deployments and environments
 
-- **Auth is production-only.** Previews declaring `auth` are rejected until isolated preview auth is available. Preview deployments cannot use the production auth binding or its database aliases.
+- **Previews share production auth by default**, including its database and users. Owners and admins can disable **Enable on previews** under **Auth → Settings**; see [preview access](/auth#enable-auth). Preview deployments never provision auth or apply migrations.
 - **Settings apply instantly** to production auth. `auth.allow_signups` and `auth.require_email_verification` in `ploy.yaml` seed a new setup only; dashboard changes are preserved on redeploy. New setups default to sign-ups closed and email verification required. Existing settings, including verification opt-outs, stay unchanged.
 - **Your migrations** run on production deploys of the default branch, after Ploy has created the auth tables.
-- **Local development** with `ploy dev` stores users in a local SQLite database, separate from production. Locally, read users through `PLOY_AUTH` or `/_ploy/auth/me` rather than `env.AUTH_DB`.
+- **Local development** with `ploy dev` stores users in the emulator's own SQLite database with `auth_*` table names, separate from application database bindings and production. The shared-database setup above does not currently reproduce that layout locally: a `db` alias alone does not expose `ploy_users` in the emulator. Read local users through `PLOY_AUTH` or `/_ploy/auth/me`, and validate migrations referencing `ploy_users` against a disposable SQLite database initialized with the production auth schema.

@@ -6,10 +6,9 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { createAuthMiddleware } from "better-auth/api";
 import { Redis } from "ioredis";
-import nodemailer from "nodemailer";
 
 import { authSecret } from "@/lib/secrets.js";
-import { sendPasswordReset } from "@/utils/email.js";
+import { sendPasswordReset, sendVerificationEmail } from "@/utils/email.js";
 import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
 
 import {
@@ -26,13 +25,6 @@ const cookieDomain = process.env.COOKIE_DOMAIN ?? "localhost";
 const uiUrl = process.env.UI_URL ?? "http://localhost:3002";
 const originUrls =
 	process.env.ORIGIN_URLS ?? "http://localhost:3002,http://localhost:4002";
-const smtpHost = process.env.SMTP_HOST;
-const smtpPort = parseInt(process.env.SMTP_PORT ?? "587", 10);
-const smtpUser = process.env.SMTP_USER;
-const smtpPass = process.env.SMTP_PASS;
-const smtpFromEmail =
-	process.env.SMTP_FROM_EMAIL ?? "contact@email.meetploy.com";
-const replyToEmail = process.env.SMTP_REPLY_TO_EMAIL ?? "contact@meetploy.com";
 const isHosted = process.env.HOSTED === "true";
 
 export const redisClient = new Redis({
@@ -500,7 +492,11 @@ export const apiAuth = betterAuth({
 				},
 				sendVerificationEmail: async ({ user, token }) => {
 					const url = `${normalizedApiUrl}/auth/verify-email?token=${token}&callbackURL=${encodeURIComponent(`${uiUrl}/dashboard?emailVerified=true`)}`;
-					if (!smtpHost || !smtpUser || !smtpPass) {
+					const result = await sendVerificationEmail({
+						email: user.email,
+						url,
+					});
+					if (result === "unconfigured") {
 						const isDev = process.env.NODE_ENV === "development";
 						const maskedUrl = isDev
 							? url
@@ -513,41 +509,9 @@ export const apiAuth = betterAuth({
 							...(isDev ? { url } : { maskedUrl }),
 							userId: user.id,
 						});
-						logger.error(
-							"SMTP configuration is not set. Email verification will not work.",
-						);
 						return;
 					}
-
-					const transporter = nodemailer.createTransport({
-						host: smtpHost,
-						port: smtpPort,
-						secure: smtpPort === 465,
-						auth: {
-							user: smtpUser,
-							pass: smtpPass,
-						},
-					});
-
-					try {
-						await transporter.sendMail({
-							from: smtpFromEmail,
-							replyTo: replyToEmail,
-							to: user.email,
-							subject: "Verify your email address",
-							html: `
-						<h1>Welcome to Ploy!</h1>
-						<p>Please click the link below to verify your email address:</p>
-						<a href="${url}">Verify Email</a>
-						<p>If you didn't create an account, you can safely ignore this email.</p>
-						<p>Have feedback? Let us know by replying to this email – we might also have some free credits for you!</p>
-					`,
-						});
-					} catch (error) {
-						logger.error(
-							"Failed to send verification email",
-							error instanceof Error ? error : new Error(String(error)),
-						);
+					if (result === "failed") {
 						throw new Error(
 							"Failed to send verification email. Please try again.",
 						);

@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Databases
 
-Ploy supports SQLite databases for workers and applies project migrations automatically. Each project gets its own isolated database that persists across deployments.
+Ploy supports SQLite databases for workers and applies project migrations automatically. Databases belong to your organization and persist across deployments; bindings using the same database name in that organization share its data.
 
 Use a database when your app needs relational data that outlives a request: users, orders, content, anything you would otherwise put in Postgres or MySQL. For simple key-value data, [State](/workers/state) is lighter; for files, use [File Storage](/workers/file-storage).
 
@@ -37,6 +37,14 @@ export interface Env {
 	DB: Database;
 }
 ```
+
+## Sharing a database with Ploy Auth
+
+A separate database for application data is optional. You can create your own tables in the auth database and use foreign keys to `ploy_users(id)`, including joins and your chosen deletion policy.
+
+Bind the auth database under an additional, non-auth `db` binding to run your application migrations against it. Use its actual database name from **Auth** in the dashboard, not an assumed `auth_db` name. Ploy skips the auth binding name when selecting migration targets, but not the alias.
+
+See [Users and data](/auth/users#same-database-foreign-keys-and-joins) for the setup, SQL example, and local-development limitation. Keep writes and migrations away from Ploy-managed auth tables; the aliases do not restrict which tables your code can modify. Separate databases cannot enforce foreign keys between application rows and auth users.
 
 ## Basic Example
 
