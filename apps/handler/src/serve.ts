@@ -2382,6 +2382,16 @@ export default {
 				scheduledTime,
 				noRetry() { noRetryFlag = true; }
 			};
+			const cronBindingId = request.headers.get("X-Ploy-Cron-Binding-Id");
+			const cronBindingName = request.headers.get("X-Ploy-Cron-Name");
+			const cronExecutionId = request.headers.get("X-Ploy-Cron-Execution-Id");
+			if (trustedInternal && cronBindingId && cronBindingName && cronExecutionId) {
+				// Public identity metadata only: consumers must still verify their signed pins.
+				event.platformContext = {
+					...${JSON.stringify({ organizationId: config.organizationId, projectId: config.projectId, deploymentId: config.deploymentId, databaseBindings: config.databaseBindings.map(({ bindingName, databaseId }) => ({ bindingName, databaseId })), cacheBindings: config.cacheBindings.map(({ bindingName, cacheId, cacheName }) => ({ bindingName, cacheId, cacheName })) })},
+					cronBindingId, cronBindingName, cronExecutionId,
+				};
+			}
 			try {
 				await cronHandlerModule.scheduled(event, userEnv, ctx);
 				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {

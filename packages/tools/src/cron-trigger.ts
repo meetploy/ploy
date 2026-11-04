@@ -105,6 +105,7 @@ export async function triggerCronBinding(
 				method: "POST",
 				headers: {
 					"X-Ploy-Cron-Trigger": "true",
+					"X-Ploy-Cron-Binding-Id": binding.id,
 					"X-Ploy-Cron-Name": binding.bindingName,
 					"X-Ploy-Cron-Expression": binding.cronExpression,
 					"X-Ploy-Cron-Execution-Id": execution.id,
