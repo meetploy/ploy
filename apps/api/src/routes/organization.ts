@@ -37,8 +37,12 @@ import {
 	normalizeAuthEmailTemplates,
 	supportsCustomAuthScopes,
 } from "@meetploy/shared";
-import { triggerCronBinding } from "@meetploy/tools";
-import { previewAuthEmail } from "@meetploy/tools/auth";
+import {
+	projectCookieDomainError,
+	projectCookieDomainOptions,
+	triggerCronBinding,
+} from "@meetploy/tools";
+import { normalizeCookieDomain, previewAuthEmail } from "@meetploy/tools/auth";
 
 import type { ServerTypes } from "@/vars.js";
 import type { DeploymentStatus } from "@meetploy/db";
@@ -2374,6 +2378,10 @@ const authBindingSchema = z.object({
 	/** 6-digit email sign-in codes; only work while the org can send email. */
 	emailCodeEnabled: z.boolean(),
 	sessionExpiry: z.number(),
+	/** Parent domain the session cookie is shared across; null is host-only. */
+	cookieDomain: z.string().nullable(),
+	/** Verified custom domains of the project and their parents. */
+	cookieDomainOptions: z.array(z.string()),
 	requireEmailVerification: z.boolean(),
 	/** Sending domain for auth emails; null uses the org's ploy.email domain. */
 	emailDomainId: z.string().nullable(),
@@ -2393,6 +2401,7 @@ function serializeAuthBinding(
 	binding: AuthBindingRow,
 	project: { name: string; deploymentUrl: string },
 	databaseName: string,
+	cookieDomainOptions: string[],
 ): z.infer<typeof authBindingSchema> {
 	return {
 		id: binding.id,
@@ -2410,6 +2419,8 @@ function serializeAuthBinding(
 		magicLinkEnabled: binding.magicLinkEnabled,
 		emailCodeEnabled: binding.emailCodeEnabled,
 		sessionExpiry: binding.sessionExpiry,
+		cookieDomain: binding.cookieDomain,
+		cookieDomainOptions,
 		requireEmailVerification: binding.requireEmailVerification,
 		emailDomainId: binding.emailDomainId,
 		emailFromLocalPart: binding.emailFromLocalPart,
@@ -2515,11 +2526,22 @@ organization.openapi(getOrganizationAuthBindings, async (c) => {
 		},
 	});
 
+	const cookieDomainOptions = await projectCookieDomainOptions(
+		authBindings.map((b) => b.projectId),
+	);
+
 	return c.json({
 		authBindings: authBindings.flatMap((b) => {
 			const project = projectMap.get(b.projectId);
 			return project
-				? [serializeAuthBinding(b, project, b.database?.name ?? "Unknown")]
+				? [
+						serializeAuthBinding(
+							b,
+							project,
+							b.database?.name ?? "Unknown",
+							cookieDomainOptions.get(b.projectId) ?? [],
+						),
+					]
 				: [];
 		}),
 	});
@@ -2571,6 +2593,8 @@ const updateAuthBindingSettingsSchema = z.object({
 	magicLinkEnabled: z.boolean().optional(),
 	emailCodeEnabled: z.boolean().optional(),
 	sessionExpiry: z.number().int().min(300).max(7776000).optional(), // 5 minutes to 90 days
+	/** Share the session across this domain's subdomains; null is host-only. */
+	cookieDomain: z.string().trim().max(253).nullable().optional(),
 	requireEmailVerification: z.boolean().optional(),
 	emailDomainId: z.string().min(1).nullable().optional(),
 	emailFromLocalPart: z
@@ -2816,6 +2840,21 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	if (settings.emailFromName === "") {
 		settings.emailFromName = null;
 	}
+	if (settings.cookieDomain !== undefined) {
+		settings.cookieDomain = settings.cookieDomain
+			? normalizeCookieDomain(settings.cookieDomain)
+			: null;
+		const cookieDomainError =
+			settings.cookieDomain &&
+			(await projectCookieDomainError({
+				domain: settings.cookieDomain,
+				projectId: project.id,
+				organizationId: id,
+			}));
+		if (cookieDomainError) {
+			throw new HTTPException(400, { message: cookieDomainError });
+		}
+	}
 
 	const bindingUpdate: Partial<typeof tables.projectAuthBinding.$inferInsert> =
 		emailTemplates === undefined
@@ -2861,6 +2900,7 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 				updated,
 				project,
 				authBinding.database?.name ?? "Unknown",
+				(await projectCookieDomainOptions([project.id])).get(project.id) ?? [],
 			),
 		},
 		200,

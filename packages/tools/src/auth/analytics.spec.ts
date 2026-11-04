@@ -478,3 +478,29 @@ it("rejects a grant that expires while its admission state operation is in fligh
 	).toBe(403);
 	expect(s.ingest).not.toHaveBeenCalled();
 });
+it("rejects analytics identity for a shared session whose domain lost trust", async () => {
+	const s = setup();
+	const shared = createSessionToken(
+		"user-a",
+		"private@example.com",
+		s.runtime.secret,
+		3600,
+		"example.com",
+	);
+	s.db
+		.prepare(
+			"INSERT INTO ploy_sessions (id,user_id,token_hash,expires_at) VALUES (?,?,?,?)",
+		)
+		.run(
+			shared.sessionId,
+			"user-a",
+			hashToken(shared.token),
+			shared.expiresAt.toISOString(),
+		);
+	s.runtime.validatedCookieDomain = "example.com";
+	const headers = { Cookie: `ploy_session=${shared.token}` };
+	const body = { consent: true, anonymousId: "fresh-anonymous" };
+	expect((await s.post("consent", body, headers)).status).toBe(200);
+	s.runtime.validatedCookieDomain = null;
+	expect((await s.post("consent", body, headers)).status).toBe(403);
+});

@@ -35,7 +35,7 @@ export default async function Dashboard() {
 | `getProviderToken(provider)` | The user's [provider access token](/auth/social#call-the-provider-api), or `null`         |
 | `<SignedIn>`, `<SignedOut>`  | Server Components that render children by session state                                   |
 
-User and provider-token lookups check the session against the database through the `PLOY_AUTH` binding, so signed-out and revoked sessions are rejected immediately. User lookups are deduplicated per request. `getSessionToken` only reads the raw session cookie; it does not validate it. `getProviderToken` is server-only and returns a provider API credential, not a session token; never include it in props sent to Client Components or in browser responses. Configure [additional scopes](/auth/social#request-additional-scopes) in the dashboard.
+User and provider-token lookups check the session against the database through the `PLOY_AUTH` binding, so signed-out and revoked sessions are rejected immediately. User lookups are deduplicated per request. `getSessionToken` returns a session candidate, not an authentication guarantee. It checks shared-domain candidates through the binding when duplicate cookies exist, but can fall back to a raw host-only cookie or Bearer header. Use `auth()` or `currentUser()` for a verified session; `getProviderToken()` validates the selected user before requesting provider credentials. `getProviderToken` is server-only and returns a provider API credential, not a session token; never include it in props sent to Client Components or in browser responses. Configure [additional scopes](/auth/social#request-additional-scopes) in the dashboard.
 
 ### Require a user
 
@@ -48,7 +48,7 @@ export default async function Settings() {
 }
 ```
 
-`protect()` redirects to `/_ploy/auth/sign-in?redirectTo=/settings`. Pass `signInUrl: "/login"` to use your own page.
+`protect()` redirects to `/_ploy/auth/sign-in?redirectTo=/settings`. Pass `signInUrl: "/login"` to use your own page. With [shared sessions](/auth/subdomains), `signInUrl` can be an absolute sibling sign-in URL, such as `https://auth.example.com/_ploy/auth/sign-in`. `protect({ signInUrl, returnTo: "/settings" })` and `authMiddleware({ protectedRoutes, signInUrl })` make the return URL absolute so the user returns to this app. Server-side checks still use this project's `PLOY_AUTH` binding.
 
 ### Route Handlers and Server Actions
 

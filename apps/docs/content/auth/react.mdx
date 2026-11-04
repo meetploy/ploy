@@ -88,6 +88,8 @@ export default function App() {
 }
 ```
 
+To host auth on a sibling subdomain, configure [shared sessions](/auth/subdomains) first and pass `apiUrl="https://auth.example.com/_ploy/auth"` to `AuthProvider`.
+
 The forms show whatever sign-in methods are enabled for the project. See [React components](/auth/components) for every component, prop, and theming option.
 
 ## 4. Protect a worker route

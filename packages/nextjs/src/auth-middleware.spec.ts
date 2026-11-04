@@ -43,4 +43,16 @@ describe("authMiddleware", () => {
 		const response = middleware(new NextRequest("https://app.example.com/"));
 		expect(response.headers.get("location")).toBeNull();
 	});
+
+	it("returns to this app when sign-in lives on another subdomain", () => {
+		const response = authMiddleware({
+			protectedRoutes: ["/dashboard"],
+			signInUrl: "https://auth.example.com/_ploy/auth/sign-in",
+		})(new NextRequest("https://app.example.com/dashboard?tab=1"));
+		const location = new URL(response.headers.get("location")!);
+		expect(location.origin).toBe("https://auth.example.com");
+		expect(location.searchParams.get("redirectTo")).toBe(
+			"https://app.example.com/dashboard?tab=1",
+		);
+	});
 });

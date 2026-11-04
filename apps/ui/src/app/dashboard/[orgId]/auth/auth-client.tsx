@@ -114,6 +114,7 @@ const PROVIDER_LABELS: Record<
 };
 
 const SECONDS_PER_DAY = 86400;
+const HOST_ONLY = "host-only";
 
 const SCOPE_EXAMPLES: Partial<Record<AuthProviderId, string>> = {
 	google: "https://www.googleapis.com/auth/calendar.readonly",
@@ -548,6 +549,76 @@ function EmailSettings({
 	);
 }
 
+function SessionDomainSetting({
+	orgId,
+	authBinding,
+	value,
+	onChange,
+	disabled,
+}: {
+	orgId: string;
+	authBinding: AuthBinding;
+	value: string;
+	onChange: (value: string) => void;
+	disabled: boolean;
+}) {
+	const options = authBinding.cookieDomainOptions;
+	const unavailable = value !== HOST_ONLY && !options.includes(value);
+	return (
+		<div className="space-y-2">
+			<Label htmlFor="auth-cookie-domain">
+				Share sessions across subdomains
+			</Label>
+			<Select value={value} onValueChange={onChange} disabled={disabled}>
+				<SelectTrigger id="auth-cookie-domain" className="max-w-sm">
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent>
+					<SelectItem value={HOST_ONLY}>Off</SelectItem>
+					{options.map((domain) => (
+						<SelectItem key={domain} value={domain}>
+							{domain}
+						</SelectItem>
+					))}
+					{unavailable && (
+						<SelectItem value={value}>{value} (not available)</SelectItem>
+					)}
+				</SelectContent>
+			</Select>
+			<p className="text-xs text-muted-foreground">
+				{options.length === 0 ? (
+					<>
+						Verify a custom domain for this project to sign users in once across
+						its subdomains.{" "}
+						<Link
+							href={`/dashboard/${orgId}/${authBinding.projectId}/settings/domains`}
+							className="text-primary hover:underline"
+						>
+							Add a domain
+						</Link>
+					</>
+				) : (
+					"Sign users in once on the chosen domain and all of its subdomains; passkeys work on each of them. Every host under it receives the session cookie, so only pick a domain whose subdomains you trust."
+				)}
+			</p>
+			{value !== (authBinding.cookieDomain ?? HOST_ONLY) && (
+				<p className="text-xs text-muted-foreground">
+					Applies to new sign-ins. Shared sessions stop working if their domain
+					changes or loses verification; host-only sessions stay host-only. Keep
+					another sign-in method available before changing the domain, then add
+					and test a new passkey before removing the old one.
+				</p>
+			)}
+			{unavailable && (
+				<p className="text-xs text-destructive">
+					This domain is no longer a verified custom domain of the project, so
+					shared sessions are rejected and new sign-ins stay on each host.
+				</p>
+			)}
+		</div>
+	);
+}
+
 interface EmailDraft {
 	requireVerification: boolean;
 	domainId: string;
@@ -607,6 +678,11 @@ function AuthSettingsPanel({
 	const [sessionDays, setSessionDays] = useState(
 		String(authBinding.sessionExpiry / SECONDS_PER_DAY),
 	);
+	const [cookieDomain, setCookieDomain] = useState(
+		authBinding.cookieDomain ?? HOST_ONLY,
+	);
+	const savedCookieDomain = cookieDomain === HOST_ONLY ? null : cookieDomain;
+	const cookieDomainChanged = savedCookieDomain !== authBinding.cookieDomain;
 	const [providers, setProviders] = useState(() =>
 		Object.fromEntries(
 			authBinding.providers.map((p) => [p.provider, providerDraft(p)]),
@@ -637,6 +713,7 @@ function AuthSettingsPanel({
 		requireName !== authBinding.requireName ||
 		previewsEnabled !== authBinding.previewsEnabled ||
 		sessionExpiry !== authBinding.sessionExpiry ||
+		cookieDomainChanged ||
 		emailChanged ||
 		templatesChanged ||
 		changedProviders.length > 0;
@@ -677,6 +754,7 @@ function AuthSettingsPanel({
 				requireName,
 				previewsEnabled,
 				sessionExpiry,
+				...(cookieDomainChanged ? { cookieDomain: savedCookieDomain } : {}),
 				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
 				...(emailChanged
 					? {
@@ -834,6 +912,13 @@ function AuthSettingsPanel({
 							Applies to new sessions. Between 1 and 90 days.
 						</p>
 					</div>
+					<SessionDomainSetting
+						orgId={orgId}
+						authBinding={authBinding}
+						value={cookieDomain}
+						onChange={setCookieDomain}
+						disabled={disabled}
+					/>
 				</CardContent>
 			</Card>
 

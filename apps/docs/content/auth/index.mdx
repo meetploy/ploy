@@ -85,6 +85,7 @@ Open **Auth** in the dashboard and select your project. The **Settings** tab has
 | Allow sign-ups        | When off, only existing users can sign in, with any method.                                                                                                             |
 | Require name          | Password and passkey sign-ups must send `metadata.name`.                                                                                                                |
 | Session lifetime      | How long a session lasts, from 1 to 90 days. Defaults to 7 days. Applies to new sessions.                                                                               |
+| Share sessions        | Sign users in once across a verified custom domain's subdomains. Off by default. See [Sessions across subdomains](/auth/subdomains).                                    |
 | Emails                | Require email verification, and the address auth emails are sent from. See [Emails, sign-in links and passwords](/auth/emails).                                         |
 | Email templates       | Change the subject and text of each auth email. See [Email templates](/auth/emails#email-templates).                                                                    |
 
@@ -168,7 +169,7 @@ window.location.href =
 	"/_ploy/auth/oauth/google?redirectTo=" + encodeURIComponent("/dashboard");
 ```
 
-After the provider confirms the user, they land on `redirectTo` with a session cookie. If sign-in fails, they land there with a `ploy_auth_error` query parameter instead. `redirectTo` must be a path or a URL on the same origin; anything else falls back to `/`.
+After the provider confirms the user, they land on `redirectTo` with a session cookie. If sign-in fails, they land there with a `ploy_auth_error` query parameter instead. `redirectTo` must be a path or a URL on the same origin, or a sibling origin on the same scheme and port when [sessions are shared](/auth/subdomains); anything else falls back to `/`.
 
 ### Current user
 
@@ -226,8 +227,9 @@ All of them check the session against the database, so a signed-out or revoked s
 
 - Session tokens are signed with your project's secret and stored only as SHA-256 hashes, so a leaked database does not leak usable sessions.
 - The `ploy_session` cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` on HTTPS.
-- Signing out revokes the session server-side, not just the cookie.
+- Signing out revokes the session server-side, not just the cookie. Browser mutations reject untrusted `Origin` values with `403 invalid_origin`, including same-site sibling attacks.
 - Sessions last for the configured session lifetime (7 days by default).
+- Sessions belong to the host that started them, unless you [share them across subdomains](/auth/subdomains) of a verified custom domain.
 
 ## Built-in protection
 
@@ -246,7 +248,7 @@ Also built in:
 - **Password hashing** with scrypt. See [Users and data](/auth/users#password-hashing).
 - **Uniform failures**: a wrong password and an unknown email return the same `401` and take the same time.
 - **CSRF-safe flows**: OAuth uses `state` and PKCE (Google, GitHub); passkey challenges are single-use. Both are bound to a short-lived signed cookie.
-- **No open redirects**: `redirectTo` is restricted to your app's origin.
+- **No open redirects**: `redirectTo` is restricted to your app's origin, or its sibling subdomains when [sessions are shared](/auth/subdomains).
 - **Account takeover protection** when linking providers by email. See [Social sign-in](/auth/social#account-linking).
 
 ## Local development
@@ -270,6 +272,7 @@ Starting fresh? Pick the **Next.js with Auth** template when creating a project 
 
 - [Social sign-in](/auth/social) - Set up Google, Apple, and GitHub
 - [Passkeys](/auth/passkeys) - Passwordless sign-in
+- [Sessions across subdomains](/auth/subdomains) - One sign-in across your subdomains
 - [Users and data](/auth/users) - Tables, hashing, and linking users to your data
 - [Hosted pages](/auth/hosted-pages) - Sign-in without writing UI
 - [React components](/auth/components) - Drop-in forms and account widgets
