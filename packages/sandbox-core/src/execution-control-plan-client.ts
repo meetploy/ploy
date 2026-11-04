@@ -12,6 +12,7 @@ import {
 } from "./execution-control-plan.js";
 import { currentAuthorizationSubjectSchema } from "./execution-proof-contract.js";
 import { executionRegistrationPublicTrustSchema } from "./execution-registration.js";
+import { snapshotExecutionRequestSigner } from "./execution-request-signer.js";
 
 import type {
 	ExecutionControlPlanRequest,
@@ -73,7 +74,7 @@ export class ExecutionControlPlanClient {
 		this.origin = url.origin;
 		this.options = Object.freeze({
 			...options,
-			signer: Object.freeze({ ...options.signer }),
+			signer: snapshotExecutionRequestSigner(options.signer),
 		});
 	}
 	public async read(

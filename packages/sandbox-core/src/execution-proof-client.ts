@@ -13,6 +13,7 @@ import {
 	EXECUTION_PROOF_PATH,
 	EXECUTION_READY_PUBLICATION_PATH,
 } from "./execution-proof-contract.js";
+import { snapshotExecutionRequestSigner } from "./execution-request-signer.js";
 
 import type { ExecutionProofVerificationContext } from "./execution-proof-auth.js";
 import type {
@@ -120,7 +121,7 @@ export class ExecutionProofClient {
 		this.#origin = origin.origin;
 		this.#options = Object.freeze({
 			...options,
-			requestSigner: Object.freeze({ ...options.requestSigner }),
+			requestSigner: snapshotExecutionRequestSigner(options.requestSigner),
 		});
 	}
 	#now(): number {
