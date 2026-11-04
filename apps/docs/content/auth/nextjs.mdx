@@ -35,7 +35,7 @@ export default async function Dashboard() {
 | `getProviderToken(provider)` | The user's [provider access token](/auth/social#call-the-provider-api), or `null`         |
 | `<SignedIn>`, `<SignedOut>`  | Server Components that render children by session state                                   |
 
-Session-reading helpers check the session against the database through the `PLOY_AUTH` binding, so signed-out and revoked sessions are rejected immediately. User lookups are deduplicated per request. `getProviderToken` is server-only and returns a provider API credential, not a session token; never include it in props sent to Client Components or in browser responses. Configure [additional scopes](/auth/social#request-additional-scopes) in the dashboard.
+User and provider-token lookups check the session against the database through the `PLOY_AUTH` binding, so signed-out and revoked sessions are rejected immediately. User lookups are deduplicated per request. `getSessionToken` only reads the raw session cookie; it does not validate it. `getProviderToken` is server-only and returns a provider API credential, not a session token; never include it in props sent to Client Components or in browser responses. Configure [additional scopes](/auth/social#request-additional-scopes) in the dashboard.
 
 ### Require a user
 
