@@ -23,6 +23,10 @@ import {
 	persistAnalyticsIdentities,
 	resolveAnalyticsPersons,
 } from "./analytics-identity.js";
+import {
+	deletedEventIds,
+	PRODUCT_EVENT_SCOPE,
+} from "./product-analytics-deletion.js";
 import { cleanupExpiredProductAnalytics as cleanupAnalytics } from "./product-analytics-maintenance.js";
 import {
 	hashAnalyticsKey,
@@ -462,11 +466,20 @@ async function persistAnalyticsBatch(
 	if (!budget) {
 		throw new HTTPException(503, { message: "Analytics budget unavailable" });
 	}
-	const inserted = await tx
-		.insert(productAnalyticsEvent)
-		.values(events)
-		.onConflictDoNothing()
-		.returning({ eventId: productAnalyticsEvent.eventId });
+	const deleted = await deletedEventIds(
+		tx,
+		config.projectId,
+		PRODUCT_EVENT_SCOPE,
+		events.map((e) => e.eventId),
+	);
+	const admitted = events.filter((e) => !deleted.has(e.eventId));
+	const inserted = admitted.length
+		? await tx
+				.insert(productAnalyticsEvent)
+				.values(admitted)
+				.onConflictDoNothing()
+				.returning({ eventId: productAnalyticsEvent.eventId })
+		: [];
 	if (identity && inserted.length) {
 		const ids = new Set(inserted.map((event) => event.eventId));
 		await persistAnalyticsIdentities(

@@ -162,6 +162,16 @@ Turning **identified users** or **cross-view correlation** off stops new writes 
 
 Owners and admins can choose **Erase person** from an activity view to remove the profile, currently associated identified product events and correlation links. **Erase identified people** in Settings removes all identified profiles and their currently associated data while keeping collection configuration. Both require typing `DELETE`. Aggregate Traffic and Web counts are not changed.
 
+### Delete individual events
+
+Owners and admins can delete product events in **Events → Event explorer**. **Delete** on a row removes one event; **Delete _n_ matching** removes every event the explorer lists for the selected time range and event filter, and shows the exact count before you confirm. Both require typing `DELETE`. If the number of matching events changed since the page loaded, nothing is deleted and you are asked to reload. One bulk deletion removes at most 50,000 events.
+
+Overview, dimension, funnel, retention and journey reports are calculated from the remaining events, so they reflect a deletion immediately. A profile whose contexts have no events left is removed with its aliases. If your app sends an event with a deleted event ID again, it is acknowledged as a duplicate and not stored, so client retries cannot restore it. Monthly quota already used by a deleted event is not refunded.
+
+Revenue facts can be deleted the same way from the **Revenue** ledger. A deleted fact leaves the revenue totals, and a later re-signed delivery of the same fact is acknowledged as a duplicate without being stored.
+
+Each deletion is recorded with who deleted, when, how many rows and which filter, but not the deleted content. The record is available from the `GET /projects/{projectId}/product-analytics/deletions` API, and the delete operations are available as `DELETE /projects/{projectId}/product-analytics/events/{eventId}`, `DELETE /projects/{projectId}/product-analytics/events`, `DELETE /projects/{projectId}/product-analytics/revenue/events/{sourceId}/{eventId}` and `DELETE /projects/{projectId}/product-analytics/revenue/events`.
+
 When a browser-asserted profile is promoted to a server-asserted one, untrusted browser contexts are detached unless the server explicitly authorizes them. These detached contexts remain pseudonymous and are not reached by a later person erasure; they follow their own expiry. Use full product analytics deletion if you need to remove all retained product events rather than only the currently associated identity.
 
 Reset and consent withdrawal clear local state and stop future SDK delivery; they do not retract requests already committed by the server. Erasure does not blacklist future uploads: stop identifying/collecting for that person in your application before erasing if collection must not resume. Full product analytics deletion remains owner/admin-only, requires typing `DELETE`, and removes configuration, keys, events, profiles and correlation links. See [Web analytics](/platform/web-analytics) for its separate deletion controls.

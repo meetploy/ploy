@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { authorizeAnalyticsDeletion as authorizeDeletion } from "@/lib/product-analytics-access.js";
 import { boundedAnalyticsBody } from "@/lib/product-analytics-body.js";
 import { verifyProjectAccess } from "@/lib/project-access.js";
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
@@ -31,6 +32,11 @@ import {
 	eraseAnalyticsIdentityData,
 	eraseAnalyticsPerson,
 } from "@meetploy/tools/analytics-identity";
+import {
+	deleteAnalyticsEvents,
+	listAnalyticsDeletions,
+	MAX_BULK_DELETE,
+} from "@meetploy/tools/product-analytics-deletion";
 
 import type { AnalyticsEventRecord } from "@/services/product-analytics.js";
 import type { ServerTypes } from "@/vars.js";
@@ -360,6 +366,109 @@ productAnalyticsRoutes.openapi(
 			total: events.length,
 			limit: q.limit,
 			offset: q.offset,
+		});
+	},
+);
+const deletionResult = ok.extend({
+	deleted: z.number(),
+	deletedPeople: z.number(),
+});
+const deletionDescription =
+	"Owners and admins only. Reports, journeys and actor counts are read from the remaining events. Profiles and aliases whose context has no events left are removed. A later resend of a deleted event ID is acknowledged as a duplicate and not stored. Monthly quota already used is not refunded. The deletion is recorded in the project's deletion log without the event payload.";
+productAnalyticsRoutes.openapi(
+	createRoute({
+		method: "delete",
+		path: `${prefix}/events/{eventId}`,
+		description: deletionDescription,
+		request: {
+			params: params.extend({ eventId: z.string().min(1).max(128) }),
+			body: jsonBody(confirmation),
+		},
+		responses: response(deletionResult),
+	}),
+	async (c) => {
+		const { projectId, eventId } = c.req.valid("param");
+		const user = await authorizeDeletion(c, projectId);
+		return c.json({
+			success: true,
+			...(await deleteAnalyticsEvents(projectId, user.id, { eventId })),
+		});
+	},
+);
+productAnalyticsRoutes.openapi(
+	createRoute({
+		method: "delete",
+		path: `${prefix}/events`,
+		description: `Delete every event the explorer lists for this window and optional event name. expectedCount must equal the number of matching events, otherwise nothing is deleted (409). At most 50,000 events. ${deletionDescription}`,
+		request: {
+			params,
+			body: jsonBody(
+				z
+					.object({
+						confirmation: z.literal("DELETE"),
+						start: z.iso.datetime({ offset: true }),
+						end: z.iso.datetime({ offset: true }),
+						name: z.string().min(1).max(64).optional(),
+						expectedCount: z.number().int().min(1).max(MAX_BULK_DELETE),
+					})
+					.strict(),
+			),
+		},
+		responses: response(deletionResult),
+	}),
+	async (c) => {
+		const { projectId } = c.req.valid("param");
+		const user = await authorizeDeletion(c, projectId);
+		const { start, end, name, expectedCount } = c.req.valid("json");
+		return c.json({
+			success: true,
+			...(await deleteAnalyticsEvents(projectId, user.id, {
+				start,
+				end,
+				name,
+				expectedCount,
+			})),
+		});
+	},
+);
+productAnalyticsRoutes.openapi(
+	createRoute({
+		method: "get",
+		path: `${prefix}/deletions`,
+		description:
+			"The 50 most recent event and revenue deletions: who, when, how many and which filter.",
+		request: { params },
+		responses: response(
+			z.object({
+				deletions: z.array(
+					z.object({
+						id: z.string(),
+						userId: z.string(),
+						kind: z.enum(["event", "revenue"]),
+						filter: z.object({
+							eventId: z.string().optional(),
+							sourceId: z.string().optional(),
+							name: z.string().optional(),
+							currency: z.string().optional(),
+							start: z.string().optional(),
+							end: z.string().optional(),
+						}),
+						deleted: z.number(),
+						createdAt: z.string(),
+					}),
+				),
+			}),
+		),
+	}),
+	async (c) => {
+		const { projectId } = c.req.valid("param");
+		await authorize(c, projectId);
+		const deletions = await listAnalyticsDeletions(projectId);
+		return c.json({
+			deletions: deletions.map((entry) => ({
+				...entry,
+				createdAt: entry.createdAt.toISOString(),
+			})),
 		});
 	},
 );

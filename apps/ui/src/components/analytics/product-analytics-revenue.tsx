@@ -1,7 +1,7 @@
 "use client";
 
 import { BadgeDollarSign, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { DestructiveConfirmation } from "@/components/analytics/product-analytics-settings";
 import { formatRevenueMinor } from "@/lib/analytics-format";
@@ -77,6 +77,8 @@ export function ProductRevenueView({
 	}>(projectId, "revenue/overview", { ...window });
 	const [currency, setCurrency] = useState("");
 	const [offset, setOffset] = useState(0);
+	const { selectedOrganization } = useDashboardContext();
+	const canManage = canManageOrganization(selectedOrganization?.userRole);
 	const events = useProductQuery<{
 		events: RevenueEvent[];
 		total: number;
@@ -88,6 +90,12 @@ export function ProductRevenueView({
 		offset,
 		...(currency ? { currency } : {}),
 	});
+	const loadedTotal = events.data?.total;
+	useEffect(() => {
+		if (loadedTotal !== undefined && offset > 0 && offset >= loadedTotal) {
+			setOffset(Math.max(0, Math.floor((loadedTotal - 1) / 25) * 25));
+		}
+	}, [loadedTotal, offset]);
 	return (
 		<div className="space-y-6">
 			<div className="border-border rounded-lg border p-4 text-sm">
@@ -208,7 +216,24 @@ export function ProductRevenueView({
 								</option>
 							))}
 						</select>
+						{canManage && events.data && events.data.total > 0 && (
+							<div className="ml-auto">
+								<DeleteMatchingFacts
+									projectId={projectId}
+									window={window}
+									currency={currency}
+									count={events.data.total}
+									disabled={events.isFetching}
+									onDeleted={() => setOffset(0)}
+								/>
+							</div>
+						)}
 					</div>
+					<p className="text-muted-foreground text-xs">
+						{canManage
+							? "Deleting a fact removes it from these totals. If your server signs and sends the same fact again, it is ignored."
+							: "Only organization owners and admins can delete revenue facts."}
+					</p>
 					{events.error ? (
 						<p role="alert" className="text-destructive text-sm">
 							{events.error.message}
@@ -230,6 +255,11 @@ export function ProductRevenueView({
 										<th className="px-3 py-3 font-medium">Amount</th>
 										<th className="px-3 py-3 font-medium">Subscription</th>
 										<th className="py-3 pl-3 font-medium">Occurred · UTC</th>
+										{canManage && (
+											<th className="py-3 pl-3 font-medium">
+												<span className="sr-only">Actions</span>
+											</th>
+										)}
 									</tr>
 								</thead>
 								<tbody className="divide-y">
@@ -247,6 +277,14 @@ export function ProductRevenueView({
 											<td className="whitespace-nowrap py-3 pl-3 text-xs">
 												{event.occurredAt.replace("T", " ").slice(0, 19)}
 											</td>
+											{canManage && (
+												<td className="py-3 pl-3 text-right">
+													<DeleteRevenueFact
+														projectId={projectId}
+														fact={event}
+													/>
+												</td>
+											)}
 										</tr>
 									))}
 								</tbody>
@@ -284,6 +322,94 @@ export function ProductRevenueView({
 			</Card>
 			<RevenueSources projectId={projectId} />
 		</div>
+	);
+}
+
+function DeleteRevenueFact({
+	projectId,
+	fact,
+}: {
+	projectId: string;
+	fact: RevenueEvent;
+}) {
+	const remove = useProductMutation<
+		{ success: boolean; deleted: number },
+		{ confirmation: "DELETE" }
+	>(
+		projectId,
+		`revenue/events/${encodeURIComponent(fact.sourceId)}/${encodeURIComponent(fact.eventId)}`,
+		"DELETE",
+	);
+	const amount = formatRevenueMinor(fact.amountMinor, fact.currency);
+	return (
+		<DestructiveConfirmation
+			title={`Delete this ${fact.kind} fact?`}
+			description={`The ${amount} ${fact.kind} from ${fact.occurredAt.replace("T", " ").slice(0, 19)} UTC is permanently removed from revenue totals. If your server signs and sends it again, it is ignored.`}
+			trigger="Delete"
+			triggerLabel="Delete revenue fact"
+			triggerVariant="ghost"
+			pending={remove.isPending}
+			error={remove.error?.message}
+			onConfirm={(done) =>
+				remove.mutate({ confirmation: "DELETE" }, { onSuccess: done })
+			}
+		/>
+	);
+}
+
+function DeleteMatchingFacts({
+	projectId,
+	window,
+	currency,
+	count,
+	disabled,
+	onDeleted,
+}: {
+	projectId: string;
+	window: AnalyticsWindow;
+	currency: string;
+	count: number;
+	disabled: boolean;
+	onDeleted: () => void;
+}) {
+	const remove = useProductMutation<
+		{ success: boolean; deleted: number },
+		{
+			confirmation: "DELETE";
+			start: string;
+			end: string;
+			currency?: string;
+			expectedCount: number;
+		}
+	>(projectId, "revenue/events", "DELETE");
+	const label = `${count.toLocaleString()} ${currency ? `${currency} ` : ""}${count === 1 ? "fact" : "facts"}`;
+	return (
+		<DestructiveConfirmation
+			title={`Delete ${label}?`}
+			description={`Every ${currency ? `${currency} ` : ""}fact listed for ${window.start.replace("T", " ").slice(0, 16)} – ${window.end.replace("T", " ").slice(0, 16)} UTC is permanently removed from revenue totals: exactly ${label}. If the count changed since this page loaded, nothing is deleted. Facts your server sends again are ignored.`}
+			trigger={`Delete ${count.toLocaleString()} matching`}
+			triggerVariant="outline"
+			disabled={disabled}
+			pending={remove.isPending}
+			error={remove.error?.message}
+			onConfirm={(done) =>
+				remove.mutate(
+					{
+						confirmation: "DELETE",
+						start: window.start,
+						end: window.end,
+						...(currency ? { currency } : {}),
+						expectedCount: count,
+					},
+					{
+						onSuccess: () => {
+							done();
+							onDeleted();
+						},
+					},
+				)
+			}
+		/>
 	);
 }
 

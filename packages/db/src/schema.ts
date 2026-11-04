@@ -3142,6 +3142,63 @@ export const productAnalyticsRevenueFact = snakeCase.table(
 		),
 	],
 );
+/**
+ * IDs an owner deleted, kept until the deleted row would have expired so a
+ * client retry of the same event ID is ignored instead of re-ingested.
+ * scope is "product" or "revenue:<sourceId>". Holds no payload.
+ */
+export const productAnalyticsDeletedEvent = snakeCase.table(
+	"product_analytics_deleted_event",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		scope: text().notNull(),
+		eventId: text().notNull(),
+		deletedAt: timestamp().notNull().defaultNow(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.scope, t.eventId] }),
+		index("product_analytics_deleted_event_expiry_idx").on(t.expiresAt),
+	],
+);
+export interface ProductAnalyticsDeletionFilter {
+	eventId?: string;
+	sourceId?: string;
+	name?: string;
+	currency?: string;
+	start?: string;
+	end?: string;
+}
+/** Who deleted how many analytics rows with which filter; never the deleted payload. */
+export const productAnalyticsDeletion = snakeCase.table(
+	"product_analytics_deletion",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// Plain reference: the audit outlives the member who deleted.
+		userId: text().notNull(),
+		kind: text().$type<"event" | "revenue">().notNull(),
+		filter: jsonb().$type<ProductAnalyticsDeletionFilter>().notNull(),
+		deleted: integer().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(t) => [
+		index("product_analytics_deletion_project_idx").on(
+			t.projectId,
+			t.createdAt,
+		),
+		check(
+			"product_analytics_deletion_kind",
+			sql`${t.kind} IN ('event', 'revenue')`,
+		),
+	],
+);
 
 /** Profile-free backend execution metadata. No credentials/private keys or custody-profile rows. */
 export const trustedBackendIssuer = snakeCase.table(
