@@ -25,14 +25,15 @@ export default async function Dashboard() {
 }
 ```
 
-| Helper                      | Returns                                                                                   |
-| --------------------------- | ----------------------------------------------------------------------------------------- |
-| `currentUser()`             | The `PloyUser`, or `null`                                                                 |
-| `auth()`                    | `{ userId, user, token }`, all `null` when signed out                                     |
-| `protect(options?)`         | The `PloyUser`; redirects to sign-in when signed out                                      |
-| `getSessionToken()`         | The raw session token from the `ploy_session` cookie or an `Authorization: Bearer` header |
-| `signInUrl(returnTo?)`      | URL of the [hosted sign-in page](/auth/hosted-pages)                                      |
-| `<SignedIn>`, `<SignedOut>` | Server Components that render children by session state                                   |
+| Helper                       | Returns                                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------------------------- |
+| `currentUser()`              | The `PloyUser`, or `null`                                                                 |
+| `auth()`                     | `{ userId, user, token }`, all `null` when signed out                                     |
+| `protect(options?)`          | The `PloyUser`; redirects to sign-in when signed out                                      |
+| `getSessionToken()`          | The raw session token from the `ploy_session` cookie or an `Authorization: Bearer` header |
+| `signInUrl(returnTo?)`       | URL of the [hosted sign-in page](/auth/hosted-pages)                                      |
+| `getProviderToken(provider)` | The user's [provider access token](/auth/social#call-the-provider-api), or `null`         |
+| `<SignedIn>`, `<SignedOut>`  | Server Components that render children by session state                                   |
 
 Every helper checks the session against the database through the `PLOY_AUTH` binding, so signed-out and revoked sessions are rejected immediately. Calls are deduplicated per request.
 
