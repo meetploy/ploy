@@ -23,6 +23,7 @@ import {
 	scopeDeploymentRequest,
 	serviceInvocationDepth,
 	MAX_SERVICE_DEPTH,
+	acquireServiceCallSlot,
 	SERVICE_CALL_MARKER,
 	type DeploymentServiceProps,
 	type ServiceCallMarker,
@@ -2516,16 +2517,26 @@ export const PloyDeploymentService = {
 		// eslint-disable-next-line no-console
 		console.info({ [SERVICE_CALL_MARKER]: serviceCall });
 
-		const depth = props.depth;
+		const depth = serviceInvocationDepth(request);
 		if (depth >= MAX_SERVICE_DEPTH) {
 			return new Response("Service binding loop detected", { status: 508 });
 		}
+		const release = acquireServiceCallSlot(props.callerOrganizationId);
+		if (!release) {
+			return new Response("Too many service binding calls in flight", {
+				status: 429,
+			});
+		}
 
-		return await handler.fetch(
-			scopeDeploymentRequest(request, props, depth, requestId),
-			env,
-			ctx,
-		);
+		try {
+			return await handler.fetch(
+				scopeDeploymentRequest(request, props, depth, requestId),
+				env,
+				ctx,
+			);
+		} finally {
+			release();
+		}
 	},
 };
 
@@ -3141,11 +3152,7 @@ const handler = {
 				// A worker the loader has cached keeps the service-binding targets it
 				// was loaded with, so those targets are part of its identity: a new
 				// deployment of a bound project loads a fresh copy of this worker
-				// instead of invoking the retired deployment. The chain depth is part
-				// of it too, since each copy's bindings carry their own depth.
-				const serviceDepth = trustedInternal
-					? serviceInvocationDepth(event)
-					: 0;
+				// instead of invoking the retired deployment.
 				const serviceTargets = [
 					...serviceBindings.map(
 						(b) => `${b.bindingName}:${b.targetDeploymentId}`,
@@ -3155,7 +3162,7 @@ const handler = {
 				const loaderId = [
 					id,
 					`bindings:${workerBindingIdentity(deployment)}`,
-					serviceTargets ? `sv${String(serviceDepth)}:${serviceTargets}` : null,
+					serviceTargets ? `sv:${serviceTargets}` : null,
 				]
 					.filter((part) => part !== null)
 					.join("-");
@@ -3487,7 +3494,6 @@ const handler = {
 											callerProjectId: projectId,
 											callerDeploymentId: deploymentId,
 											callerOrganizationId: deployment.organizationId,
-											depth: serviceDepth,
 										},
 									}),
 								]),

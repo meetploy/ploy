@@ -348,9 +348,46 @@ export const SERVICE_CALLER_HEADER = "X-Ploy-Service-Caller";
 
 /**
  * Service bindings may chain (A -> B -> C). Beyond this depth the handler
- * refuses the request rather than letting a cycle exhaust the isolate.
+ * refuses the request, so a binding cycle fails fast with a 508.
  */
 export const MAX_SERVICE_DEPTH = 8;
+
+/**
+ * Service-binding calls one organization may have in flight on this handler.
+ * The chain depth reaches the handler through the calling worker, which could
+ * reset it, so this cap is what bounds a cycle that dodges the depth check.
+ */
+export const MAX_IN_FLIGHT_SERVICE_CALLS = 512;
+
+const inFlightServiceCalls = new Map<string, number>();
+
+/**
+ * Takes one of an organization's in-flight service-call slots, or returns
+ * null when all are taken. Call the returned function once the call is done.
+ */
+export function acquireServiceCallSlot(
+	organizationId: string,
+	limit = MAX_IN_FLIGHT_SERVICE_CALLS,
+): (() => void) | null {
+	const inFlight = inFlightServiceCalls.get(organizationId) ?? 0;
+	if (inFlight >= limit) {
+		return null;
+	}
+	inFlightServiceCalls.set(organizationId, inFlight + 1);
+	let released = false;
+	return () => {
+		if (released) {
+			return;
+		}
+		released = true;
+		const remaining = (inFlightServiceCalls.get(organizationId) ?? 1) - 1;
+		if (remaining > 0) {
+			inFlightServiceCalls.set(organizationId, remaining);
+		} else {
+			inFlightServiceCalls.delete(organizationId);
+		}
+	};
+}
 
 /**
  * Props the handler pins onto a deployment service binding when it loads a
@@ -370,18 +407,15 @@ export interface DeploymentServiceProps {
 	 * project moving to another organization by more than a resolver refresh.
 	 */
 	callerOrganizationId: string;
-	/**
-	 * How many service bindings the calling worker's own invocation already
-	 * passed through. Carried in the props rather than the request, because the
-	 * calling worker builds that request and could otherwise reset the count.
-	 */
-	depth: number;
 }
 
 /**
- * Depth a request arrived with. Informational only — the authoritative count
- * lives in {@link DeploymentServiceProps.depth}; this is what the handler
- * pipeline uses as a backstop against a forged header.
+ * How many service bindings the invocation behind a request already passed
+ * through. The handler sets it on each call it scopes; the service runtime
+ * copies it from the invocation onto the calls that invocation makes. It is
+ * not pinned in the binding's props, because a cached worker serves
+ * invocations at every depth: {@link MAX_IN_FLIGHT_SERVICE_CALLS} bounds a
+ * worker that resets it.
  */
 export function serviceInvocationDepth(request: Request): number {
 	const raw = request.headers.get(SERVICE_DEPTH_HEADER);
