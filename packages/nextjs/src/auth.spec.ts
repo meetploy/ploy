@@ -71,4 +71,17 @@ describe("Next.js auth helpers", () => {
 			protect({ signInUrl: "/login", returnTo: "/x" }),
 		).rejects.toThrow("NEXT_REDIRECT:/login?redirectTo=%2Fx");
 	});
+
+	it("returns to this app when sign-in lives on another subdomain", async () => {
+		headerStore.set("host", "app.example.com");
+		await expect(
+			protect({
+				signInUrl: "https://auth.example.com/_ploy/auth/sign-in",
+				returnTo: "/dashboard",
+			}),
+		).rejects.toThrow(
+			`NEXT_REDIRECT:https://auth.example.com/_ploy/auth/sign-in?redirectTo=${encodeURIComponent("https://app.example.com/dashboard")}`,
+		);
+		headerStore.delete("host");
+	});
 });

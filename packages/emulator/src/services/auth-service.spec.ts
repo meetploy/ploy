@@ -9,6 +9,8 @@ import { initializeDatabases, type DatabaseManager } from "@/utils/sqlite.js";
 import {
 	createEmulatorAuthRoutes,
 	emulatorAuthProviders,
+	emulatorCookieDomain,
+	emulatorCookieDomainError,
 	isLocalOrigin,
 } from "./auth-service.js";
 import { getEmulatorEmail, listEmulatorEmails } from "./email-service.js";
@@ -24,6 +26,53 @@ beforeEach(() => {
 afterEach(() => {
 	manager.close();
 	rmSync(dir, { recursive: true, force: true });
+});
+
+describe("emulator cookie domain", () => {
+	it("only accepts localhost subdomains", () => {
+		expect(emulatorCookieDomainError("myapp.localhost")).toBeNull();
+		expect(emulatorCookieDomainError("localhost")).not.toBeNull();
+		expect(emulatorCookieDomainError("example.com")).not.toBeNull();
+	});
+
+	it("applies only to hosts under the domain", () => {
+		expect(
+			emulatorCookieDomain(
+				"myapp.localhost",
+				"http://app.myapp.localhost:3000",
+			),
+		).toBe("myapp.localhost");
+		expect(
+			emulatorCookieDomain("myapp.localhost", "http://localhost:3000"),
+		).toBeNull();
+		expect(emulatorCookieDomain(null, "http://app.myapp.localhost")).toBeNull();
+	});
+
+	it("scopes the local session cookie to the saved domain", async () => {
+		manager.emulatorDb
+			.prepare(
+				"UPDATE auth_settings SET cookie_domain = 'myapp.localhost', require_email_verification = 0 WHERE id = 1",
+			)
+			.run();
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const signup = await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Origin: "http://app.myapp.localhost:3000",
+			},
+			body: JSON.stringify({
+				email: "shared@example.com",
+				password: "password123",
+			}),
+		});
+		expect(signup.status).toBe(200);
+		expect(
+			signup.headers
+				.getSetCookie()
+				.some((cookie) => cookie.includes("Domain=myapp.localhost")),
+		).toBe(true);
+	});
 });
 
 describe("emulator auth", () => {

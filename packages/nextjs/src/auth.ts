@@ -111,12 +111,37 @@ export async function protect(options: ProtectOptions = {}): Promise<PloyUser> {
 	if (user) {
 		return user;
 	}
-	const target = options.signInUrl
-		? options.returnTo
-			? `${options.signInUrl}${options.signInUrl.includes("?") ? "&" : "?"}redirectTo=${encodeURIComponent(options.returnTo)}`
-			: options.signInUrl
-		: signInUrl(options.returnTo);
+	const signIn = options.signInUrl ?? signInUrl();
+	const target = options.returnTo
+		? `${signIn}${signIn.includes("?") ? "&" : "?"}redirectTo=${encodeURIComponent(await absoluteReturnTo(options.returnTo, signIn))}`
+		: signIn;
 	redirect(target);
+}
+
+/**
+ * A relative `returnTo` made absolute when sign-in is hosted on another
+ * origin (e.g. auth.example.com sharing the session with app.example.com),
+ * so the user lands back on this app rather than on the auth host.
+ */
+async function absoluteReturnTo(
+	returnTo: string,
+	signIn: string,
+): Promise<string> {
+	if (!/^https?:\/\//i.test(signIn) || !returnTo.startsWith("/")) {
+		return returnTo;
+	}
+	const list = await headers();
+	const host = (list.get("x-forwarded-host") ?? list.get("host"))
+		?.split(",")[0]
+		?.trim();
+	if (!host) {
+		return returnTo;
+	}
+	const proto = list.get("x-forwarded-proto")?.split(",")[0]?.trim() ?? "https";
+	const origin = `${proto}://${host}`;
+	return new URL(signIn).origin === origin
+		? returnTo
+		: new URL(returnTo, origin).href;
 }
 
 /** Server Component that renders its children only for signed-in users. */

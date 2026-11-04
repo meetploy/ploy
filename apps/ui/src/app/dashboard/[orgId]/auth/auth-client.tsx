@@ -109,6 +109,7 @@ const PROVIDER_LABELS: Record<
 };
 
 const SECONDS_PER_DAY = 86400;
+const HOST_ONLY = "host-only";
 
 interface ProviderDraft {
 	enabled: boolean;
@@ -484,6 +485,77 @@ function EmailSettings({
 	);
 }
 
+function SessionDomainSetting({
+	orgId,
+	authBinding,
+	value,
+	onChange,
+	disabled,
+}: {
+	orgId: string;
+	authBinding: AuthBinding;
+	value: string;
+	onChange: (value: string) => void;
+	disabled: boolean;
+}) {
+	const options = authBinding.cookieDomainOptions;
+	const unavailable = value !== HOST_ONLY && !options.includes(value);
+	return (
+		<div className="space-y-2">
+			<Label htmlFor="auth-cookie-domain">
+				Share sessions across subdomains
+			</Label>
+			<Select value={value} onValueChange={onChange} disabled={disabled}>
+				<SelectTrigger id="auth-cookie-domain" className="max-w-sm">
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent>
+					<SelectItem value={HOST_ONLY}>
+						Off: each host has its own session
+					</SelectItem>
+					{options.map((domain) => (
+						<SelectItem key={domain} value={domain}>
+							{domain} and *.{domain}
+						</SelectItem>
+					))}
+					{unavailable && (
+						<SelectItem value={value}>{value} (not available)</SelectItem>
+					)}
+				</SelectContent>
+			</Select>
+			<p className="text-xs text-muted-foreground">
+				{options.length === 0 ? (
+					<>
+						Verify a custom domain for this project to sign users in once across
+						its subdomains.{" "}
+						<Link
+							href={`/dashboard/${orgId}/${authBinding.projectId}/settings/domains`}
+							className="text-primary hover:underline"
+						>
+							Add a domain
+						</Link>
+					</>
+				) : (
+					"A session started on one subdomain is valid on all of them, and passkeys work on every subdomain. Every host under the domain receives the session cookie, so only choose a domain whose subdomains you all trust."
+				)}
+			</p>
+			{value !== (authBinding.cookieDomain ?? HOST_ONLY) && (
+				<p className="text-xs text-muted-foreground">
+					Applies to new sign-ins; existing sessions keep their scope until they
+					end. Passkeys created before the change only work with the previous
+					setting, so users add them again.
+				</p>
+			)}
+			{unavailable && (
+				<p className="text-xs text-destructive">
+					This domain is no longer a verified custom domain of the project, so
+					sessions stay on each host.
+				</p>
+			)}
+		</div>
+	);
+}
+
 interface EmailDraft {
 	requireVerification: boolean;
 	domainId: string;
@@ -543,6 +615,11 @@ function AuthSettingsPanel({
 	const [sessionDays, setSessionDays] = useState(
 		String(authBinding.sessionExpiry / SECONDS_PER_DAY),
 	);
+	const [cookieDomain, setCookieDomain] = useState(
+		authBinding.cookieDomain ?? HOST_ONLY,
+	);
+	const savedCookieDomain = cookieDomain === HOST_ONLY ? null : cookieDomain;
+	const cookieDomainChanged = savedCookieDomain !== authBinding.cookieDomain;
 	const [providers, setProviders] = useState(() =>
 		Object.fromEntries(
 			authBinding.providers.map((p) => [p.provider, providerDraft(p)]),
@@ -573,6 +650,7 @@ function AuthSettingsPanel({
 		requireName !== authBinding.requireName ||
 		previewsEnabled !== authBinding.previewsEnabled ||
 		sessionExpiry !== authBinding.sessionExpiry ||
+		cookieDomainChanged ||
 		emailChanged ||
 		templatesChanged ||
 		changedProviders.length > 0;
@@ -606,6 +684,7 @@ function AuthSettingsPanel({
 				requireName,
 				previewsEnabled,
 				sessionExpiry,
+				...(cookieDomainChanged ? { cookieDomain: savedCookieDomain } : {}),
 				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
 				...(emailChanged
 					? {
@@ -763,6 +842,13 @@ function AuthSettingsPanel({
 							Applies to new sessions. Between 1 and 90 days.
 						</p>
 					</div>
+					<SessionDomainSetting
+						orgId={orgId}
+						authBinding={authBinding}
+						value={cookieDomain}
+						onChange={setCookieDomain}
+						disabled={disabled}
+					/>
 				</CardContent>
 			</Card>
 
