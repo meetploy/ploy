@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import { consumeRateLimit } from "@meetploy/cache";
 
+import type { RateLimitResult } from "@meetploy/cache";
+
 const DAY_SECONDS = 24 * 60 * 60;
 const HOUR_SECONDS = 60 * 60;
 /** Emails one organization may send to one address per hour. */
@@ -25,18 +27,13 @@ function utcDay(date = new Date()): string {
  * Daily budget per project and purpose, so auth mail never competes with
  * worker mail. One email to several recipients consumes one unit each.
  */
-export function consumeDailyQuota(
+export async function consumeDailyQuota(
 	scope: string,
 	purpose: string,
 	limit: number,
 	recipients = 1,
 ): Promise<boolean> {
-	return consume(
-		`email:quota:${scope}:${purpose}:${utcDay()}`,
-		limit,
-		DAY_SECONDS,
-		recipients,
-	);
+	return (await reserveDailyQuota(scope, purpose, limit, recipients)).allowed;
 }
 
 /** Emails the inboxes of one organization may receive per UTC day. */
@@ -58,5 +55,18 @@ export function consumeRecipientQuota(
 		`email:rcpt:${organizationId}:${hash}`,
 		purpose === "auth" ? 3 : PER_RECIPIENT_HOURLY_LIMIT,
 		HOUR_SECONDS,
+	);
+}
+export function reserveDailyQuota(
+	scope: string,
+	purpose: string,
+	limit: number,
+	recipients = 1,
+): Promise<RateLimitResult> {
+	return consumeRateLimit(
+		`email:quota:${scope}:${purpose}:${utcDay()}`,
+		limit,
+		DAY_SECONDS,
+		recipients,
 	);
 }

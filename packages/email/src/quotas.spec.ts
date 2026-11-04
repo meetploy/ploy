@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { consumeDailyQuota, consumeRecipientQuota } from "./quotas.js";
+import {
+	consumeDailyQuota,
+	consumeRecipientQuota,
+	reserveDailyQuota,
+} from "./quotas.js";
 
 const { exec, multi } = vi.hoisted(() => {
 	const exec = vi.fn();
@@ -89,4 +93,30 @@ describe("email quota availability", () => {
 		).toBe(true);
 		expect(multi().set.mock.calls.at(-1)?.[0]).toBe(key);
 	});
+});
+test("distinguishes confirmed exhaustion from unavailable counters for notifications", async () => {
+	exec.mockResolvedValue([
+		[null, "OK"],
+		[null, 101],
+		[null, 3600],
+	]);
+	expect(await reserveDailyQuota("org", "organization", 100)).toEqual({
+		allowed: false,
+		retryAfter: 3600,
+	});
+	exec.mockRejectedValue(new Error("offline"));
+	expect(await reserveDailyQuota("org", "organization", 100)).toMatchObject({
+		allowed: false,
+		unavailable: true,
+	});
+	exec.mockResolvedValue(null);
+	expect(await reserveDailyQuota("org", "organization", 100)).toMatchObject({
+		allowed: false,
+		unavailable: true,
+	});
+	vi.useFakeTimers();
+	exec.mockReturnValue(new Promise(() => {}));
+	const result = reserveDailyQuota("org", "organization", 100);
+	await vi.advanceTimersByTimeAsync(500);
+	expect(await result).toMatchObject({ allowed: false, unavailable: true });
 });

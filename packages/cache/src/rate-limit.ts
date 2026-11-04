@@ -5,6 +5,8 @@ import { redisClient } from "./redis.js";
 export interface RateLimitResult {
 	allowed: boolean;
 	retryAfter: number;
+	/** The counter could not be read; this is not confirmed exhaustion. */
+	unavailable?: boolean;
 }
 /** Atomically charges a fixed window. Unavailable counters deny by default. */
 export async function consumeRateLimit(
@@ -49,7 +51,11 @@ export async function consumeRateLimit(
 		return { allowed: count <= limit, retryAfter: Math.max(1, ttl) };
 	} catch {
 		logger.warn("Rate limit counter unavailable", { failOpen });
-		return { allowed: failOpen, retryAfter: failOpen ? 0 : windowSeconds };
+		return {
+			allowed: failOpen,
+			retryAfter: failOpen ? 0 : windowSeconds,
+			unavailable: true,
+		};
 	} finally {
 		if (timer) {
 			clearTimeout(timer);

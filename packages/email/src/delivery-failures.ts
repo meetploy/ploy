@@ -7,6 +7,10 @@ import {
 	SES_BOUNCE_WINDOW_MS,
 } from "@/config.js";
 import { isReceivingDomain } from "@/domains.js";
+import {
+	organizationNotificationRecipients,
+	unsuppressedEmailRecipients as unsuppressed,
+} from "@/notification-recipients.js";
 import { emailProvider } from "@/providers/index.js";
 import { consumeDailyQuota, consumeRecipientQuota } from "@/quotas.js";
 
@@ -190,53 +194,11 @@ export async function queueOwnerFailure(
 		.onConflictDoNothing();
 }
 
-async function unsuppressed(
-	organizationId: string,
-	recipients: string[],
-): Promise<string[]> {
-	if (!recipients.length) {
-		return [];
-	}
-	const rows = await db.query.emailSuppression.findMany({
-		where: {
-			email: { in: recipients },
-			OR: [{ organizationId: { isNull: true } }, { organizationId }],
-		},
-		columns: { email: true },
-	});
-	const blocked = new Set(rows.map((row) => row.email.toLowerCase()));
-	return recipients.filter((recipient) => !blocked.has(recipient));
-}
-
 async function ownerRecipients(row: Inbound): Promise<string[]> {
-	const memberships = await db.query.userOrganization.findMany({
-		where: {
-			organizationId: row.organizationId,
-			role: { in: [OrganizationRole.OWNER, OrganizationRole.ADMIN] },
-		},
-		columns: { userId: true },
-	});
-	if (!memberships.length) {
-		return [];
-	}
-	const users = await db.query.user.findMany({
-		where: {
-			id: { in: memberships.map((member) => member.userId) },
-			emailVerified: true,
-		},
-		columns: { email: true },
-	});
-	// Never accept addresses from worker input, original mail, or notification payloads.
-	return [
-		...new Set(
-			users.flatMap((user) => {
-				const mailbox = parseMailbox(user.email);
-				return mailbox ? [mailbox.address.toLowerCase()] : [];
-			}),
-		),
-	]
-		.sort()
-		.slice(0, 50);
+	return await organizationNotificationRecipients(row.organizationId, [
+		OrganizationRole.OWNER,
+		OrganizationRole.ADMIN,
+	]);
 }
 
 async function account(row: Inbound, recipients: string[]): Promise<boolean> {

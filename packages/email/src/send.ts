@@ -4,7 +4,8 @@ import { formatMailbox, parseMailbox } from "@/addresses.js";
 import { tenantName } from "@/domains.js";
 import { EmailError } from "@/errors.js";
 import { emailProvider } from "@/providers/index.js";
-import { consumeDailyQuota, consumeRecipientQuota } from "@/quotas.js";
+import { notifyEmailQuotaExceeded } from "@/quota-notifications.js";
+import { consumeRecipientQuota, reserveDailyQuota } from "@/quotas.js";
 
 import {
 	db,
@@ -181,33 +182,20 @@ async function authorizeSend(input: SendTarget): Promise<AuthorizedSend> {
 	const recipients = [...to, ...cc, ...bcc];
 	await assertNotSuppressed(input.organizationId, recipients);
 
-	if (
-		!(await consumeDailyQuota(
-			input.organizationId,
-			"organization",
-			access.organizationDailyLimit,
-			recipients.length,
-		))
-	) {
-		throw new EmailError(
-			"quota_exceeded",
-			"The daily email limit for this organization has been reached.",
-		);
-	}
-	const scope = input.projectId ?? input.organizationId;
-	if (
-		!(await consumeDailyQuota(
-			scope,
-			input.purpose,
-			access.projectDailyLimit,
-			recipients.length,
-		))
-	) {
-		throw new EmailError(
-			"quota_exceeded",
-			"The daily email limit for this project has been reached.",
-		);
-	}
+	await assertDailyQuota(
+		input,
+		input.organizationId,
+		"organization",
+		access.organizationDailyLimit,
+		recipients.length,
+	);
+	await assertDailyQuota(
+		input,
+		input.projectId ?? input.organizationId,
+		input.purpose,
+		access.projectDailyLimit,
+		recipients.length,
+	);
 	for (const recipient of recipients) {
 		if (
 			!(await consumeRecipientQuota(
@@ -374,4 +362,24 @@ export async function sendRawEmail(
 			...common,
 		});
 	});
+}
+async function assertDailyQuota(
+	input: SendTarget,
+	scope: string,
+	purpose: string,
+	limit: number,
+	recipients: number,
+): Promise<void> {
+	const result = await reserveDailyQuota(scope, purpose, limit, recipients);
+	if (result.allowed) {
+		return;
+	}
+	const kind = purpose === "organization" ? "organization" : "project";
+	if (!result.unavailable) {
+		await notifyEmailQuotaExceeded(input.organizationId, kind, limit);
+	}
+	throw new EmailError(
+		"quota_exceeded",
+		`The daily email limit for this ${kind} has been reached.`,
+	);
 }
