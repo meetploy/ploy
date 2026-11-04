@@ -9,6 +9,7 @@ describe("productAnalyticsSeries", () => {
 				timestamp: "2026-10-01T01:00:00.000Z",
 				events: 4,
 				anonymousActors: 2,
+				identifiedActors: 1,
 				verifiedActors: 1,
 			},
 		];
@@ -22,6 +23,7 @@ describe("productAnalyticsSeries", () => {
 				timestamp: "2026-10-01T00:00:00.000Z",
 				events: 0,
 				anonymousActors: 0,
+				identifiedActors: 0,
 				verifiedActors: 0,
 			},
 			points[0],
@@ -29,6 +31,7 @@ describe("productAnalyticsSeries", () => {
 				timestamp: "2026-10-01T02:00:00.000Z",
 				events: 0,
 				anonymousActors: 0,
+				identifiedActors: 0,
 				verifiedActors: 0,
 			},
 		]);

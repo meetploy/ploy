@@ -1,3 +1,8 @@
+export interface AnalyticsIdentity {
+	distinctId: string;
+	email?: string;
+	organizationId?: string;
+}
 export const ANALYTICS_WIRE_VERSION = 1;
 export const MAX_BATCH_EVENTS = 20;
 export const MAX_BATCH_BYTES = 16 * 1024;
@@ -21,6 +26,7 @@ export interface AnalyticsEvent {
 	version: number;
 	timestamp: string;
 	anonymousId: string;
+	identity?: AnalyticsIdentity;
 	properties?: Properties;
 	context?: EventContext;
 }
@@ -111,4 +117,50 @@ export function normalizeCampaignValue(
 	return /^[a-z0-9][a-z0-9_. -]{0,63}$/.test(normalized)
 		? normalized
 		: undefined;
+}
+export function normalizeAnalyticsIdentity(
+	identity: AnalyticsIdentity,
+): AnalyticsIdentity {
+	if (
+		!identity ||
+		typeof identity !== "object" ||
+		Object.keys(identity).some(
+			(key) => !["distinctId", "email", "organizationId"].includes(key),
+		)
+	) {
+		throw new Error(
+			"Only distinctId, email and organizationId identity traits are supported",
+		);
+	}
+	const identifier = (value: unknown): string => {
+		if (
+			typeof value !== "string" ||
+			!value.trim() ||
+			value.trim().length > 128 ||
+			/[\p{Cc}]/u.test(value)
+		) {
+			throw new Error(
+				"Identify requires non-empty identifiers of at most 128 characters",
+			);
+		}
+		return value.trim();
+	};
+	const distinctId = identifier(identity.distinctId);
+	let email: string | undefined;
+	if (identity.email !== undefined) {
+		if (typeof identity.email !== "string") {
+			throw new Error("Identity email must be an email address");
+		}
+		email = identity.email.trim().toLowerCase();
+		if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+			throw new Error("Identity email must be an email address");
+		}
+	}
+	return {
+		distinctId,
+		...(email !== undefined ? { email } : {}),
+		...(identity.organizationId !== undefined
+			? { organizationId: identifier(identity.organizationId) }
+			: {}),
+	};
 }

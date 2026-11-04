@@ -1779,9 +1779,15 @@ export function createAuthRoutes(
 			const token = sessionToken(c);
 			const payload = token ? verifySessionToken(token, rt.secret) : null;
 			if (token && payload) {
+				// The remote store discards mutation rows; claim revocation before selecting.
+				const marker = `revoked:${randomUUID()}`;
+				await rt.store.execute(
+					`UPDATE ${rt.tables.sessions} SET revoked = 1, token_hash = ? WHERE token_hash = ? AND revoked = 0 AND expires_at > ?`,
+					[marker, hashToken(token), now()],
+				);
 				const revoked = await rt.store.query<{ user_id: string }>(
-					`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE token_hash = ? AND revoked = 0 AND expires_at > ? RETURNING user_id`,
-					[hashToken(token), now()],
+					`SELECT user_id FROM ${rt.tables.sessions} WHERE token_hash = ? AND revoked = 1`,
+					[marker],
 				);
 				if (revoked[0]) {
 					notify(rt, "afterSignOut", { userId: revoked[0].user_id });

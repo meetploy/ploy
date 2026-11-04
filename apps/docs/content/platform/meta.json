@@ -9,6 +9,7 @@
 		"env-vars",
 		"skew-protection",
 		"web-analytics",
+		"product-analytics",
 		"monorepos",
 		"deploy-to-ploy"
 	]

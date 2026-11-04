@@ -9,7 +9,7 @@ import {
 	RefreshCw,
 	Timer,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { use, useState } from "react";
 
 import {
@@ -17,12 +17,17 @@ import {
 	AnalyticsMetricCard,
 	AnalyticsTopPaths,
 } from "@/components/analytics";
+import { ProductAnalyticsDashboard } from "@/components/analytics/product-analytics-dashboard";
 import {
 	AnalyticsTimeRangeSelect,
 	type AnalyticsTimeRange,
 } from "@/components/analytics/time-range-select";
 import { WebAnalyticsPanel } from "@/components/analytics/web-analytics";
 import { formatBytes, formatMilliseconds } from "@/lib/analytics-format";
+import {
+	parseProjectAnalyticsView,
+	projectAnalyticsHref,
+} from "@/lib/analytics-navigation";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -38,17 +43,18 @@ export default function AnalyticsPage({
 }: {
 	params: Promise<{ orgId: string; projectId: string }>;
 }) {
-	const { projectId } = use(params);
+	const { orgId, projectId } = use(params);
 	const [timeRange, setTimeRange] = useState<AnalyticsTimeRange>("24h");
 	const api = useApi();
 	const queryClient = useQueryClient();
 	const router = useRouter();
-	const pathname = usePathname();
-	const view = useSearchParams().get("view") === "web" ? "web" : "traffic";
+	const [end, setEnd] = useState(() => new Date().toISOString());
+	const view = parseProjectAnalyticsView(useSearchParams().get("view"));
 	const setView = (next: string) => {
-		router.replace(next === "web" ? `${pathname}?view=web` : pathname, {
-			scroll: false,
-		});
+		router.replace(
+			projectAnalyticsHref(orgId, projectId, parseProjectAnalyticsView(next)),
+			{ scroll: false },
+		);
 	};
 
 	const {
@@ -117,6 +123,7 @@ export default function AnalyticsPage({
 	const summary = summaryData?.summary;
 
 	const handleRefresh = () => {
+		setEnd(new Date().toISOString());
 		void refetchSummary();
 		void queryClient.invalidateQueries({
 			predicate: (query) =>
@@ -135,25 +142,46 @@ export default function AnalyticsPage({
 				<div>
 					<h1 className="text-2xl font-bold">Analytics</h1>
 					<p className="text-muted-foreground text-sm">
-						Traffic counts every request; web analytics counts browser pageviews
+						Traffic measures requests. Web analytics measures visits. Product
+						analytics measures actions.
 					</p>
 				</div>
-				<div className="flex items-center gap-2">
-					<Button variant="outline" size="sm" onClick={handleRefresh}>
-						<RefreshCw className="mr-2 h-4 w-4" />
-						Refresh
-					</Button>
-					<AnalyticsTimeRangeSelect value={timeRange} onChange={setTimeRange} />
-				</div>
+				{view !== "product" && (
+					<div className="flex items-center gap-2">
+						<Button variant="outline" size="sm" onClick={handleRefresh}>
+							<RefreshCw className="mr-2 h-4 w-4" />
+							Refresh
+						</Button>
+						<AnalyticsTimeRangeSelect
+							value={timeRange}
+							onChange={(next) => {
+								setTimeRange(next);
+								setEnd(new Date().toISOString());
+							}}
+						/>
+					</div>
+				)}
 			</div>
 
 			<Tabs value={view} onValueChange={setView}>
-				<TabsList>
+				<TabsList className="max-w-full overflow-x-auto">
 					<TabsTrigger value="traffic">Traffic</TabsTrigger>
-					<TabsTrigger value="web">Web analytics</TabsTrigger>
+					<TabsTrigger value="web">
+						Web<span className="hidden sm:inline">&nbsp;analytics</span>
+					</TabsTrigger>
+					<TabsTrigger value="product">
+						Product<span className="hidden sm:inline">&nbsp;analytics</span>
+					</TabsTrigger>
 				</TabsList>
+				<TabsContent value="product" className="mt-6">
+					<ProductAnalyticsDashboard orgId={orgId} projectId={projectId} />
+				</TabsContent>
 				<TabsContent value="web" className="mt-6">
-					<WebAnalyticsPanel projectId={projectId} timeRange={timeRange} />
+					<WebAnalyticsPanel
+						projectId={projectId}
+						timeRange={timeRange}
+						end={end}
+					/>
 				</TabsContent>
 				<TabsContent value="traffic" className="mt-6 space-y-6">
 					<p className="text-muted-foreground text-sm">

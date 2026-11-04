@@ -2224,3 +2224,48 @@ describe("GitHub lifecycle hooks", () => {
 		);
 	});
 });
+
+describe("production auth store contract", () => {
+	it("announces sign-out when mutation queries return no rows", async () => {
+		const after = vi.fn(() => Promise.resolve());
+		const { app, store } = setup(
+			{},
+			{
+				hooks: {
+					before: () => Promise.resolve({ allow: true, message: null }),
+					after,
+				},
+			},
+		);
+		const query = store.query;
+		store.query = async <T>(
+			sql: string,
+			params: unknown[] = [],
+		): Promise<T[]> => {
+			if (!/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(sql.trim())) {
+				await store.execute(sql, params);
+				return [];
+			}
+			return await query<T>(sql, params);
+		};
+		const signup = await app.request(
+			"/signup",
+			signupBody("remote-store@example.com"),
+		);
+		const token = cookieValue(signup, SESSION_COOKIE);
+		after.mockClear();
+		await Promise.all(
+			[1, 2, 3].map(() =>
+				app.request(
+					"/signout",
+					json({}, { Cookie: `${SESSION_COOKIE}=${token}` }),
+				),
+			),
+		);
+		expect(after).toHaveBeenCalledTimes(1);
+		expect(after).toHaveBeenCalledWith(
+			"afterSignOut",
+			expect.objectContaining({ userId: expect.any(String) }),
+		);
+	});
+});

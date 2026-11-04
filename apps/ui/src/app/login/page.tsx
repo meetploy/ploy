@@ -23,7 +23,10 @@ import { useUser } from "@/hooks/useUser";
 import { useAnalytics } from "@/lib/analytics";
 import { useAuth, useAuthClient } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
-import { getSafeCallbackUrl } from "@/lib/safe-callback-url";
+import {
+	getSafeCallbackUrl,
+	toAbsoluteCallbackUrl,
+} from "@/lib/safe-callback-url";
 
 import { Button, Input } from "@meetploy/storybook";
 
@@ -98,7 +101,7 @@ export default function Login() {
 				email: values.email,
 				password: values.password,
 				callbackURL: requestedCallbackUrl
-					? callbackUrl
+					? toAbsoluteCallbackUrl(callbackUrl, window.location.origin)
 					: config.authCallbackUrl,
 			});
 
@@ -135,7 +138,7 @@ export default function Login() {
 			await signIn.social({
 				provider: "github",
 				callbackURL: requestedCallbackUrl
-					? callbackUrl
+					? toAbsoluteCallbackUrl(callbackUrl, window.location.origin)
 					: config.authCallbackUrl,
 			});
 			capture("login_completed", { method: "github" });

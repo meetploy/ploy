@@ -12,6 +12,8 @@ import {
 	type LoadModulesResult,
 } from "@/load.js";
 import {
+	aiScopeCredential,
+	type AiTokenScope,
 	authRuntimePath,
 	brokerRuntimePath,
 	databaseRuntimePath,
@@ -21,12 +23,13 @@ import {
 	scopeDeploymentRequest,
 	serviceInvocationDepth,
 	MAX_SERVICE_DEPTH,
+	acquireServiceCallSlot,
 	SERVICE_CALL_MARKER,
 	type DeploymentServiceProps,
 	type ServiceCallMarker,
 	type ScopedServiceProps,
+	type ScopeCredential,
 } from "@/scoped-service.js";
-import { createToken } from "@/token.js";
 import {
 	handleWebAnalyticsRequest,
 	injectWebAnalytics,
@@ -51,7 +54,6 @@ import {
 	type WorkerInvocationKind,
 	workerInvocationKind,
 	AI_DELEGATION_RUNTIME_CODE,
-	aiTokenEpoch,
 	AUTH_HOOK_HEADER,
 	runAuthHook,
 } from "@meetploy/shared";
@@ -1570,11 +1572,12 @@ interface WorkerConfig {
 interface HandlerContext {
 	exports: {
 		PloyScopedService: (options: { props: ScopedServiceProps }) => Fetcher;
+		PloyAiTokenService: (options: { props: AiTokenServiceProps }) => Fetcher;
 		PloyDeploymentService: (options: {
 			props: DeploymentServiceProps;
 		}) => Fetcher;
 	};
-	props?: ScopedServiceProps | DeploymentServiceProps;
+	props?: ScopedServiceProps | DeploymentServiceProps | AiTokenServiceProps;
 	waitUntil?: (promise: Promise<void>) => void;
 }
 
@@ -1734,6 +1737,11 @@ export async function tryServeDynamicAsset(
 	manifest: BuildManifest,
 	{ staticSite = false }: { staticSite?: boolean } = {},
 ): Promise<Response | null> {
+	// Fetch-cache keys are extensionless exact objects, never HTML/SPA fallbacks.
+	if (isPrivateNextJsCachePath(pathname)) {
+		const asset = await fetchAssetFromS3(s3Client, `${fsDir}assets${pathname}`);
+		return asset ? buildAssetResponse(asset, pathname) : null;
+	}
 	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 	const assetIndex = await getAssetIndex(s3Client, fsDir, manifest);
 	const fetchAsset = async (
@@ -1793,7 +1801,6 @@ export interface WrapperConfig {
 	deploymentId: string;
 	organizationId: string;
 	hasAI: boolean;
-	aiToken?: string;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
 	cacheBindings: CacheBinding[];
@@ -1994,13 +2001,18 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	}
 
 	if (config.hasAI) {
+		// The credential module comes before the user module so its fetch
+		// wrapper is in place before module-scope code captures fetch.
 		imports.push(
+			'import { bindAiTokenService, currentAiToken } from "./__ploy_runtime/ai-credential.js";',
 			'import { initializeAI } from "./__ploy_runtime/ai-runtime.js";',
 		);
 		envInjections.push(
-			`userEnv.AI = initializeAI(withDiagnosticContext(platformEnv.__ployAi, request), "http://ai/v1", ${JSON.stringify(config.aiToken)});`,
+			"bindAiTokenService(platformEnv.__ployAiToken);",
+			"const __ployAiToken = await currentAiToken();",
+			'userEnv.AI = initializeAI(withDiagnosticContext(platformEnv.__ployAi, request), "http://ai/v1", __ployAiToken);',
 			'userEnv.PLOY_AI_URL = "http://ai/v1";',
-			`userEnv.PLOY_AI_TOKEN = ${JSON.stringify(config.aiToken)};`,
+			"userEnv.PLOY_AI_TOKEN = __ployAiToken;",
 		);
 	}
 
@@ -2464,6 +2476,33 @@ export const PloyScopedService = {
 	},
 };
 
+interface AiTokenServiceProps {
+	aiTokenScope: AiTokenScope;
+}
+
+// noinspection JSUnusedGlobalSymbols
+// Loopback entrypoint that gives an AI-enabled worker a current AI token for
+// the deployment its props pin, so a cached worker never needs a reload to keep
+// a valid token.
+export const PloyAiTokenService = {
+	async fetch(
+		_request: Request,
+		_env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> {
+		const scope =
+			ctx.props && "aiTokenScope" in ctx.props
+				? ctx.props.aiTokenScope
+				: undefined;
+		if (!scope) {
+			return new Response("AI token service is not configured", {
+				status: 403,
+			});
+		}
+		return Response.json(await aiScopeCredential(scope));
+	},
+};
+
 // noinspection JSUnusedGlobalSymbols
 // Loopback entrypoint backing a service binding: it re-enters this handler's
 // own request pipeline as the bound target deployment, so the call is a
@@ -2495,16 +2534,26 @@ export const PloyDeploymentService = {
 		// eslint-disable-next-line no-console
 		console.info({ [SERVICE_CALL_MARKER]: serviceCall });
 
-		const depth = props.depth;
+		const depth = serviceInvocationDepth(request);
 		if (depth >= MAX_SERVICE_DEPTH) {
 			return new Response("Service binding loop detected", { status: 508 });
 		}
+		const release = acquireServiceCallSlot(props.callerOrganizationId);
+		if (!release) {
+			return new Response("Too many service binding calls in flight", {
+				status: 429,
+			});
+		}
 
-		return await handler.fetch(
-			scopeDeploymentRequest(request, props, depth, requestId),
-			env,
-			ctx,
-		);
+		try {
+			return await handler.fetch(
+				scopeDeploymentRequest(request, props, depth, requestId),
+				env,
+				ctx,
+			);
+		} finally {
+			release();
+		}
 	},
 };
 
@@ -3036,6 +3085,11 @@ const handler = {
 					return assetResponse ?? new Response("Not Found", { status: 404 });
 				}
 
+				// Only the scoped ASSETS fetch above may read raw OpenNext cache payloads.
+				if (isPrivateNextJsCachePath(pathname)) {
+					return new Response("Not Found", { status: 404 });
+				}
+
 				// Static projects serve only files from the assets directory. Builds
 				// without an asset index (older deployments) probe storage instead.
 				if (projectKind === "static") {
@@ -3112,15 +3166,10 @@ const handler = {
 					}
 				}
 
-				// Sandbox and AI credentials live one hour; rotate cached workers without replaying existing requests.
 				// A worker the loader has cached keeps the service-binding targets it
 				// was loaded with, so those targets are part of its identity: a new
 				// deployment of a bound project loads a fresh copy of this worker
-				// instead of invoking the retired deployment. The chain depth is part
-				// of it too, since each copy's bindings carry their own depth.
-				const serviceDepth = trustedInternal
-					? serviceInvocationDepth(event)
-					: 0;
+				// instead of invoking the retired deployment.
 				const serviceTargets = [
 					...serviceBindings.map(
 						(b) => `${b.bindingName}:${b.targetDeploymentId}`,
@@ -3130,9 +3179,7 @@ const handler = {
 				const loaderId = [
 					id,
 					`bindings:${workerBindingIdentity(deployment)}`,
-
-					hasAI ? `a${String(aiTokenEpoch())}` : null,
-					serviceTargets ? `sv${String(serviceDepth)}:${serviceTargets}` : null,
+					serviceTargets ? `sv:${serviceTargets}` : null,
 				]
 					.filter((part) => part !== null)
 					.join("-");
@@ -3173,15 +3220,15 @@ const handler = {
 					// Receive-only projects need the runtime too: forward() and
 					// reply() go through the same scoped endpoint.
 					const hasEmailBinding = !!deployment.emailBinding;
-					const aiToken = hasAI
-						? await createToken(projectId, deploymentId)
+					const aiCredential = hasAI
+						? await aiScopeCredential({ projectId, deploymentId })
 						: undefined;
 					const moduleEnvironmentVariables = {
 						...(environmentVariables ?? {}),
 						...(hasAI
 							? {
 									PLOY_AI_URL: "http://ai/v1",
-									PLOY_AI_TOKEN: aiToken!,
+									PLOY_AI_TOKEN: aiCredential!.token,
 								}
 							: {}),
 					};
@@ -3255,9 +3302,12 @@ const handler = {
 								js: TIMER_RUNTIME_CODE,
 							};
 						}
-						if (hasAI) {
+						if (aiCredential) {
 							modules["__ploy_runtime/ai-runtime.js"] = {
 								js: AI_RUNTIME_CODE,
+							};
+							modules["__ploy_runtime/ai-credential.js"] = {
+								js: aiCredentialRuntimeCode(aiCredential),
 							};
 						}
 						if (hasSandboxBindings) {
@@ -3305,7 +3355,6 @@ const handler = {
 						deploymentId,
 						organizationId: deployment.organizationId,
 						hasAI,
-						aiToken,
 						databaseBindings: shouldInjectDB ? databaseBindings : [],
 						queueBindings,
 						cacheBindings,
@@ -3438,6 +3487,9 @@ const handler = {
 							...(hasAI
 								? {
 										__ployAi: env.ai,
+										__ployAiToken: ctx.exports.PloyAiTokenService({
+											props: { aiTokenScope: { projectId, deploymentId } },
+										}),
 									}
 								: {}),
 							// The loopback signs the deployment's scope into every sandbox
@@ -3459,7 +3511,6 @@ const handler = {
 											callerProjectId: projectId,
 											callerDeploymentId: deploymentId,
 											callerOrganizationId: deployment.organizationId,
-											depth: serviceDepth,
 										},
 									}),
 								]),
@@ -3658,4 +3709,104 @@ const platformDependencyFailure: ResponseAttribution = {
 };
 export function aiRuntimeCode(): string {
 	return AI_RUNTIME_CODE;
+}
+export function isPrivateNextJsCachePath(pathname: string): boolean {
+	try {
+		const parts: string[] = [];
+		for (const part of decodeURIComponent(pathname).split("/")) {
+			if (part === "..") {
+				parts.pop();
+			} else if (part && part !== ".") {
+				parts.push(part);
+			}
+		}
+		const path = parts.join("/");
+		return (
+			path === "cdn-cgi/_next_cache" || path.startsWith("cdn-cgi/_next_cache/")
+		);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Runtime module holding an AI-enabled worker's AI token. The worker is loaded
+ * with a token that has at least half its lifetime left; once that half has
+ * passed, the next invocation fetches a newer one from the handler's
+ * PloyAiTokenService, updating PLOY_AI_TOKEN in env and process.env. Code that
+ * read the token once (a client built at module scope) keeps sending the old
+ * value, so fetches to the AI service swap any token this module issued for the
+ * current one.
+ */
+export function aiCredentialRuntimeCode(credential: ScopeCredential): string {
+	return `let credential = ${JSON.stringify(credential)};
+const issued = new Set([credential.token]);
+const MAX_ISSUED_TOKENS = 64;
+let tokenService;
+let refreshing;
+
+export function bindAiTokenService(service) {
+	tokenService = service;
+}
+
+async function refresh() {
+	try {
+		const response = await tokenService.fetch("http://ai-token/");
+		if (!response.ok) {
+			return;
+		}
+		const next = await response.json();
+		if (typeof next?.token !== "string" || typeof next.refreshAt !== "number") {
+			return;
+		}
+		credential = next;
+		issued.add(next.token);
+		if (issued.size > MAX_ISSUED_TOKENS) {
+			issued.delete(issued.values().next().value);
+		}
+		if (typeof process !== "undefined" && process.env) {
+			process.env.PLOY_AI_TOKEN = next.token;
+		}
+	} catch {
+		// Keep the current token; the next invocation tries again.
+	}
+}
+
+export async function currentAiToken() {
+	if (tokenService && Date.now() >= credential.refreshAt) {
+		refreshing ??= refresh().finally(() => {
+			refreshing = undefined;
+		});
+		await refreshing;
+	}
+	return credential.token;
+}
+
+const platformFetch = globalThis.fetch;
+if (typeof platformFetch === "function") {
+	globalThis.fetch = async function fetch(input, init) {
+		const url = input instanceof Request ? input.url : String(input);
+		if (!url.startsWith("http://ai/")) {
+			return await platformFetch.call(globalThis, input, init);
+		}
+		const request = new Request(input, init);
+		const headers = new Headers(request.headers);
+		const bearer = /^Bearer\\s+(.+)$/i.exec(headers.get("authorization") ?? "")?.[1]?.trim();
+		const apiKey = headers.get("x-api-key")?.trim();
+		const staleBearer = bearer !== undefined && issued.has(bearer);
+		const staleApiKey = apiKey !== undefined && issued.has(apiKey);
+		if (!staleBearer && !staleApiKey) {
+			return await platformFetch.call(globalThis, request);
+		}
+		const token = await currentAiToken();
+		if (staleBearer) {
+			headers.set("authorization", "Bearer " + token);
+		}
+		if (staleApiKey) {
+			headers.set("x-api-key", token);
+		}
+		return await platformFetch.call(globalThis, new Request(request, { headers }));
+	};
+}
+`;
 }

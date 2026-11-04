@@ -31,3 +31,7 @@ export function getSafeCallbackUrl(
 		return fallback;
 	}
 }
+
+export function toAbsoluteCallbackUrl(path: string, origin: string): string {
+	return new URL(path, origin).toString();
+}

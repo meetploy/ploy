@@ -22,7 +22,10 @@ import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
-import { getSafeCallbackUrl } from "@/lib/safe-callback-url";
+import {
+	getSafeCallbackUrl,
+	toAbsoluteCallbackUrl,
+} from "@/lib/safe-callback-url";
 
 import {
 	Button,
@@ -194,7 +197,7 @@ export default function Signup() {
 				email: values.email,
 				password: values.password,
 				callbackURL: requestedCallbackUrl
-					? callbackUrl
+					? toAbsoluteCallbackUrl(callbackUrl, window.location.origin)
 					: config.authCallbackUrl,
 			});
 
@@ -282,7 +285,7 @@ export default function Signup() {
 			await signIn.social({
 				provider: "github",
 				callbackURL: requestedCallbackUrl
-					? callbackUrl
+					? toAbsoluteCallbackUrl(callbackUrl, window.location.origin)
 					: config.authCallbackUrl,
 			});
 			capture("signup_completed", { method: "github" });
