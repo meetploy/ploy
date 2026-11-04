@@ -1,11 +1,12 @@
 import { ResponseError } from "@boatdev/sdk";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { BoatRuntime } from "./boat-runtime.js";
-import { createSandboxRoutes } from "../../../packages/sandbox-core/src/routes.js";
+import { createSandboxRoutes } from "@meetploy/sandbox-core";
 
-import type { SandboxManager } from "../../../packages/sandbox-core/src/manager.js";
+import { BoatRuntime } from "./boat-runtime.js";
+
 import type { BoatApi } from "@boatdev/sdk";
+import type { SandboxManager } from "@meetploy/sandbox-core";
 
 const marker = "PUBLIC-SYNTHETIC-FILE-CONTENT-DO-NOT-LOG";
 function fixture(overrides: Record<string, unknown> = {}) {
