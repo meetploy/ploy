@@ -5,9 +5,17 @@ import { z } from "zod";
 import { requireProjectOrgRoleForMutations } from "@/middleware/organization-role.js";
 
 import { invalidateSWRCache } from "@meetploy/cache";
-import { db, eq, OrganizationPlan, ProjectStatus, tables } from "@meetploy/db";
+import {
+	db,
+	EdgeCertificateState,
+	eq,
+	OrganizationPlan,
+	ProjectStatus,
+	tables,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	getEdgeCnameTarget,
 	getRedirectTargetHost,
 	isPaidPlan,
 	normalizeRedirectTarget,
@@ -29,6 +37,20 @@ const customDomainSchema = z.object({
 	redirectTo: z.string().nullable(),
 	verified: z.boolean(),
 	verifiedAt: z.date().nullable(),
+});
+
+const edgeTlsSchema = z.object({
+	state: z.nativeEnum(EdgeCertificateState),
+	dnsPointsToEdge: z.boolean(),
+	dnsCheckedAt: z.date().nullable(),
+	notAfter: z.date().nullable(),
+	lastError: z.string().nullable(),
+});
+
+// Null while the Gateway certificate sync has not seen the domain yet, and
+// always on installations that only run the Caddy edge.
+const customDomainWithTlsSchema = customDomainSchema.extend({
+	tls: edgeTlsSchema.nullable(),
 });
 
 const dnsInstructionsSchema = z.object({
@@ -83,15 +105,22 @@ async function invalidateDomainCache(domain: string): Promise<void> {
 }
 
 function getDnsInstructions(domain: string) {
-	const customDomainTarget = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
-
 	return {
 		type: "CNAME",
 		name: domain.toLowerCase(),
-		value: customDomainTarget,
+		value: getEdgeCnameTarget(process.env),
 		ttl: "3600",
 	};
 }
+
+const edgeTlsColumns = {
+	hostname: true,
+	state: true,
+	dnsPointsToEdge: true,
+	dnsCheckedAt: true,
+	notAfter: true,
+	lastError: true,
+} as const;
 
 /**
  * Resolve the project the caller is allowed to manage, or throw 404. Shared by
@@ -235,7 +264,8 @@ const listCustomDomainsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						domains: z.array(customDomainSchema.openapi({})),
+						domains: z.array(customDomainWithTlsSchema.openapi({})),
+						cnameTarget: z.string(),
 					}),
 				},
 			},
@@ -490,6 +520,39 @@ const deleteCustomDomainRoute = createRoute({
 	},
 });
 
+const checkCustomDomainRoute = createRoute({
+	method: "post",
+	path: "/{projectId}/{domainId}/check",
+	request: {
+		params: z.object({
+			projectId: z.string(),
+			domainId: z.string(),
+		}),
+	},
+	responses: {
+		202: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "DNS and certificate check scheduled.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Custom domain not found.",
+		},
+	},
+});
+
 const updateCustomDomainRoute = createRoute({
 	method: "patch",
 	path: "/{projectId}/{domainId}",
@@ -562,9 +625,66 @@ customDomains.openapi(listCustomDomainsRoute, async (c) => {
 		orderBy: { createdAt: "asc" },
 	});
 
+	const certificates =
+		domains.length > 0
+			? await db.query.edgeCertificate.findMany({
+					where: {
+						hostname: { in: domains.map((domain) => domain.domain) },
+					},
+					columns: edgeTlsColumns,
+				})
+			: [];
+	const tlsByHostname = new Map(
+		certificates.map(({ hostname, ...tls }) => [hostname, tls]),
+	);
+
 	return c.json({
-		domains,
+		domains: domains.map((domain) => ({
+			...domain,
+			tls: tlsByHostname.get(domain.domain) ?? null,
+		})),
+		cnameTarget: getEdgeCnameTarget(process.env),
 	});
+});
+
+customDomains.openapi(checkCustomDomainRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { projectId, domainId } = c.req.param();
+
+	await getAuthorizedProject(user.id, projectId);
+
+	const domain = await db.query.customDomain.findFirst({
+		where: {
+			id: { eq: domainId },
+			projectId: { eq: projectId },
+		},
+		columns: { domain: true },
+	});
+
+	if (!domain) {
+		throw new HTTPException(404, {
+			message: "Custom domain not found",
+		});
+	}
+
+	// The edge TLS worker picks due rows up within a minute; resetting the
+	// backoff makes a domain whose DNS was just fixed get checked right away.
+	const now = new Date();
+	await db
+		.insert(tables.edgeCertificate)
+		.values({ hostname: domain.domain, nextDnsCheckAt: now })
+		.onConflictDoUpdate({
+			target: tables.edgeCertificate.hostname,
+			set: { nextDnsCheckAt: now, dnsFailures: 0 },
+		});
+
+	return c.json({ message: "Check scheduled" }, 202);
 });
 
 customDomains.openapi(createCustomDomainRoute, async (c) => {

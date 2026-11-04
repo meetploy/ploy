@@ -413,6 +413,17 @@ ploy dev -c deploy/kr/ploy.yaml
 
 ---
 
+### `auth`
+
+Enable [Ploy Auth](/auth) with a database binding:
+
+```yaml
+auth:
+  binding: AUTH_DB
+```
+
+OAuth provider credentials and [additional scopes](/auth/social#request-additional-scopes) are managed in **Auth → Settings**, not in `ploy.yaml`. For local development, use the provider-specific [`PLOY_AUTH_*` environment variables](/auth/social#local-development). Access and refresh tokens are managed by Ploy; retrieve provider access tokens only through the [server SDK](/auth/social#call-the-provider-api), not a browser fetch.
+
 ### `agentSDK`
 
 **Type:** `boolean`

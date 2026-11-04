@@ -58,7 +58,7 @@ With [sessions across subdomains](/auth/subdomains), refreshes preserve the toke
 
 ## Session cookie cache
 
-With the session cookie cache on, a successful `/_ploy/auth/me` sets a signed `ploy_session_data` cookie with the user for the cache duration. Until it expires, `/me` answers from that cookie without reading the database, which makes frequent session checks from the browser cheaper and faster.
+With the session cookie cache on, a successful `/_ploy/auth/me` sets a signed `ploy_session_data` cookie with the user for the cache duration. Until it expires, `/me` answers from that cookie without rereading the auth session or user rows, which makes frequent session checks from the browser cheaper and faster.
 
 <Callout type="warn">
 	A cached session is not checked against the database until the cache expires.

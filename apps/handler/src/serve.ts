@@ -199,6 +199,16 @@ export function initializeAuth(service, endpoint) {
 				return false;
 			}
 		},
+		async getProviderToken(sessionToken, provider) {
+			try {
+				return await makeAuthRequest("/provider-token/" + encodeURIComponent(provider), "GET", null, sessionToken);
+			} catch (error) {
+				if (error?.status === 401 || error?.status === 404 || error?.status === 409) {
+					return null;
+				}
+				throw error;
+			}
+		},
 	};
 }
 `;
@@ -1035,19 +1045,15 @@ function createServiceUnavailableError(
 	return serviceError;
 }
 
-function withTraceHeaders(
+export function withTraceHeaders(
 	response: Response,
 	projectId: string,
 	deploymentId: string,
 ): Response {
-	const headers = new Headers(response.headers);
-	headers.set("x-ploy-project-id", projectId);
-	headers.set("x-ploy-deployment-id", deploymentId);
-	return new Response(response.body, {
-		status: response.status,
-		statusText: response.statusText,
-		headers,
-	});
+	const result = new Response(response.body, response);
+	result.headers.set("x-ploy-project-id", projectId);
+	result.headers.set("x-ploy-deployment-id", deploymentId);
+	return result;
 }
 
 const MINIMUM_COMPRESSION_SIZE = 1024;
@@ -1431,12 +1437,12 @@ export function authProxyHeaders(
 		"X-Request-Id": context.requestId,
 		"X-Ploy-Attempt-Id": context.attemptId,
 		"X-Ploy-Public-Origin": context.publicOrigin,
+		// Marks public traffic, so server-only routes such as provider tokens and
+		// browser-only routes such as analytics consent can tell it apart.
+		"X-Ploy-Auth-Transport": "browser",
 
 		"Content-Type": request.headers.get("Content-Type") ?? "application/json",
 	};
-	if (new URL(request.url).pathname.startsWith("/_ploy/auth/analytics/")) {
-		headers["X-Ploy-Auth-Transport"] = "browser";
-	}
 	for (const name of ["Authorization", "Cookie", "Origin", "Accept"]) {
 		const value = request.headers.get(name);
 		if (value) {

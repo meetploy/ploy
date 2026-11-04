@@ -257,6 +257,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 				clientSecret: provider.clientSecret,
 				teamId: provider.teamId,
 				keyId: provider.keyId,
+				scopes: provider.scopes,
 			};
 		}
 	}

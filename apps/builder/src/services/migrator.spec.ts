@@ -45,6 +45,13 @@ const { execDatabaseQueryMock, prepareDatabaseQueryMock, logs } = vi.hoisted(
 	}),
 );
 
+const IDENTITY_TOKEN_COLUMNS = [
+	"access_token",
+	"refresh_token",
+	"token_expires_at",
+	"scopes",
+].map((name) => ({ name }));
+
 vi.mock("./db-service.js", () => ({
 	execDatabaseQuery: execDatabaseQueryMock,
 	prepareDatabaseQuery: prepareDatabaseQueryMock,
@@ -212,9 +219,11 @@ beforeEach(() => {
 	prepareDatabaseQueryMock.mockReset();
 	prepareDatabaseQueryMock.mockImplementation(
 		async ({ query }: { query: string }) => ({
-			results: query.includes("pragma_table_info")
-				? [{ name: "filename" }, { name: "checksum" }]
-				: [],
+			results: query.includes("pragma_table_info('ploy_identities')")
+				? IDENTITY_TOKEN_COLUMNS
+				: query.includes("pragma_table_info")
+					? [{ name: "filename" }, { name: "checksum" }]
+					: [],
 			success: true,
 			meta: { duration: 0, rows_read: 0, rows_written: 0 },
 		}),

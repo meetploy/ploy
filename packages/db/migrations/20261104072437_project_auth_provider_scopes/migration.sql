@@ -1,0 +1,1 @@
+ALTER TABLE "project_auth_provider" ADD COLUMN "scopes" text[] DEFAULT '{}'::text[] NOT NULL;

@@ -1,3 +1,7 @@
+import { runEdgeDnsCheck } from "@/edge-tls/dns-check.js";
+import { runEdgeSweep } from "@/edge-tls/sweep.js";
+import { runEdgeCertificateSync } from "@/edge-tls/sync.js";
+
 import { processEmailDeliveryNotifications } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 
@@ -88,6 +92,31 @@ export const JOBS: WorkerJob[] = [
 		lockKey: "worker:dns-delegation:lock",
 		intervalMs: 5 * 60 * 1000,
 		execute: processDnsDelegationJob,
+	},
+];
+
+/**
+ * Jobs of the edge TLS worker (`WORKER_MODE=edge-tls`). It runs as its own
+ * Deployment because it reads certificate private keys and writes to
+ * Certificate Manager, which the general worker must not be able to do.
+ */
+export const EDGE_TLS_JOBS: WorkerJob[] = [
+	{
+		name: "edge-tls-issuance",
+		lockKey: "worker:edge-tls-issuance:lock",
+		intervalMs: 30_000,
+		execute: async () => {
+			await runEdgeDnsCheck();
+			await runEdgeSweep();
+		},
+	},
+	{
+		name: "edge-tls-sync",
+		lockKey: "worker:edge-tls-sync:lock",
+		intervalMs: 60_000,
+		execute: async () => {
+			await runEdgeCertificateSync();
+		},
 	},
 ];
 

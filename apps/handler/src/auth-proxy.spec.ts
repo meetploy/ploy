@@ -27,6 +27,7 @@ describe("authProxyHeaders", () => {
 			"X-Request-Id": "req",
 			"X-Ploy-Attempt-Id": "att",
 			"X-Ploy-Public-Origin": "https://app.example.com",
+			"X-Ploy-Auth-Transport": "browser",
 			"X-Ploy-Client-Ip": "203.0.113.9",
 			"Content-Type": "application/json",
 			Cookie: "ploy_session=abc",
