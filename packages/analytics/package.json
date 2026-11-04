@@ -18,6 +18,10 @@
 			"types": "./dist/client.d.ts",
 			"import": "./dist/client.js"
 		},
+		"./correlation": {
+			"types": "./dist/correlation.d.ts",
+			"import": "./dist/correlation.js"
+		},
 		"./server": {
 			"types": "./dist/server.d.ts",
 			"import": "./dist/server.js"

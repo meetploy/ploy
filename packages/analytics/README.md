@@ -72,6 +72,40 @@ Browser identity is **browser asserted**, not verified authentication: publish-o
 
 Server events accept `identity: { distinctId, email?, organizationId? }` in their event options. `server.identify(anonymousId, distinctId, traits?)` sends a profile update without a custom event. Pass the same consented browser context when relating a server-side purchase to a visit; obtain user identity from your authenticated session. A later payment webhook must retain that reference explicitly—it cannot recover the original visitor from an email or IP. Profile and alias data follows the configured product retention; operational request logs retain their separate policy. Consent revocation stops future delivery and clears memory, but does not erase data already received.
 
+## Keyless Web/request correlation
+
+Apps that publish product events only from their server can use the supported `@meetploy/analytics/correlation` subpath without a browser publish key, event transport, timers or a dummy client:
+
+```typescript
+import {
+  publishAnalyticsContext,
+  clearAnalyticsContext,
+  correlatedFetch,
+} from "@meetploy/analytics/correlation";
+
+let contextId: string | undefined;
+
+function setJourneyConsent(granted: boolean) {
+  if (granted && contextId) return;
+  if (contextId) clearAnalyticsContext(contextId);
+  contextId = granted ? crypto.randomUUID() : undefined;
+  if (contextId) publishAnalyticsContext(contextId);
+}
+
+// Only after explicit consent for account-linked browsing.
+setJourneyConsent(true);
+await correlatedFetch(contextId, "/api/checkout", { method: "POST" });
+
+// Withdraw consent, or clear before switching accounts/workspaces.
+setJourneyConsent(false);
+```
+
+These are low-level helpers: the app owns the consent decision and the opaque, memory-only UUID. Do not publish or pass a context before the relevant consent. Clear and rotate it on logout/account changes; a later grant must use a new UUID. Global Privacy Control and Do Not Track independently suppress publishing/tagging. No helper reads or writes cookies or browser storage, allocates an identity, or sends product events. A context request from a tracker that loads later receives the currently published UUID; clearing it removes that listener.
+
+`correlatedFetch(undefined, ...)` makes an ordinary application request with both current and legacy context headers stripped. A valid consented context is attached only to same-origin requests; redirects are rejected while attaching it. Other application request options, including normal credentials, are preserved. The opaque header is visible to your worker and must not be forwarded to third parties. It is not authentication.
+
+Enable cross-view correlation in the project, then authorize each signed-in browser context from your authenticated server via `server.identify(contextId, realUserId, traits)`. Never trust a caller-provided user ID, email, organization or context as proof of identity. Server-asserted profiles require this server authorization; publishing an opaque context alone does not identify a person. Browser helpers need no publish key or allowed-origin entry when all event ingestion remains server-side.
+
 ## Server
 
 ```typescript
