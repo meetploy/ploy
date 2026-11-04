@@ -86,15 +86,34 @@ function AuthSettingsPanel({
 	const [sessionTokenExpiry, setSessionTokenExpiry] = useState(
 		settings.sessionTokenExpiry.toString(),
 	);
+	const [sessionUpdateAge, setSessionUpdateAge] = useState(
+		settings.sessionUpdateAge.toString(),
+	);
+	const [sessionMaxLifetime, setSessionMaxLifetime] = useState(
+		settings.sessionMaxLifetime?.toString() ?? "",
+	);
+	const [sessionCookieCacheMaxAge, setSessionCookieCacheMaxAge] = useState(
+		settings.sessionCookieCacheMaxAge.toString(),
+	);
 	const [allowSignups, setAllowSignups] = useState(settings.allowSignups);
 	const [requireEmailVerification, setRequireEmailVerification] = useState(
 		settings.requireEmailVerification,
 	);
 	const [requireName, setRequireName] = useState(settings.requireName);
 
+	const sessions = {
+		sessionTokenExpiry: parseInt(sessionTokenExpiry, 10),
+		sessionUpdateAge: parseInt(sessionUpdateAge, 10),
+		sessionMaxLifetime:
+			sessionMaxLifetime.trim() === ""
+				? null
+				: parseInt(sessionMaxLifetime, 10),
+		sessionCookieCacheMaxAge: parseInt(sessionCookieCacheMaxAge, 10),
+	};
+
 	const handleSave = () => {
 		onUpdate({
-			sessionTokenExpiry: parseInt(sessionTokenExpiry, 10),
+			...sessions,
 			allowSignups,
 			requireEmailVerification,
 			requireName,
@@ -102,7 +121,10 @@ function AuthSettingsPanel({
 	};
 
 	const hasChanges =
-		parseInt(sessionTokenExpiry, 10) !== settings.sessionTokenExpiry ||
+		sessions.sessionTokenExpiry !== settings.sessionTokenExpiry ||
+		sessions.sessionUpdateAge !== settings.sessionUpdateAge ||
+		sessions.sessionMaxLifetime !== settings.sessionMaxLifetime ||
+		sessions.sessionCookieCacheMaxAge !== settings.sessionCookieCacheMaxAge ||
 		allowSignups !== settings.allowSignups ||
 		requireEmailVerification !== settings.requireEmailVerification ||
 		requireName !== settings.requireName;
@@ -124,6 +146,58 @@ function AuthSettingsPanel({
 				<p className="text-xs text-muted-foreground">
 					Current: {formatDuration(parseInt(sessionTokenExpiry, 10) || 0)} (min:
 					1 hour, max: 90 days)
+				</p>
+			</div>
+
+			<div className="space-y-2">
+				<Label htmlFor="sessionUpdateAge">
+					Session Refresh Interval (seconds)
+				</Label>
+				<Input
+					id="sessionUpdateAge"
+					type="number"
+					min={0}
+					value={sessionUpdateAge}
+					onChange={(e) => setSessionUpdateAge(e.target.value)}
+				/>
+				<p className="text-xs text-muted-foreground">
+					A used session is extended to the full expiry at most this often. 0
+					keeps the expiry fixed at sign-in.
+				</p>
+			</div>
+
+			<div className="space-y-2">
+				<Label htmlFor="sessionMaxLifetime">
+					Maximum Session Age (seconds)
+				</Label>
+				<Input
+					id="sessionMaxLifetime"
+					type="number"
+					min={3600}
+					placeholder="No limit"
+					value={sessionMaxLifetime}
+					onChange={(e) => setSessionMaxLifetime(e.target.value)}
+				/>
+				<p className="text-xs text-muted-foreground">
+					Sessions end this long after sign-in, however active. Empty allows up
+					to 400 days.
+				</p>
+			</div>
+
+			<div className="space-y-2">
+				<Label htmlFor="sessionCookieCacheMaxAge">
+					Session Cookie Cache (seconds)
+				</Label>
+				<Input
+					id="sessionCookieCacheMaxAge"
+					type="number"
+					min={0}
+					max={600}
+					value={sessionCookieCacheMaxAge}
+					onChange={(e) => setSessionCookieCacheMaxAge(e.target.value)}
+				/>
+				<p className="text-xs text-muted-foreground">
+					/me answers from a signed cookie for this long. 0 turns it off.
 				</p>
 			</div>
 

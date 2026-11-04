@@ -1,0 +1,65 @@
+---
+title: Sessions
+description: How long Ploy Auth sessions last, how active sessions are extended, the maximum session age, and the session cookie cache.
+icon: Timer
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Sessions
+
+Signing in creates a session and sets the `ploy_session` cookie. The session is checked against your auth database on every request, so signing out or revoking it takes effect immediately, unless you turn on the [cookie cache](#session-cookie-cache).
+
+- Session tokens are signed with your project's secret and stored only as SHA-256 hashes, so a leaked database does not leak usable sessions.
+- The `ploy_session` cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` on HTTPS.
+- Signing out revokes the session server-side, not just the cookie. Changing or resetting a password signs out the user's other sessions.
+
+## Settings
+
+Open **Auth** in the dashboard, select your project, and go to **Settings** → **Sign-ups and sessions**. Only organization owners and admins can change them.
+
+| Setting                | Default  | Description                                                                                                         |
+| ---------------------- | -------- | ------------------------------------------------------------------------------------------------------------------- |
+| Session lifetime       | 7 days   | How long a session lasts after it was last extended, or after sign-in when sessions are not extended. 1 to 90 days. |
+| Extend active sessions | On       | Extend a session to the full lifetime again when it is used.                                                        |
+| Refresh interval       | 24 hours | How long after the last extension a session is extended again. At most the session lifetime.                        |
+| Maximum session age    | No limit | Sign users out this long after sign-in, however active. At least the session lifetime, at most 400 days.            |
+| Session cookie cache   | Off      | Answer `/_ploy/auth/me` from a signed cookie for up to 10 minutes instead of reading the database.                  |
+
+The same settings are available with `ploy api auth update`: `--session-expiry`, `--session-update-age`, `--session-max-lifetime`, and `--session-cookie-cache`, all in seconds. A refresh interval of `0` keeps sessions at a fixed expiry; a maximum age of `none` removes the cap.
+
+## Extend active sessions
+
+With **Extend active sessions** on, users who keep using your app stay signed in. When a session is used and it was last extended more than the refresh interval ago, Ploy Auth moves its expiry to the session lifetime from now and sends the `ploy_session` cookie again with the new lifetime.
+
+With the defaults, a session expires after 7 days without use, and a session used every day never expires. Each session is written to the database at most once per refresh interval, not on every request.
+
+Sessions are extended whenever the session is checked:
+
+- Browser requests to `/_ploy/auth/*`, such as `/me` from the [React components](/auth/react), renew the cookie directly.
+- `PLOY_AUTH.getUser()` and `verifyToken()` extend the session in the database. They can't set cookies, so for apps that only read the session on the server, the [Next.js middleware](/auth/nextjs#protect-routes-with-middleware) passes the renewed cookie on to the browser.
+- API clients that send `Authorization: Bearer` keep the same token; its session is extended in the database.
+
+Turn **Extend active sessions** off for an absolute expiry: every session ends exactly one session lifetime after sign-in, however active the user is.
+
+Ploy Auth sets a `ploy_session_fresh` cookie next to `ploy_session` that expires when the session is next due for a refresh. Middleware uses it to call `/_ploy/auth/me` only when a refresh is due.
+
+## Maximum session age
+
+The maximum session age caps how long extending can keep a session alive. A user who signs in on Monday with a maximum age of 30 days must sign in again 30 days later, even if they used the app every day. Without a maximum age, sessions can be extended for up to 400 days.
+
+Lowering the maximum age stops existing sessions from being extended past it. Raising it applies to sessions created after the change.
+
+## Session cookie cache
+
+With the session cookie cache on, a successful `/_ploy/auth/me` sets a signed `ploy_session_data` cookie with the user for the cache duration. Until it expires, `/me` answers from that cookie without reading the database, which makes frequent session checks from the browser cheaper and faster.
+
+<Callout type="warn">
+	A cached session is not checked against the database until the cache expires.
+	Signing out on another device, changing the password elsewhere, or revoking
+	the session takes up to the cache duration to take effect for a browser
+	holding the cache. Signing out in that browser clears its cache immediately.
+	Keep the duration short.
+</Callout>
+
+The cache covers `/_ploy/auth/me` only. Changing account data such as the password clears the cache in the browser that made the change. `PLOY_AUTH.getUser()`, `verifyToken()`, and every other endpoint always check the database. While a session is served from the cache it is not extended; it is extended on the next database check once the cache expires.

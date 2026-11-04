@@ -84,7 +84,7 @@ Open **Auth** in the dashboard and select your project. The **Settings** tab has
 | Google, Apple, GitHub | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register.                                                                     |
 | Allow sign-ups        | When off, only existing users can sign in, with any method.                                                                                                             |
 | Require name          | Password and passkey sign-ups must send `metadata.name`.                                                                                                                |
-| Session lifetime      | How long a session lasts, from 1 to 90 days. Defaults to 7 days. Applies to new sessions.                                                                               |
+| Sessions              | Session lifetime, extending active sessions, maximum session age, and the session cookie cache. See [Sessions](/auth/sessions).                                         |
 | Emails                | Require email verification, and the address auth emails are sent from. See [Emails, sign-in links and passwords](/auth/emails).                                         |
 | Email templates       | Change the subject and text of each auth email. See [Email templates](/auth/emails#email-templates).                                                                    |
 
@@ -226,7 +226,7 @@ Both check the session against the database, so a signed-out or revoked session 
 - Session tokens are signed with your project's secret and stored only as SHA-256 hashes, so a leaked database does not leak usable sessions.
 - The `ploy_session` cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` on HTTPS.
 - Signing out revokes the session server-side, not just the cookie.
-- Sessions last for the configured session lifetime (7 days by default).
+- Sessions last 7 days by default and are extended while the user stays active. See [Sessions](/auth/sessions).
 
 ## Built-in protection
 

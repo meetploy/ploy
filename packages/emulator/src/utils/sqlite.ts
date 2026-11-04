@@ -111,6 +111,9 @@ CREATE INDEX IF NOT EXISTS idx_auth_sessions_hash
 CREATE TABLE IF NOT EXISTS auth_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   session_token_expiry INTEGER NOT NULL DEFAULT 604800,
+  session_update_age INTEGER NOT NULL DEFAULT 86400,
+  session_max_lifetime INTEGER,
+  session_cookie_cache_max_age INTEGER NOT NULL DEFAULT 0,
   allow_signups INTEGER NOT NULL DEFAULT 1,
   require_email_verification INTEGER NOT NULL DEFAULT 1,
   require_name INTEGER NOT NULL DEFAULT 0,
@@ -393,7 +396,12 @@ function ensureTableCompatibility(db: SqliteDatabase): void {
 		expiration: "INTEGER",
 		encoding: "TEXT NOT NULL DEFAULT 'text'",
 	});
-	ensureColumns(db, "auth_settings", { email_templates: "TEXT" });
+	ensureColumns(db, "auth_settings", {
+		email_templates: "TEXT",
+		session_update_age: "INTEGER NOT NULL DEFAULT 86400",
+		session_max_lifetime: "INTEGER",
+		session_cookie_cache_max_age: "INTEGER NOT NULL DEFAULT 0",
+	});
 	ensureColumns(db, "auth_emails", {
 		purpose: "TEXT NOT NULL DEFAULT 'auth'",
 		from_address: "TEXT",

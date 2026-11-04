@@ -29,6 +29,8 @@ import {
 import {
 	AUTH_EMAIL_KINDS,
 	AUTH_EMAIL_TEMPLATE_LIMITS,
+	AUTH_SESSION_LIMITS,
+	authSessionSettingsError,
 	canManageOrganization,
 	isDevAiSandboxProject,
 	normalizeAuthEmailTemplates,
@@ -2360,6 +2362,12 @@ const authBindingSchema = z.object({
 	/** 6-digit email sign-in codes; only work while the org can send email. */
 	emailCodeEnabled: z.boolean(),
 	sessionExpiry: z.number(),
+	/** Seconds after which a used session is extended; 0 never extends. */
+	sessionUpdateAge: z.number(),
+	/** Absolute session cap in seconds after sign-in; null for no cap. */
+	sessionMaxLifetime: z.number().nullable(),
+	/** Seconds `/me` may answer from a signed cookie; 0 disables it. */
+	sessionCookieCacheMaxAge: z.number(),
 	requireEmailVerification: z.boolean(),
 	/** Sending domain for auth emails; null uses the org's ploy.email domain. */
 	emailDomainId: z.string().nullable(),
@@ -2396,6 +2404,9 @@ function serializeAuthBinding(
 		magicLinkEnabled: binding.magicLinkEnabled,
 		emailCodeEnabled: binding.emailCodeEnabled,
 		sessionExpiry: binding.sessionExpiry,
+		sessionUpdateAge: binding.sessionUpdateAge,
+		sessionMaxLifetime: binding.sessionMaxLifetime,
+		sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
 		requireEmailVerification: binding.requireEmailVerification,
 		emailDomainId: binding.emailDomainId,
 		emailFromLocalPart: binding.emailFromLocalPart,
@@ -2525,7 +2536,34 @@ const updateAuthBindingSettingsSchema = z.object({
 	passkeyEnabled: z.boolean().optional(),
 	magicLinkEnabled: z.boolean().optional(),
 	emailCodeEnabled: z.boolean().optional(),
-	sessionExpiry: z.number().int().min(300).max(7776000).optional(), // 5 minutes to 90 days
+	sessionExpiry: z
+		.number()
+		.int()
+		.min(AUTH_SESSION_LIMITS.expiry.min)
+		.max(AUTH_SESSION_LIMITS.expiry.max)
+		.optional(),
+	/** 0 keeps sessions at a fixed expiry from sign-in. */
+	sessionUpdateAge: z
+		.number()
+		.int()
+		.min(AUTH_SESSION_LIMITS.updateAge.min)
+		.max(AUTH_SESSION_LIMITS.updateAge.max)
+		.optional(),
+	/** Null removes the cap. */
+	sessionMaxLifetime: z
+		.number()
+		.int()
+		.min(AUTH_SESSION_LIMITS.maxLifetime.min)
+		.max(AUTH_SESSION_LIMITS.maxLifetime.max)
+		.nullable()
+		.optional(),
+	/** 0 disables the session cookie cache. */
+	sessionCookieCacheMaxAge: z
+		.number()
+		.int()
+		.min(AUTH_SESSION_LIMITS.cookieCacheMaxAge.min)
+		.max(AUTH_SESSION_LIMITS.cookieCacheMaxAge.max)
+		.optional(),
 	requireEmailVerification: z.boolean().optional(),
 	emailDomainId: z.string().min(1).nullable().optional(),
 	emailFromLocalPart: z
@@ -2747,6 +2785,17 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 		throw new HTTPException(400, {
 			message: "Enable at least one sign-in method",
 		});
+	}
+	const sessionError = authSessionSettingsError({
+		sessionExpiry: settings.sessionExpiry ?? authBinding.sessionExpiry,
+		sessionUpdateAge: settings.sessionUpdateAge ?? authBinding.sessionUpdateAge,
+		sessionMaxLifetime:
+			settings.sessionMaxLifetime === undefined
+				? authBinding.sessionMaxLifetime
+				: settings.sessionMaxLifetime,
+	});
+	if (sessionError) {
+		throw new HTTPException(400, { message: sessionError });
 	}
 
 	if (settings.emailDomainId) {

@@ -54,6 +54,35 @@ describe("emulator auth", () => {
 		expect(blocked.status).toBe(403);
 	});
 
+	it("applies the local session settings", async () => {
+		manager.emulatorDb
+			.prepare(
+				"UPDATE auth_settings SET require_email_verification = 0, session_update_age = 0, session_cookie_cache_max_age = 60 WHERE id = 1",
+			)
+			.run();
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const signup = await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				email: "dev@example.com",
+				password: "password123",
+			}),
+		});
+		const session = /ploy_session=([^;]+)/.exec(
+			signup.headers.getSetCookie().join("\n"),
+		)?.[1];
+		expect(signup.headers.getSetCookie()).toContainEqual(
+			expect.stringMatching(/^ploy_session_fresh=1; Max-Age=604800;/),
+		);
+		const me = await app.request("http://localhost:4003/me", {
+			headers: { Cookie: `ploy_session=${session}` },
+		});
+		expect(me.headers.getSetCookie()).toContainEqual(
+			expect.stringMatching(/^ploy_session_data=[^;]+; Max-Age=60;/),
+		);
+	});
+
 	it("issues passkey options for the local app origin", async () => {
 		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
 		const res = await app.request(

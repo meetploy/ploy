@@ -32,7 +32,6 @@ import {
 	SelectValue,
 	Label,
 	Input,
-	Switch,
 	Button,
 	Textarea,
 } from "@meetploy/storybook";
@@ -42,9 +41,16 @@ import {
 	serializeTemplates,
 	templateDrafts,
 } from "./email-templates";
+import {
+	sessionDraft,
+	sessionDraftError,
+	sessionFields,
+	sessionFieldsChanged,
+	SessionSettings,
+} from "./session-settings";
+import { SettingRow } from "./setting-row";
 
 import type { paths } from "@/lib/api/v1";
-import type { ReactNode } from "react";
 
 export type ProjectsResponse =
 	paths["/orgs/{id}/projects"]["get"]["responses"][200]["content"]["application/json"];
@@ -108,8 +114,6 @@ const PROVIDER_LABELS: Record<
 	},
 };
 
-const SECONDS_PER_DAY = 86400;
-
 interface ProviderDraft {
 	enabled: boolean;
 	clientId: string;
@@ -138,40 +142,6 @@ function providerChanged(
 		draft.clientSecret !== "" ||
 		draft.teamId !== (provider.teamId ?? "") ||
 		draft.keyId !== (provider.keyId ?? "")
-	);
-}
-
-function SettingRow({
-	title,
-	description,
-	checked,
-	onCheckedChange,
-	disabled,
-	icon,
-}: {
-	title: string;
-	description: string;
-	checked: boolean;
-	onCheckedChange: (checked: boolean) => void;
-	disabled: boolean;
-	icon?: ReactNode;
-}) {
-	return (
-		<div className="flex items-center justify-between gap-4">
-			<div className="flex items-start gap-3">
-				{icon}
-				<div className="space-y-0.5">
-					<Label>{title}</Label>
-					<p className="text-sm text-muted-foreground">{description}</p>
-				</div>
-			</div>
-			<Switch
-				aria-label={title}
-				checked={checked}
-				onCheckedChange={onCheckedChange}
-				disabled={disabled}
-			/>
-		</div>
 	);
 }
 
@@ -540,9 +510,7 @@ function AuthSettingsPanel({
 	const [previewsEnabled, setPreviewsEnabled] = useState(
 		authBinding.previewsEnabled,
 	);
-	const [sessionDays, setSessionDays] = useState(
-		String(authBinding.sessionExpiry / SECONDS_PER_DAY),
-	);
+	const [session, setSession] = useState(() => sessionDraft(authBinding));
 	const [providers, setProviders] = useState(() =>
 		Object.fromEntries(
 			authBinding.providers.map((p) => [p.provider, providerDraft(p)]),
@@ -559,8 +527,8 @@ function AuthSettingsPanel({
 		emailSettings.fromName.trim() !== savedEmail.fromName;
 	const emailValid = localPartError(emailSettings.localPart) === null;
 
-	const sessionExpiry = Math.round(Number(sessionDays) * SECONDS_PER_DAY);
-	const sessionValid = sessionExpiry >= 300 && sessionExpiry <= 7776000;
+	const sessionValid = sessionDraftError(session) === null;
+	const sessionChanged = sessionFieldsChanged(session, authBinding);
 	const changedProviders = authBinding.providers.filter((p) =>
 		providerChanged(providers[p.provider], p),
 	);
@@ -572,7 +540,7 @@ function AuthSettingsPanel({
 		allowSignups !== authBinding.allowSignups ||
 		requireName !== authBinding.requireName ||
 		previewsEnabled !== authBinding.previewsEnabled ||
-		sessionExpiry !== authBinding.sessionExpiry ||
+		sessionChanged ||
 		emailChanged ||
 		templatesChanged ||
 		changedProviders.length > 0;
@@ -605,7 +573,7 @@ function AuthSettingsPanel({
 				allowSignups,
 				requireName,
 				previewsEnabled,
-				sessionExpiry,
+				...sessionFields(session),
 				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
 				...(emailChanged
 					? {
@@ -745,24 +713,11 @@ function AuthSettingsPanel({
 						onCheckedChange={setPreviewsEnabled}
 						disabled={disabled}
 					/>
-					<div className="max-w-xs space-y-2">
-						<Label htmlFor="sessionExpiry">Session lifetime (days)</Label>
-						<Input
-							id="sessionExpiry"
-							type="number"
-							min={1}
-							max={90}
-							step={1}
-							value={sessionDays}
-							disabled={disabled}
-							onChange={(e) => {
-								setSessionDays(e.target.value);
-							}}
-						/>
-						<p className="text-xs text-muted-foreground">
-							Applies to new sessions. Between 1 and 90 days.
-						</p>
-					</div>
+					<SessionSettings
+						draft={session}
+						onChange={setSession}
+						disabled={disabled}
+					/>
 				</CardContent>
 			</Card>
 

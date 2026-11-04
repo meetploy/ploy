@@ -192,7 +192,7 @@ ploy api auth email-preview <project> --org <organization-id> --kind verify_emai
 
 **Email options:** `--org <id>` (required), `--json`. A domain is referenced by name or ID. Removing a domain needs `--yes`.
 
-**Auth update options:** `--[no-]allow-signups`, `--[no-]require-name`, `--[no-]password`, `--[no-]passkey`, `--[no-]magic-link`, `--[no-]email-code`, `--[no-]require-email-verification`, `--session-expiry <seconds>`, `--email-domain <domain|none>`, `--email-from-local-part <local>`, `--email-from-name <name>`, `--templates <file.json>`, `--json`. Only the settings you pass change. A binding is referenced by its ID, project ID, or project name; it exists after the first deployment with `auth` in `ploy.yaml`.
+**Auth update options:** `--[no-]allow-signups`, `--[no-]require-name`, `--[no-]password`, `--[no-]passkey`, `--[no-]magic-link`, `--[no-]email-code`, `--[no-]require-email-verification`, `--session-expiry <seconds>`, `--session-update-age <seconds>` (0 keeps a fixed expiry), `--session-max-lifetime <seconds|none>`, `--session-cookie-cache <seconds>`, `--email-domain <domain|none>`, `--email-from-local-part <local>`, `--email-from-name <name>`, `--templates <file.json>`, `--json`. Only the settings you pass change. A binding is referenced by its ID, project ID, or project name; it exists after the first deployment with `auth` in `ploy.yaml`.
 
 ---
 

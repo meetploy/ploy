@@ -39,6 +39,16 @@ import {
 import { AUTH_RATE_LIMITS, type AuthRateLimitName } from "./rate-limit.js";
 import { authSchemaSql } from "./schema.js";
 import {
+	clearSessionCache,
+	clearSessionFresh,
+	markNewSession,
+	readSessionCache,
+	refreshSession,
+	sessionLifetime,
+	writeSessionCache,
+	type StoredSession,
+} from "./session.js";
+import {
 	createEmailCode,
 	createEmailVerificationToken,
 	createPasswordResetToken,
@@ -379,6 +389,7 @@ async function startSession(
 		user.email,
 		rt.secret,
 		rt.settings.sessionExpiry,
+		sessionLifetime(rt.settings),
 	);
 	await rt.store.execute(
 		`INSERT INTO ${rt.tables.sessions} (id, user_id, token_hash, expires_at, created_at)
@@ -392,6 +403,7 @@ async function startSession(
 		path: "/",
 		maxAge: rt.settings.sessionExpiry,
 	});
+	markNewSession(c, rt, expiresAt);
 }
 
 function sessionToken(c: AuthContext): string | undefined {
@@ -403,10 +415,17 @@ function sessionToken(c: AuthContext): string | undefined {
 	return header?.startsWith("Bearer ") ? header.slice(7) : undefined;
 }
 
-async function currentUser(
+interface ActiveSession {
+	user: StoredUser;
+	sessionId: string;
+	expiresAt: number;
+}
+
+/** The request's live session, extended when it is due for a refresh. */
+async function currentSession(
 	c: AuthContext,
 	rt: AuthRuntime,
-): Promise<StoredUser | null> {
+): Promise<ActiveSession | null> {
 	const token = sessionToken(c);
 	if (!token) {
 		return null;
@@ -415,15 +434,33 @@ async function currentUser(
 	if (!payload) {
 		return null;
 	}
-	const sessions = await rt.store.query<{ revoked: number; user_id: string }>(
-		`SELECT revoked, user_id FROM ${rt.tables.sessions} WHERE token_hash = ?`,
+	const sessions = await rt.store.query<StoredSession>(
+		`SELECT id, user_id, revoked, expires_at, created_at FROM ${rt.tables.sessions} WHERE token_hash = ?`,
 		[hashToken(token)],
 	);
 	const session = sessions[0];
-	if (!session || session.revoked === 1 || session.user_id !== payload.sub) {
+	if (
+		!session ||
+		session.revoked === 1 ||
+		session.id !== payload.jti ||
+		session.user_id !== payload.sub ||
+		!(Date.parse(session.expires_at) > Date.now())
+	) {
 		return null;
 	}
-	return (await findUserById(rt, payload.sub)) ?? null;
+	const user = await findUserById(rt, payload.sub);
+	if (!user) {
+		return null;
+	}
+	const expiresAt = await refreshSession(c, rt, token, payload, session);
+	return { user, sessionId: session.id, expiresAt };
+}
+
+async function currentUser(
+	c: AuthContext,
+	rt: AuthRuntime,
+): Promise<StoredUser | null> {
+	return (await currentSession(c, rt))?.user ?? null;
 }
 
 async function requireUser(
@@ -1119,6 +1156,9 @@ export function createAuthRoutes(
 		const rt = await options.resolveRuntime(c);
 		await ensureSchema(rt);
 		c.set("authRuntime", rt);
+		if (c.req.method !== "GET") {
+			clearSessionCache(c);
+		}
 		await next();
 	});
 
@@ -1336,6 +1376,7 @@ export function createAuthRoutes(
 					`UPDATE ${rt.tables.users} SET email_verified = 1, updated_at = ? WHERE id = ? AND email = ?`,
 					[now(), user.id, user.email],
 				);
+				clearSessionCache(c);
 			}
 			return c.redirect(withStatus(target, "email_verified"), 302);
 		}),
@@ -1601,6 +1642,7 @@ export function createAuthRoutes(
 				);
 			}
 			deleteCookie(c, SESSION_COOKIE, { path: "/" });
+			clearSessionFresh(c);
 			return c.json({ success: true });
 		}),
 	);
@@ -1613,15 +1655,26 @@ export function createAuthRoutes(
 			if (!token) {
 				throw new AuthHttpError(401, "Missing authentication", "unauthorized");
 			}
-			const user = await currentUser(c, rt);
-			if (!user) {
+			const cached = readSessionCache(c, rt, token);
+			if (cached) {
+				return c.json({ user: cached });
+			}
+			const session = await currentSession(c, rt);
+			if (!session) {
+				if (getCookie(c, SESSION_COOKIE) === token) {
+					deleteCookie(c, SESSION_COOKIE, { path: "/" });
+					clearSessionCache(c);
+					clearSessionFresh(c);
+				}
 				throw new AuthHttpError(
 					401,
 					"Invalid or expired session",
 					"unauthorized",
 				);
 			}
-			return c.json({ user: toPublicUser(user) });
+			const user = toPublicUser(session.user);
+			writeSessionCache(c, rt, token, { ...session, user });
+			return c.json({ user });
 		}),
 	);
 
