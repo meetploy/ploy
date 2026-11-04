@@ -2,10 +2,15 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 
+import { authorizeAnalyticsDeletion } from "@/lib/product-analytics-access.js";
 import { verifyProjectAccess } from "@/lib/project-access.js";
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db } from "@meetploy/db";
+import {
+	deleteRevenueFacts,
+	MAX_BULK_DELETE,
+} from "@meetploy/tools/product-analytics-deletion";
 import {
 	changeRevenueSource,
 	createRevenueSource,
@@ -292,6 +297,67 @@ productAnalyticsRevenueRoutes.openapi(
 			total: events.length,
 			limit: q.limit,
 			offset: q.offset,
+		});
+	},
+);
+const deletionDescription =
+	"Owners and admins only. Revenue totals are summed from the remaining facts. A later re-signed resend of a deleted fact is acknowledged as a duplicate and not stored. The deletion is recorded in the project's deletion log without the fact's amount or reference.";
+const deleted = response(
+	z.object({ success: z.boolean(), deleted: z.number() }),
+);
+productAnalyticsRevenueRoutes.openapi(
+	createRoute({
+		method: "delete",
+		path: `${prefix}/events/{sourceId}/{eventId}`,
+		description: deletionDescription,
+		request: {
+			params: sourceParams.extend({ eventId: z.string().min(1).max(128) }),
+			body: body(confirmation),
+		},
+		responses: deleted,
+	}),
+	async (c) => {
+		const { projectId, sourceId, eventId } = c.req.valid("param");
+		const user = await authorizeAnalyticsDeletion(c, projectId);
+		return c.json({
+			success: true,
+			...(await deleteRevenueFacts(projectId, user.id, { sourceId, eventId })),
+		});
+	},
+);
+productAnalyticsRevenueRoutes.openapi(
+	createRoute({
+		method: "delete",
+		path: `${prefix}/events`,
+		description: `Delete every fact the ledger lists for this window and optional currency. expectedCount must equal the number of matching facts, otherwise nothing is deleted (409). ${deletionDescription}`,
+		request: {
+			params,
+			body: body(
+				z
+					.object({
+						confirmation: z.literal("DELETE"),
+						start: z.iso.datetime({ offset: true }),
+						end: z.iso.datetime({ offset: true }),
+						currency: z.string().length(3).optional(),
+						expectedCount: z.number().int().min(1).max(MAX_BULK_DELETE),
+					})
+					.strict(),
+			),
+		},
+		responses: deleted,
+	}),
+	async (c) => {
+		const { projectId } = c.req.valid("param");
+		const user = await authorizeAnalyticsDeletion(c, projectId);
+		const { start, end, currency, expectedCount } = c.req.valid("json");
+		return c.json({
+			success: true,
+			...(await deleteRevenueFacts(projectId, user.id, {
+				start,
+				end,
+				currency,
+				expectedCount,
+			})),
 		});
 	},
 );

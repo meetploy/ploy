@@ -607,6 +607,7 @@ const mocks = vi.hoisted(() => {
 			productAnalyticsConfig: { findFirst: config },
 			project: { findFirst: project },
 			productAnalyticsBudget: { findFirst: budget },
+			productAnalyticsDeletedEvent: { findMany: async () => [] },
 		},
 		insert: vi.fn((table: { table: string }) => ({
 			values: table.table === "event" ? eventValues : budgetValues,

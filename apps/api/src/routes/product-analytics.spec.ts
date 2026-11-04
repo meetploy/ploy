@@ -47,6 +47,7 @@ const mocks = vi.hoisted(() => {
 			productAnalyticsConfig: { findFirst: readConfig },
 			project: { findFirst: txProject },
 			productAnalyticsBudget: { findFirst: budget },
+			productAnalyticsDeletedEvent: { findMany: async () => [] },
 		},
 		insert: vi.fn(() => ({ values: insertValues })),
 		update: vi.fn(() => ({ set: updateValues })),
@@ -566,7 +567,22 @@ const mutations = [
 		path: `people/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`,
 		body: { confirmation: "DELETE" },
 	},
+	{
+		method: "DELETE",
+		path: "events/b4be7370-7bc5-4528-b54e-1b78121bd9aa",
+		body: { confirmation: "DELETE" },
+	},
+	{ method: "DELETE", path: "events", body: bulkDeletion() },
 ];
+function bulkDeletion() {
+	return {
+		confirmation: "DELETE",
+		start: new Date(Date.now() - 86400000).toISOString(),
+		end: new Date().toISOString(),
+		name: "page.viewed",
+		expectedCount: 1,
+	};
+}
 function managementSecurityTests() {
 	test.each(readPaths)("requires authentication for %s", async (path) => {
 		mocks.userId = undefined;
@@ -652,6 +668,7 @@ function managementSecurityTests() {
 		"keys/key-fixture",
 		"people",
 		`people/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`,
+		"events/b4be7370-7bc5-4528-b54e-1b78121bd9aa",
 	])("requires exact DELETE confirmation for %s", async (path) => {
 		for (const body of [
 			{},
@@ -690,6 +707,21 @@ function managementSecurityTests() {
 	])("bounds queries before accessing persisted events: %s", async (path) => {
 		expect((await manage("GET", path)).status).toBe(400);
 		expect(mocks.read).not.toHaveBeenCalled();
+	});
+	test("bulk event deletion requires DELETE, a time range and an exact positive count", async () => {
+		const { expectedCount: _count, ...uncounted } = bulkDeletion();
+		const { start: _start, ...unbounded } = bulkDeletion();
+		for (const body of [
+			{ ...bulkDeletion(), confirmation: "delete" },
+			uncounted,
+			unbounded,
+			{ ...bulkDeletion(), expectedCount: 0 },
+			{ ...bulkDeletion(), expectedCount: 50001 },
+			{ ...bulkDeletion(), projectId: "forged" },
+		]) {
+			expect((await manage("DELETE", "events", body)).status).toBe(400);
+		}
+		expect(mocks.tx.execute).not.toHaveBeenCalled();
 	});
 }
 

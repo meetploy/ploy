@@ -41,6 +41,10 @@
 			"types": "./dist/product-analytics-body.d.ts",
 			"import": "./dist/product-analytics-body.js"
 		},
+		"./product-analytics-deletion": {
+			"types": "./dist/product-analytics-deletion.d.ts",
+			"import": "./dist/product-analytics-deletion.js"
+		},
 		"./product-analytics-revenue": {
 			"types": "./dist/product-analytics-revenue.d.ts",
 			"import": "./dist/product-analytics-revenue.js"
