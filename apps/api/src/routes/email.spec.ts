@@ -93,6 +93,34 @@ describe("email access", () => {
 
 	const useCase = "Sign-up verification and password reset emails.";
 
+	test("only platform admins can raise the organization-wide daily budget", async () => {
+		await db.insert(tables.emailAccess).values({ organizationId, useCase });
+		const path = `/admin/email/access/${organizationId}/limits`;
+		for (const userId of [ownerId, viewerId]) {
+			expect(
+				(await call(userId, "PATCH", path, { organizationDailyLimit: 1000 }))
+					.status,
+			).toBe(403);
+		}
+		const access = await db.query.emailAccess.findFirst({
+			where: { organizationId },
+		});
+		expect(access?.organizationDailyLimit).toBe(100);
+		for (const organizationDailyLimit of [0, -1, 1.5, 1_000_001]) {
+			expect(
+				(await call(platformAdminId, "PATCH", path, { organizationDailyLimit }))
+					.status,
+			).toBe(400);
+		}
+		const updated = await call(platformAdminId, "PATCH", path, {
+			organizationDailyLimit: 200,
+		});
+		expect(updated.status).toBe(200);
+		expect(await updated.json()).toMatchObject({
+			request: { organizationDailyLimit: 200 },
+		});
+	});
+
 	test("only owners and admins can request access", async () => {
 		const viewer = await call(
 			viewerId,

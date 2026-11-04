@@ -110,6 +110,7 @@ const emailAccessSchema = z.object({
 	useCase: z.string(),
 	reviewNote: z.string().nullable(),
 	projectDailyLimit: z.number(),
+	organizationDailyLimit: z.number(),
 	createdAt: z.date(),
 	reviewedAt: z.date().nullable(),
 });
@@ -216,6 +217,7 @@ email.openapi(getEmailRoute, async (c) => {
 						useCase: access.useCase,
 						reviewNote: access.reviewNote,
 						projectDailyLimit: access.projectDailyLimit,
+						organizationDailyLimit: access.organizationDailyLimit,
 						createdAt: access.createdAt,
 						reviewedAt: access.reviewedAt,
 					}
@@ -297,6 +299,7 @@ email.openapi(requestAccessRoute, async (c) => {
 				useCase: access.useCase,
 				reviewNote: access.reviewNote,
 				projectDailyLimit: access.projectDailyLimit,
+				organizationDailyLimit: access.organizationDailyLimit,
 				createdAt: access.createdAt,
 				reviewedAt: access.reviewedAt,
 			},

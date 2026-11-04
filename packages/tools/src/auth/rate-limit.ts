@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { RateLimiter } from "./types.js";
 
 export interface RateLimitRule {
@@ -25,6 +27,8 @@ export const AUTH_RATE_LIMITS = {
 	sessionPerIp: { limit: 600, windowSeconds: 60 },
 	/** Verification, password reset and sign-in link emails requested from one IP. */
 	emailPerIp: { limit: 10, windowSeconds: 60 * 60 },
+	/** Short burst shared by every auth email endpoint, including sign-up. */
+	emailBurstPerIp: { limit: 3, windowSeconds: 15 * 60 },
 	/** Verification, password reset and sign-in link emails sent to one address. */
 	emailPerAddress: { limit: 3, windowSeconds: 60 * 60 },
 } satisfies Record<string, RateLimitRule>;
@@ -56,4 +60,33 @@ export function createMemoryRateLimiter(): RateLimiter {
 			});
 		},
 	};
+}
+
+/** Shared admission for hosted auth, bindings and the platform dashboard. */
+export async function checkAuthEmailRateLimit(
+	limiter: RateLimiter,
+	scope: string,
+	clientIp: string | null,
+	email: string,
+): Promise<{ allowed: boolean; retryAfter: number }> {
+	const address = createHash("sha256")
+		.update(email.trim().toLowerCase())
+		.digest("hex");
+	const subjects = [
+		["emailBurstPerIp", clientIp ?? "unknown"],
+		["emailPerIp", clientIp ?? "unknown"],
+		["emailPerAddress", address],
+	] as const;
+	for (const [name, subject] of subjects) {
+		const rule = AUTH_RATE_LIMITS[name];
+		const result = await limiter.hit(
+			`ploy-auth:${scope}:${name}:${subject}`,
+			rule.limit,
+			rule.windowSeconds,
+		);
+		if (!result.allowed) {
+			return result;
+		}
+	}
+	return { allowed: true, retryAfter: 0 };
 }

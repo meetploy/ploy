@@ -55,7 +55,11 @@ import {
 	verifyPassword,
 } from "./password.js";
 import { openProviderToken, sealProviderToken } from "./provider-tokens.js";
-import { AUTH_RATE_LIMITS, type AuthRateLimitName } from "./rate-limit.js";
+import {
+	AUTH_RATE_LIMITS,
+	type AuthRateLimitName,
+	checkAuthEmailRateLimit,
+} from "./rate-limit.js";
 import { migrateAuthSchema } from "./schema.js";
 import {
 	clearSessionCache,
@@ -106,6 +110,26 @@ import type { AuthAfterHookName, AuthBeforeHookName } from "@meetploy/shared";
 import type { AuthHookEventBase, AuthMethod } from "@meetploy/types";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+
+async function rateLimitEmailRequest(
+	rt: AuthRuntime,
+	email: string,
+): Promise<void> {
+	const result = await checkAuthEmailRateLimit(
+		rt.rateLimiter,
+		rt.scope,
+		rt.clientIp,
+		email,
+	);
+	if (!result.allowed) {
+		throw new AuthHttpError(
+			429,
+			"Too many requests. Please try again later.",
+			"rate_limited",
+			{ "Retry-After": String(result.retryAfter) },
+		);
+	}
+}
 
 export class AuthHttpError extends Error {
 	public constructor(
@@ -1028,7 +1052,6 @@ async function requestSignInEmail(
 	rt: AuthRuntime,
 	kind: "magic_link" | "email_code",
 ): Promise<Response> {
-	await rateLimit(rt, "emailPerIp", rt.clientIp);
 	const body = await readJson(c);
 	const email = readEmail(body);
 	const metadata = readMetadata(body, false);
@@ -1038,7 +1061,7 @@ async function requestSignInEmail(
 		// The link or code will create the account, so it needs what sign-up needs.
 		readMetadata(body, rt.settings.requireName);
 	}
-	await rateLimit(rt, "emailPerAddress", email);
+	await rateLimitEmailRequest(rt, email);
 	await deleteExpiredTokens(rt);
 	if (user || signup) {
 		// Not awaited, so the response time does not reveal the account.
@@ -1768,6 +1791,9 @@ export function createAuthRoutes(
 			if (await findUserByEmail(rt, email)) {
 				throw new AuthHttpError(409, "User already exists", "user_exists");
 			}
+			if (rt.email && rt.authBaseUrl) {
+				await rateLimitEmailRequest(rt, email);
+			}
 			const source = { method: "password", provider: null } as const;
 			const user = await createUser(
 				rt,
@@ -1837,10 +1863,9 @@ export function createAuthRoutes(
 		"/email/verify/request",
 		handle(async (c, rt) => {
 			requireEmailSender(rt);
-			await rateLimit(rt, "emailPerIp", rt.clientIp);
 			const body = await readJson(c);
 			const email = readEmail(body);
-			await rateLimit(rt, "emailPerAddress", email);
+			await rateLimitEmailRequest(rt, email);
 			const user = await findUserByEmail(rt, email);
 			if (user && user.email_verified !== 1) {
 				// Not awaited, so the response time does not reveal the account.
@@ -1883,10 +1908,9 @@ export function createAuthRoutes(
 		handle(async (c, rt) => {
 			requirePassword(rt);
 			requireEmailSender(rt);
-			await rateLimit(rt, "emailPerIp", rt.clientIp);
 			const body = await readJson(c);
 			const email = readEmail(body);
-			await rateLimit(rt, "emailPerAddress", email);
+			await rateLimitEmailRequest(rt, email);
 			const user = await findUserByEmail(rt, email);
 			if (user?.password_hash) {
 				// Not awaited, so the response time does not reveal the account.
