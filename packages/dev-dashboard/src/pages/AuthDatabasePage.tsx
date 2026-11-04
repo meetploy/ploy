@@ -133,19 +133,19 @@ function AuthSettingsPanel({
 		<div className="space-y-6">
 			<div className="space-y-2">
 				<Label htmlFor="sessionTokenExpiry">
-					Session Token Expiry (seconds)
+					Idle Session Lifetime (seconds)
 				</Label>
 				<Input
 					id="sessionTokenExpiry"
 					type="number"
-					min={3600}
+					min={300}
 					max={7776000}
 					value={sessionTokenExpiry}
 					onChange={(e) => setSessionTokenExpiry(e.target.value)}
 				/>
 				<p className="text-xs text-muted-foreground">
 					Current: {formatDuration(parseInt(sessionTokenExpiry, 10) || 0)} (min:
-					1 hour, max: 90 days)
+					5 minutes, max: 90 days)
 				</p>
 			</div>
 
@@ -162,7 +162,8 @@ function AuthSettingsPanel({
 				/>
 				<p className="text-xs text-muted-foreground">
 					A used session is extended to the full expiry at most this often. 0
-					keeps the expiry fixed at sign-in.
+					disables renewal. Positive intervals must be shorter than the idle
+					lifetime.
 				</p>
 			</div>
 
@@ -174,7 +175,8 @@ function AuthSettingsPanel({
 					id="sessionMaxLifetime"
 					type="number"
 					min={3600}
-					placeholder="No limit"
+					max={34560000}
+					placeholder="34560000 (400 days)"
 					value={sessionMaxLifetime}
 					onChange={(e) => setSessionMaxLifetime(e.target.value)}
 				/>
@@ -197,7 +199,8 @@ function AuthSettingsPanel({
 					onChange={(e) => setSessionCookieCacheMaxAge(e.target.value)}
 				/>
 				<p className="text-xs text-muted-foreground">
-					/me answers from a signed cookie for this long. 0 turns it off.
+					/me answers from a signed cookie for this long. Revocation can be
+					delayed by this duration. 0 turns it off.
 				</p>
 			</div>
 

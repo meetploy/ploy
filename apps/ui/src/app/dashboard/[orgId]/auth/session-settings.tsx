@@ -81,22 +81,22 @@ function inRange(value: number, limit: { min: number; max: number }): boolean {
 export function sessionDraftError(draft: SessionDraft): string | null {
 	const fields = sessionFields(draft);
 	if (!inRange(fields.sessionExpiry, AUTH_SESSION_LIMITS.expiry)) {
-		return "Session lifetime must be between 1 and 90 days.";
+		return "Session lifetime must be between 5 minutes and 90 days.";
 	}
 	if (
 		draft.refresh &&
 		!inRange(fields.sessionUpdateAge, {
-			min: SECONDS_PER_HOUR,
+			min: 1,
 			max: AUTH_SESSION_LIMITS.updateAge.max,
 		})
 	) {
-		return "Refresh interval must be at least 1 hour.";
+		return "Refresh interval must be at least 1 second.";
 	}
 	if (
 		fields.sessionMaxLifetime !== null &&
 		!inRange(fields.sessionMaxLifetime, AUTH_SESSION_LIMITS.maxLifetime)
 	) {
-		return "Maximum session age must be at most 400 days.";
+		return "Maximum session age must be between 1 hour and 400 days.";
 	}
 	if (
 		draft.cache &&
@@ -132,9 +132,9 @@ export function SessionSettings({
 				<Input
 					id="sessionExpiry"
 					type="number"
-					min={1}
-					max={90}
-					step={1}
+					min={AUTH_SESSION_LIMITS.expiry.min / SECONDS_PER_DAY}
+					max={AUTH_SESSION_LIMITS.expiry.max / SECONDS_PER_DAY}
+					step="any"
 					value={draft.lifetimeDays}
 					disabled={disabled}
 					onChange={(e) => {
@@ -143,8 +143,8 @@ export function SessionSettings({
 				/>
 				<p className="text-xs text-muted-foreground">
 					{draft.refresh
-						? "How long a session lasts after it was last used. Between 1 and 90 days."
-						: "How long a session lasts after sign-in. Between 1 and 90 days."}
+						? "How long a session lasts after it was last extended. Between 5 minutes and 90 days; fractional days are supported."
+						: "How long a new session lasts after sign-in. Between 5 minutes and 90 days; fractional days are supported."}
 				</p>
 			</div>
 			<div className="space-y-4">
@@ -164,8 +164,8 @@ export function SessionSettings({
 							<Input
 								id="sessionUpdateAge"
 								type="number"
-								min={1}
-								step={1}
+								min={1 / SECONDS_PER_HOUR}
+								step="any"
 								value={draft.refreshHours}
 								disabled={disabled}
 								onChange={(e) => {
@@ -183,10 +183,10 @@ export function SessionSettings({
 							<Input
 								id="sessionMaxLifetime"
 								type="number"
-								min={1}
-								max={400}
-								step={1}
-								placeholder="No limit"
+								min={AUTH_SESSION_LIMITS.maxLifetime.min / SECONDS_PER_DAY}
+								max={AUTH_SESSION_LIMITS.maxLifetime.max / SECONDS_PER_DAY}
+								step="any"
+								placeholder="400 days"
 								value={draft.maxAgeDays}
 								disabled={disabled}
 								onChange={(e) => {
