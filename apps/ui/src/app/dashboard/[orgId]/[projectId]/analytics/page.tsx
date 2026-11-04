@@ -5,11 +5,9 @@ import {
 	Activity,
 	AlertTriangle,
 	Cpu,
-	Eye,
 	HardDrive,
 	RefreshCw,
 	Timer,
-	Users,
 } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { use, useState } from "react";
@@ -19,7 +17,6 @@ import {
 	AnalyticsMetricCard,
 	AnalyticsTopPaths,
 } from "@/components/analytics";
-import { HourlyVisitorEstimateChart } from "@/components/analytics/hourly-visitor-estimate-chart";
 import {
 	AnalyticsTimeRangeSelect,
 	type AnalyticsTimeRange,
@@ -72,28 +69,6 @@ export default function AnalyticsPage({
 			params: {
 				path: { id: projectId },
 				query: { timeRange, metric: "requests" },
-			},
-		},
-	);
-
-	const { data: visitorsData, isLoading: visitorsLoading } = api.useQuery(
-		"get",
-		"/projects/{id}/analytics/timeseries",
-		{
-			params: {
-				path: { id: projectId },
-				query: { timeRange, metric: "visitors" },
-			},
-		},
-	);
-
-	const { data: pageviewsData, isLoading: pageviewsLoading } = api.useQuery(
-		"get",
-		"/projects/{id}/analytics/timeseries",
-		{
-			params: {
-				path: { id: projectId },
-				query: { timeRange, metric: "pageviews" },
 			},
 		},
 	);
@@ -187,26 +162,11 @@ export default function AnalyticsPage({
 					</p>
 
 					{/* Metric Cards */}
-					<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+					<div className="grid gap-4 md:grid-cols-3">
 						<AnalyticsMetricCard
 							title="Total Requests"
 							value={summary?.totalRequests?.toLocaleString() ?? "0"}
 							icon={Activity}
-							isLoading={summaryLoading}
-						/>
-						<AnalyticsMetricCard
-							title="Hourly visitor estimates"
-							description="Sum of hourly deployment estimates; not unique people"
-							value={summary?.uniqueVisitors?.toLocaleString() ?? "0"}
-							icon={Users}
-							iconColor="text-blue-500"
-							isLoading={summaryLoading}
-						/>
-						<AnalyticsMetricCard
-							title="Pageviews"
-							value={summary?.pageviews?.toLocaleString() ?? "0"}
-							icon={Eye}
-							iconColor="text-green-500"
 							isLoading={summaryLoading}
 						/>
 						<AnalyticsMetricCard
@@ -265,16 +225,6 @@ export default function AnalyticsPage({
 							data={requestsData?.data ?? []}
 							isLoading={requestsLoading}
 							color="var(--color-chart-1)"
-						/>
-						<HourlyVisitorEstimateChart
-							data={visitorsData?.data ?? []}
-							isLoading={visitorsLoading}
-						/>
-						<AnalyticsChart
-							title="Pageviews Over Time"
-							data={pageviewsData?.data ?? []}
-							isLoading={pageviewsLoading}
-							color="var(--color-chart-3)"
 						/>
 						<AnalyticsChart
 							title="Errors Over Time"

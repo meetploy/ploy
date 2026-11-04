@@ -6,13 +6,12 @@ import {
 	ExternalLink,
 	AlertTriangle,
 	Activity,
-	Users,
-	Eye,
 	BarChart3,
 	Plus,
 	Layers,
 	Check,
 	X,
+	HardDrive,
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -25,6 +24,7 @@ import {
 } from "@/components/dashboard/deployment-status-cards";
 import { GitHubConnectionAlerts } from "@/components/github/github-connection-alerts";
 import { PushToDeployEmptyState } from "@/components/repository/push-to-deploy-empty-state";
+import { formatBytes } from "@/lib/analytics-format";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay, isDeploymentInProgress } from "@/lib/status-utils";
@@ -555,9 +555,11 @@ export function DashboardContent({
 						<div>
 							<div className="flex items-center gap-2 mb-1">
 								<BarChart3 className="w-5 h-5 text-muted-foreground" />
-								<CardTitle className="text-lg">Analytics Overview</CardTitle>
+								<CardTitle className="text-lg">Traffic Overview</CardTitle>
 							</div>
-							<CardDescription>Last 24 hours</CardDescription>
+							<CardDescription>
+								Last 24 hours · All requests, including assets, APIs and bots
+							</CardDescription>
 						</div>
 					</CardHeader>
 					<CardContent>
@@ -577,17 +579,16 @@ export function DashboardContent({
 												"0",
 										},
 										{
-											icon: Users,
-											label: "Visitors",
-											value:
-												analyticsSummary?.uniqueVisitors?.toLocaleString() ??
-												"0",
+											icon: AlertTriangle,
+											label: "Errors",
+											value: analyticsSummary?.errors?.toLocaleString() ?? "0",
 										},
 										{
-											icon: Eye,
-											label: "Pageviews",
-											value:
-												analyticsSummary?.pageviews?.toLocaleString() ?? "0",
+											icon: HardDrive,
+											label: "Bandwidth",
+											value: formatBytes(
+												Number(analyticsSummary?.totalBandwidth ?? 0),
+											),
 										},
 									].map((metric) => {
 										const MetricIcon = metric.icon;
@@ -608,19 +609,34 @@ export function DashboardContent({
 									})}
 								</div>
 
-								<Button
-									variant="outline"
-									className="w-full"
-									render={
-										<Link
-											prefetch={true}
-											href={`/dashboard/${orgId}/${projectId}/analytics`}
-										/>
-									}
-								>
-									<BarChart3 className="mr-2 h-4 w-4" />
-									View Analytics
-								</Button>
+								<div className="grid gap-2 sm:grid-cols-2">
+									<Button
+										variant="outline"
+										className="w-full"
+										render={
+											<Link
+												prefetch={true}
+												href={`/dashboard/${orgId}/${projectId}/analytics`}
+											/>
+										}
+									>
+										<BarChart3 className="mr-2 h-4 w-4" />
+										View Traffic
+									</Button>
+									<Button
+										variant="outline"
+										className="w-full"
+										render={
+											<Link
+												prefetch={true}
+												href={`/dashboard/${orgId}/${projectId}/analytics?view=web`}
+											/>
+										}
+									>
+										<BarChart3 className="mr-2 h-4 w-4" />
+										View Web analytics
+									</Button>
+								</div>
 							</div>
 						)}
 					</CardContent>
