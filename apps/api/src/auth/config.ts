@@ -19,6 +19,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { getClientIp, getTrustedClientIpHeader } from "@meetploy/shared";
 
 const apiUrl = process.env.API_URL ?? "http://localhost:4002";
 const cookieDomain = process.env.COOKIE_DOMAIN ?? "localhost";
@@ -386,8 +387,15 @@ async function createBrevoContact(email: string, name?: string): Promise<void> {
 const normalizedApiUrl = (apiUrl ?? "http://localhost:4002").replace(/\/$/, "");
 
 // Base auth configuration (previously from @meetploy/auth)
+const trustedClientIpHeader = getTrustedClientIpHeader(process.env);
+
 const authConfig = {
 	advanced: {
+		// Sessions and better-auth's own rate limits record this address. Its
+		// default reads the first X-Forwarded-For entry, which clients control.
+		...(trustedClientIpHeader
+			? { ipAddress: { ipAddressHeaders: [trustedClientIpHeader] } }
+			: {}),
 		crossSubDomainCookies: {
 			enabled: true,
 			domain: cookieDomain,
@@ -527,20 +535,8 @@ export const apiAuth = betterAuth({
 			// Only check invite code for email/password signups, not OAuth
 			// OAuth users will be redirected to /invite page if they don't have an org
 			if (ctx.path.startsWith("/sign-up/email")) {
-				// Get IP address from various possible headers, prioritizing CF-Connecting-IP
-				let ipAddress = ctx.headers?.get("cf-connecting-ip");
-				if (!ipAddress) {
-					ipAddress = ctx.headers?.get("x-forwarded-for");
-					if (ipAddress) {
-						// x-forwarded-for can be a comma-separated list, take the first IP
-						ipAddress = ipAddress.split(",")[0]?.trim() ?? "unknown";
-					} else {
-						ipAddress =
-							ctx.headers?.get("x-real-ip") ??
-							ctx.headers?.get("x-client-ip") ??
-							"unknown";
-					}
-				}
+				const ipAddress =
+					(ctx.headers && getClientIp(ctx.headers, process.env)) ?? "unknown";
 
 				// Check and record signup attempt with exponential backoff
 				const rateLimitResult = await checkAndRecordSignupAttempt(ipAddress);

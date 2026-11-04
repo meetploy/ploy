@@ -522,6 +522,18 @@ export enum DnsManagementMode {
 	THIRD_PARTY = "third_party",
 }
 
+/** Lifecycle of a hostname's certificate on the Google load balancer edge. */
+export enum EdgeCertificateState {
+	/** DNS does not point at the edge yet, so no certificate can be issued. */
+	WAITING_DNS = "waiting_dns",
+	/** DNS points at the edge; Caddy is obtaining the certificate. */
+	ISSUING = "issuing",
+	/** Caddy's current certificate is served by the load balancer. */
+	SYNCED = "synced",
+	/** The last issuance or upload attempt failed; see lastError. */
+	FAILED = "failed",
+}
+
 export enum DnsProvider {
 	SELF_HOSTED = "self_hosted",
 	GOOGLE_CLOUD_DNS = "google_cloud_dns",
@@ -708,6 +720,10 @@ export const domainVerificationStatusEnum = pgEnum(
 export const dnsManagementModeEnum = pgEnum(
 	"dns_management_mode",
 	enumToPgEnum(DnsManagementMode),
+);
+export const edgeCertificateStateEnum = pgEnum(
+	"edge_certificate_state",
+	enumToPgEnum(EdgeCertificateState),
 );
 export const dnsProviderEnum = pgEnum(
 	"dns_provider",
@@ -1717,6 +1733,43 @@ export const customDomain = snakeCase.table(
 			"custom_domain_branch_or_redirect",
 			sql`(${table.branch} IS NOT NULL) != (${table.redirectTo} IS NOT NULL)`,
 		),
+	],
+);
+
+// Certificates Caddy issued, mirrored into Google Certificate Manager so the
+// Gateway load balancer can serve them. Keyed by hostname without foreign keys:
+// GCP resources must still be cleaned up after the owning domain row is gone.
+export const edgeCertificate = snakeCase.table(
+	"edge_certificate",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		hostname: text().notNull().unique(),
+		state: edgeCertificateStateEnum()
+			.notNull()
+			.default(EdgeCertificateState.WAITING_DNS),
+		dnsPointsToEdge: boolean().notNull().default(false),
+		dnsCheckedAt: timestamp(),
+		nextDnsCheckAt: timestamp(),
+		dnsFailures: integer().notNull().default(0),
+		lastSweptAt: timestamp(),
+		storageKey: text(),
+		storageGeneration: text(),
+		fingerprintSha256: text(),
+		notAfter: timestamp(),
+		gcpCertificateName: text(),
+		gcpMapEntryName: text(),
+		lastSyncedAt: timestamp(),
+		lastError: text(),
+		removalRequestedAt: timestamp(),
+	},
+	(table) => [
+		index("edge_certificate_next_dns_check_at_idx").on(table.nextDnsCheckAt),
+		index("edge_certificate_state_idx").on(table.state),
 	],
 );
 

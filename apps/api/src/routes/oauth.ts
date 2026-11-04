@@ -7,6 +7,7 @@ import { apiAuth as auth } from "@/auth/config.js";
 
 import { db, tables, sql } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { getClientIp } from "@meetploy/shared";
 
 import { nativeOauth } from "./oauth-native.js";
 
@@ -314,11 +315,7 @@ oauth.openapi(token, async (c) => {
 			token: sessionToken,
 			userId: authCode.userId,
 			expiresAt: sessionExpiresAt,
-			ipAddress:
-				c.req.header("cf-connecting-ip") ||
-				c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
-				c.req.header("x-real-ip") ||
-				null,
+			ipAddress: getClientIp(c.req.raw.headers, process.env),
 			userAgent: c.req.header("user-agent") || null,
 		},
 	);

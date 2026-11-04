@@ -519,6 +519,33 @@ PUBLIC_PROTOCOL=https
 It defaults to `https` when `NODE_ENV=production` and `http` otherwise. Set
 `PUBLIC_PROTOCOL=http` if your deployments are served without TLS.
 
+#### Client IP addresses
+
+`X-Forwarded-For` is a list that every proxy appends to and clients can
+prefill, so Ploy does not trust it by default. To give deployments, request
+logs and sign-up rate limits the real client address, have the proxy set one
+header to the address it saw, overwriting anything the client sent, and tell
+the handler and API to trust it:
+
+```
+(ploy_upstream) {
+    header_up X-Ploy-Client-IP {remote_host}
+    transport http {
+        keepalive 3s
+    }
+}
+```
+
+```bash
+# On the handler and the API
+PLOY_CLIENT_IP_HEADER=X-Ploy-Client-IP
+```
+
+Deployments then see that address in `X-Real-IP` and as the only
+`X-Forwarded-For` entry. Only set `PLOY_CLIENT_IP_HEADER` when every request
+reaches Ploy through a proxy that sets the header; otherwise clients can choose
+their own address.
+
 <Callout type="warn">
 	Keep the proxy's idle upstream timeout below **5 seconds**.
 </Callout>

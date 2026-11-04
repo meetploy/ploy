@@ -32,6 +32,7 @@
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/tools": "workspace:*",
-		"decimal.js": "10.4.3"
+		"decimal.js": "10.4.3",
+		"google-auth-library": "11.2.0"
 	}
 }
