@@ -276,6 +276,11 @@ export function ProductRevenueView({
 													<DeleteRevenueFact
 														projectId={projectId}
 														fact={event}
+														onDeleted={() => {
+															if (events.data?.events.length === 1) {
+																setOffset(Math.max(0, offset - 25));
+															}
+														}}
 													/>
 												</td>
 											)}
@@ -322,9 +327,11 @@ export function ProductRevenueView({
 function DeleteRevenueFact({
 	projectId,
 	fact,
+	onDeleted,
 }: {
 	projectId: string;
 	fact: RevenueEvent;
+	onDeleted: () => void;
 }) {
 	const remove = useProductMutation<
 		{ success: boolean; deleted: number },
@@ -345,7 +352,15 @@ function DeleteRevenueFact({
 			pending={remove.isPending}
 			error={remove.error?.message}
 			onConfirm={(done) =>
-				remove.mutate({ confirmation: "DELETE" }, { onSuccess: done })
+				remove.mutate(
+					{ confirmation: "DELETE" },
+					{
+						onSuccess: () => {
+							done();
+							onDeleted();
+						},
+					},
+				)
 			}
 		/>
 	);

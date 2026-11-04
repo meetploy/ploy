@@ -19,6 +19,14 @@ type Transaction = Parameters<Parameters<typeof withStatementTimeout>[1]>[0];
 export const PRODUCT_EVENT_SCOPE = "product";
 export const MAX_BULK_DELETE = 50000;
 const DAY_MS = 86400000;
+/**
+ * How long after occurredAt ingest still accepts an event (24 hours) or a
+ * revenue fact (30 days). A tombstone lives at least this long, even if a
+ * shorter retention expired the deleted row sooner, so a resend can never
+ * outlive it.
+ */
+const PRODUCT_REPLAY_DAYS = 2;
+const REVENUE_REPLAY_DAYS = 31;
 export function revenueEventScope(sourceId: string): string {
 	return `revenue:${sourceId}`;
 }
@@ -129,9 +137,18 @@ async function recordDeletion(
 ) {
 	await tx.insert(productAnalyticsDeletion).values(entry);
 }
+/** A confirmed bulk delete removes exactly what the owner confirmed, or nothing. */
+function assertDeletedCount(deleted: number, expectedCount: number) {
+	if (deleted !== expectedCount) {
+		throw new HTTPException(409, {
+			message: `${deleted.toLocaleString("en-US")} rows matched while deleting, not ${expectedCount.toLocaleString("en-US")}. Nothing was deleted; reload and confirm again.`,
+		});
+	}
+}
 /**
- * Identity links exist only while an event from their context does: drop
- * aliases whose context has no events left, then profiles with no aliases.
+ * Identity links exist only while an event from their context does: for
+ * every person linked to a touched context, drop each alias whose context has
+ * no events left, then the profiles left without aliases.
  */
 async function pruneIdentityLinks(
 	tx: Transaction,
@@ -144,7 +161,7 @@ async function pruneIdentityLinks(
 	const pruned = await tx.execute<{ personId: string }>(
 		sql`DELETE FROM ${productAnalyticsAlias} a
 		WHERE a.project_id = ${projectId}
-		AND a.anonymous_hash = ANY(${textArray(contexts)})
+		AND a.person_id IN (SELECT t.person_id FROM ${productAnalyticsAlias} t WHERE t.project_id = ${projectId} AND t.anonymous_hash = ANY(${textArray(contexts)}))
 		AND NOT EXISTS (SELECT 1 FROM ${productAnalyticsEvent} e WHERE e.project_id = a.project_id AND e.anonymous_id = a.anonymous_hash)
 		RETURNING a.person_id AS "personId"`,
 	);
@@ -202,17 +219,21 @@ export async function deleteAnalyticsEvents(
 		const removed = await tx.execute<{ anonymousId: string; count: number }>(
 			sql`WITH removed AS (
 				DELETE FROM ${productAnalyticsEvent} WHERE ${where}
-				RETURNING event_id, anonymous_id, expires_at
+				RETURNING event_id, anonymous_id, occurred_at, expires_at
 			), remembered AS (
 				INSERT INTO ${productAnalyticsDeletedEvent} (project_id, scope, event_id, expires_at)
-				SELECT ${projectId}, ${PRODUCT_EVENT_SCOPE}, event_id, expires_at FROM removed
+				SELECT ${projectId}, ${PRODUCT_EVENT_SCOPE}, event_id, GREATEST(expires_at, occurred_at + ${sql.raw(`INTERVAL '${PRODUCT_REPLAY_DAYS} days'`)}) FROM removed
 				ON CONFLICT DO NOTHING
 			)
 			SELECT anonymous_id AS "anonymousId", count(*)::int AS count FROM removed GROUP BY anonymous_id`,
 		);
 		const deleted = removed.rows.reduce((sum, row) => sum + row.count, 0);
-		if ("eventId" in target && !deleted) {
-			throw new HTTPException(404, { message: "Event not found" });
+		if ("eventId" in target) {
+			if (!deleted) {
+				throw new HTTPException(404, { message: "Event not found" });
+			}
+		} else {
+			assertDeletedCount(deleted, target.expectedCount);
 		}
 		const deletedPeople = await pruneIdentityLinks(
 			tx,
@@ -269,20 +290,24 @@ export async function deleteRevenueFacts(
 		const removed = await tx.execute<{ deleted: number }>(
 			sql`WITH removed AS (
 				DELETE FROM ${productAnalyticsRevenueFact} WHERE ${where}
-				RETURNING source_id, event_id, expires_at
+				RETURNING source_id, event_id, occurred_at, expires_at
 			), inbox AS (
 				DELETE FROM ${productAnalyticsRevenueInbox} i USING removed r
 				WHERE i.project_id = ${projectId} AND i.source_id = r.source_id AND i.event_id = r.event_id
 			), remembered AS (
 				INSERT INTO ${productAnalyticsDeletedEvent} (project_id, scope, event_id, expires_at)
-				SELECT ${projectId}, 'revenue:' || source_id, event_id, expires_at FROM removed
+				SELECT ${projectId}, 'revenue:' || source_id, event_id, GREATEST(expires_at, occurred_at + ${sql.raw(`INTERVAL '${REVENUE_REPLAY_DAYS} days'`)}) FROM removed
 				ON CONFLICT DO NOTHING
 			)
 			SELECT count(*)::int AS deleted FROM removed`,
 		);
 		const deleted = removed.rows[0]?.deleted ?? 0;
-		if ("eventId" in target && !deleted) {
-			throw new HTTPException(404, { message: "Revenue fact not found" });
+		if ("eventId" in target) {
+			if (!deleted) {
+				throw new HTTPException(404, { message: "Revenue fact not found" });
+			}
+		} else {
+			assertDeletedCount(deleted, target.expectedCount);
 		}
 		await recordDeletion(tx, {
 			projectId,

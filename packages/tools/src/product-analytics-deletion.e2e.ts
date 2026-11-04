@@ -295,6 +295,38 @@ describe("identity links follow the remaining events", () => {
 	});
 });
 
+describe("orphaned aliases", () => {
+	test("a person goes once no alias has events, even if an older context expired first", async () => {
+		const user = { distinctId: "synthetic-user-two-contexts" };
+		const expired = event("ctx-expired", "$identify", { identity: user });
+		const current = event("ctx-current", "$identify", { identity: user });
+		await ingest(identityProject, [expired, current]);
+		// Simulate retention having removed ctx-expired's events before its alias.
+		await db.execute(
+			sql`DELETE FROM product_analytics_event WHERE project_id = ${identityProject} AND event_id = ${expired.id}`,
+		);
+		expect(
+			await deleteAnalyticsEvents(identityProject, owner, {
+				eventId: current.id,
+			}),
+		).toEqual({ deleted: 1, deletedPeople: 1 });
+		const left = await analyticsPeople(identityProject, {
+			offset: 0,
+			limit: 10,
+			search: user.distinctId,
+		});
+		expect(left.people).toEqual([]);
+		expect(
+			await db.query.productAnalyticsAlias.findMany({
+				where: {
+					projectId: identityProject,
+					anonymousHash: { in: ["ctx-expired", "ctx-current"] },
+				},
+			}),
+		).toEqual([]);
+	});
+});
+
 describe("bulk deletion by filter", () => {
 	test("deletes exactly the confirmed count of matching events", async () => {
 		const views = [
@@ -421,8 +453,37 @@ describe("deleting revenue facts", () => {
 			}),
 		).toEqual({ deleted: 1 });
 		expect(await totals()).toEqual([]);
+
+		// A fact stored under a one-day retention is still inside the 30-day
+		// ingest window after it would have expired, so its tombstone must
+		// outlive that retention or a later resend would restore it.
+		await saveAnalyticsConfig(revenueProject, { ...config, retentionDays: 1 });
+		await send(purchase("fact_short", 700));
+		await processRevenueOutbox(1000);
+		expect(
+			await deleteRevenueFacts(revenueProject, owner, {
+				sourceId: source.id,
+				eventId: "fact_short",
+			}),
+		).toEqual({ deleted: 1 });
+		await cleanupExpiredProductAnalytics(
+			1000,
+			new Date(Date.now() + 2 * 86400000),
+		);
+		const tombstone = await db.query.productAnalyticsDeletedEvent.findFirst({
+			where: { projectId: revenueProject, eventId: "fact_short" },
+		});
+		expect(tombstone?.expiresAt.getTime()).toBeGreaterThanOrEqual(
+			new Date(occurredAt).getTime() + 30 * 86400000,
+		);
+		await saveAnalyticsConfig(revenueProject, config);
+		expect(await send(purchase("fact_short", 700))).toEqual({
+			accepted: false,
+			duplicate: true,
+		});
 		const audits = await listAnalyticsDeletions(revenueProject);
 		expect(audits.map((a) => [a.kind, a.deleted])).toEqual([
+			["revenue", 1],
 			["revenue", 1],
 			["revenue", 1],
 		]);

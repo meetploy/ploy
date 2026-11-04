@@ -693,6 +693,11 @@ function ProductEventsView({
 													<DeleteProductEvent
 														projectId={projectId}
 														event={event}
+														onDeleted={() => {
+															if (events.data?.events.length === 1) {
+																setOffset(Math.max(0, offset - 25));
+															}
+														}}
 													/>
 												)}
 											</div>
@@ -793,9 +798,11 @@ interface DeletionResult {
 function DeleteProductEvent({
 	projectId,
 	event,
+	onDeleted,
 }: {
 	projectId: string;
 	event: ProductEvent;
+	onDeleted: () => void;
 }) {
 	const remove = useProductMutation<DeletionResult, { confirmation: "DELETE" }>(
 		projectId,
@@ -812,7 +819,15 @@ function DeleteProductEvent({
 			pending={remove.isPending}
 			error={remove.error?.message}
 			onConfirm={(done) =>
-				remove.mutate({ confirmation: "DELETE" }, { onSuccess: done })
+				remove.mutate(
+					{ confirmation: "DELETE" },
+					{
+						onSuccess: () => {
+							done();
+							onDeleted();
+						},
+					},
+				)
 			}
 		/>
 	);
