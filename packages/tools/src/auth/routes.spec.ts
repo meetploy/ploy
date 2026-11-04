@@ -3155,3 +3155,121 @@ describe("shared sessions and provider token isolation", () => {
 		});
 	});
 });
+
+describe("auth hooks with merged capabilities", () => {
+	it("keeps provider credentials out of hooks and does not emit sign-in on token refresh", async () => {
+		const events: { name: string; event: object }[] = [];
+		const identityToken = idToken({
+			iss: "https://accounts.google.com",
+			aud: "google-client",
+			sub: "hooks-scopes",
+			email: "scopes-hooks@example.com",
+			email_verified: true,
+		});
+		const { app } = setup(
+			{
+				providers: {
+					google: {
+						clientId: "google-client",
+						clientSecret: "local-placeholder",
+					},
+				},
+			},
+			{
+				hooks: createAuthHooks({
+					call: (name, event) => {
+						events.push({ name, event });
+						return Promise.resolve(Response.json({ success: true }));
+					},
+				}),
+				fetch: vi.fn<typeof fetch>((_input, init) =>
+					Promise.resolve(
+						Response.json(
+							String(init?.body).includes("grant_type=refresh_token")
+								? {
+										access_token: "refreshed-fixture",
+										expires_in: 3600,
+										scope: "openid email",
+									}
+								: {
+										id_token: identityToken,
+										access_token: "access-fixture",
+										refresh_token: "refresh-fixture",
+										expires_in: 1,
+										scope: "openid email",
+									},
+						),
+					),
+				),
+			},
+		);
+		const response = await googleSignIn(app);
+		const token = cookieValue(response, SESSION_COOKIE);
+		expect(token).toBeTruthy();
+		expect(events).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ name: "beforeSignUp" }),
+				expect.objectContaining({ name: "afterIdentityLinked" }),
+				expect.objectContaining({ name: "afterSignIn" }),
+			]),
+		);
+		for (const credential of [
+			identityToken,
+			token!,
+			"access-fixture",
+			"refresh-fixture",
+		]) {
+			expect(JSON.stringify(events)).not.toContain(credential);
+		}
+		events.length = 0;
+		const refreshed = await app.request("/provider-token/google", {
+			headers: { Authorization: `Bearer ${token}` },
+		});
+		expect(refreshed.status).toBe(200);
+		expect(await refreshed.json()).toMatchObject({
+			accessToken: "refreshed-fixture",
+		});
+		expect(events).toEqual([]);
+	});
+	it("announces shared-domain sign-out once despite a stale host-only cookie", async () => {
+		const events: { name: string; event: object }[] = [];
+		const { app } = setup(
+			{},
+			{
+				cookieDomain: "example.com",
+				validatedCookieDomain: "example.com",
+				hooks: createAuthHooks({
+					call: (name, event) => {
+						events.push({ name, event });
+						return Promise.resolve(Response.json({ success: true }));
+					},
+				}),
+			},
+		);
+		const signup = await app.request(
+			"/signup",
+			json({ email: "shared-hooks@example.com", password: "password123" }),
+		);
+		const token = cookieValue(signup, SESSION_COOKIE);
+		expect(token).toBeTruthy();
+		events.length = 0;
+		const headers = {
+			Cookie: `${SESSION_COOKIE}=stale; ${SESSION_COOKIE}=${token}`,
+		};
+		const response = await app.request("/signout", json({}, headers));
+		expect(response.status).toBe(200);
+		expect(events).toEqual([
+			{
+				name: "afterSignOut",
+				event: expect.objectContaining({ userId: expect.any(String) }),
+			},
+		]);
+		const cookies = response.headers.getSetCookie();
+		expect(
+			cookies.some((cookie) => cookie.includes("Domain=example.com")),
+		).toBe(true);
+		expect(cookies.some((cookie) => !cookie.includes("Domain="))).toBe(true);
+		await app.request("/signout", json({}, headers));
+		expect(events).toHaveLength(1);
+	});
+});
