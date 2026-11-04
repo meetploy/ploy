@@ -1734,6 +1734,11 @@ export async function tryServeDynamicAsset(
 	manifest: BuildManifest,
 	{ staticSite = false }: { staticSite?: boolean } = {},
 ): Promise<Response | null> {
+	// Fetch-cache keys are extensionless exact objects, never HTML/SPA fallbacks.
+	if (isPrivateNextJsCachePath(pathname)) {
+		const asset = await fetchAssetFromS3(s3Client, `${fsDir}assets${pathname}`);
+		return asset ? buildAssetResponse(asset, pathname) : null;
+	}
 	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 	const assetIndex = await getAssetIndex(s3Client, fsDir, manifest);
 	const fetchAsset = async (
@@ -3052,6 +3057,11 @@ const handler = {
 					return assetResponse ?? new Response("Not Found", { status: 404 });
 				}
 
+				// Only the scoped ASSETS fetch above may read raw OpenNext cache payloads.
+				if (isPrivateNextJsCachePath(pathname)) {
+					return new Response("Not Found", { status: 404 });
+				}
+
 				// Static projects serve only files from the assets directory. Builds
 				// without an asset index (older deployments) probe storage instead.
 				if (projectKind === "static") {
@@ -3676,6 +3686,24 @@ const platformDependencyFailure: ResponseAttribution = {
 };
 export function aiRuntimeCode(): string {
 	return AI_RUNTIME_CODE;
+}
+export function isPrivateNextJsCachePath(pathname: string): boolean {
+	try {
+		const parts: string[] = [];
+		for (const part of decodeURIComponent(pathname).split("/")) {
+			if (part === "..") {
+				parts.pop();
+			} else if (part && part !== ".") {
+				parts.push(part);
+			}
+		}
+		const path = parts.join("/");
+		return (
+			path === "cdn-cgi/_next_cache" || path.startsWith("cdn-cgi/_next_cache/")
+		);
+	} catch {
+		return false;
+	}
 }
 
 /**

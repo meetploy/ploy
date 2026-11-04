@@ -2061,6 +2061,115 @@ describe("request timing", () => {
 		expect(response.headers.has("Server-Timing")).toBe(false);
 	});
 });
+describe("isPrivateNextJsCachePath", () => {
+	it.each([
+		"/cdn-cgi/_next_cache",
+		"/cdn-cgi/_next_cache/build-id/index.cache",
+		"/cdn-cgi/_next_cache/__fetch/build-id/fetch-key",
+		"/cdn-cgi/%5Fnext_cache/build-id/index.cache",
+		"/cdn-cgi%2F_next_cache/build-id/index.cache",
+		"//cdn-cgi//_next_cache/build-id/index.cache",
+	])("blocks public access to raw prerender and fetch payloads: %s", (path) => {
+		expect(serveModule.isPrivateNextJsCachePath(path)).toBe(true);
+	});
+	it.each([
+		"/",
+		"/_next/static/app.js",
+		"/cdn-cgi/_next_cacheable",
+		"/cdn-cgi/image/logo.png",
+		"/invalid%",
+	])("does not reserve unrelated paths: %s", (path) => {
+		expect(serveModule.isPrivateNextJsCachePath(path)).toBe(false);
+	});
+});
+describe("Next.js static cache scoped assets", () => {
+	it("preserves OpenNext's private cache URL and pins the internal asset fetch", async () => {
+		const url =
+			"http://assets.local/cdn-cgi/_next_cache/build-id/route-cache/APP_PAGE/hash/$/cached.cache";
+		const primaryFetch = vi.fn(
+			async (request: Request) => new Response(request.url),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ publicProtocol: "https", assetsBinding: "ASSETS" }),
+			{
+				userWorkerModule: {
+					fetch: async (_request: Request, env: unknown) =>
+						await (env as { ASSETS: { fetch: typeof fetch } }).ASSETS.fetch(
+							url,
+						),
+				},
+			},
+		);
+		const response = await wrapper.fetch(
+			new Request("https://app.example/cached"),
+			{ vars: {}, __ployPrimary: { fetch: primaryFetch } },
+			{},
+		);
+		expect(await response.text()).toBe(url);
+		const [request] = primaryFetch.mock.calls[0] as [Request];
+		expect(request.headers.get("X-Ploy-Asset-Fetch")).toBe("deployment");
+		expect(request.headers.get("X-Ploy-Host")).toBe("app.example");
+	});
+});
+describe("private Next.js cache asset lookup", () => {
+	it("reads extensionless fetch-cache keys literally, without HTML fallback", async () => {
+		const path = "/cdn-cgi/_next_cache/__fetch/build-id/fetch-key";
+		const getObjectResponse = vi.fn(async (key: string) =>
+			key.endsWith("fetch-key") ? Response.json({ data: "cached" }) : null,
+		);
+		const response = await serveModule.tryServeDynamicAsset(
+			{ getObjectResponse } as never,
+			"deployment/",
+			path,
+			new Request(`http://assets.local${path}`),
+			{
+				version: 1,
+				assets: {
+					binding: "ASSETS",
+					notFoundHandling: "single-page-application",
+				},
+			},
+		);
+		expect(response?.status).toBe(200);
+		expect(await response?.json()).toEqual({ data: "cached" });
+		expect(getObjectResponse.mock.calls).toEqual([
+			[`deployment/assets${path}`],
+		]);
+	});
+});
+describe("public Next.js cache isolation", () => {
+	it.each([
+		"/cdn-cgi/_next_cache/build-id/index.cache",
+		"/cdn-cgi/%5Fnext_cache/__fetch/build-id/key",
+		"/prefix%2F..%2Fcdn-cgi/_next_cache/build-id/index.cache",
+	])(
+		"denies public payload requests even with a forged asset header: %s",
+		async (path) => {
+			const memoryRead = vi
+				.fn()
+				.mockResolvedValueOnce({
+					deployment: {
+						projectId: "project",
+						organizationId: "org",
+						deploymentId: "deployment",
+						projectKind: "dynamic",
+					},
+				})
+				.mockResolvedValueOnce({
+					manifest: { version: 1, assets: { binding: "ASSETS" } },
+				});
+			const response = await serveModule.default.fetch(
+				new Request(`https://app.example${path}`, {
+					headers: { "X-Ploy-Asset-Fetch": "deployment" },
+				}),
+				{ memoryCache: { read: memoryRead } } as never,
+				{} as never,
+			);
+			expect(response.status).toBe(404);
+			expect(await response.text()).toBe("Not Found");
+		},
+	);
+});
 
 describe("aiCredentialRuntimeCode", () => {
 	const HALF_LIFE = 30 * 60 * 1000;
