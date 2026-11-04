@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 
 import { HTTPException } from "hono/http-exception";
 
-import { redisClient } from "@meetploy/cache";
+import { invalidateSWRCache, redisClient } from "@meetploy/cache";
 import {
 	db,
 	productAnalyticsConfig,
@@ -12,8 +12,17 @@ import {
 	sql,
 	withStatementTimeout,
 	ProjectStatus,
+	productAnalyticsPerson,
+	productAnalyticsAlias,
+	analyticsWebLink,
+	analyticsRequestLink,
 } from "@meetploy/db";
 
+import {
+	analyticsCorrelationCacheKey,
+	persistAnalyticsIdentities,
+	resolveAnalyticsPersons,
+} from "./analytics-identity.js";
 import { cleanupExpiredProductAnalytics as cleanupAnalytics } from "./product-analytics-maintenance.js";
 import {
 	hashAnalyticsKey,
@@ -22,12 +31,22 @@ import {
 	MAX_QUERY_EVENTS,
 	validateKeyOrigin,
 	assertImmutableAnalyticsSchemas,
+	configInputSchema,
 	MAX_QUERY_BYTES,
 } from "./product-analytics-validation.js";
 
-import type { AnalyticsConfigInput } from "./product-analytics-validation.js";
+import type {
+	AnalyticsConfigInput,
+	AnalyticsConfigRequest,
+	IncomingEvent,
+} from "./product-analytics-validation.js";
 
 export type StoredAnalyticsEvent = typeof productAnalyticsEvent.$inferSelect;
+/** personId is an unverified identify() grouping; actorId stays Auth-verified only. */
+export type AnalyticsEventRecord = StoredAnalyticsEvent & {
+	personId: string | null;
+};
+export const IDENTIFY_EVENT = "$identify";
 export interface ProductAnalyticsStore {
 	read: (
 		projectId: string,
@@ -214,14 +233,19 @@ export async function ingestProductAnalytics(
 		const normalized = batch.data.events.map((e) =>
 			normalizeEvent(e, config, key.kind, now),
 		);
-		return await persistAnalyticsBatch(tx, config, normalized, now);
+		return await persistAnalyticsBatch(tx, config, normalized, now, {
+			events: batch.data.events,
+			source: key.kind,
+		});
 	});
 }
 export async function saveAnalyticsConfig(
 	projectId: string,
-	input: AnalyticsConfigInput,
+	request: AnalyticsConfigRequest,
 ) {
-	return await withStatementTimeout(2500, async (tx) => {
+	const input: AnalyticsConfigInput = configInputSchema.parse(request);
+	const now = new Date();
+	await withStatementTimeout(2500, async (tx) => {
 		await tx.execute(
 			sql`select pg_advisory_xact_lock(hashtextextended(${`product-analytics:${projectId}`},0))`,
 		);
@@ -251,11 +275,22 @@ export async function saveAnalyticsConfig(
 				},
 			});
 		if (input.retentionDays < 30) {
+			for (const table of [
+				productAnalyticsPerson,
+				productAnalyticsAlias,
+				analyticsWebLink,
+				analyticsRequestLink,
+			]) {
+				await tx.execute(
+					sql`UPDATE ${table} SET expires_at = LEAST(expires_at, ${now.toISOString()}::timestamp + ${input.retentionDays} * INTERVAL '1 day') WHERE project_id=${projectId}`,
+				);
+			}
 			await tx.execute(
 				sql`UPDATE ${productAnalyticsEvent} SET expires_at = LEAST(expires_at, occurred_at + ${input.retentionDays} * INTERVAL '1 day') WHERE project_id=${projectId}`,
 			);
 		}
 	});
+	await invalidateSWRCache(analyticsCorrelationCacheKey(projectId));
 }
 export async function createAnalyticsKey(
 	projectId: string,
@@ -326,6 +361,7 @@ export async function deleteAnalyticsData(projectId: string) {
 			.delete(productAnalyticsConfig)
 			.where(sql`${productAnalyticsConfig.projectId}=${projectId}`);
 	});
+	await invalidateSWRCache(analyticsCorrelationCacheKey(projectId));
 }
 export async function cleanupExpiredProductAnalytics(
 	limit = 1000,
@@ -356,11 +392,23 @@ export async function readAnalyticsEvents(
 		});
 	}
 	await analyticsRateLimit(`query:${projectId}`, 30, 1, now);
-	return await store.read(
+	const events = await store.read(
 		projectId,
 		new Date(Math.max(start.getTime(), now.getTime() - retention * 86400000)),
 		end,
 		now,
+	);
+	const persons = await resolveAnalyticsPersons(
+		db,
+		projectId,
+		events.map((event) => event.anonymousId),
+		now,
+	);
+	return events.map(
+		(event): AnalyticsEventRecord => ({
+			...event,
+			personId: persons.get(event.anonymousId) ?? null,
+		}),
 	);
 }
 async function boundedAdmission<T>(operation: Promise<T>): Promise<T> {
@@ -395,6 +443,7 @@ async function persistAnalyticsBatch(
 	config: typeof productAnalyticsConfig.$inferSelect,
 	events: StoredAnalyticsEvent[],
 	now: Date,
+	identity?: { events: IncomingEvent[]; source: "browser" | "server" },
 ) {
 	if (events.some((e) => e.expiresAt <= now)) {
 		throw new HTTPException(400, {
@@ -418,6 +467,16 @@ async function persistAnalyticsBatch(
 		.values(events)
 		.onConflictDoNothing()
 		.returning({ eventId: productAnalyticsEvent.eventId });
+	if (identity && inserted.length) {
+		const ids = new Set(inserted.map((event) => event.eventId));
+		await persistAnalyticsIdentities(
+			tx,
+			config,
+			identity.events.filter((event) => ids.has(event.id)),
+			identity.source,
+			now,
+		);
+	}
 	if (budget.events + inserted.length > config.monthlyEventLimit) {
 		throw new HTTPException(429, {
 			message: "Project monthly analytics limit reached",
@@ -478,6 +537,7 @@ export async function ingestVerifiedAuthAnalytics(
 			});
 		}
 		validateKeyOrigin("browser", origin, config.allowedOrigins);
+
 		return await persistAnalyticsBatch(
 			tx,
 			config,
@@ -486,6 +546,7 @@ export async function ingestVerifiedAuthAnalytics(
 				actorId,
 			})),
 			now,
+			{ events: batch.data.events, source: "browser" },
 		);
 	});
 }

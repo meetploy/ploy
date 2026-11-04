@@ -46,7 +46,7 @@ describe("snippet", () => {
 
 interface Listener {
 	type: string;
-	fn: (event: { persisted?: boolean }) => void;
+	fn: (event: { persisted?: boolean; detail?: unknown }) => void;
 }
 
 function browser(
@@ -132,7 +132,7 @@ function browser(
 	} as Record<string, unknown>;
 	const run = () => {
 		// Exactly what /_ploy/insights/script.js serves.
-		runInNewContext(WEB_ANALYTICS_SCRIPT, { window: win });
+		runInNewContext(WEB_ANALYTICS_SCRIPT, { window: win, Event });
 	};
 	const flush = async () => {
 		for (let i = 0; i < 10; i++) {
@@ -143,7 +143,10 @@ function browser(
 			}
 		}
 	};
-	const emit = (type: string, event: { persisted?: boolean } = {}) => {
+	const emit = (
+		type: string,
+		event: { persisted?: boolean; detail?: unknown } = {},
+	) => {
 		for (const listener of windowListeners.filter((l) => l.type === type)) {
 			listener.fn(event);
 		}
@@ -302,4 +305,156 @@ describe("tracker", () => {
 		await page.flush();
 		expect(page.sent).toHaveLength(1);
 	});
+});
+
+describe("explicit Web/Product context bridge", () => {
+	const contextId = "10000000-0000-4000-8000-000000000001";
+	it("links only the current pageview after explicit SDK consent without another pageview", async () => {
+		const page = browser();
+		page.run();
+		await page.flush();
+		const id = page.sent[0].body.id;
+		page.emit("ploy:analytics-context", { detail: { id: contextId } });
+		await page.flush();
+		expect(page.sent[1].body).toEqual({
+			v: 1,
+			site: SITE,
+			id,
+			path: "/",
+			nav: "context",
+			contextId,
+		});
+		(
+			page.history.pushState as (
+				state: unknown,
+				title: string,
+				url: string,
+			) => void
+		)(null, "", "/checkout");
+		await page.flush();
+		expect(page.sent[2].body).toMatchObject({ nav: "spa", contextId });
+		expect(page.sent[2].body.id).not.toBe(id);
+		page.emit("ploy:analytics-context", { detail: { id: null } });
+		(
+			page.history.pushState as (
+				state: unknown,
+				title: string,
+				url: string,
+			) => void
+		)(null, "", "/logout");
+		await page.flush();
+		expect(page.sent[3].body).not.toHaveProperty("contextId");
+	});
+	it("discovers an already consented SDK context when the tracker loads later", async () => {
+		const page = browser();
+		page.win.dispatchEvent = (event: Event) => {
+			if (event.type === "ploy:analytics-context-request") {
+				page.emit("ploy:analytics-context", { detail: { id: contextId } });
+			}
+			return true;
+		};
+		page.run();
+		await page.flush();
+		expect(page.sent).toHaveLength(1);
+		expect(page.sent[0].body).toMatchObject({ nav: "load", contextId });
+	});
+	it("never transmits malformed identifiers, user traits or extra event fields", async () => {
+		const page = browser();
+		page.run();
+		await page.flush();
+		page.emit("ploy:analytics-context", {
+			detail: {
+				id: "person@example.invalid",
+				email: "private@example.invalid",
+			},
+		});
+		await page.flush();
+		expect(page.sent).toHaveLength(1);
+		page.emit("ploy:analytics-context", {
+			detail: {
+				id: contextId,
+				email: "private@example.invalid",
+				distinctId: "private-user",
+			},
+		});
+		await page.flush();
+		expect(JSON.stringify(page.sent)).not.toContain("private");
+	});
+	it("stops linking and counting on a later GPC change", async () => {
+		const privacy: Record<string, unknown> = {};
+		const page = browser({ navigator: privacy });
+		page.run();
+		await page.flush();
+		privacy.globalPrivacyControl = true;
+		page.emit("ploy:analytics-context", { detail: { id: contextId } });
+		(
+			page.history.pushState as (
+				state: unknown,
+				title: string,
+				url: string,
+			) => void
+		)(null, "", "/private");
+		await page.flush();
+		expect(page.sent).toHaveLength(1);
+	});
+});
+
+it("cancels a queued correlation retry when consented context is revoked", async () => {
+	const page = browser({ status: [204, 503] });
+	page.run();
+	await page.flush();
+	page.emit("ploy:analytics-context", {
+		detail: { id: "10000000-0000-4000-8000-000000000001" },
+	});
+	page.emit("ploy:analytics-context", { detail: { id: null } });
+	await page.flush();
+	expect(page.sent).toHaveLength(2);
+	expect(page.sent[1].body.nav).toBe("context");
+});
+
+it("waits for pageview persistence before linking a context granted during initial delivery", async () => {
+	const page = browser();
+	let acknowledge: ((value: { status: number }) => void) | undefined;
+	page.fetch.mockImplementationOnce((url, init) => {
+		page.sent.push({
+			url,
+			body: JSON.parse(String(init.body)) as Record<string, unknown>,
+		});
+		return new Promise<{ status: number }>((resolve) => {
+			acknowledge = resolve;
+		});
+	});
+	page.run();
+	page.emit("ploy:analytics-context", {
+		detail: { id: "10000000-0000-4000-8000-000000000001" },
+	});
+	expect(page.sent).toHaveLength(1);
+	acknowledge?.({ status: 204 });
+	await page.flush();
+	expect(page.sent).toHaveLength(2);
+	expect(page.sent[1].body).toMatchObject({
+		nav: "context",
+		id: page.sent[0].body.id,
+	});
+});
+it("does not link a pending pageview if context was revoked before its acknowledgement", async () => {
+	const page = browser();
+	let acknowledge: ((value: { status: number }) => void) | undefined;
+	page.fetch.mockImplementationOnce((url, init) => {
+		page.sent.push({
+			url,
+			body: JSON.parse(String(init.body)) as Record<string, unknown>,
+		});
+		return new Promise<{ status: number }>((resolve) => {
+			acknowledge = resolve;
+		});
+	});
+	page.run();
+	page.emit("ploy:analytics-context", {
+		detail: { id: "10000000-0000-4000-8000-000000000001" },
+	});
+	page.emit("ploy:analytics-context", { detail: { id: null } });
+	acknowledge?.({ status: 204 });
+	await page.flush();
+	expect(page.sent).toHaveLength(1);
 });

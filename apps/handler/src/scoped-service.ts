@@ -9,7 +9,9 @@
 // worker is loaded; nothing inside the isolate can widen them.
 
 import {
+	AI_TOKEN_TTL_MS,
 	REQUEST_ID_HEADER,
+	createAIToken,
 	createSandboxToken,
 	SANDBOX_TOKEN_TTL_MS,
 } from "@meetploy/shared";
@@ -245,33 +247,81 @@ export async function fetchScopedService(
 	return await target.fetch(scoped);
 }
 
-const MAX_CACHED_SANDBOX_TOKENS = 1024;
-const sandboxTokens = new Map<string, { token: string; refreshAt: number }>();
+/** A signed token and the time after which callers should use a newer one. */
+export interface ScopeCredential {
+	token: string;
+	refreshAt: number;
+}
+
+const MAX_CACHED_SCOPE_TOKENS = 1024;
 
 /**
- * Signed token for a sandbox scope, reused for half its lifetime so every
- * token the handler sends has at least half its lifetime left.
+ * Signs tokens for a scope and reuses each for half its lifetime, so every
+ * token handed out has at least half its lifetime left.
  */
+function scopeTokenCache<Scope>(
+	ttlMs: number,
+	key: (scope: Scope) => string,
+	sign: (scope: Scope) => Promise<string>,
+): (scope: Scope, now?: number) => Promise<ScopeCredential> {
+	const credentials = new Map<string, ScopeCredential>();
+	return async (scope, now = Date.now()) => {
+		const cacheKey = key(scope);
+		const cached = credentials.get(cacheKey);
+		if (cached && cached.refreshAt > now) {
+			return cached;
+		}
+		const credential = {
+			token: await sign(scope),
+			refreshAt: now + ttlMs / 2,
+		};
+		if (credentials.size >= MAX_CACHED_SCOPE_TOKENS) {
+			credentials.clear();
+		}
+		credentials.set(cacheKey, credential);
+		return credential;
+	};
+}
+
+const sandboxCredential = scopeTokenCache<SandboxScope>(
+	SANDBOX_TOKEN_TTL_MS,
+	(scope) => `${scope.organizationId}/${scope.projectId}/${scope.deploymentId}`,
+	(scope) =>
+		createSandboxToken(
+			scope.organizationId,
+			scope.projectId,
+			scope.deploymentId,
+		),
+);
+
+/** Signed token for a sandbox scope; see {@link scopeTokenCache}. */
 export async function sandboxScopeToken(
 	scope: SandboxScope,
 	now = Date.now(),
 ): Promise<string> {
-	const key = `${scope.organizationId}/${scope.projectId}/${scope.deploymentId}`;
-	const cached = sandboxTokens.get(key);
-	if (cached && cached.refreshAt > now) {
-		return cached.token;
-	}
-	const token = await createSandboxToken(
-		scope.organizationId,
-		scope.projectId,
-		scope.deploymentId,
-	);
-	if (sandboxTokens.size >= MAX_CACHED_SANDBOX_TOKENS) {
-		sandboxTokens.clear();
-	}
-	sandboxTokens.set(key, { token, refreshAt: now + SANDBOX_TOKEN_TTL_MS / 2 });
-	return token;
+	return (await sandboxCredential(scope, now)).token;
 }
+
+/** Deployment a worker's AI token is signed for. */
+export interface AiTokenScope {
+	projectId: string;
+	deploymentId: string;
+}
+
+/**
+ * Handler entrypoint that hands an AI-enabled worker a current AI token for its
+ * own deployment, pinned by props. The worker's runtime asks for one whenever
+ * its token passes half its lifetime, so the loaded worker never has to be
+ * reloaded to stay authorized.
+ */
+export const AI_TOKEN_ENTRYPOINT = "PloyAiTokenService";
+
+/** AI token for a deployment; see {@link scopeTokenCache}. */
+export const aiScopeCredential = scopeTokenCache<AiTokenScope>(
+	AI_TOKEN_TTL_MS,
+	(scope) => `${scope.projectId}/${scope.deploymentId}`,
+	(scope) => createAIToken(scope.projectId, scope.deploymentId),
+);
 
 /** Handler entrypoint that serves service-binding calls. */
 export const SERVICE_ENTRYPOINT = "PloyDeploymentService";
@@ -298,9 +348,46 @@ export const SERVICE_CALLER_HEADER = "X-Ploy-Service-Caller";
 
 /**
  * Service bindings may chain (A -> B -> C). Beyond this depth the handler
- * refuses the request rather than letting a cycle exhaust the isolate.
+ * refuses the request, so a binding cycle fails fast with a 508.
  */
 export const MAX_SERVICE_DEPTH = 8;
+
+/**
+ * Service-binding calls one organization may have in flight on this handler.
+ * The chain depth reaches the handler through the calling worker, which could
+ * reset it, so this cap is what bounds a cycle that dodges the depth check.
+ */
+export const MAX_IN_FLIGHT_SERVICE_CALLS = 512;
+
+const inFlightServiceCalls = new Map<string, number>();
+
+/**
+ * Takes one of an organization's in-flight service-call slots, or returns
+ * null when all are taken. Call the returned function once the call is done.
+ */
+export function acquireServiceCallSlot(
+	organizationId: string,
+	limit = MAX_IN_FLIGHT_SERVICE_CALLS,
+): (() => void) | null {
+	const inFlight = inFlightServiceCalls.get(organizationId) ?? 0;
+	if (inFlight >= limit) {
+		return null;
+	}
+	inFlightServiceCalls.set(organizationId, inFlight + 1);
+	let released = false;
+	return () => {
+		if (released) {
+			return;
+		}
+		released = true;
+		const remaining = (inFlightServiceCalls.get(organizationId) ?? 1) - 1;
+		if (remaining > 0) {
+			inFlightServiceCalls.set(organizationId, remaining);
+		} else {
+			inFlightServiceCalls.delete(organizationId);
+		}
+	};
+}
 
 /**
  * Props the handler pins onto a deployment service binding when it loads a
@@ -320,18 +407,15 @@ export interface DeploymentServiceProps {
 	 * project moving to another organization by more than a resolver refresh.
 	 */
 	callerOrganizationId: string;
-	/**
-	 * How many service bindings the calling worker's own invocation already
-	 * passed through. Carried in the props rather than the request, because the
-	 * calling worker builds that request and could otherwise reset the count.
-	 */
-	depth: number;
 }
 
 /**
- * Depth a request arrived with. Informational only — the authoritative count
- * lives in {@link DeploymentServiceProps.depth}; this is what the handler
- * pipeline uses as a backstop against a forged header.
+ * How many service bindings the invocation behind a request already passed
+ * through. The handler sets it on each call it scopes; the service runtime
+ * copies it from the invocation onto the calls that invocation makes. It is
+ * not pinned in the binding's props, because a cached worker serves
+ * invocations at every depth: {@link MAX_IN_FLIGHT_SERVICE_CALLS} bounds a
+ * worker that resets it.
  */
 export function serviceInvocationDepth(request: Request): number {
 	const raw = request.headers.get(SERVICE_DEPTH_HEADER);

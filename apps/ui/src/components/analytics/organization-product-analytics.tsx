@@ -4,6 +4,7 @@ import { ArrowUpRight, BarChart3, Search } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { projectAnalyticsHref } from "@/lib/analytics-navigation";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -39,7 +40,7 @@ export function OrganizationProductAnalytics({ orgId }: { orgId: string }) {
 	return (
 		<div className="space-y-6">
 			<div>
-				<h1 className="text-2xl font-bold">Product analytics</h1>
+				<h2 className="text-xl font-semibold">Product analytics</h2>
 				<p className="text-muted-foreground mt-2 text-sm">
 					Choose a project to explore product events, acquisition, audiences,
 					conversion, retention, and verified revenue.
@@ -110,7 +111,7 @@ export function OrganizationProductAnalytics({ orgId }: { orgId: string }) {
 									<div className="min-w-0 flex-1">
 										<Link
 											className="font-medium hover:underline"
-											href={`/dashboard/${orgId}/${project.id}/product-analytics`}
+											href={projectAnalyticsHref(orgId, project.id, "product")}
 										>
 											{project.name}
 										</Link>
@@ -118,18 +119,35 @@ export function OrganizationProductAnalytics({ orgId }: { orgId: string }) {
 											Explicit event collection · Project-scoped queries
 										</p>
 									</div>
-									<Button
-										variant="outline"
-										size="sm"
-										render={
-											<Link
-												href={`/dashboard/${orgId}/${project.id}/product-analytics`}
-											/>
-										}
-									>
-										Open analytics
-										<ArrowUpRight className="ml-2 h-4 w-4" />
-									</Button>
+									<div className="flex flex-wrap gap-2">
+										<Button
+											variant="ghost"
+											size="sm"
+											render={
+												<Link
+													href={projectAnalyticsHref(orgId, project.id, "web")}
+												/>
+											}
+										>
+											Web analytics
+										</Button>
+										<Button
+											variant="outline"
+											size="sm"
+											render={
+												<Link
+													href={projectAnalyticsHref(
+														orgId,
+														project.id,
+														"product",
+													)}
+												/>
+											}
+										>
+											Product analytics
+											<ArrowUpRight className="ml-2 h-4 w-4" />
+										</Button>
+									</div>
 								</div>
 							))}
 						</div>

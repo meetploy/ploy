@@ -6,12 +6,17 @@ import { resolveDeploymentId } from "@/services/deployment-resolver.js";
 import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 
 import { publishRequestLogEntry } from "@meetploy/cache";
+import { db } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { WORKER_JOB_KINDS, type WorkerJobKind } from "@meetploy/shared";
+import { recordAnalyticsRequestLink } from "@meetploy/tools/analytics-identity";
 
 import type { QueuedRequestLogEntry } from "@meetploy/cache";
 
 export const requestsRoutes = new OpenAPIHono();
+
+/** Not an x-ploy-* name: public ingress strips those reserved headers. */
+const ANALYTICS_CONTEXT_HEADER = "ploy-analytics-context";
 
 // request_log.request_size and response_size are int4 columns; one oversized
 // value would fail the whole batch insert.
@@ -172,6 +177,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			trigger: payload.trigger,
 		};
 		await publishRequestLogEntry(entry);
+		await linkAnalyticsRequest(payload.id, deploymentId, payload.headers);
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -197,3 +203,34 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		});
 	}
 });
+/**
+ * Link a request to a consented product analytics context sent by the SDK's
+ * same-origin fetch. The header value is never stored; failure never drops
+ * the request log.
+ */
+async function linkAnalyticsRequest(
+	id: string,
+	deploymentId: string,
+	headers: Record<string, string> | undefined,
+): Promise<void> {
+	const context = Object.entries(headers ?? {}).find(
+		([name]) => name.toLowerCase() === ANALYTICS_CONTEXT_HEADER,
+	)?.[1];
+	if (!context || !z.uuid().safeParse(context).success) {
+		return;
+	}
+	try {
+		const deployment = await db.query.deployment.findFirst({
+			where: { id: deploymentId },
+			columns: { projectId: true },
+		});
+		if (deployment?.projectId) {
+			await recordAnalyticsRequestLink(deployment.projectId, id, context);
+		}
+	} catch (error) {
+		logger.warn("Failed to link request to analytics context", {
+			deploymentId,
+			err: error,
+		});
+	}
+}

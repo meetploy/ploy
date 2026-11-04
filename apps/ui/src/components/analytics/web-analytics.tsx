@@ -17,6 +17,7 @@ import {
 	AnalyticsSeriesChart,
 	AnalyticsTopPaths,
 } from "@/components/analytics";
+import { AnalyticsVisits } from "@/components/analytics/analytics-people";
 import { DestructiveConfirmation } from "@/components/analytics/product-analytics-settings";
 import { formatMilliseconds } from "@/lib/analytics-format";
 import { useDashboardContext } from "@/lib/dashboard-context";
@@ -37,6 +38,7 @@ import {
 
 import type { AnalyticsTimeRange } from "@/components/analytics/time-range-select";
 import type { paths } from "@/lib/api/v1";
+import type { AnalyticsWindow } from "@/lib/product-analytics";
 
 type WebAnalyticsConfig =
 	paths["/projects/{id}/web-analytics/config"]["get"]["responses"][200]["content"]["application/json"];
@@ -109,11 +111,18 @@ function useWebAnalyticsKeys(projectId: string) {
 export function WebAnalyticsPanel({
 	projectId,
 	timeRange,
+	end,
 }: {
 	projectId: string;
 	timeRange: AnalyticsTimeRange;
+	end: string;
 }) {
 	const api = useApi();
+	const hours = { "6h": 6, "24h": 24, "7d": 168, "30d": 720 }[timeRange];
+	const window: AnalyticsWindow = {
+		start: new Date(new Date(end).getTime() - hours * 3600000).toISOString(),
+		end,
+	};
 	const { selectedOrganization } = useDashboardContext();
 	const canManage = canManageOrganization(selectedOrganization?.userRole);
 	const config = api.useQuery("get", "/projects/{id}/web-analytics/config", {
@@ -146,6 +155,11 @@ export function WebAnalyticsPanel({
 	return (
 		<div className="space-y-6">
 			<WebAnalyticsReport projectId={projectId} timeRange={timeRange} />
+			<AnalyticsVisits
+				key={window.start}
+				projectId={projectId}
+				window={window}
+			/>
 			<WebAnalyticsSettings
 				projectId={projectId}
 				config={config.data}
@@ -173,6 +187,10 @@ function PrivacyNotes() {
 				Query strings and fragments are dropped; path segments that look like
 				IDs, emails or tokens are masked. Visitors with Global Privacy Control
 				or Do Not Track enabled are not counted.
+			</li>
+			<li>
+				Optional correlation can link the current pageview to consented product
+				identity and explicitly instrumented requests; this is off by default.
 			</li>
 			<li>
 				Counts are estimates from browser beacons: known bots are filtered, but

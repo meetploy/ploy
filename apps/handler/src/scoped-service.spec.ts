@@ -3,14 +3,18 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+	AI_TOKEN_TTL_MS,
 	SERVICE_RUNTIME_CODE,
 	SANDBOX_TOKEN_TTL_MS,
+	verifyAIToken,
 	verifySandboxToken,
 } from "@meetploy/shared";
 
 import {
+	aiScopeCredential,
 	fetchScopedService,
 	MAX_SERVICE_DEPTH,
+	acquireServiceCallSlot,
 	isScopedPathAllowed,
 	runtimeServiceScopes,
 	scopeDeploymentRequest,
@@ -21,6 +25,7 @@ import {
 } from "./scoped-service.js";
 import {
 	generateWrapperCode,
+	PloyAiTokenService,
 	PloyDeploymentService,
 	type WrapperConfig,
 } from "./serve.js";
@@ -334,7 +339,6 @@ const serviceProps: DeploymentServiceProps = {
 	callerProjectId: "project",
 	callerDeploymentId: "deployment",
 	callerOrganizationId: "org",
-	depth: 0,
 };
 
 describe("service bindings", () => {
@@ -467,6 +471,27 @@ describe("service binding runtime", () => {
 		});
 	});
 
+	it("passes the calling invocation's chain depth on to the call", async () => {
+		const fetch = vi.fn((request: Request) =>
+			Promise.resolve(new Response(request.url)),
+		);
+		const call = async (headers: Record<string, string>) => {
+			await initializeService({ fetch }, "http://api.ploy.dev/", {
+				context: new Request("https://app.ploy.dev/", { headers }),
+			}).fetch("/", { headers: { "X-Ploy-Service-Depth": "0" } });
+			return fetch.mock.calls.at(-1)?.[0].headers.get("X-Ploy-Service-Depth");
+		};
+
+		expect(
+			await call({
+				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-Service-Depth": "3",
+			}),
+		).toBe("3");
+		expect(await call({ "X-Ploy-Service-Depth": "3" })).toBeNull();
+		expect(await call({})).toBeNull();
+	});
+
 	it("answers 503 for a binding without a target", async () => {
 		const response = await initializeService(undefined, null, {
 			name: "API",
@@ -495,9 +520,11 @@ describe("PloyDeploymentService", () => {
 	it("breaks the chain at the depth limit", async () => {
 		const info = vi.spyOn(console, "info").mockImplementation(() => {});
 		const response = await PloyDeploymentService.fetch(
-			new Request("http://api.ploy.dev/"),
+			new Request("http://api.ploy.dev/", {
+				headers: { "X-Ploy-Service-Depth": String(MAX_SERVICE_DEPTH) },
+			}),
 			{} as never,
-			ctx({ ...serviceProps, depth: MAX_SERVICE_DEPTH }),
+			ctx(serviceProps),
 		);
 		expect(response.status).toBe(508);
 		expect(info).toHaveBeenCalledWith({
@@ -507,6 +534,25 @@ describe("PloyDeploymentService", () => {
 			}),
 		});
 		info.mockRestore();
+	});
+});
+
+describe("acquireServiceCallSlot", () => {
+	it("caps an organization's in-flight calls and frees a slot once", () => {
+		const first = acquireServiceCallSlot("org-cap", 2);
+		const second = acquireServiceCallSlot("org-cap", 2);
+		expect(first).not.toBeNull();
+		expect(second).not.toBeNull();
+		expect(acquireServiceCallSlot("org-cap", 2)).toBeNull();
+		expect(acquireServiceCallSlot("other-org", 2)).not.toBeNull();
+
+		first?.();
+		first?.();
+		const third = acquireServiceCallSlot("org-cap", 2);
+		expect(third).not.toBeNull();
+		expect(acquireServiceCallSlot("org-cap", 2)).toBeNull();
+		second?.();
+		third?.();
 	});
 });
 
@@ -593,5 +639,54 @@ describe("sandbox bindings", () => {
 		} finally {
 			later.mockRestore();
 		}
+	});
+});
+
+describe("AI token service", () => {
+	it("signs the pinned deployment and reuses the token for half its lifetime", async () => {
+		const scope = { projectId: "project", deploymentId: "ai-cached" };
+		const now = Date.now();
+		const first = await aiScopeCredential(scope, now);
+		expect(first.refreshAt).toBe(now + AI_TOKEN_TTL_MS / 2);
+		await expect(verifyAIToken(first.token)).resolves.toMatchObject({
+			typ: "ai",
+			projectId: "project",
+			deploymentId: "ai-cached",
+		});
+		expect(await aiScopeCredential(scope, now + AI_TOKEN_TTL_MS / 2 - 1)).toBe(
+			first,
+		);
+		const later = vi
+			.spyOn(Date, "now")
+			.mockReturnValue(now + AI_TOKEN_TTL_MS / 2);
+		try {
+			const refreshed = await aiScopeCredential(
+				scope,
+				now + AI_TOKEN_TTL_MS / 2,
+			);
+			expect(refreshed.token).not.toBe(first.token);
+		} finally {
+			later.mockRestore();
+		}
+	});
+
+	it("answers with a token for its props' deployment only", async () => {
+		const call = (props: unknown) =>
+			PloyAiTokenService.fetch(
+				new Request("http://ai-token/", {
+					headers: { "X-Ploy-Deployment-Id": "victim" },
+				}),
+				{} as never,
+				{ props } as never,
+			);
+		const response = await call({
+			aiTokenScope: { projectId: "project", deploymentId: "deployment" },
+		});
+		const { token } = (await response.json()) as { token: string };
+		await expect(verifyAIToken(token)).resolves.toMatchObject({
+			projectId: "project",
+			deploymentId: "deployment",
+		});
+		expect((await call(undefined)).status).toBe(403);
 	});
 });

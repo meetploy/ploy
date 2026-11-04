@@ -2,6 +2,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const publishRequestLogEntry = vi.fn();
 const resolveDeploymentId = vi.fn();
+const recordAnalyticsRequestLink = vi.fn();
+const findDeployment = vi.fn();
+
+vi.mock("@meetploy/tools/analytics-identity", () => ({
+	recordAnalyticsRequestLink,
+}));
+
+vi.mock("@meetploy/db", async (importOriginal) => {
+	const actual = await importOriginal();
+	return {
+		...(actual as object),
+		db: { query: { deployment: { findFirst: findDeployment } } },
+	};
+});
 
 vi.mock("@/services/deployment-resolver.js", () => ({
 	resolveDeploymentId,
@@ -38,6 +52,56 @@ describe("request log ingestion", () => {
 		vi.clearAllMocks();
 		resolveDeploymentId.mockResolvedValue("deployment_123");
 		publishRequestLogEntry.mockResolvedValue(undefined);
+		findDeployment.mockResolvedValue({ projectId: "project_1" });
+		recordAnalyticsRequestLink.mockResolvedValue(true);
+	});
+
+	it("links a consented analytics context after publishing without storing it", async () => {
+		const context = "4f8b7c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e";
+		const entry = await ingest({
+			headers: { "Ploy-Analytics-Context": context, "user-agent": "UA" },
+			userAgent: "UA",
+		});
+
+		expect((entry as { headers: object }).headers).toEqual({
+			"user-agent": "UA",
+		});
+		expect(findDeployment).toHaveBeenCalledWith({
+			where: { id: "deployment_123" },
+			columns: { projectId: true },
+		});
+		expect(recordAnalyticsRequestLink).toHaveBeenCalledWith(
+			"project_1",
+			"log_1",
+			context,
+		);
+		expect(publishRequestLogEntry.mock.invocationCallOrder[0]).toBeLessThan(
+			recordAnalyticsRequestLink.mock.invocationCallOrder[0] ?? 0,
+		);
+	});
+
+	it("ignores reserved, malformed or missing analytics context headers", async () => {
+		await ingest({
+			headers: {
+				"x-ploy-analytics-context": "4f8b7c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e",
+			},
+		});
+		await ingest({ headers: { "ploy-analytics-context": "not-a-uuid" } });
+		await ingest({});
+
+		expect(findDeployment).not.toHaveBeenCalled();
+		expect(recordAnalyticsRequestLink).not.toHaveBeenCalled();
+	});
+
+	it("keeps the request log when linking fails", async () => {
+		recordAnalyticsRequestLink.mockRejectedValue(new Error("db down"));
+		const entry = await ingest({
+			headers: {
+				"ploy-analytics-context": "4f8b7c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e",
+			},
+		});
+
+		expect(entry).toMatchObject({ id: "log_1" });
 	});
 
 	it("stores only the user agent from the request headers", async () => {
