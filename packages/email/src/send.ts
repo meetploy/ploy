@@ -181,6 +181,19 @@ async function authorizeSend(input: SendTarget): Promise<AuthorizedSend> {
 	const recipients = [...to, ...cc, ...bcc];
 	await assertNotSuppressed(input.organizationId, recipients);
 
+	if (
+		!(await consumeDailyQuota(
+			input.organizationId,
+			"organization",
+			access.organizationDailyLimit,
+			recipients.length,
+		))
+	) {
+		throw new EmailError(
+			"quota_exceeded",
+			"The daily email limit for this organization has been reached.",
+		);
+	}
 	const scope = input.projectId ?? input.organizationId;
 	if (
 		!(await consumeDailyQuota(
@@ -196,7 +209,13 @@ async function authorizeSend(input: SendTarget): Promise<AuthorizedSend> {
 		);
 	}
 	for (const recipient of recipients) {
-		if (!(await consumeRecipientQuota(input.organizationId, recipient))) {
+		if (
+			!(await consumeRecipientQuota(
+				input.organizationId,
+				recipient,
+				input.purpose,
+			))
+		) {
 			throw new EmailError(
 				"recipient_rate_limited",
 				`Too many emails to ${recipients.length > 1 ? recipient : "this address"}. Try again later.`,

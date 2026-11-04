@@ -33,6 +33,7 @@ const adminEmailAccessSchema = z.object({
 	useCase: z.string(),
 	reviewNote: z.string().nullable(),
 	projectDailyLimit: z.number(),
+	organizationDailyLimit: z.number(),
 	requestedByEmail: z.string().nullable(),
 	createdAt: z.date(),
 	reviewedAt: z.date().nullable(),
@@ -78,6 +79,7 @@ async function serialize(
 		useCase: access.useCase,
 		reviewNote: access.reviewNote,
 		projectDailyLimit: access.projectDailyLimit,
+		organizationDailyLimit: access.organizationDailyLimit,
 		requestedByEmail: requester?.email ?? null,
 		createdAt: access.createdAt,
 		reviewedAt: access.reviewedAt,
@@ -271,4 +273,36 @@ adminEmail.openapi(suspendRoute, async (c) => {
 	return c.json({ request: await serialize(organizationId) }, 200);
 });
 
+const limitsRoute = createRoute({
+	method: "patch",
+	path: "/email/access/{organizationId}/limits",
+	request: {
+		params: orgParams,
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						organizationDailyLimit: z.number().int().min(1).max(1_000_000),
+					}),
+				},
+			},
+		},
+	},
+	responses: accessResponse,
+});
+adminEmail.openapi(limitsRoute, async (c) => {
+	const { organizationId } = c.req.valid("param");
+	const { organizationDailyLimit } = c.req.valid("json");
+	await loadAccess(organizationId);
+	await db
+		.update(tables.emailAccess)
+		.set({ organizationDailyLimit })
+		.where(eq(tables.emailAccess.organizationId, organizationId));
+	logger.info("Updated organization email limit", {
+		organizationId,
+		organizationDailyLimit,
+		adminId: c.get("user")?.id,
+	});
+	return c.json({ request: await serialize(organizationId) }, 200);
+});
 export default adminEmail;
