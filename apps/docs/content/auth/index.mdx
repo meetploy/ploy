@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Authentication
 
-Ploy Auth gives your app its own user accounts and sessions without running an auth server. Users are stored in one of your [databases](/databases), and Ploy serves the sign-in endpoints on your app's own domain under `/_ploy/auth/*`.
+Ploy Auth gives your app its own user accounts and sessions without running an auth server. Users are stored in one of your [databases](/databases), and Ploy serves the sign-in endpoints on your app's own domain under `/_ploy/auth/*`. Your application tables can share that database and reference `ploy_users(id)` with real foreign keys; see [sharing the auth database](/auth/users#same-database-foreign-keys-and-joins).
 
 Users can sign in with:
 
