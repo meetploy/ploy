@@ -6,6 +6,9 @@ on:
       - main
       - hotfix
   pull_request: {}
+  merge_group:
+    branches:
+      - main
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,7 +50,7 @@ jobs:
           cleanup: false
 
       # Reads (never writes) the per-app layer cache that images.yml maintains on main.
-      # builder is not part of the compose smoke test, so it is only verified to build.
+      # Every final image, including builder, must have an executable default command.
       - name: Build ${{ matrix.app }} image
         uses: docker/build-push-action@v6
         with:
@@ -56,10 +59,15 @@ jobs:
           target: ${{ matrix.app }}
           platforms: linux/amd64
           tags: ghcr.io/${{ github.repository }}-${{ matrix.app }}:test
-          outputs: ${{ matrix.app == 'builder' && 'type=cacheonly' || format('type=docker,dest={0}/{1}.tar', runner.temp, matrix.app) }}
+          outputs: type=docker,dest=${{ runner.temp }}/${{ matrix.app }}.tar
           cache-from: type=gha,scope=${{ matrix.app }}-linux-amd64
           build-args: |
             APP_VERSION=test
+
+      - name: Verify final runtime image
+        run: |
+          docker load -i "${{ runner.temp }}/${{ matrix.app }}.tar"
+          node .github/test-runtime-image.mjs "ghcr.io/${{ github.repository }}-${{ matrix.app }}:test" "${{ matrix.app }}"
 
       - name: Upload ${{ matrix.app }} image
         if: matrix.app != 'builder'

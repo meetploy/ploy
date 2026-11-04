@@ -1,62 +1,117 @@
-import nodemailer from "nodemailer";
-
+import { db, EmailDomainStatus, EmailPurpose } from "@meetploy/db";
+import { EmailError, sendEmail as sendPloyEmail } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
+import { parseMailbox } from "@meetploy/shared";
 
-const smtpHost = process.env.SMTP_HOST;
-const smtpPort = parseInt(process.env.SMTP_PORT ?? "587", 10);
-const smtpUser = process.env.SMTP_USER;
-const smtpPass = process.env.SMTP_PASS;
-const smtpFromEmail =
-	process.env.SMTP_FROM_EMAIL ?? "contact@email.meetploy.com";
-const replyToEmail = process.env.SMTP_REPLY_TO_EMAIL ?? "contact@meetploy.com";
 const uiUrl = process.env.UI_URL ?? "http://localhost:3002";
 
-function getTransporter() {
-	if (!smtpHost || !smtpUser || !smtpPass) {
-		return null;
-	}
-
-	return nodemailer.createTransport({
-		host: smtpHost,
-		port: smtpPort,
-		secure: smtpPort === 465,
-		auth: {
-			user: smtpUser,
-			pass: smtpPass,
-		},
-	});
+function platformFrom(): string {
+	return process.env.PLATFORM_EMAIL_FROM ?? "Ploy <contact@meetploy.com>";
 }
 
 interface SendEmailOptions {
 	to: string;
 	subject: string;
 	html: string;
+	text: string;
 }
 
-export async function sendEmail({ to, subject, html }: SendEmailOptions) {
-	const transporter = getTransporter();
+export type PlatformEmailResult = "sent" | "unconfigured" | "failed";
 
-	if (!transporter) {
-		logger.warn("SMTP not configured, email not sent", { to, subject });
-		return false;
+/** The organization that owns the platform sender's verified Ploy Email domain. */
+async function platformSenderOrganization(
+	from: string,
+): Promise<string | null> {
+	const domain = parseMailbox(from)?.domain;
+	if (!domain) {
+		return null;
+	}
+	const row = await db.query.emailDomain.findFirst({
+		where: {
+			domain: { eq: domain.toLowerCase() },
+			status: EmailDomainStatus.VERIFIED,
+		},
+		columns: { organizationId: true },
+	});
+	return row?.organizationId ?? null;
+}
+
+/** Sends a Ploy account email through Ploy Email from `PLATFORM_EMAIL_FROM`. */
+export async function deliverPlatformEmail({
+	to,
+	subject,
+	html,
+	text,
+}: SendEmailOptions): Promise<PlatformEmailResult> {
+	const from = platformFrom();
+	const organizationId = await platformSenderOrganization(from);
+	if (!organizationId) {
+		logger.warn(
+			"Platform email sender has no verified Ploy Email domain, email not sent",
+			{ from, subject },
+		);
+		return "unconfigured";
 	}
 
 	try {
-		await transporter.sendMail({
-			from: smtpFromEmail,
-			replyTo: replyToEmail,
+		await sendPloyEmail({
+			organizationId,
+			projectId: null,
+			purpose: EmailPurpose.AUTH,
+			from,
 			to,
 			subject,
 			html,
+			text,
 		});
-		return true;
+		return "sent";
 	} catch (error) {
+		if (error instanceof EmailError) {
+			logger.warn("Platform email not sent", { subject, code: error.code });
+			return "failed";
+		}
 		logger.error(
-			"Failed to send email",
+			"Failed to send platform email",
 			error instanceof Error ? error : new Error(String(error)),
 		);
-		return false;
+		return "failed";
 	}
+}
+
+export async function sendEmail(options: SendEmailOptions): Promise<boolean> {
+	return (await deliverPlatformEmail(options)) === "sent";
+}
+
+interface VerificationEmailOptions {
+	email: string;
+	url: string;
+}
+
+export async function sendVerificationEmail({
+	email,
+	url,
+}: VerificationEmailOptions): Promise<PlatformEmailResult> {
+	const html = `
+		<h1>Welcome to Ploy!</h1>
+		<p>Please click the link below to verify your email address:</p>
+		<a href="${url}">Verify Email</a>
+		<p>If you didn't create an account, you can safely ignore this email.</p>
+		<p>Have feedback? Let us know by replying to this email – we might also have some free credits for you!</p>
+	`;
+	const text = `Welcome to Ploy!
+
+Verify your email address: ${url}
+
+If you didn't create an account, you can safely ignore this email.
+
+Have feedback? Let us know by replying to this email – we might also have some free credits for you!`;
+
+	return await deliverPlatformEmail({
+		to: email,
+		subject: "Verify your email address",
+		html,
+		text,
+	});
 }
 
 interface OrganizationInvitationEmailOptions {
@@ -104,10 +159,19 @@ export async function sendOrganizationInvitation({
 		</div>
 	`;
 
+	const text = `${inviterName} has invited you to join ${organizationName} as a ${roleDisplay} on Ploy.
+
+Accept the invitation: ${inviteUrl}
+
+This invitation expires in 1 year. If you don't have an account, you'll be able to create one when accepting.
+
+If you didn't expect this invitation, you can safely ignore this email.`;
+
 	const sent = await sendEmail({
 		to: email,
 		subject: `You've been invited to join ${organizationName} on Ploy`,
 		html,
+		text,
 	});
 
 	if (!sent) {
@@ -153,10 +217,17 @@ export async function sendPasswordReset({
 		</div>
 	`;
 
+	const text = `You requested to reset your password for your Ploy account.
+
+Reset your password: ${resetUrl}
+
+This link expires in 1 hour. If you didn't request this, you can safely ignore this email.`;
+
 	const sent = await sendEmail({
 		to: email,
 		subject: "Reset your Ploy password",
 		html,
+		text,
 	});
 
 	if (!sent) {

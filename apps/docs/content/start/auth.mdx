@@ -30,6 +30,8 @@ auth:
   binding: AUTH_DB
 ```
 
+Your application tables can live in the auth database and reference `ploy_users(id)` with foreign keys; a separate database is optional. See [sharing the auth database](/auth/users#same-database-foreign-keys-and-joins) for the additional migration binding, table-safety guidance, and local-development limitation.
+
 ### 3. Add AuthProvider
 
 Wrap your application with the `AuthProvider`:
