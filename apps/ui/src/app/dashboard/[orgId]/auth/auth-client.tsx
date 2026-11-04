@@ -539,15 +539,16 @@ function SessionDomainSetting({
 			</p>
 			{value !== (authBinding.cookieDomain ?? HOST_ONLY) && (
 				<p className="text-xs text-muted-foreground">
-					Applies to new sign-ins; existing sessions keep their scope until they
-					end. Passkeys created before the change only work with the previous
-					setting, so users add them again.
+					Applies to new sign-ins. Shared sessions stop working if their domain
+					changes or loses verification; host-only sessions stay host-only. Keep
+					another sign-in method available before changing the domain, then add
+					and test a new passkey before removing the old one.
 				</p>
 			)}
 			{unavailable && (
 				<p className="text-xs text-destructive">
 					This domain is no longer a verified custom domain of the project, so
-					sessions stay on each host.
+					shared sessions are rejected and new sign-ins stay on each host.
 				</p>
 			)}
 		</div>
