@@ -85,3 +85,39 @@ describe("Next.js auth helpers", () => {
 		headerStore.delete("host");
 	});
 });
+describe("duplicate session cookies", () => {
+	it("prefers an authenticated shared token over an older host-only cookie", async () => {
+		const shared = `header.${Buffer.from(JSON.stringify({ cookieDomain: "example.com" })).toString("base64url")}.signature`;
+		cookieStore.set("ploy_session", "old-host-session");
+		headerStore.set(
+			"cookie",
+			`ploy_session=old-host-session; ploy_session=${shared}`,
+		);
+		getUser.mockImplementation(async (token: string) =>
+			token === shared ? user : null,
+		);
+		try {
+			expect(await getSessionToken()).toBe(shared);
+			expect(await currentUser()).toEqual(user);
+			expect(getUser).toHaveBeenCalledWith(shared);
+		} finally {
+			headerStore.delete("cookie");
+		}
+	});
+	it("never trusts a domain claim without binding verification", async () => {
+		const forged = `header.${Buffer.from(JSON.stringify({ cookieDomain: "example.com" })).toString("base64url")}.forged`;
+		cookieStore.set("ploy_session", "old-host-session");
+		headerStore.set(
+			"cookie",
+			`ploy_session=old-host-session; ploy_session=${forged}`,
+		);
+		getUser.mockResolvedValue(null);
+		try {
+			expect(await getSessionToken()).toBe("old-host-session");
+			expect(await currentUser()).toBeNull();
+			expect(getUser).toHaveBeenCalledWith(forged);
+		} finally {
+			headerStore.delete("cookie");
+		}
+	});
+});
