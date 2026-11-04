@@ -153,24 +153,14 @@ export function authEmailSender(
 	};
 }
 
-/**
- * The binding's cookie domain when it applies to this request: the public
- * host is under it and it is still valid for the project. Re-validated on
- * every request so a removed or unverified custom domain stops sharing
- * sessions immediately.
- */
-export async function activeCookieDomain(input: {
+/** Revalidate even without a public origin: binding calls must reject sessions issued for a domain that has lost trust. */
+async function validatedCookieDomain(input: {
 	cookieDomain: string | null;
-	origin: string | null;
 	projectId: string;
 	organizationId: string;
 }): Promise<string | null> {
-	const { cookieDomain, origin } = input;
-	if (
-		!cookieDomain ||
-		!origin ||
-		!isHostWithinDomain(new URL(origin).hostname, cookieDomain)
-	) {
+	const { cookieDomain } = input;
+	if (!cookieDomain) {
 		return null;
 	}
 	const reason = await projectCookieDomainError({
@@ -272,12 +262,17 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	}
 
 	const origin = parsePublicOrigin(c.req.header("X-Ploy-Public-Origin"));
-	const cookieDomain = await activeCookieDomain({
+	const trustedCookieDomain = await validatedCookieDomain({
 		cookieDomain: binding.cookieDomain,
-		origin,
 		projectId,
 		organizationId: deployment.project.organizationId,
 	});
+	const cookieDomain =
+		trustedCookieDomain &&
+		origin &&
+		isHostWithinDomain(new URL(origin).hostname, trustedCookieDomain)
+			? trustedCookieDomain
+			: null;
 	return {
 		scope: projectId,
 		analytics: c.req.path.includes("/auth/analytics/")
@@ -307,6 +302,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 				origin !== null &&
 				isOriginWithinCookieDomain(candidate, cookieDomain, origin)),
 		cookieDomain,
+		validatedCookieDomain: trustedCookieDomain,
 		clientIp: c.req.header("X-Ploy-Client-Ip") ?? null,
 		secureCookies: origin
 			? origin.startsWith("https:")

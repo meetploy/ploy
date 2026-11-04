@@ -404,7 +404,7 @@ describe("shared session domain", () => {
 	it("ignores the domain on hosts outside it", async () => {
 		const res = await signup("https://shop.ploy.app");
 		expect(domainCookies(res)).toEqual([]);
-		expect(cookieDomainError).not.toHaveBeenCalled();
+		expect(cookieDomainError).toHaveBeenCalled();
 	});
 
 	it("trusts sibling origins under the domain and nothing broader", async () => {
@@ -577,4 +577,76 @@ it("a verified preview signs into the production account without changing its se
 	const disabled = await app.request("/runtime/proj_1/preview/auth/config");
 	expect(disabled.status).toBe(404);
 	sqlite.db.close();
+});
+describe("shared domain trust after removal", () => {
+	it.each(["not verified", "belongs to another organization"])(
+		"rejects shared cookie and binding bearer replay when %s",
+		async (reason) => {
+			sqlite.db = new DatabaseSync(":memory:");
+			cookieDomainError.mockReset();
+			cookieDomainError.mockResolvedValue(null);
+			findDeployment.mockResolvedValue({
+				id: "dep_1",
+				branch: "main",
+				project: {
+					organizationId: "org_1",
+					name: "Shop",
+					repository: { defaultBranch: "main" },
+				},
+			});
+			findBinding.mockResolvedValue(
+				binding({
+					databaseId: `db_${Math.random()}`,
+					cookieDomain: "example.com",
+				}),
+			);
+			const signup = await app.request("/runtime/proj_1/dep_1/auth/signup", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-Ploy-Public-Origin": "https://app.example.com",
+				},
+				body: JSON.stringify({
+					email: "a@example.com",
+					password: "password123",
+				}),
+			});
+			const cookie = signup.headers
+				.getSetCookie()
+				.find(
+					(value) =>
+						value.startsWith("ploy_session=") && !value.includes("Max-Age=0"),
+				)!
+				.split(";")[0];
+			const token = cookie.slice("ploy_session=".length);
+			const me = (headers: Record<string, string>) =>
+				app.request("/runtime/proj_1/dep_1/auth/me", { headers });
+			expect((await me({ Authorization: `Bearer ${token}` })).status).toBe(200);
+			cookieDomainError.mockResolvedValue(reason);
+			const rejected = await me({
+				Cookie: cookie,
+				"X-Ploy-Public-Origin": "https://app.example.com",
+			});
+			expect(rejected.status).toBe(401);
+			expect(
+				rejected.headers
+					.getSetCookie()
+					.some(
+						(value) =>
+							value.startsWith("ploy_session=;") &&
+							value.includes("Domain=example.com") &&
+							value.includes("Max-Age=0"),
+					),
+			).toBe(true);
+			for (const headers of [
+				{ Authorization: `Bearer ${token}`, "X-Ploy-Public-Origin": "" },
+				{
+					Authorization: `Bearer ${token}`,
+					"X-Ploy-Public-Origin": "https://other.ploy.app",
+				},
+			]) {
+				expect((await me(headers)).status).toBe(401);
+			}
+		},
+	);
 });
