@@ -2,7 +2,11 @@
 
 Vendor-neutral, dependency-free TypeScript event SDK and deterministic product-query engine. Event names and property meanings are application-defined; no domain-specific event taxonomy is built in.
 
-This new package is not available on npm until its first release. Publication metadata and scoped semantic-release configuration are prepared; npm trusted publishing setup and the actual release remain rollout prerequisites. Neither publication nor registry setup is performed by this implementation. Until release, use the workspace package exports.
+```sh
+npm install @meetploy/analytics
+```
+
+ESM only. Entry points: `@meetploy/analytics` (everything), `/client`, `/server`, `/engine`, `/ploy-auth` and `/wire`.
 
 ## Browser
 

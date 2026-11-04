@@ -9,7 +9,7 @@ import { Command, Option } from "commander";
 
 import { getApiClient } from "@/lib/api-client.js";
 import { exitOnApiError, requireData } from "@/lib/api-request.js";
-import { parseIntStrict } from "@/lib/cli.js";
+import { parseIntStrict, parseMaxLifetime } from "@/lib/cli.js";
 
 import { resolveEmailDomain } from "./email.js";
 
@@ -63,6 +63,9 @@ export interface AuthUpdateOptions {
 	emailCode?: boolean;
 	requireEmailVerification?: boolean;
 	sessionExpiry?: number;
+	sessionUpdateAge?: number;
+	sessionMaxLifetime?: number | null;
+	sessionCookieCache?: number;
 	emailDomain?: string;
 	emailFromLocalPart?: string;
 	emailFromName?: string;
@@ -126,6 +129,21 @@ export function createAuthCommand(): Command {
 		.option(
 			"--session-expiry <seconds>",
 			"Session lifetime in seconds (300 to 7776000)",
+			parseIntStrict,
+		)
+		.option(
+			"--session-update-age <seconds>",
+			"Extend a used session once its expiry is this old; 0 keeps a fixed expiry",
+			parseIntStrict,
+		)
+		.option(
+			"--session-max-lifetime <seconds>",
+			"Lower age cap in seconds (3600 to 34560000); 'none' keeps the 400-day token ceiling",
+			parseMaxLifetime,
+		)
+		.option(
+			"--session-cookie-cache <seconds>",
+			"Seconds /me may answer from a signed cookie (0 to 600); 0 turns it off",
 			parseIntStrict,
 		)
 		.option(
@@ -282,6 +300,15 @@ function printBinding(binding: AuthBinding): void {
 		`  Email verification:   ${binding.requireEmailVerification ? "required" : "not required"}`,
 	);
 	console.log(`  Session expiry:       ${String(binding.sessionExpiry)}s`);
+	console.log(
+		`  Session refresh:      ${binding.sessionUpdateAge > 0 ? `every ${String(binding.sessionUpdateAge)}s` : "off"}`,
+	);
+	console.log(
+		`  Max session age:      ${binding.sessionMaxLifetime === null ? "400 days (no lower cap)" : `${String(binding.sessionMaxLifetime)}s`}`,
+	);
+	console.log(
+		`  Session cookie cache: ${binding.sessionCookieCacheMaxAge > 0 ? `${String(binding.sessionCookieCacheMaxAge)}s` : "off"}`,
+	);
 	console.log(`  Sender:               ${sender(binding)}`);
 	console.log(
 		`  Template overrides:   ${templates.length > 0 ? templates.join(", ") : "none"}`,
@@ -454,6 +481,9 @@ export async function buildAuthBindingUpdate(
 		emailCodeEnabled: options.emailCode,
 		requireEmailVerification: options.requireEmailVerification,
 		sessionExpiry: options.sessionExpiry,
+		sessionUpdateAge: options.sessionUpdateAge,
+		sessionMaxLifetime: options.sessionMaxLifetime,
+		sessionCookieCacheMaxAge: options.sessionCookieCache,
 		emailFromLocalPart: options.emailFromLocalPart,
 	};
 	if (options.emailFromName !== undefined) {

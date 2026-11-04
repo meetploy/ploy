@@ -15,7 +15,12 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { parseAuthScopes, supportsCustomAuthScopes } from "@meetploy/shared";
 
 import { createAuthAnalyticsRoutes } from "./analytics.js";
-import { isHostWithinDomain } from "./cookie-domain.js";
+import {
+	isHostWithinDomain,
+	cookieScope,
+	clearCookie,
+	clearPreviousCookieScope,
+} from "./cookie-domain.js";
 import {
 	emailCodeMessage,
 	magicLinkMessage,
@@ -48,6 +53,17 @@ import { openProviderToken, sealProviderToken } from "./provider-tokens.js";
 import { AUTH_RATE_LIMITS, type AuthRateLimitName } from "./rate-limit.js";
 import { migrateAuthSchema } from "./schema.js";
 import {
+	clearSessionCache,
+	clearSessionFresh,
+	markNewSession,
+	readSessionCache,
+	refreshSession,
+	sessionLifetime,
+	writeSessionCache,
+	type StoredSession,
+	cookieSessionToken,
+} from "./session.js";
+import {
 	createEmailCode,
 	createEmailVerificationToken,
 	createPasswordResetToken,
@@ -69,7 +85,6 @@ import {
 	verifyPasswordResetToken,
 	verifySessionToken,
 	isCookieDomainTrusted,
-	sharedSessionCookie,
 	sessionCookieDomain,
 } from "./tokens.js";
 import {
@@ -386,24 +401,6 @@ async function insertUser(
 	};
 }
 
-/** Path and, when configured, the shared parent domain of every auth cookie. */
-function cookieScope(rt: AuthRuntime): { path: "/"; domain?: string } {
-	return rt.cookieDomain
-		? { path: "/", domain: rt.cookieDomain }
-		: { path: "/" };
-}
-
-/**
- * Expire a cookie under the scope it was set with, and the host-only variant
- * too, so a cookie set before the domain was configured is cleared as well.
- */
-function clearCookie(c: AuthContext, rt: AuthRuntime, name: string): void {
-	deleteCookie(c, name, { path: "/" });
-	if (rt.cookieDomain) {
-		deleteCookie(c, name, cookieScope(rt));
-	}
-}
-
 /**
  * Passkey relying party ID. With a cookie domain it is that parent domain, so
  * one passkey works on every subdomain that shares the session.
@@ -440,12 +437,14 @@ async function startSession(
 ): Promise<void> {
 	const previous = verifySessionToken(sessionToken(c, rt) ?? "", rt.secret);
 	clearPreviousCookieScope(c, rt, SESSION_COOKIE, previous?.cookieDomain);
+	clearSessionFresh(c, rt);
 	const { token, sessionId, expiresAt } = createSessionToken(
 		user.id,
 		user.email,
 		rt.secret,
 		rt.settings.sessionExpiry,
 		rt.cookieDomain,
+		sessionLifetime(rt.settings),
 	);
 	await rt.store.execute(
 		`INSERT INTO ${rt.tables.sessions} (id, user_id, token_hash, expires_at, created_at)
@@ -463,32 +462,33 @@ async function startSession(
 		sameSite: "Lax",
 		maxAge: rt.settings.sessionExpiry,
 	});
+	markNewSession(c, rt, expiresAt);
 }
 
 function sessionToken(c: AuthContext, rt: AuthRuntime): string | undefined {
-	const cookie = getCookie(c, SESSION_COOKIE);
-	const shared = sharedSessionCookie(
-		c.req.header("Cookie"),
-		rt.secret,
-		sessionCookieDomain(rt),
-	);
-	if (shared) {
-		if (cookie !== shared && rt.cookieDomain) {
+	const selected = cookieSessionToken(c, rt);
+	if (selected) {
+		if (getCookie(c, SESSION_COOKIE) !== selected && rt.cookieDomain) {
 			deleteCookie(c, SESSION_COOKIE, { path: "/" });
 		}
-		return shared;
-	}
-	if (cookie) {
-		return cookie;
+		return selected;
 	}
 	const header = c.req.header("Authorization");
 	return header?.startsWith("Bearer ") ? header.slice(7) : undefined;
 }
 
-async function currentUser(
+interface ActiveSession {
+	user: StoredUser;
+	sessionId: string;
+	expiresAt: number;
+	nextRefreshAt: number;
+}
+
+/** The request's live session, extended when it is due for a refresh. */
+async function currentSession(
 	c: AuthContext,
 	rt: AuthRuntime,
-): Promise<StoredUser | null> {
+): Promise<ActiveSession | null> {
 	const token = sessionToken(c, rt);
 	if (!token) {
 		return null;
@@ -501,15 +501,38 @@ async function currentUser(
 		clearPreviousCookieScope(c, rt, SESSION_COOKIE, payload.cookieDomain);
 		return null;
 	}
-	const sessions = await rt.store.query<{ revoked: number; user_id: string }>(
-		`SELECT revoked, user_id FROM ${rt.tables.sessions} WHERE token_hash = ?`,
+	const sessions = await rt.store.query<StoredSession>(
+		`SELECT id, user_id, revoked, expires_at, created_at FROM ${rt.tables.sessions} WHERE token_hash = ?`,
 		[hashToken(token)],
 	);
 	const session = sessions[0];
-	if (!session || session.revoked === 1 || session.user_id !== payload.sub) {
+	if (
+		!session ||
+		session.revoked === 1 ||
+		session.id !== payload.jti ||
+		session.user_id !== payload.sub ||
+		!(Date.parse(session.expires_at) > Date.now())
+	) {
 		return null;
 	}
-	return (await findUserById(rt, payload.sub)) ?? null;
+	const user = await findUserById(rt, payload.sub);
+	if (!user) {
+		return null;
+	}
+	const plan = await refreshSession(c, rt, token, payload, session);
+	return {
+		user,
+		sessionId: session.id,
+		expiresAt: plan.expiresAt,
+		nextRefreshAt: plan.nextRefreshAt,
+	};
+}
+
+async function currentUser(
+	c: AuthContext,
+	rt: AuthRuntime,
+): Promise<StoredUser | null> {
+	return (await currentSession(c, rt))?.user ?? null;
 }
 
 async function requireUser(
@@ -1432,6 +1455,9 @@ export function createAuthRoutes(
 			await ensureSchema(rt);
 		}
 		c.set("authRuntime", rt);
+		if (c.req.method !== "GET") {
+			clearSessionCache(c, rt);
+		}
 		await next();
 		const allowedOrigin = corsOrigin(c, rt);
 		if (allowedOrigin) {
@@ -1676,6 +1702,7 @@ export function createAuthRoutes(
 					`UPDATE ${rt.tables.users} SET email_verified = 1, updated_at = ? WHERE id = ? AND email = ?`,
 					[now(), user.id, user.email],
 				);
+				clearSessionCache(c, rt);
 			}
 			return c.redirect(withStatus(target, "email_verified"), 302);
 		}),
@@ -1947,6 +1974,7 @@ export function createAuthRoutes(
 				SESSION_COOKIE,
 				token ? verifySessionToken(token, rt.secret)?.cookieDomain : null,
 			);
+			clearSessionFresh(c, rt);
 			return c.json({ success: true });
 		}),
 	);
@@ -1959,15 +1987,26 @@ export function createAuthRoutes(
 			if (!token) {
 				throw new AuthHttpError(401, "Missing authentication", "unauthorized");
 			}
-			const user = await currentUser(c, rt);
-			if (!user) {
+			const cached = readSessionCache(c, rt, token);
+			if (cached) {
+				return c.json({ user: cached });
+			}
+			const session = await currentSession(c, rt);
+			if (!session) {
+				if (cookieSessionToken(c, rt) === token) {
+					clearCookie(c, rt, SESSION_COOKIE);
+					clearSessionCache(c, rt);
+					clearSessionFresh(c, rt);
+				}
 				throw new AuthHttpError(
 					401,
 					"Invalid or expired session",
 					"unauthorized",
 				);
 			}
-			return c.json({ user: toPublicUser(user) });
+			const user = toPublicUser(session.user);
+			writeSessionCache(c, rt, token, { ...session, user });
+			return c.json({ user });
 		}),
 	);
 
@@ -2457,20 +2496,4 @@ export function createAuthRoutes(
 	);
 
 	return app;
-}
-function clearPreviousCookieScope(
-	c: AuthContext,
-	rt: AuthRuntime,
-	name: string,
-	domain: string | null | undefined,
-): void {
-	const host = rt.authBaseUrl ? new URL(rt.authBaseUrl).hostname : null;
-	if (
-		domain &&
-		domain !== rt.cookieDomain &&
-		host &&
-		isHostWithinDomain(host, domain)
-	) {
-		deleteCookie(c, name, { path: "/", domain });
-	}
 }

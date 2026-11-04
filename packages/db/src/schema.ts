@@ -2444,6 +2444,12 @@ export const projectAuthBinding = snakeCase.table(
 		magicLinkEnabled: boolean().notNull().default(false),
 		emailCodeEnabled: boolean().notNull().default(false),
 		sessionExpiry: integer().notNull().default(604800),
+		// Extend a used session once its expiry is this old; 0 never extends.
+		sessionUpdateAge: integer().notNull().default(86400),
+		// Absolute cap in seconds after sign-in; null allows the platform maximum.
+		sessionMaxLifetime: integer(),
+		// Seconds /me may serve from a signed cookie; 0 disables the cache.
+		sessionCookieCacheMaxAge: integer().notNull().default(0),
 		// Parent domain shared by the session cookie; null keeps it host-only.
 		cookieDomain: text(),
 		// Sender for auth emails; null sends from the org's ploy.email domain.

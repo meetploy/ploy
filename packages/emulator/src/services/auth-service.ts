@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { error as logError, log } from "@/utils/logger.js";
 
-import { parseAuthScopes } from "@meetploy/shared";
+import { AUTH_SESSION_DEFAULTS, parseAuthScopes } from "@meetploy/shared";
 import {
 	authTables,
 	cookieDomainShapeError,
@@ -221,11 +221,14 @@ export function createEmulatorAuthRoutes(
 		resolveRuntime: (c) => {
 			const settings = db
 				.prepare(
-					"SELECT session_token_expiry, allow_signups, require_name, require_email_verification, email_templates, cookie_domain FROM auth_settings WHERE id = 1",
+					"SELECT session_token_expiry, session_update_age, session_max_lifetime, session_cookie_cache_max_age, allow_signups, require_name, require_email_verification, email_templates, cookie_domain FROM auth_settings WHERE id = 1",
 				)
 				.get() as
 				| {
 						session_token_expiry: number;
+						session_update_age: number;
+						session_max_lifetime: number | null;
+						session_cookie_cache_max_age: number;
 						allow_signups: number;
 						require_name: number;
 						require_email_verification: number;
@@ -263,7 +266,11 @@ export function createEmulatorAuthRoutes(
 					emailCodeEnabled: true,
 					allowSignups: (settings?.allow_signups ?? 1) === 1,
 					requireName: settings?.require_name === 1,
-					sessionExpiry: settings?.session_token_expiry ?? 604800,
+					sessionExpiry:
+						settings?.session_token_expiry ?? AUTH_SESSION_DEFAULTS.expiry,
+					sessionUpdateAge: settings?.session_update_age,
+					sessionMaxLifetime: settings?.session_max_lifetime,
+					sessionCookieCacheMaxAge: settings?.session_cookie_cache_max_age,
 					requireEmailVerification:
 						(settings?.require_email_verification ?? 1) === 1,
 					providers,

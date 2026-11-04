@@ -69,6 +69,21 @@ export interface AuthSettings {
 	/** Session lifetime in seconds. */
 	sessionExpiry: number;
 	/**
+	 * Seconds after which a used session is extended to `sessionExpiry` from
+	 * now. 0 keeps the expiry fixed at sign-in. Defaults to one day.
+	 */
+	sessionUpdateAge?: number;
+	/**
+	 * Longest a session may be extended to, in seconds after sign-in. Null or
+	 * missing allows up to `MAX_SESSION_LIFETIME`.
+	 */
+	sessionMaxLifetime?: number | null;
+	/**
+	 * Seconds `/me` may answer from a signed cookie without reading the
+	 * database. Revocation elsewhere takes up to this long. 0 disables it.
+	 */
+	sessionCookieCacheMaxAge?: number;
+	/**
 	 * Refuse password sign-in until the email address is verified. Only
 	 * enforced while an email sender is configured.
 	 */
