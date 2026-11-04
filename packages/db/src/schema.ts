@@ -2388,6 +2388,8 @@ export const projectAuthBinding = snakeCase.table(
 		magicLinkEnabled: boolean().notNull().default(false),
 		emailCodeEnabled: boolean().notNull().default(false),
 		sessionExpiry: integer().notNull().default(604800),
+		// Call the deployment's `auth` hooks on sign-up, sign-in and other events.
+		hooksEnabled: boolean().notNull().default(false),
 		// Sender for auth emails; null sends from the org's ploy.email domain.
 		emailDomainId: cText().references(() => emailDomain.id, {
 			onDelete: "set null",

@@ -104,7 +104,26 @@ export type { ServiceBinding } from "./service.js";
 export type { ScheduledEvent, ScheduledHandler } from "./scheduled.js";
 
 // Auth types
-export type { PloyAuth, PloyUser } from "./auth.js";
+export type {
+	AfterEmailVerifiedEvent,
+	AfterIdentityLinkedEvent,
+	AfterPasswordChangeEvent,
+	AfterPasswordResetEvent,
+	AfterSignInEvent,
+	AfterSignOutEvent,
+	AfterSignUpEvent,
+	AuthHookEventBase,
+	AuthHookRejection,
+	AuthHooks,
+	AuthMethod,
+	AuthProvider,
+	BeforeSignInEvent,
+	BeforeSignInResult,
+	BeforeSignUpEvent,
+	BeforeSignUpResult,
+	PloyAuth,
+	PloyUser,
+} from "./auth.js";
 
 // Email types
 export type {
