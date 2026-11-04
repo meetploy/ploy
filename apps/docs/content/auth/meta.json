@@ -14,6 +14,7 @@
 		"passkeys",
 		"subdomains",
 		"users",
+		"hooks",
 		"migrate"
 	]
 }

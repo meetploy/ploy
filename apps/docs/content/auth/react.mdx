@@ -121,6 +121,10 @@ The binding extends due sessions in the database, but cannot renew browser cooki
 
 To call Google or GitHub APIs for the user, configure [additional scopes](/auth/social#request-additional-scopes) and call `env.PLOY_AUTH.getProviderToken(sessionToken, provider)` inside the worker. Provider tokens are not exposed by `useAuth()`; return only the API data your UI needs.
 
+## Server-side lifecycle hooks
+
+Add an `auth` property alongside `fetch` on your worker's default export; see [auth hooks](/auth/hooks). If you use Ploy Start, register `.auth({ ... })` before `.build()` ([example](/auth/hooks#meetploystart)). Hooks run on the server, not in `AuthProvider` or `useAuth()`. Deployed hooks require dashboard opt-in.
+
 ## 5. Run it locally
 
 ```bash

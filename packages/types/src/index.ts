@@ -105,6 +105,22 @@ export type { ScheduledEvent, ScheduledHandler } from "./scheduled.js";
 
 // Auth types
 export type {
+	AfterEmailVerifiedEvent,
+	AfterIdentityLinkedEvent,
+	AfterPasswordChangeEvent,
+	AfterPasswordResetEvent,
+	AfterSignInEvent,
+	AfterSignOutEvent,
+	AfterSignUpEvent,
+	AuthHookEventBase,
+	AuthHookRejection,
+	AuthHooks,
+	AuthMethod,
+	AuthProvider,
+	BeforeSignInEvent,
+	BeforeSignInResult,
+	BeforeSignUpEvent,
+	BeforeSignUpResult,
 	PloyAuth,
 	PloyAuthProvider,
 	PloyProviderToken,

@@ -25,10 +25,10 @@ From then on, a sign-in on any host under the domain sets the session cookie for
 The list offers verified project domains and their parents. Ploy checks eligibility when you save and on every auth request, including server-side binding checks:
 
 - It must be a verified custom domain that serves this project, or a parent of one. `example.com` is allowed once `app.example.com` is verified.
-- It must not cover a custom domain of another organization.
+- It must not cover a verified custom domain of another organization, including verified redirect-only domains. A pending, unverified registration alone does not establish ownership or invalidate your shared sessions.
 - Public suffixes such as `com`, `co.uk` or `github.io`, IP addresses, and Ploy's own domains (deployment and preview URLs and `ploy.email` domains) are never allowed. A session cookie on a shared domain would be readable by every other app on it.
 
-If the domain is removed, loses verification, or overlaps another organization, existing shared sessions and sign-in flows are rejected, including bearer-token and server-side binding checks. New sign-ins use host-only cookies. Hosts outside the configured domain, such as your default deployment URL, always set host-only cookies.
+If the domain is removed, loses verification, or overlaps a verified domain of another organization, existing shared sessions and sign-in flows are rejected, including bearer-token and server-side binding checks. New sign-ins use host-only cookies. Hosts outside the configured domain, such as your default deployment URL, always set host-only cookies.
 
 <Callout type="warn">
 	Every host under the domain receives the session cookie and may make

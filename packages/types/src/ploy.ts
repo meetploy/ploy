@@ -3,6 +3,7 @@
  * Core types for defining Ploy handlers and exports.
  */
 
+import type { AuthHooks } from "./auth.js";
 import type { EmailHandler } from "./email.js";
 import type { QueueMessageEvent } from "./queue.js";
 import type { ScheduledHandler } from "./scheduled.js";
@@ -124,6 +125,12 @@ export interface PloyHandler<TEnv = unknown> {
 	 * @param ctx - Execution context.
 	 */
 	email?: EmailHandler<TEnv>;
+
+	/**
+	 * Ploy Auth lifecycle hooks. Called while Auth hooks are turned on in the
+	 * project's auth settings, and always during `ploy dev`.
+	 */
+	auth?: AuthHooks<TEnv>;
 }
 
 /**

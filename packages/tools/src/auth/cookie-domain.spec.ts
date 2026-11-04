@@ -81,14 +81,14 @@ describe("cookieDomainError", () => {
 		).not.toBeNull();
 	});
 
-	it("rejects a domain that covers another organization's custom domain", () => {
+	it("rejects a domain that covers another organization's verified custom domain", () => {
 		expect(
 			check("example.com", [
 				own("app.example.com"),
 				own("shop.example.com", {
 					projectId: "other",
 					organizationId: "other-org",
-					verified: false,
+					verified: true,
 				}),
 			]),
 		).toContain("another organization");
@@ -154,4 +154,36 @@ describe("normalizeCookieDomain", () => {
 	it("lowercases and strips surrounding dots", () => {
 		expect(normalizeCookieDomain(" .Example.COM. ")).toBe("example.com");
 	});
+});
+describe("foreign cookie-domain claims", () => {
+	it.each([true, false])(
+		"ignores a pending foreign claim until verified (serving=%s)",
+		(serving) => {
+			const claim = own("random.example.com", {
+				projectId: "attacker-project",
+				organizationId: "attacker-org",
+				verified: false,
+				serving,
+			});
+			const covered = [own("app.example.com"), claim];
+			expect(check("example.com", covered)).toBeNull();
+			claim.verified = true;
+			expect(check("example.com", covered)).toContain("another organization");
+		},
+	);
+	it.each([{ verified: false }, { serving: false }])(
+		"still requires the project's own verified serving domain (%j)",
+		(extra) => {
+			expect(
+				check("example.com", [
+					own("app.example.com", extra),
+					own("random.example.com", {
+						projectId: "attacker-project",
+						organizationId: "attacker-org",
+						verified: false,
+					}),
+				]),
+			).toContain("must be a verified custom domain");
+		},
+	);
 });

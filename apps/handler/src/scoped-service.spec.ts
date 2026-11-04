@@ -249,6 +249,27 @@ describe("runtime service scopes", () => {
 		expect(withoutEmail).toContain('code: "no_email_handler"');
 	});
 
+	it("runs auth hooks only on the trusted path of a deployment with auth", () => {
+		const source = generateWrapperCode(config);
+		expect(source).toContain(
+			'if (trustedInternal && request.headers.get("X-Ploy-Auth-Hook")) {',
+		);
+		expect(source).toContain(
+			"return await __ployRunAuthHook(userWorkerModule, request, userEnv, ctx);",
+		);
+		expect(source.indexOf("__ployRunAuthHook(userWorkerModule")).toBeLessThan(
+			source.indexOf("userWorkerModule.fetch("),
+		);
+		expect(
+			generateWrapperCode({ ...config, handlersKey: "handlers.js" }),
+		).toContain(
+			"__ployRunAuthHook((ployHandlers && ployHandlers.auth ? ployHandlers : userWorkerModule)",
+		);
+		expect(
+			generateWrapperCode({ ...config, authBinding: undefined }),
+		).not.toContain("X-Ploy-Auth-Hook");
+	});
+
 	it("omits services the deployment does not bind", () => {
 		expect(
 			runtimeServiceScopes({

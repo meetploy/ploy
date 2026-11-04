@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initializeDatabases, type DatabaseManager } from "@/utils/sqlite.js";
+
+import { runAuthHook } from "@meetploy/shared";
 
 import {
 	createEmulatorAuthRoutes,
@@ -104,6 +106,51 @@ describe("emulator auth", () => {
 			}),
 		});
 		expect(blocked.status).toBe(403);
+	});
+
+	it("runs the local worker's auth hooks", async () => {
+		const worker = vi.fn((_url: string | URL | Request, init?: RequestInit) =>
+			runAuthHook(
+				{
+					auth: {
+						beforeSignUp: (event: { email: string }) =>
+							event.email.endsWith("@blocked.test")
+								? { allow: false, message: "Not here." }
+								: { metadata: { source: "hook" } },
+					},
+				},
+				new Request("http://localhost:8787/", init),
+				{},
+				{},
+			),
+		);
+		vi.stubGlobal("fetch", worker);
+		try {
+			const app = createEmulatorAuthRoutes(
+				manager.emulatorDb,
+				{},
+				"http://localhost:8787",
+			);
+			const signup = (email: string) =>
+				app.request("http://localhost:4003/signup", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ email, password: "password123" }),
+				});
+			const blocked = await signup("dev@blocked.test");
+			expect(blocked.status).toBe(403);
+			expect(await blocked.json()).toMatchObject({
+				code: "signup_blocked",
+				message: "Not here.",
+			});
+			const allowed = await signup("dev@example.com");
+			expect(await allowed.json()).toMatchObject({
+				user: { metadata: { source: "hook" } },
+			});
+			expect(worker.mock.calls[0]?.[0]).toBe("http://localhost:8787");
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("applies the local session settings", async () => {

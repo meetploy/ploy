@@ -29,6 +29,11 @@ import {
 	verifyEmailMessage,
 } from "./emails.js";
 import {
+	AUTH_METADATA_MAX_BYTES,
+	AuthHookFailedError,
+	type AuthHookDecision,
+} from "./hooks.js";
+import {
 	hostedPageHeaders,
 	renderForgotPasswordPage,
 	renderHostedPage,
@@ -97,6 +102,8 @@ import {
 	type StoredUser,
 } from "./types.js";
 
+import type { AuthAfterHookName, AuthBeforeHookName } from "@meetploy/shared";
+import type { AuthHookEventBase, AuthMethod } from "@meetploy/types";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
@@ -174,7 +181,6 @@ interface StoredToken {
 	created_at: string;
 }
 
-const MAX_METADATA_BYTES = 1024;
 const MAGIC_LINK_PURPOSE = "magic_link";
 const EMAIL_CODE_PURPOSE = "email_code";
 /** Expired link tokens are kept this long before they are deleted. */
@@ -303,10 +309,14 @@ function readMetadata(
 		);
 	}
 	const metadata = (raw as Record<string, unknown> | undefined) ?? null;
-	if (metadata && JSON.stringify(metadata).length > MAX_METADATA_BYTES) {
+	if (
+		metadata &&
+		new TextEncoder().encode(JSON.stringify(metadata)).byteLength >
+			AUTH_METADATA_MAX_BYTES
+	) {
 		throw new AuthHttpError(
 			400,
-			`metadata must be at most ${MAX_METADATA_BYTES} bytes`,
+			`metadata must be at most ${AUTH_METADATA_MAX_BYTES} bytes`,
 			"invalid_request",
 		);
 	}
@@ -463,6 +473,132 @@ async function startSession(
 		maxAge: rt.settings.sessionExpiry,
 	});
 	markNewSession(c, rt, expiresAt);
+}
+
+interface AuthSource {
+	method: AuthMethod;
+	provider: AuthProviderId | null;
+}
+
+const PASSKEY_SOURCE: AuthSource = { method: "passkey", provider: null };
+
+function hookEvent<T extends object>(
+	rt: AuthRuntime,
+	fields: T,
+): AuthHookEventBase & T {
+	return { id: randomUUID(), occurredAt: now(), ip: rt.clientIp, ...fields };
+}
+
+/** Send an after hook in the background; it never fails the request. */
+function notify(
+	rt: AuthRuntime,
+	name: AuthAfterHookName,
+	fields: object,
+): void {
+	if (rt.hooks) {
+		void rt.hooks.after(name, hookEvent(rt, fields));
+	}
+}
+
+/**
+ * Run a before hook. A refusal fails with `refusal.code` and the hook's
+ * message; a hook that throws, times out or cannot be reached fails closed.
+ */
+async function runBeforeHook(
+	rt: AuthRuntime,
+	name: AuthBeforeHookName,
+	fields: object,
+	refusal: { code: string; message: string },
+): Promise<AuthHookDecision | null> {
+	if (!rt.hooks) {
+		return null;
+	}
+	const decision = await rt.hooks
+		.before(name, hookEvent(rt, fields))
+		.catch((error: unknown) => {
+			throw error instanceof AuthHookFailedError
+				? new AuthHttpError(
+						503,
+						"Sign-in is temporarily unavailable. Please try again.",
+						"hook_failed",
+					)
+				: error;
+		});
+	if (!decision.allow) {
+		throw new AuthHttpError(
+			403,
+			decision.message ?? refusal.message,
+			refusal.code,
+		);
+	}
+	return decision;
+}
+
+/** Run `beforeSignUp`; resolves to the metadata to create the account with. */
+async function approveSignUp(
+	rt: AuthRuntime,
+	input: AuthSource & {
+		email: string;
+		metadata: Record<string, unknown> | null;
+	},
+): Promise<Record<string, unknown> | null> {
+	const decision = await runBeforeHook(rt, "beforeSignUp", input, {
+		code: "signup_blocked",
+		message: "Sign-up is not allowed for this account.",
+	});
+	return decision?.metadata === undefined ? input.metadata : decision.metadata;
+}
+
+/**
+ * Create an account approved by `beforeSignUp` (run here unless the caller
+ * already did) and announce it.
+ */
+async function createUser(
+	rt: AuthRuntime,
+	input: Parameters<typeof insertUser>[1],
+	source: AuthSource,
+	approved = false,
+): Promise<StoredUser> {
+	const metadata = approved
+		? input.metadata
+		: await approveSignUp(rt, {
+				email: input.email,
+				metadata: input.metadata,
+				...source,
+			});
+	const user = await insertUser(rt, { ...input, metadata });
+	const publicUser = toPublicUser(user);
+	notify(rt, "afterSignUp", { user: publicUser, ...source });
+	if (input.emailVerified) {
+		notify(rt, "afterEmailVerified", { user: publicUser });
+	}
+	return user;
+}
+
+/**
+ * Start a session after `beforeSignIn` allowed it; a sign-up approved by
+ * `beforeSignUp` skips that check.
+ */
+async function signIn(
+	c: AuthContext,
+	rt: AuthRuntime,
+	user: StoredUser,
+	source: AuthSource & { newUser: boolean },
+): Promise<void> {
+	const publicUser = toPublicUser(user);
+	if (!source.newUser) {
+		await runBeforeHook(
+			rt,
+			"beforeSignIn",
+			{ user: publicUser, method: source.method, provider: source.provider },
+			{
+				code: "signin_blocked",
+				message: "Sign-in is not allowed for this account.",
+			},
+		);
+	}
+	await startSession(c, rt, user);
+	notify(rt, "afterSignIn", { user: publicUser, ...source });
 }
 
 function sessionToken(c: AuthContext, rt: AuthRuntime): string | undefined {
@@ -987,34 +1123,46 @@ async function claimUnverifiedAccount(
 		`UPDATE ${sessions} SET revoked = 1 WHERE user_id = ?`,
 		[user.id],
 	);
-	return (await findUserById(rt, user.id)) ?? user;
+	const claimed = (await findUserById(rt, user.id)) ?? user;
+	notify(rt, "afterEmailVerified", { user: toPublicUser(claimed) });
+	return claimed;
 }
 
 /**
- * The user a used sign-in link or code signs in: the account it was sent to,
- * or a new one created from it when sign-ups are allowed.
+ * Sign in with a used sign-in link or code: the account it was sent to, or a
+ * new one created from it when sign-ups are allowed.
  */
-async function resolveMagicLinkUser(
+async function signInWithLink(
+	c: AuthContext,
 	rt: AuthRuntime,
 	link: StoredToken,
+	method: "magic_link" | "email_code",
 	invalid: () => AuthHttpError = invalidMagicLink,
 ): Promise<StoredUser> {
+	const source = { method, provider: null };
 	const existing = link.user_id
 		? await findUserById(rt, link.user_id)
 		: await findUserByEmail(rt, link.email);
 	if (link.user_id && existing?.email !== link.email) {
 		throw invalid();
 	}
-	if (existing) {
-		return await claimUnverifiedAccount(rt, existing);
+	if (!existing) {
+		requireSignups(rt);
 	}
-	requireSignups(rt);
-	return await insertUser(rt, {
-		email: link.email,
-		emailVerified: true,
-		passwordHash: "",
-		metadata: parseMetadata(link.metadata),
-	});
+	const user = existing
+		? await claimUnverifiedAccount(rt, existing)
+		: await createUser(
+				rt,
+				{
+					email: link.email,
+					emailVerified: true,
+					passwordHash: "",
+					metadata: parseMetadata(link.metadata),
+				},
+				source,
+			);
+	await signIn(c, rt, user, { ...source, newUser: !existing });
+	return user;
 }
 
 /**
@@ -1300,7 +1448,7 @@ export async function resolveOAuthUser(
 	profile: OAuthProfile,
 	signedInUserId: string | null,
 	tokens: OAuthTokens | null = null,
-): Promise<StoredUser> {
+): Promise<{ user: StoredUser; newUser: boolean }> {
 	const { identities } = rt.tables;
 	const email = profile.email ? normalizeEmail(profile.email) : null;
 	const profileJson = JSON.stringify({
@@ -1329,17 +1477,17 @@ export async function resolveOAuthUser(
 		if (!user) {
 			throw new OAuthError("Linked account no longer exists");
 		}
-		return user;
+		return { user, newUser: false };
 	}
 
-	const linkIdentity = async (userId: string) => {
+	const linkIdentity = async (user: StoredUser) => {
 		const identityId = randomUUID();
 		await rt.store.execute(
 			`INSERT INTO ${identities} (id, user_id, provider, provider_user_id, email, email_verified, profile, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			[
 				identityId,
-				userId,
+				user.id,
 				provider,
 				profile.providerUserId,
 				email,
@@ -1350,13 +1498,18 @@ export async function resolveOAuthUser(
 			],
 		);
 		await storeProviderTokens(rt, identityId, tokens);
+		notify(rt, "afterIdentityLinked", {
+			user: toPublicUser(user),
+			provider,
+			email,
+		});
 	};
 
 	if (signedInUserId) {
 		const user = await findUserById(rt, signedInUserId);
 		if (user) {
-			await linkIdentity(user.id);
-			return user;
+			await linkIdentity(user);
+			return { user, newUser: false };
 		}
 	}
 
@@ -1376,8 +1529,8 @@ export async function resolveOAuthUser(
 			);
 		}
 		const claimed = await claimUnverifiedAccount(rt, user);
-		await linkIdentity(claimed.id);
-		return claimed;
+		await linkIdentity(claimed);
+		return { user: claimed, newUser: false };
 	}
 
 	if (!rt.settings.allowSignups) {
@@ -1390,14 +1543,18 @@ export async function resolveOAuthUser(
 	if (profile.image) {
 		metadata.image = profile.image;
 	}
-	const created = await insertUser(rt, {
-		email,
-		emailVerified: profile.emailVerified,
-		passwordHash: "",
-		metadata: Object.keys(metadata).length > 0 ? metadata : null,
-	});
-	await linkIdentity(created.id);
-	return created;
+	const created = await createUser(
+		rt,
+		{
+			email,
+			emailVerified: profile.emailVerified,
+			passwordHash: "",
+			metadata: Object.keys(metadata).length > 0 ? metadata : null,
+		},
+		{ method: "oauth", provider },
+	);
+	await linkIdentity(created);
+	return { user: created, newUser: true };
 }
 
 /**
@@ -1611,12 +1768,17 @@ export function createAuthRoutes(
 			if (await findUserByEmail(rt, email)) {
 				throw new AuthHttpError(409, "User already exists", "user_exists");
 			}
-			const user = await insertUser(rt, {
-				email,
-				emailVerified: false,
-				passwordHash: await hashPassword(password),
-				metadata,
-			});
+			const source = { method: "password", provider: null } as const;
+			const user = await createUser(
+				rt,
+				{
+					email,
+					emailVerified: false,
+					passwordHash: await hashPassword(password),
+					metadata,
+				},
+				source,
+			);
 			await sendVerificationEmail(rt, user, optionalString(body, "redirect"));
 			if (requiresVerification(rt, user)) {
 				return c.json({
@@ -1624,7 +1786,7 @@ export function createAuthRoutes(
 					emailVerificationRequired: true,
 				});
 			}
-			await startSession(c, rt, user);
+			await signIn(c, rt, user, { ...source, newUser: true });
 			return c.json({ user: toPublicUser(user) });
 		}),
 	);
@@ -1662,7 +1824,11 @@ export function createAuthRoutes(
 				);
 			}
 			assertEmailVerified(rt, user);
-			await startSession(c, rt, user);
+			await signIn(c, rt, user, {
+				method: "password",
+				provider: null,
+				newUser: false,
+			});
 			return c.json({ user: toPublicUser(user) });
 		}),
 	);
@@ -1703,6 +1869,10 @@ export function createAuthRoutes(
 					[now(), user.id, user.email],
 				);
 				clearSessionCache(c, rt);
+				const verified = await findUserById(rt, user.id);
+				if (verified) {
+					notify(rt, "afterEmailVerified", { user: toPublicUser(verified) });
+				}
 			}
 			return c.redirect(withStatus(target, "email_verified"), 302);
 		}),
@@ -1770,6 +1940,11 @@ export function createAuthRoutes(
 				}),
 				"password_changed",
 			);
+			const publicUser = toPublicUser(updated);
+			notify(rt, "afterPasswordReset", { user: publicUser });
+			if (user.email_verified !== 1) {
+				notify(rt, "afterEmailVerified", { user: publicUser });
+			}
 			return c.json({ success: true });
 		}),
 	);
@@ -1829,6 +2004,10 @@ export function createAuthRoutes(
 				}),
 				"password_changed",
 			);
+			notify(rt, "afterPasswordChange", {
+				user: toPublicUser(updated),
+				kind: currentHash ? "changed" : "set",
+			});
 			return c.json({ user: toPublicUser(updated) });
 		}),
 	);
@@ -1895,8 +2074,13 @@ export function createAuthRoutes(
 			if (!claimed) {
 				throw invalidEmailCode();
 			}
-			const user = await resolveMagicLinkUser(rt, claimed, invalidEmailCode);
-			await startSession(c, rt, user);
+			const user = await signInWithLink(
+				c,
+				rt,
+				claimed,
+				"email_code",
+				invalidEmailCode,
+			);
 			return c.json({ user: toPublicUser(user) });
 		}),
 	);
@@ -1942,8 +2126,7 @@ export function createAuthRoutes(
 				if (!link) {
 					throw invalidMagicLink();
 				}
-				const user = await resolveMagicLinkUser(rt, link);
-				await startSession(c, rt, user);
+				const user = await signInWithLink(c, rt, link, "magic_link");
 				return form
 					? c.redirect(target, 302)
 					: c.json({ user: toPublicUser(user) });
@@ -1961,11 +2144,21 @@ export function createAuthRoutes(
 		handle(async (c, rt) => {
 			await rateLimit(rt, "sessionPerIp", rt.clientIp);
 			const token = sessionToken(c, rt);
-			if (token && verifySessionToken(token, rt.secret)) {
+			const payload = token ? verifySessionToken(token, rt.secret) : null;
+			if (token && payload) {
+				// The remote store discards mutation rows; claim revocation before selecting.
+				const marker = `revoked:${randomUUID()}`;
 				await rt.store.execute(
-					`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE token_hash = ?`,
-					[hashToken(token)],
+					`UPDATE ${rt.tables.sessions} SET revoked = 1, token_hash = ? WHERE token_hash = ? AND revoked = 0 AND expires_at > ?`,
+					[marker, hashToken(token), now()],
 				);
+				const revoked = await rt.store.query<{ user_id: string }>(
+					`SELECT user_id FROM ${rt.tables.sessions} WHERE token_hash = ? AND revoked = 1`,
+					[marker],
+				);
+				if (revoked[0]) {
+					notify(rt, "afterSignOut", { userId: revoked[0].user_id });
+				}
 			}
 			clearCookie(c, rt, SESSION_COOKIE);
 			clearPreviousCookieScope(
@@ -2090,14 +2283,18 @@ export function createAuthRoutes(
 				},
 			);
 			const signedIn = await currentUser(c, rt);
-			const user = await resolveOAuthUser(
+			const { user, newUser } = await resolveOAuthUser(
 				rt,
 				flow.provider,
 				profile,
 				signedIn?.id ?? null,
 				tokens,
 			);
-			await startSession(c, rt, user);
+			await signIn(c, rt, user, {
+				method: "oauth",
+				provider: flow.provider,
+				newUser,
+			});
 			return c.redirect(redirectTo, 302);
 		} catch (error) {
 			if (error instanceof OAuthError) {
@@ -2231,7 +2428,11 @@ export function createAuthRoutes(
 					userId: randomUUID(),
 					email,
 					newUser: true,
-					metadata,
+					metadata: await approveSignUp(rt, {
+						email,
+						metadata,
+						...PASSKEY_SOURCE,
+					}),
 				};
 			}
 
@@ -2288,13 +2489,18 @@ export function createAuthRoutes(
 				if (await findUserByEmail(rt, flow.email)) {
 					throw new AuthHttpError(409, "User already exists", "user_exists");
 				}
-				user = await insertUser(rt, {
-					id: flow.userId,
-					email: flow.email,
-					emailVerified: false,
-					passwordHash: "",
-					metadata: flow.metadata,
-				});
+				user = await createUser(
+					rt,
+					{
+						id: flow.userId,
+						email: flow.email,
+						emailVerified: false,
+						passwordHash: "",
+						metadata: flow.metadata,
+					},
+					PASSKEY_SOURCE,
+					true,
+				);
 			} else {
 				const signedIn = await requireUser(c, rt);
 				if (signedIn.id !== flow.userId) {
@@ -2326,7 +2532,7 @@ export function createAuthRoutes(
 				],
 			);
 			if (flow.newUser) {
-				await startSession(c, rt, user);
+				await signIn(c, rt, user, { ...PASSKEY_SOURCE, newUser: true });
 			}
 			return c.json({
 				user: toPublicUser(user),
@@ -2417,7 +2623,7 @@ export function createAuthRoutes(
 				[verification.authenticationInfo.newCounter, now(), passkey.id],
 			);
 			assertEmailVerified(rt, user);
-			await startSession(c, rt, user);
+			await signIn(c, rt, user, { ...PASSKEY_SOURCE, newUser: false });
 			return c.json({ user: toPublicUser(user) });
 		}),
 	);

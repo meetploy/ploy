@@ -2,15 +2,21 @@ import { randomUUID } from "node:crypto";
 
 import { error as logError, log } from "@/utils/logger.js";
 
-import { AUTH_SESSION_DEFAULTS, parseAuthScopes } from "@meetploy/shared";
+import {
+	AUTH_HOOK_HEADER,
+	AUTH_SESSION_DEFAULTS,
+	parseAuthScopes,
+} from "@meetploy/shared";
 import {
 	authTables,
 	cookieDomainShapeError,
+	createAuthHooks,
 	createAuthRoutes,
 	createMemoryRateLimiter,
 	isHostWithinDomain,
 	normalizeCookieDomain,
 	type AuthEmailSender,
+	type AuthHooksRuntime,
 	type AuthEmailTemplates,
 	type AuthSettings,
 	type AuthStore,
@@ -200,19 +206,45 @@ function authBaseUrl(c: Context): string {
 }
 
 /**
+ * Calls the local worker's `auth` hooks the way the platform does, through
+ * the same header the worker wrapper answers.
+ */
+export function emulatorAuthHooks(workerUrl: string): AuthHooksRuntime {
+	return createAuthHooks({
+		call: (name, event, signal) =>
+			fetch(workerUrl, {
+				method: "POST",
+				headers: {
+					[AUTH_HOOK_HEADER]: name,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ event }),
+				signal,
+			}),
+		onError: (err, attempt) => {
+			logError(
+				`Auth hook ${err.hook} failed${attempt > 1 ? ` after ${String(attempt)} attempts` : ""}: ${err.message}`,
+			);
+		},
+	});
+}
+
+/**
  * Ploy Auth for `ploy dev`, backed by the emulator's SQLite database. Password,
  * passkeys and sign-in links (delivered to the local inbox) are always
  * available locally; social providers turn on when their credentials are in
- * the environment.
+ * the environment. Auth hooks always run against `hookUrl`, the local worker.
  */
 export function createEmulatorAuthRoutes(
 	db: SqliteDatabase,
 	env: Record<string, string | undefined>,
+	hookUrl?: string,
 ) {
 	const store = sqliteStore(db);
 	const rateLimiter = createMemoryRateLimiter();
 	const providers = emulatorAuthProviders(env);
 	const email = emulatorEmailSender(db);
+	const hooks = hookUrl ? emulatorAuthHooks(hookUrl) : null;
 	// Each emulator database gets its own schema check, so the auth tables are
 	// created in this one even if another database was set up in this process.
 	const schemaKey = randomUUID();
@@ -296,6 +328,7 @@ export function createEmulatorAuthRoutes(
 						`Auth email (${kind}) failed: ${err instanceof Error ? err.message : String(err)}`,
 					);
 				},
+				hooks,
 			};
 		},
 	});

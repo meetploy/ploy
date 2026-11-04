@@ -1,3 +1,5 @@
+import type { ExecutionContext } from "./ploy.js";
+
 /**
  * Ploy Auth binding interface.
  * Available in deployed workers when auth is enabled via ploy.yaml.
@@ -72,4 +74,124 @@ export interface PloyUser {
 	updatedAt: string;
 	/** Custom metadata stored with the user */
 	metadata: Record<string, unknown> | null;
+}
+
+/** How a user signed up or signed in. */
+export type AuthMethod =
+	| "password"
+	| "oauth"
+	| "magic_link"
+	| "email_code"
+	| "passkey";
+
+/** Social sign-in providers. */
+export type AuthProvider = "google" | "apple" | "github";
+
+/** Fields every auth hook event carries. */
+export interface AuthHookEventBase {
+	/** Unique per event and stable across retries, for deduplication. */
+	id: string;
+	/** ISO 8601 timestamp of when the event happened. */
+	occurredAt: string;
+	/** The client's IP address, when known. */
+	ip: string | null;
+}
+
+export interface BeforeSignUpEvent extends AuthHookEventBase {
+	email: string;
+	/** The metadata the account will be created with. */
+	metadata: Record<string, unknown> | null;
+	method: AuthMethod;
+	/** The social provider for `method: "oauth"`, otherwise null. */
+	provider: AuthProvider | null;
+}
+
+export interface BeforeSignInEvent extends AuthHookEventBase {
+	user: PloyUser;
+	method: AuthMethod;
+	provider: AuthProvider | null;
+}
+
+/** Refuses the sign-up or sign-in; `message` is shown to the user. */
+export interface AuthHookRejection {
+	allow: false;
+	message?: string;
+}
+
+/**
+ * Return nothing to allow the sign-up, `false` or a rejection to refuse it,
+ * or `metadata` to create the account with different metadata.
+ */
+export type BeforeSignUpResult =
+	| undefined
+	| null
+	| boolean
+	| AuthHookRejection
+	| { allow?: true; metadata?: Record<string, unknown> | null };
+
+/** Return nothing to allow the sign-in, `false` or a rejection to refuse it. */
+export type BeforeSignInResult = undefined | null | boolean | AuthHookRejection;
+
+export interface AfterSignUpEvent extends AuthHookEventBase {
+	user: PloyUser;
+	method: AuthMethod;
+	provider: AuthProvider | null;
+}
+
+export interface AfterSignInEvent extends AuthHookEventBase {
+	user: PloyUser;
+	method: AuthMethod;
+	provider: AuthProvider | null;
+	/** Whether this sign-in created the account. */
+	newUser: boolean;
+}
+
+export interface AfterSignOutEvent extends AuthHookEventBase {
+	userId: string;
+}
+
+export interface AfterEmailVerifiedEvent extends AuthHookEventBase {
+	user: PloyUser;
+}
+
+export interface AfterPasswordResetEvent extends AuthHookEventBase {
+	user: PloyUser;
+}
+
+export interface AfterPasswordChangeEvent extends AuthHookEventBase {
+	user: PloyUser;
+	/** `set` when the account had no password before. */
+	kind: "changed" | "set";
+}
+
+export interface AfterIdentityLinkedEvent extends AuthHookEventBase {
+	user: PloyUser;
+	provider: AuthProvider;
+	/** The email address the provider shared, if any. */
+	email: string | null;
+}
+
+type AuthHook<TEvent, TResult, TEnv> = (
+	event: TEvent,
+	env: TEnv,
+	ctx: ExecutionContext,
+) => TResult | Promise<TResult>;
+
+/**
+ * Ploy Auth lifecycle hooks, exported as `auth` next to `fetch`. Before hooks
+ * can refuse the action; after hooks are notifications that never block it.
+ */
+export interface AuthHooks<TEnv = unknown> {
+	/** Runs before an account is created, for every sign-up method. */
+	beforeSignUp?: AuthHook<BeforeSignUpEvent, BeforeSignUpResult, TEnv>;
+	/** Runs before an existing user gets a session. */
+	beforeSignIn?: AuthHook<BeforeSignInEvent, BeforeSignInResult, TEnv>;
+	afterSignUp?: AuthHook<AfterSignUpEvent, void, TEnv>;
+	afterSignIn?: AuthHook<AfterSignInEvent, void, TEnv>;
+	afterSignOut?: AuthHook<AfterSignOutEvent, void, TEnv>;
+	/** Runs once an email address is verified, including accounts created verified. */
+	afterEmailVerified?: AuthHook<AfterEmailVerifiedEvent, void, TEnv>;
+	afterPasswordReset?: AuthHook<AfterPasswordResetEvent, void, TEnv>;
+	afterPasswordChange?: AuthHook<AfterPasswordChangeEvent, void, TEnv>;
+	afterIdentityLinked?: AuthHook<AfterIdentityLinkedEvent, void, TEnv>;
 }

@@ -137,6 +137,10 @@ For admin views that need user details next to your data, read `ploy_users` thro
 
 When you delete a user, also delete or anonymize their rows in the separate application database. SQLite cannot enforce foreign keys or perform ordinary joins across these bindings, and auth deletion does not automatically clean up that database.
 
+## Lifecycle hooks and user metadata
+
+[Lifecycle hooks](/auth/hooks) can seed public user metadata at sign-up and notify your application of new users and sessions. Metadata can originate from client input; keep permissions, suspensions, and entitlement decisions in server-owned tables, and never put credentials or secrets in metadata. Notifications are best-effort, not a replacement for querying the auth database.
+
 ## Deployments and environments
 
 - **Previews share production auth by default**, including its database and users. Owners and admins can disable **Enable on previews** under **Auth → Settings**; see [preview access](/auth#enable-auth). Preview deployments never provision auth or apply migrations.
