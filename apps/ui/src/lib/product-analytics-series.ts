@@ -27,6 +27,7 @@ export function productAnalyticsSeries(
 				timestamp,
 				events: 0,
 				anonymousActors: 0,
+				identifiedActors: 0,
 				verifiedActors: 0,
 			},
 		);

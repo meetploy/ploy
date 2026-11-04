@@ -631,7 +631,11 @@ const mocks = vi.hoisted(() => {
 		tx,
 	};
 });
-vi.mock("@meetploy/cache", () => ({ redisClient: { eval: mocks.evalRedis } }));
+vi.mock("@meetploy/cache", () => ({
+	redisClient: { eval: mocks.evalRedis },
+	getSWRCache: (_key: string, load: () => Promise<unknown>) => load(),
+	invalidateSWRCache: vi.fn(),
+}));
 vi.mock("@meetploy/db", () => ({
 	db: {
 		query: {

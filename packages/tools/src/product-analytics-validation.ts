@@ -3,6 +3,8 @@ import { createHash, createHmac } from "node:crypto";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { analyticsIdentitySchema } from "./analytics-identity-schema.js";
+
 import type { ProductAnalyticsEventSchema } from "@meetploy/db";
 
 export const MAX_BATCH_BYTES = 16384;
@@ -19,10 +21,15 @@ const shortString = z.string().max(256);
 const eventSchema = z
 	.object({
 		id: z.uuid(),
-		name: eventName,
+		name: z.union([eventName, z.literal("$identify")]),
 		version: z.number().int().min(1).max(1000).default(1),
 		timestamp: z.iso.datetime({ offset: true }),
-		anonymousId: z.string().min(1).max(128),
+		anonymousId: z
+			.string()
+			.min(1)
+			.max(128)
+			.regex(/^[^\p{Cc}]+$/u),
+		identity: analyticsIdentitySchema.optional(),
 		properties: z
 			.record(propertyName, scalar)
 			.refine((p) => Object.keys(p).length <= 20)
@@ -90,6 +97,8 @@ export const configInputSchema = z
 	.object({
 		enabled: z.boolean(),
 		authIdentityEnabled: z.boolean().default(false),
+		identifiedUsersEnabled: z.boolean().default(false),
+		correlationEnabled: z.boolean().default(false),
 		allowedOrigins: z.array(originSchema).max(20),
 		eventSchemas: z
 			.array(
@@ -114,6 +123,8 @@ export const configInputSchema = z
 	})
 	.strict();
 export type AnalyticsConfigInput = z.infer<typeof configInputSchema>;
+/** Accepted by saveAnalyticsConfig; omitted opt-in flags default to false. */
+export type AnalyticsConfigRequest = z.input<typeof configInputSchema>;
 export type IncomingEvent = z.infer<typeof eventSchema>;
 export interface AnalyticsValidationConfig {
 	projectId: string;
@@ -176,9 +187,17 @@ export function normalizeEvent(
 				"Event timestamp must be within the last 24 hours and no more than 5 minutes ahead",
 		});
 	}
-	const schema = config.eventSchemas.find(
-		(s) => s.name === event.name && s.version === event.version,
-	);
+	if (event.name === "$identify" && !event.identity) {
+		throw new HTTPException(400, {
+			message: "Identify requires identity data",
+		});
+	}
+	const schema =
+		event.name === "$identify"
+			? { properties: {} }
+			: config.eventSchemas.find(
+					(s) => s.name === event.name && s.version === event.version,
+				);
 	if (!schema) {
 		throw new HTTPException(400, { message: "Event schema is not registered" });
 	}
@@ -278,11 +297,15 @@ export function normalizeEvent(
 		dimensions,
 	};
 }
-export function publicConfig(config: AnalyticsConfigInput | undefined) {
+export function publicConfig(
+	config: AnalyticsConfigRequest | undefined,
+): AnalyticsConfigInput {
 	return config
 		? {
 				enabled: config.enabled,
-				authIdentityEnabled: config.authIdentityEnabled,
+				authIdentityEnabled: config.authIdentityEnabled ?? false,
+				identifiedUsersEnabled: config.identifiedUsersEnabled ?? false,
+				correlationEnabled: config.correlationEnabled ?? false,
 				allowedOrigins: config.allowedOrigins,
 				eventSchemas: config.eventSchemas,
 				monthlyEventLimit: config.monthlyEventLimit,
@@ -291,6 +314,8 @@ export function publicConfig(config: AnalyticsConfigInput | undefined) {
 		: {
 				enabled: false,
 				authIdentityEnabled: false,
+				identifiedUsersEnabled: false,
+				correlationEnabled: false,
 				allowedOrigins: [],
 				eventSchemas: [],
 				monthlyEventLimit: 10000,

@@ -14,6 +14,7 @@ import {
 	aiScopeCredential,
 	fetchScopedService,
 	MAX_SERVICE_DEPTH,
+	acquireServiceCallSlot,
 	isScopedPathAllowed,
 	runtimeServiceScopes,
 	scopeDeploymentRequest,
@@ -338,7 +339,6 @@ const serviceProps: DeploymentServiceProps = {
 	callerProjectId: "project",
 	callerDeploymentId: "deployment",
 	callerOrganizationId: "org",
-	depth: 0,
 };
 
 describe("service bindings", () => {
@@ -471,6 +471,27 @@ describe("service binding runtime", () => {
 		});
 	});
 
+	it("passes the calling invocation's chain depth on to the call", async () => {
+		const fetch = vi.fn((request: Request) =>
+			Promise.resolve(new Response(request.url)),
+		);
+		const call = async (headers: Record<string, string>) => {
+			await initializeService({ fetch }, "http://api.ploy.dev/", {
+				context: new Request("https://app.ploy.dev/", { headers }),
+			}).fetch("/", { headers: { "X-Ploy-Service-Depth": "0" } });
+			return fetch.mock.calls.at(-1)?.[0].headers.get("X-Ploy-Service-Depth");
+		};
+
+		expect(
+			await call({
+				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-Service-Depth": "3",
+			}),
+		).toBe("3");
+		expect(await call({ "X-Ploy-Service-Depth": "3" })).toBeNull();
+		expect(await call({})).toBeNull();
+	});
+
 	it("answers 503 for a binding without a target", async () => {
 		const response = await initializeService(undefined, null, {
 			name: "API",
@@ -499,9 +520,11 @@ describe("PloyDeploymentService", () => {
 	it("breaks the chain at the depth limit", async () => {
 		const info = vi.spyOn(console, "info").mockImplementation(() => {});
 		const response = await PloyDeploymentService.fetch(
-			new Request("http://api.ploy.dev/"),
+			new Request("http://api.ploy.dev/", {
+				headers: { "X-Ploy-Service-Depth": String(MAX_SERVICE_DEPTH) },
+			}),
 			{} as never,
-			ctx({ ...serviceProps, depth: MAX_SERVICE_DEPTH }),
+			ctx(serviceProps),
 		);
 		expect(response.status).toBe(508);
 		expect(info).toHaveBeenCalledWith({
@@ -511,6 +534,25 @@ describe("PloyDeploymentService", () => {
 			}),
 		});
 		info.mockRestore();
+	});
+});
+
+describe("acquireServiceCallSlot", () => {
+	it("caps an organization's in-flight calls and frees a slot once", () => {
+		const first = acquireServiceCallSlot("org-cap", 2);
+		const second = acquireServiceCallSlot("org-cap", 2);
+		expect(first).not.toBeNull();
+		expect(second).not.toBeNull();
+		expect(acquireServiceCallSlot("org-cap", 2)).toBeNull();
+		expect(acquireServiceCallSlot("other-org", 2)).not.toBeNull();
+
+		first?.();
+		first?.();
+		const third = acquireServiceCallSlot("org-cap", 2);
+		expect(third).not.toBeNull();
+		expect(acquireServiceCallSlot("org-cap", 2)).toBeNull();
+		second?.();
+		third?.();
 	});
 });
 

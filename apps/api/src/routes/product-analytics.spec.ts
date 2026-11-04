@@ -72,12 +72,20 @@ const mocks = vi.hoisted(() => {
 		deleteWhere,
 		returning,
 		tx,
+		aliases: vi.fn(async (_query: unknown) => ({
+			rows: [] as { anonymousHash: string; personId: string }[],
+		})),
 		userId: "user-fixture" as string | undefined,
 	};
 });
-vi.mock("@meetploy/cache", () => ({ redisClient: { eval: mocks.evalRedis } }));
+vi.mock("@meetploy/cache", () => ({
+	redisClient: { eval: mocks.evalRedis },
+	getSWRCache: (_key: string, load: () => Promise<unknown>) => load(),
+	invalidateSWRCache: vi.fn(),
+}));
 vi.mock("@meetploy/db", () => ({
 	db: {
+		execute: (query: unknown) => mocks.aliases(query),
 		query: {
 			productAnalyticsKey: { findFirst: mocks.key, findMany: mocks.keys },
 			productAnalyticsConfig: { findFirst: mocks.config },
@@ -99,6 +107,8 @@ vi.mock("@meetploy/db", () => ({
 		createdAt: "key.created_at",
 	},
 	productAnalyticsEvent: { eventId: "event.event_id" },
+	productAnalyticsAlias: { anonymousHash: "alias.anonymous_hash" },
+	productAnalyticsPerson: { id: "person.id" },
 	productAnalyticsBudget: {
 		projectId: "budget.project_id",
 		month: "budget.month",
@@ -111,10 +121,13 @@ vi.mock("@meetploy/db", () => ({
 		DEVELOPER: "developer",
 		VIEWER: "viewer",
 	},
-	sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
-		strings,
-		values,
-	}),
+	sql: Object.assign(
+		(strings: TemplateStringsArray, ...values: unknown[]) => ({
+			strings,
+			values,
+		}),
+		{ param: (value: unknown) => value },
+	),
 	withStatementTimeout: (
 		_timeout: number,
 		run: (tx: typeof mocks.tx) => Promise<unknown>,
@@ -535,6 +548,8 @@ const readPaths = [
 	"catalog",
 	"overview",
 	"dimensions?dimension=country",
+	"visits",
+	`journey?personId=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`,
 ];
 const mutations = [
 	{ method: "PUT", path: "config", body: configInput() },
@@ -543,6 +558,12 @@ const mutations = [
 	{
 		method: "DELETE",
 		path: "keys/key-fixture",
+		body: { confirmation: "DELETE" },
+	},
+	{ method: "DELETE", path: "people", body: { confirmation: "DELETE" } },
+	{
+		method: "DELETE",
+		path: `people/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`,
 		body: { confirmation: "DELETE" },
 	},
 ];
@@ -618,23 +639,29 @@ function managementSecurityTests() {
 			});
 			const response = await manage("PUT", "config", configInput());
 			expect(response.status).toBe(200);
-			expect(await response.json()).toEqual(configInput());
+			expect(await response.json()).toEqual({
+				...configInput(),
+				identifiedUsersEnabled: false,
+				correlationEnabled: false,
+			});
 			expect(response.headers.get("Cache-Control")).toBe("no-store");
 		},
 	);
-	test.each(["config", "keys/key-fixture"])(
-		"requires exact DELETE confirmation for %s",
-		async (path) => {
-			for (const body of [
-				{},
-				{ confirmation: "delete" },
-				{ confirmation: "DELETE", projectId: "forged" },
-			]) {
-				expect((await manage("DELETE", path, body)).status).toBe(400);
-			}
-			expect(mocks.tx.execute).not.toHaveBeenCalled();
-		},
-	);
+	test.each([
+		"config",
+		"keys/key-fixture",
+		"people",
+		`people/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`,
+	])("requires exact DELETE confirmation for %s", async (path) => {
+		for (const body of [
+			{},
+			{ confirmation: "delete" },
+			{ confirmation: "DELETE", projectId: "forged" },
+		]) {
+			expect((await manage("DELETE", path, body)).status).toBe(400);
+		}
+		expect(mocks.tx.execute).not.toHaveBeenCalled();
+	});
 	test("returns only safe config and key projections", async () => {
 		const response = await manage("GET", "config");
 		expect(response.status).toBe(200);
@@ -840,6 +867,45 @@ function identityCountTests() {
 			],
 		});
 	});
+	test("identified people group contexts separately from verified actors and $identify is excluded", async () => {
+		const at = new Date(Date.UTC(2026, 10, 1, 10));
+		mocks.read.mockResolvedValue([
+			storedEvent("a", null, "ctx-1", at),
+			storedEvent("b", null, "ctx-2", at),
+			{ ...storedEvent("c", null, "ctx-2", at), name: "$identify" },
+			storedEvent("d", "verified", "ctx-3", at),
+			storedEvent("e", null, "ctx-4", at),
+		]);
+		mocks.aliases.mockResolvedValueOnce({
+			rows: [
+				{ anonymousHash: "ctx-1", personId: "person-1" },
+				{ anonymousHash: "ctx-2", personId: "person-1" },
+				{ anonymousHash: "ctx-3", personId: "person-2" },
+			],
+		});
+		const response = await manage("GET", "overview");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			events: 4,
+			anonymousActors: 1,
+			identifiedActors: 1,
+			verifiedActors: 1,
+		});
+		mocks.aliases.mockResolvedValueOnce({
+			rows: [{ anonymousHash: "ctx-1", personId: "person-1" }],
+		});
+		const events = await manage("GET", "events");
+		expect(await events.json()).toMatchObject({
+			events: expect.arrayContaining([
+				expect.objectContaining({
+					eventId: "a",
+					personId: "person-1",
+					actorId: null,
+				}),
+				expect.objectContaining({ eventId: "e", personId: null }),
+			]),
+		});
+	});
 	test("dimension counts do not classify verified browser sessions as anonymous actors", async () => {
 		mocks.read.mockResolvedValue(rows());
 		const response = await manage("GET", "dimensions?dimension=country");
@@ -847,8 +913,20 @@ function identityCountTests() {
 		expect(await response.json()).toEqual({
 			dimension: "country",
 			values: [
-				{ value: "DE", events: 5, anonymousActors: 2, verifiedActors: 1 },
-				{ value: "US", events: 1, anonymousActors: 0, verifiedActors: 1 },
+				{
+					value: "DE",
+					events: 5,
+					anonymousActors: 2,
+					identifiedActors: 0,
+					verifiedActors: 1,
+				},
+				{
+					value: "US",
+					events: 1,
+					anonymousActors: 0,
+					identifiedActors: 0,
+					verifiedActors: 1,
+				},
 			],
 		});
 	});

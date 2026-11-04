@@ -3,6 +3,10 @@ import {
 	productAnalyticsEvent,
 	sql,
 	withStatementTimeout,
+	productAnalyticsPerson,
+	productAnalyticsAlias,
+	analyticsWebLink,
+	analyticsRequestLink,
 } from "@meetploy/db";
 
 export function analyticsCleanupLimit(limit: number): number {
@@ -33,6 +37,16 @@ export async function cleanupExpiredProductAnalytics(
 		await tx.execute(
 			sql`DELETE FROM ${productAnalyticsBudget} WHERE ctid IN (SELECT ctid FROM ${productAnalyticsBudget} WHERE month < ${oldestBudgetMonth} LIMIT ${bounded} FOR UPDATE SKIP LOCKED)`,
 		);
+		for (const table of [
+			productAnalyticsAlias,
+			analyticsWebLink,
+			analyticsRequestLink,
+			productAnalyticsPerson,
+		]) {
+			await tx.execute(
+				sql`DELETE FROM ${table} WHERE ctid IN (SELECT ctid FROM ${table} WHERE expires_at <= ${cutoff}::timestamp LIMIT ${bounded} FOR UPDATE SKIP LOCKED)`,
+			);
+		}
 		return result.rowCount ?? 0;
 	});
 }

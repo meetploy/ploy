@@ -4,11 +4,13 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { Stepper } from "@/components/ui/stepper";
+import { toast } from "@/components/ui/use-toast";
 import { useSourceProviderPreference } from "@/hooks/useSourceProviderPreference";
 import { useUser } from "@/hooks/useUser";
 import { useAnalytics } from "@/lib/analytics";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
+import { getOnboardingSteps } from "@/lib/onboarding";
 
 import { Card, CardContent } from "@meetploy/storybook";
 
@@ -19,51 +21,11 @@ import { SourceSelectStep } from "./source-select-step";
 import { WelcomeStep } from "./welcome-step";
 
 import type { CreatedPloyProject } from "@/components/repository/ploy-project-creator";
-import type { SourceProviderChoice } from "@/lib/source-provider";
-
-type StepId =
-	| "welcome"
-	| "source"
-	| "github-auth"
-	| "github-app"
-	| "repository"
-	| "ploy-repository";
-
-interface OnboardingStep {
-	id: StepId;
-	title: string;
-	optional?: boolean;
-}
-
-export function getOnboardingSteps({
-	codeStorageEnabled,
-	source,
-}: {
-	codeStorageEnabled: boolean;
-	source: SourceProviderChoice;
-}): OnboardingStep[] {
-	const welcome: OnboardingStep = { id: "welcome", title: "Welcome" };
-	const github: OnboardingStep[] = [
-		{ id: "github-auth", title: "GitHub Login", optional: true },
-		{ id: "github-app", title: "Install App", optional: true },
-		{ id: "repository", title: "Select Repository", optional: true },
-	];
-	if (!codeStorageEnabled) {
-		return [welcome, ...github];
-	}
-	const sourceStep: OnboardingStep = { id: "source", title: "Source" };
-	if (source === "ploy") {
-		return [
-			welcome,
-			sourceStep,
-			{ id: "ploy-repository", title: "Create Repository", optional: true },
-		];
-	}
-	return [welcome, sourceStep, ...github];
-}
+import type { OnboardingIntent } from "@/lib/onboarding";
 
 export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 	const [activeStep, setActiveStep] = useState(0);
+	const [intent, setIntent] = useState<OnboardingIntent>("setup");
 	const router = useRouter();
 	const { capture } = useAnalytics();
 	const queryClient = useQueryClient();
@@ -82,6 +44,7 @@ export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 	const STEPS = getOnboardingSteps({
 		codeStorageEnabled: config.codeStorageEnabled,
 		source,
+		intent,
 	});
 	const currentStepId = STEPS[activeStep]?.id;
 	const firstStepId = STEPS[0]?.id ?? "welcome";
@@ -96,15 +59,25 @@ export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 	}, [capture, firstStepId]);
 
 	const finishOnboarding = async (destination: string) => {
-		capture("onboarding_completed", {
-			steps_completed: STEPS.length,
-		});
-
-		await completeOnboarding.mutateAsync({});
-		const queryKey = api.queryOptions("get", "/user/me").queryKey;
-		await queryClient.invalidateQueries({ queryKey });
-		await queryClient.refetchQueries({ queryKey });
-		router.push(destination);
+		if (completeOnboarding.isPending) {
+			return;
+		}
+		try {
+			await completeOnboarding.mutateAsync({});
+			capture("onboarding_completed", {
+				steps_completed: activeStep + 1,
+			});
+			const queryKey = api.queryOptions("get", "/user/me").queryKey;
+			await queryClient.invalidateQueries({ queryKey });
+			router.push(destination);
+		} catch (error) {
+			toast({
+				title: "Could not finish onboarding",
+				description:
+					error instanceof Error ? error.message : "Please try again.",
+				variant: "destructive",
+			});
+		}
 	};
 
 	const handleStepChange = async (step: number) => {
@@ -134,7 +107,7 @@ export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 	const renderCurrentStep = () => {
 		switch (currentStepId) {
 			case "welcome":
-				return <WelcomeStep />;
+				return <WelcomeStep value={intent} onChange={setIntent} />;
 			case "source":
 				return <SourceSelectStep value={source} onChange={setSource} />;
 			case "github-auth":
@@ -182,6 +155,10 @@ export function OnboardingWizard({ callbackUrl }: { callbackUrl: string }) {
 						activeStep={activeStep}
 						onStepChange={(step: number) => void handleStepChange(step)}
 						className="mb-6"
+						nextButtonDisabled={
+							completeOnboarding.isPending ||
+							(activeStep === STEPS.length - 1 && currentStepId !== "welcome")
+						}
 					>
 						{renderCurrentStep()}
 					</Stepper>
