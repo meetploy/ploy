@@ -115,6 +115,10 @@ export default {
 
 From React, call it with a plain `fetch("/api/profile")`. Run `ploy types` to add `PLOY_AUTH` to your generated `env.d.ts`.
 
+## Server-side lifecycle hooks
+
+Register [auth hooks](/auth/hooks#ploy-start) on the Ploy Start worker with `.auth({ ... })` before `.build()`. Hooks run on the server, not in `AuthProvider` or `useAuth()`. Deployed hooks require dashboard opt-in.
+
 ## 5. Run it locally
 
 ```bash

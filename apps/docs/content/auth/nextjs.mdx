@@ -92,6 +92,10 @@ On Next.js 16, name the file `proxy.ts`. A string matches the path and everythin
 	page or route with `currentUser()` or `protect()`.
 </Callout>
 
+## Lifecycle hooks
+
+Export `auth` from `ploy.ts` for [before/after auth hooks](/auth/hooks#nextjs). These run when users sign up, sign in, sign out, or verify an email; `getSession()` and middleware checks do not invoke them. Enable deployed hooks in the dashboard.
+
 ## Local development
 
 With `initPloyForDev()` in `next.config`, `ploy dev` provides the `PLOY_AUTH` binding and points the helpers and React components at the local emulator. See the [Next.js auth guide](/start/auth) for the full setup.

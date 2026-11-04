@@ -223,6 +223,10 @@ await changePassword({
 });
 ```
 
+## Lifecycle hooks
+
+[Auth hooks](/auth/hooks) apply to both magic-link and email-code sign-in. For new users, approval runs when credentials are verified, not when the email is requested. `afterEmailVerified` runs when an account becomes verified, including accounts created already verified by social sign-in, magic link, or email code. Merely verifying an existing account by email link does not create a session.
+
 ## Local development
 
 Under `ploy dev` nothing is sent. Every auth email lands in a local inbox instead: open the dev dashboard and choose **Auth → Emails** to read it and click its links. The terminal also prints each email's link.

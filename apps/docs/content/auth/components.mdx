@@ -150,6 +150,10 @@ Change colors, corner radius, and font with `appearance`, on one component or on
 }
 ```
 
+## Server-side lifecycle hooks
+
+[Auth lifecycle hooks](/auth/hooks) run in your worker, not in React. Component sign-up/sign-in flows respect before-hook refusals; the React hooks below only read client auth state.
+
 ## Hooks
 
 `useAuth()` exposes the state and every action, for building your own UI:

@@ -411,6 +411,22 @@ ploy dev -c deploy/kr/ploy.yaml
 
 ---
 
+### `auth`
+
+**Type:** `{ binding: string }`
+**Required:** No
+
+Enable [Ploy Auth](/auth) for this project:
+
+```yaml
+auth:
+  binding: AUTH_DB
+```
+
+[Lifecycle hooks](/auth/hooks) are exported in your worker or `ploy.ts`, not declared as a YAML handler or URL. Enable deployed hooks using **Auth → Settings → Auth hooks** (owners and admins only); they default to off. The auth-binding settings API exposes this as `hooksEnabled`. Local `ploy dev` always calls exported hooks.
+
+---
+
 ### `agentSDK`
 
 **Type:** `boolean`

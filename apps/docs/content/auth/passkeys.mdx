@@ -68,6 +68,10 @@ A passkey belongs to the domain it was created on. A passkey made on `app.exampl
 	browser's `Origin` against the domain serving `/_ploy/auth`.
 </Callout>
 
+## Lifecycle hooks
+
+For new accounts, [`beforeSignUp`](/auth/hooks) runs before registration options are issued; `afterSignUp` and `afterSignIn` follow successful verification. A passkey login calls `beforeSignIn` only after the credential verifies. Adding a key to an already signed-in account does not create a session or emit sign-up/sign-in hooks.
+
 ## Local development
 
 Browsers allow passkeys on `localhost` without HTTPS, so `ploy dev` supports passkeys out of the box. Passkeys created locally only work locally.

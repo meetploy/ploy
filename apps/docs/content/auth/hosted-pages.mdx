@@ -79,6 +79,10 @@ When [sign-in codes](/auth/emails#sign-in-codes) are on, the sign-in and sign-up
 
 `protect()` and `authMiddleware` from [`@meetploy/nextjs`](/auth/nextjs) redirect signed-out users to the hosted sign-in page by default.
 
+## Lifecycle hooks
+
+Hosted forms invoke the same [auth lifecycle hooks](/auth/hooks) as custom UIs. JSON password/passkey/email-code flows return before-hook errors with `403` (refused) or `503` (failed); magic-link and OAuth browser callbacks redirect with `ploy_auth_error`. Messages render as text, not HTML.
+
 ## Local development
 
 `ploy dev` serves the same pages from the local emulator. With Next.js and `initPloyForDev()`, the helpers point at the emulator automatically. Verification, sign-in link and code, and reset emails land in the dev dashboard under **Auth → Emails**.

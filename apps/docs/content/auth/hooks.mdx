@@ -102,18 +102,23 @@ auth: {
 		}
 	},
 	async beforeSignIn(event, env) {
-		if (event.user.metadata?.suspended) {
+		const suspension = await env.DB.prepare("SELECT user_id FROM suspended_users WHERE user_id = ?")
+			.bind(event.user.id)
+			.first();
+		if (suspension) {
 			return { allow: false, message: "This account is suspended." };
 		}
 	},
 },
 ```
 
+Keep suspension, roles, and paid entitlements in server-owned tables, not user metadata. Metadata originates from sign-up input and is returned to the user; never store secrets there or treat it as trusted authorization state. The example assumes your app owns the `signup_attempts` and `suspended_users` tables.
+
 A refused request fails with `403` and code `signup_blocked` or `signin_blocked`. JSON requests, `SignInForm`, and `SignUpForm` show your message. Redirect flows (social sign-in and sign-in links opened from email) add `?ploy_auth_error=signup_blocked` or `signin_blocked` and show a generic message, because the error travels in the URL.
 
 ## Change the new account
 
-Return `{ metadata }` from `beforeSignUp` to create the account with different metadata. It replaces the metadata entirely, so spread `event.metadata` to keep what the user sent. It must be an object of at most 1 KB as JSON, or `null`.
+Return `{ metadata }` from `beforeSignUp` to create the account with different metadata. It replaces the metadata entirely, so spread `event.metadata` to keep what the user sent. It must be an object of at most 1 KiB of UTF-8 JSON, or `null`. Hook responses are capped at 16 KiB; oversized or malformed before-hook responses fail closed.
 
 ```typescript
 beforeSignUp(event) {
@@ -137,7 +142,13 @@ beforeSignUp(event) {
 	broken would let in exactly the users it is meant to stop.
 </Callout>
 
-After hooks run in the background once the response is on its way. Each attempt gets 10 seconds; a hook that throws, times out, or cannot be reached is retried twice, after 2 and 10 seconds. Retries carry the same event `id`, so use it to skip events you already handled. Errors your hooks throw appear in the deployment's logs.
+After hooks start in the background after the corresponding database operation; the auth response does not wait for delivery. Each attempt gets 10 seconds; a hook that throws, times out, or cannot be reached is retried twice, after 2 and 10 seconds. Retries carry the same event `id`. Errors your hooks throw appear in the deployment's logs.
+
+Delivery is **best effort, not durable**: events and retries are held in memory, not persisted in an outbox. A service restart can lose them, and delivery stops after the final failed attempt. Different events can run concurrently and arrive out of order. Do not use these notifications as the sole record for billing, access control, or required provisioning; reconcile against your auth database. For work you successfully receive, enqueue it in a [queue](/queues) for durable processing.
+
+Use `event.id` as an idempotency key at the destination. A timeout cancels the HTTP call but cannot roll back work already performed by your hook, so a retry can overlap or repeat side effects. A before-hook timeout likewise does not undo its external side effects.
+
+Hook events contain public user fields and event metadata, not passwords, password hashes, session cookies, or provider tokens. Do not put credentials in user metadata or in refusal messages. Refusal messages are limited to 300 characters and are visible to the user.
 
 Keep before hooks fast: they run while the user waits. Move slow work, like calling a CRM, to an after hook or a [queue](/queues).
 
@@ -171,6 +182,12 @@ export default ploy<Env>()
 	})
 	.build();
 ```
+
+## Self-hosted deployment prerequisites
+
+Before enabling hooks, configure the **internal auth service** with `HANDLER_URL` pointing to the handler's **trusted internal socket** (port `8081` by default), not its public listener on `8080`. Allow the internal service to reach that socket through your network policies. Never expose the trusted socket to public traffic or customer workers. The split Compose files supply this URL; separate deployments must provide it explicitly, otherwise the development fallback is `http://localhost:8081`.
+
+For pod affinity, optionally set `HANDLER_HEADLESS_HOST` and `HANDLER_INTERNAL_PORT` on the internal service, and allow connections to the discovered handler pods. Set `CUSTOM_DOMAIN` consistently with the handler so server-side calls without a browser origin resolve the correct host. Missing connectivity makes before hooks fail closed with `hook_failed`; do not enable hooks until it is in place. See [self-hosting](/self-host#auth-hook-connectivity).
 
 ## What does not run hooks
 

@@ -370,6 +370,10 @@ Handle errors in your components:
 />
 ```
 
+## Auth lifecycle hooks
+
+Use [auth hooks](/auth/hooks) to approve sign-ups and sign-ins or receive best-effort lifecycle notifications. For Next.js, export `auth` in `ploy.ts`; for a Ploy Start worker, register `.auth({ ... })` before `.build()`. Enable **Auth hooks** in the dashboard for deployed apps; `ploy dev` calls local hooks automatically.
+
 ## Full Example
 
 See the complete example at [examples/nextjs-auth](https://github.com/meetploy/ploy/tree/main/examples/nextjs-auth).
