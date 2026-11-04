@@ -60,6 +60,7 @@ describe("emulator cookie domain", () => {
 			headers: {
 				"Content-Type": "application/json",
 				Origin: "http://app.myapp.localhost:3000",
+				"X-Forwarded-Host": "app.myapp.localhost:3000",
 			},
 			body: JSON.stringify({
 				email: "shared@example.com",
@@ -311,4 +312,50 @@ it("defaults to verification when the local settings row is absent", async () =>
 	expect(
 		await (await app.request("http://localhost:4003/config")).json(),
 	).toMatchObject({ emailVerificationRequired: true });
+});
+describe("shared emulator origin policy", () => {
+	it("uses the serving host rather than Origin to scope cookies", async () => {
+		manager.emulatorDb
+			.prepare(
+				"UPDATE auth_settings SET cookie_domain = 'myapp.localhost', require_email_verification = 0 WHERE id = 1",
+			)
+			.run();
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const response = await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: {
+				Origin: "http://app.myapp.localhost:3000",
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({ email: "a@example.com", password: "password123" }),
+		});
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Set-Cookie")).not.toContain("Domain=");
+	});
+	it.each([
+		"http://api.myapp.localhost:3001",
+		"https://api.myapp.localhost:3000",
+		"http://other.localhost:3000",
+	])("rejects a nonmatching shared origin %s", async (origin) => {
+		manager.emulatorDb
+			.prepare(
+				"UPDATE auth_settings SET cookie_domain = 'myapp.localhost' WHERE id = 1",
+			)
+			.run();
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const response = await app.request(
+			"http://localhost:4003/passkey/login/options",
+			{
+				method: "POST",
+				headers: {
+					Origin: origin,
+					"X-Forwarded-Host": "app.myapp.localhost:3000",
+					"Content-Type": "application/json",
+				},
+				body: "{}",
+			},
+		);
+		expect(response.status).toBe(403);
+		expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+	});
 });

@@ -13,6 +13,7 @@ import {
 	type AuthEmailTemplates,
 	type AuthSettings,
 	type AuthStore,
+	isOriginWithinCookieDomain,
 } from "@meetploy/tools/auth";
 
 import { captureEmulatorEmail } from "./email-service.js";
@@ -234,6 +235,18 @@ export function createEmulatorAuthRoutes(
 				forwardedOrigin(c) ??
 				headerOrigin(c.req.header("Referer")) ??
 				new URL(c.req.url).origin;
+			const publicOrigin = new URL(authBaseUrl(c)).origin;
+			const cookieDomain = emulatorCookieDomain(
+				settings?.cookie_domain,
+				publicOrigin,
+			);
+			const configuredDomain = settings?.cookie_domain
+				? normalizeCookieDomain(settings.cookie_domain)
+				: null;
+			const validatedCookieDomain =
+				configuredDomain && !emulatorCookieDomainError(configuredDomain)
+					? configuredDomain
+					: null;
 			return {
 				scope: "emulator",
 				store,
@@ -257,8 +270,12 @@ export function createEmulatorAuthRoutes(
 				},
 				authBaseUrl: authBaseUrl(c),
 				appOrigin,
-				isAllowedAppOrigin: isLocalOrigin,
-				cookieDomain: emulatorCookieDomain(settings?.cookie_domain, appOrigin),
+				isAllowedAppOrigin: (origin: string) =>
+					cookieDomain
+						? isOriginWithinCookieDomain(origin, cookieDomain, publicOrigin)
+						: isLocalOrigin(origin),
+				cookieDomain,
+				validatedCookieDomain,
 				clientIp: null,
 				secureCookies: false,
 				rateLimiter,
