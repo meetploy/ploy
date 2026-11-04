@@ -17,11 +17,11 @@ const OPTIONS: {
 }[] = [
 	{
 		value: "ploy",
-		title: "Ploy Git",
-		description: "Ploy hosts your repository. Push with plain git.",
+		title: "Ploy Git · Cloud storage",
+		description: "Create a private, cloud-hosted repository on Ploy.",
 		points: [
 			"No GitHub account needed",
-			"Push from any machine, CI job or AI agent",
+			"Push with git, the CLI or Claude Code",
 			"Move to GitHub any time",
 		],
 		icon: GitBranch,
@@ -29,7 +29,7 @@ const OPTIONS: {
 	{
 		value: "github",
 		title: "GitHub",
-		description: "Connect a repository you already have on GitHub.",
+		description: "Connect an existing GitHub repository or create a new one.",
 		points: [
 			"Deploy on every push and pull request",
 			"Commit statuses and PR comments",
