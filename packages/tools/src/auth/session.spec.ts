@@ -36,14 +36,22 @@ function settings(overrides: Partial<AuthSettings> = {}): AuthSettings {
 
 function setup(overrides: Partial<AuthSettings> = {}) {
 	const db = new DatabaseSync(":memory:");
+	const mutationQueries: string[] = [];
 	const app = createAuthRoutes({
 		resolveRuntime: () => ({
 			scope: `session-${Math.random()}`,
 			store: {
-				query: <T>(sql: string, params: unknown[] = []) =>
-					Promise.resolve(
+				query: <T>(sql: string, params: unknown[] = []) => {
+					// Match the production adapter, including mutation RETURNING statements.
+					if (!/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(sql.trim())) {
+						mutationQueries.push(sql);
+						db.prepare(sql).run(...(params as SQLInputValue[]));
+						return Promise.resolve([] as T[]);
+					}
+					return Promise.resolve(
 						db.prepare(sql).all(...(params as SQLInputValue[])) as T[],
-					),
+					);
+				},
 				execute: (sql: string, params: unknown[] = []) => {
 					db.prepare(sql).run(...(params as SQLInputValue[]));
 					return Promise.resolve();
@@ -73,7 +81,7 @@ function setup(overrides: Partial<AuthSettings> = {}) {
 				}
 			).expires_at,
 		);
-	return { app, db, expiresAt };
+	return { app, db, expiresAt, mutationQueries };
 }
 
 function cookies(response: Response): Record<string, string> {
@@ -376,4 +384,16 @@ describe("session renewal integration", () => {
 			).status,
 		).toBe(401);
 	});
+});
+
+it("renews with remote adapters that return no mutation rows or execute metadata", async () => {
+	const { app, expiresAt, mutationQueries } = setup();
+	const token = cookieValue(await signUp(app), SESSION_COOKIE);
+	vi.setSystemTime(T0 + 700_000);
+	const response = await app.request("/me", {
+		headers: { Authorization: `Bearer ${token}` },
+	});
+	expect(response.status).toBe(200);
+	expect(expiresAt()).toBe(T0 + 4_300_000);
+	expect(mutationQueries).toEqual([]);
 });
