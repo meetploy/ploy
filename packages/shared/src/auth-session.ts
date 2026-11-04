@@ -42,8 +42,8 @@ export function authSessionSettingsError(
 	) {
 		return "Session settings are out of range";
 	}
-	if (settings.sessionUpdateAge > settings.sessionExpiry) {
-		return "Session refresh interval must not exceed the session lifetime";
+	if (settings.sessionUpdateAge >= settings.sessionExpiry) {
+		return "Session refresh interval must be shorter than the session lifetime";
 	}
 	if (
 		settings.sessionMaxLifetime !== null &&
@@ -52,4 +52,20 @@ export function authSessionSettingsError(
 		return "Maximum session age must be at least the session lifetime";
 	}
 	return null;
+}
+/** Normalize legacy/default refresh intervals that would never run before expiry. */
+export function authSessionUpdateAge(settings: {
+	sessionExpiry: number;
+	sessionUpdateAge?: number;
+}): number {
+	const updateAge = Math.max(
+		0,
+		settings.sessionUpdateAge ?? AUTH_SESSION_DEFAULTS.updateAge,
+	);
+	return updateAge >= settings.sessionExpiry
+		? Math.min(
+				AUTH_SESSION_DEFAULTS.updateAge,
+				Math.floor(settings.sessionExpiry / 2),
+			)
+		: updateAge;
 }
