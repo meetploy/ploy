@@ -117,7 +117,7 @@ From React, call it with a plain `fetch("/api/profile")`. Run `ploy types` to ad
 
 ## Server-side lifecycle hooks
 
-Register [auth hooks](/auth/hooks#ploy-start) on the Ploy Start worker with `.auth({ ... })` before `.build()`. Hooks run on the server, not in `AuthProvider` or `useAuth()`. Deployed hooks require dashboard opt-in.
+Add an `auth` property alongside `fetch` on your worker's default export; see [auth hooks](/auth/hooks). If you use Ploy Start, register `.auth({ ... })` before `.build()` ([example](/auth/hooks#meetploystart)). Hooks run on the server, not in `AuthProvider` or `useAuth()`. Deployed hooks require dashboard opt-in.
 
 ## 5. Run it locally
 
