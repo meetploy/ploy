@@ -116,3 +116,12 @@ jobs:
         run: pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+      # Non-blocking for the same reason: a failed analytics release must not
+      # skip the ones above.
+      - name: Semantic Release (analytics)
+        working-directory: packages/analytics
+        continue-on-error: true
+        run: pnpm semantic-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
