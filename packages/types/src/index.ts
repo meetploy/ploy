@@ -101,7 +101,11 @@ export type {
 export type { ServiceBinding } from "./service.js";
 
 // Scheduled/Cron types
-export type { ScheduledEvent, ScheduledHandler } from "./scheduled.js";
+export type {
+	ScheduledEvent,
+	ScheduledHandler,
+	ScheduledPlatformContext,
+} from "./scheduled.js";
 
 // Auth types
 export type {

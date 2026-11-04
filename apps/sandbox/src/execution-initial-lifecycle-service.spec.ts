@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-dynamic-delete -- Restore every explicitly pinned fixture env key, never inherited service targets. */
-import { createPrivateKey } from "node:crypto";
+import { createPrivateKey, createHash, createPublicKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -27,6 +27,8 @@ import {
 
 import { EXECUTION_CONTROLLER_HELPER_SHA256 } from "./execution-controller-install.js";
 import { executionInitialSupervisorSha256 } from "./execution-initial-supervisor.js";
+import { executionLedgerStore as initialTestStore } from "./execution-ledger-store.js";
+import { assertNativeResourceOwnerGrowth as initialNativeGrowth } from "./execution-resource-owner-preflight.js";
 
 import type { createPrivateExecutionInitialLifecycleService as Factory } from "./execution-initial-lifecycle-service.js";
 import type {
@@ -36,6 +38,14 @@ import type {
 	ExecutionInitialLifecycleCarrier,
 	ExecutionInitialLifecycleConfig,
 } from "@meetploy/sandbox-core/initial-lifecycle";
+
+vi.mock("./execution-original-native-scope.js", () => ({
+	assertOriginalNativeHandleScope: vi.fn(async () => undefined),
+}));
+
+vi.mock("./execution-resource-owner-preflight.js", () => ({
+	assertNativeResourceOwnerGrowth: vi.fn(async () => undefined),
+}));
 
 const state = vi.hoisted(() => ({
 	row: undefined as any,
@@ -167,6 +177,10 @@ function web(value: unknown) {
 	});
 }
 function setup() {
+	vi.mocked(initialNativeGrowth).mockClear();
+	Object.assign(initialTestStore, {
+		assertResourceOwnerGrant: async () => undefined,
+	});
 	for (const [key, value] of Object.entries({
 		BOAT_BASE_URL: "http://127.0.0.1:9/api/v1",
 		BOAT_API_KEY: "PUBLIC-unused",
@@ -328,6 +342,42 @@ function setup() {
 			return Response.json(response);
 		}),
 	);
+	const bindingsName = "PLOY_EXECUTION_REQUEST_SIGNER_BINDINGS_JSON";
+	if (!Object.hasOwn(oldEnv, bindingsName)) {
+		oldEnv[bindingsName] = process.env[bindingsName];
+	}
+	const requestKey = state.issuer.publicMetadata.keys.find(
+		(key: any) => key.role === "platform-request",
+	);
+	const { publicKey, ...publicIdentity } = requestKey;
+	process.env[bindingsName] = JSON.stringify({
+		version: 1,
+		bindings: [
+			{
+				bindingId: "PUBLIC-initial-request",
+				bindingRevision: 1,
+				requestPrivateKeyRef: state.issuer.publicMetadata.requestPrivateKeyRef,
+				scope: {
+					organizationId: state.issuer.organizationId,
+					projectId: state.issuer.projectId,
+					trustedBackendOwnerId: state.issuer.trustedBackendOwnerId,
+					backendPrincipalId: state.issuer.backendPrincipalId,
+					backendDeploymentId: state.issuer.backendDeploymentId,
+				},
+				key: {
+					...publicIdentity,
+					publicKeySha256: createHash("sha256")
+						.update(
+							createPublicKey(publicKey).export({
+								type: "spki",
+								format: "der",
+							}),
+						)
+						.digest("hex"),
+				},
+			},
+		],
+	});
 }
 beforeAll(async () => {
 	const pins: Record<string, string> = {
@@ -432,7 +482,7 @@ beforeEach(() => {
 				exitCode: 0,
 			};
 		},
-		async writeFile() {
+		async writeFile(input: any) {
 			await pre();
 			state.writes++;
 			if (state.failWrite) {
@@ -446,6 +496,17 @@ beforeEach(() => {
 					),
 				);
 			}
+			return {
+				ok: true,
+				success: true,
+				type: "file.written",
+				path: input.fileWriteRequest.path,
+				encoding: input.fileWriteRequest.encoding,
+				size: Buffer.byteLength(
+					input.fileWriteRequest.content,
+					input.fileWriteRequest.encoding,
+				),
+			};
 		},
 		async deleteSandbox() {
 			await pre();
@@ -899,6 +960,88 @@ async function duplicateAbortPreservesActiveOwner() {
 	expect((await read.json()).result.state).toBe("supervisor-running");
 }
 beforeDeliveryContextTests();
+
+async function exerciseUnacknowledgedInitialConfig(variant: string) {
+	const service = createService();
+	await provisions(service);
+	const original = state.api.writeFile;
+	let configWrites = 0;
+	vi.spyOn(state.api, "writeFile").mockImplementation(async (input: any) => {
+		const value = await original(input);
+		if (!input.fileWriteRequest.path.endsWith("/0.json")) {
+			return value;
+		}
+		configWrites++;
+		if (variant === "negative") {
+			return { ...value, ok: false, success: false };
+		}
+		if (variant === "missing") {
+			return undefined;
+		}
+		if (variant === "wrong-type") {
+			return { ...value, type: "file.read" };
+		}
+		if (variant === "wrong-path") {
+			return { ...value, path: "/other" };
+		}
+		if (variant === "wrong-encoding") {
+			return { ...value, encoding: "base64" };
+		}
+		if (variant === "wrong-size") {
+			return { ...value, size: value.size + 1 };
+		}
+		if (variant === "inherited") {
+			return Object.create(value);
+		}
+		return Object.defineProperty(value, "success", {
+			get() {
+				throw Error("PUBLIC-SYNTHETIC-UNTRUSTED-ACK");
+			},
+		});
+	});
+	const start = request("start"),
+		config = state.fixture.configBytes;
+	const response = await service.handle(web({ request: start, config }));
+	expect(response.status).toBe(200);
+	const result = await response.json();
+	expect(result.result.state).toBe("unknown");
+	expect(state.row.journal.initialLifecycle.start.state).toBe("tainted");
+	expect(configWrites).toBe(1);
+	expect(state.writes).toBe(1);
+	const operations = state.commands.flatMap((command) => {
+		const encoded = command.match(/'([A-Za-z0-9_-]+)'$/)?.[1];
+		if (!encoded) {
+			return [];
+		}
+		try {
+			return [
+				JSON.parse(Buffer.from(encoded, "base64url").toString()).operation,
+			];
+		} catch {
+			return [];
+		}
+	});
+	expect(operations).not.toContain("install");
+	expect(operations).not.toContain("start");
+	expect(JSON.stringify(result)).not.toContain(state.fixture.config.token);
+	await service.handle(web({ request: start, config }));
+	expect(configWrites).toBe(1);
+	expect(state.writes).toBe(1);
+}
+test.each([
+	"negative",
+	"missing",
+	"wrong-type",
+	"wrong-path",
+	"wrong-encoding",
+	"wrong-size",
+	"inherited",
+	"getter",
+])(
+	"INITIAL config %s acknowledgement taints before install/start without retry or replay",
+	unacknowledgedInitialConfigCannotStart,
+);
+
 function beforeDeliveryContextTests() {
 	for (const action of ["read", "stop"] as const) {
 		test(`undelivered intended START permits original-resource ${action} without accepting a slot`, async () => {
@@ -932,5 +1075,138 @@ function beforeDeliveryContextTests() {
 		expect(state.writes).toBe(0);
 		expect(state.commands).toHaveLength(commands);
 		expect(state.deleteCalls).toBe(1);
+	});
+}
+async function withInitialAckStateClock(run: () => Promise<void>) {
+	// ACK state-transition oracle only; original real-clock deadline tests stay unchanged.
+	vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+	const deadlines: number[] = [];
+	const timeout = vi
+		.spyOn(AbortSignal, "timeout")
+		.mockImplementation((milliseconds) => {
+			deadlines.push(milliseconds);
+			const controller = new AbortController();
+			setTimeout(
+				() =>
+					controller.abort(
+						new DOMException("Logical deadline expired", "TimeoutError"),
+					),
+				milliseconds,
+			);
+			return controller.signal;
+		});
+	try {
+		await run();
+		expect(deadlines).toContain(250);
+	} finally {
+		timeout.mockRestore();
+		vi.clearAllTimers();
+		vi.useRealTimers();
+	}
+}
+async function unacknowledgedInitialConfigCannotStart(variant: string) {
+	await withInitialAckStateClock(() =>
+		exerciseUnacknowledgedInitialConfig(variant),
+	);
+}
+test(
+	"INITIAL ACK logical clock still denies config delivery at the original250ms witness deadline",
+	initialAckLogicalDeadlineCanary,
+);
+async function initialAckLogicalDeadlineCanary() {
+	await withInitialAckStateClock(async () => {
+		const service = createService();
+		await provisions(service);
+		const descriptor = Object.getOwnPropertyDescriptor(state.api, "writeFile")!;
+		let lookups = 0;
+		Object.defineProperty(state.api, "writeFile", {
+			configurable: true,
+			get() {
+				lookups++;
+				// Expire the witness during method lookup, before the required pre-dispatch assertion.
+				vi.advanceTimersByTime(250);
+				return descriptor.value;
+			},
+		});
+		try {
+			const response = await service.handle(
+				web({ request: request("start"), config: state.fixture.configBytes }),
+			);
+			expect(response.status).toBe(200);
+			expect((await response.json()).result.state).toBe("unknown");
+			expect(lookups).toBe(1);
+			expect(state.writes).toBe(0);
+			expect(state.row.journal.initialLifecycle.start.state).toBe("tainted");
+		} finally {
+			Object.defineProperty(state.api, "writeFile", descriptor);
+		}
+	});
+}
+test(
+	"INITIAL config valid typed utf8 acknowledgement starts exactly once and repeated START cannot rewrite or replay",
+	validInitialConfigAckStartsExactlyOnce,
+);
+async function validInitialConfigAckStartsExactlyOnce() {
+	await withInitialAckStateClock(async () => {
+		const service = createService();
+		await provisions(service);
+		const original = state.api.writeFile;
+		let privateWrites = 0;
+		vi.spyOn(state.api, "writeFile").mockImplementation(async (input: any) => {
+			const result = await original(input);
+			if (input.fileWriteRequest.path.endsWith("/0.json")) {
+				privateWrites++;
+				expect(input.fileWriteRequest.encoding).toBe("utf8");
+				expect(result.size).toBe(
+					Buffer.byteLength(state.fixture.configBytes, "utf8"),
+				);
+			}
+			return result;
+		});
+		const start = request("start"),
+			config = state.fixture.configBytes;
+		const first = await service.handle(web({ request: start, config }));
+		expect(first.status).toBe(200);
+		expect((await first.json()).result.state).toBe("supervisor-running");
+		const operations = () =>
+			state.commands.flatMap((command) => {
+				const encoded = command.match(/'([A-Za-z0-9_-]+)'$/)?.[1];
+				if (!encoded) {
+					return [];
+				}
+				try {
+					return [
+						JSON.parse(Buffer.from(encoded, "base64url").toString()).operation,
+					];
+				} catch {
+					return [];
+				}
+			});
+		expect(privateWrites).toBe(1);
+		expect(initialNativeGrowth).toHaveBeenCalledTimes(1);
+		expect(initialNativeGrowth).toHaveBeenCalledWith(
+			{
+				organizationId: state.fixture.initial.subject.organizationId,
+				projectId: state.fixture.initial.subject.projectId,
+				allocationId: state.fixture.initial.subject.allocationId,
+			},
+			state.fixture.initial.subject.attemptId,
+		);
+		expect(
+			operations().filter((operation) => operation === "install"),
+		).toHaveLength(1);
+		expect(
+			operations().filter((operation) => operation === "start"),
+		).toHaveLength(1);
+		const beforeDuplicate = structuredClone(state.row);
+		const duplicate = await service.handle(web({ request: start, config }));
+		expect(duplicate.status).toBe(200);
+		expect((await duplicate.json()).result.state).toBe("unavailable");
+		expect(state.row).toEqual(beforeDuplicate);
+		expect(privateWrites).toBe(1);
+		expect(
+			operations().filter((operation) => operation === "start"),
+		).toHaveLength(1);
+		expect(state.row.journal.initialLifecycle.start.state).toBe("started");
 	});
 }
