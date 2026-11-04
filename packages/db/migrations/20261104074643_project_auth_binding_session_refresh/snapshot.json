@@ -1,10 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "93909f13-6445-4fff-aaa8-84458889af22",
+  "id": "30d35ead-6be6-48bb-9379-fdba19c9d757",
   "prevIds": [
-    "002e2730-8785-4397-968e-acf8acf195cb",
-    "33e1b6fe-93c5-450f-a082-1039220ab711"
+    "66307768-fb8f-4371-a382-10d28c960b3d"
   ],
   "ddl": [
     {
@@ -457,7 +456,19 @@
     },
     {
       "isRlsEnabled": false,
+      "name": "analytics_request_link",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
       "name": "analytics_visitor",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "analytics_web_link",
       "entityType": "tables",
       "schema": "public"
     },
@@ -745,6 +756,12 @@
     },
     {
       "isRlsEnabled": false,
+      "name": "product_analytics_alias",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
       "name": "product_analytics_budget",
       "entityType": "tables",
       "schema": "public"
@@ -764,6 +781,12 @@
     {
       "isRlsEnabled": false,
       "name": "product_analytics_key",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "product_analytics_person",
       "entityType": "tables",
       "schema": "public"
     },
@@ -1565,6 +1588,58 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "name": "project_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "analytics_request_link"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "request_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "analytics_request_link"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "correlation_hash",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "analytics_request_link"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "expires_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "analytics_request_link"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
       "name": "deployment_id",
       "entityType": "columns",
       "schema": "public",
@@ -1595,6 +1670,58 @@
       "entityType": "columns",
       "schema": "public",
       "table": "analytics_visitor"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "project_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "analytics_web_link"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "event_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "analytics_web_link"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "correlation_hash",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "analytics_web_link"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "expires_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "analytics_web_link"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -8367,6 +8494,58 @@
       "name": "project_id",
       "entityType": "columns",
       "schema": "public",
+      "table": "product_analytics_alias"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "anonymous_hash",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_alias"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "person_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_alias"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "expires_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_alias"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "project_id",
+      "entityType": "columns",
+      "schema": "public",
       "table": "product_analytics_budget"
     },
     {
@@ -8430,6 +8609,32 @@
       "generated": null,
       "identity": null,
       "name": "auth_identity_enabled",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_config"
+    },
+    {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "identified_users_enabled",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_config"
+    },
+    {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "correlation_enabled",
       "entityType": "columns",
       "schema": "public",
       "table": "product_analytics_config"
@@ -8771,6 +8976,149 @@
       "entityType": "columns",
       "schema": "public",
       "table": "product_analytics_key"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "project_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "distinct_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "email",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "organization_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "email_hash",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "organization_hash",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "assertion",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "name": "first_seen_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "last_seen_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "expires_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "product_analytics_person"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -16750,6 +17098,55 @@
       "nameExplicit": true,
       "columns": [
         {
+          "value": "project_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "correlation_hash",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "analytics_request_context_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "analytics_request_link"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "expires_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "analytics_request_expiry_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "analytics_request_link"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
           "value": "period_start",
           "isExpression": false,
           "asc": true,
@@ -16766,6 +17163,55 @@
       "entityType": "indexes",
       "schema": "public",
       "table": "analytics_visitor"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "project_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "correlation_hash",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "analytics_web_context_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "analytics_web_link"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "expires_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "analytics_web_expiry_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "analytics_web_link"
     },
     {
       "nameExplicit": true,
@@ -19039,6 +19485,34 @@
           "opclass": null
         },
         {
+          "value": "person_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "analytics_alias_person_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "product_analytics_alias"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "project_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
           "value": "occurred_at",
           "isExpression": false,
           "asc": true,
@@ -19097,6 +19571,83 @@
       "entityType": "indexes",
       "schema": "public",
       "table": "product_analytics_key"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "project_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "email_hash",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "analytics_person_project_email_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "project_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "organization_hash",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "analytics_person_project_org_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "product_analytics_person"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "expires_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "analytics_person_expiry_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "product_analytics_person"
     },
     {
       "nameExplicit": true,
@@ -22134,6 +22685,40 @@
     {
       "nameExplicit": false,
       "columns": [
+        "project_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "product_analytics_config",
+      "columnsTo": [
+        "project_id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "analytics_request_link_KDbAtnG4SdNF_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "analytics_request_link"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "project_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "product_analytics_config",
+      "columnsTo": [
+        "project_id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "analytics_web_link_1gaIaowPEuA8_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "analytics_web_link"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
         "organization_id"
       ],
       "schemaTo": "public",
@@ -23267,6 +23852,40 @@
         "project_id"
       ],
       "schemaTo": "public",
+      "tableTo": "product_analytics_config",
+      "columnsTo": [
+        "project_id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "product_analytics_alias_hXIGBm2VtxY7_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "product_analytics_alias"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "person_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "product_analytics_person",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "product_analytics_alias_gP5UN5Rp3f3A_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "product_analytics_alias"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "project_id"
+      ],
+      "schemaTo": "public",
       "tableTo": "project",
       "columnsTo": [
         "id"
@@ -23328,6 +23947,23 @@
       "entityType": "fks",
       "schema": "public",
       "table": "product_analytics_key"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "project_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "product_analytics_config",
+      "columnsTo": [
+        "project_id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "product_analytics_person_Qi0VFx3e8Tqc_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "product_analytics_person"
     },
     {
       "nameExplicit": false,
@@ -24449,6 +25085,17 @@
     },
     {
       "columns": [
+        "project_id",
+        "request_id"
+      ],
+      "nameExplicit": false,
+      "name": "analytics_request_link_pkey",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "analytics_request_link"
+    },
+    {
+      "columns": [
         "deployment_id",
         "period_start",
         "visitor_hash"
@@ -24462,6 +25109,17 @@
     {
       "columns": [
         "project_id",
+        "event_id"
+      ],
+      "nameExplicit": false,
+      "name": "analytics_web_link_pkey",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "analytics_web_link"
+    },
+    {
+      "columns": [
+        "project_id",
         "owner_id",
         "connection_id"
       ],
@@ -24470,6 +25128,17 @@
       "entityType": "pks",
       "schema": "public",
       "table": "private_profile_connection"
+    },
+    {
+      "columns": [
+        "project_id",
+        "anonymous_hash"
+      ],
+      "nameExplicit": false,
+      "name": "product_analytics_alias_pkey",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "product_analytics_alias"
     },
     {
       "columns": [
@@ -25045,6 +25714,16 @@
       "name": "product_analytics_key_pkey",
       "schema": "public",
       "table": "product_analytics_key",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "name": "product_analytics_person_pkey",
+      "schema": "public",
+      "table": "product_analytics_person",
       "entityType": "pks"
     },
     {
