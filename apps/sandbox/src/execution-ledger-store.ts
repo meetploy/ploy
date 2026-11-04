@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { drizzle } from "drizzle-orm/node-postgres";
 
 import { db, pool, relations, sql, tables, SandboxStatus } from "@meetploy/db";
+import { readResourceOwnerDatabaseSnapshot } from "@meetploy/db/resource-owner-scope";
 import {
 	ExecutionAuthorityError,
 	executionCanonicalHash,
@@ -22,7 +23,11 @@ import {
 	assertRootTransportTransition,
 	rootTransportHoldsAllocation,
 } from "@meetploy/sandbox-core/private-root-custody";
+import { assertCurrentResourceOwnerIssuer } from "@meetploy/sandbox-core/resource-owner";
 
+import { scopedRequestSignerForIssuer } from "./execution-request-signer-issuer.js";
+
+import type { ResourceOwnerDatabaseClient } from "@meetploy/db/resource-owner-scope";
 import type {
 	ExecutionAllocationRecord,
 	ExecutionAttemptRecord,
@@ -36,6 +41,7 @@ interface LockedContext {
 	scope: ExecutionLedgerScope;
 	lost: boolean;
 	closed: boolean;
+	client: ResourceOwnerDatabaseClient;
 }
 const current = new AsyncLocalStorage<LockedContext>();
 function failure(code = "EXECUTION_LEDGER_INVALID"): never {
@@ -270,9 +276,12 @@ function unchangedAttempt(
 }
 
 /** No enrollment method, no remote effects, no implicit cleanup and no permission booleans. */
-export const executionLedgerStore: ExecutionLedgerStore = {
+export const executionLedgerStore: ExecutionLedgerStore & {
+	assertResourceOwnerGrant: typeof assertCurrentExecutionResourceOwnerGrant;
+} = {
 	assertAllocationLock: locked,
 	issuer,
+	assertResourceOwnerGrant: assertCurrentExecutionResourceOwnerGrant,
 	allocation,
 	attempt,
 	async withAllocationLock(scope, run) {
@@ -281,6 +290,7 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 		}
 		const client = await pool.connect();
 		const context: LockedContext = {
+			client,
 			database: drizzle({ client, relations }),
 			scope: Object.freeze({ ...scope }),
 			lost: false,
@@ -366,7 +376,13 @@ export const executionLedgerStore: ExecutionLedgerStore = {
 					updatedAt: _updatedAt,
 					...metadata
 				} = row;
-				trustedExecutionIssuerSchema.parse(metadata);
+				await tx.execute(
+					sql`SELECT project_id FROM sandbox_project_policy WHERE organization_id=${value.organizationId} AND project_id=${value.projectId} FOR SHARE`,
+				);
+				await tx.execute(
+					sql`SELECT m.id FROM user_organization m JOIN sandbox_project_policy p ON p.organization_id=m.organization_id AND p.provenance #>> '{executionResourceOwnerGrant,approvedBy,membershipId}'=m.id WHERE p.organization_id=${value.organizationId} AND p.project_id=${value.projectId} FOR SHARE OF m`,
+				);
+				await currentResourceOwnerGrant(metadata);
 			}
 			if (
 				!row ||
@@ -651,3 +667,47 @@ function immutableAttemptHash(value: ExecutionAttemptRecord): string {
 	} = value;
 	return executionCanonicalHash("attempt-immutable", identity);
 }
+async function currentResourceOwnerGrant(raw: unknown): Promise<void> {
+	try {
+		const value = trustedExecutionIssuerSchema.parse(raw);
+		database();
+		const client = current.getStore()?.client ?? pool;
+		const facts = await readResourceOwnerDatabaseSnapshot(client, {
+			organizationId: value.organizationId,
+			projectId: value.projectId,
+		});
+		database();
+		assertCurrentResourceOwnerIssuer(value, facts);
+		scopedRequestSignerForIssuer(value);
+	} catch {
+		failure("EXECUTION_RESOURCE_OWNER_REVOKED");
+	}
+}
+/** Growth/effect authorization only. Original read/stop/erasure authentication remains available. */
+export async function assertCurrentExecutionResourceOwnerGrant(scope: {
+	organizationId: string;
+	projectId: string;
+	issuerId: string;
+}): Promise<void> {
+	const value = await issuer(
+		scope.organizationId,
+		scope.projectId,
+		scope.issuerId,
+	);
+	if (!value) {
+		return failure("EXECUTION_RESOURCE_OWNER_REVOKED");
+	}
+	await currentResourceOwnerGrant(value);
+}
+
+/** Fixed real-store growth view; cleanup callers retain the authentication-only base store. */
+export const executionGrowthLedgerStore: ExecutionLedgerStore = {
+	...executionLedgerStore,
+	issuer: async (organizationId, projectId, issuerId) => {
+		const value = await issuer(organizationId, projectId, issuerId);
+		if (value) {
+			await currentResourceOwnerGrant(value);
+		}
+		return value;
+	},
+};

@@ -3,6 +3,8 @@ import { Command, Option } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
+import { createResourceOwnerCommand } from "./resource-owner.js";
+
 interface PolicyOptions {
 	json?: boolean;
 }
@@ -118,5 +120,6 @@ export function createSandboxPolicyCommand(): Command {
 				print(result.data, options.json);
 			},
 		);
+	command.addCommand(createResourceOwnerCommand());
 	return command;
 }

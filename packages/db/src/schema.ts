@@ -905,7 +905,10 @@ export const userOrganization = snakeCase.table(
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
-			.$onUpdate(() => new Date()),
+			.$onUpdate(
+				() =>
+					sql`greatest(clock_timestamp() AT TIME ZONE 'UTC', "user_organization"."updated_at" + interval '1 millisecond')`,
+			),
 		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),

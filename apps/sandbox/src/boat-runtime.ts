@@ -508,11 +508,25 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
+		const org = spec.privateNativeOrganizationId ?? this.org;
+		if (
+			Object.hasOwn(spec, "privateNativeOrganizationId") &&
+			(!spec.controllerBootstrapOnly ||
+				typeof spec.assertCreateAuthorized !== "function" ||
+				typeof spec.reserveCreation !== "function" ||
+				typeof spec.onAllocated !== "function" ||
+				typeof spec.privateNativeOrganizationId !== "string" ||
+				!spec.privateNativeOrganizationId.trim() ||
+				spec.privateNativeOrganizationId !==
+					spec.privateNativeOrganizationId.trim())
+		) {
+			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
+		}
 		const assertAuthority = spec.assertCreateAuthorized;
 		if (
 			spec.controllerBootstrapOnly &&
 			(!assertAuthority ||
-				!this.org ||
+				!org ||
 				!spec.template?.trim() ||
 				!spec.templateSnapshotId?.trim() ||
 				!spec.machineType ||
@@ -590,7 +604,7 @@ export class BoatRuntime implements SandboxRuntime {
 			assertAuthority,
 		);
 		const request = {
-			org: this.org,
+			org,
 			createSandboxRequest: {
 				ttlSeconds: this.leaseTtl(spec, ttlSeconds, "create"),
 				env: Object.fromEntries(
@@ -616,7 +630,7 @@ export class BoatRuntime implements SandboxRuntime {
 		const idempotencyKey = spec.controllerBootstrapOnly
 			? await spec.reserveCreation(requestHash, binding, {
 					provider: "boat",
-					providerOrg: this.org!,
+					providerOrg: org!,
 					template: spec.template!,
 					snapshotId: spec.templateSnapshotId!,
 					machineType: spec.machineType!,

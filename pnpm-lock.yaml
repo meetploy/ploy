@@ -1844,6 +1844,9 @@ importers:
       '@meetploy/emulator':
         specifier: workspace:*
         version: link:../emulator
+      '@meetploy/sandbox-core':
+        specifier: workspace:*
+        version: link:../sandbox-core
       '@meetploy/shared':
         specifier: workspace:*
         version: link:../shared
@@ -1896,6 +1899,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@meetploy/sandbox-core':
+        specifier: workspace:*
+        version: link:../sandbox-core
       '@types/pg':
         specifier: 8.15.6
         version: 8.15.6

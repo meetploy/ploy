@@ -4,7 +4,10 @@ import { HTTPException } from "hono/http-exception";
 import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
 import { db, ProjectStatus, sql, tables } from "@meetploy/db";
+import { preserveResourceOwnerGrantProvenance } from "@meetploy/sandbox-core/resource-owner";
 import { isPinnedSandboxImage, sandboxCapabilities } from "@meetploy/shared";
+
+import { resourceOwnerAdminRoutes } from "./resource-owner.js";
 
 import type { ServerTypes } from "@/vars.js";
 import type { SandboxCapabilityProfile } from "@meetploy/shared";
@@ -197,7 +200,10 @@ sandboxPolicyRoutes.openapi(
 				image: input.image,
 				templateName: null,
 				templateSnapshotId: null,
-				provenance: null,
+				provenance: preserveResourceOwnerGrantProvenance(
+					null,
+					existing?.provenance,
+				),
 				capabilityProfile: input.capabilityProfile,
 				disabledAt: null,
 				updatedAt: new Date(),
@@ -283,3 +289,4 @@ sandboxPolicyRoutes.openapi(
 		return c.json({ policy: serialize(policy) }, 200);
 	},
 );
+sandboxPolicyRoutes.route("/", resourceOwnerAdminRoutes);

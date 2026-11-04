@@ -1,18 +1,19 @@
-import { createPublicKey } from "node:crypto";
-
 import { db, ProjectStatus } from "@meetploy/db";
 import {
 	createExecutionRegistrationRoutes,
-	parseExecutionJson,
 	trustedExecutionIssuerSchema,
 } from "@meetploy/sandbox-core";
 
 import { executionLedgerStore } from "./execution-ledger-store.js";
+import {
+	originalCleanupRequestSignerForIssuer,
+	scopedRequestSignerForIssuer,
+} from "./execution-request-signer-issuer.js";
 
 import type {
-	TrustedExecutionIssuer,
-	ExecutionRegistrationPlatformSigner,
 	ExecutionRegistrationPlan,
+	ExecutionRegistrationPlatformSigner,
+	TrustedExecutionIssuer,
 } from "@meetploy/sandbox-core";
 
 async function findIssuer(
@@ -40,50 +41,19 @@ async function findIssuer(
 }
 export async function platformSigner(
 	issuer: TrustedExecutionIssuer,
+	intent: "growth" | "cleanup" = "growth",
 ): Promise<ExecutionRegistrationPlatformSigner | null> {
-	// Server-only private material; no request, VM, settings or SQLite fallback and no auto-enrollment.
-	const raw = process.env.PLOY_EXECUTION_REQUEST_SIGNERS_JSON;
-	if (!raw) {
-		return null;
-	}
-	const value = parseExecutionJson(raw);
-	if (!value || typeof value !== "object" || Array.isArray(value)) {
-		return null;
-	}
-	const privateKey = (value as Record<string, unknown>)[
-		issuer.publicMetadata.requestPrivateKeyRef
-	];
-	if (typeof privateKey !== "string" || privateKey.length > 4096) {
-		return null;
-	}
-	const keys = issuer.publicMetadata.keys.filter(
-		(key) =>
-			key.status === "active" &&
-			key.role === "platform-request" &&
-			key.keyId === issuer.publicMetadata.requestKeyId,
-	);
-	if (keys.length !== 1) {
-		return null;
-	}
 	try {
-		if (
-			createPublicKey(privateKey)
-				.export({ type: "spki", format: "pem" })
-				.toString() !== keys[0].publicKey
-		) {
-			return null;
+		if (intent === "growth") {
+			return scopedRequestSignerForIssuer(issuer);
 		}
+		if (intent === "cleanup") {
+			return originalCleanupRequestSignerForIssuer(issuer);
+		}
+		return null;
 	} catch {
 		return null;
 	}
-	const key = keys[0];
-	return {
-		issuerId: key.issuerId,
-		keyId: key.keyId,
-		keyRevision: key.keyRevision,
-		registryRevision: key.registryRevision,
-		privateKey,
-	};
 }
 async function registrationPlan(
 	issuer: TrustedExecutionIssuer,
