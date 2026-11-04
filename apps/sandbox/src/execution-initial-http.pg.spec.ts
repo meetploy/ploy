@@ -5,13 +5,14 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as httpServer } from "node:http";
 import {
 	Agent,
-	createServer as httpsServer,
 	request as httpsRequest,
+	createServer as httpsServer,
 } from "node:https";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 
 import { getRequestListener } from "@hono/node-server";
@@ -27,16 +28,20 @@ import {
 } from "vitest";
 
 import {
-	initialHostPgPins,
 	INITIAL_HOST_PG_NATIVE_DSN,
+	initialHostPgPins,
 	verifyInitialHostPgIdentity,
 } from "./testing/execution-initial-host-target.fixture.js";
+
+const expectedSourceCommit =
+	process.env.PLOY_INITIAL_HTTP_SOURCE_COMMIT ??
+	"701ef9b855bd91ea76be438fba116bc2edd83fa1";
 
 const rootCauseOnly = process.env.PLOY_INITIAL_HTTP_ROOTCAUSE_ONLY === "1";
 let sourceClientPrototype: any;
 
 const enabled = process.env.PLOY_INITIAL_HTTP_PG === "1";
-const root = "/private/tmp/ploy-profile-free-recovery";
+const root = fileURLToPath(new URL("../../../", import.meta.url));
 const sourceRoot =
 	process.env.PLOY_INITIAL_HTTP_SOURCE_ROOT ??
 	"/private/tmp/phantom-execution-control";
@@ -78,12 +83,13 @@ async function stopListener(server: any) {
 	);
 }
 async function setupHttp() {
+	expect(expectedSourceCommit).toMatch(/^[a-f0-9]{40}$/);
 	expect(
 		execFileSync("git", ["rev-parse", "HEAD"], {
 			cwd: sourceRoot,
 			encoding: "utf8",
 		}).trim(),
-	).toBe("701ef9b855bd91ea76be438fba116bc2edd83fa1");
+	).toBe(expectedSourceCommit);
 	expect(
 		execFileSync("git", ["status", "--porcelain"], {
 			cwd: sourceRoot,

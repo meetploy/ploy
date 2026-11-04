@@ -16,7 +16,15 @@ import { createPrivateExecutionInitialLifecycleService } from "@/execution-initi
 import { executionInitialSupervisorSha256 } from "@/execution-initial-supervisor.js";
 import { executionLedgerStore as store } from "@/execution-ledger-store.js";
 
-import { db, pool, tables } from "@meetploy/db";
+import {
+	db,
+	pool,
+	tables,
+	DeploymentStatus,
+	OrganizationRole,
+	RepositoryProvider,
+} from "@meetploy/db";
+import { readResourceOwnerDatabaseSnapshot } from "@meetploy/db/resource-owner-scope";
 import {
 	deriveInitialExecutionAdmission,
 	executionAllocationRecordSchema,
@@ -43,6 +51,12 @@ import {
 	executionInitialStateRequestHash,
 	signExecutionInitialStateResponse,
 } from "@meetploy/sandbox-core/initial-state";
+import {
+	assertCurrentResourceOwnerIssuer,
+	resourceOwnerCertificationHash,
+	resourceOwnerGrantSchema,
+	resourceOwnerProjectionFromFacts,
+} from "@meetploy/sandbox-core/resource-owner";
 
 import {
 	assertInitialHostPgEnvironment,
@@ -52,6 +66,7 @@ import {
 import type {
 	ExecutionInitialAdmissionDescriptor,
 	ExecutionRegistrationPublicTrust,
+	TrustedExecutionIssuer,
 } from "@meetploy/sandbox-core";
 import type {
 	ExecutionInitialLifecycleRequest,
@@ -83,6 +98,13 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 				}
 			: publicInitialHostMaterial(),
 		prefix = `initial-host-${randomUUID()}`;
+	const ownerUserId = `${prefix}-owner`,
+		ownerMembershipId = `${prefix}-membership`,
+		repositoryId = `${prefix}-repository`,
+		nativeAccountId = `${prefix}-native-account`;
+	if (!material) {
+		base.config.apiUrl = `https://${prefix}.initial-host.invalid`;
+	}
 	const descriptor = structuredClone(base.derived.descriptor);
 	if (!material) {
 		Object.assign(descriptor.enrollment, {
@@ -155,27 +177,7 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 	)!;
 	const { keys: _keys, ...trustedProject } = trust;
 	expect(trustedProject).toEqual(project);
-	const issuer = trustedExecutionIssuerSchema.parse({
-		id: s.allocationIssuerId,
-		organizationId: s.organizationId,
-		projectId: s.projectId,
-		trustedBackendOwnerId: s.trustedBackendOwnerId,
-		backendPrincipalId: s.backendPrincipalId,
-		backendDeploymentId: project.backendDeploymentId,
-		issuerRevision: sourceKey.issuerRevision,
-		keyRevision: sourceKey.keyRevision,
-		publicKey: sourceKey.publicKey,
-		certifiedResourceOwnerScopeHash: project.delegationHash,
-		status: "active",
-		publicMetadata: {
-			schemaVersion: 2,
-			backendOrigin: base.config.apiUrl,
-			delegationHash: project.delegationHash,
-			keys: trust.keys,
-			requestKeyId: platformKey.keyId,
-			requestPrivateKeyRef: "PUBLIC-initial-host",
-		},
-	});
+	let issuer: TrustedExecutionIssuer;
 	const authorization = material
 		? base.authorization
 		: {
@@ -276,10 +278,12 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 		journal: { schemaVersion: 2, slots: {}, chunks: [] },
 	});
 	const oldEnv = { ...process.env };
+	const managedRecipeHash = `sha256:${executionCanonicalHash("initial-host-synthetic-owned-recipe", scope)}`;
+	const { publicKey: platformPublicKey, ...platformIdentity } = platformKey;
 	const recipe = {
 		provider: "boat",
 		providerOrg: "PUBLIC-initial-host",
-		template: "PUBLIC-minimal",
+		template: `ploy-project-${managedRecipeHash.slice(7, 55)}`,
 		snapshotId: "PUBLIC-snapshot",
 		machineType: "large",
 		platformControllerSha256: EXECUTION_CONTROLLER_HELPER_SHA256,
@@ -292,6 +296,34 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 		BOAT_BASE_URL: "https://provider.invalid",
 		BOAT_TEMPLATE: "",
 		BOAT_TEMPLATE_SNAPSHOT_ID: "",
+		PLOY_EXECUTION_REQUEST_SIGNER_BINDINGS_JSON: JSON.stringify({
+			version: 1,
+			bindings: [
+				{
+					bindingId: `${prefix}-request-binding`,
+					bindingRevision: 1,
+					requestPrivateKeyRef: "PUBLIC-initial-host",
+					scope: {
+						organizationId: s.organizationId,
+						projectId: s.projectId,
+						trustedBackendOwnerId: s.trustedBackendOwnerId,
+						backendPrincipalId: s.backendPrincipalId,
+						backendDeploymentId: project.backendDeploymentId,
+					},
+					key: {
+						...platformIdentity,
+						publicKeySha256: createHash("sha256")
+							.update(
+								createPublicKey(platformPublicKey).export({
+									type: "spki",
+									format: "der",
+								}),
+							)
+							.digest("hex"),
+					},
+				},
+			],
+		}),
 		PLOY_EXECUTION_REQUEST_SIGNERS_JSON: JSON.stringify({
 			"PUBLIC-initial-host": base.platformPrivate,
 		}),
@@ -322,7 +354,7 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 				keyRevision: sourceKey.keyRevision,
 				registryRevision: sourceKey.registryRevision,
 				project,
-				issuerId: issuer.id,
+				issuerId: s.allocationIssuerId,
 				nonce: randomBytes(32).toString("base64url"),
 				issuedAt,
 				expiresAt: issuedAt + (action === "read" ? 3000 : 30000),
@@ -417,6 +449,46 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 		await state.beforeProvider(path);
 		calls.push({ method, path, body: String(init?.body ?? "") });
 		const body = init?.body ? JSON.parse(String(init.body)) : {};
+		// Current native preflight observes ownership before any lifecycle intent.
+		// Retain these reads in calls; only effect paths require a durable intent.
+		if (path === "/me" && method === "GET") {
+			return Response.json({
+				ok: true,
+				user: {
+					id: nativeAccountId,
+					accountStatus: "active",
+					suspended: false,
+					closed: false,
+				},
+			});
+		}
+		if (path === "/orgs" && method === "GET") {
+			return Response.json({
+				ok: true,
+				orgs: [
+					{
+						id: recipe.providerOrg,
+						name: recipe.providerOrg,
+						type: "org",
+						role: "owner",
+						active: true,
+					},
+				],
+			});
+		}
+		if (path.startsWith("/named-snapshots/") && method === "GET") {
+			expect(decodeURIComponent(path.slice("/named-snapshots/".length))).toBe(
+				recipe.template,
+			);
+			return Response.json({
+				ok: true,
+				snapshot: {
+					name: recipe.template,
+					status: "ready",
+					snapshotId: recipe.snapshotId,
+				},
+			});
+		}
 		const saved = await independent();
 		if (material) {
 			const stored = saved.journal.initialLifecycle?.provision.request;
@@ -435,11 +507,6 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 				provision.nonce,
 			);
 		}
-		if (path.startsWith("/named-snapshots/")) {
-			return Response.json({
-				snapshot: { status: "ready", snapshotId: recipe.snapshotId },
-			});
-		}
 		if (path === "/sandboxes" && method === "POST") {
 			expect(saved.journal.initialLifecycle?.provision.state).toBe("intent");
 			expect(saved.journal.slots.create?.state).toBe("intent");
@@ -448,7 +515,15 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 			return Response.json({ sandbox: { id: handle, state: "running" } });
 		}
 		if (path === `/sandboxes/${handle}` && method === "GET") {
-			return Response.json({ sandbox: { id: handle, state: "running" } });
+			return Response.json({
+				ok: true,
+				sandbox: {
+					id: handle,
+					state: "running",
+					team: { id: recipe.providerOrg, name: recipe.providerOrg },
+					createdById: nativeAccountId,
+				},
+			});
 		}
 		if (path.endsWith("/files") && method === "PUT") {
 			files.set(body.path, body.content);
@@ -715,9 +790,18 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 				s.organizationId,
 			]);
 		}
+		await pool.query(
+			"DELETE FROM repository WHERE id=$1 AND organization_id=$2 AND user_id=$3",
+			[repositoryId, s.organizationId, ownerUserId],
+		);
+		await pool.query(
+			"DELETE FROM user_organization WHERE id=$1 AND organization_id=$2 AND user_id=$3",
+			[ownerMembershipId, s.organizationId, ownerUserId],
+		);
 		await pool.query("DELETE FROM organization WHERE id=$1", [
 			s.organizationId,
 		]);
+		await pool.query('DELETE FROM "user" WHERE id=$1', [ownerUserId]);
 	};
 	try {
 		await db.insert(tables.organization).values({
@@ -725,12 +809,158 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 			name: "PUBLIC SYNTHETIC initial host PG fixture",
 		});
 		organizationCreated = true;
+		// PUBLIC SYNTHETIC facts in the verified owned DB, never a hosted certificate.
+		await db.insert(tables.user).values({
+			id: ownerUserId,
+			email: `${prefix}@example.invalid`,
+			name: "PUBLIC SYNTHETIC owner",
+		});
+		await db.insert(tables.userOrganization).values({
+			id: ownerMembershipId,
+			userId: ownerUserId,
+			organizationId: s.organizationId,
+			role: OrganizationRole.OWNER,
+		});
+		await db.insert(tables.repository).values({
+			id: repositoryId,
+			provider: RepositoryProvider.PLOY,
+			organizationId: s.organizationId,
+			userId: ownerUserId,
+			storageRepoId: `${s.organizationId}/${prefix}`,
+			name: prefix,
+			fullName: `PUBLIC-SYNTHETIC/${prefix}`,
+			url: "https://example.invalid/public-synthetic",
+			cloneUrl: "https://example.invalid/public-synthetic.git",
+			defaultBranch: "main",
+		});
 		await db.insert(tables.project).values({
 			id: s.projectId,
 			organizationId: s.organizationId,
+			repositoryId,
 			name: "Initial host PG fixture",
 			deploymentUrl: `${prefix}.example.test`,
+			latestDeploymentId: project.backendDeploymentId,
 		});
+		await db.insert(tables.deployment).values({
+			id: project.backendDeploymentId,
+			projectId: s.projectId,
+			commitSha: "0".repeat(40),
+			branch: "main",
+			sanitizedBranch: "main",
+			status: DeploymentStatus.SUCCESS,
+			url: base.config.apiUrl,
+		});
+		await db.insert(tables.customDomain).values({
+			id: `${prefix}-domain`,
+			projectId: s.projectId,
+			domain: new URL(base.config.apiUrl).host,
+			branch: "main",
+			verified: true,
+		});
+		const provenance = {
+			recipeHash: managedRecipeHash,
+			operationId: `${prefix}-recipe`,
+			templateName: recipe.template,
+			templateSnapshotId: recipe.snapshotId,
+		};
+		await db.insert(tables.sandboxProjectPolicy).values({
+			projectId: s.projectId,
+			organizationId: s.organizationId,
+			provider: "boat",
+			sourceKind: "boat-setup",
+			image: null,
+			templateName: recipe.template,
+			templateSnapshotId: recipe.snapshotId,
+			revision: 1,
+			provenance,
+		});
+		const initialFacts = await readResourceOwnerDatabaseSnapshot(
+			pool,
+			scope,
+			ownerMembershipId,
+		);
+		if (!initialFacts?.membership) {
+			throw Error("PUBLIC SYNTHETIC owned resource-owner facts missing");
+		}
+		const grant = resourceOwnerGrantSchema.parse({
+			version: 1,
+			grantId: `${prefix}-grant`,
+			revision: 1,
+			status: "active",
+			organizationId: s.organizationId,
+			projectId: s.projectId,
+			policyRevision: initialFacts.policy.revision,
+			approvedBy: initialFacts.membership,
+			backend: {
+				issuerId: s.allocationIssuerId,
+				trustedBackendOwnerId: s.trustedBackendOwnerId,
+				backendPrincipalId: s.backendPrincipalId,
+				backendDeploymentId: project.backendDeploymentId,
+				canonicalBackendOrigin: base.config.apiUrl,
+				signer: {
+					issuerId: sourceKey.issuerId,
+					keyId: sourceKey.keyId,
+					keyRevision: sourceKey.keyRevision,
+					publicKeySha256: createHash("sha256")
+						.update(
+							createPublicKey(sourceKey.publicKey).export({
+								type: "spki",
+								format: "der",
+							}),
+						)
+						.digest("hex"),
+				},
+			},
+			native: {
+				provider: "boat",
+				accountId: nativeAccountId,
+				organizationId: recipe.providerOrg,
+				templateName: recipe.template,
+				templateSnapshotId: recipe.snapshotId,
+			},
+			resources: {
+				databaseBindings: initialFacts.resources.databaseBindings.map(
+					({ ownerOrganizationId: _owner, ...binding }) => binding,
+				),
+				cacheBindings: initialFacts.resources.cacheBindings.map(
+					({ ownerOrganizationId: _owner, ...binding }) => binding,
+				),
+				cronBindings: initialFacts.resources.cronBindings,
+			},
+		});
+		await pool.query(
+			"UPDATE sandbox_project_policy SET provenance=$1::jsonb WHERE project_id=$2 AND organization_id=$3",
+			[
+				JSON.stringify({ ...provenance, executionResourceOwnerGrant: grant }),
+				s.projectId,
+				s.organizationId,
+			],
+		);
+		const currentFacts = await readResourceOwnerDatabaseSnapshot(pool, scope);
+		const projection = resourceOwnerProjectionFromFacts(currentFacts, grant);
+		issuer = trustedExecutionIssuerSchema.parse({
+			id: s.allocationIssuerId,
+			organizationId: s.organizationId,
+			projectId: s.projectId,
+			trustedBackendOwnerId: s.trustedBackendOwnerId,
+			backendPrincipalId: s.backendPrincipalId,
+			backendDeploymentId: project.backendDeploymentId,
+			issuerRevision: sourceKey.issuerRevision,
+			keyRevision: sourceKey.keyRevision,
+			publicKey: sourceKey.publicKey,
+			certifiedResourceOwnerScopeHash:
+				resourceOwnerCertificationHash(projection),
+			status: "active",
+			publicMetadata: {
+				schemaVersion: 2,
+				backendOrigin: base.config.apiUrl,
+				delegationHash: project.delegationHash,
+				keys: trust.keys,
+				requestKeyId: platformKey.keyId,
+				requestPrivateKeyRef: "PUBLIC-initial-host",
+			},
+		});
+		assertCurrentResourceOwnerIssuer(issuer, currentFacts);
 		await db.insert(tables.trustedBackendIssuer).values(issuer);
 		await store.withAllocationLock(scope, () =>
 			store.reserveInitial(allocation, reserved, {
