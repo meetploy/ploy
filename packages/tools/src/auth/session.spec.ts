@@ -185,7 +185,8 @@ describe("sliding sessions", () => {
 		vi.setSystemTime(T0 + 300_000);
 		const early = await me(app, { [SESSION_COOKIE]: token });
 		expect(early.status).toBe(200);
-		expect(cookieValue(early, SESSION_COOKIE)).toBeUndefined();
+		expect(cookieValue(early, SESSION_COOKIE)).toBe(token);
+		expect(maxAge(early, SESSION_COOKIE)).toBe(3300);
 		expect(maxAge(early, SESSION_FRESH_COOKIE)).toBe(300);
 		expect(expiresAt()).toBe(T0 + HOUR * 1000);
 
@@ -228,7 +229,8 @@ describe("sliding sessions", () => {
 		vi.setSystemTime(T0 + 3_500_000);
 		const used = await me(app, { [SESSION_COOKIE]: token });
 		expect(used.status).toBe(200);
-		expect(cookieValue(used, SESSION_COOKIE)).toBeUndefined();
+		expect(cookieValue(used, SESSION_COOKIE)).toBe(token);
+		expect(maxAge(used, SESSION_COOKIE)).toBe(100);
 
 		vi.setSystemTime(T0 + 3_700_000);
 		const expired = await me(app, { [SESSION_COOKIE]: token });
@@ -326,5 +328,52 @@ describe("session cookie cache", () => {
 		const token = cookieValue(await signUp(app), SESSION_COOKIE);
 		const response = await me(app, { [SESSION_COOKIE]: token });
 		expect(cookieValue(response, SESSION_CACHE_COOKIE)).toBeUndefined();
+	});
+});
+
+describe("session renewal integration", () => {
+	it("renews the browser cookie after a binding already extended the database session", async () => {
+		const { app, expiresAt } = setup();
+		const token = cookieValue(await signUp(app), SESSION_COOKIE);
+		vi.setSystemTime(T0 + 700_000);
+		await app.request("/me", { headers: { Authorization: `Bearer ${token}` } });
+		vi.setSystemTime(T0 + 750_000);
+		const response = await me(app, { [SESSION_COOKIE]: token });
+		expect(maxAge(response, SESSION_COOKIE)).toBe(3550);
+		expect(expiresAt()).toBe(T0 + 4_300_000);
+	});
+	it("does not let the cookie cache hide the refresh until the session has expired", async () => {
+		const { app } = setup({
+			sessionExpiry: 300,
+			sessionUpdateAge: 60,
+			sessionCookieCacheMaxAge: 600,
+		});
+		const token = cookieValue(await signUp(app), SESSION_COOKIE);
+		const first = await me(app, { [SESSION_COOKIE]: token });
+		expect(maxAge(first, SESSION_CACHE_COOKIE)).toBe(60);
+		vi.setSystemTime(T0 + 60_000);
+		const renewed = await me(app, {
+			[SESSION_COOKIE]: token,
+			[SESSION_CACHE_COOKIE]: cookieValue(first, SESSION_CACHE_COOKIE),
+		});
+		expect(maxAge(renewed, SESSION_COOKIE)).toBe(300);
+	});
+	it("rejects the cached user at the exact database expiry", async () => {
+		const { app } = setup({
+			sessionUpdateAge: 0,
+			sessionCookieCacheMaxAge: 600,
+		});
+		const token = cookieValue(await signUp(app), SESSION_COOKIE);
+		vi.setSystemTime(T0 + 3_590_000);
+		const first = await me(app, { [SESSION_COOKIE]: token });
+		vi.setSystemTime(T0 + 3_600_000);
+		expect(
+			(
+				await me(app, {
+					[SESSION_COOKIE]: token,
+					[SESSION_CACHE_COOKIE]: cookieValue(first, SESSION_CACHE_COOKIE),
+				})
+			).status,
+		).toBe(401);
 	});
 });

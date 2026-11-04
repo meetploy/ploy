@@ -121,7 +121,7 @@ export function verifySessionToken(
 		typeof payload.sub !== "string" ||
 		typeof payload.exp !== "number" ||
 		typeof payload.jti !== "string" ||
-		payload.exp < Math.floor(Date.now() / 1000)
+		payload.exp <= Math.floor(Date.now() / 1000)
 	) {
 		return null;
 	}
@@ -171,7 +171,7 @@ function verifyPayload<T extends object>(
 	if (!value || typeof value.exp !== "number") {
 		return null;
 	}
-	if (value.exp < Math.floor(Date.now() / 1000)) {
+	if (value.exp <= Math.floor(Date.now() / 1000)) {
 		return null;
 	}
 	return value;

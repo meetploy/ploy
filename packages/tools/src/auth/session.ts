@@ -1,7 +1,8 @@
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
+import { authSessionUpdateAge } from "@meetploy/shared";
+
 import {
-	DEFAULT_SESSION_UPDATE_AGE,
 	MAX_SESSION_COOKIE_CACHE_AGE,
 	MAX_SESSION_LIFETIME,
 	SESSION_CACHE_COOKIE,
@@ -32,8 +33,9 @@ export interface SessionRefreshPlan {
 	nextRefreshAt: number;
 }
 
+/** Keep legacy short-lived sessions refreshable when their old default interval reaches or exceeds their lifetime. */
 export function sessionUpdateAge(settings: AuthSettings): number {
-	return Math.max(0, settings.sessionUpdateAge ?? DEFAULT_SESSION_UPDATE_AGE);
+	return authSessionUpdateAge(settings);
 }
 
 /** Seconds a new session may live in total, counting every extension. */
@@ -57,11 +59,7 @@ function sessionCookieCacheMaxAge(settings: AuthSettings): number {
 	);
 }
 
-/**
- * Better Auth's sliding expiry: once the expiry was last set more than
- * `sessionUpdateAge` ago, move it to `sessionExpiry` from now, never past the
- * session's lifetime. Times are epoch milliseconds.
- */
+/** Sliding expiry: after a positive refresh interval, move expiry to the idle lifetime from now, never past the signing token's limit. Ploy intentionally uses 0 to disable renewal. Times are epoch milliseconds. */
 export function planSessionRefresh(
 	settings: AuthSettings,
 	session: { expiresAt: number; createdAt: number; tokenExpiresAt: number },
@@ -153,18 +151,14 @@ export function markNewSession(
 	);
 }
 
-/**
- * Extend a valid session when it is due, and re-issue the cookie with the new
- * lifetime when the token came from it. Writes to the database at most once
- * per `sessionUpdateAge`. Returns the session's expiry in epoch milliseconds.
- */
+/** Extend a valid session when due, and synchronize its browser cookie when the freshness marker is missing. Returns the effective expiry and next refresh deadline. */
 export async function refreshSession(
 	c: Context,
 	rt: AuthRuntime,
 	token: string,
 	payload: SessionPayload,
 	session: StoredSession,
-): Promise<number> {
+): Promise<SessionRefreshPlan> {
 	const now = Date.now();
 	const plan = planSessionRefresh(
 		rt.settings,
@@ -182,20 +176,18 @@ export async function refreshSession(
 		);
 	}
 	if (!fromCookie(c, token)) {
-		return plan.expiresAt;
+		return plan;
 	}
-	if (plan.refreshed) {
+	if (plan.refreshed || !getCookie(c, SESSION_FRESH_COOKIE)) {
 		setCookie(
 			c,
 			SESSION_COOKIE,
 			token,
 			sessionCookieOptions(rt, secondsUntil(plan.expiresAt, now)),
 		);
-	}
-	if (plan.refreshed || !getCookie(c, SESSION_FRESH_COOKIE)) {
 		markSessionFresh(c, rt, plan.nextRefreshAt, now);
 	}
-	return plan.expiresAt;
+	return plan;
 }
 
 /** The cached user of the cookie session, while the session cache is valid. */
@@ -219,13 +211,26 @@ export function writeSessionCache(
 	c: Context,
 	rt: AuthRuntime,
 	token: string,
-	session: { sessionId: string; expiresAt: number; user: PublicUser },
+	session: {
+		sessionId: string;
+		expiresAt: number;
+		nextRefreshAt: number;
+		user: PublicUser;
+	},
 ): void {
 	const maxAge = sessionCookieCacheMaxAge(rt.settings);
 	if (maxAge === 0 || !fromCookie(c, token)) {
 		return;
 	}
-	const ttl = Math.min(maxAge, secondsUntil(session.expiresAt, Date.now()));
+	const ttl = Math.min(
+		maxAge,
+		Math.floor(
+			(Math.min(session.expiresAt, session.nextRefreshAt) - Date.now()) / 1000,
+		),
+	);
+	if (ttl <= 0) {
+		return;
+	}
 	setCookie(
 		c,
 		SESSION_CACHE_COOKIE,

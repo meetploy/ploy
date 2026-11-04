@@ -419,6 +419,7 @@ interface ActiveSession {
 	user: StoredUser;
 	sessionId: string;
 	expiresAt: number;
+	nextRefreshAt: number;
 }
 
 /** The request's live session, extended when it is due for a refresh. */
@@ -452,8 +453,13 @@ async function currentSession(
 	if (!user) {
 		return null;
 	}
-	const expiresAt = await refreshSession(c, rt, token, payload, session);
-	return { user, sessionId: session.id, expiresAt };
+	const plan = await refreshSession(c, rt, token, payload, session);
+	return {
+		user,
+		sessionId: session.id,
+		expiresAt: plan.expiresAt,
+		nextRefreshAt: plan.nextRefreshAt,
+	};
 }
 
 async function currentUser(
