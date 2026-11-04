@@ -1,5 +1,6 @@
 import {
 	productAnalyticsBudget,
+	productAnalyticsDeletedEvent,
 	productAnalyticsEvent,
 	sql,
 	withStatementTimeout,
@@ -38,6 +39,7 @@ export async function cleanupExpiredProductAnalytics(
 			sql`DELETE FROM ${productAnalyticsBudget} WHERE ctid IN (SELECT ctid FROM ${productAnalyticsBudget} WHERE month < ${oldestBudgetMonth} LIMIT ${bounded} FOR UPDATE SKIP LOCKED)`,
 		);
 		for (const table of [
+			productAnalyticsDeletedEvent,
 			productAnalyticsAlias,
 			analyticsWebLink,
 			analyticsRequestLink,

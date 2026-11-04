@@ -25,7 +25,10 @@ import {
 	ProductCohortView,
 } from "@/components/analytics/product-analytics-journeys";
 import { ProductRevenueView } from "@/components/analytics/product-analytics-revenue";
-import { ProductAnalyticsSettings } from "@/components/analytics/product-analytics-settings";
+import {
+	DestructiveConfirmation,
+	ProductAnalyticsSettings,
+} from "@/components/analytics/product-analytics-settings";
 import {
 	AnalyticsTimeRangeSelect,
 	type AnalyticsTimeRange,
@@ -34,6 +37,7 @@ import { projectAnalyticsHref } from "@/lib/analytics-navigation";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import {
 	useProductAnalytics,
+	useProductMutation,
 	useProductQuery,
 	type AnalyticsDimension,
 	type AnalyticsWindow,
@@ -46,6 +50,7 @@ import {
 } from "@/lib/product-analytics";
 import { productAnalyticsSeries } from "@/lib/product-analytics-series";
 
+import { canManageOrganization } from "@meetploy/shared";
 import {
 	Badge,
 	Button,
@@ -494,6 +499,8 @@ function ProductEventsView({
 	const [selected, setSelected] = useState<ProductEvent | null>(null);
 	const [exporting, setExporting] = useState(false);
 	const [exportStatus, setExportStatus] = useState("");
+	const { selectedOrganization } = useDashboardContext();
+	const canManage = canManageOrganization(selectedOrganization?.userRole);
 	const request = useProductAnalytics(projectId);
 	const events = useProductQuery<EventPage>(
 		projectId,
@@ -594,7 +601,24 @@ function ProductEventsView({
 						<span className="text-muted-foreground text-xs">
 							{window.start.slice(0, 10)} – {window.end.slice(0, 10)} · UTC
 						</span>
+						{canManage && events.data && events.data.total > 0 && (
+							<div className="ml-auto">
+								<DeleteMatchingEvents
+									projectId={projectId}
+									window={window}
+									name={name}
+									count={events.data.total}
+									disabled={events.isFetching}
+									onDeleted={() => setOffset(0)}
+								/>
+							</div>
+						)}
 					</div>
+				)}
+				{!canManage && (
+					<p className="text-muted-foreground text-xs">
+						Only organization owners and admins can delete events.
+					</p>
 				)}
 				{realtime && (
 					<p className="text-muted-foreground text-xs">
@@ -656,14 +680,22 @@ function ProductEventsView({
 											{event.occurredAt.replace("T", " ").slice(0, 19)}
 										</td>
 										<td className="py-3 pl-3">
-											<Button
-												variant="ghost"
-												size="sm"
-												onClick={() => setSelected(event)}
-												aria-label={`Inspect ${event.name}`}
-											>
-												Inspect
-											</Button>
+											<div className="flex gap-1">
+												<Button
+													variant="ghost"
+													size="sm"
+													onClick={() => setSelected(event)}
+													aria-label={`Inspect ${event.name}`}
+												>
+													Inspect
+												</Button>
+												{canManage && (
+													<DeleteProductEvent
+														projectId={projectId}
+														event={event}
+													/>
+												)}
+											</div>
 										</td>
 									</tr>
 								))}
@@ -749,6 +781,96 @@ function ProductEventsView({
 				</Dialog>
 			</CardContent>
 		</Card>
+	);
+}
+
+interface DeletionResult {
+	success: boolean;
+	deleted: number;
+	deletedPeople: number;
+}
+
+function DeleteProductEvent({
+	projectId,
+	event,
+}: {
+	projectId: string;
+	event: ProductEvent;
+}) {
+	const remove = useProductMutation<DeletionResult, { confirmation: "DELETE" }>(
+		projectId,
+		`events/${encodeURIComponent(event.eventId)}`,
+		"DELETE",
+	);
+	return (
+		<DestructiveConfirmation
+			title={`Delete this ${event.name} event?`}
+			description={`The event from ${event.occurredAt.replace("T", " ").slice(0, 19)} UTC is permanently removed from every report, journey and person. If your app sends the same event ID again it is ignored. Monthly quota already used is not refunded.`}
+			trigger="Delete"
+			triggerLabel={`Delete ${event.name} event`}
+			triggerVariant="ghost"
+			pending={remove.isPending}
+			error={remove.error?.message}
+			onConfirm={(done) =>
+				remove.mutate({ confirmation: "DELETE" }, { onSuccess: done })
+			}
+		/>
+	);
+}
+
+function DeleteMatchingEvents({
+	projectId,
+	window,
+	name,
+	count,
+	disabled,
+	onDeleted,
+}: {
+	projectId: string;
+	window: AnalyticsWindow;
+	name: string;
+	count: number;
+	disabled: boolean;
+	onDeleted: () => void;
+}) {
+	const remove = useProductMutation<
+		DeletionResult,
+		{
+			confirmation: "DELETE";
+			start: string;
+			end: string;
+			name?: string;
+			expectedCount: number;
+		}
+	>(projectId, "events", "DELETE");
+	const label = `${count.toLocaleString()} ${name ? `${name} ` : ""}${count === 1 ? "event" : "events"}`;
+	return (
+		<DestructiveConfirmation
+			title={`Delete ${label}?`}
+			description={`Every ${name ? `${name} event` : "event"} listed for ${window.start.replace("T", " ").slice(0, 16)} – ${window.end.replace("T", " ").slice(0, 16)} UTC is permanently removed from every report, journey and person: exactly ${label}. If the count changed since this page loaded, nothing is deleted. Resent event IDs are ignored, and monthly quota already used is not refunded.`}
+			trigger={`Delete ${count.toLocaleString()} matching`}
+			triggerVariant="outline"
+			disabled={disabled}
+			pending={remove.isPending}
+			error={remove.error?.message}
+			onConfirm={(done) =>
+				remove.mutate(
+					{
+						confirmation: "DELETE",
+						start: window.start,
+						end: window.end,
+						...(name ? { name } : {}),
+						expectedCount: count,
+					},
+					{
+						onSuccess: () => {
+							done();
+							onDeleted();
+						},
+					},
+				)
+			}
+		/>
 	);
 }
 

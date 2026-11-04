@@ -586,6 +586,9 @@ export function DestructiveConfirmation({
 	title,
 	description,
 	trigger,
+	triggerLabel,
+	triggerVariant = "destructive",
+	disabled = false,
 	pending,
 	error,
 	onConfirm,
@@ -593,6 +596,9 @@ export function DestructiveConfirmation({
 	title: string;
 	description: string;
 	trigger: string;
+	triggerLabel?: string;
+	triggerVariant?: "destructive" | "ghost" | "outline";
+	disabled?: boolean;
 	pending: boolean;
 	error?: string;
 	onConfirm: (done: () => void) => void;
@@ -602,8 +608,10 @@ export function DestructiveConfirmation({
 	return (
 		<>
 			<Button
-				variant="destructive"
+				variant={triggerVariant}
 				size="sm"
+				disabled={disabled}
+				aria-label={triggerLabel}
 				onClick={() => {
 					setConfirmation("");
 					setOpen(true);
@@ -611,7 +619,14 @@ export function DestructiveConfirmation({
 			>
 				{trigger}
 			</Button>
-			<Dialog open={open} onOpenChange={setOpen}>
+			<Dialog
+				open={open}
+				onOpenChange={(next) => {
+					if (!pending) {
+						setOpen(next);
+					}
+				}}
+			>
 				<DialogContent className={SENSITIVE_ANALYTICS_CLASS}>
 					<DialogHeader>
 						<DialogTitle>{title}</DialogTitle>

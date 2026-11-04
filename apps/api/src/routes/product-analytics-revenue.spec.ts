@@ -17,6 +17,15 @@ const mocks = vi.hoisted(() => ({
 	ingest: vi.fn(),
 	sources: vi.fn(),
 	read: vi.fn(),
+	remove: vi.fn(),
+	rate: vi.fn(),
+}));
+vi.mock("../services/product-analytics.js", () => ({
+	analyticsRateLimit: mocks.rate,
+}));
+vi.mock("@meetploy/tools/product-analytics-deletion", () => ({
+	MAX_BULK_DELETE: 50000,
+	deleteRevenueFacts: mocks.remove,
 }));
 vi.mock("../lib/project-access.js", () => ({
 	verifyProjectAccess: mocks.access,
@@ -78,6 +87,79 @@ beforeEach(() => {
 	mocks.sources.mockResolvedValue([]);
 	mocks.read.mockResolvedValue([]);
 	mocks.ingest.mockResolvedValue({ accepted: true, duplicate: false });
+	mocks.remove.mockResolvedValue({ deleted: 1 });
+	mocks.rate.mockResolvedValue(undefined);
+});
+function remove(path: string, body: unknown) {
+	return app().request(path, {
+		method: "DELETE",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+const bulk = {
+	confirmation: "DELETE",
+	start: "2026-11-01T00:00:00.000Z",
+	end: "2026-11-02T00:00:00.000Z",
+	currency: "EUR",
+	expectedCount: 2,
+};
+describe("revenue fact deletion", () => {
+	test.each([
+		[`${prefix}/events/source/fact-1`, { confirmation: "DELETE" }],
+		[`${prefix}/events`, bulk],
+	])("%s is refused for members and viewers", async (path, body) => {
+		mocks.manager.mockRejectedValue(new HTTPException(403));
+		expect((await remove(path, body)).status).toBe(403);
+		expect(mocks.manager).toHaveBeenCalledWith("member", "org-one");
+		expect(mocks.remove).not.toHaveBeenCalled();
+	});
+	test("unauthenticated and foreign-project deletion fail closed", async () => {
+		const unauthenticated = await app(false).request(
+			`${prefix}/events/source/fact-1`,
+			{
+				method: "DELETE",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ confirmation: "DELETE" }),
+			},
+		);
+		expect(unauthenticated.status).toBe(401);
+		mocks.access.mockRejectedValue(new HTTPException(404));
+		expect((await remove(`${prefix}/events`, bulk)).status).toBe(404);
+		expect(mocks.manager).not.toHaveBeenCalled();
+		expect(mocks.remove).not.toHaveBeenCalled();
+	});
+	test("requires DELETE confirmation and an exact count", async () => {
+		const { expectedCount: _count, ...uncounted } = bulk;
+		for (const [path, body] of [
+			[`${prefix}/events/source/fact-1`, { confirmation: "yes" }],
+			[`${prefix}/events`, { ...bulk, confirmation: "delete" }],
+			[`${prefix}/events`, uncounted],
+			[`${prefix}/events`, { ...bulk, currency: "EURO" }],
+		] as const) {
+			expect((await remove(path, body)).status).toBe(400);
+		}
+		expect(mocks.remove).not.toHaveBeenCalled();
+	});
+	test("owners delete one fact or the listed filter with their user ID", async () => {
+		const one = await remove(`${prefix}/events/source/fact-1`, {
+			confirmation: "DELETE",
+		});
+		expect(one.status).toBe(200);
+		expect(await one.json()).toEqual({ success: true, deleted: 1 });
+		expect(mocks.remove).toHaveBeenCalledWith("project-one", "member", {
+			sourceId: "source",
+			eventId: "fact-1",
+		});
+		expect((await remove(`${prefix}/events`, bulk)).status).toBe(200);
+		expect(mocks.remove).toHaveBeenLastCalledWith("project-one", "member", {
+			start: bulk.start,
+			end: bulk.end,
+			currency: "EUR",
+			expectedCount: 2,
+		});
+		expect(mocks.rate).toHaveBeenCalledWith("erase:project-one", 30);
+	});
 });
 describe("revenue tenant authorization and destructive confirmation", () => {
 	test("unauthenticated management access fails closed", async () => {

@@ -20,6 +20,11 @@ import {
 	withStatementTimeout,
 } from "@meetploy/db";
 
+import {
+	deletedEventIds,
+	revenueEventScope,
+} from "./product-analytics-deletion.js";
+
 import type { ProductAnalyticsRevenuePayload } from "@meetploy/db";
 
 export const MAX_REVENUE_BYTES = 4096;
@@ -312,6 +317,15 @@ export async function ingestRevenueFact(
 			throw new HTTPException(400, {
 				message: "Revenue fact is outside project retention",
 			});
+		}
+		const deleted = await deletedEventIds(
+			tx,
+			source.projectId,
+			revenueEventScope(sourceId),
+			[payload.eventId],
+		);
+		if (deleted.size) {
+			return { accepted: false, duplicate: true };
 		}
 		const existing = await tx.query.productAnalyticsRevenueInbox.findFirst({
 			where: { sourceId, eventId: payload.eventId },
