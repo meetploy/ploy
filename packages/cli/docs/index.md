@@ -18,6 +18,20 @@ Run `ploy types` after changing bindings. It generates the project's environment
 - Use `ploy vite` or `@meetploy/vite` for Vite-based applications.
 - Keep framework and binding configuration in `ploy.yaml` rather than duplicating it in tool-specific files.
 
+## Next.js build-time caching
+
+Ploy generates `open-next.config.ts` on deployment and overwrites project copies. Use `ploy.yaml`, not OpenNext imports or provider-specific dependencies, to configure its adapter:
+
+```yaml
+kind: nextjs
+nextjs:
+  cache: static
+```
+
+`nextjs.cache` accepts `disabled` (the default) or `static`. `static` opts into read-only build-time prerenders and cache interception through the existing asset binding. It does not cache arbitrary authenticated HTTP responses. Middleware and dynamic routes still run normally, and Ploy's response instrumentation still applies. Keep user-specific pages dynamic.
+
+Do not opt in if the app needs ISR, `revalidatePath` / `revalidateTag`, mutable cached fetches, or runtime cache writes. Timed page revalidation fails the build; runtime revalidation is unsupported. Cache contents change only with a new deployment. No writable cache or revalidation queue is provisioned. `ploy dev` uses the Next.js development server; verify production caching on a preview deployment. Remove the setting or use `disabled` to revert.
+
 ## Canonical packages
 
 - `@meetploy/types` provides worker and binding types.

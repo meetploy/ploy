@@ -35,7 +35,7 @@ describe("worker binding identity", () => {
 				`d-project-deployment-bindings:${workerBindingIdentity(enabled)}`,
 			),
 		).toBe("deployment");
-		expect(userWorkerDeploymentId("d-project-deployment-sv0:target")).toBe(
+		expect(userWorkerDeploymentId("d-project-deployment-sv:target")).toBe(
 			"deployment",
 		);
 		expect(userWorkerDeploymentId("handler")).toBeUndefined();

@@ -5,9 +5,15 @@ import {
 	MAX_BATCH_EVENTS,
 	validateProperties,
 	normalizeCampaignValue,
+	normalizeAnalyticsIdentity,
 } from "./wire.js";
 
-import type { AnalyticsEvent, EventContext, Properties } from "./wire.js";
+import type {
+	AnalyticsEvent,
+	EventContext,
+	Properties,
+	AnalyticsIdentity,
+} from "./wire.js";
 
 export interface TransportOptions {
 	endpoint: string;
@@ -125,11 +131,12 @@ export class AnalyticsTransport {
 		properties?: Properties,
 		context?: EventContext,
 		version = 1,
+		identity?: AnalyticsIdentity,
 	): boolean {
 		if (!this.consent) {
 			return false;
 		}
-		if (!/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(name)) {
+		if (name !== "$identify" && !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(name)) {
 			throw new Error("Invalid event name");
 		}
 		if (
@@ -141,6 +148,9 @@ export class AnalyticsTransport {
 		}
 		if (!Number.isSafeInteger(version) || version < 1 || version > 1000) {
 			throw new Error("Invalid event version");
+		}
+		if (name === "$identify" && !identity) {
+			throw new Error("Identify requires explicit identity traits");
 		}
 		if (properties) {
 			validateProperties(properties);
@@ -159,6 +169,7 @@ export class AnalyticsTransport {
 			version,
 			timestamp: new Date(this.now()).toISOString(),
 			anonymousId,
+			...(identity ? { identity: normalizeAnalyticsIdentity(identity) } : {}),
 			...(properties ? { properties: { ...properties } } : {}),
 			...(context ? { context: sanitizeContext(context) } : {}),
 		};

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { toast } from "@/components/ui/use-toast";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
+import { toAbsoluteCallbackUrl } from "@/lib/safe-callback-url";
 
 import { Button } from "@meetploy/storybook";
 
@@ -40,11 +41,9 @@ export function GitHubReconnectActions({
 		try {
 			const { error } = await linkSocial({
 				provider: "github",
-				callbackURL:
-					callbackUrl ??
-					(typeof window === "undefined"
-						? config.authCallbackUrl
-						: window.location.href),
+				callbackURL: callbackUrl
+					? toAbsoluteCallbackUrl(callbackUrl, window.location.origin)
+					: window.location.href,
 			});
 			if (error) {
 				throw new Error(

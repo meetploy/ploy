@@ -1,4 +1,6 @@
-import { OrganizationProductAnalytics } from "@/components/analytics/organization-product-analytics";
+import { redirect } from "next/navigation";
+
+import { organizationAnalyticsHref } from "@/lib/analytics-navigation";
 
 export default async function OrganizationProductAnalyticsPage({
 	params,
@@ -6,5 +8,5 @@ export default async function OrganizationProductAnalyticsPage({
 	params: Promise<{ orgId: string }>;
 }) {
 	const { orgId } = await params;
-	return <OrganizationProductAnalytics key={orgId} orgId={orgId} />;
+	redirect(organizationAnalyticsHref(orgId, true));
 }
