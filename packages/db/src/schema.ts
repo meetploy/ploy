@@ -2391,6 +2391,8 @@ export const projectAuthBinding = snakeCase.table(
 		magicLinkEnabled: boolean().notNull().default(false),
 		emailCodeEnabled: boolean().notNull().default(false),
 		sessionExpiry: integer().notNull().default(604800),
+		// Parent domain shared by the session cookie; null keeps it host-only.
+		cookieDomain: text(),
 		// Sender for auth emails; null sends from the org's ploy.email domain.
 		emailDomainId: cText().references(() => emailDomain.id, {
 			onDelete: "set null",

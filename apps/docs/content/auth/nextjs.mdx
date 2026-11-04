@@ -47,7 +47,7 @@ export default async function Settings() {
 }
 ```
 
-`protect()` redirects to `/_ploy/auth/sign-in?redirectTo=/settings`. Pass `signInUrl: "/login"` to use your own page.
+`protect()` redirects to `/_ploy/auth/sign-in?redirectTo=/settings`. Pass `signInUrl: "/login"` to use your own page. With [shared sessions](/auth/subdomains), `signInUrl` can be an absolute sibling sign-in URL, such as `https://auth.example.com/_ploy/auth/sign-in`. `protect({ signInUrl, returnTo: "/settings" })` and `authMiddleware({ protectedRoutes, signInUrl })` make the return URL absolute so the user returns to this app. Server-side checks still use this project's `PLOY_AUTH` binding.
 
 ### Route Handlers and Server Actions
 
