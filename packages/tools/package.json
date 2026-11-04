@@ -25,6 +25,10 @@
 			"types": "./dist/auth/index.d.ts",
 			"import": "./dist/auth/index.js"
 		},
+		"./analytics-identity": {
+			"types": "./dist/analytics-identity.d.ts",
+			"import": "./dist/analytics-identity.js"
+		},
 		"./product-analytics": {
 			"types": "./dist/product-analytics.d.ts",
 			"import": "./dist/product-analytics.js"

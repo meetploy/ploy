@@ -13,6 +13,7 @@ import {
 } from "@/services/product-analytics-validation.js";
 import {
 	analyticsRateLimit,
+	IDENTIFY_EVENT,
 	createAnalyticsKey,
 	deleteAnalyticsData,
 	ingestProductAnalytics,
@@ -23,8 +24,15 @@ import {
 
 import { db } from "@meetploy/db";
 import { BOT_UA_PATTERN } from "@meetploy/shared";
+import {
+	analyticsJourney,
+	analyticsPeople,
+	analyticsVisits,
+	eraseAnalyticsIdentityData,
+	eraseAnalyticsPerson,
+} from "@meetploy/tools/analytics-identity";
 
-import type { StoredAnalyticsEvent } from "@/services/product-analytics.js";
+import type { AnalyticsEventRecord } from "@/services/product-analytics.js";
 import type { ServerTypes } from "@/vars.js";
 import type { Context } from "hono";
 
@@ -135,6 +143,7 @@ const storedEventSchema = z.object({
 	expiresAt: z.string(),
 	anonymousId: z.string(),
 	actorId: z.string().nullable(),
+	personId: z.string().nullable(),
 	source: z.enum(["browser", "server"]),
 	properties: z.record(
 		z.string(),
@@ -311,10 +320,11 @@ productAnalyticsRoutes.openapi(
 		return c.json({ success: true });
 	},
 );
-function serialize(event: StoredAnalyticsEvent) {
+function serialize(event: AnalyticsEventRecord) {
 	return {
 		...event,
 		actorId: event.actorId ?? null,
+		personId: event.personId ?? null,
 		occurredAt: event.occurredAt.toISOString(),
 		receivedAt: event.receivedAt.toISOString(),
 		expiresAt: event.expiresAt.toISOString(),
@@ -436,6 +446,7 @@ productAnalyticsRoutes.openapi(
 const countSchema = z.object({
 	events: z.number(),
 	anonymousActors: z.number(),
+	identifiedActors: z.number(),
 	verifiedActors: z.number(),
 });
 productAnalyticsRoutes.openapi(
@@ -454,8 +465,10 @@ productAnalyticsRoutes.openapi(
 	async (c) => {
 		const { projectId } = c.req.valid("param");
 		await authorize(c, projectId);
-		const events = await queryEvents(projectId, c.req.valid("query"));
-		const buckets = new Map<string, StoredAnalyticsEvent[]>();
+		const events = businessEvents(
+			await queryEvents(projectId, c.req.valid("query")),
+		);
+		const buckets = new Map<string, AnalyticsEventRecord[]>();
 		for (const event of events) {
 			const h = event.occurredAt.toISOString().slice(0, 13) + ":00:00.000Z";
 			const bucket = buckets.get(h) ?? [];
@@ -494,8 +507,8 @@ productAnalyticsRoutes.openapi(
 		const { projectId } = c.req.valid("param");
 		await authorize(c, projectId);
 		const q = c.req.valid("query");
-		const events = await queryEvents(projectId, q);
-		const values = new Map<string, StoredAnalyticsEvent[]>();
+		const events = businessEvents(await queryEvents(projectId, q));
+		const values = new Map<string, AnalyticsEventRecord[]>();
 		for (const event of events) {
 			const value = event.dimensions[q.dimension];
 			if (!value) {
@@ -519,13 +532,230 @@ productAnalyticsRoutes.openapi(
 	},
 );
 const knownBot = new RegExp(BOT_UA_PATTERN, "i");
-function actorCounts(events: StoredAnalyticsEvent[]) {
+/** Identify calls consume quota but are not business activity. */
+function businessEvents(events: AnalyticsEventRecord[]) {
+	return events.filter((e) => e.name !== IDENTIFY_EVENT);
+}
+/** Verified Auth actors, then unverified identified people, then contexts. */
+function actorCounts(events: AnalyticsEventRecord[]) {
 	return {
 		anonymousActors: new Set(
-			events.filter((e) => !e.actorId).map((e) => e.anonymousId),
+			events.filter((e) => !e.actorId && !e.personId).map((e) => e.anonymousId),
+		).size,
+		identifiedActors: new Set(
+			events.flatMap((e) => (!e.actorId && e.personId ? [e.personId] : [])),
 		).size,
 		verifiedActors: new Set(
 			events.flatMap((e) => (e.actorId ? [e.actorId] : [])),
 		).size,
 	};
 }
+
+const personSchema = z.object({
+	id: z.string(),
+	projectId: z.string(),
+	distinctId: z.string(),
+	email: z.string().nullable(),
+	organizationId: z.string().nullable(),
+	assertion: z.enum(["browser", "server"]),
+	firstSeenAt: z.string(),
+	lastSeenAt: z.string(),
+	expiresAt: z.string(),
+});
+const page = {
+	offset: z.coerce.number().int().min(0).max(50000).default(0),
+	limit: z.coerce.number().int().min(1).max(100).default(50),
+};
+const personId = z.string().regex(/^[a-f0-9]{64}$/);
+const journeyQuery = z
+	.object({
+		...dateRange,
+		...page,
+		personId: personId.optional(),
+		webEventId: z
+			.uuid()
+			.transform((value) => value.toLowerCase())
+			.optional(),
+	})
+	.refine(
+		(q) => Boolean(q.personId) !== Boolean(q.webEventId),
+		"Choose one person or pageview",
+	);
+const webVisitSchema = z.object({
+	eventId: z.string(),
+	path: z.string(),
+	occurredAt: z.string(),
+	device: z.string(),
+	browser: z.string(),
+});
+const journeySchema = z.object({
+	person: personSchema
+		.pick({
+			id: true,
+			distinctId: true,
+			email: true,
+			organizationId: true,
+			assertion: true,
+		})
+		.nullable(),
+	correlated: z.boolean(),
+	hasMore: z.boolean(),
+	product: z.array(storedEventSchema),
+	web: z.array(webVisitSchema.extend({ sessionId: z.string() })),
+	requests: z.array(
+		z.object({
+			id: z.string(),
+			requestId: z.string().nullable(),
+			traceId: z.string().nullable(),
+			timestamp: z.string().nullable(),
+			method: z.string().nullable(),
+			path: z.string().nullable(),
+			statusCode: z.number().nullable(),
+			wallTime: z.number().nullable(),
+		}),
+	),
+});
+productAnalyticsRoutes.openapi(
+	createRoute({
+		method: "post",
+		path: `${prefix}/people/search`,
+		request: {
+			params,
+			body: jsonBody(
+				z
+					.object({
+						search: z.string().trim().min(1).max(254).optional(),
+						email: z.string().trim().min(1).max(254).optional(),
+						organizationId: z.string().trim().min(1).max(128).optional(),
+						offset: z.number().int().min(0).max(50000).default(0),
+						limit: z.number().int().min(1).max(100).default(50),
+					})
+					.strict(),
+			),
+		},
+		responses: response(
+			z.object({ people: z.array(personSchema), hasMore: z.boolean() }),
+		),
+	}),
+	async (c) => {
+		const { projectId } = c.req.valid("param");
+		await authorize(c, projectId);
+		await analyticsRateLimit(`people:${projectId}`, 30);
+		const result = await analyticsPeople(projectId, c.req.valid("json"));
+		return c.json({
+			...result,
+			people: result.people.map((person) => ({
+				...person,
+				firstSeenAt: person.firstSeenAt.toISOString(),
+				lastSeenAt: person.lastSeenAt.toISOString(),
+				expiresAt: person.expiresAt.toISOString(),
+			})),
+		});
+	},
+);
+productAnalyticsRoutes.openapi(
+	createRoute({
+		method: "delete",
+		path: `${prefix}/people`,
+		request: { params, body: jsonBody(confirmation) },
+		responses: response(
+			ok.extend({
+				deletedPeople: z.number(),
+				unlinkedPageviews: z.number(),
+				unlinkedRequests: z.number(),
+			}),
+		),
+	}),
+	async (c) => {
+		const { projectId } = c.req.valid("param");
+		await authorize(c, projectId, true);
+		await analyticsRateLimit(`erase:${projectId}`, 30);
+		return c.json({
+			success: true,
+			...(await eraseAnalyticsIdentityData(projectId)),
+		});
+	},
+);
+productAnalyticsRoutes.openapi(
+	createRoute({
+		method: "delete",
+		path: `${prefix}/people/{personId}`,
+		request: {
+			params: params.extend({ personId }),
+			body: jsonBody(confirmation),
+		},
+		responses: response(
+			ok.extend({
+				deletedEvents: z.number(),
+				unlinkedPageviews: z.number(),
+				unlinkedRequests: z.number(),
+			}),
+		),
+	}),
+	async (c) => {
+		const { projectId, personId: id } = c.req.valid("param");
+		await authorize(c, projectId, true);
+		await analyticsRateLimit(`erase:${projectId}`, 30);
+		return c.json({
+			success: true,
+			...(await eraseAnalyticsPerson(projectId, id)),
+		});
+	},
+);
+productAnalyticsRoutes.openapi(
+	createRoute({
+		method: "get",
+		path: `${prefix}/journey`,
+		request: { params, query: journeyQuery },
+		responses: response(journeySchema),
+	}),
+	async (c) => {
+		const { projectId } = c.req.valid("param");
+		await authorize(c, projectId);
+		await analyticsRateLimit(`journey:${projectId}`, 30);
+		const result = await analyticsJourney(projectId, c.req.valid("query"));
+		return c.json({
+			...result,
+			product: result.product.map(serialize),
+			web: result.web.map((event) => ({
+				eventId: event.eventId,
+				path: event.path,
+				occurredAt: event.occurredAt.toISOString(),
+				sessionId: event.sessionId,
+				device: event.device,
+				browser: event.browser,
+			})),
+			requests: result.requests.map((request) => ({
+				...request,
+				timestamp: request.timestamp.toISOString(),
+				path: request.path.split("?")[0] ?? null,
+			})),
+		});
+	},
+);
+productAnalyticsRoutes.openapi(
+	createRoute({
+		method: "get",
+		path: `${prefix}/visits`,
+		request: { params, query: z.object({ ...dateRange, ...page }) },
+		responses: response(
+			z.object({
+				visits: z.array(webVisitSchema.extend({ correlated: z.boolean() })),
+				hasMore: z.boolean(),
+			}),
+		),
+	}),
+	async (c) => {
+		const { projectId } = c.req.valid("param");
+		await authorize(c, projectId);
+		await analyticsRateLimit(`visits:${projectId}`, 30);
+		const result = await analyticsVisits(projectId, c.req.valid("query"));
+		return c.json({
+			...result,
+			visits: result.visits.map((visit) => ({
+				...visit,
+				occurredAt: visit.occurredAt.toISOString(),
+			})),
+		});
+	},
+);

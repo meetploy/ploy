@@ -12,13 +12,14 @@ import {
 	Users,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import {
 	AnalyticsMetricCard,
 	AnalyticsSeriesChart,
 } from "@/components/analytics";
+import { AnalyticsPeople } from "@/components/analytics/analytics-people";
 import {
 	ProductJourneyView,
 	ProductCohortView,
@@ -29,6 +30,7 @@ import {
 	AnalyticsTimeRangeSelect,
 	type AnalyticsTimeRange,
 } from "@/components/analytics/time-range-select";
+import { projectAnalyticsHref } from "@/lib/analytics-navigation";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import {
 	useProductAnalytics,
@@ -63,6 +65,7 @@ import {
 const VIEWS = [
 	"overview",
 	"events",
+	"people",
 	"acquisition",
 	"audiences",
 	"funnels",
@@ -74,6 +77,7 @@ type View = (typeof VIEWS)[number];
 const VIEW_LABELS: Record<View, string> = {
 	overview: "Overview",
 	events: "Events",
+	people: "People",
 	acquisition: "Acquisition",
 	audiences: "Audiences",
 	funnels: "Funnels",
@@ -95,9 +99,8 @@ export function ProductAnalyticsDashboard({
 	orgId: string;
 	projectId: string;
 }) {
-	const pathname = usePathname();
 	const search = useSearchParams();
-	const requestedView = search.get("view");
+	const requestedView = search.get("productView");
 	const view = VIEWS.find((value) => value === requestedView) ?? "overview";
 	const [timeRange, setTimeRange] = useState<AnalyticsTimeRange>("7d");
 	const [end, setEnd] = useState(() => new Date().toISOString());
@@ -120,9 +123,9 @@ export function ProductAnalyticsDashboard({
 			<div className="flex flex-wrap items-start justify-between gap-4">
 				<div className="space-y-2">
 					<div className="flex flex-wrap items-center gap-3">
-						<h1 className="text-2xl font-bold tracking-tight">
+						<h2 className="text-xl font-semibold tracking-tight">
 							Product analytics
-						</h1>
+						</h2>
 						{config.data && (
 							<Badge variant={config.data.enabled ? "default" : "secondary"}>
 								{config.data.enabled
@@ -166,21 +169,16 @@ export function ProductAnalyticsDashboard({
 					/>
 				</div>
 			</div>
-			<div className="border-border flex flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-3 text-xs">
+			<div className="border-border rounded-lg border px-4 py-3 text-xs">
 				<p className="text-muted-foreground">
 					<span className="text-foreground font-medium">
 						Product events, not HTTP requests.
 					</span>{" "}
 					Anonymous IDs represent browsers or devices, not verified people.
-					Verified actors require the signed, consented Ploy Auth adapter.
+					Verified actors require the signed, consented Ploy Auth adapter;
+					identified users are asserted by your app and are never treated as
+					verified.
 				</p>
-				<Link
-					href={`/dashboard/${orgId}/${projectId}/analytics`}
-					className="text-primary inline-flex items-center gap-1 font-medium"
-				>
-					Traffic and web analytics
-					<ArrowUpRight className="h-3 w-3" />
-				</Link>
 			</div>
 			<nav
 				aria-label="Product analytics views"
@@ -190,7 +188,7 @@ export function ProductAnalyticsDashboard({
 					{VIEWS.map((value) => (
 						<Link
 							key={value}
-							href={`${pathname}?view=${value}`}
+							href={projectAnalyticsHref(orgId, projectId, "product", value)}
 							aria-current={view === value ? "page" : undefined}
 							className={`whitespace-nowrap border-b-2 px-1 pb-3 text-sm font-medium transition-colors ${view === value ? "border-primary text-foreground" : "text-muted-foreground hover:text-foreground border-transparent"}`}
 						>
@@ -219,7 +217,18 @@ export function ProductAnalyticsDashboard({
 						</CardDescription>
 					</CardHeader>
 					<CardContent>
-						<Button render={<Link href={`${pathname}?view=settings`} />}>
+						<Button
+							render={
+								<Link
+									href={projectAnalyticsHref(
+										orgId,
+										projectId,
+										"product",
+										"settings",
+									)}
+								/>
+							}
+						>
 							Configure collection
 							<ArrowUpRight className="ml-2 h-4 w-4" />
 						</Button>
@@ -228,6 +237,13 @@ export function ProductAnalyticsDashboard({
 			)}
 			{view === "overview" && (
 				<ProductOverviewView projectId={projectId} window={window} />
+			)}
+			{view === "people" && (
+				<AnalyticsPeople
+					key={window.start}
+					projectId={projectId}
+					window={window}
+				/>
 			)}
 			{view === "events" && (
 				<ProductEventsView
@@ -324,7 +340,7 @@ function ProductOverviewView({
 					}}
 				/>
 			)}
-			<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+			<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
 				<AnalyticsMetricCard
 					title="Product events"
 					value={values?.events.toLocaleString() ?? "—"}
@@ -335,15 +351,23 @@ function ProductOverviewView({
 				<AnalyticsMetricCard
 					title="Anonymous actors"
 					value={values?.anonymousActors.toLocaleString() ?? "—"}
-					description="Distinct project-scoped anonymous IDs"
+					description="Anonymous IDs not linked to an identified person"
 					icon={Users}
 					iconColor="text-blue-500"
 					isLoading={overview.isPending}
 				/>
 				<AnalyticsMetricCard
+					title="Identified people"
+					value={values?.identifiedActors?.toLocaleString() ?? "—"}
+					description="Asserted with identify(); not verified. Can overlap verified actors, so counts don't add up."
+					icon={Users}
+					iconColor="text-sky-500"
+					isLoading={overview.isPending}
+				/>
+				<AnalyticsMetricCard
 					title="Verified actors"
 					value={values?.verifiedActors?.toLocaleString() ?? "—"}
-					description="Signed Ploy Auth pseudonyms; never aliased"
+					description="Signed Ploy Auth pseudonyms; never aliased. Can overlap identified people."
 					icon={Users}
 					iconColor="text-violet-500"
 					isLoading={overview.isPending}

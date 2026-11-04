@@ -1,7 +1,12 @@
 import { AnalyticsClient } from "./client.js";
 
 import type { AnalyticsClientOptions, FlushResult } from "./client.js";
-import type { EventContext, IngestBatch, Properties } from "./wire.js";
+import type {
+	EventContext,
+	IngestBatch,
+	Properties,
+	AnalyticsIdentity,
+} from "./wire.js";
 
 export interface PloyAuthAnalyticsOptions extends AnalyticsClientOptions {
 	authOrigin: string;
@@ -315,6 +320,28 @@ export class PloyAuthAnalyticsClient {
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", abort);
 		}
+	}
+
+	public identify(
+		distinctId: string,
+		traits: Omit<AnalyticsIdentity, "distinctId"> = {},
+	): boolean {
+		if (
+			!this.consent ||
+			this.closed ||
+			this.mode === "pending" ||
+			this.mode === "blocked"
+		) {
+			return false;
+		}
+		return this.client.identify(distinctId, traits);
+	}
+
+	public fetch(
+		input: RequestInfo | URL,
+		init?: RequestInit,
+	): Promise<Response> {
+		return this.client.fetch(input, init);
 	}
 }
 function tokenResponse(
