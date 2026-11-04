@@ -29,9 +29,13 @@ import {
 import {
 	AUTH_EMAIL_KINDS,
 	AUTH_EMAIL_TEMPLATE_LIMITS,
+	AUTH_PROVIDER_IDENTITY_SCOPES,
+	AUTH_SCOPE_LIMITS,
 	canManageOrganization,
 	isDevAiSandboxProject,
+	isValidAuthScope,
 	normalizeAuthEmailTemplates,
+	supportsCustomAuthScopes,
 } from "@meetploy/shared";
 import { triggerCronBinding } from "@meetploy/tools";
 import { previewAuthEmail } from "@meetploy/tools/auth";
@@ -2303,6 +2307,12 @@ const authProviderSchema = z.object({
 	hasClientSecret: z.boolean(),
 	teamId: z.string().nullable(),
 	keyId: z.string().nullable(),
+	/** Requested in addition to the scopes identity needs. */
+	scopes: z.array(z.string()),
+	/** Whether the provider accepts scopes beyond identity. */
+	supportsCustomScopes: z.boolean(),
+	/** Always requested, for reading the user's identity. */
+	identityScopes: z.array(z.string()),
 });
 
 const authEmailTemplateSchema = z.object({
@@ -2410,6 +2420,9 @@ function serializeAuthBinding(
 				hasClientSecret: Boolean(row?.clientSecret),
 				teamId: row?.teamId ?? null,
 				keyId: row?.keyId ?? null,
+				scopes: row?.scopes ?? [],
+				supportsCustomScopes: supportsCustomAuthScopes(provider),
+				identityScopes: [...AUTH_PROVIDER_IDENTITY_SCOPES[provider]],
 			};
 		}),
 		createdAt: binding.createdAt,
@@ -2515,7 +2528,31 @@ const authProviderUpdateSchema = z.object({
 	clientSecret: z.string().trim().min(1).max(8192).optional(),
 	teamId: z.string().trim().max(64).nullable().optional(),
 	keyId: z.string().trim().max(64).nullable().optional(),
+	/** Replaces the extra scopes; identity scopes are always requested. */
+	scopes: z
+		.array(
+			z
+				.string()
+				.trim()
+				.refine(
+					isValidAuthScope,
+					"Use scope names without spaces, commas, quotes or backslashes",
+				),
+		)
+		.max(AUTH_SCOPE_LIMITS.count)
+		.optional(),
 });
+
+/** The extra scopes to store: deduplicated, without the identity scopes. */
+function customAuthScopes(provider: AuthProvider, scopes: string[]): string[] {
+	if (scopes.length > 0 && !supportsCustomAuthScopes(provider)) {
+		throw new HTTPException(400, {
+			message: `${provider} sign-in does not support custom scopes`,
+		});
+	}
+	const identity: readonly string[] = AUTH_PROVIDER_IDENTITY_SCOPES[provider];
+	return [...new Set(scopes)].filter((scope) => !identity.includes(scope));
+}
 
 const updateAuthBindingSettingsSchema = z.object({
 	allowSignups: z.boolean().optional(),
@@ -2710,6 +2747,10 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 				update.keyId === undefined
 					? (existing?.keyId ?? null)
 					: update.keyId || null,
+			scopes:
+				update.scopes === undefined
+					? (existing?.scopes ?? [])
+					: customAuthScopes(provider, update.scopes),
 		};
 		if (merged.enabled) {
 			const missing = [

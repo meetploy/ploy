@@ -18,7 +18,12 @@ import { toast } from "sonner";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
-import { canManageOrganization } from "@meetploy/shared";
+import {
+	AUTH_SCOPE_LIMITS,
+	canManageOrganization,
+	isValidAuthScope,
+	parseAuthScopes,
+} from "@meetploy/shared";
 import {
 	Card,
 	CardContent,
@@ -110,12 +115,18 @@ const PROVIDER_LABELS: Record<
 
 const SECONDS_PER_DAY = 86400;
 
+const SCOPE_EXAMPLES: Partial<Record<AuthProviderId, string>> = {
+	google: "https://www.googleapis.com/auth/calendar.readonly",
+	github: "repo read:org",
+};
+
 interface ProviderDraft {
 	enabled: boolean;
 	clientId: string;
 	clientSecret: string;
 	teamId: string;
 	keyId: string;
+	scopes: string;
 }
 
 function providerDraft(provider: AuthProviderSettings): ProviderDraft {
@@ -125,7 +136,19 @@ function providerDraft(provider: AuthProviderSettings): ProviderDraft {
 		clientSecret: "",
 		teamId: provider.teamId ?? "",
 		keyId: provider.keyId ?? "",
+		scopes: provider.scopes.join(" "),
 	};
+}
+
+function scopesError(value: string): string | null {
+	const scopes = parseAuthScopes(value);
+	if (scopes.length > AUTH_SCOPE_LIMITS.count) {
+		return `Use at most ${AUTH_SCOPE_LIMITS.count} scopes.`;
+	}
+	const invalid = scopes.find((scope) => !isValidAuthScope(scope));
+	return invalid
+		? `"${invalid.slice(0, 40)}" is not a valid scope. Separate scopes with spaces.`
+		: null;
 }
 
 function providerChanged(
@@ -137,7 +160,18 @@ function providerChanged(
 		draft.clientId !== provider.clientId ||
 		draft.clientSecret !== "" ||
 		draft.teamId !== (provider.teamId ?? "") ||
-		draft.keyId !== (provider.keyId ?? "")
+		draft.keyId !== (provider.keyId ?? "") ||
+		customScopes(draft, provider).join(" ") !== provider.scopes.join(" ")
+	);
+}
+
+/** The scopes to save; the identity scopes are always requested anyway. */
+function customScopes(
+	draft: ProviderDraft,
+	provider: AuthProviderSettings,
+): string[] {
+	return parseAuthScopes(draft.scopes).filter(
+		(scope) => !provider.identityScopes.includes(scope),
 	);
 }
 
@@ -206,6 +240,7 @@ function ProviderSettings({
 	const isApple = provider.provider === "apple";
 	const callbackUrl = `${projectUrl}/_ploy/auth/callback/${provider.provider}`;
 	const fieldId = (name: string) => `auth-${provider.provider}-${name}`;
+	const scopeError = scopesError(draft.scopes);
 	const hasCredentials =
 		Boolean(draft.clientId) &&
 		(provider.hasClientSecret || Boolean(draft.clientSecret)) &&
@@ -311,6 +346,35 @@ function ProviderSettings({
 					</>
 				)}
 			</div>
+			{provider.supportsCustomScopes && (
+				<div className="space-y-2">
+					<Label htmlFor={fieldId("scopes")}>Additional scopes</Label>
+					<Input
+						id={fieldId("scopes")}
+						value={draft.scopes}
+						autoComplete="off"
+						placeholder={SCOPE_EXAMPLES[provider.provider]}
+						aria-invalid={Boolean(scopeError)}
+						disabled={disabled}
+						onChange={(e) => {
+							onChange({ ...draft, scopes: e.target.value });
+						}}
+					/>
+					{scopeError ? (
+						<p className="text-xs text-destructive">{scopeError}</p>
+					) : (
+						<p className="text-xs text-muted-foreground">
+							Separate scopes with spaces. Always requested:{" "}
+							<code className="font-mono">
+								{provider.identityScopes.join(" ")}
+							</code>
+							. Your server code reads the user&apos;s {labels.name} token with{" "}
+							<code className="font-mono">getProviderToken</code>; users approve
+							new scopes the next time they sign in with {labels.name}.
+						</p>
+					)}
+				</div>
+			)}
 			<div className="space-y-1">
 				<Label>Callback URL</Label>
 				<div className="flex items-center gap-2">
@@ -582,6 +646,10 @@ function AuthSettingsPanel({
 		magicLinkEnabled ||
 		emailCodeEnabled ||
 		Object.values(providers).some((p) => p.enabled);
+	const scopesValid = authBinding.providers.every(
+		(p) =>
+			!p.supportsCustomScopes || !scopesError(providers[p.provider].scopes),
+	);
 
 	const handleSave = async () => {
 		const providerUpdates: NonNullable<AuthBindingUpdate["providers"]> = {};
@@ -591,6 +659,9 @@ function AuthSettingsPanel({
 				enabled: draft.enabled,
 				...(draft.clientId ? { clientId: draft.clientId } : {}),
 				...(draft.clientSecret ? { clientSecret: draft.clientSecret } : {}),
+				...(provider.supportsCustomScopes
+					? { scopes: customScopes(draft, provider) }
+					: {}),
 				...(provider.provider === "apple"
 					? { teamId: draft.teamId || null, keyId: draft.keyId || null }
 					: {}),
@@ -798,7 +869,8 @@ function AuthSettingsPanel({
 						!hasChanges ||
 						!sessionValid ||
 						!hasSignInMethod ||
-						!emailValid
+						!emailValid ||
+						!scopesValid
 					}
 				>
 					{isUpdating ? "Saving..." : "Save settings"}
