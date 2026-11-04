@@ -31,6 +31,7 @@ declare -A PRIVATE_ENDPOINTS
 PRIVATE_ENDPOINTS["internal"]="http://internal:80"
 PRIVATE_ENDPOINTS["db"]="http://db:80"
 PRIVATE_ENDPOINTS["broker"]="http://broker:80"
+PRIVATE_ENDPOINTS["sandbox"]="http://sandbox:80"
 
 # Health check routes for each app (optional)
 declare -A HEALTH_ROUTES
