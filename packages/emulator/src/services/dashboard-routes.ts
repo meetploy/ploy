@@ -9,6 +9,7 @@ import {
 	authSessionSettingsError,
 	emailPatternMatches,
 	normalizeAuthEmailTemplates,
+	authSessionUpdateAge,
 } from "@meetploy/shared";
 
 import {
@@ -572,6 +573,15 @@ export function createDashboardRoutes(
 				const current = db
 					.prepare("SELECT * FROM auth_settings WHERE id = 1")
 					.get() as EmulatorAuthSettingsRow | undefined;
+				if (body.sessionUpdateAge === undefined) {
+					body.sessionUpdateAge = authSessionUpdateAge({
+						sessionExpiry:
+							body.sessionTokenExpiry ??
+							current?.session_token_expiry ??
+							AUTH_SESSION_DEFAULTS.expiry,
+						sessionUpdateAge: current?.session_update_age,
+					});
+				}
 				const sessionError = authSessionSettingsError({
 					sessionExpiry:
 						body.sessionTokenExpiry ??

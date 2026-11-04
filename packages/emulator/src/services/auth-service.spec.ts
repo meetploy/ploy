@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { initializeDatabases, type DatabaseManager } from "@/utils/sqlite.js";
@@ -11,6 +12,7 @@ import {
 	emulatorAuthProviders,
 	isLocalOrigin,
 } from "./auth-service.js";
+import { createDashboardRoutes } from "./dashboard-routes.js";
 import { getEmulatorEmail, listEmulatorEmails } from "./email-service.js";
 
 let dir: string;
@@ -291,4 +293,37 @@ it("defaults to verification when the local settings row is absent", async () =>
 	expect(
 		await (await app.request("http://localhost:4003/config")).json(),
 	).toMatchObject({ emailVerificationRequired: true });
+});
+
+it("migrates legacy short session lifetimes to a refreshable interval", () => {
+	manager.emulatorDb
+		.prepare(
+			"UPDATE auth_settings SET session_token_expiry = 300, session_update_age = 86400 WHERE id = 1",
+		)
+		.run();
+	manager.close();
+	manager = initializeDatabases(dir);
+	expect(
+		manager.emulatorDb
+			.prepare("SELECT session_update_age FROM auth_settings WHERE id = 1")
+			.get(),
+	).toMatchObject({ session_update_age: 150 });
+});
+
+it("normalizes an omitted interval when updating the emulator idle lifetime", async () => {
+	const app = new Hono();
+	createDashboardRoutes(app, manager, { auth: { binding: "AUTH_DB" } });
+	const update = (body: object) =>
+		app.request("/api/auth/settings", {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	const response = await update({ sessionTokenExpiry: 300 });
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({
+		sessionTokenExpiry: 300,
+		sessionUpdateAge: 150,
+	});
+	expect((await update({ sessionUpdateAge: 300 })).status).toBe(400);
 });

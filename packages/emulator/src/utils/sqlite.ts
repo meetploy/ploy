@@ -402,6 +402,9 @@ function ensureTableCompatibility(db: SqliteDatabase): void {
 		session_max_lifetime: "INTEGER",
 		session_cookie_cache_max_age: "INTEGER NOT NULL DEFAULT 0",
 	});
+	db.exec(
+		`UPDATE auth_settings SET session_update_age = session_token_expiry / 2 WHERE session_update_age >= session_token_expiry`,
+	);
 	ensureColumns(db, "auth_emails", {
 		purpose: "TEXT NOT NULL DEFAULT 'auth'",
 		from_address: "TEXT",
