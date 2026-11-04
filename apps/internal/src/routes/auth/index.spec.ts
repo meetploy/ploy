@@ -6,12 +6,17 @@ import {
 	redisRateLimiter,
 } from "./index.js";
 
+import type * as Tools from "@meetploy/tools";
+
 const { exec, handlerInternalFetch } = vi.hoisted(() => ({
 	exec: vi.fn(),
 	handlerInternalFetch: vi.fn(),
 }));
 
-vi.mock("@meetploy/tools", () => ({ handlerInternalFetch }));
+vi.mock("@meetploy/tools", async (importOriginal) => ({
+	...(await importOriginal<typeof Tools>()),
+	handlerInternalFetch,
+}));
 
 vi.mock("@/redis.js", () => ({
 	redisClient: {
@@ -98,5 +103,33 @@ describe("deploymentAuthHooks", () => {
 		expect(JSON.parse(init.body as string)).toEqual({
 			event: { email: "a@example.com" },
 		});
+	});
+});
+
+describe("auth hook host fallback", () => {
+	it("canonicalizes a bare deployment slug without a browser origin", async () => {
+		vi.stubEnv("CUSTOM_DOMAIN", "apps.example.test");
+		handlerInternalFetch.mockClear();
+		handlerInternalFetch.mockResolvedValueOnce(
+			Response.json({ success: true, skipped: true }),
+		);
+		try {
+			await deploymentAuthHooks({
+				projectId: "project",
+				deploymentId: "deployment",
+				host: "my-project",
+			}).before("beforeSignIn", {});
+			expect(handlerInternalFetch).toHaveBeenCalledWith(
+				"my-project.apps.example.test",
+				"/_ploy/auth-hook",
+				expect.objectContaining({
+					headers: expect.objectContaining({
+						"X-Ploy-Host": "my-project.apps.example.test",
+					}),
+				}),
+			);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 });

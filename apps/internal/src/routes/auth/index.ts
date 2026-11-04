@@ -16,7 +16,7 @@ import { EmailError, sendEmail } from "@meetploy/email";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { AUTH_HOOK_HEADER, AUTH_HOOK_PATH } from "@meetploy/shared";
-import { handlerInternalFetch } from "@meetploy/tools";
+import { handlerInternalFetch, canonicalHandlerHost } from "@meetploy/tools";
 import {
 	createAuthHooks,
 	createAuthRoutes,
@@ -177,13 +177,14 @@ export function deploymentAuthHooks(target: {
 	deploymentId: string;
 	host: string;
 }): AuthHooksRuntime {
+	const host = canonicalHandlerHost(target.host);
 	return createAuthHooks({
 		call: (name, event, signal) =>
-			handlerInternalFetch(target.host, AUTH_HOOK_PATH, {
+			handlerInternalFetch(host, AUTH_HOOK_PATH, {
 				method: "POST",
 				headers: {
 					[AUTH_HOOK_HEADER]: name,
-					"X-Ploy-Host": target.host,
+					"X-Ploy-Host": host,
 					"X-Ploy-Project-Id": target.projectId,
 					"X-Ploy-Deployment-Id": target.deploymentId,
 					"Content-Type": "application/json",
