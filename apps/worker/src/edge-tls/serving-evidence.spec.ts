@@ -255,6 +255,15 @@ function registerEvidenceTests() {
 			expect(result?.count).toBe(0);
 			expect(result?.ready).toBe(false);
 		});
+		it("rejects a retimed receipt even when its IDs and fence still match", async () => {
+			const old = await ready();
+			expect(
+				await store.validate(identity, {
+					...old,
+					lastPassedAtMs: Number(old.lastPassedAtMs) + 5000,
+				}),
+			).toBe(false);
+		});
 		it("fails closed on expired/missing evidence and a changed generation", async () => {
 			const old = await ready();
 			expect(

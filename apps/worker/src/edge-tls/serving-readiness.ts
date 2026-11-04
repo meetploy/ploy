@@ -24,6 +24,7 @@ export interface GatewayServingIdentity {
 	certificateResource: string;
 	storageKey: string;
 	storageGeneration: string;
+	publicationDigest: string;
 	expectedLeafSha256: string;
 	gatewayAddresses: readonly string[];
 	requiredFamilies: readonly ("ipv4" | "ipv6")[];
@@ -136,7 +137,8 @@ export function servingIdentityKey(
 		!identity.bindingId ||
 		!identity.certificateResource ||
 		!identity.storageKey ||
-		!identity.storageGeneration
+		!identity.storageGeneration ||
+		!identity.publicationDigest
 	) {
 		throw new Error("Complete serving identity is required");
 	}
@@ -194,6 +196,7 @@ export function servingIdentityKey(
 		certificateResource: identity.certificateResource,
 		storageKey: identity.storageKey,
 		storageGeneration: identity.storageGeneration,
+		publicationDigest: identity.publicationDigest,
 		servername: identity.servername.toLowerCase(),
 		expectedLeafSha256: normalizeLeafFingerprint(identity.expectedLeafSha256),
 		gatewayAddresses: [...identity.gatewayAddresses].sort(),

@@ -34,18 +34,26 @@ export type ServingPromotionTransaction = Parameters<
 	Parameters<typeof db.transaction>[0]
 >[0];
 
-function protectedKey(identity: GatewayServingIdentity): string {
-	// Generations/bindings/policies of one hostname share the same protected resource.
+function protectedKey(
+	identity: Pick<GatewayServingIdentity, "hostname">,
+): string {
 	return `worker:edge-tls-serving:${edgeResourceId(identity.hostname)}:lock`;
 }
 
 /** Every observation/reset must run inside this claim, not just final promotion. */
 export async function withServingObservationLease<T>(
-	identity: GatewayServingIdentity,
+	identity: Pick<GatewayServingIdentity, "hostname">,
 	policy: ServingPolicy,
 	observe: (lease: ServingObservationLease) => Promise<T>,
 ): Promise<T | null> {
-	servingIdentityKey(identity, policy);
+	validateServingPolicy(policy);
+	if (
+		!identity.hostname ||
+		identity.hostname.length > 253 ||
+		identity.hostname.includes("/")
+	) {
+		throw new Error("A valid protected serving hostname is required");
+	}
 	const resourceKey = protectedKey(identity);
 	const ownerToken = await acquireLock(resourceKey, policy.claimTtlMs / 60000);
 	if (!ownerToken) {
@@ -110,8 +118,17 @@ export async function promoteWithServingFence(
 		policy.maximumReceiptAgeMs -
 		policy.maximumClockSkewMs;
 	const enteredWallMs = Date.now();
+	if (
+		Number(receipt.lastPassedAtMs) >
+		enteredWallMs + policy.maximumClockSkewMs
+	) {
+		return false;
+	}
 	const enteredMonotonicMs = performance.now();
-	const initialRemainingMs = deadlineMs - enteredWallMs;
+	const initialRemainingMs = Math.min(
+		policy.maximumReceiptAgeMs,
+		deadlineMs - enteredWallMs,
+	);
 	const remainingMs = () =>
 		Math.floor(
 			Math.min(
@@ -144,19 +161,7 @@ export async function promoteWithServingFence(
 	try {
 		return await db.transaction(async (transaction) => {
 			await enforceCurrentProof(transaction);
-			const fenced = await transaction
-				.update(tables.lock)
-				.set({ updatedAt: sql`clock_timestamp()` })
-				.where(
-					and(
-						eq(tables.lock.key, lease.resourceKey),
-						eq(tables.lock.owner, lease.ownerToken),
-						sql`${tables.lock.updatedAt} > clock_timestamp() - (${lease.ttlMs}::double precision * interval '1 millisecond')`,
-						sql`clock_timestamp() < to_timestamp(${deadlineMs}::double precision / 1000)`,
-					),
-				)
-				.returning({ id: tables.lock.id });
-			if (fenced.length !== 1) {
+			if (!(await lockCurrentServingOwner(transaction, lease, deadlineMs))) {
 				return false;
 			}
 			if (
@@ -168,10 +173,16 @@ export async function promoteWithServingFence(
 				return false;
 			}
 			await enforceCurrentProof(transaction);
+			if (!(await lockCurrentServingOwner(transaction, lease, deadlineMs))) {
+				throw new ServingPromotionConflict();
+			}
 			if (!(await promote(transaction))) {
 				throw new ServingPromotionConflict();
 			}
 			await enforceCurrentProof(transaction);
+			if (!(await lockCurrentServingOwner(transaction, lease, deadlineMs))) {
+				throw new ServingPromotionConflict();
+			}
 			return true;
 		});
 	} catch (error) {
@@ -182,3 +193,45 @@ export async function promoteWithServingFence(
 	}
 }
 class ServingPromotionConflict extends Error {}
+async function lockCurrentServingOwner(
+	transaction: ServingPromotionTransaction,
+	lease: ServingObservationLease,
+	deadlineMs?: number,
+): Promise<boolean> {
+	const conditions = [
+		eq(tables.lock.key, lease.resourceKey),
+		eq(tables.lock.owner, lease.ownerToken),
+		sql`${tables.lock.updatedAt} > clock_timestamp() - (${lease.ttlMs}::double precision * interval '1 millisecond')`,
+	];
+	if (deadlineMs !== undefined) {
+		conditions.push(
+			sql`clock_timestamp() < to_timestamp(${deadlineMs}::double precision / 1000)`,
+		);
+	}
+	const rows = await transaction
+		.update(tables.lock)
+		.set({ updatedAt: sql`${tables.lock.updatedAt}` })
+		.where(and(...conditions))
+		.returning({ id: tables.lock.id });
+	return rows.length === 1;
+}
+export async function mutateServingEvidence<T>(
+	lease: ServingObservationLease,
+	policy: ServingPolicy,
+	mutate: (transaction: ServingPromotionTransaction) => Promise<T>,
+): Promise<T | null> {
+	validateServingPolicy(policy);
+	return await db.transaction(async (transaction) => {
+		await transaction.execute(
+			sql`select set_config('statement_timeout', ${String(policy.maximumReceiptAgeMs)}, true), set_config('idle_in_transaction_session_timeout', ${String(policy.maximumReceiptAgeMs)}, true)`,
+		);
+		if (!(await lockCurrentServingOwner(transaction, lease))) {
+			return null;
+		}
+		const result = await mutate(transaction);
+		if (!(await lockCurrentServingOwner(transaction, lease))) {
+			throw new ServingPromotionConflict();
+		}
+		return result;
+	});
+}

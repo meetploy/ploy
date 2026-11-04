@@ -24,6 +24,7 @@ export const testIdentity: GatewayServingIdentity = {
 	certificateResource: "synthetic-resource",
 	storageKey: "synthetic.crt",
 	storageGeneration: "1",
+	publicationDigest: "synthetic-validated-publication",
 	expectedLeafSha256: "aa".repeat(32),
 	gatewayAddresses: ["192.0.2.1", "2001:db8::1"],
 	requiredFamilies: ["ipv4", "ipv6"],

@@ -240,6 +240,36 @@ function registerPromotionTests() {
 			expect(result).not.toBe(true);
 			expect(promote).not.toHaveBeenCalled();
 		});
+		it("rejects a receipt from beyond the allowed clock-skew window before extending any budget", async () => {
+			const shortPolicy = { ...policy, maximumReceiptAgeMs: 60 };
+			const promote = vi.fn(async () => true);
+			const result = await withServingObservationLease(
+				identity,
+				shortPolicy,
+				async (lease) => {
+					const future = {
+						...receipt(lease),
+						identityKey: servingIdentityKey(identity, shortPolicy),
+						lastPassedAtMs: Date.now() + 5000,
+					};
+					return await promoteWithServingFence(
+						identity,
+						shortPolicy,
+						lease,
+						future,
+						{
+							validate: async () => {
+								await new Promise<void>((resolve) => setTimeout(resolve, 100));
+								return true;
+							},
+						},
+						promote,
+					);
+				},
+			);
+			expect(result).toBe(false);
+			expect(promote).not.toHaveBeenCalled();
+		});
 		it("rolls back all state/domain writes when a promotion CAS loses", async () => {
 			const result = await withServingObservationLease(
 				identity,

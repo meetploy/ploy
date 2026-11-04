@@ -1,5 +1,9 @@
 import { getEdgeCnameTargets, getPlatformDomain } from "@meetploy/shared";
 
+import { parseGatewayServingProfile } from "./serving-profile.js";
+
+import type { GatewayServingProfile } from "./serving-profile.js";
+
 export interface EdgeTlsConfig {
 	gcpProject: string;
 	/** Certificate Manager map attached to the Gateway. */
@@ -25,6 +29,7 @@ export interface EdgeTlsConfig {
 	 * hostname). Used to warn before new domains stop getting certificates.
 	 */
 	certificateQuota: number;
+	servingProfile?: GatewayServingProfile | null;
 }
 
 function list(value: string | undefined): string[] {
@@ -51,6 +56,9 @@ export function loadEdgeTlsConfig(
 	}
 
 	return {
+		servingProfile: parseGatewayServingProfile(
+			env.PLOY_EDGE_TLS_SERVING_PROFILE,
+		),
 		gcpProject:
 			env.PLOY_EDGE_TLS_GCP_PROJECT ?? required(env, "GOOGLE_CLOUD_PROJECT"),
 		certificateMap: env.PLOY_EDGE_TLS_CERTIFICATE_MAP ?? "ploy-edge",

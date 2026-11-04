@@ -1,0 +1,367 @@
+import { randomUUID, X509Certificate } from "node:crypto";
+import { once } from "node:events";
+import { setTimeout } from "node:timers/promises";
+import { connect, createServer } from "node:tls";
+
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
+
+import { redisClient } from "@meetploy/cache";
+import { db, eq, tables, EdgeCertificateState } from "@meetploy/db";
+
+import { ServingEvidenceStore } from "./serving-evidence.js";
+import { probeServingRound } from "./serving-probe.js";
+import {
+	createServingVerifier,
+	servingIpv6HistoryKey,
+} from "./serving-runtime.js";
+import { hasOpenssl, selfSignedCertificate } from "./test-certificates.js";
+import { testPolicy } from "./test-serving.js";
+
+import type { EdgeTlsConfig } from "./config.js";
+import type { EdgeTlsGcp } from "./gcp.js";
+import type { ServingPromotionTransaction } from "./serving-promotion.js";
+import type { PublicationQuery } from "./serving-publication.js";
+import type {
+	ServingVerificationContext,
+	ServingRuntimeDependencies,
+	ServingVerifier,
+} from "./serving-runtime.js";
+import type { TestCertificate } from "./test-certificates.js";
+
+const policy = {
+	...testPolicy,
+	roundBudgetMs: 3000,
+	maximumGapMs: 60000,
+	maximumReceiptAgeMs: 1500,
+	claimTtlMs: 10000,
+	evidenceTtlMs: 90000,
+};
+let context: ServingVerificationContext;
+let certificate: TestCertificate;
+let config: EdgeTlsConfig;
+const markers = new Set<string>();
+
+const query: PublicationQuery = async (_resolver, name, type) =>
+	type === 1
+		? {
+				Status: 0,
+				TC: false,
+				Question: [{ name, type }],
+				Answer: [{ name, type, TTL: 300, data: "127.0.0.1" }],
+			}
+		: {
+				Status: 0,
+				TC: false,
+				Question: [{ name, type }],
+				Authority: [
+					{
+						name: "example.test",
+						type: 6,
+						TTL: 300,
+						data: "ns.example.test. hostmaster.example.test. 1 60 60 300 300",
+					},
+				],
+			};
+
+function fakeGcp(generation = "1"): EdgeTlsGcp {
+	return {
+		listObjects: async () => [
+			{
+				name: context.storageKey,
+				generation,
+				updated: new Date().toISOString(),
+			},
+		],
+		listMapEntries: async () => [
+			{
+				id: context.certificateResource,
+				managed: true,
+				hostname: context.hostname,
+				certificateIds: [context.certificateResource],
+				state: "ACTIVE",
+				createdAt: new Date(),
+			},
+		],
+		listCertificates: async () => [],
+		downloadObject: vi.fn(),
+		createCertificate: vi.fn(),
+		updateCertificate: vi.fn(),
+		deleteCertificate: vi.fn(),
+		createMapEntry: vi.fn(),
+		deleteMapEntry: vi.fn(),
+	};
+}
+
+async function withVerifier(
+	run: (verify: ServingVerifier) => Promise<void>,
+	overrides: ServingRuntimeDependencies = {},
+	gcp = fakeGcp(),
+) {
+	const server = createServer(
+		{ key: certificate.privateKey, cert: certificate.chain },
+		(socket) => socket.end(),
+	);
+	server.on("tlsClientError", () => {});
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (!address || typeof address === "string") {
+		throw new Error("Expected local TLS listener");
+	}
+	const verify = createServingVerifier(config, gcp, {
+		redis: redisClient,
+		query,
+		readPlan: async () => ({
+			known: true,
+			families: ["ipv4"],
+			aliasTargets: [],
+			proxied: false,
+			digest: "synthetic-plan",
+			retentionMs: 300000,
+		}),
+		probe: async (identity, inputPolicy, _socket, claim) =>
+			await probeServingRound(
+				identity,
+				inputPolicy,
+				(options) =>
+					connect({ ...options, port: address.port, ca: certificate.chain }),
+				claim,
+			),
+		...overrides,
+	});
+	try {
+		await run(verify);
+	} finally {
+		await new Promise<void>((resolve, reject) =>
+			server.close((error) => (error ? reject(error) : resolve())),
+		);
+	}
+}
+
+function registerRuntimeTests() {
+	beforeAll(() => {
+		const url = process.env.DATABASE_URL;
+		if (
+			!url ||
+			!["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname)
+		) {
+			throw new Error("Explicit loopback test DATABASE_URL required");
+		}
+		expect(["127.0.0.1", "localhost"]).toContain(redisClient.options.host);
+		expect(hasOpenssl()).toBe(true);
+	});
+	beforeEach(async () => {
+		const hostname = `runtime-${randomUUID()}.example.test`;
+		certificate = selfSignedCertificate([hostname]);
+		context = {
+			hostname,
+			bindingId: randomUUID(),
+			certificateResource: "synthetic-certificate",
+			storageKey: "synthetic.crt",
+			storageGeneration: "1",
+			expectedLeafSha256: new X509Certificate(certificate.chain).fingerprint256,
+			mapActive: true,
+			resetEvidence: false,
+		};
+		config = {
+			gcpProject: "synthetic",
+			certificateMap: "synthetic",
+			storageBucket: "synthetic",
+			storagePrefix: "caddy",
+			issuerHost: "127.0.0.1",
+			issuerPort: 443,
+			platformDomain: "platform.example.test",
+			cnameTargets: [],
+			edgeIps: new Set(["127.0.0.1"]),
+			dnsResolvers: ["synthetic-resolver"],
+			maxUploadsPerRun: 60,
+			removalGraceMs: 600000,
+			certificateQuota: 1000,
+			servingProfile: {
+				gatewayAddresses: ["127.0.0.1"],
+				plannedFamilies: ["ipv4"],
+				policy,
+			},
+		};
+		await db.insert(tables.edgeCertificate).values({
+			hostname: context.hostname,
+			state: EdgeCertificateState.ISSUING,
+			storageKey: context.storageKey,
+			storageGeneration: context.storageGeneration,
+			fingerprintSha256: context.expectedLeafSha256,
+		});
+	});
+	afterEach(async () => {
+		await db
+			.delete(tables.edgeCertificate)
+			.where(eq(tables.edgeCertificate.hostname, context.hostname));
+		await redisClient.del(
+			new ServingEvidenceStore(redisClient, policy).key(context),
+			servingIpv6HistoryKey(context.hostname),
+		);
+		for (const marker of markers) {
+			await db.delete(tables.lock).where(eq(tables.lock.key, marker));
+		}
+		markers.clear();
+	});
+	describe("configured native serving verifier integration", () => {
+		it("promotes only after real fresh TLS, shared observed stability and a protected transaction", async () => {
+			await withVerifier(async (verify) => {
+				const marker = `runtime-marker:${randomUUID()}`;
+				markers.add(marker);
+				const promote = vi.fn(
+					async (transaction: ServingPromotionTransaction) => {
+						await transaction
+							.insert(tables.lock)
+							.values({ key: marker, owner: "synthetic-ready" });
+						await transaction
+							.update(tables.edgeCertificate)
+							.set({ lastError: null })
+							.where(eq(tables.edgeCertificate.hostname, context.hostname));
+						return true;
+					},
+				);
+				expect((await verify(context, promote)).ready).toBe(false);
+				expect((await verify(context, promote)).ready).toBe(false);
+				expect(promote).not.toHaveBeenCalled();
+				await setTimeout(60);
+				expect((await verify(context, promote)).ready).toBe(true);
+				expect(
+					await db.query.lock.findFirst({ where: { key: { eq: marker } } }),
+				).toBeDefined();
+			});
+		});
+		it("cannot choose an IPv4 subset while any resolver advertises IPv6", async () => {
+			const withV6: PublicationQuery = async (resolver, name, type, signal) =>
+				type === 28
+					? {
+							Status: 0,
+							TC: false,
+							Question: [{ name, type }],
+							Answer: [{ name, type, TTL: 300, data: "2001:db8::1" }],
+						}
+					: await query(resolver, name, type, signal);
+			await withVerifier(
+				async (verify) => {
+					const promote = vi.fn(async () => true);
+					expect((await verify(context, promote)).ready).toBe(false);
+					expect(promote).not.toHaveBeenCalled();
+				},
+				{ query: withV6 },
+			);
+		});
+		it("retains a cached/transition IPv6 obligation without deleting records", async () => {
+			await redisClient.set(
+				servingIpv6HistoryKey(context.hostname),
+				"1",
+				"PX",
+				300000,
+			);
+			await withVerifier(async (verify) => {
+				const promote = vi.fn(async () => true);
+				expect((await verify(context, promote)).ready).toBe(false);
+				expect(promote).not.toHaveBeenCalled();
+			});
+		});
+		it("fails closed on resolver failure rather than advertising IPv4 readiness", async () => {
+			await withVerifier(
+				async (verify) => {
+					const promote = vi.fn(async () => true);
+					expect((await verify(context, promote)).reset).toBe(true);
+					expect(promote).not.toHaveBeenCalled();
+				},
+				{
+					query: async () => {
+						throw new Error("synthetic DNS timeout");
+					},
+				},
+			);
+		});
+		it("does not shorten a previously observed IPv6 cache horizon", async () => {
+			const history = servingIpv6HistoryKey(context.hostname);
+			await redisClient.set(history, "1", "PX", 300000);
+			const shortV6: PublicationQuery = async (resolver, name, type, signal) =>
+				type === 28
+					? {
+							Status: 0,
+							TC: false,
+							Question: [{ name, type }],
+							Answer: [{ name, type, TTL: 60, data: "2001:db8::1" }],
+						}
+					: await query(resolver, name, type, signal);
+			await withVerifier(
+				async (verify) => {
+					await verify(context, async () => true);
+				},
+				{ query: shortV6 },
+			);
+			expect(await redisClient.pttl(history)).toBeGreaterThan(200000);
+		});
+		it("recovers from uncertain cache resets without inheriting a pre-failure pass chain", async () => {
+			let failDns = false;
+			let failReset = false;
+			const guardedQuery: PublicationQuery = async (
+				resolver,
+				name,
+				type,
+				signal,
+			) => {
+				if (failDns) {
+					throw new Error("synthetic metadata timeout");
+				}
+				return await query(resolver, name, type, signal);
+			};
+			const cachePort = {
+				eval: async (
+					script: string,
+					keyCount: number,
+					...args: (string | number)[]
+				) => {
+					if (failReset && args[1] === "invalidate") {
+						throw new Error("synthetic Redis uncertainty");
+					}
+					return await redisClient.eval(script, keyCount, ...args);
+				},
+			};
+			await withVerifier(
+				async (verify) => {
+					const promote = vi.fn(async () => true);
+					await verify(context, promote);
+					await verify(context, promote);
+					failDns = true;
+					failReset = true;
+					expect((await verify(context, promote)).ready).toBe(false);
+					failDns = false;
+					failReset = false;
+					await setTimeout(60);
+					expect((await verify(context, promote)).ready).toBe(false);
+					expect(promote).not.toHaveBeenCalled();
+				},
+				{ query: guardedQuery, redis: cachePort },
+			);
+		});
+		it("rechecks the source generation before committing a ready receipt", async () => {
+			await withVerifier(
+				async (verify) => {
+					const promote = vi.fn(async () => true);
+					await verify(context, promote);
+					await verify(context, promote);
+					await setTimeout(60);
+					expect((await verify(context, promote)).ready).toBe(false);
+					expect(promote).not.toHaveBeenCalled();
+				},
+				{},
+				fakeGcp("2"),
+			);
+		});
+	});
+}
+registerRuntimeTests();
