@@ -1,6 +1,7 @@
 import { pbkdf2Sync, scryptSync } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
+import * as webauthn from "@simplewebauthn/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runAuthHook } from "@meetploy/shared";
@@ -1918,5 +1919,308 @@ describe("auth hooks", () => {
 			expect(failures).toEqual(["webhook down"]);
 		});
 		expect(attempts).toBe(2);
+	});
+});
+
+describe("auth hook event boundaries", () => {
+	it("emits one sign-out event only when an active session is revoked", async () => {
+		const after = vi.fn(() => Promise.resolve());
+		const { app } = setup(
+			{},
+			{
+				hooks: {
+					before: () => Promise.resolve({ allow: true, message: null }),
+					after,
+				},
+			},
+		);
+		const signup = await app.request(
+			"/signup",
+			json({ email: "signout@example.com", password: "password123" }),
+		);
+		const token = cookieValue(signup, SESSION_COOKIE);
+		after.mockClear();
+		await Promise.all(
+			[1, 2].map(() =>
+				app.request(
+					"/signout",
+					json({}, { Cookie: `${SESSION_COOKIE}=${token}` }),
+				),
+			),
+		);
+		await app.request(
+			"/signout",
+			json({}, { Cookie: `${SESSION_COOKIE}=${token}` }),
+		);
+		expect(after).toHaveBeenCalledTimes(1);
+		expect(after).toHaveBeenCalledWith(
+			"afterSignOut",
+			expect.objectContaining({ userId: expect.any(String) }),
+		);
+	});
+	it("rejects signup metadata whose UTF-8 representation exceeds the limit", async () => {
+		const { app } = setup();
+		const response = await app.request(
+			"/signup",
+			json({
+				email: "unicode@example.com",
+				password: "password123",
+				metadata: { name: "😀".repeat(300) },
+			}),
+		);
+		expect(response.status).toBe(400);
+	});
+});
+
+describe("before hooks across sign-in methods", () => {
+	it.each(["magic_link", "email_code"] as const)(
+		"refuses an existing %s user without leaking credentials",
+		async (method) => {
+			const before = vi.fn(() =>
+				Promise.resolve({ allow: true, message: null }),
+			);
+			const context = withInbox(
+				{ magicLinkEnabled: true, emailCodeEnabled: true },
+				{ hooks: { before, after: () => Promise.resolve() } },
+			);
+			await context.app.request("/signup", signupBody("banned@example.com"));
+			before.mockResolvedValue({ allow: false, message: null });
+			let response: Response;
+			if (method === "email_code") {
+				await requestCode(context, { email: "banned@example.com" });
+				response = await verifyCode(
+					context,
+					"banned@example.com",
+					codeIn(context.inbox.at(-1)),
+				);
+			} else {
+				await requestMagicLink(context, { email: "banned@example.com" });
+				response = await context.app.request(
+					"/magic-link/verify",
+					json({ token: lastMagicLink(context).token }),
+				);
+			}
+			expect(response.status).toBe(403);
+			expect(await response.json()).toMatchObject({ code: "signin_blocked" });
+			expect(cookieValue(response, SESSION_COOKIE)).toBeUndefined();
+			expect(before).toHaveBeenLastCalledWith(
+				"beforeSignIn",
+				expect.objectContaining({
+					method,
+					user: expect.objectContaining({ email: "banned@example.com" }),
+				}),
+			);
+			const serialized = JSON.stringify(before.mock.calls);
+			expect(serialized).not.toContain("password123");
+			expect(serialized).not.toContain("password_hash");
+			expect(serialized).not.toContain("token_hash");
+		},
+	);
+	it("refuses passkey sign-up before issuing a challenge", async () => {
+		const before = vi.fn(() =>
+			Promise.resolve({ allow: false, message: null }),
+		);
+		const { app } = setup(
+			{},
+			{ hooks: { before, after: () => Promise.resolve() } },
+		);
+		const response = await app.request(
+			"/passkey/register/options",
+			json({ email: "new@example.com" }, { Origin: "https://app.example.com" }),
+		);
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({ code: "signup_blocked" });
+		expect(before).toHaveBeenCalledWith(
+			"beforeSignUp",
+			expect.objectContaining({ method: "passkey" }),
+		);
+		expect(cookieValue(response, FLOW_COOKIE)).toBeUndefined();
+	});
+	it("runs beforeSignIn only after a passkey verifies", async () => {
+		const before = vi.fn(() => Promise.resolve({ allow: true, message: null }));
+		const { app, store } = setup(
+			{},
+			{ hooks: { before, after: () => Promise.resolve() } },
+		);
+		await app.request("/signup", signupBody("key@example.com"));
+		const user = store.db.prepare("SELECT id FROM ploy_users").get() as {
+			id: string;
+		};
+		store.db
+			.prepare(
+				"INSERT INTO ploy_passkeys (id, user_id, public_key) VALUES (?, ?, ?)",
+			)
+			.run("key", user.id, "AQ");
+		before.mockClear();
+		before.mockResolvedValue({ allow: false, message: null });
+		const verify = vi.mocked(webauthn.verifyAuthenticationResponse);
+		try {
+			verify.mockResolvedValueOnce({
+				verified: false,
+				authenticationInfo: {
+					credentialID: "key",
+					newCounter: 1,
+					userVerified: false,
+					credentialDeviceType: "singleDevice",
+					credentialBackedUp: false,
+					origin: "https://app.example.com",
+					rpID: "app.example.com",
+				},
+			});
+			const attempt = async () => {
+				const options = await app.request(
+					"/passkey/login/options",
+					json({}, { Origin: "https://app.example.com" }),
+				);
+				return await app.request(
+					"/passkey/login/verify",
+					json(
+						{ response: { id: "key" } },
+						{ Cookie: `${FLOW_COOKIE}=${cookieValue(options, FLOW_COOKIE)}` },
+					),
+				);
+			};
+			expect((await attempt()).status).toBe(401);
+			expect(before).not.toHaveBeenCalled();
+			verify.mockResolvedValueOnce({
+				verified: true,
+				authenticationInfo: {
+					credentialID: "key",
+					newCounter: 1,
+					userVerified: true,
+					credentialDeviceType: "singleDevice",
+					credentialBackedUp: false,
+					origin: "https://app.example.com",
+					rpID: "app.example.com",
+				},
+			});
+			const refused = await attempt();
+			expect(refused.status).toBe(403);
+			expect(before).toHaveBeenCalledWith(
+				"beforeSignIn",
+				expect.objectContaining({ method: "passkey" }),
+			);
+			expect(cookieValue(refused, SESSION_COOKIE)).toBeUndefined();
+		} finally {
+			verify.mockReset();
+		}
+	});
+	it("keeps HTML refusal text out of social redirect URLs", async () => {
+		const before = vi.fn(() =>
+			Promise.resolve({
+				allow: false,
+				message: "<img src=x onerror=alert(1)>",
+			}),
+		);
+		const { app } = setup(
+			{
+				providers: {
+					google: {
+						clientId: "google-client",
+						clientSecret: "local-placeholder",
+					},
+				},
+			},
+			{
+				fetch: googleFetch({
+					sub: "safe-refusal",
+					email: "new@example.com",
+					email_verified: true,
+				}),
+				hooks: { before, after: () => Promise.resolve() },
+			},
+		);
+		const response = await googleSignIn(app);
+		expect(response.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=signup_blocked",
+		);
+	});
+});
+
+vi.mock("@simplewebauthn/server", async (importOriginal) => {
+	const actual = await importOriginal<typeof webauthn>();
+	return {
+		...actual,
+		verifyAuthenticationResponse: vi.fn(actual.verifyAuthenticationResponse),
+	};
+});
+
+describe("GitHub lifecycle hooks", () => {
+	it("checks existing social sign-ins without exposing provider credentials", async () => {
+		const before = vi.fn(() => Promise.resolve({ allow: true, message: null }));
+		const after = vi.fn(() => Promise.resolve());
+		const fetchMock = vi.fn<typeof fetch>((input) => {
+			const url = String(input);
+			if (url === "https://github.com/login/oauth/access_token") {
+				return Promise.resolve(
+					Response.json({ access_token: "local-oauth-token" }),
+				);
+			}
+			if (url === "https://api.github.com/user") {
+				return Promise.resolve(
+					Response.json({
+						id: 1,
+						login: "test",
+						name: "Test",
+						avatar_url: null,
+					}),
+				);
+			}
+			if (url === "https://api.github.com/user/emails") {
+				return Promise.resolve(
+					Response.json([
+						{ email: "github@example.com", verified: true, primary: true },
+					]),
+				);
+			}
+			return Promise.resolve(new Response(null, { status: 404 }));
+		});
+		const { app } = setup(
+			{
+				providers: {
+					github: {
+						clientId: "local-client",
+						clientSecret: "local-placeholder",
+					},
+				},
+			},
+			{ fetch: fetchMock, hooks: { before, after } },
+		);
+		const login = async () => {
+			const begin = await app.request("/oauth/github?redirectTo=/welcome");
+			const state = new URL(begin.headers.get("Location")!).searchParams.get(
+				"state",
+			);
+			return await app.request(
+				`/callback/github?state=${state}&code=local-code`,
+				{
+					headers: {
+						Cookie: `${FLOW_COOKIE}=${cookieValue(begin, FLOW_COOKIE)}`,
+					},
+				},
+			);
+		};
+		expect(cookieValue(await login(), SESSION_COOKIE)).toBeTruthy();
+		expect(before).toHaveBeenCalledWith(
+			"beforeSignUp",
+			expect.objectContaining({ method: "oauth", provider: "github" }),
+		);
+		before.mockResolvedValue({ allow: false, message: null });
+		after.mockClear();
+		const refused = await login();
+		expect(
+			new URL(refused.headers.get("Location")!).searchParams.get(
+				"ploy_auth_error",
+			),
+		).toBe("signin_blocked");
+		expect(before).toHaveBeenLastCalledWith(
+			"beforeSignIn",
+			expect.objectContaining({ method: "oauth", provider: "github" }),
+		);
+		expect(cookieValue(refused, SESSION_COOKIE)).toBeUndefined();
+		expect(after).not.toHaveBeenCalledWith("afterSignIn", expect.anything());
+		expect(JSON.stringify(before.mock.calls)).not.toContain(
+			"local-oauth-token",
+		);
 	});
 });

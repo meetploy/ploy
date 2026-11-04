@@ -101,3 +101,125 @@ describe("createAuthHooks", () => {
 		);
 	});
 });
+
+describe("auth hook protocol boundaries", () => {
+	it.each([{ allow: "false" }, { allow: 0 }, { allow: null }, { message: 12 }])(
+		"rejects malformed decisions %j",
+		(value) => {
+			expect(() => parseAuthHookDecision(value)).toThrow();
+		},
+	);
+	it("measures metadata in UTF-8 bytes", () => {
+		expect(() =>
+			parseAuthHookDecision({ metadata: { name: "😀".repeat(300) } }),
+		).toThrow();
+	});
+	it("enforces the deadline even when the transport ignores cancellation", async () => {
+		let signal: AbortSignal | undefined;
+		const hooks = createAuthHooks({
+			call: (_name, _event, input) => {
+				signal = input;
+				return new Promise<Response>(() => {});
+			},
+			beforeTimeoutMs: 10,
+		});
+		const outcome = await Promise.race([
+			hooks.before("beforeSignUp", {}).catch((error: unknown) => error),
+			new Promise<string>((resolve) =>
+				setTimeout(() => resolve("still pending"), 50),
+			),
+		]);
+		expect(outcome).toBeInstanceOf(AuthHookFailedError);
+		expect(signal?.aborted).toBe(true);
+	});
+	it("includes response-body consumption in the deadline", async () => {
+		let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+		const hooks = createAuthHooks({
+			call: () =>
+				Promise.resolve(
+					new Response(
+						new ReadableStream<Uint8Array>({
+							start(input) {
+								controller = input;
+							},
+						}),
+					),
+				),
+			beforeTimeoutMs: 10,
+		});
+		try {
+			const outcome = await Promise.race([
+				hooks.before("beforeSignUp", {}).catch((error: unknown) => error),
+				new Promise<string>((resolve) =>
+					setTimeout(() => resolve("still pending"), 50),
+				),
+			]);
+			expect(outcome).toBeInstanceOf(AuthHookFailedError);
+		} finally {
+			expect(controller?.desiredSize).toBe(0);
+		}
+	});
+	it("rejects malformed success envelopes", async () => {
+		const hooks = createAuthHooks({
+			call: () => Promise.resolve(Response.json({ success: "false" })),
+		});
+		await expect(hooks.before("beforeSignIn", {})).rejects.toBeInstanceOf(
+			AuthHookFailedError,
+		);
+	});
+});
+
+describe("bounded auth hook responses", () => {
+	it.each([undefined, "1"])(
+		"rejects oversized streamed responses with Content-Length %s",
+		async (contentLength) => {
+			let cancelled = false;
+			let pulls = 0;
+			const hooks = createAuthHooks({
+				call: () =>
+					Promise.resolve(
+						new Response(
+							new ReadableStream<Uint8Array>({
+								pull(controller) {
+									pulls++;
+									controller.enqueue(
+										new TextEncoder().encode(" ".repeat(8192)),
+									);
+								},
+								cancel() {
+									cancelled = true;
+								},
+							}),
+							{
+								headers: contentLength
+									? { "Content-Length": contentLength }
+									: {},
+							},
+						),
+					),
+			});
+			await expect(hooks.before("beforeSignUp", {})).rejects.toThrow(
+				"response exceeds 16384 bytes",
+			);
+			expect(cancelled).toBe(true);
+			expect(pulls).toBeLessThan(6);
+		},
+	);
+	it("bounds refusal messages and keeps retry event IDs stable", async () => {
+		expect(
+			parseAuthHookDecision({ allow: false, message: "x".repeat(2000) })
+				.message,
+		).toHaveLength(300);
+		const events: object[] = [];
+		const event = { id: "stable", occurredAt: "2026-01-01T00:00:00Z" };
+		await createAuthHooks({
+			call: (_name, entry) => {
+				events.push(entry);
+				return Promise.reject(new Error("retry"));
+			},
+			retryDelaysMs: [0, 0],
+		}).after("afterSignIn", event);
+		expect(events).toEqual([event, event, event]);
+		expect(events.every((entry) => entry === event)).toBe(true);
+	});
+});

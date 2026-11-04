@@ -277,7 +277,11 @@ function readMetadata(
 		);
 	}
 	const metadata = (raw as Record<string, unknown> | undefined) ?? null;
-	if (metadata && JSON.stringify(metadata).length > AUTH_METADATA_MAX_BYTES) {
+	if (
+		metadata &&
+		new TextEncoder().encode(JSON.stringify(metadata)).byteLength >
+			AUTH_METADATA_MAX_BYTES
+	) {
 		throw new AuthHttpError(
 			400,
 			`metadata must be at most ${AUTH_METADATA_MAX_BYTES} bytes`,
@@ -1775,11 +1779,13 @@ export function createAuthRoutes(
 			const token = sessionToken(c);
 			const payload = token ? verifySessionToken(token, rt.secret) : null;
 			if (token && payload) {
-				await rt.store.execute(
-					`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE token_hash = ?`,
-					[hashToken(token)],
+				const revoked = await rt.store.query<{ user_id: string }>(
+					`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE token_hash = ? AND revoked = 0 AND expires_at > ? RETURNING user_id`,
+					[hashToken(token), now()],
 				);
-				notify(rt, "afterSignOut", { userId: payload.sub });
+				if (revoked[0]) {
+					notify(rt, "afterSignOut", { userId: revoked[0].user_id });
+				}
 			}
 			deleteCookie(c, SESSION_COOKIE, { path: "/" });
 			return c.json({ success: true });

@@ -34,7 +34,14 @@ export function parseAuthHookDecision(result: unknown): AuthHookDecision {
 	if (result === false) {
 		return { allow: false, message: null };
 	}
-	if (!isPlainObject(result)) {
+	if (
+		!isPlainObject(result) ||
+		Object.keys(result).some(
+			(key) => !["allow", "message", "metadata"].includes(key),
+		) ||
+		(result.allow !== undefined && typeof result.allow !== "boolean") ||
+		(result.message !== undefined && typeof result.message !== "string")
+	) {
 		throw new Error("returned an unexpected value");
 	}
 	if (result.allow === false) {
@@ -51,7 +58,8 @@ export function parseAuthHookDecision(result: unknown): AuthHookDecision {
 	if (
 		metadata !== null &&
 		(!isPlainObject(metadata) ||
-			JSON.stringify(metadata).length > AUTH_METADATA_MAX_BYTES)
+			new TextEncoder().encode(JSON.stringify(metadata)).byteLength >
+				AUTH_METADATA_MAX_BYTES)
 	) {
 		throw new Error(
 			`returned metadata that is not an object of at most ${String(AUTH_METADATA_MAX_BYTES)} bytes`,
@@ -112,27 +120,51 @@ async function invoke(
 	event: object,
 	timeoutMs: number,
 ): Promise<unknown> {
-	let response: Response;
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		response = await call(name, event, AbortSignal.timeout(timeoutMs));
+		return await Promise.race([
+			(async () => {
+				const response = await call(name, event, controller.signal);
+				const body = await readHookResponse(response, name, controller.signal);
+				if (
+					!response.ok ||
+					body?.success !== true ||
+					(body.skipped !== undefined && typeof body.skipped !== "boolean")
+				) {
+					throw new AuthHookFailedError(
+						name,
+						typeof body?.error === "string"
+							? body.error
+							: `${name} failed (HTTP ${String(response.status)})`,
+					);
+				}
+				return body.skipped ? null : (body.result ?? null);
+			})(),
+			new Promise<never>((_resolve, reject) => {
+				timer = setTimeout(() => {
+					const error = new DOMException(
+						"Auth hook deadline exceeded",
+						"TimeoutError",
+					);
+					controller.abort(error);
+					reject(error);
+				}, timeoutMs);
+			}),
+		]);
 	} catch (error) {
+		if (error instanceof AuthHookFailedError) {
+			throw error;
+		}
 		throw new AuthHookFailedError(
 			name,
-			error instanceof Error && error.name === "TimeoutError"
+			controller.signal.aborted
 				? `${name} did not answer within ${String(timeoutMs)}ms`
 				: `${name} could not be reached: ${error instanceof Error ? error.message : String(error)}`,
 		);
+	} finally {
+		clearTimeout(timer);
 	}
-	const body = (await response
-		.json()
-		.catch(() => null)) as AuthHookResponse | null;
-	if (!response.ok || !body?.success) {
-		throw new AuthHookFailedError(
-			name,
-			body?.error ?? `${name} failed (HTTP ${String(response.status)})`,
-		);
-	}
-	return body.skipped ? null : (body.result ?? null);
 }
 
 export function createAuthHooks(
@@ -183,4 +215,47 @@ export function createAuthHooks(
 			}
 		},
 	};
+}
+async function readHookResponse(
+	response: Response,
+	name: AuthHookName,
+	signal: AbortSignal,
+): Promise<AuthHookResponse | null> {
+	if (!response.body) {
+		return null;
+	}
+	const reader = response.body.getReader();
+	const cancel = () => {
+		void reader.cancel().catch(() => {});
+	};
+	signal.addEventListener("abort", cancel, { once: true });
+	const decoder = new TextDecoder();
+	let text = "";
+	let total = 0;
+	try {
+		signal.throwIfAborted();
+		while (true) {
+			const { done, value } = await reader.read();
+			signal.throwIfAborted();
+			if (done) {
+				break;
+			}
+			total += value.byteLength;
+			if (total > 16 * 1024) {
+				throw new AuthHookFailedError(
+					name,
+					`${name} response exceeds 16384 bytes`,
+				);
+			}
+			text += decoder.decode(value, { stream: true });
+		}
+		text += decoder.decode();
+		return JSON.parse(text) as AuthHookResponse;
+	} catch (error) {
+		cancel();
+		throw error;
+	} finally {
+		signal.removeEventListener("abort", cancel);
+		reader.releaseLock();
+	}
 }
