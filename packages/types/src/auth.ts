@@ -4,16 +4,19 @@
  */
 export interface PloyAuth {
 	/**
-	 * Verify an access token and return the user if valid.
-	 * @param token The JWT access token to verify
-	 * @returns The user object if token is valid, null otherwise
+	 * Check the token and its database session, returning the user when valid.
+	 * Extends a due sliding session in the database, but cannot renew browser cookies.
+	 * Use the Next.js auth middleware or a browser /_ploy/auth/me request for cookie renewal.
+	 * @param token The session token to verify
+	 * @returns The user, or null for an expired, revoked, or invalid session
 	 */
 	getUser: (token: string) => Promise<PloyUser | null>;
 
 	/**
-	 * Verify that a token signature is valid without fetching user data.
-	 * @param token The JWT access token to verify
-	 * @returns true if token signature is valid and not expired
+	 * Check the token and its database session, including revocation and expiry.
+	 * Like getUser(), extends a due sliding session without renewing browser cookies.
+	 * @param token The session token to verify
+	 * @returns true only while both the token and database session are valid
 	 */
 	verifyToken: (token: string) => Promise<boolean>;
 

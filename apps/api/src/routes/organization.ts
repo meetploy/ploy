@@ -29,12 +29,15 @@ import {
 import {
 	AUTH_EMAIL_KINDS,
 	AUTH_EMAIL_TEMPLATE_LIMITS,
+	AUTH_SESSION_LIMITS,
+	authSessionSettingsError,
 	AUTH_PROVIDER_IDENTITY_SCOPES,
 	AUTH_SCOPE_LIMITS,
 	canManageOrganization,
 	isDevAiSandboxProject,
 	isValidAuthScope,
 	normalizeAuthEmailTemplates,
+	authSessionUpdateAge,
 	supportsCustomAuthScopes,
 } from "@meetploy/shared";
 import {
@@ -2377,7 +2380,28 @@ const authBindingSchema = z.object({
 	magicLinkEnabled: z.boolean(),
 	/** 6-digit email sign-in codes; only work while the org can send email. */
 	emailCodeEnabled: z.boolean(),
-	sessionExpiry: z.number(),
+	sessionExpiry: z
+		.number()
+		.describe("Idle session lifetime in seconds (300 to 7776000)."),
+	/** Seconds after which a used session is extended; 0 never extends. */
+	sessionUpdateAge: z
+		.number()
+		.describe(
+			"Refresh interval in seconds; positive values must be shorter than the idle lifetime. Ploy uses 0 to disable renewal.",
+		),
+	/** Optional lower cap; every signing token still expires within 400 days. */
+	sessionMaxLifetime: z
+		.number()
+		.nullable()
+		.describe(
+			"Lower session age cap in seconds, at least the idle lifetime; null keeps the 400-day signing-token ceiling. Existing token expiries cannot increase.",
+		),
+	/** Seconds `/me` may answer from a signed cookie; 0 disables it. */
+	sessionCookieCacheMaxAge: z
+		.number()
+		.describe(
+			"Seconds /me may answer without checking the database (0 to 600). Revocation may be delayed by this duration; 0 disables the cache.",
+		),
 	/** Parent domain the session cookie is shared across; null is host-only. */
 	cookieDomain: z.string().nullable(),
 	/** Verified custom domains of the project and their parents. */
@@ -2419,6 +2443,9 @@ function serializeAuthBinding(
 		magicLinkEnabled: binding.magicLinkEnabled,
 		emailCodeEnabled: binding.emailCodeEnabled,
 		sessionExpiry: binding.sessionExpiry,
+		sessionUpdateAge: authSessionUpdateAge(binding),
+		sessionMaxLifetime: binding.sessionMaxLifetime,
+		sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
 		cookieDomain: binding.cookieDomain,
 		cookieDomainOptions,
 		requireEmailVerification: binding.requireEmailVerification,
@@ -2592,7 +2619,34 @@ const updateAuthBindingSettingsSchema = z.object({
 	passkeyEnabled: z.boolean().optional(),
 	magicLinkEnabled: z.boolean().optional(),
 	emailCodeEnabled: z.boolean().optional(),
-	sessionExpiry: z.number().int().min(300).max(7776000).optional(), // 5 minutes to 90 days
+	sessionExpiry: authBindingSchema.shape.sessionExpiry
+		.int()
+		.min(AUTH_SESSION_LIMITS.expiry.min)
+		.max(AUTH_SESSION_LIMITS.expiry.max)
+		.optional(),
+	/** Positive values must be shorter than the idle lifetime; 0 disables renewal. */
+	sessionUpdateAge: authBindingSchema.shape.sessionUpdateAge
+		.int()
+		.min(AUTH_SESSION_LIMITS.updateAge.min)
+		.max(AUTH_SESSION_LIMITS.updateAge.max)
+		.optional(),
+	/** Null removes the optional lower cap, not the 400-day signing-token ceiling. */
+	sessionMaxLifetime: z
+		.number()
+		.int()
+		.min(AUTH_SESSION_LIMITS.maxLifetime.min)
+		.max(AUTH_SESSION_LIMITS.maxLifetime.max)
+		.nullable()
+		.describe(
+			"Lower age cap in seconds (3600 to 34560000), at least the idle lifetime; null keeps the 400-day token ceiling. Does not shorten an already stored expiry.",
+		)
+		.optional(),
+	/** 0 disables the session cookie cache. */
+	sessionCookieCacheMaxAge: authBindingSchema.shape.sessionCookieCacheMaxAge
+		.int()
+		.min(AUTH_SESSION_LIMITS.cookieCacheMaxAge.min)
+		.max(AUTH_SESSION_LIMITS.cookieCacheMaxAge.max)
+		.optional(),
 	/** Share the session across this domain's subdomains; null is host-only. */
 	cookieDomain: z.string().trim().max(253).nullable().optional(),
 	requireEmailVerification: z.boolean().optional(),
@@ -2820,6 +2874,23 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 		throw new HTTPException(400, {
 			message: "Enable at least one sign-in method",
 		});
+	}
+	if (settings.sessionUpdateAge === undefined) {
+		settings.sessionUpdateAge = authSessionUpdateAge({
+			sessionExpiry: settings.sessionExpiry ?? authBinding.sessionExpiry,
+			sessionUpdateAge: authBinding.sessionUpdateAge,
+		});
+	}
+	const sessionError = authSessionSettingsError({
+		sessionExpiry: settings.sessionExpiry ?? authBinding.sessionExpiry,
+		sessionUpdateAge: settings.sessionUpdateAge ?? authBinding.sessionUpdateAge,
+		sessionMaxLifetime:
+			settings.sessionMaxLifetime === undefined
+				? authBinding.sessionMaxLifetime
+				: settings.sessionMaxLifetime,
+	});
+	if (sessionError) {
+		throw new HTTPException(400, { message: sessionError });
 	}
 
 	if (settings.emailDomainId) {

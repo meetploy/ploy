@@ -385,7 +385,8 @@ describe("shared session domain", () => {
 	it("scopes cookies to the domain after re-validating it", async () => {
 		const res = await signup("https://app.example.com");
 		expect(domainCookies(res)).toEqual([
-			expect.stringContaining("Domain=example.com"),
+			expect.stringMatching(/^ploy_session=[^;]+;.*Domain=example[.]com/),
+			expect.stringMatching(/^ploy_session_fresh=1;.*Domain=example[.]com/),
 		]);
 		expect(cookieDomainError).toHaveBeenCalledWith({
 			domain: "example.com",

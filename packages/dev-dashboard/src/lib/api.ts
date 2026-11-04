@@ -431,6 +431,12 @@ export async function executeAuthQuery(query: string): Promise<QueryResult> {
 // Auth Settings APIs
 export interface AuthSettings {
 	sessionTokenExpiry: number;
+	/** 0 keeps the expiry fixed at sign-in. */
+	sessionUpdateAge: number;
+	/** Null allows sessions up to 400 days. */
+	sessionMaxLifetime: number | null;
+	/** 0 disables the session cookie cache. */
+	sessionCookieCacheMaxAge: number;
 	allowSignups: boolean;
 	requireEmailVerification: boolean;
 	requireName: boolean;

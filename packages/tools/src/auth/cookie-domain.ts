@@ -1,4 +1,8 @@
+import { deleteCookie } from "hono/cookie";
 import { parse } from "tldts";
+
+import type { AuthRuntime } from "./types.js";
+import type { Context } from "hono";
 
 /**
  * Domains Ploy itself serves (deployment and preview hosts, the dashboard,
@@ -172,4 +176,35 @@ export function cookieDomainCandidates(
 	return [...candidates].sort(
 		(a, b) => a.split(".").length - b.split(".").length || a.localeCompare(b),
 	);
+}
+/** The current scope, or an explicit signed-token scope when renewing an existing session. */
+export function cookieScope(
+	rt: Pick<AuthRuntime, "cookieDomain">,
+	domain: string | null | undefined = rt.cookieDomain,
+): { path: "/"; domain?: string } {
+	return domain ? { path: "/", domain } : { path: "/" };
+}
+/** Expire both the request's shared cookie and its host-only predecessor. */
+export function clearCookie(c: Context, rt: AuthRuntime, name: string): void {
+	deleteCookie(c, name, { path: "/" });
+	if (rt.cookieDomain) {
+		deleteCookie(c, name, cookieScope(rt));
+	}
+}
+/** A verified old token may identify a former scope the current host can still clear. */
+export function clearPreviousCookieScope(
+	c: Context,
+	rt: AuthRuntime,
+	name: string,
+	domain: string | null | undefined,
+): void {
+	const host = rt.authBaseUrl ? new URL(rt.authBaseUrl).hostname : null;
+	if (
+		domain &&
+		domain !== rt.cookieDomain &&
+		host &&
+		isHostWithinDomain(host, domain)
+	) {
+		deleteCookie(c, name, { path: "/", domain });
+	}
 }
