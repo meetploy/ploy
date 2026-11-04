@@ -95,6 +95,10 @@ On Next.js 16, name the file `proxy.ts`. A string matches the path and everythin
 
 Server Components can't set cookies, so middleware also keeps [extended sessions](/auth/sessions#extend-active-sessions) alive in the browser: when a session is due for a refresh, it calls `/_ploy/auth/me` once and passes the renewed `ploy_session` cookie on with the response. The `ploy_session_fresh` cookie avoids repeated checks until the next refresh deadline. The response also synchronizes the browser cookie if an earlier server-side binding call already extended the database session. Overlapping host-only/shared session or freshness cookies force a synchronization even when a freshness marker is present. Middleware forwards every `Set-Cookie` write and deletion separately, preserving its `Domain` scope. Pass `refreshSession: false` to turn it off, for example when your client code already calls `/_ploy/auth/me`.
 
+## Lifecycle hooks
+
+Add `auth` to the default handler export in `ploy.ts` for [before/after auth hooks](/auth/hooks#nextjs). These run for actual sign-up, sign-in, sign-out and other lifecycle changes. Reading or caching a session, extending its expiry, and refreshing provider credentials invoke neither `beforeSignIn` nor `afterSignIn`. Enable deployed hooks in the dashboard.
+
 ## Local development
 
 With `initPloyForDev()` in `next.config`, `ploy dev` provides the `PLOY_AUTH` binding and points the helpers and React components at the local emulator. See the [Next.js auth guide](/start/auth) for the full setup.

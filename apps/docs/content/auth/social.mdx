@@ -196,6 +196,10 @@ A provider email that is not verified is never linked to an existing account.
 	it loses access.
 </Callout>
 
+## Lifecycle hooks
+
+[Before hooks](/auth/hooks) can reject a new social account (`beforeSignUp`) or a new session (`beforeSignIn`). A refused OAuth callback redirects with `ploy_auth_error=signup_blocked`, `signin_blocked`, or `hook_failed`; refusal text is not copied into the redirect URL. Social profile data and metadata are not authorization policy.
+
 ## Local development
 
 `ploy dev` reads provider credentials from your project's `.env`. A provider is enabled when all its variables are set:

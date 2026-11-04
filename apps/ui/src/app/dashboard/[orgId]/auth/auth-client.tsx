@@ -646,6 +646,7 @@ function AuthSettingsPanel({
 	const [previewsEnabled, setPreviewsEnabled] = useState(
 		authBinding.previewsEnabled,
 	);
+	const [hooksEnabled, setHooksEnabled] = useState(authBinding.hooksEnabled);
 	const [session, setSession] = useState(() => sessionDraft(authBinding));
 	const [cookieDomain, setCookieDomain] = useState(
 		authBinding.cookieDomain ?? HOST_ONLY,
@@ -681,6 +682,7 @@ function AuthSettingsPanel({
 		allowSignups !== authBinding.allowSignups ||
 		requireName !== authBinding.requireName ||
 		previewsEnabled !== authBinding.previewsEnabled ||
+		hooksEnabled !== authBinding.hooksEnabled ||
 		sessionChanged ||
 		cookieDomainChanged ||
 		emailChanged ||
@@ -722,6 +724,7 @@ function AuthSettingsPanel({
 				allowSignups,
 				requireName,
 				previewsEnabled,
+				hooksEnabled,
 				...sessionFields(session),
 				...(cookieDomainChanged ? { cookieDomain: savedCookieDomain } : {}),
 				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
@@ -861,6 +864,13 @@ function AuthSettingsPanel({
 						description="Previews use production users, sessions and database. Only trusted repository branches may deploy. Changes to preview database bindings apply after redeployment."
 						checked={previewsEnabled}
 						onCheckedChange={setPreviewsEnabled}
+						disabled={disabled}
+					/>
+					<SettingRow
+						title="Auth hooks"
+						description="Call the auth hooks your app exports, such as beforeSignUp and afterSignIn. A before hook that fails or takes over 5 seconds blocks the sign-in; after hooks never do."
+						checked={hooksEnabled}
+						onCheckedChange={setHooksEnabled}
 						disabled={disabled}
 					/>
 					<SessionSettings

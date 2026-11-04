@@ -1,0 +1,1 @@
+ALTER TABLE "project_auth_binding" ADD COLUMN "hooks_enabled" boolean DEFAULT false NOT NULL;

@@ -1,4 +1,5 @@
 import type { AuthAnalyticsRuntime } from "./analytics.js";
+import type { AuthHooksRuntime } from "./hooks.js";
 import type { AuthEmailTemplates } from "@meetploy/shared";
 
 export {
@@ -157,6 +158,8 @@ export interface AuthRuntime {
 	onEmailError?: (error: unknown, kind: string) => void;
 	fetch?: typeof fetch;
 	analytics?: AuthAnalyticsRuntime;
+	/** The deployment's `auth` hooks. Null or missing when hooks are off. */
+	hooks?: AuthHooksRuntime | null;
 	/** Validated configured domain, including for binding calls without a public host. */
 	validatedCookieDomain?: string | null;
 }

@@ -54,6 +54,8 @@ import {
 	type WorkerInvocationKind,
 	workerInvocationKind,
 	AI_DELEGATION_RUNTIME_CODE,
+	AUTH_HOOK_HEADER,
+	runAuthHook,
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
@@ -2119,6 +2121,20 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		}
 		}`;
 
+	// Ploy Auth hooks, called by the internal service on the trusted internal
+	// path while it serves an auth request for this deployment.
+	const authHookHandler = config.authBinding
+		? `
+		if (trustedInternal && request.headers.get(${JSON.stringify(AUTH_HOOK_HEADER)})) {
+			const __ployRunAuthHook = ${runAuthHook.toString()};
+			return await __ployRunAuthHook(${
+				config.handlersKey
+					? "(ployHandlers && ployHandlers.auth ? ployHandlers : userWorkerModule)"
+					: "userWorkerModule"
+			}, request, userEnv, ctx);
+		}`
+		: "";
+
 	// Build queue message delivery handler if there are queue bindings
 	const queueMessageHandler =
 		config.queueBindings.length > 0
@@ -2374,6 +2390,7 @@ export default {
 		${workflowExecutionHandler}
 		${timerFireHandler}
 		${emailTriggerHandler}
+		${authHookHandler}
 
 		// Handle internal cron trigger delivery requests. These must never fall
 		// through to the user fetch handler — a framework fetch (e.g. Next.js)

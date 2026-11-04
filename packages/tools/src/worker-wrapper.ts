@@ -1,10 +1,12 @@
 import {
 	AI_RUNTIME_CODE,
+	AUTH_HOOK_HEADER,
 	CACHE_RUNTIME_CODE,
 	DB_RUNTIME_CODE,
 	EMAIL_RUNTIME_CODE,
 	FS_RUNTIME_CODE,
 	QUEUE_RUNTIME_CODE,
+	runAuthHook,
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_RUNTIME_CODE,
 	STATE_RUNTIME_CODE,
@@ -245,9 +247,15 @@ export function generateWorkerWrapperCode(
 	// /_ploy/auth/* is proxied to it so the browser talks to the app's own
 	// origin, matching production.
 	let authProxyCode = "";
+	let authHookCode = "";
 	if (config.auth && mockServiceUrl) {
 		const authUrl = JSON.stringify(`${mockServiceUrl}/auth`);
 		bindings.push(`  PLOY_AUTH: createDevAuth(${authUrl}),`);
+		authHookCode = `
+  // Handle auth hook calls from the emulator's auth service
+  if (request.headers.get(${JSON.stringify(AUTH_HOOK_HEADER)})) {
+    return await __ployRunAuthHook(userWorker, request, injectedEnv, ctx);
+  }`;
 		authProxyCode = `
     const ployAuthUrl = new URL(request.url);
     if (ployAuthUrl.pathname.startsWith("/_ploy/auth/")) {
@@ -505,7 +513,7 @@ export function generateWorkerWrapperCode(
 ${envInjectImport}
 ${userImport}
 
-${config.auth && mockServiceUrl ? DEV_AUTH_CODE : ""}
+${config.auth && mockServiceUrl ? `${DEV_AUTH_CODE}\nvar __ployRunAuthHook = ${runAuthHook.toString()};` : ""}
 const ployBindings = {
 ${bindings.join("\n")}
 };
@@ -515,6 +523,7 @@ export default {
     const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
     ${cronHandlerCode}
     ${emailHandlerCode}
+    ${authHookCode}
     ${timerHandlerCode}
     ${workflowHandlerCode}
     ${queueHandlerCode}${authProxyCode}

@@ -1,8 +1,13 @@
 import { pbkdf2Sync, scryptSync } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import * as webauthn from "@simplewebauthn/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { runAuthHook } from "@meetploy/shared";
+
+import { cookieDomainError } from "./cookie-domain.js";
+import { createAuthHooks } from "./hooks.js";
 import { normalizeImportedPasswordHash } from "./password.js";
 import { createMemoryRateLimiter } from "./rate-limit.js";
 import { createAuthRoutes, resolveRedirect } from "./routes.js";
@@ -12,8 +17,13 @@ import {
 	hashToken,
 	SESSION_COOKIE,
 	createSessionToken,
+	MAX_SESSION_LIFETIME,
+	SESSION_CACHE_COOKIE,
+	SESSION_FRESH_COOKIE,
+	verifySessionToken,
 } from "./tokens.js";
 
+import type { CookieDomainCoverage } from "./cookie-domain.js";
 import type {
 	AuthEmailMessage,
 	AuthRuntime,
@@ -1643,6 +1653,633 @@ describe("imported social accounts", () => {
 	});
 });
 
+describe("auth hooks", () => {
+	type HookFn = (event: Record<string, unknown>) => unknown;
+
+	/** Runs `hooks` through the same runtime the worker wrappers embed. */
+	function withHooks(
+		hooks: Record<string, HookFn>,
+		settings: Partial<AuthSettings> = {},
+		overrides: Partial<AuthRuntime> = {},
+	) {
+		const calls: { name: string; event: Record<string, unknown> }[] = [];
+		const failures: string[] = [];
+		const runtime = createAuthHooks({
+			call: (name, event) => {
+				calls.push({ name, event: event as Record<string, unknown> });
+				return runAuthHook(
+					{ auth: hooks },
+					new Request("http://worker/_ploy/auth/hook", {
+						method: "POST",
+						headers: { "X-Ploy-Auth-Hook": name },
+						body: JSON.stringify({ event }),
+					}),
+					{},
+					{},
+				);
+			},
+			onError: (error) => failures.push(error.message),
+			retryDelaysMs: [0],
+		});
+		const context = withInbox(settings, { hooks: runtime, ...overrides });
+		const named = (name: string) =>
+			calls.filter((call) => call.name === name).map((call) => call.event);
+		return { ...context, calls, failures, named };
+	}
+
+	beforeEach(() => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("lets beforeSignUp replace the metadata and announces the sign-up", async () => {
+		const { app, store, named } = withHooks({
+			beforeSignUp: (event) => ({
+				metadata: { ...(event.metadata as object), plan: "free" },
+			}),
+		});
+		const res = await app.request(
+			"/signup",
+			json({
+				email: "new@example.com",
+				password: "password123",
+				metadata: { name: "Ada" },
+			}),
+		);
+		expect(res.status).toBe(200);
+		const row = store.db.prepare("SELECT metadata FROM ploy_users").get() as {
+			metadata: string;
+		};
+		expect(JSON.parse(row.metadata)).toEqual({ name: "Ada", plan: "free" });
+		expect(named("beforeSignUp")).toEqual([
+			expect.objectContaining({
+				email: "new@example.com",
+				method: "password",
+				provider: null,
+				ip: "203.0.113.4",
+				metadata: { name: "Ada" },
+			}),
+		]);
+		await vi.waitFor(() => {
+			expect(named("afterSignUp")).toHaveLength(1);
+			expect(named("afterSignIn")).toEqual([
+				expect.objectContaining({ newUser: true, method: "password" }),
+			]);
+		});
+		expect(named("beforeSignIn")).toHaveLength(0);
+	});
+
+	it("refuses a sign-up with the hook's message and creates nothing", async () => {
+		const { app, store } = withHooks({
+			beforeSignUp: (event) =>
+				String(event.email).endsWith("@blocked.test")
+					? { allow: false, message: "Use your work email." }
+					: undefined,
+		});
+		const res = await app.request(
+			"/signup",
+			json({ email: "a@blocked.test", password: "password123" }),
+		);
+		expect(res.status).toBe(403);
+		expect(await res.json()).toMatchObject({
+			code: "signup_blocked",
+			message: "Use your work email.",
+		});
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("fails closed when a before hook throws", async () => {
+		const { app, failures } = withHooks({
+			beforeSignUp: () => {
+				throw new Error("CRM down");
+			},
+		});
+		const res = await app.request(
+			"/signup",
+			json({ email: "a@example.com", password: "password123" }),
+		);
+		expect(res.status).toBe(503);
+		expect(await res.json()).toMatchObject({ code: "hook_failed" });
+		expect(failures).toEqual(["CRM down"]);
+	});
+
+	it("refuses invalid metadata from beforeSignUp", async () => {
+		const { app } = withHooks({ beforeSignUp: () => ({ metadata: [1] }) });
+		const res = await app.request(
+			"/signup",
+			json({ email: "a@example.com", password: "password123" }),
+		);
+		expect(res.status).toBe(503);
+	});
+
+	it("runs beforeSignIn for existing users only after the password checks out", async () => {
+		const { app, named } = withHooks({
+			beforeSignIn: (event) =>
+				(event.user as { email: string }).email === "banned@example.com"
+					? { allow: false }
+					: null,
+		});
+		await app.request("/signup", signupBody("banned@example.com"));
+		const wrong = await app.request(
+			"/signin",
+			json({ email: "banned@example.com", password: "wrong-password" }),
+		);
+		expect(wrong.status).toBe(401);
+		expect(named("beforeSignIn")).toHaveLength(0);
+
+		const res = await app.request(
+			"/signin",
+			json({ email: "banned@example.com", password: "password123" }),
+		);
+		expect(res.status).toBe(403);
+		expect(await res.json()).toMatchObject({
+			code: "signin_blocked",
+			message: "Sign-in is not allowed for this account.",
+		});
+		expect(cookieValue(res, SESSION_COOKIE)).toBeUndefined();
+	});
+
+	it("runs beforeSignUp for social sign-ups and redirects with its code", async () => {
+		const fetchMock = googleFetch({
+			sub: "g-hook",
+			email: "new@example.com",
+			email_verified: true,
+		});
+		const { app, store, named } = withHooks(
+			{ beforeSignUp: () => false },
+			{
+				providers: { google: { clientId: "google-client", clientSecret: "s" } },
+			},
+			{ fetch: fetchMock },
+		);
+		const callback = await googleSignIn(app);
+		expect(callback.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=signup_blocked",
+		);
+		expect(named("beforeSignUp")).toEqual([
+			expect.objectContaining({ method: "oauth", provider: "google" }),
+		]);
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("announces social sign-ups as verified and linked", async () => {
+		const fetchMock = googleFetch({
+			sub: "g-hook-2",
+			email: "new@example.com",
+			email_verified: true,
+		});
+		const { app, named } = withHooks(
+			{},
+			{
+				providers: { google: { clientId: "google-client", clientSecret: "s" } },
+			},
+			{ fetch: fetchMock },
+		);
+		await googleSignIn(app);
+		await vi.waitFor(() => {
+			expect(named("afterSignUp")).toEqual([
+				expect.objectContaining({ method: "oauth", provider: "google" }),
+			]);
+			expect(named("afterEmailVerified")).toHaveLength(1);
+			expect(named("afterIdentityLinked")).toEqual([
+				expect.objectContaining({
+					provider: "google",
+					email: "new@example.com",
+				}),
+			]);
+		});
+	});
+
+	it("runs beforeSignUp when a sign-in link creates the account", async () => {
+		const context = withHooks(
+			{ beforeSignUp: () => ({ allow: false, message: "Invite only." }) },
+			{ magicLinkEnabled: true },
+		);
+		await requestMagicLink(context, { email: "new@example.com" });
+		const { token } = lastMagicLink(context);
+		const verify = await context.app.request(
+			"/magic-link/verify",
+			verifyForm(token),
+		);
+		expect(verify.headers.get("Location")).toBe(
+			"https://app.example.com/home?ploy_auth_error=signup_blocked",
+		);
+		expect(context.named("beforeSignUp")).toEqual([
+			expect.objectContaining({ method: "magic_link" }),
+		]);
+	});
+
+	it("announces email verification, password reset and sign-out", async () => {
+		const context = withHooks({}, { requireEmailVerification: true });
+		const { app, inbox, named } = context;
+		await app.request("/signup", signupBody("a@example.com"));
+		await app.request(routeOf(linkIn(inbox.at(-1))));
+		await vi.waitFor(() => {
+			expect(named("afterEmailVerified")).toHaveLength(1);
+		});
+
+		await app.request("/password/forgot", json({ email: "a@example.com" }));
+		await settle();
+		const reset = linkIn(inbox.at(-1));
+		await app.request(
+			"/password/reset",
+			json({
+				token: reset.searchParams.get("token"),
+				password: "new-password-1",
+			}),
+		);
+		const signin = await app.request(
+			"/signin",
+			json({ email: "a@example.com", password: "new-password-1" }),
+		);
+		await app.request(
+			"/signout",
+			json(
+				{},
+				{ Cookie: `${SESSION_COOKIE}=${cookieValue(signin, SESSION_COOKIE)}` },
+			),
+		);
+		await vi.waitFor(() => {
+			expect(named("afterPasswordReset")).toHaveLength(1);
+			expect(named("afterSignOut")).toEqual([
+				expect.objectContaining({ userId: expect.any(String) as string }),
+			]);
+		});
+		expect(named("afterEmailVerified")).toHaveLength(1);
+	});
+
+	it("retries a failed after hook and never fails the request", async () => {
+		let attempts = 0;
+		const { app, failures } = withHooks({
+			afterSignUp: () => {
+				attempts++;
+				throw new Error("webhook down");
+			},
+		});
+		const res = await app.request("/signup", signupBody("a@example.com"));
+		expect(res.status).toBe(200);
+		await vi.waitFor(() => {
+			expect(failures).toEqual(["webhook down"]);
+		});
+		expect(attempts).toBe(2);
+	});
+});
+
+describe("auth hook event boundaries", () => {
+	it("emits one sign-out event only when an active session is revoked", async () => {
+		const after = vi.fn(() => Promise.resolve());
+		const { app } = setup(
+			{},
+			{
+				hooks: {
+					before: () => Promise.resolve({ allow: true, message: null }),
+					after,
+				},
+			},
+		);
+		const signup = await app.request(
+			"/signup",
+			json({ email: "signout@example.com", password: "password123" }),
+		);
+		const token = cookieValue(signup, SESSION_COOKIE);
+		after.mockClear();
+		await Promise.all(
+			[1, 2].map(() =>
+				app.request(
+					"/signout",
+					json({}, { Cookie: `${SESSION_COOKIE}=${token}` }),
+				),
+			),
+		);
+		await app.request(
+			"/signout",
+			json({}, { Cookie: `${SESSION_COOKIE}=${token}` }),
+		);
+		expect(after).toHaveBeenCalledTimes(1);
+		expect(after).toHaveBeenCalledWith(
+			"afterSignOut",
+			expect.objectContaining({ userId: expect.any(String) }),
+		);
+	});
+	it("rejects signup metadata whose UTF-8 representation exceeds the limit", async () => {
+		const { app } = setup();
+		const response = await app.request(
+			"/signup",
+			json({
+				email: "unicode@example.com",
+				password: "password123",
+				metadata: { name: "😀".repeat(300) },
+			}),
+		);
+		expect(response.status).toBe(400);
+	});
+});
+
+describe("before hooks across sign-in methods", () => {
+	it.each(["magic_link", "email_code"] as const)(
+		"refuses an existing %s user without leaking credentials",
+		async (method) => {
+			const before = vi.fn(() =>
+				Promise.resolve({ allow: true, message: null }),
+			);
+			const context = withInbox(
+				{ magicLinkEnabled: true, emailCodeEnabled: true },
+				{ hooks: { before, after: () => Promise.resolve() } },
+			);
+			await context.app.request("/signup", signupBody("banned@example.com"));
+			before.mockResolvedValue({ allow: false, message: null });
+			let response: Response;
+			if (method === "email_code") {
+				await requestCode(context, { email: "banned@example.com" });
+				response = await verifyCode(
+					context,
+					"banned@example.com",
+					codeIn(context.inbox.at(-1)),
+				);
+			} else {
+				await requestMagicLink(context, { email: "banned@example.com" });
+				response = await context.app.request(
+					"/magic-link/verify",
+					json({ token: lastMagicLink(context).token }),
+				);
+			}
+			expect(response.status).toBe(403);
+			expect(await response.json()).toMatchObject({ code: "signin_blocked" });
+			expect(cookieValue(response, SESSION_COOKIE)).toBeUndefined();
+			expect(before).toHaveBeenLastCalledWith(
+				"beforeSignIn",
+				expect.objectContaining({
+					method,
+					user: expect.objectContaining({ email: "banned@example.com" }),
+				}),
+			);
+			const serialized = JSON.stringify(before.mock.calls);
+			expect(serialized).not.toContain("password123");
+			expect(serialized).not.toContain("password_hash");
+			expect(serialized).not.toContain("token_hash");
+		},
+	);
+	it("refuses passkey sign-up before issuing a challenge", async () => {
+		const before = vi.fn(() =>
+			Promise.resolve({ allow: false, message: null }),
+		);
+		const { app } = setup(
+			{},
+			{ hooks: { before, after: () => Promise.resolve() } },
+		);
+		const response = await app.request(
+			"/passkey/register/options",
+			json({ email: "new@example.com" }, { Origin: "https://app.example.com" }),
+		);
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({ code: "signup_blocked" });
+		expect(before).toHaveBeenCalledWith(
+			"beforeSignUp",
+			expect.objectContaining({ method: "passkey" }),
+		);
+		expect(cookieValue(response, FLOW_COOKIE)).toBeUndefined();
+	});
+	it("runs beforeSignIn only after a passkey verifies", async () => {
+		const before = vi.fn(() => Promise.resolve({ allow: true, message: null }));
+		const { app, store } = setup(
+			{},
+			{ hooks: { before, after: () => Promise.resolve() } },
+		);
+		await app.request("/signup", signupBody("key@example.com"));
+		const user = store.db.prepare("SELECT id FROM ploy_users").get() as {
+			id: string;
+		};
+		store.db
+			.prepare(
+				"INSERT INTO ploy_passkeys (id, user_id, public_key) VALUES (?, ?, ?)",
+			)
+			.run("key", user.id, "AQ");
+		before.mockClear();
+		before.mockResolvedValue({ allow: false, message: null });
+		const verify = vi.mocked(webauthn.verifyAuthenticationResponse);
+		try {
+			verify.mockResolvedValueOnce({
+				verified: false,
+				authenticationInfo: {
+					credentialID: "key",
+					newCounter: 1,
+					userVerified: false,
+					credentialDeviceType: "singleDevice",
+					credentialBackedUp: false,
+					origin: "https://app.example.com",
+					rpID: "app.example.com",
+				},
+			});
+			const attempt = async () => {
+				const options = await app.request(
+					"/passkey/login/options",
+					json({}, { Origin: "https://app.example.com" }),
+				);
+				return await app.request(
+					"/passkey/login/verify",
+					json(
+						{ response: { id: "key" } },
+						{ Cookie: `${FLOW_COOKIE}=${cookieValue(options, FLOW_COOKIE)}` },
+					),
+				);
+			};
+			expect((await attempt()).status).toBe(401);
+			expect(before).not.toHaveBeenCalled();
+			verify.mockResolvedValueOnce({
+				verified: true,
+				authenticationInfo: {
+					credentialID: "key",
+					newCounter: 1,
+					userVerified: true,
+					credentialDeviceType: "singleDevice",
+					credentialBackedUp: false,
+					origin: "https://app.example.com",
+					rpID: "app.example.com",
+				},
+			});
+			const refused = await attempt();
+			expect(refused.status).toBe(403);
+			expect(before).toHaveBeenCalledWith(
+				"beforeSignIn",
+				expect.objectContaining({ method: "passkey" }),
+			);
+			expect(cookieValue(refused, SESSION_COOKIE)).toBeUndefined();
+		} finally {
+			verify.mockReset();
+		}
+	});
+	it("keeps HTML refusal text out of social redirect URLs", async () => {
+		const before = vi.fn(() =>
+			Promise.resolve({
+				allow: false,
+				message: "<img src=x onerror=alert(1)>",
+			}),
+		);
+		const { app } = setup(
+			{
+				providers: {
+					google: {
+						clientId: "google-client",
+						clientSecret: "local-placeholder",
+					},
+				},
+			},
+			{
+				fetch: googleFetch({
+					sub: "safe-refusal",
+					email: "new@example.com",
+					email_verified: true,
+				}),
+				hooks: { before, after: () => Promise.resolve() },
+			},
+		);
+		const response = await googleSignIn(app);
+		expect(response.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=signup_blocked",
+		);
+	});
+});
+
+vi.mock("@simplewebauthn/server", async (importOriginal) => {
+	const actual = await importOriginal<typeof webauthn>();
+	return {
+		...actual,
+		verifyAuthenticationResponse: vi.fn(actual.verifyAuthenticationResponse),
+	};
+});
+
+describe("GitHub lifecycle hooks", () => {
+	it("checks existing social sign-ins without exposing provider credentials", async () => {
+		const before = vi.fn(() => Promise.resolve({ allow: true, message: null }));
+		const after = vi.fn(() => Promise.resolve());
+		const fetchMock = vi.fn<typeof fetch>((input) => {
+			const url = String(input);
+			if (url === "https://github.com/login/oauth/access_token") {
+				return Promise.resolve(
+					Response.json({ access_token: "local-oauth-token" }),
+				);
+			}
+			if (url === "https://api.github.com/user") {
+				return Promise.resolve(
+					Response.json({
+						id: 1,
+						login: "test",
+						name: "Test",
+						avatar_url: null,
+					}),
+				);
+			}
+			if (url === "https://api.github.com/user/emails") {
+				return Promise.resolve(
+					Response.json([
+						{ email: "github@example.com", verified: true, primary: true },
+					]),
+				);
+			}
+			return Promise.resolve(new Response(null, { status: 404 }));
+		});
+		const { app } = setup(
+			{
+				providers: {
+					github: {
+						clientId: "local-client",
+						clientSecret: "local-placeholder",
+					},
+				},
+			},
+			{ fetch: fetchMock, hooks: { before, after } },
+		);
+		const login = async () => {
+			const begin = await app.request("/oauth/github?redirectTo=/welcome");
+			const state = new URL(begin.headers.get("Location")!).searchParams.get(
+				"state",
+			);
+			return await app.request(
+				`/callback/github?state=${state}&code=local-code`,
+				{
+					headers: {
+						Cookie: `${FLOW_COOKIE}=${cookieValue(begin, FLOW_COOKIE)}`,
+					},
+				},
+			);
+		};
+		expect(cookieValue(await login(), SESSION_COOKIE)).toBeTruthy();
+		expect(before).toHaveBeenCalledWith(
+			"beforeSignUp",
+			expect.objectContaining({ method: "oauth", provider: "github" }),
+		);
+		before.mockResolvedValue({ allow: false, message: null });
+		after.mockClear();
+		const refused = await login();
+		expect(
+			new URL(refused.headers.get("Location")!).searchParams.get(
+				"ploy_auth_error",
+			),
+		).toBe("signin_blocked");
+		expect(before).toHaveBeenLastCalledWith(
+			"beforeSignIn",
+			expect.objectContaining({ method: "oauth", provider: "github" }),
+		);
+		expect(cookieValue(refused, SESSION_COOKIE)).toBeUndefined();
+		expect(after).not.toHaveBeenCalledWith("afterSignIn", expect.anything());
+		expect(JSON.stringify(before.mock.calls)).not.toContain(
+			"local-oauth-token",
+		);
+	});
+});
+
+describe("production auth store contract", () => {
+	it("announces sign-out when mutation queries return no rows", async () => {
+		const after = vi.fn(() => Promise.resolve());
+		const { app, store } = setup(
+			{},
+			{
+				hooks: {
+					before: () => Promise.resolve({ allow: true, message: null }),
+					after,
+				},
+			},
+		);
+		const query = store.query;
+		store.query = async <T>(
+			sql: string,
+			params: unknown[] = [],
+		): Promise<T[]> => {
+			if (!/^(SELECT|PRAGMA|EXPLAIN)\b/i.test(sql.trim())) {
+				await store.execute(sql, params);
+				return [];
+			}
+			return await query<T>(sql, params);
+		};
+		const signup = await app.request(
+			"/signup",
+			signupBody("remote-store@example.com"),
+		);
+		const token = cookieValue(signup, SESSION_COOKIE);
+		after.mockClear();
+		await Promise.all(
+			[1, 2, 3].map(() =>
+				app.request(
+					"/signout",
+					json({}, { Cookie: `${SESSION_COOKIE}=${token}` }),
+				),
+			),
+		);
+		expect(after).toHaveBeenCalledTimes(1);
+		expect(after).toHaveBeenCalledWith(
+			"afterSignOut",
+			expect.objectContaining({ userId: expect.any(String) }),
+		);
+	});
+});
+
 describe("provider tokens", () => {
 	const CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
 	const providers = {
@@ -2523,4 +3160,334 @@ describe("shared sessions and provider token isolation", () => {
 			accessToken: "provider-user-access",
 		});
 	});
+});
+
+describe("auth hooks with merged capabilities", () => {
+	it("keeps provider credentials out of hooks and does not emit sign-in on token refresh", async () => {
+		const events: { name: string; event: object }[] = [];
+		const identityToken = idToken({
+			iss: "https://accounts.google.com",
+			aud: "google-client",
+			sub: "hooks-scopes",
+			email: "scopes-hooks@example.com",
+			email_verified: true,
+		});
+		const { app, store } = setup(
+			{
+				sessionExpiry: 3600,
+				sessionUpdateAge: 600,
+				providers: {
+					google: {
+						clientId: "google-client",
+						clientSecret: "local-placeholder",
+					},
+				},
+			},
+			{
+				hooks: createAuthHooks({
+					call: (name, event) => {
+						events.push({ name, event });
+						return Promise.resolve(Response.json({ success: true }));
+					},
+				}),
+				fetch: vi.fn<typeof fetch>((_input, init) =>
+					Promise.resolve(
+						Response.json(
+							String(init?.body).includes("grant_type=refresh_token")
+								? {
+										access_token: "refreshed-fixture",
+										expires_in: 3600,
+										scope: "openid email",
+									}
+								: {
+										id_token: identityToken,
+										access_token: "access-fixture",
+										refresh_token: "refresh-fixture",
+										expires_in: 1,
+										scope: "openid email",
+									},
+						),
+					),
+				),
+			},
+		);
+		const response = await googleSignIn(app);
+		const token = cookieValue(response, SESSION_COOKIE);
+		expect(token).toBeTruthy();
+		expect(events).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ name: "beforeSignUp" }),
+				expect.objectContaining({ name: "afterIdentityLinked" }),
+				expect.objectContaining({ name: "afterSignIn" }),
+			]),
+		);
+		for (const credential of [
+			identityToken,
+			token!,
+			"access-fixture",
+			"refresh-fixture",
+		]) {
+			expect(JSON.stringify(events)).not.toContain(credential);
+		}
+		const beforeExpiry = (
+			store.db.prepare("SELECT expires_at FROM ploy_sessions").get() as {
+				expires_at: string;
+			}
+		).expires_at;
+		events.length = 0;
+		travel(601);
+		try {
+			const refreshed = await app.request("/provider-token/google", {
+				headers: { Authorization: `Bearer ${token}` },
+			});
+			expect(refreshed.status).toBe(200);
+			expect(await refreshed.json()).toMatchObject({
+				accessToken: "refreshed-fixture",
+			});
+			const afterExpiry = (
+				store.db.prepare("SELECT expires_at FROM ploy_sessions").get() as {
+					expires_at: string;
+				}
+			).expires_at;
+			expect(Date.parse(afterExpiry)).toBeGreaterThan(Date.parse(beforeExpiry));
+			expect(events).toEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+	it("announces shared-domain sign-out once despite a stale host-only cookie", async () => {
+		const events: { name: string; event: object }[] = [];
+		const { app } = setup(
+			{},
+			{
+				cookieDomain: "example.com",
+				validatedCookieDomain: "example.com",
+				hooks: createAuthHooks({
+					call: (name, event) => {
+						events.push({ name, event });
+						return Promise.resolve(Response.json({ success: true }));
+					},
+				}),
+			},
+		);
+		const signup = await app.request(
+			"/signup",
+			json({ email: "shared-hooks@example.com", password: "password123" }),
+		);
+		const token = cookieValue(signup, SESSION_COOKIE);
+		expect(token).toBeTruthy();
+		events.length = 0;
+		const headers = {
+			Cookie: `${SESSION_COOKIE}=stale; ${SESSION_COOKIE}=${token}`,
+		};
+		const response = await app.request("/signout", json({}, headers));
+		expect(response.status).toBe(200);
+		expect(events).toEqual([
+			{
+				name: "afterSignOut",
+				event: expect.objectContaining({ userId: expect.any(String) }),
+			},
+		]);
+		const cookies = response.headers.getSetCookie();
+		expect(
+			cookies.some((cookie) => cookie.includes("Domain=example.com")),
+		).toBe(true);
+		expect(cookies.some((cookie) => !cookie.includes("Domain="))).toBe(true);
+		await app.request("/signout", json({}, headers));
+		expect(events).toHaveLength(1);
+	});
+});
+
+describe("auth hooks with session renewal and cache", () => {
+	it("renews and caches the session without sign-in hooks, but checks a real sign-in", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		const start = Date.parse("2026-01-01T00:00:00.000Z");
+		vi.setSystemTime(start);
+		try {
+			const events: { name: string; event: object }[] = [];
+			const { app, runtime, store } = setup(
+				{
+					sessionExpiry: 3600,
+					sessionUpdateAge: 600,
+					sessionMaxLifetime: null,
+					sessionCookieCacheMaxAge: 60,
+				},
+				{
+					cookieDomain: "example.com",
+					validatedCookieDomain: "example.com",
+					hooks: createAuthHooks({
+						call: (name, event) => {
+							events.push({ name, event });
+							return Promise.resolve(Response.json({ success: true }));
+						},
+					}),
+				},
+			);
+			const signup = await app.request(
+				"/signup",
+				json({ email: "renew-hooks@example.com", password: "password123" }),
+			);
+			const token = cookieValue(signup, SESSION_COOKIE);
+			expect(token).toBeTruthy();
+			const payload = verifySessionToken(token!, runtime.secret);
+			expect(payload?.cookieDomain).toBe("example.com");
+			expect(payload!.exp - payload!.iat).toBe(MAX_SESSION_LIFETIME);
+			const expiry = () =>
+				Date.parse(
+					(
+						store.db
+							.prepare(
+								"SELECT expires_at FROM ploy_sessions ORDER BY created_at LIMIT 1",
+							)
+							.get() as { expires_at: string }
+					).expires_at,
+				);
+			expect(expiry()).toBe(start + 3600 * 1000);
+			expect(events).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ name: "beforeSignUp" }),
+					expect.objectContaining({ name: "afterSignIn" }),
+				]),
+			);
+			events.length = 0;
+			vi.setSystemTime(start + 601 * 1000);
+			const renewed = await app.request("/me", {
+				headers: { Cookie: `${SESSION_COOKIE}=${token}` },
+			});
+			expect(renewed.status).toBe(200);
+			expect(expiry()).toBe(start + (601 + 3600) * 1000);
+			expect(cookieValue(renewed, SESSION_COOKIE)).toBe(token);
+			expect(cookieValue(renewed, SESSION_FRESH_COOKIE)).toBe("1");
+			const cache = cookieValue(renewed, SESSION_CACHE_COOKIE);
+			expect(cache).toBeTruthy();
+			const queries = vi.spyOn(store, "query");
+			try {
+				const cached = await app.request("/me", {
+					headers: {
+						Cookie: `${SESSION_COOKIE}=${token}; ${SESSION_CACHE_COOKIE}=${cache}; ${SESSION_FRESH_COOKIE}=1`,
+					},
+				});
+				expect(cached.status).toBe(200);
+				expect(await cached.json()).toMatchObject({
+					user: { email: "renew-hooks@example.com" },
+				});
+				expect(queries).not.toHaveBeenCalled();
+				expect(events).toEqual([]);
+			} finally {
+				queries.mockRestore();
+			}
+			const signin = await app.request(
+				"/signin",
+				json(
+					{ email: "renew-hooks@example.com", password: "password123" },
+					{ Cookie: `${SESSION_COOKIE}=${token}` },
+				),
+			);
+			expect(signin.status).toBe(200);
+			expect(events.map((event) => event.name)).toEqual([
+				"beforeSignIn",
+				"afterSignIn",
+			]);
+			expect(events[1]?.event).toMatchObject({
+				newUser: false,
+				method: "password",
+			});
+			const next = cookieValue(signin, SESSION_COOKIE);
+			expect(next).toBeTruthy();
+			expect(next).not.toBe(token);
+			for (const credential of [token!, next!, "password123"]) {
+				expect(JSON.stringify(events)).not.toContain(credential);
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe("shared session eligibility after domain claims", () => {
+	it.each([true, false])(
+		"keeps pending foreign claims inert and rejects verified claims (serving=%s)",
+		async (serving) => {
+			const covered: CookieDomainCoverage[] = [
+				{
+					domain: "app.example.com",
+					verified: true,
+					serving: true,
+					projectId: "victim-project",
+					organizationId: "victim-org",
+				},
+			];
+			const policy = () =>
+				cookieDomainError({
+					domain: "example.com",
+					projectId: "victim-project",
+					organizationId: "victim-org",
+					covered,
+					platformDomains: ["deploy.example.net"],
+				});
+			const events: { name: string; event: object }[] = [];
+			const { runtime } = setup(
+				{ sessionCookieCacheMaxAge: 60 },
+				{
+					hooks: createAuthHooks({
+						call: (name, event) => {
+							events.push({ name, event });
+							return Promise.resolve(Response.json({ success: true }));
+						},
+					}),
+				},
+			);
+			const app = createAuthRoutes({
+				resolveRuntime: () => {
+					const eligible = policy() === null;
+					return {
+						...runtime,
+						cookieDomain: eligible ? "example.com" : null,
+						validatedCookieDomain: eligible ? "example.com" : null,
+					};
+				},
+			});
+			expect(policy()).toBeNull();
+			const signup = await app.request(
+				"/signup",
+				json({ email: "claims-hooks@example.com", password: "password123" }),
+			);
+			const token = cookieValue(signup, SESSION_COOKIE);
+			expect(token).toBeTruthy();
+			expect(verifySessionToken(token!, runtime.secret)?.cookieDomain).toBe(
+				"example.com",
+			);
+			const warmed = await app.request("/me", {
+				headers: { Cookie: `${SESSION_COOKIE}=${token}` },
+			});
+			expect(warmed.status).toBe(200);
+			const cache = cookieValue(warmed, SESSION_CACHE_COOKIE);
+			expect(cache).toBeTruthy();
+			const cookie = {
+				Cookie: `${SESSION_COOKIE}=${token}; ${SESSION_CACHE_COOKIE}=${cache}; ${SESSION_FRESH_COOKIE}=1`,
+			};
+			const bearer = { Authorization: `Bearer ${token}` };
+			expect((await app.request("/me", { headers: bearer })).status).toBe(200);
+			events.length = 0;
+			const foreign: CookieDomainCoverage = {
+				domain: "random.example.com",
+				verified: false,
+				serving,
+				projectId: "foreign-project",
+				organizationId: "foreign-org",
+			};
+			covered.push(foreign);
+			const pending = await Promise.all([
+				app.request("/me", { headers: cookie }),
+				app.request("/me", { headers: bearer }),
+			]);
+			expect(pending.map((response) => response.status)).toEqual([200, 200]);
+			expect(policy()).toBeNull();
+			foreign.verified = true;
+			expect(policy()).toContain("another organization");
+			expect((await app.request("/me", { headers: cookie })).status).toBe(401);
+			expect((await app.request("/me", { headers: bearer })).status).toBe(401);
+			expect(events).toEqual([]);
+		},
+	);
 });

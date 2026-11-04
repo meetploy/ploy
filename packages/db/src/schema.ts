@@ -2447,6 +2447,8 @@ export const projectAuthBinding = snakeCase.table(
 		magicLinkEnabled: boolean().notNull().default(false),
 		emailCodeEnabled: boolean().notNull().default(false),
 		sessionExpiry: integer().notNull().default(604800),
+		// Call the deployment's `auth` hooks on sign-up, sign-in and other events.
+		hooksEnabled: boolean().notNull().default(false),
 		// Extend a used session once its expiry is this old; 0 never extends.
 		sessionUpdateAge: integer().notNull().default(86400),
 		// Absolute cap in seconds after sign-in; null allows the platform maximum.

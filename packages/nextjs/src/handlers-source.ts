@@ -24,10 +24,18 @@ interface HandlerExports {
 	message?: unknown;
 	workflows?: unknown;
 	scheduled?: unknown;
+	email?: unknown;
+	auth?: unknown;
 }
 
 function hasHandlerExport(module: HandlerExports): boolean {
-	return Boolean(module.message ?? module.workflows ?? module.scheduled);
+	return Boolean(
+		module.message ??
+			module.workflows ??
+			module.scheduled ??
+			module.email ??
+			module.auth,
+	);
 }
 
 /**

@@ -124,7 +124,8 @@ export interface CookieDomainCheck {
 /**
  * Why a project may not scope its session cookie to `domain`, or null. The
  * domain must be a verified custom domain the project serves, or a parent of
- * one, and must not cover any custom domain of another organization.
+ * one, and must not cover a verified custom domain of another organization.
+ * Pending registrations do not establish foreign ownership.
  */
 export function cookieDomainError(check: CookieDomainCheck): string | null {
 	const shapeError = cookieDomainShapeError(
@@ -135,7 +136,7 @@ export function cookieDomainError(check: CookieDomainCheck): string | null {
 		return shapeError;
 	}
 	const foreign = check.covered.find(
-		(entry) => entry.organizationId !== check.organizationId,
+		(entry) => entry.verified && entry.organizationId !== check.organizationId,
 	);
 	if (foreign) {
 		return `${check.domain} also covers ${foreign.domain}, which belongs to another organization`;

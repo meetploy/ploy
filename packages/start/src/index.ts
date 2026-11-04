@@ -98,5 +98,13 @@ export type {
 	Ploy,
 } from "./types.js";
 
+// Ploy Auth hook types, for ploy().auth({ ... })
+export type {
+	AuthHooks,
+	BeforeSignInEvent,
+	BeforeSignUpEvent,
+	BeforeSignUpResult,
+} from "@meetploy/types";
+
 // Re-export zod for convenience
 export { z } from "zod";
