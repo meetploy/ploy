@@ -34,6 +34,7 @@ import {
 	canManageOrganization,
 	isDevAiSandboxProject,
 	normalizeAuthEmailTemplates,
+	authSessionUpdateAge,
 } from "@meetploy/shared";
 import { triggerCronBinding } from "@meetploy/tools";
 import { previewAuthEmail } from "@meetploy/tools/auth";
@@ -2361,13 +2362,28 @@ const authBindingSchema = z.object({
 	magicLinkEnabled: z.boolean(),
 	/** 6-digit email sign-in codes; only work while the org can send email. */
 	emailCodeEnabled: z.boolean(),
-	sessionExpiry: z.number(),
+	sessionExpiry: z
+		.number()
+		.describe("Idle session lifetime in seconds (300 to 7776000)."),
 	/** Seconds after which a used session is extended; 0 never extends. */
-	sessionUpdateAge: z.number(),
-	/** Absolute session cap in seconds after sign-in; null for no cap. */
-	sessionMaxLifetime: z.number().nullable(),
+	sessionUpdateAge: z
+		.number()
+		.describe(
+			"Refresh interval in seconds; positive values must be shorter than the idle lifetime. Ploy uses 0 to disable renewal.",
+		),
+	/** Optional lower cap; every signing token still expires within 400 days. */
+	sessionMaxLifetime: z
+		.number()
+		.nullable()
+		.describe(
+			"Lower session age cap in seconds, at least the idle lifetime; null keeps the 400-day signing-token ceiling. Existing token expiries cannot increase.",
+		),
 	/** Seconds `/me` may answer from a signed cookie; 0 disables it. */
-	sessionCookieCacheMaxAge: z.number(),
+	sessionCookieCacheMaxAge: z
+		.number()
+		.describe(
+			"Seconds /me may answer without checking the database (0 to 600). Revocation may be delayed by this duration; 0 disables the cache.",
+		),
 	requireEmailVerification: z.boolean(),
 	/** Sending domain for auth emails; null uses the org's ploy.email domain. */
 	emailDomainId: z.string().nullable(),
@@ -2404,7 +2420,7 @@ function serializeAuthBinding(
 		magicLinkEnabled: binding.magicLinkEnabled,
 		emailCodeEnabled: binding.emailCodeEnabled,
 		sessionExpiry: binding.sessionExpiry,
-		sessionUpdateAge: binding.sessionUpdateAge,
+		sessionUpdateAge: authSessionUpdateAge(binding),
 		sessionMaxLifetime: binding.sessionMaxLifetime,
 		sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
 		requireEmailVerification: binding.requireEmailVerification,
@@ -2536,30 +2552,30 @@ const updateAuthBindingSettingsSchema = z.object({
 	passkeyEnabled: z.boolean().optional(),
 	magicLinkEnabled: z.boolean().optional(),
 	emailCodeEnabled: z.boolean().optional(),
-	sessionExpiry: z
-		.number()
+	sessionExpiry: authBindingSchema.shape.sessionExpiry
 		.int()
 		.min(AUTH_SESSION_LIMITS.expiry.min)
 		.max(AUTH_SESSION_LIMITS.expiry.max)
 		.optional(),
-	/** 0 keeps sessions at a fixed expiry from sign-in. */
-	sessionUpdateAge: z
-		.number()
+	/** Positive values must be shorter than the idle lifetime; 0 disables renewal. */
+	sessionUpdateAge: authBindingSchema.shape.sessionUpdateAge
 		.int()
 		.min(AUTH_SESSION_LIMITS.updateAge.min)
 		.max(AUTH_SESSION_LIMITS.updateAge.max)
 		.optional(),
-	/** Null removes the cap. */
+	/** Null removes the optional lower cap, not the 400-day signing-token ceiling. */
 	sessionMaxLifetime: z
 		.number()
 		.int()
 		.min(AUTH_SESSION_LIMITS.maxLifetime.min)
 		.max(AUTH_SESSION_LIMITS.maxLifetime.max)
 		.nullable()
+		.describe(
+			"Lower age cap in seconds (3600 to 34560000), at least the idle lifetime; null keeps the 400-day token ceiling. Does not shorten an already stored expiry.",
+		)
 		.optional(),
 	/** 0 disables the session cookie cache. */
-	sessionCookieCacheMaxAge: z
-		.number()
+	sessionCookieCacheMaxAge: authBindingSchema.shape.sessionCookieCacheMaxAge
 		.int()
 		.min(AUTH_SESSION_LIMITS.cookieCacheMaxAge.min)
 		.max(AUTH_SESSION_LIMITS.cookieCacheMaxAge.max)
@@ -2784,6 +2800,12 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	if (!hasSignInMethod) {
 		throw new HTTPException(400, {
 			message: "Enable at least one sign-in method",
+		});
+	}
+	if (settings.sessionUpdateAge === undefined) {
+		settings.sessionUpdateAge = authSessionUpdateAge({
+			sessionExpiry: settings.sessionExpiry ?? authBinding.sessionExpiry,
+			sessionUpdateAge: authBinding.sessionUpdateAge,
 		});
 	}
 	const sessionError = authSessionSettingsError({

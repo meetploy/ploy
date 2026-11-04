@@ -189,6 +189,7 @@ describe("organization auth binding settings", () => {
 			passwordEnabled: true,
 			passkeyEnabled: true,
 			sessionExpiry: 86400,
+			sessionUpdateAge: 43200,
 		});
 		expect(authBinding.providers.find((p) => p.provider === "github")).toEqual({
 			provider: "github",
@@ -260,6 +261,9 @@ describe("organization auth binding settings", () => {
 			},
 		);
 
+		expect((await patch(adminId, { sessionUpdateAge: 7 * 86400 })).status).toBe(
+			400,
+		);
 		expect((await patch(adminId, { sessionUpdateAge: 8 * 86400 })).status).toBe(
 			400,
 		);
