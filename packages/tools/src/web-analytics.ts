@@ -9,13 +9,17 @@ import {
 	webAnalyticsSession,
 	webAnalyticsSite,
 	withStatementTimeout,
+	analyticsWebLink,
 } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 import {
 	isBrowserUserAgent,
 	isWebAnalyticsSiteToken,
 	resolveLogRetentionDays,
 	WEB_ANALYTICS_SESSION_IDLE_MS,
 } from "@meetploy/shared";
+
+import { recordAnalyticsWebLink } from "./analytics-identity.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Yesterday's salt outlives midnight just long enough to continue sessions. */
@@ -167,6 +171,9 @@ export async function deleteWebAnalyticsData(projectId: string) {
 		await tx
 			.delete(webAnalyticsSession)
 			.where(sql`${webAnalyticsSession.projectId} = ${projectId}`);
+		await tx
+			.delete(analyticsWebLink)
+			.where(sql`${analyticsWebLink.projectId} = ${projectId}`);
 	});
 	await invalidateSWRCache(webAnalyticsSiteCacheKey(projectId));
 }
@@ -467,13 +474,19 @@ function parseBeacon(beacon: unknown) {
 		typeof value.id !== "string" ||
 		!UUID_PATTERN.test(value.id) ||
 		(value.ref !== undefined && typeof value.ref !== "string") ||
-		!["load", "spa", "bfcache"].includes(value.nav as string)
+		!["load", "spa", "bfcache", "context"].includes(value.nav as string) ||
+		(value.contextId !== undefined &&
+			(typeof value.contextId !== "string" ||
+				!UUID_PATTERN.test(value.contextId)))
 	) {
 		return null;
 	}
 	return {
 		site: value.site,
 		id: value.id.toLowerCase(),
+		nav: value.nav,
+		contextId:
+			typeof value.contextId === "string" ? value.contextId : undefined,
 		path: value.path,
 		ref: value.ref,
 	};
@@ -484,6 +497,29 @@ function parseBeacon(beacon: unknown) {
  * IP and user agent come from the trusted handler, never from the beacon.
  * Raw IPs and user agents are used only in memory and never stored.
  */
+/** Correlation is optional: a failed link never fails a committed pageview. */
+async function linkWebContext(
+	projectId: string,
+	beacon: { id: string; contextId?: string },
+	now: number,
+): Promise<void> {
+	if (!beacon.contextId) {
+		return;
+	}
+	try {
+		await recordAnalyticsWebLink(
+			projectId,
+			beacon.id,
+			beacon.contextId,
+			new Date(now),
+		);
+	} catch (error) {
+		logger.warn("Failed to link Web Analytics pageview context", {
+			projectId,
+			err: error,
+		});
+	}
+}
 export async function ingestWebAnalyticsBeacon(
 	store: WebAnalyticsStore,
 	input: WebAnalyticsBeaconInput,
@@ -511,10 +547,18 @@ export async function ingestWebAnalyticsBeacon(
 	if (!(await admit(store, `wa:{${input.projectId}}:rate`, limits.site, now))) {
 		return "rate_limited";
 	}
+	if (beacon.nav === "context") {
+		if (!beacon.contextId) {
+			return "invalid";
+		}
+		await linkWebContext(input.projectId, beacon, now);
+		return "accepted";
+	}
 	// Only committed events are remembered here; the database's unique key
 	// is the authority, so an uncommitted attempt is never acknowledged.
 	const committedKey = `wa:{${input.projectId}}:event:${beacon.id}`;
 	if (await store.get(committedKey)) {
+		await linkWebContext(input.projectId, beacon, now);
 		return "duplicate";
 	}
 	{
@@ -620,6 +664,7 @@ export async function ingestWebAnalyticsBeacon(
 			return "accepted" as const;
 		});
 		if (inserted === "accepted" || inserted === "duplicate") {
+			await linkWebContext(input.projectId, beacon, now);
 			await store.set(committedKey, "1", "PXAT", now + DEDUP_TTL_MS);
 		}
 		return inserted;

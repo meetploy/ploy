@@ -49,3 +49,26 @@ describe("public ingress", () => {
 		expect(core.fetch).toHaveBeenCalledTimes(1);
 	});
 });
+
+it("preserves untrusted analytics context without admitting any reserved platform header", async () => {
+	const context = "10000000-0000-4000-8000-000000000001";
+	const fetch = vi.fn(async (request: Request) => {
+		expect(request.headers.get("Ploy-Analytics-Context")).toBe(context);
+		expect(request.headers.get("X-Ploy-Analytics-Context")).toBeNull();
+		expect(request.headers.get("X-Ploy-Trusted-Internal")).toBeNull();
+		expect(request.headers.get("X-Ploy-Host")).toBeNull();
+		return new Response("ok");
+	});
+	await publicIngress.fetch(
+		new Request("https://example.com/api", {
+			headers: {
+				"Ploy-Analytics-Context": context,
+				"X-Ploy-Analytics-Context": context,
+				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-Host": "forged.example",
+			},
+		}),
+		{ core: { fetch } },
+	);
+	expect(fetch).toHaveBeenCalledOnce();
+});

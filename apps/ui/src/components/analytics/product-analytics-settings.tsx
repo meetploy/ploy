@@ -3,6 +3,7 @@
 import { KeyRound, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 
+import { SENSITIVE_ANALYTICS_CLASS } from "@/lib/analytics-journey";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import {
@@ -82,6 +83,12 @@ function CollectionSettings({
 	const [authIdentityEnabled, setAuthIdentityEnabled] = useState(
 		config.authIdentityEnabled ?? false,
 	);
+	const [identifiedUsersEnabled, setIdentifiedUsersEnabled] = useState(
+		config.identifiedUsersEnabled ?? false,
+	);
+	const [correlationEnabled, setCorrelationEnabled] = useState(
+		config.correlationEnabled ?? false,
+	);
 	const [origins, setOrigins] = useState(config.allowedOrigins.join("\n"));
 	const [schemas, setSchemas] = useState(
 		JSON.stringify(config.eventSchemas, null, 2),
@@ -123,6 +130,8 @@ function CollectionSettings({
 			{
 				enabled,
 				authIdentityEnabled,
+				identifiedUsersEnabled,
+				correlationEnabled,
 				allowedOrigins: origins
 					.split(/\n|,/)
 					.map((origin) => origin.trim())
@@ -169,8 +178,57 @@ function CollectionSettings({
 								Enable verified Ploy Auth actors
 								<span className="text-muted-foreground mt-1 block text-xs">
 									Requires the signed Ploy Auth adapter and explicit consent.
-									Generic event keys cannot assert identity. Anonymous history
-									is never retroactively merged.
+									Generic event keys cannot assert verified actors. The Auth
+									adapter rotates anonymous context at identification.
+								</span>
+							</span>
+						</Label>
+						<Label className="mb-4 flex items-start gap-3">
+							<input
+								type="checkbox"
+								checked={identifiedUsersEnabled}
+								onChange={(event) =>
+									setIdentifiedUsersEnabled(event.target.checked)
+								}
+								className="mt-1"
+							/>
+							<span className="min-w-0">
+								Enable identified users
+								<span className="text-muted-foreground mt-1 block text-xs">
+									Off by default. Lets identify() attach your stable user ID,
+									email and organization ID to events. These values are
+									encrypted at rest and searchable by exact match only.
+									Identities asserted by a browser or server key are labels, not
+									verified authentication. Collect consent before identifying
+									and call reset() on logout. Turning this off stops new
+									identification; existing people stay browsable and erasable
+									below.
+								</span>
+								<code className="bg-muted mt-2 block overflow-x-auto rounded-md p-2 text-xs font-normal whitespace-pre">
+									{`analytics.identify(user.id, {\n  email: user.email,\n  organizationId: org.id,\n});\n// on logout\nanalytics.reset();`}
+								</code>
+							</span>
+						</Label>
+						<Label className="mb-4 flex items-start gap-3">
+							<input
+								type="checkbox"
+								checked={correlationEnabled}
+								onChange={(event) =>
+									setCorrelationEnabled(event.target.checked)
+								}
+								className="mt-1"
+							/>
+							<span>
+								Enable cross-view correlation
+								<span className="text-muted-foreground mt-1 block text-xs">
+									Off by default. Links consented SDK context to the current Web
+									pageview and same-origin requests sent with analytics.fetch()
+									so a journey can show them together. Requires correlate: true
+									in the SDK. The pageview open when consent is granted is
+									linked too, even if it was recorded just before; nothing
+									earlier is backfilled. No cookies, IP matching or cross-device
+									tracking; Traffic and Web analytics counts are unchanged.
+									Turning this off stops linking; it does not erase data.
 								</span>
 							</span>
 						</Label>
@@ -245,6 +303,7 @@ function CollectionSettings({
 						Collection settings saved.
 					</p>
 				)}
+				{canManage && <EraseIdentities projectId={projectId} />}
 			</CardContent>
 		</Card>
 	);
@@ -458,6 +517,45 @@ function RevokeKey({
 	);
 }
 
+function EraseIdentities({ projectId }: { projectId: string }) {
+	const erase = useProductMutation<
+		{
+			success: boolean;
+			deletedPeople: number;
+			unlinkedPageviews: number;
+			unlinkedRequests: number;
+		},
+		{ confirmation: "DELETE" }
+	>(projectId, "people", "DELETE");
+	return (
+		<div className="border-destructive/30 border-t pt-5">
+			<h3 className="text-sm font-medium">Erase identified people</h3>
+			<p className="text-muted-foreground mb-3 text-sm">
+				Permanently delete every identified profile and unlink all pageviews and
+				requests from them. Product events are kept without identity. Turning a
+				setting off never does this.
+			</p>
+			<DestructiveConfirmation
+				title="Erase all identified people?"
+				description="Every profile and journey link is permanently deleted. Product events remain, but can no longer be tied to a user ID, email or organization."
+				trigger="Erase identified people"
+				pending={erase.isPending}
+				error={erase.error?.message}
+				onConfirm={(done) =>
+					erase.mutate({ confirmation: "DELETE" }, { onSuccess: done })
+				}
+			/>
+			{erase.data && (
+				<p role="status" className="mt-2 text-sm">
+					Erased {erase.data.deletedPeople.toLocaleString()} people and unlinked{" "}
+					{erase.data.unlinkedPageviews.toLocaleString()} pageviews and{" "}
+					{erase.data.unlinkedRequests.toLocaleString()} requests.
+				</p>
+			)}
+		</div>
+	);
+}
+
 function DeleteAnalytics({ projectId }: { projectId: string }) {
 	const remove = useProductMutation<
 		{ success: boolean },
@@ -514,7 +612,7 @@ export function DestructiveConfirmation({
 				{trigger}
 			</Button>
 			<Dialog open={open} onOpenChange={setOpen}>
-				<DialogContent>
+				<DialogContent className={SENSITIVE_ANALYTICS_CLASS}>
 					<DialogHeader>
 						<DialogTitle>{title}</DialogTitle>
 						<DialogDescription>{description}</DialogDescription>

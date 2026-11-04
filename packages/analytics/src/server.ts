@@ -1,13 +1,14 @@
 import { AnalyticsTransport } from "./transport.js";
 
 import type { FlushResult, TransportOptions } from "./transport.js";
-import type { EventContext, Properties } from "./wire.js";
+import type { EventContext, Properties, AnalyticsIdentity } from "./wire.js";
 
 export interface AnalyticsServerOptions extends TransportOptions {
 	secretKey: string;
 }
 export interface ServerEventOptions {
 	anonymousId: string;
+	identity?: AnalyticsIdentity;
 	properties?: Properties;
 	context?: EventContext;
 	version?: number;
@@ -32,6 +33,7 @@ export class AnalyticsServer {
 			options.properties,
 			options.context,
 			options.version,
+			options.identity,
 		);
 	}
 	public reset(): void {
@@ -42,6 +44,17 @@ export class AnalyticsServer {
 	}
 	public teardown(options?: { flush?: boolean }): Promise<FlushResult> {
 		return this.transport.teardown(options);
+	}
+
+	public identify(
+		anonymousId: string,
+		distinctId: string,
+		traits: Omit<AnalyticsIdentity, "distinctId"> = {},
+	): boolean {
+		return this.track("$identify", {
+			anonymousId,
+			identity: { ...traits, distinctId },
+		});
 	}
 }
 export function createAnalyticsServer(
