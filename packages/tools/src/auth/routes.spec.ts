@@ -1,8 +1,11 @@
 import { pbkdf2Sync, scryptSync } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { runAuthHook } from "@meetploy/shared";
+
+import { createAuthHooks } from "./hooks.js";
 import { normalizeImportedPasswordHash } from "./password.js";
 import { createMemoryRateLimiter } from "./rate-limit.js";
 import { createAuthRoutes, resolveRedirect } from "./routes.js";
@@ -1636,5 +1639,284 @@ describe("imported social accounts", () => {
 		expect(
 			store.db.prepare("SELECT count(*) AS n FROM ploy_users").get(),
 		).toEqual({ n: 1 });
+	});
+});
+
+describe("auth hooks", () => {
+	type HookFn = (event: Record<string, unknown>) => unknown;
+
+	/** Runs `hooks` through the same runtime the worker wrappers embed. */
+	function withHooks(
+		hooks: Record<string, HookFn>,
+		settings: Partial<AuthSettings> = {},
+		overrides: Partial<AuthRuntime> = {},
+	) {
+		const calls: { name: string; event: Record<string, unknown> }[] = [];
+		const failures: string[] = [];
+		const runtime = createAuthHooks({
+			call: (name, event) => {
+				calls.push({ name, event: event as Record<string, unknown> });
+				return runAuthHook(
+					{ auth: hooks },
+					new Request("http://worker/_ploy/auth/hook", {
+						method: "POST",
+						headers: { "X-Ploy-Auth-Hook": name },
+						body: JSON.stringify({ event }),
+					}),
+					{},
+					{},
+				);
+			},
+			onError: (error) => failures.push(error.message),
+			retryDelaysMs: [0],
+		});
+		const context = withInbox(settings, { hooks: runtime, ...overrides });
+		const named = (name: string) =>
+			calls.filter((call) => call.name === name).map((call) => call.event);
+		return { ...context, calls, failures, named };
+	}
+
+	beforeEach(() => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("lets beforeSignUp replace the metadata and announces the sign-up", async () => {
+		const { app, store, named } = withHooks({
+			beforeSignUp: (event) => ({
+				metadata: { ...(event.metadata as object), plan: "free" },
+			}),
+		});
+		const res = await app.request(
+			"/signup",
+			json({
+				email: "new@example.com",
+				password: "password123",
+				metadata: { name: "Ada" },
+			}),
+		);
+		expect(res.status).toBe(200);
+		const row = store.db.prepare("SELECT metadata FROM ploy_users").get() as {
+			metadata: string;
+		};
+		expect(JSON.parse(row.metadata)).toEqual({ name: "Ada", plan: "free" });
+		expect(named("beforeSignUp")).toEqual([
+			expect.objectContaining({
+				email: "new@example.com",
+				method: "password",
+				provider: null,
+				ip: "203.0.113.4",
+				metadata: { name: "Ada" },
+			}),
+		]);
+		await vi.waitFor(() => {
+			expect(named("afterSignUp")).toHaveLength(1);
+			expect(named("afterSignIn")).toEqual([
+				expect.objectContaining({ newUser: true, method: "password" }),
+			]);
+		});
+		expect(named("beforeSignIn")).toHaveLength(0);
+	});
+
+	it("refuses a sign-up with the hook's message and creates nothing", async () => {
+		const { app, store } = withHooks({
+			beforeSignUp: (event) =>
+				String(event.email).endsWith("@blocked.test")
+					? { allow: false, message: "Use your work email." }
+					: undefined,
+		});
+		const res = await app.request(
+			"/signup",
+			json({ email: "a@blocked.test", password: "password123" }),
+		);
+		expect(res.status).toBe(403);
+		expect(await res.json()).toMatchObject({
+			code: "signup_blocked",
+			message: "Use your work email.",
+		});
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("fails closed when a before hook throws", async () => {
+		const { app, failures } = withHooks({
+			beforeSignUp: () => {
+				throw new Error("CRM down");
+			},
+		});
+		const res = await app.request(
+			"/signup",
+			json({ email: "a@example.com", password: "password123" }),
+		);
+		expect(res.status).toBe(503);
+		expect(await res.json()).toMatchObject({ code: "hook_failed" });
+		expect(failures).toEqual(["CRM down"]);
+	});
+
+	it("refuses invalid metadata from beforeSignUp", async () => {
+		const { app } = withHooks({ beforeSignUp: () => ({ metadata: [1] }) });
+		const res = await app.request(
+			"/signup",
+			json({ email: "a@example.com", password: "password123" }),
+		);
+		expect(res.status).toBe(503);
+	});
+
+	it("runs beforeSignIn for existing users only after the password checks out", async () => {
+		const { app, named } = withHooks({
+			beforeSignIn: (event) =>
+				(event.user as { email: string }).email === "banned@example.com"
+					? { allow: false }
+					: null,
+		});
+		await app.request("/signup", signupBody("banned@example.com"));
+		const wrong = await app.request(
+			"/signin",
+			json({ email: "banned@example.com", password: "wrong-password" }),
+		);
+		expect(wrong.status).toBe(401);
+		expect(named("beforeSignIn")).toHaveLength(0);
+
+		const res = await app.request(
+			"/signin",
+			json({ email: "banned@example.com", password: "password123" }),
+		);
+		expect(res.status).toBe(403);
+		expect(await res.json()).toMatchObject({
+			code: "signin_blocked",
+			message: "Sign-in is not allowed for this account.",
+		});
+		expect(cookieValue(res, SESSION_COOKIE)).toBeUndefined();
+	});
+
+	it("runs beforeSignUp for social sign-ups and redirects with its code", async () => {
+		const fetchMock = googleFetch({
+			sub: "g-hook",
+			email: "new@example.com",
+			email_verified: true,
+		});
+		const { app, store, named } = withHooks(
+			{ beforeSignUp: () => false },
+			{
+				providers: { google: { clientId: "google-client", clientSecret: "s" } },
+			},
+			{ fetch: fetchMock },
+		);
+		const callback = await googleSignIn(app);
+		expect(callback.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=signup_blocked",
+		);
+		expect(named("beforeSignUp")).toEqual([
+			expect.objectContaining({ method: "oauth", provider: "google" }),
+		]);
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("announces social sign-ups as verified and linked", async () => {
+		const fetchMock = googleFetch({
+			sub: "g-hook-2",
+			email: "new@example.com",
+			email_verified: true,
+		});
+		const { app, named } = withHooks(
+			{},
+			{
+				providers: { google: { clientId: "google-client", clientSecret: "s" } },
+			},
+			{ fetch: fetchMock },
+		);
+		await googleSignIn(app);
+		await vi.waitFor(() => {
+			expect(named("afterSignUp")).toEqual([
+				expect.objectContaining({ method: "oauth", provider: "google" }),
+			]);
+			expect(named("afterEmailVerified")).toHaveLength(1);
+			expect(named("afterIdentityLinked")).toEqual([
+				expect.objectContaining({
+					provider: "google",
+					email: "new@example.com",
+				}),
+			]);
+		});
+	});
+
+	it("runs beforeSignUp when a sign-in link creates the account", async () => {
+		const context = withHooks(
+			{ beforeSignUp: () => ({ allow: false, message: "Invite only." }) },
+			{ magicLinkEnabled: true },
+		);
+		await requestMagicLink(context, { email: "new@example.com" });
+		const { token } = lastMagicLink(context);
+		const verify = await context.app.request(
+			"/magic-link/verify",
+			verifyForm(token),
+		);
+		expect(verify.headers.get("Location")).toBe(
+			"https://app.example.com/home?ploy_auth_error=signup_blocked",
+		);
+		expect(context.named("beforeSignUp")).toEqual([
+			expect.objectContaining({ method: "magic_link" }),
+		]);
+	});
+
+	it("announces email verification, password reset and sign-out", async () => {
+		const context = withHooks({}, { requireEmailVerification: true });
+		const { app, inbox, named } = context;
+		await app.request("/signup", signupBody("a@example.com"));
+		await app.request(routeOf(linkIn(inbox.at(-1))));
+		await vi.waitFor(() => {
+			expect(named("afterEmailVerified")).toHaveLength(1);
+		});
+
+		await app.request("/password/forgot", json({ email: "a@example.com" }));
+		await settle();
+		const reset = linkIn(inbox.at(-1));
+		await app.request(
+			"/password/reset",
+			json({
+				token: reset.searchParams.get("token"),
+				password: "new-password-1",
+			}),
+		);
+		const signin = await app.request(
+			"/signin",
+			json({ email: "a@example.com", password: "new-password-1" }),
+		);
+		await app.request(
+			"/signout",
+			json(
+				{},
+				{ Cookie: `${SESSION_COOKIE}=${cookieValue(signin, SESSION_COOKIE)}` },
+			),
+		);
+		await vi.waitFor(() => {
+			expect(named("afterPasswordReset")).toHaveLength(1);
+			expect(named("afterSignOut")).toEqual([
+				expect.objectContaining({ userId: expect.any(String) as string }),
+			]);
+		});
+		expect(named("afterEmailVerified")).toHaveLength(1);
+	});
+
+	it("retries a failed after hook and never fails the request", async () => {
+		let attempts = 0;
+		const { app, failures } = withHooks({
+			afterSignUp: () => {
+				attempts++;
+				throw new Error("webhook down");
+			},
+		});
+		const res = await app.request("/signup", signupBody("a@example.com"));
+		expect(res.status).toBe(200);
+		await vi.waitFor(() => {
+			expect(failures).toEqual(["webhook down"]);
+		});
+		expect(attempts).toBe(2);
 	});
 });

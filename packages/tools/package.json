@@ -66,6 +66,7 @@
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
+		"@meetploy/types": "workspace:*",
 		"@octokit/rest": "22.0.0",
 		"@simplewebauthn/server": "13.1.1",
 		"hono": "4.9.7",
