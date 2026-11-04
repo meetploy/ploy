@@ -21,10 +21,19 @@ import { cache } from "react";
 
 import { getPloyContext } from "./context.js";
 
-import type { PloyAuth, PloyUser } from "@meetploy/types";
+import type {
+	PloyAuth,
+	PloyAuthProvider,
+	PloyProviderToken,
+	PloyUser,
+} from "@meetploy/types";
 import type { ReactNode } from "react";
 
-export type { PloyUser } from "@meetploy/types";
+export type {
+	PloyAuthProvider,
+	PloyProviderToken,
+	PloyUser,
+} from "@meetploy/types";
 
 export const SESSION_COOKIE = "ploy_session";
 
@@ -93,6 +102,19 @@ export async function auth(): Promise<AuthState> {
 	return user
 		? { userId: user.id, user, token }
 		: { userId: null, user: null, token: null };
+}
+
+/**
+ * The signed-in user's access token for a social provider, for calling the
+ * provider's API from server code, e.g. the GitHub API with the `repo` scope
+ * configured in the dashboard. `null` when signed out, when the user has not
+ * signed in with the provider, or must sign in with it again.
+ */
+export async function getProviderToken(
+	provider: PloyAuthProvider,
+): Promise<PloyProviderToken | null> {
+	const token = await getSessionToken();
+	return token ? await ployAuth().getProviderToken(token, provider) : null;
 }
 
 export interface ProtectOptions {

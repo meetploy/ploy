@@ -1638,3 +1638,216 @@ describe("imported social accounts", () => {
 		).toEqual({ n: 1 });
 	});
 });
+
+describe("provider tokens", () => {
+	const CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
+	const providers = {
+		google: {
+			clientId: "google-client",
+			clientSecret: "google-secret",
+			scopes: [CALENDAR],
+		},
+	};
+
+	function tokenFetch(
+		grant: Record<string, unknown>,
+		refresh: () => Response = () =>
+			Response.json({ access_token: "refreshed", expires_in: 3600 }),
+	) {
+		return vi.fn<typeof fetch>((_input, init) => {
+			const body = new URLSearchParams(String(init?.body));
+			if (body.get("grant_type") === "refresh_token") {
+				return Promise.resolve(refresh());
+			}
+			return Promise.resolve(
+				Response.json({
+					id_token: idToken({
+						iss: "https://accounts.google.com",
+						aud: "google-client",
+						sub: "g-tokens",
+						email: "tokens@example.com",
+						email_verified: true,
+					}),
+					...grant,
+				}),
+			);
+		});
+	}
+
+	async function signIn(fetchMock: typeof fetch) {
+		const { app, store } = setup({ providers }, { fetch: fetchMock });
+		const callback = await googleSignIn(app);
+		const session = cookieValue(callback, SESSION_COOKIE)!;
+		const read = (headers: Record<string, string> = {}) =>
+			app.request("/provider-token/google", {
+				headers: { Authorization: `Bearer ${session}`, ...headers },
+			});
+		return { app, store, read };
+	}
+
+	it("stores the tokens encrypted and hands them to server code only", async () => {
+		const { store, read } = await signIn(
+			tokenFetch({
+				access_token: "ya29.secret-access",
+				refresh_token: "1//secret-refresh",
+				expires_in: 3600,
+				scope: `openid email ${CALENDAR}`,
+			}),
+		);
+		const row = store.db
+			.prepare(
+				"SELECT access_token, refresh_token, scopes FROM ploy_identities",
+			)
+			.get() as Record<string, string>;
+		expect(row.access_token).toMatch(/^v1\./);
+		expect(JSON.stringify(row)).not.toContain("secret-access");
+		expect(JSON.stringify(row)).not.toContain("secret-refresh");
+		expect(row.scopes).toBe(`openid email ${CALENDAR}`);
+
+		const response = await read();
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
+		const body = (await response.json()) as Record<string, unknown>;
+		expect(body).toMatchObject({
+			provider: "google",
+			accessToken: "ya29.secret-access",
+			scopes: ["openid", "email", CALENDAR],
+			missingScopes: [],
+		});
+		expect(body).not.toHaveProperty("refreshToken");
+
+		const browserHeaders: Record<string, string>[] = [
+			{ "X-Ploy-Auth-Transport": "browser" },
+			{ "Sec-Fetch-Site": "same-origin" },
+			{ Origin: "https://app.example.com" },
+			{ "X-Forwarded-Host": "localhost:3000" },
+		];
+		for (const headers of browserHeaders) {
+			const browser = await read(headers);
+			expect(browser.status).toBe(403);
+			expect(await browser.json()).toMatchObject({ code: "server_only" });
+		}
+	});
+
+	it("refreshes an expired access token and keeps the refresh token", async () => {
+		const fetchMock = tokenFetch({
+			access_token: "expired",
+			refresh_token: "1//refresh",
+			expires_in: 30,
+			scope: `openid ${CALENDAR}`,
+		});
+		const { read } = await signIn(fetchMock);
+		const response = await read();
+		expect(await response.json()).toMatchObject({
+			accessToken: "refreshed",
+			scopes: ["openid", CALENDAR],
+		});
+		const refreshBody = new URLSearchParams(
+			String(fetchMock.mock.calls.at(-1)?.[1]?.body),
+		);
+		expect(refreshBody.get("refresh_token")).toBe("1//refresh");
+
+		const again = await read();
+		expect(await again.json()).toMatchObject({ accessToken: "refreshed" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("asks for a new sign-in when the refresh fails", async () => {
+		const { read } = await signIn(
+			tokenFetch(
+				{ access_token: "expired", refresh_token: "revoked", expires_in: 1 },
+				() => Response.json({ error: "invalid_grant" }, { status: 400 }),
+			),
+		);
+		const response = await read();
+		expect(response.status).toBe(409);
+		expect(await response.json()).toMatchObject({
+			code: "provider_reauth_required",
+		});
+	});
+
+	it("reports configured scopes the user has not granted", async () => {
+		const { read } = await signIn(
+			tokenFetch({ access_token: "at", scope: "openid email" }),
+		);
+		expect(await (await read()).json()).toMatchObject({
+			missingScopes: [CALENDAR],
+		});
+	});
+
+	it("updates the stored token when the user signs in again", async () => {
+		let grant = 0;
+		const { app, store, read } = await signIn(
+			vi.fn<typeof fetch>(() =>
+				Promise.resolve(
+					Response.json({
+						id_token: idToken({
+							iss: "https://accounts.google.com",
+							aud: "google-client",
+							sub: "g-relink",
+							email: "relink@example.com",
+							email_verified: true,
+						}),
+						access_token: `token-${++grant}`,
+						scope: grant === 1 ? "openid" : `openid ${CALENDAR}`,
+					}),
+				),
+			),
+		);
+		await googleSignIn(app);
+		expect(await (await read()).json()).toMatchObject({
+			accessToken: "token-2",
+			missingScopes: [],
+		});
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_identities").get(),
+		).toEqual({ n: 1 });
+	});
+
+	it("is 404 for a user without a stored token", async () => {
+		const { app } = setup({ providers });
+		const signup = await app.request(
+			"/signup",
+			json({ email: "plain@example.com", password: "password123" }),
+		);
+		const response = await app.request("/provider-token/google", {
+			headers: {
+				Authorization: `Bearer ${cookieValue(signup, SESSION_COOKIE)}`,
+			},
+		});
+		expect(response.status).toBe(404);
+		expect(await response.json()).toMatchObject({
+			code: "provider_not_linked",
+		});
+	});
+
+	it("adds the token columns to an identities table created before them", async () => {
+		const { app, store } = setup();
+		store.db.exec(`CREATE TABLE ploy_identities (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL,
+			provider TEXT NOT NULL,
+			provider_user_id TEXT NOT NULL,
+			email TEXT,
+			email_verified INTEGER NOT NULL DEFAULT 0,
+			profile TEXT,
+			created_at TEXT NOT NULL DEFAULT (datetime('now')),
+			updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+			UNIQUE (provider, provider_user_id)
+		)`);
+		await app.request("/config");
+		const columns = (
+			store.db
+				.prepare("SELECT name FROM pragma_table_info('ploy_identities')")
+				.all() as { name: string }[]
+		).map((column) => column.name);
+		expect(columns).toEqual(
+			expect.arrayContaining([
+				"access_token",
+				"refresh_token",
+				"token_expires_at",
+				"scopes",
+			]),
+		);
+	});
+});

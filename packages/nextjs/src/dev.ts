@@ -22,6 +22,8 @@ import type {
 	EmailSendOptions,
 	EmailSendResult,
 	PloyAuth,
+	PloyAuthProvider,
+	PloyProviderToken,
 	PloyUser,
 	StateBinding,
 	StateUpdateDoc,
@@ -764,6 +766,22 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 			} catch {
 				return false;
 			}
+		},
+		async getProviderToken(
+			token: string,
+			provider: PloyAuthProvider,
+		): Promise<PloyProviderToken | null> {
+			const response = await fetch(
+				`${apiUrl}/auth/provider-token/${encodeURIComponent(provider)}`,
+				{ headers: { Authorization: `Bearer ${token}` } },
+			);
+			if (response.ok) {
+				return (await response.json()) as PloyProviderToken;
+			}
+			if ([401, 404, 409].includes(response.status)) {
+				return null;
+			}
+			throw new Error(`Provider token request failed: ${response.status}`);
 		},
 	};
 }

@@ -12,6 +12,8 @@ import {
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
+import { parseAuthScopes, supportsCustomAuthScopes } from "@meetploy/shared";
+
 import { createAuthAnalyticsRoutes } from "./analytics.js";
 import {
 	emailCodeMessage,
@@ -27,7 +29,12 @@ import {
 	renderMagicLinkPage,
 	renderResetPasswordPage,
 } from "./hosted-pages.js";
-import { OAUTH_PROVIDERS, OAuthError, type OAuthProfile } from "./oauth.js";
+import {
+	OAUTH_PROVIDERS,
+	OAuthError,
+	type OAuthProfile,
+	type OAuthTokens,
+} from "./oauth.js";
 import {
 	hashPassword,
 	normalizeEmail,
@@ -36,8 +43,9 @@ import {
 	verifyDummyPassword,
 	verifyPassword,
 } from "./password.js";
+import { openProviderToken, sealProviderToken } from "./provider-tokens.js";
 import { AUTH_RATE_LIMITS, type AuthRateLimitName } from "./rate-limit.js";
-import { authSchemaSql } from "./schema.js";
+import { migrateAuthSchema } from "./schema.js";
 import {
 	createEmailCode,
 	createEmailVerificationToken,
@@ -65,6 +73,7 @@ import {
 	type AuthEmailMessage,
 	type AuthProviderId,
 	type AuthRuntime,
+	type OAuthCredentials,
 	type PublicUser,
 	type StoredUser,
 } from "./types.js";
@@ -165,12 +174,12 @@ function ensureSchema(rt: AuthRuntime): Promise<void> {
 	if (cached && Date.now() - cached.at < SCHEMA_CHECK_TTL_MS) {
 		return cached.ready;
 	}
-	const ready = rt.store
-		.exec(authSchemaSql(rt.tables))
-		.catch((error: unknown) => {
+	const ready = migrateAuthSchema(rt.store, rt.tables).catch(
+		(error: unknown) => {
 			schemaReady.delete(key);
 			throw error;
-		});
+		},
+	);
 	schemaReady.set(key, { ready, at: Date.now() });
 	return ready;
 }
@@ -953,6 +962,128 @@ function requireSignups(rt: AuthRuntime): void {
 	}
 }
 
+interface StoredIdentityTokens {
+	id: string;
+	access_token: string | null;
+	refresh_token: string | null;
+	token_expires_at: string | null;
+	scopes: string | null;
+}
+
+/** Access tokens this close to expiry are refreshed before they are handed out. */
+const PROVIDER_TOKEN_REFRESH_MARGIN_MS = 60 * 1000;
+
+function tokenBinding(
+	identityId: string,
+	column: "access_token" | "refresh_token",
+) {
+	return `${identityId}:${column}`;
+}
+
+/**
+ * Saves the provider's tokens on an identity. A response without a refresh
+ * token keeps the stored one: Google only issues it on first consent.
+ */
+async function storeProviderTokens(
+	rt: AuthRuntime,
+	identityId: string,
+	tokens: OAuthTokens | null,
+): Promise<void> {
+	if (!tokens) {
+		return;
+	}
+	await rt.store.execute(
+		`UPDATE ${rt.tables.identities} SET access_token = ?, refresh_token = COALESCE(?, refresh_token), token_expires_at = ?, scopes = ? WHERE id = ?`,
+		[
+			sealProviderToken(
+				rt.secret,
+				tokenBinding(identityId, "access_token"),
+				tokens.accessToken,
+			),
+			tokens.refreshToken
+				? sealProviderToken(
+						rt.secret,
+						tokenBinding(identityId, "refresh_token"),
+						tokens.refreshToken,
+					)
+				: null,
+			tokens.expiresAt,
+			tokens.scopes.join(" "),
+			identityId,
+		],
+	);
+}
+
+function isUsable(tokens: { expiresAt: string | null }): boolean {
+	return (
+		!tokens.expiresAt ||
+		Date.parse(tokens.expiresAt) - Date.now() > PROVIDER_TOKEN_REFRESH_MARGIN_MS
+	);
+}
+
+/**
+ * The identity's provider tokens, refreshed when the access token is about
+ * to expire. Null when the user has to sign in with the provider again.
+ */
+async function usableProviderTokens(
+	rt: AuthRuntime,
+	provider: AuthProviderId,
+	credentials: OAuthCredentials,
+	identity: StoredIdentityTokens,
+): Promise<OAuthTokens | null> {
+	const accessToken = openProviderToken(
+		rt.secret,
+		tokenBinding(identity.id, "access_token"),
+		identity.access_token,
+	);
+	const refreshToken = openProviderToken(
+		rt.secret,
+		tokenBinding(identity.id, "refresh_token"),
+		identity.refresh_token,
+	);
+	const current = {
+		refreshToken,
+		expiresAt: identity.token_expires_at,
+		scopes: parseAuthScopes(identity.scopes ?? ""),
+	};
+	if (accessToken && isUsable(current)) {
+		return { accessToken, ...current };
+	}
+	if (!refreshToken) {
+		return null;
+	}
+	try {
+		const refreshed = await OAUTH_PROVIDERS[provider].refresh({
+			credentials,
+			refreshToken,
+			scopes: current.scopes,
+			fetch: rt.fetch ?? fetch,
+		});
+		await storeProviderTokens(rt, identity.id, refreshed);
+		return refreshed;
+	} catch (error) {
+		if (error instanceof OAuthError) {
+			return null;
+		}
+		throw error;
+	}
+}
+
+/**
+ * Provider tokens are for the app's server code only. The handler marks every
+ * proxied browser request, local dev proxies set X-Forwarded-Host, and
+ * browsers always send Fetch Metadata headers.
+ */
+function isBrowserRequest(c: AuthContext): boolean {
+	return (
+		c.req.header("X-Ploy-Auth-Transport") === "browser" ||
+		Boolean(c.req.header("X-Forwarded-Host")) ||
+		Boolean(c.req.header("Sec-Fetch-Site")) ||
+		Boolean(c.req.header("Sec-Fetch-Mode")) ||
+		Boolean(c.req.header("Origin"))
+	);
+}
+
 /**
  * Find or create the user for a verified OAuth profile.
  *
@@ -969,6 +1100,7 @@ export async function resolveOAuthUser(
 	provider: AuthProviderId,
 	profile: OAuthProfile,
 	signedInUserId: string | null,
+	tokens: OAuthTokens | null = null,
 ): Promise<StoredUser> {
 	const { identities } = rt.tables;
 	const email = profile.email ? normalizeEmail(profile.email) : null;
@@ -993,6 +1125,7 @@ export async function resolveOAuthUser(
 				existing[0].id,
 			],
 		);
+		await storeProviderTokens(rt, existing[0].id, tokens);
 		const user = await findUserById(rt, existing[0].user_id);
 		if (!user) {
 			throw new OAuthError("Linked account no longer exists");
@@ -1001,11 +1134,12 @@ export async function resolveOAuthUser(
 	}
 
 	const linkIdentity = async (userId: string) => {
+		const identityId = randomUUID();
 		await rt.store.execute(
 			`INSERT INTO ${identities} (id, user_id, provider, provider_user_id, email, email_verified, profile, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			[
-				randomUUID(),
+				identityId,
 				userId,
 				provider,
 				profile.providerUserId,
@@ -1016,6 +1150,7 @@ export async function resolveOAuthUser(
 				timestamp,
 			],
 		);
+		await storeProviderTokens(rt, identityId, tokens);
 	};
 
 	if (signedInUserId) {
@@ -1689,20 +1824,23 @@ export function createAuthRoutes(
 		}
 		try {
 			await rateLimit(rt, "credentialPerIp", rt.clientIp);
-			const profile = await OAUTH_PROVIDERS[flow.provider].exchange({
-				credentials,
-				redirectUri: `${rt.authBaseUrl}/callback/${flow.provider}`,
-				code: params.code,
-				codeVerifier: flow.codeVerifier,
-				user: params.user,
-				fetch: rt.fetch ?? fetch,
-			});
+			const { profile, tokens } = await OAUTH_PROVIDERS[flow.provider].exchange(
+				{
+					credentials,
+					redirectUri: `${rt.authBaseUrl}/callback/${flow.provider}`,
+					code: params.code,
+					codeVerifier: flow.codeVerifier,
+					user: params.user,
+					fetch: rt.fetch ?? fetch,
+				},
+			);
 			const signedIn = await currentUser(c, rt);
 			const user = await resolveOAuthUser(
 				rt,
 				flow.provider,
 				profile,
 				signedIn?.id ?? null,
+				tokens,
 			);
 			await startSession(c, rt, user);
 			return c.redirect(redirectTo, 302);
@@ -1718,6 +1856,70 @@ export function createAuthRoutes(
 	});
 	app.get("/callback/:provider", callback);
 	app.post("/callback/:provider", callback);
+
+	app.get(
+		"/provider-token/:provider",
+		handle(async (c, rt) => {
+			c.header("Cache-Control", "no-store");
+			if (isBrowserRequest(c)) {
+				throw new AuthHttpError(
+					403,
+					"Provider tokens are only available to server-side code",
+					"server_only",
+				);
+			}
+			const user = await requireUser(c, rt);
+			const providerId = c.req.param("provider") ?? "";
+			const credentials = isAuthProviderId(providerId)
+				? rt.settings.providers[providerId]
+				: undefined;
+			if (!isAuthProviderId(providerId) || !credentials) {
+				throw new AuthHttpError(
+					404,
+					"This sign-in provider is not enabled",
+					"provider_disabled",
+				);
+			}
+			const [identity] = await rt.store.query<StoredIdentityTokens>(
+				`SELECT id, access_token, refresh_token, token_expires_at, scopes FROM ${rt.tables.identities}
+				 WHERE user_id = ? AND provider = ? AND access_token IS NOT NULL
+				 ORDER BY updated_at DESC LIMIT 1`,
+				[user.id, providerId],
+			);
+			if (!identity) {
+				throw new AuthHttpError(
+					404,
+					"No provider token is stored for this user",
+					"provider_not_linked",
+				);
+			}
+			const tokens = await usableProviderTokens(
+				rt,
+				providerId,
+				credentials,
+				identity,
+			);
+			if (!tokens) {
+				throw new AuthHttpError(
+					409,
+					"The provider token expired. Sign in with the provider again.",
+					"provider_reauth_required",
+				);
+			}
+			const configured = supportsCustomAuthScopes(providerId)
+				? (credentials.scopes ?? [])
+				: [];
+			return c.json({
+				provider: providerId,
+				accessToken: tokens.accessToken,
+				expiresAt: tokens.expiresAt,
+				scopes: tokens.scopes,
+				missingScopes: configured.filter(
+					(scope) => !tokens.scopes.includes(scope),
+				),
+			});
+		}),
+	);
 
 	app.post(
 		"/passkey/register/options",

@@ -88,6 +88,18 @@ const DEV_AUTH_CODE = `function createDevAuth(authUrl) {
     async verifyToken(token) {
       return (await me(token)).ok;
     },
+    async getProviderToken(token, provider) {
+      const response = await fetch(authUrl + "/provider-token/" + encodeURIComponent(provider), {
+        headers: { Authorization: "Bearer " + token },
+      });
+      if (response.ok) {
+        return await response.json();
+      }
+      if (response.status === 401 || response.status === 404 || response.status === 409) {
+        return null;
+      }
+      throw new Error("Provider token request failed: " + response.status);
+    },
   };
 }`;
 

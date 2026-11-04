@@ -47,6 +47,8 @@ export interface OAuthCredentials {
 	teamId?: string | null;
 	/** Apple only: the key ID of the Sign in with Apple private key. */
 	keyId?: string | null;
+	/** Scopes requested in addition to the ones identity needs. */
+	scopes?: string[] | null;
 }
 
 export interface AuthSettings {
