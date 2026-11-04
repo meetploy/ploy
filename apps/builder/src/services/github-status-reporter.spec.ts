@@ -85,7 +85,7 @@ describe("deployment status token", () => {
 			contents: "read",
 			deployments: "write",
 			statuses: "write",
-			pull_requests: "read",
+			pull_requests: "write",
 			issues: "write",
 		});
 	});
