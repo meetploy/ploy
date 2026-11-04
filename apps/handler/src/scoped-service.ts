@@ -9,7 +9,9 @@
 // worker is loaded; nothing inside the isolate can widen them.
 
 import {
+	AI_TOKEN_TTL_MS,
 	REQUEST_ID_HEADER,
+	createAIToken,
 	createSandboxToken,
 	SANDBOX_TOKEN_TTL_MS,
 } from "@meetploy/shared";
@@ -245,33 +247,81 @@ export async function fetchScopedService(
 	return await target.fetch(scoped);
 }
 
-const MAX_CACHED_SANDBOX_TOKENS = 1024;
-const sandboxTokens = new Map<string, { token: string; refreshAt: number }>();
+/** A signed token and the time after which callers should use a newer one. */
+export interface ScopeCredential {
+	token: string;
+	refreshAt: number;
+}
+
+const MAX_CACHED_SCOPE_TOKENS = 1024;
 
 /**
- * Signed token for a sandbox scope, reused for half its lifetime so every
- * token the handler sends has at least half its lifetime left.
+ * Signs tokens for a scope and reuses each for half its lifetime, so every
+ * token handed out has at least half its lifetime left.
  */
+function scopeTokenCache<Scope>(
+	ttlMs: number,
+	key: (scope: Scope) => string,
+	sign: (scope: Scope) => Promise<string>,
+): (scope: Scope, now?: number) => Promise<ScopeCredential> {
+	const credentials = new Map<string, ScopeCredential>();
+	return async (scope, now = Date.now()) => {
+		const cacheKey = key(scope);
+		const cached = credentials.get(cacheKey);
+		if (cached && cached.refreshAt > now) {
+			return cached;
+		}
+		const credential = {
+			token: await sign(scope),
+			refreshAt: now + ttlMs / 2,
+		};
+		if (credentials.size >= MAX_CACHED_SCOPE_TOKENS) {
+			credentials.clear();
+		}
+		credentials.set(cacheKey, credential);
+		return credential;
+	};
+}
+
+const sandboxCredential = scopeTokenCache<SandboxScope>(
+	SANDBOX_TOKEN_TTL_MS,
+	(scope) => `${scope.organizationId}/${scope.projectId}/${scope.deploymentId}`,
+	(scope) =>
+		createSandboxToken(
+			scope.organizationId,
+			scope.projectId,
+			scope.deploymentId,
+		),
+);
+
+/** Signed token for a sandbox scope; see {@link scopeTokenCache}. */
 export async function sandboxScopeToken(
 	scope: SandboxScope,
 	now = Date.now(),
 ): Promise<string> {
-	const key = `${scope.organizationId}/${scope.projectId}/${scope.deploymentId}`;
-	const cached = sandboxTokens.get(key);
-	if (cached && cached.refreshAt > now) {
-		return cached.token;
-	}
-	const token = await createSandboxToken(
-		scope.organizationId,
-		scope.projectId,
-		scope.deploymentId,
-	);
-	if (sandboxTokens.size >= MAX_CACHED_SANDBOX_TOKENS) {
-		sandboxTokens.clear();
-	}
-	sandboxTokens.set(key, { token, refreshAt: now + SANDBOX_TOKEN_TTL_MS / 2 });
-	return token;
+	return (await sandboxCredential(scope, now)).token;
 }
+
+/** Deployment a worker's AI token is signed for. */
+export interface AiTokenScope {
+	projectId: string;
+	deploymentId: string;
+}
+
+/**
+ * Handler entrypoint that hands an AI-enabled worker a current AI token for its
+ * own deployment, pinned by props. The worker's runtime asks for one whenever
+ * its token passes half its lifetime, so the loaded worker never has to be
+ * reloaded to stay authorized.
+ */
+export const AI_TOKEN_ENTRYPOINT = "PloyAiTokenService";
+
+/** AI token for a deployment; see {@link scopeTokenCache}. */
+export const aiScopeCredential = scopeTokenCache<AiTokenScope>(
+	AI_TOKEN_TTL_MS,
+	(scope) => `${scope.projectId}/${scope.deploymentId}`,
+	(scope) => createAIToken(scope.projectId, scope.deploymentId),
+);
 
 /** Handler entrypoint that serves service-binding calls. */
 export const SERVICE_ENTRYPOINT = "PloyDeploymentService";

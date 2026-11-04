@@ -3,12 +3,15 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+	AI_TOKEN_TTL_MS,
 	SERVICE_RUNTIME_CODE,
 	SANDBOX_TOKEN_TTL_MS,
+	verifyAIToken,
 	verifySandboxToken,
 } from "@meetploy/shared";
 
 import {
+	aiScopeCredential,
 	fetchScopedService,
 	MAX_SERVICE_DEPTH,
 	isScopedPathAllowed,
@@ -21,6 +24,7 @@ import {
 } from "./scoped-service.js";
 import {
 	generateWrapperCode,
+	PloyAiTokenService,
 	PloyDeploymentService,
 	type WrapperConfig,
 } from "./serve.js";
@@ -593,5 +597,54 @@ describe("sandbox bindings", () => {
 		} finally {
 			later.mockRestore();
 		}
+	});
+});
+
+describe("AI token service", () => {
+	it("signs the pinned deployment and reuses the token for half its lifetime", async () => {
+		const scope = { projectId: "project", deploymentId: "ai-cached" };
+		const now = Date.now();
+		const first = await aiScopeCredential(scope, now);
+		expect(first.refreshAt).toBe(now + AI_TOKEN_TTL_MS / 2);
+		await expect(verifyAIToken(first.token)).resolves.toMatchObject({
+			typ: "ai",
+			projectId: "project",
+			deploymentId: "ai-cached",
+		});
+		expect(await aiScopeCredential(scope, now + AI_TOKEN_TTL_MS / 2 - 1)).toBe(
+			first,
+		);
+		const later = vi
+			.spyOn(Date, "now")
+			.mockReturnValue(now + AI_TOKEN_TTL_MS / 2);
+		try {
+			const refreshed = await aiScopeCredential(
+				scope,
+				now + AI_TOKEN_TTL_MS / 2,
+			);
+			expect(refreshed.token).not.toBe(first.token);
+		} finally {
+			later.mockRestore();
+		}
+	});
+
+	it("answers with a token for its props' deployment only", async () => {
+		const call = (props: unknown) =>
+			PloyAiTokenService.fetch(
+				new Request("http://ai-token/", {
+					headers: { "X-Ploy-Deployment-Id": "victim" },
+				}),
+				{} as never,
+				{ props } as never,
+			);
+		const response = await call({
+			aiTokenScope: { projectId: "project", deploymentId: "deployment" },
+		});
+		const { token } = (await response.json()) as { token: string };
+		await expect(verifyAIToken(token)).resolves.toMatchObject({
+			projectId: "project",
+			deploymentId: "deployment",
+		});
+		expect((await call(undefined)).status).toBe(403);
 	});
 });
