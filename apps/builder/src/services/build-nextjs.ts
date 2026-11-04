@@ -6,6 +6,7 @@ import {
 	realpath,
 	rename,
 	writeFile,
+	cp,
 } from "fs/promises";
 import { join } from "path";
 
@@ -198,7 +199,17 @@ export async function setupNextJsProject(
 	const { workingDir, projectDir, packageManager, deploymentId, ployConfig } =
 		options;
 
-	const openNextConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+	const openNextConfig =
+		ployConfig?.nextjs?.cache === "static"
+			? `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+import staticAssetsIncrementalCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
+
+export default defineCloudflareConfig({
+  incrementalCache: staticAssetsIncrementalCache,
+  enableCacheInterception: true,
+});
+`
+			: `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
 
 export default defineCloudflareConfig({});
 `;
@@ -493,6 +504,10 @@ export async function buildNextJsProject(
 		);
 	}
 
+	if (options.ployConfig?.nextjs?.cache === "static") {
+		await prepareNextJsStaticCache(workingDir);
+	}
+
 	const wranglerBuildCommand = getRunCommand(
 		packageManager.name as PackageManagerName,
 		"wrangler build",
@@ -744,4 +759,34 @@ export async function buildNextJsProject(
 	}
 
 	return { outputDir, hasHandlers };
+}
+export async function prepareNextJsStaticCache(
+	workingDir: string,
+): Promise<void> {
+	const manifest = JSON.parse(
+		await readFile(join(workingDir, ".next/prerender-manifest.json"), "utf-8"),
+	) as {
+		routes: Record<string, { initialRevalidateSeconds: number | false }>;
+		dynamicRoutes: Record<string, { fallbackRevalidate?: number | false }>;
+	};
+	const revalidating =
+		Object.entries(manifest.routes).find(
+			([, route]) => typeof route.initialRevalidateSeconds === "number",
+		) ??
+		Object.entries(manifest.dynamicRoutes).find(
+			([, route]) => typeof route.fallbackRevalidate === "number",
+		);
+	if (revalidating) {
+		throw new Error(
+			`nextjs.cache: static is read-only and does not support ISR (${revalidating[0]}). Remove revalidation or disable the static cache.`,
+		);
+	}
+	// OpenNext's build command does not populate static cache assets. Its
+	// populateCache command copies these same files before preview/deploy;
+	// Ploy uploads assets itself instead of using those commands.
+	await cp(
+		join(workingDir, ".open-next/cache"),
+		join(workingDir, ".open-next/assets/cdn-cgi/_next_cache"),
+		{ recursive: true },
+	);
 }
