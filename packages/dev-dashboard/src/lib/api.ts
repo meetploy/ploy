@@ -440,6 +440,8 @@ export interface AuthSettings {
 	allowSignups: boolean;
 	requireEmailVerification: boolean;
 	requireName: boolean;
+	/** `*.localhost` parent domain the session is shared across, or null. */
+	cookieDomain: string | null;
 }
 
 export async function fetchAuthSettings(): Promise<AuthSettings> {

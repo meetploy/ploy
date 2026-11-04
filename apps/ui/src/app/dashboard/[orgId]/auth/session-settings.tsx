@@ -1,9 +1,9 @@
 "use client";
 
 import {
-	AUTH_SESSION_DEFAULTS,
 	AUTH_SESSION_LIMITS,
 	authSessionSettingsError,
+	authSessionUpdateAge,
 } from "@meetploy/shared";
 import { Input, Label } from "@meetploy/storybook";
 
@@ -34,7 +34,8 @@ export function sessionDraft(fields: SessionFields): SessionDraft {
 		lifetimeDays: String(fields.sessionExpiry / SECONDS_PER_DAY),
 		refresh: fields.sessionUpdateAge > 0,
 		refreshHours: String(
-			(fields.sessionUpdateAge || AUTH_SESSION_DEFAULTS.updateAge) /
+			(fields.sessionUpdateAge ||
+				authSessionUpdateAge({ sessionExpiry: fields.sessionExpiry })) /
 				SECONDS_PER_HOUR,
 		),
 		maxAgeDays:

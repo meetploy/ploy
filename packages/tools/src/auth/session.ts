@@ -3,6 +3,11 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { authSessionUpdateAge } from "@meetploy/shared";
 
 import {
+	cookieScope,
+	clearCookie,
+	clearPreviousCookieScope,
+} from "./cookie-domain.js";
+import {
 	MAX_SESSION_COOKIE_CACHE_AGE,
 	MAX_SESSION_LIFETIME,
 	SESSION_CACHE_COOKIE,
@@ -12,6 +17,9 @@ import {
 	verifySessionCache,
 	verifySessionToken,
 	type SessionPayload,
+	isCookieDomainTrusted,
+	sessionCookieDomain,
+	sharedSessionCookie,
 } from "./tokens.js";
 
 import type { AuthRuntime, AuthSettings, PublicUser } from "./types.js";
@@ -99,18 +107,22 @@ function secondsUntil(at: number, now: number): number {
 	return Math.max(1, Math.ceil((at - now) / 1000));
 }
 
-function sessionCookieOptions(rt: AuthRuntime, maxAge: number) {
+function sessionCookieOptions(
+	rt: AuthRuntime,
+	maxAge: number,
+	cookieDomain: string | null = rt.cookieDomain ?? null,
+) {
 	return {
 		httpOnly: true,
 		secure: rt.secureCookies,
 		sameSite: "Lax" as const,
-		path: "/",
+		...cookieScope(rt, cookieDomain),
 		maxAge,
 	};
 }
 
-function fromCookie(c: Context, token: string): boolean {
-	return getCookie(c, SESSION_COOKIE) === token;
+function fromCookie(c: Context, rt: AuthRuntime, token: string): boolean {
+	return cookieSessionToken(c, rt) === token;
 }
 
 /** Mark a session fresh until its next refresh is due. */
@@ -119,12 +131,16 @@ export function markSessionFresh(
 	rt: AuthRuntime,
 	nextRefreshAt: number,
 	now: number = Date.now(),
+	cookieDomain: string | null = rt.cookieDomain ?? null,
 ): void {
+	if (cookieDomain && getCookie(c, SESSION_FRESH_COOKIE) !== undefined) {
+		deleteCookie(c, SESSION_FRESH_COOKIE, { path: "/" });
+	}
 	setCookie(
 		c,
 		SESSION_FRESH_COOKIE,
 		"1",
-		sessionCookieOptions(rt, secondsUntil(nextRefreshAt, now)),
+		sessionCookieOptions(rt, secondsUntil(nextRefreshAt, now), cookieDomain),
 	);
 }
 
@@ -175,17 +191,31 @@ export async function refreshSession(
 			[new Date(plan.expiresAt).toISOString(), session.id],
 		);
 	}
-	if (!fromCookie(c, token)) {
+	if (!fromCookie(c, rt, token)) {
 		return plan;
 	}
-	if (plan.refreshed || !getCookie(c, SESSION_FRESH_COOKIE)) {
+	if (
+		plan.refreshed ||
+		!getCookie(c, SESSION_FRESH_COOKIE) ||
+		hasSessionCookieShadows(c)
+	) {
 		setCookie(
 			c,
 			SESSION_COOKIE,
 			token,
-			sessionCookieOptions(rt, secondsUntil(plan.expiresAt, now)),
+			sessionCookieOptions(
+				rt,
+				secondsUntil(plan.expiresAt, now),
+				payload.cookieDomain ?? null,
+			),
 		);
-		markSessionFresh(c, rt, plan.nextRefreshAt, now);
+		markSessionFresh(
+			c,
+			rt,
+			plan.nextRefreshAt,
+			now,
+			payload.cookieDomain ?? null,
+		);
 	}
 	return plan;
 }
@@ -196,15 +226,22 @@ export function readSessionCache(
 	rt: AuthRuntime,
 	token: string,
 ): PublicUser | null {
-	if (sessionCookieCacheMaxAge(rt.settings) === 0 || !fromCookie(c, token)) {
+	if (
+		sessionCookieCacheMaxAge(rt.settings) === 0 ||
+		!fromCookie(c, rt, token) ||
+		hasSessionCookieShadows(c)
+	) {
 		return null;
 	}
 	const payload = verifySessionToken(token, rt.secret);
+	if (!payload || !isCookieDomainTrusted(payload, sessionCookieDomain(rt))) {
+		return null;
+	}
 	const cached = verifySessionCache(
 		getCookie(c, SESSION_CACHE_COOKIE),
 		rt.secret,
 	);
-	return payload && cached?.sid === payload.jti ? cached.user : null;
+	return cached?.sid === payload.jti ? cached.user : null;
 }
 
 export function writeSessionCache(
@@ -219,7 +256,11 @@ export function writeSessionCache(
 	},
 ): void {
 	const maxAge = sessionCookieCacheMaxAge(rt.settings);
-	if (maxAge === 0 || !fromCookie(c, token)) {
+	if (maxAge === 0 || !fromCookie(c, rt, token)) {
+		return;
+	}
+	const payload = verifySessionToken(token, rt.secret);
+	if (!payload || !isCookieDomainTrusted(payload, sessionCookieDomain(rt))) {
 		return;
 	}
 	const ttl = Math.min(
@@ -231,6 +272,12 @@ export function writeSessionCache(
 	if (ttl <= 0) {
 		return;
 	}
+	if (
+		payload.cookieDomain &&
+		getCookie(c, SESSION_CACHE_COOKIE) !== undefined
+	) {
+		deleteCookie(c, SESSION_CACHE_COOKIE, { path: "/" });
+	}
 	setCookie(
 		c,
 		SESSION_CACHE_COOKIE,
@@ -239,19 +286,64 @@ export function writeSessionCache(
 			rt.secret,
 			ttl,
 		),
-		sessionCookieOptions(rt, ttl),
+		sessionCookieOptions(rt, ttl, payload.cookieDomain ?? null),
 	);
 }
 
 /** Drop the cached user, e.g. after a request that may have changed it. */
-export function clearSessionCache(c: Context): void {
-	if (getCookie(c, SESSION_CACHE_COOKIE) !== undefined) {
-		deleteCookie(c, SESSION_CACHE_COOKIE, { path: "/" });
-	}
+export function clearSessionCache(c: Context, rt: AuthRuntime): void {
+	clearSessionCompanion(c, rt, SESSION_CACHE_COOKIE);
 }
 
-export function clearSessionFresh(c: Context): void {
-	if (getCookie(c, SESSION_FRESH_COOKIE) !== undefined) {
-		deleteCookie(c, SESSION_FRESH_COOKIE, { path: "/" });
+export function clearSessionFresh(c: Context, rt: AuthRuntime): void {
+	clearSessionCompanion(c, rt, SESSION_FRESH_COOKIE);
+}
+/**
+ * Prefer a signature-verified shared cookie over an old host-only shadow.
+ * Session validity is checked separately.
+ */
+export function cookieSessionToken(
+	c: Context,
+	rt: AuthRuntime,
+): string | undefined {
+	return (
+		sharedSessionCookie(
+			c.req.header("Cookie"),
+			rt.secret,
+			sessionCookieDomain(rt),
+		) ?? getCookie(c, SESSION_COOKIE)
+	);
+}
+function hasSessionCookieShadows(c: Context): boolean {
+	const seen = new Set<string>();
+	for (const pair of (c.req.header("Cookie") ?? "").split(";")) {
+		const name = pair.trim().split("=", 1)[0];
+		if (
+			name !== SESSION_COOKIE &&
+			name !== SESSION_FRESH_COOKIE &&
+			name !== SESSION_CACHE_COOKIE
+		) {
+			continue;
+		}
+		if (seen.has(name)) {
+			return true;
+		}
+		seen.add(name);
 	}
+	return false;
+}
+function clearSessionCompanion(
+	c: Context,
+	rt: AuthRuntime,
+	name: string,
+): void {
+	if (getCookie(c, name) === undefined) {
+		return;
+	}
+	clearCookie(c, rt, name);
+	const token = cookieSessionToken(c, rt);
+	const domain = token
+		? verifySessionToken(token, rt.secret)?.cookieDomain
+		: null;
+	clearPreviousCookieScope(c, rt, name, domain);
 }

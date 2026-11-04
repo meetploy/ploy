@@ -34,7 +34,7 @@ export default async function Dashboard() {
 | `signInUrl(returnTo?)`      | URL of the [hosted sign-in page](/auth/hosted-pages)                                      |
 | `<SignedIn>`, `<SignedOut>` | Server Components that render children by session state                                   |
 
-Every helper checks the session against the database through the `PLOY_AUTH` binding, so signed-out and revoked sessions are rejected immediately. Calls are deduplicated per request.
+`currentUser()`, `auth()`, `protect()`, `<SignedIn>`, and `<SignedOut>` check the session against the database through the `PLOY_AUTH` binding, so signed-out and revoked sessions are rejected immediately. Calls are deduplicated per request. `getSessionToken()` returns a raw candidate, not proof of authentication; verify it with the binding before trusting it.
 
 ### Require a user
 
@@ -47,7 +47,7 @@ export default async function Settings() {
 }
 ```
 
-`protect()` redirects to `/_ploy/auth/sign-in?redirectTo=/settings`. Pass `signInUrl: "/login"` to use your own page.
+`protect()` redirects to `/_ploy/auth/sign-in?redirectTo=/settings`. Pass `signInUrl: "/login"` to use your own page. With [shared sessions](/auth/subdomains), `signInUrl` can be an absolute sibling sign-in URL, such as `https://auth.example.com/_ploy/auth/sign-in`. `protect({ signInUrl, returnTo: "/settings" })` and `authMiddleware({ protectedRoutes, signInUrl })` make the return URL absolute so the user returns to this app. Server-side checks still use this project's `PLOY_AUTH` binding.
 
 ### Route Handlers and Server Actions
 
@@ -92,7 +92,7 @@ On Next.js 16, name the file `proxy.ts`. A string matches the path and everythin
 	page or route with `currentUser()` or `protect()`.
 </Callout>
 
-Server Components can't set cookies, so middleware also keeps [extended sessions](/auth/sessions#extend-active-sessions) alive in the browser: when a session is due for a refresh, it calls `/_ploy/auth/me` once and passes the renewed `ploy_session` cookie on with the response. The `ploy_session_fresh` cookie avoids repeated checks until the next refresh deadline. The response also synchronizes the browser cookie if an earlier server-side binding call already extended the database session. Pass `refreshSession: false` to turn it off, for example when your client code already calls `/_ploy/auth/me`.
+Server Components can't set cookies, so middleware also keeps [extended sessions](/auth/sessions#extend-active-sessions) alive in the browser: when a session is due for a refresh, it calls `/_ploy/auth/me` once and passes the renewed `ploy_session` cookie on with the response. The `ploy_session_fresh` cookie avoids repeated checks until the next refresh deadline. The response also synchronizes the browser cookie if an earlier server-side binding call already extended the database session. Overlapping host-only/shared session or freshness cookies force a synchronization even when a freshness marker is present. Middleware forwards every `Set-Cookie` write and deletion separately, preserving its `Domain` scope. Pass `refreshSession: false` to turn it off, for example when your client code already calls `/_ploy/auth/me`.
 
 ## Local development
 

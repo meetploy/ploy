@@ -15,8 +15,11 @@ import {
 import { EmailError, sendEmail } from "@meetploy/email";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import { projectCookieDomainError } from "@meetploy/tools";
 import {
 	createAuthRoutes,
+	isHostWithinDomain,
+	isOriginWithinCookieDomain,
 	PLOY_AUTH_TABLES,
 	type AuthEmailSender,
 	type AuthRuntime,
@@ -150,6 +153,32 @@ export function authEmailSender(
 	};
 }
 
+/** Revalidate even without a public origin: binding calls must reject sessions issued for a domain that has lost trust. */
+async function validatedCookieDomain(input: {
+	cookieDomain: string | null;
+	projectId: string;
+	organizationId: string;
+}): Promise<string | null> {
+	const { cookieDomain } = input;
+	if (!cookieDomain) {
+		return null;
+	}
+	const reason = await projectCookieDomainError({
+		domain: cookieDomain,
+		projectId: input.projectId,
+		organizationId: input.organizationId,
+	});
+	if (reason) {
+		logger.warn("Ignoring auth cookie domain", {
+			projectId: input.projectId,
+			cookieDomain,
+			reason,
+		});
+		return null;
+	}
+	return cookieDomain;
+}
+
 function logEmailError(projectId: string) {
 	return (error: unknown, kind: string) => {
 		if (error instanceof EmailError) {
@@ -233,6 +262,17 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	}
 
 	const origin = parsePublicOrigin(c.req.header("X-Ploy-Public-Origin"));
+	const trustedCookieDomain = await validatedCookieDomain({
+		cookieDomain: binding.cookieDomain,
+		projectId,
+		organizationId: deployment.project.organizationId,
+	});
+	const cookieDomain =
+		trustedCookieDomain &&
+		origin &&
+		isHostWithinDomain(new URL(origin).hostname, trustedCookieDomain)
+			? trustedCookieDomain
+			: null;
 	return {
 		scope: projectId,
 		analytics: c.req.path.includes("/auth/analytics/")
@@ -259,7 +299,13 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 		},
 		authBaseUrl: origin ? `${origin}/_ploy/auth` : null,
 		appOrigin: origin,
-		isAllowedAppOrigin: (candidate: string) => candidate === origin,
+		isAllowedAppOrigin: (candidate: string) =>
+			candidate === origin ||
+			(cookieDomain !== null &&
+				origin !== null &&
+				isOriginWithinCookieDomain(candidate, cookieDomain, origin)),
+		cookieDomain,
+		validatedCookieDomain: trustedCookieDomain,
 		clientIp: c.req.header("X-Ploy-Client-Ip") ?? null,
 		secureCookies: origin
 			? origin.startsWith("https:")

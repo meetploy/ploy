@@ -11,7 +11,14 @@ import {
 	MAX_BATCH_BYTES,
 } from "@/product-analytics-validation.js";
 
-import { hashToken, SESSION_COOKIE, verifySessionToken } from "./tokens.js";
+import {
+	hashToken,
+	SESSION_COOKIE,
+	verifySessionToken,
+	isCookieDomainTrusted,
+	sharedSessionCookie,
+	sessionCookieDomain,
+} from "./tokens.js";
 
 import type { AuthRuntime } from "./types.js";
 import type { Context } from "hono";
@@ -120,7 +127,11 @@ async function verifiedSession(
 ) {
 	const payload = verifySessionToken(token, rt.secret);
 	const now = Date.now();
-	if (!payload || payload.exp * 1000 <= now) {
+	if (
+		!payload ||
+		!isCookieDomainTrusted(payload, sessionCookieDomain(rt)) ||
+		payload.exp * 1000 <= now
+	) {
 		throw new HTTPException(403, {
 			message: "A live Ploy Auth session is required",
 		});
@@ -183,7 +194,7 @@ export function createAuthAnalyticsRoutes() {
 			c.req.header("X-Ploy-Auth-Transport") !== "browser" ||
 			!rt.appOrigin ||
 			c.req.header("Origin") !== rt.appOrigin ||
-			!getCookie(c, SESSION_COOKIE)
+			!sessionCookie(c, rt)
 		) {
 			throw new HTTPException(403, {
 				message: "First-party authenticated consent is required",
@@ -197,7 +208,7 @@ export function createAuthAnalyticsRoutes() {
 			});
 		}
 		const admission = await rt.rateLimiter.hit(
-			`${rt.scope}:analytics-identity:${hashToken(getCookie(c, SESSION_COOKIE)!)}`,
+			`${rt.scope}:analytics-identity:${hashToken(sessionCookie(c, rt)!)}`,
 			120,
 			60,
 		);
@@ -232,7 +243,7 @@ export function createAuthAnalyticsRoutes() {
 			}
 			const session = await verifiedSession(
 				rt,
-				getCookie(c, SESSION_COOKIE)!,
+				sessionCookie(c, rt)!,
 				action !== "revoke",
 			);
 			const consentKey = `product-analytics:identity:consent:${rt.scope}:${session.sessionHash}`;
@@ -360,4 +371,13 @@ export function createAuthAnalyticsRoutes() {
 		app.post(`/${action}`, handle(action));
 	}
 	return app;
+}
+function sessionCookie(c: Context, rt: AuthRuntime): string | undefined {
+	return (
+		sharedSessionCookie(
+			c.req.header("Cookie"),
+			rt.secret,
+			sessionCookieDomain(rt),
+		) ?? getCookie(c, SESSION_COOKIE)
+	);
 }

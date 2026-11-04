@@ -27,7 +27,7 @@ Link to the page with the path to return to after sign-in:
 
 After a successful sign-in or sign-up the user lands on `redirectTo` with a `ploy_session` cookie. Users who are already signed in are sent straight to `redirectTo`.
 
-`redirectTo` accepts a path or a URL on your app's origin. Anything else falls back to `/`, so the pages can't be used as an open redirect.
+`redirectTo` accepts a path or a URL on your app's origin. With [shared sessions](/auth/subdomains), it also accepts sibling origins on the same scheme and port. Anything else falls back to `/`. For sign-in hosted on another subdomain, send an absolute return URL to your app.
 
 To sign out, `POST` to `/_ploy/auth/signout`.
 

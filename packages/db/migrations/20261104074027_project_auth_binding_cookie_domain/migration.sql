@@ -1,0 +1,1 @@
+ALTER TABLE "project_auth_binding" ADD COLUMN "cookie_domain" text;

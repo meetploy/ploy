@@ -97,6 +97,13 @@ export function authMiddleware(
 
 	return async (request) => {
 		const hasSession = request.cookies.has(SESSION_COOKIE);
+		const cookieNames = (request.headers.get("cookie") ?? "")
+			.split(";")
+			.map((pair) => pair.trim().split("=", 1)[0])
+			.filter(
+				(name) => name === SESSION_COOKIE || name === SESSION_FRESH_COOKIE,
+			);
+		const ambiguousCookies = new Set(cookieNames).size !== cookieNames.length;
 		if (
 			!isProtected(request) ||
 			hasSession ||
@@ -106,7 +113,7 @@ export function authMiddleware(
 			if (
 				hasSession &&
 				options.refreshSession !== false &&
-				!request.cookies.has(SESSION_FRESH_COOKIE)
+				(!request.cookies.has(SESSION_FRESH_COOKIE) || ambiguousCookies)
 			) {
 				for (const cookie of await refreshedCookies(request, authUrl)) {
 					response.headers.append("set-cookie", cookie);
@@ -115,9 +122,13 @@ export function authMiddleware(
 			return response;
 		}
 		const target = new URL(signIn, request.url);
+		const returnTo = `${request.nextUrl.pathname}${request.nextUrl.search}`;
+		// Sign-in hosted on another subdomain must send the user back here.
 		target.searchParams.set(
 			"redirectTo",
-			`${request.nextUrl.pathname}${request.nextUrl.search}`,
+			target.origin === request.nextUrl.origin
+				? returnTo
+				: new URL(returnTo, request.nextUrl.origin).href,
 		);
 		return NextResponse.redirect(target);
 	};

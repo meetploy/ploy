@@ -5,12 +5,16 @@ import { error as logError, log } from "@/utils/logger.js";
 import { AUTH_SESSION_DEFAULTS } from "@meetploy/shared";
 import {
 	authTables,
+	cookieDomainShapeError,
 	createAuthRoutes,
 	createMemoryRateLimiter,
+	isHostWithinDomain,
+	normalizeCookieDomain,
 	type AuthEmailSender,
 	type AuthEmailTemplates,
 	type AuthSettings,
 	type AuthStore,
+	isOriginWithinCookieDomain,
 } from "@meetploy/tools/auth";
 
 import { captureEmulatorEmail } from "./email-service.js";
@@ -54,6 +58,31 @@ export function isLocalOrigin(origin: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * Why a cookie domain cannot be used under `ploy dev`, or null. Locally the
+ * session is shared across `*.localhost` subdomains, e.g. `myapp.localhost`
+ * for `app.myapp.localhost` and `api.myapp.localhost`.
+ */
+export function emulatorCookieDomainError(domain: string): string | null {
+	if (!domain.endsWith(".localhost")) {
+		return "Use a localhost subdomain such as myapp.localhost";
+	}
+	return cookieDomainShapeError(domain, []);
+}
+
+/** The saved cookie domain when it is valid and covers the app's host. */
+export function emulatorCookieDomain(
+	raw: string | null | undefined,
+	appOrigin: string,
+): string | null {
+	const domain = raw ? normalizeCookieDomain(raw) : null;
+	return domain &&
+		!emulatorCookieDomainError(domain) &&
+		isHostWithinDomain(new URL(appOrigin).hostname, domain)
+		? domain
+		: null;
 }
 
 /**
@@ -190,7 +219,7 @@ export function createEmulatorAuthRoutes(
 		resolveRuntime: (c) => {
 			const settings = db
 				.prepare(
-					"SELECT session_token_expiry, session_update_age, session_max_lifetime, session_cookie_cache_max_age, allow_signups, require_name, require_email_verification, email_templates FROM auth_settings WHERE id = 1",
+					"SELECT session_token_expiry, session_update_age, session_max_lifetime, session_cookie_cache_max_age, allow_signups, require_name, require_email_verification, email_templates, cookie_domain FROM auth_settings WHERE id = 1",
 				)
 				.get() as
 				| {
@@ -202,6 +231,7 @@ export function createEmulatorAuthRoutes(
 						require_name: number;
 						require_email_verification: number;
 						email_templates: string | null;
+						cookie_domain: string | null;
 				  }
 				| undefined;
 			const appOrigin =
@@ -209,6 +239,18 @@ export function createEmulatorAuthRoutes(
 				forwardedOrigin(c) ??
 				headerOrigin(c.req.header("Referer")) ??
 				new URL(c.req.url).origin;
+			const publicOrigin = new URL(authBaseUrl(c)).origin;
+			const cookieDomain = emulatorCookieDomain(
+				settings?.cookie_domain,
+				publicOrigin,
+			);
+			const configuredDomain = settings?.cookie_domain
+				? normalizeCookieDomain(settings.cookie_domain)
+				: null;
+			const validatedCookieDomain =
+				configuredDomain && !emulatorCookieDomainError(configuredDomain)
+					? configuredDomain
+					: null;
 			return {
 				scope: "emulator",
 				store,
@@ -236,7 +278,12 @@ export function createEmulatorAuthRoutes(
 				},
 				authBaseUrl: authBaseUrl(c),
 				appOrigin,
-				isAllowedAppOrigin: isLocalOrigin,
+				isAllowedAppOrigin: (origin: string) =>
+					cookieDomain
+						? isOriginWithinCookieDomain(origin, cookieDomain, publicOrigin)
+						: isLocalOrigin(origin),
+				cookieDomain,
+				validatedCookieDomain,
 				clientIp: null,
 				secureCookies: false,
 				rateLimiter,

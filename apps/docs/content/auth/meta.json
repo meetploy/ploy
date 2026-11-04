@@ -12,6 +12,7 @@
 		"react",
 		"social",
 		"passkeys",
+		"subdomains",
 		"users",
 		"migrate"
 	]

@@ -33,3 +33,22 @@ describe("session settings form", () => {
 		);
 	});
 });
+
+it.each([
+	[300, 150],
+	[86400, 43200],
+	[604800, 86400],
+])(
+	"uses a valid default interval when enabling renewal for %is fixed sessions",
+	(expiry, interval) => {
+		const draft = sessionDraft({
+			sessionExpiry: expiry,
+			sessionUpdateAge: 0,
+			sessionMaxLifetime: null,
+			sessionCookieCacheMaxAge: 0,
+		});
+		draft.refresh = true;
+		expect(sessionFields(draft).sessionUpdateAge).toBe(interval);
+		expect(sessionSettingsError(draft)).toBeNull();
+	},
+);

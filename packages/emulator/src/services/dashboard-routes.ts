@@ -11,9 +11,11 @@ import {
 	normalizeAuthEmailTemplates,
 	authSessionUpdateAge,
 } from "@meetploy/shared";
+import { normalizeCookieDomain } from "@meetploy/tools/auth";
 
 import {
 	EMULATOR_AUTH_TABLE_NAMES,
+	emulatorCookieDomainError,
 	parseEmulatorEmailTemplates,
 } from "./auth-service.js";
 import { triggerScheduledHandler } from "./cron-service.js";
@@ -169,6 +171,7 @@ interface EmulatorAuthSettingsRow {
 	require_email_verification: number;
 	require_name: number;
 	email_templates: string | null;
+	cookie_domain: string | null;
 }
 
 function serializeEmulatorAuthSettings(settings: EmulatorAuthSettingsRow) {
@@ -181,6 +184,7 @@ function serializeEmulatorAuthSettings(settings: EmulatorAuthSettingsRow) {
 		requireEmailVerification: settings.require_email_verification === 1,
 		requireName: settings.require_name === 1,
 		emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
+		cookieDomain: settings.cookie_domain,
 	};
 }
 
@@ -544,6 +548,7 @@ export function createDashboardRoutes(
 						requireEmailVerification: true,
 						requireName: false,
 						emailTemplates: null,
+						cookieDomain: null,
 					});
 				}
 
@@ -567,6 +572,7 @@ export function createDashboardRoutes(
 					requireEmailVerification?: boolean;
 					requireName?: boolean;
 					emailTemplates?: unknown;
+					cookieDomain?: string | null;
 				} = await c.req.json();
 
 				const db = dbManager.emulatorDb;
@@ -640,6 +646,18 @@ export function createDashboardRoutes(
 					const templates = normalizeAuthEmailTemplates(body.emailTemplates);
 					updates.push("email_templates = ?");
 					values.push(templates ? JSON.stringify(templates) : null);
+				}
+				if (body.cookieDomain !== undefined) {
+					const cookieDomain = body.cookieDomain
+						? normalizeCookieDomain(body.cookieDomain)
+						: null;
+					const cookieDomainError =
+						cookieDomain && emulatorCookieDomainError(cookieDomain);
+					if (cookieDomainError) {
+						return c.json({ error: cookieDomainError }, 400);
+					}
+					updates.push("cookie_domain = ?");
+					values.push(cookieDomain);
 				}
 
 				if (updates.length > 0) {

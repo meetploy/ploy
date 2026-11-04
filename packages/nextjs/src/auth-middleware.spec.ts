@@ -101,4 +101,49 @@ describe("authMiddleware", () => {
 		);
 		expect(response.headers.get("location")).toBeNull();
 	});
+
+	it("returns to this app when sign-in lives on another subdomain", async () => {
+		const response = await authMiddleware({
+			protectedRoutes: ["/dashboard"],
+			signInUrl: "https://auth.example.com/_ploy/auth/sign-in",
+		})(new NextRequest("https://app.example.com/dashboard?tab=1"));
+		const location = new URL(response.headers.get("location")!);
+		expect(location.origin).toBe("https://auth.example.com");
+		expect(location.searchParams.get("redirectTo")).toBe(
+			"https://app.example.com/dashboard?tab=1",
+		);
+	});
 });
+
+it.each([
+	"ploy_session=old; ploy_session=new; ploy_session_fresh=1",
+	"ploy_session=new; ploy_session_fresh=old; ploy_session_fresh=1",
+])(
+	"synchronizes ambiguous cookies and forwards every shared-scope write/deletion: %s",
+	async (cookie) => {
+		const values = [
+			"ploy_session_fresh=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+			"ploy_session=new; Max-Age=3600; Domain=example.com; Path=/; HttpOnly; Secure",
+			"ploy_session_fresh=1; Max-Age=600; Domain=example.com; Path=/; HttpOnly; Secure",
+			"ploy_session_data=; Max-Age=0; Domain=example.com; Path=/",
+		];
+		const fetchMock = vi.fn(() =>
+			Promise.resolve(
+				new Response(null, {
+					headers: values.map((value): [string, string] => [
+						"Set-Cookie",
+						value,
+					]),
+				}),
+			),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const response = await authMiddleware({ protectedRoutes: ["/dashboard"] })(
+			new NextRequest("https://app.example.com/dashboard", {
+				headers: { cookie },
+			}),
+		);
+		expect(fetchMock).toHaveBeenCalledOnce();
+		expect(response.headers.getSetCookie()).toEqual(values);
+	},
+);

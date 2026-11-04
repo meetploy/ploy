@@ -13,6 +13,7 @@ import { useState } from "react";
 import { CopyButton } from "@/components/ui/copy-button";
 import { toast } from "@/components/ui/use-toast";
 import { useApi } from "@/lib/fetch-client";
+import { buildPloyDeployPrompt } from "@/lib/ploy-deploy-prompt";
 
 import {
 	buildPloyPushCommands,
@@ -210,19 +211,40 @@ export function PushInstructionsPanel({
 			) : null}
 
 			{projectId ? (
-				<div className="space-y-2">
-					<Label className="flex items-center gap-2">
-						<Terminal className="h-4 w-4" />
-						Or push with the CLI
-					</Label>
-					<CommandLine
-						command={`npx @meetploy/cli push --project ${projectId}`}
-						copyValue={`npx @meetploy/cli push --project ${projectId}`}
-						description="CLI command"
-					/>
-					<p className="text-xs text-muted-foreground">
-						The CLI mints a short-lived URL for each push and never stores it.
-					</p>
+				<div className="space-y-4">
+					<div className="space-y-2">
+						<div className="flex items-center justify-between gap-2">
+							<Label>Deploy with your AI assistant</Label>
+							<CopyButton
+								value={buildPloyDeployPrompt(projectId, defaultBranch)}
+								description="AI deployment prompt"
+							/>
+						</div>
+						<p className="text-sm text-muted-foreground">
+							Paste this into Claude Code or your coding assistant. No GitHub
+							account or push credential to share.
+						</p>
+						<pre
+							className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md border bg-muted/50 p-3 text-xs"
+							data-testid="ploy-ai-deploy-prompt"
+						>
+							{buildPloyDeployPrompt(projectId, defaultBranch)}
+						</pre>
+					</div>
+					<div className="space-y-2">
+						<Label className="flex items-center gap-2">
+							<Terminal className="h-4 w-4" />
+							Or push with the CLI
+						</Label>
+						<CommandLine
+							command={`npx @meetploy/cli push --project ${projectId}`}
+							copyValue={`npx @meetploy/cli push --project ${projectId}`}
+							description="CLI command"
+						/>
+						<p className="text-xs text-muted-foreground">
+							The CLI mints a short-lived URL for each push and never stores it.
+						</p>
+					</div>
 				</div>
 			) : null}
 		</div>

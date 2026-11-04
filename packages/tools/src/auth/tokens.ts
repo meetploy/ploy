@@ -8,7 +8,7 @@ import {
 
 import { AUTH_SESSION_DEFAULTS, AUTH_SESSION_LIMITS } from "@meetploy/shared";
 
-import type { PublicUser } from "./types.js";
+import type { PublicUser, AuthRuntime } from "./types.js";
 
 export const DEFAULT_SESSION_EXPIRY = AUTH_SESSION_DEFAULTS.expiry;
 /** A used session is extended at most this often by default. */
@@ -41,6 +41,7 @@ export interface SessionPayload {
 	iat: number;
 	exp: number;
 	jti: string;
+	cookieDomain?: string | null;
 }
 
 function sign(data: string, key: string | Buffer): string {
@@ -80,6 +81,7 @@ export function createSessionToken(
 	email: string,
 	secret: string,
 	expiresInSeconds: number = DEFAULT_SESSION_EXPIRY,
+	cookieDomain?: string | null,
 	lifetimeSeconds: number = expiresInSeconds,
 ): { token: string; sessionId: string; expiresAt: Date } {
 	const now = Math.floor(Date.now() / 1000);
@@ -90,6 +92,7 @@ export function createSessionToken(
 		iat: now,
 		exp: now + Math.max(lifetimeSeconds, expiresInSeconds),
 		jti: sessionId,
+		...(cookieDomain ? { cookieDomain } : {}),
 	};
 	const data = `${encodeJson({ alg: "HS256", typ: "JWT" })}.${encodeJson(payload)}`;
 	return {
@@ -353,4 +356,39 @@ export function emailCodeMatches(
 	secret: string,
 ): boolean {
 	return safeEqual(storedHash, hashEmailCode(rowId, code, secret));
+}
+export function isCookieDomainTrusted(
+	value: { cookieDomain?: string | null },
+	cookieDomain: string | null | undefined,
+): boolean {
+	return !value.cookieDomain || value.cookieDomain === cookieDomain;
+}
+export function sharedSessionCookie(
+	cookieHeader: string | undefined,
+	secret: string,
+	domain: string | null | undefined,
+): string | undefined {
+	if (!domain) {
+		return undefined;
+	}
+	const prefix = `${SESSION_COOKIE}=`;
+	for (const part of (cookieHeader ?? "").split(";")) {
+		const pair = part.trim();
+		if (!pair.startsWith(prefix)) {
+			continue;
+		}
+		const token = pair.slice(prefix.length);
+		if (verifySessionToken(token, secret)?.cookieDomain === domain) {
+			return token;
+		}
+	}
+	return undefined;
+}
+/** An explicit null revokes sharing; only undefined permits the legacy fallback. */
+export function sessionCookieDomain(
+	rt: Pick<AuthRuntime, "cookieDomain" | "validatedCookieDomain">,
+): string | null | undefined {
+	return rt.validatedCookieDomain === undefined
+		? rt.cookieDomain
+		: rt.validatedCookieDomain;
 }

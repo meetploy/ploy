@@ -11,9 +11,10 @@ import {
 	SESSION_CACHE_COOKIE,
 	SESSION_COOKIE,
 	SESSION_FRESH_COOKIE,
+	verifySessionToken,
 } from "./tokens.js";
 
-import type { AuthSettings } from "./types.js";
+import type { AuthSettings, AuthRuntime } from "./types.js";
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const HOUR = 3600;
@@ -34,7 +35,10 @@ function settings(overrides: Partial<AuthSettings> = {}): AuthSettings {
 	};
 }
 
-function setup(overrides: Partial<AuthSettings> = {}) {
+function setup(
+	overrides: Partial<AuthSettings> = {},
+	runtimeOverrides: Partial<AuthRuntime> = {},
+) {
 	const db = new DatabaseSync(":memory:");
 	const mutationQueries: string[] = [];
 	const app = createAuthRoutes({
@@ -71,6 +75,7 @@ function setup(overrides: Partial<AuthSettings> = {}) {
 			secureCookies: true,
 			rateLimiter: createMemoryRateLimiter(),
 			rpName: "Test App",
+			...runtimeOverrides,
 		}),
 	});
 	const expiresAt = () =>
@@ -397,3 +402,264 @@ it("renews with remote adapters that return no mutation rows or execute metadata
 	expect(expiresAt()).toBe(T0 + 4_300_000);
 	expect(mutationQueries).toEqual([]);
 });
+
+describe("shared sliding sessions", () => {
+	it.each([null, 7200])(
+		"preserves the signed domain, idle lifetime and token ceiling through refresh (%s)",
+		async (lifetimeCap) => {
+			const { app } = setup(
+				{ sessionCookieCacheMaxAge: 120, sessionMaxLifetime: lifetimeCap },
+				{ cookieDomain: "example.com", validatedCookieDomain: "example.com" },
+			);
+			const signup = await signUp(app);
+			const token = cookieValue(signup, SESSION_COOKIE)!;
+			expect(verifySessionToken(token, "test-secret")).toMatchObject({
+				cookieDomain: "example.com",
+				exp: T0 / 1000 + (lifetimeCap ?? MAX_SESSION_LIFETIME),
+			});
+			expect(maxAge(signup, SESSION_COOKIE)).toBe(HOUR);
+			expect(cookies(signup)[SESSION_FRESH_COOKIE]).toContain(
+				"Domain=example.com",
+			);
+			vi.setSystemTime(T0 + 700_000);
+			const response = await me(app, { [SESSION_COOKIE]: token });
+			expect(response.status).toBe(200);
+			for (const name of [
+				SESSION_COOKIE,
+				SESSION_CACHE_COOKIE,
+				SESSION_FRESH_COOKIE,
+			]) {
+				expect(cookies(response)[name]).toContain("Domain=example.com");
+			}
+			expect(cookieValue(response, SESSION_COOKIE)).toBe(token);
+		},
+	);
+	it.each([null, "other.example.com"])(
+		"rejects cache after domain changes to %s and clears its old scope",
+		async (domain) => {
+			const runtime: Partial<AuthRuntime> = {
+				cookieDomain: "example.com",
+				validatedCookieDomain: "example.com",
+			};
+			const { app } = setup({ sessionCookieCacheMaxAge: 120 }, runtime);
+			const token = cookieValue(await signUp(app), SESSION_COOKIE);
+			const cached = await me(app, { [SESSION_COOKIE]: token });
+			runtime.cookieDomain = null;
+			runtime.validatedCookieDomain = domain;
+			const response = await me(app, {
+				[SESSION_COOKIE]: token,
+				[SESSION_CACHE_COOKIE]: cookieValue(cached, SESSION_CACHE_COOKIE),
+				[SESSION_FRESH_COOKIE]: "1",
+			});
+			expect(response.status).toBe(401);
+			for (const name of [SESSION_CACHE_COOKIE, SESSION_FRESH_COOKIE]) {
+				expect(
+					response.headers
+						.getSetCookie()
+						.some(
+							(v) =>
+								v.startsWith(`${name}=`) &&
+								v.includes("Domain=example.com") &&
+								v.includes("Max-Age=0"),
+						),
+				).toBe(true);
+			}
+		},
+	);
+	it("honors authoritative null before accepting cache even with a stale request domain", async () => {
+		const runtime: Partial<AuthRuntime> = {
+			cookieDomain: "example.com",
+			validatedCookieDomain: "example.com",
+		};
+		const { app } = setup({ sessionCookieCacheMaxAge: 120 }, runtime);
+		const token = cookieValue(await signUp(app), SESSION_COOKIE);
+		const cached = await me(app, { [SESSION_COOKIE]: token });
+		runtime.validatedCookieDomain = null;
+		expect(
+			(
+				await me(app, {
+					[SESSION_COOKIE]: token,
+					[SESSION_CACHE_COOKIE]: cookieValue(cached, SESSION_CACHE_COOKIE),
+				})
+			).status,
+		).toBe(401);
+	});
+	it("keeps legacy host-only tokens and all their companion cookies host-only", async () => {
+		const runtime: Partial<AuthRuntime> = {
+			cookieDomain: null,
+			validatedCookieDomain: null,
+		};
+		const { app } = setup({ sessionCookieCacheMaxAge: 120 }, runtime);
+		const token = cookieValue(await signUp(app), SESSION_COOKIE)!;
+		runtime.cookieDomain = "example.com";
+		runtime.validatedCookieDomain = "example.com";
+		vi.setSystemTime(T0 + 700_000);
+		const response = await me(app, { [SESSION_COOKIE]: token });
+		expect(response.status).toBe(200);
+		for (const name of [
+			SESSION_COOKIE,
+			SESSION_CACHE_COOKIE,
+			SESSION_FRESH_COOKIE,
+		]) {
+			expect(cookies(response)[name]).not.toContain("Domain=");
+		}
+		expect(
+			verifySessionToken(cookieValue(response, SESSION_COOKIE)!, "test-secret")
+				?.cookieDomain,
+		).toBeUndefined();
+	});
+	it("clears host-only and shared companions on sign-out", async () => {
+		const { app } = setup(
+			{ sessionCookieCacheMaxAge: 120 },
+			{ cookieDomain: "example.com", validatedCookieDomain: "example.com" },
+		);
+		const token = cookieValue(await signUp(app), SESSION_COOKIE);
+		const cached = await me(app, { [SESSION_COOKIE]: token });
+		const response = await app.request("/signout", {
+			method: "POST",
+			headers: {
+				Cookie: `${SESSION_COOKIE}=${token}; ${SESSION_CACHE_COOKIE}=${cookieValue(cached, SESSION_CACHE_COOKIE)}; ${SESSION_FRESH_COOKIE}=1`,
+			},
+		});
+		for (const name of [SESSION_CACHE_COOKIE, SESSION_FRESH_COOKIE]) {
+			const values = response.headers
+				.getSetCookie()
+				.filter((v) => v.startsWith(`${name}=`));
+			expect(
+				values.some(
+					(v) => v.includes("Max-Age=0") && v.includes("Domain=example.com"),
+				),
+			).toBe(true);
+			expect(
+				values.some((v) => v.includes("Max-Age=0") && !v.includes("Domain=")),
+			).toBe(true);
+		}
+	});
+	it("synchronizes a shared session despite old host-only session/cache/freshness shadows", async () => {
+		const runtime: Partial<AuthRuntime> = {
+			cookieDomain: null,
+			validatedCookieDomain: null,
+		};
+		const { app } = setup({ sessionCookieCacheMaxAge: 120 }, runtime);
+		const old = cookieValue(await signUp(app), SESSION_COOKIE);
+		const oldCache = cookieValue(
+			await me(app, { [SESSION_COOKIE]: old }),
+			SESSION_CACHE_COOKIE,
+		);
+		runtime.cookieDomain = "example.com";
+		runtime.validatedCookieDomain = "example.com";
+		const signin = await app.request("/signin", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				email: "ada@example.com",
+				password: "password123",
+			}),
+		});
+		const token = cookieValue(signin, SESSION_COOKIE);
+		const cached = cookieValue(
+			await me(app, { [SESSION_COOKIE]: token }),
+			SESSION_CACHE_COOKIE,
+		);
+		const response = await app.request("/me", {
+			headers: {
+				Cookie: `${SESSION_COOKIE}=${old}; ${SESSION_COOKIE}=${token}; ${SESSION_FRESH_COOKIE}=1; ${SESSION_FRESH_COOKIE}=1; ${SESSION_CACHE_COOKIE}=${oldCache}; ${SESSION_CACHE_COOKIE}=${cached}`,
+			},
+		});
+		expect(response.status).toBe(200);
+		expect(cookieValue(response, SESSION_COOKIE)).toBe(token);
+		for (const name of [SESSION_CACHE_COOKIE, SESSION_FRESH_COOKIE]) {
+			expect(cookies(response)[name]).toContain("Domain=example.com");
+			expect(
+				response.headers
+					.getSetCookie()
+					.some(
+						(v) =>
+							v.startsWith(`${name}=`) &&
+							v.includes("Max-Age=0") &&
+							!v.includes("Domain="),
+					),
+			).toBe(true);
+		}
+	});
+	it("validates binding refresh without a browser origin and emits no cookies", async () => {
+		const runtime: Partial<AuthRuntime> = {
+			cookieDomain: "example.com",
+			validatedCookieDomain: "example.com",
+		};
+		const { app } = setup({}, runtime);
+		const token = cookieValue(await signUp(app), SESSION_COOKIE);
+		runtime.cookieDomain = null;
+		runtime.appOrigin = null;
+		runtime.authBaseUrl = null;
+		vi.setSystemTime(T0 + 700_000);
+		const response = await app.request("/me", {
+			headers: { Authorization: `Bearer ${token}` },
+		});
+		expect(response.status).toBe(200);
+		expect(response.headers.getSetCookie()).toEqual([]);
+		runtime.validatedCookieDomain = null;
+		expect(
+			(
+				await app.request("/me", {
+					headers: { Authorization: `Bearer ${token}` },
+				})
+			).status,
+		).toBe(401);
+	});
+});
+
+it.each([null, "sub.example.com"])(
+	"clears prior shared companions when signing in under new scope %s",
+	async (domain) => {
+		const runtime: Partial<AuthRuntime> = {
+			cookieDomain: "example.com",
+			validatedCookieDomain: "example.com",
+		};
+		const { app } = setup({ sessionCookieCacheMaxAge: 120 }, runtime);
+		const token = cookieValue(await signUp(app), SESSION_COOKIE);
+		const cached = cookieValue(
+			await me(app, { [SESSION_COOKIE]: token }),
+			SESSION_CACHE_COOKIE,
+		);
+		runtime.cookieDomain = domain;
+		runtime.validatedCookieDomain = domain;
+		if (domain) {
+			runtime.authBaseUrl = `https://app.${domain}/_ploy/auth`;
+		}
+		const response = await app.request("/signin", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Cookie: `${SESSION_COOKIE}=${token}; ${SESSION_CACHE_COOKIE}=${cached}; ${SESSION_FRESH_COOKIE}=1`,
+			},
+			body: JSON.stringify({
+				email: "ada@example.com",
+				password: "password123",
+			}),
+		});
+		expect(response.status).toBe(200);
+		for (const name of [SESSION_CACHE_COOKIE, SESSION_FRESH_COOKIE]) {
+			expect(
+				response.headers
+					.getSetCookie()
+					.some(
+						(v) =>
+							v.startsWith(`${name}=`) &&
+							v.includes("Domain=example.com") &&
+							v.includes("Max-Age=0"),
+					),
+			).toBe(true);
+		}
+		const fresh = cookies(response)[SESSION_FRESH_COOKIE];
+		if (domain) {
+			expect(fresh).toContain(`Domain=${domain}`);
+		} else {
+			expect(fresh).not.toContain("Domain=");
+		}
+		expect(
+			verifySessionToken(cookieValue(response, SESSION_COOKIE)!, "test-secret")
+				?.cookieDomain,
+		).toBe(domain ?? undefined);
+	},
+);

@@ -2397,6 +2397,8 @@ export const projectAuthBinding = snakeCase.table(
 		sessionMaxLifetime: integer(),
 		// Seconds /me may serve from a signed cookie; 0 disables the cache.
 		sessionCookieCacheMaxAge: integer().notNull().default(0),
+		// Parent domain shared by the session cookie; null keeps it host-only.
+		cookieDomain: text(),
 		// Sender for auth emails; null sends from the org's ploy.email domain.
 		emailDomainId: cText().references(() => emailDomain.id, {
 			onDelete: "set null",
