@@ -1,0 +1,373 @@
+{
+	"kind": "SYNTHETIC-PURE-DERIVATION-VECTORS-NOT-SOURCE-AUTHORITY",
+	"version": 2,
+	"initial": {
+		"input": {
+			"schemaVersion": 2,
+			"route": "private-execution-v2",
+			"admissionRecordId": "SYNTHETIC-FIRST-private-record",
+			"enrollment": {
+				"organizationId": "fixture-org",
+				"projectId": "fixture-project",
+				"trustedBackendOwnerId": "fixture-operator",
+				"backendPrincipalId": "fixture-backend",
+				"backendDeploymentId": "fixture-deployment",
+				"allocationIssuerId": "fixture-issuer",
+				"delegationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"backendResponseSigner": {
+					"role": "backend-response",
+					"issuerId": "fixture-issuer",
+					"keyId": "fixture-response-key",
+					"issuerRevisionAtAdmission": 2,
+					"keyRevisionAtAdmission": 3,
+					"registryRevisionAtAdmission": 4
+				}
+			},
+			"actor": {
+				"tenantId": "fixture-tenant",
+				"taskOwnerId": "fixture-actual-owner",
+				"repositoryAuthorizationId": "fixture-actual-repository-authorization",
+				"taskId": "fixture-task",
+				"conversationId": "fixture-conversation",
+				"logicalSandboxId": "phantom-fixture-task",
+				"attemptId": "fixture-first-attempt",
+				"epoch": 1,
+				"reservedBootId": "fixture-PRIVATE-reserved-boot"
+			},
+			"original": {
+				"storedLegacyCreateRequestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"executionExpiresAt": 100000,
+				"applicationRuntimeSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			},
+			"funding": {
+				"operation": "create",
+				"tenantId": "fixture-tenant",
+				"taskId": "fixture-task",
+				"reservationId": "fixture-COMMITTED-create-reservation",
+				"storedLegacyBudgetRequestHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"heldSandbox": true,
+				"heldTurn": true,
+				"dailyTurnDebit": 1
+			},
+			"policy": {
+				"configurationPolicyRevision": 7,
+				"policyPublicationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"runtimePin": {
+					"kind": "phantom-runtime",
+					"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+				}
+			},
+			"parentContentRevision": 1
+		},
+		"expected": {
+			"descriptor": {
+				"schemaVersion": 2,
+				"route": "private-execution-v2",
+				"admissionRecordId": "SYNTHETIC-FIRST-private-record",
+				"enrollment": {
+					"organizationId": "fixture-org",
+					"projectId": "fixture-project",
+					"trustedBackendOwnerId": "fixture-operator",
+					"backendPrincipalId": "fixture-backend",
+					"backendDeploymentId": "fixture-deployment",
+					"allocationIssuerId": "fixture-issuer",
+					"delegationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"backendResponseSigner": {
+						"role": "backend-response",
+						"issuerId": "fixture-issuer",
+						"keyId": "fixture-response-key",
+						"issuerRevisionAtAdmission": 2,
+						"keyRevisionAtAdmission": 3,
+						"registryRevisionAtAdmission": 4
+					}
+				},
+				"actor": {
+					"tenantId": "fixture-tenant",
+					"taskOwnerId": "fixture-actual-owner",
+					"repositoryAuthorizationId": "fixture-actual-repository-authorization",
+					"taskId": "fixture-task",
+					"conversationId": "fixture-conversation",
+					"logicalSandboxId": "phantom-fixture-task",
+					"attemptId": "fixture-first-attempt",
+					"epoch": 1,
+					"reservedBootId": "fixture-PRIVATE-reserved-boot"
+				},
+				"original": {
+					"storedLegacyCreateRequestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"executionExpiresAt": 100000,
+					"applicationRuntimeSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+				},
+				"funding": {
+					"operation": "create",
+					"tenantId": "fixture-tenant",
+					"taskId": "fixture-task",
+					"reservationId": "fixture-COMMITTED-create-reservation",
+					"storedLegacyBudgetRequestHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+					"heldSandbox": true,
+					"heldTurn": true,
+					"dailyTurnDebit": 1
+				},
+				"policy": {
+					"configurationPolicyRevision": 7,
+					"policyPublicationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"runtimePin": {
+						"kind": "phantom-runtime",
+						"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+					}
+				},
+				"parentContentRevision": 1
+			},
+			"subject": {
+				"organizationId": "fixture-org",
+				"projectId": "fixture-project",
+				"trustedBackendOwnerId": "fixture-operator",
+				"backendPrincipalId": "fixture-backend",
+				"allocationIssuerId": "fixture-issuer",
+				"allocationId": "b55c52b34e71c57421b76af3941f0bc189478d0c1d42242308e0259d49c940d6",
+				"tenantId": "fixture-tenant",
+				"taskOwnerId": "fixture-actual-owner",
+				"repositoryAuthorizationId": "fixture-actual-repository-authorization",
+				"taskId": "fixture-task",
+				"conversationId": "fixture-conversation",
+				"attemptId": "fixture-first-attempt",
+				"epoch": 1,
+				"bootId": "fixture-PRIVATE-reserved-boot",
+				"reservationIntentHash": "8c74ec183b396ceabb82bd7dbb66d75f295b3a45e906956a5e72799ab5558d87",
+				"parentContentHash": "840fe4e2a1e662a8bb1445b8d6ff0c3fca371fff2dd0da4e0421715552d01d1b",
+				"parentContentRevision": 1,
+				"executionExpiresAt": 100000,
+				"contentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"applicationRuntimeSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"reservationId": "fixture-COMMITTED-create-reservation",
+				"originalAdmissionReceiptId": "abf3c064ab6f40bd9745cf4d24a4290841dff7396a13752e992993fc51562101",
+				"originalDeadlineReceiptId": "474adbef3cf1857937ec3ae6e3bebbc3939f72addb902bb4a0edf4983fea3ddc",
+				"originalFundingReceiptId": "2ecbdb06b581e20f9c2f0bdb7c4d62e878c74ef327c9511f4f8d72557a05bdd9"
+			},
+			"receipts": {
+				"originalAdmissionReceiptId": "abf3c064ab6f40bd9745cf4d24a4290841dff7396a13752e992993fc51562101",
+				"originalDeadlineReceiptId": "474adbef3cf1857937ec3ae6e3bebbc3939f72addb902bb4a0edf4983fea3ddc",
+				"originalFundingReceiptId": "2ecbdb06b581e20f9c2f0bdb7c4d62e878c74ef327c9511f4f8d72557a05bdd9"
+			},
+			"allocationId": "b55c52b34e71c57421b76af3941f0bc189478d0c1d42242308e0259d49c940d6",
+			"parentContentHash": "840fe4e2a1e662a8bb1445b8d6ff0c3fca371fff2dd0da4e0421715552d01d1b",
+			"reservationIntentHash": "8c74ec183b396ceabb82bd7dbb66d75f295b3a45e906956a5e72799ab5558d87"
+		}
+	},
+	"recovery": {
+		"input": {
+			"schemaVersion": 2,
+			"initial": {
+				"schemaVersion": 2,
+				"route": "private-execution-v2",
+				"admissionRecordId": "SYNTHETIC-FIRST-private-record",
+				"enrollment": {
+					"organizationId": "fixture-org",
+					"projectId": "fixture-project",
+					"trustedBackendOwnerId": "fixture-operator",
+					"backendPrincipalId": "fixture-backend",
+					"backendDeploymentId": "fixture-deployment",
+					"allocationIssuerId": "fixture-issuer",
+					"delegationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"backendResponseSigner": {
+						"role": "backend-response",
+						"issuerId": "fixture-issuer",
+						"keyId": "fixture-response-key",
+						"issuerRevisionAtAdmission": 2,
+						"keyRevisionAtAdmission": 3,
+						"registryRevisionAtAdmission": 4
+					}
+				},
+				"actor": {
+					"tenantId": "fixture-tenant",
+					"taskOwnerId": "fixture-actual-owner",
+					"repositoryAuthorizationId": "fixture-actual-repository-authorization",
+					"taskId": "fixture-task",
+					"conversationId": "fixture-conversation",
+					"logicalSandboxId": "phantom-fixture-task",
+					"attemptId": "fixture-first-attempt",
+					"epoch": 1,
+					"reservedBootId": "fixture-PRIVATE-reserved-boot"
+				},
+				"original": {
+					"storedLegacyCreateRequestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"executionExpiresAt": 100000,
+					"applicationRuntimeSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+				},
+				"funding": {
+					"operation": "create",
+					"tenantId": "fixture-tenant",
+					"taskId": "fixture-task",
+					"reservationId": "fixture-COMMITTED-create-reservation",
+					"storedLegacyBudgetRequestHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+					"heldSandbox": true,
+					"heldTurn": true,
+					"dailyTurnDebit": 1
+				},
+				"policy": {
+					"configurationPolicyRevision": 7,
+					"policyPublicationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"runtimePin": {
+						"kind": "phantom-runtime",
+						"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+					}
+				},
+				"parentContentRevision": 1
+			},
+			"resumeRecordId": "fixture-COMMITTED-resume-record",
+			"storedLegacyResumeRequestHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+			"committedRecoveryReceiptId": "fixture-COMMITTED-recovery-receipt",
+			"proposed": {
+				"attemptId": "fixture-new-attempt",
+				"epoch": 2,
+				"reservedBootId": "fixture-new-PRIVATE-reserved-boot"
+			},
+			"predecessor": {
+				"attemptId": "fixture-first-attempt",
+				"epoch": 1,
+				"bootId": "fixture-PRIVATE-reserved-boot",
+				"erasureReceiptId": "fixture-POSITIVE-erasure"
+			},
+			"funding": {
+				"operation": "restore",
+				"tenantId": "fixture-tenant",
+				"taskId": "fixture-task",
+				"reservationId": "fixture-COMMITTED-restore-reservation",
+				"storedLegacyBudgetRequestHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+				"heldSandbox": true,
+				"heldTurn": false,
+				"dailyTurnDebit": 0
+			},
+			"backupBindingHash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+			"savedSessionIdHash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+		},
+		"expected": {
+			"descriptor": {
+				"schemaVersion": 2,
+				"initial": {
+					"schemaVersion": 2,
+					"route": "private-execution-v2",
+					"admissionRecordId": "SYNTHETIC-FIRST-private-record",
+					"enrollment": {
+						"organizationId": "fixture-org",
+						"projectId": "fixture-project",
+						"trustedBackendOwnerId": "fixture-operator",
+						"backendPrincipalId": "fixture-backend",
+						"backendDeploymentId": "fixture-deployment",
+						"allocationIssuerId": "fixture-issuer",
+						"delegationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+						"backendResponseSigner": {
+							"role": "backend-response",
+							"issuerId": "fixture-issuer",
+							"keyId": "fixture-response-key",
+							"issuerRevisionAtAdmission": 2,
+							"keyRevisionAtAdmission": 3,
+							"registryRevisionAtAdmission": 4
+						}
+					},
+					"actor": {
+						"tenantId": "fixture-tenant",
+						"taskOwnerId": "fixture-actual-owner",
+						"repositoryAuthorizationId": "fixture-actual-repository-authorization",
+						"taskId": "fixture-task",
+						"conversationId": "fixture-conversation",
+						"logicalSandboxId": "phantom-fixture-task",
+						"attemptId": "fixture-first-attempt",
+						"epoch": 1,
+						"reservedBootId": "fixture-PRIVATE-reserved-boot"
+					},
+					"original": {
+						"storedLegacyCreateRequestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+						"executionExpiresAt": 100000,
+						"applicationRuntimeSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+					},
+					"funding": {
+						"operation": "create",
+						"tenantId": "fixture-tenant",
+						"taskId": "fixture-task",
+						"reservationId": "fixture-COMMITTED-create-reservation",
+						"storedLegacyBudgetRequestHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+						"heldSandbox": true,
+						"heldTurn": true,
+						"dailyTurnDebit": 1
+					},
+					"policy": {
+						"configurationPolicyRevision": 7,
+						"policyPublicationHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+						"runtimePin": {
+							"kind": "phantom-runtime",
+							"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+						}
+					},
+					"parentContentRevision": 1
+				},
+				"resumeRecordId": "fixture-COMMITTED-resume-record",
+				"storedLegacyResumeRequestHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+				"committedRecoveryReceiptId": "fixture-COMMITTED-recovery-receipt",
+				"proposed": {
+					"attemptId": "fixture-new-attempt",
+					"epoch": 2,
+					"reservedBootId": "fixture-new-PRIVATE-reserved-boot"
+				},
+				"predecessor": {
+					"attemptId": "fixture-first-attempt",
+					"epoch": 1,
+					"bootId": "fixture-PRIVATE-reserved-boot",
+					"erasureReceiptId": "fixture-POSITIVE-erasure"
+				},
+				"funding": {
+					"operation": "restore",
+					"tenantId": "fixture-tenant",
+					"taskId": "fixture-task",
+					"reservationId": "fixture-COMMITTED-restore-reservation",
+					"storedLegacyBudgetRequestHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+					"heldSandbox": true,
+					"heldTurn": false,
+					"dailyTurnDebit": 0
+				},
+				"backupBindingHash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+				"savedSessionIdHash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+			},
+			"subject": {
+				"organizationId": "fixture-org",
+				"projectId": "fixture-project",
+				"trustedBackendOwnerId": "fixture-operator",
+				"backendPrincipalId": "fixture-backend",
+				"allocationIssuerId": "fixture-issuer",
+				"allocationId": "b55c52b34e71c57421b76af3941f0bc189478d0c1d42242308e0259d49c940d6",
+				"tenantId": "fixture-tenant",
+				"taskOwnerId": "fixture-actual-owner",
+				"repositoryAuthorizationId": "fixture-actual-repository-authorization",
+				"taskId": "fixture-task",
+				"conversationId": "fixture-conversation",
+				"attemptId": "fixture-new-attempt",
+				"epoch": 2,
+				"bootId": "fixture-new-PRIVATE-reserved-boot",
+				"reservationIntentHash": "0c24b45c2820c070fedba62b63bd733a1b3c5eb6e693a9fb46bfb743d258bcfb",
+				"parentContentHash": "840fe4e2a1e662a8bb1445b8d6ff0c3fca371fff2dd0da4e0421715552d01d1b",
+				"parentContentRevision": 1,
+				"executionExpiresAt": 100000,
+				"contentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"applicationRuntimeSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"reservationId": "fixture-COMMITTED-restore-reservation",
+				"committedRecoveryReceiptId": "fixture-COMMITTED-recovery-receipt",
+				"predecessorAttemptId": "fixture-first-attempt",
+				"predecessorEpoch": 1,
+				"predecessorBootId": "fixture-PRIVATE-reserved-boot",
+				"predecessorErasureReceiptId": "fixture-POSITIVE-erasure",
+				"backupBindingHash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+				"savedSessionIdHash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+			},
+			"allocationId": "b55c52b34e71c57421b76af3941f0bc189478d0c1d42242308e0259d49c940d6",
+			"parentContentHash": "840fe4e2a1e662a8bb1445b8d6ff0c3fca371fff2dd0da4e0421715552d01d1b",
+			"reservationIntentHash": "0c24b45c2820c070fedba62b63bd733a1b3c5eb6e693a9fb46bfb743d258bcfb"
+		}
+	},
+	"producerRequirements": [
+		"actual-source-FIRST-CAS-before-any-registerInitial",
+		"current-operator-enrollment-runtime-pin",
+		"actual-committed-reservation-and-repository-authorization",
+		"private-reserved-boot-not-publicTask.bootId",
+		"reader-must-not-create-or-promote-descriptor",
+		"all-missing-facts-deny"
+	]
+}

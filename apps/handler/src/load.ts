@@ -109,9 +109,29 @@ export function createS3Client(
 }
 
 export interface LoadModulesResult {
-	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
+	modules: Record<
+		string,
+		{ js?: string; cjs?: string; data?: ArrayBuffer; wasm?: ArrayBuffer }
+	>;
 	hasHandlers: boolean;
 	entrypointKey: string;
+}
+
+// Wasm must be registered as a `wasm` module so the loader compiles it and the
+// import yields a WebAssembly.Module. As a `data` module the import yields raw
+// bytes, and compiling those at runtime (WebAssembly.instantiate(bytes)) is
+// refused by workerd: "Wasm code generation disallowed by embedder".
+function registerBinaryModule(
+	modules: LoadModulesResult["modules"],
+	key: string,
+	content: ArrayBuffer,
+): void {
+	if (key.endsWith(".wasm")) {
+		modules[key] = { wasm: content };
+		modules[`${key}?module`] = { wasm: content };
+		return;
+	}
+	modules[key] = { data: content };
 }
 
 export interface BuildManifest {
@@ -345,12 +365,11 @@ async function loadModulesFromS3(
 						try {
 							const response = await s3Client.getObjectResponse(key);
 							if (response) {
-								const wasmContent = await response.arrayBuffer();
-								// Register the WASM module with 'data' property as ArrayBuffer
-								// workerd expects 'data' for binary modules, not 'wasm'
-								modules[key] = { data: wasmContent };
-								// Also register with ?module suffix for import compatibility
-								modules[`${key}?module`] = { data: wasmContent };
+								registerBinaryModule(
+									modules,
+									key,
+									await response.arrayBuffer(),
+								);
 							}
 						} catch (error) {
 							const formattedError = formatError(error);
@@ -368,8 +387,11 @@ async function loadModulesFromS3(
 						try {
 							const response = await s3Client.getObjectResponse(key);
 							if (response) {
-								const binContent = await response.arrayBuffer();
-								modules[key] = { data: binContent };
+								registerBinaryModule(
+									modules,
+									key,
+									await response.arrayBuffer(),
+								);
 							}
 						} catch (error) {
 							const formattedError = formatError(error);
@@ -425,11 +447,11 @@ async function loadModulePackFromS3(
 		for (const module of pack.modules) {
 			const key = `${prefix}${module.path}`;
 			if (module.type === "data") {
-				const data = new Uint8Array(module.content).buffer;
-				modules[key] = { data };
-				if (module.path.endsWith(".wasm")) {
-					modules[`${key}?module`] = { data };
-				}
+				registerBinaryModule(
+					modules,
+					key,
+					new Uint8Array(module.content).buffer,
+				);
 			} else {
 				const source = decoder.decode(module.content);
 				modules[key] = module.type === "cjs" ? { cjs: source } : { js: source };

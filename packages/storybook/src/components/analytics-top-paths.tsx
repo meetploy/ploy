@@ -22,6 +22,10 @@ export interface AnalyticsTopPathsProps {
 	paths: PathData[];
 	isLoading?: boolean;
 	formatCount?: (count: number) => string;
+	/** Header of the key column. */
+	keyLabel?: string;
+	/** Header of the count column. */
+	countLabel?: string;
 	className?: string;
 }
 
@@ -30,6 +34,8 @@ export function AnalyticsTopPaths({
 	paths,
 	isLoading,
 	formatCount = (c) => c.toLocaleString(),
+	keyLabel = "Path",
+	countLabel = "Requests",
 	className,
 }: AnalyticsTopPathsProps) {
 	const totalRequests = paths.reduce((sum, p) => sum + p.count, 0);
@@ -69,8 +75,8 @@ export function AnalyticsTopPaths({
 				<Table>
 					<TableHeader>
 						<TableRow>
-							<TableHead>Path</TableHead>
-							<TableHead className="text-right">Requests</TableHead>
+							<TableHead>{keyLabel}</TableHead>
+							<TableHead className="text-right">{countLabel}</TableHead>
 							<TableHead className="text-right">%</TableHead>
 						</TableRow>
 					</TableHeader>

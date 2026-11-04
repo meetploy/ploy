@@ -81,7 +81,7 @@ const ORGANIZATION_PAGES: readonly PageEntry[] = [
 	{
 		href: "email",
 		label: "Email",
-		keywords: "smtp sending domains",
+		keywords: "smtp sending domains receiving inbound inbox routes messages",
 		icon: Mail,
 	},
 	{
@@ -140,6 +140,12 @@ const PROJECT_PAGES: readonly PageEntry[] = [
 		label: "Analytics",
 		keywords: "traffic",
 		icon: BarChart3,
+	},
+	{
+		href: "email",
+		label: "Email",
+		keywords: "receiving inbound inbox routes messages",
+		icon: Mail,
 	},
 	{ href: "database", label: "Database", keywords: "sql", icon: Database },
 	{ href: "queues", label: "Queues", icon: ListChecks },
@@ -353,6 +359,12 @@ export function CommandPalette({ className }: { className?: string }) {
 			prefix: string,
 		) =>
 			pages
+				.filter(
+					(page) =>
+						prefix !== "project" ||
+						page.href !== "email" ||
+						selectedProject?.kind === "dynamic",
+				)
 				.filter((page) => !trimmedQuery || matchesPage(page, trimmedQuery))
 				.map<PaletteItem>((page) => ({
 					id: `${prefix}-${page.href || "root"}`,
@@ -472,6 +484,7 @@ export function CommandPalette({ className }: { className?: string }) {
 		searchData?.results,
 		selectedOrganization,
 		selectedProject?.name,
+		selectedProject?.kind,
 		chat.messages,
 		navigate,
 		askAi,

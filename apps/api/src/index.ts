@@ -26,6 +26,8 @@ import { invitationsPublic } from "./routes/invitations-public.js";
 import { inviteCodesPublic } from "./routes/invite-codes-public.js";
 import { localGit } from "./routes/local-git.js";
 import { oauth } from "./routes/oauth.js";
+import { productAnalyticsRevenueIngest } from "./routes/product-analytics-revenue.js";
+import { productAnalyticsIngest } from "./routes/product-analytics.js";
 import { storageWebhook } from "./routes/storage-webhook.js";
 import { whitelistPublic } from "./routes/whitelist-public.js";
 
@@ -45,6 +47,7 @@ export const config = {
 };
 
 export const app = new OpenAPIHono<ServerTypes>();
+app.route("/v1/product-analytics", productAnalyticsIngest);
 
 const honoRequestLogger = createHonoRequestLogger({ service: "api" });
 
@@ -214,6 +217,7 @@ app.route("/whitelist", whitelistPublic);
 
 app.route("/oauth", oauth);
 app.route("/ai", aiRoutes);
+app.route("/v1/product-analytics/revenue", productAnalyticsRevenueIngest);
 
 app.doc("/json", config);
 

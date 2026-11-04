@@ -1,8 +1,9 @@
-import { pbkdf2Sync } from "node:crypto";
+import { pbkdf2Sync, scryptSync } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { normalizeImportedPasswordHash } from "./password.js";
 import { createMemoryRateLimiter } from "./rate-limit.js";
 import { createAuthRoutes, resolveRedirect } from "./routes.js";
 import { PLOY_AUTH_TABLES } from "./schema.js";
@@ -1537,5 +1538,103 @@ describe("passkeys", () => {
 			json({}, { Origin: "https://app.example.com" }),
 		);
 		expect(res.status).toBe(403);
+	});
+});
+
+describe("imported credentials", () => {
+	it("signs in a Better Auth user with the same ID and upgrades the hash once", async () => {
+		const { app, store } = setup({ allowSignups: false });
+		await app.request("/config");
+		const password = "migrated-ｐａｓｓword";
+		const salt = "00112233445566778899aabbccddeeff";
+		const key = scryptSync(password.normalize("NFKC"), salt, 64, {
+			N: 16384,
+			r: 16,
+			p: 1,
+			maxmem: 64 * 1024 * 1024,
+		});
+		const hash = normalizeImportedPasswordHash(
+			`${salt}:${key.toString("hex")}`,
+			"better-auth",
+		);
+		store.db
+			.prepare(
+				"INSERT INTO ploy_users (id, email, email_verified, password_hash) VALUES (?, ?, 1, ?)",
+			)
+			.run("existing-app-user-id", "migrated@example.com", hash);
+		const signin = await app.request(
+			"/signin",
+			json({ email: "migrated@example.com", password }),
+		);
+		expect(signin.status).toBe(200);
+		expect(await signin.json()).toMatchObject({
+			user: { id: "existing-app-user-id", emailVerified: true },
+		});
+		const upgraded = store.db
+			.prepare("SELECT password_hash FROM ploy_users WHERE id = ?")
+			.get("existing-app-user-id") as { password_hash: string };
+		expect(upgraded.password_hash).toMatch(/^scrypt\$16384\$8\$5\$/);
+		const again = await app.request(
+			"/signin",
+			json({ email: "migrated@example.com", password }),
+		);
+		expect(again.status).toBe(200);
+		expect(
+			store.db
+				.prepare("SELECT password_hash FROM ploy_users WHERE id = ?")
+				.get("existing-app-user-id"),
+		).toEqual(upgraded);
+	});
+});
+
+describe("imported social accounts", () => {
+	it("keeps the imported ID when the provider email changes and sign-ups are closed", async () => {
+		const { app, store } = setup(
+			{
+				allowSignups: false,
+				providers: {
+					google: { clientId: "google-client", clientSecret: "google-secret" },
+				},
+			},
+			{
+				fetch: googleFetch({
+					sub: "source-subject",
+					email: "changed@example.com",
+					email_verified: true,
+				}),
+			},
+		);
+		await app.request("/config");
+		store.db
+			.prepare(
+				"INSERT INTO ploy_users (id, email, email_verified, password_hash) VALUES (?, ?, 1, '')",
+			)
+			.run("source-user-id", "original@example.com");
+		store.db
+			.prepare(
+				"INSERT INTO ploy_identities (id, user_id, provider, provider_user_id, email, email_verified) VALUES (?, ?, 'google', ?, ?, 1)",
+			)
+			.run(
+				"imported-identity",
+				"source-user-id",
+				"source-subject",
+				"original@example.com",
+			);
+		const callback = await googleSignIn(app);
+		expect(callback.status).toBe(302);
+		expect(callback.headers.get("Location")).toBe(
+			"https://app.example.com/welcome",
+		);
+		const token = cookieValue(callback, SESSION_COOKIE);
+		expect(token).toBeTruthy();
+		const me = await app.request("/me", {
+			headers: { Cookie: `${SESSION_COOKIE}=${token}` },
+		});
+		expect(await me.json()).toMatchObject({
+			user: { id: "source-user-id", email: "original@example.com" },
+		});
+		expect(
+			store.db.prepare("SELECT count(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 1 });
 	});
 });

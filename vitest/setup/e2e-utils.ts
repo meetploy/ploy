@@ -12,6 +12,7 @@ import {
 	eq,
 	OrganizationPlan,
 	tables,
+	RepositoryProvider,
 } from "../../packages/db/src/index.js";
 import { authSchemaSql } from "../../packages/tools/src/auth/schema.js";
 import {
@@ -252,6 +253,35 @@ export async function setupTestDatabase(
 		})
 		.onConflictDoNothing();
 
+	// Auth tests exercise production-only credentials, so seed real branch
+	// metadata rather than treating a missing repository as production.
+	if (config.authBinding) {
+		const userId = `${config.projectId}-auth-owner`;
+		await db
+			.insert(tables.user)
+			.values({
+				id: userId,
+				email: `${userId}@example.test`,
+				name: "Auth E2E owner",
+			})
+			.onConflictDoNothing();
+		await db
+			.insert(tables.repository)
+			.values({
+				id: `${config.projectId}-auth-repository`,
+				provider: RepositoryProvider.PLOY,
+				storageRepoId: `${config.organizationId}/${config.projectId}`,
+				userId,
+				organizationId: config.organizationId,
+				name: config.projectId,
+				fullName: `e2e/${config.projectId}`,
+				url: `https://example.test/e2e/${config.projectId}`,
+				cloneUrl: `https://example.test/e2e/${config.projectId}.git`,
+				defaultBranch: "main",
+			})
+			.onConflictDoNothing();
+	}
+
 	await db
 		.insert(tables.project)
 		.values({
@@ -259,6 +289,9 @@ export async function setupTestDatabase(
 			name: config.projectName || "E2E Test Project",
 			organizationId: config.organizationId,
 			kind: config.projectKind || "dynamic",
+			repositoryId: config.authBinding
+				? `${config.projectId}-auth-repository`
+				: undefined,
 			deploymentUrl: config.deploymentUrl,
 			latestDeploymentId: config.deploymentId,
 			ai: config.ai || false,
@@ -267,6 +300,9 @@ export async function setupTestDatabase(
 			target: tables.project.id,
 			set: {
 				latestDeploymentId: config.deploymentId,
+				repositoryId: config.authBinding
+					? `${config.projectId}-auth-repository`
+					: undefined,
 				ai: config.ai || false,
 			},
 		});
@@ -801,6 +837,12 @@ export async function cleanupTestDatabase(
 		await db
 			.delete(tables.project)
 			.where(eq(tables.project.id, config.projectId));
+		if (config.authBinding) {
+			// The fixture repository cascades from its dedicated synthetic owner.
+			await db
+				.delete(tables.user)
+				.where(eq(tables.user.id, `${config.projectId}-auth-owner`));
+		}
 		await db
 			.delete(tables.organization)
 			.where(eq(tables.organization.id, config.organizationId));

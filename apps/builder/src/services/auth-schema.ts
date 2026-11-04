@@ -1,7 +1,7 @@
 import { logger } from "@meetploy/logger";
 import { authSchemaSql } from "@meetploy/tools/auth";
 
-import { execDatabaseQuery } from "./db-service.js";
+import { execDatabaseQuery, waitForDatabaseReady } from "./db-service.js";
 
 export const AUTH_SCHEMA_SQL = authSchemaSql();
 
@@ -20,6 +20,7 @@ export async function initializeAuthSchema(
 	logger.info("Initializing auth schema in DB database", { databaseId });
 
 	try {
+		await waitForDatabaseReady(databaseId, dbServiceUrl);
 		const result = await execDatabaseQuery(
 			{
 				databaseId,

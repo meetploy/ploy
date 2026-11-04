@@ -18,6 +18,20 @@ export interface OutgoingEmail {
 	/** Provider tenant isolating the organization's reputation. */
 	tenant: string | null;
 	tags: Record<string, string>;
+	/** Durable notifications must not be resent by implicit provider retries. */
+	disableRetries?: boolean;
+}
+
+export interface OutgoingRawEmail {
+	/** Envelope sender. */
+	from: string;
+	/** Envelope recipients. */
+	to: string[];
+	/** The complete MIME message. */
+	raw: Uint8Array;
+	purpose: EmailPurpose;
+	tenant: string | null;
+	tags: Record<string, string>;
 }
 
 export interface DomainIdentity {
@@ -35,11 +49,35 @@ export interface DomainIdentityStatus {
 	error: string | null;
 }
 
+export interface ProviderSendResult {
+	/** The provider's ID of the message, e.g. the SES message ID. */
+	messageId: string;
+	/**
+	 * The Message-ID header recipients see, `<…>`. Replies quote it in
+	 * In-Reply-To and References.
+	 */
+	headerMessageId: string;
+}
+
+/** Native DSN only: the provider routes to the original envelope sender. */
+export interface SendBounceInput {
+	/** SES receiver message ID, never the sender's RFC Message-ID header. */
+	originalMessageId: string;
+	/** Failed original recipient, taken from the stored inbound row. */
+	recipient: string;
+	/** Verified platform identity for the DSN's From header. */
+	bounceSender: string;
+	reason: "mailbox_missing" | "delivery_failed";
+}
+
 export interface EmailProvider {
 	readonly name: string;
 	/** Whether domains need DNS records the provider verifies. */
 	readonly verifiesDomains: boolean;
-	send: (email: OutgoingEmail) => Promise<{ messageId: string }>;
+	send: (email: OutgoingEmail) => Promise<ProviderSendResult>;
+	sendRaw: (email: OutgoingRawEmail) => Promise<ProviderSendResult>;
+	/** Absent when native DSNs are unsupported; never substitute a normal email. */
+	sendBounce?: (input: SendBounceInput) => Promise<{ messageId: string }>;
 	ensureTenant: (tenant: string) => Promise<void>;
 	createDomainIdentity: (
 		domain: string,

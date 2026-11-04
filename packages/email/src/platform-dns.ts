@@ -93,18 +93,32 @@ async function change(
 
 	const base = `/projects/${zone.project}/managedZones/${zone.zone}`;
 	const sets = toRrsets(records);
-	const current = (
-		await Promise.all(sets.map((set) => existing(base, set)))
-	).filter((set): set is Rrset => set !== null);
+	const pairs = await Promise.all(
+		sets.map(async (set) => ({ set, live: await existing(base, set) })),
+	);
 
-	const additions = mode === "upsert" ? sets : [];
-	if (additions.length === 0 && current.length === 0) {
+	// An upsert leaves record sets that already match alone, so publishing
+	// the same records again changes nothing.
+	const changed =
+		mode === "upsert"
+			? pairs.filter(({ set, live }) => !live || !sameRrset(set, live))
+			: pairs;
+	const additions = mode === "upsert" ? changed.map(({ set }) => set) : [];
+	const deletions = changed
+		.map(({ live }) => live)
+		.filter((set): set is Rrset => set !== null);
+	if (additions.length === 0 && deletions.length === 0) {
 		return;
 	}
 	await request(`${base}/changes`, {
 		method: "POST",
-		body: { additions, deletions: current },
+		body: { additions, deletions },
 	});
+}
+
+function sameRrset(a: Rrset, b: Rrset): boolean {
+	const values = (set: Rrset) => [...set.rrdatas].sort().join("\n");
+	return a.ttl === b.ttl && values(a) === values(b);
 }
 
 /** Writes an organization's ploy.email records into the platform zone. */

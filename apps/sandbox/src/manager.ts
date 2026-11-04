@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import { eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
 
-import { db, SandboxStatus, tables } from "@meetploy/db";
+import { db, SandboxStatus, tables, pool, relations } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	aiTokenEnv,
@@ -17,6 +18,7 @@ import {
 } from "@meetploy/sandbox-core";
 import { createAIToken } from "@meetploy/shared";
 
+import { resolveNativeProjectLaunch } from "./boat-project-policy.js";
 import { BoatRuntime, validateBoatEnv } from "./boat-runtime.js";
 import {
 	ensureSandboxNetwork,
@@ -24,7 +26,13 @@ import {
 	proxyEnv,
 	type SandboxNetwork,
 } from "./network.js";
+import { createPrivateProfileExecution } from "./private-profile-runtime.js";
+import {
+	projectSandboxPolicy,
+	resolveProjectLaunch,
+} from "./project-policy.js";
 
+import type { StoredExecutionLease } from "@meetploy/sandbox-core";
 import type {
 	SandboxLaunchOptions,
 	SandboxLifecycleStatus,
@@ -53,6 +61,11 @@ function createRuntime(): SandboxRuntime {
 }
 
 export const runtime = createRuntime();
+export const privateProfiles = createPrivateProfileExecution(
+	runtime,
+	() => manager,
+	() => dbStore,
+);
 
 /** The active sandbox provider name (e.g. "docker" | "boat"). */
 export const provider = runtime.name;
@@ -65,10 +78,10 @@ const AI_TOKEN_TTL_MS = Number(
 const aiTokenIssuedAt = new Map<string, number>();
 
 type SandboxRow = typeof tables.sandbox.$inferSelect;
-type SandboxTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type SandboxDatabase = Omit<typeof db, "$client">;
 // Lifecycle queries share the lock's connection instead of acquiring a second one.
-const lifecycleTransaction = new AsyncLocalStorage<SandboxTransaction>();
-const database = () => lifecycleTransaction.getStore() ?? db;
+const lifecycleDatabase = new AsyncLocalStorage<SandboxDatabase>();
+const database = () => lifecycleDatabase.getStore() ?? db;
 
 function toRecord(row: SandboxRow): SandboxRecord {
 	return {
@@ -78,6 +91,10 @@ function toRecord(row: SandboxRow): SandboxRecord {
 		status: row.status as SandboxLifecycleStatus,
 		volumeName: row.volumeName,
 		image: row.image,
+		launchPolicyKey: row.launchPolicyKey,
+		protectedLease:
+			row.protectedLease as unknown as StoredExecutionLease | null,
+		creationAttempt: row.creationAttempt,
 		lastActiveAt: row.lastActiveAt,
 		projectId: row.projectId,
 		organizationId: row.organizationId,
@@ -87,18 +104,44 @@ function toRecord(row: SandboxRow): SandboxRecord {
 }
 
 /** DB-backed persistence for the control plane. */
-const dbStore: SandboxStore = {
+export const dbStore: SandboxStore = {
 	async withLifecycleLock(scope, run) {
 		const key = JSON.stringify(["sandbox", scope.projectId, scope.externalId]);
-		return await db.transaction(async (tx) => {
-			const result = await tx.execute<{ locked: boolean }>(
-				sql`select pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) as locked`,
+		if (lifecycleDatabase.getStore()) {
+			throw new Error("Nested sandbox lifecycle locks are not supported");
+		}
+		const client = await pool.connect();
+		let locked = false;
+		let discard = true;
+		try {
+			const scoped = drizzle({ client, relations });
+			const result = await scoped.execute<{ locked: boolean }>(
+				sql`select pg_try_advisory_lock(hashtextextended(${key}, 0)) as locked`,
 			);
-			if (!result.rows[0]?.locked) {
+			const acquired = result.rows[0]?.locked;
+			if (typeof acquired !== "boolean") {
+				throw new Error("Sandbox lifecycle lock unavailable");
+			}
+			locked = acquired;
+			discard = false;
+			if (!locked) {
 				throw new Error("Sandbox lifecycle operation in progress; retry later");
 			}
-			return await lifecycleTransaction.run(tx, run);
-		});
+			return await lifecycleDatabase.run(scoped, run);
+		} finally {
+			if (locked) {
+				try {
+					const result = await client.query<{ unlocked: boolean }>(
+						"select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked",
+						[key],
+					);
+					discard = !result.rows[0]?.unlocked;
+				} catch {
+					discard = true;
+				}
+			}
+			client.release(discard);
+		}
 	},
 	async find(scope) {
 		const row = await database().query.sandbox.findFirst({
@@ -133,6 +176,12 @@ const dbStore: SandboxStore = {
 		}
 		if (patch.containerId !== undefined) {
 			set.containerId = patch.containerId;
+		}
+		if (patch.launchPolicyKey !== undefined) {
+			set.launchPolicyKey = patch.launchPolicyKey;
+		}
+		if (patch.creationAttempt !== undefined) {
+			set.creationAttempt = patch.creationAttempt;
 		}
 		if (patch.image !== undefined) {
 			set.image = patch.image;
@@ -214,7 +263,11 @@ export async function buildContainerEnv(
 	}
 
 	const aiUrl = launch?.aiUrl ?? process.env.SANDBOX_AI_URL;
-	if (aiUrl && !scope.externalId.startsWith("ploy-build:")) {
+	if (
+		aiUrl &&
+		!scope.externalId.startsWith("ploy-build:") &&
+		!(await hasProjectSandboxPolicy(scope))
+	) {
 		// Only auto-mint AI creds for projects that opted into AI (same gate as the
 		// AI binding) — otherwise a sandbox could reach the gateway for a project
 		// that intentionally omitted `ai: true`. An explicit launch token (from the
@@ -237,9 +290,15 @@ export async function buildContainerEnv(
 
 /** Mint an AI token for a project that opted into AI, else undefined. */
 async function mintAiToken(
-	scope: Pick<SandboxScope, "projectId" | "externalId" | "deploymentId">,
+	scope: Pick<
+		SandboxScope,
+		"projectId" | "externalId" | "deploymentId" | "organizationId"
+	>,
 ): Promise<string | undefined> {
-	if (scope.externalId.startsWith("ploy-build:")) {
+	if (
+		scope.externalId.startsWith("ploy-build:") ||
+		(await hasProjectSandboxPolicy(scope))
+	) {
 		return undefined;
 	}
 	const project = await database().query.project.findFirst({
@@ -273,7 +332,11 @@ export async function refreshAiTokens(): Promise<number> {
 	for (const row of rows) {
 		const key = `${row.projectId}:${row.externalId}`;
 		const issuedAt = aiTokenIssuedAt.get(key) ?? 0;
-		if (!row.containerId || Date.now() - issuedAt < AI_TOKEN_TTL_MS / 2) {
+		if (
+			row.protectedLease ||
+			!row.containerId ||
+			Date.now() - issuedAt < AI_TOKEN_TTL_MS / 2
+		) {
 			continue;
 		}
 		try {
@@ -296,6 +359,16 @@ async function prepareLaunch(
 	scope: SandboxScope,
 	launch: SandboxLaunchOptions | undefined,
 ): Promise<LaunchPreparation> {
+	const existing = await dbStore.find(scope);
+	if (existing?.protectedLease) {
+		return {
+			env: {
+				PLOY_SANDBOX_ID: scope.externalId,
+				PLOY_PROJECT_ID: scope.projectId,
+				PLOY_ORGANIZATION_ID: scope.organizationId,
+			},
+		};
+	}
 	// Docker-level network isolation only applies to the Docker runtime; hosted
 	// providers handle isolation themselves.
 	const isBuild = scope.externalId.startsWith("ploy-build:");
@@ -319,9 +392,11 @@ async function prepareLaunch(
 
 export const manager = new SandboxManager({
 	store: dbStore,
+	protectedOperations: privateProfiles.operations,
 	prepareLaunch,
 	runtime,
 	defaultImage: DEFAULT_IMAGE,
+	resolveLaunch: resolveConfiguredProjectLaunch,
 	defaultSleepAfterS: DEFAULT_SLEEP_AFTER_S,
 	logger,
 	logExec:
@@ -351,3 +426,81 @@ export const killProcess = manager.killProcess.bind(manager);
 export const destroy = manager.destroy.bind(manager);
 export const stop = manager.stop.bind(manager);
 export const suspendIdle = manager.suspendIdle.bind(manager);
+async function hasProjectSandboxPolicy(
+	scope: Pick<SandboxScope, "projectId" | "organizationId">,
+): Promise<boolean> {
+	const configured = projectSandboxPolicy(scope);
+	const stored = await database().query.sandboxProjectPolicy.findFirst({
+		where: { projectId: scope.projectId },
+	});
+	if (stored && stored.organizationId !== scope.organizationId) {
+		throw new Error("Sandbox policy organization ownership changed");
+	}
+	return Boolean(configured || stored);
+}
+export async function resolveBaseProjectLaunch(
+	scope: SandboxScope,
+	launch: SandboxLaunchOptions | undefined,
+	existing: SandboxRecord | null,
+): Promise<SandboxLaunchOptions | undefined> {
+	if (scope.externalId.startsWith("ploy-build:")) {
+		return launch;
+	}
+	const stored = await database().query.sandboxProjectPolicy.findFirst({
+		where: { projectId: scope.projectId },
+	});
+	if (stored?.provider === "boat") {
+		if (projectSandboxPolicy(scope)) {
+			throw new Error(
+				"Native recipe conflicts with the operator environment policy",
+			);
+		}
+		return await resolveNativeProjectLaunch(
+			scope,
+			launch,
+			existing,
+			runtime.name,
+			stored,
+			database(),
+		);
+	}
+	if (stored && (!stored.image || stored.provider !== "docker")) {
+		throw new Error(
+			"Project recipe requires provider-native verification before execution",
+		);
+	}
+	if (
+		stored &&
+		stored.capabilityProfile !== "isolated" &&
+		stored.capabilityProfile !== "task-supervisor"
+	) {
+		throw new Error("Unsupported stored sandbox capability profile");
+	}
+	return resolveProjectLaunch(
+		scope,
+		launch,
+		existing,
+		runtime.name,
+		process.env.SANDBOX_PROJECT_POLICIES,
+		stored
+			? {
+					...stored,
+					image: stored.image!,
+					capabilityProfile: stored.capabilityProfile as
+						| "isolated"
+						| "task-supervisor",
+				}
+			: undefined,
+	);
+}
+export async function resolveConfiguredProjectLaunch(
+	scope: SandboxScope,
+	launch: SandboxLaunchOptions | undefined,
+	existing: SandboxRecord | null,
+): Promise<SandboxLaunchOptions | undefined> {
+	return await privateProfiles.resolveLease(
+		scope,
+		existing,
+		await resolveBaseProjectLaunch(scope, launch, existing),
+	);
+}

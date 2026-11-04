@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, afterEach } from "vitest";
 
 import { runMigrations } from "./migrate.js";
 
@@ -55,4 +55,28 @@ describe("runMigrations", () => {
 		await running;
 		expect(end).toHaveBeenCalledOnce();
 	});
+});
+
+beforeEach(() => {
+	vi.stubEnv(
+		"DATABASE_URL",
+		"postgres://fixture:fixture@127.0.0.1:15433/fixture",
+	);
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe("migration target safety", () => {
+	it.each([undefined, "", " ", "\n"])(
+		"rejects a missing explicit database target before constructing a pool (%j)",
+		async (value) => {
+			vi.clearAllMocks();
+			vi.stubEnv("DATABASE_URL", value);
+			await expect(runMigrations()).rejects.toThrow(
+				"DATABASE_URL must be explicitly set before running migrations",
+			);
+			expect(drizzle).not.toHaveBeenCalled();
+			expect(migrate).not.toHaveBeenCalled();
+			expect(end).not.toHaveBeenCalled();
+		},
+	);
 });

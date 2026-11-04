@@ -12,7 +12,7 @@ Ploy Auth keeps users in a regular Ploy [database](/databases) in your organizat
 
 ## Where users live
 
-`auth.binding` in `ploy.yaml` names the database. `AUTH_DB` resolves to the organization database `auth_db`, created on first deploy if it doesn't exist. The same database is bound to your worker as `env.AUTH_DB`.
+`auth.binding` in `ploy.yaml` names your application's auth database binding. New setups create a project-scoped database on the first production deploy. The same database is bound to your worker as `env.AUTH_DB` when the binding is `AUTH_DB`. Existing setups keep their database IDs.
 
 | Table             | Contents                                                                                                                                     |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -27,11 +27,9 @@ Ploy Auth keeps users in a regular Ploy [database](/databases) in your organizat
 Ploy creates and upgrades these tables itself. Treat them as read-only from your code and use the [endpoints](/auth#endpoints) to change accounts.
 
 <Callout type="warn">
-	Databases are scoped to the organization by name. Two projects that both use
-	`auth.binding: AUTH_DB` share the `auth_db` database and therefore the same
-	users. Sessions stay separate: each project signs sessions with its own
-	secret. Use a different binding name per project, e.g. `SHOP_AUTH`, for
-	separate user bases.
+	Older setups may share an organization database between projects. Ploy does
+	not move or split existing users automatically. Check each project's auth
+	database before importing users; a shared database means shared users.
 </Callout>
 
 ## Password hashing
@@ -44,7 +42,9 @@ scrypt$16384$8$5$<salt, base64url>$<hash, base64url>
 
 Accounts created before scrypt use PBKDF2-HMAC-SHA512 with 100,000 iterations (`<salt>:<hash>`). They keep working and are rehashed with scrypt on the user's next successful sign-in. The same upgrade path applies if the parameters are raised later.
 
-Passwords must be 8 to 128 characters. Unknown emails get the same response and the same hashing cost as a wrong password.
+Passwords must be 8 to 128 characters. Unknown emails get the same response and the same default hashing cost as a wrong password for a current Ploy hash.
+
+Owners and admins can [import existing users](/auth/migrate#moving-existing-users), including Better Auth scrypt password hashes and social identities, without changing their IDs. Better Auth's `N=16384, r=16, p=1` hashes use more memory but less total hashing work than Ploy's default; they are verified with their original parameters and upgraded after a successful password sign-in. Raw Better Auth hashes must be labeled explicitly during import because their `salt:hash` syntax is also used by Ploy's legacy PBKDF2 hashes.
 
 ## Referencing users from your data
 
@@ -93,7 +93,7 @@ When you delete a user, also delete or anonymize their rows in your own database
 
 ## Deployments and environments
 
-- **Every deployment of a project shares the same users.** Auth settings and the auth database belong to the project, so preview and branch deployments sign in against production users.
-- **Settings apply instantly** to all deployments; they are not part of a deploy.
+- **Auth is production-only.** Previews declaring `auth` are rejected until isolated preview auth is available. Preview deployments cannot use the production auth binding or its database aliases.
+- **Settings apply instantly** to production auth. `auth.allow_signups` and `auth.require_email_verification` in `ploy.yaml` seed a new setup only; dashboard changes are preserved on redeploy. New setups default to sign-ups closed and email verification required. Existing settings, including verification opt-outs, stay unchanged.
 - **Your migrations** run on production deploys of the default branch, after Ploy has created the auth tables.
 - **Local development** with `ploy dev` stores users in a local SQLite database, separate from production. Locally, read users through `PLOY_AUTH` or `/_ploy/auth/me` rather than `env.AUTH_DB`.

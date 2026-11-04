@@ -15,6 +15,9 @@ export async function persistAIUsage(event: AIUsageEvent): Promise<void> {
 		const metadata = {
 			requestId: event.id,
 			deploymentId: event.deploymentId,
+			tenantId: event.tenantId,
+			taskId: event.taskId,
+			grantId: event.grantId,
 			route: event.route,
 			method: event.method,
 			status: event.status,

@@ -1,3 +1,4 @@
+import { SendBounceCommand, SESClient } from "@aws-sdk/client-ses";
 import {
 	CreateEmailIdentityCommand,
 	CreateTenantCommand,
@@ -23,6 +24,8 @@ import type {
 	DomainIdentityStatus,
 	EmailProvider,
 	OutgoingEmail,
+	OutgoingRawEmail,
+	ProviderSendResult,
 } from "@/providers/types.js";
 
 function errorName(error: unknown): string | undefined {
@@ -49,6 +52,25 @@ function tagValue(value: string): string {
 	return value.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 256) || "_";
 }
 
+/**
+ * The Message-ID header SES gives a message: `<id@email.amazonses.com>` in
+ * us-east-1, `<id@<region>.amazonses.com>` elsewhere.
+ */
+export function sesHeaderMessageId(messageId: string, region: string): string {
+	const host = region === "us-east-1" ? "email" : region;
+	return `<${messageId}@${host}.amazonses.com>`;
+}
+
+function sent(messageId: string | undefined): ProviderSendResult {
+	if (!messageId) {
+		throw new Error("SES accepted the message without a message ID");
+	}
+	return {
+		messageId,
+		headerMessageId: sesHeaderMessageId(messageId, sesRegion()),
+	};
+}
+
 function checkState(status: string | undefined): DomainCheckState {
 	if (status === "SUCCESS") {
 		return "success";
@@ -60,10 +82,12 @@ function checkState(status: string | undefined): DomainCheckState {
 }
 
 export function createSesProvider(): EmailProvider {
-	const client = new SESv2Client({
-		region: sesRegion(),
-		credentials: sesCredentials(),
-	});
+	const config = { region: sesRegion(), credentials: sesCredentials() };
+	const client = new SESv2Client(config);
+	const noRetryClient = new SESv2Client({ ...config, maxAttempts: 1 });
+	// SendBounce has no idempotency key. Queue policy owns explicit retries;
+	// SDK retries after an ambiguous response could emit duplicate DSNs.
+	const bounceClient = new SESClient({ ...config, maxAttempts: 1 });
 
 	function arn(resource: string): string | null {
 		const account = sesAccountId();
@@ -89,8 +113,44 @@ export function createSesProvider(): EmailProvider {
 		name: "ses",
 		verifiesDomains: true,
 
+		// SES routes this to the original envelope sender, never an arbitrary To.
+		// Callers must enforce the receiver's 24h window and global 1 request/sec.
+		// Sandbox recipient restrictions still apply; this is not a bypass.
+		async sendBounce(input) {
+			if (!input.originalMessageId.trim()) {
+				throw new Error("SES receiver message ID is required");
+			}
+			const missing = input.reason === "mailbox_missing";
+			const status = missing ? "5.1.1" : "5.3.0";
+			const code = missing ? "550" : "554";
+			const explanation = missing
+				? "The recipient mailbox does not exist."
+				: "The message could not be delivered.";
+			const result = await bounceClient.send(
+				new SendBounceCommand({
+					OriginalMessageId: input.originalMessageId,
+					BounceSender: input.bounceSender,
+					Explanation: explanation,
+					BouncedRecipientInfoList: [
+						{
+							Recipient: input.recipient,
+							RecipientDsnFields: {
+								Action: "failed",
+								Status: status,
+								DiagnosticCode: `smtp; ${code} ${status} ${explanation}`,
+							},
+						},
+					],
+				}),
+			);
+			if (!result.MessageId) {
+				throw new Error("SES accepted the bounce without a message ID");
+			}
+			return { messageId: result.MessageId };
+		},
+
 		async send(email: OutgoingEmail) {
-			const result = await client.send(
+			const result = await (email.disableRetries ? noRetryClient : client).send(
 				new SendEmailCommand({
 					FromEmailAddress: email.from,
 					Destination: {
@@ -126,10 +186,24 @@ export function createSesProvider(): EmailProvider {
 					})),
 				}),
 			);
-			if (!result.MessageId) {
-				throw new Error("SES accepted the message without a message ID");
-			}
-			return { messageId: result.MessageId };
+			return sent(result.MessageId);
+		},
+
+		async sendRaw(email: OutgoingRawEmail) {
+			const result = await client.send(
+				new SendEmailCommand({
+					FromEmailAddress: email.from,
+					Destination: { ToAddresses: email.to },
+					Content: { Raw: { Data: email.raw } },
+					ConfigurationSetName: configurationSetName(email.purpose),
+					TenantName: email.tenant ?? undefined,
+					EmailTags: Object.entries(email.tags).map(([Name, Value]) => ({
+						Name,
+						Value: tagValue(Value),
+					})),
+				}),
+			);
+			return sent(result.MessageId);
 		},
 
 		async ensureTenant(tenant) {

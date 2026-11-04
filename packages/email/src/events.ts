@@ -1,7 +1,10 @@
+import { queueOwnerFailure, queueSenderFailure } from "@/delivery-failures.js";
+
 import {
 	and,
 	db,
 	EmailAccessStatus,
+	EmailInboundStatus,
 	EmailMessageStatus,
 	EmailSuppressionReason,
 	eq,
@@ -9,6 +12,8 @@ import {
 	sql,
 	tables,
 	inArray,
+	or,
+	ne,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -23,7 +28,11 @@ const RATE_WINDOW_DAYS = 7;
 /** The parts of an SES event-publishing record Ploy reads. */
 export interface SesEvent {
 	eventType: string;
-	mail: { messageId: string; destination?: string[] };
+	mail: {
+		messageId: string;
+		destination?: string[];
+		tags?: Record<string, string[]>;
+	};
 	bounce?: {
 		bounceType: string;
 		bouncedRecipients?: { emailAddress: string; diagnosticCode?: string }[];
@@ -157,13 +166,41 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 	}
 
 	const recipients = eventRecipients(event);
-	const messages = await db.query.emailMessage.findMany({
-		where: {
-			providerMessageId: { eq: event.mail.messageId },
-			...(recipients.length > 0 ? { toAddress: { in: recipients } } : {}),
-		},
-		columns: { id: true, organizationId: true, status: true },
-	});
+	const correlation = event.mail.tags?.ploy_message;
+	const organization = event.mail.tags?.organization;
+	// Only our server generates these tags. SNS authenticates the SES event;
+	// require the matching organization and pending ID for the early-event path.
+	const pending =
+		correlation?.length === 1 && organization?.length === 1
+			? and(
+					eq(
+						tables.emailMessage.providerMessageId,
+						`pending:${correlation[0]}`,
+					),
+					eq(tables.emailMessage.organizationId, organization[0]),
+				)
+			: undefined;
+	const messages = await db
+		.select({
+			id: tables.emailMessage.id,
+			organizationId: tables.emailMessage.organizationId,
+			inboundId: tables.emailMessage.inboundId,
+		})
+		.from(tables.emailMessage)
+		.where(
+			and(
+				or(
+					eq(tables.emailMessage.providerMessageId, event.mail.messageId),
+					pending,
+				),
+				recipients.length > 0
+					? inArray(tables.emailMessage.toAddress, recipients)
+					: undefined,
+				organization?.length === 1
+					? eq(tables.emailMessage.organizationId, organization[0])
+					: undefined,
+			),
+		);
 	if (messages.length === 0) {
 		logger.info("SES event for an unknown message", {
 			eventType: event.eventType,
@@ -172,29 +209,31 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 		return;
 	}
 
-	// Delivery never overrides a bounce or complaint that arrived first.
-	const updated = messages.filter(
-		(message) =>
-			status !== EmailMessageStatus.DELIVERED ||
-			message.status === EmailMessageStatus.SENT,
-	);
-	if (updated.length > 0) {
-		await db
-			.update(tables.emailMessage)
-			.set({
-				status,
-				error:
-					event.reject?.reason ??
-					event.bounce?.bouncedRecipients?.[0]?.diagnosticCode ??
-					null,
-			})
-			.where(
+	// Guard in SQL, not against a stale snapshot: concurrent/reordered delivery
+	// must never override a permanent failure or complaint.
+	await db
+		.update(tables.emailMessage)
+		.set({
+			status,
+			providerMessageId: event.mail.messageId,
+			error:
+				event.reject?.reason ??
+				event.bounce?.bouncedRecipients?.[0]?.diagnosticCode ??
+				null,
+		})
+		.where(
+			and(
 				inArray(
 					tables.emailMessage.id,
-					updated.map((message) => message.id),
+					messages.map((message) => message.id),
 				),
-			);
-	}
+				status === EmailMessageStatus.DELIVERED
+					? eq(tables.emailMessage.status, EmailMessageStatus.SENT)
+					: status !== EmailMessageStatus.COMPLAINED
+						? ne(tables.emailMessage.status, EmailMessageStatus.COMPLAINED)
+						: undefined,
+			),
+		);
 
 	const { organizationId } = messages[0];
 	if (event.eventType === "Bounce") {
@@ -215,5 +254,51 @@ export async function handleSesEvent(event: SesEvent): Promise<void> {
 	}
 	if (event.eventType === "Bounce" || event.eventType === "Complaint") {
 		await enforceReputation(organizationId);
+	}
+
+	if (["Bounce", "Reject", "RenderingFailure"].includes(event.eventType)) {
+		const inboundIds = [
+			...new Set(
+				messages.flatMap((message) =>
+					message.inboundId ? [message.inboundId] : [],
+				),
+			),
+		];
+		for (const inboundId of inboundIds) {
+			await db.transaction(async (tx) => {
+				const failed = await tx
+					.update(tables.emailInbound)
+					.set({
+						status: EmailInboundStatus.FAILED,
+						nextAttemptAt: null,
+						error: "The forwarded message could not be delivered.",
+					})
+					.where(
+						and(
+							eq(tables.emailInbound.id, inboundId),
+							eq(tables.emailInbound.organizationId, organizationId),
+							inArray(tables.emailInbound.status, [
+								EmailInboundStatus.RECEIVED,
+								EmailInboundStatus.DELIVERED,
+							]),
+						),
+					)
+					.returning({ id: tables.emailInbound.id });
+				if (failed.length > 0) {
+					await queueOwnerFailure(inboundId, tx);
+				}
+				const original = await tx.query.emailInbound.findFirst({
+					where: {
+						id: inboundId,
+						organizationId,
+						status: EmailInboundStatus.FAILED,
+					},
+					columns: { id: true },
+				});
+				if (original) {
+					await queueSenderFailure(inboundId, "delivery_failed", tx);
+				}
+			});
+		}
 	}
 }

@@ -1,3 +1,4 @@
+import { sign } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { createAppAuth } from "@octokit/auth-app";
@@ -374,4 +375,119 @@ export async function getGitHubAppInstallationTokenForInstallation(
 	});
 
 	return token;
+}
+export async function getGitHubAppInstallationCredential(
+	githubInstallationId: number,
+	scope: {
+		repositoryIds: [number];
+		permissions: Record<string, "read" | "write">;
+	},
+	mintDeadline?: number,
+): Promise<{ token: string; expiresAt: string } | null> {
+	const appId = process.env.GITHUB_APP_ID;
+	const privateKey = process.env.GITHUB_APP_PRIVATE_KEY;
+	if (!appId || !privateKey) {
+		return null;
+	}
+	if (
+		!Number.isSafeInteger(githubInstallationId) ||
+		githubInstallationId <= 0 ||
+		scope.repositoryIds.length !== 1 ||
+		!Number.isSafeInteger(scope.repositoryIds[0]) ||
+		scope.repositoryIds[0] <= 0 ||
+		!Object.keys(scope.permissions).length
+	) {
+		throw new Error(
+			"Exactly one selected repository and explicit permissions are required",
+		);
+	}
+	const auth = createAppAuth({
+		appId,
+		createJwt: async () =>
+			createBoundedGitHubAppJwt(
+				appId,
+				privateKey,
+				mintDeadline ?? Date.now() + 120000,
+			),
+	});
+	let app: { token: string };
+	try {
+		app = await auth({ type: "app" });
+	} catch {
+		throw new GitHubInstallationCredentialNotIssued(
+			"GitHub mint admission expired or signing unavailable",
+		);
+	}
+	const response = await fetch(
+		`https://api.github.com/app/installations/${githubInstallationId}/access_tokens`,
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${app.token}`,
+				Accept: "application/vnd.github+json",
+				"X-GitHub-Api-Version": "2022-11-28",
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				repository_ids: scope.repositoryIds,
+				permissions: scope.permissions,
+			}),
+			redirect: "error",
+			signal: AbortSignal.timeout(10000),
+		},
+	);
+	if (!response.ok) {
+		throw new Error("GitHub installation credential request failed");
+	}
+	const result: unknown = await response.json();
+	if (
+		!result ||
+		typeof result !== "object" ||
+		!("token" in result) ||
+		!("expires_at" in result) ||
+		typeof result.token !== "string" ||
+		typeof result.expires_at !== "string"
+	) {
+		throw new Error("Invalid GitHub installation credential response");
+	}
+	return { token: result.token, expiresAt: result.expires_at };
+}
+
+export function createBoundedGitHubAppJwt(
+	appId: string,
+	privateKey: string,
+	mintDeadline: number,
+) {
+	if (
+		!Number.isFinite(mintDeadline) ||
+		Date.now() >= mintDeadline ||
+		mintDeadline > Date.now() + 600000
+	) {
+		throw new GitHubInstallationCredentialNotIssued(
+			"GitHub mint admission expired",
+		);
+	}
+	const header = Buffer.from(
+		JSON.stringify({ alg: "RS256", typ: "JWT" }),
+	).toString("base64url");
+	const payload = Buffer.from(
+		JSON.stringify({
+			iat: Math.floor(Date.now() / 1000) - 60,
+			exp: Math.floor(mintDeadline / 1000),
+			iss: appId,
+		}),
+	).toString("base64url");
+	const value = `${header}.${payload}`;
+	const signature = sign(
+		"RSA-SHA256",
+		Buffer.from(value),
+		privateKey.replace(/\\n/g, "\n"),
+	).toString("base64url");
+	return {
+		jwt: `${value}.${signature}`,
+		expiresAt: new Date(Math.floor(mintDeadline / 1000) * 1000).toISOString(),
+	};
+}
+export class GitHubInstallationCredentialNotIssued extends Error {
+	public override name = "GitHubInstallationCredentialNotIssued";
 }

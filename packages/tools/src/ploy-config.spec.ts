@@ -63,6 +63,29 @@ describe("validatePloyConfig email", () => {
 		expect(hasBindings(config)).toBe(true);
 	});
 
+	test("accepts receive-only config and receive addresses as senders", () => {
+		expect(() =>
+			validatePloyConfig({
+				kind: "worker",
+				email: { receive: ["support@acme.ploy.email", "*@in.acme.com"] },
+			}),
+		).not.toThrow();
+		expect(() =>
+			validatePloyConfig({ kind: "worker", email: { inbox: true } }),
+		).not.toThrow();
+		expect(() =>
+			validatePloyConfig({
+				kind: "worker",
+				email: {
+					binding: "EMAIL",
+					from: "support@acme.ploy.email",
+					allowed_from: ["news@acme.ploy.email"],
+					receive: ["support@acme.ploy.email"],
+				},
+			}),
+		).not.toThrow();
+	});
+
 	test.each([
 		[{ email: "EMAIL" }, /'email' in ploy.yaml must be an object/],
 		[{ email: { binding: "email" } }, /Invalid email binding name 'email'/],
@@ -90,6 +113,9 @@ describe("validatePloyConfig email", () => {
 			/not covered by email.allowed_from/,
 		],
 		[{ email: { from: "hello@acme.com" } }, /'email.binding' is required/],
+		[{ email: { receive: "support@acme.com" } }, /must be a list/],
+		[{ email: { receive: ["support"] } }, /Invalid receive pattern 'support'/],
+		[{ email: { inbox: "yes" } }, /'email.inbox' in ploy.yaml must be true/],
 	])("rejects %j", (partial, error) => {
 		const config = { kind: "worker", ...partial } as unknown as PloyConfig;
 

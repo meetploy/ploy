@@ -14,7 +14,8 @@ sending domain, and you can add your own domains so mail comes from addresses
 your users recognize.
 
 Email is sent by [Ploy Auth](/auth/emails) and from your own worker code with
-an [email binding](/email/workers).
+an [email binding](/email/workers). Workers can also
+[receive email](/email/workers#receiving-email) sent to your domains.
 
 ## Request access
 
@@ -67,6 +68,11 @@ bounces, so they never conflict with records on the domain itself.
 If the domain's DNS is managed by Ploy (added under **Domains** in the
 dashboard with Ploy-managed DNS), Ploy adds all of these records for you. The dashboard marks the domain as **Records managed by Ploy DNS** and
 there is nothing to copy.
+
+That includes the DMARC record: Ploy adds `_dmarc.<domain>` with
+`v=DMARC1; p=none;`, a monitoring-only policy, when the zone has no DMARC
+record of its own. A DMARC record you already have is never replaced. To use a
+stricter policy, add your own `_dmarc` record before adding the email domain.
 
 ### Checking records
 

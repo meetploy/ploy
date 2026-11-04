@@ -1,4 +1,7 @@
-import type { SandboxLaunchOptions } from "@meetploy/shared";
+import type {
+	SandboxLaunchOptions,
+	SandboxCreationBinding,
+} from "@meetploy/shared";
 /**
  * Provider abstraction for the sandbox runtime. SandboxManager owns all the
  * provider-agnostic orchestration (persistence, scoping, sessions, idle-suspend,
@@ -56,11 +59,18 @@ export interface RuntimeLaunchSpec
 		| "machineType"
 		| "ttlSeconds"
 		| "resources"
+		| "capabilityProfile"
 	> {
 	/** Stable ploy sandbox record id (Docker derives container/volume names). */
 	id: string;
 	/** Owning project id, for provider labels/scoping. */
 	projectId: string;
+	/** Trusted absolute lease deadline; provider-relative TTL must be re-clipped on every create/resume. */
+	absoluteExpiresAt?: number;
+	/** Restrictive internal allocation-only mode: no env, reuse, project bootstrap or naming mutation. */
+	controllerBootstrapOnly?: boolean;
+	/** Current signed admission + actual synchronous ALS lock fence at the provider use-site. */
+	assertCreateAuthorized?: () => void;
 	/** Container image (Docker); hosted providers with fixed machines ignore it. */
 	image: string;
 	/** Named persistent volume (Docker); ignored by hosted providers. */
@@ -77,6 +87,16 @@ export interface RuntimeLaunchSpec
 	 * providers resume the prior instance so its filesystem survives.
 	 */
 	previousHandle?: string | null;
+	/** Reconcile an unknown provider create before adopting any old handle. */
+	creationPending?: boolean;
+	/** Persist a key/body/context binding before the actual provider create request. */
+	reserveCreation?: (
+		requestHash: string,
+		binding?: SandboxCreationBinding,
+		privateContext?: PrivateControllerCreationContext,
+	) => Promise<string>;
+	/** Persist the provider receipt before readiness polling or private initialization. */
+	onAllocated?: (handle: string) => Promise<void>;
 }
 
 /**
@@ -87,6 +107,15 @@ export interface RuntimeLaunchSpec
 export interface SandboxRuntime {
 	/** Provider identifier, e.g. "docker" | "boat". */
 	readonly name: string;
+	/** Metadata about the actual latest absolute-TTL provider request (not evidence of kernel enforcement). */
+	absoluteLeaseReceipt?: (recordId: string) =>
+		| {
+				operation: "create" | "resume";
+				requestedAt: number;
+				expiresAt: number;
+				ttlSeconds: number;
+		  }
+		| undefined;
 	/**
 	 * Working directory sandboxes run in. Used to resolve relative cwd/paths.
 	 * Absolute for Docker (a mounted volume); provider-relative otherwise.
@@ -109,6 +138,8 @@ export interface SandboxRuntime {
 	launch: (spec: RuntimeLaunchSpec) => Promise<string>;
 	/** Current lifecycle state of a handle. */
 	state: (handle: string) => Promise<SandboxRuntimeState>;
+	/** Optional authoritative GET-only state lookup. Must never create, wake or poll readiness. */
+	inspectState?: (handle: string) => Promise<SandboxInspectionState>;
 	/** When the instance was last (re)started, for age-based recreation. */
 	startedAt: (handle: string) => Promise<Date | null>;
 	/** Run a command to completion. */
@@ -147,6 +178,39 @@ export interface SandboxRuntime {
 	writeFile: (handle: string, path: string, content: string) => Promise<void>;
 	/** Stop (suspend) an instance; its filesystem survives for a later launch. */
 	stop: (handle: string) => Promise<void>;
-	/** Permanently destroy an instance and its persistent storage. */
+	/** Request permanent destruction; some backends return at acceptance. Custody requires a completed destroyTracked receipt. */
 	destroy: (handle: string | null, volumeName: string) => Promise<void>;
+	/** Custody cleanup: persist accepted background erase before polling; pending is not storage removal. */
+	destroyTracked?: (
+		handle: string,
+		previous: RuntimeDeletionReceipt | undefined,
+		persist: (receipt: RuntimeDeletionReceipt) => Promise<void>,
+	) => Promise<RuntimeDeletionReceipt>;
+}
+/** Precise read-only evidence; coarse exited is deliberately not stopped. */
+export type SandboxInspectionState =
+	| "running"
+	| "stopped"
+	| "transitioning"
+	| "missing"
+	| "destroyed"
+	| "unknown";
+export interface RuntimeDeletionReceipt {
+	provider: string;
+	handle: string;
+	operationId: string;
+	acceptedAt: number;
+	status: "pending" | "completed";
+	completedAt?: number;
+}
+/** Private platform allocation context; never part of a worker request or an execution grant. */
+export interface PrivateControllerCreationContext {
+	provider: "boat";
+	providerOrg: string;
+	template: string;
+	snapshotId: string;
+	machineType: string;
+	absoluteExpiresAt: number;
+	requestedAt: number;
+	ttlSeconds: number;
 }

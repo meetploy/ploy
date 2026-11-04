@@ -6,6 +6,7 @@ import {
 	classifyImportCandidates,
 	createDnsRecordSchema,
 	dnsRecordNameSchema,
+	dnsRecordTypeInputSchema,
 	dnsRecordTypeSchema,
 	findRecordsMissingInPloy,
 	getDnsRecordConflict,
@@ -67,7 +68,7 @@ const importCandidateSchema = z.object({
 
 const importRecordSchema = z.object({
 	name: dnsRecordNameSchema,
-	type: dnsRecordTypeSchema,
+	type: dnsRecordTypeInputSchema,
 	content: z.string().min(1),
 	ttl: z.number().min(60).max(86400).default(3600),
 	priority: z.number().nullable().optional(),

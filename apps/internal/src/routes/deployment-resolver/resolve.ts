@@ -6,7 +6,9 @@ import {
 	resolveRuntimeDeployment,
 } from "@/services/deployment-resolver.js";
 
+import { logger } from "@meetploy/logger";
 import { resolveMaxLogLineChars } from "@meetploy/shared";
+import { getWebAnalyticsSite } from "@meetploy/tools/web-analytics";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -172,9 +174,14 @@ const resolveDeploymentRoute = createRoute({
 								queue: z.number().int().positive().optional(),
 								timer: z.number().int().positive().optional(),
 								workflow: z.number().int().positive().optional(),
+								email: z.number().int().positive().optional(),
 							})
 							.optional(),
 						usageLimited: z.boolean().optional(),
+						// Enabled browser web analytics for the project.
+						webAnalytics: z
+							.object({ siteToken: z.string(), autoInject: z.boolean() })
+							.optional(),
 					}),
 				},
 			},
@@ -187,6 +194,9 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 	const { url, pin } = c.req.valid("query");
 
 	const result = await resolveDeployment(url, pin);
+	const webAnalytics = result.deploymentId
+		? await resolveWebAnalytics(result.projectId)
+		: undefined;
 
 	return c.json({
 		projectId: result.projectId,
@@ -214,5 +224,25 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		cpuLimitMs: result.cpuLimitMs,
 		jobCpuLimitsMs: result.jobCpuLimitsMs,
 		usageLimited: result.usageLimited,
+		webAnalytics,
 	});
 });
+
+/**
+ * Web analytics is optional: an unavailable config store turns it off for
+ * this resolution instead of failing the site.
+ */
+async function resolveWebAnalytics(projectId: string) {
+	try {
+		const site = await getWebAnalyticsSite(projectId);
+		return site
+			? { siteToken: site.siteToken, autoInject: site.autoInject }
+			: undefined;
+	} catch (error) {
+		logger.warn("Web analytics config unavailable; serving without it", {
+			projectId,
+			error,
+		});
+		return undefined;
+	}
+}

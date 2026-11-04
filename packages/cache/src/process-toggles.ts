@@ -33,6 +33,13 @@ export interface WorkerProcess {
  */
 export const WORKER_PROCESSES = [
 	{
+		id: "product-analytics-revenue",
+		label: "Product revenue ledger",
+		description:
+			"Projects durable signed revenue facts and purges expired ledger data.",
+		kind: "job",
+	},
+	{
 		id: "diagnostic-aggregation",
 		label: "Request attribution metrics",
 		description: "Aggregates deduplicated request diagnostics.",
@@ -69,6 +76,20 @@ export const WORKER_PROCESSES = [
 		label: "Email domain checks",
 		description:
 			"Re-checks email sending domains with the provider until they verify, and verified ones every few hours.",
+		kind: "job",
+	},
+	{
+		id: "email-delivery-notifications",
+		label: "Email failure notifications",
+		description:
+			"Sends rate-limited SES delivery-failure reports and owner alerts.",
+		kind: "job",
+	},
+	{
+		id: "email-inbound",
+		label: "Inbound email delivery",
+		description:
+			"Delivers received email to the email() handler of the project's production deployment, with retries.",
 		kind: "job",
 	},
 	{

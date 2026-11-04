@@ -5,6 +5,7 @@ import { describe, expect, test, vi } from "vitest";
 import { gitAuthEnv, SandboxManager, type SandboxRecord } from "./manager.js";
 import { SANDBOX_OUTPUT_LIMIT } from "./output.js";
 
+import type { SandboxManagerOptions } from "./manager.js";
 import type {
 	RuntimeExecResult,
 	RuntimeExecStream,
@@ -76,10 +77,12 @@ function managerWith(
 	runtime: SandboxRuntime,
 	record: SandboxRecord | null = null,
 	logExec = false,
+	resolveLaunch?: SandboxManagerOptions["resolveLaunch"],
 ): SandboxManager {
 	return new SandboxManager({
 		runtime,
 		logExec,
+		resolveLaunch,
 		prepareLaunch: () => Promise.resolve({ env: {} }),
 		store: {
 			find: () => Promise.resolve(record),
@@ -657,6 +660,52 @@ describe("build sandbox reuse", () => {
 		};
 	}
 
+	test.each(["exited", "missing"] as const)(
+		"the idle sweeper reconciles a provider-%s sandbox without commands",
+		async (state) => {
+			const { manager, runtime, updates } = setup(running());
+			runtime.state = vi.fn(() => Promise.resolve(state));
+			runtime.exec = vi.fn(() =>
+				Promise.reject(
+					new Error("boat command failed: HTTP 409 machine_not_running"),
+				),
+			);
+			expect(await manager.suspendIdle()).toBe(1);
+			expect(updates).toEqual([{ status: "sleeping" }]);
+			expect(runtime.exec).not.toHaveBeenCalled();
+			expect(runtime.stop).not.toHaveBeenCalled();
+			expect(await manager.suspendIdle()).toBe(0);
+		},
+	);
+
+	test("the idle sweeper reconciles a provider stop during credential cleanup", async () => {
+		const { manager, runtime, updates } = setup(running());
+		runtime.state = vi
+			.fn()
+			.mockResolvedValueOnce("running")
+			.mockResolvedValue("exited");
+		runtime.exec = vi
+			.fn()
+			.mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 })
+			.mockRejectedValue(
+				new Error("boat command failed: HTTP 409 machine_not_running"),
+			);
+		expect(await manager.suspendIdle()).toBe(1);
+		expect(updates).toEqual([{ status: "sleeping" }]);
+		expect(runtime.stop).not.toHaveBeenCalled();
+	});
+
+	test("the idle sweeper preserves a running sandbox when credential cleanup fails", async () => {
+		const { manager, runtime, updates } = setup(running());
+		runtime.exec = vi
+			.fn()
+			.mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 })
+			.mockRejectedValue(new Error("cleanup failed"));
+		expect(await manager.suspendIdle()).toBe(0);
+		expect(updates).toEqual([]);
+		expect(runtime.stop).not.toHaveBeenCalled();
+	});
+
 	const launch = { keepAlive: false, sleepAfterS: 600 };
 
 	test("kills leftovers, scrubs files and re-applies the launch env", async () => {
@@ -752,3 +801,105 @@ describe("build sandbox reuse", () => {
 		});
 	});
 });
+
+test.each(["state", "cleanup", "stop", "recheck"] as const)(
+	"idle suspension still reports unexpected %s errors",
+	async (failure) => {
+		const error = new Error(`unexpected ${failure} failure`);
+		const record: SandboxRecord = {
+			id: "rec",
+			externalId: "ploy-build:proj:branch",
+			containerId: "handle",
+			status: "running",
+			volumeName: "volume",
+			image: "image",
+			lastActiveAt: new Date("2026-01-01"),
+		};
+		const { runtime } = fakeRuntime([], []);
+		runtime.state = vi.fn().mockResolvedValue("running");
+		if (failure === "state") {
+			runtime.state = vi.fn().mockRejectedValue(error);
+		}
+		if (failure === "cleanup" || failure === "recheck") {
+			runtime.exec = vi
+				.fn()
+				.mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 })
+				.mockRejectedValue(error);
+		}
+		if (failure === "recheck") {
+			runtime.state = vi
+				.fn()
+				.mockResolvedValueOnce("running")
+				.mockRejectedValue(error);
+		}
+		if (failure === "stop") {
+			runtime.stop = vi.fn().mockRejectedValue(error);
+		}
+		const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+		const update = vi.fn(() => Promise.resolve(record));
+		const manager = new SandboxManager({
+			runtime,
+			logger,
+			prepareLaunch: () => Promise.resolve({ env: {} }),
+			store: {
+				find: () => Promise.resolve(record),
+				create: () => Promise.reject(new Error("unexpected create")),
+				update,
+				touch: () => Promise.resolve(),
+				listIdle: () => Promise.resolve([record]),
+			},
+		});
+		expect(await manager.suspendIdle()).toBe(0);
+		expect(update).not.toHaveBeenCalled();
+		expect(logger.error).toHaveBeenCalledWith(
+			"Failed to suspend idle sandbox",
+			{
+				sandboxId: "rec",
+				error: error.message,
+			},
+		);
+	},
+);
+function launchPolicyBoundaryTests() {
+	test("operator policy runs before reusing a live container", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const record: SandboxRecord = {
+			id: "rec",
+			externalId: scope.externalId,
+			containerId: "running",
+			status: "running",
+			volumeName: "volume",
+			image: "legacy:latest",
+			lastActiveAt: new Date(),
+		};
+		const policy = vi.fn(() => {
+			throw new Error("Operator policy denied recipe");
+		});
+		const state = vi.spyOn(runtime, "state");
+		const manager = managerWith(runtime, record, false, policy);
+		await expect(manager.launch(scope)).rejects.toThrow(
+			"Operator policy denied recipe",
+		);
+		await expect(manager.exec(scope, "do-not-run")).rejects.toThrow(
+			"Operator policy denied recipe",
+		);
+		await expect(
+			manager.startProcess(scope, "do-not-run", { processId: "task-launch" }),
+		).rejects.toThrow("Operator policy denied recipe");
+		expect(state).not.toHaveBeenCalled();
+		expect(policy).toHaveBeenCalledWith(scope, undefined, record);
+	});
+	test("operator policy chooses the image before a record is created", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const launch = vi.spyOn(runtime, "launch");
+		const manager = managerWith(runtime, null, false, () => ({
+			image: "approved@sha256:digest",
+		}));
+		await manager.launch(scope);
+		expect(launch).toHaveBeenCalledWith(
+			expect.objectContaining({ image: "approved@sha256:digest" }),
+		);
+	});
+}
+
+describe("central launch policy boundary", launchPolicyBoundaryTests);

@@ -1,0 +1,68 @@
+# Dedicated loopback-only services; never resets the shared development stack.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: pw
+      POSTGRES_DB: ploy
+    ports:
+      - "127.0.0.1:${PLOY_LOCAL_DB_PORT:-15433}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../packages/db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ploy"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  redis:
+    image: redis:8
+    ports:
+      - "127.0.0.1:${PLOY_LOCAL_REDIS_PORT:-16380}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  minio:
+    image: cgr.dev/chainguard/minio:latest-dev@sha256:c79eec487f2de16a5513d4106e976b8d0d2fc5a87b6c0374cee9fb801a33738f
+    user: "0:0"
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:${PLOY_LOCAL_S3_PORT:-19000}:9000"
+      - "127.0.0.1:${PLOY_LOCAL_S3_CONSOLE_PORT:-19001}:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "-q",
+          "-O",
+          "/dev/null",
+          "http://localhost:9000/minio/health/live",
+        ]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  minio-init:
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:fdb40d819ca51969c86fa76f45a67bb841759daf85d4c6ce9aa86d27f6e47ae9
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-e", "/init/create-bucket.sh"]
+    volumes:
+      - ./minio:/init:ro
+volumes:
+  postgres-data:
+  minio-data:
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: "${PLOY_LOCAL_SUBNET:-10.247.1.0/24}"

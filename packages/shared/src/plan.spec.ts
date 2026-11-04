@@ -4,6 +4,8 @@ import {
 	DEFAULT_WORKER_CPU_LIMIT_MS,
 	DEFAULT_WORKER_JOB_CONCURRENCY,
 	DEFAULT_WORKER_JOB_CPU_LIMIT_MS,
+	PLAN_LOG_RETENTION_DAYS,
+	resolveLogRetentionDays,
 	resolveMonthlyCpuAllowanceMs,
 	resolveWorkerCpuLimitMs,
 	resolveWorkerJobConcurrency,
@@ -13,6 +15,25 @@ import {
 	workerCpuLimitEnvName,
 	workerJobConcurrencyEnvName,
 } from "./plan.js";
+
+describe("resolveLogRetentionDays", () => {
+	it("keeps logs 3 days on Free, 90 on Pro and a year on Enterprise", () => {
+		expect(PLAN_LOG_RETENTION_DAYS).toEqual({
+			free: 3,
+			pro: 90,
+			enterprise: 365,
+		});
+		expect(resolveLogRetentionDays("enterprise", null)).toBe(365);
+	});
+
+	it("prefers the organization's override", () => {
+		expect(resolveLogRetentionDays("free", 30)).toBe(30);
+	});
+
+	it("treats an unknown plan as Free", () => {
+		expect(resolveLogRetentionDays("legacy", undefined)).toBe(3);
+	});
+});
 
 describe("resolveWorkerCpuLimitMs", () => {
 	it.each(["free", "pro", "enterprise"] as const)(
@@ -82,6 +103,7 @@ describe("job CPU limits", () => {
 			queue: 9000,
 			timer: DEFAULT_WORKER_JOB_CPU_LIMIT_MS.timer.pro,
 			workflow: DEFAULT_WORKER_JOB_CPU_LIMIT_MS.workflow.pro,
+			email: DEFAULT_WORKER_JOB_CPU_LIMIT_MS.email.pro,
 		});
 		expect(resolveWorkerCpuLimitMs("pro", env)).toBe(
 			DEFAULT_WORKER_CPU_LIMIT_MS.pro,

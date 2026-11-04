@@ -8,8 +8,7 @@ import {
 	Link2,
 	Mail,
 	MailCheck,
-	Settings,
-	Users,
+	Database,
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
@@ -31,10 +30,6 @@ import {
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-	Tabs,
-	TabsContent,
-	TabsList,
-	TabsTrigger,
 	Label,
 	Input,
 	Switch,
@@ -542,6 +537,9 @@ function AuthSettingsPanel({
 	const emailApproved = email?.access?.status === "approved";
 	const [allowSignups, setAllowSignups] = useState(authBinding.allowSignups);
 	const [requireName, setRequireName] = useState(authBinding.requireName);
+	const [previewsEnabled, setPreviewsEnabled] = useState(
+		authBinding.previewsEnabled,
+	);
 	const [sessionDays, setSessionDays] = useState(
 		String(authBinding.sessionExpiry / SECONDS_PER_DAY),
 	);
@@ -573,6 +571,7 @@ function AuthSettingsPanel({
 		emailCodeEnabled !== authBinding.emailCodeEnabled ||
 		allowSignups !== authBinding.allowSignups ||
 		requireName !== authBinding.requireName ||
+		previewsEnabled !== authBinding.previewsEnabled ||
 		sessionExpiry !== authBinding.sessionExpiry ||
 		emailChanged ||
 		templatesChanged ||
@@ -605,6 +604,7 @@ function AuthSettingsPanel({
 				emailCodeEnabled,
 				allowSignups,
 				requireName,
+				previewsEnabled,
 				sessionExpiry,
 				...(templatesChanged ? { emailTemplates: savedTemplates } : {}),
 				...(emailChanged
@@ -736,6 +736,13 @@ function AuthSettingsPanel({
 						description="Require metadata.name during password and passkey sign-up."
 						checked={requireName}
 						onCheckedChange={setRequireName}
+						disabled={disabled}
+					/>
+					<SettingRow
+						title="Enable on previews"
+						description="Previews use production users, sessions and database. Only trusted repository branches may deploy. Changes to preview database bindings apply after redeployment."
+						checked={previewsEnabled}
+						onCheckedChange={setPreviewsEnabled}
 						disabled={disabled}
 					/>
 					<div className="max-w-xs space-y-2">
@@ -1102,74 +1109,45 @@ export function OrganizationAuthClient({
 				)}
 
 				{currentAuthBinding && orgId && (
-					<Tabs defaultValue="settings">
-						<TabsList>
-							<TabsTrigger value="settings">
-								<Settings className="mr-2 h-4 w-4" />
-								Settings
-							</TabsTrigger>
-							<TabsTrigger value="users">
-								<Users className="mr-2 h-4 w-4" />
-								Users
-							</TabsTrigger>
-						</TabsList>
-
-						<TabsContent value="settings" className="mt-4">
-							<AuthSettingsPanel
-								key={`${currentAuthBinding.id}:${currentAuthBinding.updatedAt}`}
-								orgId={orgId}
-								authBinding={currentAuthBinding}
-								email={organizationEmail}
-								onUpdate={handleUpdateSettings}
-								isUpdating={updateMutation.isPending}
-								canManage={canManage}
-							/>
-						</TabsContent>
-
-						<TabsContent value="users" className="mt-4">
-							<Card>
-								<CardHeader>
-									<CardTitle>User Management</CardTitle>
-									<CardDescription>
-										View and manage users for this project. Users are stored in
-										the{" "}
-										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
-											ploy_users
-										</code>{" "}
-										table in your database.
-									</CardDescription>
-								</CardHeader>
-								<CardContent>
-									<p className="text-sm text-muted-foreground">
-										Linked Google, Apple and GitHub accounts live in{" "}
-										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
-											ploy_identities
-										</code>
-										, passkeys in{" "}
-										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
-											ploy_passkeys
-										</code>
-										, hashed sign-in link tokens in{" "}
-										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
-											ploy_tokens
-										</code>
-										. Use the{" "}
-										<a
-											href={`/dashboard/${orgId}/databases?db=${currentAuthBinding.databaseId}`}
-											className="text-primary hover:underline"
-										>
-											Database
-										</a>{" "}
-										page to query them, or join{" "}
-										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
-											ploy_users.id
-										</code>{" "}
-										from your own tables.
-									</p>
-								</CardContent>
-							</Card>
-						</TabsContent>
-					</Tabs>
+					<>
+						<section
+							aria-labelledby="auth-user-data"
+							className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3"
+						>
+							<div>
+								<h3 id="auth-user-data" className="text-sm font-medium">
+									User data
+								</h3>
+								<p className="text-sm text-muted-foreground">
+									Browse users and sign-in data in your auth database.
+								</p>
+							</div>
+							<Button
+								variant="outline"
+								size="sm"
+								className="max-w-full"
+								render={
+									<Link
+										href={`/dashboard/${orgId}/databases?db=${currentAuthBinding.databaseId}&tab=tables&table=ploy_users`}
+									/>
+								}
+							>
+								<Database className="mr-2 h-4 w-4" />
+								<span className="truncate">
+									{currentAuthBinding.databaseName}
+								</span>
+							</Button>
+						</section>
+						<AuthSettingsPanel
+							key={`${currentAuthBinding.id}:${currentAuthBinding.updatedAt}`}
+							orgId={orgId}
+							authBinding={currentAuthBinding}
+							email={organizationEmail}
+							onUpdate={handleUpdateSettings}
+							isUpdating={updateMutation.isPending}
+							canManage={canManage}
+						/>
+					</>
 				)}
 			</div>
 		</div>

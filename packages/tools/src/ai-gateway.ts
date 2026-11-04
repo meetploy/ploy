@@ -4,9 +4,33 @@ import { db, OrganizationStatus, ProjectStatus } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { AIUsageObserver, isPaidPlan, verifyAIToken } from "@meetploy/shared";
 
+import {
+	consumeAIDelegation,
+	handleAIDelegation,
+	readAIObject,
+} from "./ai-delegation.js";
 import { recordAIUsage } from "./ai-usage.js";
 
 import type { AIUsageEvent } from "@meetploy/shared";
+
+// A delegated request may select only its signed top-level model, never a
+// second routing dialect. Do not inspect application data or tool schemas.
+const DELEGATED_ROUTING_FIELDS = new Set([
+	"models",
+	"fallback",
+	"fallback_models",
+	"fallbackModels",
+	"fallbacks",
+	"routing",
+	"routing_config",
+	"routingConfig",
+	"provider",
+	"providers",
+	"provider_options",
+	"providerOptions",
+	"extra_body",
+	"extraBody",
+]);
 
 const HOP_HEADERS = [
 	"connection",
@@ -47,7 +71,16 @@ export function buildUpstreamHeaders(
 			nominated.has(name) ||
 			name.startsWith("cf-") ||
 			name.startsWith("x-forwarded-") ||
-			name.startsWith("x-ploy-")
+			name.startsWith("x-ploy-") ||
+			name.startsWith("x-llmgateway-") ||
+			[
+				"x-tenant-id",
+				"x-task-id",
+				"x-project-id",
+				"x-deployment-id",
+				"x-grant-id",
+				"x-organization-id",
+			].includes(name)
 		) {
 			continue;
 		}
@@ -90,6 +123,7 @@ function routeAllowed(path: string, method: string): boolean {
 		([
 			"/run",
 			"/v1/chat/completions",
+			"/v1/responses",
 			"/v1/messages",
 			"/v1/embeddings",
 			"/v1/images/generations",
@@ -166,6 +200,23 @@ export async function proxyAIRequest(
 			return failure(403, "Invalid AI deployment attribution");
 		}
 	}
+	if (path === "/delegate" || path === "/delegate/revoke") {
+		return await handleAIDelegation(request, payload, path);
+	}
+	if (
+		payload.delegation &&
+		(request.method !== "POST" ||
+			![
+				"/run",
+				"/v1/chat/completions",
+				"/v1/responses",
+				"/v1/messages",
+				"/v1/embeddings",
+				"/v1/images/generations",
+			].includes(path))
+	) {
+		return failure(403, "AI route is not allowed by delegation");
+	}
 	if (!routeAllowed(path, request.method)) {
 		logger.warn("AI route rejected", { projectId: project.id });
 		return failure(404, "AI endpoint not available");
@@ -198,10 +249,37 @@ export async function proxyAIRequest(
 	let body: BodyInit | undefined =
 		request.method === "POST" ? (request.body ?? undefined) : undefined;
 	const headers = buildUpstreamHeaders(request.headers, apiKey);
+	let delegatedBody: Record<string, unknown> | undefined;
+	if (payload.delegation) {
+		const parsed = await readAIObject(request);
+		if (parsed instanceof Response) {
+			return parsed;
+		}
+		if (
+			typeof parsed.model !== "string" ||
+			!payload.delegation.models.includes(parsed.model)
+		) {
+			return failure(403, "AI model is not allowed by delegation");
+		}
+		if (
+			Object.keys(parsed).some((field) => DELEGATED_ROUTING_FIELDS.has(field))
+		) {
+			return failure(403, "AI routing overrides are not allowed by delegation");
+		}
+		if (headers.has("ai-language-model-id")) {
+			return failure(
+				403,
+				"AI provider model overrides are not allowed by delegation",
+			);
+		}
+		delegatedBody = parsed;
+		body = JSON.stringify(parsed);
+		headers.set("content-type", "application/json");
+	}
 	if (path === "/run") {
 		let parsed: unknown;
 		try {
-			parsed = await request.json();
+			parsed = delegatedBody ?? (await request.json());
 		} catch {
 			return failure(400, "AI.run() requests must use a JSON object body");
 		}
@@ -212,6 +290,26 @@ export async function proxyAIRequest(
 		headers.set("content-type", "application/json");
 	}
 
+	if (path === "/v1/responses") {
+		const prepared = await prepareResponsesRequest(
+			delegatedBody
+				? new Request(request.url, {
+						method: "POST",
+						body: JSON.stringify(delegatedBody),
+					})
+				: request,
+		);
+		if (prepared instanceof Response) {
+			return prepared;
+		}
+		body = prepared;
+		headers.set("content-type", "application/json");
+	}
+
+	const delegationFailure = await consumeAIDelegation(payload);
+	if (delegationFailure) {
+		return delegationFailure;
+	}
 	const started = Date.now();
 	const id = randomUUID();
 	const abort = new AbortController();
@@ -230,6 +328,9 @@ export async function proxyAIRequest(
 			organizationId: project.organizationId,
 			projectId: project.id,
 			deploymentId: payload.deploymentId,
+			tenantId: payload.delegation?.tenantId,
+			taskId: payload.delegation?.taskId,
+			grantId: payload.delegation?.grantId,
 			route: path,
 			method: request.method,
 			status,
@@ -338,4 +439,99 @@ export async function proxyAIRequest(
 		statusText: response.statusText,
 		headers: responseHeaders(response.headers),
 	});
+}
+async function prepareResponsesRequest(
+	request: Request,
+): Promise<string | Response> {
+	const reader = request.body?.getReader();
+	const decoder = new TextDecoder();
+	let text = "";
+	let bytes = 0;
+	try {
+		if (reader) {
+			while (true) {
+				const { value, done } = await reader.read();
+				if (done) {
+					break;
+				}
+				bytes += value.byteLength;
+				if (bytes > 16 * 1024 * 1024) {
+					await reader.cancel().catch(() => undefined);
+					return failure(413, "Responses request exceeds 16 MiB");
+				}
+				text += decoder.decode(value, { stream: true });
+			}
+		}
+		text += decoder.decode();
+	} finally {
+		reader?.releaseLock();
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		return failure(400, "Responses requests must use a JSON object body");
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return failure(400, "Responses requests must use a JSON object body");
+	}
+	const payload = parsed as Record<string, unknown>;
+	if (
+		(payload.store !== undefined && payload.store !== false) ||
+		(payload.background !== undefined && payload.background !== false) ||
+		(payload.previous_response_id !== undefined &&
+			payload.previous_response_id !== null) ||
+		(payload.conversation !== undefined && payload.conversation !== null)
+	) {
+		return failure(
+			400,
+			"Only stateless Responses requests are supported: store=false, no background, conversation or previous_response_id",
+		);
+	}
+	// The upstream credential is shared. Do not let callers reference another tenant's stored files/items or hosted tool state.
+	const pending: unknown[] = [payload.input];
+	while (pending.length) {
+		const value = pending.pop();
+		if (!value || typeof value !== "object") {
+			continue;
+		}
+		if (Array.isArray(value)) {
+			for (const child of value) {
+				pending.push(child);
+			}
+			continue;
+		}
+		const object = value as Record<string, unknown>;
+		if (
+			object.type === "item_reference" ||
+			"file_id" in object ||
+			"file_ids" in object
+		) {
+			return failure(
+				400,
+				"Stored input references are not supported by the stateless Responses proxy",
+			);
+		}
+		for (const child of Object.values(object)) {
+			pending.push(child);
+		}
+	}
+	if (
+		payload.tools !== undefined &&
+		(!Array.isArray(payload.tools) ||
+			payload.tools.some(
+				(tool: unknown) =>
+					!tool ||
+					typeof tool !== "object" ||
+					!["function", "custom"].includes(
+						String((tool as Record<string, unknown>).type),
+					),
+			))
+	) {
+		return failure(
+			400,
+			"Only client-executed function/custom tools are supported by the stateless Responses proxy",
+		);
+	}
+	return JSON.stringify({ ...payload, store: false });
 }

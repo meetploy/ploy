@@ -1,15 +1,15 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import {
 	Activity,
 	AlertTriangle,
 	Cpu,
-	Eye,
 	HardDrive,
 	RefreshCw,
 	Timer,
-	Users,
 } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { use, useState } from "react";
 
 import {
@@ -21,10 +21,17 @@ import {
 	AnalyticsTimeRangeSelect,
 	type AnalyticsTimeRange,
 } from "@/components/analytics/time-range-select";
+import { WebAnalyticsPanel } from "@/components/analytics/web-analytics";
 import { formatBytes, formatMilliseconds } from "@/lib/analytics-format";
 import { useApi } from "@/lib/fetch-client";
 
-import { Button } from "@meetploy/storybook";
+import {
+	Button,
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
+} from "@meetploy/storybook";
 
 export default function AnalyticsPage({
 	params,
@@ -34,6 +41,15 @@ export default function AnalyticsPage({
 	const { projectId } = use(params);
 	const [timeRange, setTimeRange] = useState<AnalyticsTimeRange>("24h");
 	const api = useApi();
+	const queryClient = useQueryClient();
+	const router = useRouter();
+	const pathname = usePathname();
+	const view = useSearchParams().get("view") === "web" ? "web" : "traffic";
+	const setView = (next: string) => {
+		router.replace(next === "web" ? `${pathname}?view=web` : pathname, {
+			scroll: false,
+		});
+	};
 
 	const {
 		data: summaryData,
@@ -53,28 +69,6 @@ export default function AnalyticsPage({
 			params: {
 				path: { id: projectId },
 				query: { timeRange, metric: "requests" },
-			},
-		},
-	);
-
-	const { data: visitorsData, isLoading: visitorsLoading } = api.useQuery(
-		"get",
-		"/projects/{id}/analytics/timeseries",
-		{
-			params: {
-				path: { id: projectId },
-				query: { timeRange, metric: "visitors" },
-			},
-		},
-	);
-
-	const { data: pageviewsData, isLoading: pageviewsLoading } = api.useQuery(
-		"get",
-		"/projects/{id}/analytics/timeseries",
-		{
-			params: {
-				path: { id: projectId },
-				query: { timeRange, metric: "pageviews" },
 			},
 		},
 	);
@@ -123,16 +117,25 @@ export default function AnalyticsPage({
 	const summary = summaryData?.summary;
 
 	const handleRefresh = () => {
-		refetchSummary();
+		void refetchSummary();
+		void queryClient.invalidateQueries({
+			predicate: (query) =>
+				query.queryKey.some(
+					(part) =>
+						typeof part === "string" &&
+						part.startsWith("/projects/") &&
+						(part.includes("/analytics/") || part.includes("/web-analytics/")),
+				),
+		});
 	};
 
 	return (
 		<div className="space-y-6">
-			<div className="flex items-center justify-between">
+			<div className="flex flex-wrap items-center justify-between gap-4">
 				<div>
 					<h1 className="text-2xl font-bold">Analytics</h1>
 					<p className="text-muted-foreground text-sm">
-						Monitor your project&apos;s traffic and performance
+						Traffic counts every request; web analytics counts browser pageviews
 					</p>
 				</div>
 				<div className="flex items-center gap-2">
@@ -144,124 +147,114 @@ export default function AnalyticsPage({
 				</div>
 			</div>
 
-			{/* Metric Cards */}
-			<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
-				<AnalyticsMetricCard
-					title="Total Requests"
-					value={summary?.totalRequests?.toLocaleString() ?? "0"}
-					icon={Activity}
-					isLoading={summaryLoading}
-				/>
-				<AnalyticsMetricCard
-					title="Unique Visitors"
-					value={summary?.uniqueVisitors?.toLocaleString() ?? "0"}
-					icon={Users}
-					iconColor="text-blue-500"
-					isLoading={summaryLoading}
-				/>
-				<AnalyticsMetricCard
-					title="Pageviews"
-					value={summary?.pageviews?.toLocaleString() ?? "0"}
-					icon={Eye}
-					iconColor="text-green-500"
-					isLoading={summaryLoading}
-				/>
-				<AnalyticsMetricCard
-					title="Errors"
-					value={summary?.errors?.toLocaleString() ?? "0"}
-					icon={AlertTriangle}
-					iconColor="text-red-500"
-					isLoading={summaryLoading}
-				/>
-				<AnalyticsMetricCard
-					title="Bandwidth"
-					value={
-						summary?.totalBandwidth
-							? formatBytes(Number(summary.totalBandwidth))
-							: "0 B"
-					}
-					description={`${formatBytes(Number(summary?.totalRequestBytes ?? 0))} in · ${formatBytes(Number(summary?.totalResponseBytes ?? 0))} out`}
-					icon={HardDrive}
-					iconColor="text-purple-500"
-					isLoading={summaryLoading}
-				/>
-			</div>
+			<Tabs value={view} onValueChange={setView}>
+				<TabsList>
+					<TabsTrigger value="traffic">Traffic</TabsTrigger>
+					<TabsTrigger value="web">Web analytics</TabsTrigger>
+				</TabsList>
+				<TabsContent value="web" className="mt-6">
+					<WebAnalyticsPanel projectId={projectId} timeRange={timeRange} />
+				</TabsContent>
+				<TabsContent value="traffic" className="mt-6 space-y-6">
+					<p className="text-muted-foreground text-sm">
+						All requests served by your deployments, including assets, APIs and
+						bots.
+					</p>
 
-			{/* Performance and compute */}
-			<div className="grid gap-4 md:grid-cols-3">
-				<AnalyticsMetricCard
-					title="Avg Response Time"
-					value={formatMilliseconds(summary?.avgResponseTime)}
-					description="Wall time per request"
-					icon={Timer}
-					iconColor="text-amber-500"
-					isLoading={summaryLoading}
-				/>
-				<AnalyticsMetricCard
-					title="Avg CPU Time"
-					value={formatMilliseconds(summary?.avgCpuTime)}
-					description="CPU time per request"
-					icon={Cpu}
-					iconColor="text-cyan-500"
-					isLoading={summaryLoading}
-				/>
-				<AnalyticsMetricCard
-					title="Total CPU Time"
-					value={formatMilliseconds(summary?.totalCpuTime ?? 0)}
-					description="Across all requests in this period"
-					icon={Cpu}
-					iconColor="text-cyan-500"
-					isLoading={summaryLoading}
-				/>
-			</div>
+					{/* Metric Cards */}
+					<div className="grid gap-4 md:grid-cols-3">
+						<AnalyticsMetricCard
+							title="Total Requests"
+							value={summary?.totalRequests?.toLocaleString() ?? "0"}
+							icon={Activity}
+							isLoading={summaryLoading}
+						/>
+						<AnalyticsMetricCard
+							title="Errors"
+							value={summary?.errors?.toLocaleString() ?? "0"}
+							icon={AlertTriangle}
+							iconColor="text-red-500"
+							isLoading={summaryLoading}
+						/>
+						<AnalyticsMetricCard
+							title="Bandwidth"
+							value={
+								summary?.totalBandwidth
+									? formatBytes(Number(summary.totalBandwidth))
+									: "0 B"
+							}
+							description={`${formatBytes(Number(summary?.totalRequestBytes ?? 0))} in · ${formatBytes(Number(summary?.totalResponseBytes ?? 0))} out`}
+							icon={HardDrive}
+							iconColor="text-purple-500"
+							isLoading={summaryLoading}
+						/>
+					</div>
 
-			{/* Charts */}
-			<div className="grid gap-4 md:grid-cols-2">
-				<AnalyticsChart
-					title="Requests Over Time"
-					data={requestsData?.data ?? []}
-					isLoading={requestsLoading}
-					color="var(--color-chart-1)"
-				/>
-				<AnalyticsChart
-					title="Unique Visitors Over Time"
-					data={visitorsData?.data ?? []}
-					isLoading={visitorsLoading}
-					color="var(--color-chart-2)"
-				/>
-				<AnalyticsChart
-					title="Pageviews Over Time"
-					data={pageviewsData?.data ?? []}
-					isLoading={pageviewsLoading}
-					color="var(--color-chart-3)"
-				/>
-				<AnalyticsChart
-					title="Errors Over Time"
-					data={errorsData?.data ?? []}
-					isLoading={errorsLoading}
-					color="var(--color-chart-5)"
-				/>
-				<AnalyticsChart
-					title="Response Time Over Time"
-					data={responseTimeData?.data ?? []}
-					isLoading={responseTimeLoading}
-					color="var(--color-chart-4)"
-					formatValue={formatMilliseconds}
-				/>
-				<AnalyticsChart
-					title="CPU Time Over Time"
-					data={cpuTimeData?.data ?? []}
-					isLoading={cpuTimeLoading}
-					color="var(--color-chart-2)"
-					formatValue={formatMilliseconds}
-				/>
-			</div>
+					{/* Performance and compute */}
+					<div className="grid gap-4 md:grid-cols-3">
+						<AnalyticsMetricCard
+							title="Avg Response Time"
+							value={formatMilliseconds(summary?.avgResponseTime)}
+							description="Wall time per request"
+							icon={Timer}
+							iconColor="text-amber-500"
+							isLoading={summaryLoading}
+						/>
+						<AnalyticsMetricCard
+							title="Avg CPU Time"
+							value={formatMilliseconds(summary?.avgCpuTime)}
+							description="CPU time per request"
+							icon={Cpu}
+							iconColor="text-cyan-500"
+							isLoading={summaryLoading}
+						/>
+						<AnalyticsMetricCard
+							title="Total CPU Time"
+							value={formatMilliseconds(summary?.totalCpuTime ?? 0)}
+							description="Across all requests in this period"
+							icon={Cpu}
+							iconColor="text-cyan-500"
+							isLoading={summaryLoading}
+						/>
+					</div>
 
-			{/* Top Paths */}
-			<AnalyticsTopPaths
-				paths={topPathsData?.paths ?? []}
-				isLoading={topPathsLoading}
-			/>
+					{/* Charts */}
+					<div className="grid gap-4 md:grid-cols-2">
+						<AnalyticsChart
+							title="Requests Over Time"
+							data={requestsData?.data ?? []}
+							isLoading={requestsLoading}
+							color="var(--color-chart-1)"
+						/>
+						<AnalyticsChart
+							title="Errors Over Time"
+							data={errorsData?.data ?? []}
+							isLoading={errorsLoading}
+							color="var(--color-chart-5)"
+						/>
+						<AnalyticsChart
+							title="Response Time Over Time"
+							data={responseTimeData?.data ?? []}
+							isLoading={responseTimeLoading}
+							color="var(--color-chart-4)"
+							formatValue={formatMilliseconds}
+						/>
+						<AnalyticsChart
+							title="CPU Time Over Time"
+							data={cpuTimeData?.data ?? []}
+							isLoading={cpuTimeLoading}
+							color="var(--color-chart-2)"
+							formatValue={formatMilliseconds}
+						/>
+					</div>
+
+					{/* Top Paths */}
+					<AnalyticsTopPaths
+						paths={topPathsData?.paths ?? []}
+						isLoading={topPathsLoading}
+					/>
+				</TabsContent>
+			</Tabs>
 		</div>
 	);
 }

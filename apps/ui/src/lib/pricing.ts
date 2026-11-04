@@ -59,7 +59,7 @@ export const PRICING_PLANS: PricingPlan[] = [
 			"Advanced security features",
 			"Custom integrations",
 			"On-boarding assistance",
-			"Unlimited data retention",
+			"1-year data retention (configurable)",
 			"24/7 premium support",
 		],
 		popular: false,

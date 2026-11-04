@@ -2,6 +2,7 @@ import { runEdgeDnsCheck } from "@/edge-tls/dns-check.js";
 import { runEdgeSweep } from "@/edge-tls/sweep.js";
 import { runEdgeCertificateSync } from "@/edge-tls/sync.js";
 
+import { processEmailDeliveryNotifications } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 
 import { processAnalyticsAggregationJob } from "./analytics-aggregator.js";
@@ -12,12 +13,20 @@ import {
 } from "./diagnostic-aggregation.js";
 import { processDnsDelegationJob, processDnsSyncJob } from "./dns-sync.js";
 import { processEmailDomainsJob } from "./email-domains.js";
+import { processEmailInboundJob } from "./email-inbound.js";
 import { processInsightsAggregationJob } from "./insights-aggregator.js";
 import { processLogRetentionJob } from "./log-retention.js";
+import { processProductAnalyticsRevenueJob } from "./product-analytics-revenue.js";
 
 import type { WorkerJob } from "./types.js";
 
 export const JOBS: WorkerJob[] = [
+	{
+		name: "product-analytics-revenue",
+		lockKey: "worker:product-analytics-revenue:lock",
+		intervalMs: 15000,
+		execute: processProductAnalyticsRevenueJob,
+	},
 	{
 		name: "diagnostic-aggregation",
 		lockKey: "worker:diagnostic-aggregation:lock",
@@ -53,6 +62,18 @@ export const JOBS: WorkerJob[] = [
 		lockKey: "worker:email-domains:lock",
 		intervalMs: 5 * 60 * 1000,
 		execute: processEmailDomainsJob,
+	},
+	{
+		name: "email-delivery-notifications",
+		lockKey: "worker:email-delivery-notifications:lock",
+		intervalMs: 1000,
+		execute: processEmailDeliveryNotifications,
+	},
+	{
+		name: "email-inbound",
+		lockKey: "worker:email-inbound:lock",
+		intervalMs: 5000,
+		execute: processEmailInboundJob,
 	},
 	{
 		name: "log-retention",

@@ -4,7 +4,10 @@ import { fileURLToPath } from "node:url";
 
 import { getWorkflowName } from "@/config/ploy-config.js";
 
-import { normalizeAuthEmailTemplates } from "@meetploy/shared";
+import {
+	emailPatternMatches,
+	normalizeAuthEmailTemplates,
+} from "@meetploy/shared";
 
 import {
 	EMULATOR_AUTH_TABLE_NAMES,
@@ -15,6 +18,8 @@ import {
 	clearEmulatorEmails,
 	getEmulatorEmail,
 	listEmulatorEmails,
+	relayTestReply,
+	sendTestInboundEmail,
 } from "./email-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -28,8 +33,9 @@ export interface DashboardWorkspaceProject {
 	config: PloyConfig;
 	workerUrl?: string;
 	/**
-	 * Target for cron triggers when the project has no dispatchable worker
-	 * URL — a Next.js app receives them on its /ploy-handler route.
+	 * Target for cron triggers and test emails when the project has no
+	 * dispatchable worker URL — a Next.js app receives them on its
+	 * /ploy-handler route.
 	 */
 	cronWorkerUrl?: string;
 }
@@ -37,7 +43,10 @@ export interface DashboardWorkspaceProject {
 export interface DashboardRoutesOptions {
 	workspace?: DashboardWorkspaceProject[];
 	workerUrl?: string;
-	/** Cron-only dispatch target, preferred over `workerUrl` for triggers. */
+	/**
+	 * Next.js /ploy-handler route: preferred over `workerUrl` for cron
+	 * triggers, and the fallback for test emails.
+	 */
 	cronWorkerUrl?: string;
 	/** Shared sandbox manager, used to expose live sandbox insights. */
 	sandboxManager?: SandboxManager;
@@ -260,6 +269,49 @@ export function createDashboardRoutes(
 		});
 	}
 
+	// Send a test email to the worker's email() handler.
+	if (config.email) {
+		app.post("/api/email/test", async (c) => {
+			const body = (await c.req.json().catch(() => null)) as {
+				from?: unknown;
+				to?: unknown;
+				subject?: unknown;
+				text?: unknown;
+			} | null;
+			const field = (value: unknown) =>
+				typeof value === "string" ? value.trim() : "";
+			const input = {
+				from: field(body?.from),
+				to: field(body?.to),
+				subject: field(body?.subject),
+				text: typeof body?.text === "string" ? body.text : "",
+			};
+			if (!input.from || !input.to) {
+				return c.json({ error: "From and To are required" }, 400);
+			}
+			const relayed = relayTestReply(dbManager.emulatorDb, input);
+			if (relayed) {
+				return c.json(relayed);
+			}
+			const project = workspace?.find((p) =>
+				p.config.email?.receive?.some((pattern) =>
+					emailPatternMatches(pattern.toLowerCase(), input.to),
+				),
+			);
+			// A Next.js app has no worker URL; its /ploy-handler route runs
+			// the email() handler instead.
+			const workerUrl =
+				project?.workerUrl ??
+				project?.cronWorkerUrl ??
+				options.workerUrl ??
+				options.cronWorkerUrl;
+			if (!workerUrl) {
+				return c.json({ error: "Worker URL not configured" }, 500);
+			}
+			return c.json(await sendTestInboundEmail(workerUrl, input));
+		});
+	}
+
 	// Auth Database API routes (uses emulatorDb for auth tables)
 	if (config.auth) {
 		app.get("/api/auth/tables", (c) => {
@@ -468,7 +520,7 @@ export function createDashboardRoutes(
 					return c.json({
 						sessionTokenExpiry: 604800,
 						allowSignups: true,
-						requireEmailVerification: false,
+						requireEmailVerification: true,
 						requireName: false,
 						emailTemplates: null,
 					});

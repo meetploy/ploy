@@ -22,7 +22,12 @@ export const analyticsTimeRangeSchema = z
 
 export const analyticsSummarySchema = z.object({
 	totalRequests: z.number(),
-	uniqueVisitors: z.number(),
+	uniqueVisitors: z
+		.number()
+		.describe(
+			"Deprecated name: sum of per-deployment hourly visitor estimates, not distinct people across the selected range.",
+		),
+
 	pageviews: z.number(),
 	errors: z.number(),
 	// Request plus response body bytes, as a decimal string (may exceed 2^53).
@@ -62,6 +67,7 @@ export type AnalyticsMetric = z.infer<typeof analyticsMetricSchema>;
 export const EMPTY_ANALYTICS_SUMMARY: AnalyticsSummary = {
 	totalRequests: 0,
 	uniqueVisitors: 0,
+
 	pageviews: 0,
 	errors: 0,
 	totalBandwidth: "0",
@@ -93,6 +99,7 @@ export function summarizeAnalyticsHours(
 	for (const hour of hours) {
 		summary.totalRequests += hour.totalRequests;
 		summary.uniqueVisitors += hour.uniqueVisitors;
+
 		summary.pageviews += hour.pageviews;
 		summary.errors += hour.errors;
 		totalRequestBytes += BigInt(hour.totalRequestSize || 0);

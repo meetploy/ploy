@@ -23,6 +23,8 @@ import {
 	type WorkerJobCpuLimitsMs,
 } from "@meetploy/shared";
 
+import { canUseProductionAuth } from "./auth-access.js";
+
 interface DatabaseBinding {
 	bindingName: string;
 	databaseId: string;
@@ -294,6 +296,7 @@ async function getProjectWithBindings(projectId: string) {
 		columns: { id: true },
 		with: {
 			organization: { columns: { plan: true, usageLimitedAt: true } },
+			repository: { columns: { defaultBranch: true } },
 			environmentVariables: { columns: { key: true, value: true } },
 			databaseBindings: {
 				columns: { bindingName: true, databaseId: true },
@@ -342,7 +345,14 @@ async function getProjectWithBindings(projectId: string) {
 					},
 				},
 			},
-			authBinding: { columns: { bindingName: true, databaseId: true } },
+			authBinding: {
+				columns: {
+					bindingName: true,
+					databaseId: true,
+					schemaReady: true,
+					previewsEnabled: true,
+				},
+			},
 			emailBinding: { columns: { bindingName: true } },
 		},
 	});
@@ -419,6 +429,7 @@ async function resolveProjectBindings(
 				commitSha: true,
 				branch: true,
 				skewProtection: true,
+				sourceVerified: true,
 			},
 		}),
 	]);
@@ -430,12 +441,23 @@ async function resolveProjectBindings(
 		return acc;
 	}, {});
 
+	const authBindingRow = projectWithBindings?.authBinding;
+	// Block every alias of the auth database when preview access is disabled
+	// or the builder has not verified this deployment's repository ancestry.
+	const defaultBranch = projectWithBindings?.repository?.defaultBranch;
+	const canUseAuth = canUseProductionAuth(
+		deployment,
+		defaultBranch,
+		authBindingRow,
+	);
 	const databaseBindings: DatabaseBinding[] = (
 		projectWithBindings?.databaseBindings ?? []
-	).map((b) => ({
-		bindingName: b.bindingName,
-		databaseId: b.databaseId,
-	}));
+	)
+		.filter((b) => canUseAuth || b.databaseId !== authBindingRow?.databaseId)
+		.map((b) => ({
+			bindingName: b.bindingName,
+			databaseId: b.databaseId,
+		}));
 	const queueBindings: QueueBinding[] = (
 		projectWithBindings?.queueBindings ?? []
 	).map((b) => ({
@@ -491,13 +513,13 @@ async function resolveProjectBindings(
 			project.id,
 			projectWithBindings?.serviceBindings ?? [],
 		);
-	const authBindingRow = projectWithBindings?.authBinding;
-	const authBinding: AuthBinding | null = authBindingRow
-		? {
-				bindingName: authBindingRow.bindingName,
-				databaseId: authBindingRow.databaseId,
-			}
-		: null;
+	const authBinding: AuthBinding | null =
+		canUseAuth && authBindingRow
+			? {
+					bindingName: authBindingRow.bindingName,
+					databaseId: authBindingRow.databaseId,
+				}
+			: null;
 
 	const enrichedEnvVars =
 		deployment?.commitSha && deployment?.branch

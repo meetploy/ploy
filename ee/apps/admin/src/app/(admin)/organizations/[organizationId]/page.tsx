@@ -20,6 +20,7 @@ import {
 } from "@meetploy/storybook";
 
 import { OrganizationPlanClient } from "./plan-client";
+import { OrganizationRetentionClient } from "./retention-client";
 
 import type { ReactNode } from "react";
 
@@ -139,6 +140,12 @@ export default async function OrganizationDetailPage({
 				key={organization.plan}
 				organizationId={organization.id}
 				plan={organization.plan}
+			/>
+
+			<OrganizationRetentionClient
+				key={`${organization.logRetention.days}:${organization.logRetention.overrideDays}`}
+				organizationId={organization.id}
+				logRetention={organization.logRetention}
 			/>
 
 			<Card>

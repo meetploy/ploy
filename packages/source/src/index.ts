@@ -7,3 +7,4 @@ export * from "./provider.js";
 export * from "./status-reporter.js";
 export * from "./types.js";
 export * from "./webhook.js";
+export * from "./repository-broker.js";

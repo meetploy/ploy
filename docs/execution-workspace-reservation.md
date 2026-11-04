@@ -1,0 +1,21 @@
+# Private V3 recovery reservation and legacy-effect guards
+
+Status: **local, unmounted backend implementation**. New metadata reservation does not create/wake a VM, invoke Root, start an agent, install credentials or grant an effect. Runtime/native/hosted/public capabilities stay false. No SQL migration, deadline renewal, source upload or provider proof is introduced.
+
+`reserveWorkspaceRecovery` accepts the separate strict V3 descriptor and expected allocation CAS. It reads the actual enrolled issuer, immutable initial allocation and exact positively erased predecessor under the actual allocation lock. The descriptor's entire derived initial subject must equal the original stored initial subject before loading a platform signer or querying Source. A fresh existing signed `recovery-admission` response must match the FULL V3-derived recovery subject, policy revision and publication hash. Caller descriptor/hash/row labels are not authority. Issuer and full predecessor/allocation state are reread after Source; time and lock fences surround awaited work and the actual transaction.
+
+Only then does the platform assign a fresh private physical namespace and sandbox row, compute the assigned scope, and call the actual DAO to reserve the new attempt. The SAME original birth CAS stores `journal.recoveryAdmissionV3` and the full bound subject. This journal field is optional ONLY for reading existing metadata; it is REQUIRED at NEW recovery birth. The Source must have created its actual descriptor from its own verified immutable capture, receipt, current resources and funding—not a caller digest. Initial V2 derivation remains unchanged.
+
+Actual DAO behavior:
+
+- `reserveNext` rejects missing/inconsistent V3 provenance before inserts; checks the exact predecessor attempt/epoch/boot/positive erase receipt and actual parent CAS; and atomically switches the current attempt pointer. It checks original admission freshness and synchronous lock authority around each awaited transaction step, including after inserts and before commit.
+- `unchangedAttempt` rejects removal, mutation or adding/backfilling the descriptor into an old existing attempt, even when the submitted derived subject is otherwise self-consistent.
+- The record schema validates any present descriptor against the entire actual bound recovery subject. Historical descriptor-absent rows stay readable, but the negative `assertExecutionWorkspaceRecoveryBinding` guard refuses their use for physical create, controller install, current Root platform authorization and signed Root effect snapshots. The guard itself is never authorization.
+
+An uncertain reservation acknowledgement is not replayed or converted to a new row. This metadata API exposes no provider or guest runtime port. Physical allocation remains its own separately fresh-authorized, durable-custody operation, with provider-expiry verification false. Root claim-use production, original assertion commitment birth, one-shot dispatch/ticket authentication and real guest observation remain separate gates.
+
+## Deterministic evidence
+
+The retained actual-PostgreSQL legacy-birth oracle first reproduced acceptance without a V3 descriptor. Its initial fixture accidentally reused a unique idempotency key and was rejected for that unrelated reason; the fixture was corrected BEFORE retaining the genuine RED. The actual DAO now rejects that descriptor-absent birth.
+
+Seven actual owned PostgreSQL cases cover that legacy rejection, positive fully signed V3 birth, raced birth, durable descriptor removal/backfill denial with historical reads, physical/controller denial before provider/Root calls, and transaction expiry rollback before/after insertion, and a lost actual commit acknowledgement retaining metadata without replay or any returned permission. Thirteen memory cases cover full Source proof, caller digest substitution, ownership/custody/CAS/funding conditions, original expiry, lock loss and uncertain acknowledgement. Two core cases ensure old metadata cannot become a Root snapshot and initial V2 remains unchanged. Related existing allocation/controller/Root snapshot cases were also run. These fixtures use synthetic signed Source facts and synthetic positive erasure metadata, not genuine provider receipts or Root proof.

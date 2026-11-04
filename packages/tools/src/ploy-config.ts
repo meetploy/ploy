@@ -78,6 +78,10 @@ export interface PloyAuthConfig {
 	 * Must be uppercase with underscores.
 	 */
 	binding: string;
+	/** Seed new production auth bindings only; defaults false. Dashboard settings win on redeploy. */
+	allow_signups?: boolean;
+	/** Seed new production auth bindings only; defaults true. Dashboard settings win on redeploy. */
+	require_email_verification?: boolean;
 }
 
 /**
@@ -93,6 +97,17 @@ export interface PloyEmailConfig {
 	 * any address on a verified domain of the organization is allowed.
 	 */
 	allowed_from?: string[];
+	/**
+	 * Addresses (`support@acme.ploy.email`) or whole domains (`*@in.acme.com`)
+	 * whose mail is delivered to the worker's `email()` handler.
+	 */
+	receive?: string[];
+	/**
+	 * Gives the project a private receive-only address
+	 * (`<random>@in.ploy.email`) delivered to its `email()` handler. Works
+	 * without email access.
+	 */
+	inbox?: boolean;
 }
 
 /** Maximum user-configurable workflow timeout: 60 minutes. */
@@ -1068,6 +1083,15 @@ export function validatePloyConfig(
 		}
 	}
 
+	for (const key of ["allow_signups", "require_email_verification"] as const) {
+		if (
+			config.auth?.[key] !== undefined &&
+			typeof config.auth[key] !== "boolean"
+		) {
+			throw new Error(`'auth.${key}' in ${configFile} must be true or false`);
+		}
+	}
+
 	validateEmailConfig(config.email, configFile);
 
 	return validatedConfig;
@@ -1113,6 +1137,26 @@ function validateEmailConfig(
 		}
 	}
 
+	if (email.inbox !== undefined && typeof email.inbox !== "boolean") {
+		throw new Error(`'email.inbox' in ${configFile} must be true or false`);
+	}
+
+	if (email.receive !== undefined) {
+		if (!Array.isArray(email.receive)) {
+			throw new Error(
+				`'email.receive' in ${configFile} must be a list of addresses or '*@domain' patterns`,
+			);
+		}
+		for (const pattern of email.receive) {
+			if (normalizeEmailPattern(pattern) === null) {
+				throw new Error(
+					`Invalid receive pattern '${String(pattern)}' in email.receive in ${configFile}. ` +
+						`Use an address (support@acme.ploy.email) or a whole domain (*@in.acme.com).`,
+				);
+			}
+		}
+	}
+
 	if (email.from !== undefined) {
 		const from =
 			typeof email.from === "string" ? parseMailbox(email.from) : null;
@@ -1125,7 +1169,11 @@ function validateEmailConfig(
 		if (
 			email.allowed_from?.length &&
 			!isSenderAllowed(
-				{ defaultFrom: null, allowedFrom: email.allowed_from, receive: [] },
+				{
+					defaultFrom: null,
+					allowedFrom: email.allowed_from,
+					receive: email.receive ?? [],
+				},
 				from.address,
 			)
 		) {

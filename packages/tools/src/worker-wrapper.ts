@@ -251,12 +251,42 @@ export function generateWorkerWrapperCode(
     }`;
 	}
 
-	// Ploy Email: the emulator captures every email into the local inbox.
-	if (config.email?.binding && mockServiceUrl) {
-		imports.push('import { initializeEmail } from "__ploy_email_runtime__";');
-		bindings.push(
-			`  ${config.email.binding}: initializeEmail({ fetch: (url, init) => fetch(url, init) }, ${JSON.stringify(`${mockServiceUrl}/email/`)}),`,
+	// Ploy Email: the emulator captures every email into the local inbox, and
+	// its dashboard delivers test emails to the email() handler.
+	let emailHandlerCode = "";
+	if (config.email && mockServiceUrl) {
+		const emailService = "{ fetch: (url, init) => fetch(url, init) }";
+		const emailEndpoint = JSON.stringify(`${mockServiceUrl}/email/`);
+		imports.push(
+			'import { initializeEmail, createInboundEmail } from "__ploy_email_runtime__";',
 		);
+		if (config.email.binding) {
+			bindings.push(
+				`  ${config.email.binding}: initializeEmail(${emailService}, ${emailEndpoint}),`,
+			);
+		}
+		emailHandlerCode = `
+  // Handle received email delivery
+  if (request.headers.get("X-Ploy-Email-Trigger") === "true") {
+    if (typeof userWorker.email !== "function") {
+      return new Response(JSON.stringify({ success: false, code: "no_email_handler", error: "No email handler defined" }), {
+        status: 501,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+    const inbound = await createInboundEmail(request, ${emailService}, ${emailEndpoint});
+    try {
+      await userWorker.email(inbound.message, injectedEnv, ctx);
+      return new Response(JSON.stringify(inbound.result()), {
+        headers: { "Content-Type": "application/json" }
+      });
+    } catch (error) {
+      return new Response(JSON.stringify({ success: false, error: String(error) }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+  }`;
 	}
 
 	// Build workflow retries lookup map
@@ -315,6 +345,12 @@ export function generateWorkerWrapperCode(
           headers: { "Content-Type": "application/json" }
         });
       } catch (error) {
+          if (error instanceof Error && error.name === "WorkflowAcknowledgementError") {
+            return new Response(JSON.stringify({ success: false, acknowledgementPending: true, error: error.message }), {
+              status: 202,
+              headers: { "Content-Type": "application/json" }
+            });
+          }
         return new Response(JSON.stringify({ success: false, error: String(error) }), {
           status: 500,
           headers: { "Content-Type": "application/json" }
@@ -466,6 +502,7 @@ export default {
   async fetch(request, env, ctx) {
     const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
     ${cronHandlerCode}
+    ${emailHandlerCode}
     ${timerHandlerCode}
     ${workflowHandlerCode}
     ${queueHandlerCode}${authProxyCode}

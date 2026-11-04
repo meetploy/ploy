@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { organizationAuthImport } from "@/routes/organization-auth-import.js";
+import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
 import {
 	buildProjectUrls,
 	projectUrlsSchema,
@@ -2349,6 +2351,8 @@ const authBindingSchema = z.object({
 	bindingName: z.string(),
 	allowSignups: z.boolean(),
 	requireName: z.boolean(),
+	/** Previews share production users, sessions and database. */
+	previewsEnabled: z.boolean(),
 	passwordEnabled: z.boolean(),
 	passkeyEnabled: z.boolean(),
 	/** Email sign-in links; only work while the organization can send email. */
@@ -2386,6 +2390,7 @@ function serializeAuthBinding(
 		bindingName: binding.bindingName,
 		allowSignups: binding.allowSignups,
 		requireName: binding.requireName,
+		previewsEnabled: binding.previewsEnabled,
 		passwordEnabled: binding.passwordEnabled,
 		passkeyEnabled: binding.passkeyEnabled,
 		magicLinkEnabled: binding.magicLinkEnabled,
@@ -2515,6 +2520,7 @@ const authProviderUpdateSchema = z.object({
 const updateAuthBindingSettingsSchema = z.object({
 	allowSignups: z.boolean().optional(),
 	requireName: z.boolean().optional(),
+	previewsEnabled: z.boolean().optional(),
 	passwordEnabled: z.boolean().optional(),
 	passkeyEnabled: z.boolean().optional(),
 	magicLinkEnabled: z.boolean().optional(),
@@ -2923,5 +2929,8 @@ organization.openapi(previewOrganizationAuthEmail, async (c) => {
 		200,
 	);
 });
+
+organization.route("/", organizationAuthImport);
+organization.route("/", organizationAuthProviderImport);
 
 export default organization;

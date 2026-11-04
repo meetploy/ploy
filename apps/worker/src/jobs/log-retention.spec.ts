@@ -73,12 +73,25 @@ async function cleanup(): Promise<void> {
 	await db.execute(
 		sql`delete from request_log_correlation where request_id like 'req-ret-%'`,
 	);
+	// Orphaned logs left by other suites would add batches to the counts below.
+	await db.execute(
+		sql`delete from request_log r where not exists (select 1 from deployment d where d.id = r.deployment_id)`,
+	);
+	await db.execute(
+		sql`delete from live_log l where not exists (select 1 from deployment d where d.id = l.deployment_id)`,
+	);
 	await db
 		.delete(tables.requestLog)
 		.where(inArray(tables.requestLog.deploymentId, allDeploymentIds));
 	await db
 		.delete(tables.liveLog)
 		.where(inArray(tables.liveLog.deploymentId, allDeploymentIds));
+	await db
+		.delete(tables.analyticsVisitor)
+		.where(inArray(tables.analyticsVisitor.deploymentId, allDeploymentIds));
+	await db
+		.delete(tables.analyticsBreakdown)
+		.where(inArray(tables.analyticsBreakdown.deploymentId, allDeploymentIds));
 	await db
 		.delete(tables.deployment)
 		.where(inArray(tables.deployment.id, allDeploymentIds));
@@ -134,7 +147,8 @@ describe("log retention", () => {
 		await insertRequestLog("ret-free-recent", OrganizationPlan.FREE, 1);
 		await insertRequestLog("ret-pro-mid", OrganizationPlan.PRO, 30);
 		await insertRequestLog("ret-pro-old", OrganizationPlan.PRO, 120);
-		await insertRequestLog("ret-ent-old", OrganizationPlan.ENTERPRISE, 1000);
+		await insertRequestLog("ret-ent-mid", OrganizationPlan.ENTERPRISE, 200);
+		await insertRequestLog("ret-ent-old", OrganizationPlan.ENTERPRISE, 400);
 
 		await processLogRetentionJob();
 
@@ -144,10 +158,47 @@ describe("log retention", () => {
 		});
 
 		expect(remaining.map((r) => r.id).sort()).toEqual([
-			"ret-ent-old",
+			"ret-ent-mid",
 			"ret-free-recent",
 			"ret-pro-mid",
 		]);
+	});
+
+	test("applies an organization's retention override", async () => {
+		await db
+			.update(tables.organization)
+			.set({ logRetentionDays: 10 })
+			.where(inArray(tables.organization.id, [orgId(OrganizationPlan.PRO)]));
+		await db
+			.update(tables.organization)
+			.set({ logRetentionDays: 1000 })
+			.where(
+				inArray(tables.organization.id, [orgId(OrganizationPlan.ENTERPRISE)]),
+			);
+		await insertRequestLog("ret-override-pro-old", OrganizationPlan.PRO, 30);
+		await insertRequestLog("ret-override-pro-new", OrganizationPlan.PRO, 5);
+		await insertRequestLog(
+			"ret-override-ent-kept",
+			OrganizationPlan.ENTERPRISE,
+			400,
+		);
+		await insertLiveLog("ret-override-pro-live", OrganizationPlan.PRO, 30);
+
+		await processLogRetentionJob();
+
+		const requestLogs = await db.query.requestLog.findMany({
+			where: { deploymentId: { in: allDeploymentIds } },
+			columns: { id: true },
+		});
+		expect(requestLogs.map((r) => r.id).sort()).toEqual([
+			"ret-override-ent-kept",
+			"ret-override-pro-new",
+		]);
+		const liveLogs = await db.query.liveLog.findMany({
+			where: { deploymentId: { in: allDeploymentIds } },
+			columns: { id: true },
+		});
+		expect(liveLogs).toEqual([]);
 	});
 
 	test("deletes diagnostics correlation links with their request logs", async () => {
@@ -182,11 +233,8 @@ describe("log retention", () => {
 			await insertLiveLog("ret-live-free-boundary", OrganizationPlan.FREE, 3);
 			await insertLiveLog("ret-live-pro-mid", OrganizationPlan.PRO, 30);
 			await insertLiveLog("ret-live-pro-old", OrganizationPlan.PRO, 120);
-			await insertLiveLog(
-				"ret-live-ent-old",
-				OrganizationPlan.ENTERPRISE,
-				1000,
-			);
+			await insertLiveLog("ret-live-ent-mid", OrganizationPlan.ENTERPRISE, 200);
+			await insertLiveLog("ret-live-ent-old", OrganizationPlan.ENTERPRISE, 400);
 			await db.insert(tables.liveLog).values({
 				id: "ret-live-old-event-new-creation",
 				deploymentId: deploymentId(OrganizationPlan.FREE),
@@ -204,7 +252,7 @@ describe("log retention", () => {
 				columns: { id: true },
 			});
 			expect(remaining.map((row) => row.id).sort()).toEqual([
-				"ret-live-ent-old",
+				"ret-live-ent-mid",
 				"ret-live-free-boundary",
 				"ret-live-old-event-new-creation",
 				"ret-live-pro-mid",
@@ -241,7 +289,7 @@ describe("log retention", () => {
 		await db.execute(sql`
 			INSERT INTO live_log (id, deployment_id, request_url, message, created_at)
 			SELECT 'ret-live-skew-' || n, ${deploymentId(OrganizationPlan.ENTERPRISE)},
-				'https://example.test/', '{}'::jsonb, now() - interval '1000 days'
+				'https://example.test/', '{}'::jsonb, now() - interval '300 days'
 			FROM generate_series(1, 100000) AS n
 		`);
 		await insertLiveLog("ret-live-skew-free-old", OrganizationPlan.FREE, 5);
@@ -301,6 +349,90 @@ describe("log retention", () => {
 			columns: { id: true },
 		});
 		expect(remaining).toEqual([]);
+	});
+
+	test("deletes only expired analytics buckets of a deployment", async () => {
+		const hoursAgo = (hours: number) =>
+			new Date(Math.floor(Date.now() / 3_600_000 - hours) * 3_600_000);
+		const free = deploymentId(OrganizationPlan.FREE);
+		const pro = deploymentId(OrganizationPlan.PRO);
+		await db.insert(tables.analyticsVisitor).values([
+			{ deploymentId: free, periodStart: hoursAgo(24 * 5), visitorHash: "a" },
+			{ deploymentId: free, periodStart: hoursAgo(1), visitorHash: "a" },
+			{ deploymentId: pro, periodStart: hoursAgo(24 * 30), visitorHash: "a" },
+		]);
+		await db.insert(tables.analyticsBreakdown).values([
+			{
+				deploymentId: free,
+				periodStart: hoursAgo(24 * 5),
+				dimension: "path",
+				key: "/",
+				count: 1,
+			},
+			{
+				deploymentId: free,
+				periodStart: hoursAgo(1),
+				dimension: "path",
+				key: "/",
+				count: 2,
+			},
+		]);
+
+		await processLogRetentionJob();
+
+		const visitors = await db.query.analyticsVisitor.findMany({
+			where: { deploymentId: { in: allDeploymentIds } },
+		});
+		expect(
+			visitors.map((row) => [row.deploymentId, row.periodStart]).sort(),
+		).toEqual(
+			[
+				[free, hoursAgo(1)],
+				[pro, hoursAgo(24 * 30)],
+			].sort(),
+		);
+		const breakdowns = await db.query.analyticsBreakdown.findMany({
+			where: { deploymentId: { in: allDeploymentIds } },
+			columns: { count: true },
+		});
+		expect(breakdowns).toEqual([{ count: 2 }]);
+	});
+
+	test("deletes logs of deployments that no longer exist", async () => {
+		const purged = "rettest-deployment-purged";
+		await insertRequestLog("ret-purged-ent", OrganizationPlan.ENTERPRISE, 1);
+		await insertRequestLog("ret-purged-recent", OrganizationPlan.FREE, 0);
+		await insertLiveLog("ret-purged-live", OrganizationPlan.ENTERPRISE, 1);
+		await db.execute(
+			sql`update request_log set deployment_id = ${purged}, request_id = 'req-' || id where id in ('ret-purged-ent', 'ret-purged-recent')`,
+		);
+		await db.execute(
+			sql`update live_log set deployment_id = ${purged} where id = 'ret-purged-live'`,
+		);
+		await db
+			.insert(tables.requestLogCorrelation)
+			.values([
+				{ requestId: "req-ret-purged-ent", requestLogId: "ret-purged-ent" },
+			]);
+		await insertRequestLog("ret-kept-ent", OrganizationPlan.ENTERPRISE, 1);
+
+		await processLogRetentionJob();
+
+		const requestLogs = await db.query.requestLog.findMany({
+			where: { deploymentId: { in: [...allDeploymentIds, purged] } },
+			columns: { id: true },
+		});
+		expect(requestLogs.map((row) => row.id)).toEqual(["ret-kept-ent"]);
+		const liveLogs = await db.query.liveLog.findMany({
+			where: { deploymentId: { eq: purged } },
+			columns: { id: true },
+		});
+		expect(liveLogs).toEqual([]);
+		const links = await db.query.requestLogCorrelation.findMany({
+			where: { requestId: { eq: "req-ret-purged-ent" } },
+			columns: { requestId: true },
+		});
+		expect(links).toEqual([]);
 	});
 
 	test("keeps cleaning other tables when one step fails", async () => {

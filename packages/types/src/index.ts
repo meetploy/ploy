@@ -94,6 +94,7 @@ export type {
 	SandboxFileEntry,
 	SandboxGitCheckoutOptions,
 	SandboxProcessInfo,
+	SandboxProcessOptions,
 } from "./sandbox.js";
 
 // Service binding types
@@ -110,8 +111,11 @@ export type {
 	EmailBinding,
 	EmailError,
 	EmailErrorCode,
+	EmailHandler,
+	EmailReplyOptions,
 	EmailSendOptions,
 	EmailSendResult,
+	PloyEmailMessage,
 } from "./email.js";
 
 // AI binding types
@@ -121,4 +125,6 @@ export type {
 	AiGatewayOptions,
 	AiGatewayRetries,
 	AiRunOptions,
+	AiDelegationOptions,
+	AiDelegationResult,
 } from "./ai.js";

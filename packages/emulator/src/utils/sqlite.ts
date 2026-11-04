@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS auth_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   session_token_expiry INTEGER NOT NULL DEFAULT 604800,
   allow_signups INTEGER NOT NULL DEFAULT 1,
-  require_email_verification INTEGER NOT NULL DEFAULT 0,
+  require_email_verification INTEGER NOT NULL DEFAULT 1,
   require_name INTEGER NOT NULL DEFAULT 0,
   email_templates TEXT,
   updated_at INTEGER DEFAULT (strftime('%s', 'now'))
@@ -132,7 +132,8 @@ CREATE TABLE IF NOT EXISTS auth_emails (
   purpose TEXT NOT NULL DEFAULT 'auth',
   from_address TEXT,
   cc_address TEXT,
-  bcc_address TEXT
+  bcc_address TEXT,
+  reply_to_address TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_auth_emails_created
@@ -398,6 +399,7 @@ function ensureTableCompatibility(db: SqliteDatabase): void {
 		from_address: "TEXT",
 		cc_address: "TEXT",
 		bcc_address: "TEXT",
+		reply_to_address: "TEXT",
 	});
 	ensureColumns(db, "workflow_executions", {
 		dispatched_at: "INTEGER",

@@ -39,6 +39,7 @@ testApp.route("/orgs", organization);
 
 interface AuthBindingBody {
 	authBinding: {
+		previewsEnabled: boolean;
 		passwordEnabled: boolean;
 		passkeyEnabled: boolean;
 		magicLinkEnabled: boolean;
@@ -56,6 +57,7 @@ interface AuthBindingBody {
 
 describe("organization auth binding settings", () => {
 	const key = crypto.randomUUID();
+	let ownerId: string;
 	let adminId: string;
 	let developerId: string;
 	let organizationId: string;
@@ -73,13 +75,15 @@ describe("organization auth binding settings", () => {
 		});
 
 	beforeAll(async () => {
-		const [admin, developer] = await db
+		const [owner, admin, developer] = await db
 			.insert(tables.user)
 			.values([
+				{ email: `auth-owner-${key}@example.com` },
 				{ email: `auth-admin-${key}@example.com` },
 				{ email: `auth-dev-${key}@example.com` },
 			])
 			.returning();
+		ownerId = owner.id;
 		adminId = admin.id;
 		developerId = developer.id;
 
@@ -89,6 +93,7 @@ describe("organization auth binding settings", () => {
 			.returning();
 		organizationId = org.id;
 		await db.insert(tables.userOrganization).values([
+			{ userId: ownerId, organizationId, role: OrganizationRole.OWNER },
 			{ userId: adminId, organizationId, role: OrganizationRole.ADMIN },
 			{ userId: developerId, organizationId, role: OrganizationRole.DEVELOPER },
 		]);
@@ -115,6 +120,7 @@ describe("organization auth binding settings", () => {
 			})
 			.returning();
 		authBindingId = binding.id;
+		expect(binding.requireEmailVerification).toBe(true);
 
 		const [other] = await db
 			.insert(tables.organization)
@@ -155,7 +161,7 @@ describe("organization auth binding settings", () => {
 		await db
 			.delete(tables.organization)
 			.where(eq(tables.organization.id, otherOrganizationId));
-		for (const userId of [adminId, developerId]) {
+		for (const userId of [ownerId, adminId, developerId]) {
 			await db.delete(tables.user).where(eq(tables.user.id, userId));
 		}
 	});
@@ -409,6 +415,13 @@ describe("organization auth binding settings", () => {
 			emailFromName: "Acme Support",
 		});
 
+		const optOut = await patch(adminId, { requireEmailVerification: false });
+		expect(optOut.status).toBe(200);
+		expect(
+			((await optOut.json()) as { authBinding: Record<string, unknown> })
+				.authBinding.requireEmailVerification,
+		).toBe(false);
+
 		const reset = await patch(adminId, {
 			emailDomainId: null,
 			emailFromName: null,
@@ -417,7 +430,11 @@ describe("organization auth binding settings", () => {
 		expect(
 			((await reset.json()) as { authBinding: Record<string, unknown> })
 				.authBinding,
-		).toMatchObject({ emailDomainId: null, emailFromName: null });
+		).toMatchObject({
+			emailDomainId: null,
+			emailFromName: null,
+			requireEmailVerification: false,
+		});
 	});
 
 	test("rejects sending domains that are unverified or of another organization", async () => {
@@ -449,5 +466,48 @@ describe("organization auth binding settings", () => {
 	test("developers cannot change auth settings", async () => {
 		const response = await patch(developerId, { passwordEnabled: false });
 		expect(response.status).toBe(403);
+	});
+
+	test("previews use production auth by default", async () => {
+		const response = await testApp.request(
+			`/orgs/${organizationId}/auth-bindings`,
+			{ headers: { "x-test-user-id": developerId } },
+		);
+		expect(response.status).toBe(200);
+		const { authBindings } = (await response.json()) as {
+			authBindings: (AuthBindingBody["authBinding"] & { id: string })[];
+		};
+		expect(authBindings.find((b) => b.id === authBindingId)).toMatchObject({
+			previewsEnabled: true,
+		});
+	});
+
+	test("owners and admins turn preview auth off and on", async () => {
+		for (const userId of [ownerId, adminId]) {
+			const off = await patch(userId, { previewsEnabled: false });
+			expect(off.status).toBe(200);
+			expect(
+				((await off.json()) as AuthBindingBody).authBinding.previewsEnabled,
+			).toBe(false);
+			const row = await db.query.projectAuthBinding.findFirst({
+				where: { id: authBindingId },
+			});
+			expect(row?.previewsEnabled).toBe(false);
+
+			const on = await patch(userId, { previewsEnabled: true });
+			expect(on.status).toBe(200);
+			expect(
+				((await on.json()) as AuthBindingBody).authBinding.previewsEnabled,
+			).toBe(true);
+		}
+	});
+
+	test("developers cannot change preview auth", async () => {
+		const response = await patch(developerId, { previewsEnabled: false });
+		expect(response.status).toBe(403);
+		const row = await db.query.projectAuthBinding.findFirst({
+			where: { id: authBindingId },
+		});
+		expect(row?.previewsEnabled).toBe(true);
 	});
 });

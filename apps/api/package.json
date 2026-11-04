@@ -10,9 +10,9 @@
 	"scripts": {
 		"build": "tsc && resolve-tspaths && pnpm run generate",
 		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --no-warnings --enable-source-maps --env-file-if-exists=../../.env dist/serve.js\"",
-		"format": "eslint --fix . && prettier --write .",
+		"format": "node --max-old-space-size=4096 ../../node_modules/eslint/bin/eslint.js --fix . && prettier --write .",
 		"generate": "tsx ./src/scripts/generate-openapi.ts",
-		"lint": "eslint . && prettier --check .",
+		"lint": "node --max-old-space-size=4096 ../../node_modules/eslint/bin/eslint.js . && prettier --check .",
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
@@ -22,6 +22,7 @@
 		"@hono/zod-openapi": "^1.2.0",
 		"@hono/zod-validator": "^0.7.2",
 		"@llmgateway/ai-sdk-provider": "3.8.1",
+		"@meetploy/analytics": "workspace:*",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/dns": "workspace:*",
@@ -29,6 +30,7 @@
 		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/mcp": "workspace:*",
+		"@meetploy/sandbox-core": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/source": "workspace:*",
 		"@meetploy/tools": "workspace:*",
@@ -42,6 +44,7 @@
 		"bcrypt-ts": "7.0.0",
 		"better-auth": "catalog:",
 		"dotenv": "16.5.0",
+		"drizzle-orm": "1.0.0-rc.4",
 		"drizzle-zod": "0.7.1",
 		"hono": "^4.9.7",
 		"hono-openapi": "^1.1.2",
