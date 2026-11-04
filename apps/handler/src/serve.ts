@@ -1035,19 +1035,15 @@ function createServiceUnavailableError(
 	return serviceError;
 }
 
-function withTraceHeaders(
+export function withTraceHeaders(
 	response: Response,
 	projectId: string,
 	deploymentId: string,
 ): Response {
-	const headers = new Headers(response.headers);
-	headers.set("x-ploy-project-id", projectId);
-	headers.set("x-ploy-deployment-id", deploymentId);
-	return new Response(response.body, {
-		status: response.status,
-		statusText: response.statusText,
-		headers,
-	});
+	const result = new Response(response.body, response);
+	result.headers.set("x-ploy-project-id", projectId);
+	result.headers.set("x-ploy-deployment-id", deploymentId);
+	return result;
 }
 
 const MINIMUM_COMPRESSION_SIZE = 1024;
