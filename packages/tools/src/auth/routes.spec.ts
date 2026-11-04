@@ -7,7 +7,12 @@ import { normalizeImportedPasswordHash } from "./password.js";
 import { createMemoryRateLimiter } from "./rate-limit.js";
 import { createAuthRoutes, resolveRedirect } from "./routes.js";
 import { PLOY_AUTH_TABLES } from "./schema.js";
-import { FLOW_COOKIE, hashToken, SESSION_COOKIE } from "./tokens.js";
+import {
+	FLOW_COOKIE,
+	hashToken,
+	SESSION_COOKIE,
+	createSessionToken,
+} from "./tokens.js";
 
 import type {
 	AuthEmailMessage,
@@ -829,9 +834,8 @@ describe("magic links", () => {
 			"/magic-link/verify",
 			verifyForm(token, "https://evil.com"),
 		);
-		expect(forged.headers.get("Location")).toBe(
-			"https://app.example.com/home?ploy_auth_error=invalid_origin",
-		);
+		expect(forged.status).toBe(403);
+		expect(await forged.json()).toMatchObject({ code: "invalid_origin" });
 		const verify = await context.app.request(
 			"/magic-link/verify",
 			verifyForm(token),
@@ -1492,7 +1496,7 @@ describe("passkeys", () => {
 			"/passkey/login/options",
 			json({}, { Origin: "https://evil.com" }),
 		);
-		expect(res.status).toBe(400);
+		expect(res.status).toBe(403);
 	});
 
 	it("issues discoverable login options bound to the origin's host", async () => {
@@ -1701,7 +1705,7 @@ describe("shared cookie domain", () => {
 			"/passkey/login/options",
 			json({}, { Origin: "https://app.example.com" }),
 		);
-		expect(setCookies(res, FLOW_COOKIE)[0]).toContain("Domain=example.com");
+		expect(setCookies(res, FLOW_COOKIE).at(-1)).toContain("Domain=example.com");
 	});
 
 	it("uses the cookie domain as the passkey relying party", async () => {
@@ -1758,4 +1762,250 @@ describe("shared cookie domain", () => {
 			"https://app.example.com/",
 		);
 	});
+});
+describe("auth origin isolation", () => {
+	it.each(["https://evil.example.com", "https://evil.org", "null"])(
+		"rejects simple JSON sign-in from %s before creating a session",
+		async (origin) => {
+			const { app, store } = setup();
+			await app.request(
+				"/signup",
+				json({ email: "a@example.com", password: "password123" }),
+			);
+			const response = await app.request("/signin", {
+				method: "POST",
+				headers: { Origin: origin, "Content-Type": "text/plain" },
+				body: JSON.stringify({
+					email: "a@example.com",
+					password: "password123",
+				}),
+			});
+			expect(response.status).toBe(403);
+			expect(response.headers.get("Set-Cookie")).toBeNull();
+			expect(
+				store.db.prepare("SELECT count(*) AS count FROM ploy_sessions").get(),
+			).toMatchObject({ count: 1 });
+		},
+	);
+	it("does not let an untrusted sibling sign out a user", async () => {
+		const { app } = setup();
+		const signup = await app.request(
+			"/signup",
+			json({ email: "a@example.com", password: "password123" }),
+		);
+		const cookie = `${SESSION_COOKIE}=${cookieValue(signup, SESSION_COOKIE)}`;
+		const response = await app.request("/signout", {
+			method: "POST",
+			headers: { Origin: "https://evil.example.com", Cookie: cookie },
+		});
+		expect(response.status).toBe(403);
+		expect(response.headers.get("Set-Cookie")).toBeNull();
+		expect(
+			(await app.request("/me", { headers: { Cookie: cookie } })).status,
+		).toBe(200);
+	});
+	it("still allows credentialed JSON sign-in from an explicitly shared sibling", async () => {
+		const origin = "https://auth.example.com";
+		const { app } = setup(
+			{},
+			{
+				cookieDomain: "example.com",
+				isAllowedAppOrigin: (candidate) => candidate === origin,
+			},
+		);
+		const response = await app.request(
+			"/signup",
+			json(
+				{ email: "a@example.com", password: "password123" },
+				{ Origin: origin },
+			),
+		);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+	});
+	it("expires host-only flow cookies before starting a domain-scoped flow", async () => {
+		const { app } = setup({}, { cookieDomain: "example.com" });
+		const response = await app.request(
+			"/passkey/login/options",
+			json(
+				{},
+				{
+					Origin: "https://app.example.com",
+					Cookie: `${FLOW_COOKIE}=stale-host-only-flow`,
+				},
+			),
+		);
+		const cookies = response.headers
+			.getSetCookie()
+			.filter((cookie) => cookie.startsWith(`${FLOW_COOKIE}=`));
+		expect(cookies).toHaveLength(2);
+		expect(cookies[0]).toContain("Max-Age=0");
+		expect(cookies[0]).not.toContain("Domain=");
+		expect(cookies[1]).toContain("Domain=example.com");
+	});
+});
+describe("shared session invalidation", () => {
+	it("rejects an old shared session when its domain loses trust, including bearer replay", async () => {
+		const { app, runtime } = setup({}, { cookieDomain: "example.com" });
+		const signup = await app.request(
+			"/signup",
+			json({ email: "a@example.com", password: "password123" }),
+		);
+		const active = signup.headers
+			.getSetCookie()
+			.find(
+				(cookie) =>
+					cookie.startsWith(`${SESSION_COOKIE}=`) &&
+					!cookie.includes("Max-Age=0"),
+			)!;
+		const token = active.split(";")[0].slice(`${SESSION_COOKIE}=`.length);
+		expect(
+			(
+				await app.request("/me", {
+					headers: { Authorization: `Bearer ${token}` },
+				})
+			).status,
+		).toBe(200);
+		runtime.cookieDomain = null;
+		for (const headers of [
+			new Headers({ Cookie: `${SESSION_COOKIE}=${token}` }),
+			new Headers({ Authorization: `Bearer ${token}` }),
+		]) {
+			expect((await app.request("/me", { headers })).status).toBe(401);
+		}
+	});
+});
+it("rejects a shared flow after disabling sharing and clears its old cookie scope", async () => {
+	const { app, runtime } = setup({}, { cookieDomain: "example.com" });
+	const options = await app.request(
+		"/passkey/login/options",
+		json({}, { Origin: "https://app.example.com" }),
+	);
+	const cookie = options.headers
+		.getSetCookie()
+		.find(
+			(value) =>
+				value.startsWith(`${FLOW_COOKIE}=`) && !value.includes("Max-Age=0"),
+		)!
+		.split(";")[0];
+	runtime.cookieDomain = null;
+	const response = await app.request(
+		"/passkey/login/verify",
+		json({}, { Origin: "https://app.example.com", Cookie: cookie }),
+	);
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "invalid_state" });
+	expect(
+		response.headers
+			.getSetCookie()
+			.some(
+				(value) =>
+					value.includes("Domain=example.com") && value.includes("Max-Age=0"),
+			),
+	).toBe(true);
+});
+it("clears a previous shared session on sign-out after disabling sharing", async () => {
+	const { app, runtime } = setup({}, { cookieDomain: "example.com" });
+	const signup = await app.request(
+		"/signup",
+		json({ email: "a@example.com", password: "password123" }),
+	);
+	const cookie = signup.headers
+		.getSetCookie()
+		.find(
+			(value) =>
+				value.startsWith(`${SESSION_COOKIE}=`) && !value.includes("Max-Age=0"),
+		)!
+		.split(";")[0];
+	runtime.cookieDomain = null;
+	const response = await app.request("/signout", json({}, { Cookie: cookie }));
+	expect(response.status).toBe(200);
+	expect(
+		response.headers
+			.getSetCookie()
+			.some(
+				(value) =>
+					value.includes("Domain=example.com") && value.includes("Max-Age=0"),
+			),
+	).toBe(true);
+});
+it("keeps cross-site provider form callbacks protected by their signed state", async () => {
+	const { app } = setup({
+		providers: {
+			apple: { clientId: "apple-client", clientSecret: "apple-key" },
+		},
+	});
+	const start = await app.request("/oauth/apple?redirectTo=/welcome");
+	expect(start.status).toBe(302);
+	const state = new URL(start.headers.get("Location")!).searchParams.get(
+		"state",
+	)!;
+	const cookie = `${FLOW_COOKIE}=${cookieValue(start, FLOW_COOKIE)}`;
+	for (const [value, code] of [
+		[state, "access_denied"],
+		["forged", "invalid_state"],
+	]) {
+		const response = await app.request("/callback/apple", {
+			method: "POST",
+			headers: {
+				Origin: "https://appleid.apple.com",
+				Cookie: cookie,
+				"Content-Type": "application/x-www-form-urlencoded",
+			},
+			body: new URLSearchParams({
+				state: value,
+				error: "access_denied",
+			}).toString(),
+		});
+		expect(response.status).toBe(302);
+		expect(response.headers.get("Location")).toContain(
+			`ploy_auth_error=${code}`,
+		);
+	}
+});
+it("prefers the shared session over a stale sibling host cookie and revokes it on sign-out", async () => {
+	const { app, runtime, store } = setup({}, { cookieDomain: "example.com" });
+	await app.request("/config");
+	const host = createSessionToken(
+		"old",
+		"old@example.com",
+		runtime.secret,
+		3600,
+	);
+	const shared = createSessionToken(
+		"new",
+		"new@example.com",
+		runtime.secret,
+		3600,
+		"example.com",
+	);
+	for (const [id, email, session] of [
+		["old", "old@example.com", host],
+		["new", "new@example.com", shared],
+	] as const) {
+		store.db
+			.prepare("INSERT INTO ploy_users (id,email) VALUES (?,?)")
+			.run(id, email);
+		store.db
+			.prepare(
+				"INSERT INTO ploy_sessions (id,user_id,token_hash,expires_at) VALUES (?,?,?,?)",
+			)
+			.run(
+				session.sessionId,
+				id,
+				hashToken(session.token),
+				session.expiresAt.toISOString(),
+			);
+	}
+	const cookie = `${SESSION_COOKIE}=${host.token}; ${SESSION_COOKIE}=${shared.token}`;
+	const me = await app.request("/me", { headers: { Cookie: cookie } });
+	expect(await me.json()).toMatchObject({ user: { id: "new" } });
+	await app.request("/signout", json({}, { Cookie: cookie }));
+	expect(
+		(
+			await app.request("/me", {
+				headers: { Authorization: `Bearer ${shared.token}` },
+			})
+		).status,
+	).toBe(401);
 });

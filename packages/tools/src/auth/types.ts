@@ -140,6 +140,8 @@ export interface AuthRuntime {
 	onEmailError?: (error: unknown, kind: string) => void;
 	fetch?: typeof fetch;
 	analytics?: AuthAnalyticsRuntime;
+	/** Validated configured domain, including for binding calls without a public host. */
+	validatedCookieDomain?: string | null;
 }
 
 export interface StoredUser {

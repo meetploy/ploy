@@ -60,6 +60,8 @@ import {
 	verifyFlow,
 	verifyPasswordResetToken,
 	verifySessionToken,
+	isCookieDomainTrusted,
+	sharedSessionCookie,
 } from "./tokens.js";
 import {
 	isAuthProviderId,
@@ -426,11 +428,14 @@ async function startSession(
 	rt: AuthRuntime,
 	user: StoredUser,
 ): Promise<void> {
+	const previous = verifySessionToken(sessionToken(c, rt) ?? "", rt.secret);
+	clearPreviousCookieScope(c, rt, SESSION_COOKIE, previous?.cookieDomain);
 	const { token, sessionId, expiresAt } = createSessionToken(
 		user.id,
 		user.email,
 		rt.secret,
 		rt.settings.sessionExpiry,
+		rt.cookieDomain,
 	);
 	await rt.store.execute(
 		`INSERT INTO ${rt.tables.sessions} (id, user_id, token_hash, expires_at, created_at)
@@ -450,8 +455,19 @@ async function startSession(
 	});
 }
 
-function sessionToken(c: AuthContext): string | undefined {
+function sessionToken(c: AuthContext, rt: AuthRuntime): string | undefined {
 	const cookie = getCookie(c, SESSION_COOKIE);
+	const shared = sharedSessionCookie(
+		c.req.header("Cookie"),
+		rt.secret,
+		rt.validatedCookieDomain ?? rt.cookieDomain,
+	);
+	if (shared) {
+		if (cookie !== shared && rt.cookieDomain) {
+			deleteCookie(c, SESSION_COOKIE, { path: "/" });
+		}
+		return shared;
+	}
 	if (cookie) {
 		return cookie;
 	}
@@ -463,12 +479,18 @@ async function currentUser(
 	c: AuthContext,
 	rt: AuthRuntime,
 ): Promise<StoredUser | null> {
-	const token = sessionToken(c);
+	const token = sessionToken(c, rt);
 	if (!token) {
 		return null;
 	}
 	const payload = verifySessionToken(token, rt.secret);
 	if (!payload) {
+		return null;
+	}
+	if (
+		!isCookieDomainTrusted(payload, rt.validatedCookieDomain ?? rt.cookieDomain)
+	) {
+		clearPreviousCookieScope(c, rt, SESSION_COOKIE, payload.cookieDomain);
 		return null;
 	}
 	const sessions = await rt.store.query<{ revoked: number; user_id: string }>(
@@ -494,14 +516,27 @@ async function requireUser(
 }
 
 function setFlowCookie(c: AuthContext, rt: AuthRuntime, value: object): void {
-	setCookie(c, FLOW_COOKIE, signFlow(value, rt.secret), {
-		...cookieScope(rt),
-		httpOnly: true,
-		secure: rt.secureCookies,
-		// Apple returns with a cross-site form POST, which drops Lax cookies.
-		sameSite: rt.secureCookies ? "None" : "Lax",
-		maxAge: FLOW_TTL_SECONDS,
-	});
+	const previous = verifyFlow<{ cookieDomain?: string | null }>(
+		getCookie(c, FLOW_COOKIE),
+		rt.secret,
+	);
+	clearPreviousCookieScope(c, rt, FLOW_COOKIE, previous?.cookieDomain);
+	if (rt.cookieDomain) {
+		deleteCookie(c, FLOW_COOKIE, { path: "/" });
+	}
+	setCookie(
+		c,
+		FLOW_COOKIE,
+		signFlow({ ...value, cookieDomain: rt.cookieDomain ?? null }, rt.secret),
+		{
+			...cookieScope(rt),
+			httpOnly: true,
+			secure: rt.secureCookies,
+			// Apple returns with a cross-site form POST, which drops Lax cookies.
+			sameSite: rt.secureCookies ? "None" : "Lax",
+			maxAge: FLOW_TTL_SECONDS,
+		},
+	);
 }
 
 function takeFlow<T extends { kind: string }>(
@@ -509,9 +544,16 @@ function takeFlow<T extends { kind: string }>(
 	rt: AuthRuntime,
 	kind: T["kind"],
 ): T {
-	const flow = verifyFlow<T>(getCookie(c, FLOW_COOKIE), rt.secret);
+	const flow = verifyFlow<T & { cookieDomain?: string | null }>(
+		getCookie(c, FLOW_COOKIE),
+		rt.secret,
+	);
 	clearCookie(c, rt, FLOW_COOKIE);
-	if (flow?.kind !== kind) {
+	clearPreviousCookieScope(c, rt, FLOW_COOKIE, flow?.cookieDomain);
+	if (
+		flow?.kind !== kind ||
+		!isCookieDomainTrusted(flow, rt.validatedCookieDomain ?? rt.cookieDomain)
+	) {
 		throw new AuthHttpError(
 			400,
 			"Sign-in request expired. Please try again.",
@@ -1198,10 +1240,20 @@ export function createAuthRoutes(
 	});
 
 	const handle =
-		(fn: (c: AuthContext, rt: AuthRuntime) => Promise<Response>) =>
+		(
+			fn: (c: AuthContext, rt: AuthRuntime) => Promise<Response>,
+			crossSiteCallback = false,
+		) =>
 		async (c: AuthContext) => {
 			try {
-				return await fn(c, c.get("authRuntime"));
+				const rt = c.get("authRuntime");
+				if (
+					!crossSiteCallback &&
+					!["GET", "HEAD", "OPTIONS"].includes(c.req.method)
+				) {
+					assertFormOrigin(c, rt);
+				}
+				return await fn(c, rt);
 			} catch (error) {
 				if (error instanceof AuthHttpError) {
 					return c.json(errorBody(error), error.status, error.headers);
@@ -1525,7 +1577,7 @@ export function createAuthRoutes(
 			}
 			await rt.store.execute(
 				`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE user_id = ? AND token_hash != ?`,
-				[user.id, hashToken(sessionToken(c) ?? "")],
+				[user.id, hashToken(sessionToken(c, rt) ?? "")],
 			);
 			await deliver(
 				rt,
@@ -1668,7 +1720,7 @@ export function createAuthRoutes(
 		"/signout",
 		handle(async (c, rt) => {
 			await rateLimit(rt, "sessionPerIp", rt.clientIp);
-			const token = sessionToken(c);
+			const token = sessionToken(c, rt);
 			if (token && verifySessionToken(token, rt.secret)) {
 				await rt.store.execute(
 					`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE token_hash = ?`,
@@ -1676,6 +1728,12 @@ export function createAuthRoutes(
 				);
 			}
 			clearCookie(c, rt, SESSION_COOKIE);
+			clearPreviousCookieScope(
+				c,
+				rt,
+				SESSION_COOKIE,
+				token ? verifySessionToken(token, rt.secret)?.cookieDomain : null,
+			);
 			return c.json({ success: true });
 		}),
 	);
@@ -1684,7 +1742,7 @@ export function createAuthRoutes(
 		"/me",
 		handle(async (c, rt) => {
 			await rateLimit(rt, "sessionPerIp", rt.clientIp);
-			const token = sessionToken(c);
+			const token = sessionToken(c, rt);
 			if (!token) {
 				throw new AuthHttpError(401, "Missing authentication", "unauthorized");
 			}
@@ -1743,11 +1801,19 @@ export function createAuthRoutes(
 	const callback = handle(async (c, rt) => {
 		const providerId = c.req.param("provider") ?? "";
 		const params = c.req.method === "POST" ? await readForm(c) : c.req.query();
-		const flow = verifyFlow<OAuthFlow>(getCookie(c, FLOW_COOKIE), rt.secret);
+		const flow = verifyFlow<OAuthFlow & { cookieDomain?: string | null }>(
+			getCookie(c, FLOW_COOKIE),
+			rt.secret,
+		);
 		clearCookie(c, rt, FLOW_COOKIE);
+		clearPreviousCookieScope(c, rt, FLOW_COOKIE, flow?.cookieDomain);
 		const fallback = resolveRedirect(rt, undefined);
 		if (
 			flow?.kind !== "oauth" ||
+			!isCookieDomainTrusted(
+				flow,
+				rt.validatedCookieDomain ?? rt.cookieDomain,
+			) ||
 			flow.provider !== providerId ||
 			!params.state ||
 			params.state !== flow.state
@@ -1790,7 +1856,7 @@ export function createAuthRoutes(
 			}
 			throw error;
 		}
-	});
+	}, true);
 	app.get("/callback/:provider", callback);
 	app.post("/callback/:provider", callback);
 
@@ -2114,4 +2180,20 @@ export function createAuthRoutes(
 	);
 
 	return app;
+}
+function clearPreviousCookieScope(
+	c: AuthContext,
+	rt: AuthRuntime,
+	name: string,
+	domain: string | null | undefined,
+): void {
+	const host = rt.authBaseUrl ? new URL(rt.authBaseUrl).hostname : null;
+	if (
+		domain &&
+		domain !== rt.cookieDomain &&
+		host &&
+		isHostWithinDomain(host, domain)
+	) {
+		deleteCookie(c, name, { path: "/", domain });
+	}
 }
