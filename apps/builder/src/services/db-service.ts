@@ -63,7 +63,7 @@ export async function waitForDatabaseReady(
 interface DbServicePayload {
 	databaseId: string;
 	organizationId?: string;
-	method: "prepare" | "exec";
+	method: "prepare" | "exec" | "migrate";
 	query: string;
 	params?: unknown[];
 }
@@ -155,7 +155,9 @@ async function postToDbService<T>(
 }
 
 export async function execDatabaseQuery(
-	payload: Omit<DbServicePayload, "method" | "params">,
+	payload: Omit<DbServicePayload, "method" | "params"> & {
+		migration?: boolean;
+	},
 	dbServiceUrl?: string,
 ): Promise<unknown> {
 	logger.info("Executing database SQL", {
@@ -163,10 +165,11 @@ export async function execDatabaseQuery(
 		organizationId: payload.organizationId ?? null,
 	});
 
+	const { migration, ...queryPayload } = payload;
 	return await postToDbService(
 		{
-			...payload,
-			method: "exec",
+			...queryPayload,
+			method: migration ? "migrate" : "exec",
 		},
 		dbServiceUrl,
 	);
