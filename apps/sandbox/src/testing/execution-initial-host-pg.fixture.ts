@@ -10,6 +10,11 @@ import { readFileSync } from "node:fs";
 import { BoatApi, Configuration } from "@boatdev/sdk";
 import { expect, vi } from "vitest";
 
+import {
+	boatRecipeProvenance,
+	planBoatSetupRecipe,
+	sha256,
+} from "@/boat-recipe.js";
 import * as boat from "@/boat-runtime.js";
 import { EXECUTION_CONTROLLER_HELPER_SHA256 } from "@/execution-controller-install.js";
 import { createPrivateExecutionInitialLifecycleService } from "@/execution-initial-lifecycle-service.js";
@@ -63,6 +68,7 @@ import {
 	verifyInitialHostPgIdentity,
 } from "./execution-initial-host-target.fixture.js";
 
+import type { BoatRecipeState, BoatSetupRecipe } from "@/boat-recipe.js";
 import type {
 	ExecutionInitialAdmissionDescriptor,
 	ExecutionRegistrationPublicTrust,
@@ -80,7 +86,10 @@ export function assertInitialHostPgTargets() {
 }
 
 /** PUBLIC SYNTHETIC keys/Source/provider only. Ledger, advisory locks and closed service are real. */
-export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
+export async function initialHostPgFixture(
+	material?: InitialHostPgMaterial,
+	options: InitialHostPgOptions = {},
+) {
 	assertInitialHostPgTargets();
 	await verifyInitialHostPgIdentity((sql) => pool.query(sql));
 	const base = material
@@ -278,7 +287,12 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 		journal: { schemaVersion: 2, slots: {}, chunks: [] },
 	});
 	const oldEnv = { ...process.env };
-	const managedRecipeHash = `sha256:${executionCanonicalHash("initial-host-synthetic-owned-recipe", scope)}`;
+	const approvedRecipeOperation = options.approvedRecipeOperation
+		? approvedInitialHostRecipeOperation(scope, `${prefix}-recipe`)
+		: undefined;
+	const managedRecipeHash =
+		approvedRecipeOperation?.provenance.recipeHash ??
+		`sha256:${executionCanonicalHash("initial-host-synthetic-owned-recipe", scope)}`;
 	const { publicKey: platformPublicKey, ...platformIdentity } = platformKey;
 	const recipe = {
 		provider: "boat",
@@ -406,6 +420,7 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 		afterReserve: async () => {},
 		onSource: async (_intent: string) => {},
 		sourceCalls: 0,
+		snapshotSourceSandboxId: undefined as string | undefined,
 	};
 	const read = () => store.attempt(scope, s.attemptId);
 	const independent = async () => {
@@ -486,6 +501,9 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 					name: recipe.template,
 					status: "ready",
 					snapshotId: recipe.snapshotId,
+					...(state.snapshotSourceSandboxId === undefined
+						? {}
+						: { sourceSandboxId: state.snapshotSourceSandboxId }),
 				},
 			});
 		}
@@ -782,6 +800,7 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 		for (const table of [
 			"execution_attempt",
 			"execution_allocation",
+			"sandbox_recipe_operation",
 			"trusted_backend_issuer",
 			"sandbox",
 			"project",
@@ -857,12 +876,26 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 			branch: "main",
 			verified: true,
 		});
-		const provenance = {
+		const provenance = approvedRecipeOperation?.provenance ?? {
 			recipeHash: managedRecipeHash,
 			operationId: `${prefix}-recipe`,
 			templateName: recipe.template,
 			templateSnapshotId: recipe.snapshotId,
 		};
+		if (approvedRecipeOperation) {
+			await db.insert(tables.sandboxRecipeOperation).values({
+				id: approvedRecipeOperation.recipe.operationId,
+				organizationId: s.organizationId,
+				projectId: s.projectId,
+				idempotencyKey: `${prefix}-approved-recipe`,
+				recipeHash: approvedRecipeOperation.state.recipeHash,
+				sourceDigest: approvedRecipeOperation.recipe.sourceDigest,
+				recipe: { ...approvedRecipeOperation.recipe },
+				state: { ...approvedRecipeOperation.state },
+				phase: "ready",
+				expiresAt: new Date(approvedRecipeOperation.state.acceptedAt + 600000),
+			});
+		}
 		await db.insert(tables.sandboxProjectPolicy).values({
 			projectId: s.projectId,
 			organizationId: s.organizationId,
@@ -1039,6 +1072,7 @@ export async function initialHostPgFixture(material?: InitialHostPgMaterial) {
 			handle,
 			factory: createPrivateExecutionInitialLifecycleService,
 			transportErrors,
+			approvedRecipeOperation,
 		};
 	} catch (error) {
 		await cleanup();
@@ -1207,4 +1241,38 @@ export interface InitialHostPgMaterial {
 	initialAgentHash: string;
 	configBytes: string;
 	sourceTransport: typeof fetch;
+}
+function approvedInitialHostRecipeOperation(
+	scope: { organizationId: string; projectId: string },
+	operationId: string,
+) {
+	const runtime = "export {};\n";
+	const recipe: BoatSetupRecipe = {
+		...scope,
+		operationId,
+		sourceKind: "boat-setup",
+		boatOrg: "PUBLIC-initial-host",
+		setupScript: "true\n",
+		sourceDigest: sha256("true\n"),
+		runtimeBundleDigest: sha256(runtime),
+		cliVersions: { "PUBLIC-runtime": "1" },
+		artifacts: [
+			{
+				name: "runtime-bundle.mjs",
+				contentBase64: Buffer.from(runtime).toString("base64"),
+				sha256: sha256(runtime),
+			},
+		],
+	};
+	const state: BoatRecipeState = {
+		...planBoatSetupRecipe(recipe),
+		phase: "ready",
+		sandboxId: `bx_${randomUUID().replaceAll("-", "")}`,
+		snapshotId: "PUBLIC-snapshot",
+		machineDeleted: true,
+	};
+	return { recipe, state, provenance: boatRecipeProvenance(recipe, state) };
+}
+interface InitialHostPgOptions {
+	approvedRecipeOperation?: boolean;
 }
