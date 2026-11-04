@@ -13,6 +13,11 @@ function settings(
 		sessionUpdateAge,
 		sessionMaxLifetime: null,
 		allowSignups: true,
+		passwordEnabled: true,
+		passkeyEnabled: false,
+		magicLinkEnabled: false,
+		emailCodeEnabled: false,
+		providers: {},
 		requireName: false,
 		requireEmailVerification: false,
 	};
