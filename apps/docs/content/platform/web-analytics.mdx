@@ -8,14 +8,15 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Web Analytics
 
-Web analytics counts pageviews from real browsers with a lightweight script served from your own domain. It is optional and off by default for every project. It sets no cookies, uses no browser storage and keeps no persistent identifier.
+Web analytics counts pageviews from real browsers with a lightweight script served from your own domain. It is optional and off by default for every project. By default it sets no cookies, uses no browser storage and keeps no persistent identifier. Optional [product analytics correlation](/platform/product-analytics) can explicitly link consented activity; it is separate and off by default.
 
-The project **Analytics** page has two tabs:
+The project **Analytics** page has three complementary tabs:
 
-| Tab               | What it counts                                                                                       |
-| ----------------- | ---------------------------------------------------------------------------------------------------- |
-| **Traffic**       | Every request your deployments serve, including assets, APIs, bots and crawlers. Always on.          |
-| **Web analytics** | Pageview beacons sent by browsers that ran the tracking script. Only while web analytics is enabled. |
+| Tab                   | What it counts                                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Traffic**           | Every request your deployments serve, including assets, APIs, bots and crawlers. Always on.           |
+| **Web analytics**     | Pageview beacons sent by browsers that ran the tracking script. Only while web analytics is enabled.  |
+| **Product analytics** | Explicit application events, identified users and conversion journeys. Opt-in with separate settings. |
 
 ## Enabling web analytics
 
@@ -83,6 +84,14 @@ The script counts a pageview when a page is first shown, on single-page-app navi
 - Data follows your organization's current log retention: shortening it also hides and removes older web analytics data.
 
 Whether you need consent for analytics depends on your jurisdiction and use; not using cookies does not by itself make collection consent-free.
+
+## Optional connected journeys
+
+In **Product analytics → Settings**, owners and admins can separately opt into cross-view correlation and identified users. A consented SDK configured with `correlate: true` can link the current pageview and subsequent pageviews to explicit product events, and link application API requests made through `analytics.fetch()`.
+
+Open **Recent pageviews & journeys** to inspect a pageview. **Linked context** means an explicit correlation exists; **Anonymous estimate** does not identify an account. The Web visitor estimate is never used as a permanent application user ID, and unrelated requests are not joined by IP. Initial document loads, uninstrumented assets and cross-origin requests are not automatically attributed.
+
+Optional identification can associate this consenting activity with an application user ID, email or customer organization ID. This changes the privacy posture even without cookies, so obtain the consent appropriate to that use. See [Product analytics](/platform/product-analytics) for identification, exact-match People search, request instrumentation and retention details.
 
 ## Disabling and deleting data
 

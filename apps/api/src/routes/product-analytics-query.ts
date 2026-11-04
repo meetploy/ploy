@@ -4,7 +4,10 @@ import { z } from "zod";
 
 import { boundedAnalyticsBody } from "@/lib/product-analytics-body.js";
 import { verifyProjectAccess } from "@/lib/project-access.js";
-import { readAnalyticsEvents } from "@/services/product-analytics.js";
+import {
+	IDENTIFY_EVENT,
+	readAnalyticsEvents,
+} from "@/services/product-analytics.js";
 
 import {
 	computeBreakdown,
@@ -185,15 +188,21 @@ async function history(
 		to: observationEnd,
 		complete: true,
 		sampled: false,
-		events: events.map((e) => ({
-			id: e.eventId,
-			organizationId: project.organizationId,
-			projectId,
-			actorId: e.actorId ? `actor:${e.actorId}` : `anon:${e.anonymousId}`,
-			name: e.name,
-			timestamp: e.occurredAt.toISOString(),
-			properties: e.properties,
-		})),
+		events: events
+			.filter((e) => e.name !== IDENTIFY_EVENT)
+			.map((e) => ({
+				id: e.eventId,
+				organizationId: project.organizationId,
+				projectId,
+				actorId: e.actorId
+					? `actor:${e.actorId}`
+					: e.personId
+						? `person:${e.personId}`
+						: `anon:${e.anonymousId}`,
+				name: e.name,
+				timestamp: e.occurredAt.toISOString(),
+				properties: e.properties,
+			})),
 	};
 	return { history, organizationId: project.organizationId, projectId };
 }

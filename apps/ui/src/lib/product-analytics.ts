@@ -87,6 +87,18 @@ export function useProductQuery<T>(
 	});
 }
 
+export function useProductSearch<T>(
+	projectId: string,
+	resource: string,
+	body: Record<string, string | number>,
+) {
+	const request = useProductAnalytics(projectId);
+	return useQuery({
+		queryKey: ["product-analytics", projectId, resource, body],
+		queryFn: () => request<T>(resource, { method: "POST", body }),
+	});
+}
+
 export function useProductMutation<T, Input>(
 	projectId: string,
 	resource: string,

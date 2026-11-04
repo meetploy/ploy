@@ -74,6 +74,9 @@ const SECRET_HKDF_INFO = "ploy-secret-envelope-kek:v1";
 
 export const secretEncryptionContexts = {
 	productAnalyticsPseudonymSecret: "product_analytics_config.pseudonym_secret",
+	analyticsPersonDistinctId: "product_analytics_person.distinct_id",
+	analyticsPersonEmail: "product_analytics_person.email",
+	analyticsPersonOrganization: "product_analytics_person.organization_id",
 	productAnalyticsRevenueSigningSecret:
 		"product_analytics_revenue_source.signing_secret",
 	repositoryBrokerToken: "repository_broker_lease.token",
@@ -2886,6 +2889,8 @@ export const productAnalyticsConfig = snakeCase.table(
 			.references(() => project.id, { onDelete: "cascade" }),
 		enabled: boolean().notNull().default(false),
 		authIdentityEnabled: boolean().notNull().default(false),
+		identifiedUsersEnabled: boolean().notNull().default(false),
+		correlationEnabled: boolean().notNull().default(false),
 		allowedOrigins: jsonb().$type<string[]>().notNull().default([]),
 		eventSchemas: jsonb()
 			.$type<ProductAnalyticsEventSchema[]>()
@@ -3340,6 +3345,95 @@ export const workflowExecution = snakeCase.table(
 			table.status,
 			table.createdAt,
 		),
+	],
+);
+
+export const productAnalyticsPerson = snakeCase.table(
+	"product_analytics_person",
+	{
+		id: text().primaryKey(),
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		distinctId: encryptedText(
+			secretEncryptionContexts.analyticsPersonDistinctId,
+		).notNull(),
+		email: encryptedText(secretEncryptionContexts.analyticsPersonEmail),
+		organizationId: encryptedText(
+			secretEncryptionContexts.analyticsPersonOrganization,
+		),
+		emailHash: text(),
+		organizationHash: text(),
+		assertion: text().$type<"browser" | "server">().notNull(),
+		firstSeenAt: timestamp().notNull().defaultNow(),
+		lastSeenAt: timestamp().notNull(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		index("analytics_person_project_email_idx").on(t.projectId, t.emailHash),
+		index("analytics_person_project_org_idx").on(
+			t.projectId,
+			t.organizationHash,
+		),
+		index("analytics_person_expiry_idx").on(t.expiresAt),
+	],
+);
+export const productAnalyticsAlias = snakeCase.table(
+	"product_analytics_alias",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		anonymousHash: text().notNull(),
+		personId: text()
+			.notNull()
+			.references(() => productAnalyticsPerson.id, { onDelete: "cascade" }),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.anonymousHash] }),
+		index("analytics_alias_person_idx").on(t.projectId, t.personId),
+	],
+);
+export const analyticsRequestLink = snakeCase.table(
+	"analytics_request_link",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		requestId: text().notNull(),
+		correlationHash: text().notNull(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.requestId] }),
+		index("analytics_request_context_idx").on(t.projectId, t.correlationHash),
+		index("analytics_request_expiry_idx").on(t.expiresAt),
+	],
+);
+
+export const analyticsWebLink = snakeCase.table(
+	"analytics_web_link",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		eventId: text().notNull(),
+		correlationHash: text().notNull(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.eventId] }),
+		index("analytics_web_context_idx").on(t.projectId, t.correlationHash),
+		index("analytics_web_expiry_idx").on(t.expiresAt),
 	],
 );
 

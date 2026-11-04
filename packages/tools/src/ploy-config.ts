@@ -269,6 +269,7 @@ export interface PloyConfig {
 	compatibility_flags?: string[];
 	compatibility_date?: string;
 	deploy?: PloyDeployConfig;
+	nextjs?: PloyNextJsConfig;
 }
 
 export interface PloyDeployConfig {
@@ -905,6 +906,7 @@ export function validatePloyConfig(
 		throw new Error(`'skew_protection' in ${configFile} must be a boolean`);
 	}
 
+	validateNextJsConfig(config.nextjs, configFile);
 	validateDeployConfig(config.deploy, configFile);
 
 	if ("monorepo" in (config as Record<string, unknown>)) {
@@ -1615,5 +1617,36 @@ function validateServiceBindings(
 				`'branch' for service binding '${bindingName}' in ${configFile} must be a non-empty string`,
 			);
 		}
+	}
+}
+export interface PloyNextJsConfig {
+	/** Read-only build-time prerenders; disabled unless explicitly selected. */
+	cache?: "disabled" | "static";
+}
+function validateNextJsConfig(
+	config: PloyConfig["nextjs"],
+	configFile: string,
+): void {
+	if (config === undefined) {
+		return;
+	}
+	if (typeof config !== "object" || config === null || Array.isArray(config)) {
+		throw new Error(`'nextjs' in ${configFile} must be a mapping`);
+	}
+	for (const key of Object.keys(config)) {
+		if (key !== "cache") {
+			throw new Error(
+				`Unknown nextjs field '${key}' in ${configFile}. Supported field: cache`,
+			);
+		}
+	}
+	if (
+		config.cache !== undefined &&
+		config.cache !== "disabled" &&
+		config.cache !== "static"
+	) {
+		throw new Error(
+			`'nextjs.cache' in ${configFile} must be 'disabled' or 'static' (read-only prerenders, no ISR)`,
+		);
 	}
 }

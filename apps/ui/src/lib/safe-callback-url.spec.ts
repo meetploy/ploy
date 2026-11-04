@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getSafeCallbackUrl } from "./safe-callback-url";
+import { getSafeCallbackUrl, toAbsoluteCallbackUrl } from "./safe-callback-url";
 
 describe("getSafeCallbackUrl", () => {
 	it("keeps internal paths with query parameters", () => {
@@ -20,6 +20,12 @@ describe("getSafeCallbackUrl", () => {
 		"javascript:alert(1)",
 	])("rejects unsafe callback %s", (value) => {
 		expect(getSafeCallbackUrl(value)).toBe("/dashboard");
+	});
+
+	it("resolves callback paths against the UI origin", () => {
+		expect(
+			toAbsoluteCallbackUrl("/onboarding?step=1", "https://meetploy.com"),
+		).toBe("https://meetploy.com/onboarding?step=1");
 	});
 
 	it("rejects control characters", () => {
