@@ -25,7 +25,7 @@ Link to the page with the path to return to after sign-in:
 <a href="/_ploy/auth/sign-in?redirectTo=/dashboard">Sign in</a>
 ```
 
-After a successful sign-in or sign-up the user lands on `redirectTo` with a `ploy_session` cookie. Users who are already signed in are sent straight to `redirectTo`.
+After a successful sign-in or sign-up the user lands on `redirectTo` with a `ploy_session` cookie. Users who are already signed in are sent straight to `redirectTo`. To reconnect a provider or approve [additional scopes](/auth/social#request-additional-scopes), navigate directly to `/_ploy/auth/oauth/<provider>?redirectTo=<path>` instead of the hosted sign-in page. Provider access tokens remain [server-only](/auth/social#call-the-provider-api).
 
 `redirectTo` accepts a path or a URL on your app's origin. Anything else falls back to `/`, so the pages can't be used as an open redirect.
 

@@ -35,7 +35,7 @@ export interface AuthTables {
 	sessions: string;
 	identities: string;
 	passkeys: string;
-	/** Single-use email link tokens and sign-in codes, stored as hashes. */
+	/** Single-use email credentials and short-lived provider-refresh leases. */
 	tokens: string;
 }
 

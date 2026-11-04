@@ -228,3 +228,24 @@ describe("refresh", () => {
 		).rejects.toBeInstanceOf(OAuthError);
 	});
 });
+it("requests fresh Google consent so an existing grant can issue a refresh token", () => {
+	const url = OAUTH_PROVIDERS.google.authorizationUrl({
+		credentials: {
+			clientId: "id",
+			clientSecret: "secret",
+			scopes: ["calendar"],
+		},
+		redirectUri: "https://app/callback",
+		state: "state",
+		codeVerifier: "verifier",
+	});
+	expect(url.searchParams.get("prompt")?.split(" ")).toContain("consent");
+});
+it("does not treat an immediately expired token as non-expiring", () => {
+	const tokens = tokensFromResponse(
+		{ access_token: "expired", expires_in: 0 },
+		{ refreshToken: null, scopes: [] },
+		Date.UTC(2026, 0, 1),
+	);
+	expect(tokens?.expiresAt).toBe("2026-01-01T00:00:00.000Z");
+});

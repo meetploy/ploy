@@ -95,15 +95,19 @@ By default Ploy only asks for the scopes it needs to read the user's identity. T
 | Google   | `openid email profile` | `https://www.googleapis.com/auth/calendar.readonly`                     |
 | Apple    | `name email`           | Apple offers no other scopes                                            |
 
-The identity scopes are always requested, and duplicates are removed.
+Only organization owners and admins can change provider settings. Google and GitHub each accept up to 50 additional scope tokens, each at most 256 characters; whitespace, commas, quotes and backslashes cannot appear inside a token. Separate tokens with spaces in the dashboard. The identity scopes are always requested, and duplicates are removed.
 
 When you change the scopes, users who already signed in keep their current token until they sign in with the provider again; the provider then asks them to approve the new scopes. Until then, [`getProviderToken`](#call-the-provider-api) lists the scopes they have not approved in `missingScopes`.
 
-For Google, Ploy asks for offline access while additional scopes are set, so it receives a refresh token and can keep the one-hour access token fresh.
+For Google, Ploy requests offline access and a fresh consent screen while additional scopes are set. This lets an existing grant issue a new refresh token too, including when a previously stored refresh token expired or was revoked. Google may require verification for sensitive or restricted scopes.
+
+Removing a configured scope does not revoke tokens or permissions already granted at the provider. Revoke the grant in the provider's account settings if access must be removed.
 
 ## Call the provider API
 
-When a user signs in with a provider, Ploy stores the provider's access token, refresh token, expiry, and granted scopes on the identity. The tokens are encrypted with a key that never leaves Ploy, so they cannot be read from the `ploy_identities` table, not even through your auth database binding.
+When a user signs in with a provider, Ploy stores the provider's access token, refresh token, expiry, and granted scopes on the identity. On deployments, access and refresh tokens are encrypted with a key derived from the auth binding's signing secret, held by the platform rather than your worker or auth database. Ciphertexts are bound to the identity and token column. Direct database reads return ciphertext, not usable tokens.
+
+The key stays stable across redeploys and OAuth credential changes. Replacing the auth binding or its signing secret makes existing encrypted tokens unreadable; users must sign in again. Your server code and anyone with write access to the auth database remain trusted: encryption is not a substitute for restricting database access.
 
 Read the signed-in user's token in server code. With Next.js:
 
@@ -143,7 +147,9 @@ const github = await env.PLOY_AUTH.getProviderToken(sessionToken, "github");
 | `scopes`        | The scopes the user granted                                            |
 | `missingScopes` | Additional scopes you configured that the user has not approved yet    |
 
-When the access token expires within a minute, Ploy refreshes it first if the provider issued a refresh token: Google with additional scopes, Apple, and GitHub Apps with expiring user tokens. GitHub OAuth App tokens do not expire. The refresh token itself is never returned.
+When the access token expires within a minute, Ploy refreshes it first if the provider issued a refresh token: Google with additional scopes, Apple, and GitHub Apps with expiring user tokens. GitHub OAuth App tokens have no scheduled expiry but can still be revoked. The refresh token itself is never returned. Concurrent refreshes are serialized through a short database lease, including across replicas; an older refresh cannot replace tokens from a newer sign-in.
+
+`missingScopes` compares configured scope names with the returned grant list. Providers can normalize scope names or return broader scopes; check provider documentation when interpreting the list. Network errors and temporary refresh contention throw instead of returning `null`; retry these failures rather than forcing the user to reconnect.
 
 `getProviderToken` returns `null` when the session is invalid, when the user has no stored token for the provider, or when the token expired and cannot be refreshed. Users who signed in before tokens were stored also get `null`. In each case, send the user to `/_ploy/auth/oauth/<provider>?redirectTo=<path>`: a signed-in user is linked again, and Ploy stores the new token and scopes.
 
@@ -207,6 +213,8 @@ PLOY_AUTH_APPLE_KEY_ID=...
 PLOY_AUTH_APPLE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
 ```
 
-Set additional scopes with `PLOY_AUTH_GITHUB_SCOPES` and `PLOY_AUTH_GOOGLE_SCOPES`, separated by spaces, e.g. `PLOY_AUTH_GITHUB_SCOPES="repo read:org"`. `getProviderToken` works locally the same way.
+Set additional scopes with `PLOY_AUTH_GITHUB_SCOPES` and `PLOY_AUTH_GOOGLE_SCOPES`, separated by spaces, e.g. `PLOY_AUTH_GITHUB_SCOPES="repo read:org"`. These are development environment settings, not `ploy.yaml` fields; deployed credentials and scopes are managed in the dashboard. `getProviderToken` works locally through the same server helpers.
+
+The local emulator uses a built-in development signing secret, not the platform-held production key. Do not treat local token ciphertext as protected from someone who can read the emulator database; use test accounts and keep local data private.
 
 Register `http://localhost:<port>/_ploy/auth/callback/<provider>` with the provider, where `<port>` is your dev server's port. Google and GitHub accept `localhost` callbacks; Apple only accepts HTTPS, so test Apple on a deployment.

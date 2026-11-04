@@ -137,12 +137,21 @@ export function tokensFromResponse(
 	if (!accessToken) {
 		return null;
 	}
-	const expiresIn = Number(data.expires_in);
+	const expiresIn =
+		data.expires_in === undefined ? null : Number(data.expires_in);
+	if (
+		expiresIn !== null &&
+		(!Number.isFinite(expiresIn) ||
+			expiresIn < 0 ||
+			!Number.isFinite(new Date(now + expiresIn * 1000).getTime()))
+	) {
+		throw new OAuthError("Provider returned an invalid token expiry");
+	}
 	return {
 		accessToken,
 		refreshToken: stringOrNull(data.refresh_token) ?? fallback.refreshToken,
 		expiresAt:
-			Number.isFinite(expiresIn) && expiresIn > 0
+			expiresIn !== null
 				? new Date(now + expiresIn * 1000).toISOString()
 				: null,
 		scopes:
@@ -210,6 +219,8 @@ const google: OAuthProvider = {
 		// API access outlives the one-hour access token only with a refresh token.
 		if (credentials.scopes?.length) {
 			url.searchParams.set("access_type", "offline");
+			// Existing grants do not issue another refresh token without consent.
+			url.searchParams.set("prompt", "consent select_account");
 			url.searchParams.set("include_granted_scopes", "true");
 		}
 		return url;

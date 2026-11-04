@@ -988,12 +988,13 @@ async function storeProviderTokens(
 	rt: AuthRuntime,
 	identityId: string,
 	tokens: OAuthTokens | null,
-): Promise<void> {
+	refresh?: { previousAccessToken: string | null; lockId: string },
+): Promise<boolean> {
 	if (!tokens) {
-		return;
+		return false;
 	}
-	await rt.store.execute(
-		`UPDATE ${rt.tables.identities} SET access_token = ?, refresh_token = COALESCE(?, refresh_token), token_expires_at = ?, scopes = ? WHERE id = ?`,
+	const rows = await rt.store.query<{ id: string }>(
+		`UPDATE ${rt.tables.identities} SET access_token = ?, refresh_token = COALESCE(?, refresh_token), token_expires_at = ?, scopes = ? WHERE id = ?${refresh ? ` AND access_token IS ? AND EXISTS (SELECT 1 FROM ${rt.tables.tokens} WHERE id = ? AND expires_at > ?)` : ""} RETURNING id`,
 		[
 			sealProviderToken(
 				rt.secret,
@@ -1010,8 +1011,10 @@ async function storeProviderTokens(
 			tokens.expiresAt,
 			tokens.scopes.join(" "),
 			identityId,
+			...(refresh ? [refresh.previousAccessToken, refresh.lockId, now()] : []),
 		],
 	);
+	return rows.length > 0;
 }
 
 function isUsable(tokens: { expiresAt: string | null }): boolean {
@@ -1031,42 +1034,105 @@ async function usableProviderTokens(
 	credentials: OAuthCredentials,
 	identity: StoredIdentityTokens,
 ): Promise<OAuthTokens | null> {
-	const accessToken = openProviderToken(
-		rt.secret,
-		tokenBinding(identity.id, "access_token"),
-		identity.access_token,
-	);
-	const refreshToken = openProviderToken(
-		rt.secret,
-		tokenBinding(identity.id, "refresh_token"),
-		identity.refresh_token,
-	);
-	const current = {
-		refreshToken,
-		expiresAt: identity.token_expires_at,
-		scopes: parseAuthScopes(identity.scopes ?? ""),
-	};
-	if (accessToken && isUsable(current)) {
-		return { accessToken, ...current };
-	}
-	if (!refreshToken) {
-		return null;
-	}
-	try {
-		const refreshed = await OAUTH_PROVIDERS[provider].refresh({
-			credentials,
+	const deadline = Date.now() + 7000;
+	const reload = async () =>
+		(
+			await rt.store.query<StoredIdentityTokens>(
+				`SELECT id, access_token, refresh_token, token_expires_at, scopes FROM ${rt.tables.identities} WHERE id = ?`,
+				[identity.id],
+			)
+		)[0];
+	while (identity) {
+		const accessToken = openProviderToken(
+			rt.secret,
+			tokenBinding(identity.id, "access_token"),
+			identity.access_token,
+		);
+		const refreshToken = openProviderToken(
+			rt.secret,
+			tokenBinding(identity.id, "refresh_token"),
+			identity.refresh_token,
+		);
+		const current = {
 			refreshToken,
-			scopes: current.scopes,
-			fetch: rt.fetch ?? fetch,
-		});
-		await storeProviderTokens(rt, identity.id, refreshed);
-		return refreshed;
-	} catch (error) {
-		if (error instanceof OAuthError) {
+			expiresAt: identity.token_expires_at,
+			scopes: parseAuthScopes(identity.scopes ?? ""),
+		};
+		if (accessToken && isUsable(current)) {
+			return { accessToken, ...current };
+		}
+		if (!refreshToken) {
 			return null;
 		}
-		throw error;
+		if (Date.now() >= deadline) {
+			throw new AuthHttpError(
+				503,
+				"Provider token refresh is busy. Retry shortly.",
+				"provider_refresh_busy",
+				{ "Retry-After": "1" },
+			);
+		}
+		// A database lease also serializes refreshes handled by other replicas.
+		const lockId = randomUUID();
+		const [lock] = await rt.store.query<{ id: string }>(
+			`INSERT INTO ${rt.tables.tokens} (id, purpose, token_hash, email, expires_at)
+			 VALUES (?, 'provider_refresh', ?, '', ?)
+			 ON CONFLICT(token_hash) DO UPDATE SET id = excluded.id, expires_at = excluded.expires_at
+			 WHERE expires_at <= ? RETURNING id`,
+			[
+				lockId,
+				hashToken(`provider-refresh:${identity.id}`),
+				new Date(Date.now() + 15000).toISOString(),
+				now(),
+			],
+		);
+		if (!lock) {
+			await new Promise<void>((resolve) => setTimeout(resolve, 100));
+			identity = await reload();
+			continue;
+		}
+		try {
+			const latest = await reload();
+			if (!latest || latest.access_token !== identity.access_token) {
+				identity = latest;
+				continue;
+			}
+			const refreshed = await OAUTH_PROVIDERS[provider].refresh({
+				credentials,
+				refreshToken,
+				scopes: current.scopes,
+				fetch: (input, init) =>
+					(rt.fetch ?? fetch)(input, {
+						...init,
+						signal: AbortSignal.timeout(5000),
+					}),
+			});
+			if (
+				await storeProviderTokens(rt, identity.id, refreshed, {
+					previousAccessToken: identity.access_token,
+					lockId,
+				})
+			) {
+				return refreshed;
+			}
+			identity = await reload();
+		} catch (error) {
+			if (!(error instanceof OAuthError)) {
+				throw error;
+			}
+			const latest = await reload();
+			if (!latest || latest.access_token === identity.access_token) {
+				return null;
+			}
+			identity = latest;
+		} finally {
+			await rt.store.execute(
+				`DELETE FROM ${rt.tables.tokens} WHERE id = ? AND purpose = 'provider_refresh'`,
+				[lockId],
+			);
+		}
 	}
+	return null;
 }
 
 /**

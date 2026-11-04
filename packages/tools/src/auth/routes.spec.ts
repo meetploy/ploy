@@ -1851,3 +1851,114 @@ describe("provider tokens", () => {
 		);
 	});
 });
+describe("provider token refresh concurrency", () => {
+	it("serializes rotating refresh grants across route instances", async () => {
+		let refreshes = 0;
+		const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+			const body = new URLSearchParams(String(init?.body));
+			if (body.get("grant_type") === "refresh_token") {
+				refreshes++;
+				return refreshes === 1
+					? Response.json({
+							access_token: "fresh",
+							refresh_token: "rotated",
+							expires_in: 3600,
+						})
+					: Response.json({ error: "invalid_grant" }, { status: 400 });
+			}
+			return Response.json({
+				id_token: idToken({
+					iss: "https://accounts.google.com",
+					aud: "google-client",
+					sub: "race-user",
+					email: "race@example.com",
+					email_verified: true,
+				}),
+				access_token: "old",
+				refresh_token: "once-only",
+				expires_in: 1,
+			});
+		});
+		const { app, runtime } = setup(
+			{
+				providers: {
+					google: { clientId: "google-client", clientSecret: "secret" },
+				},
+			},
+			{ fetch: fetchMock },
+		);
+		const signedIn = await googleSignIn(app);
+		const headers = {
+			Authorization: `Bearer ${cookieValue(signedIn, SESSION_COOKIE)}`,
+		};
+		const replica = createAuthRoutes({
+			resolveRuntime: () => ({ ...runtime }),
+		});
+		const responses = await Promise.all([
+			app.request("/provider-token/google", { headers }),
+			replica.request("/provider-token/google", { headers }),
+		]);
+		expect(responses.map((response) => response.status)).toEqual([200, 200]);
+		expect(refreshes).toBe(1);
+	});
+	it("does not overwrite a new sign-in with an older refresh", async () => {
+		const started = deferredSignal();
+		const release = deferredSignal();
+		let grants = 0;
+		const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+			const body = new URLSearchParams(String(init?.body));
+			if (body.get("grant_type") === "refresh_token") {
+				started.resolve();
+				await release.promise;
+				return Response.json({
+					access_token: "stale-refresh",
+					refresh_token: "stale-refresh-token",
+					expires_in: 3600,
+					scope: "openid",
+				});
+			}
+			return Response.json({
+				id_token: idToken({
+					iss: "https://accounts.google.com",
+					aud: "google-client",
+					sub: "race-user",
+					email: "race@example.com",
+					email_verified: true,
+				}),
+				access_token: ++grants === 1 ? "old" : "new-consent",
+				refresh_token: grants === 1 ? "old-refresh" : "new-refresh",
+				expires_in: grants === 1 ? 1 : 3600,
+				scope: grants === 1 ? "openid" : "openid calendar",
+			});
+		});
+		const { app } = setup(
+			{
+				providers: {
+					google: { clientId: "google-client", clientSecret: "secret" },
+				},
+			},
+			{ fetch: fetchMock },
+		);
+		const signedIn = await googleSignIn(app);
+		const headers = {
+			Authorization: `Bearer ${cookieValue(signedIn, SESSION_COOKIE)}`,
+		};
+		const pending = app.request("/provider-token/google", { headers });
+		await started.promise;
+		await googleSignIn(app);
+		release.resolve();
+		await pending;
+		const response = await app.request("/provider-token/google", { headers });
+		expect(await response.json()).toMatchObject({
+			accessToken: "new-consent",
+			scopes: ["openid", "calendar"],
+		});
+	});
+});
+function deferredSignal() {
+	let resolve!: () => void;
+	const promise = new Promise<void>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve };
+}

@@ -20,7 +20,7 @@ Ploy Auth keeps your application's users, not Ploy dashboard accounts, in a regu
 | `ploy_sessions`   | One row per session: `user_id`, SHA-256 `token_hash`, `expires_at`, `revoked`                                                                                                                                                      |
 | `ploy_identities` | Linked Google, Apple, and GitHub accounts: `user_id`, `provider`, `provider_user_id`, `email`, `email_verified`, `profile` (name and avatar), encrypted [provider tokens](/auth/social#call-the-provider-api) and granted `scopes` |
 | `ploy_passkeys`   | Registered passkeys: `user_id`, credential `id`, `public_key`, signature `counter`, `transports`, `name`, `last_used_at`                                                                                                           |
-| `ploy_tokens`     | Single-use [sign-in links](/auth/emails#sign-in-links): `purpose`, SHA-256 `token_hash`, `email`, `user_id`, `expires_at`, `used_at`                                                                                               |
+| `ploy_tokens`     | Single-use [sign-in links](/auth/emails#sign-in-links) and short-lived provider-refresh leases: `purpose`, SHA-256 `token_hash`, `email`, `user_id`, `expires_at`, `used_at`                                                       |
 
 `password_hash` is an empty string for users who only use social sign-in, passkeys, or sign-in links. Expired tokens are deleted automatically a day after they expire. Sessions, identities, and passkeys reference `ploy_users(id)` with `ON DELETE CASCADE`, so deleting a user removes those auth records. Your own tables follow the deletion policy you define.
 

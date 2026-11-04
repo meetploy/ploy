@@ -226,7 +226,7 @@ interface AuthContextValue {
 }
 ```
 
-The session lives in an `HttpOnly` cookie, so there is no token to store or refresh in the browser.
+The session lives in an `HttpOnly` cookie, so there is no token to store or refresh in the browser. Social provider API tokens are separate from the session and are never exposed by `useAuth()`. Configure [additional scopes](/auth/social#request-additional-scopes) in the dashboard and retrieve them only from server code with [`getProviderToken`](/auth/social#call-the-provider-api).
 
 Failed calls reject with a `PloyAuthError` whose `code` matches the [error codes](#error-handling) below. See [Emails, sign-in links and passwords](/auth/emails) for the email and password methods.
 

@@ -2308,7 +2308,11 @@ const authProviderSchema = z.object({
 	teamId: z.string().nullable(),
 	keyId: z.string().nullable(),
 	/** Requested in addition to the scopes identity needs. */
-	scopes: z.array(z.string()),
+	scopes: z
+		.array(z.string())
+		.describe(
+			"Configured additional scopes, excluding identity scopes. Provider access tokens are available only through the server SDK.",
+		),
 	/** Whether the provider accepts scopes beyond identity. */
 	supportsCustomScopes: z.boolean(),
 	/** Always requested, for reading the user's identity. */
@@ -2534,12 +2538,16 @@ const authProviderUpdateSchema = z.object({
 			z
 				.string()
 				.trim()
+				.max(AUTH_SCOPE_LIMITS.length)
 				.refine(
 					isValidAuthScope,
 					"Use scope names without spaces, commas, quotes or backslashes",
 				),
 		)
 		.max(AUTH_SCOPE_LIMITS.count)
+		.describe(
+			"Replaces additional OAuth scopes for Google or GitHub; [] clears them. Identity scopes are always requested. Apple only accepts []. Each scope must be an RFC 6749 token without commas, quotes, backslashes or whitespace. Existing grants are not revoked.",
+		)
 		.optional(),
 });
 
