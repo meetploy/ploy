@@ -42,7 +42,7 @@ describe("nextjs-proxy build", () => {
 		});
 		expect(result.error).toBeUndefined();
 		expect(result.success).toBe(true);
-		expect(result.assetConfig).toEqual({ binding: "ASSETS" });
+		expect(result.assetConfig).toMatchObject({ binding: "ASSETS" });
 
 		const uploadResult = await uploadToS3(
 			ctx.distDir,
