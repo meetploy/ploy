@@ -9,9 +9,16 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { populateImmutableImageCache } from "./next-prerender.js";
+
+vi.mock("./next-prerender-layout.js", () => ({
+	resolvePrerenderCacheLayout: async () => ({
+		deploymentNamespace: true,
+		scopedKeys: true,
+	}),
+}));
 
 describe("populateImmutableImageCache", () => {
 	let root: string;
@@ -51,6 +58,7 @@ describe("populateImmutableImageCache", () => {
 		routes = {};
 		await mkdir(join(root, ".next"));
 		await writeFile(join(root, ".next/BUILD_ID"), buildId);
+		await put(join(root, ".next/required-server-files.json"), { config: {} });
 	});
 
 	afterEach(async () => {

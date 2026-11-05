@@ -1,6 +1,10 @@
 import { copyFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
+import { resolvePrerenderCacheLayout } from "./next-prerender-layout.js";
+
+import type { PrerenderCacheLayout } from "./next-prerender-layout.js";
+
 interface PrerenderManifest {
 	routes: Record<string, { initialRevalidateSeconds: number | false }>;
 }
@@ -18,13 +22,7 @@ export async function populateImmutableImageCache(
 	const manifest = JSON.parse(
 		await readFile(join(nextDir, "prerender-manifest.json"), "utf8"),
 	) as PrerenderManifest;
-	const buildId = (await readFile(join(nextDir, "BUILD_ID"), "utf8")).trim();
-	const cacheRoot = resolve(workingDir, ".open-next/cache", buildId);
-	const assetsRoot = resolve(
-		workingDir,
-		".open-next/assets/cdn-cgi/_next_cache",
-		buildId,
-	);
+
 	const appRoot = join(nextDir, "server/app");
 	let copied = 0;
 
@@ -66,7 +64,17 @@ export async function populateImmutableImageCache(
 			) {
 				continue;
 			}
-			const key = (meta.routeCache?.key ?? route).replace(/^\/+/, "");
+			const layout = await resolvePrerenderCacheLayout(workingDir);
+			const buildId = await prerenderCacheNamespace(nextDir, layout);
+			const cacheRoot = resolve(workingDir, ".open-next/cache", buildId);
+			const assetsRoot = resolve(
+				workingDir,
+				".open-next/assets/cdn-cgi/_next_cache",
+				buildId,
+			);
+			const key = (
+				(layout.scopedKeys ? meta.routeCache?.key : undefined) ?? route
+			).replace(/^\/+/, "");
 			const source = resolve(cacheRoot, `${key}.cache`);
 			const segments = key.split("/").map((part) => decodeURIComponent(part));
 			if (
@@ -101,4 +109,39 @@ export async function populateImmutableImageCache(
 		}
 	}
 	return copied;
+}
+async function prerenderCacheNamespace(
+	nextDir: string,
+	layout: PrerenderCacheLayout,
+): Promise<string> {
+	const serverFiles: unknown = JSON.parse(
+		await readFile(join(nextDir, "required-server-files.json"), "utf8"),
+	);
+	if (
+		!serverFiles ||
+		typeof serverFiles !== "object" ||
+		!("config" in serverFiles) ||
+		!serverFiles.config ||
+		typeof serverFiles.config !== "object" ||
+		Array.isArray(serverFiles.config)
+	) {
+		throw new Error("Invalid resolved Next.js configuration");
+	}
+	const deploymentId =
+		"deploymentId" in serverFiles.config
+			? serverFiles.config.deploymentId
+			: undefined;
+	// Match the selected compiler and runtime provider, including the legacy BUILD_ID contract.
+	const namespace =
+		(layout.deploymentNamespace ? deploymentId : undefined) ??
+		(await readFile(join(nextDir, "BUILD_ID"), "utf8")).trim();
+	if (
+		typeof namespace !== "string" ||
+		!/^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/.test(namespace) ||
+		namespace === "." ||
+		namespace === ".."
+	) {
+		throw new Error("Invalid prerender cache namespace");
+	}
+	return namespace;
 }

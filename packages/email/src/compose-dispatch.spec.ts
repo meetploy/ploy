@@ -161,6 +161,7 @@ describe("compose durable dispatch", () => {
 			"dropped",
 		);
 		expect(sendRawEmail).toHaveBeenCalledTimes(1);
+		expect(sendRawEmail.mock.calls[0][0].from).toBe(config.from);
 		const [claim] = await db.query.emailComposeDispatch.findMany({
 			where: { inboundId: first.row.id },
 		});

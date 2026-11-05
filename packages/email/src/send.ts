@@ -356,7 +356,8 @@ export async function sendRawEmail(
 	const authorized = await authorizeSend(input);
 	return await deliver(input, authorized, input.subject, async (common) => {
 		return await emailProvider().sendRaw({
-			from: authorized.sender.address,
+			// SES overrides raw From with this parameter; preserve only the authorized identity, including its public name.
+			from: formatMailbox(authorized.sender),
 			to: authorized.recipients,
 			raw: input.raw,
 			...common,

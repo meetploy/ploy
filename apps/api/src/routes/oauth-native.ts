@@ -185,6 +185,8 @@ nativeOauth.openapi(
 				"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 			);
 			c.header("X-Frame-Options", "DENY");
+			// Preserve form Origin while withholding authorization URLs from other origins.
+			c.header("Referrer-Policy", "same-origin");
 			return c.html(
 				nativeConsentHtml({
 					ticket,

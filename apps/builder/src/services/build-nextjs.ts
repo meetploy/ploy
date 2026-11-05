@@ -25,6 +25,7 @@ import {
 } from "@meetploy/tools/build";
 
 import { writeFrameworkAssetManifest } from "./framework-assets.js";
+import { resolveOpenNextCli } from "./next-prerender-layout.js";
 import { populateImmutableImageCache } from "./next-prerender.js";
 import {
 	getCompatibilityFlags,
@@ -531,11 +532,12 @@ export async function buildNextJsProject(
 	}
 
 	// Only skip Next.js build if we already ran a custom build command
-	const skipNextBuild = customBuildCommand ? " --skipNextBuild" : "";
-	const buildCommand = getRunCommand(
-		packageManager.name as PackageManagerName,
-		`opennextjs-cloudflare build${skipNextBuild}`,
-	);
+	const buildCommand = [
+		process.execPath,
+		await resolveOpenNextCli(workingDir),
+		"build",
+		...(customBuildCommand ? ["--skipNextBuild"] : []),
+	];
 
 	if (deploymentId) {
 		await addLogEntry(
@@ -557,7 +559,7 @@ export async function buildNextJsProject(
 			NODE_ENV: "production",
 		},
 		deploymentId,
-		command: buildCommand,
+		command: "opennextjs-cloudflare build",
 	});
 
 	if (buildResult.exitCode !== 0) {
@@ -572,7 +574,7 @@ export async function buildNextJsProject(
 			deploymentId,
 			BuildLogLevel.INFO,
 			`Build completed in ${String(buildDuration)}ms`,
-			buildCommand,
+			"opennextjs-cloudflare build",
 		);
 	}
 
