@@ -162,7 +162,7 @@ export class ExecutionControlMetadataClient {
 					this.origin + EXECUTION_CONTROL_METADATA_PATH,
 					{
 						method: "POST",
-						redirect: "error",
+						redirect: "manual",
 						signal: controller.signal,
 						headers: {
 							"Content-Type": "application/json",
@@ -171,6 +171,17 @@ export class ExecutionControlMetadataClient {
 						body: JSON.stringify(request),
 					},
 				);
+				if (
+					response.redirected ||
+					(response.status >= 300 && response.status < 400)
+				) {
+					try {
+						void response.body?.cancel().catch(() => undefined);
+					} catch {
+						// Cleanup must not replace or delay redirect rejection.
+					}
+					throw new TypeError("Redirect response rejected");
+				}
 				activeBody = response.body;
 				checkTime();
 				if (response.status !== 200 || !response.body) {
