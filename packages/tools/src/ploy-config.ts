@@ -22,6 +22,7 @@ import {
 	parseMailbox,
 	validateDeploySkipMarkers,
 	validateIgnoredBranchesPattern,
+	validateEmailCompose,
 } from "@meetploy/shared";
 
 import {
@@ -30,6 +31,9 @@ import {
 	resolvePloyConfigExtendsSync,
 	type ResolvedPloyConfig,
 } from "./ploy-config-extends.js";
+
+import type { EmailComposeConfig } from "@meetploy/shared";
+
 /**
  * Service binding config that targets another project in the same
  * organization. A service binding value can be either a simple project name
@@ -108,6 +112,8 @@ export interface PloyEmailConfig {
 	 * without email access.
 	 */
 	inbox?: boolean;
+	/** Explicit authenticated inbox-originated sending; omitted disables it. */
+	compose?: EmailComposeConfig;
 }
 
 /** Maximum user-configurable workflow timeout: 60 minutes. */
@@ -1189,6 +1195,9 @@ function validateEmailConfig(
 		throw new Error(
 			`'email.binding' is required in ${configFile} when email.from or email.allowed_from is set`,
 		);
+	}
+	if (email.compose !== undefined) {
+		validateEmailCompose(email.compose, email);
 	}
 }
 

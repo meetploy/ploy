@@ -17,3 +17,4 @@ export * from "./s3.js";
 export * from "./worker-inbound.js";
 export * from "./worker-send.js";
 export * from "./delivery-failures.js";
+export * from "./compose.js";
