@@ -76,3 +76,41 @@ test.each([
 		).toBe(false);
 	},
 );
+
+test.each([
+	["./build-agent.cjs", "build-agent.cjs"],
+	[".//job.json", "job.json"],
+	["dir/../job.json", "job.json"],
+	["/home/user/./job.json", "job.json"],
+	["/home/user/.ploy//secret.env", ".ploy/secret.env"],
+])(
+	"accepts Boat's normalized acknowledgement for %s",
+	(requested, acknowledged) => {
+		expect(
+			isBoatFileWriteAck(
+				acknowledgement(acknowledged),
+				requested,
+				"utf8",
+				content,
+			),
+		).toBe(true);
+	},
+);
+
+test.each([
+	["/home/user/../other/PUBLIC.txt", "../other/PUBLIC.txt"],
+	["../PUBLIC.txt", "PUBLIC.txt"],
+	["/home/user/PUBLIC.txt", "./other.txt"],
+])(
+	"rejects normalized acknowledgements outside the requested home path: %s",
+	(requested, acknowledged) => {
+		expect(
+			isBoatFileWriteAck(
+				acknowledgement(acknowledged),
+				requested,
+				"utf8",
+				content,
+			),
+		).toBe(false);
+	},
+);

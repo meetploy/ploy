@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 /** Pure provider acknowledgement check: never retain or reflect provider data/errors. */
 export function isBoatFileWriteAck(
 	value: unknown,
@@ -21,14 +23,15 @@ export function isBoatFileWriteAck(
 				? fields[key].value
 				: undefined;
 		const size = read("size");
+		const homePath = posix.resolve("/home/user", path);
 		return (
 			read("ok") === true &&
 			read("success") === true &&
 			read("type") === "file.written" &&
-			// Boat acknowledges absolute home paths relative to /home/user.
+			// Boat normalizes dot segments and acknowledges paths relative to /home/user.
 			(read("path") === path ||
-				(path.startsWith("/home/user/") &&
-					read("path") === path.slice("/home/user/".length))) &&
+				(homePath.startsWith("/home/user/") &&
+					read("path") === homePath.slice("/home/user/".length))) &&
 			read("encoding") === encoding &&
 			typeof size === "number" &&
 			Number.isSafeInteger(size) &&

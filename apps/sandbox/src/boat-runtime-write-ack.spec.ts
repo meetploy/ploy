@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 import { describe, expect, test, vi } from "vitest";
 
 import { BoatRuntime } from "./boat-runtime.js";
@@ -142,6 +144,21 @@ function runtimeAckTests() {
 			expect(f.command).toHaveBeenCalledTimes(
 				kind === "ordinary" || kind === "home" ? 0 : 2,
 			);
+		},
+	);
+	test.each(["./build-agent.cjs", ".//job.json", "/home/user/./PUBLIC.txt"])(
+		"accepts the normalized provider path for a manager-resolved write: %s",
+		async (path) => {
+			const f = fixture((value) => ({
+				...value,
+				path: posix.relative(
+					"/home/user",
+					posix.resolve("/home/user", value.path),
+				),
+			}));
+			await f.runtime.writeFile("bx_test", path, content);
+			expect(f.writeFile).toHaveBeenCalledTimes(1);
+			expect(f.command).not.toHaveBeenCalled();
 		},
 	);
 }
