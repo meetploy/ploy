@@ -25,9 +25,9 @@ Link to the page with the path to return to after sign-in:
 <a href="/_ploy/auth/sign-in?redirectTo=/dashboard">Sign in</a>
 ```
 
-After a successful sign-in or sign-up the user lands on `redirectTo` with a `ploy_session` cookie. Users who are already signed in are sent straight to `redirectTo`.
+After a successful sign-in or sign-up the user lands on `redirectTo` with a `ploy_session` cookie. Users who are already signed in are sent straight to `redirectTo`. To reconnect a provider or approve [additional scopes](/auth/social#request-additional-scopes), navigate directly to `/_ploy/auth/oauth/<provider>?redirectTo=<path>` instead of the hosted sign-in page. Provider access tokens remain [server-only](/auth/social#call-the-provider-api).
 
-`redirectTo` accepts a path or a URL on your app's origin. Anything else falls back to `/`, so the pages can't be used as an open redirect.
+`redirectTo` accepts a path or a URL on your app's origin. With [shared sessions](/auth/subdomains), it also accepts sibling origins on the same scheme and port. Anything else falls back to `/`. For sign-in hosted on another subdomain, send an absolute return URL to your app.
 
 To sign out, `POST` to `/_ploy/auth/signout`.
 
@@ -78,6 +78,10 @@ When [sign-in codes](/auth/emails#sign-in-codes) are on, the sign-in and sign-up
 ## With Next.js
 
 `protect()` and `authMiddleware` from [`@meetploy/nextjs`](/auth/nextjs) redirect signed-out users to the hosted sign-in page by default.
+
+## Lifecycle hooks
+
+Hosted forms invoke the same [auth lifecycle hooks](/auth/hooks) as custom UIs. JSON password/passkey/email-code flows return before-hook errors with `403` (refused) or `503` (failed); magic-link and OAuth browser callbacks redirect with `ploy_auth_error`. Messages render as text, not HTML.
 
 ## Local development
 

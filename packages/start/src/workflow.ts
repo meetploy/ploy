@@ -56,7 +56,7 @@ function createEnhancedStep(baseStep: WorkflowStep): EnhancedWorkflowStep {
 		run: async <T>(
 			name: string,
 			fn: () => T | Promise<T>,
-			opts?: { retries?: number; timeout?: number; input?: unknown },
+			opts?: { retries?: number | false; timeout?: number; input?: unknown },
 		): Promise<T> => {
 			return await baseStep.run(name, fn, opts);
 		},

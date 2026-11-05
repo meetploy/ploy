@@ -6,6 +6,7 @@
  */
 
 import { createDevCache } from "./dev-cache.js";
+import { createEmailError } from "./email-inbound-runtime.js";
 import { ensurePloyHandlerRoute } from "./handler-route.js";
 import { registerHandlers } from "./handler.js";
 import { importPloyHandlers } from "./handlers-source.js";
@@ -17,7 +18,12 @@ import type {
 	D1ExecResult,
 	DBPreparedStatement,
 	DBResult,
+	EmailBinding,
+	EmailSendOptions,
+	EmailSendResult,
 	PloyAuth,
+	PloyAuthProvider,
+	PloyProviderToken,
 	PloyUser,
 	StateBinding,
 	StateUpdateDoc,
@@ -59,11 +65,16 @@ interface DevHandlers {
 		env: unknown,
 		ctx: unknown,
 	) => void | Promise<void>;
+	email?: (
+		message: unknown,
+		env: unknown,
+		ctx: unknown,
+	) => void | Promise<void>;
 }
 
 /**
  * Create the app's Ploy handler route when it is missing, so queue, workflow,
- * and cron deliveries have somewhere to land.
+ * cron, and email deliveries have somewhere to land.
  */
 async function createHandlerRoute(): Promise<void> {
 	try {
@@ -71,12 +82,12 @@ async function createHandlerRoute(): Promise<void> {
 		if (result.status === "created") {
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Ploy] Created ${result.path ?? "the Ploy handler route"} for local queue, workflow, and cron delivery`,
+				`[Ploy] Created ${result.path ?? "the Ploy handler route"} for local queue, workflow, cron, and email delivery`,
 			);
 		} else if (result.status === "skipped") {
 			// eslint-disable-next-line no-console
 			console.warn(
-				"[Ploy] No app directory found. Queue, workflow, and cron deliveries need a route that re-exports GET and POST from @meetploy/nextjs/handler at /ploy-handler.",
+				"[Ploy] No app directory found. Queue, workflow, cron, and email deliveries need a route that re-exports GET and POST from @meetploy/nextjs/handler at /ploy-handler.",
 			);
 		}
 	} catch (error) {
@@ -756,6 +767,48 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 				return false;
 			}
 		},
+		async getProviderToken(
+			token: string,
+			provider: PloyAuthProvider,
+		): Promise<PloyProviderToken | null> {
+			const response = await fetch(
+				`${apiUrl}/auth/provider-token/${encodeURIComponent(provider)}`,
+				{ headers: { Authorization: `Bearer ${token}` } },
+			);
+			if (response.ok) {
+				return (await response.json()) as PloyProviderToken;
+			}
+			if ([401, 404, 409].includes(response.status)) {
+				return null;
+			}
+			throw new Error(`Provider token request failed: ${response.status}`);
+		},
+	};
+}
+
+/**
+ * Create the Ploy Email binding for local development. The emulator checks
+ * the sender like production and captures the email in the local inbox.
+ */
+function createDevEmail(apiUrl: string): EmailBinding {
+	return {
+		async send(message: EmailSendOptions): Promise<EmailSendResult> {
+			const response = await fetch(`${apiUrl}/email/send`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(message),
+			});
+			const data = (await response.json().catch(() => null)) as {
+				id?: string;
+				messageId?: string;
+				code?: string;
+				message?: string;
+			} | null;
+			if (!response.ok) {
+				throw createEmailError(response.status, data);
+			}
+			return { id: data?.id ?? "", messageId: data?.messageId ?? "" };
+		},
 	};
 }
 
@@ -1027,13 +1080,22 @@ async function loadEnvVars(): Promise<Record<string, string>> {
 	}
 }
 
+interface ParsedEmailConfig {
+	/** `email.binding`: the env name of the send binding. */
+	binding?: string;
+	/** Whether `email.receive` is set, so email() needs the handler route. */
+	receives: boolean;
+}
+
 /**
  * Parse ploy.yaml to extract binding configuration.
  */
-async function parseBindingsFromConfig(
-	configPath: string,
-): Promise<
-	PloyDevConfig["bindings"] & { auth?: boolean; cron?: Record<string, string> }
+async function parseBindingsFromConfig(configPath: string): Promise<
+	PloyDevConfig["bindings"] & {
+		auth?: boolean;
+		cron?: Record<string, string>;
+		email?: ParsedEmailConfig;
+	}
 > {
 	try {
 		// Dynamic imports to avoid bundling in production
@@ -1060,6 +1122,9 @@ async function parseBindingsFromConfig(
 			]),
 		);
 
+		const emailBlock = /^email:\s*\n((?:\s+\S.*\n?)+)/m.exec(content)?.[1];
+		const emailSection = emailBlock ? parseYamlSection(content, "email") : null;
+
 		return {
 			db: dbBindings,
 			state: stateBindings,
@@ -1068,6 +1133,14 @@ async function parseBindingsFromConfig(
 			workflow: workflowBindings,
 			cron: cronBindings,
 			auth: hasAuth,
+			email: emailSection
+				? {
+						binding: emailSection.binding
+							? unquote(emailSection.binding)
+							: undefined,
+						receives: /^\s+receive:/m.test(emailBlock ?? ""),
+					}
+				: undefined,
 		};
 	} catch (error) {
 		// File not found or parse error - return empty bindings
@@ -1150,16 +1223,18 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		workflow?: Record<string, string>;
 		cron?: Record<string, string>;
 		auth?: boolean;
+		email?: ParsedEmailConfig;
 	} = config?.bindings ?? {};
 	const parsedConfig = await parseBindingsFromConfig(configPath);
 	if (!config?.bindings) {
 		bindings = parsedConfig;
 	} else {
-		// Merge with parsed auth and cron config. Neither is a binding the
-		// caller can pass in: cron triggers are dispatched to the handlers
-		// module, not exposed on env.
+		// Merge with parsed auth, cron, and email config. None is a binding
+		// the caller can pass in: cron triggers and received emails are
+		// dispatched to the handlers module, not exposed on env.
 		bindings.auth = parsedConfig.auth;
 		bindings.cron = parsedConfig.cron;
+		bindings.email = parsedConfig.email;
 	}
 
 	// Build env object with mock bindings
@@ -1207,6 +1282,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// Add PLOY_AUTH binding if auth is configured
 	if (bindings.auth) {
 		env.PLOY_AUTH = createDevPloyAuth(apiUrl);
+	}
+
+	if (bindings.email?.binding) {
+		env[bindings.email.binding] = createDevEmail(apiUrl);
 	}
 
 	// Store context globally for sync access
@@ -1260,8 +1339,15 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// which needs the handlers module registered here.
 	const hasCronTriggers =
 		bindings.cron && Object.keys(bindings.cron).length > 0;
+	// So are test emails sent from the dashboard to `email.receive` addresses.
+	const receivesEmail = bindings.email?.receives === true;
 
-	if (hasQueueBindings || hasWorkflowBindings || hasCronTriggers) {
+	if (
+		hasQueueBindings ||
+		hasWorkflowBindings ||
+		hasCronTriggers ||
+		receivesEmail
+	) {
 		// Deliveries are dispatched over HTTP, so the app needs the handler
 		// route. Write it rather than making every project add the same
 		// one-line file by hand.

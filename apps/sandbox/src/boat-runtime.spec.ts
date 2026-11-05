@@ -97,6 +97,26 @@ function fakeApi(overrides: Record<string, unknown> = {}) {
 		(method: string, result: unknown = {}) =>
 		(args: unknown) => {
 			calls.push({ method, args });
+			if (method === "writeFile") {
+				const request = (
+					args as {
+						fileWriteRequest: {
+							path: string;
+							content: string;
+							encoding?: "utf8" | "base64";
+						};
+					}
+				).fileWriteRequest;
+				const encoding = request.encoding ?? "utf8";
+				return Promise.resolve({
+					ok: true,
+					success: true,
+					type: "file.written",
+					path: request.path,
+					encoding,
+					size: Buffer.byteLength(request.content, encoding),
+				});
+			}
 			return Promise.resolve(result);
 		};
 	const api = {
@@ -116,7 +136,7 @@ function fakeApi(overrides: Record<string, unknown> = {}) {
 			operation: { status: "completed" },
 		}),
 		getNamedSnapshot: record("getNamedSnapshot", {
-			snapshot: { snapshotId: "snap-current" },
+			snapshot: { status: "ready", snapshotId: "snap-current" },
 		}),
 		...overrides,
 	};
@@ -460,7 +480,7 @@ describe("BoatRuntime file transport failures", () => {
 			const writeFile = vi
 				.fn()
 				.mockRejectedValueOnce(transportError())
-				.mockResolvedValue({});
+				.mockImplementation(fakeApi().api.writeFile);
 			const { api, calls } = fakeApi({ writeFile });
 			await new BoatRuntime({ api }).writeFile("bx_fixture", path, "");
 			expect(writeFile).toHaveBeenCalledTimes(2);
@@ -475,7 +495,7 @@ describe("BoatRuntime file transport failures", () => {
 		const writeFile = vi
 			.fn()
 			.mockRejectedValueOnce(transportError())
-			.mockResolvedValue({});
+			.mockImplementation(fakeApi().api.writeFile);
 		const { api, calls } = fakeApi({ writeFile });
 		await new BoatRuntime({ api }).exec("bx_fixture", "customer-command", {
 			env: { TOKEN: "synthetic-secret" },
@@ -532,6 +552,8 @@ describe("BoatRuntime launch", () => {
 		image: "",
 		volumeName: "",
 		env: { PLOY_SANDBOX_ID: "x" },
+		reserveCreation: async () => "fixture-persisted-create-key",
+		onAllocated: async () => undefined,
 	};
 
 	test("preserves an existing errored sandbox and its snapshots", async () => {
@@ -620,15 +642,13 @@ describe("BoatRuntime launch", () => {
 		});
 	});
 
-	test("deletes a sandbox that never became ready", async () => {
+	test("preserves a persisted allocation that never became ready", async () => {
 		const { api, calls } = fakeApi({
 			get: () => Promise.resolve({ sandbox: { state: "error" } }),
 		});
 		const boat = new BoatRuntime({ api });
 		await expect(boat.launch(spec)).rejects.toThrow("entered state error");
-		expect(calls.find((c) => c.method === "deleteSandbox")?.args).toMatchObject(
-			{ sandboxId: "bx_newnewne" },
-		);
+		expect(calls.some((c) => c.method === "deleteSandbox")).toBe(false);
 	});
 });
 
@@ -730,6 +750,8 @@ describe("BoatRuntime resume after Boat expired the snapshots", () => {
 		volumeName: "",
 		env: { PLOY_SANDBOX_ID: "x" },
 		previousHandle: "bx_stopped",
+		reserveCreation: async () => "fixture-persisted-create-key",
+		onAllocated: async () => undefined,
 	};
 	const sandboxState = (state: string, snapshotAvailable?: boolean) => ({
 		sandbox: { id: "bx_stopped", state, snapshotAvailable },

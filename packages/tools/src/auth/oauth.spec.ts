@@ -2,7 +2,12 @@ import { generateKeyPairSync, verify } from "node:crypto";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { OAUTH_PROVIDERS, createAppleClientSecret } from "./oauth.js";
+import {
+	OAUTH_PROVIDERS,
+	OAuthError,
+	createAppleClientSecret,
+	tokensFromResponse,
+} from "./oauth.js";
 
 describe("createAppleClientSecret", () => {
 	it("signs an ES256 JWT Apple can verify", () => {
@@ -69,7 +74,7 @@ describe("github provider", () => {
 				]),
 			);
 		});
-		const profile = await OAUTH_PROVIDERS.github.exchange({
+		const { profile, tokens } = await OAUTH_PROVIDERS.github.exchange({
 			credentials: { clientId: "id", clientSecret: "secret" },
 			redirectUri: "https://app/cb",
 			code: "code",
@@ -83,5 +88,164 @@ describe("github provider", () => {
 			name: "octo",
 			image: "https://avatars/42",
 		});
+		expect(tokens).toEqual({
+			accessToken: "gho_x",
+			refreshToken: null,
+			expiresAt: null,
+			scopes: ["read:user", "user:email"],
+		});
 	});
+
+	it("requests the identity scopes plus deduplicated custom scopes", () => {
+		const url = OAUTH_PROVIDERS.github.authorizationUrl({
+			credentials: {
+				clientId: "id",
+				clientSecret: "secret",
+				scopes: ["repo", "user:email", "repo"],
+			},
+			redirectUri: "https://app/cb",
+			state: "state",
+			codeVerifier: "verifier",
+		});
+		expect(url.searchParams.get("scope")).toBe("read:user user:email repo");
+	});
+});
+
+describe("custom scopes", () => {
+	const options = {
+		redirectUri: "https://app/cb",
+		state: "state",
+		codeVerifier: "verifier",
+	};
+
+	it("asks Google for offline access only when extra scopes are configured", () => {
+		const plain = OAUTH_PROVIDERS.google.authorizationUrl({
+			...options,
+			credentials: { clientId: "id", clientSecret: "secret" },
+		});
+		expect(plain.searchParams.get("scope")).toBe("openid email profile");
+		expect(plain.searchParams.has("access_type")).toBe(false);
+
+		const scoped = OAUTH_PROVIDERS.google.authorizationUrl({
+			...options,
+			credentials: {
+				clientId: "id",
+				clientSecret: "secret",
+				scopes: ["https://www.googleapis.com/auth/calendar.readonly"],
+			},
+		});
+		expect(scoped.searchParams.get("scope")).toBe(
+			"openid email profile https://www.googleapis.com/auth/calendar.readonly",
+		);
+		expect(scoped.searchParams.get("access_type")).toBe("offline");
+		expect(scoped.searchParams.get("include_granted_scopes")).toBe("true");
+	});
+
+	it("ignores custom scopes for Apple", () => {
+		const url = OAUTH_PROVIDERS.apple.authorizationUrl({
+			...options,
+			credentials: { clientId: "id", clientSecret: "key", scopes: ["repo"] },
+		});
+		expect(url.searchParams.get("scope")).toBe("name email");
+	});
+});
+
+describe("tokensFromResponse", () => {
+	it("reads expiry and comma- or space-separated granted scopes", () => {
+		expect(
+			tokensFromResponse(
+				{
+					access_token: "at",
+					refresh_token: "rt",
+					expires_in: 3600,
+					scope: "repo,read:user",
+				},
+				{ refreshToken: null, scopes: [] },
+				Date.UTC(2026, 0, 1),
+			),
+		).toEqual({
+			accessToken: "at",
+			refreshToken: "rt",
+			expiresAt: "2026-01-01T01:00:00.000Z",
+			scopes: ["repo", "read:user"],
+		});
+	});
+
+	it("keeps the previous refresh token and scopes when they are omitted", () => {
+		expect(
+			tokensFromResponse(
+				{ access_token: "at" },
+				{ refreshToken: "old", scopes: ["repo"] },
+			),
+		).toMatchObject({ refreshToken: "old", scopes: ["repo"], expiresAt: null });
+		expect(tokensFromResponse({}, { refreshToken: null, scopes: [] })).toBe(
+			null,
+		);
+	});
+});
+
+describe("refresh", () => {
+	it("trades the refresh token at the provider's token endpoint", async () => {
+		const fetchMock = vi.fn<typeof fetch>(() =>
+			Promise.resolve(
+				Response.json({ access_token: "new", expires_in: 60, scope: "repo" }),
+			),
+		);
+		const tokens = await OAUTH_PROVIDERS.github.refresh({
+			credentials: { clientId: "id", clientSecret: "secret" },
+			refreshToken: "rt",
+			scopes: [],
+			fetch: fetchMock,
+		});
+		expect(tokens).toMatchObject({
+			accessToken: "new",
+			refreshToken: "rt",
+			scopes: ["repo"],
+		});
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(url).toBe("https://github.com/login/oauth/access_token");
+		expect(Object.fromEntries(new URLSearchParams(String(init?.body)))).toEqual(
+			{
+				grant_type: "refresh_token",
+				refresh_token: "rt",
+				client_id: "id",
+				client_secret: "secret",
+			},
+		);
+	});
+
+	it("fails with an OAuthError when the grant was revoked", async () => {
+		await expect(
+			OAUTH_PROVIDERS.google.refresh({
+				credentials: { clientId: "id", clientSecret: "secret" },
+				refreshToken: "revoked",
+				scopes: [],
+				fetch: () =>
+					Promise.resolve(
+						Response.json({ error: "invalid_grant" }, { status: 400 }),
+					),
+			}),
+		).rejects.toBeInstanceOf(OAuthError);
+	});
+});
+it("requests fresh Google consent so an existing grant can issue a refresh token", () => {
+	const url = OAUTH_PROVIDERS.google.authorizationUrl({
+		credentials: {
+			clientId: "id",
+			clientSecret: "secret",
+			scopes: ["calendar"],
+		},
+		redirectUri: "https://app/callback",
+		state: "state",
+		codeVerifier: "verifier",
+	});
+	expect(url.searchParams.get("prompt")?.split(" ")).toContain("consent");
+});
+it("does not treat an immediately expired token as non-expiring", () => {
+	const tokens = tokensFromResponse(
+		{ access_token: "expired", expires_in: 0 },
+		{ refreshToken: null, scopes: [] },
+		Date.UTC(2026, 0, 1),
+	);
+	expect(tokens?.expiresAt).toBe("2026-01-01T00:00:00.000Z");
 });

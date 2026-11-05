@@ -268,12 +268,21 @@ export async function startMockServer(
 	}
 
 	if (effectiveConfig.auth) {
+		// A Next.js app answers auth hooks on its /ploy-handler route.
+		const authProject = workspace?.find((p) => p.config.auth);
 		app.route(
 			"/auth",
-			createEmulatorAuthRoutes(dbManager.emulatorDb, {
-				...loadEnvVars(process.cwd()),
-				...process.env,
-			}),
+			createEmulatorAuthRoutes(
+				dbManager.emulatorDb,
+				{
+					...loadEnvVars(process.cwd()),
+					...process.env,
+				},
+				authProject?.workerUrl ??
+					authProject?.cronWorkerUrl ??
+					options.workerUrl ??
+					options.cronWorkerUrl,
+			),
 		);
 	}
 

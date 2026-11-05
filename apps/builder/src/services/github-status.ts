@@ -320,7 +320,7 @@ export async function updateConsolidatedPrCommentForCommit(
 		}
 
 		// Update the consolidated PR comment
-		await createOrUpdateConsolidatedPrComment(
+		const updated = await createOrUpdateConsolidatedPrComment(
 			appOctokit,
 			owner,
 			repo,
@@ -330,6 +330,9 @@ export async function updateConsolidatedPrCommentForCommit(
 			commitSha,
 			projectDeployments,
 		);
+		if (!updated) {
+			return;
+		}
 
 		logger.info("Updated consolidated PR comment", {
 			repositoryId,

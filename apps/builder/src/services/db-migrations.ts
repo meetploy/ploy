@@ -305,12 +305,13 @@ async function runMigrationFile(
 	const migrationSql = sql.endsWith(";") ? sql : `${sql};`;
 	const escapedFilename = escapeSqlString(filename);
 
-	// ploy-db runs an exec script in one transaction, so the migration and its
-	// bookkeeping row commit or roll back together.
+	// Disable foreign keys BEFORE the same-connection transaction and validate
+	// them before committing the migration and its bookkeeping together.
 	await execDatabaseQuery(
 		{
 			databaseId: target.databaseId,
 			organizationId,
+			migration: true,
 			query: `${migrationSql}
 
 INSERT INTO ${PLOY_DB_MIGRATIONS_TABLE} (filename, checksum)

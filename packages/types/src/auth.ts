@@ -1,21 +1,59 @@
+import type { ExecutionContext } from "./ploy.js";
+
 /**
  * Ploy Auth binding interface.
  * Available in deployed workers when auth is enabled via ploy.yaml.
  */
 export interface PloyAuth {
 	/**
-	 * Verify an access token and return the user if valid.
-	 * @param token The JWT access token to verify
-	 * @returns The user object if token is valid, null otherwise
+	 * Check the token and its database session, returning the user when valid.
+	 * Extends a due sliding session in the database, but cannot renew browser cookies.
+	 * Use the Next.js auth middleware or a browser /_ploy/auth/me request for cookie renewal.
+	 * @param token The session token to verify
+	 * @returns The user, or null for an expired, revoked, or invalid session
 	 */
 	getUser: (token: string) => Promise<PloyUser | null>;
 
 	/**
-	 * Verify that a token signature is valid without fetching user data.
-	 * @param token The JWT access token to verify
-	 * @returns true if token signature is valid and not expired
+	 * Check the token and its database session, including revocation and expiry.
+	 * Like getUser(), extends a due sliding session without renewing browser cookies.
+	 * @param token The session token to verify
+	 * @returns true only while both the token and database session are valid
 	 */
 	verifyToken: (token: string) => Promise<boolean>;
+
+	/**
+	 * The signed-in user's access token for a social provider, for calling the
+	 * provider's API from server code. Expired tokens are refreshed when the
+	 * provider issued a refresh token. Never reachable from the browser.
+	 * @param token The user's session token
+	 * @param provider The social provider the user signed in with
+	 * @returns The token, or null when the session is invalid, the user has not
+	 * signed in with the provider, or must sign in with it again
+	 */
+	getProviderToken: (
+		token: string,
+		provider: PloyAuthProvider,
+	) => Promise<PloyProviderToken | null>;
+}
+
+/** Social sign-in providers of Ploy Auth. */
+export type PloyAuthProvider = "google" | "apple" | "github";
+
+/** A provider access token returned by `getProviderToken`. */
+export interface PloyProviderToken {
+	provider: PloyAuthProvider;
+	/** Send as `Authorization: Bearer <accessToken>` to the provider's API. */
+	accessToken: string;
+	/** ISO 8601 expiry, or null when the token does not expire */
+	expiresAt: string | null;
+	/** Scopes the user granted */
+	scopes: string[];
+	/**
+	 * Configured scopes the user has not granted yet, e.g. after the scopes
+	 * were changed. Send the user through the provider's sign-in again.
+	 */
+	missingScopes: string[];
 }
 
 /**
@@ -28,8 +66,132 @@ export interface PloyUser {
 	email: string;
 	/** Whether the user's email has been verified */
 	emailVerified: boolean;
+	/** Whether the account has a password (false for sign-in link, passkey, and social-only accounts) */
+	hasPassword: boolean;
 	/** ISO 8601 timestamp of when the user was created */
 	createdAt: string;
+	/** ISO 8601 timestamp of when the user was last updated */
+	updatedAt: string;
 	/** Custom metadata stored with the user */
 	metadata: Record<string, unknown> | null;
+}
+
+/** How a user signed up or signed in. */
+export type AuthMethod =
+	| "password"
+	| "oauth"
+	| "magic_link"
+	| "email_code"
+	| "passkey";
+
+/** Social sign-in providers. */
+export type AuthProvider = "google" | "apple" | "github";
+
+/** Fields every auth hook event carries. */
+export interface AuthHookEventBase {
+	/** Unique per event and stable across retries, for deduplication. */
+	id: string;
+	/** ISO 8601 timestamp of when the event happened. */
+	occurredAt: string;
+	/** The client's IP address, when known. */
+	ip: string | null;
+}
+
+export interface BeforeSignUpEvent extends AuthHookEventBase {
+	email: string;
+	/** The metadata the account will be created with. */
+	metadata: Record<string, unknown> | null;
+	method: AuthMethod;
+	/** The social provider for `method: "oauth"`, otherwise null. */
+	provider: AuthProvider | null;
+}
+
+export interface BeforeSignInEvent extends AuthHookEventBase {
+	user: PloyUser;
+	method: AuthMethod;
+	provider: AuthProvider | null;
+}
+
+/** Refuses the sign-up or sign-in; `message` is shown to the user. */
+export interface AuthHookRejection {
+	allow: false;
+	message?: string;
+}
+
+/**
+ * Return nothing to allow the sign-up, `false` or a rejection to refuse it,
+ * or `metadata` to create the account with different metadata.
+ */
+export type BeforeSignUpResult =
+	| undefined
+	| null
+	| boolean
+	| AuthHookRejection
+	| { allow?: true; metadata?: Record<string, unknown> | null };
+
+/** Return nothing to allow the sign-in, `false` or a rejection to refuse it. */
+export type BeforeSignInResult = undefined | null | boolean | AuthHookRejection;
+
+export interface AfterSignUpEvent extends AuthHookEventBase {
+	user: PloyUser;
+	method: AuthMethod;
+	provider: AuthProvider | null;
+}
+
+export interface AfterSignInEvent extends AuthHookEventBase {
+	user: PloyUser;
+	method: AuthMethod;
+	provider: AuthProvider | null;
+	/** Whether this sign-in created the account. */
+	newUser: boolean;
+}
+
+export interface AfterSignOutEvent extends AuthHookEventBase {
+	userId: string;
+}
+
+export interface AfterEmailVerifiedEvent extends AuthHookEventBase {
+	user: PloyUser;
+}
+
+export interface AfterPasswordResetEvent extends AuthHookEventBase {
+	user: PloyUser;
+}
+
+export interface AfterPasswordChangeEvent extends AuthHookEventBase {
+	user: PloyUser;
+	/** `set` when the account had no password before. */
+	kind: "changed" | "set";
+}
+
+export interface AfterIdentityLinkedEvent extends AuthHookEventBase {
+	user: PloyUser;
+	provider: AuthProvider;
+	/** The email address the provider shared, if any. */
+	email: string | null;
+}
+
+type AuthHook<TEvent, TResult, TEnv> = (
+	event: TEvent,
+	env: TEnv,
+	ctx: ExecutionContext,
+) => TResult | Promise<TResult>;
+
+/**
+ * Ploy Auth lifecycle hooks, exported as `auth` next to `fetch`. Before hooks
+ * can refuse the action; after hooks are notifications that never block it.
+ */
+export interface AuthHooks<TEnv = unknown> {
+	/** Runs before an account is created, for every sign-up method. */
+	beforeSignUp?: AuthHook<BeforeSignUpEvent, BeforeSignUpResult, TEnv>;
+	/** Runs before an existing user gets a session. */
+	beforeSignIn?: AuthHook<BeforeSignInEvent, BeforeSignInResult, TEnv>;
+	afterSignUp?: AuthHook<AfterSignUpEvent, void, TEnv>;
+	afterSignIn?: AuthHook<AfterSignInEvent, void, TEnv>;
+	afterSignOut?: AuthHook<AfterSignOutEvent, void, TEnv>;
+	/** Runs once an email address is verified, including accounts created verified. */
+	afterEmailVerified?: AuthHook<AfterEmailVerifiedEvent, void, TEnv>;
+	afterPasswordReset?: AuthHook<AfterPasswordResetEvent, void, TEnv>;
+	afterPasswordChange?: AuthHook<AfterPasswordChangeEvent, void, TEnv>;
+	afterIdentityLinked?: AuthHook<AfterIdentityLinkedEvent, void, TEnv>;
 }

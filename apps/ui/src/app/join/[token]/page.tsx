@@ -11,6 +11,7 @@ import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAnalytics } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
+import { toAbsoluteCallbackUrl } from "@/lib/safe-callback-url";
 
 import {
 	Button,
@@ -135,7 +136,10 @@ export default function JoinPage() {
 			await setOrgInvitationCookie(token);
 			await signIn.social({
 				provider: "github",
-				callbackURL: `/join/${token}`,
+				callbackURL: toAbsoluteCallbackUrl(
+					`/join/${token}`,
+					window.location.origin,
+				),
 			});
 		} catch (error: unknown) {
 			toast({

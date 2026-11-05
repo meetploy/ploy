@@ -3,14 +3,18 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+	AI_TOKEN_TTL_MS,
 	SERVICE_RUNTIME_CODE,
 	SANDBOX_TOKEN_TTL_MS,
+	verifyAIToken,
 	verifySandboxToken,
 } from "@meetploy/shared";
 
 import {
+	aiScopeCredential,
 	fetchScopedService,
 	MAX_SERVICE_DEPTH,
+	acquireServiceCallSlot,
 	isScopedPathAllowed,
 	runtimeServiceScopes,
 	scopeDeploymentRequest,
@@ -21,6 +25,7 @@ import {
 } from "./scoped-service.js";
 import {
 	generateWrapperCode,
+	PloyAiTokenService,
 	PloyDeploymentService,
 	type WrapperConfig,
 } from "./serve.js";
@@ -166,6 +171,16 @@ describe("runtime service scopes", () => {
 		);
 	});
 
+	it("never relays trusted web analytics ingestion from customer code", () => {
+		for (const path of [
+			"/web-analytics/events",
+			"/runtime/project/deployment/../../web-analytics/events",
+			"/deployment-resolver/resolve",
+		]) {
+			expect(isScopedPathAllowed(scopes.internal!, path), path).toBe(false);
+		}
+	});
+
 	it("limits email to this deployment alongside auth", () => {
 		const internal = scopes.internal!;
 		expect(
@@ -204,7 +219,7 @@ describe("runtime service scopes", () => {
 	it("injects the email binding only under its configured name", () => {
 		const source = generateWrapperCode(config);
 		expect(source).toContain(
-			'import { initializeEmail } from "./__ploy_runtime/email-runtime.js";',
+			'import { initializeEmail, createInboundEmail } from "./__ploy_runtime/email-runtime.js";',
 		);
 		expect(source).toContain(
 			'userEnv["EMAIL"] = initializeEmail(withDiagnosticContext(platformEnv.__ployInternal, request), "http://internal/runtime/project/deployment/email/");',
@@ -213,7 +228,46 @@ describe("runtime service scopes", () => {
 			...config,
 			emailBinding: { bindingName: null },
 		});
-		expect(receiveOnly).not.toContain("initializeEmail");
+		expect(receiveOnly).not.toContain("initializeEmail(");
+		expect(receiveOnly).toContain(
+			'const inbound = await createInboundEmail(request, withDiagnosticContext(platformEnv.__ployInternal, request), "http://internal/runtime/project/deployment/email/");',
+		);
+	});
+
+	it("delivers email triggers only on the trusted path and never to fetch", () => {
+		const source = generateWrapperCode(config);
+		expect(source).toContain(
+			'if (trustedInternal && request.headers.get("X-Ploy-Email-Trigger") === "true") {',
+		);
+		expect(source).toContain("await emailHandlerModule.email(inbound.message");
+
+		const withoutEmail = generateWrapperCode({
+			...config,
+			emailBinding: undefined,
+		});
+		expect(withoutEmail).not.toContain("createInboundEmail");
+		expect(withoutEmail).toContain('code: "no_email_handler"');
+	});
+
+	it("runs auth hooks only on the trusted path of a deployment with auth", () => {
+		const source = generateWrapperCode(config);
+		expect(source).toContain(
+			'if (trustedInternal && request.headers.get("X-Ploy-Auth-Hook")) {',
+		);
+		expect(source).toContain(
+			"return await __ployRunAuthHook(userWorkerModule, request, userEnv, ctx);",
+		);
+		expect(source.indexOf("__ployRunAuthHook(userWorkerModule")).toBeLessThan(
+			source.indexOf("userWorkerModule.fetch("),
+		);
+		expect(
+			generateWrapperCode({ ...config, handlersKey: "handlers.js" }),
+		).toContain(
+			"__ployRunAuthHook((ployHandlers && ployHandlers.auth ? ployHandlers : userWorkerModule)",
+		);
+		expect(
+			generateWrapperCode({ ...config, authBinding: undefined }),
+		).not.toContain("X-Ploy-Auth-Hook");
 	});
 
 	it("omits services the deployment does not bind", () => {
@@ -306,7 +360,6 @@ const serviceProps: DeploymentServiceProps = {
 	callerProjectId: "project",
 	callerDeploymentId: "deployment",
 	callerOrganizationId: "org",
-	depth: 0,
 };
 
 describe("service bindings", () => {
@@ -439,6 +492,27 @@ describe("service binding runtime", () => {
 		});
 	});
 
+	it("passes the calling invocation's chain depth on to the call", async () => {
+		const fetch = vi.fn((request: Request) =>
+			Promise.resolve(new Response(request.url)),
+		);
+		const call = async (headers: Record<string, string>) => {
+			await initializeService({ fetch }, "http://api.ploy.dev/", {
+				context: new Request("https://app.ploy.dev/", { headers }),
+			}).fetch("/", { headers: { "X-Ploy-Service-Depth": "0" } });
+			return fetch.mock.calls.at(-1)?.[0].headers.get("X-Ploy-Service-Depth");
+		};
+
+		expect(
+			await call({
+				"X-Ploy-Trusted-Internal": "true",
+				"X-Ploy-Service-Depth": "3",
+			}),
+		).toBe("3");
+		expect(await call({ "X-Ploy-Service-Depth": "3" })).toBeNull();
+		expect(await call({})).toBeNull();
+	});
+
 	it("answers 503 for a binding without a target", async () => {
 		const response = await initializeService(undefined, null, {
 			name: "API",
@@ -467,9 +541,11 @@ describe("PloyDeploymentService", () => {
 	it("breaks the chain at the depth limit", async () => {
 		const info = vi.spyOn(console, "info").mockImplementation(() => {});
 		const response = await PloyDeploymentService.fetch(
-			new Request("http://api.ploy.dev/"),
+			new Request("http://api.ploy.dev/", {
+				headers: { "X-Ploy-Service-Depth": String(MAX_SERVICE_DEPTH) },
+			}),
 			{} as never,
-			ctx({ ...serviceProps, depth: MAX_SERVICE_DEPTH }),
+			ctx(serviceProps),
 		);
 		expect(response.status).toBe(508);
 		expect(info).toHaveBeenCalledWith({
@@ -479,6 +555,25 @@ describe("PloyDeploymentService", () => {
 			}),
 		});
 		info.mockRestore();
+	});
+});
+
+describe("acquireServiceCallSlot", () => {
+	it("caps an organization's in-flight calls and frees a slot once", () => {
+		const first = acquireServiceCallSlot("org-cap", 2);
+		const second = acquireServiceCallSlot("org-cap", 2);
+		expect(first).not.toBeNull();
+		expect(second).not.toBeNull();
+		expect(acquireServiceCallSlot("org-cap", 2)).toBeNull();
+		expect(acquireServiceCallSlot("other-org", 2)).not.toBeNull();
+
+		first?.();
+		first?.();
+		const third = acquireServiceCallSlot("org-cap", 2);
+		expect(third).not.toBeNull();
+		expect(acquireServiceCallSlot("org-cap", 2)).toBeNull();
+		second?.();
+		third?.();
 	});
 });
 
@@ -565,5 +660,54 @@ describe("sandbox bindings", () => {
 		} finally {
 			later.mockRestore();
 		}
+	});
+});
+
+describe("AI token service", () => {
+	it("signs the pinned deployment and reuses the token for half its lifetime", async () => {
+		const scope = { projectId: "project", deploymentId: "ai-cached" };
+		const now = Date.now();
+		const first = await aiScopeCredential(scope, now);
+		expect(first.refreshAt).toBe(now + AI_TOKEN_TTL_MS / 2);
+		await expect(verifyAIToken(first.token)).resolves.toMatchObject({
+			typ: "ai",
+			projectId: "project",
+			deploymentId: "ai-cached",
+		});
+		expect(await aiScopeCredential(scope, now + AI_TOKEN_TTL_MS / 2 - 1)).toBe(
+			first,
+		);
+		const later = vi
+			.spyOn(Date, "now")
+			.mockReturnValue(now + AI_TOKEN_TTL_MS / 2);
+		try {
+			const refreshed = await aiScopeCredential(
+				scope,
+				now + AI_TOKEN_TTL_MS / 2,
+			);
+			expect(refreshed.token).not.toBe(first.token);
+		} finally {
+			later.mockRestore();
+		}
+	});
+
+	it("answers with a token for its props' deployment only", async () => {
+		const call = (props: unknown) =>
+			PloyAiTokenService.fetch(
+				new Request("http://ai-token/", {
+					headers: { "X-Ploy-Deployment-Id": "victim" },
+				}),
+				{} as never,
+				{ props } as never,
+			);
+		const response = await call({
+			aiTokenScope: { projectId: "project", deploymentId: "deployment" },
+		});
+		const { token } = (await response.json()) as { token: string };
+		await expect(verifyAIToken(token)).resolves.toMatchObject({
+			projectId: "project",
+			deploymentId: "deployment",
+		});
+		expect((await call(undefined)).status).toBe(403);
 	});
 });

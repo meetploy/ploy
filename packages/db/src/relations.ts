@@ -656,6 +656,32 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.project.id,
 		}),
 	},
+	emailRoute: {
+		project: r.one.project({
+			from: r.emailRoute.projectId,
+			to: r.project.id,
+		}),
+	},
+	emailInbound: {
+		project: r.one.project({
+			from: r.emailInbound.projectId,
+			to: r.project.id,
+		}),
+		organization: r.one.organization({
+			from: r.emailInbound.organizationId,
+			to: r.organization.id,
+		}),
+	},
+	emailReplyRelay: {
+		project: r.one.project({
+			from: r.emailReplyRelay.projectId,
+			to: r.project.id,
+		}),
+		organization: r.one.organization({
+			from: r.emailReplyRelay.organizationId,
+			to: r.organization.id,
+		}),
+	},
 	projectAnalyticsHourly: {
 		project: r.one.project({
 			from: r.projectAnalyticsHourly.projectId,
@@ -710,6 +736,12 @@ export const relations = defineRelations(schema, (r) => ({
 		binding: r.one.projectCronBinding({
 			from: r.cronExecution.projectCronBindingId,
 			to: r.projectCronBinding.id,
+		}),
+	},
+	webAnalyticsSite: {
+		project: r.one.project({
+			from: r.webAnalyticsSite.projectId,
+			to: r.project.id,
 		}),
 	},
 }));

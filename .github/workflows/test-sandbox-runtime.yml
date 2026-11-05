@@ -1,0 +1,35 @@
+name: test-sandbox-runtime
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sandbox-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build default sandbox runtime
+        run: >-
+          docker buildx build --platform linux/amd64 --load
+          --build-arg APP_VERSION=ci
+          --tag ploy-sandbox-runtime:ci
+          --file infra/sandbox/default.dockerfile .
+
+      - name: Verify installed agent
+        run: docker run --rm --platform linux/amd64 --entrypoint empryo ploy-sandbox-runtime:ci --version

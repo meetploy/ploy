@@ -10,6 +10,8 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Ploy uses a `ploy.yaml` file in the root of your repository to configure build settings and deployment options. This file provides fine-grained control over how your project is built and deployed.
 
+Authentication session settings, including the [shared session domain](/auth/subdomains), are managed in the dashboard or auth-binding API, not as `ploy.yaml` keys.
+
 ---
 
 ## Quick Start
@@ -411,6 +413,24 @@ ploy dev -c deploy/kr/ploy.yaml
 
 ---
 
+### `auth`
+
+**Type:** `{ binding: string }`
+**Required:** No
+
+Enable [Ploy Auth](/auth) for this project:
+
+```yaml
+auth:
+  binding: AUTH_DB
+```
+
+OAuth provider credentials and [additional scopes](/auth/social#request-additional-scopes) are managed in **Auth → Settings**, not in `ploy.yaml`. For local development, use the provider-specific [`PLOY_AUTH_*` environment variables](/auth/social#local-development). Access and refresh tokens are managed by Ploy; retrieve provider access tokens only through the [server SDK](/auth/social#call-the-provider-api), not a browser fetch.
+
+[Lifecycle hooks](/auth/hooks) are exported in your worker or `ploy.ts`, not declared as a YAML handler or URL. Enable deployed hooks using **Auth → Settings → Auth hooks** (owners and admins only); they default to off. The auth-binding settings API exposes this as `hooksEnabled`. Local `ploy dev` always calls exported hooks.
+
+---
+
 ### `agentSDK`
 
 **Type:** `boolean`
@@ -460,7 +480,7 @@ agentRules: false
 **Type:** `object`
 **Required:** No
 
-Adds a [Ploy Email binding](/email/workers) so worker code can send email.
+Configures [Ploy Email](/email/workers) for the worker: a binding to send email, and the addresses it receives email at.
 
 ```yaml
 email:
@@ -473,6 +493,8 @@ email:
 - **`binding`**: name of the binding in `env`. Required when `from` or `allowed_from` is set.
 - **`from`**: default sender for `send()`.
 - **`allowed_from`**: senders the worker may use, as exact addresses or `*@domain`. Without it, any address on a verified domain of the organization is allowed.
+- **`receive`**: addresses or whole domains (`*@domain`) whose email is delivered to the worker's `email()` handler. See [Receiving email](/email/workers#receiving-email).
+- **`inbox`**: `true` gives the project a private, receive-only `<random>@in.ploy.email` address, without email access. See [Inbox address](/email/workers#inbox-address).
 
 Only production deployments update these settings; preview deployments use the production settings.
 

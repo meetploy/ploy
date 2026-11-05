@@ -286,6 +286,12 @@ DB_STORAGE_DIR=/data/db-storage
 The older libSQL containers remain available only behind an optional
 `legacy-libsql` compose profile and are no longer started by default.
 
+## Auth hook connectivity
+
+[Auth lifecycle hooks](/auth/hooks) require the internal auth service to call the handler. Set `HANDLER_URL` on that service to the handler's trusted internal listener, for example `http://handler:8081` in split Compose. Permit **internal-service → handler TCP 8081** in network policies and service routing; a policy allowing only API, broker, or worker callers is insufficient. Keep this listener private and inaccessible to customer workers. Do not substitute the public listener on port `8080`: public ingress strips the trusted invocation headers.
+
+Without an explicit URL, the local-development fallback is `http://localhost:8081`, which does not reach a separate handler container or pod. Optional pod affinity also requires `HANDLER_HEADLESS_HOST`, the correct `HANDLER_INTERNAL_PORT`, DNS access, and connectivity to discovered handler pods. Use the same `CUSTOM_DOMAIN` as the handler for calls without a public origin. Deploy and verify this connectivity before enabling hooks on a project; failed before-hook calls return `503 hook_failed`.
+
 ## Sandbox Provider
 
 Sandboxes (the long-lived compute a worker drives via `env.<binding>.get(id)`)
@@ -518,6 +524,33 @@ PUBLIC_PROTOCOL=https
 
 It defaults to `https` when `NODE_ENV=production` and `http` otherwise. Set
 `PUBLIC_PROTOCOL=http` if your deployments are served without TLS.
+
+#### Client IP addresses
+
+`X-Forwarded-For` is a list that every proxy appends to and clients can
+prefill, so Ploy does not trust it by default. To give deployments, request
+logs and sign-up rate limits the real client address, have the proxy set one
+header to the address it saw, overwriting anything the client sent, and tell
+the handler and API to trust it:
+
+```
+(ploy_upstream) {
+    header_up X-Ploy-Client-IP {remote_host}
+    transport http {
+        keepalive 3s
+    }
+}
+```
+
+```bash
+# On the handler and the API
+PLOY_CLIENT_IP_HEADER=X-Ploy-Client-IP
+```
+
+Deployments then see that address in `X-Real-IP` and as the only
+`X-Forwarded-For` entry. Only set `PLOY_CLIENT_IP_HEADER` when every request
+reaches Ploy through a proxy that sets the header; otherwise clients can choose
+their own address.
 
 <Callout type="warn">
 	Keep the proxy's idle upstream timeout below **5 seconds**.

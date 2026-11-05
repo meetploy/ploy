@@ -1,11 +1,69 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { logger } from "@meetploy/logger";
 
 const DEFAULT_DB_SERVICE_URL = "http://localhost:4004";
 
+class DbServiceHttpError extends Error {
+	public constructor(
+		public readonly status: number,
+		public readonly body: string,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
+function isNamespaceNotReady(error: unknown): boolean {
+	// apps/db wraps libSQL data-plane errors in HTTP 500. A 404 from the
+	// DB service itself is a bad route, NOT namespace readiness. Likewise,
+	// control-plane Turso API errors and arbitrary SQL errors must fail fast.
+	if (!(error instanceof DbServiceHttpError) || error.status !== 500) {
+		return false;
+	}
+	try {
+		const envelope = JSON.parse(error.body) as {
+			error?: unknown;
+			success?: boolean;
+		};
+		return (
+			envelope.success === false &&
+			typeof envelope.error === "string" &&
+			/^(?:LibsqlError: )?SERVER_ERROR: Server returned HTTP status 404: Namespace not found(?:$|\b)/i.test(
+				envelope.error,
+			)
+		);
+	} catch {
+		return false;
+	}
+}
+
+/** Retry only a read-only namespace probe, never customer SQL or auth DDL. */
+export async function waitForDatabaseReady(
+	databaseId: string,
+	dbServiceUrl: string,
+): Promise<void> {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await postToDbService(
+				{ databaseId, method: "prepare", query: "SELECT 1" },
+				dbServiceUrl,
+				AbortSignal.timeout(5_000),
+			);
+			return;
+		} catch (error) {
+			if (attempt >= 7 || !isNamespaceNotReady(error)) {
+				throw error;
+			}
+			await sleep(Math.min(250 * 2 ** attempt, 2_000));
+		}
+	}
+}
+
 interface DbServicePayload {
 	databaseId: string;
 	organizationId?: string;
-	method: "prepare" | "exec";
+	method: "prepare" | "exec" | "migrate";
 	query: string;
 	params?: unknown[];
 }
@@ -31,6 +89,7 @@ function getDbServiceUrl(configuredDbUrl = process.env.DB_URL): string {
 async function postToDbService<T>(
 	payload: DbServicePayload,
 	dbServiceUrl = getDbServiceUrl(),
+	signal?: AbortSignal,
 ): Promise<T> {
 	const url = `${dbServiceUrl}/`;
 	let response: Response;
@@ -39,6 +98,7 @@ async function postToDbService<T>(
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(payload),
+			signal,
 		});
 	} catch (error) {
 		const cause = error instanceof Error ? error : new Error(String(error));
@@ -73,16 +133,31 @@ async function postToDbService<T>(
 			statusText: response.statusText,
 			body: errorText.slice(0, 2000),
 		});
-		throw new Error(
+		throw new DbServiceHttpError(
+			response.status,
+			errorText,
 			`DB service request failed (${payload.method}) for ${payload.databaseId}: HTTP ${String(response.status)} ${response.statusText}: ${errorText}`,
 		);
 	}
 
-	return (await response.json()) as T;
+	const result = (await response.json()) as T;
+	if (
+		result &&
+		typeof result === "object" &&
+		"success" in result &&
+		result.success === false
+	) {
+		throw new Error(
+			`DB service reported SQL failure for ${payload.databaseId}: ${JSON.stringify(result)}`,
+		);
+	}
+	return result;
 }
 
 export async function execDatabaseQuery(
-	payload: Omit<DbServicePayload, "method" | "params">,
+	payload: Omit<DbServicePayload, "method" | "params"> & {
+		migration?: boolean;
+	},
 	dbServiceUrl?: string,
 ): Promise<unknown> {
 	logger.info("Executing database SQL", {
@@ -90,10 +165,11 @@ export async function execDatabaseQuery(
 		organizationId: payload.organizationId ?? null,
 	});
 
+	const { migration, ...queryPayload } = payload;
 	return await postToDbService(
 		{
-			...payload,
-			method: "exec",
+			...queryPayload,
+			method: migration ? "migrate" : "exec",
 		},
 		dbServiceUrl,
 	);

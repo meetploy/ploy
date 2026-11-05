@@ -1,14 +1,13 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import {
 	Activity,
 	AlertTriangle,
 	Cpu,
-	Eye,
 	HardDrive,
 	RefreshCw,
 	Timer,
-	Users,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -52,8 +51,6 @@ interface Props {
 	orgId: string;
 	initialSummary: SummaryResponse | null;
 	initialRequests: TimeseriesResponse | null;
-	initialVisitors: TimeseriesResponse | null;
-	initialPageviews: TimeseriesResponse | null;
 	initialErrors: TimeseriesResponse | null;
 	initialTopPaths: TopPathsResponse | null;
 	initialProjects: ProjectsBreakdownResponse | null;
@@ -63,14 +60,13 @@ export function OrgAnalyticsClient({
 	orgId,
 	initialSummary,
 	initialRequests,
-	initialVisitors,
-	initialPageviews,
 	initialErrors,
 	initialTopPaths,
 	initialProjects,
 }: Props) {
 	const [timeRange, setTimeRange] = useState<TimeRange>(DEFAULT_TIME_RANGE);
 	const api = useApi();
+	const queryClient = useQueryClient();
 	const { selectedOrganization } = useDashboardContext();
 
 	const isDefaultTimeRange = timeRange === DEFAULT_TIME_RANGE;
@@ -107,38 +103,6 @@ export function OrgAnalyticsClient({
 		{
 			initialData: isDefaultTimeRange
 				? (initialRequests ?? undefined)
-				: undefined,
-		},
-	);
-
-	const { data: visitorsData, isLoading: visitorsLoading } = api.useQuery(
-		"get",
-		"/orgs/{orgId}/analytics/timeseries",
-		{
-			params: {
-				path: { orgId },
-				query: { timeRange, metric: "visitors" },
-			},
-		},
-		{
-			initialData: isDefaultTimeRange
-				? (initialVisitors ?? undefined)
-				: undefined,
-		},
-	);
-
-	const { data: pageviewsData, isLoading: pageviewsLoading } = api.useQuery(
-		"get",
-		"/orgs/{orgId}/analytics/timeseries",
-		{
-			params: {
-				path: { orgId },
-				query: { timeRange, metric: "pageviews" },
-			},
-		},
-		{
-			initialData: isDefaultTimeRange
-				? (initialPageviews ?? undefined)
 				: undefined,
 		},
 	);
@@ -197,16 +161,25 @@ export function OrgAnalyticsClient({
 	const summary = summaryData?.summary;
 
 	const handleRefresh = () => {
-		refetchSummary();
+		void refetchSummary();
+		void queryClient.invalidateQueries({
+			predicate: (query) =>
+				query.queryKey.some(
+					(part) =>
+						typeof part === "string" &&
+						part.startsWith("/orgs/") &&
+						part.includes("/analytics/"),
+				),
+		});
 	};
 
 	return (
 		<div className="space-y-6">
-			<div className="flex items-center justify-between">
+			<div className="flex flex-wrap items-center justify-between gap-4">
 				<div>
-					<h1 className="text-2xl font-bold">Organization Analytics</h1>
+					<h2 className="text-xl font-semibold">Traffic</h2>
 					<p className="text-muted-foreground text-sm">
-						Monitor traffic and performance across all projects in{" "}
+						All requests, including assets, APIs and bots, across projects in{" "}
 						{selectedOrganization?.name ?? "this organization"}
 					</p>
 				</div>
@@ -235,25 +208,11 @@ export function OrgAnalyticsClient({
 			</div>
 
 			{/* Metric Cards */}
-			<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+			<div className="grid gap-4 md:grid-cols-3">
 				<AnalyticsMetricCard
 					title="Total Requests"
 					value={summary?.totalRequests?.toLocaleString() ?? "0"}
 					icon={Activity}
-					isLoading={summaryLoading}
-				/>
-				<AnalyticsMetricCard
-					title="Unique Visitors"
-					value={summary?.uniqueVisitors?.toLocaleString() ?? "0"}
-					icon={Users}
-					iconColor="text-blue-500"
-					isLoading={summaryLoading}
-				/>
-				<AnalyticsMetricCard
-					title="Pageviews"
-					value={summary?.pageviews?.toLocaleString() ?? "0"}
-					icon={Eye}
-					iconColor="text-green-500"
 					isLoading={summaryLoading}
 				/>
 				<AnalyticsMetricCard
@@ -312,18 +271,6 @@ export function OrgAnalyticsClient({
 					data={requestsData?.data ?? []}
 					isLoading={requestsLoading}
 					color="var(--color-chart-1)"
-				/>
-				<AnalyticsChart
-					title="Unique Visitors Over Time"
-					data={visitorsData?.data ?? []}
-					isLoading={visitorsLoading}
-					color="var(--color-chart-2)"
-				/>
-				<AnalyticsChart
-					title="Pageviews Over Time"
-					data={pageviewsData?.data ?? []}
-					isLoading={pageviewsLoading}
-					color="var(--color-chart-3)"
 				/>
 				<AnalyticsChart
 					title="Errors Over Time"

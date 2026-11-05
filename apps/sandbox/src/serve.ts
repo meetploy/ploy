@@ -13,14 +13,48 @@ import {
 	startSandboxIdleSweeper,
 } from "@meetploy/sandbox-core";
 
+import { createBoatRecipeRoutes } from "./boat-recipe-routes.js";
 import { BoatRuntime } from "./boat-runtime.js";
 import { trackInFlightRequests } from "./drain.js";
-import { manager, provider, refreshAiTokens, runtime } from "./manager.js";
+import { createPrivateExecutionInitialRoutes } from "./execution-initial-lifecycle-routes.js";
+import { createPlatformExecutionRegistrationRoutes } from "./execution-registration.js";
+import { createResourceOwnerControlRoutes } from "./execution-resource-owner-routes.js";
+import {
+	manager,
+	provider,
+	refreshAiTokens,
+	runtime,
+	privateProfiles,
+	dbStore,
+} from "./manager.js";
 import { ensureEgressProxy, isolationEnabled } from "./network.js";
+import { createPrivateProfileControlRoutes } from "./private-profile-routes.js";
 import { sweepRetention, sweepAbandonedBuilds } from "./retention.js";
 import { authorizeSandboxScope } from "./scope.js";
 
-const app = new Hono();
+const app = new Hono()
+	.route(
+		"/v1/sandboxes/_private_profiles/private-profiles",
+		createPrivateProfileControlRoutes(privateProfiles, {
+			runtime,
+			manager,
+			store: dbStore,
+		}),
+	)
+	.route("/v1/recipes", createBoatRecipeRoutes())
+	.route(
+		"/v1/sandboxes/_private_execution/registration",
+		createPlatformExecutionRegistrationRoutes(),
+	)
+	.route(
+		"/v1/sandboxes/_private_execution",
+		createPrivateExecutionInitialRoutes(),
+	)
+	.route(
+		"/v1/sandboxes/_private_execution/resource-owner",
+		createResourceOwnerControlRoutes(),
+	);
+
 app.use("*", createDiagnosticMiddleware("sandbox"));
 
 // Health check

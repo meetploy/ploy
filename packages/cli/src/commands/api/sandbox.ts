@@ -1,0 +1,388 @@
+/* eslint-disable no-console */
+import { Command } from "commander";
+
+import { ApiClientError, getApiClient } from "@/lib/api-client.js";
+
+export type SandboxOperatorAction =
+	| "list"
+	| "launch"
+	| "resume"
+	| "stop"
+	| "destroy"
+	| "info"
+	| "exec"
+	| "files-write"
+	| "process-start"
+	| "process-get"
+	| "process-kill"
+	| "process-logs";
+export interface SandboxOperatorOptions {
+	org: string;
+	confirm?: string;
+	sandboxConfirm?: string;
+	confirmation?: string;
+	command?: string;
+	commandStdin?: boolean;
+	stdin?: boolean;
+	path?: string;
+	cwd?: string;
+	processId?: string;
+	timeoutMs?: string;
+	offset?: string;
+	maxBytes?: string;
+	revealOutput?: boolean;
+	json?: boolean;
+}
+interface Result {
+	data?: unknown;
+	error?: unknown;
+	response: Response;
+}
+type Request = (
+	path: string,
+	options: {
+		params: { path: Record<string, string>; query?: Record<string, string> };
+		body?: unknown;
+	},
+) => Promise<Result>;
+
+export async function readSandboxStdin(
+	maxBytes: number,
+	input: AsyncIterable<string | Uint8Array> = process.stdin,
+): Promise<string> {
+	const chunks: Buffer[] = [];
+	let bytes = 0;
+	for await (const chunk of input) {
+		const buffer = Buffer.from(chunk);
+		bytes += buffer.length;
+		if (bytes > maxBytes) {
+			throw new ApiClientError("Sandbox stdin exceeds the input limit", 413);
+		}
+		chunks.push(buffer);
+	}
+	return Buffer.concat(chunks).toString("utf8");
+}
+function record(value: unknown): Record<string, unknown> {
+	return value && typeof value === "object" && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: {};
+}
+function pick(value: unknown, keys: string[]) {
+	const item = record(value);
+	return Object.fromEntries(
+		keys.filter((key) => key in item).map((key) => [key, item[key]]),
+	);
+}
+export function sandboxOperatorOutput(
+	action: SandboxOperatorAction,
+	value: unknown,
+	reveal = false,
+): Record<string, unknown> {
+	const data = record(value);
+	if (action === "list") {
+		return {
+			sandboxes: Array.isArray(data.sandboxes)
+				? data.sandboxes.map((item) =>
+						pick(item, [
+							"id",
+							"externalId",
+							"status",
+							"createdAt",
+							"lastActiveAt",
+						]),
+					)
+				: [],
+		};
+	}
+	const result: Record<string, unknown> = { ok: data.ok === true, action };
+	if (action === "exec") {
+		Object.assign(
+			result,
+			pick(data, ["exitCode", "success", "truncated"]),
+			reveal ? pick(data, ["stdout", "stderr"]) : {},
+		);
+	}
+	if (action === "files-write") {
+		Object.assign(result, pick(data, ["path", "bytes"]));
+	}
+	if (action === "process-start" || action === "process-get") {
+		result.process =
+			data.process === null
+				? null
+				: pick(data.process, ["id", "pid", "status", "exitCode", "startedAt"]);
+	}
+	if (action === "process-logs" && reveal) {
+		Object.assign(result, pick(data, ["chunk", "nextOffset", "encoding"]));
+	}
+	if (["info", "launch", "resume"].includes(action)) {
+		result.sandbox = pick(data.sandbox, ["id", "externalId", "status"]);
+	}
+	return result;
+}
+function integer(value: string | undefined, fallback: number, max: number) {
+	const number = value === undefined ? fallback : Number(value);
+	if (!Number.isInteger(number) || number < 1 || number > max) {
+		throw new ApiClientError(
+			"Sandbox numeric option is outside its allowed bound",
+			400,
+		);
+	}
+	return number;
+}
+
+export async function runSandboxOperator(
+	action: SandboxOperatorAction,
+	projectId: string,
+	sandboxId: string | undefined,
+	options: SandboxOperatorOptions,
+	stdin: (limit: number) => Promise<string> = readSandboxStdin,
+) {
+	if (
+		action !== "list" &&
+		(!sandboxId ||
+			options.confirm !== projectId ||
+			options.sandboxConfirm !== sandboxId)
+	) {
+		throw new ApiClientError(
+			"--confirm and --sandbox-confirm must match the exact project and external sandbox ID",
+			400,
+		);
+	}
+	if (sandboxId?.startsWith("ploy-build:")) {
+		throw new ApiClientError(
+			"Reserved platform build sandboxes are not operator task sandboxes",
+			400,
+		);
+	}
+	if (action === "destroy" && options.confirmation !== "DELETE") {
+		throw new ApiClientError("Destroy requires --confirmation DELETE", 400);
+	}
+	const body: Record<string, unknown> = {
+		organizationId: options.org,
+		confirmation: projectId,
+		sandboxConfirmation: sandboxId,
+	};
+	if (action === "destroy") {
+		body.cleanupConfirmation = "DELETE";
+	}
+	if (action === "exec" || action === "process-start") {
+		if (Boolean(options.command) === Boolean(options.commandStdin)) {
+			throw new ApiClientError(
+				"Choose exactly one --command (nonsecret only) or --command-stdin",
+				400,
+			);
+		}
+		body.command = options.commandStdin ? await stdin(65536) : options.command;
+		if (
+			typeof body.command !== "string" ||
+			!body.command.trim() ||
+			Buffer.byteLength(body.command) > 65536
+		) {
+			throw new ApiClientError(
+				"Sandbox command is empty or exceeds 64 KiB",
+				400,
+			);
+		}
+		if (options.cwd) {
+			body.cwd = options.cwd;
+		}
+	}
+	if (action === "exec") {
+		body.timeoutMs = integer(options.timeoutMs, 30000, 30000);
+		body.revealOutput = options.revealOutput === true;
+	}
+	if (action === "files-write") {
+		if (!options.stdin || !options.path) {
+			throw new ApiClientError(
+				"Files-write requires --path and --stdin; file contents are never command arguments",
+				400,
+			);
+		}
+		body.path = options.path;
+		body.content = await stdin(1024 * 1024);
+		if (Buffer.byteLength(String(body.content)) > 1024 * 1024) {
+			throw new ApiClientError("Sandbox file exceeds 1 MiB", 413);
+		}
+	}
+	if (action.startsWith("process-")) {
+		if (
+			!options.processId ||
+			!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(options.processId)
+		) {
+			throw new ApiClientError("A stable safe --process-id is required", 400);
+		}
+		body.processId = options.processId;
+	}
+	if (action === "process-logs") {
+		if (!options.revealOutput) {
+			throw new ApiClientError(
+				"Process logs may contain sensitive data; explicitly pass --reveal-output",
+				400,
+			);
+		}
+		const offset = Number(options.offset ?? "0");
+		if (!Number.isSafeInteger(offset) || offset < 0) {
+			throw new ApiClientError("Invalid process log offset", 400);
+		}
+		body.offset = offset;
+		body.maxBytes = integer(options.maxBytes, 65536, 65536);
+		body.revealOutput = true;
+	}
+	const client = await getApiClient();
+	const params = {
+		path: { projectId, sandboxId: sandboxId ?? "" },
+		query: { organizationId: options.org },
+	};
+	const response =
+		action === "list"
+			? await (client.GET as unknown as Request)(
+					"/projects/{projectId}/operator-sandboxes",
+					{ params },
+				)
+			: await (client.POST as unknown as Request)(
+					`/projects/{projectId}/sandbox-operations/{sandboxId}/${action}`,
+					{ params, body },
+				);
+	if (!response.response.ok || response.error || !response.data) {
+		throw new ApiClientError(
+			"Sandbox operator request failed; inspect state before retrying, never blindly replay commands",
+			response.response.status,
+		);
+	}
+	return sandboxOperatorOutput(action, response.data, options.revealOutput);
+}
+
+export function createSandboxCommand(): Command {
+	const root = new Command("sandbox").description(
+		"Owner/admin project-scoped sandbox operations; never embed secrets in command text",
+	);
+	const execute =
+		(action: SandboxOperatorAction) =>
+		async (
+			projectId: string,
+			sandboxOrOptions: string | SandboxOperatorOptions,
+			maybeOptions?: SandboxOperatorOptions,
+		) => {
+			const sandboxId =
+				typeof sandboxOrOptions === "string" ? sandboxOrOptions : undefined;
+			const options =
+				typeof sandboxOrOptions === "string" ? maybeOptions! : sandboxOrOptions;
+			try {
+				const result = await runSandboxOperator(
+					action,
+					projectId,
+					sandboxId,
+					options,
+				);
+				if (
+					action === "process-logs" &&
+					!options.json &&
+					typeof result.chunk === "string"
+				) {
+					process.stdout.write(Buffer.from(result.chunk, "base64"));
+				} else {
+					console.log(JSON.stringify(result, null, 2));
+				}
+				if (action === "exec" && result.success === false) {
+					process.exitCode = 1;
+				}
+			} catch (error) {
+				console.error(
+					error instanceof ApiClientError
+						? `Error: ${error.message}`
+						: "Sandbox outcome uncertain; inspect state before retrying. No source or provider output is shown.",
+				);
+				process.exitCode = 1;
+			}
+		};
+	root
+		.command("list <projectId>")
+		.requiredOption("--org <id>", "Pinned owning organization ID")
+		.option("--json", "Metadata JSON")
+		.action(execute("list"));
+	for (const action of [
+		"launch",
+		"resume",
+		"stop",
+		"destroy",
+		"info",
+		"exec",
+		"files-write",
+		"process-start",
+		"process-get",
+		"process-kill",
+		"process-logs",
+	] as const) {
+		const command = root
+			.command(`${action} <projectId> <sandboxId>`)
+			.requiredOption("--org <id>", "Pinned owning organization ID")
+			.requiredOption("--confirm <projectId>", "Confirm exact project ID")
+			.requiredOption(
+				"--sandbox-confirm <sandboxId>",
+				"Confirm exact external sandbox ID",
+			)
+			.option(
+				"--json",
+				"Metadata JSON; sensitive output only with explicit opt-in",
+			);
+		if (action === "destroy") {
+			command.requiredOption(
+				"--confirmation <text>",
+				"Must be DELETE; permanently removes this sandbox and disk",
+			);
+		}
+		if (action === "exec" || action === "process-start") {
+			command
+				.option(
+					"--command <command>",
+					"Nonsecret command only; use private files for secrets",
+				)
+				.option(
+					"--command-stdin",
+					"Read command text from stdin; does NOT supply process stdin",
+				)
+				.option("--cwd <path>", "Working directory inside the sandbox");
+		}
+		if (action === "exec") {
+			command
+				.option(
+					"--timeout-ms <ms>",
+					"Bounded synchronous exec timeout, max 30000",
+					"30000",
+				)
+				.option(
+					"--reveal-output",
+					"Explicitly show potentially sensitive stdout/stderr",
+				);
+		}
+		if (action === "files-write") {
+			command
+				.requiredOption("--path <path>", "Destination path inside this sandbox")
+				.requiredOption(
+					"--stdin",
+					"Read confidential UTF-8 file contents from stdin, max 1 MiB",
+				);
+		}
+		if (action.startsWith("process-")) {
+			command.requiredOption(
+				"--process-id <id>",
+				"Stable process ID; same ID must never launch a different command",
+			);
+		}
+		if (action === "process-logs") {
+			command
+				.requiredOption(
+					"--reveal-output",
+					"Explicitly consent to sensitive process log output",
+				)
+				.option("--offset <bytes>", "Byte offset", "0")
+				.option(
+					"--max-bytes <bytes>",
+					"Maximum log bytes, up to 65536",
+					"65536",
+				);
+		}
+		command.action(execute(action));
+	}
+	return root;
+}

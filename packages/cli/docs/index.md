@@ -18,6 +18,20 @@ Run `ploy types` after changing bindings. It generates the project's environment
 - Use `ploy vite` or `@meetploy/vite` for Vite-based applications.
 - Keep framework and binding configuration in `ploy.yaml` rather than duplicating it in tool-specific files.
 
+## Next.js build-time caching
+
+Ploy generates `open-next.config.ts` on deployment and overwrites project copies. Use `ploy.yaml`, not OpenNext imports or provider-specific dependencies, to configure its adapter:
+
+```yaml
+kind: nextjs
+nextjs:
+  cache: static
+```
+
+`nextjs.cache` accepts `disabled` (the default) or `static`. `static` opts into read-only build-time prerenders and cache interception through the existing asset binding. It does not cache arbitrary authenticated HTTP responses. Middleware and dynamic routes still run normally, and Ploy's response instrumentation still applies. Keep user-specific pages dynamic.
+
+Do not opt in if the app needs ISR, `revalidatePath` / `revalidateTag`, mutable cached fetches, or runtime cache writes. Timed page revalidation fails the build; runtime revalidation is unsupported. Cache contents change only with a new deployment. No writable cache or revalidation queue is provisioned. `ploy dev` uses the Next.js development server; verify production caching on a preview deployment. Remove the setting or use `disabled` to revert.
+
 ## Canonical packages
 
 - `@meetploy/types` provides worker and binding types.
@@ -28,6 +42,36 @@ Run `ploy types` after changing bindings. It generates the project's environment
 - `@meetploy/agent-sdk` provides high-level durable agent primitives.
 
 Inspect the installed package exports and type declarations before using an API. Do not guess configuration keys, bindings, method names, pricing, limits, or plan availability.
+
+## Canonical operator identity and private values
+
+`ploy auth whoami --json` verifies the current login and prints only `{ issuer, subject }`. These are the canonical Ploy API issuer and user identity, not an email address, GitHub repository owner, session token or automatic application-tenant permission.
+
+Use `ploy api project env set <projectId> <key> --stdin` to provision sensitive values without putting them in process arguments. Input is exact UTF-8, noninteractive, capped at 1 MiB, and cannot be combined with a positional value. List/get output is redacted by default, including JSON; `--reveal` is an explicit sensitive-output operation. Avoid shell tracing and protect stdout when revealing credentials.
+
+## Native desktop clients
+
+`ploy api native-oauth client` manages persistent, organization-owned public clients. Creation returns an immutable namespaced client ID; configure the app with that exact ID instead of assuming a global name. Owner/admin confirmation is required for policy changes, revocation and deletion. Registry clients require explicit browser consent; public identity login is opt-in and never grants organization membership, platform access or repository permissions. Existing environment registrations remain compatible.
+
+## Approved project runtimes
+
+`ploy api project sandbox-policy` reads, sets or disables a project/org-owned digest-pinned Docker recipe. The default `isolated` profile adds no capabilities. The explicit `task-supervisor` profile retains all-capability drop and no-new-privileges, adding only CHOWN, SETUID, SETGID, KILL and DAC_OVERRIDE. Policy selection is not hardening attestation.
+
+`ploy api project sandbox-recipe` prepares, inspects, advances, activates and cleans up supported provider-native setup operations. Source/artifact hashes, approved software manifests and actual immutable snapshot identity are distinct from an OCI image digest. Managed native canary recipes explicitly use a small machine and at most 600 seconds; they cannot silently inherit a 24-hour or larger-machine default. Activation does not enable application task admission or claim verified isolation. Global stock runtime defaults and unrelated projects are unchanged.
+
+## Private protected-file profiles
+
+`ploy api private-profile` provisions encrypted, project/owner/connection-bound files via `provision --stdin`, reads metadata without resuming a VM, reserves an absolute `lease`, initializes with `lease-launch`, and confirms fenced cleanup with `lease-stop` or connection-wide `revoke`. Raw profile bytes never belong in environment settings, command text, process arguments or templates. Boat protection is accurately labeled `root-owned-file`, not a Docker read-only mount; the actor runs as UID/GID 10001 with separate writable state.
+
+Inspect `capabilities` first. Hosted execution remains unavailable until the fixed-dummy `proof` workflow records actual source/template-bound kernel and absolute-expiry observations; no operator `verified` flag enables it. Generic platform protection does not establish a vendor's subscription approval or native CLI compatibility. Lost initialization or cleanup responses require reconciliation of the same lease and authoritative connection revoke, never prompt replay or a fresh unbounded create key.
+
+## Task AI credentials
+
+`ploy api ai` uses the existing platform login and requires owner/admin membership of the exact `--org` and project. `configure <projectId> --org <id> --enabled true` enables an already eligible project's AI flag, never upgrades or funds it. `models <projectId> --org <id> --json` reads the actual upstream catalog without inference; do not guess model IDs, cost, or availability.
+
+`delegate <projectId> --org <id> --tenant <id> --task <id> --models <exact-model...> --ttl-seconds 60 --max-requests 1 --json` issues a task-only credential, with a maximum lifetime of 600 seconds and expiry no later than the operator session. `--json` intentionally outputs that sensitive task token: protect stdout. `revoke <projectId> <grantId> --org <id> --yes` durably blocks future admissions, not accepted in-flight inference.
+
+For unattended services, declare `ai: true` in `ploy.yaml` and use the platform-managed `env.AI.delegate(scope)` / `env.AI.revoke(grantId)` capability in the trusted worker. Do not bootstrap a service from a short-lived CLI task grant or put a platform CLI session, broad project credential, provider key, or signing secret in a task sandbox. Each renewal is a new bounded grant; authorize task ownership and revoke old grants explicitly. The gateway does not replay or retry prompts automatically.
 
 ## Ploy conventions
 

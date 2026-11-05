@@ -26,6 +26,7 @@ import type {
 	EnhancedWorkflowContext,
 } from "./types.js";
 import type {
+	AuthHooks,
 	PloyHandler,
 	FetchHandler,
 	ExecutionContext,
@@ -59,6 +60,7 @@ export class PloyWorker<
 	private _queues: Map<string, QueueDefinition> = new Map();
 	private _workflows: Map<string, WorkflowDefinition> = new Map();
 	private _scheduledHandler: ScheduledHandler<TEnv> | null = null;
+	private _authHooks: AuthHooks<TEnv> | null = null;
 	private _middleware: Middleware<TEnv, TState>[] = [];
 	private _stateFactories: Array<StateFactory<TEnv, object>> = [];
 	private _openapi: OpenAPIConfig | null = null;
@@ -483,6 +485,15 @@ export class PloyWorker<
 	}
 
 	/**
+	 * Register Ploy Auth lifecycle hooks, e.g. `beforeSignUp` and
+	 * `afterEmailVerified`. Calling it again replaces the hooks.
+	 */
+	public auth(hooks: AuthHooks<TEnv>): this {
+		this._authHooks = hooks;
+		return this;
+	}
+
+	/**
 	 * Build the final worker export.
 	 * Returns `{ fetch, message?, workflows?, scheduled? }` compatible with PloyHandler<TEnv>.
 	 */
@@ -501,6 +512,10 @@ export class PloyWorker<
 
 		if (this._scheduledHandler) {
 			result.scheduled = this._scheduledHandler;
+		}
+
+		if (this._authHooks) {
+			result.auth = this._authHooks;
 		}
 
 		return result;

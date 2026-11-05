@@ -300,4 +300,29 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 			(await resolveHost("skew-int--unknown.ploy.localtest.me")).status,
 		).toBe(404);
 	});
+
+	it("includes web analytics only while the project enables it", async () => {
+		expect(await (await resolve()).json()).not.toHaveProperty("webAnalytics");
+		const siteToken = `wa_${"r".repeat(32)}`;
+		await db.insert(tables.webAnalyticsSite).values({
+			projectId: PROJECT_ID,
+			enabled: true,
+			autoInject: false,
+			siteToken,
+		});
+		try {
+			expect(await (await resolve()).json()).toMatchObject({
+				webAnalytics: { siteToken, autoInject: false },
+			});
+			await db
+				.update(tables.webAnalyticsSite)
+				.set({ enabled: false })
+				.where(eq(tables.webAnalyticsSite.projectId, PROJECT_ID));
+			expect(await (await resolve()).json()).not.toHaveProperty("webAnalytics");
+		} finally {
+			await db
+				.delete(tables.webAnalyticsSite)
+				.where(eq(tables.webAnalyticsSite.projectId, PROJECT_ID));
+		}
+	});
 });

@@ -65,11 +65,21 @@ export async function findManagedDnsDomain(
 	return matches[0] ?? null;
 }
 
+/**
+ * Whether mail to the domain is accepted for routing to workers: always for
+ * the organization's ploy.email domain, for custom domains once enabled.
+ */
+export function isReceivingDomain(
+	row: Pick<EmailDomainRow, "kind" | "receivingEnabled">,
+): boolean {
+	return row.kind === EmailDomainKind.PLATFORM || row.receivingEnabled;
+}
+
 /** DNS records the domain needs, given what Ploy already knows about it. */
 export function emailDomainDnsRecords(
 	row: Pick<
 		EmailDomainRow,
-		"domain" | "kind" | "dkimTokens" | "mailFromDomain"
+		"domain" | "kind" | "dkimTokens" | "mailFromDomain" | "receivingEnabled"
 	>,
 ): EmailDnsRecord[] {
 	return emailDomainRecords({
@@ -77,6 +87,7 @@ export function emailDomainDnsRecords(
 		dkimTokens: row.dkimTokens,
 		mailFromDomain: row.mailFromDomain,
 		includeDmarc: row.kind === EmailDomainKind.CUSTOM,
+		receiving: isReceivingDomain(row),
 	});
 }
 
@@ -142,20 +153,24 @@ const RECORD_TYPES: Record<EmailDnsRecord["type"], DnsRecordType> = {
 
 /**
  * Writes the email records into the organization's Ploy DNS zone. A DMARC
- * record is only added when the domain has none, never replaced.
+ * record is only added when the domain has none of the customer's own, never
+ * replaced. The DMARC record Ploy wrote earlier is rewritten with the rest.
  */
 async function writeManagedRecords(
 	row: EmailDomainRow,
 	zone: OrganizationDomainRow,
 ): Promise<void> {
-	const existingDmarc = await db.query.dnsRecord.findFirst({
+	const dmarcRecords = await db.query.dnsRecord.findMany({
 		where: {
 			organizationDomainId: { eq: zone.id },
 			name: { eq: relativeName(`_dmarc.${row.domain}`, zone.domain) },
 			type: DnsRecordType.TXT,
 		},
-		columns: { id: true },
+		columns: { emailDomainId: true },
 	});
+	const existingDmarc = dmarcRecords.some(
+		(record) => record.emailDomainId !== row.id,
+	);
 	const records = emailDomainDnsRecords(row).filter(
 		(record) => record.purpose !== "dmarc" || !existingDmarc,
 	);
@@ -287,6 +302,45 @@ export async function addCustomDomain(
 		await writeManagedRecords(row, zone);
 	}
 	return { row, managedDns: zone !== null };
+}
+
+/**
+ * Turns receiving on or off for a custom domain. On Ploy DNS the MX record is
+ * written or removed with the other records; otherwise the customer adds it.
+ */
+export async function setEmailDomainReceiving(
+	row: EmailDomainRow,
+	enabled: boolean,
+): Promise<EmailDomainRow> {
+	if (row.kind !== EmailDomainKind.CUSTOM) {
+		throw new EmailError(
+			"invalid_domain",
+			"The organization's ploy.email domain always receives email.",
+		);
+	}
+	const [updated] = await db
+		.update(tables.emailDomain)
+		.set({ receivingEnabled: enabled })
+		.where(eq(tables.emailDomain.id, row.id))
+		.returning();
+	const zone = await findManagedDnsDomain(updated.organizationId, row.domain);
+	if (zone) {
+		await writeManagedRecords(updated, zone);
+	}
+	return updated;
+}
+
+/**
+ * Publishes a ploy.email domain's records again. Unchanged records are left
+ * alone, so this also adds records introduced after the domain was created,
+ * such as the inbound MX.
+ */
+export async function republishPlatformDomain(
+	row: EmailDomainRow,
+): Promise<void> {
+	if (row.kind === EmailDomainKind.PLATFORM) {
+		await publishPlatformRecords(emailDomainDnsRecords(row));
+	}
 }
 
 /**

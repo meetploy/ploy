@@ -39,12 +39,17 @@ testApp.route("/orgs", organization);
 
 interface AuthBindingBody {
 	authBinding: {
+		previewsEnabled: boolean;
 		passwordEnabled: boolean;
 		passkeyEnabled: boolean;
 		magicLinkEnabled: boolean;
 		emailCodeEnabled: boolean;
+		hooksEnabled: boolean;
 		emailTemplates: Record<string, Record<string, string>> | null;
 		sessionExpiry: number;
+		sessionUpdateAge: number;
+		sessionMaxLifetime: number | null;
+		sessionCookieCacheMaxAge: number;
 		providers: {
 			provider: string;
 			enabled: boolean;
@@ -56,6 +61,7 @@ interface AuthBindingBody {
 
 describe("organization auth binding settings", () => {
 	const key = crypto.randomUUID();
+	let ownerId: string;
 	let adminId: string;
 	let developerId: string;
 	let organizationId: string;
@@ -73,13 +79,15 @@ describe("organization auth binding settings", () => {
 		});
 
 	beforeAll(async () => {
-		const [admin, developer] = await db
+		const [owner, admin, developer] = await db
 			.insert(tables.user)
 			.values([
+				{ email: `auth-owner-${key}@example.com` },
 				{ email: `auth-admin-${key}@example.com` },
 				{ email: `auth-dev-${key}@example.com` },
 			])
 			.returning();
+		ownerId = owner.id;
 		adminId = admin.id;
 		developerId = developer.id;
 
@@ -89,6 +97,7 @@ describe("organization auth binding settings", () => {
 			.returning();
 		organizationId = org.id;
 		await db.insert(tables.userOrganization).values([
+			{ userId: ownerId, organizationId, role: OrganizationRole.OWNER },
 			{ userId: adminId, organizationId, role: OrganizationRole.ADMIN },
 			{ userId: developerId, organizationId, role: OrganizationRole.DEVELOPER },
 		]);
@@ -115,6 +124,7 @@ describe("organization auth binding settings", () => {
 			})
 			.returning();
 		authBindingId = binding.id;
+		expect(binding.requireEmailVerification).toBe(true);
 
 		const [other] = await db
 			.insert(tables.organization)
@@ -146,6 +156,40 @@ describe("organization auth binding settings", () => {
 		verifiedDomainId = verified.id;
 		pendingDomainId = pending.id;
 		foreignDomainId = foreign.id;
+
+		const [otherProject] = await db
+			.insert(tables.project)
+			.values({
+				name: `Auth other ${key}`,
+				organizationId: otherOrganizationId,
+				deploymentUrl: `auth-other-${key}`,
+			})
+			.returning();
+		await db.insert(tables.customDomain).values([
+			{
+				projectId: project.id,
+				domain: `app.cd-${key}.example.com`,
+				branch: "main",
+				verified: true,
+			},
+			{
+				projectId: project.id,
+				domain: `app.pending-cd-${key}.example.com`,
+				branch: "main",
+			},
+			{
+				projectId: project.id,
+				domain: `app.shared-${key}.example.com`,
+				branch: "main",
+				verified: true,
+			},
+			{
+				projectId: otherProject.id,
+				domain: `shop.shared-${key}.example.com`,
+				branch: "main",
+				verified: true,
+			},
+		]);
 	});
 
 	afterAll(async () => {
@@ -155,7 +199,7 @@ describe("organization auth binding settings", () => {
 		await db
 			.delete(tables.organization)
 			.where(eq(tables.organization.id, otherOrganizationId));
-		for (const userId of [adminId, developerId]) {
+		for (const userId of [ownerId, adminId, developerId]) {
 			await db.delete(tables.user).where(eq(tables.user.id, userId));
 		}
 	});
@@ -180,6 +224,7 @@ describe("organization auth binding settings", () => {
 			passwordEnabled: true,
 			passkeyEnabled: true,
 			sessionExpiry: 86400,
+			sessionUpdateAge: 43200,
 		});
 		expect(authBinding.providers.find((p) => p.provider === "github")).toEqual({
 			provider: "github",
@@ -188,6 +233,9 @@ describe("organization auth binding settings", () => {
 			hasClientSecret: true,
 			teamId: null,
 			keyId: null,
+			scopes: [],
+			supportsCustomScopes: true,
+			identityScopes: ["read:user", "user:email"],
 		});
 
 		const raw = await db.execute<{ client_secret: string }>(
@@ -211,6 +259,52 @@ describe("organization auth binding settings", () => {
 		expect(row?.clientSecret).toBe("gh-secret-value");
 	});
 
+	test("saves extra provider scopes without duplicates or identity scopes", async () => {
+		const response = await patch(adminId, {
+			providers: {
+				github: { scopes: ["repo", "read:user", "repo", "read:org"] },
+			},
+		});
+		expect(response.status).toBe(200);
+		const { authBinding } = (await response.json()) as AuthBindingBody;
+		expect(
+			authBinding.providers.find((p) => p.provider === "github"),
+		).toMatchObject({ enabled: true, scopes: ["repo", "read:org"] });
+
+		await patch(adminId, { providers: { github: { enabled: true } } });
+		const row = await db.query.projectAuthProvider.findFirst({
+			where: { authBindingId, provider: AuthProvider.GITHUB },
+		});
+		expect(row?.scopes).toEqual(["repo", "read:org"]);
+
+		const cleared = await patch(adminId, {
+			providers: { github: { scopes: [] } },
+		});
+		const body = (await cleared.json()) as AuthBindingBody;
+		expect(
+			body.authBinding.providers.find((p) => p.provider === "github"),
+		).toMatchObject({ scopes: [] });
+	});
+
+	test("rejects malformed scopes and scopes for Apple", async () => {
+		for (const providers of [
+			{ github: { scopes: ["repo user"] } },
+			{ github: { scopes: ['repo"'] } },
+			{ google: { scopes: Array.from({ length: 51 }, (_, i) => `s${i}`) } },
+			{ apple: { scopes: ["repo"] } },
+		]) {
+			const response = await patch(adminId, { providers });
+			expect(response.status, JSON.stringify(providers)).toBe(400);
+		}
+	});
+
+	test("developers cannot change provider scopes", async () => {
+		const response = await patch(developerId, {
+			providers: { github: { scopes: ["repo"] } },
+		});
+		expect(response.status).toBe(403);
+	});
+
 	test("rejects enabling Apple without its team and key IDs", async () => {
 		const response = await patch(adminId, {
 			providers: {
@@ -232,6 +326,50 @@ describe("organization auth binding settings", () => {
 			providers: { github: { enabled: false } },
 		});
 		expect(response.status).toBe(400);
+	});
+
+	test("saves session refresh settings that fit the session lifetime", async () => {
+		const saved = await patch(adminId, {
+			sessionExpiry: 7 * 86400,
+			sessionUpdateAge: 3600,
+			sessionMaxLifetime: 30 * 86400,
+			sessionCookieCacheMaxAge: 300,
+		});
+		expect(saved.status).toBe(200);
+		expect(((await saved.json()) as AuthBindingBody).authBinding).toMatchObject(
+			{
+				sessionExpiry: 7 * 86400,
+				sessionUpdateAge: 3600,
+				sessionMaxLifetime: 30 * 86400,
+				sessionCookieCacheMaxAge: 300,
+			},
+		);
+
+		expect((await patch(adminId, { sessionUpdateAge: 7 * 86400 })).status).toBe(
+			400,
+		);
+		expect((await patch(adminId, { sessionUpdateAge: 8 * 86400 })).status).toBe(
+			400,
+		);
+		expect((await patch(adminId, { sessionExpiry: 31 * 86400 })).status).toBe(
+			400,
+		);
+		expect(
+			(await patch(adminId, { sessionCookieCacheMaxAge: 3600 })).status,
+		).toBe(400);
+		expect((await patch(developerId, { sessionUpdateAge: 0 })).status).toBe(
+			403,
+		);
+
+		const fixed = await patch(adminId, {
+			sessionUpdateAge: 0,
+			sessionMaxLifetime: null,
+			sessionCookieCacheMaxAge: 0,
+		});
+		expect(fixed.status).toBe(200);
+		expect(((await fixed.json()) as AuthBindingBody).authBinding).toMatchObject(
+			{ sessionUpdateAge: 0, sessionMaxLifetime: null },
+		);
 	});
 
 	test("saves the magic link toggle, which counts as a sign-in method", async () => {
@@ -291,6 +429,22 @@ describe("organization auth binding settings", () => {
 		expect(
 			((await restored.json()) as AuthBindingBody).authBinding,
 		).toMatchObject({ emailCodeEnabled: false });
+	});
+
+	test("lets only owners and admins turn auth hooks on and off", async () => {
+		const denied = await patch(developerId, { hooksEnabled: true });
+		expect(denied.status).toBe(403);
+
+		const enabled = await patch(adminId, { hooksEnabled: true });
+		expect(enabled.status).toBe(200);
+		expect(
+			((await enabled.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({ hooksEnabled: true });
+
+		const disabled = await patch(ownerId, { hooksEnabled: false });
+		expect(
+			((await disabled.json()) as AuthBindingBody).authBinding,
+		).toMatchObject({ hooksEnabled: false });
 	});
 
 	test("saves email templates, dropping empty fields, and resets them", async () => {
@@ -409,6 +563,13 @@ describe("organization auth binding settings", () => {
 			emailFromName: "Acme Support",
 		});
 
+		const optOut = await patch(adminId, { requireEmailVerification: false });
+		expect(optOut.status).toBe(200);
+		expect(
+			((await optOut.json()) as { authBinding: Record<string, unknown> })
+				.authBinding.requireEmailVerification,
+		).toBe(false);
+
 		const reset = await patch(adminId, {
 			emailDomainId: null,
 			emailFromName: null,
@@ -417,7 +578,11 @@ describe("organization auth binding settings", () => {
 		expect(
 			((await reset.json()) as { authBinding: Record<string, unknown> })
 				.authBinding,
-		).toMatchObject({ emailDomainId: null, emailFromName: null });
+		).toMatchObject({
+			emailDomainId: null,
+			emailFromName: null,
+			requireEmailVerification: false,
+		});
 	});
 
 	test("rejects sending domains that are unverified or of another organization", async () => {
@@ -449,5 +614,110 @@ describe("organization auth binding settings", () => {
 	test("developers cannot change auth settings", async () => {
 		const response = await patch(developerId, { passwordEnabled: false });
 		expect(response.status).toBe(403);
+	});
+
+	test("previews use production auth by default", async () => {
+		const response = await testApp.request(
+			`/orgs/${organizationId}/auth-bindings`,
+			{ headers: { "x-test-user-id": developerId } },
+		);
+		expect(response.status).toBe(200);
+		const { authBindings } = (await response.json()) as {
+			authBindings: (AuthBindingBody["authBinding"] & { id: string })[];
+		};
+		expect(authBindings.find((b) => b.id === authBindingId)).toMatchObject({
+			previewsEnabled: true,
+		});
+	});
+
+	test("owners and admins turn preview auth off and on", async () => {
+		for (const userId of [ownerId, adminId]) {
+			const off = await patch(userId, { previewsEnabled: false });
+			expect(off.status).toBe(200);
+			expect(
+				((await off.json()) as AuthBindingBody).authBinding.previewsEnabled,
+			).toBe(false);
+			const row = await db.query.projectAuthBinding.findFirst({
+				where: { id: authBindingId },
+			});
+			expect(row?.previewsEnabled).toBe(false);
+
+			const on = await patch(userId, { previewsEnabled: true });
+			expect(on.status).toBe(200);
+			expect(
+				((await on.json()) as AuthBindingBody).authBinding.previewsEnabled,
+			).toBe(true);
+		}
+	});
+
+	test("offers the project's verified custom domains and their parents", async () => {
+		const response = await testApp.request(
+			`/orgs/${organizationId}/auth-bindings`,
+			{ headers: { "x-test-user-id": developerId } },
+		);
+		const { authBindings } = (await response.json()) as {
+			authBindings: { id: string; cookieDomainOptions: string[] }[];
+		};
+		const options = authBindings.find(
+			(b) => b.id === authBindingId,
+		)?.cookieDomainOptions;
+		expect(options).toEqual(
+			expect.arrayContaining([
+				`cd-${key}.example.com`,
+				`app.cd-${key}.example.com`,
+			]),
+		);
+		expect(options).not.toContain(`pending-cd-${key}.example.com`);
+	});
+
+	test("shares sessions across a verified custom domain's parent", async () => {
+		const response = await patch(adminId, {
+			cookieDomain: `.CD-${key}.Example.com`,
+		});
+		expect(response.status).toBe(200);
+		const row = await db.query.projectAuthBinding.findFirst({
+			where: { id: authBindingId },
+		});
+		expect(row?.cookieDomain).toBe(`cd-${key}.example.com`);
+
+		const off = await patch(adminId, { cookieDomain: null });
+		expect(off.status).toBe(200);
+		const cleared = await db.query.projectAuthBinding.findFirst({
+			where: { id: authBindingId },
+		});
+		expect(cleared?.cookieDomain).toBeNull();
+	});
+
+	test("rejects cookie domains the project does not own", async () => {
+		for (const cookieDomain of [
+			"com",
+			"co.uk",
+			"ploy.app",
+			"shop.ploy.app",
+			"acme.ploy.email",
+			"127.0.0.1",
+			"evil.com",
+			`pending-cd-${key}.example.com`,
+			`shared-${key}.example.com`,
+		]) {
+			const response = await patch(adminId, { cookieDomain });
+			expect(response.status, cookieDomain).toBe(400);
+		}
+	});
+
+	test("developers cannot change the cookie domain", async () => {
+		const response = await patch(developerId, {
+			cookieDomain: `cd-${key}.example.com`,
+		});
+		expect(response.status).toBe(403);
+	});
+
+	test("developers cannot change preview auth", async () => {
+		const response = await patch(developerId, { previewsEnabled: false });
+		expect(response.status).toBe(403);
+		const row = await db.query.projectAuthBinding.findFirst({
+			where: { id: authBindingId },
+		});
+		expect(row?.previewsEnabled).toBe(true);
 	});
 });

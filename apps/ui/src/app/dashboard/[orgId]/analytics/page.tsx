@@ -1,3 +1,5 @@
+import { OrganizationAnalyticsNavigation } from "@/components/analytics/organization-analytics-navigation";
+import { OrganizationProductAnalytics } from "@/components/analytics/organization-product-analytics";
 import { fetchServerData } from "@/lib/server-api";
 
 import {
@@ -11,12 +13,24 @@ import type { ProjectsBreakdownResponse } from "./project-breakdown";
 
 interface Props {
 	params: Promise<{ orgId: string }>;
+	searchParams: Promise<{ view?: string }>;
 }
 
 const DEFAULT_TIME_RANGE = "24h";
 
-export default async function OrgAnalyticsPage({ params }: Props) {
+export default async function OrgAnalyticsPage({
+	params,
+	searchParams,
+}: Props) {
 	const { orgId } = await params;
+	if ((await searchParams).view === "product") {
+		return (
+			<div className="space-y-6">
+				<OrganizationAnalyticsNavigation orgId={orgId} product />
+				<OrganizationProductAnalytics orgId={orgId} />
+			</div>
+		);
+	}
 
 	// Prefetch the default time range server-side so charts and metrics render
 	// with real data instead of flashing loading states. Keep the query params in
@@ -24,8 +38,6 @@ export default async function OrgAnalyticsPage({ params }: Props) {
 	const [
 		initialSummary,
 		initialRequests,
-		initialVisitors,
-		initialPageviews,
 		initialErrors,
 		initialTopPaths,
 		initialProjects,
@@ -43,26 +55,6 @@ export default async function OrgAnalyticsPage({ params }: Props) {
 				params: {
 					path: { orgId },
 					query: { timeRange: DEFAULT_TIME_RANGE, metric: "requests" },
-				},
-			},
-		),
-		fetchServerData<TimeseriesResponse>(
-			"GET",
-			"/orgs/{orgId}/analytics/timeseries",
-			{
-				params: {
-					path: { orgId },
-					query: { timeRange: DEFAULT_TIME_RANGE, metric: "visitors" },
-				},
-			},
-		),
-		fetchServerData<TimeseriesResponse>(
-			"GET",
-			"/orgs/{orgId}/analytics/timeseries",
-			{
-				params: {
-					path: { orgId },
-					query: { timeRange: DEFAULT_TIME_RANGE, metric: "pageviews" },
 				},
 			},
 		),
@@ -99,15 +91,16 @@ export default async function OrgAnalyticsPage({ params }: Props) {
 	]);
 
 	return (
-		<OrgAnalyticsClient
-			orgId={orgId}
-			initialSummary={initialSummary}
-			initialRequests={initialRequests}
-			initialVisitors={initialVisitors}
-			initialPageviews={initialPageviews}
-			initialErrors={initialErrors}
-			initialTopPaths={initialTopPaths}
-			initialProjects={initialProjects}
-		/>
+		<div className="space-y-6">
+			<OrganizationAnalyticsNavigation orgId={orgId} />
+			<OrgAnalyticsClient
+				orgId={orgId}
+				initialSummary={initialSummary}
+				initialRequests={initialRequests}
+				initialErrors={initialErrors}
+				initialTopPaths={initialTopPaths}
+				initialProjects={initialProjects}
+			/>
+		</div>
 	);
 }

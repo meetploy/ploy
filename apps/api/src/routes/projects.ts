@@ -53,6 +53,7 @@ import { logger } from "@meetploy/logger";
 import {
 	canManageOrganization,
 	getMaxBranchLength,
+	isReservedDeploymentSubdomain,
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
 	validateDeploySkipMarkers,
@@ -149,6 +150,9 @@ const updateProjectSchema = z.object({
 		)
 		.min(3)
 		.max(63)
+		.refine((value) => !isReservedDeploymentSubdomain(value), {
+			message: "This deployment URL is reserved",
+		})
 		.optional(),
 });
 

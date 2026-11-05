@@ -1,9 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Send, Trash2 } from "lucide-react";
+import { useState, type ChangeEvent } from "react";
 
 import { EmptyState, LoadingState, PageHeader } from "@/components/shared";
-import { clearAuthEmails, fetchAuthEmail, fetchAuthEmails } from "@/lib/api";
+import {
+	clearAuthEmails,
+	fetchAuthEmail,
+	fetchAuthEmails,
+	fetchConfig,
+	sendTestEmail,
+	type TestEmailInput,
+} from "@/lib/api";
 
 import {
 	Badge,
@@ -14,12 +21,15 @@ import {
 	CardHeader,
 	CardTitle,
 	cn,
+	Input,
+	Label,
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
+	Textarea,
 } from "@meetploy/storybook";
 
 /**
@@ -31,6 +41,107 @@ function previewDocument(html: string): string {
 	return /<head[^>]*>/i.test(html)
 		? html.replace(/<head[^>]*>/i, (head) => `${head}${base}`)
 		: `${base}${html}`;
+}
+
+/** Delivers a test email to the worker's email() handler. */
+function TestEmailCard({
+	receive,
+	inbox,
+}: {
+	receive: string[];
+	inbox: boolean;
+}) {
+	const queryClient = useQueryClient();
+	const defaultTo = receive[0]?.startsWith("*@")
+		? `test${receive[0].slice(1)}`
+		: (receive[0] ?? (inbox ? "inbox@in.ploy.email" : ""));
+	const [form, setForm] = useState<TestEmailInput>({
+		from: "sender@example.com",
+		to: defaultTo,
+		subject: "Hello",
+		text: "This is a test email from the Ploy dev dashboard.",
+	});
+	const send = useMutation({
+		mutationFn: sendTestEmail,
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({ queryKey: ["auth-emails"] });
+		},
+	});
+	const update =
+		(key: keyof TestEmailInput) =>
+		(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+			setForm({ ...form, [key]: event.target.value });
+		};
+	const outcome = send.data?.result;
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>Send test email</CardTitle>
+				<CardDescription>
+					Delivers an email to your worker&apos;s email() handler, as if it
+					arrived at an address in email.receive or the project&apos;s inbox
+					address. Replies and forwards land in the inbox below.
+				</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<form
+					className="grid gap-3 md:grid-cols-2"
+					onSubmit={(event) => {
+						event.preventDefault();
+						send.mutate(form);
+					}}
+				>
+					<div className="space-y-1">
+						<Label htmlFor="test-email-from">From</Label>
+						<Input
+							id="test-email-from"
+							value={form.from}
+							onChange={update("from")}
+						/>
+					</div>
+					<div className="space-y-1">
+						<Label htmlFor="test-email-to">To</Label>
+						<Input id="test-email-to" value={form.to} onChange={update("to")} />
+					</div>
+					<div className="space-y-1 md:col-span-2">
+						<Label htmlFor="test-email-subject">Subject</Label>
+						<Input
+							id="test-email-subject"
+							value={form.subject}
+							onChange={update("subject")}
+						/>
+					</div>
+					<div className="space-y-1 md:col-span-2">
+						<Label htmlFor="test-email-text">Text</Label>
+						<Textarea
+							id="test-email-text"
+							rows={3}
+							value={form.text}
+							onChange={update("text")}
+						/>
+					</div>
+					<div className="flex items-center gap-3 md:col-span-2">
+						<Button type="submit" size="sm" disabled={send.isPending}>
+							<Send className="mr-2 h-4 w-4" />
+							Send
+						</Button>
+						<span className="text-sm text-muted-foreground">
+							{send.error
+								? send.error.message
+								: outcome?.rejected
+									? `Rejected: ${outcome.rejected}`
+									: outcome?.relayed
+										? "Relayed to the original sender"
+										: outcome?.success
+											? "Handled by email()"
+											: (outcome?.error ?? "")}
+						</span>
+					</div>
+				</form>
+			</CardContent>
+		</Card>
+	);
 }
 
 function EmailPreview({ id }: { id: string }) {
@@ -71,6 +182,12 @@ function EmailPreview({ id }: { id: string }) {
 						{email.bcc}
 					</div>
 				)}
+				{email.replyTo && (
+					<div>
+						<span className="text-muted-foreground">Reply-To: </span>
+						{email.replyTo}
+					</div>
+				)}
 				<div>
 					<span className="text-muted-foreground">Subject: </span>
 					{email.subject}
@@ -107,6 +224,10 @@ export function AuthEmailsPage() {
 		queryFn: fetchAuthEmails,
 		refetchInterval: 3000,
 	});
+	const { data: config } = useQuery({
+		queryKey: ["config"],
+		queryFn: fetchConfig,
+	});
 	const clear = useMutation({
 		mutationFn: clearAuthEmails,
 		onSuccess: async () => {
@@ -134,6 +255,12 @@ export function AuthEmailsPage() {
 						Clear inbox
 					</Button>
 				</PageHeader>
+				{config?.email && (
+					<TestEmailCard
+						receive={config.email.receive ?? []}
+						inbox={config.email.inbox ?? false}
+					/>
+				)}
 				<div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
 					<Card>
 						<CardHeader>

@@ -45,9 +45,17 @@ const { execDatabaseQueryMock, prepareDatabaseQueryMock, logs } = vi.hoisted(
 	}),
 );
 
+const IDENTITY_TOKEN_COLUMNS = [
+	"access_token",
+	"refresh_token",
+	"token_expires_at",
+	"scopes",
+].map((name) => ({ name }));
+
 vi.mock("./db-service.js", () => ({
 	execDatabaseQuery: execDatabaseQueryMock,
 	prepareDatabaseQuery: prepareDatabaseQueryMock,
+	waitForDatabaseReady: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("./clone-credentials.js", () => ({
 	resolveCloneCredentials: async () => null,
@@ -211,9 +219,11 @@ beforeEach(() => {
 	prepareDatabaseQueryMock.mockReset();
 	prepareDatabaseQueryMock.mockImplementation(
 		async ({ query }: { query: string }) => ({
-			results: query.includes("pragma_table_info")
-				? [{ name: "filename" }, { name: "checksum" }]
-				: [],
+			results: query.includes("pragma_table_info('ploy_identities')")
+				? IDENTITY_TOKEN_COLUMNS
+				: query.includes("pragma_table_info")
+					? [{ name: "filename" }, { name: "checksum" }]
+					: [],
 			success: true,
 			meta: { duration: 0, rows_read: 0, rows_written: 0 },
 		}),
@@ -442,14 +452,72 @@ describe("processDeploymentMigration", () => {
 		).toBe(false);
 	});
 
-	test("only prepares auth schemas when migrations are not requested", async () => {
-		const deploymentId = await createDeployment("feature", featureSha);
+	test("only prepares production auth schemas when migrations are not requested", async () => {
+		const deploymentId = await createDeployment("main", productionSha);
 		await processDeploymentMigration(
 			{ id: "run", deploymentId, applyMigrations: false } as never,
 			{ dbServiceUrl: "http://db.test", workDir: root },
 		);
 		expect(execDatabaseQueryMock).toHaveBeenCalledTimes(1);
 		expect(execDatabaseQueryMock.mock.calls[0]?.[0]).toMatchObject({
+			databaseId: authDatabaseId,
+		});
+	});
+
+	test("refuses auth-only preview runs without touching production schema", async () => {
+		const deploymentId = await createDeployment("feature", featureSha);
+		await expect(
+			processDeploymentMigration(
+				{ id: "run", deploymentId, applyMigrations: false } as never,
+				{ dbServiceUrl: "http://db.test", workDir: root },
+			),
+		).rejects.toThrow(
+			"previews reuse production auth without applying migrations",
+		);
+		expect(execDatabaseQueryMock).not.toHaveBeenCalled();
+	});
+
+	test("keeps interrupted setup unavailable and retries schema on the next production deployment", async () => {
+		await db
+			.update(tables.projectAuthBinding)
+			.set({ schemaReady: false, allowSignups: false })
+			.where(eq(tables.projectAuthBinding.projectId, projectId));
+		const deploymentId = await createDeployment("main", productionSha);
+		execDatabaseQueryMock.mockRejectedValueOnce(
+			new Error("namespace unavailable"),
+		);
+		await expect(
+			processDeploymentMigration(
+				{ id: "run", deploymentId, applyMigrations: false } as never,
+				{ dbServiceUrl: "http://db.test", workDir: root },
+			),
+		).rejects.toThrow("namespace unavailable");
+		expect(
+			await db.query.projectAuthBinding.findFirst({
+				where: { projectId: { eq: projectId } },
+			}),
+		).toMatchObject({
+			schemaReady: false,
+			allowSignups: false,
+			databaseId: authDatabaseId,
+		});
+		const redeploymentId = await createDeployment("main", productionSha);
+		await processDeploymentMigration(
+			{
+				id: "retry",
+				deploymentId: redeploymentId,
+				applyMigrations: false,
+			} as never,
+			{ dbServiceUrl: "http://db.test", workDir: root },
+		);
+		expect(execDatabaseQueryMock).toHaveBeenCalledTimes(2);
+		expect(
+			await db.query.projectAuthBinding.findFirst({
+				where: { projectId: { eq: projectId } },
+			}),
+		).toMatchObject({
+			schemaReady: true,
+			allowSignups: false,
 			databaseId: authDatabaseId,
 		});
 	});

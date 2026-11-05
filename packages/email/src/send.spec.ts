@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
 import {
 	db,
@@ -103,6 +103,7 @@ describe("sendEmail", () => {
 			toAddress: "user@example.com",
 			status: EmailMessageStatus.SENT,
 		});
+		expect(sent.messageId).toBe(`<${sent.providerMessageId}@localhost>`);
 	});
 
 	test("refuses senders on domains the organization has not verified", async () => {
@@ -259,5 +260,26 @@ describe("sendEmail", () => {
 		expect(await errorCode(send("user@example.com"))).toBe(
 			"access_not_approved",
 		);
+	});
+});
+
+describe("successful send bookkeeping", () => {
+	test("does not retry an accepted email when provider-ID bookkeeping fails", async () => {
+		await db
+			.update(tables.emailAccess)
+			.set({ status: EmailAccessStatus.APPROVED })
+			.where(eq(tables.emailAccess.organizationId, organizationId));
+		const update = vi.spyOn(db, "update").mockImplementationOnce(() => {
+			throw new Error("Email log unavailable");
+		});
+		try {
+			const sent = await send(`log-failure-${suffix}@example.com`);
+			expect(sent.id).toBeTruthy();
+			expect(sent.ids).toEqual([sent.id]);
+			expect(sent.messageId).toBeTruthy();
+			expect(update).toHaveBeenCalledOnce();
+		} finally {
+			update.mockRestore();
+		}
 	});
 });

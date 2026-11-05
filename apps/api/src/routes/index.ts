@@ -1,6 +1,8 @@
-import { OpenAPIHono } from "@hono/zod-openapi";
-
 import { apiAuth as auth } from "@/auth/config.js";
+import { createExecutionInitialGateway } from "@/services/execution-initial.js";
+import { executionRegistrationGateway } from "@/services/execution-registration.js";
+import { relayPrivateProfiles } from "@/services/private-profiles.js";
+import { repositoryBrokerRoutes } from "@/services/repository-broker-native.js";
 
 import { db } from "@meetploy/db";
 
@@ -10,6 +12,7 @@ import adminOrganizations from "./admin-organizations.js";
 import adminProcesses from "./admin-processes.js";
 import adminStats from "./admin-stats.js";
 import agent from "./agent.js";
+import { aiManagementRoutes } from "./ai-management.js";
 import analyticsRoutes from "./analytics.js";
 import billing from "./billing.js";
 import cacheRoutes from "./cache.js";
@@ -25,14 +28,23 @@ import environmentVariables from "./environment-variables.js";
 import fsRoutes from "./fs.js";
 import { github } from "./github.js";
 import { invitations } from "./invitations.js";
+import { nativeOauthClients } from "./oauth-native-clients.js";
 import orgAnalyticsRoutes from "./org-analytics.js";
 import organizationDomains from "./organization-domains.js";
 import organization from "./organization.js";
+import { createPrivateProfileRoutes } from "./private-profiles.js";
+import { productAnalyticsQueryRoutes } from "./product-analytics-query.js";
+import { productAnalyticsRevenueRoutes } from "./product-analytics-revenue.js";
+import { productAnalyticsRoutes } from "./product-analytics.js";
 import projectErrorsRoutes from "./project-errors.js";
 import { projectSource } from "./project-source.js";
 import projects from "./projects.js";
 import queueRoutes from "./queues.js";
 import { repositories } from "./repositories.js";
+import { createRepositoryBrokerPublicGateway } from "./repository-broker.js";
+import { sandboxOperationRoutes } from "./sandbox-operations.js";
+import { sandboxPolicyRoutes } from "./sandbox-policy.js";
+import { sandboxRecipeRoutes } from "./sandbox-recipes.js";
 import sandboxRoutes from "./sandboxes.js";
 import search from "./search.js";
 import stateRoutes from "./state.js";
@@ -40,11 +52,14 @@ import { storageRepositories } from "./storage-repositories.js";
 import { userInvitations } from "./user-invitations.js";
 import { user } from "./user.js";
 import { vercel } from "./vercel.js";
+import { webAnalyticsRoutes } from "./web-analytics.js";
 import workflowRoutes from "./workflows.js";
 
-import type { ServerTypes } from "@/vars.js";
-
-export const routes = new OpenAPIHono<ServerTypes>();
+export const routes = createRepositoryBrokerPublicGateway(
+	repositoryBrokerRoutes.publicRoutes,
+)
+	.route("/execution-backends", executionRegistrationGateway)
+	.route("/execution-backends", createExecutionInitialGateway());
 
 // Middleware to verify authentication
 routes.use("/*", async (c, next) => {
@@ -138,7 +153,18 @@ routes.route("/search", search);
 // Everything under /admin is gated on ADMIN_FULL_ACCESS_EMAILS by `adminMiddleware`,
 // which each of these routers applies to itself. Admin-only endpoints belong
 // here rather than behind a per-route check somewhere else in the tree.
+routes.route("/orgs", aiManagementRoutes);
+routes.route("/orgs", nativeOauthClients);
+routes.route("/projects", sandboxPolicyRoutes);
+routes.route("/projects", sandboxRecipeRoutes);
 routes.route("/admin", adminStats);
+routes.route("/projects", sandboxOperationRoutes);
+routes.route("/orgs", repositoryBrokerRoutes.managementRoutes);
+routes.route("/projects", createPrivateProfileRoutes(relayPrivateProfiles));
+routes.route("/projects", productAnalyticsRoutes);
+routes.route("/projects", productAnalyticsQueryRoutes);
+routes.route("/projects", productAnalyticsRevenueRoutes);
+routes.route("/projects", webAnalyticsRoutes);
 routes.route("/admin", adminOrganizations);
 routes.route("/admin", adminProcesses);
 routes.route("/admin", adminInviteCodes);

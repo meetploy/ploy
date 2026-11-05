@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { organizationAuthImport } from "@/routes/organization-auth-import.js";
+import { organizationAuthProviderImport } from "@/routes/organization-auth-provider-import.js";
 import {
 	buildProjectUrls,
 	projectUrlsSchema,
@@ -27,12 +29,23 @@ import {
 import {
 	AUTH_EMAIL_KINDS,
 	AUTH_EMAIL_TEMPLATE_LIMITS,
+	AUTH_SESSION_LIMITS,
+	authSessionSettingsError,
+	AUTH_PROVIDER_IDENTITY_SCOPES,
+	AUTH_SCOPE_LIMITS,
 	canManageOrganization,
 	isDevAiSandboxProject,
+	isValidAuthScope,
 	normalizeAuthEmailTemplates,
+	authSessionUpdateAge,
+	supportsCustomAuthScopes,
 } from "@meetploy/shared";
-import { triggerCronBinding } from "@meetploy/tools";
-import { previewAuthEmail } from "@meetploy/tools/auth";
+import {
+	projectCookieDomainError,
+	projectCookieDomainOptions,
+	triggerCronBinding,
+} from "@meetploy/tools";
+import { normalizeCookieDomain, previewAuthEmail } from "@meetploy/tools/auth";
 
 import type { ServerTypes } from "@/vars.js";
 import type { DeploymentStatus } from "@meetploy/db";
@@ -2301,6 +2314,16 @@ const authProviderSchema = z.object({
 	hasClientSecret: z.boolean(),
 	teamId: z.string().nullable(),
 	keyId: z.string().nullable(),
+	/** Requested in addition to the scopes identity needs. */
+	scopes: z
+		.array(z.string())
+		.describe(
+			"Configured additional scopes, excluding identity scopes. Provider access tokens are available only through the server SDK.",
+		),
+	/** Whether the provider accepts scopes beyond identity. */
+	supportsCustomScopes: z.boolean(),
+	/** Always requested, for reading the user's identity. */
+	identityScopes: z.array(z.string()),
 });
 
 const authEmailTemplateSchema = z.object({
@@ -2349,14 +2372,43 @@ const authBindingSchema = z.object({
 	bindingName: z.string(),
 	allowSignups: z.boolean(),
 	requireName: z.boolean(),
+	/** Previews share production users, sessions and database. */
+	previewsEnabled: z.boolean(),
 	passwordEnabled: z.boolean(),
 	passkeyEnabled: z.boolean(),
 	/** Email sign-in links; only work while the organization can send email. */
 	magicLinkEnabled: z.boolean(),
 	/** 6-digit email sign-in codes; only work while the org can send email. */
 	emailCodeEnabled: z.boolean(),
-	sessionExpiry: z.number(),
+	sessionExpiry: z
+		.number()
+		.describe("Idle session lifetime in seconds (300 to 7776000)."),
+	/** Seconds after which a used session is extended; 0 never extends. */
+	sessionUpdateAge: z
+		.number()
+		.describe(
+			"Refresh interval in seconds; positive values must be shorter than the idle lifetime. Ploy uses 0 to disable renewal.",
+		),
+	/** Optional lower cap; every signing token still expires within 400 days. */
+	sessionMaxLifetime: z
+		.number()
+		.nullable()
+		.describe(
+			"Lower session age cap in seconds, at least the idle lifetime; null keeps the 400-day signing-token ceiling. Existing token expiries cannot increase.",
+		),
+	/** Seconds `/me` may answer from a signed cookie; 0 disables it. */
+	sessionCookieCacheMaxAge: z
+		.number()
+		.describe(
+			"Seconds /me may answer without checking the database (0 to 600). Revocation may be delayed by this duration; 0 disables the cache.",
+		),
+	/** Parent domain the session cookie is shared across; null is host-only. */
+	cookieDomain: z.string().nullable(),
+	/** Verified custom domains of the project and their parents. */
+	cookieDomainOptions: z.array(z.string()),
 	requireEmailVerification: z.boolean(),
+	/** Call the deployment's `auth` hooks on sign-up, sign-in and other events. */
+	hooksEnabled: z.boolean(),
 	/** Sending domain for auth emails; null uses the org's ploy.email domain. */
 	emailDomainId: z.string().nullable(),
 	emailFromLocalPart: z.string(),
@@ -2375,6 +2427,7 @@ function serializeAuthBinding(
 	binding: AuthBindingRow,
 	project: { name: string; deploymentUrl: string },
 	databaseName: string,
+	cookieDomainOptions: string[],
 ): z.infer<typeof authBindingSchema> {
 	return {
 		id: binding.id,
@@ -2386,12 +2439,19 @@ function serializeAuthBinding(
 		bindingName: binding.bindingName,
 		allowSignups: binding.allowSignups,
 		requireName: binding.requireName,
+		previewsEnabled: binding.previewsEnabled,
 		passwordEnabled: binding.passwordEnabled,
 		passkeyEnabled: binding.passkeyEnabled,
 		magicLinkEnabled: binding.magicLinkEnabled,
 		emailCodeEnabled: binding.emailCodeEnabled,
 		sessionExpiry: binding.sessionExpiry,
+		sessionUpdateAge: authSessionUpdateAge(binding),
+		sessionMaxLifetime: binding.sessionMaxLifetime,
+		sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
+		cookieDomain: binding.cookieDomain,
+		cookieDomainOptions,
 		requireEmailVerification: binding.requireEmailVerification,
+		hooksEnabled: binding.hooksEnabled,
 		emailDomainId: binding.emailDomainId,
 		emailFromLocalPart: binding.emailFromLocalPart,
 		emailFromName: binding.emailFromName,
@@ -2405,6 +2465,9 @@ function serializeAuthBinding(
 				hasClientSecret: Boolean(row?.clientSecret),
 				teamId: row?.teamId ?? null,
 				keyId: row?.keyId ?? null,
+				scopes: row?.scopes ?? [],
+				supportsCustomScopes: supportsCustomAuthScopes(provider),
+				identityScopes: [...AUTH_PROVIDER_IDENTITY_SCOPES[provider]],
 			};
 		}),
 		createdAt: binding.createdAt,
@@ -2493,11 +2556,22 @@ organization.openapi(getOrganizationAuthBindings, async (c) => {
 		},
 	});
 
+	const cookieDomainOptions = await projectCookieDomainOptions(
+		authBindings.map((b) => b.projectId),
+	);
+
 	return c.json({
 		authBindings: authBindings.flatMap((b) => {
 			const project = projectMap.get(b.projectId);
 			return project
-				? [serializeAuthBinding(b, project, b.database?.name ?? "Unknown")]
+				? [
+						serializeAuthBinding(
+							b,
+							project,
+							b.database?.name ?? "Unknown",
+							cookieDomainOptions.get(b.projectId) ?? [],
+						),
+					]
 				: [];
 		}),
 	});
@@ -2510,17 +2584,76 @@ const authProviderUpdateSchema = z.object({
 	clientSecret: z.string().trim().min(1).max(8192).optional(),
 	teamId: z.string().trim().max(64).nullable().optional(),
 	keyId: z.string().trim().max(64).nullable().optional(),
+	/** Replaces the extra scopes; identity scopes are always requested. */
+	scopes: z
+		.array(
+			z
+				.string()
+				.trim()
+				.max(AUTH_SCOPE_LIMITS.length)
+				.refine(
+					isValidAuthScope,
+					"Use scope names without spaces, commas, quotes or backslashes",
+				),
+		)
+		.max(AUTH_SCOPE_LIMITS.count)
+		.describe(
+			"Replaces additional OAuth scopes for Google or GitHub; [] clears them. Identity scopes are always requested. Apple only accepts []. Each scope must be an RFC 6749 token without commas, quotes, backslashes or whitespace. Existing grants are not revoked.",
+		)
+		.optional(),
 });
+
+/** The extra scopes to store: deduplicated, without the identity scopes. */
+function customAuthScopes(provider: AuthProvider, scopes: string[]): string[] {
+	if (scopes.length > 0 && !supportsCustomAuthScopes(provider)) {
+		throw new HTTPException(400, {
+			message: `${provider} sign-in does not support custom scopes`,
+		});
+	}
+	const identity: readonly string[] = AUTH_PROVIDER_IDENTITY_SCOPES[provider];
+	return [...new Set(scopes)].filter((scope) => !identity.includes(scope));
+}
 
 const updateAuthBindingSettingsSchema = z.object({
 	allowSignups: z.boolean().optional(),
 	requireName: z.boolean().optional(),
+	previewsEnabled: z.boolean().optional(),
 	passwordEnabled: z.boolean().optional(),
 	passkeyEnabled: z.boolean().optional(),
 	magicLinkEnabled: z.boolean().optional(),
 	emailCodeEnabled: z.boolean().optional(),
-	sessionExpiry: z.number().int().min(300).max(7776000).optional(), // 5 minutes to 90 days
+	sessionExpiry: authBindingSchema.shape.sessionExpiry
+		.int()
+		.min(AUTH_SESSION_LIMITS.expiry.min)
+		.max(AUTH_SESSION_LIMITS.expiry.max)
+		.optional(),
+	/** Positive values must be shorter than the idle lifetime; 0 disables renewal. */
+	sessionUpdateAge: authBindingSchema.shape.sessionUpdateAge
+		.int()
+		.min(AUTH_SESSION_LIMITS.updateAge.min)
+		.max(AUTH_SESSION_LIMITS.updateAge.max)
+		.optional(),
+	/** Null removes the optional lower cap, not the 400-day signing-token ceiling. */
+	sessionMaxLifetime: z
+		.number()
+		.int()
+		.min(AUTH_SESSION_LIMITS.maxLifetime.min)
+		.max(AUTH_SESSION_LIMITS.maxLifetime.max)
+		.nullable()
+		.describe(
+			"Lower age cap in seconds (3600 to 34560000), at least the idle lifetime; null keeps the 400-day token ceiling. Does not shorten an already stored expiry.",
+		)
+		.optional(),
+	/** 0 disables the session cookie cache. */
+	sessionCookieCacheMaxAge: authBindingSchema.shape.sessionCookieCacheMaxAge
+		.int()
+		.min(AUTH_SESSION_LIMITS.cookieCacheMaxAge.min)
+		.max(AUTH_SESSION_LIMITS.cookieCacheMaxAge.max)
+		.optional(),
+	/** Share the session across this domain's subdomains; null is host-only. */
+	cookieDomain: z.string().trim().max(253).nullable().optional(),
 	requireEmailVerification: z.boolean().optional(),
+	hooksEnabled: z.boolean().optional(),
 	emailDomainId: z.string().min(1).nullable().optional(),
 	emailFromLocalPart: z
 		.string()
@@ -2704,6 +2837,10 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 				update.keyId === undefined
 					? (existing?.keyId ?? null)
 					: update.keyId || null,
+			scopes:
+				update.scopes === undefined
+					? (existing?.scopes ?? [])
+					: customAuthScopes(provider, update.scopes),
 		};
 		if (merged.enabled) {
 			const missing = [
@@ -2742,6 +2879,23 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 			message: "Enable at least one sign-in method",
 		});
 	}
+	if (settings.sessionUpdateAge === undefined) {
+		settings.sessionUpdateAge = authSessionUpdateAge({
+			sessionExpiry: settings.sessionExpiry ?? authBinding.sessionExpiry,
+			sessionUpdateAge: authBinding.sessionUpdateAge,
+		});
+	}
+	const sessionError = authSessionSettingsError({
+		sessionExpiry: settings.sessionExpiry ?? authBinding.sessionExpiry,
+		sessionUpdateAge: settings.sessionUpdateAge ?? authBinding.sessionUpdateAge,
+		sessionMaxLifetime:
+			settings.sessionMaxLifetime === undefined
+				? authBinding.sessionMaxLifetime
+				: settings.sessionMaxLifetime,
+	});
+	if (sessionError) {
+		throw new HTTPException(400, { message: sessionError });
+	}
 
 	if (settings.emailDomainId) {
 		const emailDomain = await db.query.emailDomain.findFirst({
@@ -2760,6 +2914,21 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	}
 	if (settings.emailFromName === "") {
 		settings.emailFromName = null;
+	}
+	if (settings.cookieDomain !== undefined) {
+		settings.cookieDomain = settings.cookieDomain
+			? normalizeCookieDomain(settings.cookieDomain)
+			: null;
+		const cookieDomainError =
+			settings.cookieDomain &&
+			(await projectCookieDomainError({
+				domain: settings.cookieDomain,
+				projectId: project.id,
+				organizationId: id,
+			}));
+		if (cookieDomainError) {
+			throw new HTTPException(400, { message: cookieDomainError });
+		}
 	}
 
 	const bindingUpdate: Partial<typeof tables.projectAuthBinding.$inferInsert> =
@@ -2806,6 +2975,7 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 				updated,
 				project,
 				authBinding.database?.name ?? "Unknown",
+				(await projectCookieDomainOptions([project.id])).get(project.id) ?? [],
 			),
 		},
 		200,
@@ -2923,5 +3093,8 @@ organization.openapi(previewOrganizationAuthEmail, async (c) => {
 		200,
 	);
 });
+
+organization.route("/", organizationAuthImport);
+organization.route("/", organizationAuthProviderImport);
 
 export default organization;

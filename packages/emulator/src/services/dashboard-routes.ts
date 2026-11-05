@@ -4,10 +4,18 @@ import { fileURLToPath } from "node:url";
 
 import { getWorkflowName } from "@/config/ploy-config.js";
 
-import { normalizeAuthEmailTemplates } from "@meetploy/shared";
+import {
+	AUTH_SESSION_DEFAULTS,
+	authSessionSettingsError,
+	emailPatternMatches,
+	normalizeAuthEmailTemplates,
+	authSessionUpdateAge,
+} from "@meetploy/shared";
+import { normalizeCookieDomain } from "@meetploy/tools/auth";
 
 import {
 	EMULATOR_AUTH_TABLE_NAMES,
+	emulatorCookieDomainError,
 	parseEmulatorEmailTemplates,
 } from "./auth-service.js";
 import { triggerScheduledHandler } from "./cron-service.js";
@@ -15,6 +23,8 @@ import {
 	clearEmulatorEmails,
 	getEmulatorEmail,
 	listEmulatorEmails,
+	relayTestReply,
+	sendTestInboundEmail,
 } from "./email-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -28,8 +38,9 @@ export interface DashboardWorkspaceProject {
 	config: PloyConfig;
 	workerUrl?: string;
 	/**
-	 * Target for cron triggers when the project has no dispatchable worker
-	 * URL — a Next.js app receives them on its /ploy-handler route.
+	 * Target for cron triggers and test emails when the project has no
+	 * dispatchable worker URL — a Next.js app receives them on its
+	 * /ploy-handler route.
 	 */
 	cronWorkerUrl?: string;
 }
@@ -37,7 +48,10 @@ export interface DashboardWorkspaceProject {
 export interface DashboardRoutesOptions {
 	workspace?: DashboardWorkspaceProject[];
 	workerUrl?: string;
-	/** Cron-only dispatch target, preferred over `workerUrl` for triggers. */
+	/**
+	 * Next.js /ploy-handler route: preferred over `workerUrl` for cron
+	 * triggers, and the fallback for test emails.
+	 */
 	cronWorkerUrl?: string;
 	/** Shared sandbox manager, used to expose live sandbox insights. */
 	sandboxManager?: SandboxManager;
@@ -146,6 +160,32 @@ function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
 	}
 
 	return retryAttempts;
+}
+
+interface EmulatorAuthSettingsRow {
+	session_token_expiry: number;
+	session_update_age: number;
+	session_max_lifetime: number | null;
+	session_cookie_cache_max_age: number;
+	allow_signups: number;
+	require_email_verification: number;
+	require_name: number;
+	email_templates: string | null;
+	cookie_domain: string | null;
+}
+
+function serializeEmulatorAuthSettings(settings: EmulatorAuthSettingsRow) {
+	return {
+		sessionTokenExpiry: settings.session_token_expiry,
+		sessionUpdateAge: settings.session_update_age,
+		sessionMaxLifetime: settings.session_max_lifetime,
+		sessionCookieCacheMaxAge: settings.session_cookie_cache_max_age,
+		allowSignups: settings.allow_signups === 1,
+		requireEmailVerification: settings.require_email_verification === 1,
+		requireName: settings.require_name === 1,
+		emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
+		cookieDomain: settings.cookie_domain,
+	};
 }
 
 function projectBindings(p: DashboardWorkspaceProject) {
@@ -257,6 +297,49 @@ export function createDashboardRoutes(
 		app.delete("/api/auth/emails", (c) => {
 			clearEmulatorEmails(dbManager.emulatorDb);
 			return c.json({ success: true });
+		});
+	}
+
+	// Send a test email to the worker's email() handler.
+	if (config.email) {
+		app.post("/api/email/test", async (c) => {
+			const body = (await c.req.json().catch(() => null)) as {
+				from?: unknown;
+				to?: unknown;
+				subject?: unknown;
+				text?: unknown;
+			} | null;
+			const field = (value: unknown) =>
+				typeof value === "string" ? value.trim() : "";
+			const input = {
+				from: field(body?.from),
+				to: field(body?.to),
+				subject: field(body?.subject),
+				text: typeof body?.text === "string" ? body.text : "",
+			};
+			if (!input.from || !input.to) {
+				return c.json({ error: "From and To are required" }, 400);
+			}
+			const relayed = relayTestReply(dbManager.emulatorDb, input);
+			if (relayed) {
+				return c.json(relayed);
+			}
+			const project = workspace?.find((p) =>
+				p.config.email?.receive?.some((pattern) =>
+					emailPatternMatches(pattern.toLowerCase(), input.to),
+				),
+			);
+			// A Next.js app has no worker URL; its /ploy-handler route runs
+			// the email() handler instead.
+			const workerUrl =
+				project?.workerUrl ??
+				project?.cronWorkerUrl ??
+				options.workerUrl ??
+				options.cronWorkerUrl;
+			if (!workerUrl) {
+				return c.json({ error: "Worker URL not configured" }, 500);
+			}
+			return c.json(await sendTestInboundEmail(workerUrl, input));
 		});
 	}
 
@@ -453,34 +536,23 @@ export function createDashboardRoutes(
 				const db = dbManager.emulatorDb;
 				const settings = db
 					.prepare("SELECT * FROM auth_settings WHERE id = 1")
-					.get() as
-					| {
-							session_token_expiry: number;
-							allow_signups: number;
-							require_email_verification: number;
-							require_name: number;
-							email_templates: string | null;
-							updated_at: number;
-					  }
-					| undefined;
+					.get() as EmulatorAuthSettingsRow | undefined;
 
 				if (!settings) {
 					return c.json({
-						sessionTokenExpiry: 604800,
+						sessionTokenExpiry: AUTH_SESSION_DEFAULTS.expiry,
+						sessionUpdateAge: AUTH_SESSION_DEFAULTS.updateAge,
+						sessionMaxLifetime: null,
+						sessionCookieCacheMaxAge: AUTH_SESSION_DEFAULTS.cookieCacheMaxAge,
 						allowSignups: true,
-						requireEmailVerification: false,
+						requireEmailVerification: true,
 						requireName: false,
 						emailTemplates: null,
+						cookieDomain: null,
 					});
 				}
 
-				return c.json({
-					sessionTokenExpiry: settings.session_token_expiry,
-					allowSignups: settings.allow_signups === 1,
-					requireEmailVerification: settings.require_email_verification === 1,
-					requireName: settings.require_name === 1,
-					emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
-				});
+				return c.json(serializeEmulatorAuthSettings(settings));
 			} catch (err) {
 				return c.json(
 					{ error: err instanceof Error ? err.message : String(err) },
@@ -493,13 +565,50 @@ export function createDashboardRoutes(
 			try {
 				const body: {
 					sessionTokenExpiry?: number;
+					sessionUpdateAge?: number;
+					sessionMaxLifetime?: number | null;
+					sessionCookieCacheMaxAge?: number;
 					allowSignups?: boolean;
 					requireEmailVerification?: boolean;
 					requireName?: boolean;
 					emailTemplates?: unknown;
+					cookieDomain?: string | null;
 				} = await c.req.json();
 
 				const db = dbManager.emulatorDb;
+				const current = db
+					.prepare("SELECT * FROM auth_settings WHERE id = 1")
+					.get() as EmulatorAuthSettingsRow | undefined;
+				if (body.sessionUpdateAge === undefined) {
+					body.sessionUpdateAge = authSessionUpdateAge({
+						sessionExpiry:
+							body.sessionTokenExpiry ??
+							current?.session_token_expiry ??
+							AUTH_SESSION_DEFAULTS.expiry,
+						sessionUpdateAge: current?.session_update_age,
+					});
+				}
+				const sessionError = authSessionSettingsError({
+					sessionExpiry:
+						body.sessionTokenExpiry ??
+						current?.session_token_expiry ??
+						AUTH_SESSION_DEFAULTS.expiry,
+					sessionUpdateAge:
+						body.sessionUpdateAge ??
+						current?.session_update_age ??
+						AUTH_SESSION_DEFAULTS.updateAge,
+					sessionMaxLifetime:
+						body.sessionMaxLifetime === undefined
+							? (current?.session_max_lifetime ?? null)
+							: body.sessionMaxLifetime,
+					sessionCookieCacheMaxAge:
+						body.sessionCookieCacheMaxAge ??
+						current?.session_cookie_cache_max_age ??
+						AUTH_SESSION_DEFAULTS.cookieCacheMaxAge,
+				});
+				if (sessionError) {
+					return c.json({ error: sessionError }, 400);
+				}
 
 				// Build update query dynamically based on provided fields
 				const updates: string[] = [];
@@ -508,6 +617,18 @@ export function createDashboardRoutes(
 				if (body.sessionTokenExpiry !== undefined) {
 					updates.push("session_token_expiry = ?");
 					values.push(body.sessionTokenExpiry);
+				}
+				if (body.sessionUpdateAge !== undefined) {
+					updates.push("session_update_age = ?");
+					values.push(body.sessionUpdateAge);
+				}
+				if (body.sessionMaxLifetime !== undefined) {
+					updates.push("session_max_lifetime = ?");
+					values.push(body.sessionMaxLifetime);
+				}
+				if (body.sessionCookieCacheMaxAge !== undefined) {
+					updates.push("session_cookie_cache_max_age = ?");
+					values.push(body.sessionCookieCacheMaxAge);
 				}
 				if (body.allowSignups !== undefined) {
 					updates.push("allow_signups = ?");
@@ -526,6 +647,18 @@ export function createDashboardRoutes(
 					updates.push("email_templates = ?");
 					values.push(templates ? JSON.stringify(templates) : null);
 				}
+				if (body.cookieDomain !== undefined) {
+					const cookieDomain = body.cookieDomain
+						? normalizeCookieDomain(body.cookieDomain)
+						: null;
+					const cookieDomainError =
+						cookieDomain && emulatorCookieDomainError(cookieDomain);
+					if (cookieDomainError) {
+						return c.json({ error: cookieDomainError }, 400);
+					}
+					updates.push("cookie_domain = ?");
+					values.push(cookieDomain);
+				}
 
 				if (updates.length > 0) {
 					updates.push("updated_at = strftime('%s', 'now')");
@@ -533,24 +666,11 @@ export function createDashboardRoutes(
 					db.prepare(sql).run(...values);
 				}
 
-				// Return updated settings
 				const settings = db
 					.prepare("SELECT * FROM auth_settings WHERE id = 1")
-					.get() as {
-					session_token_expiry: number;
-					allow_signups: number;
-					require_email_verification: number;
-					require_name: number;
-					email_templates: string | null;
-				};
+					.get() as EmulatorAuthSettingsRow;
 
-				return c.json({
-					sessionTokenExpiry: settings.session_token_expiry,
-					allowSignups: settings.allow_signups === 1,
-					requireEmailVerification: settings.require_email_verification === 1,
-					requireName: settings.require_name === 1,
-					emailTemplates: parseEmulatorEmailTemplates(settings.email_templates),
-				});
+				return c.json(serializeEmulatorAuthSettings(settings));
 			} catch (err) {
 				return c.json(
 					{ error: err instanceof Error ? err.message : String(err) },

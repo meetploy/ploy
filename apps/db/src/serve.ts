@@ -37,7 +37,9 @@ import {
 	executeBatch,
 	executeStatement,
 	type LibsqlPlacement,
+	executeMigration,
 } from "./libsql.js";
+import { executeBasicMigration } from "./migration.js";
 import { applyRuntimeDatabaseScope } from "./runtime-scope.js";
 
 import type { Context } from "hono";
@@ -238,7 +240,7 @@ function getQueryType(query: string): string {
 interface DBRequest {
 	databaseId: string;
 	organizationId?: string; // Optional: only present for production queries
-	method: "prepare" | "multi" | "exec" | "dump" | "batch";
+	method: "prepare" | "multi" | "exec" | "migrate" | "dump" | "batch";
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;
@@ -485,7 +487,11 @@ async function handleDbRequest(
 			if (typeof req.query === "string") {
 				validateStatement(req.query, req.params, limits);
 			}
-		} else if (req.method === "exec" || req.method === "multi") {
+		} else if (
+			req.method === "exec" ||
+			req.method === "multi" ||
+			req.method === "migrate"
+		) {
 			execStatements = validateExec(req.query ?? "", limits);
 		} else if (req.method === "batch") {
 			validateBatch(req.statements, limits);
@@ -563,6 +569,11 @@ async function handleDbRequest(
 					}
 
 					return c.json(results);
+				}
+
+				case "migrate": {
+					executeBasicMigration(sqliteDb, execStatements!);
+					return c.json({ results: [], success: true, meta: emptyMeta() });
 				}
 
 				case "exec": {
@@ -694,6 +705,11 @@ async function handleDbRequest(
 				}
 
 				return c.json(results);
+			}
+
+			case "migrate": {
+				await executeMigration(placement, execStatements!);
+				return c.json({ results: [], success: true, meta: emptyMeta() });
 			}
 
 			case "exec": {

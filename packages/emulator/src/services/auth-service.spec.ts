@@ -2,15 +2,21 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initializeDatabases, type DatabaseManager } from "@/utils/sqlite.js";
+
+import { runAuthHook } from "@meetploy/shared";
 
 import {
 	createEmulatorAuthRoutes,
 	emulatorAuthProviders,
+	emulatorCookieDomain,
+	emulatorCookieDomainError,
 	isLocalOrigin,
 } from "./auth-service.js";
+import { createDashboardRoutes } from "./dashboard-routes.js";
 import { getEmulatorEmail, listEmulatorEmails } from "./email-service.js";
 
 let dir: string;
@@ -26,6 +32,54 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
+describe("emulator cookie domain", () => {
+	it("only accepts localhost subdomains", () => {
+		expect(emulatorCookieDomainError("myapp.localhost")).toBeNull();
+		expect(emulatorCookieDomainError("localhost")).not.toBeNull();
+		expect(emulatorCookieDomainError("example.com")).not.toBeNull();
+	});
+
+	it("applies only to hosts under the domain", () => {
+		expect(
+			emulatorCookieDomain(
+				"myapp.localhost",
+				"http://app.myapp.localhost:3000",
+			),
+		).toBe("myapp.localhost");
+		expect(
+			emulatorCookieDomain("myapp.localhost", "http://localhost:3000"),
+		).toBeNull();
+		expect(emulatorCookieDomain(null, "http://app.myapp.localhost")).toBeNull();
+	});
+
+	it("scopes the local session cookie to the saved domain", async () => {
+		manager.emulatorDb
+			.prepare(
+				"UPDATE auth_settings SET cookie_domain = 'myapp.localhost', require_email_verification = 0 WHERE id = 1",
+			)
+			.run();
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const signup = await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Origin: "http://app.myapp.localhost:3000",
+				"X-Forwarded-Host": "app.myapp.localhost:3000",
+			},
+			body: JSON.stringify({
+				email: "shared@example.com",
+				password: "password123",
+			}),
+		});
+		expect(signup.status).toBe(200);
+		expect(
+			signup.headers
+				.getSetCookie()
+				.some((cookie) => cookie.includes("Domain=myapp.localhost")),
+		).toBe(true);
+	});
+});
+
 describe("emulator auth", () => {
 	it("signs up into the emulator database and honors dashboard settings", async () => {
 		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
@@ -38,7 +92,7 @@ describe("emulator auth", () => {
 			}),
 		});
 		expect(signup.status).toBe(200);
-		expect(signup.headers.get("Set-Cookie")).not.toContain("Secure");
+		expect(signup.headers.get("Set-Cookie")).toBeNull();
 
 		manager.emulatorDb
 			.prepare("UPDATE auth_settings SET allow_signups = 0 WHERE id = 1")
@@ -52,6 +106,80 @@ describe("emulator auth", () => {
 			}),
 		});
 		expect(blocked.status).toBe(403);
+	});
+
+	it("runs the local worker's auth hooks", async () => {
+		const worker = vi.fn((_url: string | URL | Request, init?: RequestInit) =>
+			runAuthHook(
+				{
+					auth: {
+						beforeSignUp: (event: { email: string }) =>
+							event.email.endsWith("@blocked.test")
+								? { allow: false, message: "Not here." }
+								: { metadata: { source: "hook" } },
+					},
+				},
+				new Request("http://localhost:8787/", init),
+				{},
+				{},
+			),
+		);
+		vi.stubGlobal("fetch", worker);
+		try {
+			const app = createEmulatorAuthRoutes(
+				manager.emulatorDb,
+				{},
+				"http://localhost:8787",
+			);
+			const signup = (email: string) =>
+				app.request("http://localhost:4003/signup", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ email, password: "password123" }),
+				});
+			const blocked = await signup("dev@blocked.test");
+			expect(blocked.status).toBe(403);
+			expect(await blocked.json()).toMatchObject({
+				code: "signup_blocked",
+				message: "Not here.",
+			});
+			const allowed = await signup("dev@example.com");
+			expect(await allowed.json()).toMatchObject({
+				user: { metadata: { source: "hook" } },
+			});
+			expect(worker.mock.calls[0]?.[0]).toBe("http://localhost:8787");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("applies the local session settings", async () => {
+		manager.emulatorDb
+			.prepare(
+				"UPDATE auth_settings SET require_email_verification = 0, session_update_age = 0, session_cookie_cache_max_age = 60 WHERE id = 1",
+			)
+			.run();
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const signup = await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				email: "dev@example.com",
+				password: "password123",
+			}),
+		});
+		const session = /ploy_session=([^;]+)/.exec(
+			signup.headers.getSetCookie().join("\n"),
+		)?.[1];
+		expect(signup.headers.getSetCookie()).toContainEqual(
+			expect.stringMatching(/^ploy_session_fresh=1; Max-Age=604800;/),
+		);
+		const me = await app.request("http://localhost:4003/me", {
+			headers: { Cookie: `ploy_session=${session}` },
+		});
+		expect(me.headers.getSetCookie()).toContainEqual(
+			expect.stringMatching(/^ploy_session_data=[^;]+; Max-Age=60;/),
+		);
 	});
 
 	it("issues passkey options for the local app origin", async () => {
@@ -101,7 +229,7 @@ describe("emulator auth", () => {
 		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
 		const config = await app.request("http://localhost:4003/config");
 		expect(await config.json()).toMatchObject({
-			emailVerificationRequired: false,
+			emailVerificationRequired: true,
 			passwordResetEnabled: true,
 		});
 		await app.request("http://localhost:4003/signup", {
@@ -212,5 +340,134 @@ describe("emulator auth", () => {
 		expect(isLocalOrigin("http://localhost:3000")).toBe(true);
 		expect(isLocalOrigin("http://app.localhost:3000")).toBe(true);
 		expect(isLocalOrigin("https://example.com")).toBe(false);
+	});
+});
+
+it("requires verification before issuing a new local session", async () => {
+	const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+	const response = await app.request("http://localhost:4003/signup", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			email: "verify@example.com",
+			password: "password123",
+		}),
+	});
+	expect(response.status).toBe(200);
+	expect(response.headers.get("Set-Cookie")).toBeNull();
+	expect(await response.json()).toMatchObject({
+		emailVerificationRequired: true,
+	});
+});
+
+it("preserves a saved verification opt-out on emulator restart", async () => {
+	manager.emulatorDb
+		.prepare(
+			"UPDATE auth_settings SET require_email_verification = 0 WHERE id = 1",
+		)
+		.run();
+	manager.close();
+	manager = initializeDatabases(dir);
+	const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+	expect(
+		await (await app.request("http://localhost:4003/config")).json(),
+	).toMatchObject({ emailVerificationRequired: false });
+	const response = await app.request("http://localhost:4003/signup", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			email: "optout@example.com",
+			password: "password123",
+		}),
+	});
+	expect(response.status).toBe(200);
+	expect(response.headers.get("Set-Cookie")).toContain("ploy_session=");
+});
+
+it("defaults to verification when the local settings row is absent", async () => {
+	manager.emulatorDb.prepare("DELETE FROM auth_settings WHERE id = 1").run();
+	const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+	expect(
+		await (await app.request("http://localhost:4003/config")).json(),
+	).toMatchObject({ emailVerificationRequired: true });
+});
+
+it("migrates legacy short session lifetimes to a refreshable interval", () => {
+	manager.emulatorDb
+		.prepare(
+			"UPDATE auth_settings SET session_token_expiry = 300, session_update_age = 86400 WHERE id = 1",
+		)
+		.run();
+	manager.close();
+	manager = initializeDatabases(dir);
+	expect(
+		manager.emulatorDb
+			.prepare("SELECT session_update_age FROM auth_settings WHERE id = 1")
+			.get(),
+	).toMatchObject({ session_update_age: 150 });
+});
+
+it("normalizes an omitted interval when updating the emulator idle lifetime", async () => {
+	const app = new Hono();
+	createDashboardRoutes(app, manager, { auth: { binding: "AUTH_DB" } });
+	const update = (body: object) =>
+		app.request("/api/auth/settings", {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	const response = await update({ sessionTokenExpiry: 300 });
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({
+		sessionTokenExpiry: 300,
+		sessionUpdateAge: 150,
+	});
+	expect((await update({ sessionUpdateAge: 300 })).status).toBe(400);
+});
+
+describe("shared emulator origin policy", () => {
+	it("uses the serving host rather than Origin to scope cookies", async () => {
+		manager.emulatorDb
+			.prepare(
+				"UPDATE auth_settings SET cookie_domain = 'myapp.localhost', require_email_verification = 0 WHERE id = 1",
+			)
+			.run();
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const response = await app.request("http://localhost:4003/signup", {
+			method: "POST",
+			headers: {
+				Origin: "http://app.myapp.localhost:3000",
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({ email: "a@example.com", password: "password123" }),
+		});
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Set-Cookie")).not.toContain("Domain=");
+	});
+	it.each([
+		"http://api.myapp.localhost:3001",
+		"https://api.myapp.localhost:3000",
+		"http://other.localhost:3000",
+	])("rejects a nonmatching shared origin %s", async (origin) => {
+		manager.emulatorDb
+			.prepare(
+				"UPDATE auth_settings SET cookie_domain = 'myapp.localhost' WHERE id = 1",
+			)
+			.run();
+		const app = createEmulatorAuthRoutes(manager.emulatorDb, {});
+		const response = await app.request(
+			"http://localhost:4003/passkey/login/options",
+			{
+				method: "POST",
+				headers: {
+					Origin: origin,
+					"X-Forwarded-Host": "app.myapp.localhost:3000",
+					"Content-Type": "application/json",
+				},
+				body: "{}",
+			},
+		);
+		expect(response.status).toBe(403);
+		expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
 	});
 });

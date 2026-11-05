@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Authentication
 
-Ploy Auth gives your app its own user accounts and sessions without running an auth server. Users are stored in one of your [databases](/databases), and Ploy serves the sign-in endpoints on your app's own domain under `/_ploy/auth/*`.
+Ploy Auth gives your app its own user accounts and sessions without running an auth server. Users are stored in one of your [databases](/databases), and Ploy serves the sign-in endpoints on your app's own domain under `/_ploy/auth/*`. Your application tables can share that database and reference `ploy_users(id)` with real foreign keys; see [sharing the auth database](/auth/users#same-database-foreign-keys-and-joins).
 
 Users can sign in with:
 
@@ -22,7 +22,7 @@ Users can sign in with:
 | Apple                     | Off     | Dashboard, with your Sign in with Apple key            |
 | GitHub                    | Off     | Dashboard, with your GitHub OAuth App                  |
 
-Every method can be turned on or off per project. See [Social sign-in](/auth/social) and [Passkeys](/auth/passkeys) for provider setup, [Emails, sign-in links and passwords](/auth/emails) for the emails Ploy Auth sends, and [Users and data](/auth/users) for how accounts are stored and how to reference them from your own tables.
+Every method can be turned on or off per project. See [Social sign-in](/auth/social) and [Passkeys](/auth/passkeys) for provider setup, [Emails, sign-in links and passwords](/auth/emails) for the emails Ploy Auth sends, [Users and data](/auth/users) for how accounts are stored and how to reference them from your own tables, and [Hooks](/auth/hooks) to run your own code on sign-up, sign-in and other account events.
 
 ## Enable auth
 
@@ -36,14 +36,40 @@ auth:
   binding: AUTH_DB
 ```
 
-On the next deployment Ploy:
+On the next production deployment Ploy:
 
-1. Finds or creates the organization database named after the binding (`AUTH_DB` → `auth_db`) and binds it to your worker as `AUTH_DB`.
+1. Finds the project's existing auth database or creates a new project-specific database and binds it to your worker as `AUTH_DB`. New projects do not share auth databases merely because they use the same binding name.
 2. Creates the auth tables (`ploy_users`, `ploy_sessions`, `ploy_identities`, `ploy_passkeys`, `ploy_tokens`) in that database.
 3. Generates a per-project secret for signing session tokens. It is encrypted at rest and never exposed to your code.
 4. Serves the auth endpoints at `/_ploy/auth/*` and adds the `PLOY_AUTH` binding for server-side checks.
 
-Email and password sign-in works immediately. Turn on other methods from the dashboard.
+Auth becomes available only after its database schema is ready. New production
+setups start with sign-up closed. Enable **Allow sign-ups** in the dashboard,
+or explicitly seed the initial settings in `ploy.yaml`:
+
+```yaml
+auth:
+  binding: AUTH_DB
+  allow_signups: true
+  require_email_verification: true
+```
+
+Email verification is required by default for new setups; set
+`require_email_verification: false` to opt out. These options only seed a new setup. Redeploying does not overwrite settings
+you changed in the dashboard. Requiring email verification also needs
+[configured auth email](/auth/emails).
+
+<Callout type="warn">
+	Preview deployments use the project's production auth database, users,
+	sessions, and sign-in settings by default. Only trusted repository branches
+	may deploy; opening a pull request from a fork does not deploy its code.
+	Owners and admins can turn off **Enable on previews** under **Auth →
+	Settings**. Auth endpoints enforce the setting on each request; redeploy
+	previews to update their database bindings. Preview deployments never
+	provision auth or apply database migrations. Deploy production first to
+	initialize auth. OAuth providers still need callback URLs registered for each
+	preview origin.
+</Callout>
 
 ## Configure sign-in methods
 
@@ -58,7 +84,8 @@ Open **Auth** in the dashboard and select your project. The **Settings** tab has
 | Google, Apple, GitHub | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register.                                                                     |
 | Allow sign-ups        | When off, only existing users can sign in, with any method.                                                                                                             |
 | Require name          | Password and passkey sign-ups must send `metadata.name`.                                                                                                                |
-| Session lifetime      | How long a session lasts, from 1 to 90 days. Defaults to 7 days. Applies to new sessions.                                                                               |
+| Sessions              | Session lifetime, extending active sessions, maximum session age, and the session cookie cache. See [Sessions](/auth/sessions).                                         |
+| Share sessions        | Sign users in once across a verified custom domain's subdomains. Off by default. See [Sessions across subdomains](/auth/subdomains).                                    |
 | Emails                | Require email verification, and the address auth emails are sent from. See [Emails, sign-in links and passwords](/auth/emails).                                         |
 | Email templates       | Change the subject and text of each auth email. See [Email templates](/auth/emails#email-templates).                                                                    |
 
@@ -142,7 +169,7 @@ window.location.href =
 	"/_ploy/auth/oauth/google?redirectTo=" + encodeURIComponent("/dashboard");
 ```
 
-After the provider confirms the user, they land on `redirectTo` with a session cookie. If sign-in fails, they land there with a `ploy_auth_error` query parameter instead. `redirectTo` must be a path or a URL on the same origin; anything else falls back to `/`.
+After the provider confirms the user, they land on `redirectTo` with a session cookie. If sign-in fails, they land there with a `ploy_auth_error` query parameter instead. `redirectTo` must be a path or a URL on the same origin, or a sibling origin on the same scheme and port when [sessions are shared](/auth/subdomains); anything else falls back to `/`.
 
 ### Current user
 
@@ -188,19 +215,21 @@ export async function GET(request: Request) {
 }
 ```
 
-| Method               | Returns                                             |
-| -------------------- | --------------------------------------------------- |
-| `getUser(token)`     | The `PloyUser`, or `null` if the session is invalid |
-| `verifyToken(token)` | `true` if the session is valid and not revoked      |
+| Method                              | Returns                                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `getUser(token)`                    | The `PloyUser`, or `null` if the session is invalid                                                          |
+| `verifyToken(token)`                | `true` if the session is valid and not revoked                                                               |
+| `getProviderToken(token, provider)` | The user's [social provider access token](/auth/social#call-the-provider-api) for calling its API, or `null` |
 
-Both check the session against the database, so a signed-out or revoked session is rejected immediately.
+All of them check the session against the database, so a signed-out or revoked session is rejected immediately.
 
 ## Sessions
 
 - Session tokens are signed with your project's secret and stored only as SHA-256 hashes, so a leaked database does not leak usable sessions.
 - The `ploy_session` cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` on HTTPS.
-- Signing out revokes the session server-side, not just the cookie.
-- Sessions last for the configured session lifetime (7 days by default).
+- Signing out revokes the session server-side, not just the cookie. Browser mutations reject untrusted `Origin` values with `403 invalid_origin`, including same-site sibling attacks.
+- Sessions last 7 days by default and are extended while the user stays active. See [Sessions](/auth/sessions).
+- Sessions belong to the host that started them, unless you [share them across subdomains](/auth/subdomains) of a verified custom domain.
 
 ## Built-in protection
 
@@ -219,7 +248,7 @@ Also built in:
 - **Password hashing** with scrypt. See [Users and data](/auth/users#password-hashing).
 - **Uniform failures**: a wrong password and an unknown email return the same `401` and take the same time.
 - **CSRF-safe flows**: OAuth uses `state` and PKCE (Google, GitHub); passkey challenges are single-use. Both are bound to a short-lived signed cookie.
-- **No open redirects**: `redirectTo` is restricted to your app's origin.
+- **No open redirects**: `redirectTo` is restricted to your app's origin, or its sibling subdomains when [sessions are shared](/auth/subdomains).
 - **Account takeover protection** when linking providers by email. See [Social sign-in](/auth/social#account-linking).
 
 ## Local development
@@ -243,6 +272,7 @@ Starting fresh? Pick the **Next.js with Auth** template when creating a project 
 
 - [Social sign-in](/auth/social) - Set up Google, Apple, and GitHub
 - [Passkeys](/auth/passkeys) - Passwordless sign-in
+- [Sessions across subdomains](/auth/subdomains) - One sign-in across your subdomains
 - [Users and data](/auth/users) - Tables, hashing, and linking users to your data
 - [Hosted pages](/auth/hosted-pages) - Sign-in without writing UI
 - [React components](/auth/components) - Drop-in forms and account widgets

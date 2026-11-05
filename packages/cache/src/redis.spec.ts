@@ -1,4 +1,23 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, afterAll } from "vitest";
+
+const fixtureRedisEnvironmentKeys = [
+	"EDGE_REDIS_HOST",
+	"EDGE_REDIS_PORT",
+	"EDGE_REDIS_PASSWORD",
+	"REDIS_HOST",
+	"REDIS_PORT",
+	"REDIS_PASSWORD",
+	"REDIS_STREAMS_HOST",
+	"REDIS_STREAMS_PORT",
+	"REDIS_STREAMS_PASSWORD",
+	"REDIS_STREAM_MAX_LENGTH",
+	"REDIS_DEAD_LETTER_STREAM_MAX_LENGTH",
+];
+const fixtureRedisEnvironment = Object.fromEntries(
+	fixtureRedisEnvironmentKeys.map((key) => [key, process.env[key]]),
+);
+beforeEach(resetFixtureRedisEnvironment);
+afterAll(restoreFixtureRedisEnvironment);
 
 const redisMocks = vi.hoisted(() => ({
 	xack: vi.fn(),
@@ -272,3 +291,18 @@ describe("redis stream retention", () => {
 		);
 	});
 });
+function resetFixtureRedisEnvironment() {
+	for (const key of fixtureRedisEnvironmentKeys) {
+		Reflect.deleteProperty(process.env, key);
+	}
+}
+function restoreFixtureRedisEnvironment() {
+	for (const key of fixtureRedisEnvironmentKeys) {
+		const value = fixtureRedisEnvironment[key];
+		if (value === undefined) {
+			Reflect.deleteProperty(process.env, key);
+		} else {
+			process.env[key] = value;
+		}
+	}
+}

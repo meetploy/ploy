@@ -9,6 +9,18 @@ import type { NextRequest } from "next/server";
  * proves the deployed worker really runs it as Node.js middleware.
  */
 export default function proxy(request: NextRequest) {
+	if (
+		request.headers.get("host") === "api.example.test" &&
+		request.nextUrl.pathname === "/cached"
+	) {
+		return new NextResponse("Not Found", { status: 404 });
+	}
+	if (request.cookies.get("deny")?.value === "1") {
+		return NextResponse.redirect(new URL("/", request.nextUrl));
+	}
+	if (request.nextUrl.searchParams.has("redirect")) {
+		return NextResponse.redirect(new URL("/", request.nextUrl));
+	}
 	const hash = createHash("sha256")
 		.update(request.nextUrl.pathname)
 		.digest("hex")
@@ -22,5 +34,5 @@ export default function proxy(request: NextRequest) {
 }
 
 export const config = {
-	matcher: ["/", "/old", "/opengraph-image", "/docs-og/:path*"],
+	matcher: ["/", "/old", "/cached"],
 };

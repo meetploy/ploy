@@ -1,3 +1,5 @@
+import type { AuthAnalyticsRuntime } from "./analytics.js";
+import type { AuthHooksRuntime } from "./hooks.js";
 import type { AuthEmailTemplates } from "@meetploy/shared";
 
 export {
@@ -34,7 +36,7 @@ export interface AuthTables {
 	sessions: string;
 	identities: string;
 	passkeys: string;
-	/** Single-use email link tokens and sign-in codes, stored as hashes. */
+	/** Single-use email credentials and short-lived provider-refresh leases. */
 	tokens: string;
 }
 
@@ -46,6 +48,8 @@ export interface OAuthCredentials {
 	teamId?: string | null;
 	/** Apple only: the key ID of the Sign in with Apple private key. */
 	keyId?: string | null;
+	/** Scopes requested in addition to the ones identity needs. */
+	scopes?: string[] | null;
 }
 
 export interface AuthSettings {
@@ -65,6 +69,21 @@ export interface AuthSettings {
 	requireName: boolean;
 	/** Session lifetime in seconds. */
 	sessionExpiry: number;
+	/**
+	 * Seconds after which a used session is extended to `sessionExpiry` from
+	 * now. 0 keeps the expiry fixed at sign-in. Defaults to one day.
+	 */
+	sessionUpdateAge?: number;
+	/**
+	 * Longest a session may be extended to, in seconds after sign-in. Null or
+	 * missing allows up to `MAX_SESSION_LIFETIME`.
+	 */
+	sessionMaxLifetime?: number | null;
+	/**
+	 * Seconds `/me` may answer from a signed cookie without reading the
+	 * database. Revocation elsewhere takes up to this long. 0 disables it.
+	 */
+	sessionCookieCacheMaxAge?: number;
 	/**
 	 * Refuse password sign-in until the email address is verified. Only
 	 * enforced while an email sender is configured.
@@ -121,6 +140,13 @@ export interface AuthRuntime {
 	appOrigin: string | null;
 	/** Whether a browser origin may start passkey or OAuth flows. */
 	isAllowedAppOrigin: (origin: string) => boolean;
+	/**
+	 * Parent domain every auth cookie is scoped to, so one session is valid on
+	 * all of its subdomains. Must already be validated for this project and
+	 * contain the request host. It is also the passkey relying party ID, and
+	 * sibling origins under it may call the auth routes with credentials.
+	 */
+	cookieDomain?: string | null;
 	clientIp: string | null;
 	secureCookies: boolean;
 	rateLimiter: RateLimiter;
@@ -131,6 +157,11 @@ export interface AuthRuntime {
 	/** Reports a failed send; auth requests never fail because of one. */
 	onEmailError?: (error: unknown, kind: string) => void;
 	fetch?: typeof fetch;
+	analytics?: AuthAnalyticsRuntime;
+	/** The deployment's `auth` hooks. Null or missing when hooks are off. */
+	hooks?: AuthHooksRuntime | null;
+	/** Validated configured domain, including for binding calls without a public host. */
+	validatedCookieDomain?: string | null;
 }
 
 export interface StoredUser {

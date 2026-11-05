@@ -38,6 +38,9 @@ interface AuthProviderProps {
 	 * In development with `initPloyForDev()`, this is automatically set via
 	 * NEXT_PUBLIC_PLOY_AUTH_URL environment variable.
 	 * In production (deployed to Ploy), defaults to /_ploy/auth.
+	 * With a shared session domain this may be another subdomain, e.g.
+	 * `https://auth.example.com/_ploy/auth`; requests send credentials, and
+	 * redirects back to the app are always absolute.
 	 */
 	apiUrl?: string;
 	/** Default appearance for every Ploy Auth component below the provider. */

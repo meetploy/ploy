@@ -11,6 +11,7 @@ import {
 import { PLOY_CONTEXT_RUNTIME_CODE } from "./context-runtime.js";
 import * as serveModule from "./serve.js";
 import {
+	aiCredentialRuntimeCode,
 	buildWorkerConsoleCode,
 	compressHandlerResponse,
 	compressResponse,
@@ -567,6 +568,7 @@ describe("invocationKind", () => {
 		["X-Ploy-Queue-Message", "msg_1", "queue"],
 		["X-Ploy-Workflow-Execute", "exec_1", "workflow"],
 		["X-Ploy-Timer-Fire", "true", "timer"],
+		["X-Ploy-Email-Trigger", "true", "email"],
 	])("classifies a trusted %s request", (header, value, kind) => {
 		expect(
 			invocationKind(
@@ -878,6 +880,8 @@ function instantiateWrapper(
 			env: unknown,
 		) => await workflow({ env, input }),
 		initializeAI: () => ({ run: vi.fn() }),
+		bindAiTokenService: () => undefined,
+		currentAiToken: async () => "scoped-ai-token",
 	};
 	runInNewContext(source, sandbox);
 	return (sandbox.moduleExports as { handler: never }).handler;
@@ -1099,10 +1103,9 @@ describe("generateWrapperCode worker boundary", () => {
 			async (_request: Request, env: unknown) =>
 				new Response(JSON.stringify(env)),
 		);
-		const wrapper = instantiateWrapper(
-			baseWrapperConfig({ hasAI: true, aiToken: "scoped-ai-token" }),
-			{ userWorkerModule: { fetch: appFetch } },
-		);
+		const wrapper = instantiateWrapper(baseWrapperConfig({ hasAI: true }), {
+			userWorkerModule: { fetch: appFetch },
+		});
 
 		const response = await wrapper.fetch(
 			new Request("https://example.com"),
@@ -1120,6 +1123,15 @@ describe("generateWrapperCode worker boundary", () => {
 			AI: expect.any(Object),
 		});
 		expect(userEnv).not.toHaveProperty("__ployAi");
+		expect(userEnv).not.toHaveProperty("__ployAiToken");
+	});
+
+	it("keeps AI tokens out of the wrapper so the cached worker never goes stale", () => {
+		const source = generateWrapperCode(baseWrapperConfig({ hasAI: true }));
+		expect(source).not.toMatch(/eyJ|Bearer/);
+		expect(source.indexOf("ai-credential.js")).toBeLessThan(
+			source.indexOf("import userWorkerModule"),
+		);
 	});
 
 	it("embeds resource scope in fixed private service URLs", () => {
@@ -1430,6 +1442,179 @@ describe("generateWrapperCode worker boundary", () => {
 		expect(await first.text()).toBe("first.example");
 		expect(await second.text()).toBe("second.example");
 		expect(await trusted.text()).toBe("delivery.example");
+	});
+});
+
+describe("web analytics routing", () => {
+	const siteToken = `wa_${"e".repeat(32)}`;
+	function env(
+		webAnalytics: { siteToken: string; autoInject: boolean } | undefined,
+		page = "<html><head></head><body>hi</body></html>",
+	) {
+		const internal = vi.fn(async () => new Response("{}"));
+		const userFetch = vi.fn(
+			async () =>
+				new Response(page, {
+					headers: { "Content-Type": "text/html; charset=utf-8" },
+				}),
+		);
+		return {
+			internal,
+			userFetch,
+			value: {
+				RESPONSE_COMPRESSION: "edge",
+				internal: { fetch: internal },
+				loader: {
+					get: () => ({ getEntrypoint: () => ({ fetch: userFetch }) }),
+				},
+				memoryCache: {
+					read: vi.fn().mockResolvedValue({
+						manifest: null,
+						deployment: {
+							projectId: "project",
+							organizationId: "org",
+							deploymentId: "deployment",
+							projectKind: "dynamic",
+							webAnalytics,
+						},
+					}),
+				},
+			} as never,
+		};
+	}
+
+	it("injects the tracker into worker HTML only while enabled", async () => {
+		const enabled = env({ siteToken, autoInject: true });
+		const response = await serveModule.default.fetch(
+			new Request("https://site.example/", {
+				headers: { "Sec-Fetch-Dest": "document" },
+			}),
+			enabled.value,
+			{} as never,
+		);
+		expect(await response.text()).toContain(
+			`<script defer src="/_ploy/insights/script.js" data-ploy-site="${siteToken}"></script></head>`,
+		);
+		const disabled = env(undefined);
+		const plain = await serveModule.default.fetch(
+			new Request("https://site.example/"),
+			disabled.value,
+			{} as never,
+		);
+		expect(await plain.text()).not.toContain("_ploy/insights");
+	});
+
+	it("serves the tracker and forwards beacons with the resolved scope", async () => {
+		const enabled = env({ siteToken, autoInject: false });
+		const script = await serveModule.default.fetch(
+			new Request("https://site.example/_ploy/insights/script.js"),
+			enabled.value,
+			{} as never,
+		);
+		expect(script.status).toBe(200);
+		expect(enabled.userFetch).not.toHaveBeenCalled();
+		const request = new Request("https://site.example/_ploy/insights/event", {
+			method: "POST",
+			headers: {
+				Origin: "http://site.example",
+				"User-Agent": "Mozilla/5.0 Firefox/131.0",
+			},
+			body: JSON.stringify({
+				v: 1,
+				site: siteToken,
+				id: "00000000-0000-4000-8000-000000000001",
+				path: "/",
+				nav: "load",
+			}),
+		});
+		Object.defineProperty(request, "cf", {
+			value: { clientIp: "198.51.100.9" },
+		});
+		const beacon = await serveModule.default.fetch(
+			request,
+			enabled.value,
+			{} as never,
+		);
+		expect(beacon.status).toBe(204);
+		const [, init] = enabled.internal.mock.calls[0] as unknown as [
+			string,
+			RequestInit,
+		];
+		expect(JSON.parse(init.body as string)).toMatchObject({
+			projectId: "project",
+			deploymentId: "deployment",
+			host: "site.example",
+			clientIp: "198.51.100.9",
+		});
+		const disabled = env(undefined);
+		const missing = await serveModule.default.fetch(
+			new Request("https://site.example/_ploy/insights/script.js"),
+			disabled.value,
+			{} as never,
+		);
+		expect(missing.status).toBe(404);
+	});
+	it("resolves the visitor IP through trusted proxies only", async () => {
+		const send = async (
+			peer: string,
+			headers: Record<string, string>,
+			cidrs?: string,
+		) => {
+			const enabled = env({ siteToken, autoInject: false });
+			const request = new Request("https://site.example/_ploy/insights/event", {
+				method: "POST",
+				headers: {
+					Origin: "http://site.example",
+					"User-Agent": "Mozilla/5.0 Firefox/131.0",
+					...headers,
+				},
+				body: JSON.stringify({
+					v: 1,
+					site: siteToken,
+					id: "00000000-0000-4000-8000-000000000002",
+					path: "/",
+					nav: "load",
+				}),
+			});
+			Object.defineProperty(request, "cf", { value: { clientIp: peer } });
+			await serveModule.default.fetch(
+				request,
+				Object.assign(enabled.value as object, {
+					WEB_ANALYTICS_TRUSTED_PROXY_CIDRS: cidrs,
+				}) as never,
+				{} as never,
+			);
+			const call = enabled.internal.mock.calls[0] as unknown as
+				| [string, RequestInit]
+				| undefined;
+			return call
+				? (JSON.parse(call[1].body as string) as { clientIp: string }).clientIp
+				: null;
+		};
+		expect(await send("203.0.113.4:51234", {})).toBe("203.0.113.4");
+		expect(
+			await send("203.0.113.4:51234", {
+				"X-Real-IP": "198.51.100.1",
+				"X-Forwarded-For": "198.51.100.2",
+			}),
+		).toBe("203.0.113.4");
+		expect(
+			await send(
+				"10.64.3.9:40000",
+				{ "X-Real-IP": "198.51.100.1", "X-Forwarded-For": "198.51.100.2" },
+				"10.64.0.0/18",
+			),
+		).toBe("198.51.100.1");
+		expect(
+			await send(
+				"10.64.3.9:40000",
+				{ "X-Forwarded-For": "198.51.100.2" },
+				"10.64.0.0/18",
+			),
+		).toBeNull();
+		expect(
+			await send("203.0.113.4:1", { "X-Real-IP": "198.51.100.1" }, "bogus"),
+		).toBeNull();
 	});
 });
 
@@ -1874,5 +2059,244 @@ describe("request timing", () => {
 		);
 
 		expect(response.headers.has("Server-Timing")).toBe(false);
+	});
+});
+describe("isPrivateNextJsCachePath", () => {
+	it.each([
+		"/cdn-cgi/_next_cache",
+		"/cdn-cgi/_next_cache/build-id/index.cache",
+		"/cdn-cgi/_next_cache/__fetch/build-id/fetch-key",
+		"/cdn-cgi/%5Fnext_cache/build-id/index.cache",
+		"/cdn-cgi%2F_next_cache/build-id/index.cache",
+		"//cdn-cgi//_next_cache/build-id/index.cache",
+	])("blocks public access to raw prerender and fetch payloads: %s", (path) => {
+		expect(serveModule.isPrivateNextJsCachePath(path)).toBe(true);
+	});
+	it.each([
+		"/",
+		"/_next/static/app.js",
+		"/cdn-cgi/_next_cacheable",
+		"/cdn-cgi/image/logo.png",
+		"/invalid%",
+	])("does not reserve unrelated paths: %s", (path) => {
+		expect(serveModule.isPrivateNextJsCachePath(path)).toBe(false);
+	});
+});
+describe("Next.js static cache scoped assets", () => {
+	it("preserves OpenNext's private cache URL and pins the internal asset fetch", async () => {
+		const url =
+			"http://assets.local/cdn-cgi/_next_cache/build-id/route-cache/APP_PAGE/hash/$/cached.cache";
+		const primaryFetch = vi.fn(
+			async (request: Request) => new Response(request.url),
+		);
+		const wrapper = instantiateWrapper(
+			baseWrapperConfig({ publicProtocol: "https", assetsBinding: "ASSETS" }),
+			{
+				userWorkerModule: {
+					fetch: async (_request: Request, env: unknown) =>
+						await (env as { ASSETS: { fetch: typeof fetch } }).ASSETS.fetch(
+							url,
+						),
+				},
+			},
+		);
+		const response = await wrapper.fetch(
+			new Request("https://app.example/cached"),
+			{ vars: {}, __ployPrimary: { fetch: primaryFetch } },
+			{},
+		);
+		expect(await response.text()).toBe(url);
+		const [request] = primaryFetch.mock.calls[0] as [Request];
+		expect(request.headers.get("X-Ploy-Asset-Fetch")).toBe("deployment");
+		expect(request.headers.get("X-Ploy-Host")).toBe("app.example");
+	});
+});
+describe("private Next.js cache asset lookup", () => {
+	it("reads extensionless fetch-cache keys literally, without HTML fallback", async () => {
+		const path = "/cdn-cgi/_next_cache/__fetch/build-id/fetch-key";
+		const getObjectResponse = vi.fn(async (key: string) =>
+			key.endsWith("fetch-key") ? Response.json({ data: "cached" }) : null,
+		);
+		const response = await serveModule.tryServeDynamicAsset(
+			{ getObjectResponse } as never,
+			"deployment/",
+			path,
+			new Request(`http://assets.local${path}`),
+			{
+				version: 1,
+				assets: {
+					binding: "ASSETS",
+					notFoundHandling: "single-page-application",
+				},
+			},
+		);
+		expect(response?.status).toBe(200);
+		expect(await response?.json()).toEqual({ data: "cached" });
+		expect(getObjectResponse.mock.calls).toEqual([
+			[`deployment/assets${path}`],
+		]);
+	});
+});
+describe("public Next.js cache isolation", () => {
+	it.each([
+		"/cdn-cgi/_next_cache/build-id/index.cache",
+		"/cdn-cgi/%5Fnext_cache/__fetch/build-id/key",
+		"/prefix%2F..%2Fcdn-cgi/_next_cache/build-id/index.cache",
+	])(
+		"denies public payload requests even with a forged asset header: %s",
+		async (path) => {
+			const memoryRead = vi
+				.fn()
+				.mockResolvedValueOnce({
+					deployment: {
+						projectId: "project",
+						organizationId: "org",
+						deploymentId: "deployment",
+						projectKind: "dynamic",
+					},
+				})
+				.mockResolvedValueOnce({
+					manifest: { version: 1, assets: { binding: "ASSETS" } },
+				});
+			const response = await serveModule.default.fetch(
+				new Request(`https://app.example${path}`, {
+					headers: { "X-Ploy-Asset-Fetch": "deployment" },
+				}),
+				{ memoryCache: { read: memoryRead } } as never,
+				{} as never,
+			);
+			expect(response.status).toBe(404);
+			expect(await response.text()).toBe("Not Found");
+		},
+	);
+});
+
+describe("aiCredentialRuntimeCode", () => {
+	const HALF_LIFE = 30 * 60 * 1000;
+
+	function loadCredentialModule(now: { value: number }) {
+		const outbound = vi.fn(
+			async (request: Request) =>
+				new Response(
+					JSON.stringify({
+						authorization: request.headers.get("authorization"),
+						apiKey: request.headers.get("x-api-key"),
+					}),
+				),
+		);
+		const tokens = ["fresh-1", "fresh-2"];
+		const tokenService = {
+			fetch: vi.fn(async () =>
+				Response.json({
+					token: tokens.shift(),
+					refreshAt: now.value + HALF_LIFE,
+				}),
+			),
+		};
+		const context: Record<string, unknown> = {
+			Date: { now: () => now.value },
+			Request,
+			Response,
+			Headers,
+			Set,
+			process: { env: { PLOY_AI_TOKEN: "load-token" } },
+			moduleExports: {},
+		};
+		context.globalThis = context;
+		context.fetch = async (input: RequestInfo, init?: RequestInit) =>
+			await outbound(new Request(input, init));
+		const source = aiCredentialRuntimeCode({
+			token: "load-token",
+			refreshAt: now.value + HALF_LIFE,
+		}).replace(/^export /gm, "");
+		runInNewContext(
+			`${source}\nmoduleExports.bindAiTokenService = bindAiTokenService;\nmoduleExports.currentAiToken = currentAiToken;`,
+			context,
+		);
+		const exports = context.moduleExports as {
+			bindAiTokenService: (service: unknown) => void;
+			currentAiToken: () => Promise<string>;
+		};
+		return {
+			...exports,
+			context,
+			tokenService,
+			fetch: context.fetch as typeof fetch,
+		};
+	}
+
+	it("keeps the load token for half its lifetime, then refreshes once", async () => {
+		const now = { value: 1_000 };
+		const runtime = loadCredentialModule(now);
+		runtime.bindAiTokenService(runtime.tokenService);
+
+		expect(await runtime.currentAiToken()).toBe("load-token");
+		now.value += HALF_LIFE - 1;
+		expect(await runtime.currentAiToken()).toBe("load-token");
+		expect(runtime.tokenService.fetch).not.toHaveBeenCalled();
+
+		now.value += 1;
+		const [first, second] = await Promise.all([
+			runtime.currentAiToken(),
+			runtime.currentAiToken(),
+		]);
+		expect([first, second]).toEqual(["fresh-1", "fresh-1"]);
+		expect(runtime.tokenService.fetch).toHaveBeenCalledTimes(1);
+		expect(
+			(runtime.context.process as { env: Record<string, string> }).env
+				.PLOY_AI_TOKEN,
+		).toBe("fresh-1");
+	});
+
+	it("keeps the current token when the refresh fails", async () => {
+		const now = { value: 0 };
+		const runtime = loadCredentialModule(now);
+		runtime.bindAiTokenService({
+			fetch: vi.fn(async () => new Response("down", { status: 503 })),
+		});
+		now.value += HALF_LIFE;
+		expect(await runtime.currentAiToken()).toBe("load-token");
+	});
+
+	it("swaps a token captured at module scope on AI fetches only", async () => {
+		const now = { value: 0 };
+		const runtime = loadCredentialModule(now);
+		runtime.bindAiTokenService(runtime.tokenService);
+		now.value += HALF_LIFE;
+
+		const viaBearer = await runtime.fetch("http://ai/v1/chat/completions", {
+			method: "POST",
+			headers: { Authorization: "Bearer load-token" },
+			body: "{}",
+		});
+		expect(await viaBearer.json()).toEqual({
+			authorization: "Bearer fresh-1",
+			apiKey: null,
+		});
+
+		const viaApiKey = await runtime.fetch(
+			new Request("http://ai/v1/messages", {
+				method: "POST",
+				headers: { "x-api-key": "load-token" },
+			}),
+		);
+		expect(await viaApiKey.json()).toEqual({
+			authorization: null,
+			apiKey: "fresh-1",
+		});
+
+		const delegated = await runtime.fetch("http://ai/v1/chat/completions", {
+			headers: { Authorization: "Bearer task-token" },
+		});
+		expect(await delegated.json()).toMatchObject({
+			authorization: "Bearer task-token",
+		});
+
+		const external = await runtime.fetch("https://example.com/", {
+			headers: { Authorization: "Bearer load-token" },
+		});
+		expect(await external.json()).toMatchObject({
+			authorization: "Bearer load-token",
+		});
 	});
 });

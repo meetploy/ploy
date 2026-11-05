@@ -6,3 +6,5 @@ email:
   from: "Example <hello@example.ploy.email>"
   allowed_from:
     - "*@example.ploy.email"
+  receive:
+    - "support@example.ploy.email"

@@ -1,10 +1,12 @@
 import {
 	AI_RUNTIME_CODE,
+	AUTH_HOOK_HEADER,
 	CACHE_RUNTIME_CODE,
 	DB_RUNTIME_CODE,
 	EMAIL_RUNTIME_CODE,
 	FS_RUNTIME_CODE,
 	QUEUE_RUNTIME_CODE,
+	runAuthHook,
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_RUNTIME_CODE,
 	STATE_RUNTIME_CODE,
@@ -87,6 +89,18 @@ const DEV_AUTH_CODE = `function createDevAuth(authUrl) {
     },
     async verifyToken(token) {
       return (await me(token)).ok;
+    },
+    async getProviderToken(token, provider) {
+      const response = await fetch(authUrl + "/provider-token/" + encodeURIComponent(provider), {
+        headers: { Authorization: "Bearer " + token },
+      });
+      if (response.ok) {
+        return await response.json();
+      }
+      if (response.status === 401 || response.status === 404 || response.status === 409) {
+        return null;
+      }
+      throw new Error("Provider token request failed: " + response.status);
     },
   };
 }`;
@@ -233,9 +247,15 @@ export function generateWorkerWrapperCode(
 	// /_ploy/auth/* is proxied to it so the browser talks to the app's own
 	// origin, matching production.
 	let authProxyCode = "";
+	let authHookCode = "";
 	if (config.auth && mockServiceUrl) {
 		const authUrl = JSON.stringify(`${mockServiceUrl}/auth`);
 		bindings.push(`  PLOY_AUTH: createDevAuth(${authUrl}),`);
+		authHookCode = `
+  // Handle auth hook calls from the emulator's auth service
+  if (request.headers.get(${JSON.stringify(AUTH_HOOK_HEADER)})) {
+    return await __ployRunAuthHook(userWorker, request, injectedEnv, ctx);
+  }`;
 		authProxyCode = `
     const ployAuthUrl = new URL(request.url);
     if (ployAuthUrl.pathname.startsWith("/_ploy/auth/")) {
@@ -251,12 +271,42 @@ export function generateWorkerWrapperCode(
     }`;
 	}
 
-	// Ploy Email: the emulator captures every email into the local inbox.
-	if (config.email?.binding && mockServiceUrl) {
-		imports.push('import { initializeEmail } from "__ploy_email_runtime__";');
-		bindings.push(
-			`  ${config.email.binding}: initializeEmail({ fetch: (url, init) => fetch(url, init) }, ${JSON.stringify(`${mockServiceUrl}/email/`)}),`,
+	// Ploy Email: the emulator captures every email into the local inbox, and
+	// its dashboard delivers test emails to the email() handler.
+	let emailHandlerCode = "";
+	if (config.email && mockServiceUrl) {
+		const emailService = "{ fetch: (url, init) => fetch(url, init) }";
+		const emailEndpoint = JSON.stringify(`${mockServiceUrl}/email/`);
+		imports.push(
+			'import { initializeEmail, createInboundEmail } from "__ploy_email_runtime__";',
 		);
+		if (config.email.binding) {
+			bindings.push(
+				`  ${config.email.binding}: initializeEmail(${emailService}, ${emailEndpoint}),`,
+			);
+		}
+		emailHandlerCode = `
+  // Handle received email delivery
+  if (request.headers.get("X-Ploy-Email-Trigger") === "true") {
+    if (typeof userWorker.email !== "function") {
+      return new Response(JSON.stringify({ success: false, code: "no_email_handler", error: "No email handler defined" }), {
+        status: 501,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+    const inbound = await createInboundEmail(request, ${emailService}, ${emailEndpoint});
+    try {
+      await userWorker.email(inbound.message, injectedEnv, ctx);
+      return new Response(JSON.stringify(inbound.result()), {
+        headers: { "Content-Type": "application/json" }
+      });
+    } catch (error) {
+      return new Response(JSON.stringify({ success: false, error: String(error) }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+  }`;
 	}
 
 	// Build workflow retries lookup map
@@ -315,6 +365,12 @@ export function generateWorkerWrapperCode(
           headers: { "Content-Type": "application/json" }
         });
       } catch (error) {
+          if (error instanceof Error && error.name === "WorkflowAcknowledgementError") {
+            return new Response(JSON.stringify({ success: false, acknowledgementPending: true, error: error.message }), {
+              status: 202,
+              headers: { "Content-Type": "application/json" }
+            });
+          }
         return new Response(JSON.stringify({ success: false, error: String(error) }), {
           status: 500,
           headers: { "Content-Type": "application/json" }
@@ -457,7 +513,7 @@ export function generateWorkerWrapperCode(
 ${envInjectImport}
 ${userImport}
 
-${config.auth && mockServiceUrl ? DEV_AUTH_CODE : ""}
+${config.auth && mockServiceUrl ? `${DEV_AUTH_CODE}\nvar __ployRunAuthHook = ${runAuthHook.toString()};` : ""}
 const ployBindings = {
 ${bindings.join("\n")}
 };
@@ -466,6 +522,8 @@ export default {
   async fetch(request, env, ctx) {
     const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
     ${cronHandlerCode}
+    ${emailHandlerCode}
+    ${authHookCode}
     ${timerHandlerCode}
     ${workflowHandlerCode}
     ${queueHandlerCode}${authProxyCode}

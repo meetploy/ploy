@@ -6,6 +6,7 @@ import {
 	classifyImportCandidates,
 	createDnsRecordSchema,
 	dnsRecordNameSchema,
+	dnsRecordTypeInputSchema,
 	dnsRecordTypeSchema,
 	findRecordsMissingInPloy,
 	getDnsRecordConflict,
@@ -26,6 +27,7 @@ import {
 } from "@meetploy/db";
 import { queueDomainSync, dnsRecordContentError } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
+import { getEdgeCnameTarget } from "@meetploy/shared";
 import {
 	parseZoneFile,
 	scanDnsRecords,
@@ -66,7 +68,7 @@ const importCandidateSchema = z.object({
 
 const importRecordSchema = z.object({
 	name: dnsRecordNameSchema,
-	type: dnsRecordTypeSchema,
+	type: dnsRecordTypeInputSchema,
 	content: z.string().min(1),
 	ttl: z.number().min(60).max(86400).default(3600),
 	priority: z.number().nullable().optional(),
@@ -483,8 +485,8 @@ dnsRecords.openapi(createPloyRouteRoute, async (c) => {
 		flattenCname: subdomain === "@",
 	});
 
-	// Get the custom domain target (handler address)
-	const customDomainTarget = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
+	// Route through the dedicated edge hostname, not the platform apex.
+	const customDomainTarget = getEdgeCnameTarget(process.env);
 
 	// Create CNAME record pointing to Ploy handler
 	const [newRecord] = await db

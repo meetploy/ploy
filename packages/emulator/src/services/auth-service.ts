@@ -3,13 +3,24 @@ import { randomUUID } from "node:crypto";
 import { error as logError, log } from "@/utils/logger.js";
 
 import {
+	AUTH_HOOK_HEADER,
+	AUTH_SESSION_DEFAULTS,
+	parseAuthScopes,
+} from "@meetploy/shared";
+import {
 	authTables,
+	cookieDomainShapeError,
+	createAuthHooks,
 	createAuthRoutes,
 	createMemoryRateLimiter,
+	isHostWithinDomain,
+	normalizeCookieDomain,
 	type AuthEmailSender,
+	type AuthHooksRuntime,
 	type AuthEmailTemplates,
 	type AuthSettings,
 	type AuthStore,
+	isOriginWithinCookieDomain,
 } from "@meetploy/tools/auth";
 
 import { captureEmulatorEmail } from "./email-service.js";
@@ -56,6 +67,31 @@ export function isLocalOrigin(origin: string): boolean {
 }
 
 /**
+ * Why a cookie domain cannot be used under `ploy dev`, or null. Locally the
+ * session is shared across `*.localhost` subdomains, e.g. `myapp.localhost`
+ * for `app.myapp.localhost` and `api.myapp.localhost`.
+ */
+export function emulatorCookieDomainError(domain: string): string | null {
+	if (!domain.endsWith(".localhost")) {
+		return "Use a localhost subdomain such as myapp.localhost";
+	}
+	return cookieDomainShapeError(domain, []);
+}
+
+/** The saved cookie domain when it is valid and covers the app's host. */
+export function emulatorCookieDomain(
+	raw: string | null | undefined,
+	appOrigin: string,
+): string | null {
+	const domain = raw ? normalizeCookieDomain(raw) : null;
+	return domain &&
+		!emulatorCookieDomainError(domain) &&
+		isHostWithinDomain(new URL(appOrigin).hostname, domain)
+		? domain
+		: null;
+}
+
+/**
  * Social providers for `ploy dev`, configured from the project's environment
  * (`.env`). A provider is enabled once its credentials are present.
  */
@@ -67,12 +103,14 @@ export function emulatorAuthProviders(
 		providers.google = {
 			clientId: env.PLOY_AUTH_GOOGLE_CLIENT_ID,
 			clientSecret: env.PLOY_AUTH_GOOGLE_CLIENT_SECRET,
+			scopes: parseAuthScopes(env.PLOY_AUTH_GOOGLE_SCOPES ?? ""),
 		};
 	}
 	if (env.PLOY_AUTH_GITHUB_CLIENT_ID && env.PLOY_AUTH_GITHUB_CLIENT_SECRET) {
 		providers.github = {
 			clientId: env.PLOY_AUTH_GITHUB_CLIENT_ID,
 			clientSecret: env.PLOY_AUTH_GITHUB_CLIENT_SECRET,
+			scopes: parseAuthScopes(env.PLOY_AUTH_GITHUB_SCOPES ?? ""),
 		};
 	}
 	if (
@@ -168,19 +206,45 @@ function authBaseUrl(c: Context): string {
 }
 
 /**
+ * Calls the local worker's `auth` hooks the way the platform does, through
+ * the same header the worker wrapper answers.
+ */
+export function emulatorAuthHooks(workerUrl: string): AuthHooksRuntime {
+	return createAuthHooks({
+		call: (name, event, signal) =>
+			fetch(workerUrl, {
+				method: "POST",
+				headers: {
+					[AUTH_HOOK_HEADER]: name,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ event }),
+				signal,
+			}),
+		onError: (err, attempt) => {
+			logError(
+				`Auth hook ${err.hook} failed${attempt > 1 ? ` after ${String(attempt)} attempts` : ""}: ${err.message}`,
+			);
+		},
+	});
+}
+
+/**
  * Ploy Auth for `ploy dev`, backed by the emulator's SQLite database. Password,
  * passkeys and sign-in links (delivered to the local inbox) are always
  * available locally; social providers turn on when their credentials are in
- * the environment.
+ * the environment. Auth hooks always run against `hookUrl`, the local worker.
  */
 export function createEmulatorAuthRoutes(
 	db: SqliteDatabase,
 	env: Record<string, string | undefined>,
+	hookUrl?: string,
 ) {
 	const store = sqliteStore(db);
 	const rateLimiter = createMemoryRateLimiter();
 	const providers = emulatorAuthProviders(env);
 	const email = emulatorEmailSender(db);
+	const hooks = hookUrl ? emulatorAuthHooks(hookUrl) : null;
 	// Each emulator database gets its own schema check, so the auth tables are
 	// created in this one even if another database was set up in this process.
 	const schemaKey = randomUUID();
@@ -189,15 +253,19 @@ export function createEmulatorAuthRoutes(
 		resolveRuntime: (c) => {
 			const settings = db
 				.prepare(
-					"SELECT session_token_expiry, allow_signups, require_name, require_email_verification, email_templates FROM auth_settings WHERE id = 1",
+					"SELECT session_token_expiry, session_update_age, session_max_lifetime, session_cookie_cache_max_age, allow_signups, require_name, require_email_verification, email_templates, cookie_domain FROM auth_settings WHERE id = 1",
 				)
 				.get() as
 				| {
 						session_token_expiry: number;
+						session_update_age: number;
+						session_max_lifetime: number | null;
+						session_cookie_cache_max_age: number;
 						allow_signups: number;
 						require_name: number;
 						require_email_verification: number;
 						email_templates: string | null;
+						cookie_domain: string | null;
 				  }
 				| undefined;
 			const appOrigin =
@@ -205,6 +273,18 @@ export function createEmulatorAuthRoutes(
 				forwardedOrigin(c) ??
 				headerOrigin(c.req.header("Referer")) ??
 				new URL(c.req.url).origin;
+			const publicOrigin = new URL(authBaseUrl(c)).origin;
+			const cookieDomain = emulatorCookieDomain(
+				settings?.cookie_domain,
+				publicOrigin,
+			);
+			const configuredDomain = settings?.cookie_domain
+				? normalizeCookieDomain(settings.cookie_domain)
+				: null;
+			const validatedCookieDomain =
+				configuredDomain && !emulatorCookieDomainError(configuredDomain)
+					? configuredDomain
+					: null;
 			return {
 				scope: "emulator",
 				store,
@@ -218,8 +298,13 @@ export function createEmulatorAuthRoutes(
 					emailCodeEnabled: true,
 					allowSignups: (settings?.allow_signups ?? 1) === 1,
 					requireName: settings?.require_name === 1,
-					sessionExpiry: settings?.session_token_expiry ?? 604800,
-					requireEmailVerification: settings?.require_email_verification === 1,
+					sessionExpiry:
+						settings?.session_token_expiry ?? AUTH_SESSION_DEFAULTS.expiry,
+					sessionUpdateAge: settings?.session_update_age,
+					sessionMaxLifetime: settings?.session_max_lifetime,
+					sessionCookieCacheMaxAge: settings?.session_cookie_cache_max_age,
+					requireEmailVerification:
+						(settings?.require_email_verification ?? 1) === 1,
 					providers,
 					emailTemplates: parseEmulatorEmailTemplates(
 						settings?.email_templates,
@@ -227,7 +312,12 @@ export function createEmulatorAuthRoutes(
 				},
 				authBaseUrl: authBaseUrl(c),
 				appOrigin,
-				isAllowedAppOrigin: isLocalOrigin,
+				isAllowedAppOrigin: (origin: string) =>
+					cookieDomain
+						? isOriginWithinCookieDomain(origin, cookieDomain, publicOrigin)
+						: isLocalOrigin(origin),
+				cookieDomain,
+				validatedCookieDomain,
 				clientIp: null,
 				secureCookies: false,
 				rateLimiter,
@@ -238,6 +328,7 @@ export function createEmulatorAuthRoutes(
 						`Auth email (${kind}) failed: ${err instanceof Error ? err.message : String(err)}`,
 					);
 				},
+				hooks,
 			};
 		},
 	});

@@ -15,6 +15,7 @@ import {
 
 import { sendDiagnostic, type DiagnosticEnv } from "./diagnostics.js";
 import {
+	AI_TOKEN_ENTRYPOINT,
 	SERVICE_CALL_MARKER,
 	SERVICE_ENTRYPOINT,
 	type ServiceCallMarker,
@@ -321,7 +322,8 @@ export default {
 		for (const event of events) {
 			// Extract request URL if available
 			const rawRequestUrl = event.event?.request?.url;
-			if (!rawRequestUrl) {
+			// A worker refreshing its AI token is platform bookkeeping, not a request.
+			if (!rawRequestUrl || event.entrypoint === AI_TOKEN_ENTRYPOINT) {
 				continue;
 			}
 
@@ -597,7 +599,11 @@ export default {
 									? requestHeaders
 									: event.event.request.headers,
 								statusCode: event.event.response?.status,
-								clientIp: event.event.request.cf?.clientIp,
+								// workerd only knows the edge's address; public ingress puts
+								// the client's in X-Real-IP.
+								clientIp:
+									event.event.request.cf?.clientIp ??
+									getHeader(requestHeaders, "X-Real-IP"),
 								wallTime: event.wallTime,
 								cpuTime: userWorkerUsage?.cpuTime ?? event.cpuTime,
 								requestSize: event.event.request.bodySize,

@@ -50,6 +50,8 @@ declare global {
 	type EmailBinding = import("@meetploy/types").EmailBinding;
 	type EmailSendOptions = import("@meetploy/types").EmailSendOptions;
 	type EmailSendResult = import("@meetploy/types").EmailSendResult;
+	type EmailReplyOptions = import("@meetploy/types").EmailReplyOptions;
+	type PloyEmailMessage = import("@meetploy/types").PloyEmailMessage;
 	type Ai = import("@meetploy/types").Ai;
 	type AiGateway = import("@meetploy/types").AiGateway;
 	type AiGatewayOptions = import("@meetploy/types").AiGatewayOptions;

@@ -1,8 +1,10 @@
 import { HTTPException } from "hono/http-exception";
 
-import { redisClient } from "@/redis.js";
+import { resolveAuthAnalyticsRuntime } from "@/services/analytics-identity.js";
+import { canUseProductionAuth } from "@/services/auth-access.js";
 import { dbService } from "@/services/db.js";
 
+import { consumeRateLimit } from "@meetploy/cache";
 import {
 	db,
 	EmailAccessStatus,
@@ -13,10 +15,20 @@ import {
 import { EmailError, sendEmail } from "@meetploy/email";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
+import { AUTH_HOOK_HEADER, AUTH_HOOK_PATH } from "@meetploy/shared";
 import {
+	canonicalHandlerHost,
+	handlerInternalFetch,
+	projectCookieDomainError,
+} from "@meetploy/tools";
+import {
+	createAuthHooks,
 	createAuthRoutes,
+	isHostWithinDomain,
+	isOriginWithinCookieDomain,
 	PLOY_AUTH_TABLES,
 	type AuthEmailSender,
+	type AuthHooksRuntime,
 	type AuthRuntime,
 	type AuthSettings,
 	type AuthStore,
@@ -24,44 +36,16 @@ import {
 } from "@meetploy/tools/auth";
 
 import type { Context } from "hono";
-
-const RATE_LIMIT_TIMEOUT_MS = 500;
-
-/**
- * Fixed-window counter in Redis. Fails open: an unavailable Redis must not
- * lock every user out of sign-in.
- */
+/** Email requests fail closed; ordinary sign-in remains available during outages. */
 export const redisRateLimiter: RateLimiter = {
-	async hit(key, limit, windowSeconds) {
-		try {
-			const results = await Promise.race([
-				redisClient
-					.multi()
-					.set(key, 0, "EX", windowSeconds, "NX")
-					.incr(key)
-					.ttl(key)
-					.exec(),
-				new Promise<null>((resolve) => {
-					setTimeout(() => {
-						resolve(null);
-					}, RATE_LIMIT_TIMEOUT_MS);
-				}),
-			]);
-			if (!results) {
-				return { allowed: true, retryAfter: 0 };
-			}
-			const count = Number(results[1]?.[1] ?? 0);
-			const ttl = Number(results[2]?.[1] ?? windowSeconds);
-			return {
-				allowed: count <= limit,
-				retryAfter: ttl > 0 ? ttl : windowSeconds,
-			};
-		} catch (error) {
-			logger.warn("Auth rate limiter unavailable, allowing request", {
-				err: error instanceof Error ? error : new Error(String(error)),
-			});
-			return { allowed: true, retryAfter: 0 };
-		}
+	hit(key, limit, windowSeconds) {
+		return consumeRateLimit(
+			key,
+			limit,
+			windowSeconds,
+			1,
+			!key.includes(":email"),
+		);
 	},
 };
 
@@ -148,6 +132,32 @@ export function authEmailSender(
 	};
 }
 
+/** Revalidate even without a public origin: binding calls must reject sessions issued for a domain that has lost trust. */
+async function validatedCookieDomain(input: {
+	cookieDomain: string | null;
+	projectId: string;
+	organizationId: string;
+}): Promise<string | null> {
+	const { cookieDomain } = input;
+	if (!cookieDomain) {
+		return null;
+	}
+	const reason = await projectCookieDomainError({
+		domain: cookieDomain,
+		projectId: input.projectId,
+		organizationId: input.organizationId,
+	});
+	if (reason) {
+		logger.warn("Ignoring auth cookie domain", {
+			projectId: input.projectId,
+			cookieDomain,
+			reason,
+		});
+		return null;
+	}
+	return cookieDomain;
+}
+
 function logEmailError(projectId: string) {
 	return (error: unknown, kind: string) => {
 		if (error instanceof EmailError) {
@@ -162,16 +172,53 @@ function logEmailError(projectId: string) {
 	};
 }
 
+/**
+ * Calls the deployment's `auth` hooks on the handler's trusted internal path,
+ * pinned to the deployment that serves this auth request.
+ */
+export function deploymentAuthHooks(target: {
+	projectId: string;
+	deploymentId: string;
+	host: string;
+}): AuthHooksRuntime {
+	const host = canonicalHandlerHost(target.host);
+	return createAuthHooks({
+		call: (name, event, signal) =>
+			handlerInternalFetch(host, AUTH_HOOK_PATH, {
+				method: "POST",
+				headers: {
+					[AUTH_HOOK_HEADER]: name,
+					"X-Ploy-Host": host,
+					"X-Ploy-Project-Id": target.projectId,
+					"X-Ploy-Deployment-Id": target.deploymentId,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ event }),
+				signal,
+			}),
+		onError: (error, attempt) => {
+			logger.warn("Auth hook failed", {
+				projectId: target.projectId,
+				deploymentId: target.deploymentId,
+				hook: error.hook,
+				attempt,
+				error: error.message,
+			});
+		},
+	});
+}
+
 async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	const projectId = c.req.param("projectId") ?? "";
 	const deploymentId = c.req.param("deploymentId") ?? "";
 	const deployment = await db.query.deployment.findFirst({
 		where: { id: deploymentId, projectId },
-		columns: { id: true },
+		columns: { id: true, branch: true, sourceVerified: true },
 		with: {
 			project: {
-				columns: { organizationId: true, name: true },
+				columns: { organizationId: true, name: true, deploymentUrl: true },
 				with: {
+					repository: { columns: { defaultBranch: true } },
 					organization: {
 						columns: { id: true },
 						with: {
@@ -193,6 +240,15 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 	if (!deployment?.project) {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
+	// Check source trust here too: direct callers bypass binding resolution.
+	const defaultBranch = deployment.project.repository?.defaultBranch;
+	if (
+		!defaultBranch ||
+		!deployment.branch ||
+		(deployment.branch !== defaultBranch && !deployment.sourceVerified)
+	) {
+		throw new HTTPException(404, { message: "Auth binding not found" });
+	}
 	setDiagnosticOrganization(c, deployment.project.organizationId);
 
 	const binding = await db.query.projectAuthBinding.findFirst({
@@ -204,7 +260,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			},
 		},
 	});
-	if (!binding) {
+	if (!binding || !canUseProductionAuth(deployment, defaultBranch, binding)) {
 		throw new HTTPException(404, { message: "Auth binding not found" });
 	}
 
@@ -216,13 +272,28 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 				clientSecret: provider.clientSecret,
 				teamId: provider.teamId,
 				keyId: provider.keyId,
+				scopes: provider.scopes,
 			};
 		}
 	}
 
 	const origin = parsePublicOrigin(c.req.header("X-Ploy-Public-Origin"));
+	const trustedCookieDomain = await validatedCookieDomain({
+		cookieDomain: binding.cookieDomain,
+		projectId,
+		organizationId: deployment.project.organizationId,
+	});
+	const cookieDomain =
+		trustedCookieDomain &&
+		origin &&
+		isHostWithinDomain(new URL(origin).hostname, trustedCookieDomain)
+			? trustedCookieDomain
+			: null;
 	return {
 		scope: projectId,
+		analytics: c.req.path.includes("/auth/analytics/")
+			? await resolveAuthAnalyticsRuntime(projectId, origin)
+			: undefined,
 		store: databaseStore(binding.databaseId),
 		schemaKey: binding.databaseId,
 		tables: PLOY_AUTH_TABLES,
@@ -235,13 +306,22 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			allowSignups: binding.allowSignups,
 			requireName: binding.requireName,
 			sessionExpiry: binding.sessionExpiry,
+			sessionUpdateAge: binding.sessionUpdateAge,
+			sessionMaxLifetime: binding.sessionMaxLifetime,
+			sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
 			requireEmailVerification: binding.requireEmailVerification,
 			providers,
 			emailTemplates: binding.emailTemplates,
 		},
 		authBaseUrl: origin ? `${origin}/_ploy/auth` : null,
 		appOrigin: origin,
-		isAllowedAppOrigin: (candidate: string) => candidate === origin,
+		isAllowedAppOrigin: (candidate: string) =>
+			candidate === origin ||
+			(cookieDomain !== null &&
+				origin !== null &&
+				isOriginWithinCookieDomain(candidate, cookieDomain, origin)),
+		cookieDomain,
+		validatedCookieDomain: trustedCookieDomain,
 		clientIp: c.req.header("X-Ploy-Client-Ip") ?? null,
 		secureCookies: origin
 			? origin.startsWith("https:")
@@ -263,6 +343,15 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			},
 		}),
 		onEmailError: logEmailError(projectId),
+		hooks: binding.hooksEnabled
+			? deploymentAuthHooks({
+					projectId,
+					deploymentId,
+					host: origin
+						? new URL(origin).host
+						: deployment.project.deploymentUrl,
+				})
+			: null,
 	};
 }
 

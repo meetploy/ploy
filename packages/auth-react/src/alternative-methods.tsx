@@ -21,6 +21,9 @@ const REDIRECT_ERRORS: Record<string, string> = {
 	account_exists:
 		"An account with this email already exists. Sign in with your existing method first.",
 	signups_disabled: "Sign-ups are disabled for this app.",
+	signup_blocked: "Sign-up is not allowed for this account.",
+	signin_blocked: "Sign-in is not allowed for this account.",
+	hook_failed: "Sign-in is temporarily unavailable. Please try again.",
 	email_required: "The provider did not share a verified email address.",
 	invalid_state: "Your sign-in attempt expired. Please try again.",
 	rate_limited: "Too many attempts. Please try again later.",

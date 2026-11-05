@@ -26,6 +26,7 @@ import {
 	timestamp,
 	unique,
 	uniqueIndex,
+	foreignKey,
 } from "drizzle-orm/pg-core";
 
 import {
@@ -39,6 +40,7 @@ import type {
 	RequestAttribution,
 	DiagnosticEvent,
 	WorkerJobKind,
+	SandboxCreationAttempt,
 } from "@meetploy/shared";
 
 export {
@@ -71,6 +73,13 @@ const DEVELOPMENT_ENCRYPTION_KEY =
 const SECRET_HKDF_INFO = "ploy-secret-envelope-kek:v1";
 
 export const secretEncryptionContexts = {
+	productAnalyticsPseudonymSecret: "product_analytics_config.pseudonym_secret",
+	analyticsPersonDistinctId: "product_analytics_person.distinct_id",
+	analyticsPersonEmail: "product_analytics_person.email",
+	analyticsPersonOrganization: "product_analytics_person.organization_id",
+	productAnalyticsRevenueSigningSecret:
+		"product_analytics_revenue_source.signing_secret",
+	repositoryBrokerToken: "repository_broker_lease.token",
 	accountAccessToken: "account.access_token",
 	accountRefreshToken: "account.refresh_token",
 	accountIdToken: "account.id_token",
@@ -513,6 +522,18 @@ export enum DnsManagementMode {
 	THIRD_PARTY = "third_party",
 }
 
+/** Lifecycle of a hostname's certificate on the Google load balancer edge. */
+export enum EdgeCertificateState {
+	/** DNS does not point at the edge yet, so no certificate can be issued. */
+	WAITING_DNS = "waiting_dns",
+	/** DNS points at the edge; Caddy is obtaining the certificate. */
+	ISSUING = "issuing",
+	/** Caddy's current certificate is served by the load balancer. */
+	SYNCED = "synced",
+	/** The last issuance or upload attempt failed; see lastError. */
+	FAILED = "failed",
+}
+
 export enum DnsProvider {
 	SELF_HOSTED = "self_hosted",
 	GOOGLE_CLOUD_DNS = "google_cloud_dns",
@@ -563,6 +584,19 @@ export enum EmailMessageStatus {
 	COMPLAINED = "complained",
 	REJECTED = "rejected",
 	FAILED = "failed",
+}
+
+export enum EmailInboundStatus {
+	/** Waiting for delivery to the project's worker. */
+	RECEIVED = "received",
+	DELIVERED = "delivered",
+	/** The worker called `setReject()`. */
+	REJECTED = "rejected",
+	FAILED = "failed",
+	/** Never delivered: no route, spam, a virus, or too large. */
+	DROPPED = "dropped",
+	/** A reply to a relayed forward, sent on to the original sender. */
+	RELAYED = "relayed",
 }
 
 export enum EmailSuppressionReason {
@@ -687,6 +721,10 @@ export const dnsManagementModeEnum = pgEnum(
 	"dns_management_mode",
 	enumToPgEnum(DnsManagementMode),
 );
+export const edgeCertificateStateEnum = pgEnum(
+	"edge_certificate_state",
+	enumToPgEnum(EdgeCertificateState),
+);
 export const dnsProviderEnum = pgEnum(
 	"dns_provider",
 	enumToPgEnum(DnsProvider),
@@ -722,6 +760,10 @@ export const emailPurposeEnum = pgEnum(
 export const emailMessageStatusEnum = pgEnum(
 	"email_message_status",
 	enumToPgEnum(EmailMessageStatus),
+);
+export const emailInboundStatusEnum = pgEnum(
+	"email_inbound_status",
+	enumToPgEnum(EmailInboundStatus),
 );
 export const emailSuppressionReasonEnum = pgEnum(
 	"email_suppression_reason",
@@ -864,10 +906,11 @@ export const organization = snakeCase.table(
 		assignedNameservers: text().array(),
 		// Build sandbox size; null uses the platform default.
 		buildMachineType: buildMachineTypeEnum(),
+		// Log and analytics retention in days; null uses the plan default.
+		logRetentionDays: integer(),
 	},
 	(table) => [
-		// The builder scans for soft-deleted organizations once a second, and log
-		// retention groups organizations by plan hourly.
+		// The builder scans for soft-deleted organizations once a second.
 		index("organization_status_idx").on(table.status),
 		index("organization_plan_idx").on(table.plan),
 	],
@@ -881,7 +924,10 @@ export const userOrganization = snakeCase.table(
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
-			.$onUpdate(() => new Date()),
+			.$onUpdate(
+				() =>
+					sql`greatest(clock_timestamp() AT TIME ZONE 'UTC', "user_organization"."updated_at" + interval '1 millisecond')`,
+			),
 		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -1166,6 +1212,7 @@ export const deployment = snakeCase.table(
 		githubDeploymentId: bigint({ mode: "number" }),
 		uploadDirSize: bigint({ mode: "number" }),
 		clearCache: boolean().notNull().default(false),
+		sourceVerified: boolean().notNull().default(false),
 		skewProtection: boolean().notNull().default(true),
 	},
 	(table) => [
@@ -1503,7 +1550,6 @@ export const liveLog = snakeCase.table(
 		index("live_log_unbilled_created_at_idx")
 			.on(table.createdAt)
 			.where(sql`${table.billedAt} is null`),
-		index("live_log_kind_idx").on(table.kind),
 		index("live_log_trace_id_idx").on(table.traceId),
 	],
 );
@@ -1559,12 +1605,14 @@ export const requestLog = snakeCase.table(
 			table.deploymentId,
 			table.timestamp,
 		),
-		index("request_log_created_at_idx").on(table.createdAt),
 		index("request_log_processed_at_idx").on(table.processedAt),
 		index("request_log_billed_at_idx").on(table.billedAt),
 		index("request_log_unbilled_created_at_idx")
 			.on(table.createdAt)
 			.where(sql`${table.billedAt} is null`),
+		// The request log views order by timestamp across a project's deployments
+		// and stop at the first page; without this index they read and sort every
+		// matching row (17 s for a busy organization's last day).
 		index("request_log_timestamp_deployment_idx").on(
 			table.timestamp,
 			table.deploymentId,
@@ -1688,6 +1736,43 @@ export const customDomain = snakeCase.table(
 			"custom_domain_branch_or_redirect",
 			sql`(${table.branch} IS NOT NULL) != (${table.redirectTo} IS NOT NULL)`,
 		),
+	],
+);
+
+// Certificates Caddy issued, mirrored into Google Certificate Manager so the
+// Gateway load balancer can serve them. Keyed by hostname without foreign keys:
+// GCP resources must still be cleaned up after the owning domain row is gone.
+export const edgeCertificate = snakeCase.table(
+	"edge_certificate",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		hostname: text().notNull().unique(),
+		state: edgeCertificateStateEnum()
+			.notNull()
+			.default(EdgeCertificateState.WAITING_DNS),
+		dnsPointsToEdge: boolean().notNull().default(false),
+		dnsCheckedAt: timestamp(),
+		nextDnsCheckAt: timestamp(),
+		dnsFailures: integer().notNull().default(0),
+		lastSweptAt: timestamp(),
+		storageKey: text(),
+		storageGeneration: text(),
+		fingerprintSha256: text(),
+		notAfter: timestamp(),
+		gcpCertificateName: text(),
+		gcpMapEntryName: text(),
+		lastSyncedAt: timestamp(),
+		lastError: text(),
+		removalRequestedAt: timestamp(),
+	},
+	(table) => [
+		index("edge_certificate_next_dns_check_at_idx").on(table.nextDnsCheckAt),
+		index("edge_certificate_state_idx").on(table.state),
 	],
 );
 
@@ -1893,9 +1978,12 @@ export const dbUsageLog = snakeCase.table(
 		metadata: jsonb(),
 	},
 	(table) => [
-		index("db_usage_log_organization_id_idx").on(table.organizationId),
-		index("db_usage_log_database_id_idx").on(table.databaseId),
-		index("db_usage_log_processed_at_idx").on(table.processedAt),
+		// Retention deletes one plan's expired rows by organization and age. A
+		// created_at-only scan walks every retained Enterprise row first.
+		index("db_usage_log_organization_id_created_at_idx").on(
+			table.organizationId,
+			table.createdAt,
+		),
 		index("db_usage_log_billed_at_idx").on(table.billedAt),
 		index("db_usage_log_unbilled_created_at_idx")
 			.on(table.createdAt)
@@ -1903,7 +1991,6 @@ export const dbUsageLog = snakeCase.table(
 		index("db_usage_log_insights_processed_at_idx").on(
 			table.insightsProcessedAt,
 		),
-		index("db_usage_log_created_at_idx").on(table.createdAt),
 	],
 );
 
@@ -2199,6 +2286,9 @@ export const sandbox = snakeCase.table(
 		// Named volume backing the sandbox filesystem; survives stop for resume
 		volumeName: text().notNull(),
 		image: text().notNull(),
+		launchPolicyKey: text(),
+		protectedLease: jsonb().$type<Record<string, unknown>>(),
+		creationAttempt: jsonb().$type<SandboxCreationAttempt>(),
 		sleepAfterS: integer().notNull().default(600),
 		keepAlive: boolean().notNull().default(false),
 		lastActiveAt: timestamp().notNull().defaultNow(),
@@ -2343,17 +2433,30 @@ export const projectAuthBinding = snakeCase.table(
 		jwtSecret: encryptedText(
 			secretEncryptionContexts.projectAuthJwtSecret,
 		).notNull(), // Per-project secret for signing JWTs
+		// Existing bindings remain usable; new provisioning explicitly starts false.
+		schemaReady: boolean().notNull().default(true),
+		previewsEnabled: boolean().notNull().default(true),
 		// Auth settings
 		accessTokenExpiry: integer().notNull().default(3600), // 1 hour in seconds
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
-		requireEmailVerification: boolean().notNull().default(false), // Require email verification
+		requireEmailVerification: boolean().notNull().default(true), // Require email verification
 		requireName: boolean().notNull().default(false), // Require name during signup
 		passwordEnabled: boolean().notNull().default(true),
 		passkeyEnabled: boolean().notNull().default(false),
 		magicLinkEnabled: boolean().notNull().default(false),
 		emailCodeEnabled: boolean().notNull().default(false),
 		sessionExpiry: integer().notNull().default(604800),
+		// Call the deployment's `auth` hooks on sign-up, sign-in and other events.
+		hooksEnabled: boolean().notNull().default(false),
+		// Extend a used session once its expiry is this old; 0 never extends.
+		sessionUpdateAge: integer().notNull().default(86400),
+		// Absolute cap in seconds after sign-in; null allows the platform maximum.
+		sessionMaxLifetime: integer(),
+		// Seconds /me may serve from a signed cookie; 0 disables the cache.
+		sessionCookieCacheMaxAge: integer().notNull().default(0),
+		// Parent domain shared by the session cookie; null keeps it host-only.
+		cookieDomain: text(),
 		// Sender for auth emails; null sends from the org's ploy.email domain.
 		emailDomainId: cText().references(() => emailDomain.id, {
 			onDelete: "set null",
@@ -2392,6 +2495,8 @@ export const projectAuthProvider = snakeCase.table(
 		).notNull(),
 		teamId: text(),
 		keyId: text(),
+		// Requested in addition to the scopes identity needs
+		scopes: text().array().notNull().default([]),
 	},
 	(table) => [
 		unique("project_auth_provider_binding_provider_unique").on(
@@ -2440,6 +2545,860 @@ export const queueMessage = snakeCase.table(
 );
 
 // Message delivery tracking
+
+export const nativeOauthCode = snakeCase.table(
+	"native_oauth_code",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		codeHash: text().notNull().unique(),
+		registrationRevision: integer(),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		clientId: text().notNull(),
+		redirectUri: text().notNull(),
+		codeChallenge: text().notNull(),
+		scope: text().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [index("native_oauth_code_user_id_idx").on(table.userId)],
+);
+
+export const nativeOauthGrant = snakeCase.table(
+	"native_oauth_grant",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		clientId: text().notNull(),
+		scope: text().notNull(),
+		registrationRevision: integer(),
+		expiresAt: timestamp().notNull(),
+		revokedAt: timestamp(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [index("native_oauth_grant_user_id_idx").on(table.userId)],
+);
+
+export const nativeOauthCredential = snakeCase.table(
+	"native_oauth_credential",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		grantId: cText()
+			.notNull()
+			.references(() => nativeOauthGrant.id, { onDelete: "cascade" }),
+		accessHash: text().notNull().unique(),
+		refreshHash: text().notNull().unique(),
+		accessExpiresAt: timestamp().notNull(),
+		usedAt: timestamp(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [index("native_oauth_credential_grant_id_idx").on(table.grantId)],
+);
+
+export const nativeOauthClient = snakeCase.table(
+	"native_oauth_client",
+	{
+		clientId: text().primaryKey(),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		name: text().notNull(),
+		redirectUris: text().array().notNull(),
+		scopes: text().array().notNull(),
+		revision: integer().notNull().default(1),
+		allowPublicLogin: boolean().notNull().default(false),
+		deletedAt: timestamp(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	(table) => [
+		index("native_oauth_client_organization_id_idx").on(table.organizationId),
+	],
+);
+
+export const nativeOauthConsent = snakeCase.table(
+	"native_oauth_consent",
+	{
+		tokenHash: text().primaryKey(),
+		userId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		clientId: text()
+			.notNull()
+			.references(() => nativeOauthClient.clientId, { onDelete: "cascade" }),
+		registrationRevision: integer().notNull(),
+		redirectUri: text().notNull(),
+		codeChallenge: text().notNull(),
+		scope: text().notNull(),
+		state: text().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [index("native_oauth_consent_client_id_idx").on(table.clientId)],
+);
+
+export const aiDelegation = snakeCase.table("ai_delegation", {
+	id: cText().primaryKey(),
+	projectId: cText()
+		.notNull()
+		.references(() => project.id, { onDelete: "cascade" }),
+	deploymentId: cText().references(() => deployment.id, {
+		onDelete: "cascade",
+	}),
+	tenantId: text().notNull(),
+	taskId: text().notNull(),
+	expiresAt: timestamp({ withTimezone: true }).notNull(),
+	revokedAt: timestamp({ withTimezone: true }),
+	createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+	requestCount: integer().notNull().default(0),
+	rateWindowStart: timestamp({ withTimezone: true }),
+	rateWindowCount: integer().notNull().default(0),
+});
+
+export const sandboxProjectPolicy = snakeCase.table(
+	"sandbox_project_policy",
+	{
+		projectId: cText()
+			.primaryKey()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		provider: text().notNull().default("docker"),
+		sourceKind: text().notNull().default("docker-image"),
+		image: text(),
+		templateName: text(),
+		templateSnapshotId: text(),
+		provenance: jsonb().$type<Record<string, unknown>>(),
+		capabilityProfile: text().notNull().default("isolated"),
+		revision: integer().notNull().default(1),
+		disabledAt: timestamp(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	(table) => [
+		index("sandbox_project_policy_organization_idx").on(table.organizationId),
+	],
+);
+
+export const sandboxRecipeOperation = snakeCase.table(
+	"sandbox_recipe_operation",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "restrict" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "restrict" }),
+		idempotencyKey: text().notNull(),
+		recipeHash: text().notNull(),
+		sourceDigest: text().notNull(),
+		recipe: jsonb().$type<Record<string, unknown>>().notNull(),
+		state: jsonb().$type<Record<string, unknown>>().notNull(),
+		phase: text().notNull().default("pending"),
+		errorCode: text(),
+		leaseOwner: text(),
+		leaseUntil: timestamp(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	(table) => [
+		unique("sandbox_recipe_operation_idempotency_unique").on(
+			table.organizationId,
+			table.projectId,
+			table.idempotencyKey,
+		),
+		index("sandbox_recipe_operation_project_idx").on(table.projectId),
+	],
+);
+export const privateProfileConnection = snakeCase.table(
+	"private_profile_connection",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		ownerId: text().notNull(),
+		connectionId: text().notNull(),
+		version: integer().notNull(),
+		revokedThroughVersion: integer().notNull().default(0),
+		nextProfileGeneration: integer().notNull().default(1),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+	},
+	(table) => [
+		primaryKey({
+			columns: [table.projectId, table.ownerId, table.connectionId],
+		}),
+	],
+);
+export const privateProtectedProfile = snakeCase.table(
+	"private_protected_profile",
+	{
+		id: text().primaryKey(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		ownerId: text().notNull(),
+		connectionId: text().notNull(),
+		version: integer().notNull(),
+		generation: integer().notNull(),
+		binding: jsonb().$type<Record<string, unknown>>().notNull(),
+		ciphertext: text().notNull(),
+		files: jsonb().$type<string[]>().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		revokedAt: timestamp(),
+	},
+	(table) => [
+		index("private_profile_connection_idx").on(
+			table.projectId,
+			table.ownerId,
+			table.connectionId,
+			table.version,
+		),
+	],
+);
+export const sandboxExecutionLease = snakeCase.table(
+	"sandbox_execution_lease",
+	{
+		id: text().primaryKey(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		ownerId: text().notNull(),
+		connectionId: text().notNull(),
+		version: integer().notNull(),
+		sandboxExternalId: text().notNull(),
+		active: boolean().notNull().default(true),
+		binding: jsonb().$type<Record<string, unknown>>().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		uniqueIndex("sandbox_lease_active_connection_idx")
+			.on(table.projectId, table.ownerId, table.connectionId)
+			.where(sql`${table.active} = true`),
+		index("sandbox_lease_project_idx").on(table.projectId),
+	],
+);
+export const privateProfileProtectionEvidence = snakeCase.table(
+	"private_profile_protection_evidence",
+	{
+		id: text().primaryKey(),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		sourceHash: text().notNull(),
+		provider: text().notNull(),
+		templateSnapshotId: text().notNull(),
+		observations: jsonb().$type<Record<string, unknown>>().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		index("private_profile_evidence_project_idx").on(
+			table.projectId,
+			table.sourceHash,
+		),
+	],
+);
+
+export const serviceRepositoryBroker = snakeCase.table(
+	"service_repository_broker",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText()
+			.notNull()
+			.unique()
+			.references(() => project.id, { onDelete: "cascade" }),
+		nativeClientId: text().notNull(),
+		nativeClientRevision: integer().notNull(),
+		issuer: text().notNull(),
+		serviceTokenHash: text().notNull(),
+		version: integer().notNull().default(1),
+		enabled: boolean().notNull().default(false),
+		publishEnabled: boolean().notNull().default(false),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp().notNull().defaultNow(),
+	},
+);
+export const repositoryBrokerGrant = snakeCase.table(
+	"repository_broker_grant",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		brokerId: cText()
+			.notNull()
+			.references(() => serviceRepositoryBroker.id, { onDelete: "cascade" }),
+		brokerVersion: integer().notNull(),
+		ownerUserId: cText()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		clientId: text().notNull(),
+		tenantId: text().notNull(),
+		repositoryId: cText().references(() => repository.id, {
+			onDelete: "cascade",
+		}),
+		repositorySnapshot: jsonb().$type<{
+			githubId: number;
+			installationId: string;
+			fullName: string;
+		}>(),
+		providerRepositoryId: text(),
+		permissions: text().array().notNull(),
+		version: integer().notNull().default(1),
+		status: text().notNull().default("pending"),
+		consentHash: text(),
+		consentExpiresAt: timestamp().notNull(),
+		expiresAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(t) => [
+		index("repository_broker_grant_owner_idx").on(t.brokerId, t.ownerUserId),
+		uniqueIndex("repository_broker_grant_active_repo_idx")
+			.on(t.brokerId, t.ownerUserId, t.tenantId, t.providerRepositoryId)
+			.where(sql`${t.status} = 'active'`),
+	],
+);
+export const repositoryBrokerLease = snakeCase.table(
+	"repository_broker_lease",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		brokerId: cText().notNull(),
+		grantId: cText().notNull(),
+		tenantId: text().notNull(),
+		ownerUserId: text().notNull(),
+		taskId: text().notNull(),
+		taskBindingKey: text().unique(),
+		operationKey: text().unique(),
+		commandId: text(),
+		publicationStatus: text(),
+		publicationResult: jsonb().$type<{
+			number: number;
+			url: string;
+			headSha: string;
+			base: string;
+		}>(),
+		status: text().notNull().default("pending"),
+		scopeHash: text().notNull(),
+		operation: text().notNull(),
+		commandHash: text(),
+		token: encryptedText(secretEncryptionContexts.repositoryBrokerToken),
+		expiresAt: timestamp().notNull(),
+		credentialExpiresAt: timestamp(),
+		credentialExpiryObserved: boolean().notNull().default(false),
+		nextCleanupAt: timestamp().notNull().defaultNow(),
+		revokedAt: timestamp(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(t) => [
+		index("repository_broker_lease_cleanup_idx")
+			.on(t.nextCleanupAt, t.expiresAt)
+			.where(sql`${t.revokedAt} IS NULL AND ${t.operation} <> 'bind'`),
+		index("repository_broker_lease_task_idx").on(
+			t.brokerId,
+			t.taskId,
+			t.commandId,
+		),
+		index("repository_broker_lease_grant_idx").on(t.grantId),
+	],
+);
+
+export interface ProductAnalyticsPropertyRule {
+	type: "string" | "number" | "boolean";
+	required?: boolean;
+	redact?: boolean;
+}
+export interface ProductAnalyticsEventSchema {
+	name: string;
+	version: number;
+	properties: Record<string, ProductAnalyticsPropertyRule>;
+}
+export const productAnalyticsConfig = snakeCase.table(
+	"product_analytics_config",
+	{
+		projectId: cText()
+			.primaryKey()
+			.references(() => project.id, { onDelete: "cascade" }),
+		enabled: boolean().notNull().default(false),
+		authIdentityEnabled: boolean().notNull().default(false),
+		identifiedUsersEnabled: boolean().notNull().default(false),
+		correlationEnabled: boolean().notNull().default(false),
+		allowedOrigins: jsonb().$type<string[]>().notNull().default([]),
+		eventSchemas: jsonb()
+			.$type<ProductAnalyticsEventSchema[]>()
+			.notNull()
+			.default([]),
+		monthlyEventLimit: integer().notNull().default(10000),
+		retentionDays: integer().notNull().default(30),
+		pseudonymSecret: encryptedText(
+			secretEncryptionContexts.productAnalyticsPseudonymSecret,
+		).notNull(),
+		updatedAt: timestamp().notNull().defaultNow(),
+	},
+	(t) => [
+		check(
+			"product_analytics_config_limits",
+			sql`${t.monthlyEventLimit} BETWEEN 1 AND 50000 AND ${t.retentionDays} BETWEEN 1 AND 30`,
+		),
+	],
+);
+export const productAnalyticsKey = snakeCase.table(
+	"product_analytics_key",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		kind: text().$type<"browser" | "server">().notNull(),
+		name: text().notNull(),
+		keyHash: text().notNull().unique(),
+		prefix: text().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		revokedAt: timestamp(),
+	},
+	(t) => [
+		index("product_analytics_key_project_idx").on(t.projectId),
+		check(
+			"product_analytics_key_kind",
+			sql`${t.kind} IN ('browser', 'server')`,
+		),
+	],
+);
+export const productAnalyticsEvent = snakeCase.table(
+	"product_analytics_event",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		eventId: text().notNull(),
+		name: text().notNull(),
+		version: integer().notNull(),
+		occurredAt: timestamp().notNull(),
+		receivedAt: timestamp().notNull().defaultNow(),
+		expiresAt: timestamp().notNull(),
+		anonymousId: text().notNull(),
+		actorId: text(),
+		source: text().$type<"browser" | "server">().notNull(),
+		properties: jsonb()
+			.$type<Record<string, string | number | boolean | null>>()
+			.notNull(),
+		dimensions: jsonb().$type<Record<string, string>>().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.eventId] }),
+		index("product_analytics_event_project_time_idx").on(
+			t.projectId,
+			t.occurredAt,
+		),
+		index("product_analytics_event_expiry_idx").on(t.expiresAt),
+	],
+);
+export const productAnalyticsBudget = snakeCase.table(
+	"product_analytics_budget",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		month: text().notNull(),
+		events: integer().notNull().default(0),
+	},
+	(t) => [primaryKey({ columns: [t.projectId, t.month] })],
+);
+
+export interface ProductAnalyticsRevenuePayload {
+	eventId: string;
+	kind: "purchase" | "refund" | "subscription";
+	occurredAt: string;
+	currency: string;
+	amountMinor: number;
+	referenceHash: string;
+	subscriptionStatus?: "active" | "paused" | "canceled";
+}
+export const productAnalyticsRevenueSource = snakeCase.table(
+	"product_analytics_revenue_source",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		name: text().notNull(),
+		signingSecret: encryptedText(
+			secretEncryptionContexts.productAnalyticsRevenueSigningSecret,
+		).notNull(),
+		lawfulBasisAcknowledgedAt: timestamp().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		revokedAt: timestamp(),
+	},
+	(t) => [
+		index("product_analytics_revenue_source_project_idx").on(t.projectId),
+	],
+);
+export const productAnalyticsRevenueInbox = snakeCase.table(
+	"product_analytics_revenue_inbox",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		sourceId: cText()
+			.notNull()
+			.references(() => productAnalyticsRevenueSource.id, {
+				onDelete: "cascade",
+			}),
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		eventId: text().notNull(),
+		payloadHash: text().notNull(),
+		payload: jsonb().$type<ProductAnalyticsRevenuePayload>().notNull(),
+		receivedAt: timestamp().notNull().defaultNow(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		unique("product_analytics_revenue_inbox_source_event").on(
+			t.sourceId,
+			t.eventId,
+		),
+		index("product_analytics_revenue_inbox_expiry_idx").on(t.expiresAt),
+	],
+);
+export const productAnalyticsRevenueOutbox = snakeCase.table(
+	"product_analytics_revenue_outbox",
+	{
+		inboxId: cText()
+			.primaryKey()
+			.references(() => productAnalyticsRevenueInbox.id, {
+				onDelete: "cascade",
+			}),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(t) => [
+		index("product_analytics_revenue_outbox_created_idx").on(t.createdAt),
+	],
+);
+export const productAnalyticsRevenueFact = snakeCase.table(
+	"product_analytics_revenue_fact",
+	{
+		sourceId: cText()
+			.notNull()
+			.references(() => productAnalyticsRevenueSource.id, {
+				onDelete: "cascade",
+			}),
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		eventId: text().notNull(),
+		kind: text().$type<"purchase" | "refund" | "subscription">().notNull(),
+		occurredAt: timestamp().notNull(),
+		receivedAt: timestamp().notNull(),
+		expiresAt: timestamp().notNull(),
+		currency: text().notNull(),
+		amountMinor: bigint({ mode: "number" }).notNull(),
+		referenceHash: text().notNull(),
+		subscriptionStatus: text().$type<"active" | "paused" | "canceled">(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.sourceId, t.eventId] }),
+		index("product_analytics_revenue_fact_project_time_idx").on(
+			t.projectId,
+			t.occurredAt,
+		),
+		index("product_analytics_revenue_fact_expiry_idx").on(t.expiresAt),
+		check(
+			"product_analytics_revenue_fact_amount",
+			sql`${t.amountMinor} BETWEEN 0 AND 1000000000000`,
+		),
+	],
+);
+/**
+ * IDs an owner deleted, kept until the deleted row would have expired so a
+ * client retry of the same event ID is ignored instead of re-ingested.
+ * scope is "product" or "revenue:<sourceId>". Holds no payload.
+ */
+export const productAnalyticsDeletedEvent = snakeCase.table(
+	"product_analytics_deleted_event",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		scope: text().notNull(),
+		eventId: text().notNull(),
+		deletedAt: timestamp().notNull().defaultNow(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.scope, t.eventId] }),
+		index("product_analytics_deleted_event_expiry_idx").on(t.expiresAt),
+	],
+);
+export interface ProductAnalyticsDeletionFilter {
+	eventId?: string;
+	sourceId?: string;
+	name?: string;
+	currency?: string;
+	start?: string;
+	end?: string;
+}
+/** Who deleted how many analytics rows with which filter; never the deleted payload. */
+export const productAnalyticsDeletion = snakeCase.table(
+	"product_analytics_deletion",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// Plain reference: the audit outlives the member who deleted.
+		userId: text().notNull(),
+		kind: text().$type<"event" | "revenue">().notNull(),
+		filter: jsonb().$type<ProductAnalyticsDeletionFilter>().notNull(),
+		deleted: integer().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(t) => [
+		index("product_analytics_deletion_project_idx").on(
+			t.projectId,
+			t.createdAt,
+		),
+		check(
+			"product_analytics_deletion_kind",
+			sql`${t.kind} IN ('event', 'revenue')`,
+		),
+	],
+);
+
+/** Profile-free backend execution metadata. No credentials/private keys or custody-profile rows. */
+export const trustedBackendIssuer = snakeCase.table(
+	"trusted_backend_issuer",
+	{
+		id: text().primaryKey(),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "restrict" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "restrict" }),
+		trustedBackendOwnerId: text().notNull(),
+		backendPrincipalId: text().notNull(),
+		backendDeploymentId: text().notNull(),
+		issuerRevision: bigint({ mode: "number" }).notNull(),
+		keyRevision: bigint({ mode: "number" }).notNull(),
+		publicKey: text().notNull(),
+		certifiedResourceOwnerScopeHash: text().notNull(),
+		status: text().notNull(),
+		publicMetadata: jsonb().$type<Record<string, unknown>>().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		unique("trusted_backend_issuer_project_identity_unique").on(
+			table.organizationId,
+			table.projectId,
+			table.id,
+		),
+		index("trusted_backend_issuer_deployment_idx").on(
+			table.projectId,
+			table.backendDeploymentId,
+		),
+		check(
+			"trusted_backend_issuer_revisions_check",
+			sql`${table.issuerRevision} > 0 AND ${table.issuerRevision} <= 9007199254740991 AND ${table.keyRevision} > 0 AND ${table.keyRevision} <= 9007199254740991`,
+		),
+		check(
+			"trusted_backend_issuer_status_check",
+			sql`${table.status} IN ('active', 'revoked')`,
+		),
+		check(
+			"trusted_backend_issuer_metadata_object_check",
+			sql`jsonb_typeof(${table.publicMetadata}) = 'object'`,
+		),
+	],
+);
+
+export const executionAllocation = snakeCase.table(
+	"execution_allocation",
+	{
+		id: text().primaryKey(),
+		issuerId: text().notNull(),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "restrict" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "restrict" }),
+		trustedBackendOwnerId: text().notNull(),
+		taskOwnerId: text().notNull(),
+		tenantId: text().notNull(),
+		taskId: text().notNull(),
+		logicalSandboxId: text().notNull(),
+		issuerRevisionAtAdmission: bigint({ mode: "number" }).notNull(),
+		issuerKeyRevisionAtAdmission: bigint({ mode: "number" }).notNull(),
+		parentContentHash: text().notNull(),
+		parentContentRevision: bigint({ mode: "number" }).notNull(),
+		binding: jsonb().$type<Record<string, unknown>>().notNull(),
+		originalExecutionExpiresAt: timestamp().notNull(),
+		currentAttemptId: text(),
+		casRevision: bigint({ mode: "number" }).notNull(),
+		status: text().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		unique("execution_allocation_scoped_id_unique").on(
+			table.id,
+			table.organizationId,
+			table.projectId,
+		),
+		foreignKey({
+			name: "execution_allocation_issuer_scope_fk",
+			columns: [table.issuerId, table.organizationId, table.projectId],
+			foreignColumns: [
+				trustedBackendIssuer.id,
+				trustedBackendIssuer.organizationId,
+				trustedBackendIssuer.projectId,
+			],
+		}).onDelete("restrict"),
+		unique("execution_allocation_logical_identity_unique").on(
+			table.organizationId,
+			table.projectId,
+			table.trustedBackendOwnerId,
+			table.taskOwnerId,
+			table.tenantId,
+			table.taskId,
+			table.logicalSandboxId,
+		),
+		index("execution_allocation_issuer_idx").on(table.issuerId),
+		check(
+			"execution_allocation_revisions_check",
+			sql`${table.casRevision} > 0 AND ${table.casRevision} <= 9007199254740991 AND ${table.parentContentRevision} > 0 AND ${table.parentContentRevision} <= 9007199254740991 AND ${table.issuerRevisionAtAdmission} > 0 AND ${table.issuerRevisionAtAdmission} <= 9007199254740991 AND ${table.issuerKeyRevisionAtAdmission} > 0 AND ${table.issuerKeyRevisionAtAdmission} <= 9007199254740991`,
+		),
+		check(
+			"execution_allocation_status_check",
+			sql`${table.status} IN ('open', 'held', 'closed')`,
+		),
+		check(
+			"execution_allocation_binding_object_check",
+			sql`jsonb_typeof(${table.binding}) = 'object'`,
+		),
+	],
+);
+
+export const executionAttempt = snakeCase.table(
+	"execution_attempt",
+	{
+		id: text().primaryKey(),
+		allocationId: text().notNull(),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "restrict" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "restrict" }),
+		sandboxId: cText()
+			.notNull()
+			.references(() => sandbox.id, { onDelete: "restrict" }),
+		physicalSandboxId: text().notNull(),
+		epoch: bigint({ mode: "number" }).notNull(),
+		bootId: text().notNull(),
+		assignedScopeHash: text().notNull(),
+		requestHash: text().notNull(),
+		idempotencyKey: text().notNull(),
+		provider: text().notNull(),
+		providerHandle: text(),
+		active: boolean().notNull(),
+		casRevision: bigint({ mode: "number" }).notNull(),
+		status: text().notNull(),
+		binding: jsonb().$type<Record<string, unknown>>().notNull(),
+		journal: jsonb().$type<Record<string, unknown>>().notNull(),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		foreignKey({
+			name: "execution_attempt_allocation_scope_fk",
+			columns: [table.allocationId, table.organizationId, table.projectId],
+			foreignColumns: [
+				executionAllocation.id,
+				executionAllocation.organizationId,
+				executionAllocation.projectId,
+			],
+		}).onDelete("restrict"),
+		unique("execution_attempt_allocation_epoch_unique").on(
+			table.allocationId,
+			table.epoch,
+		),
+		unique("execution_attempt_physical_namespace_unique").on(
+			table.physicalSandboxId,
+		),
+		unique("execution_attempt_sandbox_unique").on(table.sandboxId),
+		unique("execution_attempt_idempotency_unique").on(
+			table.allocationId,
+			table.idempotencyKey,
+		),
+		unique("execution_attempt_boot_unique").on(
+			table.organizationId,
+			table.projectId,
+			table.bootId,
+		),
+		uniqueIndex("execution_attempt_provider_handle_unique")
+			.on(table.provider, table.providerHandle)
+			.where(sql`${table.providerHandle} IS NOT NULL`),
+		uniqueIndex("execution_attempt_active_slot_unique")
+			.on(table.allocationId)
+			.where(sql`${table.active} = true`),
+		check(
+			"execution_attempt_revisions_check",
+			sql`${table.epoch} > 0 AND ${table.epoch} <= 9007199254740991 AND ${table.casRevision} > 0 AND ${table.casRevision} <= 9007199254740991`,
+		),
+		check(
+			"execution_attempt_status_check",
+			sql`${table.status} IN ('reserved', 'allocating', 'controller-ready', 'restoring', 'auth-installed', 'starting', 'ready', 'stopping', 'erasing', 'erased', 'unknown', 'failed')`,
+		),
+		check(
+			"execution_attempt_metadata_object_check",
+			sql`jsonb_typeof(${table.binding}) = 'object' AND jsonb_typeof(${table.journal}) = 'object'`,
+		),
+	],
+);
+
 export const queueMessageDelivery = snakeCase.table(
 	"queue_message_delivery",
 	{
@@ -2505,6 +3464,95 @@ export const workflowExecution = snakeCase.table(
 			table.status,
 			table.createdAt,
 		),
+	],
+);
+
+export const productAnalyticsPerson = snakeCase.table(
+	"product_analytics_person",
+	{
+		id: text().primaryKey(),
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		distinctId: encryptedText(
+			secretEncryptionContexts.analyticsPersonDistinctId,
+		).notNull(),
+		email: encryptedText(secretEncryptionContexts.analyticsPersonEmail),
+		organizationId: encryptedText(
+			secretEncryptionContexts.analyticsPersonOrganization,
+		),
+		emailHash: text(),
+		organizationHash: text(),
+		assertion: text().$type<"browser" | "server">().notNull(),
+		firstSeenAt: timestamp().notNull().defaultNow(),
+		lastSeenAt: timestamp().notNull(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		index("analytics_person_project_email_idx").on(t.projectId, t.emailHash),
+		index("analytics_person_project_org_idx").on(
+			t.projectId,
+			t.organizationHash,
+		),
+		index("analytics_person_expiry_idx").on(t.expiresAt),
+	],
+);
+export const productAnalyticsAlias = snakeCase.table(
+	"product_analytics_alias",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		anonymousHash: text().notNull(),
+		personId: text()
+			.notNull()
+			.references(() => productAnalyticsPerson.id, { onDelete: "cascade" }),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.anonymousHash] }),
+		index("analytics_alias_person_idx").on(t.projectId, t.personId),
+	],
+);
+export const analyticsRequestLink = snakeCase.table(
+	"analytics_request_link",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		requestId: text().notNull(),
+		correlationHash: text().notNull(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.requestId] }),
+		index("analytics_request_context_idx").on(t.projectId, t.correlationHash),
+		index("analytics_request_expiry_idx").on(t.expiresAt),
+	],
+);
+
+export const analyticsWebLink = snakeCase.table(
+	"analytics_web_link",
+	{
+		projectId: cText()
+			.notNull()
+			.references(() => productAnalyticsConfig.projectId, {
+				onDelete: "cascade",
+			}),
+		eventId: text().notNull(),
+		correlationHash: text().notNull(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.eventId] }),
+		index("analytics_web_context_idx").on(t.projectId, t.correlationHash),
+		index("analytics_web_expiry_idx").on(t.expiresAt),
 	],
 );
 
@@ -2787,6 +3835,69 @@ export const analyticsVisitor = snakeCase.table(
 	],
 );
 
+// Browser web analytics: opt-in, cookieless pageview beacons. Kept apart from
+// the request (Traffic) tables above; never stores raw IPs or user agents.
+export const webAnalyticsSite = snakeCase.table("web_analytics_site", {
+	projectId: cText()
+		.primaryKey()
+		.references(() => project.id, { onDelete: "cascade" }),
+	enabled: boolean().notNull().default(false),
+	autoInject: boolean().notNull().default(true),
+	// Public, publish-only site capability embedded in the tracking snippet.
+	siteToken: text().notNull().unique(),
+	createdAt: timestamp().notNull().defaultNow(),
+	updatedAt: timestamp().notNull().defaultNow(),
+});
+
+export const webAnalyticsEvent = snakeCase.table(
+	"web_analytics_event",
+	{
+		// No FK: high-volume table; rows expire with retention.
+		projectId: cText().notNull(),
+		eventId: text().notNull(),
+		deploymentId: cText().notNull(),
+		occurredAt: timestamp().notNull(),
+		// Daily, site-scoped HMAC; the salt lives only in Redis until midnight UTC.
+		visitorHash: text().notNull(),
+		sessionId: text().notNull(),
+		path: text().notNull(),
+		referrerHost: text(),
+		device: text().notNull(),
+		browser: text().notNull(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.eventId] }),
+		index("web_analytics_event_project_time_idx").on(t.projectId, t.occurredAt),
+		index("web_analytics_event_expiry_idx").on(t.expiresAt),
+	],
+);
+
+export const webAnalyticsSession = snakeCase.table(
+	"web_analytics_session",
+	{
+		projectId: cText().notNull(),
+		sessionId: text().notNull(),
+		startedAt: timestamp().notNull(),
+		lastSeenAt: timestamp().notNull(),
+		pageviews: integer().notNull().default(1),
+		entryPath: text().notNull(),
+		exitPath: text().notNull(),
+		referrerHost: text(),
+		device: text().notNull(),
+		browser: text().notNull(),
+		expiresAt: timestamp().notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.sessionId] }),
+		index("web_analytics_session_project_start_idx").on(
+			t.projectId,
+			t.startedAt,
+		),
+		index("web_analytics_session_expiry_idx").on(t.expiresAt),
+	],
+);
+
 export const AnalyticsDimension = {
 	CONTENT_TYPE: "content_type",
 	ORIGIN: "origin",
@@ -3022,6 +4133,8 @@ export const emailAccess = snakeCase.table(
 		reviewNote: text(),
 		// Emails each project may send per UTC day.
 		projectDailyLimit: integer().notNull().default(500),
+		// Shared across every project and email purpose; raised only by platform admins.
+		organizationDailyLimit: integer().notNull().default(100),
 	},
 	(table) => [index("email_access_status_idx").on(table.status)],
 );
@@ -3063,6 +4176,9 @@ export const emailDomain = snakeCase.table(
 		// Easy DKIM tokens; each becomes <token>._domainkey.<domain>.
 		dkimTokens: text().array().notNull().default([]),
 		mailFromDomain: text(),
+		// Custom domains only: whether the domain's MX points at Ploy Email.
+		// Platform domains always receive.
+		receivingEnabled: boolean().notNull().default(false),
 		verifiedAt: timestamp(),
 		lastCheckedAt: timestamp(),
 		lastError: text(),
@@ -3089,6 +4205,8 @@ export const emailMessage = snakeCase.table(
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		// Logical history reference: retain it after inbound retention without a large-table FK scan.
+		inboundId: cText(),
 		emailDomainId: cText().references(() => emailDomain.id, {
 			onDelete: "set null",
 		}),
@@ -3136,7 +4254,171 @@ export const projectEmailBinding = snakeCase.table("project_email_binding", {
 	fromAddress: text(),
 	// `email.allowed_from` patterns; empty allows any verified-domain sender.
 	allowedFrom: text().array().notNull().default([]),
+	// Receive-only `<random>@in.ploy.email` address from `email.inbox`. Kept
+	// across deploys; needs no email access.
+	inboxAddress: text().unique(),
 });
+
+// Which project receives mail for an address (`support@acme.ploy.email`) or a
+// whole domain (`*@in.acme.com`), from `email.receive` in its production
+// ploy.yaml. A pattern belongs to at most one project of the organization.
+export const emailRoute = snakeCase.table(
+	"email_route",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// Normalized: lowercase address or `*@domain`.
+		pattern: text().notNull(),
+	},
+	(table) => [
+		uniqueIndex("email_route_org_pattern_unique").on(
+			table.organizationId,
+			table.pattern,
+		),
+		index("email_route_project_id_idx").on(table.projectId),
+	],
+);
+
+// One row per received message and recipient. History table: keep reads
+// indexed.
+export const emailInbound = snakeCase.table(
+	"email_inbound",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		// Null when no project routes the recipient.
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		sesMessageId: text().notNull(),
+		sesReceivedAt: timestamp(),
+		// Fail closed for historical rows and unauthenticated/automated mail.
+		failureNotificationsAllowed: boolean().notNull().default(false),
+		recipient: text().notNull(),
+		// SMTP MAIL FROM.
+		envelopeFrom: text().notNull(),
+		// From, Reply-To and Message-ID headers, used for replies.
+		fromAddress: text(),
+		replyTo: text(),
+		messageId: text(),
+		subject: text().notNull().default(""),
+		s3Bucket: text(),
+		// Cleared once the stored message has expired.
+		s3Key: text(),
+		size: integer(),
+		status: emailInboundStatusEnum()
+			.notNull()
+			.default(EmailInboundStatus.RECEIVED),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp(),
+		rejectReason: text(),
+		error: text(),
+		deliveredAt: timestamp(),
+	},
+	(table) => [
+		uniqueIndex("email_inbound_message_recipient_unique").on(
+			table.sesMessageId,
+			table.recipient,
+		),
+		index("email_inbound_org_created_idx").on(
+			table.organizationId,
+			table.createdAt,
+		),
+		index("email_inbound_status_next_attempt_idx").on(
+			table.status,
+			table.nextAttemptAt,
+		),
+	],
+);
+
+// Durable outbox. A sending row is never reclaimed: SES has no idempotency key,
+// so an interrupted/ambiguous dispatch cannot safely be retried.
+export const emailDeliveryNotification = snakeCase.table(
+	"email_delivery_notification",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		inboundId: cText()
+			.notNull()
+			.references(() => emailInbound.id, { onDelete: "cascade" }),
+		kind: text().$type<"sender_failure" | "owner_alert">().notNull(),
+		reason: text().$type<"mailbox_missing" | "delivery_failed">(),
+		dedupeKey: text().notNull().unique(),
+		status: text()
+			.$type<"pending" | "sending" | "sent" | "suppressed" | "failed">()
+			.notNull()
+			.default("pending"),
+		attempts: integer().notNull().default(0),
+		nextAttemptAt: timestamp().notNull().defaultNow(),
+		lastError: text(),
+		providerMessageId: text(),
+		sentAt: timestamp(),
+	},
+	(table) => [
+		index("email_delivery_notification_inbound_id_idx").on(table.inboundId),
+		index("email_delivery_notification_status_next_attempt_idx").on(
+			table.status,
+			table.nextAttemptAt,
+		),
+	],
+);
+
+// A private reply address from `forward(to, headers, { relayReplies: true })`.
+// Mail that `replier` sends to `address` goes on to `recipient` from `sender`,
+// so the forward target answers as the address the email was received at.
+export const emailReplyRelay = snakeCase.table(
+	"email_reply_relay",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// `support+ploy-<token>@acme.com`, lowercase.
+		address: text().notNull().unique(),
+		// Where the forwarded email was received; relayed replies are sent from it.
+		sender: text().notNull(),
+		// The forward target, the only address whose replies are relayed.
+		replier: text().notNull(),
+		// The original sender, who receives relayed replies.
+		recipient: text().notNull(),
+		// Threading headers for relayed replies.
+		inReplyTo: text(),
+		references: text(),
+		// Extended on every relayed reply.
+		expiresAt: timestamp().notNull(),
+	},
+	(table) => [
+		index("email_reply_relay_project_id_idx").on(table.projectId),
+		index("email_reply_relay_expires_at_idx").on(table.expiresAt),
+	],
+);
 
 // Addresses that must not be emailed. Hard bounces apply platform-wide
 // (organizationId null); complaints only to the organization that sent.

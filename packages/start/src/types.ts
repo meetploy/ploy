@@ -250,7 +250,8 @@ export interface EnhancedWorkflowStep {
 		name: string,
 		fn: () => T | Promise<T>,
 		opts?: {
-			retries?: number;
+			/** Callback retries only; false disables automatic callback retries, not crash replay. */
+			retries?: number | false;
 			timeout?: number;
 			input?: unknown;
 		},

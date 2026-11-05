@@ -1,3 +1,5 @@
+import type { SandboxCapabilityProfile } from "./sandbox-policy.js";
+
 export const BUILD_SANDBOX_PREFIX = "ploy-build:";
 
 /**
@@ -62,8 +64,8 @@ export interface SandboxProcessInfo {
 	pid: number | null;
 	/** The command the process was started with. */
 	command: string;
-	/** "running" while alive; "completed" on exit 0; "failed" otherwise. */
-	status: "running" | "completed" | "failed";
+	/** "unknown" means launch outcome is uncertain; never blindly replay the command. */
+	status: "running" | "completed" | "failed" | "unknown";
 	/** Exit code once finished; null while still running. */
 	exitCode: number | null;
 	/** ISO timestamp of when the process was started. */
@@ -91,7 +93,7 @@ export interface SandboxClient {
 	/** Start a long-running command in the background; returns immediately. */
 	startProcess: (
 		command: string,
-		options?: ExecOptions,
+		options?: ProcessOptions,
 	) => Promise<SandboxProcessInfo>;
 	/** List the background processes started in this sandbox. */
 	listProcesses: () => Promise<SandboxProcessInfo[]>;
@@ -105,6 +107,9 @@ export interface SandboxClient {
 	killProcess: (processId: string) => Promise<void>;
 	createSession: (options?: SandboxSessionOptions) => Promise<SandboxSession>;
 	destroy: () => Promise<void>;
+	readonly capabilities?: SandboxInspectionCapabilities;
+	/** Observe without creating, resuming, refreshing credentials or touching idle activity. */
+	inspect: (options?: SandboxInspectOptions) => Promise<SandboxInspection>;
 }
 
 export interface SandboxSessionOptions {
@@ -135,7 +140,7 @@ export interface SandboxSession {
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
 	startProcess: (
 		command: string,
-		options?: ExecOptions,
+		options?: ProcessOptions,
 	) => Promise<SandboxProcessInfo>;
 	listProcesses: () => Promise<SandboxProcessInfo[]>;
 	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
@@ -172,6 +177,9 @@ export interface SandboxLaunchOptions {
 	ttlSeconds?: number;
 	resources?: { memoryMb: number; cpus: number; pids: number };
 	image?: string;
+	/** Trusted operator recipe only; customer worker launch options cannot set this. */
+	capabilityProfile?: SandboxCapabilityProfile;
+	launchPolicyKey?: string;
 	sleepAfterS?: number;
 	keepAlive?: boolean;
 	envVars?: Record<string, string>;
@@ -202,9 +210,45 @@ export interface SandboxFileReadRequest {
 	path: string;
 	sessionId?: string;
 }
+export interface SandboxInspectionCapabilities {
+	readonly readOnlyInspection: true;
+}
+export interface SandboxInspectOptions {
+	processId?: string;
+	/** Absolute path inside this sandbox; never a shell command. */
+	markerPath?: string;
+}
+export type SandboxInspectionState =
+	| "running"
+	| "stopped"
+	| "transitioning"
+	| "missing"
+	| "destroyed"
+	| "unknown";
+export interface SandboxInspection {
+	state: SandboxInspectionState;
+	/** True only after an authoritative fully-stopped provider observation. */
+	knownStopped: boolean;
+	/** DB reservation evidence, independent from provider liveness. */
+	reservation: "none" | "pending" | "allocated" | "destroyed";
+	process: SandboxProcessInfo | null;
+	/** null means unobserved, unsupported or inaccessible; false means definite absence. */
+	markerPresent: boolean | null;
+}
+export interface SandboxNamespace {
+	readonly capabilities?: SandboxInspectionCapabilities;
+	get: (id: string) => SandboxClient;
+}
 
 export interface SandboxInfo {
 	id: string;
 	externalId: string;
 	status: SandboxLifecycleStatus;
+}
+export interface ProcessOptions extends ExecOptions {
+	/** Stable caller-owned id. Reusing it ensures at-most-once launch while sandbox files survive. */
+	processId?: string;
+}
+export interface SandboxProcessStartRequest extends SandboxExecRequest {
+	options?: ProcessOptions;
 }

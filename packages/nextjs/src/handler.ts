@@ -1,7 +1,7 @@
 /**
  * Ploy development handler for Next.js.
  *
- * This module provides route handlers for queue, workflow, and cron
+ * This module provides route handlers for queue, workflow, cron, and email
  * processing during local development. It eliminates the need for users to create
  * their own handler routes.
  *
@@ -14,7 +14,12 @@
  * @packageDocumentation
  */
 
+import { AUTH_HOOK_HEADER, runAuthHook } from "./auth-hook-runtime.js";
 import { getPloyContext } from "./context.js";
+import {
+	createEmailError,
+	createInboundEmailMessage,
+} from "./email-inbound-runtime.js";
 import { importPloyHandlers } from "./handlers-source.js";
 import {
 	createWorkflowRuntime,
@@ -24,6 +29,8 @@ import {
 
 import type { PloyEnv } from "./types.js";
 import type {
+	AuthHooks,
+	EmailHandler,
 	ExecutionContext,
 	QueueMessageEvent,
 	ScheduledEvent,
@@ -56,6 +63,8 @@ interface PloyHandlers {
 		env: PloyEnv,
 		ctx: ExecutionContext,
 	) => void | Promise<void>;
+	email?: EmailHandler<PloyEnv>;
+	auth?: AuthHooks<PloyEnv>;
 }
 
 /**
@@ -241,7 +250,6 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 	const apiUrl = process.env.PLOY_MOCK_SERVER_URL ?? "http://localhost:4003";
 	const workflowName = request.headers.get("X-Ploy-Workflow-Name");
 	const executionId = request.headers.get("X-Ploy-Execution-Id");
-
 	const handlers = await getHandlers();
 	if (!handlers?.workflows) {
 		return createResponse(
@@ -255,45 +263,48 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			{ status: 400 },
 		);
 	}
-
 	const runtime = createWorkflowRuntime({
 		post: (path, body) =>
 			fetch(`${apiUrl}/workflow/${path}`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body,
+				signal: AbortSignal.timeout(15000),
 			}),
 		formatError: formatErrorForStorage,
 	});
-	const fail = (error: Error) =>
-		fetch(`${apiUrl}/workflow/fail`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ executionId, error: error.message }),
-		}).catch(() => {});
-
 	try {
 		const input: unknown = await request.json();
 		const { env } = getPloyContext();
-
 		const workflowEntry = handlers.workflows[workflowName];
-		const workflowFn = workflowEntry?.handler;
-		if (typeof workflowFn !== "function") {
-			const error = new Error(
-				workflowName in handlers.workflows
-					? `Invalid workflow definition for: ${workflowName}. Expected { handler: Function, onError?: Function }.`
-					: `Unknown workflow: ${workflowName}`,
-			);
-			await fail(error);
+		if (typeof workflowEntry?.handler !== "function") {
+			const error = new Error(`Invalid or unknown workflow: ${workflowName}`);
+			await runtime
+				.executeWorkflow(
+					executionId,
+					() => {
+						throw error;
+					},
+					input,
+					env,
+					0,
+				)
+				.catch((failure: unknown) => {
+					if (
+						failure instanceof Error &&
+						failure.name === "WorkflowAcknowledgementError"
+					) {
+						throw failure;
+					}
+				});
 			return createResponse(
 				{ success: false, error: error.message },
 				{ status: 400 },
 			);
 		}
-
 		const output = await runtime.executeWorkflow(
 			executionId,
-			workflowFn,
+			workflowEntry.handler,
 			input,
 			env,
 			0,
@@ -312,14 +323,15 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		}
 		return createResponse({ success: true, output });
 	} catch (error) {
-		// eslint-disable-next-line no-console
-		console.error("[Ploy Handler] Workflow error:", error);
+		const acknowledgementPending =
+			error instanceof Error && error.name === "WorkflowAcknowledgementError";
 		return createResponse(
 			{
 				success: false,
+				...(acknowledgementPending ? { acknowledgementPending: true } : {}),
 				error: error instanceof Error ? error.message : String(error),
 			},
-			{ status: 500 },
+			{ status: acknowledgementPending ? 202 : 500 },
 		);
 	}
 }
@@ -335,13 +347,14 @@ export async function GET(): Promise<Response> {
 		hasQueueHandler: !!handlers?.message,
 		hasWorkflowHandlers: !!handlers?.workflows,
 		hasScheduledHandler: !!handlers?.scheduled,
+		hasEmailHandler: !!handlers?.email,
 		workflowNames: handlers?.workflows ? Object.keys(handlers.workflows) : [],
 	});
 }
 
 /**
- * POST handler - processes queue messages, workflow executions, and cron
- * triggers.
+ * POST handler - processes queue messages, workflow executions, cron
+ * triggers, and received emails.
  */
 export async function POST(request: Request): Promise<Response> {
 	// Check for queue message delivery
@@ -359,8 +372,95 @@ export async function POST(request: Request): Promise<Response> {
 		return await handleCronTrigger(request);
 	}
 
+	if (request.headers.get("X-Ploy-Email-Trigger") === "true") {
+		return await handleEmailTrigger(request);
+	}
+
+	if (request.headers.get(AUTH_HOOK_HEADER)) {
+		return await handleAuthHook(request);
+	}
+
 	return createResponse(
 		{ success: false, error: "Unknown request type" },
 		{ status: 400 },
 	);
+}
+/**
+ * Run one of the `auth` hooks exported from ploy.ts for the emulator's auth
+ * service, the same way the production wrapper does.
+ */
+async function handleAuthHook(request: Request): Promise<Response> {
+	try {
+		const { env, ctx: requestCtx } = getPloyContext();
+		const ctx: ExecutionContext = requestCtx ?? {
+			waitUntil: () => {},
+			passThroughOnException: () => {},
+		};
+		return await runAuthHook(await getHandlers(), request, env, ctx);
+	} catch (error) {
+		return createResponse(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			{ status: 500 },
+		);
+	}
+}
+
+/**
+ * Handle a received email from `ploy dev`'s "Send test email". Mirrors the
+ * production wrapper: the envelope arrives in `X-Ploy-Email-*` headers, the
+ * raw message is the body, and reply()/forward() go to the emulator.
+ */
+async function handleEmailTrigger(request: Request): Promise<Response> {
+	const handlers = await getHandlers();
+	if (!handlers?.email) {
+		return createResponse(
+			{
+				success: false,
+				code: "no_email_handler",
+				error:
+					"No email handler registered. Export an email(message, env, ctx) handler to receive email.",
+			},
+			{ status: 501 },
+		);
+	}
+
+	const apiUrl = process.env.PLOY_MOCK_SERVER_URL ?? "http://localhost:4003";
+	const inbound = await createInboundEmailMessage(
+		request,
+		async (path, init) => {
+			const response = await fetch(`${apiUrl}/email/${path}`, init);
+			const data = (await response.json().catch(() => null)) as {
+				code?: string;
+				message?: string;
+			} | null;
+			if (!response.ok) {
+				throw createEmailError(response.status, data);
+			}
+			return data;
+		},
+		createEmailError,
+	);
+
+	try {
+		const { env, ctx: requestCtx } = getPloyContext();
+		const ctx: ExecutionContext = requestCtx ?? {
+			waitUntil: () => {},
+			passThroughOnException: () => {},
+		};
+		await handlers.email(inbound.message, env, ctx);
+		return createResponse(inbound.result());
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.error("[Ploy Handler] Email error:", error);
+		return createResponse(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			{ status: 500 },
+		);
+	}
 }

@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { hashPassword } from "better-auth/crypto";
 
 import { closeRedisClient } from "@meetploy/cache";
 
@@ -9,6 +9,7 @@ import {
 	OrganizationRole,
 	tables,
 } from "./index.js";
+import { assertLocalSeedEnvironment } from "./seed-environment.js";
 
 import type { PgTable, TableConfig } from "drizzle-orm/pg-core";
 
@@ -19,15 +20,12 @@ import type { PgTable, TableConfig } from "drizzle-orm/pg-core";
  * @param uniqueKey The column name that serves as the unique identifier (usually 'id')
  * @returns The result of the insert operation
  */
-
 async function upsert<T extends TableConfig>(
 	table: PgTable<T>,
-
 	values: any,
 	uniqueKey = "id",
 ) {
 	return await db
-
 		.insert(table)
 		// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
 		.values(values)
@@ -40,86 +38,74 @@ async function upsert<T extends TableConfig>(
 }
 
 async function seed() {
-	// Insert installation record for self-hosted tracking
-	await upsert(tables.installation, {
-		id: "self-hosted-installation",
-		uuid: "00000000-0000-0000-0000-000000000000", // Fixed UUID for seeding
-		type: "self-host",
-	});
+	assertLocalSeedEnvironment();
+	try {
+		// Insert installation record for self-hosted tracking
+		await upsert(tables.installation, {
+			id: "self-hosted-installation",
+			uuid: "00000000-0000-0000-0000-000000000000", // Fixed UUID for seeding
+			type: "self-host",
+		});
 
-	// Insert user
-	await upsert(tables.user, {
-		id: "test-user-id",
-		name: "Test User",
-		email: "admin@example.com",
-		emailVerified: true,
-		onboardingCompleted: true,
-	});
+		// Insert user
+		await upsert(tables.user, {
+			id: "test-user-id",
+			name: "Test User",
+			email: "admin@example.com",
+			emailVerified: true,
+			onboardingCompleted: true,
+		});
 
-	// Insert account (GitHub OAuth)
-	await upsert(tables.account, {
-		id: "test-account-id",
-		providerId: "github",
-		accountId: "github-user-123",
-		userId: "test-user-id",
-		accessToken: "gho_example_token",
-	});
+		await upsert(tables.account, {
+			id: "test-account-id",
+			providerId: "credential",
+			accountId: "test-user-id",
+			userId: "test-user-id",
+			password: await hashPassword("ploy-local-password"),
+			accessToken: null,
+		});
 
-	// Insert organization
-	await upsert(tables.organization, {
-		id: "test-org-id",
-		name: "Test Organization",
-		plan: OrganizationPlan.PRO,
-	});
+		// Insert organization
+		await upsert(tables.organization, {
+			id: "test-org-id",
+			name: "Test Organization",
+			plan: OrganizationPlan.PRO,
+		});
 
-	// Insert user organization relationship
-	await upsert(tables.userOrganization, {
-		id: "test-user-org-id",
-		userId: "test-user-id",
-		organizationId: "test-org-id",
-		role: OrganizationRole.OWNER,
-	});
+		// Insert user organization relationship
+		await upsert(tables.userOrganization, {
+			id: "test-user-org-id",
+			userId: "test-user-id",
+			organizationId: "test-org-id",
+			role: OrganizationRole.OWNER,
+		});
 
-	// Insert project
-	await upsert(tables.project, {
-		id: "test-project-id",
-		name: "Sample Project",
-		organizationId: "test-org-id",
-		description: "A sample project",
-		deploymentUrl: "test-example-project",
-	});
+		// Insert project
+		await upsert(tables.project, {
+			id: "test-project-id",
+			name: "Sample Project",
+			organizationId: "test-org-id",
+			description: "A sample project",
+			repositoryId: null,
+			deploymentUrl: "test-example-project",
+		});
 
-	// Insert repository
-	await upsert(tables.repository, {
-		id: "test-repo-id",
-		githubId: 123456789,
-		name: "docs-repo",
-		fullName: "testuser/docs-repo",
-		description: "Sample repository",
-		url: "https://github.com/testuser/docs-repo",
-		cloneUrl: "https://github.com/testuser/docs-repo.git",
-		sshUrl: "git@github.com:testuser/docs-repo.git",
-		userId: "test-user-id",
-	});
+		await upsert(
+			tables.inviteCode,
+			{
+				id: "test-invite-code-id",
+				code: "555",
+			},
+			"code",
+		);
 
-	await upsert(
-		tables.inviteCode,
-		{
-			id: "test-invite-code-id",
-			code: "555",
-		},
-		"code",
-	);
-
-	// Link repository to project
-	await db
-		.update(tables.project)
-		.set({ repositoryId: "test-repo-id" })
-		.where(eq(tables.project.id, "test-project-id"));
-
-	// Open Redis sockets keep the seed process alive after database cleanup.
-	await closeDatabase();
-	closeRedisClient();
+		process.stdout.write(
+			"Local login: admin@example.com / ploy-local-password\n",
+		);
+	} finally {
+		await closeDatabase();
+		closeRedisClient();
+	}
 }
 
 void seed();

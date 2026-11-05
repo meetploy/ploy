@@ -1,6 +1,12 @@
 import { afterAll, describe, expect, test, vi } from "vitest";
 
-import { buildContainerEnv, refreshAiTokens } from "./manager.js";
+import { db } from "@meetploy/db";
+
+import {
+	buildContainerEnv,
+	refreshAiTokens,
+	resolveConfiguredProjectLaunch,
+} from "./manager.js";
 
 const { findProjects, findSandboxes } = vi.hoisted(() => {
 	vi.stubEnv("SANDBOX_PROVIDER", "boat");
@@ -17,6 +23,7 @@ vi.mock("@meetploy/db", () => ({
 		query: {
 			project: { findFirst: findProjects },
 			sandbox: { findMany: findSandboxes },
+			sandboxProjectPolicy: { findFirst: vi.fn(async () => undefined) },
 		},
 	},
 	tables: {},
@@ -112,3 +119,120 @@ test("does not mint build credentials during refresh after a control-plane resta
 	expect(await refreshAiTokens()).toBe(0);
 	expect(findProjects).not.toHaveBeenCalled();
 });
+
+function approvedProjectCredentialTests() {
+	test("approved project images receive no broad platform AI launch credential", async () => {
+		vi.stubEnv(
+			"SANDBOX_PROJECT_POLICIES",
+			JSON.stringify({
+				project: {
+					organizationId: "org",
+					image: `ghcr.io/example/runtime@sha256:${"a".repeat(64)}`,
+				},
+			}),
+		);
+		try {
+			const prep = await buildContainerEnv(
+				{
+					organizationId: "org",
+					projectId: "project",
+					bindingName: "Sandbox",
+					externalId: "task",
+				},
+				{
+					aiUrl: "https://gateway.example.test/ai",
+					aiToken: "synthetic-broad-token",
+				},
+				null,
+			);
+			expect(prep.secretEnv).toEqual({});
+			expect(prep.privateEnv).not.toHaveProperty("OPENAI_BASE_URL");
+			expect(prep.privateEnv).not.toHaveProperty("PLOY_AI_TOKEN");
+		} finally {
+			vi.stubEnv("SANDBOX_PROJECT_POLICIES", "");
+		}
+	});
+	test("approved project images never acquire a project-wide token during periodic refresh", async () => {
+		vi.stubEnv(
+			"SANDBOX_PROJECT_POLICIES",
+			JSON.stringify({
+				project: {
+					organizationId: "org",
+					image: `ghcr.io/example/runtime@sha256:${"a".repeat(64)}`,
+				},
+			}),
+		);
+		vi.stubEnv("SANDBOX_AI_URL", "https://gateway.example.test/ai");
+		findProjects.mockClear();
+		findSandboxes.mockResolvedValue([
+			{
+				organizationId: "org",
+				projectId: "project",
+				externalId: "task",
+				containerId: "task-runtime",
+			},
+		]);
+		try {
+			expect(await refreshAiTokens()).toBe(0);
+			expect(findProjects).not.toHaveBeenCalled();
+		} finally {
+			vi.stubEnv("SANDBOX_PROJECT_POLICIES", "");
+		}
+	});
+}
+
+describe(
+	"approved sandbox delegated AI boundary",
+	approvedProjectCredentialTests,
+);
+
+async function rejectNativeEnvironmentConflict() {
+	vi.stubEnv(
+		"SANDBOX_PROJECT_POLICIES",
+		JSON.stringify({
+			project: {
+				organizationId: "org",
+				image: `ghcr.io/example/runtime@sha256:${"a".repeat(64)}`,
+			},
+		}),
+	);
+	const policy = vi
+		.spyOn(db.query.sandboxProjectPolicy, "findFirst")
+		.mockResolvedValue({
+			projectId: "project",
+			organizationId: "org",
+			provider: "boat",
+			sourceKind: "boat-setup",
+			image: null,
+			templateName: "native",
+			templateSnapshotId: "pin",
+			provenance: {},
+			capabilityProfile: "isolated",
+			revision: 1,
+			disabledAt: null,
+			createdAt: new Date(),
+			updatedAt: new Date(),
+		});
+	try {
+		await expect(
+			resolveConfiguredProjectLaunch(
+				{
+					organizationId: "org",
+					projectId: "project",
+					externalId: "task",
+					bindingName: "Sandbox",
+				},
+				undefined,
+				null,
+			),
+		).rejects.toThrow("conflicts with the operator environment");
+	} finally {
+		policy.mockRestore();
+		vi.stubEnv("SANDBOX_PROJECT_POLICIES", "");
+	}
+}
+
+test(
+	"native project recipe cannot bypass an operator environment policy",
+	rejectNativeEnvironmentConflict,
+);

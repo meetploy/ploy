@@ -6,12 +6,15 @@
 		"index",
 		"hosted-pages",
 		"emails",
+		"sessions",
 		"components",
 		"nextjs",
 		"react",
 		"social",
 		"passkeys",
+		"subdomains",
 		"users",
+		"hooks",
 		"migrate"
 	]
 }

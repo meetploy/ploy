@@ -8,6 +8,14 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./resource-owner-scope": {
+			"types": "./dist/resource-owner-scope.d.ts",
+			"import": "./dist/resource-owner-scope.js"
+		},
+		"./seed-environment": {
+			"types": "./dist/seed-environment.d.ts",
+			"import": "./dist/seed-environment.js"
 		}
 	},
 	"module": "./dist/index.js",
@@ -34,11 +42,13 @@
 		"@octokit/auth-app": "8.1.1",
 		"@opentelemetry/api": "1.9.0",
 		"@steebchen/id": "1.5.0",
+		"better-auth": "catalog:",
 		"drizzle-orm": "1.0.0-rc.4",
 		"pg": "^8.16.3",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {
+		"@meetploy/sandbox-core": "workspace:*",
 		"@types/pg": "^8.15.5",
 		"drizzle-kit": "1.0.0-rc.4",
 		"ioredis": "5.8.0"

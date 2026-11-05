@@ -65,7 +65,8 @@ const publicIngressWorker :Workerd.Worker = (
   ],
   compatibilityDate = "2025-09-15",
   bindings = [
-    (name = "core", service = "main")
+    (name = "core", service = "main"),
+    (name = "PLOY_CLIENT_IP_HEADER", fromEnvironment = "PLOY_CLIENT_IP_HEADER")
   ]
 );
 
@@ -134,7 +135,8 @@ const worker :Workerd.Worker = (
     (name = "PLOY_TIMING_SAMPLE_RATE", fromEnvironment = "PLOY_TIMING_SAMPLE_RATE"),
     (name = "RESPONSE_COMPRESSION", fromEnvironment = "RESPONSE_COMPRESSION"),
     (name = "WORKER_STARTUP_CPU_LIMIT_MS", fromEnvironment = "WORKER_STARTUP_CPU_LIMIT_MS"),
-    (name = "TENANT_CPU_SHARE_LIMIT", fromEnvironment = "TENANT_CPU_SHARE_LIMIT")
+    (name = "TENANT_CPU_SHARE_LIMIT", fromEnvironment = "TENANT_CPU_SHARE_LIMIT"),
+    (name = "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS", fromEnvironment = "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS")
   ],
   tails = ["log"]
 );

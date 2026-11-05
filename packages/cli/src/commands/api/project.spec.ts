@@ -348,7 +348,7 @@ describe("project command", () => {
 	describe("project env", () => {
 		it("outputs JSON when --json is set on env list", async () => {
 			const variables = [
-				{ id: "v1", key: "API_URL", kind: "plaintext", value: "x" },
+				{ id: "v1", key: "API_URL", kind: "plaintext", value: "[REDACTED]" },
 			];
 			mockClient.GET.mockResolvedValueOnce({
 				data: { variables },

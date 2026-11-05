@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, rm, symlink, writeFile, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -326,4 +326,36 @@ describe("collectMigrationChecksums", () => {
 		});
 		expect(await collectMigrationChecksums(join(dir, "missing"))).toEqual({});
 	});
+});
+
+test("sends migration SQL and bookkeeping through the guarded operation", async function guardedOperation() {
+	const sourceDir = await mkdtemp(join(tmpdir(), "builder-guarded-migration-"));
+	try {
+		const migrationsDir = join(sourceDir, "migrations");
+		await mkdir(migrationsDir);
+		await writeFile(
+			join(migrationsDir, "001_rebuild.sql"),
+			"PRAGMA foreign_keys=OFF; SELECT 1; PRAGMA foreign_keys=ON;",
+		);
+		execDatabaseQueryMock.mockReset();
+		execDatabaseQueryMock.mockResolvedValue({});
+		mockDatabase([]);
+		await runProjectDbMigrations({
+			deploymentId: "dep_guarded",
+			migrationsDir,
+			organizationId: "org_guarded",
+			databaseBindings: [{ bindingName: "DB", databaseId: "db_guarded" }],
+		});
+		const calls = execDatabaseQueryMock.mock.calls.filter(([payload]) =>
+			payload.query.includes(`INSERT INTO ${PLOY_DB_MIGRATIONS_TABLE}`),
+		);
+		expect(calls).toHaveLength(1);
+		expect(calls[0][0]).toMatchObject({
+			databaseId: "db_guarded",
+			migration: true,
+		});
+		expect(calls[0][0].query).toContain("PRAGMA foreign_keys=OFF");
+	} finally {
+		await rm(sourceDir, { recursive: true, force: true });
+	}
 });

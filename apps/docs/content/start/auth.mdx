@@ -30,6 +30,8 @@ auth:
   binding: AUTH_DB
 ```
 
+Your application tables can live in the auth database and reference `ploy_users(id)` with foreign keys; a separate database is optional. See [sharing the auth database](/auth/users#same-database-foreign-keys-and-joins) for the additional migration binding, table-safety guidance, and local-development limitation.
+
 ### 3. Add AuthProvider
 
 Wrap your application with the `AuthProvider`:
@@ -224,7 +226,7 @@ interface AuthContextValue {
 }
 ```
 
-The session lives in an `HttpOnly` cookie, so there is no token to store or refresh in the browser.
+The session lives in an `HttpOnly` cookie, so your client code does not manage tokens. Calls to `/_ploy/auth/me` renew due [sliding sessions](/auth/sessions). If your app reads sessions only on the server, add the [Next.js auth middleware](/auth/nextjs#protect-routes-with-middleware) to forward renewed cookies to the browser. Social provider API tokens are separate from the session and are never exposed by `useAuth()`. Configure [additional scopes](/auth/social#request-additional-scopes) in the dashboard and retrieve them only from server code with [`getProviderToken`](/auth/social#call-the-provider-api).
 
 Failed calls reject with a `PloyAuthError` whose `code` matches the [error codes](#error-handling) below. See [Emails, sign-in links and passwords](/auth/emails) for the email and password methods.
 
@@ -348,6 +350,9 @@ Common error responses from auth endpoints:
 | 403    | `signups_disabled`    | Sign-ups are turned off                                                 |
 | 403    | `magic_link_disabled` | Sign-in links are turned off                                            |
 | 403    | `email_unavailable`   | Auth emails are off until email is enabled for the organization         |
+| 403    | `signup_blocked`      | An [auth hook](/auth/hooks) refused the sign-up                         |
+| 403    | `signin_blocked`      | An [auth hook](/auth/hooks) refused the sign-in                         |
+| 503    | `hook_failed`         | An [auth hook](/auth/hooks) failed or timed out, so the request failed  |
 | 409    | `user_exists`         | Email already registered                                                |
 | 429    | `rate_limited`        | Too many attempts; see `Retry-After`                                    |
 
@@ -364,6 +369,10 @@ Handle errors in your components:
 	}}
 />
 ```
+
+## Auth lifecycle hooks
+
+Use [auth hooks](/auth/hooks) to approve sign-ups and sign-ins or receive best-effort lifecycle notifications. For Next.js, export `auth` in `ploy.ts`; for a Ploy Start worker, register `.auth({ ... })` before `.build()`. Enable **Auth hooks** in the dashboard for deployed apps; `ploy dev` calls local hooks automatically.
 
 ## Full Example
 

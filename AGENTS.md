@@ -12,20 +12,23 @@ You can use the `commit` command to commit changes to the repository. Always com
 
 Skills live in `.agents/skills/` and are symlinked into `.claude/skills/`. Add new ones in `.agents/skills/` and symlink them, so every agent runtime picks them up. Use them instead of improvising the workflow, and read the whole `SKILL.md` — never truncate it with `head`, `grep`, or a partial read:
 
-| Skill             | Use it for                                                                                    |
-| ----------------- | --------------------------------------------------------------------------------------------- |
-| `migrations`      | Generating, editing, applying, or de-conflicting Drizzle migrations                           |
-| `pull-request`    | Opening/updating PRs, pushing branches, syncing with main, embedding screenshots in a PR body |
-| `changelog`       | Writing a public changelog entry under `apps/ui/src/content/changelog`                        |
-| `blog`            | Writing a blog post under `apps/ui/src/content/blog`                                          |
-| `knowledge-base`  | Writing a docs page with light/dark dashboard screenshots                                     |
-| `core-web-vitals` | Diagnosing and fixing LCP/CLS/INP regressions in the Next.js apps                             |
+| Skill                    | Use it for                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------- |
+| `local-test-environment` | Isolated UI/API, seeded password login, fresh signup invites, local Ploy Git and MinIO storage |
+| `migrations`             | Generating, editing, applying, or de-conflicting Drizzle migrations                            |
+| `pull-request`           | Opening/updating PRs, pushing branches, syncing with main, embedding screenshots in a PR body  |
+| `changelog`              | Writing a public changelog entry under `apps/ui/src/content/changelog`                         |
+| `blog`                   | Writing a blog post under `apps/ui/src/content/blog`                                           |
+| `knowledge-base`         | Writing a docs page with light/dark dashboard screenshots                                      |
+| `core-web-vitals`        | Diagnosing and fixing LCP/CLS/INP regressions in the Next.js apps                              |
 
 ### Ignore directories
 
 Ignore the `fs` directory. Do not read or modify files in this directory, as it is purely user-generated.
 
 ### Setup and Dependencies
+
+For local dashboard testing and screenshots, load `.agents/skills/local-test-environment/SKILL.md` first. Run `pnpm local:setup` then `pnpm local:dev`; log in at `http://localhost:3002/login` with `admin@example.com` / `ploy-local-password`. Signup remains invite-gated: `pnpm local:invite` prints a fresh one-use signup link. `pnpm local:check` verifies login/signup without a browser. This workflow uses dedicated local services, Ploy Git source storage and MinIO deployment storage, without GitHub or customer data. Do not use the destructive `pnpm setup` command on a shared stack.
 
 - `pnpm install` - Install all dependencies
 - `pnpm setup` - Full development environment setup (starts Docker, syncs DB, seeds data)
@@ -38,6 +41,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 - `pnpm dev` - Start all development servers (UI on :3002, API on :4002, Docs on :3005)
 - `pnpm build` - Build all applications for production. Always run this after finishing work on a feature.
 - `pnpm build:core` - Build all apps except UI and Docs
+- `pnpm --filter sandbox controller:bundle` - Regenerate the complete internal Root controller artifact after dependencies are built. Normal `pnpm build` also emits `apps/sandbox/dist/guest-controller/{controller.mjs,manifest.json}`; only the full manifest digest may pin a new recognized attempt. This does not select the new installer, register an image, configure an operator origin or enable execution. See `docs/execution-guest-controller.md`.
 - `pnpm clean` - Clean build artifacts and cache directories
 
 To build a single app, ALWAYS use a Turbo filter (e.g. `turbo run build --filter=<app>`). NEVER use `pnpm --filter <app> build` for builds: that runs the app's `tsc` directly without rebuilding workspace dependency packages first, so it compiles against stale `dist/` artifacts and produces spurious errors (e.g. "unknown enum value" or a cascade of `Cannot find module '@meetploy/...'`). Turbo's `build` depends on `^build`, so a Turbo filter builds the dependency packages in topological order first. If an isolated build fails with module-resolution or unknown-enum errors, it's the stale-dist symptom — run `pnpm build` from the root (or rebuild the specific dependency package with a Turbo filter); the `pnpm --filter <app> build` form alone will not fix it.
@@ -181,7 +185,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - **API Documentation**: OpenAPI/Swagger via @hono/zod-openapi
 - **GitHub Integration**: @octokit/rest for GitHub API, webhooks support
 - **Payments**: Stripe integration
-- **Email**: Nodemailer
+- **Email**: Ploy Email (`@meetploy/email`); account emails are sent from `PLATFORM_EMAIL_FROM` on a verified Ploy Email domain
 - **Build System**: Docker-based build environment for Next.js applications
 - **Analytics**: PostHog
 
@@ -212,6 +216,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 ### Database Operations
 
 - Use the local `migrations` skill for migration generation, review, edits, and merge conflicts.
+- `runMigrations()` requires an explicit nonblank `DATABASE_URL` before constructing a database client; it never falls back to a development target. For isolated tests, verify the resolved host, port and database belong to the owned fixture before importing/running the migrator. A container readiness check alone does not bind the Node process to that database.
 - Use Drizzle ORM with latest object syntax
 - The schema uses camelCase in TypeScript but the actual database columns are snake_case (tables are declared with `snakeCase.table()` from `drizzle-orm/pg-core`). When writing raw SQL, always use snake_case column names (e.g. `user_id`, not `userId`).
 - For reads: Use `db().query.<table>.findMany()` or `db().query.<table>.findFirst()`
@@ -230,6 +235,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Always use top-level `import`, never use require or dynamic imports
 - Use conventional commit message format and limit the commit message title to max 50 characters
 - Use the local `pull-request` skill for opening pull requests, writing/updating PR titles and descriptions, syncing a branch with main, and embedding screenshots in a PR body
+- Write pull request links in full (`https://github.com/meetploy/ploy/pull/<n>`) in every PR status, summary and handoff, never as a bare `#<n>`; a commit hash does not replace the PR link.
 - When writing pull request titles, use the conventional commit message format and limit to max 50 characters
 - When creating a pull request, always write/update both the PR title and description; if the PR's scope changes in later commits, update the title and description to reflect the final scope before handing it off
 - Always open pull requests as normal ready-for-review PRs, not draft PRs, unless the user explicitly asks for a draft

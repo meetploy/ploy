@@ -1,0 +1,45 @@
+# Privileged resource-owner certification
+
+The authenticated admin surface is `ploy api project sandbox-policy resource-owner inspect|approve|revoke|certify|pin-metadata|enroll|pin-registration`, backed by project-scoped API routes and fixed, authenticated observers. This is local implementation and verification, not hosted availability, installed grants or permission to execute a native task. Runtime policy and isolation/deletion qualification remain separate.
+
+## Explicit grant, independent observations
+
+`approveResourceOwnerGrant` and `revokeResourceOwnerGrant` resolve an actual existing Ploy session (CLI bearer session or same-origin browser session), require the existing organization-manager check, and recheck the live session and manager membership under database locks. Inputs select an explicit backend identity/signer and native account/org; they do not prove ownership. Project confirmation and exact policy/grant revision pins are required. The server derives actual project/deployment/binding facts. Only `provenance.executionResourceOwnerGrant` changes; unrelated native provenance is preserved. Revocation retains an incremented tombstone and needs no healthy Source deployment or provider.
+
+`readResourceOwnerCertification` accepts only organization/project selectors. It uses the actual platform database and fixed configured Boat client, never caller-injected observers, keys or API origins. It verifies current manager membership, policy and resource-owner bindings, then the authenticated native account, uniquely resolved configured organization with `owner` role, and the exact ready account-scoped named snapshot. `Org.active` is the default billing wallet, not membership validity; a valid nondefault explicit owner organization is supported. A documented server-configured name alias must resolve uniquely to a real provider organization ID, which is pinned in the grant. Named snapshots are account-scoped; their display-only source sandbox ID is not org-ownership evidence.
+
+A strict versioned projection is hashed with `execution-resource-owner-certification-v1`. The public certificate contains the full projection and hash, exact scope, grant/policy revisions, backend origin and DER-SPKI signer fingerprint. Observation timestamps are fresh bounds, not authority-hash inputs. Provider observations and the database snapshot are bounded and rechecked; late completion cannot continue the certification. Source identity cannot self-certify this hash. Missing genuine approval or ownership evidence remains a denial.
+
+## Revocation after enrollment
+
+A saved issuer hash is not evergreen authority. Growth-only ledger reads and initial allocation reservation compare current platform grant/projection/signers with the enrolled hash. Closed physical-create, controller-install and Root authorization factories use the growth view. INITIAL provision/start reread this cheap database guard; no native network observation is added inside the existing 250ms Source witness window. The initial allocation transaction uses the same retained PostgreSQL client and locks policy/membership before admission.
+
+Authentication-only issuer reads remain distinct so grant revocation does not itself strand exact-original read/stop/erase operations. Revocation is not a VM-stop or storage-erasure receipt. Original deadlines, signature checks, allocation locks, epoch/subject pins and one-shot dispatch semantics remain independently required.
+
+## Membership ABA protection
+
+`userOrganization.updatedAt` is a security fingerprint, not a fabricated revision. Its ORM update hook renders a database expression taking the maximum of the current database clock and the previous stamp plus one millisecond. Thus a demotion and promotion cannot restore an old grant fingerprint even within one clock tick or after clock rollback. The qualified column reference also supports the existing seed-style upsert. Deletion/recreation changes the membership ID. No database migration or other date-column hook changes.
+
+The audited production role writer is `routes/organization.ts`; ordinary add/invite/auth paths insert new memberships. The local-only seed upsert is audited separately. This does **not** prevent privileged raw SQL or explicit `updatedAt` overrides; such new writers must preserve this contract. Current exact membership ID, role and stamp are checked again by certification and growth admission.
+
+## Authenticated CLI preview and explicit apply
+
+`inspect` returns the native policy/grant plus independently observed native IDs and only existing server-approved request-signer bindings. It does not configure global keys. `approve` requires public backend/native selection JSON, exact project confirmation and current policy/grant revision pins. `certify` produces the independent current ownership observation. `pin-metadata` reports the actual native/controller publication facts, never a selected logical image claim.
+
+`enroll --descriptor public-issuer.json --expected-policy-revision N --expected-grant-revision N` previews by default. The JSON contains only `issuer`; `pin-registration` additionally requires `registration` with the explicitly approved logical alias and controller digest. To apply, repeat the operation explicitly with `--apply --confirm <exact-project-id> --source-head <preview-head> --descriptor-hash <preview-hash>`. A lost acknowledgement is not permission to replay; inspect current state and obtain a fresh preview. The server re-authenticates the actual Ploy session and manager, selects its own Source credentials/origin and native/key observers, and uses one physical PostgreSQL connection with current policy/membership locks. The CLI never accepts SQL connections, callback readers, Source tokens or private keys.
+
+Server-only configuration registries are distinct from native grants: `PLOY_EXECUTION_REQUEST_SIGNER_BINDINGS_JSON` supplies explicit versioned platform-request key scope and expected DER hashes; legacy `PLOY_EXECUTION_REQUEST_SIGNERS_JSON` still contains private material by opaque reference. `PLOY_EXECUTION_SOURCE_OBSERVERS_JSON` and its separate credentials map select the exact approved Source scope/origin and readonly identity credential. Ordinary organization managers cannot write these global maps. Absent or mismatched actual configuration fails closed; metadata files, Source assertions and fixtures are not authority.
+
+## Verification boundaries
+
+Pure projection, concrete-reader fake-provider and authenticated grant tests are deterministic. Actual Drizzle SQL rendering and opt-in owned PostgreSQL tests cover update/upsert, two real role flips, same-clock/backwards-clock expression inputs and membership replacement. PostgreSQL tests require their explicit isolated target and pin every database/cache environment family before importing application clients; they use only a connection-local temporary membership table.
+
+The ten INITIAL ACK state tests use a scoped coherent logical clock. They prove positive typed-ACK startup, exact private-write/start counts, taint, no replay and the exact 250ms method-lookup guard. They do not qualify hosted isolation. The unchanged nineteen original real-clock cases are separately required.
+
+## Managed names and actual pins
+
+The installed SDK accepts a named snapshot in `from`; it has no documented immutable snapshot-ID create selector or authoritative created-origin receipt. Ploy therefore accepts certified/private templates only in its managed `ploy-project-<recipe hash>` namespace. Names derive from the server operation ID, organization/project and exact recipe bytes. Ordinary callers cannot choose or overwrite them; changed-recipe retries deny, READY is terminal, maintenance remains SETUP-only, and the manual platform script rejects the reserved prefix. Before/after named-snapshot ID checks are defense in depth, not ABA proof against a privileged native administrator. This software append-only guarantee explicitly trusts Ploy platform operators, native-account administrators and the provider; hosted UID/secret/logging/deletion boundaries still require actual independent qualification.
+
+Native organization aliases are resolved by the fixed SDK and pinned to actual IDs. Each private CREATE invocation carries its own host-only ID, requires the existing bootstrap/admission/reservation mechanism, hashes the actual SDK request body and persists the original ID in immutable `creation.recipe.providerOrg`. Original read/stop/erase never adopts a fresh grant or current alias. Resource/operation IDs and namespace checks stay bound to the original persisted reference; a wrong-namespace 404 is never erasure evidence.
+
+`pin-metadata` reports actual native account/org/template/snapshot and the server-published controller recipe. Its controller checksum must equal the actual INITIAL `EXECUTION_CONTROLLER_HELPER_SHA256` artifact, not the separate optional guest-controller bundle hash. A logical image label is explicit authenticated operator approval of a mapping, not a native observation, Source image catalog or OCI digest.

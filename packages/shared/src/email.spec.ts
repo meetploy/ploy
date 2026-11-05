@@ -9,6 +9,7 @@ import {
 	parseEmailHeaders,
 	parseMailbox,
 	parseWorkerEmail,
+	untaggedEmailAddress,
 	WorkerEmailError,
 	type WorkerEmailSenderPolicy,
 } from "./email.js";
@@ -81,6 +82,28 @@ describe("matchEmailRoute", () => {
 		expect(matchEmailRoute(routes, "a@in.acme.com")).toBeNull();
 		expect(matchEmailRoute(routes, "a@notacme.com")).toBeNull();
 	});
+
+	it("routes a +tag to the address without it", () => {
+		expect(matchEmailRoute(routes, "Support+Order-42@acme.com")?.project).toBe(
+			"support",
+		);
+		expect(
+			matchEmailRoute(
+				[...routes, { pattern: "support+vip@acme.com", project: "vip" }],
+				"support+vip@acme.com",
+			)?.project,
+		).toBe("vip");
+	});
+});
+
+describe("untaggedEmailAddress", () => {
+	it("drops the +tag of the local part", () => {
+		expect(untaggedEmailAddress("Support+a+b@Acme.com")).toBe(
+			"support@acme.com",
+		);
+		expect(untaggedEmailAddress("support@acme.com")).toBe("support@acme.com");
+		expect(untaggedEmailAddress("+tag@acme.com")).toBe("+tag@acme.com");
+	});
 });
 
 describe("isSenderAllowed", () => {
@@ -98,6 +121,7 @@ describe("isSenderAllowed", () => {
 		expect(isSenderAllowed(policy, "hello@acme.ploy.email")).toBe(true);
 		expect(isSenderAllowed(policy, "support@acme.ploy.email")).toBe(true);
 		expect(isSenderAllowed(policy, "other@acme.ploy.email")).toBe(false);
+		expect(isSenderAllowed(policy, "support+42@acme.ploy.email")).toBe(true);
 	});
 });
 

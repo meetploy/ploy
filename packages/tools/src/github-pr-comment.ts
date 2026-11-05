@@ -144,7 +144,7 @@ export async function createOrUpdateConsolidatedPrComment(
 	branch: string,
 	commitSha: string,
 	projects: ProjectDeploymentInfo[],
-): Promise<void> {
+): Promise<boolean> {
 	try {
 		const body = formatConsolidatedPrCommentBody(projects);
 
@@ -155,7 +155,7 @@ export async function createOrUpdateConsolidatedPrComment(
 				branch,
 				projectCount: projects.length,
 			});
-			return;
+			return false;
 		}
 
 		const existingComment = await db.query.githubPrComment.findFirst({
@@ -191,7 +191,7 @@ export async function createOrUpdateConsolidatedPrComment(
 				commentId: existingComment.commentId,
 				projectCount: projects.length,
 			});
-			return;
+			return true;
 		}
 
 		const { data: comment } = await octokit.rest.issues.createComment({
@@ -251,9 +251,10 @@ export async function createOrUpdateConsolidatedPrComment(
 					comment_id: winner.commentId,
 					body,
 				});
+				return true;
 			}
 
-			return;
+			return false;
 		}
 
 		logger.info("Created consolidated PR comment", {
@@ -263,10 +264,12 @@ export async function createOrUpdateConsolidatedPrComment(
 			commentId: comment.id,
 			projectCount: projects.length,
 		});
+		return true;
 	} catch (error) {
 		logger.error(
 			"Failed to create/update consolidated PR comment",
 			error instanceof Error ? error : new Error(String(error)),
 		);
+		return false;
 	}
 }

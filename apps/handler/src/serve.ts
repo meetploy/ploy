@@ -9,8 +9,11 @@ import {
 	loadBuildManifest,
 	loadModulesFromFiles,
 	MIME_TYPES,
+	type LoadModulesResult,
 } from "@/load.js";
 import {
+	aiScopeCredential,
+	type AiTokenScope,
 	authRuntimePath,
 	brokerRuntimePath,
 	databaseRuntimePath,
@@ -20,13 +23,19 @@ import {
 	scopeDeploymentRequest,
 	serviceInvocationDepth,
 	MAX_SERVICE_DEPTH,
+	acquireServiceCallSlot,
 	SERVICE_CALL_MARKER,
 	type DeploymentServiceProps,
 	type ServiceCallMarker,
 	type ScopedServiceProps,
+	type ScopeCredential,
 } from "@/scoped-service.js";
-import { createToken } from "@/token.js";
-import { userWorkerId } from "@/worker-id.js";
+import {
+	handleWebAnalyticsRequest,
+	injectWebAnalytics,
+	prepareWebAnalyticsRequest,
+} from "@/web-analytics.js";
+import { userWorkerId, workerBindingIdentity } from "@/worker-id.js";
 
 import {
 	buildRedirectUrl,
@@ -39,8 +48,14 @@ import {
 	SANDBOX_RUNTIME_CODE,
 	SERVICE_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
+	parseCidrList,
+	resolveTrustedClientIp,
+	WEB_ANALYTICS_PREFIX,
 	type WorkerInvocationKind,
 	workerInvocationKind,
+	AI_DELEGATION_RUNTIME_CODE,
+	AUTH_HOOK_HEADER,
+	runAuthHook,
 } from "@meetploy/shared";
 import {
 	REQUEST_ID_HEADER,
@@ -184,6 +199,16 @@ export function initializeAuth(service, endpoint) {
 				return true;
 			} catch {
 				return false;
+			}
+		},
+		async getProviderToken(sessionToken, provider) {
+			try {
+				return await makeAuthRequest("/provider-token/" + encodeURIComponent(provider), "GET", null, sessionToken);
+			} catch (error) {
+				if (error?.status === 401 || error?.status === 404 || error?.status === 409) {
+					return null;
+				}
+				throw error;
 			}
 		},
 	};
@@ -602,6 +627,7 @@ export function initializeTimer(service, endpoint, deploymentHost) {
 
 // Ploy context runtime code - provides AsyncLocalStorage-based context for Next.js apps
 const AI_RUNTIME_CODE = `
+${AI_DELEGATION_RUNTIME_CODE}
 function __ployCreateAiErrorMessage(_status, bodyText, fallback) {
 	if (!bodyText) {
 		return fallback;
@@ -679,6 +705,7 @@ function __ployAssertSupportedAiRunOptions(options) {
 export function initializeAI(service, baseUrl, token) {
 	return {
 		aiGatewayLogId: null,
+		...__ployInitializeAiDelegation(service, baseUrl, token),
 		gateway(gatewayId) {
 			return {
 				async run() {
@@ -977,6 +1004,7 @@ const INVOCATION_LABELS: Record<WorkerInvocationKind, string> = {
 	queue: "Queue message",
 	timer: "Timer",
 	workflow: "Workflow execution",
+	email: "Email delivery",
 };
 
 /**
@@ -1019,19 +1047,15 @@ function createServiceUnavailableError(
 	return serviceError;
 }
 
-function withTraceHeaders(
+export function withTraceHeaders(
 	response: Response,
 	projectId: string,
 	deploymentId: string,
 ): Response {
-	const headers = new Headers(response.headers);
-	headers.set("x-ploy-project-id", projectId);
-	headers.set("x-ploy-deployment-id", deploymentId);
-	return new Response(response.body, {
-		status: response.status,
-		statusText: response.statusText,
-		headers,
-	});
+	const result = new Response(response.body, response);
+	result.headers.set("x-ploy-project-id", projectId);
+	result.headers.set("x-ploy-deployment-id", deploymentId);
+	return result;
 }
 
 const MINIMUM_COMPRESSION_SIZE = 1024;
@@ -1330,6 +1354,8 @@ interface Env extends DiagnosticEnv {
 	RESPONSE_COMPRESSION?: string;
 	WORKER_STARTUP_CPU_LIMIT_MS?: string;
 	TENANT_CPU_SHARE_LIMIT?: string;
+	/** Ingress proxy ranges allowed to set X-Real-IP for web analytics. */
+	WEB_ANALYTICS_TRUSTED_PROXY_CIDRS?: string;
 }
 
 const throttledTenants = new ThrottledTenants();
@@ -1413,6 +1439,10 @@ export function authProxyHeaders(
 		"X-Request-Id": context.requestId,
 		"X-Ploy-Attempt-Id": context.attemptId,
 		"X-Ploy-Public-Origin": context.publicOrigin,
+		// Marks public traffic, so server-only routes such as provider tokens and
+		// browser-only routes such as analytics consent can tell it apart.
+		"X-Ploy-Auth-Transport": "browser",
+
 		"Content-Type": request.headers.get("Content-Type") ?? "application/json",
 	};
 	for (const name of ["Authorization", "Cookie", "Origin", "Accept"]) {
@@ -1427,6 +1457,31 @@ export function authProxyHeaders(
 		headers["X-Ploy-Client-Ip"] = clientIp;
 	}
 	return headers;
+}
+
+/**
+ * The visitor IP for web analytics: the runtime's socket peer, or the
+ * `X-Real-IP` of a peer inside WEB_ANALYTICS_TRUSTED_PROXY_CIDRS (the ingress
+ * overwrites that header). A malformed range list trusts no proxy and counts
+ * nothing, rather than guessing.
+ */
+function webAnalyticsClientIp(
+	request: Request,
+	env: Pick<Env, "WEB_ANALYTICS_TRUSTED_PROXY_CIDRS">,
+): string | undefined {
+	let trustedProxies: ReturnType<typeof parseCidrList>;
+	try {
+		trustedProxies = parseCidrList(env.WEB_ANALYTICS_TRUSTED_PROXY_CIDRS);
+	} catch {
+		return undefined;
+	}
+	return (
+		resolveTrustedClientIp(
+			(request as Request & { cf?: { clientIp?: unknown } }).cf?.clientIp,
+			request.headers.get("X-Real-IP"),
+			trustedProxies,
+		) ?? undefined
+	);
 }
 
 export function resolvePublicProtocol(env: {
@@ -1513,7 +1568,7 @@ interface WorkerConfig {
 	compatibilityDate: string;
 	compatibilityFlags: string[];
 	mainModule: string;
-	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
+	modules: LoadModulesResult["modules"];
 	env: Record<string, unknown>;
 	globalOutbound: Fetcher;
 	// Enforced by Ploy's workerd build; upstream workerd ignores it.
@@ -1523,11 +1578,12 @@ interface WorkerConfig {
 interface HandlerContext {
 	exports: {
 		PloyScopedService: (options: { props: ScopedServiceProps }) => Fetcher;
+		PloyAiTokenService: (options: { props: AiTokenServiceProps }) => Fetcher;
 		PloyDeploymentService: (options: {
 			props: DeploymentServiceProps;
 		}) => Fetcher;
 	};
-	props?: ScopedServiceProps | DeploymentServiceProps;
+	props?: ScopedServiceProps | DeploymentServiceProps | AiTokenServiceProps;
 	waitUntil?: (promise: Promise<void>) => void;
 }
 
@@ -1687,6 +1743,11 @@ export async function tryServeDynamicAsset(
 	manifest: BuildManifest,
 	{ staticSite = false }: { staticSite?: boolean } = {},
 ): Promise<Response | null> {
+	// Fetch-cache keys are extensionless exact objects, never HTML/SPA fallbacks.
+	if (isPrivateNextJsCachePath(pathname)) {
+		const asset = await fetchAssetFromS3(s3Client, `${fsDir}assets${pathname}`);
+		return asset ? buildAssetResponse(asset, pathname) : null;
+	}
 	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 	const assetIndex = await getAssetIndex(s3Client, fsDir, manifest);
 	const fetchAsset = async (
@@ -1746,7 +1807,6 @@ export interface WrapperConfig {
 	deploymentId: string;
 	organizationId: string;
 	hasAI: boolean;
-	aiToken?: string;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
 	cacheBindings: CacheBinding[];
@@ -1915,12 +1975,17 @@ export function generateWrapperCode(config: WrapperConfig): string {
 
 	// Ploy Email: the facade's endpoint is pinned to this deployment, and the
 	// scoped internal service only accepts paths below it.
-	if (config.emailBinding?.bindingName) {
+	const emailEndpoint = JSON.stringify(
+		`http://internal${emailRuntimePath(config.projectId, config.deploymentId)}`,
+	);
+	if (config.emailBinding) {
 		imports.push(
-			'import { initializeEmail } from "./__ploy_runtime/email-runtime.js";',
+			'import { initializeEmail, createInboundEmail } from "./__ploy_runtime/email-runtime.js";',
 		);
+	}
+	if (config.emailBinding?.bindingName) {
 		envInjections.push(
-			`userEnv[${JSON.stringify(config.emailBinding.bindingName)}] = initializeEmail(withDiagnosticContext(platformEnv.__ployInternal, request), ${JSON.stringify(`http://internal${emailRuntimePath(config.projectId, config.deploymentId)}`)});`,
+			`userEnv[${JSON.stringify(config.emailBinding.bindingName)}] = initializeEmail(withDiagnosticContext(platformEnv.__ployInternal, request), ${emailEndpoint});`,
 		);
 	}
 
@@ -1942,13 +2007,18 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	}
 
 	if (config.hasAI) {
+		// The credential module comes before the user module so its fetch
+		// wrapper is in place before module-scope code captures fetch.
 		imports.push(
+			'import { bindAiTokenService, currentAiToken } from "./__ploy_runtime/ai-credential.js";',
 			'import { initializeAI } from "./__ploy_runtime/ai-runtime.js";',
 		);
 		envInjections.push(
-			`userEnv.AI = initializeAI(withDiagnosticContext(platformEnv.__ployAi, request), "http://ai/v1", ${JSON.stringify(config.aiToken)});`,
+			"bindAiTokenService(platformEnv.__ployAiToken);",
+			"const __ployAiToken = await currentAiToken();",
+			'userEnv.AI = initializeAI(withDiagnosticContext(platformEnv.__ployAi, request), "http://ai/v1", __ployAiToken);',
 			'userEnv.PLOY_AI_URL = "http://ai/v1";',
-			`userEnv.PLOY_AI_TOKEN = ${JSON.stringify(config.aiToken)};`,
+			"userEnv.PLOY_AI_TOKEN = __ployAiToken;",
 		);
 	}
 
@@ -2012,6 +2082,58 @@ export function generateWrapperCode(config: WrapperConfig): string {
 	const scheduledSource = config.handlersKey
 		? '(ployHandlers && typeof ployHandlers.scheduled === "function" ? ployHandlers : userWorkerModule)'
 		: "userWorkerModule";
+
+	// Received email, delivered by the platform's email-inbound job on the
+	// trusted internal path. Like cron triggers it never falls through to the
+	// fetch handler.
+	const emailSource = config.handlersKey
+		? '(ployHandlers && typeof ployHandlers.email === "function" ? ployHandlers : userWorkerModule)'
+		: "userWorkerModule";
+	const noEmailHandlerResponse = `new Response(JSON.stringify({ success: false, code: "no_email_handler", error: "No email handler found in this deployment. Export an email(message, env, ctx) handler to receive email." }), {
+				status: 501,
+				headers: { "Content-Type": "application/json" },
+			})`;
+	const emailTriggerHandler = `
+		if (trustedInternal && request.headers.get("X-Ploy-Email-Trigger") === "true") {${
+			config.emailBinding
+				? `
+			const emailHandlerModule = ${emailSource};
+			if (!emailHandlerModule || typeof emailHandlerModule.email !== "function") {
+				return ${noEmailHandlerResponse};
+			}
+			const inbound = await createInboundEmail(request, withDiagnosticContext(platformEnv.__ployInternal, request), ${emailEndpoint});
+			try {
+				await emailHandlerModule.email(inbound.message, userEnv, ctx);
+				return new Response(JSON.stringify(inbound.result()), {
+					headers: { "Content-Type": "application/json" },
+				});
+			} catch (error) {
+				if (isServiceUnavailableError(error)) {
+					return createServiceUnavailableResponse(error, request);
+				}
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				});
+			}`
+				: `
+			return ${noEmailHandlerResponse};`
+		}
+		}`;
+
+	// Ploy Auth hooks, called by the internal service on the trusted internal
+	// path while it serves an auth request for this deployment.
+	const authHookHandler = config.authBinding
+		? `
+		if (trustedInternal && request.headers.get(${JSON.stringify(AUTH_HOOK_HEADER)})) {
+			const __ployRunAuthHook = ${runAuthHook.toString()};
+			return await __ployRunAuthHook(${
+				config.handlersKey
+					? "(ployHandlers && ployHandlers.auth ? ployHandlers : userWorkerModule)"
+					: "userWorkerModule"
+			}, request, userEnv, ctx);
+		}`
+		: "";
 
 	// Build queue message delivery handler if there are queue bindings
 	const queueMessageHandler =
@@ -2080,6 +2202,12 @@ export function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
+				if (error instanceof Error && error.name === "WorkflowAcknowledgementError") {
+					return new Response(JSON.stringify({ success: false, acknowledgementPending: true, error: error.message }), {
+						status: 202,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
 				if (isServiceUnavailableError(error)) {
 					return createServiceUnavailableResponse(error, request);
 				}
@@ -2261,6 +2389,8 @@ export default {
 		${queueMessageHandler}
 		${workflowExecutionHandler}
 		${timerFireHandler}
+		${emailTriggerHandler}
+		${authHookHandler}
 
 		// Handle internal cron trigger delivery requests. These must never fall
 		// through to the user fetch handler — a framework fetch (e.g. Next.js)
@@ -2287,6 +2417,16 @@ export default {
 				scheduledTime,
 				noRetry() { noRetryFlag = true; }
 			};
+			const cronBindingId = request.headers.get("X-Ploy-Cron-Binding-Id");
+			const cronBindingName = request.headers.get("X-Ploy-Cron-Name");
+			const cronExecutionId = request.headers.get("X-Ploy-Cron-Execution-Id");
+			if (trustedInternal && cronBindingId && cronBindingName && cronExecutionId) {
+				// Public identity metadata only: consumers must still verify their signed pins.
+				event.platformContext = {
+					...${JSON.stringify({ organizationId: config.organizationId, projectId: config.projectId, deploymentId: config.deploymentId, databaseBindings: config.databaseBindings.map(({ bindingName, databaseId }) => ({ bindingName, databaseId })), cacheBindings: config.cacheBindings.map(({ bindingName, cacheId, cacheName }) => ({ bindingName, cacheId, cacheName })) })},
+					cronBindingId, cronBindingName, cronExecutionId,
+				};
+			}
 			try {
 				await cronHandlerModule.scheduled(event, userEnv, ctx);
 				return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
@@ -2352,6 +2492,33 @@ export const PloyScopedService = {
 	},
 };
 
+interface AiTokenServiceProps {
+	aiTokenScope: AiTokenScope;
+}
+
+// noinspection JSUnusedGlobalSymbols
+// Loopback entrypoint that gives an AI-enabled worker a current AI token for
+// the deployment its props pin, so a cached worker never needs a reload to keep
+// a valid token.
+export const PloyAiTokenService = {
+	async fetch(
+		_request: Request,
+		_env: Env,
+		ctx: HandlerContext,
+	): Promise<Response> {
+		const scope =
+			ctx.props && "aiTokenScope" in ctx.props
+				? ctx.props.aiTokenScope
+				: undefined;
+		if (!scope) {
+			return new Response("AI token service is not configured", {
+				status: 403,
+			});
+		}
+		return Response.json(await aiScopeCredential(scope));
+	},
+};
+
 // noinspection JSUnusedGlobalSymbols
 // Loopback entrypoint backing a service binding: it re-enters this handler's
 // own request pipeline as the bound target deployment, so the call is a
@@ -2383,16 +2550,26 @@ export const PloyDeploymentService = {
 		// eslint-disable-next-line no-console
 		console.info({ [SERVICE_CALL_MARKER]: serviceCall });
 
-		const depth = props.depth;
+		const depth = serviceInvocationDepth(request);
 		if (depth >= MAX_SERVICE_DEPTH) {
 			return new Response("Service binding loop detected", { status: 508 });
 		}
+		const release = acquireServiceCallSlot(props.callerOrganizationId);
+		if (!release) {
+			return new Response("Too many service binding calls in flight", {
+				status: 429,
+			});
+		}
 
-		return await handler.fetch(
-			scopeDeploymentRequest(request, props, depth, requestId),
-			env,
-			ctx,
-		);
+		try {
+			return await handler.fetch(
+				scopeDeploymentRequest(request, props, depth, requestId),
+				env,
+				ctx,
+			);
+		} finally {
+			release();
+		}
 	},
 };
 
@@ -2718,7 +2895,26 @@ const handler = {
 			const id = userWorkerId(projectId, deploymentId);
 			const fsDir = `sites/${projectId}/${deploymentId}/`;
 
+			const publicOrigin = `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`;
+			const webAnalyticsPrepared = prepareWebAnalyticsRequest(event, {
+				config: deployment.webAnalytics,
+				pathname,
+				trustedInternal,
+			});
 			const response = await (async (): Promise<Response> => {
+				if (pathname.startsWith(WEB_ANALYTICS_PREFIX)) {
+					return await handleWebAnalyticsRequest(event, pathname, {
+						config: deployment.webAnalytics,
+						trustedInternal,
+						publicOrigin,
+						host,
+						clientIp: webAnalyticsClientIp(request, env),
+						projectId,
+						deploymentId,
+						internal: env.internal,
+					});
+				}
+
 				// Handle Ploy Auth routes (/_ploy/auth/*)
 				if (pathname.startsWith("/_ploy/auth/")) {
 					const authBinding = deployment.authBinding;
@@ -2746,7 +2942,7 @@ const handler = {
 								headers: authProxyHeaders(event, {
 									requestId,
 									attemptId,
-									publicOrigin: `${resolvePublicProtocol(env)}://${url.hostname.startsWith("localhost") && hostHeader ? hostHeader : url.host}`,
+									publicOrigin,
 								}),
 								body:
 									event.method !== "GET" && event.method !== "HEAD"
@@ -2905,6 +3101,11 @@ const handler = {
 					return assetResponse ?? new Response("Not Found", { status: 404 });
 				}
 
+				// Only the scoped ASSETS fetch above may read raw OpenNext cache payloads.
+				if (isPrivateNextJsCachePath(pathname)) {
+					return new Response("Not Found", { status: 404 });
+				}
+
 				// Static projects serve only files from the assets directory. Builds
 				// without an asset index (older deployments) probe storage instead.
 				if (projectKind === "static") {
@@ -2984,11 +3185,7 @@ const handler = {
 				// A worker the loader has cached keeps the service-binding targets it
 				// was loaded with, so those targets are part of its identity: a new
 				// deployment of a bound project loads a fresh copy of this worker
-				// instead of invoking the retired deployment. The chain depth is part
-				// of it too, since each copy's bindings carry their own depth.
-				const serviceDepth = trustedInternal
-					? serviceInvocationDepth(event)
-					: 0;
+				// instead of invoking the retired deployment.
 				const serviceTargets = [
 					...serviceBindings.map(
 						(b) => `${b.bindingName}:${b.targetDeploymentId}`,
@@ -2997,7 +3194,8 @@ const handler = {
 				].join(",");
 				const loaderId = [
 					id,
-					serviceTargets ? `sv${String(serviceDepth)}:${serviceTargets}` : null,
+					`bindings:${workerBindingIdentity(deployment)}`,
+					serviceTargets ? `sv:${serviceTargets}` : null,
 				]
 					.filter((part) => part !== null)
 					.join("-");
@@ -3035,16 +3233,18 @@ const handler = {
 					const shouldInjectDB =
 						currentRegion === dbPrimaryRegion && hasDBBindings;
 					const hasAuthBinding = !!deployment.authBinding;
-					const hasEmailBinding = !!deployment.emailBinding?.bindingName;
-					const aiToken = hasAI
-						? await createToken(projectId, deploymentId)
+					// Receive-only projects need the runtime too: forward() and
+					// reply() go through the same scoped endpoint.
+					const hasEmailBinding = !!deployment.emailBinding;
+					const aiCredential = hasAI
+						? await aiScopeCredential({ projectId, deploymentId })
 						: undefined;
 					const moduleEnvironmentVariables = {
 						...(environmentVariables ?? {}),
 						...(hasAI
 							? {
 									PLOY_AI_URL: "http://ai/v1",
-									PLOY_AI_TOKEN: aiToken!,
+									PLOY_AI_TOKEN: aiCredential!.token,
 								}
 							: {}),
 					};
@@ -3118,9 +3318,12 @@ const handler = {
 								js: TIMER_RUNTIME_CODE,
 							};
 						}
-						if (hasAI) {
+						if (aiCredential) {
 							modules["__ploy_runtime/ai-runtime.js"] = {
 								js: AI_RUNTIME_CODE,
+							};
+							modules["__ploy_runtime/ai-credential.js"] = {
+								js: aiCredentialRuntimeCode(aiCredential),
 							};
 						}
 						if (hasSandboxBindings) {
@@ -3168,7 +3371,6 @@ const handler = {
 						deploymentId,
 						organizationId: deployment.organizationId,
 						hasAI,
-						aiToken,
 						databaseBindings: shouldInjectDB ? databaseBindings : [],
 						queueBindings,
 						cacheBindings,
@@ -3301,6 +3503,9 @@ const handler = {
 							...(hasAI
 								? {
 										__ployAi: env.ai,
+										__ployAiToken: ctx.exports.PloyAiTokenService({
+											props: { aiTokenScope: { projectId, deploymentId } },
+										}),
 									}
 								: {}),
 							// The loopback signs the deployment's scope into every sandbox
@@ -3322,7 +3527,6 @@ const handler = {
 											callerProjectId: projectId,
 											callerDeploymentId: deploymentId,
 											callerOrganizationId: deployment.organizationId,
-											depth: serviceDepth,
 										},
 									}),
 								]),
@@ -3439,7 +3643,11 @@ const handler = {
 				throw error;
 			});
 			const observedResponse = withTraceHeaders(
-				response,
+				await injectWebAnalytics(event, response, {
+					config: deployment.webAnalytics,
+					prepared: webAnalyticsPrepared,
+					publicOrigin,
+				}),
 				projectId,
 				deploymentId,
 			);
@@ -3515,3 +3723,106 @@ const platformDependencyFailure: ResponseAttribution = {
 	error_code: "dependency_unavailable",
 	attribution: "confirmed",
 };
+export function aiRuntimeCode(): string {
+	return AI_RUNTIME_CODE;
+}
+export function isPrivateNextJsCachePath(pathname: string): boolean {
+	try {
+		const parts: string[] = [];
+		for (const part of decodeURIComponent(pathname).split("/")) {
+			if (part === "..") {
+				parts.pop();
+			} else if (part && part !== ".") {
+				parts.push(part);
+			}
+		}
+		const path = parts.join("/");
+		return (
+			path === "cdn-cgi/_next_cache" || path.startsWith("cdn-cgi/_next_cache/")
+		);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Runtime module holding an AI-enabled worker's AI token. The worker is loaded
+ * with a token that has at least half its lifetime left; once that half has
+ * passed, the next invocation fetches a newer one from the handler's
+ * PloyAiTokenService, updating PLOY_AI_TOKEN in env and process.env. Code that
+ * read the token once (a client built at module scope) keeps sending the old
+ * value, so fetches to the AI service swap any token this module issued for the
+ * current one.
+ */
+export function aiCredentialRuntimeCode(credential: ScopeCredential): string {
+	return `let credential = ${JSON.stringify(credential)};
+const issued = new Set([credential.token]);
+const MAX_ISSUED_TOKENS = 64;
+let tokenService;
+let refreshing;
+
+export function bindAiTokenService(service) {
+	tokenService = service;
+}
+
+async function refresh() {
+	try {
+		const response = await tokenService.fetch("http://ai-token/");
+		if (!response.ok) {
+			return;
+		}
+		const next = await response.json();
+		if (typeof next?.token !== "string" || typeof next.refreshAt !== "number") {
+			return;
+		}
+		credential = next;
+		issued.add(next.token);
+		if (issued.size > MAX_ISSUED_TOKENS) {
+			issued.delete(issued.values().next().value);
+		}
+		if (typeof process !== "undefined" && process.env) {
+			process.env.PLOY_AI_TOKEN = next.token;
+		}
+	} catch {
+		// Keep the current token; the next invocation tries again.
+	}
+}
+
+export async function currentAiToken() {
+	if (tokenService && Date.now() >= credential.refreshAt) {
+		refreshing ??= refresh().finally(() => {
+			refreshing = undefined;
+		});
+		await refreshing;
+	}
+	return credential.token;
+}
+
+const platformFetch = globalThis.fetch;
+if (typeof platformFetch === "function") {
+	globalThis.fetch = async function fetch(input, init) {
+		const url = input instanceof Request ? input.url : String(input);
+		if (!url.startsWith("http://ai/")) {
+			return await platformFetch.call(globalThis, input, init);
+		}
+		const request = new Request(input, init);
+		const headers = new Headers(request.headers);
+		const bearer = /^Bearer\\s+(.+)$/i.exec(headers.get("authorization") ?? "")?.[1]?.trim();
+		const apiKey = headers.get("x-api-key")?.trim();
+		const staleBearer = bearer !== undefined && issued.has(bearer);
+		const staleApiKey = apiKey !== undefined && issued.has(apiKey);
+		if (!staleBearer && !staleApiKey) {
+			return await platformFetch.call(globalThis, request);
+		}
+		const token = await currentAiToken();
+		if (staleBearer) {
+			headers.set("authorization", "Bearer " + token);
+		}
+		if (staleApiKey) {
+			headers.set("x-api-key", token);
+		}
+		return await platformFetch.call(globalThis, new Request(request, { headers }));
+	};
+}
+`;
+}

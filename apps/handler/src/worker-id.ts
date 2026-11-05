@@ -1,3 +1,5 @@
+import type { ResolvedDeployment } from "./api.js";
+
 /**
  * Naming convention for dynamically loaded user worker isolates.
  *
@@ -21,7 +23,7 @@ export function isUserWorkerScriptName(
 export function userWorkerDeploymentId(
 	scriptName: string | null | undefined,
 ): string | undefined {
-	return scriptName?.match(/^d-[A-Za-z0-9_]+-([A-Za-z0-9_]+)$/)?.[1];
+	return scriptName?.match(/^d-[A-Za-z0-9_]+-([A-Za-z0-9_]+)(?:-|$)/)?.[1];
 }
 
 /** The project of a user worker, from its loader id (`d-<project>-<deployment>…`). */
@@ -29,4 +31,16 @@ export function userWorkerProjectId(
 	scriptName: string | null | undefined,
 ): string | undefined {
 	return scriptName?.match(/^d-([A-Za-z0-9_]+)-[A-Za-z0-9_]/)?.[1];
+}
+
+/** Resource bindings are capabilities retained by a cached worker isolate. */
+export function workerBindingIdentity(
+	deployment: Pick<ResolvedDeployment, "authBinding" | "databaseBindings">,
+): string {
+	return JSON.stringify([
+		deployment.authBinding?.databaseId ?? null,
+		(deployment.databaseBindings ?? [])
+			.map((binding) => `${binding.bindingName}:${binding.databaseId}`)
+			.sort(),
+	]);
 }

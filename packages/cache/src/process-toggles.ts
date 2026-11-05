@@ -33,6 +33,13 @@ export interface WorkerProcess {
  */
 export const WORKER_PROCESSES = [
 	{
+		id: "product-analytics-revenue",
+		label: "Product revenue ledger",
+		description:
+			"Projects durable signed revenue facts and purges expired ledger data.",
+		kind: "job",
+	},
+	{
 		id: "diagnostic-aggregation",
 		label: "Request attribution metrics",
 		description: "Aggregates deduplicated request diagnostics.",
@@ -72,9 +79,37 @@ export const WORKER_PROCESSES = [
 		kind: "job",
 	},
 	{
+		id: "email-delivery-notifications",
+		label: "Email failure notifications",
+		description:
+			"Sends rate-limited SES delivery-failure reports and owner alerts.",
+		kind: "job",
+	},
+	{
+		id: "email-inbound",
+		label: "Inbound email delivery",
+		description:
+			"Delivers received email to the email() handler of the project's production deployment, with retries.",
+		kind: "job",
+	},
+	{
 		id: "log-retention",
 		label: "Log retention",
 		description: "Deletes logs that fall outside the configured retention.",
+		kind: "job",
+	},
+	{
+		id: "edge-tls-issuance",
+		label: "Edge certificate issuance",
+		description:
+			"Checks custom domain DNS and asks Caddy to issue or renew their certificates (edge TLS worker only).",
+		kind: "job",
+	},
+	{
+		id: "edge-tls-sync",
+		label: "Edge certificate sync",
+		description:
+			"Uploads Caddy's certificates to the Google load balancer certificate map (edge TLS worker only).",
 		kind: "job",
 	},
 	{

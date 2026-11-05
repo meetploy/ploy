@@ -86,44 +86,138 @@ function AuthSettingsPanel({
 	const [sessionTokenExpiry, setSessionTokenExpiry] = useState(
 		settings.sessionTokenExpiry.toString(),
 	);
+	const [sessionUpdateAge, setSessionUpdateAge] = useState(
+		settings.sessionUpdateAge.toString(),
+	);
+	const [sessionMaxLifetime, setSessionMaxLifetime] = useState(
+		settings.sessionMaxLifetime?.toString() ?? "",
+	);
+	const [sessionCookieCacheMaxAge, setSessionCookieCacheMaxAge] = useState(
+		settings.sessionCookieCacheMaxAge.toString(),
+	);
 	const [allowSignups, setAllowSignups] = useState(settings.allowSignups);
 	const [requireEmailVerification, setRequireEmailVerification] = useState(
 		settings.requireEmailVerification,
 	);
 	const [requireName, setRequireName] = useState(settings.requireName);
+	const [cookieDomain, setCookieDomain] = useState(settings.cookieDomain ?? "");
+
+	const sessions = {
+		sessionTokenExpiry: parseInt(sessionTokenExpiry, 10),
+		sessionUpdateAge: parseInt(sessionUpdateAge, 10),
+		sessionMaxLifetime:
+			sessionMaxLifetime.trim() === ""
+				? null
+				: parseInt(sessionMaxLifetime, 10),
+		sessionCookieCacheMaxAge: parseInt(sessionCookieCacheMaxAge, 10),
+	};
 
 	const handleSave = () => {
 		onUpdate({
-			sessionTokenExpiry: parseInt(sessionTokenExpiry, 10),
+			...sessions,
 			allowSignups,
 			requireEmailVerification,
 			requireName,
+			cookieDomain: cookieDomain.trim() || null,
 		});
 	};
 
 	const hasChanges =
-		parseInt(sessionTokenExpiry, 10) !== settings.sessionTokenExpiry ||
+		sessions.sessionTokenExpiry !== settings.sessionTokenExpiry ||
+		sessions.sessionUpdateAge !== settings.sessionUpdateAge ||
+		sessions.sessionMaxLifetime !== settings.sessionMaxLifetime ||
+		sessions.sessionCookieCacheMaxAge !== settings.sessionCookieCacheMaxAge ||
 		allowSignups !== settings.allowSignups ||
 		requireEmailVerification !== settings.requireEmailVerification ||
-		requireName !== settings.requireName;
+		requireName !== settings.requireName ||
+		(cookieDomain.trim() || null) !== settings.cookieDomain;
 
 	return (
 		<div className="space-y-6">
 			<div className="space-y-2">
 				<Label htmlFor="sessionTokenExpiry">
-					Session Token Expiry (seconds)
+					Idle Session Lifetime (seconds)
 				</Label>
 				<Input
 					id="sessionTokenExpiry"
 					type="number"
-					min={3600}
+					min={300}
 					max={7776000}
 					value={sessionTokenExpiry}
 					onChange={(e) => setSessionTokenExpiry(e.target.value)}
 				/>
 				<p className="text-xs text-muted-foreground">
 					Current: {formatDuration(parseInt(sessionTokenExpiry, 10) || 0)} (min:
-					1 hour, max: 90 days)
+					5 minutes, max: 90 days)
+				</p>
+			</div>
+
+			<div className="space-y-2">
+				<Label htmlFor="sessionUpdateAge">
+					Session Refresh Interval (seconds)
+				</Label>
+				<Input
+					id="sessionUpdateAge"
+					type="number"
+					min={0}
+					value={sessionUpdateAge}
+					onChange={(e) => setSessionUpdateAge(e.target.value)}
+				/>
+				<p className="text-xs text-muted-foreground">
+					A used session is extended to the full expiry at most this often. 0
+					disables renewal. Positive intervals must be shorter than the idle
+					lifetime.
+				</p>
+			</div>
+
+			<div className="space-y-2">
+				<Label htmlFor="sessionMaxLifetime">
+					Maximum Session Age (seconds)
+				</Label>
+				<Input
+					id="sessionMaxLifetime"
+					type="number"
+					min={3600}
+					max={34560000}
+					placeholder="34560000 (400 days)"
+					value={sessionMaxLifetime}
+					onChange={(e) => setSessionMaxLifetime(e.target.value)}
+				/>
+				<p className="text-xs text-muted-foreground">
+					Sessions end this long after sign-in, however active. Empty allows up
+					to 400 days.
+				</p>
+			</div>
+
+			<div className="space-y-2">
+				<Label htmlFor="sessionCookieCacheMaxAge">
+					Session Cookie Cache (seconds)
+				</Label>
+				<Input
+					id="sessionCookieCacheMaxAge"
+					type="number"
+					min={0}
+					max={600}
+					value={sessionCookieCacheMaxAge}
+					onChange={(e) => setSessionCookieCacheMaxAge(e.target.value)}
+				/>
+				<p className="text-xs text-muted-foreground">
+					/me answers from a signed cookie for this long. Revocation can be
+					delayed by this duration. 0 turns it off.
+				</p>
+			</div>
+
+			<div className="space-y-2">
+				<Label htmlFor="cookieDomain">Shared session domain</Label>
+				<Input
+					id="cookieDomain"
+					placeholder="myapp.localhost"
+					value={cookieDomain}
+					onChange={(e) => setCookieDomain(e.target.value)}
+				/>
+				<p className="text-xs text-muted-foreground">
+					Share one session across subdomains, e.g. app.myapp.localhost and
+					api.myapp.localhost. Leave empty to keep sessions on one host.
 				</p>
 			</div>
 

@@ -88,6 +88,8 @@ export default function App() {
 }
 ```
 
+To host auth on a sibling subdomain, configure [shared sessions](/auth/subdomains) first and pass `apiUrl="https://auth.example.com/_ploy/auth"` to `AuthProvider`.
+
 The forms show whatever sign-in methods are enabled for the project. See [React components](/auth/components) for every component, prop, and theming option.
 
 ## 4. Protect a worker route
@@ -114,6 +116,14 @@ export default {
 ```
 
 From React, call it with a plain `fetch("/api/profile")`. Run `ploy types` to add `PLOY_AUTH` to your generated `env.d.ts`.
+
+The binding extends due sessions in the database, but cannot renew browser cookies. `AuthProvider` checks `/_ploy/auth/me` on mount, not on a timer. For a long-lived single-page view, make another same-origin `/me` request before the idle lifetime ends to renew its cookie. See [Sessions](/auth/sessions) for refresh intervals, limits, and revocation behavior.
+
+To call Google or GitHub APIs for the user, configure [additional scopes](/auth/social#request-additional-scopes) and call `env.PLOY_AUTH.getProviderToken(sessionToken, provider)` inside the worker. Provider tokens are not exposed by `useAuth()`; return only the API data your UI needs.
+
+## Server-side lifecycle hooks
+
+Add an `auth` property alongside `fetch` on your worker's default export; see [auth hooks](/auth/hooks). If you use Ploy Start, register `.auth({ ... })` before `.build()` ([example](/auth/hooks#meetploystart)). Hooks run on the server, not in `AuthProvider` or `useAuth()`. Deployed hooks require dashboard opt-in.
 
 ## 5. Run it locally
 

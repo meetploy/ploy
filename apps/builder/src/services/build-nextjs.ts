@@ -6,6 +6,7 @@ import {
 	realpath,
 	rename,
 	writeFile,
+	cp,
 } from "fs/promises";
 import { join } from "path";
 
@@ -34,8 +35,6 @@ import {
 import { modifyNextConfigForStandalone } from "./project-detector.js";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
-
-const NEXTJS_ASSET_BINDING = "ASSETS";
 
 /**
  * OpenNext adapter installed for Next.js apps that don't bring their own.
@@ -201,18 +200,27 @@ export async function setupNextJsProject(
 	const { workingDir, projectDir, packageManager, deploymentId, ployConfig } =
 		options;
 
-	const openNextConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+	const openNextConfig =
+		ployConfig?.nextjs?.cache === "static"
+			? `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+import staticAssetsIncrementalCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
+
+export default defineCloudflareConfig({
+  incrementalCache: staticAssetsIncrementalCache,
+  enableCacheInterception: true,
+});
+`
+			: `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
 import staticAssetsCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
 
-// Only immutable prerendered images are populated. Other caching remains disabled.
-export default defineCloudflareConfig({
-	incrementalCache: {
-		name: "ploy-prerendered-images",
-		get: staticAssetsCache.get.bind(staticAssetsCache),
-		async set() {},
-		async delete() {},
-	},
-});
+const prerenderedImages = {
+  name: "ploy-prerendered-images",
+  get: staticAssetsCache.get.bind(staticAssetsCache),
+  async set() {},
+  async delete() {},
+};
+
+export default defineCloudflareConfig({ incrementalCache: prerenderedImages });
 `;
 
 	await writeFile(
@@ -239,7 +247,7 @@ export default defineCloudflareConfig({
 	"compatibility_flags": ${JSON.stringify(compatibilityFlags)},
 	"compatibility_date": "${compatibilityDate}",
 	"assets": {
-		"binding": "${NEXTJS_ASSET_BINDING}",
+		"binding": "ASSETS",
 		"directory": ".open-next/assets"
 	}
 }
@@ -371,7 +379,7 @@ export default defineCloudflareConfig({
 export interface BuildNextJsResult {
 	outputDir: string;
 	hasHandlers: boolean;
-	assetConfig: { binding: string };
+	assetConfig?: { binding: string };
 }
 
 export async function buildNextJsProject(
@@ -494,11 +502,6 @@ export async function buildNextJsProject(
 		throw new Error(`Build failed: ${String(buildResult.stderr)}`);
 	}
 
-	const prerenderedImages = await populateImmutableImageCache(workingDir);
-	logger.info("Populated immutable prerendered image cache", {
-		count: prerenderedImages,
-	});
-
 	const buildDuration = Date.now() - buildStartTime;
 	logger.info("Build completed");
 
@@ -509,6 +512,12 @@ export async function buildNextJsProject(
 			`Build completed in ${String(buildDuration)}ms`,
 			buildCommand,
 		);
+	}
+
+	if (options.ployConfig?.nextjs?.cache === "static") {
+		await prepareNextJsStaticCache(workingDir);
+	} else {
+		await populateImmutableImageCache(workingDir);
 	}
 
 	const wranglerBuildCommand = getRunCommand(
@@ -558,16 +567,6 @@ export async function buildNextJsProject(
 	}
 
 	const outputDir = join(workingDir, "dist");
-	const assetConfig = { binding: NEXTJS_ASSET_BINDING };
-	await writeFile(
-		join(outputDir, "ploy-manifest.json"),
-		JSON.stringify(
-			{ version: 1, mainModule: "worker.js", assets: assetConfig },
-			null,
-			"\t",
-		),
-		"utf-8",
-	);
 
 	// Copy WASM and binary module files from .open-next to dist
 	// Wrangler doesn't automatically copy these files when bundling.
@@ -771,5 +770,45 @@ export async function buildNextJsProject(
 		}
 	}
 
+	const assetConfig = { binding: "ASSETS" };
+	await writeFile(
+		join(outputDir, "ploy-manifest.json"),
+		JSON.stringify(
+			{ version: 1, mainModule: "worker.js", assets: assetConfig },
+			null,
+			"\t",
+		),
+		"utf-8",
+	);
 	return { outputDir, hasHandlers, assetConfig };
+}
+export async function prepareNextJsStaticCache(
+	workingDir: string,
+): Promise<void> {
+	const manifest = JSON.parse(
+		await readFile(join(workingDir, ".next/prerender-manifest.json"), "utf-8"),
+	) as {
+		routes: Record<string, { initialRevalidateSeconds: number | false }>;
+		dynamicRoutes: Record<string, { fallbackRevalidate?: number | false }>;
+	};
+	const revalidating =
+		Object.entries(manifest.routes).find(
+			([, route]) => typeof route.initialRevalidateSeconds === "number",
+		) ??
+		Object.entries(manifest.dynamicRoutes).find(
+			([, route]) => typeof route.fallbackRevalidate === "number",
+		);
+	if (revalidating) {
+		throw new Error(
+			`nextjs.cache: static is read-only and does not support ISR (${revalidating[0]}). Remove revalidation or disable the static cache.`,
+		);
+	}
+	// OpenNext's build command does not populate static cache assets. Its
+	// populateCache command copies these same files before preview/deploy;
+	// Ploy uploads assets itself instead of using those commands.
+	await cp(
+		join(workingDir, ".open-next/cache"),
+		join(workingDir, ".open-next/assets/cdn-cgi/_next_cache"),
+		{ recursive: true },
+	);
 }

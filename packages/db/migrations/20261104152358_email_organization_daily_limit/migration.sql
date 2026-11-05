@@ -1,0 +1,1 @@
+ALTER TABLE "email_access" ADD COLUMN "organization_daily_limit" integer DEFAULT 100 NOT NULL;
