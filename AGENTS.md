@@ -123,6 +123,10 @@ Ploy depends on wrangler today, but we NEVER want to directly reference wrangler
 - Treat everything on a dynamic worker's `env` as reachable by customer code: the wrapper and customer modules share one isolate. Bind `db`, `broker`, `internal`, and `primary` into dynamic workers only through the handler's `PloyScopedService` loopback entrypoint (`apps/handler/src/scoped-service.ts`), whose props pin the deployment's own runtime paths, and keep `disallow_importable_env` in the dynamic worker's compatibility flags.
 - Do not add shared handler-to-service authentication secrets when the service can be made unreachable through the workerd binding graph. Fix an overly broad binding or outbound route at the capability boundary instead.
 
+### Protected native execution
+
+- Never change global `BOAT_ORG` or the provider account's active wallet to enable one project. Explicit operator configuration retains precedence and invalid values deny. If it is absent, `execution-resource-owner-certification.ts` may resolve only the exact completed, policy-selected recipe operation, recompute all scope/provenance pins, verify actual owner/snapshot facts and reread the operation before certification. Caller descriptors, display names and old snapshot names are not authority. See `docs/resource-owner-certification.md`.
+
 ### Core tools
 
 TypeScript code which gets compiled to .js files. Do not look or edit files in `dist` directories or .js files. The imports are always `.js` because the project uses ESM.
