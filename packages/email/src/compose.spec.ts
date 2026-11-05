@@ -573,3 +573,68 @@ test("markerless compose retains exact owner allowlist, freshness, spoof and DNS
 		),
 	).rejects.toThrow();
 });
+
+test("markerless compose rejects duplicated identity and instruction headers", async () => {
+	for (const header of [
+		"From: owner@example.com",
+		"To: compose@service.test",
+		"Subject: [to:customer@customer.test] Hello",
+		"Date: " + new Date().toUTCString(),
+		"Message-ID: <compose-1@example.com>",
+	]) {
+		const raw = Buffer.from(
+			fixedOriginal()
+				.toString()
+				.replace("\r\n\r\n", "\r\n" + header + "\r\n\r\n"),
+		);
+		await expect(
+			authenticateCompose(
+				await signed(raw, identityHeaders),
+				fixedConfig,
+				Date.now(),
+				resolver,
+			),
+		).rejects.toThrow(/Duplicate/);
+	}
+});
+
+test("markerless compose cannot combine incomplete signatures for authorization", async () => {
+	const first = await signed(fixedOriginal(), "from:to:subject");
+	const raw = await signed(first, "from:date:message-id");
+	await expect(
+		authenticateCompose(raw, fixedConfig, Date.now(), resolver),
+	).rejects.toThrow(/Aligned DKIM/);
+});
+
+test("DKIM-equivalent header whitespace leaves authenticated recipient and dedupe identity unchanged", async () => {
+	const raw = await signed(fixedOriginal(), identityHeaders);
+	const originalInput = await authenticateCompose(
+		raw,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	const variant = Buffer.from(
+		raw
+			.toString()
+			.replace("To: compose", "To:\t compose")
+			.replace("Message-ID: <", "Message-ID:\t <"),
+	);
+	const input = await authenticateCompose(
+		variant,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	expect([
+		input.sender,
+		input.messageId,
+		input.recipient,
+		input.subject,
+	]).toEqual([
+		originalInput.sender,
+		originalInput.messageId,
+		originalInput.recipient,
+		originalInput.subject,
+	]);
+});
