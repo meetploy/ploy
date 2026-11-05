@@ -7,7 +7,10 @@ import { createAnalyticsServer } from "./server.js";
 import type { IngestBatch } from "./wire.js";
 
 const clients: ReturnType<typeof createAnalyticsClient>[] = [];
-function setup(correlate = false) {
+function setup(
+	correlate = false,
+	options: Partial<Parameters<typeof createAnalyticsClient>[0]> = {},
+) {
 	let sequence = 0;
 	const send = vi
 		.fn<typeof fetch>()
@@ -16,9 +19,11 @@ function setup(correlate = false) {
 		endpoint: "https://analytics.example/ingest",
 		publicKey: "pa_pub_fixture",
 		correlate,
+		requireExplicitConsent: true,
 		fetch: send,
 		uuid: () =>
 			`00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`,
+		...options,
 	});
 	clients.push(client);
 	return {
@@ -302,5 +307,116 @@ describe("explicit same-origin correlation", () => {
 		expect(pending).toBeInstanceOf(Promise);
 		await expect(pending).rejects.toThrow(TypeError);
 		expect(network).not.toHaveBeenCalled();
+	});
+});
+describe("automatic signed-in journeys", () => {
+	function browser() {
+		const window = new EventTarget();
+		vi.stubGlobal("window", window);
+		vi.stubGlobal("location", new URL("https://app.example/page"));
+		return window;
+	}
+	it("starts collection and correlation when the app identifies a signed-in user", async () => {
+		const window = browser();
+		const seen = vi.fn();
+		window.addEventListener("ploy:analytics-context", seen);
+		const { client, batch } = setupDefault();
+		expect(client.track("BeforeLogin")).toBe(false);
+		expect(seen).not.toHaveBeenCalled();
+		expect(client.identify("user-1", { email: "one@example.invalid" })).toBe(
+			true,
+		);
+		expect(seen.mock.calls.at(-1)?.[0].detail).toEqual({
+			id: client.getAnonymousId(),
+		});
+		await client.flush();
+		expect(batch().events[0].identity?.distinctId).toBe("user-1");
+		client.reset();
+		expect(seen.mock.calls.at(-1)?.[0].detail).toEqual({ id: null });
+	});
+	it("never overrides an explicit withdrawal, including before the first login", () => {
+		const { client } = setupDefault();
+		client.setConsent(false);
+		expect(client.identify("user-1")).toBe(false);
+		expect(client.getAnonymousId()).toBeUndefined();
+		client.setConsent(true);
+		expect(client.identify("user-1")).toBe(true);
+		client.setConsent(false);
+		expect(client.identify("user-1")).toBe(false);
+	});
+	it("validates identity before enabling collection", () => {
+		const { client } = setupDefault();
+		expect(() => client.identify("", { email: "invalid" })).toThrow();
+		expect(client.getAnonymousId()).toBeUndefined();
+	});
+	it("allows applications to require a separate consent step", () => {
+		const { client } = setupDefault({ requireExplicitConsent: true });
+		expect(client.identify("user-1")).toBe(false);
+		client.setConsent(true);
+		expect(client.identify("user-1")).toBe(true);
+	});
+	it("keeps explicit correlation opt-out and browser privacy signals effective", () => {
+		const window = browser();
+		const seen = vi.fn();
+		window.addEventListener("ploy:analytics-context", seen);
+		const optedOut = setupDefault({ correlate: false });
+		expect(optedOut.client.identify("user-1")).toBe(true);
+		expect(seen).not.toHaveBeenCalled();
+		vi.stubGlobal("navigator", { globalPrivacyControl: true });
+		const privateBrowser = setupDefault();
+		expect(privateBrowser.client.identify("user-2")).toBe(true);
+		expect(seen).not.toHaveBeenCalled();
+	});
+});
+function setupDefault(
+	options: Partial<Parameters<typeof createAnalyticsClient>[0]> = {},
+) {
+	return setup(false, {
+		requireExplicitConsent: false,
+		correlate: undefined,
+		...options,
+	});
+}
+describe("signed-in journey boundaries", () => {
+	it("does not activate linking when the identification event cannot be queued", () => {
+		const window = new EventTarget();
+		vi.stubGlobal("window", window);
+		const seen = vi.fn();
+		window.addEventListener("ploy:analytics-context", seen);
+		const { client } = setupDefault({ maxQueueSize: 1 });
+		client.setConsent(true);
+		client.track("QueueFull");
+		expect(client.identify("user-1")).toBe(false);
+		expect(seen).not.toHaveBeenCalled();
+	});
+	it("tags default signed-in requests and stops tagging on logout", async () => {
+		vi.stubGlobal("location", new URL("https://app.example/page"));
+		const network = vi.fn<typeof fetch>().mockResolvedValue(new Response());
+		vi.stubGlobal("fetch", network);
+		const { client } = setupDefault();
+		client.identify("user-1");
+		await client.fetch("/api/me");
+		expect(
+			new Headers(network.mock.calls.at(-1)?.[1]?.headers).get(
+				"Ploy-Analytics-Context",
+			),
+		).toBe(client.getAnonymousId());
+		client.reset();
+		await client.fetch("/api/me");
+		expect(
+			new Headers(network.mock.calls.at(-1)?.[1]?.headers).has(
+				"Ploy-Analytics-Context",
+			),
+		).toBe(false);
+	});
+	it("honors Do Not Track for automatic signed-in context", () => {
+		const window = new EventTarget();
+		vi.stubGlobal("window", window);
+		vi.stubGlobal("navigator", { doNotTrack: "1" });
+		const seen = vi.fn();
+		window.addEventListener("ploy:analytics-context", seen);
+		const { client } = setupDefault();
+		client.identify("user-1");
+		expect(seen).not.toHaveBeenCalled();
 	});
 });

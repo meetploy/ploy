@@ -87,7 +87,7 @@ Whether you need consent for analytics depends on your jurisdiction and use; not
 
 ## Optional connected journeys
 
-In **Product analytics → Settings**, owners and admins can separately opt into cross-view correlation and identified users. A consented SDK configured with `correlate: true` can link the current pageview and subsequent pageviews to explicit product events, and link application API requests made through `analytics.fetch()`.
+In **Product analytics → Settings**, owners and admins can separately opt into cross-view correlation and identified users. Calling SDK `identify()` after successful signup/sign-in or session restoration automatically starts the signed-in browser's journey, linking the current pageview and subsequent pageviews to explicit product events and application API requests made through `analytics.fetch()`. This never overrides an explicit opt-out, `correlate: false` or browser privacy signals. Anonymous linking still requires `correlate: true` and `setConsent(true)`.
 
 Open **Recent pageviews & journeys** to inspect a pageview. **Linked context** means an explicit correlation exists; **Anonymous estimate** does not identify an account. The Web visitor estimate is never used as a permanent application user ID, and unrelated requests are not joined by IP. Initial document loads, uninstrumented assets and cross-origin requests are not automatically attributed.
 
