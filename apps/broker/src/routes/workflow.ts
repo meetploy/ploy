@@ -1,6 +1,8 @@
 import { Decimal } from "decimal.js";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, ne, inArray } from "drizzle-orm";
 import { Hono } from "hono";
+
+import { recordWorkflowOutcome } from "@/operation-outcomes.js";
 
 import {
 	db,
@@ -552,14 +554,9 @@ workflowRoutes.post("/complete", async (c) => {
 	try {
 		const req: { executionId: string; output: unknown } = await c.req.json();
 
-		await db
-			.update(tables.workflowExecution)
-			.set({
-				status: WorkflowExecutionStatus.COMPLETED,
-				output: req.output,
-				completedAt: new Date(),
-			})
-			.where(eq(tables.workflowExecution.id, req.executionId));
+		await recordWorkflowOutcome(req.executionId, "success", {
+			output: req.output,
+		});
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -581,14 +578,9 @@ workflowRoutes.post("/fail", async (c) => {
 	try {
 		const req: { executionId: string; error: string } = await c.req.json();
 
-		await db
-			.update(tables.workflowExecution)
-			.set({
-				status: WorkflowExecutionStatus.FAILED,
-				errorMessage: req.error,
-				completedAt: new Date(),
-			})
-			.where(eq(tables.workflowExecution.id, req.executionId));
+		await recordWorkflowOutcome(req.executionId, "failure", {
+			errorMessage: req.error,
+		});
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -634,7 +626,15 @@ workflowRoutes.post("/cancel", async (c) => {
 				status: WorkflowExecutionStatus.CANCELLED,
 				completedAt: new Date(),
 			})
-			.where(eq(tables.workflowExecution.id, req.executionId));
+			.where(
+				and(
+					eq(tables.workflowExecution.id, req.executionId),
+					inArray(tables.workflowExecution.status, [
+						WorkflowExecutionStatus.PENDING,
+						WorkflowExecutionStatus.RUNNING,
+					]),
+				),
+			);
 
 		return c.json({ success: true });
 	} catch (error) {

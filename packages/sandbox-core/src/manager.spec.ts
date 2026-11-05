@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi, beforeEach } from "vitest";
 
 import { gitAuthEnv, SandboxManager, type SandboxRecord } from "./manager.js";
 import { SANDBOX_OUTPUT_LIMIT } from "./output.js";
@@ -78,12 +78,20 @@ function managerWith(
 	record: SandboxRecord | null = null,
 	logExec = false,
 	resolveLaunch?: SandboxManagerOptions["resolveLaunch"],
+	recordPlatformOperation?: SandboxManagerOptions["recordPlatformOperation"],
 ): SandboxManager {
 	return new SandboxManager({
 		runtime,
+		recordPlatformOperation,
 		logExec,
 		resolveLaunch,
-		prepareLaunch: () => Promise.resolve({ env: {} }),
+		prepareLaunch: () =>
+			Promise.resolve({
+				env: {},
+				...(recordPlatformOperation
+					? { privateEnv: { PLATFORM_TEST: "1" } }
+					: {}),
+			}),
 		store: {
 			find: () => Promise.resolve(record),
 			create: (_scope, init) => {
@@ -903,3 +911,114 @@ function launchPolicyBoundaryTests() {
 }
 
 describe("central launch policy boundary", launchPolicyBoundaryTests);
+
+describe("platform provisioning outcomes", () => {
+	const recordOperation = vi.fn();
+	beforeEach(() => recordOperation.mockReset());
+	const sleepingRecord = (): SandboxRecord => ({
+		id: "rec",
+		externalId: scope.externalId,
+		containerId: "handle",
+		status: "sleeping",
+		volumeName: "volume",
+		image: "image",
+		lastActiveAt: new Date(),
+	});
+
+	test("records create success once and excludes healthy reuse and user exit codes", async () => {
+		const { runtime } = fakeRuntime([], [23]);
+		const manager = managerWith(
+			runtime,
+			null,
+			false,
+			undefined,
+			recordOperation,
+		);
+		await manager.ensureRunning(scope);
+		await manager.ensureRunning(scope);
+		await manager.exec(scope, "exit 23");
+		expect(recordOperation.mock.calls).toEqual([["sandbox_create", "success"]]);
+	});
+
+	test("counts each failed provider retry and its successful recovery", async () => {
+		const { runtime } = fakeRuntime([], []);
+		runtime.launch = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("provider unavailable"))
+			.mockRejectedValueOnce(new Error("provider unavailable"))
+			.mockResolvedValue("handle");
+		const manager = managerWith(
+			runtime,
+			null,
+			false,
+			undefined,
+			recordOperation,
+		);
+		await expect(manager.ensureRunning(scope)).rejects.toThrow();
+		await expect(manager.ensureRunning(scope)).rejects.toThrow();
+		await manager.ensureRunning(scope);
+		expect(recordOperation.mock.calls).toEqual([
+			["sandbox_create", "failure"],
+			["sandbox_restore", "failure"],
+			["sandbox_restore", "success"],
+		]);
+	});
+
+	test.each(["launch", "writeFile"] as const)(
+		"records restore %s failure and a later success",
+		async (method) => {
+			const { runtime } = fakeRuntime([], []);
+			runtime.state = () => Promise.resolve("exited");
+			if (method === "launch") {
+				runtime.launch = vi
+					.fn()
+					.mockRejectedValueOnce(new Error("restore failed"))
+					.mockResolvedValue("handle");
+			} else {
+				runtime.writeFile = vi
+					.fn()
+					.mockRejectedValueOnce(new Error("environment failed"))
+					.mockResolvedValue(undefined);
+			}
+			const manager = managerWith(
+				runtime,
+				sleepingRecord(),
+				false,
+				undefined,
+				recordOperation,
+			);
+			await expect(manager.ensureRunning(scope)).rejects.toThrow();
+			await manager.ensureRunning(scope);
+			expect(recordOperation.mock.calls).toEqual([
+				["sandbox_restore", "failure"],
+				["sandbox_restore", "success"],
+			]);
+		},
+	);
+
+	test("records launch preparation failure without changing the error", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const error = new Error("launch policy unavailable");
+		const manager = managerWith(
+			runtime,
+			null,
+			false,
+			() => {
+				throw error;
+			},
+			recordOperation,
+		);
+		await expect(manager.ensureRunning(scope)).rejects.toBe(error);
+		expect(recordOperation).toHaveBeenCalledWith("sandbox_create", "failure");
+	});
+
+	test("ignores a broken metrics callback", async () => {
+		const { runtime } = fakeRuntime([], []);
+		const manager = managerWith(runtime, null, false, undefined, () => {
+			throw new Error("metrics");
+		});
+		await expect(manager.ensureRunning(scope)).resolves.toMatchObject({
+			status: "running",
+		});
+	});
+});

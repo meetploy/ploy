@@ -34,6 +34,7 @@ import {
 } from "@boatdev/sdk";
 import { Agent, fetch as undiciFetch } from "undici";
 
+import { recordPlatformOperation } from "@meetploy/instrumentation";
 import {
 	defaultLogger,
 	SANDBOX_MAX_EXEC_MS,
@@ -1394,20 +1395,26 @@ export class BoatRuntime implements SandboxRuntime {
 		if (!(await this.canResume(handle))) {
 			return false;
 		}
-		const resume = (type?: string) =>
-			this.call("resume", () =>
-				this.api.resume({
-					sandboxId: handle,
-					resumeRequest: {
-						env: spec.env,
-						noEnv: true,
-						ttlSeconds: this.leaseTtl(spec, ttlSeconds, "resume"),
-						// Resume restores onto a fresh machine, so a requested size
-						// change costs nothing extra.
-						type: type as ResumeRequestTypeEnum | undefined,
-					},
-				}),
-			);
+		const resume = async (type?: string) => {
+			try {
+				const result = await this.call("resume", () =>
+					this.api.resume({
+						sandboxId: handle,
+						resumeRequest: {
+							env: spec.env,
+							noEnv: true,
+							ttlSeconds: this.leaseTtl(spec, ttlSeconds, "resume"),
+							type: type as ResumeRequestTypeEnum | undefined,
+						},
+					}),
+				);
+				recordPlatformOperation("sandbox_restore_attempt", "success");
+				return result;
+			} catch (error) {
+				recordPlatformOperation("sandbox_restore_attempt", "failure");
+				throw error;
+			}
+		};
 		try {
 			try {
 				await resume(spec.machineType);

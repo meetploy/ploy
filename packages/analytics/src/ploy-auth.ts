@@ -40,15 +40,20 @@ export class PloyAuthAnalyticsClient {
 			);
 		}
 		this.origin = url.origin;
+		this.requireExplicitConsent = options.requireExplicitConsent ?? false;
+		this.correlate = options.correlate ?? true;
 		this.sendFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
 		this.timeout = options.timeoutMs ?? 5000;
 		this.now = options.now ?? Date.now;
 		this.client = new AnalyticsClient({
 			...options,
+			correlate: false,
+			requireExplicitConsent: options.requireExplicitConsent ?? false,
 			fetch: (input, init) => this.deliver(input, init),
 		});
 	}
 	public async setConsent(granted: boolean): Promise<void> {
+		this.consentDenied = !granted;
 		if (this.closed || granted === this.consent) {
 			return;
 		}
@@ -59,11 +64,19 @@ export class PloyAuthAnalyticsClient {
 		}
 	}
 	public async identifyPloyAuth(): Promise<void> {
-		if (!this.consent || this.closed) {
+		if (
+			this.closed ||
+			(!this.consent && (this.consentDenied || this.requireExplicitConsent))
+		) {
 			throw new Error(
 				"Analytics collection consent is required before identity consent",
 			);
 		}
+		if (!this.consent) {
+			this.consent = true;
+			this.client.setConsent(true);
+		}
+		this.client.setCorrelation(false);
 		this.invalidateIdentity();
 		this.client.reset();
 		this.mode = "pending";
@@ -85,6 +98,7 @@ export class PloyAuthAnalyticsClient {
 			this.consentToken = token.token;
 			this.consentExpiresAt = token.expiresAt;
 			this.mode = "verified";
+			this.client.setCorrelation(this.correlate);
 		} catch (error) {
 			if (epoch === this.epoch) {
 				this.mode = "blocked";
@@ -114,6 +128,7 @@ export class PloyAuthAnalyticsClient {
 		if (this.closed) {
 			return;
 		}
+		this.client.setCorrelation(false);
 		this.client.reset();
 		await this.revokeIdentity();
 	}
@@ -138,6 +153,7 @@ export class PloyAuthAnalyticsClient {
 		this.consentExpiresAt = 0;
 	}
 	private async revokeIdentity(): Promise<void> {
+		this.client.setCorrelation(false);
 		const needed = this.mode !== "anonymous";
 		this.invalidateIdentity();
 		this.mode = "anonymous";
@@ -206,6 +222,7 @@ export class PloyAuthAnalyticsClient {
 		if (epoch !== this.epoch) {
 			return;
 		}
+		this.client.setCorrelation(false);
 		this.invalidateIdentity();
 		this.mode = "blocked";
 		this.client.reset();
@@ -326,15 +343,15 @@ export class PloyAuthAnalyticsClient {
 		distinctId: string,
 		traits: Omit<AnalyticsIdentity, "distinctId"> = {},
 	): boolean {
-		if (
-			!this.consent ||
-			this.closed ||
-			this.mode === "pending" ||
-			this.mode === "blocked"
-		) {
+		if (this.closed || this.consentDenied || this.mode !== "anonymous") {
 			return false;
 		}
-		return this.client.identify(distinctId, traits);
+		const accepted = this.client.identify(distinctId, traits);
+		if (accepted) {
+			this.consent = true;
+			this.client.setCorrelation(this.correlate);
+		}
+		return accepted;
 	}
 
 	public fetch(
@@ -343,6 +360,10 @@ export class PloyAuthAnalyticsClient {
 	): Promise<Response> {
 		return this.client.fetch(input, init);
 	}
+
+	private readonly requireExplicitConsent: boolean;
+	private readonly correlate: boolean;
+	private consentDenied = false;
 }
 function tokenResponse(
 	data: unknown,

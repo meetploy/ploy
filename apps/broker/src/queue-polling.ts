@@ -1,4 +1,4 @@
-import { eq, sql, type SQL } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 
 import { db, MessageStatus, tables } from "@meetploy/db";
 import { runBackgroundTask } from "@meetploy/instrumentation";
@@ -8,6 +8,8 @@ import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { jobConcurrencySql, usageHeldSql } from "./admission.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
+import { recordQueueOutcome } from "./operation-outcomes.js";
+import { measureBrokerPoll } from "./poll-metrics.js";
 
 const QUEUE_POLL_INTERVAL = Number(process.env.QUEUE_POLL_INTERVAL) || 1000;
 const QUEUE_POLL_BATCH_SIZE = Math.max(
@@ -201,7 +203,7 @@ export async function claimPendingQueueMessages(): Promise<
 	});
 }
 
-async function processQueueMessage(
+export async function processQueueMessage(
 	message: ClaimedQueueMessage,
 ): Promise<void> {
 	const createdAt =
@@ -214,14 +216,16 @@ async function processQueueMessage(
 			messageId: message.id,
 		});
 		// Mark as dead-lettered since we can't process it
-		await db
-			.update(tables.queueMessage)
-			.set({
+		await recordQueueOutcome(
+			message.id,
+			"failure",
+			{
 				status: MessageStatus.DEAD_LETTER,
 				deadLetteredAt: new Date(),
 				lastError: "Missing deployment host",
-			})
-			.where(eq(tables.queueMessage.id, message.id));
+			},
+			message.attempt,
+		);
 		return;
 	}
 
@@ -260,13 +264,15 @@ async function processQueueMessage(
 		}
 
 		// Message processed successfully - mark as acknowledged
-		await db
-			.update(tables.queueMessage)
-			.set({
+		await recordQueueOutcome(
+			message.id,
+			"success",
+			{
 				status: MessageStatus.ACKNOWLEDGED,
 				acknowledgedAt: new Date(),
-			})
-			.where(eq(tables.queueMessage.id, message.id));
+			},
+			message.attempt,
+		);
 
 		logger.info("Queue message processed", {
 			messageId: message.id,
@@ -283,25 +289,29 @@ async function processQueueMessage(
 		const currentAttempt = message.attempt;
 		if (currentAttempt >= maxAttempts) {
 			// Max attempts reached - dead letter
-			await db
-				.update(tables.queueMessage)
-				.set({
+			await recordQueueOutcome(
+				message.id,
+				"failure",
+				{
 					status: MessageStatus.DEAD_LETTER,
 					deadLetteredAt: new Date(),
 					lastError: errorMessage,
-				})
-				.where(eq(tables.queueMessage.id, message.id));
+				},
+				message.attempt,
+			);
 		} else {
 			// Retry with exponential backoff
 			const backoffMs = Math.min(1000 * Math.pow(2, currentAttempt - 1), 60000);
-			await db
-				.update(tables.queueMessage)
-				.set({
+			await recordQueueOutcome(
+				message.id,
+				"failure",
+				{
 					status: MessageStatus.PENDING,
 					visibleAt: new Date(Date.now() + backoffMs),
 					lastError: errorMessage,
-				})
-				.where(eq(tables.queueMessage.id, message.id));
+				},
+				message.attempt,
+			);
 		}
 	}
 }
@@ -337,7 +347,7 @@ export function startQueuePolling(): () => Promise<void> {
 		poll: () =>
 			runBackgroundTask(
 				{ serviceName: "ploy-broker", action: "poll-queue-messages" },
-				pollQueueMessages,
+				() => measureBrokerPoll("queue_poll", pollQueueMessages),
 			),
 		context: { batchSize: QUEUE_POLL_BATCH_SIZE },
 	});

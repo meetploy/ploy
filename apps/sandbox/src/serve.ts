@@ -5,6 +5,9 @@ import { db, SandboxStatus } from "@meetploy/db";
 import {
 	createDiagnosticMiddleware,
 	setDiagnosticOrganization,
+	createPlatformMetricsMiddleware,
+	startPlatformMetrics,
+	stopPlatformMetrics,
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
@@ -32,7 +35,10 @@ import { createPrivateProfileControlRoutes } from "./private-profile-routes.js";
 import { sweepRetention, sweepAbandonedBuilds } from "./retention.js";
 import { authorizeSandboxScope } from "./scope.js";
 
+void startPlatformMetrics();
+
 const app = new Hono()
+	.use("*", createPlatformMetricsMiddleware())
 	.route(
 		"/v1/sandboxes/_private_profiles/private-profiles",
 		createPrivateProfileControlRoutes(privateProfiles, {
@@ -229,6 +235,7 @@ async function gracefulShutdown(signal: string) {
 		}
 	}
 	server.close();
+	await stopPlatformMetrics();
 	logger.info("Graceful shutdown complete");
 	process.exit(0);
 }

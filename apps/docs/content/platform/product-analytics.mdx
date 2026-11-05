@@ -49,14 +49,12 @@ import { createAnalyticsClient } from "@meetploy/analytics/client";
 const analytics = createAnalyticsClient({
 	endpoint: "https://analytics.example/v1/product-analytics/ingest",
 	publicKey: "pa_pub_YOUR_BROWSER_KEY",
-	correlate: true,
+	// requireExplicitConsent: true, // Require a separate opt-in when needed.
+	// correlate: false, // Disable automatic signed-in journeys.
 });
 
-// Only after obtaining consent for your intended collection and identification.
-analytics.setConsent(true);
-analytics.track("signup.started");
-
-// Run after your application has signed the user in.
+// After successful signup/sign-in or restoring an authenticated session.
+// This enables collection and cross-view linking without another prompt.
 analytics.identify("user_123", {
 	email: "person@example.com",
 	organizationId: "customer_org_456",
@@ -73,11 +71,13 @@ analytics.reset();
 analytics.setConsent(false);
 ```
 
-Call `identify()` after restoring an authenticated session on a new page load as well as after interactive sign-in: the SDK's anonymous context is memory-only.
+Call `identify()` after successful sign-up, sign-in and session restoration on each new page load: it automatically starts collection and cross-view linking, while the SDK's context stays memory-only. Anonymous collection still requires `setConsent(true)`. Project-level **identified users**, **cross-view correlation** and Web analytics settings remain separate and are never enabled by this call.
+
+An explicit `setConsent(false)` is never overridden by sign-in or identification, including when set before the first login. To resume, call `setConsent(true)` explicitly. Permission and opt-out state are memory-only, so reapply any saved application preference before identification on a new page load. Configure `requireExplicitConsent: true` when a separate consent action is required; then identification returns false until permission is granted. `correlate: false` disables linking independently. Signing in is not itself universal legal consent: provide appropriate notice and use the lawful basis applicable to your users and intended collection.
 
 Use a **stable application user ID** as the first argument. Email and organization ID are optional, and either or both can be supplied. An organization ID is a grouping/filter attribute, not a user ID: people in the same organization must have distinct user IDs. Repeated `identify()` calls can update traits. Omitted traits preserve their stored values. Changing the distinct user ID resets the anonymous context; still call `reset()` explicitly on logout.
 
-Identity is never read automatically from the page, browser storage or authentication cookies. The SDK stores its anonymous context only in memory. A new page load creates a new anonymous context; an explicit later `identify()` call can connect consenting contexts to a browser-asserted profile within retention. Once a profile is server-asserted, browser claims cannot change it, attach new contexts or extend its expiry. To link another browser context to that profile, authenticate the user on your server and send `server.identify(anonymousId, userId, traits)` using that browser's consented anonymous context. Calls before consent do not collect identity.
+Identity is never read automatically from the page, browser storage or authentication cookies. The SDK stores its anonymous context only in memory. A new page load creates a new anonymous context; an explicit later `identify()` call can connect consenting contexts to a browser-asserted profile within retention. Once a profile is server-asserted, browser claims cannot change it, attach new contexts or extend its expiry. To link another browser context to that profile, authenticate the user on your server and send `server.identify(anonymousId, userId, traits)` using that browser's consented anonymous context. With `requireExplicitConsent: true`, calls before consent do not collect identity. The optional `@meetploy/analytics/ploy-auth` adapter similarly activates on `identifyPloyAuth()` after successful authentication, but publishes cross-view context only after the live session is verified. Call `resetPloyAuth()` on sign-out; failed verification never falls back to anonymous tracking.
 
 <Callout type="warn">
 	Browser keys are public. A browser-asserted identity can be spoofed and must
@@ -142,7 +142,7 @@ The journey shows product event names and properties, linked Web pageviews, and 
 
 ## Connect Web visits and request traffic
 
-Enable Web analytics separately and enable Product analytics correlation. With SDK `correlate: true` and consent granted, the tracker can link the **current pageview** and subsequent pageviews to the shared context. **Web analytics → Recent pageviews & journeys** lets you inspect these links from the browser-traffic side.
+Enable Web analytics separately and enable Product analytics correlation. After `identify()`, the SDK shares a memory-only context by default, so the tracker can link the **current pageview** and subsequent pageviews to the shared context. **Web analytics → Recent pageviews & journeys** lets you inspect these links from the browser-traffic side.
 
 - Only explicitly instrumented, same-origin `analytics.fetch()` calls carry shared request context. Ordinary `fetch()`, assets, the initial document load, cross-origin requests and navigations are not silently instrumented.
 - The wrapper uses the ordinary, untrusted `Ploy-Analytics-Context` header. It is visible to your application worker, so do not forward it to third parties. It is not a trusted platform header or an authentication credential.

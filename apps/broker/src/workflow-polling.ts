@@ -7,7 +7,10 @@ import {
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
-import { runBackgroundTask } from "@meetploy/instrumentation";
+import {
+	runBackgroundTask,
+	recordPlatformOperation,
+} from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	TRACE_ID_HEADER,
@@ -19,6 +22,8 @@ import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 import { activeScopeSql, INACTIVE_SCOPE_ERROR } from "./active-scope.js";
 import { jobConcurrencySql, usageHeldSql } from "./admission.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
+import { recordWorkflowOutcome } from "./operation-outcomes.js";
+import { measureBrokerPoll } from "./poll-metrics.js";
 import { extractStepOutput } from "./routes/workflow.js";
 
 // Default user-configurable timeouts (should align with @meetploy/tools constants)
@@ -187,14 +192,9 @@ async function runWorkflowInvocation(
 				executionId: execution.id,
 			});
 			// Mark as failed since we can't execute it
-			await db
-				.update(tables.workflowExecution)
-				.set({
-					status: WorkflowExecutionStatus.FAILED,
-					errorMessage: "Missing deployment host",
-					completedAt: new Date(),
-				})
-				.where(eq(tables.workflowExecution.id, execution.id));
+			await recordWorkflowOutcome(execution.id, "failure", {
+				errorMessage: "Missing deployment host",
+			});
 			return false;
 		}
 
@@ -253,6 +253,7 @@ async function runWorkflowInvocation(
 					},
 				);
 			} catch (error) {
+				recordPlatformOperation("workflow_attempt", "failure");
 				// Network-level failure (DNS, connection refused, etc.)
 				if (attempt < FETCH_MAX_RETRIES - 1) {
 					const backoffMs = FETCH_INITIAL_BACKOFF_MS * 2 ** attempt;
@@ -275,6 +276,7 @@ async function runWorkflowInvocation(
 				RETRIABLE_STATUS_CODES.has(response.status) &&
 				attempt < FETCH_MAX_RETRIES - 1
 			) {
+				recordPlatformOperation("workflow_attempt", "failure");
 				const backoffMs = FETCH_INITIAL_BACKOFF_MS * 2 ** attempt;
 				logger.warn("Workflow handler returned transient error, retrying", {
 					executionId: execution.id,
@@ -291,11 +293,22 @@ async function runWorkflowInvocation(
 		}
 
 		if (!response!.ok) {
+			recordPlatformOperation("workflow_attempt", "failure");
 			const errorText = await response!.text();
 			throw new Error(`Handler returned ${response!.status}: ${errorText}`);
 		}
 
-		const result = (await response!.json()) as WorkflowDispatchResult;
+		let result: WorkflowDispatchResult;
+		try {
+			result = (await response!.json()) as WorkflowDispatchResult;
+		} catch (error) {
+			recordPlatformOperation("workflow_attempt", "failure");
+			throw error;
+		}
+		recordPlatformOperation(
+			"workflow_attempt",
+			result.success || result.acknowledgementPending ? "success" : "failure",
+		);
 		if (result.acknowledgementPending === true) {
 			acknowledgementPending = true;
 			await db
@@ -343,7 +356,7 @@ async function runWorkflowInvocation(
 		// The workflow runtime should have already marked it as failed
 		// But let's ensure it's marked if there was a network error.
 		// Only update if still RUNNING to avoid overwriting a cancellation.
-		await db
+		const failed = await db
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.FAILED,
@@ -355,7 +368,11 @@ async function runWorkflowInvocation(
 					eq(tables.workflowExecution.id, execution.id),
 					eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
 				),
-			);
+			)
+			.returning({ id: tables.workflowExecution.id });
+		for (let i = 0; i < failed.length; i++) {
+			recordPlatformOperation("workflow", "failure");
+		}
 	} finally {
 		inFlightExecutions.delete(execution.id);
 	}
@@ -524,7 +541,7 @@ async function enforceWorkflowTimeouts(): Promise<void> {
 			timeoutS: execution.timeoutS,
 		});
 
-		await db
+		const failed = await db
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.FAILED,
@@ -537,7 +554,11 @@ async function enforceWorkflowTimeouts(): Promise<void> {
 					sql`COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING}`,
 					inArray(tables.workflowExecution.status, STARTED_STATUSES),
 				),
-			);
+			)
+			.returning({ id: tables.workflowExecution.id });
+		for (let i = 0; i < failed.length; i++) {
+			recordPlatformOperation("workflow", "failure");
+		}
 	}
 }
 
@@ -602,7 +623,7 @@ async function enforceStepTimeouts(): Promise<void> {
 			);
 
 		// Mark the parent workflow execution as failed
-		await db
+		const failed = await db
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.FAILED,
@@ -615,7 +636,11 @@ async function enforceStepTimeouts(): Promise<void> {
 					sql`COALESCE(${tables.workflowExecution.errorMessage}, '') <> ${WORKFLOW_ACKNOWLEDGEMENT_PENDING}`,
 					eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
 				),
-			);
+			)
+			.returning({ id: tables.workflowExecution.id });
+		for (let i = 0; i < failed.length; i++) {
+			recordPlatformOperation("workflow", "failure");
+		}
 	}
 }
 
@@ -870,7 +895,7 @@ export function startWorkflowPolling(): () => Promise<void> {
 		poll: () =>
 			runBackgroundTask(
 				{ serviceName: "ploy-broker", action: "poll-workflows" },
-				pollWorkflowExecutions,
+				() => measureBrokerPoll("workflow_poll", pollWorkflowExecutions),
 			),
 	});
 

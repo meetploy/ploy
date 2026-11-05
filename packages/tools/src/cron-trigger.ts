@@ -1,4 +1,5 @@
 import {
+	and,
 	CronExecutionStatus,
 	db,
 	eq,
@@ -6,6 +7,7 @@ import {
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
+import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { handlerInternalFetch } from "./handler-affinity.js";
@@ -126,15 +128,30 @@ export async function triggerCronBinding(
 					completedAt: new Date(),
 					durationMs,
 				})
-				.where(eq(tables.cronExecution.id, execution.id))
+				.where(
+					and(
+						eq(tables.cronExecution.id, execution.id),
+						eq(tables.cronExecution.status, CronExecutionStatus.RUNNING),
+					),
+				)
 				.returning();
+			if (updated) {
+				recordPlatformOperation("cron", "success");
+				recordPlatformOperation("cron_attempt", "success");
+			}
 
 			logger.info("Cron execution completed", {
 				bindingName: binding.bindingName,
 				durationMs,
 			});
 
-			return updated;
+			return (
+				updated ??
+				(await db.query.cronExecution.findFirst({
+					where: { id: { eq: execution.id } },
+				})) ??
+				execution
+			);
 		}
 
 		const errorText = await response.text();
@@ -146,8 +163,17 @@ export async function triggerCronBinding(
 				durationMs,
 				errorMessage: errorText.slice(0, 4000),
 			})
-			.where(eq(tables.cronExecution.id, execution.id))
+			.where(
+				and(
+					eq(tables.cronExecution.id, execution.id),
+					eq(tables.cronExecution.status, CronExecutionStatus.RUNNING),
+				),
+			)
 			.returning();
+		if (updated) {
+			recordPlatformOperation("cron", "failure");
+			recordPlatformOperation("cron_attempt", "failure");
+		}
 
 		logger.warn("Cron execution failed", {
 			bindingName: binding.bindingName,
@@ -155,7 +181,13 @@ export async function triggerCronBinding(
 			error: errorText,
 		});
 
-		return updated;
+		return (
+			updated ??
+			(await db.query.cronExecution.findFirst({
+				where: { id: { eq: execution.id } },
+			})) ??
+			execution
+		);
 	} catch (err) {
 		const durationMs = Date.now() - startedAt;
 		const errorMessage = formatErrorChain(err);
@@ -167,8 +199,17 @@ export async function triggerCronBinding(
 				durationMs,
 				errorMessage: errorMessage.slice(0, 4000),
 			})
-			.where(eq(tables.cronExecution.id, execution.id))
+			.where(
+				and(
+					eq(tables.cronExecution.id, execution.id),
+					eq(tables.cronExecution.status, CronExecutionStatus.RUNNING),
+				),
+			)
 			.returning();
+		if (updated) {
+			recordPlatformOperation("cron", "failure");
+			recordPlatformOperation("cron_attempt", "failure");
+		}
 
 		logger.warn("Cron execution error", {
 			bindingName: binding.bindingName,
@@ -177,6 +218,12 @@ export async function triggerCronBinding(
 			error: errorMessage,
 		});
 
-		return updated;
+		return (
+			updated ??
+			(await db.query.cronExecution.findFirst({
+				where: { id: { eq: execution.id } },
+			})) ??
+			execution
+		);
 	}
 }

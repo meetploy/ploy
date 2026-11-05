@@ -2322,6 +2322,9 @@ importers:
       '@meetploy/db':
         specifier: workspace:*
         version: link:../db
+      '@meetploy/instrumentation':
+        specifier: workspace:*
+        version: link:../instrumentation
       '@meetploy/logger':
         specifier: workspace:*
         version: link:../logger

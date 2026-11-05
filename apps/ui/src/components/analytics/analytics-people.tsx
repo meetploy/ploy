@@ -442,7 +442,7 @@ function AnalyticsJourney({
 							<p className="text-muted-foreground border-border rounded-lg border border-dashed p-3 text-sm">
 								{"webEventId" in subject
 									? "This pageview has no linked product context, so only the pageview is shown."
-									: "Web pageviews and requests are only linked when cross-view correlation is enabled and the SDK runs with correlate: true after consent."}{" "}
+									: "Enable cross-view correlation and call identify() after sign-in to link Web pageviews and instrumented requests. Explicit opt-outs are respected."}{" "}
 								<Link href={SETTINGS_HREF} className="text-primary">
 									Correlation settings
 								</Link>
@@ -465,9 +465,8 @@ function AnalyticsJourney({
 					<p className="text-muted-foreground max-w-xl text-xs">
 						Each page holds up to {JOURNEY_PAGE_SIZE} entries per source, so
 						pages are not one continuous history. Nothing is backfilled beyond
-						the pageview that was open when consent was granted; untagged
-						requests, initial document loads and other devices are never
-						inferred.
+						the pageview open when journey linking started; untagged requests,
+						initial document loads and other devices are never inferred.
 					</p>
 					<Pager
 						offset={offset}

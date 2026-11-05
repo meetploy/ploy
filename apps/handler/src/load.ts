@@ -140,6 +140,7 @@ export interface BuildManifest {
 	modulePack?: string;
 	assets?: {
 		binding?: string;
+		htmlHandling?: "none";
 		notFoundHandling?: "none" | "404-page" | "single-page-application";
 		runWorkerFirst?: boolean | string[];
 		/** Object listing every uploaded asset path; see ASSET_INDEX_OBJECT_NAME. */

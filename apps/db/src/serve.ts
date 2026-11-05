@@ -16,7 +16,12 @@ import {
 	getDatabasePlacementWithPrimary,
 	getTursoPitrOldestTimestamp,
 } from "@meetploy/db";
-import { createDiagnosticMiddleware } from "@meetploy/instrumentation";
+import {
+	createDiagnosticMiddleware,
+	createPlatformMetricsMiddleware,
+	startPlatformMetrics,
+	stopPlatformMetrics,
+} from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	DbLimitError,
@@ -459,6 +464,8 @@ async function executePreparedQuery(
 }
 
 const app = new Hono();
+
+app.use("*", createPlatformMetricsMiddleware());
 app.use("*", createDiagnosticMiddleware("db"));
 
 async function handleDbRequest(
@@ -899,8 +906,29 @@ const hostname = process.env.HOST ?? "127.0.0.1";
 // eslint-disable-next-line no-console
 console.log(`DB service starting on ${hostname}:${String(port)}`);
 
-serve({
-	hostname,
-	port,
-	fetch: app.fetch,
+const server = serve({ hostname, port, fetch: app.fetch }, () => {
+	void startPlatformMetrics();
 });
+
+let shuttingDown = false;
+
+async function gracefulShutdown(signal: string) {
+	if (shuttingDown) {
+		return;
+	}
+	shuttingDown = true;
+	logger.info(`${signal} received, draining DB requests`);
+
+	await Promise.all([
+		new Promise<void>((resolve) => {
+			server.close(() => resolve());
+		}),
+		stopPlatformMetrics(),
+	]);
+
+	logger.info("DB graceful shutdown complete");
+	process.exit(0);
+}
+
+process.on("SIGTERM", () => void gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => void gracefulShutdown("SIGINT"));
