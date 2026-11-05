@@ -1,6 +1,13 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile, readdir, mkdir, rm, writeFile } from "node:fs/promises";
+import {
+	readFile,
+	readdir,
+	mkdir,
+	rm,
+	writeFile,
+	rename,
+} from "node:fs/promises";
 import { get as httpGet } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -15,13 +22,18 @@ import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 
 // Standalone adapter regression: no shared DB, S3, ports, or process cleanup.
 // The handler's scoped ASSETS hop and private paths have separate unit coverage.
-async function assertStaticCacheRuntime() {
+async function assertStaticCacheRuntime(
+	cache: "default" | "static" = "static",
+) {
 	const workingDir = import.meta.dirname;
 	const result = await buildFromDirectory({
 		projectDir: workingDir,
 		projectKind: "dynamic",
 		installDir: join(workingDir, "../.."),
-		ployConfig: { kind: "nextjs", nextjs: { cache: "static" } },
+		ployConfig:
+			cache === "static"
+				? { kind: "nextjs", nextjs: { cache } }
+				: { kind: "nextjs" },
 	});
 	expect(result.error).toBeUndefined();
 	expect(result.success).toBe(true);
@@ -36,15 +48,25 @@ async function assertStaticCacheRuntime() {
 		assets: { binding: "ASSETS" },
 	});
 	const cacheRoot = join(workingDir, ".open-next/assets/cdn-cgi/_next_cache");
-	const cachedPage = (await readdir(cacheRoot, { recursive: true })).find(
-		(path) => path.endsWith("cached.cache"),
-	);
-	if (!cachedPage) {
-		throw new Error("Prerendered cache asset missing");
+	const cachedPaths = await readdir(cacheRoot, { recursive: true });
+	if (cache === "static") {
+		const cachedPage = cachedPaths.find((path) =>
+			path.endsWith("cached.cache"),
+		);
+		if (!cachedPage) {
+			throw new Error("Prerendered cache asset missing");
+		}
+		expect(await readFile(join(cacheRoot, cachedPage), "utf-8")).toContain(
+			"Build-time cached page",
+		);
+	} else {
+		expect(cachedPaths.some((path) => path.endsWith("cached.cache"))).toBe(
+			false,
+		);
+		expect(
+			await readFile(join(workingDir, "open-next.config.ts"), "utf-8"),
+		).not.toContain("enableCacheInterception: true");
 	}
-	expect(await readFile(join(cacheRoot, cachedPage), "utf-8")).toContain(
-		"Build-time cached page",
-	);
 	const socket = createServer();
 	socket.listen(0, "127.0.0.1");
 	await once(socket, "listening");
@@ -105,12 +127,18 @@ async function assertStaticCacheRuntime() {
 		for (let attempt = 0; attempt < 2; attempt++) {
 			const html = await fetch(`${origin}/cached`);
 			expect(html.status).toBe(200);
-			expect(html.headers.get("x-opennext-cache")).toBe("HIT");
+			if (cache === "static") {
+				expect(html.headers.get("x-opennext-cache")).toBe("HIT");
+			} else {
+				expect(html.headers.get("x-opennext-cache")).not.toBe("HIT");
+			}
 			expect(html.headers.get("x-proxy-hash")).toBeTruthy();
 			const htmlText = await html.text();
 			expect(htmlText).toContain("Build-time cached page");
 			cachedHtml ??= htmlText;
-			expect(htmlText).toBe(cachedHtml);
+			if (cache === "static") {
+				expect(htmlText).toBe(cachedHtml);
+			}
 			const rsc = await fetch(`${origin}/cached?_rsc`, {
 				headers: { RSC: "1" },
 			});
@@ -129,7 +157,11 @@ async function assertStaticCacheRuntime() {
 		});
 		expect(drafted.status).toBe(200);
 		expect(drafted.headers.get("x-opennext-cache")).not.toBe("HIT");
-		expect(await drafted.text()).not.toBe(cachedHtml);
+		if (cache === "static") {
+			expect(await drafted.text()).not.toBe(cachedHtml);
+		} else {
+			await drafted.body?.cancel();
+		}
 		const denied = await fetch(`${origin}/cached`, {
 			redirect: "manual",
 			headers: { Cookie: "deny=1" },
@@ -164,11 +196,101 @@ async function assertStaticCacheRuntime() {
 			);
 			expect(image.status).toBe(200);
 			expect(image.headers.get("content-type")).toContain("image/png");
-			expect(image.headers.get("x-opennext-cache")).toBe("HIT");
+			if (cache === "static") {
+				expect(image.headers.get("x-opennext-cache")).toBe("HIT");
+			}
 			expect(Buffer.from(await image.arrayBuffer()).equals(expectedImage)).toBe(
 				true,
 			);
 		}
+		for (const path of [
+			"/opengraph-image",
+			"/eager/opengraph-image",
+			"/docs-og/image.png",
+			"/docs-og/quick-start/image.png",
+		]) {
+			const expected = await readFile(
+				join(workingDir, ".next/server/app", `${path}.body`),
+			);
+			const head = await fetch(`${origin}${path}`, {
+				method: "HEAD",
+				signal: AbortSignal.timeout(10000),
+			});
+			expect(head.status, path).toBe(200);
+			expect(head.headers.get("content-type")).toContain("image/png");
+			expect(await head.text()).toBe("");
+			for (const method of ["POST", "PUT"]) {
+				const unsafe = await fetch(`${origin}${path}`, {
+					method,
+					headers: {
+						"x-http-method-override": "GET",
+						"x-request-method": "GET",
+					},
+				});
+				expect(unsafe.status, `${method} ${path}`).toBe(405);
+				await unsafe.body?.cancel();
+			}
+			const deniedImage = await fetch(`${origin}${path}`, {
+				redirect: "manual",
+				headers: { Cookie: "deny=1" },
+			});
+			expect(deniedImage.status).toBe(307);
+			await deniedImage.body?.cancel();
+			for (let attempt = 0; attempt < 2; attempt++) {
+				const image = await fetch(`${origin}${path}`);
+				expect(image.status, path).toBe(200);
+				expect(image.headers.get("x-proxy-hash")).toBeTruthy();
+				expect(image.headers.get("content-type")).toContain("image/png");
+				expect(Buffer.from(await image.arrayBuffer())).toEqual(expected);
+			}
+		}
+		if (cache === "default") {
+			for (const path of ["/request-data", "/isr"]) {
+				const first = await fetch(`${origin}${path}`);
+				const second = await fetch(`${origin}${path}`);
+				expect(first.status).toBe(200);
+				expect(second.status).toBe(200);
+				expect(await first.text()).not.toBe(await second.text());
+			}
+		}
+		const concurrent = await Promise.all(
+			Array.from({ length: 8 }, async (_, index) => {
+				const method = ["GET", "HEAD", "POST", "PUT"][index % 4];
+				const response = await fetch(
+					`${origin}${method === "POST" ? "/postable-image-regression" : "/docs-og/image.png"}`,
+					{ method },
+				);
+				if (method === "GET") {
+					expect(response.status).toBe(200);
+					expect(Buffer.from(await response.arrayBuffer())).toEqual(
+						await readFile(
+							join(workingDir, ".next/server/app/docs-og/image.png.body"),
+						),
+					);
+					return undefined;
+				}
+				if (method === "HEAD") {
+					expect(response.status).toBe(200);
+					expect(await response.text()).toBe("");
+					return undefined;
+				}
+				expect(response.status).toBe(method === "POST" ? 201 : 405);
+				if (method === "POST") {
+					return await response.json();
+				}
+				await response.body?.cancel();
+				return undefined;
+			}),
+		);
+		const posts = concurrent.filter((value) => value !== undefined);
+		expect(posts).toHaveLength(2);
+		expect(posts[0]?.method).toBe("POST");
+		expect(posts[0]?.nonce).not.toBe(posts[1]?.nonce);
+		const unknownFirst = await fetch(`${origin}/docs-og/unknown/image.png`);
+		const unknownSecond = await fetch(`${origin}/docs-og/unknown/image.png`);
+		expect(unknownFirst.status).toBe(200);
+		expect(unknownSecond.status).toBe(200);
+		expect(await unknownFirst.text()).not.toBe(await unknownSecond.text());
 		const dynamicFirst = await (
 			await fetch(`${origin}/dynamic-cache-regression`)
 		).text();
@@ -194,7 +316,7 @@ async function assertStaticCacheRuntime() {
 }
 
 test(
-	"serves static HTML/RSC hits while preserving middleware and dynamic pages",
+	"serves default immutable images and opt-in static pages without freezing dynamic routes",
 	assertStaticCache,
 	600000,
 );
@@ -210,6 +332,9 @@ async function assertStaticCache() {
 		},
 	);
 	const createdRoutes: string[] = [];
+	const isrPath = join(workingDir, "app/isr");
+	const heldIsrPath = join(workingDir, ".isr-regression-fixture");
+	let isrHeld = false;
 	async function createRoute(name: string, files: Record<string, string>) {
 		const directory = join(workingDir, "app", name);
 		await mkdir(directory);
@@ -246,12 +371,24 @@ export default function Image() {
 export async function GET() { return new Response(crypto.randomUUID()); }
 `,
 		});
+		await createRoute("postable-image-regression", {
+			"route.ts": `export function GET() { return new Response("dynamic image", { headers: { "content-type": "image/png" } }); }
+export function POST() { return Response.json({ method: "POST", nonce: crypto.randomUUID() }, { status: 201 }); }
+`,
+		});
 		await createRoute("draft-cache-regression", {
 			"route.ts": `import { draftMode } from "next/headers";
 export async function GET() { (await draftMode()).enable(); return new Response("draft enabled"); }
 `,
 		});
+		await rename(isrPath, heldIsrPath);
+		isrHeld = true;
 		await assertStaticCacheRuntime();
+		await rename(heldIsrPath, isrPath);
+		isrHeld = false;
+		await assertStaticCacheRuntime("default");
+		await rename(isrPath, heldIsrPath);
+		isrHeld = true;
 		const customConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
 const config = defineCloudflareConfig({});
 config.buildCommand = "echo preserved > ploy-config-used.txt";
@@ -281,6 +418,9 @@ export default config;
 			),
 		).rejects.toThrow("does not support ISR");
 	} finally {
+		if (isrHeld) {
+			await rename(heldIsrPath, isrPath);
+		}
 		if (originalConfig === undefined) {
 			await rm(configPath, { force: true });
 		} else {

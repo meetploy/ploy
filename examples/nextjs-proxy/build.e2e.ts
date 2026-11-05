@@ -1,9 +1,12 @@
-import { rm } from "fs/promises";
+import { readFile, rm } from "fs/promises";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
+import { ASSET_INDEX_OBJECT_NAME } from "../../packages/shared/src/asset-index.js";
 import {
 	createE2EContext,
 	setupE2EServices,
@@ -39,6 +42,7 @@ describe("nextjs-proxy build", () => {
 		});
 		expect(result.error).toBeUndefined();
 		expect(result.success).toBe(true);
+		expect(result.assetConfig).toMatchObject({ binding: "ASSETS" });
 
 		const uploadResult = await uploadToS3(
 			ctx.distDir,
@@ -47,6 +51,19 @@ describe("nextjs-proxy build", () => {
 			"dynamic",
 		);
 		expect(uploadResult.success).toBe(true);
+		expect(
+			JSON.parse(
+				await readFile(join(ctx.distDir, "ploy-manifest.json"), "utf8"),
+			),
+		).toMatchObject({
+			assets: { binding: "ASSETS", index: ASSET_INDEX_OBJECT_NAME },
+		});
+
+		const asset = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/static-probe.json`,
+		);
+		expect(asset.status).toBe(200);
+		expect(await asset.json()).toEqual({ static: "asset" });
 
 		const page = await fetch(ctx.testConfig.deploymentBaseUrl);
 		expect(page.status).toBe(200);
@@ -59,5 +76,34 @@ describe("nextjs-proxy build", () => {
 		expect(await rewritten.text()).toContain("Next.js Proxy Example");
 		// sha256("/old"): the proxy saw the original path before rewriting
 		expect(rewritten.headers.get("x-proxy-hash")).toBe("6d69407ea481e45e");
+
+		for (const path of [
+			"/opengraph-image",
+			"/eager/opengraph-image",
+			"/docs-og/image.png",
+			"/docs-og/quick-start/image.png",
+		]) {
+			const image = await fetch(`${ctx.testConfig.deploymentBaseUrl}${path}`);
+			expect(image.status).toBe(200);
+			expect(image.headers.get("content-type")).toBe("image/png");
+			expect(Buffer.from(await image.arrayBuffer())).toEqual(
+				await readFile(
+					join(ctx.projectDir, ".next/server/app", `${path}.body`),
+				),
+			);
+			if (!path.startsWith("/eager/")) {
+				expect(image.headers.get("x-proxy-hash")).toBe(
+					createHash("sha256").update(path).digest("hex").slice(0, 16),
+				);
+			}
+		}
+
+		for (const path of ["/request-data", "/isr"]) {
+			const first = await fetch(`${ctx.testConfig.deploymentBaseUrl}${path}`);
+			const second = await fetch(`${ctx.testConfig.deploymentBaseUrl}${path}`);
+			expect(first.status).toBe(200);
+			expect(second.status).toBe(200);
+			expect(await first.text()).not.toBe(await second.text());
+		}
 	}, 600000);
 });
