@@ -117,6 +117,9 @@ async function consentPage(
 ) {
 	browser.getSession.mockResolvedValue({ user });
 	const response = await app.request(authorize(clientId, requestedScope));
+	if (response.status === 200) {
+		expect(response.headers.get("referrer-policy")).toBe("same-origin");
+	}
 	const html = await response.text();
 	const ticket = /name="consent" value="([^"]+)"/.exec(html)?.[1];
 	return { response, html, ticket };
@@ -658,3 +661,19 @@ it("rejects consent that expires while waiting for the registration policy lock"
 	await locker;
 	expect((await pending).status).toBe(400);
 });
+async function browserConsentOriginProtection() {
+	const created = await client(true);
+	const page = await consentPage(created.clientId, outsider);
+	expect(page.response.headers.get("referrer-policy")).toBe("same-origin");
+	const rejected = await approve(page.ticket!, outsider, "approve", "null");
+	expect(rejected.status).toBe(403);
+	expect(rejected.headers.get("referrer-policy")).toBe("no-referrer");
+	const accepted = await approve(page.ticket!, outsider);
+	expect(accepted.status).toBe(302);
+	expect(accepted.headers.get("referrer-policy")).toBe("no-referrer");
+}
+
+it(
+	"preserves same-origin browser POST while null-Origin and callback responses remain protected",
+	browserConsentOriginProtection,
+);
