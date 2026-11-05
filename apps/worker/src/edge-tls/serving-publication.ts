@@ -10,7 +10,7 @@ export interface PublicationSnapshot {
 	digest: string;
 	observedAtMs: number;
 	expiresAtMs: number;
-	ipv6RetentionMs: number;
+	ipv6RetentionMs: number | null;
 	reason: string | null;
 }
 export interface PlannedPublication {
@@ -214,8 +214,9 @@ export async function observeServingPublication(
 		const aliases = new Set<string>();
 		const descriptors: string[] = [];
 		let minimumTtl = Number.POSITIVE_INFINITY;
-		let ipv6RetentionMs = planned.families.includes("ipv6")
-			? planned.retentionMs
+		// Recursive residual TTLs cannot bound other client caches; no expiry proof is available.
+		let ipv6RetentionMs: number | null = planned.families.includes("ipv6")
+			? null
 			: 0;
 		const roots = [
 			...new Set([original, ...planned.aliasTargets.map(normalize)]),
@@ -324,7 +325,7 @@ export async function observeServingPublication(
 							minimumTtl = Math.min(minimumTtl, item.ttl);
 							families.add(type === A ? "ipv4" : "ipv6");
 							if (type === AAAA) {
-								ipv6RetentionMs = Math.max(ipv6RetentionMs, item.ttl * 1000);
+								ipv6RetentionMs = null;
 							}
 							if (root === original) {
 								addresses.add(item.data.toLowerCase());

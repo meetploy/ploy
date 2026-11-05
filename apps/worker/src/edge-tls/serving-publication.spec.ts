@@ -98,7 +98,7 @@ function registerPublicationTests() {
 				query({ ipv6: true }),
 			);
 			expect(result.families).toEqual(["ipv4", "ipv6"]);
-			expect(result.ipv6RetentionMs).toBe(300000);
+			expect(result.ipv6RetentionMs).toBeNull();
 		});
 		it("cannot omit planned IPv6 even while current records are A-only", async () => {
 			const result = await observeServingPublication(

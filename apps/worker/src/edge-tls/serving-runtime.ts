@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 
 import { redisClient } from "@meetploy/cache";
-import { sql, and, eq, isNull, tables } from "@meetploy/db";
+import { and, eq, isNull, sql, tables } from "@meetploy/db";
 
+import { PRIMARY_MAP_ENTRY_ID } from "./certificate.js";
 import { ServingEvidenceStore } from "./serving-evidence.js";
 import { readPlannedServingPublication } from "./serving-planned-publication.js";
 import { probeServingRound } from "./serving-probe.js";
@@ -49,7 +50,7 @@ export interface ServingRuntimeDependencies {
 const RESET: ServingVerificationResult = { ready: false, reset: true };
 const PENDING: ServingVerificationResult = { ready: false, reset: false };
 const READY: ServingVerificationResult = { ready: true, reset: false };
-const IPV6_HISTORY = `local old = redis.call('PTTL', KEYS[1]); if old == -1 then return 3 end; local ttl = tonumber(ARGV[1]); if ttl > 0 then redis.call('PSETEX', KEYS[1], math.max(ttl, old), '1') end; return redis.call('EXISTS', KEYS[1])`;
+const IPV6_HISTORY = `local old = redis.call('PTTL', KEYS[1]); if ARGV[1] == 'persistent' then redis.call('SET', KEYS[1], '1'); elseif old ~= -1 then local ttl = tonumber(ARGV[1]); if ttl > 0 then redis.call('PSETEX', KEYS[1], math.max(ttl, old), '1') end end; return redis.call('EXISTS', KEYS[1])`;
 
 /** Only this server-owned adapter selects publication families and trusted Gateway endpoints. */
 export function createServingVerifier(
@@ -150,12 +151,7 @@ export function createServingVerifier(
 											AbortSignal.timeout(profile.policy.roundBudgetMs),
 											dependencies.query,
 										);
-										if (
-											snapshot.status !== "validated" ||
-											!snapshot.addresses.every((address) =>
-												config.edgeIps.has(address),
-											)
-										) {
+										if (snapshot.status !== "validated") {
 											return null;
 										}
 										const cachedV6 = await mutate(
@@ -164,10 +160,15 @@ export function createServingVerifier(
 													IPV6_HISTORY,
 													1,
 													servingIpv6HistoryKey(context.hostname),
-													snapshot.ipv6RetentionMs,
+													snapshot.ipv6RetentionMs ?? "persistent",
 												),
 										);
-										if (cachedV6 === null) {
+										if (
+											cachedV6 === null ||
+											!snapshot.addresses.every((address) =>
+												config.edgeIps.has(address),
+											)
+										) {
 											return null;
 										}
 										if (cachedV6 !== 0 && cachedV6 !== 1) {
@@ -263,7 +264,17 @@ export function createServingVerifier(
 												entry.certificateIds.includes(
 													context.certificateResource,
 												),
-										)
+										) ||
+										(context.hostname === `*.${config.platformDomain}` &&
+											!entries.some(
+												(entry) =>
+													entry.id === PRIMARY_MAP_ENTRY_ID &&
+													entry.hostname === null &&
+													entry.state === "ACTIVE" &&
+													entry.certificateIds.includes(
+														context.certificateResource,
+													),
+											))
 									) {
 										await invalidate();
 										return RESET;

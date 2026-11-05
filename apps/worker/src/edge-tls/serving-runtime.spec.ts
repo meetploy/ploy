@@ -14,8 +14,9 @@ import {
 } from "vitest";
 
 import { redisClient } from "@meetploy/cache";
-import { db, eq, tables, EdgeCertificateState } from "@meetploy/db";
+import { db, EdgeCertificateState, eq, tables } from "@meetploy/db";
 
+import { PRIMARY_MAP_ENTRY_ID } from "./certificate.js";
 import { ServingEvidenceStore } from "./serving-evidence.js";
 import { probeServingRound } from "./serving-probe.js";
 import {
@@ -30,8 +31,8 @@ import type { EdgeTlsGcp } from "./gcp.js";
 import type { ServingPromotionTransaction } from "./serving-promotion.js";
 import type { PublicationQuery } from "./serving-publication.js";
 import type {
-	ServingVerificationContext,
 	ServingRuntimeDependencies,
+	ServingVerificationContext,
 	ServingVerifier,
 } from "./serving-runtime.js";
 import type { TestCertificate } from "./test-certificates.js";
@@ -213,6 +214,59 @@ function registerRuntimeTests() {
 		markers.clear();
 	});
 	describe("configured native serving verifier integration", () => {
+		it.each(["missing", "wrong-certificate", "inactive", "correct"])(
+			"requires active owned PRIMARY for platform wildcard: %s",
+			async (primary) => {
+				const previous = context.hostname;
+				config.platformDomain = `p-${randomUUID().slice(0, 8)}.example.test`;
+				context.hostname = `*.${config.platformDomain}`;
+				certificate = selfSignedCertificate([context.hostname]);
+				context.expectedLeafSha256 = new X509Certificate(
+					certificate.chain,
+				).fingerprint256;
+				config.servingProfile!.wildcardServername = `trusted.${config.platformDomain}`;
+				await db
+					.update(tables.edgeCertificate)
+					.set({
+						hostname: context.hostname,
+						fingerprintSha256: context.expectedLeafSha256,
+					})
+					.where(eq(tables.edgeCertificate.hostname, previous));
+				const gcp = fakeGcp();
+				const list = gcp.listMapEntries;
+				gcp.listMapEntries = async () => [
+					...(await list()),
+					...(primary === "missing"
+						? []
+						: [
+								{
+									id: PRIMARY_MAP_ENTRY_ID,
+									managed: true,
+									hostname: null,
+									certificateIds: [
+										primary === "wrong-certificate"
+											? "other-certificate"
+											: context.certificateResource,
+									],
+									state: primary === "inactive" ? "PENDING" : "ACTIVE",
+									createdAt: new Date(),
+								},
+							]),
+				];
+				const promote = vi.fn(async () => true);
+				await withVerifier(
+					async (verify) => {
+						for (let round = 0; round < 3; round++) {
+							await verify(context, promote);
+							await setTimeout(60);
+						}
+					},
+					{},
+					gcp,
+				);
+				expect(promote).toHaveBeenCalledTimes(primary === "correct" ? 1 : 0);
+			},
+		);
 		it("promotes only after real fresh TLS, shared observed stability and a protected transaction", async () => {
 			await withVerifier(async (verify) => {
 				const marker = `runtime-marker:${randomUUID()}`;
@@ -303,7 +357,42 @@ function registerRuntimeTests() {
 				},
 				{ query: shortV6 },
 			);
-			expect(await redisClient.pttl(history)).toBeGreaterThan(200000);
+			expect(await redisClient.pttl(history)).toBe(-1);
+		});
+		it("keeps externally observed IPv6 after its residual TTL expires", async () => {
+			config.edgeIps.add("2001:db8::1");
+			let advertiseV6 = true;
+			const residual: PublicationQuery = async (
+				resolver,
+				name,
+				type,
+				signal,
+			) =>
+				advertiseV6 && type === 28
+					? {
+							Status: 0,
+							TC: false,
+							Question: [{ name, type }],
+							Answer: [{ name, type, TTL: 1, data: "2001:db8::1" }],
+						}
+					: await query(resolver, name, type, signal);
+			await withVerifier(
+				async (verify) => {
+					const promote = vi.fn(async () => true);
+					await verify(context, promote);
+					advertiseV6 = false;
+					await setTimeout(1100);
+					for (let round = 0; round < 3; round++) {
+						expect((await verify(context, promote)).ready).toBe(false);
+						await setTimeout(60);
+					}
+					expect(
+						await redisClient.pttl(servingIpv6HistoryKey(context.hostname)),
+					).toBe(-1);
+					expect(promote).not.toHaveBeenCalled();
+				},
+				{ query: residual },
+			);
 		});
 		it("recovers from uncertain cache resets without inheriting a pre-failure pass chain", async () => {
 			let failDns = false;
