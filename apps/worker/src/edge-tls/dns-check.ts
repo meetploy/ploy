@@ -1,6 +1,14 @@
 import { Resolver } from "node:dns/promises";
 
-import { and, db, EdgeCertificateState, eq, ne, tables } from "@meetploy/db";
+import {
+	and,
+	db,
+	EdgeCertificateState,
+	eq,
+	ne,
+	tables,
+	sql,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { forEachWithConcurrency } from "./concurrency.js";
@@ -129,7 +137,7 @@ export async function runEdgeDnsCheck(
 					dnsPointsToEdge: true,
 					dnsCheckedAt: now,
 					dnsFailures: 0,
-					lastError: null,
+					lastError: sql`case when left(${tables.edgeCertificate.lastError}, 8) = 'SERVING_' then ${tables.edgeCertificate.lastError} else null end`,
 					nextDnsCheckAt: new Date(now.getTime() + RECHECK_POINTED_MS),
 				})
 				.where(eq(tables.edgeCertificate.id, row.id));
@@ -166,7 +174,7 @@ export async function runEdgeDnsCheck(
 					row.state === EdgeCertificateState.SYNCED
 						? EdgeCertificateState.SYNCED
 						: EdgeCertificateState.WAITING_DNS,
-				lastError: verdict.detail,
+				lastError: sql`case when left(${tables.edgeCertificate.lastError}, 8) = 'SERVING_' then ${tables.edgeCertificate.lastError} else ${verdict.detail} end`,
 			})
 			.where(eq(tables.edgeCertificate.id, row.id));
 	});

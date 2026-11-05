@@ -209,6 +209,7 @@ export async function setupNextJsProject(
 import staticAssetsCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
 
 const readCache: typeof staticAssetsCache.get = async (key, cacheType) => {
+  if (cacheType !== undefined && cacheType !== "cache") return null;
   const { ployRequestMethod } = getCloudflareContext() as { ployRequestMethod?: string };
   if (ployRequestMethod !== "GET" && ployRequestMethod !== "HEAD") return null;
   return staticAssetsCache.get(key, cacheType);
@@ -225,9 +226,13 @@ const prerenderedImages = {
 export default defineCloudflareConfig({ incrementalCache: prerenderedImages });
 `;
 	const staticOpenNextConfig = `${cacheReader}
+const readStaticCache: typeof staticAssetsCache.get = async (key, cacheType) => {
+  if (cacheType === undefined || cacheType === "cache") return readCache(key, cacheType);
+  return staticAssetsCache.get(key, cacheType);
+};
 const staticAssetsIncrementalCache = {
   name: staticAssetsCache.name,
-  get: readCache,
+  get: readStaticCache,
   set: staticAssetsCache.set.bind(staticAssetsCache),
   delete: staticAssetsCache.delete.bind(staticAssetsCache),
 };

@@ -945,10 +945,7 @@ async function resolveDeploymentTargetUncached(
 		// domain exists, so the first request proves DNS points at Ploy. The
 		// Google load balancer forwards any Host header over its fallback
 		// certificate, so there the certificate sync verifies domains instead.
-		if (
-			!customDomainRecord.verified &&
-			process.env.CUSTOM_DOMAIN_VERIFY_ON_REQUEST !== "false"
-		) {
+		if (!customDomainRecord.verified && shouldVerifyCustomDomainOnRequest()) {
 			try {
 				await db
 					.update(tables.customDomain)
@@ -1479,4 +1476,13 @@ async function resolveServiceBindings(
 	}
 
 	return { bindings, unavailable };
+}
+export function shouldVerifyCustomDomainOnRequest(
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	// A Gateway can forward an arbitrary Host over its fallback certificate.
+	return (
+		env.EDGE_TLS_ENABLED !== "true" &&
+		env.CUSTOM_DOMAIN_VERIFY_ON_REQUEST !== "false"
+	);
 }

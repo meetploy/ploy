@@ -520,21 +520,39 @@ describe("trusted prerender cache methods", () => {
 					);
 					const reader = config.slice(
 						config.indexOf("const readCache:"),
-						config.indexOf("\nconst ", config.indexOf("const readCache:") + 1),
+						config.indexOf("export default"),
 					);
-					const get = vi.fn(async () => ({ value: "cached" }));
+					const get = vi.fn(async (_key: string, namespace?: string) => {
+						if (namespace === "composable") {
+							throw new Error("unsupported composable");
+						}
+						return { value: "cached" };
+					});
 					const read = runInNewContext(
-						`${transpileModule(reader, {}).outputText}\nreadCache;`,
+						`${transpileModule(reader, {}).outputText}\n${cache === "static" ? "readStaticCache" : "readCache"};`,
 						{
-							staticAssetsCache: { get },
+							staticAssetsCache: { get, set() {}, delete() {} },
 							getCloudflareContext: () => ({ ployRequestMethod: method }),
 						},
-					) as (key: string) => Promise<unknown>;
-					const safe = method === "GET" || method === "HEAD";
-					expect(await read("image")).toEqual(
-						safe ? { value: "cached" } : null,
-					);
-					expect(get).toHaveBeenCalledTimes(safe ? 1 : 0);
+					) as (key: string, namespace?: string) => Promise<unknown>;
+					for (const namespace of [undefined, "cache", "fetch"]) {
+						get.mockClear();
+						const safe =
+							namespace === "fetch"
+								? cache === "static"
+								: method === "GET" || method === "HEAD";
+						expect(await read("image", namespace)).toEqual(
+							safe ? { value: "cached" } : null,
+						);
+						expect(get).toHaveBeenCalledTimes(safe ? 1 : 0);
+					}
+					if (cache === "static") {
+						await expect(read("image", "composable")).rejects.toThrow(
+							"unsupported composable",
+						);
+					} else {
+						expect(await read("image", "composable")).toBeNull();
+					}
 					if (cache === "static") {
 						expect(config).toContain(
 							"set: staticAssetsCache.set.bind(staticAssetsCache)",
