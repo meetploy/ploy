@@ -100,10 +100,11 @@ async function patchState(change: (state: StoredState) => void) {
 function registerEvidenceTests() {
 	beforeAll(async () => {
 		const port = process.env.PLOY_SERVING_TEST_REDIS_PORT ?? "6380";
+		const password = process.env.PLOY_SERVING_TEST_REDIS_PASSWORD ?? "";
 		for (const prefix of ["REDIS", "EDGE_REDIS", "REDIS_STREAMS"]) {
 			vi.stubEnv(`${prefix}_HOST`, "127.0.0.1");
 			vi.stubEnv(`${prefix}_PORT`, port);
-			vi.stubEnv(`${prefix}_PASSWORD`, "");
+			vi.stubEnv(`${prefix}_PASSWORD`, password);
 		}
 		cache = await import("@meetploy/cache");
 		expect(cache.redisClient.options.host).toBe("127.0.0.1");
