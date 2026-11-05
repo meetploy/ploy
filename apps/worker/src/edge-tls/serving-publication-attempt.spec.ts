@@ -144,6 +144,53 @@ function registerAttemptTests() {
 			).rejects.toThrow("DNS metadata lookup failed");
 			expect(attempt.closed).toBe(false);
 		});
+		it.each([false, true])(
+			"distinguishes an empty closed body failure from a partial payload: partial=%s",
+			async (partial) => {
+				let sent = false;
+				vi.stubGlobal(
+					"fetch",
+					vi.fn(
+						async () =>
+							new Response(
+								new ReadableStream({
+									pull(controller) {
+										if (partial && !sent) {
+											sent = true;
+											controller.enqueue(
+												new TextEncoder().encode(
+													'{"Answer":[{"type":28,"data":"2001:db8::1"}',
+												),
+											);
+										} else {
+											controller.error(
+												new DOMException(
+													"Synthetic body timeout",
+													"TimeoutError",
+												),
+											);
+										}
+									},
+								}),
+							),
+					),
+				);
+				const attempt = new PublicationAttempt();
+				await expect(
+					attempt.run(
+						async (operation) =>
+							await queryPublicationDns(
+								"8.8.8.8",
+								"closed.example.test",
+								28,
+								new AbortController().signal,
+								operation,
+							),
+					),
+				).rejects.toThrow("Synthetic body timeout");
+				expect(attempt.closed).toBe(!partial);
+			},
+		);
 		it.each(["invalid JSON", "oversized JSON"])(
 			"retains indeterminate payloads even after transport closure: %s",
 			async (failure) => {

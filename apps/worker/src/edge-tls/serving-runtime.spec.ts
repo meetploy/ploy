@@ -222,16 +222,36 @@ function registerRuntimeTests() {
 		markers.clear();
 	});
 	describe("configured native serving verifier integration", () => {
-		it.each(["dns-timeout", "plan-read", "dns-timeout-after-passes"])(
+		it.each([
+			"dns-timeout",
+			"plan-read",
+			"dns-timeout-after-passes",
+			"empty-body-timeout",
+		])(
 			"retries a closed no-facts %s without weakening publication proof",
 			async (failure) => {
 				config.dnsResolvers = ["8.8.8.8"];
-				let fail = failure === "dns-timeout";
+				let fail =
+					failure === "dns-timeout" || failure === "empty-body-timeout";
 				vi.stubGlobal(
 					"fetch",
 					vi.fn(async (input: string | URL | Request) => {
 						if (fail) {
 							fail = false;
+							if (failure === "empty-body-timeout") {
+								return new Response(
+									new ReadableStream({
+										start(controller) {
+											controller.error(
+												new DOMException(
+													"Synthetic empty-body timeout",
+													"TimeoutError",
+												),
+											);
+										},
+									}),
+								);
+							}
 							throw new DOMException("Synthetic DNS timeout", "TimeoutError");
 						}
 						const url = new URL(

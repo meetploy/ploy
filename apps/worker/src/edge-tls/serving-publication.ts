@@ -91,11 +91,7 @@ export const queryPublicationDns: PublicationQuery = async (
 		if (!response.ok) {
 			throw new Error("DNS metadata lookup failed");
 		}
-		const text = await response.text();
-		if (text.length > 65536) {
-			operation?.uncertain();
-			throw new Error("DNS metadata exceeds bounded response size");
-		}
+		const text = await readPublicationBody(response, operation);
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(text);
@@ -410,5 +406,57 @@ export async function observeServingPublication(
 		};
 	} catch {
 		return unknownPublication(observedAtMs);
+	}
+}
+async function readPublicationBody(
+	response: Response,
+	operation?: PublicationOperation,
+): Promise<string> {
+	if (!response.body) {
+		return "";
+	}
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let bytes = 0;
+	let terminal = false;
+	try {
+		while (true) {
+			const { done, value } = await reader
+				.read()
+				.catch(async (error: unknown) => {
+					// An errored readable's cancel() rethrows its terminal error; wait for actual closure instead.
+					await reader.closed.catch(() => undefined);
+					terminal = true;
+					throw error;
+				});
+			if (done) {
+				terminal = true;
+				return Buffer.concat(chunks, bytes).toString("utf8");
+			}
+			if (!(value instanceof Uint8Array)) {
+				operation?.uncertain();
+				throw new Error("Invalid DNS metadata stream chunk");
+			}
+			bytes += value.byteLength;
+			if (bytes > 65536) {
+				throw new Error("DNS metadata exceeds bounded response size");
+			}
+			chunks.push(value);
+		}
+	} catch (error) {
+		// A closed transport with partial payload is not a proven no-facts failure.
+		if (bytes > 0) {
+			operation?.uncertain();
+		}
+		throw error;
+	} finally {
+		if (!terminal) {
+			try {
+				await reader.cancel();
+			} catch {
+				operation?.uncertain();
+			}
+		}
+		reader.releaseLock();
 	}
 }
