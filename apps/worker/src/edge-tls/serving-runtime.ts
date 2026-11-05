@@ -13,7 +13,11 @@ import {
 	promoteWithServingFence,
 	withServingObservationLease,
 } from "./serving-promotion.js";
-import { observeServingPublication } from "./serving-publication.js";
+import {
+	observeServingPublication,
+	publicationMayRequireIpv6,
+	queryPublicationDns,
+} from "./serving-publication.js";
 
 import type { EdgeTlsConfig } from "./config.js";
 import type { EdgeTlsGcp } from "./gcp.js";
@@ -144,12 +148,40 @@ export function createServingVerifier(
 											profile.policy.evidenceTtlMs,
 											context.ownerOrganizationId,
 										);
+										const rememberIpv6 = async () => {
+											// Safety history is independent of a complete/validated proof round.
+											const retained = await mutate(
+												async () =>
+													await client.eval(
+														IPV6_HISTORY,
+														1,
+														servingIpv6HistoryKey(context.hostname),
+														"persistent",
+													),
+											);
+											if (retained !== 1) {
+												throw new Error(
+													"Unable to persist IPv6 publication obligation",
+												);
+											}
+										};
+										if (plan.families.includes("ipv6") || plan.proxied) {
+											await rememberIpv6();
+										}
 										const snapshot = await observeServingPublication(
 											servername,
 											config.dnsResolvers,
 											plan,
 											AbortSignal.timeout(profile.policy.roundBudgetMs),
-											dependencies.query,
+											async (...args) => {
+												const response = await (
+													dependencies.query ?? queryPublicationDns
+												)(...args);
+												if (publicationMayRequireIpv6(response)) {
+													await rememberIpv6();
+												}
+												return response;
+											},
 										);
 										if (snapshot.status !== "validated") {
 											return null;

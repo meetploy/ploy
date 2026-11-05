@@ -384,3 +384,14 @@ export async function observeServingPublication(
 		return unknownPublication(observedAtMs);
 	}
 }
+export function publicationMayRequireIpv6(value: unknown): boolean {
+	return (
+		object(value) &&
+		Array.isArray(value.Answer) &&
+		value.Answer.some(
+			(item: unknown) =>
+				object(item) &&
+				(item.type === AAAA || item.type === HTTPS || item.type === SVCB),
+		)
+	);
+}

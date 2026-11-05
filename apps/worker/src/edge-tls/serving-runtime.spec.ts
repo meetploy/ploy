@@ -394,6 +394,84 @@ function registerRuntimeTests() {
 				{ query: residual },
 			);
 		});
+		it.each([
+			"later-resolver",
+			"malformed-metadata",
+			"service-hint",
+			"planned",
+		])(
+			"retains IPv6 facts from an incomplete publication: %s",
+			async (failure) => {
+				config.edgeIps.add("2001:db8::1");
+				config.dnsResolvers = ["first", "later"];
+				let incomplete = true;
+				const partial: PublicationQuery = async (
+					resolver,
+					name,
+					type,
+					signal,
+				) => {
+					if (
+						incomplete &&
+						(failure === "planned" ||
+							(failure === "later-resolver" && resolver === "later"))
+					) {
+						throw new Error("synthetic DNS failure");
+					}
+					if (incomplete && failure === "service-hint" && type === 65) {
+						return {
+							Status: 0,
+							TC: false,
+							Question: [{ name, type }],
+							Answer: [
+								{ name, type, TTL: 300, data: "1 . ipv6hint=2001:db8::1" },
+							],
+						};
+					}
+					if (incomplete && type === 28) {
+						return {
+							Status: 0,
+							TC: false,
+							Question: [{ name, type }],
+							Answer: [{ name, type, TTL: 300, data: "2001:db8::1" }],
+							...(failure === "malformed-metadata"
+								? { Authority: "invalid" }
+								: {}),
+						};
+					}
+					return await query(resolver, name, type, signal);
+				};
+				await withVerifier(
+					async (verify) => {
+						const promote = vi.fn(async () => true);
+						expect((await verify(context, promote)).ready).toBe(false);
+						incomplete = false;
+						expect(
+							await redisClient.pttl(servingIpv6HistoryKey(context.hostname)),
+						).toBe(-1);
+						for (let round = 0; round < 3; round++) {
+							expect((await verify(context, promote)).ready).toBe(false);
+							await setTimeout(60);
+						}
+						expect(promote).not.toHaveBeenCalled();
+					},
+					{
+						query: partial,
+						readPlan: async () => ({
+							known: true,
+							families:
+								incomplete && failure === "planned"
+									? ["ipv4", "ipv6"]
+									: ["ipv4"],
+							aliasTargets: [],
+							proxied: false,
+							digest: "partial-plan",
+							retentionMs: 300000,
+						}),
+					},
+				);
+			},
+		);
 		it("recovers from uncertain cache resets without inheriting a pre-failure pass chain", async () => {
 			let failDns = false;
 			let failReset = false;
