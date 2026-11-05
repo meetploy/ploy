@@ -1,0 +1,213 @@
+import { createServer } from "node:http";
+import { connect as connectSocket } from "node:net";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+	PLATFORM_OPERATION_KINDS,
+	recordPlatformHttpRequest,
+	recordPlatformOperation,
+	renderPlatformMetrics,
+	startPlatformMetrics,
+	stopPlatformMetrics,
+	type PlatformOperationKind,
+	type PlatformOperationOutcome,
+} from "./platform-metrics.js";
+
+async function freePort(): Promise<number> {
+	const probe = createServer();
+	await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+	const address = probe.address();
+	if (!address || typeof address === "string") {
+		throw new Error("No port");
+	}
+	await new Promise<void>((resolve) => probe.close(() => resolve()));
+	return address.port;
+}
+
+async function enable(): Promise<string> {
+	const port = await freePort();
+	vi.stubEnv("PLOY_METRICS_ENABLED", "true");
+	vi.stubEnv("PLOY_METRICS_LISTEN_PORT", String(port));
+	await startPlatformMetrics();
+	return `http://127.0.0.1:${port}`;
+}
+
+afterEach(async () => {
+	await stopPlatformMetrics();
+	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
+});
+
+describe("platform metrics", () => {
+	it("preinitializes the finite label set and accepts only runtime allowlisted labels", () => {
+		const before = renderPlatformMetrics();
+		for (const kind of PLATFORM_OPERATION_KINDS) {
+			for (const outcome of ["success", "failure"]) {
+				expect(before).toContain(
+					`ploy_platform_operations_total{kind="${kind}",outcome="${outcome}"} 0`,
+				);
+			}
+		}
+		expect(() =>
+			recordPlatformOperation(
+				"https://private/id" as PlatformOperationKind,
+				"success",
+			),
+		).not.toThrow();
+		expect(() =>
+			recordPlatformOperation("cron", "secret" as PlatformOperationOutcome),
+		).not.toThrow();
+		expect(() =>
+			recordPlatformOperation(
+				null as unknown as PlatformOperationKind,
+				"success",
+			),
+		).not.toThrow();
+		expect(renderPlatformMetrics()).not.toMatch(/private|secret/);
+		recordPlatformOperation("deployment", "success");
+		recordPlatformOperation("deployment", "failure");
+		expect(renderPlatformMetrics()).toContain(
+			'ploy_platform_operations_total{kind="deployment",outcome="success"} 1',
+		);
+		expect(renderPlatformMetrics()).toContain(
+			'ploy_platform_operations_total{kind="deployment",outcome="failure"} 1',
+		);
+	});
+
+	it("records only HTTP status classes", () => {
+		recordPlatformHttpRequest(201);
+		recordPlatformHttpRequest(599);
+		for (const invalid of [0, 99, 600, NaN, Infinity, 200.1]) {
+			recordPlatformHttpRequest(invalid);
+		}
+		const body = renderPlatformMetrics();
+		expect(body).toContain(
+			'ploy_platform_http_requests_total{status_class="2xx"} 1',
+		);
+		expect(body).toContain(
+			'ploy_platform_http_requests_total{status_class="5xx"} 1',
+		);
+		expect(body.match(/^ploy_platform_http_requests_total/gm)).toHaveLength(5);
+	});
+
+	it("serves only GET /metrics with heartbeat, uptime and memory", async () => {
+		const base = await enable();
+		const response = await fetch(`${base}/metrics`);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("content-type")).toContain(
+			"text/plain; version=0.0.4",
+		);
+		const body = await response.text();
+		expect(body).toContain(
+			`ploy_platform_metrics_heartbeat ${Math.floor(Date.now() / 1000)}`,
+		);
+		expect(body).toMatch(/process_uptime_seconds \d/);
+		expect(body).toMatch(/process_resident_memory_bytes \d/);
+		expect(body).toMatch(/process_heap_bytes\{state="used"\} \d/);
+		expect((await fetch(`${base}/metrics`, { method: "POST" })).status).toBe(
+			405,
+		);
+		expect((await fetch(`${base}/metrics`, { method: "HEAD" })).status).toBe(
+			405,
+		);
+		expect((await fetch(`${base}/metrics?secret=id`)).status).toBe(404);
+		expect((await fetch(`${base}/health`)).status).toBe(404);
+	});
+
+	it("defaults to disabled and requires literal true", async () => {
+		const port = await freePort();
+		vi.stubEnv("PLOY_METRICS_LISTEN_PORT", String(port));
+		for (const value of [undefined, "false", "1", "TRUE"]) {
+			vi.stubEnv("PLOY_METRICS_ENABLED", value);
+			await startPlatformMetrics();
+			await expect(fetch(`http://127.0.0.1:${port}/metrics`)).rejects.toThrow();
+		}
+	});
+
+	it.each(["", "0", "-1", "65536", "abc", "9464x", "1.2", " 9464"])(
+		"fails open for invalid port %j",
+		async (port) => {
+			vi.stubEnv("PLOY_METRICS_ENABLED", "true");
+			vi.stubEnv("PLOY_METRICS_LISTEN_PORT", port);
+			await expect(startPlatformMetrics()).resolves.toBeUndefined();
+			await expect(stopPlatformMetrics()).resolves.toBeUndefined();
+		},
+	);
+
+	it("uses default port 9464", async () => {
+		vi.stubEnv("PLOY_METRICS_ENABLED", "true");
+		vi.stubEnv("PLOY_METRICS_LISTEN_PORT", undefined);
+		await startPlatformMetrics();
+		expect((await fetch("http://127.0.0.1:9464/metrics")).status).toBe(200);
+	});
+
+	it("fails open on occupied ports and permits retry", async () => {
+		const occupied = createServer();
+		await new Promise<void>((resolve) =>
+			occupied.listen(0, "0.0.0.0", resolve),
+		);
+		try {
+			const address = occupied.address();
+			if (!address || typeof address === "string") {
+				throw new Error("No port");
+			}
+			vi.stubEnv("PLOY_METRICS_ENABLED", "true");
+			vi.stubEnv("PLOY_METRICS_LISTEN_PORT", String(address.port));
+			await expect(startPlatformMetrics()).resolves.toBeUndefined();
+		} finally {
+			await new Promise<void>((resolve) => occupied.close(() => resolve()));
+		}
+		await startPlatformMetrics();
+		await stopPlatformMetrics();
+	});
+
+	it("handles concurrent starts/stops, in-flight partial requests and restart", async () => {
+		await stopPlatformMetrics();
+		const base = await enable();
+		await Promise.all([startPlatformMetrics(), startPlatformMetrics()]);
+		const socket = connect(Number(new URL(base).port), "127.0.0.1");
+		await new Promise<void>((resolve) => socket.once("connect", resolve));
+		socket.write("GET /metrics HTTP/1.1\r\nHost: localhost\r\n");
+		const closed = new Promise<void>((resolve) =>
+			socket.once("close", () => resolve()),
+		);
+		await Promise.all([stopPlatformMetrics(), stopPlatformMetrics()]);
+		await closed;
+		await startPlatformMetrics();
+		expect((await fetch(`${base}/metrics`)).status).toBe(200);
+		await stopPlatformMetrics();
+		const start = startPlatformMetrics();
+		await stopPlatformMetrics();
+		await start;
+		await expect(fetch(`${base}/metrics`)).rejects.toThrow();
+	});
+
+	it("returns 503 on scrape failure without failing the application API", async () => {
+		const base = await enable();
+		vi.spyOn(process, "memoryUsage").mockImplementation(() => {
+			throw new Error("unavailable");
+		});
+		expect(() => recordPlatformOperation("cron", "failure")).not.toThrow();
+		expect((await fetch(`${base}/metrics`)).status).toBe(503);
+	});
+});
+function connect(port: number, host: string) {
+	const socket = connectSocket(port, host);
+	// The server intentionally resets incomplete requests on shutdown.
+	socket.on("error", () => undefined);
+	return socket;
+}
+it("exports zero-initialized last completion timestamps and updates polling liveness", () => {
+	expect(renderPlatformMetrics()).toContain(
+		'ploy_platform_last_operation_timestamp_seconds{kind="timer_poll"} 0',
+	);
+	vi.spyOn(Date, "now").mockReturnValue(1700000000000);
+	recordPlatformOperation("timer_poll", "failure");
+	expect(renderPlatformMetrics()).toContain(
+		'ploy_platform_last_operation_timestamp_seconds{kind="timer_poll"} 1700000000',
+	);
+	expect(renderPlatformMetrics()).toContain(
+		'ploy_platform_operations_total{kind="timer_poll",outcome="failure"} 1',
+	);
+});

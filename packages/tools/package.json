@@ -72,6 +72,7 @@
 	"dependencies": {
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
+		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/types": "workspace:*",

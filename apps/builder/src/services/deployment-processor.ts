@@ -17,6 +17,7 @@ import {
 	ProjectKind,
 	tables,
 } from "@meetploy/db";
+import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	constructPloyUrls,
@@ -429,7 +430,7 @@ async function performDeployment(
 	);
 
 	if (!buildResult.success) {
-		await db
+		const failed = await db
 			.update(tables.deployment)
 			.set({
 				status: DeploymentStatus.FAILURE,
@@ -446,7 +447,11 @@ async function performDeployment(
 						DeploymentStatus.UPLOADING,
 					]),
 				),
-			);
+			)
+			.returning({ id: tables.deployment.id });
+		if (failed.length > 0) {
+			recordPlatformOperation("deployment", "failure");
+		}
 
 		throw new Error(`Build failed: ${String(buildResult.error)}`);
 	}
@@ -1630,7 +1635,7 @@ async function performDeployment(
 		}
 
 		if (!uploadResult.success) {
-			await db
+			const failed = await db
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.FAILURE,
@@ -1647,7 +1652,11 @@ async function performDeployment(
 							DeploymentStatus.UPLOADING,
 						]),
 					),
-				);
+				)
+				.returning({ id: tables.deployment.id });
+			if (failed.length > 0) {
+				recordPlatformOperation("deployment", "failure");
+			}
 
 			throw new Error(`Upload failed: ${String(uploadResult.error)}`);
 		}
@@ -1688,6 +1697,7 @@ async function performDeployment(
 		if (!completed.length) {
 			throw new Error("Deployment is no longer active");
 		}
+		recordPlatformOperation("deployment", "success");
 
 		// Only update latestDeploymentId for production deployments (default branch)
 		if (isProduction) {
@@ -1942,8 +1952,8 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				GITHUB_ACCESS_ERROR_MESSAGE,
 			);
 
-			// Mark deployment as failed
-			await db
+			// Count only the writer that wins the terminal status transition.
+			const failed = await db
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.FAILURE,
@@ -1960,7 +1970,11 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							DeploymentStatus.UPLOADING,
 						]),
 					),
-				);
+				)
+				.returning({ id: tables.deployment.id });
+			if (failed.length > 0) {
+				recordPlatformOperation("deployment", "failure");
+			}
 
 			return;
 		}
@@ -2105,7 +2119,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		// in a non-terminal status (pending/syncing/building/uploading) even if
 		// the GitHub status update below fails or is skipped.
 		try {
-			await db
+			const failed = await db
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.FAILURE,
@@ -2122,7 +2136,11 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							DeploymentStatus.UPLOADING,
 						]),
 					),
-				);
+				)
+				.returning({ id: tables.deployment.id });
+			if (failed.length > 0) {
+				recordPlatformOperation("deployment", "failure");
+			}
 		} catch (dbError) {
 			logger.error(
 				"Failed to mark deployment as failure",

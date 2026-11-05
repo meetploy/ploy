@@ -7,6 +7,7 @@ import { handlerInternalFetch, startPollingLoop } from "@meetploy/tools";
 
 import { activeScopeSql } from "./active-scope.js";
 import { buildTrustedDeploymentHeaders } from "./delivery-headers.js";
+import { measureBrokerPoll } from "./poll-metrics.js";
 
 const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
 
@@ -213,7 +214,7 @@ export function startTimerPolling(): () => Promise<void> {
 		poll: () =>
 			runBackgroundTask(
 				{ serviceName: "ploy-broker", action: "poll-timers" },
-				pollTimerEntries,
+				() => measureBrokerPoll("timer_poll", pollTimerEntries),
 			),
 	});
 

@@ -8,6 +8,11 @@ import {
 } from "./interrupted-deployments.js";
 import { requestShutdown, runningDeployments } from "./lock-manager.js";
 
+const recordOperation = vi.hoisted(() => vi.fn());
+vi.mock("@meetploy/instrumentation", () => ({
+	recordPlatformOperation: recordOperation,
+}));
+
 const BUILDER_SHUTDOWN_MESSAGE = `${BUILDER_RESTART_REASON} Redeploy to try again.`;
 
 const {
@@ -213,6 +218,26 @@ test("stops redeploying a commit after its automatic redeploys", async () => {
 });
 
 // Last: the shutdown cause is sticky for the builder's lifetime.
+
+test("records the terminal recovery once even when reporting fails and recovery runs again", async () => {
+	report.mockRejectedValue(new Error("report unavailable"));
+	expect(await failInterruptedDeployments()).toBe(1);
+	expect(await failInterruptedDeployments()).toBe(0);
+	expect(recordOperation.mock.calls).toEqual([["deployment", "failure"]]);
+});
+
+test("does not count cancellation or another writer's terminal outcome", async () => {
+	returning.mockResolvedValue([]);
+	expect(await failInterruptedDeployments()).toBe(0);
+	expect(recordOperation).not.toHaveBeenCalled();
+});
+
+test("does not count failed DB writes or lost ownership", async () => {
+	renew.mockResolvedValue(false);
+	expect(await failInterruptedDeployments()).toBe(0);
+	expect(recordOperation).not.toHaveBeenCalled();
+});
+
 test("reports a builder crash as such", async () => {
 	requestShutdown("crash");
 	selects.push([interrupted], [{ n: 0 }], [{ n: 0 }]);
