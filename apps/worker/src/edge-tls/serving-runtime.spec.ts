@@ -241,24 +241,21 @@ function registerRuntimeTests() {
 					.where(eq(tables.edgeCertificate.hostname, previous));
 				const gcp = fakeGcp();
 				const list = gcp.listMapEntries;
-				gcp.listMapEntries = async (): Promise<MapEntry[]> => [
+				const primaryEntry: MapEntry = {
+					id: PRIMARY_MAP_ENTRY_ID,
+					managed: true,
+					hostname: null,
+					certificateIds: [
+						primary === "wrong-certificate"
+							? "other-certificate"
+							: context.certificateResource,
+					],
+					state: primary === "inactive" ? "PENDING" : "ACTIVE",
+					createdAt: new Date(),
+				};
+				gcp.listMapEntries = async () => [
 					...(await list()),
-					...(primary === "missing"
-						? []
-						: [
-								{
-									id: PRIMARY_MAP_ENTRY_ID,
-									managed: true,
-									hostname: null,
-									certificateIds: [
-										primary === "wrong-certificate"
-											? "other-certificate"
-											: context.certificateResource,
-									],
-									state: primary === "inactive" ? "PENDING" : "ACTIVE",
-									createdAt: new Date(),
-								},
-							]),
+					...(primary === "missing" ? [] : [primaryEntry]),
 				];
 				const promote = vi.fn(async () => true);
 				await withVerifier(
