@@ -39,6 +39,7 @@ function setup(overrides: Partial<PloyAuthAnalyticsOptions> = {}) {
 		authOrigin: "https://app.example",
 		endpoint: "https://analytics.example/v1/product-analytics/ingest",
 		publicKey: "pa_pub_example",
+		requireExplicitConsent: true,
 		fetch,
 		now: () => now,
 		uuid: () =>
@@ -263,5 +264,66 @@ describe("identity lifetime and cancellation", () => {
 		await vi.advanceTimersByTimeAsync(11);
 		await failed;
 		expect(client.track("Blocked")).toBe(false);
+	});
+});
+afterEach(() => vi.unstubAllGlobals());
+describe("automatic Ploy Auth journeys", () => {
+	it("enables collection and cross-view context only after the live session is verified", async () => {
+		const window = new EventTarget();
+		vi.stubGlobal("window", window);
+		vi.stubGlobal("location", new URL("https://app.example/page"));
+		const seen = vi.fn();
+		window.addEventListener("ploy:analytics-context", seen);
+		const { client, fetch } = setup({ requireExplicitConsent: false });
+		expect(client.track("BeforeLogin")).toBe(false);
+		const identify = client.identifyPloyAuth();
+		expect(seen).not.toHaveBeenCalled();
+		expect(client.track("DuringVerification")).toBe(false);
+		await identify;
+		const contextId = payload(calls(fetch, "consent")[0][1]).anonymousId;
+		expect(seen.mock.calls.at(-1)?.[0].detail).toEqual({ id: contextId });
+		client.track("SignedIn");
+		expect((await client.flush()).sent).toBe(1);
+		expect(calls(fetch, "events")).toHaveLength(1);
+		await client.resetPloyAuth();
+		expect(seen.mock.calls.at(-1)?.[0].detail).toEqual({ id: null });
+		seen.mockClear();
+		window.dispatchEvent(new Event("ploy:analytics-context-request"));
+		expect(seen).not.toHaveBeenCalled();
+	});
+	it("does not override an explicit opt-out even before the first sign-in", async () => {
+		const { client, fetch } = setup({ requireExplicitConsent: false });
+		await client.setConsent(false);
+		await expect(client.identifyPloyAuth()).rejects.toThrow(
+			"collection consent",
+		);
+		expect(fetch).not.toHaveBeenCalled();
+		await client.setConsent(true);
+		await expect(client.identifyPloyAuth()).resolves.toBeUndefined();
+	});
+	it("never publishes a journey or falls back to anonymous delivery when authentication fails", async () => {
+		const window = new EventTarget();
+		vi.stubGlobal("window", window);
+		const seen = vi.fn();
+		window.addEventListener("ploy:analytics-context", seen);
+		const { client, fetch } = setup({ requireExplicitConsent: false });
+		fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+		await expect(client.identifyPloyAuth()).rejects.toThrow("401");
+		expect(seen).not.toHaveBeenCalled();
+		expect(client.track("FailedLogin")).toBe(false);
+		expect((await client.flush()).sent).toBe(0);
+	});
+	it("clears linking when a verified session is rejected during delivery", async () => {
+		const window = new EventTarget();
+		vi.stubGlobal("window", window);
+		const seen = vi.fn();
+		window.addEventListener("ploy:analytics-context", seen);
+		const { client, fetch } = setup({ requireExplicitConsent: false });
+		await client.identifyPloyAuth();
+		fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+		client.track("RevokedSession");
+		await client.flush();
+		expect(seen.mock.calls.at(-1)?.[0].detail).toEqual({ id: null });
+		expect(client.track("NoFallback")).toBe(false);
 	});
 });
