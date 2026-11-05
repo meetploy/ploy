@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 
+import type { PublicationOperation } from "./serving-publication-attempt.js";
+
 export type PublicationFamily = "ipv4" | "ipv6";
 export interface PublicationSnapshot {
 	status: "validated" | "unknown";
@@ -26,6 +28,7 @@ export type PublicationQuery = (
 	hostname: string,
 	type: number,
 	signal: AbortSignal,
+	operation?: PublicationOperation,
 ) => Promise<unknown>;
 
 const ENDPOINTS: Readonly<Record<string, string>> = {
@@ -67,37 +70,58 @@ export const queryPublicationDns: PublicationQuery = async (
 	hostname,
 	type,
 	signal,
+	operation,
 ) => {
-	const endpoint = ENDPOINTS[resolver];
-	if (!endpoint) {
-		throw new Error("Unsupported trusted DNS resolver");
+	let response: Response | undefined;
+	try {
+		const endpoint = ENDPOINTS[resolver];
+		if (!endpoint) {
+			throw new Error("Unsupported trusted DNS resolver");
+		}
+		const url = new URL(endpoint);
+		url.searchParams.set("name", hostname);
+		url.searchParams.set("type", String(type));
+		response = await fetch(url, {
+			signal,
+			redirect: "error",
+			credentials: "omit",
+			headers: { accept: "application/dns-json", "cache-control": "no-cache" },
+			cache: "no-store",
+		});
+		if (!response.ok) {
+			throw new Error("DNS metadata lookup failed");
+		}
+		const text = await readPublicationBody(response, operation);
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(text);
+		} catch (error) {
+			operation?.uncertain();
+			throw error;
+		}
+		// Capture positive facts before later metadata validation can reject this response.
+		operation?.observeDns(parsed);
+		if (!object(parsed)) {
+			throw new Error("Invalid DNS metadata object");
+		}
+		const age = Number(response.headers.get("age") ?? "0");
+		if (!Number.isSafeInteger(age) || age < 0) {
+			throw new Error("Unknown DNS metadata HTTP age");
+		}
+		return { ...parsed, __servingHttpAgeSeconds: age };
+	} finally {
+		let closed = true;
+		if (response?.body && !response.bodyUsed) {
+			try {
+				await response.body.cancel();
+			} catch {
+				closed = false;
+			}
+		}
+		if (closed) {
+			operation?.closed();
+		}
 	}
-	const url = new URL(endpoint);
-	url.searchParams.set("name", hostname);
-	url.searchParams.set("type", String(type));
-	const response = await fetch(url, {
-		signal,
-		redirect: "error",
-		credentials: "omit",
-		headers: { accept: "application/dns-json", "cache-control": "no-cache" },
-		cache: "no-store",
-	});
-	if (!response.ok) {
-		throw new Error("DNS metadata lookup failed");
-	}
-	const text = await response.text();
-	if (text.length > 65536) {
-		throw new Error("DNS metadata exceeds bounded response size");
-	}
-	const parsed: unknown = JSON.parse(text);
-	if (!object(parsed)) {
-		throw new Error("Invalid DNS metadata object");
-	}
-	const age = Number(response.headers.get("age") ?? "0");
-	if (!Number.isSafeInteger(age) || age < 0) {
-		throw new Error("Unknown DNS metadata HTTP age");
-	}
-	return { ...parsed, __servingHttpAgeSeconds: age };
 };
 
 interface RecordData {
@@ -382,5 +406,57 @@ export async function observeServingPublication(
 		};
 	} catch {
 		return unknownPublication(observedAtMs);
+	}
+}
+async function readPublicationBody(
+	response: Response,
+	operation?: PublicationOperation,
+): Promise<string> {
+	if (!response.body) {
+		return "";
+	}
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let bytes = 0;
+	let terminal = false;
+	try {
+		while (true) {
+			const { done, value } = await reader
+				.read()
+				.catch(async (error: unknown) => {
+					// An errored readable's cancel() rethrows its terminal error; wait for actual closure instead.
+					await reader.closed.catch(() => undefined);
+					terminal = true;
+					throw error;
+				});
+			if (done) {
+				terminal = true;
+				return Buffer.concat(chunks, bytes).toString("utf8");
+			}
+			if (!(value instanceof Uint8Array)) {
+				operation?.uncertain();
+				throw new Error("Invalid DNS metadata stream chunk");
+			}
+			bytes += value.byteLength;
+			if (bytes > 65536) {
+				throw new Error("DNS metadata exceeds bounded response size");
+			}
+			chunks.push(value);
+		}
+	} catch (error) {
+		// A closed transport with partial payload is not a proven no-facts failure.
+		if (bytes > 0) {
+			operation?.uncertain();
+		}
+		throw error;
+	} finally {
+		if (!terminal) {
+			try {
+				await reader.cancel();
+			} catch {
+				operation?.uncertain();
+			}
+		}
+		reader.releaseLock();
 	}
 }
