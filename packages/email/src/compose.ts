@@ -342,7 +342,7 @@ export async function composeInboundEmail(
 			organizationId: row.organizationId,
 			projectId: row.projectId,
 			purpose: EmailPurpose.WORKER,
-			from: parseMailbox(config.from)!.address,
+			from: config.from,
 			to: [input.recipient],
 			subject: input.subject,
 			raw: buildComposedMessage(raw, config, input),
