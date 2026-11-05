@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { shouldVerifyCustomDomainOnRequest } from "./deployment-resolver.js";
+
 import type * as shared from "@meetploy/shared";
 
 vi.mock("@meetploy/cache", () => ({
@@ -809,3 +811,39 @@ describe("service bindings", () => {
 		expect(result.unavailableServiceBindings).toEqual(["API"]);
 	});
 });
+function registerRequestVerificationPolicyTests() {
+	describe("custom domain request verification policy", () => {
+		it.each([
+			{ env: {}, allowed: true },
+			{ env: { CUSTOM_DOMAIN_VERIFY_ON_REQUEST: "false" }, allowed: false },
+			{ env: { EDGE_TLS_ENABLED: "true" }, allowed: false },
+			{
+				env: {
+					EDGE_TLS_ENABLED: "true",
+					CUSTOM_DOMAIN_VERIFY_ON_REQUEST: "true",
+				},
+				allowed: false,
+			},
+			{
+				env: {
+					EDGE_TLS_ENABLED: "true",
+					CUSTOM_DOMAIN_VERIFY_ON_REQUEST: "false",
+				},
+				allowed: false,
+			},
+			{
+				env: {
+					EDGE_TLS_ENABLED: "false",
+					CUSTOM_DOMAIN_VERIFY_ON_REQUEST: "true",
+				},
+				allowed: true,
+			},
+		])(
+			"does not admit fallback-certificate requests in Gateway mode: %o",
+			({ env, allowed }) => {
+				expect(shouldVerifyCustomDomainOnRequest(env)).toBe(allowed);
+			},
+		);
+	});
+}
+registerRequestVerificationPolicyTests();

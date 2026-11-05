@@ -20,12 +20,13 @@ import {
 } from "@meetploy/db";
 
 import { edgeResourceId, PRIMARY_MAP_ENTRY_ID } from "./certificate.js";
-import { runEdgeCertificateSync } from "./sync.js";
+import { runEdgeCertificateSync as runSyncWithServing } from "./sync.js";
 import { hasOpenssl, selfSignedCertificate } from "./test-certificates.js";
 
 import type { StorageObject } from "./caddy-storage.js";
 import type { EdgeTlsConfig } from "./config.js";
 import type { EdgeTlsGcp, MapEntry } from "./gcp.js";
+import type { ServingVerifier } from "./serving-runtime.js";
 import type { TestCertificate } from "./test-certificates.js";
 import type * as MeetployCache from "@meetploy/cache";
 import type * as MeetployDb from "@meetploy/db";
@@ -399,3 +400,26 @@ describe.skipIf(!hasOpenssl())("runEdgeCertificateSync", () => {
 		expect(await row(CUSTOMER)).toBeUndefined();
 	});
 });
+async function runEdgeCertificateSync(
+	config: EdgeTlsConfig,
+	gcp: EdgeTlsGcp,
+	now?: Date,
+) {
+	// Upload/GC fixture: serving proof is tested independently with native TLS and atomic stores.
+	const observedServing: ServingVerifier = async (context, promote) => {
+		if (!context.mapActive) {
+			return { ready: false, reset: false };
+		}
+		return {
+			ready: await db.transaction(async (transaction) => {
+				await transaction
+					.update(tables.edgeCertificate)
+					.set({ lastError: "SERVING_PROOF_ROUND_INCOMPLETE" })
+					.where(eq(tables.edgeCertificate.hostname, context.hostname));
+				return await promote(transaction);
+			}),
+			reset: false,
+		};
+	};
+	return await runSyncWithServing(config, gcp, now, observedServing);
+}
