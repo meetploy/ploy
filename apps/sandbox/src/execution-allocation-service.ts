@@ -337,6 +337,9 @@ export class PrivateExecutionAllocationService {
 						volumeName: "private-controller-native",
 						env: {},
 						controllerBootstrapOnly: true,
+						...("originalAdmissionReceiptId" in attempt.binding.source
+							? { freshInitialNoSnapshots: true as const }
+							: {}),
 						assertCreateAuthorized: admission.assertFresh,
 						capabilityProfile: "isolated",
 						absoluteExpiresAt: allocation.originalExecutionExpiresAt,

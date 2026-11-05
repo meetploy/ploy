@@ -1,3 +1,4 @@
+import { CreateSandboxRequestToJSON } from "@boatdev/sdk";
 import { describe, expect, it, vi } from "vitest";
 
 import { pool } from "@meetploy/db";
@@ -18,7 +19,11 @@ import {
 	ownedPgFixture,
 } from "./testing/execution-controller.fixture.js";
 
-import type { BoatApi } from "@boatdev/sdk";
+import type {
+	BoatApi,
+	CreateRequest,
+	CreateSandboxRequest,
+} from "@boatdev/sdk";
 import type { ExecutionAttemptRecord } from "@meetploy/sandbox-core";
 
 function allocationFixture(
@@ -433,6 +438,11 @@ async function actualConfiguredProvisioner() {
 				.controllerReadyEvidence,
 		).toEqual(ready);
 		expect(f.api.create).toHaveBeenCalledTimes(1);
+		const sent = f.api.create.mock.calls[0][0] as CapturedBoatCreate;
+		expect(sent.createSandboxRequest.snapshots).toBe(false);
+		expect(
+			CreateSandboxRequestToJSON(sent.createSandboxRequest).snapshots,
+		).toBe(false);
 		expect(base.runtime.exec).toHaveBeenCalledTimes(1);
 		for (const content of base.files.values()) {
 			for (const secret of base.secrets) {
@@ -599,3 +609,27 @@ it.skipIf(process.env.PLOY_EXECUTION_LEDGER_PG_TEST !== "1")(
 	actualConcurrentTerminationWaitsForCustody,
 	30000,
 );
+async function freshInitialSnapshotRequest() {
+	const f = allocationFixture();
+	const receipt = await f.allocation.allocate(f.scope, "attempt");
+	const sent = f.api.create.mock.calls[0][0] as CapturedBoatCreate;
+	expect(sent.createSandboxRequest.snapshots).toBe(false);
+	expect(CreateSandboxRequestToJSON(sent.createSandboxRequest).snapshots).toBe(
+		false,
+	);
+	expect(sent.createSandboxRequest.env).toEqual({});
+	expect(sent.createSandboxRequest.noEnv).toBe(true);
+	expect(sent.createSandboxRequest.from).toBe(f.recipe.template);
+	expect(receipt.requestHash).toBe(
+		f.attempt().journal.slots.create?.requestHash,
+	);
+	expect(f.api.create).toHaveBeenCalledTimes(1);
+}
+
+it(
+	"fresh INITIAL provider body explicitly disables automatic snapshots",
+	freshInitialSnapshotRequest,
+);
+type CapturedBoatCreate = CreateRequest & {
+	createSandboxRequest: CreateSandboxRequest;
+};

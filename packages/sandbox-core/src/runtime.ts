@@ -99,6 +99,8 @@ export interface RuntimeLaunchSpec
 	onAllocated?: (handle: string) => Promise<void>;
 	/** Server-only certified native org ID for a genuinely admitted private bootstrap; never a public launch option. */
 	privateNativeOrganizationId?: string;
+	/** Host-only fresh INITIAL create intent; never a worker option or a recovery/recipe default. */
+	freshInitialNoSnapshots?: true;
 }
 
 /**
