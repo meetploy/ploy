@@ -272,5 +272,16 @@ function writeAckTests() {
 			assertBoatRecipeWriteAck(value, "/tmp/other", "utf8", "ready"),
 		).toThrow("unacknowledged");
 	});
+	test("artifact and marker uploads accept the provider home-relative acknowledgement", async () => {
+		const f = fixture((value) => ({
+			...value,
+			path: value.path.startsWith("/home/user/")
+				? value.path.slice("/home/user/".length)
+				: value.path,
+		}));
+		const next = await advanceBoatRecipe(f.client, f.input, f.state, f.at);
+		expect(next.artifactsUploaded).toBe(true);
+		expect(f.api.writeFile).toHaveBeenCalledTimes(5);
+	});
 }
 describe("native recipe SDK file-write acknowledgement barrier", writeAckTests);
