@@ -39,7 +39,10 @@ vi.mock("@meetploy/tools", () => ({
 	handlerInternalFetch: mocks.fetch,
 	startPollingLoop: vi.fn(),
 }));
-vi.mock("@meetploy/instrumentation", () => ({ runBackgroundTask: vi.fn() }));
+vi.mock("@meetploy/instrumentation", () => ({
+	runBackgroundTask: vi.fn(),
+	recordPlatformOperation: vi.fn(),
+}));
 vi.mock("@meetploy/logger", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

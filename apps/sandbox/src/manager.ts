@@ -4,6 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 
 import { db, SandboxStatus, tables, pool, relations } from "@meetploy/db";
+import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	aiTokenEnv,
@@ -392,6 +393,7 @@ async function prepareLaunch(
 
 export const manager = new SandboxManager({
 	store: dbStore,
+	recordPlatformOperation,
 	protectedOperations: privateProfiles.operations,
 	prepareLaunch,
 	runtime,

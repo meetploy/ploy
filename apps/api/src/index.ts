@@ -9,7 +9,10 @@ import { z } from "zod";
 
 import { db } from "@meetploy/db";
 import { EmailError } from "@meetploy/email";
-import { createHonoRequestLogger } from "@meetploy/instrumentation";
+import {
+	createHonoRequestLogger,
+	createPlatformMetricsMiddleware,
+} from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { HealthChecker } from "@meetploy/shared";
 
@@ -47,11 +50,13 @@ export const config = {
 };
 
 export const app = new OpenAPIHono<ServerTypes>();
+
+app.use("*", createPlatformMetricsMiddleware());
 app.route("/v1/product-analytics", productAnalyticsIngest);
 
 const honoRequestLogger = createHonoRequestLogger({ service: "api" });
 
-// Add tracing middleware first so instrumentation stays active for downstream handlers
+// Keep tracing active for downstream handlers
 app.use("*", tracingMiddleware);
 app.use("*", requestPerformanceMiddleware);
 app.use("*", honoRequestLogger);

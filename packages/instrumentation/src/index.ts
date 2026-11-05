@@ -12,6 +12,10 @@ import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
 
 import { createLogger } from "@meetploy/logger";
 
+import {
+	startPlatformMetrics,
+	stopPlatformMetrics,
+} from "./platform-metrics.js";
 import { getSamplerConfig } from "./samplers/config.js";
 
 const logger = createLogger({ name: "instrumentation" });
@@ -61,6 +65,7 @@ export function initializeInstrumentation(
 
 	try {
 		sdk.start();
+		void startPlatformMetrics();
 
 		logger.info(
 			`OpenTelemetry started successfully for project: ${projectId ?? "(not set)"}, service: ${config.serviceName}`,
@@ -99,6 +104,8 @@ export async function shutdownInstrumentation(sdk: NodeSDK): Promise<void> {
 		logger.warn("Error shutting down OpenTelemetry SDK (non-critical)", {
 			err: error,
 		});
+	} finally {
+		await stopPlatformMetrics();
 	}
 }
 
@@ -117,6 +124,16 @@ export {
 } from "./request-observability.js";
 
 // Re-export hono logger
+export {
+	PLATFORM_OPERATION_KINDS,
+	recordPlatformOperation,
+	recordPlatformHttpRequest,
+	startPlatformMetrics,
+	stopPlatformMetrics,
+	type PlatformOperationKind,
+	type PlatformOperationOutcome,
+} from "./platform-metrics.js";
+export { createPlatformMetricsMiddleware } from "./platform-http-metrics.js";
 export { createHonoRequestLogger } from "./logger.js";
 
 export {
