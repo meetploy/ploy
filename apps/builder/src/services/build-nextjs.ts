@@ -24,6 +24,7 @@ import {
 	type PackageManagerName,
 } from "@meetploy/tools/build";
 
+import { writeFrameworkAssetManifest } from "./framework-assets.js";
 import {
 	getCompatibilityFlags,
 	getCompatibilityDate,
@@ -33,6 +34,7 @@ import {
 } from "./ploy-config.js";
 import { modifyNextConfigForStandalone } from "./project-detector.js";
 
+import type { FrameworkAssetConfig } from "./framework-assets.js";
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
 /**
@@ -239,7 +241,8 @@ export default defineCloudflareConfig({});
 	"compatibility_date": "${compatibilityDate}",
 	"assets": {
 		"binding": "ASSETS",
-		"directory": ".open-next/assets"
+		"directory": ".open-next/assets",
+		"run_worker_first": ${JSON.stringify(ployConfig?.assets?.run_worker_first ?? true)}
 	}
 }
 `;
@@ -357,6 +360,7 @@ export default defineCloudflareConfig({});
 	}
 
 	const patched = await patchOpenNextPreviewProps([projectDir, workingDir]);
+	await patchOpenNextAssetResolver([projectDir, workingDir]);
 	if (patched.length > 0) {
 		const message =
 			"Patched @opennextjs/cloudflare to bundle Next.js 16.4 preview props (opennextjs/opennextjs-cloudflare#1356)";
@@ -370,7 +374,7 @@ export default defineCloudflareConfig({});
 export interface BuildNextJsResult {
 	outputDir: string;
 	hasHandlers: boolean;
-	assetConfig?: { binding: string };
+	assetConfig: FrameworkAssetConfig;
 }
 
 export async function buildNextJsProject(
@@ -759,21 +763,11 @@ export async function buildNextJsProject(
 		}
 	}
 
-	const assetConfig =
-		options.ployConfig?.nextjs?.cache === "static"
-			? { binding: "ASSETS" }
-			: undefined;
-	if (assetConfig) {
-		await writeFile(
-			join(outputDir, "ploy-manifest.json"),
-			JSON.stringify(
-				{ version: 1, mainModule: "worker.js", assets: assetConfig },
-				null,
-				"\t",
-			),
-			"utf-8",
-		);
-	}
+	const assetConfig = await writeFrameworkAssetManifest(
+		outputDir,
+		"worker.js",
+		options.ployConfig,
+	);
 	return { outputDir, hasHandlers, assetConfig };
 }
 export async function prepareNextJsStaticCache(
@@ -805,4 +799,42 @@ export async function prepareNextJsStaticCache(
 		join(workingDir, ".open-next/assets/cdn-cgi/_next_cache"),
 		{ recursive: true },
 	);
+}
+export async function patchOpenNextAssetResolver(
+	dirs: string[],
+): Promise<void> {
+	const seen = new Set<string>();
+	for (const dir of dirs) {
+		let file: string;
+		try {
+			file = await realpath(
+				join(
+					dir,
+					"node_modules/@opennextjs/cloudflare/dist/api/overrides/asset-resolver/index.js",
+				),
+			);
+		} catch {
+			continue;
+		}
+		if (seen.has(file)) {
+			continue;
+		}
+		seen.add(file);
+		const contents = await readFile(file, "utf-8");
+		// OpenNext 1.20.10 creates a never-ending stream for a bodyless GET 304.
+		const guard = 'if (method === "HEAD") {';
+		if (!contents.includes(guard)) {
+			continue;
+		}
+		const staged = `${file}.ploy-${String(process.pid)}`;
+		await writeFile(
+			staged,
+			contents.replace(
+				guard,
+				'if (method === "HEAD" || response.status === 304) {',
+			),
+			"utf-8",
+		);
+		await rename(staged, file);
+	}
 }
