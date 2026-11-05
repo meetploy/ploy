@@ -19,6 +19,7 @@ import { db, EdgeCertificateState, eq, tables } from "@meetploy/db";
 import { PRIMARY_MAP_ENTRY_ID, edgeResourceId } from "./certificate.js";
 import { ServingEvidenceStore } from "./serving-evidence.js";
 import { servingIpv6InterlockKey } from "./serving-family-interlock.js";
+import { readPlannedServingPublication } from "./serving-planned-publication.js";
 import { probeServingRound } from "./serving-probe.js";
 import {
 	createServingVerifier,
@@ -221,6 +222,75 @@ function registerRuntimeTests() {
 		markers.clear();
 	});
 	describe("configured native serving verifier integration", () => {
+		it.each(["dns-timeout", "plan-read", "dns-timeout-after-passes"])(
+			"retries a closed no-facts %s without weakening publication proof",
+			async (failure) => {
+				config.dnsResolvers = ["8.8.8.8"];
+				let fail = failure === "dns-timeout";
+				vi.stubGlobal(
+					"fetch",
+					vi.fn(async (input: string | URL | Request) => {
+						if (fail) {
+							fail = false;
+							throw new DOMException("Synthetic DNS timeout", "TimeoutError");
+						}
+						const url = new URL(
+							input instanceof Request ? input.url : input.toString(),
+						);
+						const answer = await query(
+							"8.8.8.8",
+							url.searchParams.get("name")!,
+							Number(url.searchParams.get("type")),
+							new AbortController().signal,
+						);
+						return new Response(JSON.stringify(answer), {
+							headers: { "content-type": "application/dns-json" },
+						});
+					}),
+				);
+				if (failure === "plan-read") {
+					vi.spyOn(
+						db.query.organizationDomain,
+						"findMany",
+					).mockRejectedValueOnce(new Error("Synthetic plan-read failure"));
+				}
+				try {
+					await withVerifier(
+						async (verify) => {
+							const promote = vi.fn(async () => true);
+							if (failure === "dns-timeout-after-passes") {
+								for (let round = 0; round < 2; round++) {
+									expect((await verify(context, promote)).ready).toBe(false);
+									await setTimeout(60);
+								}
+								fail = true;
+							}
+							expect((await verify(context, promote)).ready).toBe(false);
+							expect(promote).not.toHaveBeenCalled();
+							for (let round = 0; round < 3; round++) {
+								expect((await verify(context, promote)).ready).toBe(
+									round === 2,
+								);
+								await setTimeout(60);
+							}
+							expect(promote).toHaveBeenCalledTimes(1);
+							expect(
+								await db.query.lock.findFirst({
+									where: {
+										key: {
+											eq: `${servingIpv6InterlockKey(context.hostname)}:uncertain`,
+										},
+									},
+								}),
+							).toBeUndefined();
+						},
+						{ query: undefined, readPlan: readPlannedServingPublication },
+					);
+				} finally {
+					vi.unstubAllGlobals();
+				}
+			},
+		);
 		it.each(["missing", "wrong-certificate", "inactive", "correct"])(
 			"requires active owned PRIMARY for platform wildcard: %s",
 			async (primary) => {
@@ -529,6 +599,118 @@ function registerRuntimeTests() {
 				);
 			},
 		);
+		it("never lets a new closed A-only owner erase an old pending or late AAAA observation", async () => {
+			config.edgeIps.add("2001:db8::1");
+			let signalStarted!: () => void;
+			const started = new Promise<void>((resolve) => {
+				signalStarted = resolve;
+			});
+			let release!: () => void;
+			const held = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			let first = true;
+			const late: PublicationQuery = async (resolver, name, type, signal) => {
+				if (first && type === 28) {
+					first = false;
+					signalStarted();
+					await held;
+					return {
+						Status: 0,
+						TC: false,
+						Question: [{ name, type }],
+						Answer: [{ name, type, TTL: 300, data: "2001:db8::1" }],
+					};
+				}
+				return await query(resolver, name, type, signal);
+			};
+			await withVerifier(
+				async (verify) => {
+					const promote = vi.fn(async () => true);
+					const old = verify(context, promote);
+					await started;
+					const key = `${servingIpv6InterlockKey(context.hostname)}:uncertain`;
+					const original = await db.query.lock.findFirst({
+						where: { key: { eq: key } },
+					});
+					try {
+						await db
+							.update(tables.lock)
+							.set({ updatedAt: new Date(0) })
+							.where(
+								eq(
+									tables.lock.key,
+									`worker:edge-tls-serving:${edgeResourceId(context.hostname)}:lock`,
+								),
+							);
+						expect((await verify(context, promote)).ready).toBe(false);
+						expect(
+							(await db.query.lock.findFirst({ where: { key: { eq: key } } }))
+								?.owner,
+						).toBe(original?.owner);
+					} finally {
+						release();
+					}
+					expect((await old).ready).toBe(false);
+					await redisClient.del(servingIpv6HistoryKey(context.hostname));
+					for (let round = 0; round < 3; round++) {
+						expect((await verify(context, promote)).ready).toBe(false);
+						await setTimeout(60);
+					}
+					expect(
+						(await db.query.lock.findFirst({ where: { key: { eq: key } } }))
+							?.owner,
+					).toBe(original?.owner);
+					expect(promote).not.toHaveBeenCalled();
+				},
+				{ query: late },
+			);
+		});
+		it("retains positive IPv6 when a later query fails closed and Redis history is lost", async () => {
+			config.edgeIps.add("2001:db8::1");
+			config.dnsResolvers = ["first", "later"];
+			let incomplete = true;
+			const partial: PublicationQuery = async (
+				resolver,
+				name,
+				type,
+				signal,
+				operation,
+			) => {
+				if (incomplete && resolver === "later") {
+					operation?.closed();
+					throw new Error("Synthetic settled query failure");
+				}
+				if (incomplete && type === 28) {
+					return {
+						Status: 0,
+						TC: false,
+						Question: [{ name, type }],
+						Answer: [{ name, type, TTL: 300, data: "2001:db8::1" }],
+					};
+				}
+				return await query(resolver, name, type, signal);
+			};
+			await withVerifier(
+				async (verify) => {
+					const promote = vi.fn(async () => true);
+					expect((await verify(context, promote)).ready).toBe(false);
+					expect(
+						await db.query.lock.findFirst({
+							where: { key: { eq: servingIpv6InterlockKey(context.hostname) } },
+						}),
+					).toBeDefined();
+					incomplete = false;
+					await redisClient.del(servingIpv6HistoryKey(context.hostname));
+					for (let round = 0; round < 3; round++) {
+						expect((await verify(context, promote)).ready).toBe(false);
+						await setTimeout(60);
+					}
+					expect(promote).not.toHaveBeenCalled();
+				},
+				{ query: partial },
+			);
+		});
 		it("recovers from uncertain cache resets without inheriting a pre-failure pass chain", async () => {
 			let failDns = false;
 			let failReset = false;

@@ -17,13 +17,20 @@ import {
 	promoteWithServingFence,
 	withServingObservationLease,
 } from "./serving-promotion.js";
-import { observeServingPublication } from "./serving-publication.js";
+import { PublicationAttempt } from "./serving-publication-attempt.js";
+import {
+	observeServingPublication,
+	queryPublicationDns,
+} from "./serving-publication.js";
 
 import type { EdgeTlsConfig } from "./config.js";
 import type { EdgeTlsGcp } from "./gcp.js";
 import type { ServingEvidenceRedis } from "./serving-evidence.js";
 import type { ServingPromotionTransaction } from "./serving-promotion.js";
-import type { PublicationQuery } from "./serving-publication.js";
+import type {
+	PublicationQuery,
+	PublicationSnapshot,
+} from "./serving-publication.js";
 import type { GatewayServingIdentity } from "./serving-readiness.js";
 
 export interface ServingVerificationContext {
@@ -149,41 +156,74 @@ export function createServingVerifier(
 										) {
 											return null;
 										}
-										const plan = await (
-											dependencies.readPlan ?? readPlannedServingPublication
-										)(
-											servername,
-											profile.plannedFamilies,
-											profile.policy.evidenceTtlMs,
-											context.ownerOrganizationId,
-										);
-										const snapshot = await observeServingPublication(
-											servername,
-											config.dnsResolvers,
-											plan,
-											AbortSignal.timeout(profile.policy.roundBudgetMs),
-											dependencies.query,
-										);
-										if (snapshot.status !== "validated") {
-											await mutate(
-												async () =>
-													await client.eval(
-														IPV6_HISTORY,
-														1,
-														servingIpv6HistoryKey(context.hostname),
-														"persistent",
+										const attempt = new PublicationAttempt();
+										if (profile.plannedFamilies.includes("ipv6")) {
+											attempt.requireIpv6();
+										}
+										let snapshot: PublicationSnapshot | undefined;
+										let durableV6: boolean | null = null;
+										try {
+											const plan = await attempt.run(
+												async (operation) =>
+													await (
+														dependencies.readPlan ??
+														readPlannedServingPublication
+													)(
+														servername,
+														profile.plannedFamilies,
+														profile.policy.evidenceTtlMs,
+														context.ownerOrganizationId,
+														operation,
 													),
 											);
-											return null;
+											if (plan.families.includes("ipv6") || plan.proxied) {
+												attempt.requireIpv6();
+											}
+											snapshot = await observeServingPublication(
+												servername,
+												config.dnsResolvers,
+												plan,
+												AbortSignal.timeout(profile.policy.roundBudgetMs),
+												async (resolver, name, type, signal) =>
+													await attempt.run(
+														async (operation) =>
+															await (dependencies.query ?? queryPublicationDns)(
+																resolver,
+																name,
+																type,
+																signal,
+																operation,
+															),
+													),
+											);
+										} finally {
+											// Completing bookkeeping never makes an unknown publication a successful round.
+											if (attempt.closed) {
+												durableV6 = await completeServingFamilyObservation(
+													context.hostname,
+													lease,
+													profile.policy,
+													attempt,
+												);
+											}
+											if (!attempt.closed || durableV6 === true) {
+												await mutate(
+													async () =>
+														await client.eval(
+															IPV6_HISTORY,
+															1,
+															servingIpv6HistoryKey(context.hostname),
+															"persistent",
+														),
+												);
+											}
 										}
-										const durableV6 = await completeServingFamilyObservation(
-											context.hostname,
-											lease,
-											profile.policy,
-											snapshot.ipv6RetentionMs === null ||
-												snapshot.families.includes("ipv6"),
-										);
-										if (durableV6 === null) {
+
+										if (
+											!snapshot ||
+											snapshot.status !== "validated" ||
+											durableV6 === null
+										) {
 											return null;
 										}
 										const cachedV6 = await mutate(
@@ -197,6 +237,7 @@ export function createServingVerifier(
 														: (snapshot.ipv6RetentionMs ?? "persistent"),
 												),
 										);
+
 										if (
 											cachedV6 === null ||
 											!snapshot.addresses.every((address) =>
@@ -263,9 +304,11 @@ export function createServingVerifier(
 										undefined,
 										claim,
 									);
+
 									const receipt = await mutate(
 										async () => await store.complete(identity, claim, round),
 									);
+
 									if (!receipt) {
 										return RESET;
 									}

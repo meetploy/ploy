@@ -11,12 +11,14 @@ Recursive AAAA TTL is a residual cache lifetime, not a bound on all other client
 Before public DNS I/O, the current fenced observer commits a PostgreSQL safety interlock in the existing `lock` table:
 
 - `worker:edge-tls-serving:<resource>:ipv6-required:uncertain` identifies the observer token that began an observation.
-- Only that same still-current fenced observer may delete its uncertainty, and only after a complete validated publication snapshot.
-- A complete snapshot requiring IPv6 creates `worker:edge-tls-serving:<resource>:ipv6-required`, a permanent known-family interlock.
+- Only that same still-current fenced observer may retire its uncertainty after all observation operations have settled and closed. A failed-but-closed attempt with no IPv6 facts can retire its own bookkeeping, but remains an unsuccessful publication/proof round.
+- Any positive planned/observed IPv6 fact creates `worker:edge-tls-serving:<resource>:ipv6-required` before owned uncertainty is retired, even when a later operation fails. This separate known-family interlock is permanent.
 - A subsequent owner cannot clear an earlier observer's uncertainty. This preserves the restriction across crashes, expired leases, late DNS responses, Redis failures and Redis history eviction.
 - These are permanent safety interlocks, not timed leases: never pass these keys to generic lock acquisition, renewal, force-release or garbage collection. The ordinary serving claim has the distinct `:lock` suffix. There are at most two family-interlock rows per certificate hostname.
 
-Redis mirrors the family restriction but is not the authority for its existence. These interlocks have no automatic expiry or supported automatic reset. A partial observation may leave a hostname permanently requiring IPv6 even if later snapshots are A-only. Recovery needs a separately reviewed, explicitly authorized publication/cache-horizon proof; deleting rows or resetting a canary is not a recovery procedure.
+Redis mirrors retained restrictions but is not their authority. Ordinary native DNS timeouts, upstream HTTP failures and plan-read failures are retryable when the complete underlying operation has settled/closed, no IPv6 fact was received, and the same fenced owner can finish its bookkeeping. Rejected adapters without an explicit closure receipt, unresolved/late I/O, lost leases, pod crashes, failed bookkeeping transactions and indeterminate malformed/oversized payloads retain uncertainty. Positive IPv6 facts remain permanent even after a failed-but-closed attempt.
+
+Retained known/uncertain interlocks have no automatic expiry or supported automatic reset. Later healthy A-only publication does not erase another observer's uncertainty or known IPv6. Clearing those restrictions needs a separately reviewed, explicitly authorized publication/cache-horizon proof; deleting rows or resetting a canary is not a recovery procedure. Closing a no-facts failure is not such a reset: it does not clear prior restrictions, does not create passing evidence and still requires a new complete healthy publication plus the entire strict TLS stability sequence.
 
 An IPv4-only stage can verify a genuinely fresh hostname when effective and planned publication are completely validated A-only and no known/uncertain IPv6 interlock or retained Redis history exists. Any IPv6 obligation remains fail-closed if IPv6 cannot be probed.
 

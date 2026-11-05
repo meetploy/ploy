@@ -4,6 +4,7 @@ import { edgeResourceId } from "./certificate.js";
 import { mutateServingEvidence } from "./serving-promotion.js";
 
 import type { ServingObservationLease } from "./serving-promotion.js";
+import type { PublicationAttempt } from "./serving-publication-attempt.js";
 import type { ServingPolicy } from "./serving-readiness.js";
 
 /** A permanent safety interlock, never acquired or expired as a timed lease. */
@@ -29,13 +30,17 @@ export async function beginServingFamilyObservation(
 	});
 }
 
-/** Only a complete observation's still-current owner can remove its own uncertainty. */
+/** A closed attempt may retire only its own uncertainty; failure is never publication proof. */
 export async function completeServingFamilyObservation(
 	hostname: string,
 	lease: ServingObservationLease,
 	policy: ServingPolicy,
-	requiresIpv6: boolean,
+	attempt: PublicationAttempt,
 ): Promise<boolean | null> {
+	if (!attempt.closed) {
+		return null;
+	}
+	const requiresIpv6 = attempt.requiresIpv6;
 	return await mutateServingEvidence(lease, policy, async (transaction) => {
 		const key = servingIpv6InterlockKey(hostname);
 		if (requiresIpv6) {
