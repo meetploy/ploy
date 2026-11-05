@@ -201,7 +201,14 @@ test(
 async function assertStaticCache() {
 	const workingDir = import.meta.dirname;
 	const configPath = join(workingDir, "open-next.config.ts");
-	const originalConfig = await readFile(configPath, "utf-8");
+	const originalConfig = await readFile(configPath, "utf-8").catch(
+		(error: unknown) => {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+				throw error;
+			}
+			return undefined;
+		},
+	);
 	const createdRoutes: string[] = [];
 	async function createRoute(name: string, files: Record<string, string>) {
 		const directory = join(workingDir, "app", name);
@@ -223,7 +230,7 @@ async function assertStaticCache() {
 		},
 	};
 	try {
-		await rm(configPath);
+		await rm(configPath, { force: true });
 		await createRoute("og-cache-regression", {
 			"page.tsx":
 				"export default function Page() { return <p>OG fixture</p>; }",
@@ -274,7 +281,11 @@ export default config;
 			),
 		).rejects.toThrow("does not support ISR");
 	} finally {
-		await writeFile(configPath, originalConfig);
+		if (originalConfig === undefined) {
+			await rm(configPath, { force: true });
+		} else {
+			await writeFile(configPath, originalConfig);
+		}
 		for (const directory of createdRoutes) {
 			await rm(directory, { recursive: true });
 		}
