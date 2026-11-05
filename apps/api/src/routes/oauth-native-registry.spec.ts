@@ -119,6 +119,9 @@ async function consentPage(
 	const response = await app.request(authorize(clientId, requestedScope));
 	if (response.status === 200) {
 		expect(response.headers.get("referrer-policy")).toBe("same-origin");
+		expect(response.headers.get("content-security-policy")).toBe(
+			`default-src 'none'; form-action 'self' ${new URL(redirectUri).origin}; frame-ancestors 'none'; base-uri 'none'`,
+		);
 	}
 	const html = await response.text();
 	const ticket = /name="consent" value="([^"]+)"/.exec(html)?.[1];
@@ -677,3 +680,67 @@ it(
 	"preserves same-origin browser POST while null-Origin and callback responses remain protected",
 	browserConsentOriginProtection,
 );
+
+it("pins the consent form redirect to the validated callback origin without interpolating its path", async () => {
+	const created = await client();
+	for (const redirect of [
+		"http://127.0.0.1:49153/callback",
+		"https://desktop.example.test/return;form-action'ignored",
+	]) {
+		if (redirect.startsWith("https:")) {
+			await mutateRegisteredNativeClient(
+				owner.id,
+				orgId,
+				created.clientId,
+				"update",
+				created.clientId,
+				{ redirectUris: [redirect] },
+			);
+		}
+		const query = new URL(authorize(created.clientId), "http://localhost:4002");
+		query.searchParams.set("redirect_uri", redirect);
+		browser.getSession.mockResolvedValue({ user: owner });
+		const response = await app.request(query.pathname + query.search);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("content-security-policy")).toBe(
+			`default-src 'none'; form-action 'self' ${new URL(redirect).origin}; frame-ancestors 'none'; base-uri 'none'`,
+		);
+		expect(response.headers.get("content-security-policy")).not.toContain("*");
+		expect(response.headers.get("content-security-policy")).not.toContain(
+			"49152",
+		);
+		expect(response.headers.get("content-security-policy")).not.toContain(
+			"return;",
+		);
+	}
+});
+
+it("rejects callback hosts that would introduce CSP wildcards, delimiters or quotes before issuing consent", async () => {
+	const created = await client();
+	for (const redirect of [
+		"https://*.public-synthetic.example/callback",
+		"https://desktop.example.test;sandbox/callback",
+		"https://desktop.example.test'/callback",
+	]) {
+		await mutateRegisteredNativeClient(
+			owner.id,
+			orgId,
+			created.clientId,
+			"update",
+			created.clientId,
+			{ redirectUris: [redirect] },
+		);
+		const query = new URL(authorize(created.clientId), "http://localhost:4002");
+		query.searchParams.set("redirect_uri", redirect);
+		browser.getSession.mockResolvedValue({ user: owner });
+		const response = await app.request(query.pathname + query.search);
+		expect(response.status).toBe(400);
+		expect(response.headers.get("content-security-policy")).toBeNull();
+		expect(await response.json()).toEqual({ error: "invalid_request" });
+		expect(
+			await db.query.nativeOauthConsent.findFirst({
+				where: { clientId: created.clientId },
+			}),
+		).toBeUndefined();
+	}
+});
