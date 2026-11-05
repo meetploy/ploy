@@ -18,13 +18,16 @@ export async function verifyDeploymentSource(
 		throw new Error("Deployment source does not belong to this project");
 	}
 	const credentials = await resolveCloneCredentials(repository);
-	// Verify ancestry in a fresh, hardened checkout before any install/build
-	// scripts receive project secrets. Fetching a fork SHA alone is not trust.
+	// SHA/tag labels are not refs. Previews need repository provenance, while
+	// anything classified as production still requires default-branch ancestry.
+	// Fetching a fork SHA alone must never grant trust before scripts see secrets.
 	const verified = await checkoutVerifiedCommit({
 		cloneUrl: credentials?.cloneUrl ?? repository.cloneUrl,
 		token: credentials?.auth ?? null,
 		branch: deployment.branch,
 		commitSha: deployment.commitSha,
+		verification:
+			deployment.branch === repository.defaultBranch ? "branch" : "repository",
 	});
 	await verified.dispose();
 	await db
