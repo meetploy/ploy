@@ -363,16 +363,14 @@ export async function composeInboundEmail(
 		};
 	}
 }
-/** The signed prelude positively binds owner intent to the fixed decoder, even when MIME headers are unsigned. */
+/** Signed compose To/Subject bind intent; trusted project config fixes decoding, not unsigned MIME. */
 function canonicalPlainBody(raw: Uint8Array): Uint8Array {
 	const body = Buffer.from(splitMessage(raw).body).toString("latin1");
 	const prefix = "\r\n\r\nPloy-Compose: plain-utf8-quoted-printable\r\n\r\n";
-	if (!body.startsWith(prefix)) {
-		throw new Error(
-			"Plain compose requires its exact signed prelude as the first body line, followed by a blank line.",
-		);
-	}
-	const content = body.slice(prefix.length);
+	// Accept the old signed prelude for existing clients, but normal plain text needs none.
+	const content = body.startsWith(prefix)
+		? body.slice(prefix.length)
+		: body.slice(4);
 	if (
 		content.length === 0 ||
 		/[^\t\r\n\x20-\x7e]/.test(content) ||

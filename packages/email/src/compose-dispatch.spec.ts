@@ -50,6 +50,7 @@ const config = {
 	receive: "compose@" + domain,
 	from: "Support <support@" + domain + ">",
 	senders: ["owner@example.com"],
+	format: "plain-utf8-quoted-printable" as const,
 };
 let organizationId: string;
 let projectId: string;
@@ -65,10 +66,10 @@ async function incoming(
 			new Date().toUTCString() +
 			"\r\nMessage-ID: <" +
 			messageId +
-			"@example.com>\r\nContent-Type: text/plain\r\n\r\nPrivate transport, public body.\r\n",
+			"@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nPrivate transport, public Caf=C3=A9 body.\r\n",
 	);
 	const { signatures } = await dkimSign(raw, {
-		headerList: "from:to:subject:date:message-id:content-type",
+		headerList: "from:to:subject:date:message-id",
 		signatureData: [
 			{
 				signingDomain: "example.com",
