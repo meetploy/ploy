@@ -34,5 +34,12 @@ export default function proxy(request: NextRequest) {
 }
 
 export const config = {
-	matcher: ["/", "/old", "/cached"],
+	matcher: [
+		"/",
+		"/old",
+		"/cached",
+		"/opengraph-image",
+		"/eager/opengraph-image",
+		"/docs-og/:path*",
+	],
 };

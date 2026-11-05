@@ -236,7 +236,7 @@ async function boundedFixedClient() {
 			expect(String(url)).toBe(
 				`https://platform-fixture.invalid/execution-backends/${f.issuer.id}/initial`,
 			);
-			expect(init?.redirect).toBe("error");
+			expect(init?.redirect).toBe("manual");
 			expect(String(init?.body)).not.toContain("PRIVATE KEY");
 			return Response.json(
 				receiptFor(

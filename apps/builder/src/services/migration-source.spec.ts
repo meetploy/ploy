@@ -227,6 +227,8 @@ function repositoryProvenanceTests() {
 		await mkdir(work);
 		git(root, "init", "-q", "--bare", remote);
 		git(remote, "config", "uploadpack.allowFilter", "true");
+		// Match GitHub's supported tree-filter depth over the file:// transport.
+		git(remote, "config", "uploadpackfilter.tree.maxDepth", "0");
 		// Serving an arbitrary SHA must not establish repository provenance.
 		git(remote, "config", "uploadpack.allowAnySHA1InWant", "true");
 		git(work, "init", "-q", "-b", "main");
