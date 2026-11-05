@@ -1,6 +1,10 @@
 import { copyFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
+import { resolvePrerenderCacheLayout } from "./next-prerender-layout.js";
+
+import type { PrerenderCacheLayout } from "./next-prerender-layout.js";
+
 interface PrerenderManifest {
 	routes: Record<string, { initialRevalidateSeconds: number | false }>;
 }
@@ -60,14 +64,17 @@ export async function populateImmutableImageCache(
 			) {
 				continue;
 			}
-			const buildId = await prerenderCacheNamespace(nextDir);
+			const layout = await resolvePrerenderCacheLayout(workingDir);
+			const buildId = await prerenderCacheNamespace(nextDir, layout);
 			const cacheRoot = resolve(workingDir, ".open-next/cache", buildId);
 			const assetsRoot = resolve(
 				workingDir,
 				".open-next/assets/cdn-cgi/_next_cache",
 				buildId,
 			);
-			const key = (meta.routeCache?.key ?? route).replace(/^\/+/, "");
+			const key = (
+				(layout.scopedKeys ? meta.routeCache?.key : undefined) ?? route
+			).replace(/^\/+/, "");
 			const source = resolve(cacheRoot, `${key}.cache`);
 			const segments = key.split("/").map((part) => decodeURIComponent(part));
 			if (
@@ -103,7 +110,10 @@ export async function populateImmutableImageCache(
 	}
 	return copied;
 }
-async function prerenderCacheNamespace(nextDir: string): Promise<string> {
+async function prerenderCacheNamespace(
+	nextDir: string,
+	layout: PrerenderCacheLayout,
+): Promise<string> {
 	const serverFiles: unknown = JSON.parse(
 		await readFile(join(nextDir, "required-server-files.json"), "utf8"),
 	);
@@ -121,9 +131,10 @@ async function prerenderCacheNamespace(nextDir: string): Promise<string> {
 		"deploymentId" in serverFiles.config
 			? serverFiles.config.deploymentId
 			: undefined;
-	// OpenNext uses the resolved deployment ID for both cache assets and OPEN_NEXT_BUILD_ID.
+	// Match the selected compiler and runtime provider, including the legacy BUILD_ID contract.
 	const namespace =
-		deploymentId ?? (await readFile(join(nextDir, "BUILD_ID"), "utf8")).trim();
+		(layout.deploymentNamespace ? deploymentId : undefined) ??
+		(await readFile(join(nextDir, "BUILD_ID"), "utf8")).trim();
 	if (
 		typeof namespace !== "string" ||
 		!/^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/.test(namespace) ||

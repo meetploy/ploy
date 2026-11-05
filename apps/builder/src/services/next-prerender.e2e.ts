@@ -7,11 +7,16 @@ import {
 	symlink,
 	writeFile,
 } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { expect, it } from "vitest";
 
+import { getChildEnvironment } from "@/utils/exec-stream.js";
+
+import { resolveOpenNextCli } from "./next-prerender-layout.js";
 import { populateImmutableImageCache } from "./next-prerender.js";
 
 const exec = promisify(execFile);
@@ -19,7 +24,7 @@ const repository = resolve(import.meta.dirname, "../../../..");
 const png =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a14sAAAAASUVORK5CYII=";
 
-async function verifyAdapterOutput() {
+async function verifyPinnedAdapterOutput(legacy: boolean, flatModern = false) {
 	const root = await mkdtemp(join(repository, ".next-prerender-e2e-"));
 	const app = join(root, "apps/web");
 	async function put(path: string, content: string) {
@@ -44,11 +49,7 @@ async function verifyAdapterOutput() {
 				scripts: { build: "next build" },
 			}),
 		);
-		await symlink(
-			join(repository, "examples/nextjs-proxy/node_modules"),
-			join(app, "node_modules"),
-			"dir",
-		);
+		await installFixtureDependencies(app, legacy, flatModern);
 		await put(
 			"apps/web/next.config.mjs",
 			`export default { output: "standalone", outputFileTracingRoot: ${JSON.stringify(repository)}, generateBuildId: async () => "synthetic-next-build", deploymentId: "synthetic-deployment" };`,
@@ -82,19 +83,41 @@ async function verifyAdapterOutput() {
 			`export function generateStaticParams() { return [{ section: "start" }, { section: "hello world" }]; } ${handler}`,
 		);
 		const options = {
-			env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
+			env: getChildEnvironment({ NEXT_TELEMETRY_DISABLED: "1" }),
 			timeout: 180_000,
 			maxBuffer: 10 * 1024 * 1024,
 		};
 		await exec("pnpm", ["build"], { ...options, cwd: root });
-		await exec(
-			"pnpm",
-			["exec", "opennextjs-cloudflare", "build", "--skipNextBuild"],
-			{ ...options, cwd: app },
-		);
-		expect(await readFile(join(app, ".next/BUILD_ID"), "utf8")).toBe(
-			"synthetic-next-build",
-		);
+		const cli = await resolveOpenNextCli(app);
+		if (legacy || flatModern) {
+			const compiler = createRequire(cli).resolve(
+				"@opennextjs/aws/build/createAssets.js",
+			);
+			await put(
+				"compile-cache.mjs",
+				`import { createCacheAssets } from ${JSON.stringify(pathToFileURL(compiler).href)}; createCacheAssets(${JSON.stringify({ appBuildOutputPath: app, outputDir: join(app, ".open-next"), monorepoRoot: repository, nextVersion: "16.3.0", config: { dangerous: { disableTagCache: true } } })});`,
+			);
+			await exec(process.execPath, [join(root, "compile-cache.mjs")], {
+				...options,
+				cwd: app,
+			});
+		} else {
+			await exec(process.execPath, [cli, "build", "--skipNextBuild"], {
+				...options,
+				cwd: app,
+			});
+		}
+		const buildId = (
+			await readFile(join(app, ".next/BUILD_ID"), "utf8")
+		).trim();
+		if (!legacy && !flatModern) {
+			expect(buildId).toBe("synthetic-next-build");
+		}
+		expect(buildId).not.toBe("synthetic-deployment");
+		const serverFiles = JSON.parse(
+			await readFile(join(app, ".next/required-server-files.json"), "utf8"),
+		) as { config: { deploymentId: string } };
+		expect(serverFiles.config.deploymentId).toBe("synthetic-deployment");
 		expect(await populateImmutableImageCache(app)).toBe(3);
 		for (const route of [
 			"/about/opengraph-image",
@@ -104,9 +127,14 @@ async function verifyAdapterOutput() {
 			const meta = JSON.parse(
 				await readFile(join(app, `.next/server/app${route}.meta`), "utf8"),
 			) as { routeCache: { key: string } };
-			const key = meta.routeCache.key;
-			expect(key).toMatch(/^\/route-cache\/APP_ROUTE\/[a-f0-9]{64}\/\$\//);
-			const relative = `synthetic-deployment${key}.cache`;
+			if (flatModern) {
+				expect(meta.routeCache).toBeUndefined();
+			}
+			const key = legacy || flatModern ? route : meta.routeCache.key;
+			if (!legacy && !flatModern) {
+				expect(key).toMatch(/^\/route-cache\/APP_ROUTE\/[a-f0-9]{64}\/\$\//);
+			}
+			const relative = `${legacy ? buildId : "synthetic-deployment"}${key}.cache`;
 			const staged = await readFile(
 				join(app, ".open-next/assets/cdn-cgi/_next_cache", relative),
 				"utf8",
@@ -119,6 +147,18 @@ async function verifyAdapterOutput() {
 			expect(Buffer.from(cached.body, "base64")).toEqual(
 				Buffer.from(png, "base64"),
 			);
+			const provider = resolve(
+				dirname(cli),
+				"../../dist/api/overrides/incremental-cache/static-assets-incremental-cache.js",
+			);
+			await put(
+				"read-cache.mjs",
+				`import cache from ${JSON.stringify(pathToFileURL(provider).href)}; import { readFile } from "node:fs/promises"; import { join } from "node:path"; import assert from "node:assert/strict"; process.env.NEXT_BUILD_ID=${JSON.stringify(buildId)}; process.env.OPEN_NEXT_BUILD_ID="synthetic-deployment"; globalThis[Symbol.for("__cloudflare-context__")]={env:{ASSETS:{fetch:async(url)=>new Response(await readFile(join(${JSON.stringify(join(app, ".open-next/assets"))}, decodeURIComponent(new URL(url).pathname))))}}}; const result=await cache.get(${JSON.stringify(key)}, "cache"); assert.equal(result.value.type,"route"); assert.equal(result.value.body,${JSON.stringify(png)});`,
+			);
+			await exec(process.execPath, [join(root, "read-cache.mjs")], {
+				...options,
+				cwd: app,
+			});
 		}
 	} finally {
 		await rm(root, { recursive: true, force: true });
@@ -129,3 +169,55 @@ it(
 	verifyAdapterOutput,
 	240_000,
 );
+async function verifyAdapterOutput() {
+	await verifyPinnedAdapterOutput(false);
+}
+it("stages real pinned legacy adapter output at BUILD_ID despite a distinct deployment ID", async () => {
+	await verifyPinnedAdapterOutput(true);
+}, 240_000);
+async function installFixtureDependencies(
+	app: string,
+	legacy: boolean,
+	flatModern: boolean,
+): Promise<void> {
+	const fromNext = createRequire(
+		join(
+			repository,
+			legacy || flatModern
+				? "apps/ui/package.json"
+				: "examples/nextjs-proxy/package.json",
+		),
+	);
+	const fromAdapter = createRequire(
+		join(
+			repository,
+			legacy ? "package.json" : "examples/nextjs-proxy/package.json",
+		),
+	);
+	const nextRoot = dirname(fromNext.resolve("next/package.json"));
+	const dependencies: Record<string, string> = {
+		next: nextRoot,
+		react: dirname(fromNext.resolve("react/package.json")),
+		"react-dom": dirname(fromNext.resolve("react-dom/package.json")),
+		"@opennextjs/cloudflare": resolve(
+			dirname(fromAdapter.resolve("@opennextjs/cloudflare")),
+			"../..",
+		),
+		typescript: dirname(fromNext.resolve("typescript/package.json")),
+		"@types/react": dirname(fromNext.resolve("@types/react/package.json")),
+		"@types/node": dirname(fromNext.resolve("@types/node/package.json")),
+	};
+	for (const [name, target] of Object.entries(dependencies)) {
+		const link = join(app, "node_modules", name);
+		await mkdir(dirname(link), { recursive: true });
+		await symlink(target, link, "dir");
+	}
+	await mkdir(join(app, "node_modules/.bin"), { recursive: true });
+	await symlink(
+		join(nextRoot, "dist/bin/next"),
+		join(app, "node_modules/.bin/next"),
+	);
+}
+it("stages modern pinned cache compiler flat keys for shipping Next.js 16.3.0", async () => {
+	await verifyPinnedAdapterOutput(false, true);
+}, 240_000);

@@ -26,6 +26,11 @@ import {
 	patchOpenNextRequestContext,
 } from "./build-nextjs.js";
 
+vi.mock("./next-prerender-layout.js", () => ({
+	resolveOpenNextCli: async () =>
+		"/synthetic/opennextjs-cloudflare/dist/cli/index.js",
+}));
+
 vi.mock("@/utils/exec-stream.js", () => ({
 	execStream: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
 }));
