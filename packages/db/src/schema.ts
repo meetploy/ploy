@@ -4278,6 +4278,7 @@ export const projectEmailBinding = snakeCase.table("project_email_binding", {
 		receive: string;
 		from: string;
 		senders: string[];
+		format?: "plain-utf8-quoted-printable";
 	}>(),
 	// Receive-only `<random>@in.ploy.email` address from `email.inbox`. Kept
 	// across deploys; needs no email access.

@@ -168,9 +168,27 @@ export async function authenticateCompose(
 		minBitLength: 2048,
 		resolver: dns,
 	});
+	// A fixed trusted format binds interpretation independently of unsigned MIME metadata.
+	const fixedFormat = config.format === "plain-utf8-quoted-printable";
+	if (
+		fixedFormat &&
+		(!/^text\/plain;\s*charset="?utf-8"?$/i.test(
+			headers.get("content-type") ?? "",
+		) ||
+			headers.get("content-transfer-encoding")?.toLowerCase() !==
+				"quoted-printable" ||
+			headers.get("mime-version") !== "1.0")
+	) {
+		throw new Error(
+			"This compose mailbox accepts only UTF-8 quoted-printable plain text.",
+		);
+	}
+	if (fixedFormat) {
+		canonicalPlainBody(raw);
+	}
 	const required = [
 		...REQUIRED_SIGNED_HEADERS,
-		...MIME_HEADERS.filter((name) => headers.has(name)),
+		...(fixedFormat ? [] : MIME_HEADERS.filter((name) => headers.has(name))),
 	];
 	const authenticated =
 		verification.headerFrom.length === 1 &&
@@ -214,14 +232,25 @@ export function buildComposedMessage(
 		`Subject: ${input.subject}`,
 		`Date: ${new Date().toUTCString()}`,
 	];
-	for (const name of MIME_HEADERS) {
-		if (input.headers.has(name)) {
-			lines.push(`${name}: ${input.headers.get(name)}`);
+	if (config.format === "plain-utf8-quoted-printable") {
+		// Deliberately ignore every input MIME header: these constants, not sender-controlled metadata, determine decoding.
+		lines.push(
+			"MIME-Version: 1.0",
+			"Content-Type: text/plain; charset=utf-8",
+			"Content-Transfer-Encoding: quoted-printable",
+		);
+	} else {
+		for (const name of MIME_HEADERS) {
+			if (input.headers.has(name)) {
+				lines.push(`${name}: ${input.headers.get(name)}`);
+			}
 		}
 	}
 	return Buffer.concat([
 		Buffer.from(lines.join("\r\n"), "latin1"),
-		splitMessage(raw).body,
+		config.format === "plain-utf8-quoted-printable"
+			? canonicalPlainBody(raw)
+			: splitMessage(raw).body,
 	]);
 }
 
@@ -333,4 +362,37 @@ export async function composeInboundEmail(
 				"Compose dispatch failed or its outcome is uncertain. Inspect delivery history before composing a new message.",
 		};
 	}
+}
+/** The signed prelude positively binds owner intent to the fixed decoder, even when MIME headers are unsigned. */
+function canonicalPlainBody(raw: Uint8Array): Uint8Array {
+	const body = Buffer.from(splitMessage(raw).body).toString("latin1");
+	const prefix = "\r\n\r\nPloy-Compose: plain-utf8-quoted-printable\r\n\r\n";
+	if (!body.startsWith(prefix)) {
+		throw new Error(
+			"Plain compose requires its exact signed prelude as the first body line, followed by a blank line.",
+		);
+	}
+	const content = body.slice(prefix.length);
+	if (
+		content.length === 0 ||
+		/[^\t\r\n\x20-\x7e]/.test(content) ||
+		/=(?![0-9a-f]{2}|\r\n)/i.test(content) ||
+		/[^\r]\n|\r[^\n]/.test(content) ||
+		content.split("\r\n").some((line) => line.length > 76)
+	) {
+		throw new Error("Invalid quoted-printable plain text.");
+	}
+	const decoded = Buffer.from(
+		content
+			.replace(/=\r\n/g, "")
+			.replace(/=([0-9a-f]{2})/gi, (_match, hex: string) =>
+				String.fromCharCode(Number.parseInt(hex, 16)),
+			),
+		"latin1",
+	);
+	new TextDecoder("utf-8", { fatal: true }).decode(decoded);
+	return Buffer.concat([
+		Buffer.from("\r\n\r\n"),
+		Buffer.from(content, "latin1"),
+	]);
 }

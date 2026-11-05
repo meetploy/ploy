@@ -256,3 +256,125 @@ describe("authenticated inbox compose", () => {
 		).not.toThrow();
 	});
 });
+
+const fixedConfig = {
+	...config,
+	format: "plain-utf8-quoted-printable" as const,
+};
+const plainPrelude = "Ploy-Compose: plain-utf8-quoted-printable\r\n\r\n";
+function fixedOriginal(
+	overrides: Record<string, string | undefined> = {},
+	content = plainPrelude + "Hello =C3=A9.\r\n",
+) {
+	const fields: Record<string, string> = {
+		"Content-Transfer-Encoding": "quoted-printable",
+	};
+	for (const [name, value] of Object.entries(overrides)) {
+		if (value !== undefined) {
+			fields[name] = value;
+		}
+	}
+	return Buffer.from(
+		original(fields)
+			.toString()
+			.replace("Hello customer.\r\nPrivate body signature stays.\r\n", content),
+	);
+}
+const identityHeaders = "from:to:subject:date:message-id";
+
+test("fixed plain profile binds interpretation to trusted config and an authenticated prelude, not unsigned MIME", async () => {
+	const raw = await signed(fixedOriginal(), identityHeaders);
+	const input = await authenticateCompose(
+		raw,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	const output = buildComposedMessage(raw, fixedConfig, input);
+	expect(messageHeader(output, "content-type")).toBe(
+		"text/plain; charset=utf-8",
+	);
+	expect(messageHeader(output, "content-transfer-encoding")).toBe(
+		"quoted-printable",
+	);
+	expect(Buffer.from(splitMessage(output).body).toString()).toBe(
+		"\r\n\r\nHello =C3=A9.\r\n",
+	);
+	expect(Buffer.from(output).toString()).not.toContain("Ploy-Compose:");
+	expect(splitMessage(output).header).not.toContain("owner@example.com");
+});
+for (const overrides of [
+	{ "Content-Type": "text/html; charset=utf-8" },
+	{ "Content-Type": "text/plain; charset=iso-8859-1" },
+	{ "Content-Type": "multipart/mixed; boundary=attachment" },
+	{ "Content-Transfer-Encoding": "base64" },
+	{ "MIME-Version": "2.0" },
+]) {
+	test(
+		"fixed plain rejects contradictory unsigned MIME " +
+			JSON.stringify(overrides),
+		async () => {
+			await expect(
+				authenticateCompose(
+					await signed(fixedOriginal(overrides), identityHeaders),
+					fixedConfig,
+					Date.now(),
+					resolver,
+				),
+			).rejects.toThrow();
+		},
+	);
+}
+for (const content of [
+	"Normal text without explicit profile intent.\r\n",
+	"<html>" + plainPrelude + "HTML</html>\r\n",
+	"--attachment\r\nContent-Type: text/plain\r\n\r\n" +
+		plainPrelude +
+		"text\r\n--attachment--\r\n",
+	plainPrelude + "invalid=QQ\r\n",
+	plainPrelude + "invalid=C3=28\r\n",
+	plainPrelude + "x".repeat(77) + "\r\n",
+]) {
+	test(
+		"fixed plain refuses non-profile, multipart, HTML and invalid payloads: " +
+			content.slice(0, 30),
+		async () => {
+			await expect(
+				authenticateCompose(
+					await signed(fixedOriginal({}, content), identityHeaders),
+					fixedConfig,
+					Date.now(),
+					resolver,
+				),
+			).rejects.toThrow();
+		},
+	);
+}
+test("fixed plain still requires every signed identity and instruction header", async () => {
+	for (const header of identityHeaders.split(":")) {
+		await expect(
+			authenticateCompose(
+				await signed(
+					fixedOriginal(),
+					identityHeaders
+						.split(":")
+						.filter((name) => name !== header)
+						.join(":"),
+				),
+				fixedConfig,
+				Date.now(),
+				resolver,
+			),
+		).rejects.toThrow();
+	}
+});
+test("fixed plain rejects body tampering even though MIME metadata is unsigned", async () => {
+	const raw = Buffer.from(
+		(await signed(fixedOriginal(), identityHeaders))
+			.toString()
+			.replace("Hello =C3=A9", "Changed =C3=A9"),
+	);
+	await expect(
+		authenticateCompose(raw, fixedConfig, Date.now(), resolver),
+	).rejects.toThrow();
+});

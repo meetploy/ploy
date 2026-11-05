@@ -4,6 +4,8 @@ export interface EmailComposeConfig {
 	receive: string;
 	from: string;
 	senders: string[];
+	/** Fixed MIME interpretation for providers that do not sign MIME headers. */
+	format?: "plain-utf8-quoted-printable";
 }
 
 /** Separate opt-in; never infer authorization from a forwarding target. */
@@ -74,6 +76,14 @@ export function validateEmailCompose(
 	) {
 		throw new Error(
 			"email.compose.senders cannot contain the receiving or sending address",
+		);
+	}
+	if (
+		config.format !== undefined &&
+		config.format !== "plain-utf8-quoted-printable"
+	) {
+		throw new Error(
+			"email.compose.format must be plain-utf8-quoted-printable when set",
 		);
 	}
 }

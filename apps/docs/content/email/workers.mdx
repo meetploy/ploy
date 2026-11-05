@@ -69,6 +69,8 @@ email:
     from: "Acme Support <support@acme.com>"
     senders:
       - "owner@example.com"
+    # Explicit fixed decoder for providers that leave MIME headers unsigned:
+    format: plain-utf8-quoted-printable
 ```
 
 Deploy this configuration to turn it on. Remove `compose` and deploy to turn it
@@ -85,8 +87,24 @@ From: owner@example.com
 To: compose@acme.com
 Subject: [to:customer@example.net] Your account question
 
+Ploy-Compose: plain-utf8-quoted-printable
+
 Hello! Here is the information you requested.
 ```
+
+With the fixed profile shown above, select **plain text** in your mail app,
+without attachments. The exact `Ploy-Compose: plain-utf8-quoted-printable` line
+must be the first body line, followed by one blank line. It is part of the signed
+payload and positively binds your intent to the fixed decoder; Ploy removes it
+from the customer message. Your app must send UTF-8 quoted-printable text. HTML,
+multipart, attachments, contradictory MIME and invalid encoded text are refused.
+Ploy never uses unsigned headers to choose a decoder.
+
+Omit `format` for the default signed-MIME profile, which can preserve HTML and
+attachments but requires every copied MIME header to be covered by valid DKIM;
+it does not use the plain-text prelude. Providers such as Proton commonly leave
+MIME headers unsigned, so use the explicit fixed profile instead of weakening
+sender authentication.
 
 Use exactly one bare destination in the subject instruction; no display names,
 Cc, Bcc, commas or multiple recipients. The actual `To` header must be the bare
@@ -105,7 +123,9 @@ instruction, and receives a new message from `Acme Support <support@acme.com>`.
   never authorizes a send. RSA keys must be at least 2048 bits; SHA-1 is refused.
 - The valid signature must cover `From`, `To`, `Subject`, `Date`, `Message-ID`,
   every copied MIME header, and the entire body, without DKIM `l=` truncation.
-  The sender mail service must sign all of those headers.
+  The default profile requires the sender mail service to sign MIME headers. The
+  fixed plain profile copies none: its interpretation comes from trusted config
+  and the authenticated body prelude, never unsigned input metadata.
 - Messages must be under 1 MiB, less than one hour old (five minutes of forward
   clock skew is allowed), and manually composed. Replies, list mail, automated
   reports, copies, duplicate semantic headers and malformed instructions are
