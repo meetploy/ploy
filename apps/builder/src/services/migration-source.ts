@@ -199,7 +199,7 @@ export async function checkoutVerifiedCommit(
 			}
 		}
 		// GitHub may serve fork objects by SHA or PR ref; neither proves provenance.
-		// Include root trees for direct tree tags, or Git's connectivity check fails.
+		// Keep trees for direct tree tags without requesting unsupported tree depths.
 		const repositoryRefs = "refs/ploy/source/";
 		await gitOrThrow(
 			dir,
@@ -207,7 +207,7 @@ export async function checkoutVerifiedCommit(
 				"fetch",
 				"--quiet",
 				"--no-tags",
-				repositoryVerification ? "--filter=tree:1" : "--filter=tree:0",
+				repositoryVerification ? "--filter=blob:none" : "--filter=tree:0",
 				"origin",
 				...(repositoryVerification
 					? [
