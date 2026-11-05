@@ -327,3 +327,11 @@ it("uses modern flat keys for Next 16.3.0 even if opaque metadata is supplied", 
 		),
 	).toEqual(cache);
 });
+
+it("uses the audited modern scoped-key contract with Next 16.4.3", async () => {
+	await adapter(root, "1.20.10", "4.1.9", "16.4.3");
+	expect(await resolvePrerenderCacheLayout(root)).toEqual({
+		deploymentNamespace: true,
+		scopedKeys: true,
+	});
+});
