@@ -264,7 +264,7 @@ const fixedConfig = {
 const plainPrelude = "Ploy-Compose: plain-utf8-quoted-printable\r\n\r\n";
 function fixedOriginal(
 	overrides: Record<string, string | undefined> = {},
-	content = plainPrelude + "Hello =C3=A9.\r\n",
+	content = "Hello =C3=A9.\r\n",
 ) {
 	const fields: Record<string, string> = {
 		"Content-Transfer-Encoding": "quoted-printable",
@@ -282,7 +282,7 @@ function fixedOriginal(
 }
 const identityHeaders = "from:to:subject:date:message-id";
 
-test("fixed plain profile binds interpretation to trusted config and an authenticated prelude, not unsigned MIME", async () => {
+test("fixed plain profile binds interpretation to trusted config, not unsigned MIME", async () => {
 	const raw = await signed(fixedOriginal(), identityHeaders);
 	const input = await authenticateCompose(
 		raw,
@@ -326,17 +326,16 @@ for (const overrides of [
 	);
 }
 for (const content of [
-	"Normal text without explicit profile intent.\r\n",
-	"<html>" + plainPrelude + "HTML</html>\r\n",
-	"--attachment\r\nContent-Type: text/plain\r\n\r\n" +
-		plainPrelude +
-		"text\r\n--attachment--\r\n",
+	"",
+	"invalid=QQ\r\n",
+	"invalid=C3=28\r\n",
+	"x".repeat(77) + "\r\n",
 	plainPrelude + "invalid=QQ\r\n",
 	plainPrelude + "invalid=C3=28\r\n",
 	plainPrelude + "x".repeat(77) + "\r\n",
 ]) {
 	test(
-		"fixed plain refuses non-profile, multipart, HTML and invalid payloads: " +
+		"fixed plain refuses empty and invalid payloads with or without legacy prelude: " +
 			content.slice(0, 30),
 		async () => {
 			await expect(
@@ -406,3 +405,236 @@ for (const to of [
 		).rejects.toThrow();
 	});
 }
+
+test("fixed plain accepts real DKIM markerless Unicode under trusted project format", async () => {
+	const raw = await signed(
+		fixedOriginal(
+			{},
+			"Hello Caf=C3=A9.\r\nNormal body, no special first line.\r\n",
+		),
+		identityHeaders,
+	);
+	const input = await authenticateCompose(
+		raw,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	const output = buildComposedMessage(raw, fixedConfig, input);
+	expect(Buffer.from(splitMessage(output).body).toString()).toBe(
+		"\r\n\r\nHello Caf=C3=A9.\r\nNormal body, no special first line.\r\n",
+	);
+	expect(messageHeader(output, "content-type")).toBe(
+		"text/plain; charset=utf-8",
+	);
+	expect(messageHeader(output, "content-transfer-encoding")).toBe(
+		"quoted-printable",
+	);
+});
+
+test("fixed plain preserves old signed prelude compatibility", async () => {
+	const raw = await signed(
+		fixedOriginal({}, plainPrelude + "Hello =C3=A9.\r\n"),
+		identityHeaders,
+	);
+	const input = await authenticateCompose(
+		raw,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	expect(
+		Buffer.from(
+			splitMessage(buildComposedMessage(raw, fixedConfig, input)).body,
+		).toString(),
+	).toBe("\r\n\r\nHello =C3=A9.\r\n");
+});
+
+test("unsigned MIME cannot reinterpret authenticated markerless bytes as HTML or attachments", async () => {
+	const content =
+		"<b>Literal text</b> =C3=A9\r\n--boundary\r\nContent-Type: text/html\r\n\r\n";
+	const raw = await signed(fixedOriginal({}, content), identityHeaders);
+	const input = await authenticateCompose(
+		raw,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	const output = buildComposedMessage(raw, fixedConfig, input);
+	expect(messageHeader(output, "content-type")).toBe(
+		"text/plain; charset=utf-8",
+	);
+	expect(Buffer.from(splitMessage(output).body).toString()).toBe(
+		"\r\n\r\n" + content,
+	);
+	for (const [before, after] of [
+		["text/plain; charset=utf-8", "text/html; charset=utf-8"],
+		["text/plain; charset=utf-8", "multipart/mixed; boundary=boundary"],
+		["quoted-printable", "base64"],
+		["charset=utf-8", "charset=iso-8859-1"],
+	]) {
+		const changed = Buffer.from(raw.toString().replace(before, after));
+		await expect(
+			authenticateCompose(changed, fixedConfig, Date.now(), resolver),
+		).rejects.toThrow();
+	}
+});
+
+test("changing unsigned HTML metadata to the fixed profile only produces literal plain text", async () => {
+	const content = "<html><b>Literal, never rendered HTML</b></html>\r\n";
+	const signedHtml = await signed(
+		fixedOriginal({ "Content-Type": "text/html; charset=utf-8" }, content),
+		identityHeaders,
+	);
+	await expect(
+		authenticateCompose(signedHtml, fixedConfig, Date.now(), resolver),
+	).rejects.toThrow();
+	const raw = Buffer.from(
+		signedHtml.toString().replace("text/html", "text/plain"),
+	);
+	const input = await authenticateCompose(
+		raw,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	const output = buildComposedMessage(raw, fixedConfig, input);
+	expect(messageHeader(output, "content-type")).toBe(
+		"text/plain; charset=utf-8",
+	);
+	expect(Buffer.from(splitMessage(output).body).toString()).toBe(
+		"\r\n\r\n" + content,
+	);
+});
+
+test("markerless compose never accepts partial DKIM body signatures or unsigned appended content", async () => {
+	const raw = await signed(fixedOriginal(), identityHeaders, "example.com", {
+		maxBodyLength: 5,
+	});
+	for (const candidate of [
+		raw,
+		Buffer.concat([raw, Buffer.from("Appended attacker text.\r\n")]),
+	]) {
+		await expect(
+			authenticateCompose(candidate, fixedConfig, Date.now(), resolver),
+		).rejects.toThrow(/Aligned DKIM/);
+	}
+});
+
+test("markerless signed compose intent cannot be transplanted or changed", async () => {
+	for (const [before, after] of [
+		["compose@service.test", "support@service.test"],
+		["customer@customer.test", "victim@customer.test"],
+		["[to:customer@customer.test] Hello", "Ordinary subject"],
+		["<compose-1@example.com>", "<attacker@example.com>"],
+	]) {
+		const raw = Buffer.from(
+			(await signed(fixedOriginal(), identityHeaders))
+				.toString()
+				.replace(before, after),
+		);
+		await expect(
+			authenticateCompose(raw, fixedConfig, Date.now(), resolver),
+		).rejects.toThrow();
+	}
+});
+
+test("markerless compose retains exact owner allowlist, freshness, spoof and DNS refusal", async () => {
+	await expect(
+		authenticateCompose(
+			fixedOriginal({}, "Normal plain text.\r\n"),
+			fixedConfig,
+			Date.now(),
+			resolver,
+		),
+	).rejects.toThrow();
+	for (const overrides of [
+		{ From: "other@example.com" },
+		{ Date: new Date(Date.now() - 7_200_000).toUTCString() },
+		{ Subject: "[to:owner@example.com] Loop" },
+	]) {
+		await expect(
+			authenticateCompose(
+				await signed(fixedOriginal(overrides), identityHeaders),
+				fixedConfig,
+				Date.now(),
+				resolver,
+			),
+		).rejects.toThrow();
+	}
+	await expect(
+		authenticateCompose(
+			await signed(fixedOriginal(), identityHeaders),
+			fixedConfig,
+			Date.now(),
+			async () => {
+				throw new Error("DNS unavailable");
+			},
+		),
+	).rejects.toThrow();
+});
+
+test("markerless compose rejects duplicated identity and instruction headers", async () => {
+	for (const header of [
+		"From: owner@example.com",
+		"To: compose@service.test",
+		"Subject: [to:customer@customer.test] Hello",
+		"Date: " + new Date().toUTCString(),
+		"Message-ID: <compose-1@example.com>",
+	]) {
+		const raw = Buffer.from(
+			fixedOriginal()
+				.toString()
+				.replace("\r\n\r\n", "\r\n" + header + "\r\n\r\n"),
+		);
+		await expect(
+			authenticateCompose(
+				await signed(raw, identityHeaders),
+				fixedConfig,
+				Date.now(),
+				resolver,
+			),
+		).rejects.toThrow(/Duplicate/);
+	}
+});
+
+test("markerless compose cannot combine incomplete signatures for authorization", async () => {
+	const first = await signed(fixedOriginal(), "from:to:subject");
+	const raw = await signed(first, "from:date:message-id");
+	await expect(
+		authenticateCompose(raw, fixedConfig, Date.now(), resolver),
+	).rejects.toThrow(/Aligned DKIM/);
+});
+
+test("DKIM-equivalent header whitespace leaves authenticated recipient and dedupe identity unchanged", async () => {
+	const raw = await signed(fixedOriginal(), identityHeaders);
+	const originalInput = await authenticateCompose(
+		raw,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	const variant = Buffer.from(
+		raw
+			.toString()
+			.replace("To: compose", "To:\t compose")
+			.replace("Message-ID: <", "Message-ID:\t <"),
+	);
+	const input = await authenticateCompose(
+		variant,
+		fixedConfig,
+		Date.now(),
+		resolver,
+	);
+	expect([
+		input.sender,
+		input.messageId,
+		input.recipient,
+		input.subject,
+	]).toEqual([
+		originalInput.sender,
+		originalInput.messageId,
+		originalInput.recipient,
+		originalInput.subject,
+	]);
+});
