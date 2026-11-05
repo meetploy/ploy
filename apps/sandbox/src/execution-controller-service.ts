@@ -25,9 +25,10 @@ import {
 	executionControllerInstallRequestHash,
 	PrivateBoatExecutionControllerRuntime,
 } from "./execution-controller-runtime.js";
-import { executionLedgerStore } from "./execution-ledger-store.js";
+import { executionGrowthLedgerStore } from "./execution-ledger-store.js";
 import { executionOperatorConfiguration } from "./execution-operator-config.js";
 import { platformSigner } from "./execution-registration.js";
+import { assertNativeResourceOwnerGrowth } from "./execution-resource-owner-preflight.js";
 
 import type { BoatRuntime } from "./boat-runtime.js";
 import type { ExecutionControllerBundle } from "./execution-controller-bundle.js";
@@ -635,8 +636,8 @@ export async function loadControllerSigners(
 export function createPrivatePlatformExecutionControllerService(
 	runtime: BoatRuntime,
 ): PrivateExecutionControllerService {
-	return new PrivateExecutionControllerService({
-		store: executionLedgerStore,
+	return new NativeOwnerCheckedControllerService({
+		store: executionGrowthLedgerStore,
 		runtime,
 		loadSigners: loadControllerSigners,
 	});
@@ -667,4 +668,13 @@ function bundledConfiguration(raw: unknown): Readonly<{
 	const bundle = fields.bundle.value as ExecutionControllerBundle;
 	executionControllerBundleMaterial(bundle);
 	return Object.freeze({ bundle, operator });
+}
+class NativeOwnerCheckedControllerService extends PrivateExecutionControllerService {
+	public override async install(
+		scope: ExecutionLedgerScope,
+		attemptId: string,
+	): ReturnType<PrivateExecutionControllerService["install"]> {
+		await assertNativeResourceOwnerGrowth(scope, attemptId);
+		return await super.install(scope, attemptId);
+	}
 }

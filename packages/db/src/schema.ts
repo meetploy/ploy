@@ -924,7 +924,10 @@ export const userOrganization = snakeCase.table(
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
-			.$onUpdate(() => new Date()),
+			.$onUpdate(
+				() =>
+					sql`greatest(clock_timestamp() AT TIME ZONE 'UTC', "user_organization"."updated_at" + interval '1 millisecond')`,
+			),
 		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -4130,6 +4133,8 @@ export const emailAccess = snakeCase.table(
 		reviewNote: text(),
 		// Emails each project may send per UTC day.
 		projectDailyLimit: integer().notNull().default(500),
+		// Shared across every project and email purpose; raised only by platform admins.
+		organizationDailyLimit: integer().notNull().default(100),
 	},
 	(table) => [index("email_access_status_idx").on(table.status)],
 );

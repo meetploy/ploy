@@ -7,6 +7,7 @@ import {
 	BOAT_RECIPE_MAX_MS,
 	BoatRecipeError,
 	planBoatSetupRecipe,
+	assertBoatRecipeWriteAck,
 } from "./boat-recipe.js";
 import { observeGuestSetupDiagnostic } from "./boat-setup-diagnostic.js";
 
@@ -277,7 +278,7 @@ export async function maintainBoatRecipe(
 				await current();
 				const write = api.writeFile;
 				assertTime();
-				await Reflect.apply(write, api, [
+				const acknowledgement = await Reflect.apply(write, api, [
 					{
 						sandboxId: state.sandboxId,
 						fileWriteRequest: {
@@ -289,6 +290,12 @@ export async function maintainBoatRecipe(
 					requestOptions(),
 				]);
 				await current();
+				assertBoatRecipeWriteAck(
+					acknowledgement,
+					`${BOAT_RECIPE_ARTIFACT_DIR}/${artifact.name}`,
+					"base64",
+					artifact.contentBase64,
+				);
 				state = {
 					...state,
 					maintenance: {
@@ -312,7 +319,7 @@ export async function maintainBoatRecipe(
 			await current();
 			const write = api.writeFile;
 			assertTime();
-			await Reflect.apply(write, api, [
+			const readyAcknowledgement = await Reflect.apply(write, api, [
 				{
 					sandboxId: state.sandboxId,
 					fileWriteRequest: {
@@ -324,6 +331,12 @@ export async function maintainBoatRecipe(
 				requestOptions(),
 			]);
 			await current();
+			assertBoatRecipeWriteAck(
+				readyAcknowledgement,
+				`${BOAT_RECIPE_ARTIFACT_DIR}/.ready`,
+				"utf8",
+				"ready",
+			);
 			state = {
 				...state,
 				setupGateReleased: true,

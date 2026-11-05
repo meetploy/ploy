@@ -18,6 +18,7 @@ import { BoatRuntime } from "./boat-runtime.js";
 import { trackInFlightRequests } from "./drain.js";
 import { createPrivateExecutionInitialRoutes } from "./execution-initial-lifecycle-routes.js";
 import { createPlatformExecutionRegistrationRoutes } from "./execution-registration.js";
+import { createResourceOwnerControlRoutes } from "./execution-resource-owner-routes.js";
 import {
 	manager,
 	provider,
@@ -48,6 +49,10 @@ const app = new Hono()
 	.route(
 		"/v1/sandboxes/_private_execution",
 		createPrivateExecutionInitialRoutes(),
+	)
+	.route(
+		"/v1/sandboxes/_private_execution/resource-owner",
+		createResourceOwnerControlRoutes(),
 	);
 
 app.use("*", createDiagnosticMiddleware("sandbox"));

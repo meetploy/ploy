@@ -1,10 +1,10 @@
 import { HTTPException } from "hono/http-exception";
 
-import { redisClient } from "@/redis.js";
 import { resolveAuthAnalyticsRuntime } from "@/services/analytics-identity.js";
 import { canUseProductionAuth } from "@/services/auth-access.js";
 import { dbService } from "@/services/db.js";
 
+import { consumeRateLimit } from "@meetploy/cache";
 import {
 	db,
 	EmailAccessStatus,
@@ -36,44 +36,16 @@ import {
 } from "@meetploy/tools/auth";
 
 import type { Context } from "hono";
-
-const RATE_LIMIT_TIMEOUT_MS = 500;
-
-/**
- * Fixed-window counter in Redis. Fails open: an unavailable Redis must not
- * lock every user out of sign-in.
- */
+/** Email requests fail closed; ordinary sign-in remains available during outages. */
 export const redisRateLimiter: RateLimiter = {
-	async hit(key, limit, windowSeconds) {
-		try {
-			const results = await Promise.race([
-				redisClient
-					.multi()
-					.set(key, 0, "EX", windowSeconds, "NX")
-					.incr(key)
-					.ttl(key)
-					.exec(),
-				new Promise<null>((resolve) => {
-					setTimeout(() => {
-						resolve(null);
-					}, RATE_LIMIT_TIMEOUT_MS);
-				}),
-			]);
-			if (!results) {
-				return { allowed: true, retryAfter: 0 };
-			}
-			const count = Number(results[1]?.[1] ?? 0);
-			const ttl = Number(results[2]?.[1] ?? windowSeconds);
-			return {
-				allowed: count <= limit,
-				retryAfter: ttl > 0 ? ttl : windowSeconds,
-			};
-		} catch (error) {
-			logger.warn("Auth rate limiter unavailable, allowing request", {
-				err: error instanceof Error ? error : new Error(String(error)),
-			});
-			return { allowed: true, retryAfter: 0 };
-		}
+	hit(key, limit, windowSeconds) {
+		return consumeRateLimit(
+			key,
+			limit,
+			windowSeconds,
+			1,
+			!key.includes(":email"),
+		);
 	},
 };
 

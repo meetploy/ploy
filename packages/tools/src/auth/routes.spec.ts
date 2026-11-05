@@ -408,6 +408,7 @@ describe("email verification", () => {
 		expect(inbox.map((m) => m.to)).toEqual(["a@example.com"]);
 
 		await app.request(routeOf(linkIn(inbox[0])));
+		travel(15 * 60);
 		const verified = await app.request(
 			"/email/verify/request",
 			json({ email: "a@example.com" }),
@@ -3490,4 +3491,50 @@ describe("shared session eligibility after domain claims", () => {
 			expect(events).toEqual([]);
 		},
 	);
+});
+describe("auth email admission", () => {
+	it("shares the strict IP budget across signup and email endpoints before creating users", async () => {
+		const { app, inbox, store } = withInbox();
+		for (let i = 0; i < 3; i++) {
+			expect(
+				(
+					await app.request(
+						"/email/verify/request",
+						json({ email: `missing-${i}@example.com` }),
+					)
+				).status,
+			).toBe(200);
+		}
+		const response = await app.request(
+			"/signup",
+			signupBody("blocked@example.com"),
+		);
+		expect(response.status).toBe(429);
+		expect(response.headers.get("Retry-After")).toBeTruthy();
+		expect(inbox).toHaveLength(0);
+		expect(
+			store.db.prepare("SELECT count(*) AS count FROM ploy_users").get(),
+		).toEqual({ count: 0 });
+	});
+	it("limits worker calls without an IP instead of skipping email protection", async () => {
+		const { app } = withInbox({}, { clientIp: null });
+		for (let i = 0; i < 3; i++) {
+			expect(
+				(
+					await app.request(
+						"/email/verify/request",
+						json({ email: `missing-${i}@example.com` }),
+					)
+				).status,
+			).toBe(200);
+		}
+		expect(
+			(
+				await app.request(
+					"/password/forgot",
+					json({ email: "another@example.com" }),
+				)
+			).status,
+		).toBe(429);
+	});
 });

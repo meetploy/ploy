@@ -33,6 +33,18 @@
 			"types": "./dist/execution-initial-state.d.ts",
 			"import": "./dist/execution-initial-state.js"
 		},
+		"./testing/resource-owner": {
+			"types": "./dist/testing/execution-resource-owner.fixture.d.ts",
+			"import": "./dist/testing/execution-resource-owner.fixture.js"
+		},
+		"./request-signer-bindings": {
+			"types": "./dist/execution-request-signer-bindings.d.ts",
+			"import": "./dist/execution-request-signer-bindings.js"
+		},
+		"./resource-owner": {
+			"types": "./dist/execution-resource-owner.d.ts",
+			"import": "./dist/execution-resource-owner.js"
+		},
 		"./initial-journal": {
 			"types": "./dist/execution-initial-journal.d.ts",
 			"import": "./dist/execution-initial-journal.js"

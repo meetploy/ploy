@@ -97,6 +97,8 @@ export interface RuntimeLaunchSpec
 	) => Promise<string>;
 	/** Persist the provider receipt before readiness polling or private initialization. */
 	onAllocated?: (handle: string) => Promise<void>;
+	/** Server-only certified native org ID for a genuinely admitted private bootstrap; never a public launch option. */
+	privateNativeOrganizationId?: string;
 }
 
 /**
