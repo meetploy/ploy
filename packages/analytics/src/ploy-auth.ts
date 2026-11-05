@@ -48,7 +48,7 @@ export class PloyAuthAnalyticsClient {
 		this.client = new AnalyticsClient({
 			...options,
 			correlate: false,
-			requireExplicitConsent: true,
+			requireExplicitConsent: options.requireExplicitConsent ?? false,
 			fetch: (input, init) => this.deliver(input, init),
 		});
 	}
@@ -343,15 +343,15 @@ export class PloyAuthAnalyticsClient {
 		distinctId: string,
 		traits: Omit<AnalyticsIdentity, "distinctId"> = {},
 	): boolean {
-		if (
-			!this.consent ||
-			this.closed ||
-			this.mode === "pending" ||
-			this.mode === "blocked"
-		) {
+		if (this.closed || this.consentDenied || this.mode !== "anonymous") {
 			return false;
 		}
-		return this.client.identify(distinctId, traits);
+		const accepted = this.client.identify(distinctId, traits);
+		if (accepted) {
+			this.consent = true;
+			this.client.setCorrelation(this.correlate);
+		}
+		return accepted;
 	}
 
 	public fetch(

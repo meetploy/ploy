@@ -327,3 +327,40 @@ describe("automatic Ploy Auth journeys", () => {
 		expect(client.track("NoFallback")).toBe(false);
 	});
 });
+describe("application identity through the Ploy Auth adapter", () => {
+	it("starts app-asserted journeys on identify without requiring an Auth session", async () => {
+		const { client, fetch } = setup({ requireExplicitConsent: false });
+		expect(client.identify("app-user")).toBe(true);
+		await client.flush();
+		expect(calls(fetch, "consent")).toHaveLength(0);
+		const genericSubmission = JSON.parse(
+			String(
+				fetch.mock.calls.find(([url]) =>
+					String(url).endsWith("/product-analytics/ingest"),
+				)?.[1]?.body,
+			),
+		) as IngestBatch;
+		expect(genericSubmission.events[0].identity?.distinctId).toBe("app-user");
+	});
+	it("does not mix app-asserted identity rotations into a verified Auth context", async () => {
+		const { client, fetch } = setup({ requireExplicitConsent: false });
+		await client.identifyPloyAuth();
+		const original = payload(calls(fetch, "consent")[0][1]).anonymousId;
+		expect(client.identify("app-user-a")).toBe(false);
+		expect(client.identify("app-user-b")).toBe(false);
+		client.track("VerifiedEvent");
+		await client.flush();
+		const verifiedEvents = (
+			payload(calls(fetch, "events")[0][1]).batch as IngestBatch
+		).events;
+		expect(verifiedEvents).toHaveLength(1);
+		expect(verifiedEvents[0].anonymousId).toBe(original);
+	});
+	it("preserves explicit-consent configuration and explicit opt-outs for generic identity", async () => {
+		const strict = setup();
+		expect(strict.client.identify("app-user")).toBe(false);
+		const optedOut = setup({ requireExplicitConsent: false });
+		await optedOut.client.setConsent(false);
+		expect(optedOut.client.identify("app-user")).toBe(false);
+	});
+});
