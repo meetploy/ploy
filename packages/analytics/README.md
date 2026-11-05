@@ -30,26 +30,27 @@ analytics.setConsent(false);
 await analytics.teardown();
 ```
 
-Consent defaults off. No browser globals, cookies, storage, URL, IP address, user agent, user identity, or group membership are collected automatically. Anonymous identity is random and memory-only, even after consent: a new SDK instance starts a new identity. `reset()` preserves consent but rotates identity. Repeated consent grants are idempotent. Revocation cannot retract a request already received by the server.
+Collection starts off. Calling `identify()` from your successful sign-up, sign-in or session-restoration handler enables collection and cross-view journeys by default; anonymous collection still needs `setConsent(true)`. Set `requireExplicitConsent: true` to require a separate consent grant before identification, or `correlate: false` to disable linking. An explicit `setConsent(false)` is never overridden by a later identification; grant again explicitly to resume. Permission and opt-out state are memory-only: reapply any saved application preference before identification on each new page load. The application is responsible for appropriate notice and a lawful basis: signing in is not itself universal legal consent.
+
+No cookies, storage, URL, IP address, user agent, user identity, or group membership are read automatically. Anonymous identity is random and memory-only: a new SDK instance starts a new identity. `reset()` preserves collection permission but rotates identity and ends default signed-in linking. Repeated consent grants are idempotent. Revocation cannot retract a request already received by the server.
 
 Use `normalizeBrowserContext(href, referrer?)` from the root export only when explicitly choosing to send navigation context. It strips current URL query/fragment, reduces referrer to its HTTP(S) origin, and retains only bounded campaign labels (`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`). Review pathname and campaign labels for personal data before calling: this helper is not a universal PII classifier. Prefer route templates such as `/documents/:id` rather than user-specific paths. SDK context accepts paths without query/fragment; all unexpected context keys are discarded.
 
 ## Identify signed-in users and connect journeys
 
-In **Analytics → Product analytics → Settings**, owners/admins can separately enable **identified users** and **cross-view correlation**. Both default off. Collection consent remains required. Identity traits are an explicit exception to generic event-property redaction: only a distinct user ID, email and organization ID are accepted. They are encrypted at rest; exact-match searches use project-keyed hashes.
+In **Analytics → Product analytics → Settings**, owners/admins must separately enable **identified users** and **cross-view correlation**. Both project settings still default off; identifying a user never overrides them. In projects that enable these features, identification activates the browser's journey without another opt-in prompt, unless the app requires explicit consent or the user has opted out. Identity traits are an explicit exception to generic event-property redaction: only a distinct user ID, email and organization ID are accepted. They are encrypted at rest; exact-match searches use project-keyed hashes.
 
 ```typescript
 const analytics = createAnalyticsClient({
   endpoint: "https://analytics.example/v1/product-analytics/ingest",
   publicKey: "pa_pub_example",
-  correlate: true, // Optional, memory-only bridge to Web analytics and requests.
+  // requireExplicitConsent: true, // For apps that need a separate consent step.
+  // correlate: false, // To disable the default signed-in journey bridge.
 });
 
-// Obtain consent for the intended collection and identity/correlation first.
-analytics.setConsent(true);
-analytics.track("signup.started");
-
-// After sign-in, use your application's stable user ID, not an organization ID.
+// After successful signup/sign-in or restoring the authenticated session:
+// identify() activates collection and the memory-only journey automatically.
+// Use your application's stable user ID, not an organization ID.
 analytics.identify("user_123", {
   email: "person@example.com",
   organizationId: "customer_org_456",
@@ -64,7 +65,7 @@ await analytics.flush();
 analytics.reset();
 ```
 
-`identify(distinctId, traits?)` queues a reserved `$identify` event, then includes a snapshot of the identity on subsequent events. It can be called repeatedly to update email or organization. The organization ID is a filter/group attribute, never a person identifier: two people in one organization remain distinct. Omitting a trait preserves its stored value. Calling `identify` for a different user automatically resets context and discards old queued events. Explicit `reset()` on logout is still required. Invalid traits throw before queueing; no identity is captured before consent. The reserved identify event does not need a registered custom event schema.
+`identify(distinctId, traits?)` queues a reserved `$identify` event, then includes a snapshot of the identity on subsequent events. It can be called repeatedly to update email or organization. The organization ID is a filter/group attribute, never a person identifier: two people in one organization remain distinct. Omitting a trait preserves its stored value. Calling `identify` for a different user automatically resets context and discards old queued events. Explicit `reset()` on logout is still required. Invalid traits throw before activating collection or queueing. With `requireExplicitConsent: true`, identification before `setConsent(true)` returns false. Call identification only from your authenticated application lifecycle, not from failed login attempts or unverified signup forms. The reserved identify event does not need a registered custom event schema.
 
 The same consenting anonymous context connects signup activity captured before `identify()` to that user. A new SDK instance has a new anonymous context; a later explicit identify() can connect consenting contexts to a browser-asserted profile. Once a profile is server-asserted, browser claims cannot mutate it, attach contexts or extend its expiry: authenticate the user and call server.identify(browserAnonymousId, userId, traits) for each consented context. Server promotion detaches other untrusted browser aliases; their pseudonymous events are retained until expiry and are not reached by that person's later erasure. Nothing reads cookies, local storage, session storage or device fingerprints. Anonymous Web visitor estimates are not used as permanent user IDs.
 
@@ -141,10 +142,8 @@ const analytics = createPloyAuthAnalyticsClient({
   endpoint: "https://analytics.example/v1/product-analytics/ingest",
   publicKey: "pa_pub_example",
 });
-await analytics.setConsent(true); // Anonymous collection consent only.
-analytics.track("artifact.opened");
-
-// Invoke only from a separate, explicit identity-consent action.
+// After successful signup/sign-in or restoring the authenticated session:
+// starts collection and linking only after Auth verifies the live session.
 await analytics.identifyPloyAuth();
 analytics.track("artifact.saved");
 await analytics.flush();
@@ -157,9 +156,11 @@ await analytics.setConsent(false);
 await analytics.teardown();
 ```
 
-The adapter never accepts client claims as verified actors. The trusted first-party Auth service derives verified identity from the live email-verified session. Its optional generic identify() method records separate browser-asserted labels only when identified users are enabled; it cannot override the verified Auth actor. Calling `identifyPloyAuth()` first drops unsent anonymous events and rotates the anonymous ID: it never aliases earlier anonymous history to a verified account. Tracking is blocked while explicit identity consent is pending or failed. Call `resetPloyAuth()` on sign-out/account changes; a verified request rejected by Auth blocks further tracking instead of silently downgrading or renewing consent.
+The adapter never accepts client claims as verified actors. The trusted first-party Auth service derives verified identity from the live email-verified session. Its optional generic identify() method records separate browser-asserted labels only when identified users are enabled; it cannot override the verified Auth actor. Calling `identifyPloyAuth()` first drops unsent anonymous events and rotates the anonymous ID: it never aliases earlier anonymous history to a verified account. Generic `identify()` also uses the automatic app-asserted journey policy while the adapter is in anonymous mode. It returns false in pending, failed or verified Auth mode: app-asserted labels must not rotate a context already bound to a verified consent token. Call `resetPloyAuth()` before switching back to generic identification.
 
-Only this optional adapter uses credentialed analytics-delivery requests to the configured `authOrigin`. It calls `POST /_ploy/auth/analytics/consent` once per explicit opt-in with `{consent:true,anonymousId}`, retaining the returned opaque `consentToken` in memory only (at most 15 minutes, capped by the session). Each batch and delivery retry calls `/grant` with `{consentToken}` for a fresh single-use 60-second grant, then `/events` with `{grant,batch}`. Retried event IDs remain stable; grants are never reused. Consent is never automatically renewed. Auth token responses are bounded to 4 KiB and all requests have deadlines. `/revoke` receives only `{consent:false}` and invalidates the live session's consent across all tabs and anonymous IDs; an old consent token cannot regrant after revocation.
+Tracking and cross-view linking are blocked while verification is pending or failed. `identifyPloyAuth()` enables collection automatically unless `requireExplicitConsent: true` or an explicit opt-out prevents it; linking starts only after verification succeeds and still honors `correlate: false`, Global Privacy Control and Do Not Track. Call `resetPloyAuth()` on sign-out/account changes; a verified request rejected by Auth blocks further tracking instead of silently downgrading or renewing consent.
+
+Only this optional adapter uses credentialed analytics-delivery requests to the configured `authOrigin`. It calls `POST /_ploy/auth/analytics/consent` once per identification call with `{consent:true,anonymousId}`, retaining the returned opaque `consentToken` in memory only (at most 15 minutes, capped by the session). Each batch and delivery retry calls `/grant` with `{consentToken}` for a fresh single-use 60-second grant, then `/events` with `{grant,batch}`. Retried event IDs remain stable; grants are never reused. Consent is never automatically renewed. Auth token responses are bounded to 4 KiB and all requests have deadlines. `/revoke` receives only `{consent:false}` and invalidates the live session's consent across all tabs and anonymous IDs; an old consent token cannot regrant after revocation.
 
 Reset/revoke discard local queues and credentials immediately, even if the network revoke fails. Await these methods and handle errors if server acknowledgement is required. Requests already committed cannot be retracted. Identity reset/revocation does **not** delete previously stored analytics; use the separately authorized data-deletion flow. Teardown clears local tokens but is not a server revocation action; revoke explicitly before teardown when desired. `getAnonymousId()` on the generic client exposes only its current memory-only random ID, never a verified identity.
 

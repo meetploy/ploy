@@ -20,6 +20,7 @@ import {
 	EmailError,
 	isReplyRelayAddress,
 	relayReply,
+	composeInboundEmail,
 } from "@meetploy/email";
 import { logger } from "@meetploy/logger";
 import { EMAIL_TRIGGER_HEADER } from "@meetploy/shared";
@@ -265,6 +266,21 @@ export async function deliverInboundEmail(row: InboundRow): Promise<void> {
 
 	if (isReplyRelayAddress(row.recipient)) {
 		await relayInboundEmail(row, raw);
+		return;
+	}
+
+	const composed = await composeInboundEmail(row, raw);
+	if (composed) {
+		await finish(row, {
+			status:
+				"sent" in composed
+					? EmailInboundStatus.RELAYED
+					: EmailInboundStatus.DROPPED,
+			failureNotificationsAllowed: false,
+			size: raw.byteLength,
+			error: "dropped" in composed ? composed.dropped : null,
+			deliveredAt: "sent" in composed ? new Date() : null,
+		});
 		return;
 	}
 

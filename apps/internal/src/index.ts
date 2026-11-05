@@ -13,6 +13,7 @@ import {
 	createDiagnosticMiddleware,
 	createRequestObservabilityMiddleware,
 	createTracingMiddleware,
+	createPlatformMetricsMiddleware,
 } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import { HealthChecker } from "@meetploy/shared";
@@ -43,6 +44,8 @@ export const config = {
 };
 
 export const app = new OpenAPIHono<ServerTypes>();
+
+app.use("*", createPlatformMetricsMiddleware());
 
 const honoRequestLogger = createHonoRequestLogger({
 	service: "internal",

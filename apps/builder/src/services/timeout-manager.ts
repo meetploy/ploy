@@ -8,6 +8,7 @@ import {
 	sql,
 	tables,
 } from "@meetploy/db";
+import { recordPlatformOperation } from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 
 import { DEPLOYMENT_TIMEOUT_MINUTES } from "./deployment-timeout.js";
@@ -132,6 +133,7 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 			// Only report when this run is the one that flipped the status, so a
 			// deployment that finished in the meantime keeps its real outcome.
 			if (timedOut.length > 0) {
+				recordPlatformOperation("deployment", "failure");
 				logger.info("Marked deployment as timed out", {
 					deploymentId: deployment.id,
 					status: deployment.status,

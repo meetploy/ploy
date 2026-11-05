@@ -10,7 +10,10 @@ import {
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
-import { runBackgroundTask } from "@meetploy/instrumentation";
+import {
+	runBackgroundTask,
+	recordPlatformOperation,
+} from "@meetploy/instrumentation";
 import { logger } from "@meetploy/logger";
 import {
 	mostRecentTick,
@@ -21,6 +24,7 @@ import {
 import { startPollingLoop, triggerCronBinding } from "@meetploy/tools";
 
 import { jobConcurrency } from "./admission.js";
+import { measureBrokerPoll } from "./poll-metrics.js";
 
 // A run whose broker stops mid-flight (deploy, crash) never records its outcome
 // and would read as running forever. No run legitimately lasts this long.
@@ -259,7 +263,7 @@ export function startCronPolling(): () => Promise<void> {
 		poll: () =>
 			runBackgroundTask(
 				{ serviceName: "ploy-broker", action: "poll-cron-bindings" },
-				pollCronBindings,
+				() => measureBrokerPoll("cron_poll", pollCronBindings),
 			),
 	});
 	const sweep = startPollingLoop({
@@ -281,11 +285,7 @@ export function startCronPolling(): () => Promise<void> {
 	};
 }
 
-/**
- * Marks runs still "running" long after they were triggered as failed. A run
- * that does finish afterwards still records its real outcome: its own update
- * is by id and overwrites this one.
- */
+/** Marks abandoned running executions as failed. Late completions cannot overwrite this terminal outcome or count it again. */
 export async function failAbandonedCronRuns(now = new Date()): Promise<number> {
 	const abandoned = await db
 		.update(tables.cronExecution)
@@ -304,6 +304,10 @@ export async function failAbandonedCronRuns(now = new Date()): Promise<number> {
 			),
 		)
 		.returning({ id: tables.cronExecution.id });
+	for (let i = 0; i < abandoned.length; i++) {
+		recordPlatformOperation("cron", "failure");
+		recordPlatformOperation("cron_attempt", "failure");
+	}
 	if (abandoned.length > 0) {
 		logger.warn("Marked abandoned cron runs as failed", {
 			count: abandoned.length,

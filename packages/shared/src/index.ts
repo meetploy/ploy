@@ -61,3 +61,4 @@ export * from "./sandbox-policy.js";
 export * from "./ai-delegation-client.js";
 export * from "./native-setup-diagnostics.js";
 export * from "./boat-recipe-maintenance.js";
+export * from "./email-compose.js";

@@ -33,6 +33,7 @@
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"google-auth-library": "11.2.0",
+		"mailauth": "4.13.3",
 		"nodemailer": "^7.0.5"
 	},
 	"devDependencies": {

@@ -242,6 +242,7 @@ describe("Next.js static cache configuration", () => {
 		expect(wrangler.assets).toEqual({
 			binding: "ASSETS",
 			directory: ".open-next/assets",
+			run_worker_first: true,
 		});
 		expect(wrangler).not.toHaveProperty("r2_buckets");
 		expect(wrangler).not.toHaveProperty("queues");

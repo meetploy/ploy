@@ -11,22 +11,28 @@ import type { EventContext, Properties, AnalyticsIdentity } from "./wire.js";
 
 export interface AnalyticsClientOptions extends TransportOptions {
 	publicKey: string;
-	/** Share consented, in-memory context with Web analytics and same-origin requests. */
+	/** Defaults to sharing in-memory context after identify(); false disables linking. */
 	correlate?: boolean;
+	/** Require setConsent(true) before identify(), rather than activating on identification. */
+	requireExplicitConsent?: boolean;
 }
 export class AnalyticsClient {
 	private readonly transport: AnalyticsTransport;
 	private anonymousId?: string;
 	private identity?: AnalyticsIdentity;
-	private readonly correlate: boolean;
+	private correlate: boolean | undefined;
+	private readonly requireExplicitConsent: boolean;
+	private consentDenied = false;
 	public constructor(options: AnalyticsClientOptions) {
 		if (!/^pa_pub_[A-Za-z0-9_-]+$/.test(options.publicKey)) {
 			throw new Error("Browser analytics requires a publish-only pa_pub_ key");
 		}
 		this.transport = new AnalyticsTransport(options.publicKey, options);
-		this.correlate = options.correlate ?? false;
+		this.correlate = options.correlate;
+		this.requireExplicitConsent = options.requireExplicitConsent ?? false;
 	}
 	public setConsent(granted: boolean): void {
+		this.consentDenied = !granted;
 		if (granted === this.transport.consent) {
 			return;
 		}
@@ -41,15 +47,36 @@ export class AnalyticsClient {
 		distinctId: string,
 		traits: Omit<AnalyticsIdentity, "distinctId"> = {},
 	): boolean {
-		if (!this.anonymousId) {
+		if (
+			this.consentDenied ||
+			(this.requireExplicitConsent && !this.transport.consent)
+		) {
 			return false;
 		}
 		const identity = normalizeAnalyticsIdentity({ ...traits, distinctId });
+		if (!this.anonymousId) {
+			this.setConsent(true);
+		}
+		if (!this.anonymousId) {
+			return false;
+		}
 		if (this.identity && this.identity.distinctId !== identity.distinctId) {
 			this.reset();
 		}
+		const previousIdentity = this.identity;
 		this.identity = identity;
-		return this.track("$identify");
+		try {
+			const accepted = this.track("$identify");
+			if (accepted) {
+				this.publishContext();
+			} else {
+				this.identity = previousIdentity;
+			}
+			return accepted;
+		} catch (error) {
+			this.identity = previousIdentity;
+			throw error;
+		}
 	}
 	public track(
 		name: string,
@@ -75,7 +102,7 @@ export class AnalyticsClient {
 		init?: RequestInit,
 	): Promise<Response> {
 		return correlatedFetch(
-			this.correlate ? this.anonymousId : undefined,
+			this.correlationEnabled() ? this.anonymousId : undefined,
 			input,
 			init,
 		);
@@ -99,15 +126,28 @@ export class AnalyticsClient {
 		return this.anonymousId;
 	}
 	private clearContext(): void {
-		if (this.correlate && this.anonymousId) {
+		if (this.anonymousId) {
 			clearAnalyticsContext(this.anonymousId);
 		}
 		this.identity = undefined;
 	}
 	private publishContext(): void {
-		if (this.correlate && this.anonymousId) {
+		if (this.correlationEnabled() && this.anonymousId) {
 			publishAnalyticsContext(this.anonymousId);
 		}
+	}
+
+	private correlationEnabled(): boolean {
+		return this.correlate ?? this.identity !== undefined;
+	}
+
+	/** Change linking without changing collection or user identity. */
+	public setCorrelation(enabled: boolean): void {
+		if (this.anonymousId) {
+			clearAnalyticsContext(this.anonymousId);
+		}
+		this.correlate = enabled;
+		this.publishContext();
 	}
 }
 export function createAnalyticsClient(

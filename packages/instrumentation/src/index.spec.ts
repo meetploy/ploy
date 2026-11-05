@@ -1,7 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 // Import after mocking (Vitest hoists vi.mock)
-import { initializeInstrumentation } from "./index.js";
+import { initializeInstrumentation, shutdownInstrumentation } from "./index.js";
+import * as platformMetrics from "./platform-metrics.js";
 
 // Mock the logger and OpenTelemetry modules
 vi.mock("@meetploy/logger", () => ({
@@ -39,6 +40,29 @@ vi.mock("@google-cloud/opentelemetry-cloud-trace-propagator", () => ({
 	// eslint-disable-next-line @typescript-eslint/no-extraneous-class
 	CloudPropagator: class MockCloudPropagator {},
 }));
+describe("instrumentation metrics lifecycle", () => {
+	it("starts the collector without changing the SDK return contract", async () => {
+		const start = vi
+			.spyOn(platformMetrics, "startPlatformMetrics")
+			.mockResolvedValue();
+		const sdk = initializeInstrumentation({ serviceName: "test" });
+		expect(start).toHaveBeenCalledOnce();
+		expect(sdk.shutdown).toBeTypeOf("function");
+		start.mockRestore();
+		await shutdownInstrumentation(sdk);
+	});
+
+	it("always stops the collector even when tracing shutdown fails", async () => {
+		const sdk = initializeInstrumentation({ serviceName: "test" });
+		const stop = vi
+			.spyOn(platformMetrics, "stopPlatformMetrics")
+			.mockResolvedValue();
+		vi.spyOn(sdk, "shutdown").mockRejectedValue(new Error("export failed"));
+		await expect(shutdownInstrumentation(sdk)).resolves.toBeUndefined();
+		expect(stop).toHaveBeenCalledOnce();
+		stop.mockRestore();
+	});
+});
 
 vi.mock("@opentelemetry/sdk-trace-base", async () => {
 	const actual = await vi.importActual("@opentelemetry/sdk-trace-base");

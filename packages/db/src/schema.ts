@@ -3499,6 +3499,25 @@ export const productAnalyticsPerson = snakeCase.table(
 		index("analytics_person_expiry_idx").on(t.expiresAt),
 	],
 );
+
+// Permanent dispatch/replay claims. Never reclaim an ambiguous send.
+export const emailComposeDispatch = snakeCase.table("email_compose_dispatch", {
+	id: cText().primaryKey().$defaultFn(shortid),
+	createdAt: timestamp().notNull().defaultNow(),
+	projectId: cText()
+		.notNull()
+		.references(() => project.id, { onDelete: "cascade" }),
+	inboundId: cText()
+		.notNull()
+		.references(() => emailInbound.id, { onDelete: "cascade" }),
+	dedupeKey: text().notNull().unique(),
+	status: text()
+		.$type<"sending" | "sent" | "failed">()
+		.notNull()
+		.default("sending"),
+	providerMessageId: text(),
+});
+
 export const productAnalyticsAlias = snakeCase.table(
 	"product_analytics_alias",
 	{
@@ -4254,6 +4273,12 @@ export const projectEmailBinding = snakeCase.table("project_email_binding", {
 	fromAddress: text(),
 	// `email.allowed_from` patterns; empty allows any verified-domain sender.
 	allowedFrom: text().array().notNull().default([]),
+	// Explicit inbox-originated sending opt-in; null disables it.
+	compose: jsonb().$type<{
+		receive: string;
+		from: string;
+		senders: string[];
+	}>(),
 	// Receive-only `<random>@in.ploy.email` address from `email.inbox`. Kept
 	// across deploys; needs no email access.
 	inboxAddress: text().unique(),

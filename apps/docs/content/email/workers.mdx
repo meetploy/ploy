@@ -49,6 +49,84 @@ deployments use the same settings as production.
 Run [`ploy types`](/cli/types) to add `EMAIL: EmailBinding` to your worker's
 `Env` type.
 
+## Start a message from your own inbox
+
+`email.compose` is a separate, explicit opt-in. It lets an authorized mailbox
+start a fresh customer message from your support identity, without putting the
+private mailbox in the outgoing transport headers. It does not enable a public
+relay and does not change `relayReplies`.
+
+```yaml title="ploy.yaml"
+email:
+  binding: EMAIL
+  from: "Acme Support <support@acme.com>"
+  allowed_from:
+    - "support@acme.com"
+  receive:
+    - "support@acme.com"
+  compose:
+    receive: "compose@acme.com"
+    from: "Acme Support <support@acme.com>"
+    senders:
+      - "owner@example.com"
+```
+
+Deploy this configuration to turn it on. Remove `compose` and deploy to turn it
+off. The compose address is reserved by Ploy and is never delivered to the worker
+when enabled. Both addresses must belong to verified receiving domains on this
+project. The sending address must also be an exact `receive` entry, so customer
+replies continue into the normal support handler. Keep forwarding that address
+with `{ relayReplies: true }` to answer privately from your inbox.
+
+Compose a **new message**, not a reply or forward, in your normal mail app:
+
+```text
+From: owner@example.com
+To: compose@acme.com
+Subject: [to:customer@example.net] Your account question
+
+Hello! Here is the information you requested.
+```
+
+Use exactly one bare destination in the subject instruction; no display names,
+Cc, Bcc, commas or multiple recipients. The actual `To` header must be the bare
+compose address, without a display name or +tag. The subject after the instruction
+is 1–500 printable ASCII characters; Unicode is supported in the body, not the
+subject instruction. The customer sees `Your account question`, not the
+instruction, and receives a new message from `Acme Support <support@acme.com>`.
+
+### Sender authentication and safety
+
+- Only 1–10 explicitly listed, exact sender mailboxes can compose. Wildcards and
+  automatic authorization of a forwarding destination are not supported.
+- Ploy cryptographically verifies DKIM on the stored raw message. Its signing
+  domain must exactly match the allowed mailbox domain (strict DMARC DKIM
+  alignment). A forged `From`, SPF alone, or supplied `Authentication-Results`
+  never authorizes a send. RSA keys must be at least 2048 bits; SHA-1 is refused.
+- The valid signature must cover `From`, `To`, `Subject`, `Date`, `Message-ID`,
+  every copied MIME header, and the entire body, without DKIM `l=` truncation.
+  The sender mail service must sign all of those headers.
+- Messages must be under 1 MiB, less than one hour old (five minutes of forward
+  clock skew is allowed), and manually composed. Replies, list mail, automated
+  reports, copies, duplicate semantic headers and malformed instructions are
+  refused. Owner, support, compose, private relay and bounce-handler destinations
+  are not permitted. Normal organization sending approval, suppression and
+  recipient limits still apply, plus a separate 25-message/project/UTC-day cap.
+- Each authenticated sender/Message-ID pair has a durable dispatch claim.
+  Retries and duplicate deliveries cannot send it again or consume extra quota.
+  An uncertain send is never automatically retried; inspect the project email
+  history before composing a new message with a new Message-ID. Rejections are
+  visible in email history; no automatic rejection email is sent.
+
+Ploy rebuilds the outgoing envelope and headers: public From and Reply-To, one
+customer recipient, a new Date and Message-ID, the clean subject, and necessary
+MIME headers only. Private routing, original identity, DKIM, Received, Sender,
+Reply-To, threading, authentication and X-headers are not carried across.
+**The body and attachments are user-provided content**, including signatures,
+quoted text, names, tracking links and attached-message metadata. Review them
+before sending; transport privacy does not redact that content. Delivery requires
+recipient-side confirmation, not merely API/SES acceptance.
+
 ## Sending email
 
 Call `send()` on the binding:
