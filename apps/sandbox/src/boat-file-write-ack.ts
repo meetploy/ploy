@@ -25,7 +25,10 @@ export function isBoatFileWriteAck(
 			read("ok") === true &&
 			read("success") === true &&
 			read("type") === "file.written" &&
-			read("path") === path &&
+			// Boat acknowledges absolute home paths relative to /home/user.
+			(read("path") === path ||
+				(path.startsWith("/home/user/") &&
+					read("path") === path.slice("/home/user/".length))) &&
 			read("encoding") === encoding &&
 			typeof size === "number" &&
 			Number.isSafeInteger(size) &&

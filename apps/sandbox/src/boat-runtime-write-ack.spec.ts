@@ -128,6 +128,22 @@ function runtimeAckTests() {
 		expect(evaluated).toBe(0);
 		expect(f.writeFile).toHaveBeenCalledTimes(1);
 	});
+	test.each(["ordinary", "home", "staged", "env"])(
+		"%s accepts the provider home-relative acknowledgement",
+		async (kind) => {
+			const f = fixture((value) => ({
+				...value,
+				path: value.path.startsWith("/home/user/")
+					? value.path.slice("/home/user/".length)
+					: value.path,
+			}));
+			await operation(f, kind);
+			expect(f.writeFile).toHaveBeenCalledTimes(1);
+			expect(f.command).toHaveBeenCalledTimes(
+				kind === "ordinary" || kind === "home" ? 0 : 2,
+			);
+		},
+	);
 }
 describe(
 	"shared BoatRuntime file API acknowledgement barrier",
