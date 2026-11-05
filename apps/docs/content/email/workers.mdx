@@ -107,8 +107,9 @@ MIME headers unsigned, so use the explicit fixed profile instead of weakening
 sender authentication.
 
 Use exactly one bare destination in the subject instruction; no display names,
-Cc, Bcc, commas or multiple recipients. The actual `To` header must be the bare
-compose address, without a display name or +tag. The subject after the instruction
+Cc, Bcc, commas or multiple recipients. The actual `To` header must contain only the
+compose mailbox, without a +tag or a list/group. A normal, unambiguous display
+name added by your mail app is accepted. The subject after the instruction
 is 1–500 printable ASCII characters; Unicode is supported in the body, not the
 subject instruction. The customer sees `Your account question`, not the
 instruction, and receives a new message from `Acme Support <support@acme.com>`.

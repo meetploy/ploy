@@ -378,3 +378,31 @@ test("fixed plain rejects body tampering even though MIME metadata is unsigned",
 		authenticateCompose(raw, fixedConfig, Date.now(), resolver),
 	).rejects.toThrow();
 });
+
+test("accepts a single signed compose mailbox with Proton automatic display-name formatting", async () => {
+	const raw = await signed(
+		fixedOriginal({ To: `"compose@service.test" <compose@service.test>` }),
+		identityHeaders,
+	);
+	await expect(
+		authenticateCompose(raw, fixedConfig, Date.now(), resolver),
+	).resolves.toHaveProperty("recipient", "customer@customer.test");
+});
+for (const to of [
+	"other@example.com, Compose <compose@service.test>",
+	"compose@service.test, other@example.com",
+	"Group: <compose@service.test>",
+	`"Compose" <compose@service.test>, other@example.com`,
+	"compose+tag@service.test",
+]) {
+	test("rejects compose recipient lists or groups: " + to, async () => {
+		await expect(
+			authenticateCompose(
+				await signed(fixedOriginal({ To: to }), identityHeaders),
+				fixedConfig,
+				Date.now(),
+				resolver,
+			),
+		).rejects.toThrow();
+	});
+}
