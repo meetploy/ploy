@@ -307,3 +307,48 @@ describe("prepareNextJsStaticCache", () => {
 		await expect(prepareNextJsStaticCache(testDir)).rejects.toThrow();
 	});
 });
+describe("OpenNext configuration preservation", () => {
+	let testDir: string;
+	const customConfig =
+		'import { defineCloudflareConfig } from "@opennextjs/cloudflare";\nexport default defineCloudflareConfig({ enableCacheInterception: false });\n';
+	beforeEach(async () => {
+		testDir = join(tmpdir(), `nextjs-user-config-${String(Date.now())}`);
+		await mkdir(join(testDir, "node_modules/@opennextjs/cloudflare"), {
+			recursive: true,
+		});
+		await mkdir(join(testDir, "node_modules/wrangler"), { recursive: true });
+	});
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+	async function setup(cache?: "static" | "disabled") {
+		await setupNextJsProject({
+			workingDir: testDir,
+			buildCommandDir: testDir,
+			projectDir: testDir,
+			packageManager: {
+				name: "pnpm",
+				installCommand: "pnpm install",
+				lockfile: "pnpm-lock.yaml",
+			},
+			ployConfig: { kind: "nextjs", nextjs: { cache } },
+		});
+	}
+	it("preserves the user's configuration byte for byte", async () => {
+		await writeFile(join(testDir, "open-next.config.ts"), customConfig);
+		await setup();
+		expect(await readFile(join(testDir, "open-next.config.ts"), "utf-8")).toBe(
+			customConfig,
+		);
+	});
+	it.each(["static", "disabled"] as const)(
+		"rejects conflicting %s policy without modifying user configuration",
+		async (cache) => {
+			await writeFile(join(testDir, "open-next.config.ts"), customConfig);
+			await expect(setup(cache)).rejects.toThrow("Remove nextjs.cache");
+			expect(
+				await readFile(join(testDir, "open-next.config.ts"), "utf-8"),
+			).toBe(customConfig);
+		},
+	);
+});
