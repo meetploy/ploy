@@ -87,18 +87,19 @@ From: owner@example.com
 To: compose@acme.com
 Subject: [to:customer@example.net] Your account question
 
-Ploy-Compose: plain-utf8-quoted-printable
-
 Hello! Here is the information you requested.
 ```
 
 With the fixed profile shown above, select **plain text** in your mail app,
-without attachments. The exact `Ploy-Compose: plain-utf8-quoted-printable` line
-must be the first body line, followed by one blank line. It is part of the signed
-payload and positively binds your intent to the fixed decoder; Ploy removes it
-from the customer message. Your app must send UTF-8 quoted-printable text. HTML,
-multipart, attachments, contradictory MIME and invalid encoded text are refused.
-Ploy never uses unsigned headers to choose a decoder.
+without attachments, and write your normal message body. **No special first line
+is required.** The signed compose recipient and signed subject instruction bind
+your intent; trusted project configuration fixes UTF-8 quoted-printable decoding.
+Ploy never uses unsigned MIME headers to select a decoder or HTML rendering. HTML,
+multipart, attachments, contradictory MIME and invalid encoded text are refused;
+HTML-looking plain text stays literal text. Your app must send UTF-8
+quoted-printable text. Existing messages with the exact legacy first line
+`Ploy-Compose: plain-utf8-quoted-printable` followed by a blank line still work;
+Ploy removes that optional legacy prelude before sending.
 
 Omit `format` for the default signed-MIME profile, which can preserve HTML and
 attachments but requires every copied MIME header to be covered by valid DKIM;
@@ -125,8 +126,9 @@ instruction, and receives a new message from `Acme Support <support@acme.com>`.
 - The valid signature must cover `From`, `To`, `Subject`, `Date`, `Message-ID`,
   every copied MIME header, and the entire body, without DKIM `l=` truncation.
   The default profile requires the sender mail service to sign MIME headers. The
-  fixed plain profile copies none: its interpretation comes from trusted config
-  and the authenticated body prelude, never unsigned input metadata.
+  fixed plain profile copies none: its interpretation comes only from trusted
+  project configuration, never unsigned input metadata. The exact signed compose
+  recipient and signed subject instruction establish compose intent.
 - Messages must be under 1 MiB, less than one hour old (five minutes of forward
   clock skew is allowed), and manually composed. Replies, list mail, automated
   reports, copies, duplicate semantic headers and malformed instructions are
