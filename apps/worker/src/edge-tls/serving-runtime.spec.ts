@@ -16,8 +16,9 @@ import {
 import { redisClient } from "@meetploy/cache";
 import { db, EdgeCertificateState, eq, tables } from "@meetploy/db";
 
-import { PRIMARY_MAP_ENTRY_ID } from "./certificate.js";
+import { PRIMARY_MAP_ENTRY_ID, edgeResourceId } from "./certificate.js";
 import { ServingEvidenceStore } from "./serving-evidence.js";
+import { servingIpv6InterlockKey } from "./serving-family-interlock.js";
 import { probeServingRound } from "./serving-probe.js";
 import {
 	createServingVerifier,
@@ -27,7 +28,7 @@ import { hasOpenssl, selfSignedCertificate } from "./test-certificates.js";
 import { testPolicy } from "./test-serving.js";
 
 import type { EdgeTlsConfig } from "./config.js";
-import type { EdgeTlsGcp } from "./gcp.js";
+import type { EdgeTlsGcp, MapEntry } from "./gcp.js";
 import type { ServingPromotionTransaction } from "./serving-promotion.js";
 import type { PublicationQuery } from "./serving-publication.js";
 import type {
@@ -208,6 +209,12 @@ function registerRuntimeTests() {
 			new ServingEvidenceStore(redisClient, policy).key(context),
 			servingIpv6HistoryKey(context.hostname),
 		);
+		for (const key of [
+			servingIpv6InterlockKey(context.hostname),
+			`${servingIpv6InterlockKey(context.hostname)}:uncertain`,
+		]) {
+			await db.delete(tables.lock).where(eq(tables.lock.key, key));
+		}
 		for (const marker of markers) {
 			await db.delete(tables.lock).where(eq(tables.lock.key, marker));
 		}
@@ -234,7 +241,7 @@ function registerRuntimeTests() {
 					.where(eq(tables.edgeCertificate.hostname, previous));
 				const gcp = fakeGcp();
 				const list = gcp.listMapEntries;
-				gcp.listMapEntries = async () => [
+				gcp.listMapEntries = async (): Promise<MapEntry[]> => [
 					...(await list()),
 					...(primary === "missing"
 						? []
@@ -469,6 +476,59 @@ function registerRuntimeTests() {
 							retentionMs: 300000,
 						}),
 					},
+				);
+			},
+		);
+		it.each(["expired-lease", "redis-failure"])(
+			"retains received IPv6 despite %s and lost Redis history",
+			async (failure) => {
+				config.edgeIps.add("2001:db8::1");
+				let first = true;
+				const interrupted: PublicationQuery = async (
+					resolver,
+					name,
+					type,
+					signal,
+				) => {
+					if (first && type === 28) {
+						first = false;
+						if (failure === "expired-lease") {
+							await db
+								.update(tables.lock)
+								.set({ updatedAt: new Date(0) })
+								.where(
+									eq(
+										tables.lock.key,
+										`worker:edge-tls-serving:${edgeResourceId(context.hostname)}:lock`,
+									),
+								);
+						} else {
+							vi.spyOn(redisClient, "eval").mockRejectedValueOnce(
+								new Error("synthetic Redis mutation failure"),
+							);
+						}
+						return {
+							Status: 0,
+							TC: false,
+							Question: [{ name, type }],
+							Answer: [{ name, type, TTL: 300, data: "2001:db8::1" }],
+						};
+					}
+					return await query(resolver, name, type, signal);
+				};
+				await withVerifier(
+					async (verify) => {
+						const promote = vi.fn(async () => true);
+						expect((await verify(context, promote)).ready).toBe(false);
+						vi.restoreAllMocks();
+						await redisClient.del(servingIpv6HistoryKey(context.hostname));
+						for (let round = 0; round < 3; round++) {
+							expect((await verify(context, promote)).ready).toBe(false);
+							await setTimeout(60);
+						}
+						expect(promote).not.toHaveBeenCalled();
+					},
+					{ query: interrupted },
 				);
 			},
 		);

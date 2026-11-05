@@ -6,6 +6,10 @@ import { and, eq, isNull, sql, tables } from "@meetploy/db";
 
 import { PRIMARY_MAP_ENTRY_ID } from "./certificate.js";
 import { ServingEvidenceStore } from "./serving-evidence.js";
+import {
+	beginServingFamilyObservation,
+	completeServingFamilyObservation,
+} from "./serving-family-interlock.js";
 import { readPlannedServingPublication } from "./serving-planned-publication.js";
 import { probeServingRound } from "./serving-probe.js";
 import {
@@ -13,11 +17,7 @@ import {
 	promoteWithServingFence,
 	withServingObservationLease,
 } from "./serving-promotion.js";
-import {
-	observeServingPublication,
-	publicationMayRequireIpv6,
-	queryPublicationDns,
-} from "./serving-publication.js";
+import { observeServingPublication } from "./serving-publication.js";
 
 import type { EdgeTlsConfig } from "./config.js";
 import type { EdgeTlsGcp } from "./gcp.js";
@@ -140,6 +140,15 @@ export function createServingVerifier(
 										return (await invalidate()) === true ? PENDING : RESET;
 									}
 									const readSnapshot = async () => {
+										if (
+											!(await beginServingFamilyObservation(
+												context.hostname,
+												lease,
+												profile.policy,
+											))
+										) {
+											return null;
+										}
 										const plan = await (
 											dependencies.readPlan ?? readPlannedServingPublication
 										)(
@@ -148,9 +157,15 @@ export function createServingVerifier(
 											profile.policy.evidenceTtlMs,
 											context.ownerOrganizationId,
 										);
-										const rememberIpv6 = async () => {
-											// Safety history is independent of a complete/validated proof round.
-											const retained = await mutate(
+										const snapshot = await observeServingPublication(
+											servername,
+											config.dnsResolvers,
+											plan,
+											AbortSignal.timeout(profile.policy.roundBudgetMs),
+											dependencies.query,
+										);
+										if (snapshot.status !== "validated") {
+											await mutate(
 												async () =>
 													await client.eval(
 														IPV6_HISTORY,
@@ -159,31 +174,16 @@ export function createServingVerifier(
 														"persistent",
 													),
 											);
-											if (retained !== 1) {
-												throw new Error(
-													"Unable to persist IPv6 publication obligation",
-												);
-											}
-										};
-										if (plan.families.includes("ipv6") || plan.proxied) {
-											await rememberIpv6();
+											return null;
 										}
-										const snapshot = await observeServingPublication(
-											servername,
-											config.dnsResolvers,
-											plan,
-											AbortSignal.timeout(profile.policy.roundBudgetMs),
-											async (...args) => {
-												const response = await (
-													dependencies.query ?? queryPublicationDns
-												)(...args);
-												if (publicationMayRequireIpv6(response)) {
-													await rememberIpv6();
-												}
-												return response;
-											},
+										const durableV6 = await completeServingFamilyObservation(
+											context.hostname,
+											lease,
+											profile.policy,
+											snapshot.ipv6RetentionMs === null ||
+												snapshot.families.includes("ipv6"),
 										);
-										if (snapshot.status !== "validated") {
+										if (durableV6 === null) {
 											return null;
 										}
 										const cachedV6 = await mutate(
@@ -192,7 +192,9 @@ export function createServingVerifier(
 													IPV6_HISTORY,
 													1,
 													servingIpv6HistoryKey(context.hostname),
-													snapshot.ipv6RetentionMs ?? "persistent",
+													durableV6
+														? "persistent"
+														: (snapshot.ipv6RetentionMs ?? "persistent"),
 												),
 										);
 										if (
@@ -209,7 +211,9 @@ export function createServingVerifier(
 										const families = [
 											...new Set([
 												...snapshot.families,
-												...(cachedV6 === 1 ? ["ipv6" as const] : []),
+												...(durableV6 || cachedV6 === 1
+													? ["ipv6" as const]
+													: []),
 											]),
 										].sort();
 										return {
