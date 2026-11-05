@@ -95,13 +95,13 @@ export async function authenticateCompose(
 		throw new Error("The sender is not authorized to compose.");
 	}
 	if (
-		headers.get("to")?.toLowerCase() !== config.receive.toLowerCase() ||
+		!isSingleComposeRecipient(headers.get("to"), config.receive) ||
 		headers.has("cc") ||
 		headers.has("bcc") ||
 		headers.has("resent-from") ||
 		headers.has("resent-to")
 	) {
-		throw new Error("Send only to the exact compose address, without copies.");
+		throw new Error("Send only to the single compose mailbox, without copies.");
 	}
 	if (
 		isAutomaticMessage(raw) ||
@@ -395,4 +395,22 @@ function canonicalPlainBody(raw: Uint8Array): Uint8Array {
 		Buffer.from("\r\n\r\n"),
 		Buffer.from(content, "latin1"),
 	]);
+}
+/** Accept ordinary single-mailbox formatting, never a list or RFC group. */
+function isSingleComposeRecipient(
+	value: string | undefined,
+	expected: string,
+): boolean {
+	const to = value?.trim();
+	if (!to) {
+		return false;
+	}
+	if (to.toLowerCase() === expected.toLowerCase()) {
+		return true;
+	}
+	const single = /^(?:"[^"\\\r\n]*"|[a-z0-9 ._'-]+)\s*<([^<>,\s]+)>$/i.exec(to);
+	return (
+		single !== null &&
+		parseMailbox(single[1])?.address === expected.toLowerCase()
+	);
 }
