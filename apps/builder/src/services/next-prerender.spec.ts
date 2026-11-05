@@ -51,6 +51,7 @@ describe("populateImmutableImageCache", () => {
 		routes = {};
 		await mkdir(join(root, ".next"));
 		await writeFile(join(root, ".next/BUILD_ID"), buildId);
+		await put(join(root, ".next/required-server-files.json"), { config: {} });
 	});
 
 	afterEach(async () => {

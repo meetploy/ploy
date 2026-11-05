@@ -18,13 +18,7 @@ export async function populateImmutableImageCache(
 	const manifest = JSON.parse(
 		await readFile(join(nextDir, "prerender-manifest.json"), "utf8"),
 	) as PrerenderManifest;
-	const buildId = (await readFile(join(nextDir, "BUILD_ID"), "utf8")).trim();
-	const cacheRoot = resolve(workingDir, ".open-next/cache", buildId);
-	const assetsRoot = resolve(
-		workingDir,
-		".open-next/assets/cdn-cgi/_next_cache",
-		buildId,
-	);
+
 	const appRoot = join(nextDir, "server/app");
 	let copied = 0;
 
@@ -66,6 +60,13 @@ export async function populateImmutableImageCache(
 			) {
 				continue;
 			}
+			const buildId = await prerenderCacheNamespace(nextDir);
+			const cacheRoot = resolve(workingDir, ".open-next/cache", buildId);
+			const assetsRoot = resolve(
+				workingDir,
+				".open-next/assets/cdn-cgi/_next_cache",
+				buildId,
+			);
 			const key = (meta.routeCache?.key ?? route).replace(/^\/+/, "");
 			const source = resolve(cacheRoot, `${key}.cache`);
 			const segments = key.split("/").map((part) => decodeURIComponent(part));
@@ -101,4 +102,35 @@ export async function populateImmutableImageCache(
 		}
 	}
 	return copied;
+}
+async function prerenderCacheNamespace(nextDir: string): Promise<string> {
+	const serverFiles: unknown = JSON.parse(
+		await readFile(join(nextDir, "required-server-files.json"), "utf8"),
+	);
+	if (
+		!serverFiles ||
+		typeof serverFiles !== "object" ||
+		!("config" in serverFiles) ||
+		!serverFiles.config ||
+		typeof serverFiles.config !== "object" ||
+		Array.isArray(serverFiles.config)
+	) {
+		throw new Error("Invalid resolved Next.js configuration");
+	}
+	const deploymentId =
+		"deploymentId" in serverFiles.config
+			? serverFiles.config.deploymentId
+			: undefined;
+	// OpenNext uses the resolved deployment ID for both cache assets and OPEN_NEXT_BUILD_ID.
+	const namespace =
+		deploymentId ?? (await readFile(join(nextDir, "BUILD_ID"), "utf8")).trim();
+	if (
+		typeof namespace !== "string" ||
+		!/^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/.test(namespace) ||
+		namespace === "." ||
+		namespace === ".."
+	) {
+		throw new Error("Invalid prerender cache namespace");
+	}
+	return namespace;
 }
