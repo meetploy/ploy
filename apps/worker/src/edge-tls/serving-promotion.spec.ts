@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { isNativeError } from "node:util/types";
 
 import {
 	afterEach,
@@ -10,7 +12,7 @@ import {
 	vi,
 } from "vitest";
 
-import { db, eq, tables } from "@meetploy/db";
+import { db, eq, tables, pool } from "@meetploy/db";
 
 import {
 	promoteWithServingFence,
@@ -191,6 +193,7 @@ function registerPromotionTests() {
 		it("rejects a positive validation response that arrives after the proof freshness deadline", async () => {
 			const shortPolicy = { ...policy, maximumReceiptAgeMs: 300 };
 			const promote = vi.fn(async () => true);
+			const clientErrors = captureDeadlineClientErrors();
 			let result: boolean | null = null;
 			try {
 				result = await withServingObservationLease(
@@ -202,21 +205,26 @@ function registerPromotionTests() {
 							identityKey: servingIdentityKey(identity, shortPolicy),
 							lastPassedAtMs: Date.now() - 200,
 						};
-						return await promoteWithServingFence(
-							identity,
-							shortPolicy,
-							lease,
-							old,
-							{
-								validate: async () => {
-									await new Promise<void>((resolve) =>
-										setTimeout(resolve, 150),
-									);
-									return true;
+						clientErrors.arm();
+						try {
+							return await promoteWithServingFence(
+								identity,
+								shortPolicy,
+								lease,
+								old,
+								{
+									validate: async () => {
+										await new Promise<void>((resolve) =>
+											setTimeout(resolve, 150),
+										);
+										return true;
+									},
 								},
-							},
-							promote,
-						);
+								promote,
+							);
+						} finally {
+							clientErrors.disarm();
+						}
 					},
 				);
 			} catch (error) {
@@ -236,6 +244,8 @@ function registerPromotionTests() {
 					].includes(message) ||
 						["25P03", "57014", "08006", "08003"].includes(code),
 				).toBe(true);
+			} finally {
+				await clientErrors.finish();
 			}
 			expect(result).not.toBe(true);
 			expect(promote).not.toHaveBeenCalled();
@@ -302,3 +312,267 @@ function registerPromotionTests() {
 	});
 }
 registerPromotionTests();
+interface DeadlineClientError {
+	client: EventEmitter;
+	error: unknown;
+}
+function assertExpectedDeadlineClientErrors(
+	errors: readonly DeadlineClientError[],
+) {
+	expect(errors.length).toBeLessThanOrEqual(2);
+	if (errors.length === 0) {
+		return;
+	}
+	expect(errors[0].error).toMatchObject({ code: "25P03" });
+	if (errors.length === 2) {
+		expect(errors[1].client).toBe(errors[0].client);
+		const error = errors[1].error;
+		if (typeof error !== "object" || error === null) {
+			throw Error("Unexpected deadline client error");
+		}
+		expect("code" in error ? error.code : undefined).toBeUndefined();
+		expect("message" in error ? error.message : undefined).toBe(
+			"Connection terminated unexpectedly",
+		);
+	}
+}
+function captureDeadlineClientErrors() {
+	const errors: DeadlineClientSignal[] = [];
+	let captured = false;
+	let ended = false;
+	let resolveEnd: () => void = () => undefined;
+	const end = new Promise<void>((resolve) => {
+		resolveEnd = resolve;
+	});
+	let removeListeners: (() => void) | undefined;
+	const acquire = (client: EventEmitter) => {
+		expect(captured).toBe(false);
+		captured = true;
+		const onError = (error: unknown) => {
+			errors.push({ client, error, channel: "client" });
+		};
+		const connection = "connection" in client ? client.connection : undefined;
+		if (!(connection instanceof EventEmitter)) {
+			throw Error("Missing owned PostgreSQL connection");
+		}
+		const onBackendError = (error: unknown) => {
+			errors.push({ client, error, channel: "backend" });
+		};
+		const onEnd = () => {
+			ended = true;
+			resolveEnd();
+		};
+		client.on("error", onError);
+		connection.on("errorMessage", onBackendError);
+		client.once("end", onEnd);
+		removeListeners = () => {
+			client.removeListener("error", onError);
+			connection.removeListener("errorMessage", onBackendError);
+			client.removeListener("end", onEnd);
+		};
+	};
+	const disarm = () => {
+		pool.removeListener("acquire", acquire);
+	};
+	return {
+		arm: () => {
+			pool.once("acquire", acquire);
+		},
+		disarm,
+		async finish() {
+			disarm();
+			try {
+				await new Promise<void>((resolve) => setImmediate(resolve));
+				if (
+					errors.some(
+						({ error }) =>
+							typeof error === "object" &&
+							error !== null &&
+							"code" in error &&
+							error.code === "25P03",
+					) &&
+					!ended
+				) {
+					await end;
+				}
+				assertExpectedDeadlineClientErrors(
+					normalizeDeadlineClientErrors(errors),
+				);
+			} finally {
+				removeListeners?.();
+			}
+		},
+	};
+}
+function deadlineClientErrorSequenceControls() {
+	const first = new EventEmitter(),
+		other = new EventEmitter();
+	const timeout = {
+		client: first,
+		error: Object.assign(new Error("expected idle deadline"), {
+			code: "25P03",
+		}),
+	};
+	const terminated = {
+		client: first,
+		error: new Error("Connection terminated unexpectedly"),
+	};
+	for (const valid of [[], [timeout], [timeout, terminated]]) {
+		expect(() => assertExpectedDeadlineClientErrors(valid)).not.toThrow();
+	}
+	const unexpected = {
+		client: first,
+		error: Object.assign(new Error("unexpected"), { code: "XX000" }),
+	};
+	for (const invalid of [
+		[terminated],
+		[unexpected],
+		[terminated, timeout],
+		[timeout, timeout],
+		[timeout, unexpected],
+		[timeout, { client: other, error: terminated.error }],
+		[timeout, { client: first, error: new Error("other uncoded error") }],
+		[
+			timeout,
+			{
+				client: first,
+				error: Object.assign(new Error("Connection terminated unexpectedly"), {
+					code: "08006",
+				}),
+			},
+		],
+		[timeout, terminated, terminated],
+	]) {
+		expect(() => assertExpectedDeadlineClientErrors(invalid)).toThrow();
+	}
+}
+
+it(
+	"accepts only the exact per-client idle-timeout event sequence and rejects every unexpected negative control",
+	deadlineClientErrorSequenceControls,
+);
+interface DeadlineClientSignal extends DeadlineClientError {
+	channel: "backend" | "client";
+}
+function normalizeDeadlineClientErrors(
+	signals: readonly DeadlineClientSignal[],
+): DeadlineClientError[] {
+	const errors: DeadlineClientError[] = [];
+	const seen = new Map<
+		EventEmitter,
+		Map<object, { backend: number; client: number }>
+	>();
+	for (const signal of signals) {
+		const error = signal.error;
+		if (signal.channel === "backend") {
+			expect(error).toHaveProperty("code");
+		}
+		if (isNativeError(error)) {
+			let clientErrors = seen.get(signal.client);
+			if (!clientErrors) {
+				clientErrors = new Map();
+				seen.set(signal.client, clientErrors);
+			}
+			const counts = clientErrors.get(error) ?? { backend: 0, client: 0 };
+			counts[signal.channel]++;
+			clientErrors.set(error, counts);
+			const other = signal.channel === "backend" ? "client" : "backend";
+			if (counts[signal.channel] === 1 && counts[other] === 1) {
+				continue;
+			}
+		}
+		errors.push({ client: signal.client, error });
+	}
+	return errors;
+}
+function deadlineClientChannelControls() {
+	const first = new EventEmitter(),
+		other = new EventEmitter();
+	const error = Object.assign(new Error("expected idle timeout"), {
+		code: "25P03",
+	});
+	const end = new Error("Connection terminated unexpectedly");
+	const backend: DeadlineClientSignal = {
+		client: first,
+		error,
+		channel: "backend",
+	};
+	const client: DeadlineClientSignal = {
+		client: first,
+		error,
+		channel: "client",
+	};
+	const termination: DeadlineClientSignal = {
+		client: first,
+		error: end,
+		channel: "client",
+	};
+	for (const signals of [
+		[],
+		[backend],
+		[client],
+		[backend, client],
+		[client, backend],
+		[backend, termination],
+		[backend, client, termination],
+		[client, backend, termination],
+	]) {
+		expect(() =>
+			assertExpectedDeadlineClientErrors(
+				normalizeDeadlineClientErrors(signals),
+			),
+		).not.toThrow();
+	}
+	for (const signals of [
+		[backend, backend],
+		[client, client],
+		[backend, client, backend],
+		[backend, client, client],
+		[backend, { ...client, client: other }],
+		[
+			backend,
+			{
+				...client,
+				error: Object.assign(new Error("different object"), { code: "25P03" }),
+			},
+		],
+		[termination, backend],
+		[backend, termination, termination],
+		[
+			{
+				...backend,
+				error: Object.assign(new Error("unexpected"), { code: "XX000" }),
+			},
+		],
+		[backend, { ...termination, channel: "backend" as const }],
+	]) {
+		expect(() =>
+			assertExpectedDeadlineClientErrors(
+				normalizeDeadlineClientErrors(signals),
+			),
+		).toThrow();
+	}
+	const plain = { code: "25P03" };
+	expect(() =>
+		assertExpectedDeadlineClientErrors(
+			normalizeDeadlineClientErrors([
+				{ ...backend, error: plain },
+				{ ...client, error: plain },
+			]),
+		),
+	).toThrow();
+	const spoofed = { code: "25P03", [Symbol.toStringTag]: "Error" };
+	expect(() =>
+		assertExpectedDeadlineClientErrors(
+			normalizeDeadlineClientErrors([
+				{ ...backend, error: spoofed },
+				{ ...client, error: spoofed },
+			]),
+		),
+	).toThrow();
+}
+
+it(
+	"normalizes only one identical error object mirrored across the same owned client's channels",
+	deadlineClientChannelControls,
+);
