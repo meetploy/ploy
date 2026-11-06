@@ -509,6 +509,19 @@ export class BoatRuntime implements SandboxRuntime {
 	}
 
 	async launch(spec: RuntimeLaunchSpec): Promise<string> {
+		const freshInitialNoSnapshots = Object.hasOwn(
+			spec,
+			"freshInitialNoSnapshots",
+		)
+			? spec.freshInitialNoSnapshots
+			: undefined;
+		if (
+			Object.hasOwn(spec, "freshInitialNoSnapshots") &&
+			(freshInitialNoSnapshots !== true ||
+				spec.controllerBootstrapOnly !== true)
+		) {
+			throw new PrivateProfileError("PROTECTION_UNAVAILABLE");
+		}
 		const org = spec.privateNativeOrganizationId ?? this.org;
 		if (
 			Object.hasOwn(spec, "privateNativeOrganizationId") &&
@@ -614,6 +627,7 @@ export class BoatRuntime implements SandboxRuntime {
 					),
 				),
 				noEnv: true,
+				...(freshInitialNoSnapshots === true ? { snapshots: false } : {}),
 				type: (spec.machineType ?? this.machineType) as
 					| CreateSandboxRequestTypeEnum
 					| undefined,

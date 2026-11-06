@@ -4,7 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { BoatRuntime } from "./boat-runtime.js";
 
-import type { BoatApi } from "@boatdev/sdk";
+import type {
+	BoatApi,
+	CreateRequest,
+	CreateSandboxRequest,
+} from "@boatdev/sdk";
 import type { RuntimeLaunchSpec } from "@meetploy/sandbox-core";
 
 function requestHash(value: unknown) {
@@ -29,6 +33,7 @@ function nativeRuntimeFixture() {
 			sandbox: { id: `bx_PUBLIC${++sequence}` },
 		})),
 		get: vi.fn(async () => ({ sandbox: { state: "ready" } })),
+		update: vi.fn(async () => ({})),
 		getNamedSnapshot: vi.fn(async () => ({
 			snapshot: { status: "ready", snapshotId: "PUBLIC-snapshot" },
 		})),
@@ -108,3 +113,61 @@ function nativeOrgPinTests() {
 	);
 }
 describe("host-internal private native organization ID pin", nativeOrgPinTests);
+function freshInitialSnapshotTests() {
+	it("pins snapshots false into the exact reserved body hash only for fresh INITIAL intent", async () => {
+		const f = nativeRuntimeFixture();
+		const spec = f.spec("PUBLIC-initial", "team_PUBLIC-pinned");
+		spec.freshInitialNoSnapshots = true;
+		await f.runtime.launch(spec);
+		const sent = f.api.create.mock.calls[0][0] as CapturedBoatCreate;
+		const { idempotencyKey: _key, ...body } = sent;
+		expect(body.createSandboxRequest.snapshots).toBe(false);
+		expect(f.reservations[0].hash).toBe(requestHash(body));
+		const { snapshots: _snapshots, ...withoutSnapshotPin } =
+			body.createSandboxRequest;
+		expect(f.reservations[0].hash).not.toBe(
+			requestHash({ ...body, createSandboxRequest: withoutSnapshotPin }),
+		);
+	});
+	it("preserves the old controller/recovery request when fresh INITIAL intent is absent", async () => {
+		const f = nativeRuntimeFixture();
+		await f.runtime.launch(f.spec("PUBLIC-controller", "team_PUBLIC-pinned"));
+		const sent = f.api.create.mock.calls[0][0] as CapturedBoatCreate;
+		expect(Object.hasOwn(sent.createSandboxRequest, "snapshots")).toBe(false);
+	});
+	it("preserves ordinary launch env and naming without changing snapshot defaults", async () => {
+		const f = nativeRuntimeFixture();
+		const spec = f.spec("PUBLIC-ordinary", "team_PUBLIC-pinned");
+		delete spec.privateNativeOrganizationId;
+		spec.controllerBootstrapOnly = false;
+		spec.env = { PUBLIC_TEST_ENV: "ordinary" };
+		await f.runtime.launch(spec);
+		const sent = f.api.create.mock.calls[0][0] as CapturedBoatCreate;
+		expect(Object.hasOwn(sent.createSandboxRequest, "snapshots")).toBe(false);
+		expect(sent.createSandboxRequest.env).toEqual(spec.env);
+		expect(f.api.update).toHaveBeenCalledTimes(1);
+	});
+	it.each(["ordinary", "false", "undefined"])(
+		"rejects unsupported fresh snapshot intent %s before SDK access",
+		async (kind) => {
+			const f = nativeRuntimeFixture();
+			const spec = f.spec("PUBLIC-invalid-snapshot", "team_PUBLIC-pinned");
+			Reflect.set(
+				spec,
+				"freshInitialNoSnapshots",
+				kind === "false" ? false : kind === "undefined" ? undefined : true,
+			);
+			if (kind === "ordinary") {
+				spec.controllerBootstrapOnly = false;
+			}
+			await expect(f.runtime.launch(spec)).rejects.toThrow();
+			expect(f.api.getNamedSnapshot).not.toHaveBeenCalled();
+			expect(f.api.create).not.toHaveBeenCalled();
+		},
+	);
+}
+
+describe("host-only fresh INITIAL snapshot policy", freshInitialSnapshotTests);
+type CapturedBoatCreate = CreateRequest & {
+	createSandboxRequest: CreateSandboxRequest;
+};
