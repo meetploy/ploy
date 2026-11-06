@@ -14,6 +14,7 @@ import {
 import { PrivateExecutionAllocationService } from "./execution-allocation-service.js";
 import { PrivateExecutionControllerService } from "./execution-controller-service.js";
 import { executionLedgerStore as store } from "./execution-ledger-store.js";
+import { certifiedOwnerPgFixture } from "./testing/execution-certified-owner-pg.fixture.js";
 import { ownedPgFixture } from "./testing/execution-controller.fixture.js";
 
 import type { executionWorkspaceReservationFixture as createReservationFixture } from "../../../packages/sandbox-core/dist/testing/execution-workspace-reservation.fixture.js";
@@ -128,11 +129,17 @@ async function workspacePg() {
 		executionWorkspaceReservationFixture: typeof createReservationFixture;
 	};
 	const f = loaded.executionWorkspaceReservationFixture();
+	const ownerFixture = certifiedOwnerPgFixture(f.scope, f.issuer, {
+		platformControllerSha256: f.plan.platformControllerSha256,
+		policyPublicationHash: f.plan.policyPublicationHash,
+		configurationPolicyRevision: f.plan.configurationPolicyRevision,
+	});
 	let seeded = false;
 	const cleanup = async () => {
 		if (!seeded) {
 			return;
 		}
+		await ownerFixture.cleanupRecipe();
 		for (const table of [
 			"execution_attempt",
 			"execution_allocation",
@@ -144,6 +151,7 @@ async function workspacePg() {
 				f.scope.organizationId,
 			]);
 		}
+		await ownerFixture.cleanup();
 		await pool.query("DELETE FROM organization WHERE id=$1", [
 			f.scope.organizationId,
 		]);
@@ -159,6 +167,13 @@ async function workspacePg() {
 			organizationId: f.scope.organizationId,
 			name: "V3 recovery",
 			deploymentUrl: `${f.scope.projectId}.example.test`,
+		});
+		const signer = await f.options.loadRequestSigner(f.issuer);
+		if (!signer || typeof signer.privateKey !== "string") {
+			throw Error("PUBLIC fixture request key missing");
+		}
+		await ownerFixture.seed({
+			[f.issuer.publicMetadata.requestPrivateKeyRef]: signer.privateKey,
 		});
 		await db.insert(tables.trustedBackendIssuer).values(f.issuer);
 		const first = executionAttemptRecordSchema.parse({
