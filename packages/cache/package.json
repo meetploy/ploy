@@ -24,7 +24,7 @@
 	"dependencies": {
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
-		"hono": "^4.9.7",
+		"hono": "^4.13.16",
 		"ioredis": "5.8.0"
 	},
 	"devDependencies": {

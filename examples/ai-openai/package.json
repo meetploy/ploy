@@ -13,7 +13,7 @@
 	"dependencies": {
 		"@meetploy/cli": "workspace:*",
 		"@meetploy/types": "workspace:*",
-		"openai": "^5.19.1"
+		"openai": "^6.49.0"
 	},
 	"devDependencies": {
 		"typescript": "5.9.2"
