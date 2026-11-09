@@ -12,6 +12,7 @@ import { loadEnvVars } from "./config/env.js";
 import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
 import { resolveDevAiBindings } from "./dev-ai.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
+import { prepareLocalAuthDatabases } from "./utils/auth-database.js";
 import { ensureDataDir } from "./utils/paths.js";
 import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
 
@@ -859,6 +860,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 		// Initialize SQLite databases
 		dbManager = initializeDatabases(projectDir);
+		prepareLocalAuthDatabases(ployConfig, dbManager);
 
 		// Start mock server
 		mockServer = await startMockServer(dbManager, ployConfig, {});

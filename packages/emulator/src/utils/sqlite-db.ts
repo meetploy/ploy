@@ -10,7 +10,12 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync, backup, type SQLInputValue } from "node:sqlite";
+import {
+	DatabaseSync,
+	backup,
+	type SQLInputValue,
+	type SQLOutputValue,
+} from "node:sqlite";
 
 export interface RunResult {
 	changes: number;
@@ -29,6 +34,11 @@ export interface SqliteDatabase {
 	close: () => void;
 	pragma: (pragma: string) => void;
 	transaction: <T>(fn: () => T) => () => T;
+	/** Registers a SQL function on this connection, callable from triggers. */
+	function: (
+		name: string,
+		fn: (...args: SQLOutputValue[]) => SQLInputValue,
+	) => void;
 	dumpToBuffer: () => Promise<Buffer>;
 }
 
@@ -61,6 +71,10 @@ export function openDatabase(filepath: string): SqliteDatabase {
 
 		close(): void {
 			db.close();
+		},
+
+		function(name, fn): void {
+			db.function(name, { varargs: true }, fn);
 		},
 
 		pragma(pragma: string): void {
