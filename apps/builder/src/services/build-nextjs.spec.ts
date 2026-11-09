@@ -19,6 +19,7 @@ import {
 	findPloyHandlersFile,
 	NEXTJS_WRANGLER_VERSION,
 	OPENNEXT_CLOUDFLARE_VERSION,
+	patchOpenNextOnMatchHeaders,
 	patchOpenNextPreviewProps,
 	setupNextJsProject,
 	prepareNextJsStaticCache,
@@ -210,6 +211,120 @@ describe("patchOpenNextPreviewProps", () => {
 
 	it("skips directories without the adapter", async () => {
 		expect(await patchOpenNextPreviewProps([testDir])).toEqual([]);
+	});
+});
+describe("patchOpenNextOnMatchHeaders", () => {
+	const upstream = `export function loadRoutesManifest(nextDir) {
+    const routesManifest = JSON.parse(json);
+    return {
+        redirects: routesManifest.redirects ?? [],
+    };
+}
+export function loadConfigHeaders(nextDir) {
+    const filePath = path.join(nextDir, "routes-manifest.json");
+    const json = fs.readFileSync(filePath, "utf-8");
+    const routesManifest = JSON.parse(json);
+    return routesManifest.headers;
+}
+`;
+	let testDir: string;
+	let store: string;
+	let app: string;
+	let util: string;
+
+	beforeEach(async () => {
+		testDir = await mkdtemp(join(tmpdir(), "opennext-on-match-"));
+		// pnpm layout: @opennextjs/aws sits next to @opennextjs/cloudflare in
+		// the virtual store, and its files are hard links into the content store.
+		const scope = join(
+			testDir,
+			"node_modules/.pnpm/@opennextjs+cloudflare/node_modules/@opennextjs",
+		);
+		const aws = join(scope, "aws");
+		util = join(aws, "dist/adapters/config/util.js");
+		store = join(testDir, "store", "util.js");
+		app = join(testDir, "apps", "web");
+		await mkdir(join(scope, "cloudflare"), { recursive: true });
+		await writeFile(join(scope, "cloudflare/package.json"), "{}");
+		await mkdir(dirname(util), { recursive: true });
+		await writeFile(
+			join(aws, "package.json"),
+			JSON.stringify({
+				name: "@opennextjs/aws",
+				exports: { "./*": { default: "./dist/*" } },
+			}),
+		);
+		await mkdir(dirname(store), { recursive: true });
+		await writeFile(store, upstream);
+		await link(store, util);
+		await mkdir(join(app, "node_modules", "@opennextjs"), { recursive: true });
+		await symlink(
+			join(scope, "cloudflare"),
+			join(app, "node_modules", "@opennextjs", "cloudflare"),
+		);
+	});
+
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	// Regression: pages served from the static cache carried no
+	// x-nextjs-deployment-id, so the client router discarded every prefetch.
+	it("applies onMatchHeaders without touching the shared store", async () => {
+		const patched = await patchOpenNextOnMatchHeaders([app, app]);
+
+		expect(patched).toEqual([await realpath(util)]);
+		const contents = await readFile(util, "utf-8");
+		const load = runInNewContext(
+			`(${contents.slice(contents.indexOf("function loadConfigHeaders"))})`,
+			{
+				path: { join: (...parts: string[]) => parts.join("/") },
+				fs: {
+					readFileSync: () =>
+						JSON.stringify({
+							headers: [{ source: "/a" }],
+							onMatchHeaders: [{ source: "/:path*" }],
+						}),
+				},
+			},
+		) as (dir: string) => unknown;
+		expect(load(".next")).toEqual([{ source: "/a" }, { source: "/:path*" }]);
+		expect(contents).toContain("redirects: routesManifest.redirects ?? []");
+		expect(await readFile(store, "utf-8")).toBe(upstream);
+	});
+
+	it("keeps manifests without onMatchHeaders working", async () => {
+		await patchOpenNextOnMatchHeaders([app]);
+		const contents = await readFile(util, "utf-8");
+		const load = runInNewContext(
+			`(${contents.slice(contents.indexOf("function loadConfigHeaders"))})`,
+			{
+				path: { join: (...parts: string[]) => parts.join("/") },
+				fs: { readFileSync: () => "{}" },
+			},
+		) as (dir: string) => unknown;
+
+		expect(load(".next")).toEqual([]);
+	});
+
+	it("is idempotent", async () => {
+		await patchOpenNextOnMatchHeaders([app]);
+
+		expect(await patchOpenNextOnMatchHeaders([app])).toEqual([]);
+	});
+
+	it("leaves adapters that already apply onMatchHeaders alone", async () => {
+		await rm(util);
+		const fixed =
+			"export function loadConfigHeaders(nextDir) {\n    return [...routesManifest.headers, ...routesManifest.onMatchHeaders];\n}\n";
+		await writeFile(util, fixed);
+
+		expect(await patchOpenNextOnMatchHeaders([app])).toEqual([]);
+		expect(await readFile(util, "utf-8")).toBe(fixed);
+	});
+
+	it("skips directories without the adapter", async () => {
+		expect(await patchOpenNextOnMatchHeaders([testDir])).toEqual([]);
 	});
 });
 describe("Next.js static cache configuration", () => {
