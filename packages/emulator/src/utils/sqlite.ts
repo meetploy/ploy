@@ -9,6 +9,7 @@ import {
 	type MigrationTarget,
 } from "@meetploy/tools/cli";
 
+import { prepareLocalAuthDatabases } from "./auth-database.js";
 import { ensureDataDir } from "./paths.js";
 import { openDatabase, type SqliteDatabase } from "./sqlite-db.js";
 
@@ -298,6 +299,10 @@ export function applyWorkspaceMigrations(
 		}
 	}
 
+	for (const project of projects) {
+		prepareLocalAuthDatabases(project.config, dbManager);
+	}
+
 	for (const { target } of allTargets) {
 		applyMigrationTarget(target, dbManager);
 	}
@@ -310,6 +315,7 @@ export function applyProjectDbMigrations(
 	configDir = projectDir,
 ): void {
 	const targets = resolveMigrationTargets(projectDir, config, configDir);
+	prepareLocalAuthDatabases(config, dbManager);
 
 	for (const target of targets) {
 		applyMigrationTarget(target, dbManager);
@@ -362,13 +368,29 @@ CREATE TABLE IF NOT EXISTS ${PLOY_DB_MIGRATIONS_TABLE} (
 			throw error;
 		}
 
-		db.transaction(() => {
-			db.exec(migrationSql);
-			db.exec(`
+		// Like production, run with foreign keys off, so a migration can rebuild
+		// a referenced table, and reject it if it leaves any violation behind.
+		db.pragma("foreign_keys = OFF");
+		try {
+			db.transaction(() => {
+				db.exec(migrationSql);
+				const violations = db
+					.prepare("SELECT * FROM pragma_foreign_key_check")
+					.all() as Array<{ table: string; parent: string }>;
+				if (violations.length > 0) {
+					const [{ table, parent }] = violations;
+					throw new Error(
+						`Migration ${filename} leaves ${String(violations.length)} foreign key violation(s), e.g. ${table} -> ${parent}`,
+					);
+				}
+				db.exec(`
 INSERT INTO ${PLOY_DB_MIGRATIONS_TABLE} (filename)
 VALUES ('${escapedFilename}');
 `);
-		})();
+			})();
+		} finally {
+			db.pragma("foreign_keys = ON");
+		}
 
 		appliedFilenames.add(filename);
 	}
