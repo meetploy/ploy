@@ -43,6 +43,7 @@ import {
 	executeStatement,
 	type LibsqlPlacement,
 	executeMigration,
+	extractErrorCode,
 } from "./libsql.js";
 import { executeBasicMigration } from "./migration.js";
 import { applyRuntimeDatabaseScope } from "./runtime-scope.js";
@@ -177,26 +178,6 @@ function formatErrorChain(error: unknown): string {
 	}
 
 	return parts.join(": ");
-}
-
-// Network failures from undici (e.g. a fetch to libSQL/Turso) bury the useful,
-// filterable code (UND_ERR_CONNECT_TIMEOUT, ECONNREFUSED, ENOTFOUND, ...)
-// several `cause` levels deep. Walk the chain and surface the most specific one.
-function extractErrorCode(error: unknown): string | undefined {
-	let current: unknown = error;
-	const seen = new Set<unknown>();
-	let code: string | undefined;
-
-	while (current instanceof Error && !seen.has(current)) {
-		seen.add(current);
-		const candidate = (current as { code?: unknown }).code;
-		if (typeof candidate === "string") {
-			code = candidate;
-		}
-		current = (current as { cause?: unknown }).cause;
-	}
-
-	return code;
 }
 
 // Extracts the host:port being reached so operators can tell at a glance which
