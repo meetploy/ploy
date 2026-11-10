@@ -12,7 +12,6 @@ import type { ServerTypes } from "@/vars.js";
 const mocks = vi.hoisted(() => ({
 	access: vi.fn(),
 	manager: vi.fn(),
-	create: vi.fn(),
 	change: vi.fn(),
 	ingest: vi.fn(),
 	sources: vi.fn(),
@@ -25,7 +24,7 @@ vi.mock("../services/product-analytics.js", () => ({
 }));
 vi.mock("@meetploy/tools/product-analytics-deletion", () => ({
 	MAX_BULK_DELETE: 50000,
-	deleteRevenueFacts: mocks.remove,
+	deleteAnalyticsEvents: mocks.remove,
 }));
 vi.mock("../lib/project-access.js", () => ({
 	verifyProjectAccess: mocks.access,
@@ -38,10 +37,9 @@ vi.mock("@meetploy/db", () => ({
 }));
 vi.mock("@meetploy/tools/product-analytics-revenue", () => ({
 	MAX_REVENUE_BYTES: 4096,
-	createRevenueSource: mocks.create,
 	changeRevenueSource: mocks.change,
 	ingestRevenueFact: mocks.ingest,
-	readRevenueFacts: mocks.read,
+	readRevenueEvents: mocks.read,
 	summarizeRevenue: () => [],
 }));
 function app(authenticated = true) {
@@ -78,16 +76,10 @@ beforeEach(() => {
 	mocks.access.mockResolvedValue({ organizationId: "org-one" });
 	mocks.manager.mockResolvedValue({});
 	mocks.change.mockResolvedValue({ success: true });
-	mocks.create.mockResolvedValue({
-		id: "source",
-		name: "Fixture",
-		createdAt: new Date(),
-		signingSecret: "one-time",
-	});
 	mocks.sources.mockResolvedValue([]);
 	mocks.read.mockResolvedValue([]);
 	mocks.ingest.mockResolvedValue({ accepted: true, duplicate: false });
-	mocks.remove.mockResolvedValue({ deleted: 1 });
+	mocks.remove.mockResolvedValue({ deleted: 1, deletedPeople: 0 });
 	mocks.rate.mockResolvedValue(undefined);
 });
 function remove(path: string, body: unknown) {
@@ -104,9 +96,9 @@ const bulk = {
 	currency: "EUR",
 	expectedCount: 2,
 };
-describe("revenue fact deletion", () => {
+describe("revenue event deletion", () => {
 	test.each([
-		[`${prefix}/events/source/fact-1`, { confirmation: "DELETE" }],
+		[`${prefix}/events/fact-1`, { confirmation: "DELETE" }],
 		[`${prefix}/events`, bulk],
 	])("%s is refused for members and viewers", async (path, body) => {
 		mocks.manager.mockRejectedValue(new HTTPException(403));
@@ -116,7 +108,7 @@ describe("revenue fact deletion", () => {
 	});
 	test("unauthenticated and foreign-project deletion fail closed", async () => {
 		const unauthenticated = await app(false).request(
-			`${prefix}/events/source/fact-1`,
+			`${prefix}/events/fact-1`,
 			{
 				method: "DELETE",
 				headers: { "Content-Type": "application/json" },
@@ -132,7 +124,7 @@ describe("revenue fact deletion", () => {
 	test("requires DELETE confirmation and an exact count", async () => {
 		const { expectedCount: _count, ...uncounted } = bulk;
 		for (const [path, body] of [
-			[`${prefix}/events/source/fact-1`, { confirmation: "yes" }],
+			[`${prefix}/events/fact-1`, { confirmation: "yes" }],
 			[`${prefix}/events`, { ...bulk, confirmation: "delete" }],
 			[`${prefix}/events`, uncounted],
 			[`${prefix}/events`, { ...bulk, currency: "EURO" }],
@@ -141,15 +133,15 @@ describe("revenue fact deletion", () => {
 		}
 		expect(mocks.remove).not.toHaveBeenCalled();
 	});
-	test("owners delete one fact or the listed filter with their user ID", async () => {
-		const one = await remove(`${prefix}/events/source/fact-1`, {
+	test("owners delete one revenue event or the listed filter with their user ID", async () => {
+		const one = await remove(`${prefix}/events/fact-1`, {
 			confirmation: "DELETE",
 		});
 		expect(one.status).toBe(200);
 		expect(await one.json()).toEqual({ success: true, deleted: 1 });
 		expect(mocks.remove).toHaveBeenCalledWith("project-one", "member", {
-			sourceId: "source",
 			eventId: "fact-1",
+			revenue: true,
 		});
 		expect((await remove(`${prefix}/events`, bulk)).status).toBe(200);
 		expect(mocks.remove).toHaveBeenLastCalledWith("project-one", "member", {
@@ -157,6 +149,7 @@ describe("revenue fact deletion", () => {
 			end: bulk.end,
 			currency: "EUR",
 			expectedCount: 2,
+			revenue: true,
 		});
 		expect(mocks.rate).toHaveBeenCalledWith("erase:project-one", 30);
 	});
@@ -174,22 +167,7 @@ describe("revenue tenant authorization and destructive confirmation", () => {
 		expect(mocks.read).not.toHaveBeenCalled();
 		expect(mocks.sources).not.toHaveBeenCalled();
 	});
-	test("source creation requires explicit lawful server facts acknowledgement", async () => {
-		expect((await post(`${prefix}/sources`, { name: "Fixture" })).status).toBe(
-			400,
-		);
-		expect(
-			(
-				await post(`${prefix}/sources`, {
-					name: "Fixture",
-					lawfulBasisAcknowledged: false,
-				})
-			).status,
-		).toBe(400);
-		expect(mocks.create).not.toHaveBeenCalled();
-	});
-	test("member cannot create source", async () => {
-		mocks.manager.mockRejectedValue(new HTTPException(403));
+	test("new bridges can no longer be created", async () => {
 		expect(
 			(
 				await post(`${prefix}/sources`, {
@@ -197,11 +175,9 @@ describe("revenue tenant authorization and destructive confirmation", () => {
 					lawfulBasisAcknowledged: true,
 				})
 			).status,
-		).toBe(403);
-		expect(mocks.create).not.toHaveBeenCalled();
-		expect(mocks.manager).toHaveBeenCalledWith("member", "org-one");
+		).toBe(404);
 	});
-	test.each(["rotate", "revoke", "delete"])(
+	test.each(["revoke", "delete"])(
 		"%s requires DELETE and server manager role",
 		async (action) => {
 			const path = `${prefix}/sources/source/${action}`;
@@ -219,13 +195,7 @@ describe("revenue tenant authorization and destructive confirmation", () => {
 			);
 		},
 	);
-	test("manager receives secret only from create, sources query excludes credentials", async () => {
-		const response = await post(`${prefix}/sources`, {
-			name: "Fixture",
-			lawfulBasisAcknowledged: true,
-		});
-		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ signingSecret: "one-time" });
+	test("sources query excludes credentials", async () => {
 		const listed = await app().request(`${prefix}/sources`);
 		expect(listed.headers.get("Cache-Control")).toBe("no-store");
 		expect(mocks.sources.mock.calls[0][0].columns).not.toHaveProperty(

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
@@ -8,21 +8,20 @@ import {
 	organization,
 	project,
 	productAnalyticsConfig,
+	productAnalyticsRevenueSource,
 	sql,
 	closeDatabase,
 } from "@meetploy/db";
 
 import {
 	changeRevenueSource,
-	createRevenueSource,
+	eventRevenue,
 	ingestRevenueFact,
 	normalizeRevenueFact,
-	processRevenueOutbox,
-	readRevenueFacts,
+	readRevenueEvents,
 	revenueSignature,
 	summarizeRevenue,
 	verifyRevenueSignature,
-	cleanupRevenueFacts,
 	revenueRateLimit,
 } from "./product-analytics-revenue.js";
 
@@ -40,6 +39,57 @@ const purchase = {
 	currency: "USD",
 	amountMinor: 1250,
 };
+describe("revenue totals", () => {
+	test("positive amounts are purchases, negative ones refunds, currencies never summed", () => {
+		const event = (amountMinor: number, currency = "USD") => ({
+			eventId: randomUUID(),
+			name: amountMinor < 0 ? "$refund" : "credit_purchase",
+			occurredAt: now,
+			receivedAt: now,
+			currency,
+			amountMinor,
+		});
+		expect(
+			summarizeRevenue([
+				event(1250),
+				event(500),
+				event(-200),
+				event(300, "EUR"),
+			]),
+		).toEqual([
+			{
+				currency: "EUR",
+				purchases: 1,
+				refunds: 0,
+				purchasesMinor: "300",
+				refundsMinor: "0",
+				netMinor: "300",
+			},
+			{
+				currency: "USD",
+				purchases: 2,
+				refunds: 1,
+				purchasesMinor: "1750",
+				refundsMinor: "200",
+				netMinor: "1550",
+			},
+		]);
+	});
+	test("only integer amounts with a currency count as revenue", () => {
+		expect(eventRevenue({ $revenue: 1250, $currency: "USD" })).toEqual({
+			amountMinor: 1250,
+			currency: "USD",
+		});
+		for (const properties of [
+			{ $revenue: 12.5, $currency: "USD" },
+			{ $revenue: "1250", $currency: "USD" },
+			{ $revenue: 1250 },
+			{ amount_minor: 1250, currency: "usd" },
+		] as Record<string, string | number>[]) {
+			expect(eventRevenue(properties)).toBeNull();
+		}
+	});
+});
 describe("revenue bridge cryptography and strict facts", () => {
 	test("authenticates exact body including whitespace and Unicode", () => {
 		const raw = JSON.stringify(purchase);
@@ -133,237 +183,109 @@ const integration =
 	/^postgres(?:ql)?:\/\/[^@]+@(?:127\.0\.0\.1|localhost):25433\/ploytest$/.test(
 		process.env.DATABASE_URL ?? "",
 	);
-describe.skipIf(!integration)(
-	"revenue real PostgreSQL inbox/outbox ledger",
-	() => {
-		const id = randomUUID();
-		const projectId = `rev-${id}`;
-		const otherId = `rev-other-${id}`;
-		let sourceId = "";
-		let key = "";
-		const clock = new Date();
-		async function send(
-			event: Record<string, unknown>,
-			source = sourceId,
-			signingSecret = key,
-		) {
-			const raw = JSON.stringify(event);
-			const t = String(Math.floor(clock.getTime() / 1000));
-			return await ingestRevenueFact(
-				source,
-				t,
-				revenueSignature(signingSecret, t, raw),
-				raw,
-				clock,
-			);
-		}
-		function fact(eventId: string, extra: Record<string, unknown> = {}) {
-			return {
-				...purchase,
-				eventId,
-				occurredAt: clock.toISOString(),
-				...extra,
-			};
-		}
-		beforeAll(async () => {
-			await db
-				.insert(organization)
-				.values({ id, name: "Revenue synthetic test" });
-			await db.insert(project).values(
-				[projectId, otherId].map((p) => ({
-					id: p,
-					organizationId: id,
-					name: "Revenue fixture",
-					deploymentUrl: `${p}.example.test`,
-				})),
-			);
-			await db.insert(productAnalyticsConfig).values(
-				[projectId, otherId].map((p) => ({
-					projectId: p,
-					enabled: true,
-					pseudonymSecret: "fixture-only",
-					monthlyEventLimit: 100,
-					retentionDays: 30,
-				})),
-			);
-			const source = await createRevenueSource(projectId, "Fixture", clock);
-			sourceId = source.id;
-			key = source.signingSecret;
+describe.skipIf(!integration)("signed bridge stores facts as events", () => {
+	const id = randomUUID();
+	const projectId = `rev-${id}`;
+	const otherId = `rev-other-${id}`;
+	const sourceId = `src-${id}`;
+	const key = "fixture-bridge-secret";
+	const clock = new Date();
+	async function send(event: Record<string, unknown>) {
+		const raw = JSON.stringify(event);
+		const t = String(Math.floor(clock.getTime() / 1000));
+		return await ingestRevenueFact(
+			sourceId,
+			t,
+			revenueSignature(key, t, raw),
+			raw,
+			clock,
+		);
+	}
+	function fact(eventId: string, extra: Record<string, unknown> = {}) {
+		return { ...purchase, eventId, occurredAt: clock.toISOString(), ...extra };
+	}
+	const window = () =>
+		readRevenueEvents(
+			projectId,
+			new Date(clock.getTime() - 86400000),
+			new Date(clock.getTime() + 1),
+			clock,
+		);
+	beforeAll(async () => {
+		await db
+			.insert(organization)
+			.values({ id, name: "Revenue synthetic test" });
+		await db.insert(project).values(
+			[projectId, otherId].map((p) => ({
+				id: p,
+				organizationId: id,
+				name: "Revenue fixture",
+				deploymentUrl: `${p}.example.test`,
+			})),
+		);
+		await db.insert(productAnalyticsConfig).values(
+			[projectId, otherId].map((p) => ({
+				projectId: p,
+				enabled: true,
+				pseudonymSecret: "fixture-only",
+				monthlyEventLimit: 100,
+				retentionDays: 30,
+			})),
+		);
+		await db.insert(productAnalyticsRevenueSource).values({
+			id: sourceId,
+			projectId,
+			name: "Fixture",
+			signingSecret: key,
+			lawfulBasisAcknowledgedAt: clock,
 		});
-		afterAll(async () => {
-			await db.delete(organization).where(sql`${organization.id}=${id}`);
-			await closeDatabase();
+	});
+	afterAll(async () => {
+		await db.delete(organization).where(sql`${organization.id}=${id}`);
+		await closeDatabase();
+	});
+	test("a fact becomes one server event; a resend is a duplicate", async () => {
+		const event = fact("dedup");
+		const results = await Promise.all([send(event), send(event)]);
+		expect(results.filter((r) => r.accepted)).toHaveLength(1);
+		expect(results.filter((r) => r.duplicate)).toHaveLength(1);
+		const stored = await db.query.productAnalyticsEvent.findFirst({
+			where: { projectId, eventId: "dedup" },
 		});
-		test("atomic inbox/outbox, concurrent dedup and conflicting raw payload", async () => {
-			const event = fact("dedup");
-			const results = await Promise.all([send(event), send(event)]);
-			expect(results.filter((r) => r.accepted)).toHaveLength(1);
-			expect(results.filter((r) => r.duplicate)).toHaveLength(1);
-			const inbox = await db.query.productAnalyticsRevenueInbox.findFirst({
-				where: { sourceId, eventId: "dedup" },
-			});
-			expect(inbox).toBeTruthy();
-			expect(
-				await db.query.productAnalyticsRevenueOutbox.findFirst({
-					where: { inboxId: inbox!.id },
-				}),
-			).toBeTruthy();
-			await expect(send({ ...event, amountMinor: 1251 })).rejects.toMatchObject(
-				{ status: 409 },
-			);
-			await processRevenueOutbox(100, clock);
-			await processRevenueOutbox(100, clock);
-			expect(
-				await db.query.productAnalyticsRevenueFact.findMany({
-					where: { sourceId, eventId: "dedup" },
-				}),
-			).toHaveLength(1);
+		expect(stored).toMatchObject({
+			name: "$purchase",
+			source: "server",
+			anonymousId: `revenue:${sourceId}`,
+			properties: { $revenue: 1250, $currency: "USD" },
 		});
-		test("refund before purchase is retained as event-time ledger, currencies never summed", async () => {
-			await send(
-				fact("refund_first", {
-					kind: "refund",
-					amountMinor: 200,
-					reference: "late_order",
-					occurredAt: new Date(clock.getTime() - 1000).toISOString(),
-				}),
-			);
-			await processRevenueOutbox(100, clock);
-			await send(
-				fact("late_purchase", {
-					amountMinor: 500,
-					reference: "late_order",
-					occurredAt: new Date(clock.getTime() - 2000).toISOString(),
-				}),
-			);
-			await send(fact("euro", { currency: "EUR", amountMinor: 300 }));
-			await send(
-				fact("sub_cancel", {
-					kind: "subscription",
-					amountMinor: 0,
-					subscriptionStatus: "canceled",
-					reference: "sub",
-					occurredAt: clock.toISOString(),
-				}),
-			);
-			await send(
-				fact("sub_active_old", {
-					kind: "subscription",
-					amountMinor: 0,
-					subscriptionStatus: "active",
-					reference: "sub",
-					occurredAt: new Date(clock.getTime() - 3000).toISOString(),
-				}),
-			);
-			await processRevenueOutbox(100, clock);
-			const facts = await readRevenueFacts(
-				projectId,
-				new Date(clock.getTime() - 86400000),
-				new Date(clock.getTime() + 1),
-				clock,
-			);
-			const totals = summarizeRevenue(facts);
-			expect(totals.find((g) => g.currency === "USD")).toMatchObject({
-				purchasesMinor: "1750",
-				refundsMinor: "200",
-				netMinor: "1550",
-				subscriptionEvents: 2,
-				mrrMinor: null,
-			});
-			expect(totals.find((g) => g.currency === "EUR")?.netMinor).toBe("300");
+		expect(stored?.properties.reference_hash).toMatch(/^[a-f0-9]{64}$/);
+		expect(stored?.properties.reference_hash).not.toBe(
+			createHash("sha256").update(purchase.reference).digest("hex"),
+		);
+	});
+	test("refunds are stored as negative revenue and summed per currency", async () => {
+		await send(fact("refund", { kind: "refund", amountMinor: 200 }));
+		await send(fact("euro", { currency: "EUR", amountMinor: 300 }));
+		const totals = summarizeRevenue(await window());
+		expect(totals.find((g) => g.currency === "USD")).toMatchObject({
+			purchasesMinor: "1250",
+			refundsMinor: "200",
+			netMinor: "1050",
 		});
-		test("source pins tenant, rejects project claims, and encrypts secrets at rest", async () => {
-			await expect(
-				send(fact("forged", { projectId: otherId })),
-			).rejects.toMatchObject({ status: 400 });
-			await expect(
-				changeRevenueSource(otherId, sourceId, "rotate"),
-			).rejects.toMatchObject({ status: 404 });
-			expect(
-				await readRevenueFacts(
-					otherId,
-					new Date(clock.getTime() - 86400000),
-					new Date(clock.getTime() + 1),
-					clock,
-				),
-			).toEqual([]);
-			const stored = await db.execute<{ signing_secret: string }>(
-				sql`SELECT signing_secret FROM product_analytics_revenue_source WHERE id=${sourceId}`,
-			);
-			expect(stored.rows[0].signing_secret).toMatch(/^ploy:v1:/);
-			expect(stored.rows[0].signing_secret).not.toBe(key);
-		});
-		test("quota exhaustion rolls back inbox and outbox together", async () => {
-			await db
-				.update(productAnalyticsConfig)
-				.set({ monthlyEventLimit: 1 })
-				.where(sql`${productAnalyticsConfig.projectId}=${projectId}`);
-			await expect(send(fact("over_budget"))).rejects.toMatchObject({
-				status: 429,
-			});
-			expect(
-				await db.query.productAnalyticsRevenueInbox.findFirst({
-					where: { sourceId, eventId: "over_budget" },
-				}),
-			).toBeUndefined();
-			await db
-				.update(productAnalyticsConfig)
-				.set({ monthlyEventLimit: 100 })
-				.where(sql`${productAnalyticsConfig.projectId}=${projectId}`);
-		});
-		test("rotation rejects old signatures; revocation preserves committed facts", async () => {
-			const rotated = await changeRevenueSource(projectId, sourceId, "rotate");
-			await expect(send(fact("old_secret"))).rejects.toMatchObject({
-				status: 401,
-			});
-			key = rotated.signingSecret!;
-			await send(fact("new_secret"));
-			await processRevenueOutbox(100, clock);
-			await changeRevenueSource(projectId, sourceId, "revoke");
-			await expect(send(fact("revoked"))).rejects.toMatchObject({
-				status: 401,
-			});
-			expect(
-				await db.query.productAnalyticsRevenueFact.findFirst({
-					where: { sourceId, eventId: "new_secret" },
-				}),
-			).toBeTruthy();
-		});
-		test("bounded cleanup and current retention suppress and purge old money", async () => {
-			const s = await createRevenueSource(projectId, "Retention", clock);
-			await send(
-				fact("old", {
-					occurredAt: new Date(clock.getTime() - 2 * 86400000).toISOString(),
-				}),
-				s.id,
-				s.signingSecret,
-			);
-			await processRevenueOutbox(100, clock);
-			await db
-				.update(productAnalyticsConfig)
-				.set({ retentionDays: 1 })
-				.where(sql`${productAnalyticsConfig.projectId}=${projectId}`);
-			const events = await readRevenueFacts(
-				projectId,
-				new Date(clock.getTime() - 3 * 86400000),
-				new Date(clock.getTime() + 1),
-				clock,
-			);
-			expect(events.some((e) => e.eventId === "old")).toBe(false);
-			await cleanupRevenueFacts(1, clock);
-			expect(
-				await db.query.productAnalyticsRevenueInbox.findFirst({
-					where: { sourceId: s.id, eventId: "old" },
-				}),
-			).toBeUndefined();
-			expect(
-				await db.query.productAnalyticsRevenueFact.findFirst({
-					where: { sourceId: s.id, eventId: "old" },
-				}),
-			).toBeUndefined();
-		});
-	},
-);
+		expect(totals.find((g) => g.currency === "EUR")?.netMinor).toBe("300");
+	});
+	test("the source pins the tenant and revocation stops ingest", async () => {
+		await expect(
+			send(fact("forged", { projectId: otherId })),
+		).rejects.toMatchObject({ status: 400 });
+		await expect(
+			changeRevenueSource(otherId, sourceId, "revoke"),
+		).rejects.toMatchObject({ status: 404 });
+		await changeRevenueSource(projectId, sourceId, "revoke");
+		await expect(send(fact("revoked"))).rejects.toMatchObject({ status: 401 });
+		expect((await window()).some((e) => e.eventId === "dedup")).toBe(true);
+	});
+});
 function revenueAdmissionTests() {
 	test("admission control fails closed for quota and Redis outages", async () => {
 		vi.mocked(redisClient.eval).mockResolvedValueOnce(121);
@@ -421,7 +343,7 @@ describe("revenue fail-closed budgets", revenueAdmissionTests);
 function revenueBoundaryRegressions() {
 	test("invalid dates are rejected before database admission", async () => {
 		await expect(
-			readRevenueFacts("fixture", new Date(NaN), now, now),
+			readRevenueEvents("fixture", new Date(NaN), now, now),
 		).rejects.toMatchObject({ status: 400 });
 	});
 }

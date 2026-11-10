@@ -20,6 +20,13 @@ export interface EventContext {
 	country?: string;
 	device?: "desktop" | "mobile" | "tablet" | "unknown";
 }
+/** Money in integer minor units (cents); negative only on `$refund`. Server keys only. */
+export interface AnalyticsRevenue {
+	amountMinor: number;
+	currency: string;
+}
+export const PURCHASE_EVENT = "$purchase";
+export const REFUND_EVENT = "$refund";
 export interface AnalyticsEvent {
 	id: string;
 	name: string;
@@ -28,6 +35,7 @@ export interface AnalyticsEvent {
 	anonymousId: string;
 	identity?: AnalyticsIdentity;
 	properties?: Properties;
+	revenue?: AnalyticsRevenue;
 	context?: EventContext;
 }
 export interface IngestBatch {
@@ -58,6 +66,19 @@ export function validateProperties(properties: Properties): void {
 		) {
 			throw new Error("Properties must be bounded JSON scalars");
 		}
+	}
+}
+export function validateRevenue(name: string, revenue: AnalyticsRevenue): void {
+	if (
+		!Number.isSafeInteger(revenue.amountMinor) ||
+		revenue.amountMinor === 0 ||
+		Math.abs(revenue.amountMinor) > 1000000000000 ||
+		!/^[A-Z]{3}$/.test(revenue.currency) ||
+		revenue.amountMinor < 0 !== (name === REFUND_EVENT)
+	) {
+		throw new Error(
+			"Revenue needs nonzero integer minor units, negative only on $refund, and an ISO 4217 currency",
+		);
 	}
 }
 export function batchBody(events: AnalyticsEvent[]): string {
