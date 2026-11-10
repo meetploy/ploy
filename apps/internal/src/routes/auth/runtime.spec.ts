@@ -1,5 +1,6 @@
-import { OpenAPIHono } from "@hono/zod-openapi";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+
+import { OpenAPIHono } from "@hono/zod-openapi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EmailAccessStatus, EmailDomainStatus } from "@meetploy/db";

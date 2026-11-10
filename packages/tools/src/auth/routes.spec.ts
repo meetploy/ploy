@@ -1,7 +1,7 @@
 import { pbkdf2Sync, scryptSync } from "node:crypto";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import * as webauthn from "@simplewebauthn/server";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runAuthHook } from "@meetploy/shared";
