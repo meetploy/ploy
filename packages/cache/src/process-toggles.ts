@@ -33,13 +33,6 @@ export interface WorkerProcess {
  */
 export const WORKER_PROCESSES = [
 	{
-		id: "product-analytics-revenue",
-		label: "Product revenue ledger",
-		description:
-			"Projects durable signed revenue facts and purges expired ledger data.",
-		kind: "job",
-	},
-	{
 		id: "diagnostic-aggregation",
 		label: "Request attribution metrics",
 		description: "Aggregates deduplicated request diagnostics.",

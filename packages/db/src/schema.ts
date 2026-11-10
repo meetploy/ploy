@@ -3057,15 +3057,6 @@ export const productAnalyticsBudget = snakeCase.table(
 	(t) => [primaryKey({ columns: [t.projectId, t.month] })],
 );
 
-export interface ProductAnalyticsRevenuePayload {
-	eventId: string;
-	kind: "purchase" | "refund" | "subscription";
-	occurredAt: string;
-	currency: string;
-	amountMinor: number;
-	referenceHash: string;
-	subscriptionStatus?: "active" | "paused" | "canceled";
-}
 export const productAnalyticsRevenueSource = snakeCase.table(
 	"product_analytics_revenue_source",
 	{
@@ -3087,88 +3078,10 @@ export const productAnalyticsRevenueSource = snakeCase.table(
 		index("product_analytics_revenue_source_project_idx").on(t.projectId),
 	],
 );
-export const productAnalyticsRevenueInbox = snakeCase.table(
-	"product_analytics_revenue_inbox",
-	{
-		id: cText().primaryKey().$defaultFn(shortid),
-		sourceId: cText()
-			.notNull()
-			.references(() => productAnalyticsRevenueSource.id, {
-				onDelete: "cascade",
-			}),
-		projectId: cText()
-			.notNull()
-			.references(() => productAnalyticsConfig.projectId, {
-				onDelete: "cascade",
-			}),
-		eventId: text().notNull(),
-		payloadHash: text().notNull(),
-		payload: jsonb().$type<ProductAnalyticsRevenuePayload>().notNull(),
-		receivedAt: timestamp().notNull().defaultNow(),
-		expiresAt: timestamp().notNull(),
-	},
-	(t) => [
-		unique("product_analytics_revenue_inbox_source_event").on(
-			t.sourceId,
-			t.eventId,
-		),
-		index("product_analytics_revenue_inbox_expiry_idx").on(t.expiresAt),
-	],
-);
-export const productAnalyticsRevenueOutbox = snakeCase.table(
-	"product_analytics_revenue_outbox",
-	{
-		inboxId: cText()
-			.primaryKey()
-			.references(() => productAnalyticsRevenueInbox.id, {
-				onDelete: "cascade",
-			}),
-		createdAt: timestamp().notNull().defaultNow(),
-	},
-	(t) => [
-		index("product_analytics_revenue_outbox_created_idx").on(t.createdAt),
-	],
-);
-export const productAnalyticsRevenueFact = snakeCase.table(
-	"product_analytics_revenue_fact",
-	{
-		sourceId: cText()
-			.notNull()
-			.references(() => productAnalyticsRevenueSource.id, {
-				onDelete: "cascade",
-			}),
-		projectId: cText()
-			.notNull()
-			.references(() => productAnalyticsConfig.projectId, {
-				onDelete: "cascade",
-			}),
-		eventId: text().notNull(),
-		kind: text().$type<"purchase" | "refund" | "subscription">().notNull(),
-		occurredAt: timestamp().notNull(),
-		receivedAt: timestamp().notNull(),
-		expiresAt: timestamp().notNull(),
-		currency: text().notNull(),
-		amountMinor: bigint({ mode: "number" }).notNull(),
-		referenceHash: text().notNull(),
-		subscriptionStatus: text().$type<"active" | "paused" | "canceled">(),
-	},
-	(t) => [
-		primaryKey({ columns: [t.sourceId, t.eventId] }),
-		index("product_analytics_revenue_fact_project_time_idx").on(
-			t.projectId,
-			t.occurredAt,
-		),
-		index("product_analytics_revenue_fact_expiry_idx").on(t.expiresAt),
-		check(
-			"product_analytics_revenue_fact_amount",
-			sql`${t.amountMinor} BETWEEN 0 AND 1000000000000`,
-		),
-	],
-);
 /**
  * IDs an owner deleted, kept until the deleted row would have expired so a
  * client retry of the same event ID is ignored instead of re-ingested.
- * scope is "product" or "revenue:<sourceId>". Holds no payload.
+ * scope is "product". Holds no payload.
  */
 export const productAnalyticsDeletedEvent = snakeCase.table(
 	"product_analytics_deleted_event",

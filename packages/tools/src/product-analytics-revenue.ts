@@ -1,9 +1,4 @@
-import {
-	createHash,
-	createHmac,
-	randomBytes,
-	timingSafeEqual,
-} from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 import { HTTPException } from "hono/http-exception";
 
@@ -12,24 +7,37 @@ import {
 	db,
 	ProjectStatus,
 	productAnalyticsBudget,
+	productAnalyticsEvent,
 	productAnalyticsRevenueSource,
-	productAnalyticsRevenueInbox,
-	productAnalyticsRevenueOutbox,
-	productAnalyticsRevenueFact,
 	sql,
 	withStatementTimeout,
 } from "@meetploy/db";
 
 import {
 	deletedEventIds,
-	revenueEventScope,
+	PRODUCT_EVENT_SCOPE,
 } from "./product-analytics-deletion.js";
+import {
+	CURRENCY_PROPERTY,
+	isCurrency,
+	PURCHASE_EVENT,
+	REFUND_EVENT,
+	REVENUE_PROPERTY,
+} from "./product-analytics-validation.js";
 
-import type { ProductAnalyticsRevenuePayload } from "@meetploy/db";
+/** A fact sent to the legacy signed bridge, stored as a product event. */
+export interface SignedRevenueFact {
+	eventId: string;
+	kind: "purchase" | "refund" | "subscription";
+	occurredAt: string;
+	currency: string;
+	amountMinor: number;
+	referenceHash: string;
+	subscriptionStatus?: "active" | "paused" | "canceled";
+}
 
 export const MAX_REVENUE_BYTES = 4096;
 const DAY = 86400000;
-const currencies = new Set(Intl.supportedValuesOf("currency"));
 const opaque = /^[A-Za-z0-9_-]{1,128}$/;
 export function revenueSignature(
 	secret: string,
@@ -66,7 +74,7 @@ export function verifyRevenueSignature(
 export function normalizeRevenueFact(
 	input: unknown,
 	now = new Date(),
-): ProductAnalyticsRevenuePayload {
+): SignedRevenueFact {
 	const bad = () =>
 		new HTTPException(400, {
 			message:
@@ -94,7 +102,7 @@ export function normalizeRevenueFact(
 		typeof p.kind !== "string" ||
 		!["purchase", "refund", "subscription"].includes(p.kind) ||
 		typeof p.currency !== "string" ||
-		!currencies.has(p.currency) ||
+		!isCurrency(p.currency) ||
 		typeof p.amountMinor !== "number" ||
 		!Number.isSafeInteger(p.amountMinor) ||
 		p.amountMinor < 0 ||
@@ -124,7 +132,7 @@ export function normalizeRevenueFact(
 	}
 	return {
 		eventId: p.eventId,
-		kind: p.kind as ProductAnalyticsRevenuePayload["kind"],
+		kind: p.kind as SignedRevenueFact["kind"],
 		occurredAt: occurredAt.toISOString(),
 		currency: p.currency,
 		amountMinor: p.amountMinor,
@@ -132,7 +140,7 @@ export function normalizeRevenueFact(
 		...(p.kind === "subscription"
 			? {
 					subscriptionStatus:
-						p.subscriptionStatus as ProductAnalyticsRevenuePayload["subscriptionStatus"],
+						p.subscriptionStatus as SignedRevenueFact["subscriptionStatus"],
 				}
 			: {}),
 	};
@@ -162,53 +170,10 @@ export async function revenueRateLimit(
 		});
 	}
 }
-export async function createRevenueSource(
-	projectId: string,
-	name: string,
-	now = new Date(),
-) {
-	return await withStatementTimeout(2500, async (tx) => {
-		await tx.execute(
-			sql`select pg_advisory_xact_lock(hashtextextended(${`product-analytics:${projectId}`},0))`,
-		);
-		const config = await tx.query.productAnalyticsConfig.findFirst({
-			where: { projectId },
-		});
-		if (!config?.enabled) {
-			throw new HTTPException(409, {
-				message: "Enable analytics before creating a revenue source",
-			});
-		}
-		const sources = await tx.query.productAnalyticsRevenueSource.findMany({
-			where: { projectId },
-			limit: 11,
-		});
-		if (sources.length >= 10) {
-			throw new HTTPException(409, {
-				message: "Maximum 10 revenue sources including revoked sources",
-			});
-		}
-		const secret = randomBytes(32).toString("base64url");
-		const [source] = await tx
-			.insert(productAnalyticsRevenueSource)
-			.values({
-				projectId,
-				name,
-				signingSecret: secret,
-				lawfulBasisAcknowledgedAt: now,
-			})
-			.returning({
-				id: productAnalyticsRevenueSource.id,
-				name: productAnalyticsRevenueSource.name,
-				createdAt: productAnalyticsRevenueSource.createdAt,
-			});
-		return { ...source, signingSecret: secret };
-	});
-}
 export async function changeRevenueSource(
 	projectId: string,
 	sourceId: string,
-	action: "rotate" | "revoke" | "delete",
+	action: "revoke" | "delete",
 ) {
 	return await withStatementTimeout(2500, async (tx) => {
 		await tx.execute(
@@ -225,26 +190,18 @@ export async function changeRevenueSource(
 			await tx.delete(productAnalyticsRevenueSource).where(where);
 			return { success: true };
 		}
-		if (action === "revoke") {
-			await tx
-				.update(productAnalyticsRevenueSource)
-				.set({ revokedAt: new Date() })
-				.where(where);
-			return { success: true };
-		}
-		if (source.revokedAt) {
-			throw new HTTPException(409, {
-				message: "Revoked sources cannot be rotated",
-			});
-		}
-		const signingSecret = randomBytes(32).toString("base64url");
 		await tx
 			.update(productAnalyticsRevenueSource)
-			.set({ signingSecret })
+			.set({ revokedAt: new Date() })
 			.where(where);
-		return { success: true, signingSecret };
+		return { success: true };
 	});
 }
+/**
+ * Legacy signed bridge: verifies the signature and stores the fact as a
+ * server product event, so it is reported, retained and deleted like every
+ * other revenue event. Prefer sending revenue on server events.
+ */
 export async function ingestRevenueFact(
 	sourceId: string,
 	timestamp: string,
@@ -270,7 +227,6 @@ export async function ingestRevenueFact(
 		throw new HTTPException(400, { message: "Invalid revenue JSON" });
 	}
 	const payload = normalizeRevenueFact(input, now);
-	const payloadHash = createHash("sha256").update(raw).digest("hex");
 	await revenueRateLimit(`ingest:${source.projectId}`, 120, now);
 	return await withStatementTimeout(2500, async (tx) => {
 		await tx.execute(
@@ -297,21 +253,9 @@ export async function ingestRevenueFact(
 		if (!config?.enabled || !project) {
 			throw new HTTPException(403, { message: "Revenue collection disabled" });
 		}
-		const scopedPayload = {
-			...payload,
-			referenceHash: createHmac("sha256", config.pseudonymSecret)
-				.update(
-					JSON.stringify([
-						"product-analytics-revenue-reference:v1",
-						source.projectId,
-						sourceId,
-						payload.referenceHash,
-					]),
-				)
-				.digest("hex"),
-		};
+		const occurredAt = new Date(payload.occurredAt);
 		const expiresAt = new Date(
-			new Date(payload.occurredAt).getTime() + config.retentionDays * DAY,
+			occurredAt.getTime() + config.retentionDays * DAY,
 		);
 		if (expiresAt <= now) {
 			throw new HTTPException(400, {
@@ -321,21 +265,10 @@ export async function ingestRevenueFact(
 		const deleted = await deletedEventIds(
 			tx,
 			source.projectId,
-			revenueEventScope(sourceId),
+			PRODUCT_EVENT_SCOPE,
 			[payload.eventId],
 		);
 		if (deleted.size) {
-			return { accepted: false, duplicate: true };
-		}
-		const existing = await tx.query.productAnalyticsRevenueInbox.findFirst({
-			where: { sourceId, eventId: payload.eventId },
-		});
-		if (existing) {
-			if (existing.payloadHash !== payloadHash) {
-				throw new HTTPException(409, {
-					message: "Revenue event ID already used for different payload",
-				});
-			}
 			return { accepted: false, duplicate: true };
 		}
 		const month = now.toISOString().slice(0, 7);
@@ -354,21 +287,50 @@ export async function ingestRevenueFact(
 				message: "Project monthly analytics limit reached",
 			});
 		}
-		const [inbox] = await tx
-			.insert(productAnalyticsRevenueInbox)
+		const referenceHash = createHmac("sha256", config.pseudonymSecret)
+			.update(
+				JSON.stringify([
+					"product-analytics-revenue-reference:v1",
+					source.projectId,
+					sourceId,
+					payload.referenceHash,
+				]),
+			)
+			.digest("hex");
+		const inserted = await tx
+			.insert(productAnalyticsEvent)
 			.values({
-				sourceId,
 				projectId: source.projectId,
 				eventId: payload.eventId,
-				payloadHash,
-				payload: scopedPayload,
-				expiresAt,
+				name: signedFactEventName(payload.kind),
+				version: 1,
+				occurredAt,
 				receivedAt: now,
+				expiresAt,
+				anonymousId: `revenue:${sourceId}`,
+				actorId: null,
+				source: "server",
+				properties:
+					payload.kind === "subscription"
+						? {
+								subscription_status: payload.subscriptionStatus ?? null,
+								reference_hash: referenceHash,
+							}
+						: {
+								[REVENUE_PROPERTY]:
+									payload.kind === "refund"
+										? -payload.amountMinor
+										: payload.amountMinor,
+								[CURRENCY_PROPERTY]: payload.currency,
+								reference_hash: referenceHash,
+							},
+				dimensions: {},
 			})
-			.returning({ id: productAnalyticsRevenueInbox.id });
-		await tx
-			.insert(productAnalyticsRevenueOutbox)
-			.values({ inboxId: inbox.id });
+			.onConflictDoNothing()
+			.returning({ eventId: productAnalyticsEvent.eventId });
+		if (!inserted.length) {
+			return { accepted: false, duplicate: true };
+		}
 		await tx
 			.update(productAnalyticsBudget)
 			.set({ events: budget.events + 1 })
@@ -378,56 +340,35 @@ export async function ingestRevenueFact(
 		return { accepted: true, duplicate: false };
 	});
 }
-export async function processRevenueOutbox(limit = 100, now = new Date()) {
-	const bounded = Math.min(1000, Math.max(1, Math.floor(limit)));
-	return await withStatementTimeout(5000, async (tx) => {
-		const pending = await tx.execute<{ inbox_id: string }>(
-			sql`SELECT inbox_id FROM ${productAnalyticsRevenueOutbox} ORDER BY created_at LIMIT ${bounded} FOR UPDATE SKIP LOCKED`,
-		);
-		for (const row of pending.rows) {
-			const inbox = await tx.query.productAnalyticsRevenueInbox.findFirst({
-				where: { id: row.inbox_id },
-			});
-			if (inbox && inbox.expiresAt > now) {
-				const p = inbox.payload;
-				await tx
-					.insert(productAnalyticsRevenueFact)
-					.values({
-						sourceId: inbox.sourceId,
-						projectId: inbox.projectId,
-						eventId: p.eventId,
-						kind: p.kind,
-						occurredAt: new Date(p.occurredAt),
-						receivedAt: inbox.receivedAt,
-						expiresAt: inbox.expiresAt,
-						currency: p.currency,
-						amountMinor: p.amountMinor,
-						referenceHash: p.referenceHash,
-						subscriptionStatus: p.subscriptionStatus,
-					})
-					.onConflictDoNothing();
-			}
-			await tx
-				.delete(productAnalyticsRevenueOutbox)
-				.where(sql`${productAnalyticsRevenueOutbox.inboxId}=${row.inbox_id}`);
-		}
-		return pending.rows.length;
-	});
+function signedFactEventName(kind: SignedRevenueFact["kind"]) {
+	return kind === "purchase"
+		? PURCHASE_EVENT
+		: kind === "refund"
+			? REFUND_EVENT
+			: "subscription";
 }
-export async function cleanupRevenueFacts(limit = 1000, now = new Date()) {
-	const bounded = Math.min(10000, Math.max(1, Math.floor(limit)));
-	const timestamp = now.toISOString();
-	await withStatementTimeout(5000, async (tx) => {
-		await tx.execute(
-			sql`DELETE FROM ${productAnalyticsRevenueInbox} WHERE ctid IN (SELECT i.ctid FROM ${productAnalyticsRevenueInbox} i JOIN product_analytics_config c ON c.project_id=i.project_id WHERE i.expires_at<=${timestamp}::timestamp OR (i.payload->>'occurredAt')::timestamp<=${timestamp}::timestamp-c.retention_days*INTERVAL '1 day' ORDER BY i.expires_at LIMIT ${bounded} FOR UPDATE OF i SKIP LOCKED)`,
-		);
-		await tx.execute(
-			sql`DELETE FROM ${productAnalyticsRevenueFact} WHERE ctid IN (SELECT f.ctid FROM ${productAnalyticsRevenueFact} f JOIN product_analytics_config c ON c.project_id=f.project_id WHERE f.expires_at<=${timestamp}::timestamp OR f.occurred_at<=${timestamp}::timestamp-c.retention_days*INTERVAL '1 day' ORDER BY f.expires_at LIMIT ${bounded} FOR UPDATE OF f SKIP LOCKED)`,
-		);
-	});
+export interface RevenueEvent {
+	eventId: string;
+	name: string;
+	occurredAt: Date;
+	receivedAt: Date;
+	currency: string;
+	amountMinor: number;
 }
-export type RevenueFact = typeof productAnalyticsRevenueFact.$inferSelect;
-export function summarizeRevenue(facts: RevenueFact[]) {
+/** The revenue an event carries, or null for an event without money. */
+export function eventRevenue(
+	properties: Record<string, string | number | boolean | null>,
+): { amountMinor: number; currency: string } | null {
+	const amountMinor = properties[REVENUE_PROPERTY];
+	const currency = properties[CURRENCY_PROPERTY];
+	return typeof amountMinor === "number" &&
+		Number.isSafeInteger(amountMinor) &&
+		typeof currency === "string"
+		? { amountMinor, currency }
+		: null;
+}
+/** Per-currency totals: positive amounts are purchases, negative ones refunds. */
+export function summarizeRevenue(events: RevenueEvent[]) {
 	const groups = new Map<
 		string,
 		{
@@ -436,28 +377,24 @@ export function summarizeRevenue(facts: RevenueFact[]) {
 			refunds: number;
 			purchasesMinor: bigint;
 			refundsMinor: bigint;
-			subscriptionEvents: number;
 		}
 	>();
-	for (const fact of facts) {
-		const group = groups.get(fact.currency) ?? {
-			currency: fact.currency,
+	for (const event of events) {
+		const group = groups.get(event.currency) ?? {
+			currency: event.currency,
 			purchases: 0,
 			refunds: 0,
 			purchasesMinor: 0n,
 			refundsMinor: 0n,
-			subscriptionEvents: 0,
 		};
-		if (fact.kind === "purchase") {
-			group.purchases++;
-			group.purchasesMinor += BigInt(fact.amountMinor);
-		} else if (fact.kind === "refund") {
+		if (event.amountMinor < 0) {
 			group.refunds++;
-			group.refundsMinor += BigInt(fact.amountMinor);
+			group.refundsMinor -= BigInt(event.amountMinor);
 		} else {
-			group.subscriptionEvents++;
+			group.purchases++;
+			group.purchasesMinor += BigInt(event.amountMinor);
 		}
-		groups.set(fact.currency, group);
+		groups.set(event.currency, group);
 	}
 	return [...groups.values()]
 		.sort((a, b) => a.currency.localeCompare(b.currency))
@@ -466,15 +403,15 @@ export function summarizeRevenue(facts: RevenueFact[]) {
 			purchasesMinor: g.purchasesMinor.toString(),
 			refundsMinor: g.refundsMinor.toString(),
 			netMinor: (g.purchasesMinor - g.refundsMinor).toString(),
-			mrrMinor: null,
 		}));
 }
-export async function readRevenueFacts(
+/** Retained events that carry revenue, newest first. */
+export async function readRevenueEvents(
 	projectId: string,
 	start: Date,
 	end: Date,
 	now = new Date(),
-) {
+): Promise<RevenueEvent[]> {
 	const startMs = start.getTime();
 	const endMs = end.getTime();
 	const nowMs = now.getTime();
@@ -497,7 +434,7 @@ export async function readRevenueFacts(
 	if (!config) {
 		return [];
 	}
-	const events = await db.query.productAnalyticsRevenueFact.findMany({
+	const events = await db.query.productAnalyticsEvent.findMany({
 		where: {
 			projectId,
 			occurredAt: {
@@ -505,6 +442,14 @@ export async function readRevenueFacts(
 				lt: new Date(endMs),
 			},
 			expiresAt: { gt: new Date(nowMs) },
+			RAW: (event) => sql`${event.properties} ? ${REVENUE_PROPERTY}`,
+		},
+		columns: {
+			eventId: true,
+			name: true,
+			occurredAt: true,
+			receivedAt: true,
+			properties: true,
 		},
 		orderBy: { occurredAt: "desc", eventId: "desc" },
 		limit: 50001,
@@ -514,5 +459,8 @@ export async function readRevenueFacts(
 			message: "Revenue query too large; shorten the time range",
 		});
 	}
-	return events;
+	return events.flatMap(({ properties, ...event }) => {
+		const revenue = eventRevenue(properties);
+		return revenue ? [{ ...event, ...revenue }] : [];
+	});
 }

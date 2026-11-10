@@ -16,17 +16,10 @@ import { processEmailDomainsJob } from "./email-domains.js";
 import { processEmailInboundJob } from "./email-inbound.js";
 import { processInsightsAggregationJob } from "./insights-aggregator.js";
 import { processLogRetentionJob } from "./log-retention.js";
-import { processProductAnalyticsRevenueJob } from "./product-analytics-revenue.js";
 
 import type { WorkerJob } from "./types.js";
 
 export const JOBS: WorkerJob[] = [
-	{
-		name: "product-analytics-revenue",
-		lockKey: "worker:product-analytics-revenue:lock",
-		intervalMs: 15000,
-		execute: processProductAnalyticsRevenueJob,
-	},
 	{
 		name: "diagnostic-aggregation",
 		lockKey: "worker:diagnostic-aggregation:lock",
