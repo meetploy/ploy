@@ -42,13 +42,6 @@ interface RevenueEvent {
 	amountMinor: number;
 }
 
-interface RevenueSource {
-	id: string;
-	name: string;
-	createdAt: string;
-	revokedAt: string | null;
-}
-
 export function ProductRevenueView({
 	projectId,
 	window,
@@ -278,7 +271,6 @@ export function ProductRevenueView({
 					</div>
 				</CardContent>
 			</Card>
-			<LegacyRevenueSources projectId={projectId} />
 		</div>
 	);
 }
@@ -362,100 +354,6 @@ function DeleteMatchingEvents({
 						},
 					},
 				)
-			}
-		/>
-	);
-}
-
-/** Bridges created before revenue moved onto server events; shown only while one exists. */
-function LegacyRevenueSources({ projectId }: { projectId: string }) {
-	const sources = useProductQuery<{ sources: RevenueSource[] }>(
-		projectId,
-		"revenue/sources",
-	);
-	const { selectedOrganization } = useDashboardContext();
-	const canManage = canManageOrganization(selectedOrganization?.userRole);
-	if (!sources.data?.sources.length) {
-		return null;
-	}
-	return (
-		<Card>
-			<CardHeader>
-				<CardTitle>Legacy signed bridges</CardTitle>
-				<CardDescription>
-					Signed bridge facts are stored as server events. Send revenue on
-					server events instead, then revoke the bridge.
-				</CardDescription>
-			</CardHeader>
-			<CardContent className="divide-y">
-				{sources.data.sources.map((source) => (
-					<div
-						key={source.id}
-						className="flex flex-wrap items-center gap-3 py-4"
-					>
-						<div className="min-w-0 flex-1">
-							<p className="font-medium">{source.name}</p>
-							<p className="text-muted-foreground text-xs">
-								Created {source.createdAt.slice(0, 10)}
-							</p>
-						</div>
-						<Badge variant="outline">
-							{source.revokedAt ? "Revoked" : "Active"}
-						</Badge>
-						{canManage && (
-							<div className="flex flex-wrap gap-2">
-								{!source.revokedAt && (
-									<RevenueSourceAction
-										projectId={projectId}
-										source={source}
-										action="revoke"
-									/>
-								)}
-								<RevenueSourceAction
-									projectId={projectId}
-									source={source}
-									action="delete"
-								/>
-							</div>
-						)}
-					</div>
-				))}
-			</CardContent>
-		</Card>
-	);
-}
-
-function RevenueSourceAction({
-	projectId,
-	source,
-	action,
-}: {
-	projectId: string;
-	source: RevenueSource;
-	action: "revoke" | "delete";
-}) {
-	const mutation = useProductMutation<
-		{ success: boolean },
-		{ confirmation: "DELETE" }
-	>(
-		projectId,
-		`revenue/sources/${encodeURIComponent(source.id)}/${action}`,
-		"POST",
-	);
-	const label = action === "revoke" ? "Revoke bridge" : "Delete bridge";
-	return (
-		<DestructiveConfirmation
-			title={`${label}: ${source.name}?`}
-			description={
-				action === "revoke"
-					? "This bridge stops accepting revenue facts immediately. Revenue it already delivered stays in your events."
-					: "This bridge is permanently removed. Revenue it already delivered stays in your events."
-			}
-			trigger={label}
-			pending={mutation.isPending}
-			error={mutation.error?.message}
-			onConfirm={(done) =>
-				mutation.mutate({ confirmation: "DELETE" }, { onSuccess: () => done() })
 			}
 		/>
 	);

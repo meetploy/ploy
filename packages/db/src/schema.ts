@@ -77,8 +77,6 @@ export const secretEncryptionContexts = {
 	analyticsPersonDistinctId: "product_analytics_person.distinct_id",
 	analyticsPersonEmail: "product_analytics_person.email",
 	analyticsPersonOrganization: "product_analytics_person.organization_id",
-	productAnalyticsRevenueSigningSecret:
-		"product_analytics_revenue_source.signing_secret",
 	repositoryBrokerToken: "repository_broker_lease.token",
 	accountAccessToken: "account.access_token",
 	accountRefreshToken: "account.refresh_token",
@@ -3057,27 +3055,6 @@ export const productAnalyticsBudget = snakeCase.table(
 	(t) => [primaryKey({ columns: [t.projectId, t.month] })],
 );
 
-export const productAnalyticsRevenueSource = snakeCase.table(
-	"product_analytics_revenue_source",
-	{
-		id: cText().primaryKey().$defaultFn(shortid),
-		projectId: cText()
-			.notNull()
-			.references(() => productAnalyticsConfig.projectId, {
-				onDelete: "cascade",
-			}),
-		name: text().notNull(),
-		signingSecret: encryptedText(
-			secretEncryptionContexts.productAnalyticsRevenueSigningSecret,
-		).notNull(),
-		lawfulBasisAcknowledgedAt: timestamp().notNull(),
-		createdAt: timestamp().notNull().defaultNow(),
-		revokedAt: timestamp(),
-	},
-	(t) => [
-		index("product_analytics_revenue_source_project_idx").on(t.projectId),
-	],
-);
 /**
  * IDs an owner deleted, kept until the deleted row would have expired so a
  * client retry of the same event ID is ignored instead of re-ingested.
