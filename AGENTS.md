@@ -16,7 +16,7 @@ Skills live in `.agents/skills/` and are symlinked into `.claude/skills/`. Add n
 | ------------------------ | ---------------------------------------------------------------------------------------------- |
 | `local-test-environment` | Isolated UI/API, seeded password login, fresh signup invites, local Ploy Git and MinIO storage |
 | `migrations`             | Generating, editing, applying, or de-conflicting Drizzle migrations                            |
-| `pull-request`           | Opening/updating PRs, pushing branches, syncing with main, embedding screenshots in a PR body  |
+| `pull-request`           | Opening/updating PRs, syncing with main, screenshots, auto-merge through production rollout    |
 | `changelog`              | Writing a public changelog entry under `apps/ui/src/content/changelog`                         |
 | `blog`                   | Writing a blog post under `apps/ui/src/content/blog`                                           |
 | `knowledge-base`         | Writing a docs page with light/dark dashboard screenshots                                      |
