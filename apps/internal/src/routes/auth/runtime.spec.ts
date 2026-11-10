@@ -7,14 +7,21 @@ import { EmailAccessStatus, EmailDomainStatus } from "@meetploy/db";
 
 import { authEmailSender, authRoutes } from "./index.js";
 
-const { sqlite, findDeployment, findBinding, sendEmail, cookieDomainError } =
-	vi.hoisted(() => ({
-		sqlite: { db: null as DatabaseSync | null },
-		findDeployment: vi.fn(),
-		findBinding: vi.fn(),
-		sendEmail: vi.fn(),
-		cookieDomainError: vi.fn(),
-	}));
+const {
+	sqlite,
+	findDeployment,
+	findBinding,
+	sendEmail,
+	cookieDomainError,
+	getAuthBlockedEmailDomains,
+} = vi.hoisted(() => ({
+	sqlite: { db: null as DatabaseSync | null },
+	findDeployment: vi.fn(),
+	findBinding: vi.fn(),
+	sendEmail: vi.fn(),
+	cookieDomainError: vi.fn(),
+	getAuthBlockedEmailDomains: vi.fn(() => Promise.resolve(["duck.com"])),
+}));
 
 vi.mock("@meetploy/tools", () => ({
 	projectCookieDomainError: cookieDomainError,
@@ -68,6 +75,7 @@ vi.mock("@meetploy/db", async (importOriginal) => {
 	const actual = await importOriginal<object>();
 	return {
 		...actual,
+		getAuthBlockedEmailDomains,
 		db: {
 			query: {
 				deployment: { findFirst: findDeployment },
@@ -650,4 +658,65 @@ describe("shared domain trust after removal", () => {
 			}
 		},
 	);
+});
+
+describe("deployment auth sign-up email restrictions", () => {
+	const credential = ["runtime", "signup", "2026"].join("-");
+
+	beforeEach(() => {
+		sqlite.db = new DatabaseSync(":memory:");
+		findDeployment.mockReset();
+		findBinding.mockReset();
+		findDeployment.mockResolvedValue({
+			id: "dep_1",
+			branch: "main",
+			project: {
+				organizationId: "org_1",
+				name: "Shop",
+				repository: { defaultBranch: "main" },
+				organization: { id: "org_1", emailAccess: null, emailDomains: [] },
+			},
+		});
+	});
+
+	const signup = (email: string) =>
+		app.request("/runtime/proj_1/dep_1/auth/signup", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ email, password: credential }),
+		});
+
+	it("applies the binding's defaults with the platform's blocked domains", async () => {
+		findBinding.mockResolvedValue(
+			binding({
+				databaseId: `db_${Math.random().toString(36).slice(2)}`,
+				allowPlusAddresses: false,
+				blockDisposableEmails: true,
+			}),
+		);
+		const plus = await signup("a+1@gmail.com");
+		expect(plus.status).toBe(400);
+		expect(await plus.json()).toMatchObject({
+			code: "plus_address_not_allowed",
+		});
+		const disposable = await signup("me@duck.com");
+		expect(disposable.status).toBe(400);
+		expect(await disposable.json()).toMatchObject({
+			code: "email_domain_blocked",
+		});
+		expect((await signup("me@example.com")).status).toBe(200);
+		expect(getAuthBlockedEmailDomains).toHaveBeenCalled();
+	});
+
+	it("accepts both once the project turns them off", async () => {
+		findBinding.mockResolvedValue(
+			binding({
+				databaseId: `db_${Math.random().toString(36).slice(2)}`,
+				allowPlusAddresses: true,
+				blockDisposableEmails: false,
+			}),
+		);
+		expect((await signup("a+1@gmail.com")).status).toBe(200);
+		expect((await signup("me@duck.com")).status).toBe(200);
+	});
 });

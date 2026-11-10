@@ -643,6 +643,12 @@ function AuthSettingsPanel({
 	const emailApproved = email?.access?.status === "approved";
 	const [allowSignups, setAllowSignups] = useState(authBinding.allowSignups);
 	const [requireName, setRequireName] = useState(authBinding.requireName);
+	const [allowPlusAddresses, setAllowPlusAddresses] = useState(
+		authBinding.allowPlusAddresses,
+	);
+	const [blockDisposableEmails, setBlockDisposableEmails] = useState(
+		authBinding.blockDisposableEmails,
+	);
 	const [previewsEnabled, setPreviewsEnabled] = useState(
 		authBinding.previewsEnabled,
 	);
@@ -681,6 +687,8 @@ function AuthSettingsPanel({
 		emailCodeEnabled !== authBinding.emailCodeEnabled ||
 		allowSignups !== authBinding.allowSignups ||
 		requireName !== authBinding.requireName ||
+		allowPlusAddresses !== authBinding.allowPlusAddresses ||
+		blockDisposableEmails !== authBinding.blockDisposableEmails ||
 		previewsEnabled !== authBinding.previewsEnabled ||
 		hooksEnabled !== authBinding.hooksEnabled ||
 		sessionChanged ||
@@ -723,6 +731,8 @@ function AuthSettingsPanel({
 				emailCodeEnabled,
 				allowSignups,
 				requireName,
+				allowPlusAddresses,
+				blockDisposableEmails,
 				previewsEnabled,
 				hooksEnabled,
 				...sessionFields(session),
@@ -857,6 +867,20 @@ function AuthSettingsPanel({
 						description="Require metadata.name during password and passkey sign-up."
 						checked={requireName}
 						onCheckedChange={setRequireName}
+						disabled={disabled}
+					/>
+					<SettingRow
+						title="Allow plus addresses"
+						description="Let new users sign up with addresses like name+tag@example.com. When off, these sign-ups are refused; existing accounts can still sign in."
+						checked={allowPlusAddresses}
+						onCheckedChange={setAllowPlusAddresses}
+						disabled={disabled}
+					/>
+					<SettingRow
+						title="Block disposable emails"
+						description="Refuse sign-ups from disposable and forwarding email providers such as mailinator.com and duck.com. Existing accounts can still sign in."
+						checked={blockDisposableEmails}
+						onCheckedChange={setBlockDisposableEmails}
 						disabled={disabled}
 					/>
 					<SettingRow

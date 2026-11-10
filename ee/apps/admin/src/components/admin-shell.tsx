@@ -7,6 +7,7 @@ import {
 	LogOut,
 	Mail,
 	ServerCog,
+	ShieldCheck,
 	Ticket,
 } from "lucide-react";
 import Link from "next/link";
@@ -30,6 +31,7 @@ const NAV_ITEMS: NavItem[] = [
 	{ href: "/organizations", label: "Organizations", icon: Building2 },
 	{ href: "/invite-codes", label: "Invite codes", icon: Ticket },
 	{ href: "/email", label: "Email access", icon: Mail },
+	{ href: "/auth", label: "Auth", icon: ShieldCheck },
 	{ href: "/processes", label: "Processes", icon: ServerCog },
 ];
 

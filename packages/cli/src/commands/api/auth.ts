@@ -57,6 +57,8 @@ export interface AuthUpdateOptions {
 	json?: boolean;
 	allowSignups?: boolean;
 	requireName?: boolean;
+	allowPlusAddresses?: boolean;
+	blockDisposableEmails?: boolean;
 	password?: boolean;
 	passkey?: boolean;
 	magicLink?: boolean;
@@ -110,6 +112,22 @@ export function createAuthCommand(): Command {
 		.option("--no-allow-signups", "Only existing users can sign in")
 		.option("--require-name", "Ask for a name at sign-up")
 		.option("--no-require-name", "Do not ask for a name at sign-up")
+		.option(
+			"--allow-plus-addresses",
+			"Accept sign-ups from addresses like name+tag@example.com",
+		)
+		.option(
+			"--no-allow-plus-addresses",
+			"Refuse sign-ups from addresses containing a plus sign",
+		)
+		.option(
+			"--block-disposable-emails",
+			"Refuse sign-ups from disposable and forwarding email domains",
+		)
+		.option(
+			"--no-block-disposable-emails",
+			"Accept sign-ups from disposable and forwarding email domains",
+		)
 		.option("--password", "Enable email and password sign-in")
 		.option("--no-password", "Disable email and password sign-in")
 		.option("--passkey", "Enable passkey sign-in")
@@ -295,6 +313,12 @@ function printBinding(binding: AuthBinding): void {
 		`  Sign-ups:             ${binding.allowSignups ? "open" : "closed"}`,
 	);
 	console.log(`  Require name:         ${binding.requireName ? "yes" : "no"}`);
+	console.log(
+		`  Plus addresses:       ${binding.allowPlusAddresses ? "allowed" : "refused at sign-up"}`,
+	);
+	console.log(
+		`  Disposable emails:    ${binding.blockDisposableEmails ? "refused at sign-up" : "allowed"}`,
+	);
 	console.log(`  Sign-in methods:      ${signInMethods(binding)}`);
 	console.log(
 		`  Email verification:   ${binding.requireEmailVerification ? "required" : "not required"}`,
@@ -475,6 +499,8 @@ export async function buildAuthBindingUpdate(
 	const body: UpdateAuthBindingBody = {
 		allowSignups: options.allowSignups,
 		requireName: options.requireName,
+		allowPlusAddresses: options.allowPlusAddresses,
+		blockDisposableEmails: options.blockDisposableEmails,
 		passwordEnabled: options.password,
 		passkeyEnabled: options.passkey,
 		magicLinkEnabled: options.magicLink,

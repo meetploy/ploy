@@ -75,19 +75,21 @@ you changed in the dashboard. Requiring email verification also needs
 
 Open **Auth** in the dashboard and select your project. The **Settings** tab has:
 
-| Setting               | Description                                                                                                                                                             |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Email and password    | Allow sign-up and sign-in with a password.                                                                                                                              |
-| Magic link            | Allow sign-in, and sign-up when allowed, with a one-time link sent by email. Needs email enabled for the organization. See [Sign-in links](/auth/emails#sign-in-links). |
-| Email code            | Allow sign-in, and sign-up when allowed, with a 6-digit code sent by email. Needs email enabled for the organization. See [Sign-in codes](/auth/emails#sign-in-codes).  |
-| Passkeys              | Allow sign-up and sign-in with Face ID, Touch ID, Windows Hello, or a security key.                                                                                     |
-| Google, Apple, GitHub | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register.                                                                     |
-| Allow sign-ups        | When off, only existing users can sign in, with any method.                                                                                                             |
-| Require name          | Password and passkey sign-ups must send `metadata.name`.                                                                                                                |
-| Sessions              | Session lifetime, extending active sessions, maximum session age, and the session cookie cache. See [Sessions](/auth/sessions).                                         |
-| Share sessions        | Sign users in once across a verified custom domain's subdomains. Off by default. See [Sessions across subdomains](/auth/subdomains).                                    |
-| Emails                | Require email verification, and the address auth emails are sent from. See [Emails, sign-in links and passwords](/auth/emails).                                         |
-| Email templates       | Change the subject and text of each auth email. See [Email templates](/auth/emails#email-templates).                                                                    |
+| Setting                 | Description                                                                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Email and password      | Allow sign-up and sign-in with a password.                                                                                                                                     |
+| Magic link              | Allow sign-in, and sign-up when allowed, with a one-time link sent by email. Needs email enabled for the organization. See [Sign-in links](/auth/emails#sign-in-links).        |
+| Email code              | Allow sign-in, and sign-up when allowed, with a 6-digit code sent by email. Needs email enabled for the organization. See [Sign-in codes](/auth/emails#sign-in-codes).         |
+| Passkeys                | Allow sign-up and sign-in with Face ID, Touch ID, Windows Hello, or a security key.                                                                                            |
+| Google, Apple, GitHub   | Enter the provider credentials, then turn the provider on. Each shows the callback URL to register.                                                                            |
+| Allow sign-ups          | When off, only existing users can sign in, with any method.                                                                                                                    |
+| Require name            | Password and passkey sign-ups must send `metadata.name`.                                                                                                                       |
+| Allow plus addresses    | Off by default: new accounts cannot use addresses with a `+` tag, such as `name+tag@example.com`. Existing accounts still sign in.                                             |
+| Block disposable emails | On by default: new accounts cannot use disposable or forwarding email providers, such as `mailinator.com` or `duck.com`, or their subdomains. Existing accounts still sign in. |
+| Sessions                | Session lifetime, extending active sessions, maximum session age, and the session cookie cache. See [Sessions](/auth/sessions).                                                |
+| Share sessions          | Sign users in once across a verified custom domain's subdomains. Off by default. See [Sessions across subdomains](/auth/subdomains).                                           |
+| Emails                  | Require email verification, and the address auth emails are sent from. See [Emails, sign-in links and passwords](/auth/emails).                                                |
+| Email templates         | Change the subject and text of each auth email. See [Email templates](/auth/emails#email-templates).                                                                           |
 
 Changes take effect on the next request; no redeploy is needed. At least one sign-in method must stay on.
 

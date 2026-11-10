@@ -67,6 +67,16 @@ export interface AuthSettings {
 	emailCodeEnabled: boolean;
 	allowSignups: boolean;
 	requireName: boolean;
+	/**
+	 * Let new accounts register with sub-addresses like `name+tag@example.com`.
+	 * Missing allows them; existing accounts can always sign in.
+	 */
+	allowPlusAddresses?: boolean;
+	/**
+	 * Refuse new accounts on the domains `AuthRuntime.blockedEmailDomains`
+	 * returns, and their subdomains. Missing does not block.
+	 */
+	blockDisposableEmails?: boolean;
 	/** Session lifetime in seconds. */
 	sessionExpiry: number;
 	/**
@@ -162,6 +172,11 @@ export interface AuthRuntime {
 	hooks?: AuthHooksRuntime | null;
 	/** Validated configured domain, including for binding calls without a public host. */
 	validatedCookieDomain?: string | null;
+	/**
+	 * Platform-wide blocked registration domains, read only while a sign-up
+	 * checks `settings.blockDisposableEmails`.
+	 */
+	blockedEmailDomains?: () => Promise<readonly string[]>;
 }
 
 export interface StoredUser {

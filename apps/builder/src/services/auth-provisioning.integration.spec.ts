@@ -69,6 +69,9 @@ describe("auth binding publication", () => {
 			allowSignups: false,
 			schemaReady: false,
 			databaseId: first,
+			// New projects refuse plus addresses and disposable domains.
+			allowPlusAddresses: false,
+			blockDisposableEmails: true,
 		});
 		await db
 			.update(tables.projectAuthBinding)

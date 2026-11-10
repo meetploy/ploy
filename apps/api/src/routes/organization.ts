@@ -2372,6 +2372,16 @@ const authBindingSchema = z.object({
 	bindingName: z.string(),
 	allowSignups: z.boolean(),
 	requireName: z.boolean(),
+	allowPlusAddresses: z
+		.boolean()
+		.describe(
+			"Let new accounts sign up with addresses like name+tag@example.com. Existing accounts can always sign in.",
+		),
+	blockDisposableEmails: z
+		.boolean()
+		.describe(
+			"Refuse new accounts on Ploy's list of disposable and forwarding email domains. Existing accounts can always sign in.",
+		),
 	/** Previews share production users, sessions and database. */
 	previewsEnabled: z.boolean(),
 	passwordEnabled: z.boolean(),
@@ -2439,6 +2449,8 @@ function serializeAuthBinding(
 		bindingName: binding.bindingName,
 		allowSignups: binding.allowSignups,
 		requireName: binding.requireName,
+		allowPlusAddresses: binding.allowPlusAddresses,
+		blockDisposableEmails: binding.blockDisposableEmails,
 		previewsEnabled: binding.previewsEnabled,
 		passwordEnabled: binding.passwordEnabled,
 		passkeyEnabled: binding.passkeyEnabled,
@@ -2617,6 +2629,8 @@ function customAuthScopes(provider: AuthProvider, scopes: string[]): string[] {
 const updateAuthBindingSettingsSchema = z.object({
 	allowSignups: z.boolean().optional(),
 	requireName: z.boolean().optional(),
+	allowPlusAddresses: z.boolean().optional(),
+	blockDisposableEmails: z.boolean().optional(),
 	previewsEnabled: z.boolean().optional(),
 	passwordEnabled: z.boolean().optional(),
 	passkeyEnabled: z.boolean().optional(),
