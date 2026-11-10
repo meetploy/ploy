@@ -55,6 +55,7 @@ export interface ProjectListOptions {
 }
 
 export interface ProjectDeployOptions {
+	clearCache?: boolean;
 	json?: boolean;
 }
 
@@ -170,6 +171,10 @@ export function createProjectCommand(): Command {
 		.command("deploy <projectId> <ref>")
 		.alias("redeploy")
 		.description("Deploy a project from a git ref (branch, tag, or commit)")
+		.option(
+			"--clear-cache",
+			"Build in a fresh environment instead of reusing the branch's build cache",
+		)
 		.option("--json", "Output as JSON")
 		.addHelpText(
 			"after",
@@ -179,6 +184,7 @@ export function createProjectCommand(): Command {
 				"  ploy api project deploy proj123 main",
 				"  ploy api project deploy proj123 v1.0.0",
 				"  ploy api project deploy proj123 abc1234 --json",
+				"  ploy api project redeploy proj123 main --clear-cache",
 			].join("\n"),
 		)
 		.action(
@@ -810,7 +816,7 @@ export async function deployProject(
 			"/projects/{id}/deploy",
 			{
 				params: { path: { id: projectId } },
-				body: { ref },
+				body: options.clearCache ? { ref, clearCache: true } : { ref },
 			},
 		)) as {
 			data?: DeployResponse;

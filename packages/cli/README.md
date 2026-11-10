@@ -150,13 +150,13 @@ Interact with the Ploy platform API (requires `ploy auth login`).
 # Deployments
 ploy api deployment list
 ploy api deployment view <id>
-ploy api deployment retry <id>
+ploy api deployment retry <id> [--clear-cache]
 ploy api deployment logs <id>
 
 # Projects
 ploy api project create owner/repo --org <organization-id>
 ploy api project list
-ploy api project deploy <project-id> <ref>
+ploy api project deploy <project-id> <ref> [--clear-cache]
 ploy api project delete <project-id>
 
 # Ploy Git repositories

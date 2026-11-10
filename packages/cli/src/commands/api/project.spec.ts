@@ -335,6 +335,31 @@ describe("project command", () => {
 			);
 		});
 
+		it("redeploys without the build cache with --clear-cache", async () => {
+			mockClient.POST.mockResolvedValueOnce({
+				data: {
+					deployment: {
+						id: "deploy124",
+						branch: "main",
+						commitSha: "abc12345678",
+						status: "pending",
+					},
+					resolvedFrom: { inputRef: "main", refType: "branch" },
+					isNewDeployment: true,
+				},
+				error: undefined,
+				response: { status: 201 },
+			});
+
+			await runProject(["redeploy", "proj1", "main", "--clear-cache"]);
+
+			expect(mockClient.POST).toHaveBeenCalledWith("/projects/{id}/deploy", {
+				params: { path: { id: "proj1" } },
+				body: { ref: "main", clearCache: true },
+			});
+			expect(consoleOutput.join("\n")).toContain("deploy124");
+		});
+
 		it("requires a ref", async () => {
 			await expect(runProject(["deploy", "proj1"])).rejects.toThrow(
 				"process.exit(1)",

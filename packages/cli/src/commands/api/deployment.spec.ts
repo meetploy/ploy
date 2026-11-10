@@ -212,7 +212,7 @@ describe("deployment command", () => {
 				data: {
 					deployments: [
 						{
-							id: "deploy001",
+							id: "00028XuGHaAbCdEfGhIj",
 							status: "success",
 							branch: "main",
 							commitSha: "abc12345",
@@ -251,10 +251,10 @@ describe("deployment command", () => {
 				Deployments
 				===========
 
-				ID          STATUS      BRANCH              COMMIT    CREATED
-				----------------------------------------------------------------------
-				deploy001  success     main                abc12345  1/15/2024
-				deploy002  failure     feature/test        def67890  1/14/2024
+				ID                    STATUS      BRANCH              COMMIT    CREATED
+				--------------------------------------------------------------------------------
+				00028XuGHaAbCdEfGhIj  success     main                abc12345  1/15/2024
+				deploy002             failure     feature/test        def67890  1/14/2024
 				"
 			`);
 		});
@@ -300,7 +300,7 @@ describe("deployment command", () => {
 				data: {
 					deployments: [
 						{
-							id: "deploy001",
+							id: "00028XuGHaAbCdEfGhIj",
 							status: "success",
 							branch: "main",
 							commitSha: "abc12345",
@@ -348,10 +348,10 @@ describe("deployment command", () => {
 				Deployments
 				===========
 
-				ID          STATUS      PROJECT               BRANCH              COMMIT    CREATED
-				------------------------------------------------------------------------------------------
-				deploy001   success     my-project            main                abc12345  1/15/2024
-				deploy002   failure     other-project         feature/test        def67890  1/14/2024
+				ID                    STATUS      PROJECT               BRANCH              COMMIT    CREATED
+				----------------------------------------------------------------------------------------------------
+				00028XuGHaAbCdEfGhIj  success     my-project            main                abc12345  1/15/2024
+				deploy002             failure     other-project         feature/test        def67890  1/14/2024
 				"
 			`);
 		});
@@ -371,6 +371,10 @@ describe("deployment command", () => {
 
 			await runDeployment(["retry", "deploy123"]);
 
+			expect(mockClient.POST).toHaveBeenCalledWith(
+				"/deployments/{deploymentId}/retry",
+				{ params: { path: { deploymentId: "deploy123" } } },
+			);
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"Retrying deployment deploy123...
 
@@ -379,6 +383,31 @@ describe("deployment command", () => {
 				  New Deployment ID: deploy456
 				  Message: Deployment retry initiated"
 			`);
+		});
+
+		it("retries without the build cache with --clear-cache", async () => {
+			mockClient.POST.mockResolvedValueOnce({
+				data: {
+					success: true,
+					message: "Deployment retry initiated",
+					newDeploymentId: "deploy457",
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runDeployment(["retry", "deploy123", "--clear-cache"]);
+
+			expect(mockClient.POST).toHaveBeenCalledWith(
+				"/deployments/{deploymentId}/retry",
+				{
+					params: { path: { deploymentId: "deploy123" } },
+					body: { clearCache: true },
+				},
+			);
+			expect(consoleOutput[0]).toBe(
+				"Retrying deployment deploy123 without the build cache...",
+			);
 		});
 
 		it("handles retry error for non-failed deployment", async () => {
