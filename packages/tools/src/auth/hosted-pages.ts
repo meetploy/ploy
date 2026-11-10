@@ -1,3 +1,5 @@
+import { SIGNUP_EMAIL_RESTRICTION_MESSAGES } from "@meetploy/shared";
+
 import { OAUTH_PROVIDERS } from "./oauth.js";
 import { MIN_PASSWORD_LENGTH } from "./password.js";
 
@@ -40,6 +42,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 		"An account with this email already exists. Sign in with your existing method first.",
 	signups_disabled: "Sign-ups are disabled for this app.",
 	signup_blocked: "Sign-up is not allowed for this account.",
+	...SIGNUP_EMAIL_RESTRICTION_MESSAGES,
 	signin_blocked: "Sign-in is not allowed for this account.",
 	hook_failed: "Sign-in is temporarily unavailable. Please try again.",
 	email_required: "The provider did not share a verified email address.",

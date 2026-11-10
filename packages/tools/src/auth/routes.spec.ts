@@ -1,7 +1,7 @@
 import { pbkdf2Sync, scryptSync } from "node:crypto";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import * as webauthn from "@simplewebauthn/server";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runAuthHook } from "@meetploy/shared";
@@ -3628,5 +3628,216 @@ describe("sign-in methods", () => {
 			json({ userIds: [] }),
 		);
 		expect(await empty.json()).toEqual({ users: [] });
+	});
+});
+
+describe("sign-up email restrictions", () => {
+	const restricted = { allowPlusAddresses: false, blockDisposableEmails: true };
+	const blockedEmailDomains = () =>
+		Promise.resolve(["duck.com", "mailinator.com"]);
+	const credential = ["restricted", "signup", "2026"].join("-");
+	const googleClientKey = ["google", "client", "key"].join("-");
+
+	it("refuses password sign-ups with a plus address or a blocked domain", async () => {
+		const { app, store } = setup(restricted, { blockedEmailDomains });
+		const plus = await app.request("/signup", signupBody("a+1@gmail.com"));
+		expect(plus.status).toBe(400);
+		expect(await plus.json()).toMatchObject({
+			code: "plus_address_not_allowed",
+			message: expect.stringContaining("plus sign") as string,
+		});
+		for (const email of [
+			"me@duck.com",
+			"me@DUCK.com",
+			"me@eu.mailinator.com",
+		]) {
+			const blocked = await app.request("/signup", signupBody(email));
+			expect(blocked.status).toBe(400);
+			expect(await blocked.json()).toMatchObject({
+				code: "email_domain_blocked",
+			});
+		}
+		await app.request("/config");
+		expect(
+			store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+		const allowed = await app.request("/signup", signupBody("me@notduck.com"));
+		expect(allowed.status).toBe(200);
+	});
+
+	it("accepts both once the project turns the restrictions off", async () => {
+		const { app } = setup(
+			{ allowPlusAddresses: true, blockDisposableEmails: false },
+			{ blockedEmailDomains },
+		);
+		expect(
+			(await app.request("/signup", signupBody("a+1@gmail.com"))).status,
+		).toBe(200);
+		expect(
+			(await app.request("/signup", signupBody("me@duck.com"))).status,
+		).toBe(200);
+	});
+
+	it("checks plus addresses and domains independently", async () => {
+		const plusOnly = setup(
+			{ allowPlusAddresses: false, blockDisposableEmails: false },
+			{ blockedEmailDomains },
+		);
+		expect(
+			(await plusOnly.app.request("/signup", signupBody("me@duck.com"))).status,
+		).toBe(200);
+		const domainsOnly = setup(
+			{ allowPlusAddresses: true, blockDisposableEmails: true },
+			{ blockedEmailDomains },
+		);
+		expect(
+			(await domainsOnly.app.request("/signup", signupBody("a+1@gmail.com")))
+				.status,
+		).toBe(200);
+	});
+
+	it("reads the blocked domains only for sign-ups that block them", async () => {
+		const loader = vi.fn(blockedEmailDomains);
+		const off = setup(
+			{ allowPlusAddresses: true, blockDisposableEmails: false },
+			{ blockedEmailDomains: loader },
+		);
+		await off.app.request("/signup", signupBody("a@example.com"));
+		await off.app.request(
+			"/signin",
+			json({ email: "a@example.com", password: credential }),
+		);
+		expect(loader).not.toHaveBeenCalled();
+
+		const on = setup(restricted, { blockedEmailDomains: loader });
+		await on.app.request("/signup", signupBody("b@example.com"));
+		expect(loader).toHaveBeenCalled();
+	});
+
+	it("still signs in existing accounts on restricted addresses", async () => {
+		const { app, runtime } = setup(
+			{ allowPlusAddresses: true, blockDisposableEmails: false },
+			{ blockedEmailDomains },
+		);
+		for (const email of ["a+1@gmail.com", "me@duck.com"]) {
+			expect(
+				(await app.request("/signup", signupBody(email, credential))).status,
+			).toBe(200);
+		}
+		runtime.settings.allowPlusAddresses = false;
+		runtime.settings.blockDisposableEmails = true;
+		for (const email of ["a+1@gmail.com", "me@duck.com"]) {
+			const signin = await app.request(
+				"/signin",
+				json({ email, password: credential }),
+			);
+			expect(signin.status).toBe(200);
+		}
+	});
+
+	it("refuses sign-in links that would create a restricted account", async () => {
+		const context = withInbox(
+			{ ...restricted, magicLinkEnabled: true },
+			{ blockedEmailDomains },
+		);
+		const res = await context.app.request(
+			"/magic-link",
+			json({ email: "me@duck.com" }),
+		);
+		await settle();
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({ code: "email_domain_blocked" });
+		expect(context.inbox).toHaveLength(0);
+	});
+
+	it("refuses a sign-in link sent before the domain was blocked", async () => {
+		const context = withInbox(
+			{ magicLinkEnabled: true },
+			{ blockedEmailDomains },
+		);
+		await requestMagicLink(context, { email: "me@duck.com" });
+		const { token } = lastMagicLink(context);
+		context.runtime.settings.blockDisposableEmails = true;
+		const verify = await context.app.request(
+			"/magic-link/verify",
+			verifyForm(token),
+		);
+		expect(verify.headers.get("Location")).toContain(
+			"ploy_auth_error=email_domain_blocked",
+		);
+		expect(
+			context.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+	});
+
+	it("still emails sign-in links to existing accounts on restricted addresses", async () => {
+		const context = withInbox(
+			{ magicLinkEnabled: true, allowPlusAddresses: true },
+			{ blockedEmailDomains },
+		);
+		await context.app.request("/signup", signupBody("a+1@gmail.com"));
+		context.runtime.settings.allowPlusAddresses = false;
+		const res = await context.app.request(
+			"/magic-link",
+			json({ email: "a+1@gmail.com" }),
+		);
+		await settle();
+		expect(res.status).toBe(200);
+		expect(context.inbox.some((m) => m.to === "a+1@gmail.com")).toBe(true);
+	});
+
+	it("refuses passkey sign-ups with a restricted address", async () => {
+		const { app } = setup(restricted, { blockedEmailDomains });
+		const res = await app.request(
+			"/passkey/register/options",
+			json({ email: "a+b@example.com" }, { Origin: "https://app.example.com" }),
+		);
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			code: "plus_address_not_allowed",
+		});
+	});
+
+	it("refuses social sign-ups on a blocked domain but links existing accounts", async () => {
+		const providers = {
+			google: { clientId: "google-client", clientSecret: googleClientKey },
+		};
+		const blocked = setup(
+			{ ...restricted, providers },
+			{
+				blockedEmailDomains,
+				fetch: googleFetch({
+					sub: "g-blocked",
+					email: "me@duck.com",
+					email_verified: true,
+				}),
+			},
+		);
+		const refused = await googleSignIn(blocked.app);
+		expect(refused.headers.get("Location")).toBe(
+			"https://app.example.com/welcome?ploy_auth_error=email_domain_blocked",
+		);
+		expect(
+			blocked.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_users").get(),
+		).toEqual({ n: 0 });
+
+		const existing = setup(
+			{ providers },
+			{
+				blockedEmailDomains,
+				fetch: googleFetch({
+					sub: "g-existing",
+					email: "me@duck.com",
+					email_verified: true,
+				}),
+			},
+		);
+		await existing.app.request("/signup", signupBody("me@duck.com"));
+		existing.runtime.settings.allowPlusAddresses = false;
+		existing.runtime.settings.blockDisposableEmails = true;
+		const linked = await googleSignIn(existing.app);
+		expect(linked.headers.get("Location")).toBe(
+			"https://app.example.com/welcome",
+		);
 	});
 });

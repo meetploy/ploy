@@ -12,7 +12,12 @@ import {
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
-import { parseAuthScopes, supportsCustomAuthScopes } from "@meetploy/shared";
+import {
+	parseAuthScopes,
+	SIGNUP_EMAIL_RESTRICTION_MESSAGES,
+	signupEmailRestriction,
+	supportsCustomAuthScopes,
+} from "@meetploy/shared";
 
 import { createAuthAnalyticsRoutes } from "./analytics.js";
 import {
@@ -583,6 +588,7 @@ async function createUser(
 	source: AuthSource,
 	approved = false,
 ): Promise<StoredUser> {
+	await assertSignupEmailAllowed(rt, input.email);
 	const metadata = approved
 		? input.metadata
 		: await approveSignUp(rt, {
@@ -1061,6 +1067,9 @@ async function requestSignInEmail(
 		// The link or code will create the account, so it needs what sign-up needs.
 		readMetadata(body, rt.settings.requireName);
 	}
+	if (signup) {
+		await assertSignupEmailAllowed(rt, email);
+	}
 	await rateLimitEmailRequest(rt, email);
 	await deleteExpiredTokens(rt);
 	if (user || signup) {
@@ -1250,6 +1259,33 @@ function requirePassword(rt: AuthRuntime): void {
 function requireSignups(rt: AuthRuntime): void {
 	if (!rt.settings.allowSignups) {
 		throw new AuthHttpError(403, "Sign-ups are disabled", "signups_disabled");
+	}
+}
+
+/**
+ * Refuse a new account's address when the project disallows plus addresses or
+ * blocks the platform's disposable domains. Only account creation is checked,
+ * so existing accounts keep signing in with any method.
+ */
+async function assertSignupEmailAllowed(
+	rt: AuthRuntime,
+	email: string,
+): Promise<void> {
+	const blockDisposableEmails = rt.settings.blockDisposableEmails === true;
+	const restriction = signupEmailRestriction(email, {
+		allowPlusAddresses: rt.settings.allowPlusAddresses !== false,
+		blockDisposableEmails,
+		blockedDomains:
+			blockDisposableEmails && rt.blockedEmailDomains
+				? await rt.blockedEmailDomains()
+				: [],
+	});
+	if (restriction) {
+		throw new AuthHttpError(
+			400,
+			SIGNUP_EMAIL_RESTRICTION_MESSAGES[restriction],
+			restriction,
+		);
 	}
 }
 
@@ -1785,6 +1821,7 @@ export function createAuthRoutes(
 			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const body = await readJson(c);
 			const email = readEmail(body);
+			await assertSignupEmailAllowed(rt, email);
 			const password = requireString(body, "password", "Password");
 			const passwordError = validatePasswordStrength(password);
 			if (passwordError) {
@@ -2515,6 +2552,7 @@ export function createAuthRoutes(
 						"user_exists",
 					);
 				}
+				await assertSignupEmailAllowed(rt, email);
 				flow = {
 					kind: "passkey-register",
 					origin,

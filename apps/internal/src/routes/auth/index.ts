@@ -11,6 +11,7 @@ import {
 	EmailDomainKind,
 	EmailDomainStatus,
 	EmailPurpose,
+	getAuthBlockedEmailDomains,
 } from "@meetploy/db";
 import { EmailError, sendEmail } from "@meetploy/email";
 import { setDiagnosticOrganization } from "@meetploy/instrumentation";
@@ -48,6 +49,32 @@ export const redisRateLimiter: RateLimiter = {
 		);
 	},
 };
+
+/** Admin edits reach sign-ups within this long. */
+const BLOCKED_EMAIL_DOMAINS_TTL_MS = 60_000;
+let blockedEmailDomainsCache: {
+	value: Promise<readonly string[]>;
+	expiresAt: number;
+} | null = null;
+
+/** The platform's blocked registration domains, cached briefly per process. */
+export function cachedBlockedEmailDomains(): Promise<readonly string[]> {
+	const now = Date.now();
+	if (!blockedEmailDomainsCache || blockedEmailDomainsCache.expiresAt <= now) {
+		const value = getAuthBlockedEmailDomains();
+		blockedEmailDomainsCache = {
+			value,
+			expiresAt: now + BLOCKED_EMAIL_DOMAINS_TTL_MS,
+		};
+		// A failed read must not be served for the rest of the window.
+		value.catch(() => {
+			if (blockedEmailDomainsCache?.value === value) {
+				blockedEmailDomainsCache = null;
+			}
+		});
+	}
+	return blockedEmailDomainsCache.value;
+}
 
 function databaseStore(databaseId: string): AuthStore {
 	return {
@@ -305,6 +332,8 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			emailCodeEnabled: binding.emailCodeEnabled,
 			allowSignups: binding.allowSignups,
 			requireName: binding.requireName,
+			allowPlusAddresses: binding.allowPlusAddresses,
+			blockDisposableEmails: binding.blockDisposableEmails,
 			sessionExpiry: binding.sessionExpiry,
 			sessionUpdateAge: binding.sessionUpdateAge,
 			sessionMaxLifetime: binding.sessionMaxLifetime,
@@ -343,6 +372,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			},
 		}),
 		onEmailError: logEmailError(projectId),
+		blockedEmailDomains: cachedBlockedEmailDomains,
 		hooks: binding.hooksEnabled
 			? deploymentAuthHooks({
 					projectId,

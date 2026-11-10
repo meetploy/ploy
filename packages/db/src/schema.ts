@@ -2442,6 +2442,10 @@ export const projectAuthBinding = snakeCase.table(
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(true), // Require email verification
 		requireName: boolean().notNull().default(false), // Require name during signup
+		// Accept sign-up addresses like name+tag@example.com.
+		allowPlusAddresses: boolean().notNull().default(false),
+		// Refuse sign-ups from the platform's blocked registration domains.
+		blockDisposableEmails: boolean().notNull().default(true),
 		passwordEnabled: boolean().notNull().default(true),
 		passkeyEnabled: boolean().notNull().default(false),
 		magicLinkEnabled: boolean().notNull().default(false),
@@ -2472,6 +2476,20 @@ export const projectAuthBinding = snakeCase.table(
 		unique("project_auth_binding_project_unique").on(table.projectId),
 	],
 );
+
+// Admin-managed platform-wide settings, one row per setting key. `enabled` is
+// the on/off state; `value` carries the setting's payload when it needs one
+// (e.g. the blocked registration domains as a JSON array).
+export const systemSetting = snakeCase.table("system_setting", {
+	id: text().primaryKey(),
+	createdAt: timestamp().notNull().defaultNow(),
+	updatedAt: timestamp()
+		.notNull()
+		.defaultNow()
+		.$onUpdate(() => new Date()),
+	enabled: boolean().notNull(),
+	value: text(),
+});
 
 // Social sign-in provider credentials for a project's Ploy Auth
 export const projectAuthProvider = snakeCase.table(

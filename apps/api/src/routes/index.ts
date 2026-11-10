@@ -6,6 +6,7 @@ import { repositoryBrokerRoutes } from "@/services/repository-broker-native.js";
 
 import { db } from "@meetploy/db";
 
+import adminAuth from "./admin-auth.js";
 import adminEmail from "./admin-email.js";
 import adminInviteCodes from "./admin-invite-codes.js";
 import adminOrganizations from "./admin-organizations.js";
@@ -169,3 +170,4 @@ routes.route("/admin", adminOrganizations);
 routes.route("/admin", adminProcesses);
 routes.route("/admin", adminInviteCodes);
 routes.route("/admin", adminEmail);
+routes.route("/admin", adminAuth);
