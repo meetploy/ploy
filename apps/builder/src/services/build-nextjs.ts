@@ -8,6 +8,7 @@ import {
 	writeFile,
 	cp,
 } from "fs/promises";
+import { createRequire } from "module";
 import { join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
@@ -111,6 +112,75 @@ export async function patchOpenNextPreviewProps(
 				SERVER_MANIFEST_GLOB,
 				SERVER_MANIFEST_GLOB_WITH_PREVIEW_PROPS,
 			),
+			"utf-8",
+		);
+		await rename(staged, file);
+		patched.push(file);
+	}
+	return patched;
+}
+
+const CONFIG_HEADERS_RETURN = "return routesManifest.headers;";
+const CONFIG_HEADERS_WITH_ON_MATCH =
+	"return [...(routesManifest.headers ?? []), ...(routesManifest.onMatchHeaders ?? [])];";
+
+/**
+ * Next.js puts the `x-nextjs-deployment-id` header for RSC and `_next/data`
+ * responses in `onMatchHeaders` of `routes-manifest.json`, not `headers`,
+ * and sets it itself only when it renders the response. OpenNext (through at
+ * least `@opennextjs/aws` 4.1.15) reads only `headers`, so a page answered
+ * from the cache (`nextjs.cache: static`) carried no deployment id, and the
+ * client router threw away every prefetch as coming from another build:
+ * each click on a prefetched link fetched the page again. Apply
+ * `onMatchHeaders` together with `headers`, which OpenNext matches the same
+ * way (`has` conditions included) on every response.
+ *
+ * Returns the adapter files that were patched.
+ */
+export async function patchOpenNextOnMatchHeaders(
+	dirs: string[],
+): Promise<string[]> {
+	const patched: string[] = [];
+	const seen = new Set<string>();
+	for (const dir of dirs) {
+		let file: string;
+		try {
+			const cloudflare = await realpath(
+				join(dir, "node_modules", "@opennextjs", "cloudflare", "package.json"),
+			);
+			file = await realpath(
+				createRequire(cloudflare).resolve(
+					"@opennextjs/aws/adapters/config/util.js",
+				),
+			);
+		} catch {
+			continue;
+		}
+		if (seen.has(file)) {
+			continue;
+		}
+		seen.add(file);
+		const contents = await readFile(file, "utf-8");
+		const start = contents.indexOf("export function loadConfigHeaders(");
+		const end = contents.indexOf("\n}", start);
+		if (start === -1 || end === -1) {
+			continue;
+		}
+		const body = contents.slice(start, end);
+		if (
+			body.includes("onMatchHeaders") ||
+			!body.includes(CONFIG_HEADERS_RETURN)
+		) {
+			continue;
+		}
+		// Swap in a new file instead of writing in place: package managers
+		// hard-link node_modules files to their shared content store.
+		const staged = `${file}.ploy-${String(process.pid)}`;
+		await writeFile(
+			staged,
+			contents.slice(0, start) +
+				body.replace(CONFIG_HEADERS_RETURN, CONFIG_HEADERS_WITH_ON_MATCH) +
+				contents.slice(end),
 			"utf-8",
 		);
 		await rename(staged, file);
@@ -426,6 +496,18 @@ export default defineCloudflareConfig({
 
 	const patched = await patchOpenNextPreviewProps([projectDir, workingDir]);
 	await patchOpenNextAssetResolver([projectDir, workingDir]);
+	const patchedHeaders = await patchOpenNextOnMatchHeaders([
+		projectDir,
+		workingDir,
+	]);
+	if (patchedHeaders.length > 0) {
+		const message =
+			"Patched @opennextjs/aws to send the deployment id on cached pages (routes-manifest onMatchHeaders)";
+		logger.info(message, { files: patchedHeaders });
+		if (deploymentId) {
+			await addLogEntry(deploymentId, BuildLogLevel.INFO, message);
+		}
+	}
 	if (usesGeneratedConfig) {
 		await patchOpenNextRequestContext([projectDir, workingDir]);
 	}

@@ -78,5 +78,6 @@ For unattended services, declare `ai: true` in `ploy.yaml` and use the platform-
 - Use TypeScript and top-level ESM imports.
 - Access user-defined environment variables through `env.vars`; they are sourced from local `.env` files during development and project settings in deployed environments.
 - Declare databases, queues, caches, state, workflows, file storage, timers, cron triggers, AI, authentication, and sandboxes as bindings in `ploy.yaml`.
+- Application tables sharing the auth database may reference `ploy_users(id)`. `ploy dev` creates the auth tables in each `db` database before migrations and mirrors local sign-ups into `ploy_users` with the same IDs.
 - Keep deployment code dependent on public `@meetploy/*` packages rather than underlying runtime-provider packages.
 - Consult [docs.meetploy.com](https://docs.meetploy.com) when this bundled overview does not cover a feature.
