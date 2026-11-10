@@ -219,7 +219,7 @@ describe("emulator auth", () => {
 			"http://localhost:4003/oauth/github?redirectTo=http://localhost:3000/app",
 			{ headers: { "X-Forwarded-Host": "localhost:3000" } },
 		);
-		const location = new URL(res.headers.get("Location")!);
+		const location = new URL(res.headers.get("Location") ?? "");
 		expect(location.searchParams.get("redirect_uri")).toBe(
 			"http://localhost:3000/_ploy/auth/callback/github",
 		);

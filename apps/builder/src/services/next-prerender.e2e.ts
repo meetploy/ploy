@@ -19,6 +19,77 @@ import { getChildEnvironment } from "@/utils/exec-stream.js";
 import { resolveOpenNextCli } from "./next-prerender-layout.js";
 import { populateImmutableImageCache } from "./next-prerender.js";
 
+// Pinned independently of the repo's own apps so dependency bumps cannot
+// silently change which adapter contract these fixtures exercise.
+const pinnedFlatKeyNext = "16.3.0";
+const pinnedLegacyAdapter = "1.17.3";
+const pinnedModernAdapter = "1.20.10";
+const fixtureSupportPackages = [
+	"react",
+	"react-dom",
+	"typescript",
+	"@types/react",
+	"@types/node",
+] as const;
+
+function supportPackageRoot(
+	fromRepository: NodeJS.Require,
+	name: string,
+): string {
+	return dirname(fromRepository.resolve(`${name}/package.json`));
+}
+
+async function installPinnedFixture(
+	app: string,
+	fromRepository: NodeJS.Require,
+	pinned: Record<string, string>,
+): Promise<void> {
+	const dependencies: Record<string, string> = { ...pinned };
+	for (const name of fixtureSupportPackages) {
+		const manifest = JSON.parse(
+			await readFile(
+				join(supportPackageRoot(fromRepository, name), "package.json"),
+				"utf8",
+			),
+		) as { version: string };
+		dependencies[name] = manifest.version;
+	}
+	const manifestPath = join(app, "package.json");
+	const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<
+		string,
+		unknown
+	>;
+	await writeFile(
+		manifestPath,
+		JSON.stringify({ ...manifest, dependencies }, null, "\t"),
+	);
+	await exec(
+		"pnpm",
+		[
+			"install",
+			"--ignore-workspace",
+			"--ignore-scripts",
+			"--prefer-offline",
+			"--config.lockfile=false",
+			"--config.auto-install-peers=false",
+			"--config.strict-peer-dependencies=false",
+			"--config.minimum-release-age=0",
+		],
+		{
+			cwd: app,
+			env: { ...process.env, CI: "true" },
+			timeout: 180_000,
+			maxBuffer: 10 * 1024 * 1024,
+		},
+	);
+	for (const [name, version] of Object.entries(pinned)) {
+		const installed = JSON.parse(
+			await readFile(join(app, "node_modules", name, "package.json"), "utf8"),
+		) as { version: string };
+		expect(installed.version).toBe(version);
+	}
+}
+
 const exec = promisify(execFile);
 const repository = resolve(import.meta.dirname, "../../../..");
 const png =
@@ -174,39 +245,35 @@ async function verifyAdapterOutput() {
 }
 it("stages real pinned legacy adapter output at BUILD_ID despite a distinct deployment ID", async () => {
 	await verifyPinnedAdapterOutput(true);
-}, 240_000);
+}, 420_000);
 async function installFixtureDependencies(
 	app: string,
 	legacy: boolean,
 	flatModern: boolean,
 ): Promise<void> {
-	const fromNext = createRequire(
-		join(
-			repository,
-			legacy || flatModern
-				? "apps/ui/package.json"
-				: "examples/nextjs-proxy/package.json",
-		),
+	const fromRepository = createRequire(
+		join(repository, "examples/nextjs-proxy/package.json"),
 	);
-	const fromAdapter = createRequire(
-		join(
-			repository,
-			legacy ? "package.json" : "examples/nextjs-proxy/package.json",
-		),
-	);
-	const nextRoot = dirname(fromNext.resolve("next/package.json"));
+	if (legacy || flatModern) {
+		await installPinnedFixture(app, fromRepository, {
+			next: pinnedFlatKeyNext,
+			"@opennextjs/cloudflare": legacy
+				? pinnedLegacyAdapter
+				: pinnedModernAdapter,
+		});
+		return;
+	}
+	const nextRoot = dirname(fromRepository.resolve("next/package.json"));
 	const dependencies: Record<string, string> = {
 		next: nextRoot,
-		react: dirname(fromNext.resolve("react/package.json")),
-		"react-dom": dirname(fromNext.resolve("react-dom/package.json")),
 		"@opennextjs/cloudflare": resolve(
-			dirname(fromAdapter.resolve("@opennextjs/cloudflare")),
+			dirname(fromRepository.resolve("@opennextjs/cloudflare")),
 			"../..",
 		),
-		typescript: dirname(fromNext.resolve("typescript/package.json")),
-		"@types/react": dirname(fromNext.resolve("@types/react/package.json")),
-		"@types/node": dirname(fromNext.resolve("@types/node/package.json")),
 	};
+	for (const name of fixtureSupportPackages) {
+		dependencies[name] = supportPackageRoot(fromRepository, name);
+	}
 	for (const [name, target] of Object.entries(dependencies)) {
 		const link = join(app, "node_modules", name);
 		await mkdir(dirname(link), { recursive: true });
@@ -220,4 +287,4 @@ async function installFixtureDependencies(
 }
 it("stages modern pinned cache compiler flat keys for shipping Next.js 16.3.0", async () => {
 	await verifyPinnedAdapterOutput(false, true);
-}, 240_000);
+}, 420_000);

@@ -1,8 +1,16 @@
+import { tmpdir } from "node:os";
+
+import { searchForWorkspaceRoot } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
 	plugins: [tsconfigPaths()],
+	server: {
+		fs: {
+			allow: [searchForWorkspaceRoot(process.cwd()), tmpdir()],
+		},
+	},
 	test: {
 		include: ["**/*.spec.ts"],
 		exclude: [

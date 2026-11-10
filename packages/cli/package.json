@@ -36,12 +36,12 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
-		"@hono/node-server": "^1.13.0",
+		"@hono/node-server": "^1.19.18",
 		"@vercel/detect-agent": "1.2.5",
 		"chokidar": "^4.0.0",
 		"commander": "15.0.0",
 		"esbuild": "^0.24.0",
-		"hono": "^4.7.0",
+		"hono": "^4.13.16",
 		"openapi-fetch": "0.14.0",
 		"workerd": "1.20260317.1",
 		"wrangler": "4.77.0",

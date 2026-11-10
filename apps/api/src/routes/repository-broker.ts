@@ -150,6 +150,13 @@ function bearer(c: Context) {
 	}
 	return value.slice(7);
 }
+function brokerIdParam(c: Context) {
+	const brokerId = c.req.param("brokerId");
+	if (!brokerId) {
+		throw new HTTPException(404, { message: "Repository broker not found" });
+	}
+	return brokerId;
+}
 export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 	const publicRoutes = new OpenAPIHono<ServerTypes>();
 	const managementRoutes = new OpenAPIHono<ServerTypes>();
@@ -188,7 +195,7 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 				message: "Repository broker is not enabled on this Ploy instance",
 			});
 		}
-		const b = await findBroker(c.req.param("brokerId"));
+		const b = await findBroker(brokerIdParam(c));
 		await liveRegistration(b);
 		const principal = await auth.nativeUserinfo(bearer(c), b.nativeClientId);
 		if (
@@ -204,7 +211,7 @@ export function createRepositoryBrokerRoutes(auth: RepositoryBrokerAuth) {
 		return { b, ownerUserId: principal.sub };
 	};
 	const service = async (c: Context) => {
-		const b = await authenticateBroker(c.req.param("brokerId"), bearer(c));
+		const b = await authenticateBroker(brokerIdParam(c), bearer(c));
 		const cleanup =
 			c.req.method === "DELETE" ||
 			c.req.path.endsWith("/commands/status") ||
