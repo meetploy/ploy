@@ -3538,3 +3538,95 @@ describe("auth email admission", () => {
 		).toBe(429);
 	});
 });
+
+describe("sign-in methods", () => {
+	async function seeded() {
+		const { app, store } = setup();
+		const signup = await app.request(
+			"/signup",
+			json({ email: "ada@example.com", password: "correct horse battery" }),
+		);
+		const { user: withPassword } = (await signup.json()) as {
+			user: { id: string };
+		};
+		store.db
+			.prepare(
+				"INSERT INTO ploy_users (id, email, password_hash) VALUES ('social', 'social@example.com', '')",
+			)
+			.run();
+		const identity = store.db.prepare(
+			"INSERT INTO ploy_identities (id, user_id, provider, provider_user_id) VALUES (?, 'social', ?, ?)",
+		);
+		identity.run("i1", "github", "gh-1");
+		identity.run("i2", "google", "g-1");
+		identity.run("i3", "github", "gh-2");
+		store.db
+			.prepare(
+				"INSERT INTO ploy_passkeys (id, user_id, public_key) VALUES ('pk1', 'social', 'key')",
+			)
+			.run();
+		return { app, passwordUserId: withPassword.id };
+	}
+
+	it("reports each known user's methods without a session", async () => {
+		const { app, passwordUserId } = await seeded();
+		const response = await app.request(
+			"/users/sign-in-methods",
+			json({ userIds: [passwordUserId, "social", "social", "missing"] }),
+		);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
+		const { users } = (await response.json()) as {
+			users: { userId: string }[];
+		};
+		expect(users.sort((a, b) => a.userId.localeCompare(b.userId))).toEqual(
+			[
+				{ userId: passwordUserId, password: true, providers: [], passkeys: 0 },
+				{
+					userId: "social",
+					password: false,
+					providers: ["github", "google"],
+					passkeys: 1,
+				},
+			].sort((a, b) => a.userId.localeCompare(b.userId)),
+		);
+	});
+
+	it("refuses browser traffic", async () => {
+		const { app, passwordUserId } = await seeded();
+		for (const headers of [
+			{ "X-Ploy-Auth-Transport": "browser" } as Record<string, string>,
+			{ Origin: "https://app.example.com" },
+			{ "Sec-Fetch-Site": "same-origin" },
+			{ "X-Forwarded-Host": "app.example.com" },
+		]) {
+			const response = await app.request(
+				"/users/sign-in-methods",
+				json({ userIds: [passwordUserId] }, headers),
+			);
+			expect(response.status).toBe(403);
+		}
+	});
+
+	it("rejects malformed and oversized requests", async () => {
+		const { app } = await seeded();
+		for (const userIds of [
+			undefined,
+			"social",
+			[1],
+			[""],
+			Array.from({ length: 101 }, (_, i) => `u${i}`),
+		]) {
+			const response = await app.request(
+				"/users/sign-in-methods",
+				json({ userIds }),
+			);
+			expect(response.status).toBe(400);
+		}
+		const empty = await app.request(
+			"/users/sign-in-methods",
+			json({ userIds: [] }),
+		);
+		expect(await empty.json()).toEqual({ users: [] });
+	});
+});

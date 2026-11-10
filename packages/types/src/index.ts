@@ -129,6 +129,7 @@ export type {
 	PloyAuthProvider,
 	PloyProviderToken,
 	PloyUser,
+	PloyUserSignInMethods,
 } from "./auth.js";
 
 // Email types

@@ -26,6 +26,7 @@ import type {
 	PloyAuthProvider,
 	PloyProviderToken,
 	PloyUser,
+	PloyUserSignInMethods,
 	StateBinding,
 	StateUpdateDoc,
 } from "@meetploy/types";
@@ -607,6 +608,20 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 				return null;
 			}
 			throw new Error(`Provider token request failed: ${response.status}`);
+		},
+		async getSignInMethods(
+			userIds: string[],
+		): Promise<PloyUserSignInMethods[]> {
+			const response = await fetch(`${apiUrl}/auth/users/sign-in-methods`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ userIds }),
+			});
+			if (!response.ok) {
+				throw new Error(`Sign-in methods request failed: ${response.status}`);
+			}
+			return ((await response.json()) as { users: PloyUserSignInMethods[] })
+				.users;
 		},
 	};
 }

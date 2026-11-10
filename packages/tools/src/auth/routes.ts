@@ -1439,6 +1439,9 @@ async function usableProviderTokens(
 	return null;
 }
 
+/** Most users one `getSignInMethods` call may ask about. */
+const MAX_SIGN_IN_METHOD_USERS = 100;
+
 /**
  * Provider tokens are for the app's server code only. The handler marks every
  * proxied browser request, local dev proxies set X-Forwarded-Host, and
@@ -2393,6 +2396,72 @@ export function createAuthRoutes(
 				missingScopes: configured.filter(
 					(scope) => !tokens.scopes.includes(scope),
 				),
+			});
+		}),
+	);
+
+	app.post(
+		"/users/sign-in-methods",
+		handle(async (c, rt) => {
+			c.header("Cache-Control", "no-store");
+			// No session is checked: this answers for any user of the project, so
+			// only the app's own server code may ask.
+			if (isBrowserRequest(c)) {
+				throw new AuthHttpError(
+					403,
+					"Sign-in methods are only available to server-side code",
+					"server_only",
+				);
+			}
+			const userIds = (await readJson(c)).userIds;
+			if (
+				!Array.isArray(userIds) ||
+				userIds.length > MAX_SIGN_IN_METHOD_USERS ||
+				!userIds.every((id) => typeof id === "string" && id.length > 0)
+			) {
+				throw new AuthHttpError(
+					400,
+					`userIds must be a list of up to ${MAX_SIGN_IN_METHOD_USERS} user IDs`,
+					"invalid_request",
+				);
+			}
+			const ids = [...new Set(userIds as string[])];
+			if (ids.length === 0) {
+				return c.json({ users: [] });
+			}
+			const placeholders = ids.map(() => "?").join(", ");
+			const [users, identities, passkeys] = await Promise.all([
+				rt.store.query<{ id: string; password_hash: string | null }>(
+					`SELECT id, password_hash FROM ${rt.tables.users} WHERE id IN (${placeholders})`,
+					ids,
+				),
+				rt.store.query<{ user_id: string; provider: string }>(
+					`SELECT DISTINCT user_id, provider FROM ${rt.tables.identities} WHERE user_id IN (${placeholders})`,
+					ids,
+				),
+				rt.store.query<{ user_id: string; count: number }>(
+					`SELECT user_id, COUNT(*) AS count FROM ${rt.tables.passkeys} WHERE user_id IN (${placeholders}) GROUP BY user_id`,
+					ids,
+				),
+			]);
+			const providersByUser = new Map<string, AuthProviderId[]>();
+			for (const identity of identities) {
+				if (isAuthProviderId(identity.provider)) {
+					const providers = providersByUser.get(identity.user_id) ?? [];
+					providers.push(identity.provider);
+					providersByUser.set(identity.user_id, providers);
+				}
+			}
+			const passkeysByUser = new Map(
+				passkeys.map((row) => [row.user_id, Number(row.count)]),
+			);
+			return c.json({
+				users: users.map((user) => ({
+					userId: user.id,
+					password: Boolean(user.password_hash),
+					providers: [...new Set(providersByUser.get(user.id))].sort(),
+					passkeys: passkeysByUser.get(user.id) ?? 0,
+				})),
 			});
 		}),
 	);

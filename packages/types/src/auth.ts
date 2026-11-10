@@ -35,6 +35,27 @@ export interface PloyAuth {
 		token: string,
 		provider: PloyAuthProvider,
 	) => Promise<PloyProviderToken | null>;
+
+	/**
+	 * How each of the given users can sign in, looked up by user ID without a
+	 * session, for server code such as an admin screen. Never reachable from
+	 * the browser.
+	 * @param userIds Up to 100 user IDs
+	 * @returns One entry per known user, in no particular order; unknown IDs
+	 * are left out
+	 */
+	getSignInMethods: (userIds: string[]) => Promise<PloyUserSignInMethods[]>;
+}
+
+/** The sign-in methods a user has set up, from `getSignInMethods`. */
+export interface PloyUserSignInMethods {
+	userId: string;
+	/** Whether the account has a password */
+	password: boolean;
+	/** Linked social providers, sorted and without duplicates */
+	providers: PloyAuthProvider[];
+	/** Number of registered passkeys */
+	passkeys: number;
 }
 
 /** Social sign-in providers of Ploy Auth. */

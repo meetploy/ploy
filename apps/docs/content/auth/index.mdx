@@ -220,8 +220,16 @@ export async function GET(request: Request) {
 | `getUser(token)`                    | The `PloyUser`, or `null` if the session is invalid                                                          |
 | `verifyToken(token)`                | `true` if the session is valid and not revoked                                                               |
 | `getProviderToken(token, provider)` | The user's [social provider access token](/auth/social#call-the-provider-api) for calling its API, or `null` |
+| `getSignInMethods(userIds)`         | How each of up to 100 users can sign in: `password`, linked `providers`, and `passkeys` count                |
 
-All of them check the session against the database, so a signed-out or revoked session is rejected immediately.
+The session methods check the session against the database, so a signed-out or revoked session is rejected immediately.
+
+`getSignInMethods` takes user IDs instead of a session, for screens such as an admin user list. It answers for any user of the project, so it is server-only: requests through `/_ploy/auth` are refused. Check that the caller is allowed to see other users before calling it. Unknown IDs are left out of the result.
+
+```typescript
+const [methods] = await env.PLOY_AUTH.getSignInMethods([user.id]);
+// { userId: "…", password: false, providers: ["github"], passkeys: 0 }
+```
 
 ## Sessions
 

@@ -102,6 +102,17 @@ const DEV_AUTH_CODE = `function createDevAuth(authUrl) {
       }
       throw new Error("Provider token request failed: " + response.status);
     },
+    async getSignInMethods(userIds) {
+      const response = await fetch(authUrl + "/users/sign-in-methods", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userIds }),
+      });
+      if (!response.ok) {
+        throw new Error("Sign-in methods request failed: " + response.status);
+      }
+      return (await response.json()).users;
+    },
   };
 }`;
 

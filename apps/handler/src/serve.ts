@@ -211,6 +211,10 @@ export function initializeAuth(service, endpoint) {
 				throw error;
 			}
 		},
+		async getSignInMethods(userIds) {
+			const data = await makeAuthRequest("/users/sign-in-methods", "POST", { userIds });
+			return data.users;
+		},
 	};
 }
 `;
