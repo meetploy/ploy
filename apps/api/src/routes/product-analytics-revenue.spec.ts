@@ -2,19 +2,13 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-import {
-	productAnalyticsRevenueIngest,
-	productAnalyticsRevenueRoutes,
-} from "./product-analytics-revenue.js";
+import { productAnalyticsRevenueRoutes } from "./product-analytics-revenue.js";
 
 import type { ServerTypes } from "@/vars.js";
 
 const mocks = vi.hoisted(() => ({
 	access: vi.fn(),
 	manager: vi.fn(),
-	change: vi.fn(),
-	ingest: vi.fn(),
-	sources: vi.fn(),
 	read: vi.fn(),
 	remove: vi.fn(),
 	rate: vi.fn(),
@@ -32,13 +26,7 @@ vi.mock("../lib/project-access.js", () => ({
 vi.mock("../middleware/organization-role.js", () => ({
 	assertOrganizationManager: mocks.manager,
 }));
-vi.mock("@meetploy/db", () => ({
-	db: { query: { productAnalyticsRevenueSource: { findMany: mocks.sources } } },
-}));
 vi.mock("@meetploy/tools/product-analytics-revenue", () => ({
-	MAX_REVENUE_BYTES: 4096,
-	changeRevenueSource: mocks.change,
-	ingestRevenueFact: mocks.ingest,
 	readRevenueEvents: mocks.read,
 	summarizeRevenue: () => [],
 }));
@@ -60,25 +48,14 @@ function app(authenticated = true) {
 		});
 	}
 	app.route("/projects", productAnalyticsRevenueRoutes);
-	app.route("/product-analytics/revenue", productAnalyticsRevenueIngest);
 	return app;
 }
 const prefix = "/projects/project-one/product-analytics/revenue";
-function post(path: string, body: unknown) {
-	return app().request(path, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(body),
-	});
-}
 beforeEach(() => {
 	vi.resetAllMocks();
 	mocks.access.mockResolvedValue({ organizationId: "org-one" });
 	mocks.manager.mockResolvedValue({});
-	mocks.change.mockResolvedValue({ success: true });
-	mocks.sources.mockResolvedValue([]);
 	mocks.read.mockResolvedValue([]);
-	mocks.ingest.mockResolvedValue({ accepted: true, duplicate: false });
 	mocks.remove.mockResolvedValue({ deleted: 1, deletedPeople: 0 });
 	mocks.rate.mockResolvedValue(undefined);
 });
@@ -154,103 +131,22 @@ describe("revenue event deletion", () => {
 		expect(mocks.rate).toHaveBeenCalledWith("erase:project-one", 30);
 	});
 });
-describe("revenue tenant authorization and destructive confirmation", () => {
-	test("unauthenticated management access fails closed", async () => {
-		expect((await app(false).request(`${prefix}/sources`)).status).toBe(401);
-		expect(mocks.sources).not.toHaveBeenCalled();
+describe("revenue reads", () => {
+	test("unauthenticated reads fail closed", async () => {
+		expect((await app(false).request(`${prefix}/overview`)).status).toBe(401);
+		expect(mocks.read).not.toHaveBeenCalled();
 	});
 	test("project membership check runs before every read", async () => {
 		mocks.access.mockRejectedValue(new HTTPException(404));
-		for (const route of ["overview", "events", "sources"]) {
+		for (const route of ["overview", "events"]) {
 			expect((await app().request(`${prefix}/${route}`)).status).toBe(404);
 		}
 		expect(mocks.read).not.toHaveBeenCalled();
-		expect(mocks.sources).not.toHaveBeenCalled();
 	});
-	test("new bridges can no longer be created", async () => {
-		expect(
-			(
-				await post(`${prefix}/sources`, {
-					name: "Fixture",
-					lawfulBasisAcknowledged: true,
-				})
-			).status,
-		).toBe(404);
-	});
-	test.each(["revoke", "delete"])(
-		"%s requires DELETE and server manager role",
-		async (action) => {
-			const path = `${prefix}/sources/source/${action}`;
-			expect((await post(path, { confirmation: "yes" })).status).toBe(400);
-			expect(mocks.change).not.toHaveBeenCalled();
-			mocks.manager.mockRejectedValue(new HTTPException(403));
-			expect((await post(path, { confirmation: "DELETE" })).status).toBe(403);
-			expect(mocks.change).not.toHaveBeenCalled();
-			mocks.manager.mockResolvedValue({});
-			expect((await post(path, { confirmation: "DELETE" })).status).toBe(200);
-			expect(mocks.change).toHaveBeenCalledWith(
-				"project-one",
-				"source",
-				action,
-			);
-		},
-	);
-	test("sources query excludes credentials", async () => {
-		const listed = await app().request(`${prefix}/sources`);
+	test("the signed bridge is gone", async () => {
+		expect((await app().request(`${prefix}/sources`)).status).toBe(404);
+		const listed = await app().request(`${prefix}/overview`);
+		expect(listed.status).toBe(200);
 		expect(listed.headers.get("Cache-Control")).toBe("no-store");
-		expect(mocks.sources.mock.calls[0][0].columns).not.toHaveProperty(
-			"signingSecret",
-		);
-	});
-});
-describe("revenue public bridge boundary", () => {
-	test("publish/server ingestion key never grants authoritative revenue", async () => {
-		const response = await app(false).request(
-			"/product-analytics/revenue/ingest",
-			{
-				method: "POST",
-				headers: {
-					Authorization: "Bearer pa_srv_fixture",
-					"Content-Type": "application/json",
-				},
-				body: "{}",
-			},
-		);
-		expect(response.status).toBe(401);
-		expect(mocks.ingest).not.toHaveBeenCalled();
-	});
-	test("preserves exact raw body for HMAC authentication before parsing", async () => {
-		const raw = ' { "kind": "purchase" } ';
-		const response = await app(false).request(
-			"/product-analytics/revenue/ingest",
-			{
-				method: "POST",
-				headers: {
-					"X-Ploy-Revenue-Source": "source",
-					"X-Ploy-Revenue-Timestamp": "1234567890",
-					"X-Ploy-Revenue-Signature": "abc",
-				},
-				body: raw,
-			},
-		);
-		expect(response.status).toBe(202);
-		expect(mocks.ingest).toHaveBeenCalledWith(
-			"source",
-			"1234567890",
-			"abc",
-			raw,
-		);
-	});
-	test("size admission rejects oversize raw body", async () => {
-		const response = await app(false).request(
-			"/product-analytics/revenue/ingest",
-			{
-				method: "POST",
-				headers: { "X-Ploy-Revenue-Source": "source" },
-				body: "x".repeat(4097),
-			},
-		);
-		expect(response.status).toBe(413);
-		expect(mocks.ingest).not.toHaveBeenCalled();
 	});
 });

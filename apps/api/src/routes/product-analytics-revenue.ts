@@ -1,20 +1,14 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 
 import { authorizeAnalyticsDeletion } from "@/lib/product-analytics-access.js";
 import { verifyProjectAccess } from "@/lib/project-access.js";
-import { assertOrganizationManager } from "@/middleware/organization-role.js";
 
-import { db } from "@meetploy/db";
 import {
 	deleteAnalyticsEvents,
 	MAX_BULK_DELETE,
 } from "@meetploy/tools/product-analytics-deletion";
 import {
-	changeRevenueSource,
-	ingestRevenueFact,
-	MAX_REVENUE_BYTES,
 	readRevenueEvents,
 	summarizeRevenue,
 } from "@meetploy/tools/product-analytics-revenue";
@@ -22,51 +16,6 @@ import {
 import type { ServerTypes } from "@/vars.js";
 import type { Context } from "hono";
 
-export const productAnalyticsRevenueIngest = new OpenAPIHono<ServerTypes>();
-productAnalyticsRevenueIngest.use("*", async (c, next) => {
-	c.header("Cache-Control", "no-store");
-	await next();
-});
-productAnalyticsRevenueIngest.use(
-	"/ingest",
-	bodyLimit({
-		maxSize: MAX_REVENUE_BYTES,
-		onError: () => {
-			throw new HTTPException(413, { message: "Revenue fact exceeds 4 KiB" });
-		},
-	}),
-);
-// Raw bytes must be authenticated before parsing; do not attach a JSON body validator.
-productAnalyticsRevenueIngest.openapi(
-	createRoute({
-		method: "post",
-		path: "/ingest",
-		description:
-			"Deprecated: send revenue on server events instead (the revenue field of an event sent with a server key). Stores each fact as a $purchase or $refund server event. Your server must verify the upstream provider before signing the normalized fact. Not a direct payment-provider webhook adapter. Sign HMAC-SHA256(secret, timestamp + '.' + exact UTF-8 body). Timestamp is Unix seconds, maximum skew 5 minutes. Headers: X-Ploy-Revenue-Source, X-Ploy-Revenue-Timestamp, X-Ploy-Revenue-Signature (lowercase hex). Body: eventId/reference opaque non-PII IDs, kind purchase|refund|subscription, occurredAt UTC ISO timestamp, currency ISO4217, amountMinor positive integer for purchase/refund; subscription amountMinor=0 and subscriptionStatus active|paused|canceled. Unknown keys including project/user claims rejected.",
-		responses: {
-			202: {
-				description: "Stored as a server event",
-				content: {
-					"application/json": {
-						schema: z.object({ accepted: z.boolean(), duplicate: z.boolean() }),
-					},
-				},
-			},
-		},
-	}),
-	async (c) => {
-		const source = c.req.header("X-Ploy-Revenue-Source") ?? "";
-		const timestamp = c.req.header("X-Ploy-Revenue-Timestamp") ?? "";
-		const signature = c.req.header("X-Ploy-Revenue-Signature") ?? "";
-		if (!/^[A-Za-z0-9_-]{1,64}$/.test(source)) {
-			throw new HTTPException(401, { message: "Revenue source required" });
-		}
-		return c.json(
-			await ingestRevenueFact(source, timestamp, signature, await c.req.text()),
-			202,
-		);
-	},
-);
 export const productAnalyticsRevenueRoutes = new OpenAPIHono<ServerTypes>();
 productAnalyticsRevenueRoutes.use("*", async (c, next) => {
 	c.header("Cache-Control", "no-store");
@@ -74,17 +23,10 @@ productAnalyticsRevenueRoutes.use("*", async (c, next) => {
 });
 const prefix = "/{projectId}/product-analytics/revenue";
 const params = z.object({ projectId: z.string().min(1).max(64) });
-const sourceParams = params.extend({ sourceId: z.string().min(1).max(64) });
 const confirmation = z.object({ confirmation: z.literal("DELETE") }).strict();
 const query = z.object({
 	start: z.iso.datetime({ offset: true }).optional(),
 	end: z.iso.datetime({ offset: true }).optional(),
-});
-const sourceSchema = z.object({
-	id: z.string(),
-	name: z.string(),
-	createdAt: z.string(),
-	revokedAt: z.string().nullable(),
 });
 const currencySchema = z.object({
 	currency: z.string(),
@@ -112,64 +54,12 @@ const body = <T extends z.ZodType>(schema: T) => ({
 	required: true,
 	content: { "application/json": { schema } },
 });
-async function authorize(
-	c: Context<ServerTypes>,
-	projectId: string,
-	manage = false,
-) {
+async function authorize(c: Context<ServerTypes>, projectId: string) {
 	const user = c.get("user");
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
-	const project = await verifyProjectAccess(user.id, projectId);
-	if (manage) {
-		await assertOrganizationManager(user.id, project.organizationId);
-	}
-}
-productAnalyticsRevenueRoutes.openapi(
-	createRoute({
-		method: "get",
-		path: `${prefix}/sources`,
-		request: { params },
-		responses: response(z.object({ sources: z.array(sourceSchema) })),
-	}),
-	async (c) => {
-		const { projectId } = c.req.valid("param");
-		await authorize(c, projectId);
-		const sources = await db.query.productAnalyticsRevenueSource.findMany({
-			where: { projectId },
-			columns: {
-				id: true,
-				name: true,
-				createdAt: true,
-				revokedAt: true,
-			},
-			orderBy: { createdAt: "desc" },
-			limit: 10,
-		});
-		return c.json({
-			sources: sources.map((s) => ({
-				...s,
-				createdAt: s.createdAt.toISOString(),
-				revokedAt: s.revokedAt?.toISOString() ?? null,
-			})),
-		});
-	},
-);
-for (const action of ["revoke", "delete"] as const) {
-	productAnalyticsRevenueRoutes.openapi(
-		createRoute({
-			method: "post",
-			path: `${prefix}/sources/{sourceId}/${action}`,
-			request: { params: sourceParams, body: body(confirmation) },
-			responses: response(z.object({ success: z.boolean() })),
-		}),
-		async (c) => {
-			const { projectId, sourceId } = c.req.valid("param");
-			await authorize(c, projectId, true);
-			return c.json(await changeRevenueSource(projectId, sourceId, action));
-		},
-	);
+	await verifyProjectAccess(user.id, projectId);
 }
 async function revenueEvents(
 	projectId: string,

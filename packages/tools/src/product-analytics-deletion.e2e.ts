@@ -3,14 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { redisClient, streamsRedisClient } from "@meetploy/cache";
-import {
-	closeDatabase,
-	db,
-	organization,
-	productAnalyticsRevenueSource,
-	project,
-	sql,
-} from "@meetploy/db";
+import { closeDatabase, db, organization, project, sql } from "@meetploy/db";
 
 import { analyticsJourney, analyticsPeople } from "./analytics-identity.js";
 import {
@@ -19,9 +12,7 @@ import {
 } from "./product-analytics-deletion.js";
 import { cleanupExpiredProductAnalytics } from "./product-analytics-maintenance.js";
 import {
-	ingestRevenueFact,
 	readRevenueEvents,
-	revenueSignature,
 	summarizeRevenue,
 } from "./product-analytics-revenue.js";
 import {
@@ -445,53 +436,5 @@ describe("deleting revenue events", () => {
 			["revenue", 1],
 		]);
 		expect(JSON.stringify(audits)).not.toContain("2500");
-	});
-	test("a deleted signed bridge fact stays deleted for the bridge's 30-day window", async () => {
-		const sourceId = `deletion-source-${randomUUID()}`;
-		const secret = "synthetic-bridge-secret";
-		await db.insert(productAnalyticsRevenueSource).values({
-			id: sourceId,
-			projectId: revenueProject,
-			name: "Synthetic",
-			signingSecret: secret,
-			lawfulBasisAcknowledgedAt: new Date(),
-		});
-		const occurredAt = new Date(Date.now() - 60000).toISOString();
-		const send = () => {
-			const raw = JSON.stringify({
-				eventId: "fact_short",
-				kind: "purchase",
-				occurredAt,
-				currency: "EUR",
-				amountMinor: 700,
-				reference: "ref_fact_short",
-			});
-			const timestamp = String(Math.floor(Date.now() / 1000));
-			return ingestRevenueFact(
-				sourceId,
-				timestamp,
-				revenueSignature(secret, timestamp, raw),
-				raw,
-			);
-		};
-		await saveAnalyticsConfig(revenueProject, { ...config, retentionDays: 1 });
-		expect(await send()).toEqual({ accepted: true, duplicate: false });
-		expect((await totals())[0]).toMatchObject({ netMinor: "700" });
-		await deleteAnalyticsEvents(revenueProject, owner, {
-			eventId: "fact_short",
-			revenue: true,
-		});
-		await cleanupExpiredProductAnalytics(
-			1000,
-			new Date(Date.now() + 2 * 86400000),
-		);
-		const tombstone = await db.query.productAnalyticsDeletedEvent.findFirst({
-			where: { projectId: revenueProject, eventId: "fact_short" },
-		});
-		expect(tombstone?.expiresAt.getTime()).toBeGreaterThanOrEqual(
-			new Date(occurredAt).getTime() + 30 * 86400000,
-		);
-		await saveAnalyticsConfig(revenueProject, config);
-		expect(await send()).toEqual({ accepted: false, duplicate: true });
 	});
 });

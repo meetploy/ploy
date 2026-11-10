@@ -56,7 +56,7 @@ PostgreSQL timestamp-without-time-zone parameters require care on non-UTC hosts.
 
 Revenue is a reserved `revenue: { amountMinor, currency }` field on an ingested event, stored as the `$revenue` and `$currency` properties. Only server keys may send it: browser keys are public and could otherwise inflate the report. `$purchase` and `$refund` are built-in event names that need no registered schema; refunds carry a negative amount, every other event a positive one. Revenue events share the event ID deduplication, 24-hour ingest window, retention, monthly budget and deletion of every other event, and the Revenue view sums retained events per currency without exchange rates or inferred MRR. The producer must confirm the payment with its provider before sending it.
 
-The signed revenue bridge (`POST /v1/product-analytics/revenue/ingest`) remains only for existing sources and is deprecated: each verified fact is stored directly as a `$purchase` or `$refund` server event (`anonymousId` `revenue:<sourceId>`, hashed `reference_hash` property), accepted up to 30 days back, and a deleted bridge fact stays tombstoned for 31 days. New sources can no longer be created. Facts and pending inbox rows from the former ledger were copied into events by the `drop_product_analytics_revenue_ledger` migration.
+Revenue previously arrived through a separate HMAC-signed bridge with its own ledger. The `drop_product_analytics_revenue_ledger` migration copied its facts into `$purchase` and `$refund` server events (`anonymousId` `revenue:<sourceId>`, hashed `reference_hash` property), and `drop_product_analytics_revenue_source` removed the bridge and its signing secrets.
 
 ### Limits and operations
 

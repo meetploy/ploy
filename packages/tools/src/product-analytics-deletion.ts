@@ -23,13 +23,11 @@ export const PRODUCT_EVENT_SCOPE = "product";
 export const MAX_BULK_DELETE = 50000;
 const DAY_MS = 86400000;
 /**
- * How long after occurredAt ingest still accepts an event (24 hours) or a
- * signed bridge revenue fact (30 days). A tombstone lives at least this long,
- * even if a shorter retention expired the deleted row sooner, so a resend can
- * never outlive it.
+ * Ingest accepts an event up to 24 hours after occurredAt. A tombstone lives at
+ * least this long, even if a shorter retention expired the deleted row sooner,
+ * so a resend can never outlive it.
  */
 const PRODUCT_REPLAY_DAYS = 2;
-const REVENUE_REPLAY_DAYS = 31;
 export interface DeletionRange {
 	start: string;
 	end: string;
@@ -217,10 +215,10 @@ export async function deleteAnalyticsEvents(
 		const removed = await tx.execute<{ anonymousId: string; count: number }>(
 			sql`WITH removed AS (
 				DELETE FROM ${productAnalyticsEvent} WHERE ${where}
-				RETURNING event_id, anonymous_id, occurred_at, expires_at, properties ? ${REVENUE_PROPERTY} AS revenue
+				RETURNING event_id, anonymous_id, occurred_at, expires_at
 			), remembered AS (
 				INSERT INTO ${productAnalyticsDeletedEvent} (project_id, scope, event_id, expires_at)
-				SELECT ${projectId}, ${PRODUCT_EVENT_SCOPE}, event_id, GREATEST(expires_at, occurred_at + CASE WHEN revenue THEN ${sql.raw(`INTERVAL '${REVENUE_REPLAY_DAYS} days'`)} ELSE ${sql.raw(`INTERVAL '${PRODUCT_REPLAY_DAYS} days'`)} END) FROM removed
+				SELECT ${projectId}, ${PRODUCT_EVENT_SCOPE}, event_id, GREATEST(expires_at, occurred_at + ${sql.raw(`INTERVAL '${PRODUCT_REPLAY_DAYS} days'`)}) FROM removed
 				ON CONFLICT DO NOTHING
 			)
 			SELECT anonymous_id AS "anonymousId", count(*)::int AS count FROM removed GROUP BY anonymous_id`,

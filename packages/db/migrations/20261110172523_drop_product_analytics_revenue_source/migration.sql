@@ -1,0 +1,1 @@
+DROP TABLE "product_analytics_revenue_source";
