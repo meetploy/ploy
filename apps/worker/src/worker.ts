@@ -1,5 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
-
 import {
 	closeRedisClient,
 	isWorkerProcessEnabled,
@@ -11,6 +9,7 @@ import { logger } from "@meetploy/logger";
 
 import { startDiagnostics, stopDiagnostics } from "./diagnostics.js";
 import { EDGE_TLS_JOBS, executeJob, JOBS } from "./jobs/registry.js";
+import { waitForJobRun } from "./jobs/wake.js";
 import {
 	startAIUsageQueueProcessor,
 	stopAIUsageQueueProcessor,
@@ -115,6 +114,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 					loggedDisabled = true;
 				}
 				await waitUnlessStopping(
+					job,
 					Math.min(job.intervalMs, WORKER_PROCESS_TOGGLES_TTL_MS),
 				);
 				continue;
@@ -137,7 +137,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 
 				if (!lockOwner) {
 					logger.debug(`Job ${job.name} - lock held by another instance`);
-					await waitUnlessStopping(job.intervalMs);
+					await waitUnlessStopping(job, job.intervalMs);
 					continue;
 				}
 
@@ -165,7 +165,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 			}
 
 			if (!getShouldStop()) {
-				await waitUnlessStopping(job.intervalMs);
+				await waitUnlessStopping(job, job.intervalMs);
 			}
 		} catch (error) {
 			logger.error(
@@ -174,7 +174,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 			);
 
 			if (!getShouldStop()) {
-				await waitUnlessStopping(job.intervalMs);
+				await waitUnlessStopping(job, job.intervalMs);
 			}
 		}
 	}
@@ -193,16 +193,11 @@ async function sleep(ms: number): Promise<void> {
  * Waits between job runs, but returns as soon as the worker is stopping. An
  * idle loop would otherwise sleep out its full interval (up to an hour) and
  * hold up shutdown until stopWorker's timeout, past Kubernetes' grace period,
- * so the pod is killed before the log processors flush.
+ * so the pod is killed before the log processors flush. It also returns when
+ * a run of the job is requested (see requestJobRun).
  */
-async function waitUnlessStopping(ms: number): Promise<void> {
-	try {
-		await delay(ms, undefined, { signal: stopController.signal });
-	} catch (error) {
-		if (!(error instanceof Error && error.name === "AbortError")) {
-			throw error;
-		}
-	}
+async function waitUnlessStopping(job: WorkerJob, ms: number): Promise<void> {
+	await waitForJobRun(job.name, ms, stopController.signal);
 }
 
 export async function startWorker(): Promise<void> {
