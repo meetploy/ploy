@@ -27,6 +27,8 @@ export const SESSION_CACHE_COOKIE = "ploy_session_data";
 export const SESSION_FRESH_COOKIE = "ploy_session_fresh";
 export const FLOW_COOKIE = "ploy_auth_flow";
 export const FLOW_TTL_SECONDS = 10 * 60;
+/** Set after a password sign-up or sign-in that still needs verification. */
+export const PENDING_VERIFICATION_COOKIE = "ploy_auth_verify";
 export const EMAIL_VERIFICATION_TTL_SECONDS = 24 * 60 * 60;
 export const PASSWORD_RESET_TTL_SECONDS = 60 * 60;
 export const MAGIC_LINK_TTL_SECONDS = 15 * 60;
@@ -280,6 +282,64 @@ export function passwordFingerprint(
 		0,
 		22,
 	);
+}
+
+interface PendingVerificationPayload {
+	sub: string;
+	fp: string;
+	cookieDomain?: string | null;
+}
+
+/**
+ * Cookie proving this browser just presented the password of an account that
+ * still has to verify its email. The verification link signs in only where it
+ * is present, so the link alone (a forwarded mail, a mail scanner) never does.
+ */
+export function createPendingVerificationToken(
+	userId: string,
+	passwordHash: string,
+	secret: string,
+	cookieDomain: string | null,
+	ttlSeconds: number = EMAIL_VERIFICATION_TTL_SECONDS,
+): string {
+	return signPayload(
+		{
+			sub: userId,
+			fp: passwordFingerprint(passwordHash, secret),
+			cookieDomain,
+		} satisfies PendingVerificationPayload,
+		derivedKey(secret, "pending-verification"),
+		ttlSeconds,
+	);
+}
+
+/**
+ * The pending verification in `token`, or null. `matches` must be given the
+ * user's stored hash: a cookie minted before a password change is rejected.
+ */
+export function verifyPendingVerificationToken(
+	token: string | undefined,
+	secret: string,
+): {
+	sub: string;
+	cookieDomain?: string | null;
+	matches: (currentPasswordHash: string) => boolean;
+} | null {
+	const payload = verifyPayload<Partial<PendingVerificationPayload>>(
+		token,
+		derivedKey(secret, "pending-verification"),
+	);
+	if (typeof payload?.sub !== "string" || typeof payload.fp !== "string") {
+		return null;
+	}
+	const fp = payload.fp;
+	return {
+		sub: payload.sub,
+		cookieDomain: payload.cookieDomain,
+		matches: (currentPasswordHash) =>
+			currentPasswordHash !== "" &&
+			safeEqual(fp, passwordFingerprint(currentPasswordHash, secret)),
+	};
 }
 
 interface PasswordResetPayload {
