@@ -81,7 +81,9 @@ import {
 	createEmailCode,
 	createEmailVerificationToken,
 	createPasswordResetToken,
+	createPendingVerificationToken,
 	createSessionToken,
+	EMAIL_VERIFICATION_TTL_SECONDS,
 	EMAIL_CODE_LENGTH,
 	EMAIL_CODE_MAX_ATTEMPTS,
 	EMAIL_CODE_TTL_SECONDS,
@@ -91,12 +93,14 @@ import {
 	hashEmailCode,
 	hashToken,
 	MAGIC_LINK_TTL_SECONDS,
+	PENDING_VERIFICATION_COOKIE,
 	randomId,
 	SESSION_COOKIE,
 	signFlow,
 	verifyEmailVerificationToken,
 	verifyFlow,
 	verifyPasswordResetToken,
+	verifyPendingVerificationToken,
 	verifySessionToken,
 	isCookieDomainTrusted,
 	sessionCookieDomain,
@@ -826,6 +830,78 @@ function assertEmailVerified(rt: AuthRuntime, user: StoredUser): void {
 			"email_not_verified",
 		);
 	}
+}
+
+/**
+ * Remember that this browser presented the password of an account that still
+ * has to verify its email, so following the link here signs straight in.
+ */
+function rememberPendingVerification(
+	c: AuthContext,
+	rt: AuthRuntime,
+	user: StoredUser,
+): void {
+	if (!user.password_hash) {
+		return;
+	}
+	setCookie(
+		c,
+		PENDING_VERIFICATION_COOKIE,
+		createPendingVerificationToken(
+			user.id,
+			user.password_hash,
+			rt.secret,
+			rt.cookieDomain ?? null,
+		),
+		{
+			...cookieScope(rt),
+			httpOnly: true,
+			secure: rt.secureCookies,
+			// Sent on the top-level navigation from the email client.
+			sameSite: "Lax",
+			maxAge: EMAIL_VERIFICATION_TTL_SECONDS,
+		},
+	);
+}
+
+/** The pending verification cookie, if any; valid for `user` when it matches. */
+function readPendingVerification(c: AuthContext, rt: AuthRuntime) {
+	const raw = getCookie(c, PENDING_VERIFICATION_COOKIE);
+	const pending = raw ? verifyPendingVerificationToken(raw, rt.secret) : null;
+	return {
+		present: Boolean(raw),
+		sub: pending?.sub ?? null,
+		validFor: (user: StoredUser) =>
+			Boolean(
+				pending &&
+					pending.sub === user.id &&
+					pending.matches(user.password_hash ?? "") &&
+					isCookieDomainTrusted(pending, sessionCookieDomain(rt)),
+			),
+		clear: () => {
+			clearCookie(c, rt, PENDING_VERIFICATION_COOKIE);
+			clearPreviousCookieScope(
+				c,
+				rt,
+				PENDING_VERIFICATION_COOKIE,
+				pending?.cookieDomain,
+			);
+		},
+	};
+}
+
+/** Consume the pending verification cookie; true when it belongs to `user`. */
+function takePendingVerification(
+	c: AuthContext,
+	rt: AuthRuntime,
+	user: StoredUser,
+): boolean {
+	const pending = readPendingVerification(c, rt);
+	if (!pending.present) {
+		return false;
+	}
+	pending.clear();
+	return pending.validFor(user);
 }
 
 function requireEmailSender(rt: AuthRuntime): void {
@@ -1847,6 +1923,7 @@ export function createAuthRoutes(
 			);
 			await sendVerificationEmail(rt, user, optionalString(body, "redirect"));
 			if (requiresVerification(rt, user)) {
+				rememberPendingVerification(c, rt, user);
 				return c.json({
 					user: toPublicUser(user),
 					emailVerificationRequired: true,
@@ -1889,6 +1966,9 @@ export function createAuthRoutes(
 					[await hashPassword(password), now(), user.id],
 				);
 			}
+			if (requiresVerification(rt, user)) {
+				rememberPendingVerification(c, rt, user);
+			}
 			assertEmailVerified(rt, user);
 			await signIn(c, rt, user, {
 				method: "password",
@@ -1928,7 +2008,8 @@ export function createAuthRoutes(
 			if (!payload || user?.email !== payload.email) {
 				return c.redirect(withError(target, "invalid_token"), 302);
 			}
-			if (user.email_verified !== 1) {
+			const firstUse = user.email_verified !== 1;
+			if (firstUse) {
 				await rt.store.execute(
 					`UPDATE ${rt.tables.users} SET email_verified = 1, updated_at = ? WHERE id = ? AND email = ?`,
 					[now(), user.id, user.email],
@@ -1939,7 +2020,59 @@ export function createAuthRoutes(
 					notify(rt, "afterEmailVerified", { user: toPublicUser(verified) });
 				}
 			}
+			// Following the link signs in, so nobody types their password twice.
+			// It does so once as a sign-in link: the open that verifies the
+			// address. After that, only in the browser that proved the password
+			// (sign-up or a refused sign-in), so a forwarded or leaked mail is not
+			// a lasting login.
+			const samePasswordBrowser = takePendingVerification(c, rt, user);
+			if (firstUse || samePasswordBrowser) {
+				const verified = (await findUserById(rt, user.id)) ?? user;
+				try {
+					await signIn(c, rt, verified, {
+						method: samePasswordBrowser ? "password" : "magic_link",
+						provider: null,
+						newUser: false,
+					});
+				} catch (error) {
+					// A refused or unavailable sign-in still leaves the email verified.
+					if (!(error instanceof AuthHttpError)) {
+						throw error;
+					}
+				}
+			}
 			return c.redirect(withStatus(target, "email_verified"), 302);
+		}),
+	);
+
+	// The browser that signed up polls this while it waits, so it continues
+	// signed in once the address is verified, even from another device.
+	app.post(
+		"/email/verify/continue",
+		handle(async (c, rt) => {
+			await rateLimit(rt, "sessionPerIp", rt.clientIp);
+			const pending = readPendingVerification(c, rt);
+			const user = pending.sub
+				? await findUserById(rt, pending.sub)
+				: undefined;
+			if (!user || !pending.validFor(user)) {
+				if (pending.present) {
+					pending.clear();
+				}
+				throw new AuthHttpError(
+					401,
+					"Sign in to continue.",
+					"no_pending_verification",
+				);
+			}
+			assertEmailVerified(rt, user);
+			pending.clear();
+			await signIn(c, rt, user, {
+				method: "password",
+				provider: null,
+				newUser: false,
+			});
+			return c.json({ user: toPublicUser(user) });
 		}),
 	);
 
