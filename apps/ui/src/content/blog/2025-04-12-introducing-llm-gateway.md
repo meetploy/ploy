@@ -3,6 +3,7 @@ id: "1"
 slug: "introducing-deployment-platform"
 date: "2025-04-12"
 title: "Introducing Ploy Deployment Platform"
+draft: true
 summary: "Deploy serverless apps on your infrastructure with push-to-deploy, auto PR previews, scale to zero, and instant rollbacks."
 image:
   src: "/opengraph.png"

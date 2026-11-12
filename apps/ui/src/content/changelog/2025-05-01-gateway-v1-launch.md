@@ -3,6 +3,7 @@ id: "1"
 slug: "gateway-v1-launch"
 date: "2025-05-01"
 title: "Ploy v1.0 Launch"
+draft: true
 summary: "The complete serverless deployment platform is here! Self-hostable Vercel alternative with push to deploy, auto PR previews, and scale to zero."
 image:
   src: "/opengraph.png"

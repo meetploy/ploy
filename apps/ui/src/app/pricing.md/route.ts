@@ -44,6 +44,9 @@ ${plans}
 		headers: {
 			"content-type": "text/markdown; charset=utf-8",
 			"cache-control": "public, max-age=3600",
+			// Duplicates the homepage pricing section: readable by agents, kept
+			// out of search indexes.
+			"x-robots-tag": "noindex",
 		},
 	});
 }

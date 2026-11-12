@@ -15,7 +15,7 @@ const inter = Inter({
 
 export const metadata: Metadata = {
 	metadataBase: new URL("https://docs.meetploy.com"),
-	title: "Ploy Docs",
+	title: { default: "Ploy Docs", template: "%s | Ploy Docs" },
 	description:
 		"Documentation for Ploy, the open serverless cloud: deploy apps and agents with databases, queues, cron, durable workflows, sandboxes, and AI built in.",
 	icons: {
