@@ -92,7 +92,9 @@ describe("emulator auth", () => {
 			}),
 		});
 		expect(signup.status).toBe(200);
-		expect(signup.headers.get("Set-Cookie")).toBeNull();
+		expect(signup.headers.get("Set-Cookie") ?? "").not.toContain(
+			"ploy_session=",
+		);
 
 		manager.emulatorDb
 			.prepare("UPDATE auth_settings SET allow_signups = 0 WHERE id = 1")
@@ -354,7 +356,9 @@ it("requires verification before issuing a new local session", async () => {
 		}),
 	});
 	expect(response.status).toBe(200);
-	expect(response.headers.get("Set-Cookie")).toBeNull();
+	const cookies = response.headers.get("Set-Cookie") ?? "";
+	expect(cookies).not.toContain("ploy_session=");
+	expect(cookies).toContain("ploy_auth_verify=");
 	expect(await response.json()).toMatchObject({
 		emailVerificationRequired: true,
 	});
