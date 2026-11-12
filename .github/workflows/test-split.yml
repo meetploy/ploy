@@ -25,14 +25,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Move Docker to the larger disk
-        run: .github/docker-on-mnt.sh
+      - name: Free up disk space
+        run: .github/free-disk-space.sh
 
+      # The docker driver builds straight into Docker's containerd image store, so
+      # images are not exported to tarballs and stored a second time. A single
+      # job building every split image does not fit on the runner disk otherwise.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
         with:
-          # The runner is discarded after the job; removing the builder costs minutes.
-          cleanup: false
+          driver: docker
 
       # One bake builds every split image, so the shared workspace build runs once.
       # Reads (never writes) the layer cache that images.yml maintains on main.
@@ -44,9 +46,7 @@ jobs:
         with:
           source: .
           files: infra/split.docker-bake.hcl
-          # Skipping layer compression saves minutes; the images never leave the runner.
-          set: |
-            *.output=type=docker,compression=uncompressed,force-compression=true
+          load: true
 
       - name: Free build cache
         run: |
