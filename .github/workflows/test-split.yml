@@ -15,31 +15,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  test-split:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    strategy:
-      matrix:
-        app:
-          [
-            api,
-            ui,
-            admin,
-            docs,
-            handler,
-            internal,
-            worker,
-            db,
-            broker,
-            sandbox,
-            builder,
-          ]
+    env:
+      IMAGE_PREFIX: ghcr.io/${{ github.repository }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      # Runs alongside the build; the build only needs the extra space late.
+      # Runs alongside the build; the images only need the extra space late.
       - name: Free up disk space
         run: nohup .github/free-disk-space.sh > "${{ runner.temp }}/free-disk-space.log" 2>&1 &
 
@@ -49,72 +35,34 @@ jobs:
           # The runner is discarded after the job; removing the builder costs minutes.
           cleanup: false
 
-      # Reads (never writes) the per-app layer cache that images.yml maintains on main.
-      # Every final image, including builder, must have an executable default command.
-      - name: Build ${{ matrix.app }} image
-        uses: docker/build-push-action@v6
+      # One bake builds every split image, so the shared workspace build runs once.
+      # Reads (never writes) the layer cache that images.yml maintains on main.
+      - name: Build split images
+        uses: docker/bake-action@v6
+        env:
+          IMAGE_TAG: test
+          APP_VERSION: test
         with:
-          context: .
-          file: infra/split.dockerfile
-          target: ${{ matrix.app }}
-          platforms: linux/amd64
-          tags: ghcr.io/${{ github.repository }}-${{ matrix.app }}:test
-          outputs: type=docker,dest=${{ runner.temp }}/${{ matrix.app }}.tar
-          cache-from: type=gha,scope=${{ matrix.app }}-linux-amd64
-          build-args: |
-            APP_VERSION=test
+          source: .
+          files: infra/split.docker-bake.hcl
+          load: true
 
-      - name: Verify final runtime image
+      - name: Free build cache
         run: |
-          docker load -i "${{ runner.temp }}/${{ matrix.app }}.tar"
-          node .github/test-runtime-image.mjs "ghcr.io/${{ github.repository }}-${{ matrix.app }}:test" "${{ matrix.app }}"
-
-      - name: Upload ${{ matrix.app }} image
-        if: matrix.app != 'builder'
-        uses: actions/upload-artifact@v4
-        with:
-          name: split-image-${{ matrix.app }}
-          path: ${{ runner.temp }}/${{ matrix.app }}.tar
-          # Image layers are already gzip-compressed.
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-
-  test-split:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      # Not awaited: images plus the running stack fit the stock runner's free
-      # disk with ~3 GB to spare; the cleanup only adds headroom.
-      - name: Free up disk space
-        run: nohup .github/free-disk-space.sh > "${{ runner.temp }}/free-disk-space.log" 2>&1 &
-
-      - name: Download images
-        uses: actions/download-artifact@v5
-        with:
-          pattern: split-image-*
-          path: ${{ runner.temp }}/images
-          merge-multiple: true
-
-      - name: Load images
-        run: |
-          pids=()
-          for image in "${{ runner.temp }}"/images/*.tar; do
-            (docker load -i "$image" && rm "$image") &
-            pids+=($!)
-          done
-          for pid in "${pids[@]}"; do
-            wait "$pid"
-          done
+          docker buildx prune --all --force
           df -h /
 
+      # Every final image, including builder, must have an executable default command.
+      - name: Verify final runtime images
+        run: |
+          for app in $(docker buildx bake -f infra/split.docker-bake.hcl --print | jq -r '.target | keys[]'); do
+            node .github/test-runtime-image.mjs "$IMAGE_PREFIX-$app:test" "$app"
+          done
+          # builder is not part of the compose smoke test.
+          docker rmi "$IMAGE_PREFIX-builder:test"
+
       - name: Test split Docker images
-        run: .github/test-split-docker.sh ghcr.io/${{ github.repository }} test
+        run: .github/test-split-docker.sh "$IMAGE_PREFIX" test
 
       - name: Set up pnpm for shutdown regression
         uses: pnpm/action-setup@v4
@@ -122,4 +70,4 @@ jobs:
           version: 10.28.1
 
       - name: Verify handler shutdown and replacement
-        run: pnpm dlx tsx@4.20.6 .github/test-handler-shutdown.mts ghcr.io/${{ github.repository }}-handler:test
+        run: pnpm dlx tsx@4.20.6 .github/test-handler-shutdown.mts "$IMAGE_PREFIX-handler:test"

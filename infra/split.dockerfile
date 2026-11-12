@@ -56,105 +56,23 @@ RUN STORE_PATH="/root/.local/share/pnpm/store" && \
     fi && \
     echo "pnpm store path matches: ${STORE_PATH}"
 
-# Builder for API
-FROM base-builder AS api-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=api... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=api
-
-# Builder for UI
-FROM base-builder AS ui-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=ui... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=ui
-
-# Builder for Admin (enterprise edition)
-FROM base-builder AS admin-builder
+# One workspace build for every split image: dependencies install and shared
+# packages compile once, and each runtime stage copies only its own output.
+FROM base-builder AS workspace-builder
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
 COPY --parents ee/apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=admin... install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm \
+    --filter=api... --filter=ui... --filter=admin... --filter=builder... \
+    --filter=docs... --filter=handler... --filter=internal... --filter=worker... \
+    --filter=db... --filter=broker... --filter=sandbox... \
+    install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=admin
-
-# Builder for Builder
-FROM base-builder AS builder-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=builder... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=builder
-
-# Builder for Docs
-FROM base-builder AS docs-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=docs... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=docs
-
-# Builder for Handler
-FROM base-builder AS handler-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handler... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=handler
-
-# Builder for Internal
-FROM base-builder AS internal-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=internal... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=internal
-
-# Builder for Worker
-FROM base-builder AS worker-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=worker
-
-# Builder for DB Service
-FROM base-builder AS db-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=db... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=db
-
-# Builder for Broker Service
-FROM base-builder AS broker-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=broker... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=broker
-
-# Builder for Sandbox Control Plane
-FROM base-builder AS sandbox-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=sandbox... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=sandbox
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build \
+    --filter=api --filter=ui --filter=admin --filter=builder \
+    --filter=docs --filter=handler --filter=internal --filter=worker \
+    --filter=db --filter=broker --filter=sandbox
 
 FROM debian:12-slim AS runtime
 
@@ -180,7 +98,7 @@ ARG APP_VERSION
 ENV APP_VERSION=$APP_VERSION
 
 # API preparation stage
-FROM api-builder AS api-prep
+FROM workspace-builder AS api-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=api --prod deploy --legacy /app/api-dist
 
@@ -189,9 +107,9 @@ FROM runtime AS api
 WORKDIR /app
 COPY --from=api-prep /app/api-dist ./
 # copy migrations files for API service to run migrations at runtime
-COPY --from=api-builder /app/packages/db/migrations ./migrations
+COPY --from=workspace-builder /app/packages/db/migrations ./migrations
 # project templates for "Create new repository" (apps/api/src/lib/templates.ts)
-COPY --from=api-builder /app/templates ./templates
+COPY --from=workspace-builder /app/templates ./templates
 COPY --from=base-builder /app/.tool-versions ./
 EXPOSE 80
 ENV PORT=80
@@ -205,7 +123,7 @@ WORKDIR /app
 COPY --from=base-builder /app/.tool-versions ./
 
 # Copy the ENTIRE standalone output - this is self-contained
-COPY --from=ui-builder /app/apps/ui/.next/standalone/ ./
+COPY --from=workspace-builder /app/apps/ui/.next/standalone/ ./
 
 EXPOSE 80
 ENV PORT=80
@@ -222,7 +140,7 @@ WORKDIR /app
 COPY --from=base-builder /app/.tool-versions ./
 
 # Copy the ENTIRE standalone output - this is self-contained
-COPY --from=admin-builder /app/ee/apps/admin/.next/standalone/ ./
+COPY --from=workspace-builder /app/ee/apps/admin/.next/standalone/ ./
 
 EXPOSE 80
 ENV PORT=80
@@ -234,7 +152,7 @@ WORKDIR /app/ee/apps/admin
 CMD ["node", "server.js"]
 
 # Builder preparation stage
-FROM builder-builder AS builder-prep
+FROM workspace-builder AS builder-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=builder --prod deploy --legacy /app/builder-dist
 
@@ -275,7 +193,7 @@ WORKDIR /app
 COPY --from=base-builder /app/.tool-versions ./
 
 # Copy the ENTIRE standalone output - this is self-contained
-COPY --from=docs-builder /app/apps/docs/.next/standalone/ ./
+COPY --from=workspace-builder /app/apps/docs/.next/standalone/ ./
 
 EXPOSE 80
 ENV PORT=80
@@ -287,7 +205,7 @@ WORKDIR /app/apps/docs
 CMD ["node", "server.js"]
 
 # Handler preparation stage
-FROM handler-builder AS handler-prep
+FROM workspace-builder AS handler-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handler --prod deploy --legacy /app/handler-dist
 
@@ -309,7 +227,7 @@ COPY --chmod=755 infra/configure-workerd-loader.sh /app/configure-workerd-loader
 CMD ["/app/handler-entrypoint.sh"]
 
 # Internal preparation stage
-FROM internal-builder AS internal-prep
+FROM workspace-builder AS internal-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=internal --prod deploy --legacy /app/internal-dist
 
@@ -325,7 +243,7 @@ ENV TELEMETRY_ACTIVE=true
 CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 
 # Worker preparation stage
-FROM worker-builder AS worker-prep
+FROM workspace-builder AS worker-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker --prod deploy --legacy /app/worker-dist
 
@@ -338,7 +256,7 @@ ENV NODE_ENV=production
 CMD ["node", "--no-warnings", "--enable-source-maps", "dist/index.js"]
 
 # DB Service preparation stage
-FROM db-builder AS db-prep
+FROM workspace-builder AS db-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=db --prod deploy --legacy /app/db-dist
 
@@ -354,7 +272,7 @@ ENV TELEMETRY_ACTIVE=true
 CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 
 # Broker Service preparation stage
-FROM broker-builder AS broker-prep
+FROM workspace-builder AS broker-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=broker --prod deploy --legacy /app/broker-dist
 
@@ -370,7 +288,7 @@ ENV TELEMETRY_ACTIVE=true
 CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 
 # Sandbox Control Plane preparation stage
-FROM sandbox-builder AS sandbox-prep
+FROM workspace-builder AS sandbox-prep
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=sandbox --prod deploy --legacy /app/sandbox-dist
 
