@@ -1,0 +1,31 @@
+name: merged-pr
+
+# Finds the merged pull request a pushed commit came from. Image test
+# workflows skip such pushes to main: the pull request already ran them, and
+# images.yml smoke-tests every image built from main. Direct pushes have no
+# merged pull request and are still tested.
+on:
+  workflow_call:
+    outputs:
+      number:
+        description: Merged pull request number, empty for a direct push
+        value: ${{ jobs.find.outputs.number }}
+
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.find.outputs.number }}
+    steps:
+      - name: Find merged pull request
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$GITHUB_SHA\")][0].number // empty")
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "Merged pull request: ${number:-none}"

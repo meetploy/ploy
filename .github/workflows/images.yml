@@ -41,31 +41,50 @@ jobs:
             echo "SHORT_SHA=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
           fi
 
-  # Every split image comes from one bake, so the shared workspace build runs
-  # once. Images are pushed by digest and only tagged after all of them pass
-  # the runtime smoke test, so a broken image never reaches the infra updater.
   build-split:
     needs: setup
+    # ARM builds disabled - uncomment line below and update platform matrix to re-enable
+    # runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          [
+            api,
+            ui,
+            admin,
+            docs,
+            builder,
+            handler,
+            internal,
+            worker,
+            db,
+            broker,
+            sandbox,
+          ]
+        # ARM builds disabled - to re-enable, uncomment line below and comment out the line after it
+        # platform: ${{ github.event_name == 'pull_request' && fromJSON('["linux/amd64"]') || fromJSON('["linux/amd64", "linux/arm64"]') }}
+        platform: ["linux/amd64"]
     permissions:
       contents: read
       packages: write
-    env:
-      IMAGE_PREFIX: ghcr.io/${{ github.repository }}
     steps:
+      - name: Prepare
+        run: |
+          platform=${{ matrix.platform }}
+          echo "PLATFORM_PAIR=${platform//\//-}" >> $GITHUB_ENV
+
       - name: Checkout
         uses: actions/checkout@v5
 
       - name: Free up disk space
-        run: .github/free-disk-space.sh
+        run: |
+          .github/free-disk-space.sh
+          docker system prune -af --volumes
 
-      # The docker driver builds straight into Docker's containerd image store
-      # instead of a separate builder container, which keeps the shared build
-      # layers stored once on the runner disk.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with:
-          driver: docker
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -78,52 +97,83 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.IMAGE_PREFIX }}
+          images: ghcr.io/${{ github.repository }}-${{ matrix.app }}
 
       - name: Build and push by digest
         id: build
-        uses: docker/bake-action@v6
-        env:
-          APP_VERSION: ${{ needs.setup.outputs.image_tag }}
-          CACHE_WRITE: "true"
+        uses: docker/build-push-action@v6
         with:
-          source: .
-          files: |
-            infra/split.docker-bake.hcl
-            cwd://${{ steps.meta.outputs.bake-file-labels }}
-          set: |
-            *.output=type=image,push-by-digest=true,name-canonical=true,push=true
+          context: .
+          file: infra/split.dockerfile
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          tags: ghcr.io/${{ github.repository }}-${{ matrix.app }}
+          target: ${{ matrix.app }}
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.app }}-${{ env.PLATFORM_PAIR }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}-${{ env.PLATFORM_PAIR }}
+          build-args: |
+            APP_VERSION=${{ needs.setup.outputs.image_tag }}
 
-      - name: Free build cache
-        run: |
-          docker buildx prune --all --force
-          docker system prune --all --force
-          df -h /
-
-      - name: Verify final runtime images
+      # Only smoke-tested digests may reach merge-split and the infra updater.
+      - name: Verify final runtime image
         env:
-          METADATA: ${{ steps.build.outputs.metadata }}
+          IMAGE: ghcr.io/${{ github.repository }}-${{ matrix.app }}@${{ steps.build.outputs.digest }}
         run: |
-          for app in $(docker buildx bake -f infra/split.docker-bake.hcl --print | jq -r '.target | keys[]'); do
-            digest=$(jq -er --arg app "$app" '.[$app]["containerimage.digest"]' <<< "$METADATA")
-            image="$IMAGE_PREFIX-$app@$digest"
-            docker pull --quiet "$image"
-            node .github/test-runtime-image.mjs "$image" "$app"
-            docker rmi "$image"
-            echo "$app $digest" >> "$RUNNER_TEMP/digests"
-          done
+          docker pull "$IMAGE"
+          node .github/test-runtime-image.mjs "$IMAGE" "${{ matrix.app }}"
 
-      - name: Tag images
+      - name: Export digest
+        run: |
+          mkdir -p ${{ runner.temp }}/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "${{ runner.temp }}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: split-digests-${{ matrix.app }}-${{ env.PLATFORM_PAIR }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # One job tags every split image: each tag takes seconds, while a job per
+  # image is billed a full minute.
+  merge-split:
+    runs-on: ubuntu-latest
+    needs:
+      - setup
+      - build-split
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github
+
+      - name: Download digests
+        uses: actions/download-artifact@v5
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: split-digests-*
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Create manifest lists and push
         env:
+          IMAGE_PREFIX: ghcr.io/${{ github.repository }}
           IMAGE_TAG: ${{ needs.setup.outputs.image_tag }}
-        run: |
-          while read -r app digest; do
-            docker buildx imagetools create \
-              -t "$IMAGE_PREFIX-$app:$IMAGE_TAG" \
-              -t "$IMAGE_PREFIX-$app:latest" \
-              "$IMAGE_PREFIX-$app@$digest"
-            docker buildx imagetools inspect "$IMAGE_PREFIX-$app:$IMAGE_TAG"
-          done < "$RUNNER_TEMP/digests"
+        run: .github/tag-image-digests.sh "$RUNNER_TEMP/digests" split-digests "$IMAGE_PREFIX-%s" "$IMAGE_TAG"
 
   build-unified:
     needs: setup
@@ -245,7 +295,7 @@ jobs:
 
   # Default sandbox runtime image — the container `docker run` launches for each
   # sandbox. Built from its own single-stage Dockerfile (not split.dockerfile),
-  # so it mirrors the unified single-image pattern rather than the split bake.
+  # so it mirrors the unified single-image pattern rather than the split matrix.
   build-sandbox-runtime:
     needs: setup
     runs-on: ubuntu-latest
@@ -306,15 +356,12 @@ jobs:
       - name: Upload digest
         uses: actions/upload-artifact@v4
         with:
-          name: digests-${{ matrix.runtime }}-runtime-${{ env.PLATFORM_PAIR }}
+          name: runtime-digests-${{ matrix.runtime }}-${{ env.PLATFORM_PAIR }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
 
   merge-sandbox-runtime:
-    strategy:
-      matrix:
-        runtime: [sandbox, build]
     runs-on: ubuntu-latest
     needs:
       - setup
@@ -323,12 +370,16 @@ jobs:
       contents: read
       packages: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github
+
       - name: Download digests
         uses: actions/download-artifact@v5
         with:
           path: ${{ runner.temp }}/digests
-          pattern: digests-${{ matrix.runtime }}-runtime-*
-          merge-multiple: true
+          pattern: runtime-digests-*
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -340,33 +391,20 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Docker meta
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository }}-${{ matrix.runtime }}-runtime
-          tags: |
-            type=raw,value=${{ needs.setup.outputs.image_tag }}
-            type=raw,value=latest
-
-      - name: Create manifest list and push
-        working-directory: ${{ runner.temp }}/digests
-        run: |
-          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf 'ghcr.io/${{ github.repository }}-${{ matrix.runtime }}-runtime@sha256:%s ' *)
-
-      - name: Inspect image
-        run: |
-          docker buildx imagetools inspect ghcr.io/${{ github.repository }}-${{ matrix.runtime }}-runtime:${{ needs.setup.outputs.image_tag }}
+      - name: Create manifest lists and push
+        env:
+          IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+          IMAGE_TAG: ${{ needs.setup.outputs.image_tag }}
+        run: .github/tag-image-digests.sh "$RUNNER_TEMP/digests" runtime-digests "$IMAGE_PREFIX-%s-runtime" "$IMAGE_TAG"
 
   trigger-infra-update:
     runs-on: ubuntu-latest
     needs:
       - setup
-      - build-split
+      - merge-split
       - merge-unified
       - merge-sandbox-runtime
-    if: github.event_name == 'push' && needs.build-split.result == 'success' && needs.merge-unified.result == 'success' && needs.merge-sandbox-runtime.result == 'success'
+    if: github.event_name == 'push' && needs.merge-split.result == 'success' && needs.merge-unified.result == 'success' && needs.merge-sandbox-runtime.result == 'success'
     steps:
       - name: Trigger infra image update
         env:
