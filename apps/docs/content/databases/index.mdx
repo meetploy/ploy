@@ -200,6 +200,103 @@ if (meta.changes === 0) {
 `rows_read` and `rows_written` are usage counters that drive billing, so treat
 them as metering data rather than as an affected-row count.
 
+## Vector search
+
+Ploy databases store embeddings and run similarity search in SQL, so a retrieval-augmented (RAG) knowledge base can live next to the rest of your data. Search is exact: there is no approximate index, so every query returns the true nearest rows, scoped to whatever `WHERE` clause you add.
+
+### Store embeddings
+
+Declare the column as `F32_BLOB(<dimensions>)` and write vectors with `vector32()`. Add an ordinary index on the column you filter by, such as an agent or tenant ID:
+
+```sql title="migrations/20261115000000_chunks/migration.sql"
+CREATE TABLE chunks (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	agent_id TEXT NOT NULL,
+	content TEXT NOT NULL,
+	embedding F32_BLOB(1536) NOT NULL
+);
+
+CREATE INDEX chunks_agent_id ON chunks (agent_id);
+```
+
+`vector32()` accepts a `Float32Array` or the JSON text of an array, so both of these insert the same row:
+
+```typescript
+const embedding = await embed(content); // number[] with 1536 entries
+
+await env.DB.prepare(
+	"INSERT INTO chunks (agent_id, content, embedding) VALUES (?, ?, vector32(?))",
+)
+	.bind(agentId, content, new Float32Array(embedding))
+	.run();
+
+await env.DB.prepare(
+	"INSERT INTO chunks (agent_id, content, embedding) VALUES (?, ?, vector32(?))",
+)
+	.bind(agentId, content, JSON.stringify(embedding))
+	.run();
+```
+
+Migrations can insert vectors too, with the JSON form: `vector32('[0.12,-0.03,...]')`. Delete embeddings with an ordinary `DELETE`, for example `DELETE FROM chunks WHERE agent_id = ?`.
+
+### Search
+
+`vector_distance_cos(a, b)` returns the cosine distance, `1 - cosine similarity`: `0` for the same direction, `2` for opposite ones. Filter the partition, keep the rows within a similarity threshold, and take the top `k`:
+
+```typescript
+const { results } = await env.DB.prepare(
+	`SELECT id, content, distance FROM (
+		SELECT id, content, vector_distance_cos(embedding, vector32(?)) AS distance
+		FROM chunks
+		WHERE agent_id = ?
+	)
+	WHERE distance <= ?
+	ORDER BY distance
+	LIMIT ?`,
+)
+	.bind(new Float32Array(queryEmbedding), agentId, 1 - threshold, 10)
+	.all<{ id: number; content: string; distance: number }>();
+
+const matches = results.map((row) => ({
+	...row,
+	similarity: 1 - row.distance,
+}));
+```
+
+A similarity threshold of `0.3` becomes `distance <= 0.7`. Use plain `?` placeholders; the same query runs unchanged in `ploy dev` and in production.
+
+### Vector functions
+
+| Function                    | Returns                                                            |
+| --------------------------- | ------------------------------------------------------------------ |
+| `vector32(value)`           | A float32 vector from JSON text, a blob, or a bound `Float32Array` |
+| `vector64(value)`           | A float64 vector                                                   |
+| `vector_extract(vector)`    | The vector as JSON text, for example `[0.6,0.8,0]`                 |
+| `vector_distance_cos(a, b)` | Cosine distance, from `0` to `2`                                   |
+| `vector_distance_l2(a, b)`  | Euclidean distance                                                 |
+
+Selecting an embedding column directly returns its raw bytes as an array of numbers. Wrap it in `vector_extract()` to read the values back.
+
+### Vector limits
+
+- Vectors can have up to 65,536 dimensions. Both vectors passed to a distance function must have the same dimensions and type, or the query fails.
+- Search scans every row that matches the `WHERE` clause, so keep each partition small. In our benchmarks, scanning a partition of 10,000 rows with 1536 dimensions took about 35 ms on the production database engine and about 75 ms in `ploy dev`. Plan for up to 10,000 rows per partition. Filter on an indexed column so the scan stays inside one partition.
+- `libsql_vector_idx()` and `vector_top_k()` (approximate nearest-neighbor indexes) are not supported, and queries that use them are rejected.
+
+### Migrating from pgvector
+
+| pgvector                                   | Ploy                                                                    |
+| ------------------------------------------ | ----------------------------------------------------------------------- |
+| `embedding vector(1536)`                   | `embedding F32_BLOB(1536)`                                              |
+| `'[0.1,0.2]'::vector`                      | `vector32('[0.1,0.2]')`, or bind a `Float32Array` to `vector32(?)`      |
+| `embedding <=> query` (cosine distance)    | `vector_distance_cos(embedding, vector32(?))`                           |
+| `embedding <-> query` (Euclidean distance) | `vector_distance_l2(embedding, vector32(?))`                            |
+| `1 - (embedding <=> query) > threshold`    | `distance <= 1 - threshold`                                             |
+| `ivfflat` or `hnsw` index                  | No vector index: exact search, with a B-tree index on the filter column |
+| `match_documents(...)` RPC function        | The search query above, run from your server code                       |
+
+To copy existing rows, read each embedding as text (`embedding::text` returns `[0.1,0.2,...]`) and insert it with `vector32(?)`. pgvector's inner product operator `<#>` has no counterpart; for normalized embeddings, such as OpenAI's, cosine distance returns the same order.
+
 ## TypeScript Support
 
 Add generics for type-safe queries:

@@ -17,6 +17,8 @@ import {
 	type SQLOutputValue,
 } from "node:sqlite";
 
+import { registerVectorFunctions } from "@meetploy/shared";
+
 export interface RunResult {
 	changes: number;
 	lastInsertRowid: number | bigint;
@@ -44,6 +46,7 @@ export interface SqliteDatabase {
 
 export function openDatabase(filepath: string): SqliteDatabase {
 	const db = new DatabaseSync(filepath);
+	registerVectorFunctions(db);
 
 	return {
 		prepare(sql: string): Statement {

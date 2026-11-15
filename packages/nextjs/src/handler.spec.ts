@@ -356,4 +356,8 @@ describe("shared runtimes", () => {
 			read("../../shared/src/email-inbound-runtime.ts"),
 		);
 	});
+
+	it("uses the shared DB param encoding, copied by the build", () => {
+		expect(read("./db-params.ts")).toBe(read("../../shared/src/db-params.ts"));
+	});
 });

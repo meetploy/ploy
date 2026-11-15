@@ -1,6 +1,8 @@
 import {
 	DbLimitError,
+	decodeDbParams,
 	getDbLimits,
+	normalizeDbRows,
 	validateBatch,
 	validateExec,
 	validateStatement,
@@ -46,8 +48,12 @@ export function createDbHandler(
 
 		try {
 			const body: DBRequest = await c.req.json();
-			const { bindingName, databaseId, method, query, params, statements } =
-				body;
+			const { bindingName, databaseId, method, query } = body;
+			const params = decodeDbParams(body.params);
+			const statements = body.statements?.map((statement) => ({
+				...statement,
+				params: decodeDbParams(statement.params),
+			}));
 
 			// Support both bindingName (worker runtime) and databaseId (Next.js dev)
 			const dbName = bindingName ?? databaseId;
@@ -81,7 +87,9 @@ export function createDbHandler(
 				let lastInsertRowid = 0;
 
 				if (isReader) {
-					results = params?.length ? stmt.all(...params) : stmt.all();
+					results = normalizeDbRows(
+						params?.length ? stmt.all(...params) : stmt.all(),
+					);
 					if (hasReturning) {
 						// INSERT/UPDATE/DELETE ... RETURNING: each returned
 						// row corresponds to one affected row, so the row
@@ -133,9 +141,11 @@ export function createDbHandler(
 						const isReader = isSelect || hasReturning;
 
 						if (isReader) {
-							const rows = stmt.params?.length
-								? prepared.all(...stmt.params)
-								: prepared.all();
+							const rows = normalizeDbRows(
+								stmt.params?.length
+									? prepared.all(...stmt.params)
+									: prepared.all(),
+							);
 							const changes = hasReturning ? rows.length : 0;
 							results.push({
 								results: rows,

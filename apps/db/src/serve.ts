@@ -25,6 +25,7 @@ import {
 import { logger } from "@meetploy/logger";
 import {
 	DbLimitError,
+	decodeDbParams,
 	dependencyFailureAttribution,
 	requestId,
 	REQUEST_ID_HEADER,
@@ -34,6 +35,8 @@ import {
 	validateExec,
 	validateStatement,
 	isLocalDevelopment,
+	normalizeDbRows,
+	registerVectorFunctions,
 } from "@meetploy/shared";
 
 import {
@@ -276,6 +279,7 @@ function getDatabase(databaseId: string): Database.Database {
 	}
 
 	const sqliteDb = new Database(getDatabasePath(databaseId));
+	registerVectorFunctions(sqliteDb);
 	sqliteDb.pragma("journal_mode = WAL");
 	sqliteDb.pragma("synchronous = NORMAL");
 	sqliteDb.pragma("foreign_keys = ON");
@@ -343,7 +347,7 @@ function executeBasicPreparedQuery(
 	}
 
 	const response: DbResult = {
-		results: result,
+		results: normalizeDbRows(result),
 		success: true,
 		meta: {
 			duration: performance.now() - startTime,
@@ -463,6 +467,14 @@ async function handleDbRequest(
 		if (runtimeScope) {
 			req = applyRuntimeDatabaseScope(req, runtimeScope);
 		}
+		req = {
+			...req,
+			params: decodeDbParams(req.params),
+			statements: req.statements?.map((statement) => ({
+				...statement,
+				params: decodeDbParams(statement.params),
+			})),
+		};
 		const captureQueryPlan = Boolean(
 			req.organizationId && shouldSampleQueryPlan(),
 		);
