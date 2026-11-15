@@ -299,6 +299,117 @@ describe("db runtime D1 compatibility", () => {
 		expect(signals.every((signal) => !signal.aborted)).toBe(true);
 	});
 
+	test.each([
+		["emulator", "Float32Array"],
+		["emulator", "number[]"],
+		["production", "Float32Array"],
+		["production", "number[]"],
+	] as const)(
+		"runs partition-filtered vector search through the %s runtime with a %s binding",
+		async (runtime, encoding) => {
+			const binding =
+				runtime === "emulator"
+					? (await loadRuntimeModule()).initializeDB("DB", "https://mock/db")
+					: (await loadProductionRuntimeModule()).initializeDB(
+							{
+								fetch: async (_input, init) =>
+									await app.request("/db", {
+										...init,
+										body: JSON.stringify({
+											...(JSON.parse(String(init?.body)) as object),
+											databaseId: "db_123",
+										}),
+									}),
+							},
+							"https://mock/runtime/org_123/db_123",
+						);
+			const vector = (values: number[]) =>
+				encoding === "Float32Array" ? new Float32Array(values) : values;
+
+			const originalFetch = globalThis.fetch;
+			globalThis.fetch = async (input, init) => {
+				const url = typeof input === "string" ? input : input.toString();
+				return await app.request(new URL(url).pathname, init);
+			};
+
+			try {
+				await binding.exec(
+					"CREATE TABLE chunks (id INTEGER PRIMARY KEY, agent_id TEXT NOT NULL, content TEXT NOT NULL, embedding F32_BLOB(3) NOT NULL); CREATE INDEX chunks_agent_id ON chunks (agent_id);",
+				);
+				const rows: Array<[string, string, number[]]> = [
+					["a", "close", [1, 0, 0]],
+					["a", "near", [0.9, 0.1, 0]],
+					["a", "far", [0, 0, 1]],
+					["b", "other agent", [1, 0, 0]],
+				];
+				await binding.batch(
+					rows.map(([agentId, content, embedding]) =>
+						binding
+							.prepare(
+								"INSERT INTO chunks (agent_id, content, embedding) VALUES (?, ?, vector32(?))",
+							)
+							.bind(agentId, content, vector(embedding)),
+					),
+				);
+
+				const { results } = await binding
+					.prepare(
+						`SELECT content, distance FROM (
+							SELECT content, vector_distance_cos(embedding, vector32(?)) AS distance
+							FROM chunks
+							WHERE agent_id = ?
+						)
+						WHERE distance <= ?
+						ORDER BY distance
+						LIMIT ?`,
+					)
+					.bind(vector([1, 0, 0]), "a", 0.5, 10)
+					.all();
+
+				expect(results).toEqual([
+					{ content: "close", distance: 0 },
+					{ content: "near", distance: expect.closeTo(0.006116, 4) },
+				]);
+
+				const stored = await binding
+					.prepare(
+						"SELECT vector_extract(embedding) AS vector, embedding FROM chunks WHERE content = ?",
+					)
+					.bind("near")
+					.first<{ vector: string; embedding: number[] }>();
+				expect(stored?.vector).toBe("[0.9,0.1,0]");
+				expect(
+					Array.from(
+						new Float32Array(new Uint8Array(stored?.embedding ?? []).buffer),
+					),
+				).toEqual(Array.from(new Float32Array([0.9, 0.1, 0])));
+			} finally {
+				globalThis.fetch = originalFetch;
+			}
+		},
+	);
+
+	test("rejects the approximate vector index everywhere", async () => {
+		const { initializeDB } = await loadRuntimeModule();
+		const binding = initializeDB("DB", "https://mock/db");
+
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			return await app.request(new URL(url).pathname, init);
+		};
+
+		try {
+			await expect(
+				binding
+					.prepare("CREATE INDEX users_idx ON users (libsql_vector_idx(name))")
+					.run(),
+			).rejects.toThrow("libsql_vector_idx() is not supported");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	test("normalizes production service binding failures", async () => {
 		const { initializeDB } = await loadProductionRuntimeModule();
 		const binding = initializeDB(

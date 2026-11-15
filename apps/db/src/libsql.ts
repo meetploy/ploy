@@ -6,6 +6,7 @@ import {
 } from "@libsql/client";
 
 import { logger } from "@meetploy/logger";
+import { normalizeDbRows } from "@meetploy/shared";
 
 import { guardedMigrationStatements } from "./migration.js";
 
@@ -238,7 +239,9 @@ function toDbResult(rs: ResultSet, durationMs: number): DbResult {
 	const rowsAffected = Number(rs.rowsAffected);
 
 	return {
-		results: rs.rows.map((row) => ({ ...row })) as Record<string, unknown>[],
+		results: normalizeDbRows(
+			rs.rows.map((row) => ({ ...row })) as Record<string, unknown>[],
+		),
 		success: true,
 		meta: {
 			duration: durationMs,

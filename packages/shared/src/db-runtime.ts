@@ -16,6 +16,7 @@
  * Function signature: initializeDB(bindingName: string, serviceUrl: string)
  */
 import { DB_ERROR_RUNTIME_CODE } from "./db-error.js";
+import { DB_PARAMS_RUNTIME_CODE } from "./db-params.js";
 import { SERVICE_UNAVAILABLE_RUNTIME_CODE } from "./service-unavailable-runtime.js";
 
 /**
@@ -26,6 +27,7 @@ import { SERVICE_UNAVAILABLE_RUNTIME_CODE } from "./service-unavailable-runtime.
 export const DB_SERVICE_TIMEOUT_MS = 10_000;
 
 export const DB_RUNTIME_CODE = `${DB_ERROR_RUNTIME_CODE}
+${DB_PARAMS_RUNTIME_CODE}
 
 function getFirstValueOrThrow(
   row: Record<string, unknown>,
@@ -86,7 +88,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
       const stmt: DBPreparedStatement = {
         __db_data: { query, params: boundParams },
         bind(...values: unknown[]) {
-          boundParams = values;
+          boundParams = values.map((value) => encodeDbParam(value));
           stmt.__db_data = { query, params: boundParams };
           return this;
         },
@@ -236,6 +238,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
  */
 export const DB_RUNTIME_CODE_PRODUCTION = `${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 ${DB_ERROR_RUNTIME_CODE}
+${DB_PARAMS_RUNTIME_CODE}
 
 var DB_FETCH_TIMEOUT_MS = ${String(DB_SERVICE_TIMEOUT_MS + 1000)};
 
@@ -259,7 +262,7 @@ export function initializeDB(service, endpoint, requestId, traceId) {
 			const stmt = {
 				__db_data: { query, params: boundParams },
 				bind(...values) {
-					boundParams = values;
+					boundParams = values.map((value) => encodeDbParam(value));
 					stmt.__db_data = { query, params: boundParams };
 					return stmt;
 				},

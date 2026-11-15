@@ -1081,6 +1081,19 @@ importers:
         specifier: 5.9.2
         version: 5.9.2
 
+  examples/db-vector:
+    dependencies:
+      '@meetploy/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@meetploy/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+    devDependencies:
+      typescript:
+        specifier: 5.9.2
+        version: 5.9.2
+
   examples/env-vars:
     dependencies:
       '@meetploy/cli':

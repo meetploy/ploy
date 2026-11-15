@@ -6,6 +6,7 @@
  */
 
 import { createDevCache } from "@meetploy/nextjs/dev-cache";
+import { encodeDbParams } from "@meetploy/shared";
 
 import { createAiBinding } from "./ai-binding.js";
 import { loadEnvVars } from "./config/env.js";
@@ -443,7 +444,7 @@ function createDevDB(databaseId: string, apiUrl: string): Database {
 			const stmt: DBPreparedStatement = {
 				__db_data: { query, params: boundParams },
 				bind(...values: unknown[]) {
-					boundParams = values;
+					boundParams = encodeDbParams(values);
 					stmt.__db_data = { query, params: boundParams };
 					return stmt;
 				},
