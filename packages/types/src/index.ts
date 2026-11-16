@@ -76,11 +76,18 @@ export type {
 // File Storage types
 export type {
 	FileStorageBinding,
+	FileStorageGetOptions,
+	FileStorageHttpMetadata,
 	FileStorageObject,
+	FileStorageObjectBody,
 	FileStorageKey,
 	FileStorageListResult,
 	FileStoragePutOptions,
 	FileStorageListOptions,
+	FileStorageRange,
+	FileStorageSignedUrl,
+	FileStorageSignedUrlOptions,
+	FileStorageValue,
 } from "./fs.js";
 
 // Sandbox types
