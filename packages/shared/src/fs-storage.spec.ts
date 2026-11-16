@@ -5,6 +5,7 @@ import {
 	FsError,
 	createFsSignedUrl,
 	evaluateFsPreconditions,
+	fsSignRequestClaims,
 	fsSignedUrlExpiry,
 	getFsSigningKey,
 	handleFsServiceRequest,
@@ -162,26 +163,15 @@ function binding(
 			maxObjectSize: options.maxObjectSize ?? 1024 * 1024,
 			basePath,
 			sign: async (sign) => {
-				const expires = fsSignedUrlExpiry(sign.expiresIn);
+				const base = "https://files.example";
+				const claims = fsSignRequestClaims(
+					sign,
+					{ fsId: "fs_1", version: 0 },
+					base,
+				);
 				return {
-					url: await createFsSignedUrl(
-						"https://files.example",
-						{
-							method: sign.method,
-							organizationId: "org",
-							fsName: "uploads",
-							key: sign.key,
-							expires,
-							...(sign.method === "PUT"
-								? { contentType: sign.contentType, maxSize: sign.maxSize }
-								: {
-										disposition: sign.contentDisposition,
-										filename: sign.filename,
-									}),
-						},
-						signingKey,
-					),
-					expiresAt: new Date(expires * 1000),
+					url: await createFsSignedUrl(base, claims, signingKey),
+					expiresAt: new Date(claims.expires * 1000),
 				};
 			},
 		});
@@ -238,8 +228,9 @@ describe("parseByteSize", () => {
 describe("signed URLs", () => {
 	const claims: FsSignedUrlClaims = {
 		method: "GET",
-		organizationId: "org_1",
-		fsName: "uploads",
+		fsId: "fs_1",
+		version: 3,
+		host: "app.example",
 		key: "chat/ä b.png",
 		expires: 2_000_000_000,
 		disposition: "inline",
@@ -251,7 +242,7 @@ describe("signed URLs", () => {
 			claims,
 			signingKey,
 		);
-		expect(url).toContain("/_ploy/fs/org_1/uploads/chat/%C3%A4%20b.png?");
+		expect(url).toContain("/_ploy/fs/fs_1/chat/%C3%A4%20b.png?");
 		await expect(
 			verifyFsSignedUrl(new URL(url), "/_ploy/fs", {
 				key: signingKey,
@@ -266,26 +257,59 @@ describe("signed URLs", () => {
 			(url: URL) => (url.pathname = url.pathname.replace("chat", "other")),
 		],
 		[
-			"the organization",
-			(url: URL) => (url.pathname = url.pathname.replace("org_1", "org_2")),
+			"the storage",
+			(url: URL) => (url.pathname = url.pathname.replace("fs_1", "fs_2")),
 		],
+		["the host", (url: URL) => (url.host = "victim.example")],
+		["the version", (url: URL) => url.searchParams.set("v", "4")],
 		["the method", (url: URL) => url.searchParams.set("m", "PUT")],
 		["the expiry", (url: URL) => url.searchParams.set("exp", "2000000001")],
 		["the disposition", (url: URL) => url.searchParams.set("cd", "attachment")],
 		["a size limit", (url: URL) => url.searchParams.set("max", "1")],
+		["overwriting", (url: URL) => url.searchParams.set("ow", "1")],
 	])("rejects a URL with a changed %s", async (_, change) => {
 		const url = new URL(
-			await createFsSignedUrl("https://files.example", claims, signingKey),
+			await createFsSignedUrl(
+				"https://app.example/_ploy/fs",
+				claims,
+				signingKey,
+			),
 		);
 		change(url);
 		await expect(
-			verifyFsSignedUrl(url, "", { key: signingKey, now: 1_000_000_000_000 }),
+			verifyFsSignedUrl(url, "/_ploy/fs", {
+				key: signingKey,
+				now: 1_000_000_000_000,
+			}),
 		).rejects.toMatchObject({ status: 403 });
+	});
+
+	it("rejects a URL requested on another host than it was signed for", async () => {
+		const url = new URL(
+			await createFsSignedUrl(
+				"https://app.example/_ploy/fs",
+				claims,
+				signingKey,
+			),
+		);
+		await expect(
+			verifyFsSignedUrl(url, "/_ploy/fs", {
+				host: "victim.example",
+				key: signingKey,
+				now: 1_000_000_000_000,
+			}),
+		).rejects.toMatchObject({ status: 403 });
+	});
+
+	it("refuses to sign for another host than the base", async () => {
+		await expect(
+			createFsSignedUrl("https://other.example", claims, signingKey),
+		).rejects.toThrow("host claim");
 	});
 
 	it("rejects a URL signed with another key", async () => {
 		const url = new URL(
-			await createFsSignedUrl("https://files.example", claims, signingKey),
+			await createFsSignedUrl("https://app.example", claims, signingKey),
 		);
 		await expect(
 			verifyFsSignedUrl(url, "", { key: await getFsSigningKey("other") }),
@@ -294,7 +318,7 @@ describe("signed URLs", () => {
 
 	it("rejects an expired URL", async () => {
 		const url = new URL(
-			await createFsSignedUrl("https://files.example", claims, signingKey),
+			await createFsSignedUrl("https://app.example", claims, signingKey),
 		);
 		await expect(
 			verifyFsSignedUrl(url, "", { key: signingKey, now: 2_000_000_000_000 }),
@@ -416,19 +440,33 @@ describe("File Storage binding", () => {
 });
 
 describe("signed URL requests", () => {
-	async function setup() {
+	async function setup(
+		options: { organizationId?: string; filesOrigin?: boolean } = {},
+	) {
 		const store = memoryStore();
 		const fs = binding(store, { maxObjectSize: 100 });
+		let currentVersion = 0;
 		const serve = (request: Request) =>
 			handleFsSignedRequest(request, {
 				basePath: "",
-				resolveStore: (organizationId, fsName) => {
-					expect([organizationId, fsName]).toEqual(["org", "uploads"]);
-					return store;
-				},
+				host: new URL(request.url).host,
+				organizationId: options.organizationId,
+				filesOrigin: options.filesOrigin ?? true,
+				resolveStorage: async (fsId) =>
+					fsId === "fs_1"
+						? {
+								organizationId: "org",
+								fsName: "uploads",
+								version: currentVersion,
+								store,
+							}
+						: null,
 				key: signingKey,
 			});
-		return { store, fs, serve };
+		const revoke = () => {
+			currentVersion++;
+		};
+		return { store, fs, serve, revoke };
 	}
 
 	it("downloads with hardened headers, ranges and revalidation", async () => {
@@ -558,5 +596,110 @@ describe("signed URL requests", () => {
 		expect(response.headers.get("access-control-allow-methods")).toBe(
 			"GET, HEAD, PUT",
 		);
+	});
+	it("creates by default, so a signed upload can't be replayed to overwrite", async () => {
+		const { fs, serve } = await setup();
+		const put = async (url: string) =>
+			await serve(
+				new Request(url, {
+					method: "PUT",
+					headers: { "Content-Type": "image/png", "Content-Length": "3" },
+					body: "123",
+				}),
+			);
+		const createOnly = await fs.createSignedUrl("once.png", { method: "PUT" });
+		expect((await put(createOnly.url)).status).toBe(200);
+		expect((await put(createOnly.url)).status).toBe(412);
+
+		const replace = await fs.createSignedUrl("once.png", {
+			method: "PUT",
+			overwrite: true,
+		});
+		expect((await put(replace.url)).status).toBe(200);
+	});
+
+	it.each(["text/html", "image/svg+xml", "application/xhtml+xml"])(
+		"rejects %s on uploads not signed for it",
+		async (contentType) => {
+			const { fs, serve } = await setup();
+			const { url } = await fs.createSignedUrl("page", { method: "PUT" });
+			const response = await serve(
+				new Request(url, {
+					method: "PUT",
+					headers: { "Content-Type": contentType, "Content-Length": "1" },
+					body: "<",
+				}),
+			);
+			expect(response.status).toBe(415);
+
+			const typed = await fs.createSignedUrl("typed", {
+				method: "PUT",
+				contentType,
+			});
+			const allowed = await serve(
+				new Request(typed.url, {
+					method: "PUT",
+					headers: { "Content-Type": contentType, "Content-Length": "1" },
+					body: "<",
+				}),
+			);
+			expect(allowed.status).toBe(200);
+		},
+	);
+
+	it("stops serving URLs once the storage's version moves on", async () => {
+		const { fs, serve, revoke } = await setup();
+		await fs.put("a.txt", "a");
+		const { url } = await fs.createSignedUrl("a.txt");
+		expect((await serve(new Request(url))).status).toBe(200);
+		revoke();
+		expect((await serve(new Request(url))).status).toBe(410);
+	});
+
+	it("serves only the given organization's storages", async () => {
+		const { fs, serve } = await setup({ organizationId: "other-org" });
+		await fs.put("a.txt", "a");
+		const { url } = await fs.createSignedUrl("a.txt");
+		expect((await serve(new Request(url))).status).toBe(404);
+	});
+
+	it("downloads inline PDFs as sandboxed attachments outside the files origin", async () => {
+		const { fs, serve } = await setup({ filesOrigin: false });
+		await fs.put("doc.pdf", "%PDF", { contentType: "application/pdf" });
+		const { url } = await fs.createSignedUrl("doc.pdf", {
+			contentDisposition: "inline",
+		});
+		const response = await serve(new Request(url));
+		expect(response.headers.get("content-disposition")).toMatch(/^attachment;/);
+		expect(response.headers.get("content-security-policy")).toBe(
+			"default-src 'none'; sandbox",
+		);
+	});
+
+	it("never lets caches keep a file beyond its URL", async () => {
+		const { fs, serve } = await setup();
+		await fs.put("a.txt", "a", {
+			cacheControl: "public, max-age=31536000, immutable",
+		});
+		const { url } = await fs.createSignedUrl("a.txt", { expiresIn: 60 });
+		const cacheControl = (await serve(new Request(url))).headers.get(
+			"cache-control",
+		);
+		const maxAge = Number(/max-age=(\d+)/.exec(cacheControl ?? "")?.[1]);
+		expect(cacheControl).toMatch(/^private, max-age=\d+$/);
+		expect(maxAge).toBeLessThanOrEqual(60 + 300);
+	});
+
+	it("answers malformed JSON with a 400", async () => {
+		const response = await handleFsServiceRequest(
+			new Request("http://fs/fs/uploads/sign", { method: "POST", body: "{" }),
+			{
+				store: memoryStore(),
+				maxObjectSize: 10,
+				basePath: "/fs/uploads/",
+				sign: async () => ({ url: "", expiresAt: new Date() }),
+			},
+		);
+		expect(response.status).toBe(400);
 	});
 });

@@ -14,7 +14,7 @@ export type FileStorageValue =
 export interface FileStorageHttpMetadata {
 	/** MIME type. Defaults to the Blob's type or "application/octet-stream". */
 	contentType?: string;
-	/** Sent as Cache-Control when the object is served from a signed URL. */
+	/** Stored with the file; signed URL downloads cap it to the URL's lifetime. */
 	cacheControl?: string;
 	contentDisposition?: string;
 }
@@ -128,10 +128,18 @@ export interface FileStorageSignedUrlOptions {
 	 * to 1 hour for PUT (default 15 minutes). Rounded up to the next 5 minutes.
 	 */
 	expiresIn?: number;
-	/** PUT: the Content-Type the upload must send. */
+	/**
+	 * PUT: the Content-Type the upload must send. Without it, uploads of
+	 * HTML, XHTML, SVG and XML are rejected.
+	 */
 	contentType?: string;
 	/** PUT: the largest upload accepted, capped by the binding's limit. */
 	maxSize?: number;
+	/**
+	 * PUT: allow the upload to replace an existing file. By default a signed
+	 * upload only creates the file, so it can't be replayed to overwrite it.
+	 */
+	overwrite?: boolean;
 	/** GET: `attachment` (the default) downloads; `inline` lets browsers display it. */
 	contentDisposition?: "attachment" | "inline";
 	/** GET: file name for the download. Defaults to the key's last segment. */

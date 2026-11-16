@@ -410,7 +410,13 @@ export interface FsSignRequest {
 	maxSize: number;
 	contentDisposition: "attachment" | "inline";
 	filename?: string;
-	/** Origin of the request that asked for the URL; a fallback base. */
+	/** PUT: replace an existing object; by default the upload must create it. */
+	overwrite: boolean;
+	/**
+	 * Origin of the request that asked for the URL, the base when there is no
+	 * files origin. The URL is bound to this host, and served there only for
+	 * the storage's own organization.
+	 */
 	origin?: string;
 }
 
@@ -422,6 +428,25 @@ export interface FsServiceContext {
 	sign: (request: FsSignRequest) => Promise<{ url: string; expiresAt: Date }>;
 }
 
+async function readJsonBody(
+	request: Request,
+): Promise<Record<string, unknown>> {
+	let body: unknown;
+	try {
+		body = await request.json();
+	} catch {
+		throw new FsError(400, "Request body must be JSON", "invalid_request");
+	}
+	if (typeof body !== "object" || body === null || Array.isArray(body)) {
+		throw new FsError(
+			400,
+			"Request body must be a JSON object",
+			"invalid_request",
+		);
+	}
+	return body as Record<string, unknown>;
+}
+
 function parseSignRequest(
 	body: Record<string, unknown>,
 	maxObjectSize: number,
@@ -429,6 +454,9 @@ function parseSignRequest(
 ): FsSignRequest {
 	const key = validateFsKey(body.key);
 	const method = body.method ?? "GET";
+	if (body.overwrite !== undefined && typeof body.overwrite !== "boolean") {
+		throw new FsError(400, "overwrite must be a boolean", "invalid_request");
+	}
 	if (method !== "GET" && method !== "PUT") {
 		throw new FsError(400, "method must be GET or PUT", "invalid_request");
 	}
@@ -495,6 +523,7 @@ function parseSignRequest(
 		maxSize: Math.min(maxSize, maxObjectSize),
 		contentDisposition,
 		filename,
+		overwrite: body.overwrite === true,
 		origin,
 	};
 }
@@ -552,7 +581,7 @@ export async function handleFsServiceRequest(
 		}
 
 		if (operation === "delete" && request.method === "POST") {
-			const body = (await request.json()) as { keys?: unknown };
+			const body = await readJsonBody(request);
 			if (!Array.isArray(body.keys) || body.keys.length > FS_MAX_LIST_LIMIT) {
 				throw new FsError(
 					400,
@@ -566,7 +595,7 @@ export async function handleFsServiceRequest(
 
 		if (operation === "sign" && request.method === "POST") {
 			const signRequest = parseSignRequest(
-				(await request.json()) as Record<string, unknown>,
+				await readJsonBody(request),
 				context.maxObjectSize,
 				request.headers.get("X-Ploy-Origin") ?? undefined,
 			);
@@ -696,15 +725,29 @@ async function handleObjectRequest(
 
 export interface FsSignedUrlClaims {
 	method: "GET" | "PUT";
-	organizationId: string;
-	fsName: string;
+	/** The storage's ID: a deleted and recreated storage gets a new one. */
+	fsId: string;
+	/** The storage's signing version; bumping it revokes its URLs. */
+	version: number;
+	/** Host the URL is served on; it cannot be replayed on another one. */
+	host: string;
 	key: string;
 	/** Unix seconds. */
 	expires: number;
 	contentType?: string;
 	maxSize?: number;
+	/** PUT: replace an existing object instead of failing with 412. */
+	overwrite?: boolean;
 	disposition?: "attachment" | "inline";
 	filename?: string;
+}
+
+/** The storage a signed URL refers to, looked up when it is served. */
+export interface FsSignedStorage {
+	organizationId: string;
+	fsName: string;
+	version: number;
+	store: FsObjectStore;
 }
 
 function utf8(value: string): Uint8Array<ArrayBuffer> {
@@ -712,6 +755,7 @@ function utf8(value: string): Uint8Array<ArrayBuffer> {
 }
 
 let cachedSigningKey: { secret: string; key: Promise<CryptoKey> } | null = null;
+let warnedDerivedKey = false;
 
 async function hmac(
 	key: CryptoKey,
@@ -741,6 +785,13 @@ export function getFsSigningKey(
 ): Promise<CryptoKey> {
 	const source = secret || `derived:${getPloyTokenSecret()}`;
 	if (cachedSigningKey?.secret !== source) {
+		if (!secret && !warnedDerivedKey) {
+			warnedDerivedKey = true;
+			// eslint-disable-next-line no-console
+			console.warn(
+				"[fs] PLOY_FS_SIGNING_SECRET is not set: signing File Storage URLs with a key derived from PLOY_AI_TOKEN_SECRET. Rotating that secret also revokes every signed URL.",
+			);
+		}
 		cachedSigningKey = {
 			secret: source,
 			key: secret
@@ -756,14 +807,16 @@ export function getFsSigningKey(
 
 function canonicalClaims(claims: FsSignedUrlClaims): string {
 	return [
-		"PLOY-FS-URL-V1",
+		"PLOY-FS-URL-V2",
 		claims.method,
-		claims.organizationId,
-		claims.fsName,
+		claims.host.toLowerCase(),
+		claims.fsId,
+		String(claims.version),
 		claims.key,
 		String(claims.expires),
 		claims.contentType ?? "",
 		claims.maxSize === undefined ? "" : String(claims.maxSize),
+		claims.overwrite ? "overwrite" : "",
 		claims.disposition ?? "",
 		claims.filename ?? "",
 	].join("\n");
@@ -801,25 +854,77 @@ export function fsSignedUrlExpiry(expiresIn: number, now = Date.now()): number {
 	);
 }
 
-/** `base` is the files origin, or an app origin plus {@link FS_SIGNED_URL_PATH}. */
+/**
+ * Content types a browser can run as a document. A signed upload may only
+ * store them when the URL was signed for that exact type.
+ */
+const ACTIVE_CONTENT_TYPES = new Set([
+	"text/html",
+	"application/xhtml+xml",
+	"image/svg+xml",
+	"text/xml",
+	"application/xml",
+]);
+
+function mediaType(contentType: string): string {
+	return contentType.split(";")[0].trim().toLowerCase();
+}
+
+/**
+ * The claims of a URL for `request`, served under `base` (the files origin,
+ * or an app origin plus {@link FS_SIGNED_URL_PATH}).
+ */
+export function fsSignRequestClaims(
+	request: FsSignRequest,
+	storage: { fsId: string; version: number },
+	base: string,
+	now = Date.now(),
+): FsSignedUrlClaims {
+	return {
+		method: request.method,
+		fsId: storage.fsId,
+		version: storage.version,
+		host: new URL(base).host,
+		key: request.key,
+		expires: fsSignedUrlExpiry(request.expiresIn, now),
+		...(request.method === "PUT"
+			? {
+					contentType: request.contentType,
+					maxSize: request.maxSize,
+					overwrite: request.overwrite,
+				}
+			: {
+					disposition: request.contentDisposition,
+					filename: request.filename,
+				}),
+	};
+}
+
 export async function createFsSignedUrl(
 	base: string,
 	claims: FsSignedUrlClaims,
 	key?: CryptoKey,
 ): Promise<string> {
+	const url = new URL(
+		`${base.replace(/\/+$/, "")}/${encodeURIComponent(claims.fsId)}/${encodeKeyPath(claims.key)}`,
+	);
+	if (url.host.toLowerCase() !== claims.host.toLowerCase()) {
+		throw new Error("Signed URL base does not match its host claim");
+	}
 	const signature = toHex(
 		await hmac(key ?? (await getFsSigningKey()), canonicalClaims(claims)),
 	);
-	const url = new URL(
-		`${base.replace(/\/+$/, "")}/${encodeURIComponent(claims.organizationId)}/${encodeURIComponent(claims.fsName)}/${encodeKeyPath(claims.key)}`,
-	);
 	url.searchParams.set("m", claims.method);
+	url.searchParams.set("v", String(claims.version));
 	url.searchParams.set("exp", String(claims.expires));
 	if (claims.contentType) {
 		url.searchParams.set("ct", claims.contentType);
 	}
 	if (claims.maxSize !== undefined) {
 		url.searchParams.set("max", String(claims.maxSize));
+	}
+	if (claims.overwrite) {
+		url.searchParams.set("ow", "1");
 	}
 	if (claims.disposition) {
 		url.searchParams.set("cd", claims.disposition);
@@ -832,13 +937,13 @@ export async function createFsSignedUrl(
 }
 
 /**
- * Checks a signed URL below `basePath` and returns its claims. Throws a 403
- * for a bad signature and a 410 once it has expired.
+ * Checks a signed URL below `basePath`, as requested on `host`, and returns
+ * its claims. Throws a 403 for a bad signature and a 410 once it expired.
  */
 export async function verifyFsSignedUrl(
 	url: URL,
 	basePath: string,
-	options: { key?: CryptoKey; now?: number } = {},
+	options: { host?: string; key?: CryptoKey; now?: number } = {},
 ): Promise<FsSignedUrlClaims> {
 	const prefix = basePath.replace(/\/+$/, "");
 	if (prefix && !url.pathname.startsWith(`${prefix}/`)) {
@@ -853,17 +958,19 @@ export async function verifyFsSignedUrl(
 	} catch {
 		throw new FsError(400, "Malformed URL", "invalid_url");
 	}
-	if (segments.length < 3) {
+	if (segments.length < 2) {
 		throw new FsError(404, "Not found", "not_found");
 	}
-	const [organizationId, fsName, ...keySegments] = segments;
+	const [fsId, ...keySegments] = segments;
 	const method = url.searchParams.get("m");
+	const version = Number(url.searchParams.get("v"));
 	const expires = Number(url.searchParams.get("exp"));
 	const maxSize = url.searchParams.get("max");
 	const disposition = url.searchParams.get("cd");
 	const signature = url.searchParams.get("sig") ?? "";
 	if (
 		(method !== "GET" && method !== "PUT") ||
+		!Number.isSafeInteger(version) ||
 		!Number.isSafeInteger(expires) ||
 		(disposition !== null &&
 			disposition !== "attachment" &&
@@ -873,12 +980,14 @@ export async function verifyFsSignedUrl(
 	}
 	const claims: FsSignedUrlClaims = {
 		method,
-		organizationId,
-		fsName,
+		fsId,
+		version,
+		host: options.host ?? url.host,
 		key: validateFsKey(keySegments.join("/")),
 		expires,
 		contentType: url.searchParams.get("ct") ?? undefined,
 		maxSize: maxSize === null ? undefined : Number(maxSize),
+		overwrite: url.searchParams.get("ow") === "1" || undefined,
 		disposition: disposition ?? undefined,
 		filename: url.searchParams.get("fn") ?? undefined,
 	};
@@ -911,18 +1020,48 @@ function contentDisposition(
 	return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
+/** The smallest max-age allowed by the object's own Cache-Control, if any. */
+function objectMaxAge(cacheControl: string | undefined): number | null {
+	if (!cacheControl) {
+		return null;
+	}
+	if (/\b(no-store|no-cache)\b/i.test(cacheControl)) {
+		return 0;
+	}
+	const match = /\bmax-age=(\d+)/i.exec(cacheControl);
+	return match ? Number(match[1]) : null;
+}
+
 /**
  * Response headers for a file served from a signed URL. User uploads may be
  * HTML or SVG, so the browser must never sniff or run them: `nosniff`, a
- * sandboxing CSP (except for PDFs, which browsers cannot render sandboxed),
- * and an attachment unless the URL was signed for inline display.
+ * sandboxing CSP, and an attachment unless the URL was signed for inline
+ * display. Browsers cannot render PDFs sandboxed, so an inline PDF goes
+ * without the CSP, and only on the dedicated files origin.
+ *
+ * Caching is always private and never outlives the URL, whatever the
+ * object's own Cache-Control says: a shared cache could otherwise keep
+ * serving it after the URL expired or was revoked.
  */
 export function fsDownloadHeaders(
 	meta: FsObjectMeta,
 	claims: FsSignedUrlClaims,
-	now = Date.now(),
+	options: { now?: number; filesOrigin?: boolean } = {},
 ): Record<string, string> {
-	const remaining = Math.max(0, claims.expires - Math.floor(now / 1000));
+	const remaining = Math.max(
+		0,
+		claims.expires - Math.floor((options.now ?? Date.now()) / 1000),
+	);
+	const isPdf = mediaType(meta.contentType) === "application/pdf";
+	const disposition =
+		claims.disposition === "inline" && (!isPdf || options.filesOrigin)
+			? "inline"
+			: "attachment";
+	const maxAge = Math.min(
+		3600,
+		remaining,
+		objectMaxAge(meta.cacheControl) ?? 3600,
+	);
 	const headers: Record<string, string> = {
 		...CORS_HEADERS,
 		"Content-Type": meta.contentType,
@@ -930,18 +1069,16 @@ export function fsDownloadHeaders(
 		"Last-Modified": new Date(meta.uploaded).toUTCString(),
 		"Accept-Ranges": "bytes",
 		"Content-Disposition": contentDisposition(
-			claims.disposition ?? "attachment",
+			disposition,
 			claims.filename ?? claims.key.split("/").pop() ?? claims.key,
 		),
 		"X-Content-Type-Options": "nosniff",
 		"Cross-Origin-Resource-Policy": "cross-origin",
 		"Referrer-Policy": "no-referrer",
 		"Cache-Control":
-			meta.cacheControl ?? `private, max-age=${Math.min(3600, remaining)}`,
+			maxAge > 0 ? `private, max-age=${maxAge}` : "private, no-cache",
 	};
-	if (
-		meta.contentType.split(";")[0].trim().toLowerCase() !== "application/pdf"
-	) {
+	if (!(isPdf && disposition === "inline" && options.filesOrigin)) {
 		headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
 	}
 	return headers;
@@ -950,12 +1087,20 @@ export function fsDownloadHeaders(
 /**
  * Serves a signed URL: GET/HEAD downloads with ranges and conditional
  * requests, PUT uploads checked against the signed size and content type.
+ *
+ * `resolveStorage` looks the storage up by ID; a deleted storage, or one
+ * whose signing version moved on, no longer serves its old URLs.
+ * `organizationId` restricts URLs to one organization's storages, for the
+ * fallback path on an app's own domain.
  */
 export async function handleFsSignedRequest(
 	request: Request,
 	options: {
 		basePath: string;
-		resolveStore: (organizationId: string, fsName: string) => FsObjectStore;
+		host: string;
+		resolveStorage: (fsId: string) => Promise<FsSignedStorage | null>;
+		organizationId?: string;
+		filesOrigin?: boolean;
 		key?: CryptoKey;
 		now?: number;
 	},
@@ -977,10 +1122,7 @@ export async function handleFsSignedRequest(
 		const claims = await verifyFsSignedUrl(
 			new URL(request.url),
 			options.basePath,
-			{
-				key: options.key,
-				now: options.now,
-			},
+			{ host: options.host, key: options.key, now: options.now },
 		);
 		const allowed = claims.method === "PUT" ? ["PUT"] : ["GET", "HEAD"];
 		if (!allowed.includes(request.method)) {
@@ -990,7 +1132,18 @@ export async function handleFsSignedRequest(
 				"method_not_allowed",
 			);
 		}
-		const store = options.resolveStore(claims.organizationId, claims.fsName);
+		const storage = await options.resolveStorage(claims.fsId);
+		if (
+			!storage ||
+			(options.organizationId !== undefined &&
+				storage.organizationId !== options.organizationId)
+		) {
+			throw new FsError(404, "Not found", "not_found");
+		}
+		if (storage.version !== claims.version) {
+			throw new FsError(410, "This link has been revoked", "revoked");
+		}
+		const store = storage.store;
 
 		if (request.method === "PUT") {
 			const length = request.headers.get("Content-Length");
@@ -1015,6 +1168,16 @@ export async function handleFsSignedRequest(
 					"invalid_content_type",
 				);
 			}
+			if (
+				!claims.contentType &&
+				ACTIVE_CONTENT_TYPES.has(mediaType(contentType))
+			) {
+				throw new FsError(
+					415,
+					`Uploading ${mediaType(contentType)} requires a URL signed for that content type`,
+					"invalid_content_type",
+				);
+			}
 			const meta = await store.put(
 				claims.key,
 				limitFsBody(
@@ -1029,21 +1192,35 @@ export async function handleFsSignedRequest(
 							headerValue(contentType, "contentType") ??
 							"application/octet-stream",
 					},
+					...(claims.overwrite ? {} : { ifNoneMatch: "*" }),
 				},
 			);
+			if (!meta) {
+				throw new FsError(
+					412,
+					"An object already exists at this key",
+					"already_exists",
+				);
+			}
 			return jsonResponse(
-				{ key: claims.key, size: meta?.size ?? size, etag: meta?.etag },
+				{ key: claims.key, size: meta.size, etag: meta.etag },
 				200,
 				CORS_HEADERS,
 			);
 		}
+
+		const headersFor = (meta: FsObjectMeta) =>
+			fsDownloadHeaders(meta, claims, {
+				now: options.now,
+				filesOrigin: options.filesOrigin,
+			});
 
 		if (request.method === "HEAD") {
 			const meta = await store.head(claims.key);
 			if (!meta) {
 				throw new FsError(404, "Not found", "not_found");
 			}
-			const headers = fsDownloadHeaders(meta, claims, options.now);
+			const headers = headersFor(meta);
 			const status = evaluateFsPreconditions(meta.etag, {
 				ifNoneMatch: request.headers.get("If-None-Match") ?? undefined,
 				ifMatch: request.headers.get("If-Match") ?? undefined,
@@ -1060,7 +1237,7 @@ export async function handleFsSignedRequest(
 		if (!result) {
 			throw new FsError(404, "Not found", "not_found");
 		}
-		const headers = fsDownloadHeaders(result.meta, claims, options.now);
+		const headers = headersFor(result.meta);
 		if (result.status === 304 || result.status === 412) {
 			await result.body?.cancel();
 			return new Response(null, { status: result.status, headers });
