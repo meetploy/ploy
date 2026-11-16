@@ -13,6 +13,10 @@ const keySchema = z
 	.min(1)
 	.max(255)
 	.regex(/^[A-Z_][A-Z0-9_]*$/);
+const clientIdsSchema = z
+	.array(z.string().trim().min(1).max(512))
+	.max(20)
+	.transform((ids) => [...new Set(ids)]);
 const importProviderRoute = createRoute({
 	method: "post",
 	path: "/{id}/auth-bindings/{authBindingId}/providers/{provider}/import-env",
@@ -31,6 +35,20 @@ const importProviderRoute = createRoute({
 						clientSecretKey: keySchema,
 						enabled: z.boolean().default(false),
 						overwrite: z.boolean().default(false),
+						audiences: clientIdsSchema
+							.describe(
+								"Native ID tokens: client IDs accepted as aud besides the imported client ID. Client IDs are public, so they are passed as values.",
+							)
+							.optional(),
+						authorizedParties: clientIdsSchema
+							.describe(
+								"Google native ID tokens: client IDs accepted as azp, e.g. the iOS and Android client IDs.",
+							)
+							.optional(),
+						requireNonce: z
+							.boolean()
+							.describe("Refuse native ID tokens sent without a nonce.")
+							.optional(),
 					}),
 				},
 			},
@@ -122,8 +140,25 @@ organizationAuthProviderImport.openapi(importProviderRoute, async (c) => {
 	if (!binding.schemaReady) {
 		throw new HTTPException(409, { message: "Auth schema is not ready" });
 	}
-	const { clientIdKey, clientSecretKey, enabled, overwrite } =
-		c.req.valid("json");
+	const {
+		clientIdKey,
+		clientSecretKey,
+		enabled,
+		overwrite,
+		audiences,
+		authorizedParties,
+		requireNonce,
+	} = c.req.valid("json");
+	if (provider !== AuthProvider.GOOGLE && authorizedParties?.length) {
+		throw new HTTPException(400, {
+			message: "Authorized parties only apply to Google sign-in",
+		});
+	}
+	const nativeSettings = {
+		...(audiences === undefined ? {} : { audiences }),
+		...(authorizedParties === undefined ? {} : { authorizedParties }),
+		...(requireNonce === undefined ? {} : { requireNonce }),
+	};
 	// Client IDs are publicly readable; never copy an arbitrary secret into one.
 	const prefix = provider.toUpperCase();
 	if (
@@ -188,10 +223,11 @@ organizationAuthProviderImport.openapi(importProviderRoute, async (c) => {
 				enabled,
 				clientId,
 				clientSecret,
+				...nativeSettings,
 			})
 			.onConflictDoUpdate({
 				target: [credentials.authBindingId, credentials.provider],
-				set: { enabled, clientId, clientSecret },
+				set: { enabled, clientId, clientSecret, ...nativeSettings },
 				// Conservatively reject every existing row unless overwrite is explicit.
 				setWhere: overwrite ? undefined : sql`false`,
 			})

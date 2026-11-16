@@ -23,6 +23,10 @@ export const AUTH_RATE_LIMITS = {
 	challengePerIp: { limit: 60, windowSeconds: 5 * 60 },
 	/** Password sign-in attempts against one email address. */
 	signinPerEmail: { limit: 10, windowSeconds: 15 * 60 },
+	/** Native ID-token sign-ins of one provider account. */
+	idTokenPerSubject: { limit: 10, windowSeconds: 5 * 60 },
+	/** Refresh token exchanges and revocations from one IP. */
+	tokenPerIp: { limit: 120, windowSeconds: 5 * 60 },
 	/** Session reads and sign-outs. */
 	sessionPerIp: { limit: 600, windowSeconds: 60 },
 	/** Verification, password reset and sign-in link emails requested from one IP. */

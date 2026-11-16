@@ -25,6 +25,8 @@ import type {
 	DBResult,
 	PloyAuth,
 	PloyAuthProvider,
+	PloyAuthSession,
+	PloyAuthSignInResult,
 	PloyProviderToken,
 	PloyUser,
 	PloyUserSignInMethods,
@@ -624,7 +626,67 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 			return ((await response.json()) as { users: PloyUserSignInMethods[] })
 				.users;
 		},
+		async signInWithIdToken(input, options) {
+			const { provider, ...body } = input;
+			return await devAuthPost<PloyAuthSignInResult>(
+				apiUrl,
+				`/oauth/${encodeURIComponent(provider)}/id-token`,
+				{ ...body, clientIp: options?.ip },
+			);
+		},
+		async refreshSession(refreshToken, options) {
+			return (
+				await devAuthPost<{ session: PloyAuthSession }>(apiUrl, "/token", {
+					grant_type: "refresh_token",
+					refresh_token: refreshToken,
+					clientIp: options?.ip,
+				})
+			).session;
+		},
+		async revokeSession(token) {
+			await devAuthPost(apiUrl, "/token/revoke", { token });
+		},
+		async issueSession(userId, options) {
+			return await devAuthPost<{ user: PloyUser; session: PloyAuthSession }>(
+				apiUrl,
+				"/sessions",
+				{ userId, clientIp: options?.ip },
+			);
+		},
+		async deleteUser(userId, options) {
+			const data = await devAuthPost<{
+				revokedProviders: PloyAuthProvider[];
+			}>(apiUrl, "/users/delete", {
+				userId,
+				revokeProviderTokens: options?.revokeProviderTokens === true,
+			});
+			return { revokedProviders: data.revokedProviders };
+		},
 	};
+}
+
+/** POST to the emulator's auth routes, throwing its error like the binding. */
+async function devAuthPost<T = unknown>(
+	apiUrl: string,
+	path: string,
+	body: Record<string, unknown>,
+): Promise<T> {
+	const response = await fetch(`${apiUrl}/auth${path}`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	const data = (await response.json().catch(() => ({}))) as T & {
+		message?: string;
+		code?: string;
+	};
+	if (!response.ok) {
+		throw Object.assign(new Error(data.message ?? "Auth request failed"), {
+			status: response.status,
+			code: data.code,
+		});
+	}
+	return data;
 }
 
 // Store mock server and db manager for cleanup

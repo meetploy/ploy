@@ -18,6 +18,7 @@ import {
 	type AuthEmailSender,
 	type AuthHooksRuntime,
 	type AuthEmailTemplates,
+	type AuthRuntime,
 	type AuthSettings,
 	type AuthStore,
 	isOriginWithinCookieDomain,
@@ -104,6 +105,9 @@ export function emulatorAuthProviders(
 			clientId: env.PLOY_AUTH_GOOGLE_CLIENT_ID,
 			clientSecret: env.PLOY_AUTH_GOOGLE_CLIENT_SECRET,
 			scopes: parseAuthScopes(env.PLOY_AUTH_GOOGLE_SCOPES ?? ""),
+			audiences: envList(env.PLOY_AUTH_GOOGLE_AUDIENCES),
+			authorizedParties: envList(env.PLOY_AUTH_GOOGLE_AUTHORIZED_PARTIES),
+			requireNonce: envFlag(env.PLOY_AUTH_GOOGLE_REQUIRE_NONCE),
 		};
 	}
 	if (env.PLOY_AUTH_GITHUB_CLIENT_ID && env.PLOY_AUTH_GITHUB_CLIENT_SECRET) {
@@ -124,9 +128,37 @@ export function emulatorAuthProviders(
 			clientSecret: env.PLOY_AUTH_APPLE_PRIVATE_KEY,
 			teamId: env.PLOY_AUTH_APPLE_TEAM_ID,
 			keyId: env.PLOY_AUTH_APPLE_KEY_ID,
+			audiences: envList(env.PLOY_AUTH_APPLE_AUDIENCES),
+			requireNonce: envFlag(env.PLOY_AUTH_APPLE_REQUIRE_NONCE),
 		};
 	}
 	return providers;
+}
+
+/** A comma- or whitespace-separated list from an env var. */
+function envList(value: string | undefined): string[] {
+	return (value ?? "").split(/[\s,]+/).filter(Boolean);
+}
+
+function envFlag(value: string | undefined): boolean {
+	return value === "1" || value?.toLowerCase() === "true";
+}
+
+/**
+ * Local JWKS URLs for native ID-token sign-in, so tests can sign their own
+ * tokens. Only the emulator honors them.
+ */
+export function emulatorJwksUrls(
+	env: Record<string, string | undefined>,
+): AuthRuntime["jwksUrls"] {
+	return {
+		...(env.PLOY_AUTH_GOOGLE_JWKS_URL
+			? { google: env.PLOY_AUTH_GOOGLE_JWKS_URL }
+			: {}),
+		...(env.PLOY_AUTH_APPLE_JWKS_URL
+			? { apple: env.PLOY_AUTH_APPLE_JWKS_URL }
+			: {}),
+	};
 }
 
 /**
@@ -243,6 +275,10 @@ export function createEmulatorAuthRoutes(
 	const store = sqliteStore(db);
 	const rateLimiter = createMemoryRateLimiter();
 	const providers = emulatorAuthProviders(env);
+	const jwksUrls = emulatorJwksUrls(env);
+	const accessTokenTtl = env.PLOY_AUTH_ACCESS_TOKEN_TTL
+		? Number(env.PLOY_AUTH_ACCESS_TOKEN_TTL)
+		: undefined;
 	const email = emulatorEmailSender(db);
 	const hooks = hookUrl ? emulatorAuthHooks(hookUrl) : null;
 	// Each emulator database gets its own schema check, so the auth tables are
@@ -303,6 +339,7 @@ export function createEmulatorAuthRoutes(
 					sessionUpdateAge: settings?.session_update_age,
 					sessionMaxLifetime: settings?.session_max_lifetime,
 					sessionCookieCacheMaxAge: settings?.session_cookie_cache_max_age,
+					accessTokenTtl,
 					requireEmailVerification:
 						(settings?.require_email_verification ?? 1) === 1,
 					providers,
@@ -322,6 +359,10 @@ export function createEmulatorAuthRoutes(
 				secureCookies: false,
 				rateLimiter,
 				rpName: "Ploy Dev",
+				jwksUrls,
+				onWarning: (message, details) => {
+					logError(`Auth: ${message} ${JSON.stringify(details)}`);
+				},
 				email,
 				onEmailError: (err, kind) => {
 					logError(

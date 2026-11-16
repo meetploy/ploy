@@ -133,6 +133,9 @@ interface ProviderDraft {
 	teamId: string;
 	keyId: string;
 	scopes: string;
+	audiences: string;
+	authorizedParties: string;
+	requireNonce: boolean;
 }
 
 function providerDraft(provider: AuthProviderSettings): ProviderDraft {
@@ -143,7 +146,21 @@ function providerDraft(provider: AuthProviderSettings): ProviderDraft {
 		teamId: provider.teamId ?? "",
 		keyId: provider.keyId ?? "",
 		scopes: provider.scopes.join(" "),
+		audiences: provider.audiences.join(" "),
+		authorizedParties: provider.authorizedParties.join(" "),
+		requireNonce: provider.requireNonce,
 	};
+}
+
+/** Client IDs typed into a field, separated by spaces, commas or lines. */
+function clientIdList(value: string): string[] {
+	return value
+		.split(/[\s,]+/)
+		.filter((id, index, ids) => id && ids.indexOf(id) === index);
+}
+
+function supportsNativeSignIn(provider: AuthProviderSettings): boolean {
+	return provider.provider === "google" || provider.provider === "apple";
 }
 
 function scopesError(value: string): string | null {
@@ -167,7 +184,11 @@ function providerChanged(
 		draft.clientSecret !== "" ||
 		draft.teamId !== (provider.teamId ?? "") ||
 		draft.keyId !== (provider.keyId ?? "") ||
-		customScopes(draft, provider).join(" ") !== provider.scopes.join(" ")
+		customScopes(draft, provider).join(" ") !== provider.scopes.join(" ") ||
+		clientIdList(draft.audiences).join(" ") !== provider.audiences.join(" ") ||
+		clientIdList(draft.authorizedParties).join(" ") !==
+			provider.authorizedParties.join(" ") ||
+		draft.requireNonce !== provider.requireNonce
 	);
 }
 
@@ -345,6 +366,75 @@ function ProviderSettings({
 							new scopes the next time they sign in with {labels.name}.
 						</p>
 					)}
+				</div>
+			)}
+			{supportsNativeSignIn(provider) && (
+				<div className="space-y-4 border-t pt-4">
+					<div>
+						<p className="text-sm font-medium">Native app sign-in</p>
+						<p className="text-xs text-muted-foreground">
+							Apps send the ID token from{" "}
+							{isApple ? "Sign in with Apple" : "Google Sign-In"} to{" "}
+							<code className="font-mono">
+								/_ploy/auth/oauth/{provider.provider}/id-token
+							</code>{" "}
+							or <code className="font-mono">signInWithIdToken</code>.
+						</p>
+					</div>
+					<div className="space-y-2">
+						<Label htmlFor={fieldId("audiences")}>
+							{isApple ? "App bundle IDs" : "Additional client IDs"}
+						</Label>
+						<Input
+							id={fieldId("audiences")}
+							value={draft.audiences}
+							autoComplete="off"
+							placeholder={
+								isApple
+									? "com.example.app"
+									: "123-web.apps.googleusercontent.com"
+							}
+							disabled={disabled}
+							onChange={(e) => {
+								onChange({ ...draft, audiences: e.target.value });
+							}}
+						/>
+						<p className="text-xs text-muted-foreground">
+							{isApple
+								? "ID tokens issued to these bundle IDs are accepted besides the Services ID. Separate them with spaces."
+								: "ID tokens issued to these client IDs are accepted besides the client ID above. Separate them with spaces."}
+						</p>
+					</div>
+					{!isApple && (
+						<div className="space-y-2">
+							<Label htmlFor={fieldId("authorized-parties")}>
+								Authorized parties (azp)
+							</Label>
+							<Input
+								id={fieldId("authorized-parties")}
+								value={draft.authorizedParties}
+								autoComplete="off"
+								placeholder="123-ios.apps.googleusercontent.com"
+								disabled={disabled}
+								onChange={(e) => {
+									onChange({ ...draft, authorizedParties: e.target.value });
+								}}
+							/>
+							<p className="text-xs text-muted-foreground">
+								Your iOS and Android client IDs. When set, only tokens your apps
+								requested are accepted.
+							</p>
+						</div>
+					)}
+					<SettingRow
+						title="Require a nonce"
+						description="Refuse ID tokens sent without a nonce. Recommended once every app version sends one."
+						checked={draft.requireNonce}
+						onCheckedChange={(requireNonce) => {
+							onChange({ ...draft, requireNonce });
+						}}
+						disabled={disabled}
+					/>
 				</div>
 			)}
 			<div className="space-y-1">
@@ -720,6 +810,16 @@ function AuthSettingsPanel({
 					: {}),
 				...(provider.provider === "apple"
 					? { teamId: draft.teamId || null, keyId: draft.keyId || null }
+					: {}),
+				...(supportsNativeSignIn(provider)
+					? {
+							audiences: clientIdList(draft.audiences),
+							authorizedParties:
+								provider.provider === "google"
+									? clientIdList(draft.authorizedParties)
+									: [],
+							requireNonce: draft.requireNonce,
+						}
 					: {}),
 			};
 		}

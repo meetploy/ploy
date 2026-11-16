@@ -44,6 +44,7 @@ const binding = {
 	magicLinkEnabled: false,
 	emailCodeEnabled: false,
 	sessionExpiry: 604800,
+	accessTokenTtl: 3600,
 	requireEmailVerification: false,
 	emailDomainId: null,
 	emailFromLocalPart: "noreply",
@@ -57,6 +58,9 @@ const binding = {
 			hasClientSecret: true,
 			teamId: null,
 			keyId: null,
+			audiences: [],
+			authorizedParties: ["ios-client"],
+			requireNonce: false,
 		},
 	],
 	createdAt: null,
@@ -196,6 +200,42 @@ describe("auth command", () => {
 		expect(mockClient.PATCH.mock.calls[0][1]).toMatchObject({
 			body: { emailDomainId: null },
 		});
+	});
+
+	it("updates the native sign-in settings of one provider", async () => {
+		mockClient.GET.mockResolvedValueOnce(ok({ authBindings: [binding] }));
+		mockClient.PATCH.mockResolvedValueOnce(
+			ok({ message: "Updated", authBinding: binding }),
+		);
+
+		await runAuth([
+			"update",
+			"ab1",
+			"--org",
+			"org1",
+			"--access-token-ttl",
+			"900",
+			"--provider",
+			"apple",
+			"--audience",
+			"com.example.app",
+			"--audience",
+			"com.example.watch",
+			"--require-nonce",
+		]);
+
+		expect(mockClient.PATCH.mock.calls[0][1]).toMatchObject({
+			body: {
+				accessTokenTtl: 900,
+				providers: {
+					apple: {
+						audiences: ["com.example.app", "com.example.watch"],
+						requireNonce: true,
+					},
+				},
+			},
+		});
+		expect(output.join("\n")).toContain("azp ios-client");
 	});
 
 	it("refuses an update without settings", async () => {

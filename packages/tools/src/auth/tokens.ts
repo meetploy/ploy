@@ -44,6 +44,8 @@ export interface SessionPayload {
 	exp: number;
 	jti: string;
 	cookieDomain?: string | null;
+	/** Random per access token, so two minted in one second still differ. */
+	ati?: string;
 }
 
 function sign(data: string, key: string | Buffer): string {
@@ -88,20 +90,63 @@ export function createSessionToken(
 ): { token: string; sessionId: string; expiresAt: Date } {
 	const now = Math.floor(Date.now() / 1000);
 	const sessionId = randomId();
-	const payload: SessionPayload = {
-		sub: userId,
-		email,
-		iat: now,
-		exp: now + Math.max(lifetimeSeconds, expiresInSeconds),
-		jti: sessionId,
-		...(cookieDomain ? { cookieDomain } : {}),
-	};
-	const data = `${encodeJson({ alg: "HS256", typ: "JWT" })}.${encodeJson(payload)}`;
 	return {
-		token: `${data}.${sign(data, secret)}`,
+		token: signSessionJwt(
+			{
+				sub: userId,
+				email,
+				iat: now,
+				exp: now + Math.max(lifetimeSeconds, expiresInSeconds),
+				jti: sessionId,
+				...(cookieDomain ? { cookieDomain } : {}),
+			},
+			secret,
+		),
 		sessionId,
 		expiresAt: new Date((now + expiresInSeconds) * 1000),
 	};
+}
+
+function signSessionJwt(payload: SessionPayload, secret: string): string {
+	const data = `${encodeJson({ alg: "HS256", typ: "JWT" })}.${encodeJson(payload)}`;
+	return `${data}.${sign(data, secret)}`;
+}
+
+/**
+ * A native session's access token: the same session JWT as the cookie
+ * carries, but valid only for `ttlSeconds`. The session itself lives on and
+ * is renewed with its refresh token.
+ */
+export function createAccessToken(
+	userId: string,
+	email: string,
+	secret: string,
+	sessionId: string,
+	ttlSeconds: number,
+): { token: string; expiresAt: Date } {
+	const now = Math.floor(Date.now() / 1000);
+	return {
+		token: signSessionJwt(
+			{
+				sub: userId,
+				email,
+				iat: now,
+				exp: now + ttlSeconds,
+				jti: sessionId,
+				ati: randomId(9),
+			},
+			secret,
+		),
+		expiresAt: new Date((now + ttlSeconds) * 1000),
+	};
+}
+
+/** Prefix that tells refresh tokens apart from access tokens. */
+export const REFRESH_TOKEN_PREFIX = "ploy_rt_";
+
+/** An opaque 256-bit refresh token. Only its SHA-256 is stored. */
+export function createRefreshToken(): string {
+	return `${REFRESH_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
 }
 
 export function verifySessionToken(
