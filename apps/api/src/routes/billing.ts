@@ -10,6 +10,24 @@ import { isPaidPlan } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
+/** Origins the dashboard is served from; Stripe only ever redirects back there. */
+function dashboardOrigins(): string[] {
+	return [
+		process.env.UI_URL ?? "http://localhost:3002",
+		...(process.env.ORIGIN_URLS ?? "").split(","),
+	]
+		.map((origin) => origin.trim())
+		.filter((origin) => !origin.includes("*") && URL.canParse(origin))
+		.map((origin) => new URL(origin).origin);
+}
+
+const dashboardUrl = z
+	.string()
+	.url()
+	.refine((url) => dashboardOrigins().includes(new URL(url).origin), {
+		message: "URL must point at the Ploy dashboard",
+	});
+
 export const billing = new OpenAPIHono<ServerTypes>();
 billing.use("/:orgId/*", requireOrgRoleForMutations());
 
@@ -26,8 +44,8 @@ const createCheckoutSession = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						successUrl: z.string().url(),
-						cancelUrl: z.string().url(),
+						successUrl: dashboardUrl,
+						cancelUrl: dashboardUrl,
 					}),
 				},
 			},
@@ -127,7 +145,7 @@ const createPortalSession = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						returnUrl: z.string().url(),
+						returnUrl: dashboardUrl,
 					}),
 				},
 			},
