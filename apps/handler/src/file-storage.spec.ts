@@ -220,6 +220,27 @@ describe("file storage scope", () => {
 		expect(lookups).toHaveLength(1);
 	});
 
+	it("asks again when a joined lookup returns a version older than the URL", async () => {
+		const { env, storages, lookups } = s3Env({
+			PLOY_FILES_ORIGIN: "https://files.example",
+		});
+		storages.fs_1.signingVersion = 3;
+		const url = await sign(env, { key: "a.txt" });
+		clearFsStorageCache();
+
+		// A lookup in flight that still sees version 2.
+		storages.fs_1.signingVersion = 2;
+		const stale = handleFilesOriginRequest(
+			new Request(url.replace("v=3", "v=2")),
+			env,
+		);
+		const served = handleFilesOriginRequest(new Request(url), env);
+		storages.fs_1.signingVersion = 3;
+		await stale;
+		expect((await served).status).toBe(200);
+		expect(lookups.length).toBeGreaterThanOrEqual(2);
+	});
+
 	it("re-reads the version for signing once the lookup is older than a second", async () => {
 		vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
 		try {

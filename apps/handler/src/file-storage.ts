@@ -121,14 +121,28 @@ async function lookupStorage(
 	if (usable) {
 		return cached.record;
 	}
-	let pending = inflight.get(fsId);
-	if (!pending) {
-		pending = fetchStorage(env, fsId).finally(() => {
-			inflight.delete(fsId);
+	const start = () => {
+		const request = fetchStorage(env, fsId).finally(() => {
+			if (inflight.get(fsId) === request) {
+				inflight.delete(fsId);
+			}
 		});
-		inflight.set(fsId, pending);
+		inflight.set(fsId, request);
+		return request;
+	};
+	const joined = inflight.get(fsId);
+	const record = await (joined ?? start());
+	// A lookup that began before a newer version was minted can return the
+	// old one; ask again once.
+	if (
+		joined &&
+		options.minVersion !== undefined &&
+		record &&
+		record.signingVersion < options.minVersion
+	) {
+		return await (inflight.get(fsId) ?? start());
 	}
-	return await pending;
+	return record;
 }
 
 /** For tests. */
