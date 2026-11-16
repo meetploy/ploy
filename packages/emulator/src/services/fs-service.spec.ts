@@ -117,7 +117,7 @@ describe("emulator file storage", () => {
 			contentType: "application/octet-stream",
 		});
 		expect(upload.url).toMatch(
-			/^http:\/\/emulator\/_ploy\/fs\/dev\/uploads\/upload\.bin\?/,
+			/^http:\/\/emulator\/_ploy\/fs\/uploads\/upload\.bin\?/,
 		);
 		const put = await app.request(upload.url, {
 			method: "PUT",

@@ -20,7 +20,7 @@ import {
 	FsError,
 	createFsSignedUrl,
 	evaluateFsPreconditions,
-	fsSignedUrlExpiry,
+	fsSignRequestClaims,
 	handleFsServiceRequest,
 	handleFsSignedRequest,
 	resolveFsRange,
@@ -314,24 +314,16 @@ export function createFsRoutes(
 				maxObjectSize,
 				basePath: `/fs/${encodeURIComponent(fsName)}/`,
 				sign: async (sign) => {
-					const expires = fsSignedUrlExpiry(sign.expiresIn);
-					const url = await createFsSignedUrl(
-						`${origin}${FS_SIGNED_URL_PATH}`,
-						{
-							method: sign.method,
-							organizationId: DEV_ORGANIZATION_ID,
-							fsName,
-							key: sign.key,
-							expires,
-							...(sign.method === "PUT"
-								? { contentType: sign.contentType, maxSize: sign.maxSize }
-								: {
-										disposition: sign.contentDisposition,
-										filename: sign.filename,
-									}),
-						},
+					const base = `${origin}${FS_SIGNED_URL_PATH}`;
+					const claims = fsSignRequestClaims(
+						sign,
+						{ fsId: fsName, version: 0 },
+						base,
 					);
-					return { url, expiresAt: new Date(expires * 1000) };
+					return {
+						url: await createFsSignedUrl(base, claims),
+						expiresAt: new Date(claims.expires * 1000),
+					};
 				},
 			});
 		} catch (err) {
@@ -349,12 +341,17 @@ export function createFsRoutes(
 		try {
 			return await handleFsSignedRequest(c.req.raw, {
 				basePath: FS_SIGNED_URL_PATH,
-				resolveStore: (organizationId, fsName) => {
-					if (organizationId !== DEV_ORGANIZATION_ID) {
-						throw new FsError(404, "Not found", "not_found");
-					}
-					return storeFor(fsName);
-				},
+				host: new URL(c.req.url).host,
+				// Locally the fsId is the storage name.
+				resolveStorage: async (fsName) =>
+					maxObjectSizes.has(fsName)
+						? {
+								organizationId: DEV_ORGANIZATION_ID,
+								fsName,
+								version: 0,
+								store: storeFor(fsName),
+							}
+						: null,
 			});
 		} catch (err) {
 			return c.json(
