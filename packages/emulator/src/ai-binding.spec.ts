@@ -108,6 +108,7 @@ describe("createAiBinding", () => {
 					Authorization: "Bearer wrong-token",
 					"Content-Type": "text/plain",
 					"X-Test": "ok",
+					"X-LLMGateway-UID": "user-1",
 				},
 			},
 		);
@@ -120,6 +121,9 @@ describe("createAiBinding", () => {
 			Authorization: "Bearer test-token",
 			"Content-Type": "application/json",
 			"X-Test": "ok",
+			// Attribution reaches the Ploy AI proxy, which validates and
+			// re-namespaces it the same way for local dev and deployments.
+			"X-LLMGateway-UID": "user-1",
 		});
 	});
 

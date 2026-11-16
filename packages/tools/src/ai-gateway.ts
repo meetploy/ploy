@@ -4,6 +4,7 @@ import { db, OrganizationStatus, ProjectStatus } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { AIUsageObserver, isPaidPlan, verifyAIToken } from "@meetploy/shared";
 
+import { appAttribution, setAIAttributionHeaders } from "./ai-attribution.js";
 import {
 	consumeAIDelegation,
 	handleAIDelegation,
@@ -286,6 +287,11 @@ export async function proxyAIRequest(
 	}
 
 	const headers = buildUpstreamHeaders(request.headers, apiKey);
+	// Delegated tenants must not label requests on the app's behalf; Ploy
+	// attributes those through the signed tenant, task and grant instead.
+	const attribution = payload.delegation
+		? { values: {}, dropped: 0 }
+		: appAttribution(request.headers);
 	let body: string | undefined;
 	if (request.method === "POST") {
 		// Parse every inference body once and forward exactly what was
@@ -342,6 +348,15 @@ export async function proxyAIRequest(
 	}
 	const started = Date.now();
 	const id = randomUUID();
+	setAIAttributionHeaders(headers, attribution, {
+		organizationId: project.organizationId,
+		projectId: project.id,
+		deploymentId: payload.deploymentId,
+		tenantId: payload.delegation?.tenantId,
+		taskId: payload.delegation?.taskId,
+		grantId: payload.delegation?.grantId,
+		requestId: id,
+	});
 	const abort = new AbortController();
 	let observer = new AIUsageObserver("");
 	let status = 502;
@@ -363,6 +378,12 @@ export async function proxyAIRequest(
 			grantId: payload.delegation?.grantId,
 			route: path,
 			method: request.method,
+			...(Object.keys(attribution.values).length
+				? { attribution: attribution.values }
+				: {}),
+			...(attribution.dropped
+				? { attributionDropped: attribution.dropped }
+				: {}),
 			status,
 			durationMs: Date.now() - started,
 			...observer.usage,

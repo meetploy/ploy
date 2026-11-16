@@ -295,6 +295,52 @@ for (const [name, routes] of [
 			expect(response.status).toBe(400);
 			expect(mocks.fetch).not.toHaveBeenCalled();
 		});
+		it("re-namespaces app attribution and sets Ploy attribution last", async () => {
+			const response = await request(undefined, {
+				headers: {
+					authorization: `Bearer ${token}`,
+					"x-llmgateway-uid": "user-1",
+					"x-llmgateway-route": "/api/chat",
+					"x-llmgateway-ploy-organization": "victim",
+					"x-llmgateway-ploy-deployment": "victim",
+					"x-llmgateway-app-ploy-project": "victim",
+					"x-llmgateway-thinking-type": "enabled",
+					"x-llmgateway-tenant-id": "spoof",
+					"x-llmgateway-bad": "x".repeat(257),
+				},
+			});
+			await response.text();
+			expect(response.status).toBe(200);
+			const headers = mocks.fetch.mock.calls[0][1].headers as Headers;
+			const event = mocks.record.mock.calls[0][0] as AIUsageEvent;
+			expect(
+				Object.fromEntries(
+					[...headers].filter(([name]) => name.startsWith("x-llmgateway-")),
+				),
+			).toEqual({
+				"x-llmgateway-app-route": "/api/chat",
+				"x-llmgateway-app-tenant-id": "spoof",
+				"x-llmgateway-app-uid": "user-1",
+				"x-llmgateway-ploy-deployment": "deployment",
+				"x-llmgateway-ploy-organization": "org",
+				"x-llmgateway-ploy-project": "project",
+				"x-llmgateway-ploy-request-id": event.id,
+			});
+			expect(event).toMatchObject({
+				attribution: {
+					route: "/api/chat",
+					"tenant-id": "spoof",
+					uid: "user-1",
+				},
+				attributionDropped: 5,
+			});
+		});
+		it("omits attribution fields from usage when none were sent", async () => {
+			await (await request()).text();
+			const event = mocks.record.mock.calls[0][0] as AIUsageEvent;
+			expect(event).not.toHaveProperty("attribution");
+			expect(event).not.toHaveProperty("attributionDropped");
+		});
 		it("allows query auth only in development and never forwards the token", async () => {
 			vi.stubEnv("NODE_ENV", "production");
 			expect(
