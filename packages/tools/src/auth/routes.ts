@@ -1739,6 +1739,18 @@ async function consumeOnce(
 	return row?.id === id;
 }
 
+/** Forget a credential `consumeOnce` recorded, so a retry is accepted. */
+async function forgetOnce(
+	rt: AuthRuntime,
+	purpose: string,
+	credential: string,
+): Promise<void> {
+	await rt.store.execute(
+		`DELETE FROM ${rt.tables.tokens} WHERE token_hash = ?`,
+		[hashToken(`${purpose}:${credential}`)],
+	);
+}
+
 /**
  * Whether an ID token must be fresh and single-use. Apple issues a new token
  * for every authorization, and a nonce makes every token unique. Google's
@@ -3251,45 +3263,72 @@ export function createAuthRoutes(
 			) {
 				return c.json({ success: true });
 			}
-			switch (event.type) {
-				case "consent-revoked":
-				case "account-delete": {
-					await rt.store.execute(
-						`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE user_id = ?`,
-						[identity.user_id],
-					);
-					await rt.store.execute(
-						`DELETE FROM ${rt.tables.identities} WHERE id = ?`,
-						[identity.id],
-					);
-					const user = await findUserById(rt, identity.user_id);
-					if (user) {
-						notify(rt, "afterIdentityRevoked", {
-							user: toPublicUser(user),
+			try {
+				await applyAppleEvent(rt, identity, event.type, event.email);
+			} catch (error) {
+				// Let Apple's retry of this delivery through. A failure to release
+				// it must not hide why the event failed.
+				await forgetOnce(rt, APPLE_NOTIFICATION_PURPOSE, payload).catch(
+					(releaseError: unknown) => {
+						rt.onWarning?.("Apple notification could not be released", {
 							provider: "apple",
-							reason: event.type,
+							sub,
+							error:
+								releaseError instanceof Error
+									? releaseError.message
+									: String(releaseError),
 						});
-					}
-					break;
-				}
-				case "email-disabled":
-				case "email-enabled":
-					await rt.store.execute(
-						`UPDATE ${rt.tables.identities} SET email = COALESCE(?, email), email_verified = ?, updated_at = ? WHERE id = ?`,
-						[
-							typeof event.email === "string" ? event.email : null,
-							event.type === "email-enabled" ? 1 : 0,
-							now(),
-							identity.id,
-						],
-					);
-					break;
-				default:
-					break;
+					},
+				);
+				throw error;
 			}
 			return c.json({ success: true });
 		}),
 	);
+
+	async function applyAppleEvent(
+		rt: AuthRuntime,
+		identity: { id: string; user_id: string },
+		type: string,
+		email: unknown,
+	): Promise<void> {
+		switch (type) {
+			case "consent-revoked":
+			case "account-delete": {
+				await rt.store.execute(
+					`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE user_id = ?`,
+					[identity.user_id],
+				);
+				await rt.store.execute(
+					`DELETE FROM ${rt.tables.identities} WHERE id = ?`,
+					[identity.id],
+				);
+				const user = await findUserById(rt, identity.user_id);
+				if (user) {
+					notify(rt, "afterIdentityRevoked", {
+						user: toPublicUser(user),
+						provider: "apple",
+						reason: type,
+					});
+				}
+				break;
+			}
+			case "email-disabled":
+			case "email-enabled":
+				await rt.store.execute(
+					`UPDATE ${rt.tables.identities} SET email = COALESCE(?, email), email_verified = ?, updated_at = ? WHERE id = ?`,
+					[
+						typeof email === "string" ? email : null,
+						type === "email-enabled" ? 1 : 0,
+						now(),
+						identity.id,
+					],
+				);
+				break;
+			default:
+				break;
+		}
+	}
 
 	app.post(
 		"/users/sign-in-methods",
