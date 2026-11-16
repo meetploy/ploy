@@ -349,6 +349,35 @@ for (const [name, routes] of [
 				attributionDropped: 5,
 			});
 		});
+		it("attributes a decoded gzip body and rejects a prompt model alongside it", async () => {
+			const response = await request(undefined, {
+				body: new Uint8Array(gzipSync(Buffer.from(body))),
+				headers: {
+					authorization: `Bearer ${token}`,
+					"content-encoding": "gzip",
+					"x-llmgateway-uid": "user-1",
+				},
+			});
+			await response.text();
+			expect(response.status).toBe(200);
+			const init = mocks.fetch.mock.calls[0][1] as RequestInit;
+			const headers = init.headers as Headers;
+			expect(JSON.parse(init.body as string)).toEqual(JSON.parse(body));
+			expect(headers.has("content-encoding")).toBe(false);
+			expect(headers.get("x-llmgateway-app-uid")).toBe("user-1");
+			const rejected = await request(undefined, {
+				body: new Uint8Array(
+					gzipSync(Buffer.from('{"model":"@prompt/x","messages":[]}')),
+				),
+				headers: {
+					authorization: `Bearer ${token}`,
+					"content-encoding": "gzip",
+					"x-llmgateway-uid": "user-1",
+				},
+			});
+			expect(rejected.status).toBe(400);
+			expect(mocks.fetch).toHaveBeenCalledTimes(1);
+		});
 		it("omits attribution fields from usage when none were sent", async () => {
 			await (await request()).text();
 			const event = mocks.record.mock.calls[0][0] as AIUsageEvent;
