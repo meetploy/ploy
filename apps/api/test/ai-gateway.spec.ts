@@ -307,17 +307,28 @@ for (const [name, routes] of [
 					"x-llmgateway-thinking-type": "enabled",
 					"x-llmgateway-tenant-id": "spoof",
 					"x-llmgateway-bad": "x".repeat(257),
+					"x-source": "victim.example",
+					"http-referer": "https://app.example/chat",
+					"x-title": "Claude Code",
+					"user-agent": "claude-cli/1.0",
 				},
 			});
 			await response.text();
 			expect(response.status).toBe(200);
 			const headers = mocks.fetch.mock.calls[0][1].headers as Headers;
 			const event = mocks.record.mock.calls[0][0] as AIUsageEvent;
+			expect(headers.get("x-source")).toBe("meetploy.com");
+			expect(headers.get("user-agent")).toBe("ploy-ai-proxy");
+			expect(headers.has("http-referer")).toBe(false);
+			expect(headers.has("x-title")).toBe(false);
 			expect(
 				Object.fromEntries(
 					[...headers].filter(([name]) => name.startsWith("x-llmgateway-")),
 				),
 			).toEqual({
+				"x-llmgateway-app-referer": "https://app.example/chat",
+				"x-llmgateway-app-source": "victim.example",
+				"x-llmgateway-app-title": "Claude Code",
 				"x-llmgateway-app-route": "/api/chat",
 				"x-llmgateway-app-tenant-id": "spoof",
 				"x-llmgateway-app-uid": "user-1",
@@ -328,6 +339,9 @@ for (const [name, routes] of [
 			});
 			expect(event).toMatchObject({
 				attribution: {
+					referer: "https://app.example/chat",
+					source: "victim.example",
+					title: "Claude Code",
 					route: "/api/chat",
 					"tenant-id": "spoof",
 					uid: "user-1",

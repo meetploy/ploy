@@ -28,7 +28,7 @@ describe("appAttribution", () => {
 					"x-llmgateway-ip-hash": "ab12",
 					"x-llmgateway-route": "/api/chat",
 					"x-llmgateway-request-id": "req-1",
-					"x-source": "ignored",
+					"x-other": "ignored",
 					authorization: "Bearer secret",
 				}),
 			),
@@ -41,6 +41,45 @@ describe("appAttribution", () => {
 			},
 			dropped: 0,
 		});
+	});
+
+	it("keeps plain source headers as app attribution", () => {
+		expect(
+			appAttribution(
+				new Headers({
+					"x-source": "noemi.ai",
+					"http-referer": "https://noemi.ai/c/1",
+					"x-openrouter-title": "Noemi",
+					"user-agent": "Mozilla/5.0",
+				}),
+			),
+		).toEqual({
+			values: {
+				referer: "https://noemi.ai/c/1",
+				source: "noemi.ai",
+				title: "Noemi",
+			},
+			dropped: 0,
+		});
+	});
+
+	it("prefers explicit x-llmgateway keys over plain source headers", () => {
+		expect(
+			appAttribution(
+				new Headers({
+					"x-source": "plain",
+					"x-llmgateway-source": "explicit",
+					"x-title": "title",
+					"x-openrouter-title": "openrouter",
+				}),
+			).values,
+		).toEqual({ source: "explicit", title: "title" });
+	});
+
+	it("drops an invalid plain source header", () => {
+		expect(
+			appAttribution(new Headers({ "x-source": "s".repeat(300) })),
+		).toEqual({ values: {}, dropped: 1 });
 	});
 
 	it.each([
@@ -150,6 +189,8 @@ describe("setAIAttributionHeaders", () => {
 			"x-llmgateway-ploy-organization": "org",
 			"x-llmgateway-ploy-project": "project",
 			"x-llmgateway-ploy-request-id": "request",
+			"x-source": "meetploy.com",
+			"user-agent": "ploy-ai-proxy",
 		});
 	});
 

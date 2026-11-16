@@ -92,6 +92,13 @@ const REQUEST_HEADERS = new Set([
 	"accept-encoding",
 	"forwarded",
 	"x-real-ip",
+	// LLM Gateway source attribution inputs. Ploy sets its own x-source and
+	// user-agent and keeps the app's values as x-llmgateway-app-* attribution.
+	"x-source",
+	"http-referer",
+	"x-title",
+	"x-openrouter-title",
+	"user-agent",
 ]);
 
 export function buildUpstreamHeaders(

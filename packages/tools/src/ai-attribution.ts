@@ -13,6 +13,30 @@ export const AI_ATTRIBUTION_HEADER_PREFIX = "x-llmgateway-";
 export const AI_APP_ATTRIBUTION_PREFIX = "x-llmgateway-app-";
 export const AI_PLOY_ATTRIBUTION_PREFIX = "x-llmgateway-ploy-";
 
+/**
+ * Ploy's own upstream `x-source`. LLM Gateway derives a request's source from
+ * `x-source`, then `HTTP-Referer`, `X-Title` and `User-Agent`, so the proxy
+ * strips all of those (see `buildUpstreamHeaders`) and sets this one.
+ */
+export const AI_UPSTREAM_SOURCE = "meetploy.com";
+export const AI_UPSTREAM_USER_AGENT = "ploy-ai-proxy";
+
+/**
+ * Source headers an app may send in their plain form. They are kept as app
+ * attribution under the given key unless the app also sent that key as
+ * `x-llmgateway-<key>`.
+ */
+const SOURCE_HEADER_KEYS: readonly (readonly [string, string])[] = [
+	["x-source", "source"],
+	["http-referer", "referer"],
+	["x-title", "title"],
+	["x-openrouter-title", "title"],
+];
+
+// LLM Gateway stores every inbound x-llmgateway-* header in its log's
+// customHeaders JSON without a count or size cap (customHeadersFrom in
+// apps/gateway/src/chat/tools/extract-custom-headers.ts), so these limits only
+// bound what an app may add. Ploy's seven ploy-* keys always fit next to them.
 export const AI_ATTRIBUTION_LIMITS = {
 	maxKeys: 16,
 	maxKeyLength: 40,
@@ -33,7 +57,7 @@ const RESERVED_KEY =
 export interface AIAppAttribution {
 	/** Accepted keys (without the `x-llmgateway-` prefix) and their values. */
 	values: Record<string, string>;
-	/** Number of `x-llmgateway-*` headers that were invalid or over a limit. */
+	/** Number of attribution headers that were invalid or over a limit. */
 	dropped: number;
 }
 
@@ -48,17 +72,26 @@ export interface AIPloyAttribution {
 }
 
 export function appAttribution(incoming: Headers): AIAppAttribution {
+	const candidates = new Map<string, string>();
+	for (const [name, raw] of incoming) {
+		if (name.startsWith(AI_ATTRIBUTION_HEADER_PREFIX)) {
+			candidates.set(name.slice(AI_ATTRIBUTION_HEADER_PREFIX.length), raw);
+		}
+	}
+	for (const [name, key] of SOURCE_HEADER_KEYS) {
+		const raw = incoming.get(name);
+		if (raw !== null && !candidates.has(key)) {
+			candidates.set(key, raw);
+		}
+	}
 	const values: Record<string, string> = {};
 	let dropped = 0;
 	let keys = 0;
 	let total = 0;
-	// Headers iterates lowercase names in sorted order, so the limits always
-	// keep the same keys for the same request.
-	for (const [name, raw] of incoming) {
-		if (!name.startsWith(AI_ATTRIBUTION_HEADER_PREFIX)) {
-			continue;
-		}
-		const key = name.slice(AI_ATTRIBUTION_HEADER_PREFIX.length);
+	// Sorted, so the limits always keep the same keys for the same request.
+	for (const [key, raw] of [...candidates].sort(([a], [b]) =>
+		a < b ? -1 : a > b ? 1 : 0,
+	)) {
 		const value = raw.trim();
 		const size = key.length + value.length;
 		if (
@@ -81,7 +114,7 @@ export function appAttribution(incoming: Headers): AIAppAttribution {
 
 /**
  * Writes app attribution first and Ploy's attribution last. Callers must have
- * removed every inbound `x-llmgateway-*` header from `headers` already.
+ * removed every inbound `x-llmgateway-*` and source header from `headers`.
  */
 export function setAIAttributionHeaders(
 	headers: Headers,
@@ -91,6 +124,8 @@ export function setAIAttributionHeaders(
 	for (const [key, value] of Object.entries(app.values)) {
 		headers.set(`${AI_APP_ATTRIBUTION_PREFIX}${key}`, value);
 	}
+	headers.set("x-source", AI_UPSTREAM_SOURCE);
+	headers.set("user-agent", AI_UPSTREAM_USER_AGENT);
 	for (const [key, value] of [
 		["organization", ploy.organizationId],
 		["project", ploy.projectId],

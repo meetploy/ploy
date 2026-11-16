@@ -442,16 +442,18 @@ const openai = new OpenAI({
 
 await openai.chat.completions.create(
 	{ model: "gpt-4o-mini", messages },
-	{ headers: { "x-llmgateway-uid": hashedUserId } },
+	{ headers: { "x-llmgateway-uid": userId } },
 );
 
 // env.AI.run() takes the same headers through extraHeaders
 await env.AI.run(model, inputs, {
-	extraHeaders: { "x-llmgateway-uid": hashedUserId },
+	extraHeaders: { "x-llmgateway-uid": userId },
 });
 ```
 
 Ploy calls the upstream gateway with its own credentials, so it never forwards these headers as is. Each accepted header is passed upstream as `x-llmgateway-app-<key>`, and Ploy then adds its own attribution (`x-llmgateway-ploy-*`: organization, project, deployment and request ID). Your headers can't set or override Ploy's attribution, billing or routing.
+
+The plain source headers that LLM Gateway uses to identify a request's origin are handled the same way. Ploy sends its own `x-source` and `user-agent` upstream. The app's `x-source`, `HTTP-Referer` and `X-Title` (or `X-OpenRouter-Title`) become the `source`, `referer` and `title` attribution keys, unless you also send that key as `x-llmgateway-<key>`. `User-Agent` isn't kept.
 
 Accepted values are stored with each request's AI usage. You can read them under `metadata.attribution` in your deployment's AI request logs.
 
@@ -468,7 +470,8 @@ Headers that break a rule are dropped instead of failing the request. The number
 	Attribution values are visible to the Ploy operator, because they are stored
 	in the logs of Ploy's upstream AI gateway account as well as in your own usage
 	logs. Don't send raw personal data such as email addresses, names or IP
-	addresses. Send opaque or hashed identifiers instead.
+	addresses. Use opaque or pseudonymous IDs, such as your app's internal user
+	UUID, and hash the ones that identify a person outside your app.
 </Callout>
 
 ## Token Usage and Billing
