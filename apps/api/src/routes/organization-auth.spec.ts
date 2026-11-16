@@ -280,6 +280,12 @@ describe("organization auth binding settings", () => {
 		expect(appleParties.status).toBe(400);
 		const shortTtl = await patch(adminId, { accessTokenTtl: 60 });
 		expect(shortTtl.status).toBe(400);
+
+		// Later tests rely on Google not counting as a sign-in method.
+		const off = await patch(adminId, {
+			providers: { google: { enabled: false } },
+		});
+		expect(off.status).toBe(200);
 	});
 
 	test("keeps a saved secret when only toggling", async () => {
