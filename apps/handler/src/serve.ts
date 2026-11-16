@@ -176,6 +176,7 @@ export function initializeAuth(service, endpoint) {
 		if (!response.ok) {
 			const error = new Error(data.message || data.error || "Auth request failed");
 			error.status = response.status;
+			error.code = data.code;
 			throw error;
 		}
 		return data;
@@ -223,6 +224,24 @@ export function initializeAuth(service, endpoint) {
 		async getSignInMethods(userIds) {
 			const data = await makeAuthRequest("/users/sign-in-methods", "POST", { userIds });
 			return data.users;
+		},
+		async signInWithIdToken(input, options) {
+			const { provider, ...body } = input ?? {};
+			return await makeAuthRequest("/oauth/" + encodeURIComponent(provider) + "/id-token", "POST", { ...body, clientIp: options?.ip });
+		},
+		async refreshSession(refreshToken, options) {
+			const data = await makeAuthRequest("/token", "POST", { grant_type: "refresh_token", refresh_token: refreshToken, clientIp: options?.ip });
+			return data.session;
+		},
+		async revokeSession(token) {
+			await makeAuthRequest("/token/revoke", "POST", { token });
+		},
+		async issueSession(userId, options) {
+			return await makeAuthRequest("/sessions", "POST", { userId, clientIp: options?.ip });
+		},
+		async deleteUser(userId, options) {
+			const data = await makeAuthRequest("/users/delete", "POST", { userId, revokeProviderTokens: options?.revokeProviderTokens === true });
+			return { revokedProviders: data.revokedProviders };
 		},
 	};
 }
@@ -611,8 +630,12 @@ function __ployNormalizeAiRunBody(model, inputs, options) {
 		...inputs,
 	};
 
-	if ("prompt" in body && !("messages" in body)) {
-		body.messages = [{ role: "user", content: body.prompt }];
+	if ("prompt" in body) {
+		// Ploy's AI proxy rejects a top-level prompt (a stored-prompt
+		// reference upstream); messages take precedence when both are given.
+		if (!("messages" in body)) {
+			body.messages = [{ role: "user", content: body.prompt }];
+		}
 		delete body.prompt;
 	}
 

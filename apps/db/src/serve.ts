@@ -272,9 +272,26 @@ function getDatabasePath(databaseId: string): string {
 	return join(databaseDir, "default.db");
 }
 
+/**
+ * Connections are cached per database, so anything attached to one would stay
+ * reachable from every later request. Statements that attach are rejected up
+ * front; this drops any that slipped through before the connection is reused.
+ */
+function detachForeignDatabases(sqliteDb: Database.Database): void {
+	const databases = sqliteDb.pragma("database_list") as Array<{
+		name: string;
+	}>;
+	for (const { name } of databases) {
+		if (name !== "main" && name !== "temp") {
+			sqliteDb.prepare("DETACH DATABASE ?").run(name);
+		}
+	}
+}
+
 function getDatabase(databaseId: string): Database.Database {
 	const cachedDatabase = dbCache.get(databaseId);
 	if (cachedDatabase) {
+		detachForeignDatabases(cachedDatabase);
 		return cachedDatabase;
 	}
 

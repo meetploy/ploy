@@ -300,6 +300,9 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 				teamId: provider.teamId,
 				keyId: provider.keyId,
 				scopes: provider.scopes,
+				audiences: provider.audiences,
+				authorizedParties: provider.authorizedParties,
+				requireNonce: provider.requireNonce,
 			};
 		}
 	}
@@ -338,6 +341,7 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			sessionUpdateAge: binding.sessionUpdateAge,
 			sessionMaxLifetime: binding.sessionMaxLifetime,
 			sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
+			accessTokenTtl: binding.accessTokenExpiry,
 			requireEmailVerification: binding.requireEmailVerification,
 			providers,
 			emailTemplates: binding.emailTemplates,
@@ -372,6 +376,9 @@ async function resolveRuntime(c: Context): Promise<AuthRuntime> {
 			},
 		}),
 		onEmailError: logEmailError(projectId),
+		onWarning: (message, details) => {
+			logger.warn(message, { projectId, ...details });
+		},
 		blockedEmailDomains: cachedBlockedEmailDomains,
 		hooks: binding.hooksEnabled
 			? deploymentAuthHooks({

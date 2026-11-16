@@ -33,6 +33,7 @@ test("auth DDL resumes partial setup and redeploys without changing existing use
 		).toEqual([
 			"ploy_identities",
 			"ploy_passkeys",
+			"ploy_refresh_tokens",
 			"ploy_sessions",
 			"ploy_tokens",
 			"ploy_users",

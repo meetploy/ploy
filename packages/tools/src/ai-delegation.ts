@@ -1,4 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
+import {
+	brotliDecompress,
+	gunzip,
+	inflate,
+	inflateRaw,
+	zstdDecompress,
+} from "node:zlib";
 
 import { db, sql, tables } from "@meetploy/db";
 import { createDelegatedAIToken, isAIDelegationScope } from "@meetploy/shared";
@@ -9,13 +17,63 @@ function failure(status: number, message: string): Response {
 	return Response.json({ error: true, status, message }, { status });
 }
 
+/**
+ * Inference body cap, matching LLM Gateway's own request body limit
+ * (MAX_DECOMPRESSED_BODY_BYTES in apps/gateway/src/middleware/request-decompression.ts).
+ * It applies to the encoded body and to its decoded size.
+ */
+export const AI_REQUEST_BODY_LIMIT = 100 * 1024 * 1024;
+/** Delegated tokens go to less trusted callers and keep a smaller cap. */
+export const AI_DELEGATED_BODY_LIMIT = 16 * 1024 * 1024;
+
+type Decoder = (
+	input: Buffer,
+	options: { maxOutputLength: number },
+) => Promise<Buffer>;
+
+const DECODERS: Record<string, Decoder> = {
+	gzip: promisify(gunzip),
+	"x-gzip": promisify(gunzip),
+	// `deflate` should be zlib-wrapped, but many clients send raw deflate.
+	deflate: (input, options) =>
+		promisify(inflate)(input, options).catch(() =>
+			promisify(inflateRaw)(input, options),
+		),
+	br: promisify(brotliDecompress),
+	zstd: promisify(zstdDecompress),
+};
+
+function formatLimit(limit: number): string {
+	return limit % (1024 * 1024) === 0
+		? `${String(limit / (1024 * 1024))} MiB`
+		: `${String(limit)} bytes`;
+}
+
+/**
+ * Reads a JSON object request body, decoding any `content-encoding`. The
+ * caller forwards the re-serialized object, so it must drop the encoding
+ * header from the upstream request.
+ */
 export async function readAIObject(
 	request: Request,
-	limit = 16 * 1024 * 1024,
+	limit = AI_REQUEST_BODY_LIMIT,
 ): Promise<Record<string, unknown> | Response> {
+	const tooLarge = () =>
+		failure(413, `AI request body exceeds ${formatLimit(limit)}`);
+	const encodings = (request.headers.get("content-encoding") ?? "")
+		.split(",")
+		.map((encoding) => encoding.trim().toLowerCase())
+		.filter((encoding) => encoding && encoding !== "identity");
+	const unsupported = encodings.find((encoding) => !DECODERS[encoding]);
+	if (unsupported) {
+		await request.body?.cancel().catch(() => undefined);
+		return failure(
+			415,
+			`Unsupported AI request content-encoding: ${unsupported}`,
+		);
+	}
 	const reader = request.body?.getReader();
-	const decoder = new TextDecoder("utf-8", { fatal: true });
-	let text = "";
+	const chunks: Uint8Array[] = [];
 	let size = 0;
 	try {
 		if (reader) {
@@ -27,21 +85,38 @@ export async function readAIObject(
 				size += value.byteLength;
 				if (size > limit) {
 					await reader.cancel();
-					return failure(413, "AI request body too large");
+					return tooLarge();
 				}
-				text += decoder.decode(value, { stream: true });
+				chunks.push(value);
 			}
 		}
-		text += decoder.decode();
-		const parsed: unknown = JSON.parse(text);
+	} catch {
+		return failure(400, "AI request requires a JSON object");
+	} finally {
+		reader?.releaseLock();
+	}
+	let bytes: Buffer = Buffer.concat(chunks, size);
+	// Encodings are listed in the order they were applied.
+	for (const encoding of encodings.reverse()) {
+		try {
+			bytes = await DECODERS[encoding](bytes, { maxOutputLength: limit });
+		} catch (error) {
+			return error instanceof RangeError ||
+				(error as { code?: string }).code === "ERR_BUFFER_TOO_LARGE"
+				? tooLarge()
+				: failure(400, `AI request body is not valid ${encoding}`);
+		}
+	}
+	try {
+		const parsed: unknown = JSON.parse(
+			new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+		);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 			return failure(400, "AI request requires a JSON object");
 		}
 		return parsed as Record<string, unknown>;
 	} catch {
 		return failure(400, "AI request requires a JSON object");
-	} finally {
-		reader?.releaseLock();
 	}
 }
 

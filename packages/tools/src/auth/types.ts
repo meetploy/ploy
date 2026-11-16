@@ -38,6 +38,8 @@ export interface AuthTables {
 	passkeys: string;
 	/** Single-use email credentials and short-lived provider-refresh leases. */
 	tokens: string;
+	/** Rotating refresh tokens of native (token transport) sessions. */
+	refreshTokens: string;
 }
 
 export interface OAuthCredentials {
@@ -50,6 +52,15 @@ export interface OAuthCredentials {
 	keyId?: string | null;
 	/** Scopes requested in addition to the ones identity needs. */
 	scopes?: string[] | null;
+	/**
+	 * Client IDs accepted as the `aud` of a native ID token besides
+	 * `clientId`, e.g. the iOS bundle ID for Apple.
+	 */
+	audiences?: string[] | null;
+	/** Google only: client IDs accepted as the `azp` of a native ID token. */
+	authorizedParties?: string[] | null;
+	/** Refuse native ID tokens sent without a nonce. */
+	requireNonce?: boolean | null;
 }
 
 export interface AuthSettings {
@@ -94,6 +105,11 @@ export interface AuthSettings {
 	 * database. Revocation elsewhere takes up to this long. 0 disables it.
 	 */
 	sessionCookieCacheMaxAge?: number;
+	/**
+	 * Seconds a native access token is valid before it must be refreshed.
+	 * Defaults to one hour.
+	 */
+	accessTokenTtl?: number;
 	/**
 	 * Refuse password sign-in until the email address is verified. Only
 	 * enforced while an email sender is configured.
@@ -177,6 +193,10 @@ export interface AuthRuntime {
 	 * checks `settings.blockDisposableEmails`.
 	 */
 	blockedEmailDomains?: () => Promise<readonly string[]>;
+	/** JWKS URLs replacing the providers' own, for the local emulator only. */
+	jwksUrls?: Partial<Record<"google" | "apple", string>>;
+	/** Reports a non-fatal problem, e.g. a failed provider code exchange. */
+	onWarning?: (message: string, details: Record<string, unknown>) => void;
 }
 
 export interface StoredUser {

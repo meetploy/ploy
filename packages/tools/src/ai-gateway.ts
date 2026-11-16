@@ -4,9 +4,12 @@ import { db, OrganizationStatus, ProjectStatus } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { AIUsageObserver, isPaidPlan, verifyAIToken } from "@meetploy/shared";
 
+import { appAttribution, setAIAttributionHeaders } from "./ai-attribution.js";
 import {
 	consumeAIDelegation,
 	handleAIDelegation,
+	AI_DELEGATED_BODY_LIMIT,
+	AI_REQUEST_BODY_LIMIT,
 	readAIObject,
 } from "./ai-delegation.js";
 import { recordAIUsage } from "./ai-usage.js";
@@ -32,6 +35,43 @@ const DELEGATED_ROUTING_FIELDS = new Set([
 	"extraBody",
 ]);
 
+// LLM Gateway expands stored prompts (`prompt` objects or `@prompt/...`
+// models) from the caller's account. Upstream that account is Ploy's, shared by
+// every project, so no Ploy app may reference a stored prompt.
+const PROMPT_FIELD_ROUTES = new Set([
+	"/run",
+	"/v1/chat/completions",
+	"/v1/responses",
+	"/v1/messages",
+]);
+
+function isPromptModel(value: unknown): boolean {
+	return (
+		typeof value === "string" &&
+		value.trim().toLowerCase().startsWith("@prompt/")
+	);
+}
+
+export function promptReferenceFailure(
+	path: string,
+	body: Record<string, unknown> | undefined,
+	headers: Headers,
+): Response | undefined {
+	if (
+		isPromptModel(headers.get("ai-language-model-id")) ||
+		isPromptModel(body?.model) ||
+		(body !== undefined &&
+			PROMPT_FIELD_ROUTES.has(path) &&
+			Object.hasOwn(body, "prompt"))
+	) {
+		return failure(
+			400,
+			"Stored prompt references (`prompt` or `@prompt/` models) are not supported by the Ploy AI proxy",
+		);
+	}
+	return undefined;
+}
+
 const HOP_HEADERS = [
 	"connection",
 	"keep-alive",
@@ -52,6 +92,13 @@ const REQUEST_HEADERS = new Set([
 	"accept-encoding",
 	"forwarded",
 	"x-real-ip",
+	// LLM Gateway source attribution inputs. Ploy sets its own x-source and
+	// user-agent and keeps the app's values as x-llmgateway-app-* attribution.
+	"x-source",
+	"http-referer",
+	"x-title",
+	"x-openrouter-title",
+	"user-agent",
 ]);
 
 export function buildUpstreamHeaders(
@@ -246,64 +293,60 @@ export async function proxyAIRequest(
 		return failure(503, "AI service not configured");
 	}
 
-	let body: BodyInit | undefined =
-		request.method === "POST" ? (request.body ?? undefined) : undefined;
 	const headers = buildUpstreamHeaders(request.headers, apiKey);
-	let delegatedBody: Record<string, unknown> | undefined;
-	if (payload.delegation) {
-		const parsed = await readAIObject(request);
+	// Delegated tenants must not label requests on the app's behalf; Ploy
+	// attributes those through the signed tenant, task and grant instead.
+	const attribution = payload.delegation
+		? { values: {}, dropped: 0 }
+		: appAttribution(request.headers);
+	let body: string | undefined;
+	if (request.method === "POST") {
+		// Parse every inference body once and forward exactly what was
+		// inspected, so Ploy and LLM Gateway can't read it differently.
+		const parsed = await readAIObject(
+			request,
+			payload.delegation ? AI_DELEGATED_BODY_LIMIT : AI_REQUEST_BODY_LIMIT,
+		);
 		if (parsed instanceof Response) {
 			return parsed;
 		}
-		if (
-			typeof parsed.model !== "string" ||
-			!payload.delegation.models.includes(parsed.model)
-		) {
-			return failure(403, "AI model is not allowed by delegation");
+		if (payload.delegation) {
+			if (
+				typeof parsed.model !== "string" ||
+				!payload.delegation.models.includes(parsed.model)
+			) {
+				return failure(403, "AI model is not allowed by delegation");
+			}
+			if (
+				Object.keys(parsed).some((field) => DELEGATED_ROUTING_FIELDS.has(field))
+			) {
+				return failure(
+					403,
+					"AI routing overrides are not allowed by delegation",
+				);
+			}
+			if (headers.has("ai-language-model-id")) {
+				return failure(
+					403,
+					"AI provider model overrides are not allowed by delegation",
+				);
+			}
 		}
-		if (
-			Object.keys(parsed).some((field) => DELEGATED_ROUTING_FIELDS.has(field))
-		) {
-			return failure(403, "AI routing overrides are not allowed by delegation");
+		const promptFailure = promptReferenceFailure(path, parsed, headers);
+		if (promptFailure) {
+			return promptFailure;
 		}
-		if (headers.has("ai-language-model-id")) {
-			return failure(
-				403,
-				"AI provider model overrides are not allowed by delegation",
-			);
+		if (path === "/v1/responses") {
+			const prepared = prepareResponsesRequest(parsed);
+			if (prepared instanceof Response) {
+				return prepared;
+			}
+			body = prepared;
+		} else {
+			body = JSON.stringify(parsed);
 		}
-		delegatedBody = parsed;
-		body = JSON.stringify(parsed);
 		headers.set("content-type", "application/json");
-	}
-	if (path === "/run") {
-		let parsed: unknown;
-		try {
-			parsed = delegatedBody ?? (await request.json());
-		} catch {
-			return failure(400, "AI.run() requests must use a JSON object body");
-		}
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-			return failure(400, "AI.run() requests must use a JSON object body");
-		}
-		body = JSON.stringify(parsed);
-		headers.set("content-type", "application/json");
-	}
-
-	if (path === "/v1/responses") {
-		const prepared = await prepareResponsesRequest(
-			delegatedBody
-				? new Request(request.url, {
-						method: "POST",
-						body: JSON.stringify(delegatedBody),
-					})
-				: request,
-		);
-		if (prepared instanceof Response) {
-			return prepared;
-		}
-		body = prepared;
-		headers.set("content-type", "application/json");
+		headers.delete("content-encoding");
 	}
 
 	const delegationFailure = await consumeAIDelegation(payload);
@@ -312,6 +355,15 @@ export async function proxyAIRequest(
 	}
 	const started = Date.now();
 	const id = randomUUID();
+	setAIAttributionHeaders(headers, attribution, {
+		organizationId: project.organizationId,
+		projectId: project.id,
+		deploymentId: payload.deploymentId,
+		tenantId: payload.delegation?.tenantId,
+		taskId: payload.delegation?.taskId,
+		grantId: payload.delegation?.grantId,
+		requestId: id,
+	});
 	const abort = new AbortController();
 	let observer = new AIUsageObserver("");
 	let status = 502;
@@ -333,6 +385,12 @@ export async function proxyAIRequest(
 			grantId: payload.delegation?.grantId,
 			route: path,
 			method: request.method,
+			...(Object.keys(attribution.values).length
+				? { attribution: attribution.values }
+				: {}),
+			...(attribution.dropped
+				? { attributionDropped: attribution.dropped }
+				: {}),
 			status,
 			durationMs: Date.now() - started,
 			...observer.usage,
@@ -358,16 +416,13 @@ export async function proxyAIRequest(
 	}
 	let response: Response;
 	try {
-		const init: RequestInit & { duplex?: "half" } = {
+		const init: RequestInit = {
 			method: request.method,
 			headers,
 			body,
 			redirect: "manual",
 			signal: abort.signal,
 		};
-		if (body instanceof ReadableStream) {
-			init.duplex = "half";
-		}
 		response = await fetch(target, init);
 	} catch {
 		await finalize(abort.signal.aborted ? "cancelled" : "upstream_error");
@@ -440,42 +495,9 @@ export async function proxyAIRequest(
 		headers: responseHeaders(response.headers),
 	});
 }
-async function prepareResponsesRequest(
-	request: Request,
-): Promise<string | Response> {
-	const reader = request.body?.getReader();
-	const decoder = new TextDecoder();
-	let text = "";
-	let bytes = 0;
-	try {
-		if (reader) {
-			while (true) {
-				const { value, done } = await reader.read();
-				if (done) {
-					break;
-				}
-				bytes += value.byteLength;
-				if (bytes > 16 * 1024 * 1024) {
-					await reader.cancel().catch(() => undefined);
-					return failure(413, "Responses request exceeds 16 MiB");
-				}
-				text += decoder.decode(value, { stream: true });
-			}
-		}
-		text += decoder.decode();
-	} finally {
-		reader?.releaseLock();
-	}
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(text);
-	} catch {
-		return failure(400, "Responses requests must use a JSON object body");
-	}
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-		return failure(400, "Responses requests must use a JSON object body");
-	}
-	const payload = parsed as Record<string, unknown>;
+function prepareResponsesRequest(
+	payload: Record<string, unknown>,
+): string | Response {
 	if (
 		(payload.store !== undefined && payload.store !== false) ||
 		(payload.background !== undefined && payload.background !== false) ||

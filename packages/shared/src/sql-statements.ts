@@ -164,3 +164,89 @@ export function splitSqlStatements(sql: string): string[] {
 
 	return statements;
 }
+
+/**
+ * The bare keywords and identifiers of a SQL text, uppercased, skipping string
+ * literals, quoted identifiers, blob literals and comments.
+ */
+function sqlWords(sql: string): string[] {
+	const words: string[] = [];
+	let index = 0;
+
+	while (index < sql.length) {
+		const char = sql[index] ?? "";
+		const nextChar = sql[index + 1] ?? "";
+
+		if (char === "-" && nextChar === "-") {
+			const end = sql.indexOf("\n", index + 2);
+			index = end === -1 ? sql.length : end + 1;
+			continue;
+		}
+
+		if (char === "/" && nextChar === "*") {
+			const end = sql.indexOf("*/", index + 2);
+			index = end === -1 ? sql.length : end + 2;
+			continue;
+		}
+
+		const closing =
+			char === "'" || char === '"' || char === "`"
+				? char
+				: char === "["
+					? "]"
+					: null;
+		if (closing) {
+			index += 1;
+			while (index < sql.length) {
+				if (sql[index] === closing) {
+					// A doubled quote is an escaped quote inside the literal.
+					if (closing !== "]" && sql[index + 1] === closing) {
+						index += 2;
+						continue;
+					}
+					break;
+				}
+				index += 1;
+			}
+			index += 1;
+			continue;
+		}
+
+		if (WORD_CHARACTER.test(char)) {
+			let end = index;
+			while (end < sql.length && WORD_CHARACTER.test(sql[end] ?? "")) {
+				end += 1;
+			}
+			words.push(sql.slice(index, end).toUpperCase());
+			index = end;
+			continue;
+		}
+
+		index += 1;
+	}
+
+	return words;
+}
+
+/**
+ * The first statement form in `sql` that reaches outside its own database:
+ * `ATTACH`/`DETACH` open other database files on the connection and
+ * `VACUUM ... INTO` writes a copy to an arbitrary path. Tenant databases share
+ * one process, so none of them may run.
+ */
+export function findForbiddenSqlStatement(sql: string): string | null {
+	const words = sqlWords(sql);
+
+	for (const keyword of ["ATTACH", "DETACH"]) {
+		if (words.includes(keyword)) {
+			return keyword;
+		}
+	}
+
+	const vacuum = words.indexOf("VACUUM");
+	if (vacuum !== -1 && words.indexOf("INTO", vacuum) !== -1) {
+		return "VACUUM INTO";
+	}
+
+	return null;
+}

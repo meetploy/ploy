@@ -9,7 +9,7 @@ import {
 	cp,
 } from "fs/promises";
 import { createRequire } from "module";
-import { join } from "path";
+import { dirname, join, resolve, sep } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
@@ -613,12 +613,23 @@ export async function buildNextJsProject(
 		}
 	}
 
+	const nextMajor = await readNextMajorVersion(workingDir, options.projectDir);
+	const allowUnsupportedNext = allowsUnsupportedNextMajor(nextMajor);
+	if (allowUnsupportedNext) {
+		const warning = `Next.js ${String(nextMajor)} is past the Next.js support window and no longer receives security fixes. Building it anyway; upgrade to a supported Next.js major.`;
+		logger.warn(warning);
+		if (deploymentId) {
+			await addLogEntry(deploymentId, BuildLogLevel.WARNING, warning);
+		}
+	}
+
 	// Only skip Next.js build if we already ran a custom build command
 	const buildCommand = [
 		process.execPath,
 		await resolveOpenNextCli(workingDir),
 		"build",
 		...(customBuildCommand ? ["--skipNextBuild"] : []),
+		...(allowUnsupportedNext ? ["--dangerouslyUseUnsupportedNextVersion"] : []),
 	];
 
 	if (deploymentId) {
@@ -1030,5 +1041,58 @@ export async function patchOpenNextRequestContext(
 		const staged = `${file}.ploy-${String(process.pid)}`;
 		await writeFile(staged, contents.replace(context, methodContext), "utf-8");
 		await rename(staged, file);
+	}
+}
+
+/**
+ * Next.js majors that OpenNext rejects as past the Next.js team's two-year
+ * support window but that Ploy still builds, with a warning in the build log.
+ * Next.js 15 left that window in October 2026 while most deployed apps still
+ * ran it; failing every one of their builds is worse than warning.
+ */
+export const ALLOWED_UNSUPPORTED_NEXT_MAJORS: readonly number[] = [15];
+
+export function allowsUnsupportedNextMajor(major: number | undefined): boolean {
+	return major !== undefined && ALLOWED_UNSUPPORTED_NEXT_MAJORS.includes(major);
+}
+
+/**
+ * Major version of the Next.js the app installs, or undefined when unknown.
+ * Looks in `workingDir` and its parents up to `projectDir` (the checkout
+ * root, where package managers hoist workspace dependencies), never above.
+ */
+export async function readNextMajorVersion(
+	workingDir: string,
+	projectDir: string,
+): Promise<number | undefined> {
+	// Walk node_modules by hand: require resolution also searches NODE_PATH,
+	// which can point at the builder's own Next.js rather than the app's.
+	const root = resolve(projectDir);
+	for (let dir = resolve(workingDir); ; dir = dirname(dir)) {
+		let manifest: string;
+		try {
+			manifest = await readFile(
+				join(dir, "node_modules/next/package.json"),
+				"utf-8",
+			);
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (
+				(code !== "ENOENT" && code !== "ENOTDIR") ||
+				dir === root ||
+				!dir.startsWith(`${root}${sep}`)
+			) {
+				return undefined;
+			}
+			continue;
+		}
+		// A broken manifest is the app's own; never fall back to a parent's.
+		try {
+			const { version } = JSON.parse(manifest) as { version?: unknown };
+			const major = Number(/^(\d+)\./.exec(String(version))?.[1]);
+			return Number.isSafeInteger(major) ? major : undefined;
+		} catch {
+			return undefined;
+		}
 	}
 }

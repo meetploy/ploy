@@ -13,7 +13,9 @@ import {
 import { logger } from "@meetploy/logger";
 import {
 	constructPloyUrls,
+	domainAndParents,
 	getUiUrl,
+	isPlatformHostname,
 	MemorySWRCache,
 	REDIRECT_STATUS_CODE,
 	resolveWorkerCpuLimitMs,
@@ -752,19 +754,36 @@ async function resolveViaOrganizationDomain(
 ): Promise<ResolvedTarget | null> {
 	// Parse the hostname to find the org domain and subdomain
 	const parts = url.toLowerCase().split(".");
+	const verifiedDomains = await db.query.organizationDomain.findMany({
+		where: {
+			domain: { in: domainAndParents(url) },
+			nsVerified: true,
+		},
+	});
+
+	// The outermost verified zone owns every name beneath it, so a domain
+	// another organization registered inside it never routes.
+	const zoneOwner = verifiedDomains.reduce<
+		(typeof verifiedDomains)[number] | null
+	>(
+		(outermost, candidate) =>
+			!outermost || candidate.domain.length < outermost.domain.length
+				? candidate
+				: outermost,
+		null,
+	)?.organizationId;
 
 	// Try to find a matching organization domain (longest match first)
 	for (let i = 0; i < parts.length - 1; i++) {
 		const testApex = parts.slice(i).join(".");
 		const subdomain = i === 0 ? "@" : parts.slice(0, i).join(".");
 
-		const orgDomain = await db.query.organizationDomain.findFirst({
-			where: {
-				domain: { eq: testApex },
-				dnsManagementMode: { eq: DnsManagementMode.PLOY_MANAGED },
-				nsVerified: true,
-			},
-		});
+		const orgDomain = verifiedDomains.find(
+			(candidate) =>
+				candidate.domain === testApex &&
+				candidate.dnsManagementMode === DnsManagementMode.PLOY_MANAGED &&
+				candidate.organizationId === zoneOwner,
+		);
 
 		if (!orgDomain) {
 			continue;
@@ -951,9 +970,13 @@ async function resolveDeploymentTargetUncached(
 	}
 
 	// Check if this is a custom domain first (before stripping the platform domain)
-	const customDomainRecord = await db.query.customDomain.findFirst({
-		where: { domain: { eq: url.toLowerCase() } },
-	});
+	// Platform hostnames always resolve to their own deployment, never to a
+	// custom domain row claiming the same name.
+	const customDomainRecord = isPlatformHostname(url, process.env)
+		? null
+		: await db.query.customDomain.findFirst({
+				where: { domain: { eq: url.toLowerCase() } },
+			});
 
 	if (customDomainRecord) {
 		// Behind Caddy a request only arrives here once a certificate for the

@@ -2442,7 +2442,8 @@ export const projectAuthBinding = snakeCase.table(
 		schemaReady: boolean().notNull().default(true),
 		previewsEnabled: boolean().notNull().default(true),
 		// Auth settings
-		accessTokenExpiry: integer().notNull().default(3600), // 1 hour in seconds
+		// Seconds a native (token transport) access token is valid
+		accessTokenExpiry: integer().notNull().default(3600),
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(true), // Require email verification
@@ -2520,6 +2521,11 @@ export const projectAuthProvider = snakeCase.table(
 		keyId: text(),
 		// Requested in addition to the scopes identity needs
 		scopes: text().array().notNull().default([]),
+		// Native ID tokens: accepted aud values besides clientId (e.g. the iOS
+		// bundle ID), Google's accepted azp values, and whether a nonce is required
+		audiences: text().array().notNull().default([]),
+		authorizedParties: text().array().notNull().default([]),
+		requireNonce: boolean().notNull().default(false),
 	},
 	(table) => [
 		unique("project_auth_provider_binding_provider_unique").on(

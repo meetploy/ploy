@@ -271,6 +271,76 @@ describe("API auth hooks functionality", () => {
 		expect(user?.emailVerified).toBe(true);
 	});
 
+	async function signUpWithInviteCode(email: string) {
+		const response = await apiAuth.handler(
+			new Request("http://localhost:4002/auth/sign-up/email", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"CF-Connecting-IP": `192.168.11.${Math.floor(Math.random() * 255)}`,
+					Cookie: `ploy_invite_code=${testInviteCode}`,
+				},
+				body: JSON.stringify({
+					name: "Test User",
+					email,
+					password: "Password123!",
+				}),
+			}),
+		);
+		expect(response.status).toBe(200);
+
+		return await db.query.user.findFirst({
+			where: { email: { eq: email } },
+		});
+	}
+
+	test("never auto-verifies an instance admin email from an invite code", async () => {
+		if (process.env.HOSTED === "true") {
+			return;
+		}
+
+		const email = `test-admin-${Date.now()}@example.com`;
+		const previous = process.env.ADMIN_FULL_ACCESS_EMAILS;
+		process.env.ADMIN_FULL_ACCESS_EMAILS = email;
+		try {
+			const user = await signUpWithInviteCode(email);
+			expect(user?.emailVerified).toBe(false);
+		} finally {
+			process.env.ADMIN_FULL_ACCESS_EMAILS = previous;
+		}
+	});
+
+	test("never auto-verifies an email with a pending invitation from an invite code", async () => {
+		if (process.env.HOSTED === "true") {
+			return;
+		}
+
+		const [inviter] = await db
+			.insert(tables.user)
+			.values({
+				id: `inviter-${Date.now()}`,
+				name: "Inviter",
+				email: `inviter-${Date.now()}@example.com`,
+				emailVerified: true,
+			})
+			.returning();
+		const [organization] = await db
+			.insert(tables.organization)
+			.values({ name: "Invited Org" })
+			.returning();
+		const email = `test-invited-${Date.now()}@example.com`;
+		await db.insert(tables.organizationInvitation).values({
+			organizationId: organization.id,
+			email,
+			token: `token-${Date.now()}`,
+			invitedById: inviter.id,
+			expiresAt: new Date(Date.now() + 86_400_000),
+		});
+
+		const user = await signUpWithInviteCode(email);
+		expect(user?.emailVerified).toBe(false);
+	});
+
 	test.each([
 		["the invited address", "invited-hook@example.com", true],
 		["a different address", "admin-hook@example.com", false],

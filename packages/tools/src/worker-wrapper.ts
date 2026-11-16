@@ -83,6 +83,21 @@ const DEV_AUTH_CODE = `function createDevAuth(authUrl) {
   async function me(token) {
     return fetch(authUrl + "/me", { headers: { Authorization: "Bearer " + token } });
   }
+  async function post(path, body) {
+    const response = await fetch(authUrl + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.message || data.error || "Auth request failed");
+      error.status = response.status;
+      error.code = data.code;
+      throw error;
+    }
+    return data;
+  }
   return {
     async getUser(token) {
       const response = await me(token);
@@ -113,6 +128,23 @@ const DEV_AUTH_CODE = `function createDevAuth(authUrl) {
         throw new Error("Sign-in methods request failed: " + response.status);
       }
       return (await response.json()).users;
+    },
+    async signInWithIdToken(input, options) {
+      const { provider, ...body } = input ?? {};
+      return await post("/oauth/" + encodeURIComponent(provider) + "/id-token", { ...body, clientIp: options?.ip });
+    },
+    async refreshSession(refreshToken, options) {
+      return (await post("/token", { grant_type: "refresh_token", refresh_token: refreshToken, clientIp: options?.ip })).session;
+    },
+    async revokeSession(token) {
+      await post("/token/revoke", { token });
+    },
+    async issueSession(userId, options) {
+      return await post("/sessions", { userId, clientIp: options?.ip });
+    },
+    async deleteUser(userId, options) {
+      const data = await post("/users/delete", { userId, revokeProviderTokens: options?.revokeProviderTokens === true });
+      return { revokedProviders: data.revokedProviders };
     },
   };
 }`;

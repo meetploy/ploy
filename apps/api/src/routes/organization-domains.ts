@@ -18,6 +18,7 @@ import {
 	tables,
 	DnsSyncStatus,
 	type DnsProvider,
+	findForeignOrganizationDomain,
 } from "@meetploy/db";
 import {
 	getDnsProvider,
@@ -25,7 +26,11 @@ import {
 	verifyDelegation,
 } from "@meetploy/dns";
 import { logger } from "@meetploy/logger";
-import { canManageOrganization, isPaidPlan } from "@meetploy/shared";
+import {
+	canManageOrganization,
+	isPaidPlan,
+	isPlatformHostname,
+} from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -324,6 +329,19 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 	if (existingDomain) {
 		throw new HTTPException(409, {
 			message: "This domain is already registered",
+		});
+	}
+
+	if (isPlatformHostname(domain, process.env)) {
+		throw new HTTPException(400, {
+			message: "This domain is reserved by the platform",
+		});
+	}
+
+	if (await findForeignOrganizationDomain(domain, orgId)) {
+		throw new HTTPException(409, {
+			message:
+				"This domain overlaps a domain registered by another organization",
 		});
 	}
 
@@ -1060,6 +1078,17 @@ organizationDomains.openapi(moveOrganizationDomainRoute, async (c) => {
 	if (!isPaidPlan(targetMembership.organization?.plan)) {
 		throw new HTTPException(403, {
 			message: "The target organization requires a Pro plan to hold domains",
+		});
+	}
+
+	if (
+		await findForeignOrganizationDomain(domain.domain, organizationId, {
+			excludeDomainId: domainId,
+		})
+	) {
+		throw new HTTPException(409, {
+			message:
+				"This domain overlaps a domain held by another organization, so it cannot be moved",
 		});
 	}
 
