@@ -38,6 +38,7 @@ import type {
 	Ai,
 	FileStorageBinding,
 	FileStorageKey,
+	FileStorageObject,
 	StateBinding,
 	WorkflowContext,
 } from "@meetploy/types";
@@ -233,43 +234,82 @@ function createMockFileStorage(): FileStorageBinding & {
 	files: Map<string, { body: string; contentType: string }>;
 } {
 	const files = new Map<string, { body: string; contentType: string }>();
+	const toObject = (
+		key: string,
+		entry: { body: string; contentType: string },
+	): FileStorageObject => ({
+		key,
+		version: "1",
+		size: entry.body.length,
+		etag: "1",
+		httpEtag: '"1"',
+		uploaded: new Date(0),
+		contentType: entry.contentType,
+		httpMetadata: { contentType: entry.contentType },
+		customMetadata: {},
+		writeHttpMetadata: () => undefined,
+	});
 	return {
 		files,
 		async put(key, value, options) {
-			files.set(key, {
-				body: value,
+			const entry = {
+				body: typeof value === "string" ? value : "",
 				contentType: options?.contentType ?? "application/octet-stream",
-			});
+			};
+			files.set(key, entry);
+			return toObject(key, entry);
 		},
-		async get(key) {
+		async get(key: string) {
 			const entry = files.get(key);
 			if (!entry) {
 				return null;
 			}
+			const response = () => new Response(entry.body);
 			return {
-				body: entry.body,
+				...toObject(key, entry),
 				contentType: entry.contentType,
-				size: entry.body.length,
+				body: response().body!,
+				bodyUsed: false,
+				arrayBuffer: () => response().arrayBuffer(),
+				bytes: async () => new Uint8Array(await response().arrayBuffer()),
+				text: async () => entry.body,
+				json: async <T>() => JSON.parse(entry.body) as T,
+				blob: () => response().blob(),
 			};
 		},
-		async delete(key) {
-			files.delete(key);
+		async head(key) {
+			const entry = files.get(key);
+			return entry ? toObject(key, entry) : null;
+		},
+		async delete(keys) {
+			for (const key of Array.isArray(keys) ? keys : [keys]) {
+				files.delete(key);
+			}
 		},
 		async list(options) {
-			const keys: FileStorageKey[] = [];
+			const objects: FileStorageObject[] = [];
 			for (const [key, entry] of files.entries()) {
 				if (!options?.prefix || key.startsWith(options.prefix)) {
-					keys.push({
-						key,
-						size: entry.body.length,
-						contentType: entry.contentType,
-					});
+					objects.push(toObject(key, entry));
 				}
-				if (options?.limit && keys.length >= options.limit) {
+				if (options?.limit && objects.length >= options.limit) {
 					break;
 				}
 			}
-			return { keys };
+			const keys: FileStorageKey[] = objects.map((object) => ({
+				key: object.key,
+				size: object.size,
+				contentType: object.contentType,
+			}));
+			return { objects, keys, truncated: false, delimitedPrefixes: [] };
+		},
+		async createSignedUrl(key) {
+			return {
+				url: `https://files.example/${key}`,
+				method: "GET",
+				expiresAt: new Date(0),
+				headers: {},
+			};
 		},
 	};
 }

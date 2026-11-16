@@ -148,6 +148,8 @@ export interface PloyDevConfig {
 		queue?: Record<string, string>;
 		/** Map of binding name to workflow name */
 		workflow?: Record<string, string>;
+		/** Map of binding name to file storage name */
+		fs?: Record<string, string>;
 	};
 	/**
 	 * Create `app/ploy-handler/[[...path]]/route.ts` when it is missing.

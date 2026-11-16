@@ -8,7 +8,7 @@ interface EnvTypeConfig {
 	cache?: Record<string, string>;
 	state?: Record<string, string>;
 	workflow?: Record<string, unknown>;
-	fs?: Record<string, string>;
+	fs?: Record<string, unknown>;
 	timer?: Record<string, string>;
 	sandbox?: Record<string, string>;
 	service?: Record<string, unknown>;

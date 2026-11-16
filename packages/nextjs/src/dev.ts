@@ -8,6 +8,7 @@
 import { encodeDbParams } from "./db-params.js";
 import { createDevCache } from "./dev-cache.js";
 import { createEmailError } from "./email-inbound-runtime.js";
+import { initializeFileStorage } from "./fs-binding-runtime.js";
 import { ensurePloyHandlerRoute } from "./handler-route.js";
 import { registerHandlers } from "./handler.js";
 import { importPloyHandlers } from "./handlers-source.js";
@@ -1130,6 +1131,7 @@ async function parseBindingsFromConfig(configPath: string): Promise<
 		const cacheBindings = parseYamlSection(content, "cache");
 		const queueBindings = parseYamlSection(content, "queue");
 		const workflowBindings = parseYamlSection(content, "workflow");
+		const fsBindings = parseYamlSection(content, "fs");
 		// Cron expressions are quoted scalars ("*/10 * * * * *"), not names.
 		const cronBindings = Object.fromEntries(
 			Object.entries(parseYamlSection(content, "cron")).map(([name, expr]) => [
@@ -1147,6 +1149,7 @@ async function parseBindingsFromConfig(configPath: string): Promise<
 			cache: cacheBindings,
 			queue: queueBindings,
 			workflow: workflowBindings,
+			fs: fsBindings,
 			cron: cronBindings,
 			auth: hasAuth,
 			email: emailSection
@@ -1237,6 +1240,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		cache?: Record<string, string>;
 		queue?: Record<string, string>;
 		workflow?: Record<string, string>;
+		fs?: Record<string, string>;
 		cron?: Record<string, string>;
 		auth?: boolean;
 		email?: ParsedEmailConfig;
@@ -1278,6 +1282,15 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	if (bindings.cache) {
 		for (const [bindingName, cacheName] of Object.entries(bindings.cache)) {
 			env[bindingName] = createDevCache(cacheName, apiUrl);
+		}
+	}
+
+	if (bindings.fs) {
+		for (const [bindingName, fsName] of Object.entries(bindings.fs)) {
+			env[bindingName] = initializeFileStorage(
+				{ fetch: async (input, init) => await fetch(input, init) },
+				`${apiUrl}/fs/${encodeURIComponent(unquote(fsName))}/`,
+			);
 		}
 	}
 

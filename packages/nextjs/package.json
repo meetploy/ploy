@@ -44,7 +44,7 @@
 		"dist/"
 	],
 	"scripts": {
-		"build": "cp ../shared/src/workflow-step-runtime.ts src/workflow-step-runtime.ts && cp ../shared/src/db-params.ts src/db-params.ts && cp ../shared/src/email-inbound-runtime.ts src/email-inbound-runtime.ts && cp ../shared/src/auth-hook-runtime.ts src/auth-hook-runtime.ts && tsc && resolve-tspaths",
+		"build": "cp ../shared/src/workflow-step-runtime.ts src/workflow-step-runtime.ts && cp ../shared/src/db-params.ts src/db-params.ts && cp ../shared/src/fs-binding-runtime.ts src/fs-binding-runtime.ts && cp ../shared/src/email-inbound-runtime.ts src/email-inbound-runtime.ts && cp ../shared/src/auth-hook-runtime.ts src/auth-hook-runtime.ts && tsc && resolve-tspaths",
 		"dev": "tsc-watch --onSuccess 'resolve-tspaths'",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check ."
