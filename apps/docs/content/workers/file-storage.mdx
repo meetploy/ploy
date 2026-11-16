@@ -87,14 +87,14 @@ await env.FILES.put("reports/2025.pdf", pdfBytes, {
 });
 ```
 
-| Option               | Description                                                                                               |
-| -------------------- | --------------------------------------------------------------------------------------------------------- |
-| `contentType`        | MIME type. Defaults to the `Blob`'s type or `application/octet-stream`.                                   |
-| `cacheControl`       | Sent as `Cache-Control` when the file is downloaded through a signed URL.                                 |
-| `contentDisposition` | Stored with the file and returned by `writeHttpMetadata()`.                                               |
-| `customMetadata`     | Up to 2KB of string pairs stored with the file.                                                           |
-| `size`               | Length of a `ReadableStream`. With it the upload streams in one request; without it, it is sent in parts. |
-| `onlyIf`             | `{ etagDoesNotMatch: "*" }` stores the file only if the key is free; `put()` returns `null` otherwise.    |
+| Option               | Description                                                                                                    |
+| -------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `contentType`        | MIME type. Defaults to the `Blob`'s type or `application/octet-stream`.                                        |
+| `cacheControl`       | Stored with the file and returned by `writeHttpMetadata()`. Signed URL downloads cap it to the URL's lifetime. |
+| `contentDisposition` | Stored with the file and returned by `writeHttpMetadata()`.                                                    |
+| `customMetadata`     | Up to 2KB of string pairs stored with the file.                                                                |
+| `size`               | Length of a `ReadableStream`. With it the upload streams in one request; without it, it is sent in parts.      |
+| `onlyIf`             | `{ etagDoesNotMatch: "*" }` stores the file only if the key is free; `put()` returns `null` otherwise.         |
 
 Keys are up to 1024 bytes. They cannot start or end with `/`, contain `//`, `.` or `..` segments, backslashes, or control characters.
 
@@ -191,6 +191,7 @@ const upload = await env.FILES.createSignedUrl(`uploads/${userId}/${id}.png`, {
 | `filename`           | `GET`: the download's file name. Defaults to the key's last segment.                                                 |
 | `contentType`        | `PUT`: the `Content-Type` the upload must send.                                                                      |
 | `maxSize`            | `PUT`: the largest upload accepted, capped by the binding's `max_object_size`.                                       |
+| `overwrite`          | `PUT`: allow the upload to replace an existing file. By default it can only create the file.                         |
 
 Expiry times are rounded up to the next five minutes, so creating a URL for the same file twice returns the same URL and browsers can reuse their cached copy.
 
@@ -211,11 +212,18 @@ The upload must send a `Content-Length` within `maxSize` and, when the URL was c
 
 ### Security
 
-Signed URLs are served from a separate files domain when your Ploy instance has one, and otherwise under `/_ploy/fs/` on your app's domain. Either way, every download is sent with `X-Content-Type-Options: nosniff` and a sandboxing Content Security Policy (PDFs excepted, so browsers can display them), and as an attachment unless the URL was created with `contentDisposition: "inline"`. An uploaded HTML or SVG file can't run scripts on your site.
+Signed URLs are served from a separate files domain when your Ploy instance has one, and otherwise under `/_ploy/fs/` on the domain of the app that created them. A URL only works on that domain, and `/_ploy/fs/` on an app's domain only serves files of the app's own organization.
 
-A signed URL is bound to one file, one method, its expiry, and for uploads its size and type. Changing any part of it invalidates it. Individual URLs can't be revoked before they expire, so keep upload URLs short-lived and check permissions before creating one.
+Every download is sent with `X-Content-Type-Options: nosniff` and a sandboxing Content Security Policy, and as an attachment unless the URL was created with `contentDisposition: "inline"`. Browsers can only display PDFs without the sandbox, so inline PDFs are shown from the files domain and downloaded as attachments elsewhere. An uploaded HTML or SVG file can't run scripts on your site.
 
-Downloads are sent with `Cache-Control: private` and a max age up to the URL's remaining lifetime, or with the file's own `cacheControl`. They support `Range` requests and answer `If-None-Match` with `304 Not Modified`.
+A signed URL is bound to one file, one method, its expiry, and for uploads its size and type. Changing any part of it invalidates it. Uploads are also guarded against misuse:
+
+- An upload URL creates the file once. Using it again fails with `412`, so a client can't replace a file after your server checked it. Pass `overwrite: true` to allow replacing.
+- Without `contentType`, an upload URL rejects HTML, XHTML, SVG and XML files with `415`. Sign the URL for that exact type to accept them.
+
+To revoke every outstanding URL of a file storage, for example after a link leaked, click **Revoke signed URLs** on its page in the dashboard (owners and admins). Old URLs stop working within a minute, and files stay in place. Deleting a file storage also invalidates its URLs, even if a new one is created with the same name.
+
+Downloads are sent with `Cache-Control: private` and a max age of at most an hour, never longer than the URL stays valid, whatever `cacheControl` the file was stored with. They support `Range` requests and answer `If-None-Match` with `304 Not Modified`.
 
 ## Limits
 
