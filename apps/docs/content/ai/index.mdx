@@ -142,6 +142,8 @@ Ploy's AI integration uses the OpenAI chat completions format:
 }
 ```
 
+Inference request bodies must be a JSON object of at most 16 MiB. Ploy's upstream gateway account is shared by all projects, so stored prompt references are rejected with `400`: a top-level `prompt` object on `/run`, `/v1/chat/completions`, `/v1/responses` and `/v1/messages`, or a `model` of the form `@prompt/...` on any route. Send the messages directly instead. The plain-text `prompt` of image generation requests is unaffected.
+
 ### Response Format
 
 ```typescript

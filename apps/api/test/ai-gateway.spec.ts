@@ -159,6 +159,70 @@ for (const [name, routes] of [
 				}),
 			);
 		});
+		it.each([
+			["/v1/chat/completions", { model: "@prompt/support", messages: [] }],
+			["/v1/chat/completions", { model: " @Prompt/support@2", messages: [] }],
+			["/v1/chat/completions", { model: "m", prompt: { id: "support" } }],
+			["/v1/chat/completions", { prompt: null, messages: [] }],
+			["/run", { model: "m", prompt: { id: "support" } }],
+			["/v1/messages", { model: "m", prompt: { id: "support" } }],
+			[
+				"/v1/responses",
+				{ model: "m", prompt: { id: "support" }, store: false },
+			],
+			[
+				"/v1/responses",
+				{ model: "@prompt/support", input: "hi", store: false },
+			],
+			["/v1/embeddings", { model: "@prompt/support", input: "hi" }],
+			["/v1/images/generations", { model: "@prompt/support", prompt: "cat" }],
+		])("rejects stored prompt references on %s", async (path, payload) => {
+			const response = await request(path, { body: JSON.stringify(payload) });
+			expect(response.status).toBe(400);
+			expect(
+				((await response.json()) as { message: string }).message,
+			).toContain("Stored prompt references");
+			expect(mocks.fetch).not.toHaveBeenCalled();
+			expect(mocks.record).not.toHaveBeenCalled();
+		});
+		it("rejects stored prompt models in AI SDK model headers", async () => {
+			const response = await request("/v1/ai/language-model", {
+				body: JSON.stringify({ prompt: [] }),
+				headers: {
+					authorization: `Bearer ${token}`,
+					"ai-language-model-id": "@prompt/support",
+				},
+			});
+			expect(response.status).toBe(400);
+			expect(mocks.fetch).not.toHaveBeenCalled();
+		});
+		it.each([
+			["/v1/images/generations", { model: "image/model", prompt: "a cat" }],
+			["/v1/ai/language-model", { prompt: [{ role: "user", content: [] }] }],
+			["/v1/embeddings", { model: "embed/model", input: "@prompt/text" }],
+		])("keeps the native prompt field on %s", async (path, payload) => {
+			const response = await request(path, { body: JSON.stringify(payload) });
+			await response.text();
+			expect(response.status).toBe(200);
+			expect(JSON.parse(mocks.fetch.mock.calls[0][1].body as string)).toEqual(
+				payload,
+			);
+		});
+		it("forwards exactly the body it inspected", async () => {
+			const response = await request(undefined, {
+				body: '{"model":"@prompt/support","model":"allowed/model","messages":[]}',
+			});
+			await response.text();
+			expect(response.status).toBe(200);
+			expect(mocks.fetch.mock.calls[0][1].body).toBe(
+				'{"model":"allowed/model","messages":[]}',
+			);
+		});
+		it("rejects non-JSON inference bodies before calling upstream", async () => {
+			const response = await request(undefined, { body: "not json" });
+			expect(response.status).toBe(400);
+			expect(mocks.fetch).not.toHaveBeenCalled();
+		});
 		it("allows query auth only in development and never forwards the token", async () => {
 			vi.stubEnv("NODE_ENV", "production");
 			expect(

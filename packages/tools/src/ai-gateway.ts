@@ -32,6 +32,43 @@ const DELEGATED_ROUTING_FIELDS = new Set([
 	"extraBody",
 ]);
 
+// LLM Gateway expands stored prompts (`prompt` objects or `@prompt/...`
+// models) from the caller's account. Upstream that account is Ploy's, shared by
+// every project, so no Ploy app may reference a stored prompt.
+const PROMPT_FIELD_ROUTES = new Set([
+	"/run",
+	"/v1/chat/completions",
+	"/v1/responses",
+	"/v1/messages",
+]);
+
+function isPromptModel(value: unknown): boolean {
+	return (
+		typeof value === "string" &&
+		value.trim().toLowerCase().startsWith("@prompt/")
+	);
+}
+
+export function promptReferenceFailure(
+	path: string,
+	body: Record<string, unknown> | undefined,
+	headers: Headers,
+): Response | undefined {
+	if (
+		isPromptModel(headers.get("ai-language-model-id")) ||
+		isPromptModel(body?.model) ||
+		(body !== undefined &&
+			PROMPT_FIELD_ROUTES.has(path) &&
+			Object.hasOwn(body, "prompt"))
+	) {
+		return failure(
+			400,
+			"Stored prompt references (`prompt` or `@prompt/` models) are not supported by the Ploy AI proxy",
+		);
+	}
+	return undefined;
+}
+
 const HOP_HEADERS = [
 	"connection",
 	"keep-alive",
@@ -276,6 +313,7 @@ export async function proxyAIRequest(
 		body = JSON.stringify(parsed);
 		headers.set("content-type", "application/json");
 	}
+	let inspected = delegatedBody;
 	if (path === "/run") {
 		let parsed: unknown;
 		try {
@@ -286,8 +324,24 @@ export async function proxyAIRequest(
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 			return failure(400, "AI.run() requests must use a JSON object body");
 		}
+		inspected = parsed as Record<string, unknown>;
 		body = JSON.stringify(parsed);
 		headers.set("content-type", "application/json");
+	}
+	// Forward exactly the body that was inspected. Responses bodies are
+	// inspected and re-serialized by prepareResponsesRequest.
+	if (request.method === "POST" && !inspected && path !== "/v1/responses") {
+		const parsed = await readAIObject(request);
+		if (parsed instanceof Response) {
+			return parsed;
+		}
+		inspected = parsed;
+		body = JSON.stringify(parsed);
+		headers.set("content-type", "application/json");
+	}
+	const promptFailure = promptReferenceFailure(path, inspected, headers);
+	if (promptFailure) {
+		return promptFailure;
 	}
 
 	if (path === "/v1/responses") {
@@ -476,6 +530,14 @@ async function prepareResponsesRequest(
 		return failure(400, "Responses requests must use a JSON object body");
 	}
 	const payload = parsed as Record<string, unknown>;
+	const promptFailure = promptReferenceFailure(
+		"/v1/responses",
+		payload,
+		request.headers,
+	);
+	if (promptFailure) {
+		return promptFailure;
+	}
 	if (
 		(payload.store !== undefined && payload.store !== false) ||
 		(payload.background !== undefined && payload.background !== false) ||
