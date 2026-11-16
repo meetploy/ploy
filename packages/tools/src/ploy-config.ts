@@ -16,9 +16,11 @@ import {
 import { promisify } from "node:util";
 
 import {
+	FS_PLATFORM_MAX_OBJECT_SIZE,
 	isSenderAllowed,
 	normalizeEmailPattern,
 	parseCronExpression,
+	parseByteSize,
 	parseMailbox,
 	validateDeploySkipMarkers,
 	validateIgnoredBranchesPattern,
@@ -147,6 +149,34 @@ export interface WorkflowBindingConfig {
 /** A workflow binding value: either a simple name or a config object. */
 export type WorkflowBindingValue = string | WorkflowBindingConfig;
 
+/** File storage binding with options. */
+export interface FileStorageBindingConfig {
+	/** The file storage resource name. */
+	name: string;
+	/** Largest object the binding accepts, e.g. `10MB` (default 100MB). */
+	max_object_size?: string | number;
+}
+
+/** A file storage binding value: either a simple name or a config object. */
+export type FileStorageBindingValue = string | FileStorageBindingConfig;
+
+/** Returns the resource name for a file storage binding value. */
+export function getFileStorageName(value: FileStorageBindingValue): string {
+	return typeof value === "string" ? value : value.name;
+}
+
+/**
+ * Returns the largest object (in bytes) a file storage binding accepts, or
+ * undefined to use the default.
+ */
+export function getFileStorageMaxObjectSize(
+	value: FileStorageBindingValue,
+): number | undefined {
+	return typeof value === "string" || value.max_object_size === undefined
+		? undefined
+		: parseByteSize(value.max_object_size);
+}
+
 /**
  * Returns the resource name for a workflow binding value.
  */
@@ -259,7 +289,7 @@ export interface PloyConfig {
 	queue?: Record<string, string>;
 	cache?: Record<string, string>;
 	state?: Record<string, string>;
-	fs?: Record<string, string>;
+	fs?: Record<string, FileStorageBindingValue>;
 	// Sandbox namespace bindings: bindingName -> container image (image is
 	// reserved for future use; the control plane currently uses its default).
 	sandbox?: Record<string, string>;
@@ -604,6 +634,42 @@ function validateBindings(
 	}
 }
 
+function validateFileStorageBindings(
+	bindings: Record<string, FileStorageBindingValue> | undefined,
+	configFile: string,
+): void {
+	if (bindings === undefined) {
+		return;
+	}
+	const names: Record<string, string> = {};
+	for (const [bindingName, value] of Object.entries(bindings)) {
+		if (typeof value === "object" && value !== null) {
+			if (typeof value.name !== "string") {
+				throw new Error(
+					`fs binding '${bindingName}' in ${configFile} must have a 'name'`,
+				);
+			}
+			if (value.max_object_size !== undefined) {
+				let size: number;
+				try {
+					size = parseByteSize(value.max_object_size);
+				} catch {
+					throw new Error(
+						`'max_object_size' of fs binding '${bindingName}' in ${configFile} must be a size such as 10MB`,
+					);
+				}
+				if (size > FS_PLATFORM_MAX_OBJECT_SIZE) {
+					throw new Error(
+						`'max_object_size' of fs binding '${bindingName}' in ${configFile} must be at most 5GB`,
+					);
+				}
+			}
+		}
+		names[bindingName] = getFileStorageName(value);
+	}
+	validateBindings(names, "fs", configFile);
+}
+
 // Basic cron expression regex: 5 fields (minute hour day-of-month month
 // day-of-week) or 6 fields (leading seconds field for sub-minute schedules).
 // Supports numbers, wildcards (*), ranges (1-5), steps (*/5, 1-30/5), and lists (1,3,5).
@@ -882,7 +948,7 @@ export function validatePloyConfig(
 	validateBindings(config.queue, "queue", configFile);
 	validateBindings(config.cache, "cache", configFile);
 	validateBindings(config.state, "state", configFile);
-	validateBindings(config.fs, "fs", configFile);
+	validateFileStorageBindings(config.fs, configFile);
 	validateBindings(config.sandbox, "sandbox", configFile);
 	validateServiceBindings(config.service, configFile);
 	validateWorkflowBindings(config.workflow, configFile);
