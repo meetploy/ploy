@@ -8,6 +8,7 @@ import { createAuthMiddleware } from "better-auth/api";
 import { Redis } from "ioredis";
 
 import { authSecret } from "@/lib/secrets.js";
+import { hasAdminFullAccess } from "@/middleware/admin.js";
 import { sendPasswordReset, sendVerificationEmail } from "@/utils/email.js";
 import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
 
@@ -27,6 +28,27 @@ const uiUrl = process.env.UI_URL ?? "http://localhost:3002";
 const originUrls =
 	process.env.ORIGIN_URLS ?? "http://localhost:3002,http://localhost:4002";
 const isHosted = process.env.HOSTED === "true";
+
+/**
+ * Whether verifying this address would grant access beyond a fresh account:
+ * instance admin, or membership through a pending organization invitation.
+ */
+async function emailCarriesPrivileges(email: string): Promise<boolean> {
+	if (hasAdminFullAccess({ email, emailVerified: true })) {
+		return true;
+	}
+
+	const pendingInvitation = await db.query.organizationInvitation.findFirst({
+		where: {
+			// Invitation emails are stored lowercased
+			email: email.trim().toLowerCase(),
+			status: InvitationStatus.PENDING,
+		},
+		columns: { id: true },
+	});
+
+	return pendingInvitation !== undefined;
+}
 
 export const redisClient = new Redis({
 	host: process.env.REDIS_HOST ?? "localhost",
@@ -786,8 +808,16 @@ export const apiAuth = betterAuth({
 						if (isValidCode) {
 							// Perform all DB operations in a single transaction for atomicity
 							await db.transaction(async (tx) => {
-								// For self-hosted installations, automatically verify the user's email
-								if (!isHosted) {
+								// Self-hosted installs often have no mailer, so a redeemed
+								// invite code verifies the email. The code does not prove
+								// the signer controls that inbox, so an address that would
+								// gain access by being verified (an instance admin, or one
+								// with pending organization invitations) stays unverified
+								// until it is proven another way.
+								if (
+									!isHosted &&
+									!(await emailCarriesPrivileges(newSession.user.email))
+								) {
 									await tx
 										.update(tables.user)
 										.set({ emailVerified: true })
@@ -798,6 +828,11 @@ export const apiAuth = betterAuth({
 										{
 											userId,
 										},
+									);
+								} else if (!isHosted) {
+									logger.warn(
+										"Not auto-verifying a privileged email redeemed with an invite code",
+										{ userId },
 									);
 								}
 
