@@ -2379,6 +2379,8 @@ export const fileStorage = snakeCase.table(
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
+		// Part of every signed URL; incrementing it revokes the storage's URLs.
+		signingVersion: integer().notNull().default(0),
 	},
 	(table) => [
 		index("file_storage_organization_id_idx").on(table.organizationId),
