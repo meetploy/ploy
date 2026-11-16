@@ -71,4 +71,20 @@ describe("trusted worker AI delegation binding", () => {
 		);
 		expect(internal.fetch).toHaveBeenCalledTimes(2);
 	});
+
+	it.each([
+		[{ prompt: "Hi" }, { messages: [{ role: "user", content: "Hi" }] }],
+		[
+			{ prompt: "ignored", messages: [{ role: "user", content: "Hi" }] },
+			{ messages: [{ role: "user", content: "Hi" }] },
+		],
+	])("never sends a top-level prompt from AI.run %j", async (inputs, sent) => {
+		const fetch = vi.fn((_url: string, _init: RequestInit) =>
+			Promise.resolve(Response.json({ ok: true })),
+		);
+		const ai = initializeAI({ fetch }, "http://ai/v1", "token");
+		await ai.run("model", inputs as never);
+		const init = fetch.mock.calls[0][1];
+		expect(JSON.parse(String(init.body))).toEqual({ model: "model", ...sent });
+	});
 });

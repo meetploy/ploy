@@ -32,6 +32,25 @@ describe("createAiBinding", () => {
 		});
 	});
 
+	it("drops prompt when AI.run() also gets messages", async () => {
+		const fetchMock = vi.fn(async (_input, _init?: RequestInit) =>
+			Response.json({ ok: true }),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		const ai = createAiBinding("https://example.com/v1", "test-token");
+		await ai.run("test-model", {
+			prompt: "ignored",
+			messages: [{ role: "user", content: "Hi" }],
+		});
+
+		const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(JSON.parse(String(init?.body))).toEqual({
+			model: "test-model",
+			messages: [{ role: "user", content: "Hi" }],
+		});
+	});
+
 	it("preserves the AI base path and sends model names in the JSON body", async () => {
 		const fetchMock = vi.fn(async () => {
 			return new Response(JSON.stringify({ ok: true }), {

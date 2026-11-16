@@ -142,7 +142,11 @@ Ploy's AI integration uses the OpenAI chat completions format:
 }
 ```
 
-Inference request bodies must be a JSON object of at most 16 MiB. Ploy's upstream gateway account is shared by all projects, so stored prompt references are rejected with `400`: a top-level `prompt` object on `/run`, `/v1/chat/completions`, `/v1/responses` and `/v1/messages`, or a `model` of the form `@prompt/...` on any route. Send the messages directly instead. The plain-text `prompt` of image generation requests is unaffected.
+Inference request bodies must be a JSON object of at most 100 MiB, the same limit LLM Gateway applies. Larger bodies return `413` with `AI request body exceeds 100 MiB`. Bodies compressed with `content-encoding` `gzip`, `deflate`, `br` or `zstd` are accepted, and the 100 MiB limit also applies to the decompressed size. Other encodings return `415`. Delegated tokens keep a [16 MiB limit](/ai/delegation).
+
+Ploy parses each body and forwards it re-serialized, as LLM Gateway itself does. Numbers are parsed as JavaScript doubles, so integers above 2^53 (`9007199254740992`), such as a very large `seed`, lose precision. Keep such values below that bound.
+
+Ploy's upstream gateway account is shared by all projects, so stored prompt references are rejected with `400`: a top-level `prompt` object on `/run`, `/v1/chat/completions`, `/v1/responses` and `/v1/messages`, or a `model` of the form `@prompt/...` on any route. Send the messages directly instead. The plain-text `prompt` of image generation requests is unaffected, and `env.AI.run()` turns `prompt` into `messages` (dropping `prompt` when you pass both).
 
 ### Response Format
 

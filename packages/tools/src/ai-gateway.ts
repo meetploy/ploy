@@ -7,6 +7,8 @@ import { AIUsageObserver, isPaidPlan, verifyAIToken } from "@meetploy/shared";
 import {
 	consumeAIDelegation,
 	handleAIDelegation,
+	AI_DELEGATED_BODY_LIMIT,
+	AI_REQUEST_BODY_LIMIT,
 	readAIObject,
 } from "./ai-delegation.js";
 import { recordAIUsage } from "./ai-usage.js";
@@ -283,81 +285,55 @@ export async function proxyAIRequest(
 		return failure(503, "AI service not configured");
 	}
 
-	let body: BodyInit | undefined =
-		request.method === "POST" ? (request.body ?? undefined) : undefined;
 	const headers = buildUpstreamHeaders(request.headers, apiKey);
-	let delegatedBody: Record<string, unknown> | undefined;
-	if (payload.delegation) {
-		const parsed = await readAIObject(request);
-		if (parsed instanceof Response) {
-			return parsed;
-		}
-		if (
-			typeof parsed.model !== "string" ||
-			!payload.delegation.models.includes(parsed.model)
-		) {
-			return failure(403, "AI model is not allowed by delegation");
-		}
-		if (
-			Object.keys(parsed).some((field) => DELEGATED_ROUTING_FIELDS.has(field))
-		) {
-			return failure(403, "AI routing overrides are not allowed by delegation");
-		}
-		if (headers.has("ai-language-model-id")) {
-			return failure(
-				403,
-				"AI provider model overrides are not allowed by delegation",
-			);
-		}
-		delegatedBody = parsed;
-		body = JSON.stringify(parsed);
-		headers.set("content-type", "application/json");
-	}
-	let inspected = delegatedBody;
-	if (path === "/run") {
-		let parsed: unknown;
-		try {
-			parsed = delegatedBody ?? (await request.json());
-		} catch {
-			return failure(400, "AI.run() requests must use a JSON object body");
-		}
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-			return failure(400, "AI.run() requests must use a JSON object body");
-		}
-		inspected = parsed as Record<string, unknown>;
-		body = JSON.stringify(parsed);
-		headers.set("content-type", "application/json");
-	}
-	// Forward exactly the body that was inspected. Responses bodies are
-	// inspected and re-serialized by prepareResponsesRequest.
-	if (request.method === "POST" && !inspected && path !== "/v1/responses") {
-		const parsed = await readAIObject(request);
-		if (parsed instanceof Response) {
-			return parsed;
-		}
-		inspected = parsed;
-		body = JSON.stringify(parsed);
-		headers.set("content-type", "application/json");
-	}
-	const promptFailure = promptReferenceFailure(path, inspected, headers);
-	if (promptFailure) {
-		return promptFailure;
-	}
-
-	if (path === "/v1/responses") {
-		const prepared = await prepareResponsesRequest(
-			delegatedBody
-				? new Request(request.url, {
-						method: "POST",
-						body: JSON.stringify(delegatedBody),
-					})
-				: request,
+	let body: string | undefined;
+	if (request.method === "POST") {
+		// Parse every inference body once and forward exactly what was
+		// inspected, so Ploy and LLM Gateway can't read it differently.
+		const parsed = await readAIObject(
+			request,
+			payload.delegation ? AI_DELEGATED_BODY_LIMIT : AI_REQUEST_BODY_LIMIT,
 		);
-		if (prepared instanceof Response) {
-			return prepared;
+		if (parsed instanceof Response) {
+			return parsed;
 		}
-		body = prepared;
+		if (payload.delegation) {
+			if (
+				typeof parsed.model !== "string" ||
+				!payload.delegation.models.includes(parsed.model)
+			) {
+				return failure(403, "AI model is not allowed by delegation");
+			}
+			if (
+				Object.keys(parsed).some((field) => DELEGATED_ROUTING_FIELDS.has(field))
+			) {
+				return failure(
+					403,
+					"AI routing overrides are not allowed by delegation",
+				);
+			}
+			if (headers.has("ai-language-model-id")) {
+				return failure(
+					403,
+					"AI provider model overrides are not allowed by delegation",
+				);
+			}
+		}
+		const promptFailure = promptReferenceFailure(path, parsed, headers);
+		if (promptFailure) {
+			return promptFailure;
+		}
+		if (path === "/v1/responses") {
+			const prepared = prepareResponsesRequest(parsed);
+			if (prepared instanceof Response) {
+				return prepared;
+			}
+			body = prepared;
+		} else {
+			body = JSON.stringify(parsed);
+		}
 		headers.set("content-type", "application/json");
+		headers.delete("content-encoding");
 	}
 
 	const delegationFailure = await consumeAIDelegation(payload);
@@ -412,16 +388,13 @@ export async function proxyAIRequest(
 	}
 	let response: Response;
 	try {
-		const init: RequestInit & { duplex?: "half" } = {
+		const init: RequestInit = {
 			method: request.method,
 			headers,
 			body,
 			redirect: "manual",
 			signal: abort.signal,
 		};
-		if (body instanceof ReadableStream) {
-			init.duplex = "half";
-		}
 		response = await fetch(target, init);
 	} catch {
 		await finalize(abort.signal.aborted ? "cancelled" : "upstream_error");
@@ -494,50 +467,9 @@ export async function proxyAIRequest(
 		headers: responseHeaders(response.headers),
 	});
 }
-async function prepareResponsesRequest(
-	request: Request,
-): Promise<string | Response> {
-	const reader = request.body?.getReader();
-	const decoder = new TextDecoder();
-	let text = "";
-	let bytes = 0;
-	try {
-		if (reader) {
-			while (true) {
-				const { value, done } = await reader.read();
-				if (done) {
-					break;
-				}
-				bytes += value.byteLength;
-				if (bytes > 16 * 1024 * 1024) {
-					await reader.cancel().catch(() => undefined);
-					return failure(413, "Responses request exceeds 16 MiB");
-				}
-				text += decoder.decode(value, { stream: true });
-			}
-		}
-		text += decoder.decode();
-	} finally {
-		reader?.releaseLock();
-	}
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(text);
-	} catch {
-		return failure(400, "Responses requests must use a JSON object body");
-	}
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-		return failure(400, "Responses requests must use a JSON object body");
-	}
-	const payload = parsed as Record<string, unknown>;
-	const promptFailure = promptReferenceFailure(
-		"/v1/responses",
-		payload,
-		request.headers,
-	);
-	if (promptFailure) {
-		return promptFailure;
-	}
+function prepareResponsesRequest(
+	payload: Record<string, unknown>,
+): string | Response {
 	if (
 		(payload.store !== undefined && payload.store !== false) ||
 		(payload.background !== undefined && payload.background !== false) ||
