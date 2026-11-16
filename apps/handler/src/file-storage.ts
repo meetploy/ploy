@@ -13,11 +13,12 @@ import {
 	createS3FsObjectStore,
 	createS3RequestClient,
 	fsObjectPrefix,
-	fsSignedUrlExpiry,
+	fsSignRequestClaims,
 	handleFsServiceRequest,
 	handleFsSignedRequest,
 	type FsObjectStore,
 	type FsSignRequest,
+	type FsSignedStorage,
 } from "@meetploy/shared";
 
 import { getS3Config, type S3EnvBindings } from "./load.js";
@@ -26,6 +27,7 @@ export interface FsStorageScope {
 	fsId: string;
 	fsName: string;
 	maxObjectSize: number;
+	signingVersion: number;
 }
 
 export interface FsScope {
@@ -36,6 +38,63 @@ export interface FsScope {
 export interface FileStorageEnv extends S3EnvBindings {
 	/** Separate origin serving signed URLs, e.g. https://files.example.com. */
 	PLOY_FILES_ORIGIN?: string;
+	/** Looks up the storage behind a signed URL. */
+	internal: {
+		fetch: (input: string, init?: RequestInit) => Promise<Response>;
+	};
+}
+
+interface StorageRecord {
+	organizationId: string;
+	name: string;
+	signingVersion: number;
+}
+
+/**
+ * Storage lookups behind signed URLs, cached briefly: revoking a storage's
+ * URLs or deleting it takes effect within this TTL.
+ */
+const STORAGE_CACHE_TTL_MS = 30_000;
+const STORAGE_CACHE_MAX = 1000;
+const storageCache = new Map<
+	string,
+	{ record: StorageRecord | null; expires: number }
+>();
+
+async function lookupStorage(
+	env: FileStorageEnv,
+	fsId: string,
+): Promise<StorageRecord | null> {
+	const cached = storageCache.get(fsId);
+	if (cached && cached.expires > Date.now()) {
+		return cached.record;
+	}
+	const response = await env.internal.fetch(
+		`http://internal/deployment-resolver/fs/${encodeURIComponent(fsId)}`,
+	);
+	let record: StorageRecord | null;
+	if (response.status === 404 || response.status === 400) {
+		await response.body?.cancel();
+		record = null;
+	} else if (!response.ok) {
+		await response.body?.cancel();
+		throw new Error(`File storage lookup failed (${response.status})`);
+	} else {
+		record = (await response.json()) as StorageRecord;
+	}
+	if (storageCache.size >= STORAGE_CACHE_MAX) {
+		storageCache.clear();
+	}
+	storageCache.set(fsId, {
+		record,
+		expires: Date.now() + STORAGE_CACHE_TTL_MS,
+	});
+	return record;
+}
+
+/** For tests. */
+export function clearFsStorageCache(): void {
+	storageCache.clear();
 }
 
 const encode = encodeURIComponent;
@@ -145,21 +204,16 @@ export async function handleFsScopedRequest(
 			maxObjectSize: storage.maxObjectSize,
 			basePath: fsRuntimePath(storage.fsId),
 			sign: async (sign: FsSignRequest) => {
-				const expires = fsSignedUrlExpiry(sign.expiresIn);
-				const url = await createFsSignedUrl(signedUrlBase(env, sign.origin), {
-					method: sign.method,
-					organizationId: scope.organizationId,
-					fsName: storage.fsName,
-					key: sign.key,
-					expires,
-					...(sign.method === "PUT"
-						? { contentType: sign.contentType, maxSize: sign.maxSize }
-						: {
-								disposition: sign.contentDisposition,
-								filename: sign.filename,
-							}),
-				});
-				return { url, expiresAt: new Date(expires * 1000) };
+				const base = signedUrlBase(env, sign.origin);
+				const claims = fsSignRequestClaims(
+					sign,
+					{ fsId: storage.fsId, version: storage.signingVersion },
+					base,
+				);
+				return {
+					url: await createFsSignedUrl(base, claims),
+					expiresAt: new Date(claims.expires * 1000),
+				};
 			},
 		});
 	} catch (error) {
@@ -167,30 +221,68 @@ export async function handleFsScopedRequest(
 	}
 }
 
+function resolveSignedStorage(env: FileStorageEnv) {
+	return async (fsId: string): Promise<FsSignedStorage | null> => {
+		const record = await lookupStorage(env, fsId);
+		return record
+			? {
+					organizationId: record.organizationId,
+					fsName: record.name,
+					version: record.signingVersion,
+					store: objectStore(env, record.organizationId, record.name),
+				}
+			: null;
+	};
+}
+
+/** Whether `host` is the dedicated files origin. */
+export function isFilesOriginHost(env: FileStorageEnv, host: string): boolean {
+	return filesOrigin(env)?.hostname === host;
+}
+
+/** Serves a signed URL on the files origin, for any organization. */
+export async function handleFilesOriginRequest(
+	request: Request,
+	env: FileStorageEnv,
+): Promise<Response> {
+	const files = filesOrigin(env);
+	if (!files) {
+		return new Response("Not Found", { status: 404 });
+	}
+	try {
+		return await handleFsSignedRequest(request, {
+			basePath: "",
+			host: files.host,
+			filesOrigin: true,
+			resolveStorage: resolveSignedStorage(env),
+		});
+	} catch (error) {
+		return failure(error);
+	}
+}
+
 /**
- * Serves a signed URL when the request is for one: any path on the files
- * origin, or `/_ploy/fs/*` on an app's own host. Returns null otherwise.
+ * Serves `/_ploy/fs/*` on an app's own host, the fallback when there is no
+ * files origin. Only URLs signed for this host, for a storage of the
+ * deployment's own organization, are served: another tenant's files can't
+ * be hosted on this domain. Returns null for other paths.
  */
-export async function handleSignedFileRequest(
+export async function handleAppSignedFileRequest(
 	request: Request,
 	env: FileStorageEnv,
 	host: string,
+	organizationId: string,
 ): Promise<Response | null> {
 	const url = new URL(request.url);
-	const files = filesOrigin(env);
-	let basePath: string;
-	if (files && host === files.hostname) {
-		basePath = "";
-	} else if (url.pathname.startsWith(`${FS_SIGNED_URL_PATH}/`)) {
-		basePath = FS_SIGNED_URL_PATH;
-	} else {
+	if (!url.pathname.startsWith(`${FS_SIGNED_URL_PATH}/`)) {
 		return null;
 	}
 	try {
 		return await handleFsSignedRequest(request, {
-			basePath,
-			resolveStore: (organizationId, fsName) =>
-				objectStore(env, organizationId, fsName),
+			basePath: FS_SIGNED_URL_PATH,
+			host: url.port ? `${host}:${url.port}` : host,
+			organizationId,
+			resolveStorage: resolveSignedStorage(env),
 		});
 	} catch (error) {
 		return failure(error);

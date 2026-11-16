@@ -4,8 +4,10 @@ import { PLOY_CONTEXT_RUNTIME_CODE } from "@/context-runtime.js";
 import { formatError } from "@/error.js";
 import {
 	fsRuntimePath,
+	handleAppSignedFileRequest,
+	handleFilesOriginRequest,
 	handleFsScopedRequest,
-	handleSignedFileRequest,
+	isFilesOriginHost,
 } from "@/file-storage.js";
 import { handleImageProxy } from "@/image-proxy.js";
 import {
@@ -2654,9 +2656,8 @@ const handler = {
 					? hostHeader.split(":")[0]
 					: urlHost;
 
-			const signedFile = await handleSignedFileRequest(event, env, host);
-			if (signedFile) {
-				return signedFile;
+			if (isFilesOriginHost(env, host)) {
+				return await handleFilesOriginRequest(event, env);
 			}
 
 			if (host.startsWith("localhost")) {
@@ -2802,6 +2803,16 @@ const handler = {
 					status: 404,
 					headers: { "Cache-Control": "no-store" },
 				});
+			}
+
+			const signedFile = await handleAppSignedFileRequest(
+				event,
+				env,
+				host,
+				deployment.organizationId,
+			);
+			if (signedFile) {
+				return signedFile;
 			}
 
 			// A redirecting custom domain (e.g. www -> apex) serves nothing: answer
@@ -3420,6 +3431,7 @@ const handler = {
 						fileStorages: fsBindings.map((b) => ({
 							fsId: b.fsId,
 							fsName: b.fsName,
+							signingVersion: b.signingVersion ?? 0,
 							maxObjectSize: resolveFsMaxObjectSize(
 								b.maxObjectSize,
 								env.FS_MAX_OBJECT_SIZE

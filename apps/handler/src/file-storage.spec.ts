@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { beforeEach } from "vitest";
 
 import {
+	clearFsStorageCache,
 	fsRuntimePath,
+	handleAppSignedFileRequest,
+	handleFilesOriginRequest,
 	handleFsScopedRequest,
-	handleSignedFileRequest,
+	isFilesOriginHost,
 	type FileStorageEnv,
 	type FsScope,
 } from "./file-storage.js";
@@ -11,12 +15,31 @@ import { runtimeServiceScopes } from "./scoped-service.js";
 
 const scope: FsScope = {
 	organizationId: "org_1",
-	storages: [{ fsId: "fs_1", fsName: "uploads", maxObjectSize: 1024 }],
+	storages: [
+		{ fsId: "fs_1", fsName: "uploads", maxObjectSize: 1024, signingVersion: 2 },
+	],
 };
 
 function s3Env(overrides: Partial<FileStorageEnv> = {}) {
 	const requests: Request[] = [];
+	const lookups: string[] = [];
+	const storages: Record<
+		string,
+		{ organizationId: string; name: string; signingVersion: number }
+	> = {
+		fs_1: { organizationId: "org_1", name: "uploads", signingVersion: 2 },
+	};
 	const env: FileStorageEnv = {
+		internal: {
+			fetch: async (input) => {
+				lookups.push(input);
+				const fsId = decodeURIComponent(input.split("/").pop() ?? "");
+				const storage = storages[fsId];
+				return storage
+					? Response.json(storage)
+					: new Response(null, { status: 404 });
+			},
+		},
 		S3_BUCKET: "bucket",
 		S3_ENDPOINT: "https://storage.example",
 		S3_REGION: "auto",
@@ -41,11 +64,15 @@ function s3Env(overrides: Partial<FileStorageEnv> = {}) {
 		},
 		...overrides,
 	};
-	return { env, requests };
+	return { env, requests, lookups, storages };
 }
 
 const call = (path: string, init?: RequestInit) =>
 	new Request(`http://fs${fsRuntimePath("fs_1")}${path}`, init);
+
+beforeEach(() => {
+	clearFsStorageCache();
+});
 
 describe("file storage scope", () => {
 	it("pins each deployment to its own storages", () => {
@@ -121,61 +148,88 @@ describe("file storage scope", () => {
 		expect(requests).toHaveLength(0);
 	});
 
-	it("signs URLs for the files origin when one is set", async () => {
-		const { env } = s3Env({ PLOY_FILES_ORIGIN: "https://files.example" });
+	const sign = async (env: FileStorageEnv, body: Record<string, unknown>) => {
 		const response = await handleFsScopedRequest(
 			call("sign", {
 				method: "POST",
 				headers: { "X-Ploy-Origin": "https://app.example" },
-				body: JSON.stringify({ key: "a.txt" }),
+				body: JSON.stringify(body),
 			}),
 			env,
 			scope,
 		);
-		const { url } = (await response.json()) as { url: string };
-		expect(url).toMatch(/^https:\/\/files\.example\/org_1\/uploads\/a\.txt\?/);
+		return ((await response.json()) as { url: string }).url;
+	};
+
+	it("serves URLs on the files origin, checked against the storage's version", async () => {
+		const { env, storages, lookups } = s3Env({
+			PLOY_FILES_ORIGIN: "https://files.example",
+		});
+		const url = await sign(env, { key: "a.txt" });
+		expect(url).toMatch(/^https:\/\/files\.example\/fs_1\/a\.txt\?/);
+		expect(new URL(url).searchParams.get("v")).toBe("2");
+		expect(isFilesOriginHost(env, "files.example")).toBe(true);
+
+		const download = await handleFilesOriginRequest(new Request(url), env);
+		expect(download.status).toBe(200);
+		expect(await download.text()).toBe("hello");
+		expect(lookups).toEqual(["http://internal/deployment-resolver/fs/fs_1"]);
+
+		storages.fs_1.signingVersion = 3;
+		clearFsStorageCache();
+		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
+			410,
+		);
+
+		delete storages.fs_1;
+		clearFsStorageCache();
+		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
+			404,
+		);
 	});
 
-	it("falls back to the app's own /_ploy/fs path", async () => {
+	it("falls back to the app's own /_ploy/fs path, for its own organization only", async () => {
 		const { env } = s3Env();
-		const response = await handleFsScopedRequest(
-			call("sign", {
-				method: "POST",
-				headers: { "X-Ploy-Origin": "https://app.example" },
-				body: JSON.stringify({ key: "a.txt" }),
-			}),
-			env,
-			scope,
-		);
-		const { url } = (await response.json()) as { url: string };
-		expect(url).toMatch(
-			/^https:\/\/app\.example\/_ploy\/fs\/org_1\/uploads\/a\.txt\?/,
-		);
+		const url = await sign(env, { key: "a.txt" });
+		expect(url).toMatch(/^https:\/\/app\.example\/_ploy\/fs\/fs_1\/a\.txt\?/);
 
-		const download = await handleSignedFileRequest(
+		const download = await handleAppSignedFileRequest(
 			new Request(url),
 			env,
 			"app.example",
+			"org_1",
 		);
 		expect(download?.status).toBe(200);
 		expect(await download?.text()).toBe("hello");
 		expect(download?.headers.get("x-content-type-options")).toBe("nosniff");
+
+		const otherTenant = await handleAppSignedFileRequest(
+			new Request(url),
+			env,
+			"app.example",
+			"org_2",
+		);
+		expect(otherTenant?.status).toBe(404);
+
+		const otherHost = await handleAppSignedFileRequest(
+			new Request(url.replace("app.example", "victim.example")),
+			env,
+			"victim.example",
+			"org_1",
+		);
+		expect(otherHost?.status).toBe(403);
 	});
 
 	it("leaves other requests to the deployment", async () => {
 		const { env } = s3Env({ PLOY_FILES_ORIGIN: "https://files.example" });
 		expect(
-			await handleSignedFileRequest(
+			await handleAppSignedFileRequest(
 				new Request("https://app.example/files/a.txt"),
 				env,
 				"app.example",
+				"org_1",
 			),
 		).toBeNull();
-		const onFilesOrigin = await handleSignedFileRequest(
-			new Request("https://files.example/org_1/uploads/a.txt"),
-			env,
-			"files.example",
-		);
-		expect(onFilesOrigin?.status).toBe(403);
+		expect(isFilesOriginHost(env, "app.example")).toBe(false);
 	});
 });

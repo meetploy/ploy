@@ -35,6 +35,8 @@ export interface FsBinding {
 	fsName: string;
 	/** Largest object the binding accepts, in bytes; the default when unset. */
 	maxObjectSize?: number | null;
+	/** The storage's signing version, part of every signed URL. */
+	signingVersion?: number;
 }
 
 export interface TimerBinding {
