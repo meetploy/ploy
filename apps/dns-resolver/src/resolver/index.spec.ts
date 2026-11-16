@@ -26,7 +26,6 @@ const lookupAllDnsRecords = vi.fn(async () => [
 ]);
 
 vi.mock("./lookup.js", () => ({
-	autoVerifyDomain: vi.fn(),
 	lookupAllDnsRecords: (...args: unknown[]) =>
 		lookupAllDnsRecords(...(args as [])),
 	lookupOrganizationDomain: (domain: string) =>
@@ -99,5 +98,48 @@ describe("resolveDnsQuery", () => {
 		const response = await query("example.com");
 
 		expect(response.header.rcode).toBe(DNS_RCODE.REFUSED);
+	});
+
+	it("never answers from another organization's zone nested in a verified one", async () => {
+		lookupOrganizationDomain.mockImplementation(async (domain) => {
+			if (domain === "example.com") {
+				return domainRecord();
+			}
+			if (domain === "www.example.com") {
+				return domainRecord({
+					id: "attacker",
+					domain: "www.example.com",
+					organizationId: "org2",
+					nsVerified: false,
+				});
+			}
+			return null;
+		});
+		lookupAllDnsRecords.mockClear();
+
+		await query("www.example.com");
+
+		expect(lookupAllDnsRecords).toHaveBeenCalledWith("dom1", "www");
+		expect(lookupAllDnsRecords).not.toHaveBeenCalledWith(
+			"attacker",
+			expect.anything(),
+		);
+	});
+
+	it("serves a nested zone held by the same organization", async () => {
+		lookupOrganizationDomain.mockImplementation(async (domain) => {
+			if (domain === "example.com") {
+				return domainRecord();
+			}
+			if (domain === "app.example.com") {
+				return domainRecord({ id: "dom2", domain: "app.example.com" });
+			}
+			return null;
+		});
+		lookupAllDnsRecords.mockClear();
+
+		await query("app.example.com");
+
+		expect(lookupAllDnsRecords).toHaveBeenCalledWith("dom2", "@");
 	});
 });
