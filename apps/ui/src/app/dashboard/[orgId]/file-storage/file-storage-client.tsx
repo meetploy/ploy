@@ -34,6 +34,8 @@ import {
 	TableRow,
 } from "@meetploy/storybook";
 
+import { RevokeSignedUrlsButton } from "./revoke-signed-urls-button";
+
 import type { paths } from "@/lib/api/v1";
 
 export type ProjectsResponse =
@@ -386,6 +388,15 @@ export function OrganizationFileStorageClient({
 							File Storage: <code className="font-mono">{currentFs.name}</code>
 						</span>
 						<span>Bindings: {currentFs.bindingsCount}</span>
+						{orgId && (
+							<span className="ml-auto">
+								<RevokeSignedUrlsButton
+									orgId={orgId}
+									fsId={currentFs.id}
+									fsName={currentFs.name}
+								/>
+							</span>
+						)}
 					</div>
 				)}
 

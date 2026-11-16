@@ -2,8 +2,9 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db, ProjectStatus } from "@meetploy/db";
+import { db, eq, ProjectStatus, sql, tables } from "@meetploy/db";
 import {
+	canManageOrganization,
 	createS3FsObjectStore,
 	createS3RequestClient,
 	fsObjectPrefix,
@@ -380,6 +381,73 @@ fsRoutes.openapi(downloadOrgFileStorageEntryRoute, async (c) => {
 			"Cache-Control": "private, no-store",
 		},
 	});
+});
+
+// Revoke every signed URL of an org-level file storage resource
+const revokeOrgFileStorageSignedUrlsRoute = createRoute({
+	method: "post",
+	path: "/org/{orgId}/file-storages/{fsId}/revoke-signed-urls",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			fsId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({ signingVersion: z.number() }),
+				},
+			},
+			description: "Signed URLs revoked",
+		},
+		401: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Unauthorized",
+		},
+		403: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Only organization owners and admins can revoke signed URLs",
+		},
+		404: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "File storage resource not found",
+		},
+	},
+});
+
+fsRoutes.openapi(revokeOrgFileStorageSignedUrlsRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, fsId } = c.req.param();
+	const membership = await db.query.userOrganization.findFirst({
+		where: { userId: user.id, organizationId: orgId },
+	});
+	if (!membership || !canManageOrganization(membership.role)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of this organization to revoke signed URLs",
+		});
+	}
+	await findOrgFileStorage(user.id, orgId, fsId);
+
+	const [updated] = await db
+		.update(tables.fileStorage)
+		.set({ signingVersion: sql`${tables.fileStorage.signingVersion} + 1` })
+		.where(eq(tables.fileStorage.id, fsId))
+		.returning({ signingVersion: tables.fileStorage.signingVersion });
+
+	return c.json({ signingVersion: updated.signingVersion }, 200);
 });
 
 // ============================================================================
