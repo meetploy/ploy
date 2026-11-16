@@ -33,6 +33,7 @@ Ploy Auth covers the common auth building blocks with no separate service to run
 - **Foreign keys need the same database.** Store application tables alongside `ploy_users` for enforced references and SQL joins; see [sharing the auth database](/auth/users#same-database-foreign-keys-and-joins). If you choose a separate database, reference users by ID and clean up application rows yourself when deleting a user.
 - **Auth emails need a sending domain.** Email verification, sign-in links and codes, and password reset are sent with Ploy Email; see [Emails, sign-in links and passwords](/auth/emails).
 - **Not yet available:** phone sign-in and MFA.
+- **Moving Supabase Storage too?** Buckets map to File Storage bindings with signed URLs; see [Migrating from Supabase Storage](/workers/file-storage#migrating-from-supabase-storage).
 - **Moving pgvector data too?** Embeddings and similarity search move to a Ploy database; see [Migrating from pgvector](/databases#migrating-from-pgvector).
 
 ## From Clerk
