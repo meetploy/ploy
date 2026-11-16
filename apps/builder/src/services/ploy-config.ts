@@ -14,6 +14,8 @@ import {
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
+	getFileStorageName,
+	getFileStorageMaxObjectSize,
 	getServiceProject,
 	getServiceBranch,
 	inferCloudflareViteMain,
@@ -28,6 +30,8 @@ export type { PloyConfig, PloyAssetsConfig, PloyConfigKind };
 export {
 	getCompatibilityFlags,
 	getCompatibilityDate,
+	getFileStorageName,
+	getFileStorageMaxObjectSize,
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,

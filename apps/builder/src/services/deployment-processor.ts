@@ -79,6 +79,8 @@ import {
 	waitForDeploymentMigration,
 } from "./migration-runs.js";
 import {
+	getFileStorageMaxObjectSize,
+	getFileStorageName,
 	getWorkflowName,
 	getWorkflowStepTimeout,
 	getWorkflowTimeout,
@@ -1319,6 +1321,7 @@ async function performDeployment(
 
 			// Process file storage bindings from ploy.yaml
 			const desiredFileStorageBindings: DesiredBinding[] = [];
+			const fileStorageMaxSizes = new Map<string, number | null>();
 			if (ployConfig.fs) {
 				addLogEntry(
 					deploymentId,
@@ -1331,7 +1334,12 @@ async function performDeployment(
 					bindings: Object.keys(ployConfig.fs),
 				});
 
-				for (const [bindingName, fsName] of Object.entries(ployConfig.fs)) {
+				for (const [bindingName, fsValue] of Object.entries(ployConfig.fs)) {
+					const fsName = getFileStorageName(fsValue);
+					fileStorageMaxSizes.set(
+						bindingName,
+						getFileStorageMaxObjectSize(fsValue) ?? null,
+					);
 					// Find or create the file storage in the organization
 					let fsRecord = await db.query.fileStorage.findFirst({
 						where: {
@@ -1397,6 +1405,17 @@ async function performDeployment(
 						.where(eq(tables.projectFileStorageBinding.id, bindingId));
 				},
 			);
+			for (const [bindingName, maxObjectSize] of fileStorageMaxSizes) {
+				await db
+					.update(tables.projectFileStorageBinding)
+					.set({ maxObjectSize })
+					.where(
+						and(
+							eq(tables.projectFileStorageBinding.projectId, projectId),
+							eq(tables.projectFileStorageBinding.bindingName, bindingName),
+						),
+					);
+			}
 
 			// Process auth configuration from ploy.yaml
 			const desiredAuthBindings: DesiredBinding[] = [];

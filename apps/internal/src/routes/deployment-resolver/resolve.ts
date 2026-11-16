@@ -114,9 +114,11 @@ const resolveDeploymentRoute = createRoute({
 									bindingName: z.string(),
 									fsId: z.string(),
 									fsName: z.string(),
+									maxObjectSize: z.number().nullable().optional(),
 								}),
 							)
 							.optional(),
+						fsStringBody: z.boolean().optional(),
 						workflowBindings: z
 							.array(
 								z.object({
@@ -211,6 +213,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		cacheBindings: result.cacheBindings,
 		stateBindings: result.stateBindings,
 		fsBindings: result.fsBindings,
+		fsStringBody: result.fsStringBody,
 		workflowBindings: result.workflowBindings,
 		timerBindings: result.timerBindings,
 		authBinding: result.authBinding,
