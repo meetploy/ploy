@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 
-import { splitSqlStatements } from "./sql-statements.js";
+import {
+	findForbiddenSqlStatement,
+	splitSqlStatements,
+} from "./sql-statements.js";
 
 describe("splitSqlStatements", () => {
 	test("splits multiple statements", () => {
@@ -90,5 +93,32 @@ describe("splitSqlStatements", () => {
 		expect(
 			splitSqlStatements("select `semi;colon`, [semi;colon] from t; select 1;"),
 		).toEqual(["select `semi;colon`, [semi;colon] from t", "select 1"]);
+	});
+});
+
+describe("findForbiddenSqlStatement", () => {
+	test.each([
+		["ATTACH DATABASE '/data/other/default.db' AS v", "ATTACH"],
+		["attach '/data/other/default.db' as v", "ATTACH"],
+		["/* hi */ ATTACH ':memory:' AS v", "ATTACH"],
+		["-- note\nATTACH ':memory:' AS v", "ATTACH"],
+		["DETACH v", "DETACH"],
+		["VACUUM INTO '/tmp/copy.db'", "VACUUM INTO"],
+		["vacuum main into '/tmp/copy.db'", "VACUUM INTO"],
+	])("rejects %s", (sql, keyword) => {
+		expect(findForbiddenSqlStatement(sql)).toBe(keyword);
+	});
+
+	test.each([
+		"SELECT * FROM notes",
+		"INSERT INTO notes (body) VALUES ('please attach the file')",
+		'SELECT "attach" FROM files',
+		"SELECT [detach] FROM files",
+		"SELECT 1 -- attach later",
+		"SELECT 1 /* detach */",
+		"VACUUM",
+		"INSERT INTO notes (body) VALUES ('it''s attach time')",
+	])("allows %s", (sql) => {
+		expect(findForbiddenSqlStatement(sql)).toBeNull();
 	});
 });

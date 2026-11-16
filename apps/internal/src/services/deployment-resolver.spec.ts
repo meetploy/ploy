@@ -39,6 +39,9 @@ vi.mock("@meetploy/shared", async (importOriginal) => ({
 		.resolveWorkerJobCpuLimitsMs,
 	usageLimitsEnforced: (await importOriginal<typeof shared>())
 		.usageLimitsEnforced,
+	domainAndParents: (await importOriginal<typeof shared>()).domainAndParents,
+	isPlatformHostname: (await importOriginal<typeof shared>())
+		.isPlatformHostname,
 	constructPloyUrls: () => ({
 		url: "https://app.example.com",
 		shaUrl: "https://sha.example.com",
@@ -589,7 +592,13 @@ describe("resolveRuntimeDeployment", () => {
 		getSWRCacheMock.mockClear();
 		(
 			db as unknown as {
-				query: Record<string, { findFirst: ReturnType<typeof vi.fn> }>;
+				query: Record<
+					string,
+					{
+						findFirst: ReturnType<typeof vi.fn>;
+						findMany?: ReturnType<typeof vi.fn>;
+					}
+				>;
 			}
 		).query = {
 			deployment: {
@@ -607,7 +616,10 @@ describe("resolveRuntimeDeployment", () => {
 					},
 				}),
 			},
-			organizationDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			organizationDomain: {
+				findFirst: vi.fn().mockResolvedValue(undefined),
+				findMany: vi.fn().mockResolvedValue([]),
+			},
 			customDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
 			project: { findFirst: vi.fn().mockResolvedValue(undefined) },
 		};
@@ -639,10 +651,19 @@ describe("resolveDeployment", () => {
 			.mockResolvedValueOnce(undefined);
 		(
 			db as unknown as {
-				query: Record<string, { findFirst: ReturnType<typeof vi.fn> }>;
+				query: Record<
+					string,
+					{
+						findFirst: ReturnType<typeof vi.fn>;
+						findMany?: ReturnType<typeof vi.fn>;
+					}
+				>;
 			}
 		).query = {
-			organizationDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			organizationDomain: {
+				findFirst: vi.fn().mockResolvedValue(undefined),
+				findMany: vi.fn().mockResolvedValue([]),
+			},
 			customDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
 			project: { findFirst: projectFindFirst },
 		};
@@ -664,10 +685,19 @@ describe("resolveDeployment", () => {
 		const projectFindFirst = vi.fn().mockResolvedValue(undefined);
 		(
 			db as unknown as {
-				query: Record<string, { findFirst: ReturnType<typeof vi.fn> }>;
+				query: Record<
+					string,
+					{
+						findFirst: ReturnType<typeof vi.fn>;
+						findMany?: ReturnType<typeof vi.fn>;
+					}
+				>;
 			}
 		).query = {
-			organizationDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
+			organizationDomain: {
+				findFirst: vi.fn().mockResolvedValue(undefined),
+				findMany: vi.fn().mockResolvedValue([]),
+			},
 			customDomain: { findFirst: vi.fn().mockResolvedValue(undefined) },
 			project: { findFirst: projectFindFirst },
 		};

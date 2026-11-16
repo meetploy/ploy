@@ -53,7 +53,12 @@ const prepareSchema = scopeSchema
 	.strict();
 const projectParams = z.object({ projectId: z.string().min(1).max(128) });
 const operationParams = projectParams.extend({
-	operationId: z.string().min(1).max(128),
+	// Interpolated into the sandbox service URL, so it must stay one segment.
+	operationId: z
+		.string()
+		.min(1)
+		.max(128)
+		.regex(/^[A-Za-z0-9_-]+$/),
 });
 const resultSchema = z.object({
 	operation: z.object({
