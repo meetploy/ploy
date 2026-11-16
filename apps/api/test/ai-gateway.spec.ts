@@ -295,6 +295,95 @@ for (const [name, routes] of [
 			expect(response.status).toBe(400);
 			expect(mocks.fetch).not.toHaveBeenCalled();
 		});
+		it("re-namespaces app attribution and sets Ploy attribution last", async () => {
+			const response = await request(undefined, {
+				headers: {
+					authorization: `Bearer ${token}`,
+					"x-llmgateway-uid": "user-1",
+					"x-llmgateway-route": "/api/chat",
+					"x-llmgateway-ploy-organization": "victim",
+					"x-llmgateway-ploy-deployment": "victim",
+					"x-llmgateway-app-ploy-project": "victim",
+					"x-llmgateway-thinking-type": "enabled",
+					"x-llmgateway-tenant-id": "spoof",
+					"x-llmgateway-bad": "x".repeat(257),
+					"x-source": "victim.example",
+					"http-referer": "https://app.example/chat",
+					"x-title": "Claude Code",
+					"user-agent": "claude-cli/1.0",
+				},
+			});
+			await response.text();
+			expect(response.status).toBe(200);
+			const headers = mocks.fetch.mock.calls[0][1].headers as Headers;
+			const event = mocks.record.mock.calls[0][0] as AIUsageEvent;
+			expect(headers.get("x-source")).toBe("meetploy.com");
+			expect(headers.get("user-agent")).toBe("ploy-ai-proxy");
+			expect(headers.has("http-referer")).toBe(false);
+			expect(headers.has("x-title")).toBe(false);
+			expect(
+				Object.fromEntries(
+					[...headers].filter(([name]) => name.startsWith("x-llmgateway-")),
+				),
+			).toEqual({
+				"x-llmgateway-app-referer": "https://app.example/chat",
+				"x-llmgateway-app-source": "victim.example",
+				"x-llmgateway-app-title": "Claude Code",
+				"x-llmgateway-app-route": "/api/chat",
+				"x-llmgateway-app-tenant-id": "spoof",
+				"x-llmgateway-app-uid": "user-1",
+				"x-llmgateway-ploy-deployment": "deployment",
+				"x-llmgateway-ploy-organization": "org",
+				"x-llmgateway-ploy-project": "project",
+				"x-llmgateway-ploy-request-id": event.id,
+			});
+			expect(event).toMatchObject({
+				attribution: {
+					referer: "https://app.example/chat",
+					source: "victim.example",
+					title: "Claude Code",
+					route: "/api/chat",
+					"tenant-id": "spoof",
+					uid: "user-1",
+				},
+				attributionDropped: 5,
+			});
+		});
+		it("attributes a decoded gzip body and rejects a prompt model alongside it", async () => {
+			const response = await request(undefined, {
+				body: new Uint8Array(gzipSync(Buffer.from(body))),
+				headers: {
+					authorization: `Bearer ${token}`,
+					"content-encoding": "gzip",
+					"x-llmgateway-uid": "user-1",
+				},
+			});
+			await response.text();
+			expect(response.status).toBe(200);
+			const init = mocks.fetch.mock.calls[0][1] as RequestInit;
+			const headers = init.headers as Headers;
+			expect(JSON.parse(init.body as string)).toEqual(JSON.parse(body));
+			expect(headers.has("content-encoding")).toBe(false);
+			expect(headers.get("x-llmgateway-app-uid")).toBe("user-1");
+			const rejected = await request(undefined, {
+				body: new Uint8Array(
+					gzipSync(Buffer.from('{"model":"@prompt/x","messages":[]}')),
+				),
+				headers: {
+					authorization: `Bearer ${token}`,
+					"content-encoding": "gzip",
+					"x-llmgateway-uid": "user-1",
+				},
+			});
+			expect(rejected.status).toBe(400);
+			expect(mocks.fetch).toHaveBeenCalledTimes(1);
+		});
+		it("omits attribution fields from usage when none were sent", async () => {
+			await (await request()).text();
+			const event = mocks.record.mock.calls[0][0] as AIUsageEvent;
+			expect(event).not.toHaveProperty("attribution");
+			expect(event).not.toHaveProperty("attributionDropped");
+		});
 		it("allows query auth only in development and never forwards the token", async () => {
 			vi.stubEnv("NODE_ENV", "production");
 			expect(

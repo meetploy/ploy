@@ -252,6 +252,11 @@ for (const [name, routes] of [
 			]) {
 				expect(headers.has(header)).toBe(false);
 			}
+			expect(headers.get("x-llmgateway-ploy-tenant")).toBe("tenant");
+			expect(headers.get("x-llmgateway-ploy-task")).toBe("task");
+			expect(headers.get("x-llmgateway-ploy-grant")).toBe("grant");
+			expect(headers.has("x-llmgateway-app-tenant-id")).toBe(false);
+			expect(mocks.record.mock.calls[0][0]).not.toHaveProperty("attribution");
 			expect(mocks.record).toHaveBeenCalledWith(
 				expect.objectContaining({
 					tenantId: "tenant",

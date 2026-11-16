@@ -426,6 +426,54 @@ export default {
 };
 ```
 
+## Request Attribution
+
+Tag AI requests with your own metadata, such as a user, route or feature, by sending `x-llmgateway-<key>` headers. This is the [LLM Gateway metadata](https://docs.llmgateway.io/features/metadata) convention, so code that already sends these headers to LLM Gateway works unchanged.
+
+```typescript
+const openai = new OpenAI({
+	baseURL: env.PLOY_AI_URL,
+	apiKey: env.PLOY_AI_TOKEN,
+	defaultHeaders: {
+		"x-llmgateway-feature": "chat",
+		"x-llmgateway-route": "/api/chat",
+	},
+});
+
+await openai.chat.completions.create(
+	{ model: "gpt-4o-mini", messages },
+	{ headers: { "x-llmgateway-uid": userId } },
+);
+
+// env.AI.run() takes the same headers through extraHeaders
+await env.AI.run(model, inputs, {
+	extraHeaders: { "x-llmgateway-uid": userId },
+});
+```
+
+Ploy calls the upstream gateway with its own credentials, so it never forwards these headers as is. Each accepted header is passed upstream as `x-llmgateway-app-<key>`, and Ploy then adds its own attribution (`x-llmgateway-ploy-*`: organization, project, deployment and request ID). Your headers can't set or override Ploy's attribution, billing or routing.
+
+The plain source headers that LLM Gateway uses to identify a request's origin are handled the same way. Ploy sends its own `x-source` and `user-agent` upstream. The app's `x-source`, `HTTP-Referer` and `X-Title` (or `X-OpenRouter-Title`) become the `source`, `referer` and `title` attribution keys, unless you also send that key as `x-llmgateway-<key>`. `User-Agent` isn't kept.
+
+Accepted values are stored with each request's AI usage. You can read them under `metadata.attribution` in your deployment's AI request logs.
+
+| Rule     | Limit                                                                                                                            |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Key      | Lowercase letters, digits and `-`, starting with a letter or digit, up to 40 characters                                          |
+| Value    | Printable ASCII, trimmed, 1–256 characters                                                                                       |
+| Count    | Up to 16 keys and 2 KiB of keys plus values per request. When there are too many, the first keys in alphabetical order are kept. |
+| Reserved | `app-*`, `ploy-*`, `smart-*`, `prompt-*`, `thinking-type`, `key` and `cache`                                                     |
+
+Headers that break a rule are dropped instead of failing the request. The number dropped is recorded as `metadata.attributionDropped`. Requests made with a [delegated token](/ai/delegation) can't set attribution; Ploy attributes them to the signed tenant, task and grant instead.
+
+<Callout type="warn">
+	Attribution values are visible to the Ploy operator, because they are stored
+	in the logs of Ploy's upstream AI gateway account as well as in your own usage
+	logs. Don't send raw personal data such as email addresses, names or IP
+	addresses. Use opaque or pseudonymous IDs, such as your app's internal user
+	UUID, and hash the ones that identify a person outside your app.
+</Callout>
+
 ## Token Usage and Billing
 
 Monitor token consumption in API responses:
