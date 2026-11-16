@@ -192,6 +192,65 @@ describe("file storage scope", () => {
 		);
 	});
 
+	it("signs from a cold cache and serves the URL", async () => {
+		const { env, lookups } = s3Env({
+			PLOY_FILES_ORIGIN: "https://files.example",
+		});
+		const url = await sign(env, { key: "a.txt" });
+		expect(new URL(url).searchParams.get("v")).toBe("2");
+		expect(lookups).toHaveLength(1);
+		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
+			200,
+		);
+		expect(lookups).toHaveLength(1);
+	});
+
+	it("refreshes a cache older than the URL, e.g. one revoked on another instance", async () => {
+		const { env, storages, lookups } = s3Env({
+			PLOY_FILES_ORIGIN: "https://files.example",
+		});
+		const old = await sign(env, { key: "a.txt" });
+		storages.fs_1.signingVersion = 3;
+		const fresh = await sign(env, { key: "a.txt" });
+		expect(new URL(fresh).searchParams.get("v")).toBe("3");
+
+		// This instance caches version 2, as if it served before the revoke.
+		storages.fs_1.signingVersion = 2;
+		clearFsStorageCache();
+		expect((await handleFilesOriginRequest(new Request(old), env)).status).toBe(
+			200,
+		);
+		storages.fs_1.signingVersion = 3;
+
+		const before = lookups.length;
+		expect(
+			(await handleFilesOriginRequest(new Request(fresh), env)).status,
+		).toBe(200);
+		expect(lookups.length).toBe(before + 1);
+		expect((await handleFilesOriginRequest(new Request(old), env)).status).toBe(
+			410,
+		);
+	});
+
+	it("keeps serving old URLs from a stale cache until it expires", async () => {
+		const { env, storages } = s3Env({
+			PLOY_FILES_ORIGIN: "https://files.example",
+		});
+		const url = await sign(env, { key: "a.txt" });
+		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
+			200,
+		);
+		storages.fs_1.signingVersion = 3;
+		// Another instance revoked; this one has not refreshed yet.
+		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
+			200,
+		);
+		clearFsStorageCache();
+		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
+			410,
+		);
+	});
+
 	it("falls back to the app's own /_ploy/fs path, for its own organization only", async () => {
 		const { env } = s3Env();
 		const url = await sign(env, { key: "a.txt" });

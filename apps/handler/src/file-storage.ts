@@ -50,8 +50,13 @@ interface StorageRecord {
 }
 
 /**
- * Storage lookups behind signed URLs, cached briefly: revoking a storage's
- * URLs or deleting it takes effect within this TTL.
+ * Storage lookups behind signed URLs, cached per handler instance.
+ *
+ * Signing always reads the current version, so a link minted right after a
+ * revocation works on every instance: an instance whose cached version is
+ * older than a URL's refreshes it. A revoked or deleted storage's old URLs
+ * keep working on an instance that cached it until its entry expires, up to
+ * this TTL after the revocation.
  */
 const STORAGE_CACHE_TTL_MS = 30_000;
 const STORAGE_CACHE_MAX = 1000;
@@ -63,9 +68,19 @@ const storageCache = new Map<
 async function lookupStorage(
 	env: FileStorageEnv,
 	fsId: string,
+	options: { fresh?: boolean; minVersion?: number } = {},
 ): Promise<StorageRecord | null> {
 	const cached = storageCache.get(fsId);
-	if (cached && cached.expires > Date.now()) {
+	if (
+		!options.fresh &&
+		cached &&
+		cached.expires > Date.now() &&
+		!(
+			options.minVersion !== undefined &&
+			cached.record &&
+			cached.record.signingVersion < options.minVersion
+		)
+	) {
 		return cached.record;
 	}
 	const response = await env.internal.fetch(
@@ -205,7 +220,9 @@ export async function handleFsScopedRequest(
 			sign: async (sign: FsSignRequest) => {
 				// The signing version from the same lookup that verifies URLs, so
 				// links minted right after a revocation work at once.
-				const record = await lookupStorage(env, storage.fsId);
+				const record = await lookupStorage(env, storage.fsId, {
+					fresh: true,
+				});
 				if (!record) {
 					throw new FsError(404, "File storage not found", "not_found");
 				}
@@ -227,8 +244,11 @@ export async function handleFsScopedRequest(
 }
 
 function resolveSignedStorage(env: FileStorageEnv) {
-	return async (fsId: string): Promise<FsSignedStorage | null> => {
-		const record = await lookupStorage(env, fsId);
+	return async (
+		fsId: string,
+		version: number,
+	): Promise<FsSignedStorage | null> => {
+		const record = await lookupStorage(env, fsId, { minVersion: version });
 		return record
 			? {
 					organizationId: record.organizationId,
