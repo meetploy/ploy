@@ -152,6 +152,7 @@ export function createRefreshToken(): string {
 export function verifySessionToken(
 	token: string,
 	secret: string,
+	options: { allowExpired?: boolean } = {},
 ): SessionPayload | null {
 	const parts = token.split(".");
 	if (parts.length !== 3) {
@@ -171,7 +172,7 @@ export function verifySessionToken(
 		typeof payload.sub !== "string" ||
 		typeof payload.exp !== "number" ||
 		typeof payload.jti !== "string" ||
-		payload.exp <= Math.floor(Date.now() / 1000)
+		(!options.allowExpired && payload.exp <= Math.floor(Date.now() / 1000))
 	) {
 		return null;
 	}

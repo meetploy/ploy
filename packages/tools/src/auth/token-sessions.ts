@@ -217,26 +217,30 @@ async function reusedRefreshToken(
 ): Promise<NativeSessionTokens> {
 	const deadline = now + REFRESH_RACE_WAIT_MS;
 	let current: RefreshRow | undefined = row;
-	while (
-		current?.used_at &&
-		Date.parse(current.used_at) + REFRESH_TOKEN_REUSE_GRACE_MS >= Date.now()
-	) {
+	while (current) {
 		if (current.revoked === 1) {
 			throw invalidGrant();
 		}
-		const successor = openSuccessor(rt, current);
+		const inGrace =
+			current.used_at !== null &&
+			Date.parse(current.used_at) + REFRESH_TOKEN_REUSE_GRACE_MS >= Date.now();
+		const successor = inGrace ? openSuccessor(rt, current) : null;
 		if (successor) {
 			return successor;
 		}
-		// The winning request is still minting the successor.
-		if (
-			!current.successor?.startsWith(PENDING_SUCCESSOR) ||
-			Date.now() > deadline
-		) {
+		if (!current.successor?.startsWith(PENDING_SUCCESSOR)) {
 			break;
+		}
+		if (!inGrace || Date.now() > deadline) {
+			// The winning request never finished, e.g. after a failed write.
+			// That is not a sign of a stolen token, so the session survives.
+			throw invalidGrant();
 		}
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		current = await findRefreshRow(rt, "id", row.id);
+	}
+	if (!current) {
+		throw invalidGrant();
 	}
 	await revokeSessionById(rt, row.session_id);
 	throw new NativeSessionError(
@@ -353,7 +357,10 @@ export async function revokeNativeSession(
 			(await findRefreshRow(rt, "token_hash", hashToken(token)))?.session_id ??
 			null;
 	} else {
-		sessionId = verifySessionToken(token, rt.secret)?.jti ?? null;
+		// An expired access token still names its session; the signature is
+		// checked all the same.
+		sessionId =
+			verifySessionToken(token, rt.secret, { allowExpired: true })?.jti ?? null;
 	}
 	if (!sessionId) {
 		return null;

@@ -190,9 +190,11 @@ describe("auth-native emulator", () => {
 		).toBeLessThanOrEqual(300_000);
 		expect((await me(first.session.accessToken)).status).toBe(200);
 
-		const replay = await post("/sign-in/google", { idToken });
-		expect(replay.status).toBe(401);
-		expect(await replay.json()).toMatchObject({ code: "id_token_replayed" });
+		// Google's SDKs hand back a cached token, so without a nonce it may sign
+		// in again.
+		const cached = await post("/sign-in/google", { idToken });
+		expect(cached.status).toBe(200);
+		expect(((await cached.json()) as { newUser: boolean }).newUser).toBe(false);
 
 		const refreshed = await post("/refresh", {
 			refreshToken: first.session.refreshToken,
@@ -218,6 +220,21 @@ describe("auth-native emulator", () => {
 			refreshToken: second.refreshToken,
 		});
 		expect(afterSignOut.status).toBe(401);
+	});
+
+	test("signs in only once with a token that carries a nonce", async () => {
+		const idToken = googleIdToken({ nonce: "e2e-nonce" });
+		const first = await post("/sign-in/google", {
+			idToken,
+			nonce: "e2e-nonce",
+		});
+		expect(first.status).toBe(200);
+		const replay = await post("/sign-in/google", {
+			idToken,
+			nonce: "e2e-nonce",
+		});
+		expect(replay.status).toBe(401);
+		expect(await replay.json()).toMatchObject({ code: "id_token_replayed" });
 	});
 
 	test("refuses tokens for another client", async () => {

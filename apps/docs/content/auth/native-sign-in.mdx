@@ -14,9 +14,9 @@ Ploy checks every ID token before it signs anyone in:
 
 - The RS256 signature is checked against the provider's published keys.
 - The issuer must match exactly, and the audience must be one of your configured client IDs. For Google, the authorized party (`azp`) must be one of your app client IDs.
-- The token must not be expired (60 seconds of clock skew are tolerated) and must have been issued within the last 10 minutes.
+- The token must not be expired. 60 seconds of clock skew are tolerated.
 - The nonce must match when the app sends one.
-- Each ID token signs in only once.
+- Apple tokens, and Google tokens sent with a nonce, must have been issued within the last 10 minutes, and each signs in only once. See [Nonces and token reuse](#nonces-and-token-reuse) for Google tokens without a nonce.
 
 ## Configure the providers
 
@@ -38,18 +38,24 @@ ploy api auth update my-app --org <org-id> --provider apple \
 
 ### Google
 
-| Field                    | Value                                                                                                                    |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| Client ID                | Your **Web application** client ID. Pass it to the SDK as `serverClientId`, so ID tokens are issued to it.               |
-| Additional client IDs    | Other client IDs that tokens may be issued to, if any.                                                                   |
-| Authorized parties (azp) | Your iOS and Android client IDs. When set, only tokens that your apps requested are accepted.                            |
-| Require a nonce          | Turn it on once every app version sends a nonce. Until then, a nonce that the Google SDK adds on its own is not checked. |
+| Field                    | Value                                                                                                      |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Client ID                | Your **Web application** client ID. Pass it to the SDK as `serverClientId`, so ID tokens are issued to it. |
+| Additional client IDs    | Other client IDs that tokens may be issued to, if any.                                                     |
+| Authorized parties (azp) | Your iOS and Android client IDs. When set, only tokens that your apps requested are accepted.              |
+| Require a nonce          | Recommended once every app version sends a nonce. See [Nonces and token reuse](#nonces-and-token-reuse).   |
 
 ```bash
 ploy api auth update my-app --org <org-id> --provider google \
   --authorized-party 1234-ios.apps.googleusercontent.com \
   --authorized-party 1234-android.apps.googleusercontent.com
 ```
+
+### Nonces and token reuse
+
+Google's SDKs hand back a cached ID token for up to its one-hour lifetime, for example when a user signs out and in again. So that this keeps working for apps that send no nonce, a Google token sent without a nonce is only checked for expiry. It may sign in more than once within its lifetime, and a nonce that the SDK added on its own is not checked.
+
+A Google token sent with a nonce, and every Apple token, must be at most 10 minutes old and signs in only once. Turn on **Require a nonce** once every app version you support sends one. Then a leaked Google ID token can no longer be used to sign in while it is still valid.
 
 ### Native access token lifetime
 
@@ -151,8 +157,10 @@ A failed refresh answers `401` with `invalid_grant` or `refresh_token_reused`. S
 
 ## Sign out
 
+Send the refresh token. It ends the session even after the access token expired:
+
 ```ts
-await env.PLOY_AUTH.revokeSession(refreshToken); // the access token works too
+await env.PLOY_AUTH.revokeSession(refreshToken);
 ```
 
 ```http
@@ -210,7 +218,7 @@ In the Apple Developer portal, set the server-to-server notification endpoint of
 https://<your-domain>/_ploy/auth/apple/notifications
 ```
 
-Ploy verifies each notification against Apple's signing keys and handles these events:
+Ploy verifies each notification against Apple's signing keys and handles each delivery once. An event from before the user last signed in with Apple is ignored, so a delayed delivery cannot undo a newer sign-in. Ploy handles these events:
 
 | Event                               | What Ploy does                                                                                                  |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -219,19 +227,19 @@ Ploy verifies each notification against Apple's signing keys and handles these e
 
 ## Errors
 
-| Status | Code                   | Meaning                                                               |
-| ------ | ---------------------- | --------------------------------------------------------------------- |
-| 401    | `invalid_id_token`     | The signature, issuer or issue time is invalid.                       |
-| 401    | `invalid_audience`     | The token was issued for a client ID that is not configured.          |
-| 401    | `id_token_expired`     | The token expired or is older than 10 minutes.                        |
-| 401    | `nonce_mismatch`       | The nonce does not match, or only one side has one.                   |
-| 401    | `nonce_required`       | **Require a nonce** is on and no nonce was sent.                      |
-| 401    | `id_token_replayed`    | This ID token was already used. Get a new one from the SDK.           |
-| 403    | `reauth_required`      | Linking needs a session that signed in within the last 10 minutes.    |
-| 409    | `account_exists`       | The email address belongs to an account the token may not sign in to. |
-| 409    | `identity_in_use`      | The provider account is linked to another user.                       |
-| 429    | `rate_limited`         | Too many attempts from this IP address or for this provider account.  |
-| 503    | `provider_unavailable` | The provider's signing keys could not be loaded. Retry later.         |
+| Status | Code                   | Meaning                                                                |
+| ------ | ---------------------- | ---------------------------------------------------------------------- |
+| 401    | `invalid_id_token`     | The signature, issuer or issue time is invalid.                        |
+| 401    | `invalid_audience`     | The token was issued for a client ID that is not configured.           |
+| 401    | `id_token_expired`     | The token expired, or it must be fresh and is older than 10 minutes.   |
+| 401    | `nonce_mismatch`       | The nonce does not match, or only one side has one.                    |
+| 401    | `nonce_required`       | **Require a nonce** is on and no nonce was sent.                       |
+| 401    | `id_token_replayed`    | This single-use ID token was already used. Get a new one from the SDK. |
+| 403    | `reauth_required`      | Linking needs a session that signed in within the last 10 minutes.     |
+| 409    | `account_exists`       | The email address belongs to an account the token may not sign in to.  |
+| 409    | `identity_in_use`      | The provider account is linked to another user.                        |
+| 429    | `rate_limited`         | Too many attempts from this IP address or for this provider account.   |
+| 503    | `provider_unavailable` | The provider's signing keys could not be loaded. Retry later.          |
 
 The binding throws an error with the same `status` and `code` properties.
 

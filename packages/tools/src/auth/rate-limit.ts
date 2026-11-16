@@ -25,6 +25,10 @@ export const AUTH_RATE_LIMITS = {
 	signinPerEmail: { limit: 10, windowSeconds: 15 * 60 },
 	/** Native ID-token sign-ins of one provider account. */
 	idTokenPerSubject: { limit: 10, windowSeconds: 5 * 60 },
+	/** Signed provider notifications, e.g. from Apple's delivery servers. */
+	notificationPerIp: { limit: 1000, windowSeconds: 5 * 60 },
+	/** Verified provider notifications about one provider account. */
+	notificationPerSubject: { limit: 10, windowSeconds: 5 * 60 },
 	/** Refresh token exchanges and revocations from one IP. */
 	tokenPerIp: { limit: 120, windowSeconds: 5 * 60 },
 	/** Session reads and sign-outs. */

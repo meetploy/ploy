@@ -234,12 +234,76 @@ describe("native ID-token sign-in", () => {
 		expect((await me(env.app, body.session.accessToken)).status).toBe(200);
 	});
 
-	it("refuses a replayed ID token", async () => {
-		const idToken = googleToken(env.issuer);
-		await env.app.request("/oauth/google/id-token", post({ idToken }));
-		const replay = await env.app.request(
+	it("accepts a cached Google token again without a nonce", async () => {
+		// Google's SDKs return the same ID token for up to its lifetime.
+		const idToken = googleToken(env.issuer, { iat: nowSeconds() - 30 * 60 });
+		const first = await env.app.request(
 			"/oauth/google/id-token",
 			post({ idToken }),
+		);
+		expect(first.status).toBe(200);
+		const again = await env.app.request(
+			"/oauth/google/id-token",
+			post({ idToken }),
+		);
+		expect(again.status).toBe(200);
+		expect(((await again.json()) as SignInResponse).newUser).toBe(false);
+	});
+
+	it("keeps Google tokens with a nonce fresh and single-use", async () => {
+		const idToken = googleToken(env.issuer, { nonce: "n-1" });
+		const first = await env.app.request(
+			"/oauth/google/id-token",
+			post({ idToken, nonce: "n-1" }),
+		);
+		expect(first.status).toBe(200);
+		const replay = await env.app.request(
+			"/oauth/google/id-token",
+			post({ idToken, nonce: "n-1" }),
+		);
+		expect(replay.status).toBe(401);
+		expect(await replay.json()).toMatchObject({ code: "id_token_replayed" });
+
+		const cached = await env.app.request(
+			"/oauth/google/id-token",
+			post({
+				idToken: googleToken(env.issuer, {
+					nonce: "n-2",
+					iat: nowSeconds() - 30 * 60,
+				}),
+				nonce: "n-2",
+			}),
+		);
+		expect(await cached.json()).toMatchObject({ code: "id_token_expired" });
+	});
+
+	it("keeps Google tokens single-use when a nonce is required", async () => {
+		const strict = setup({
+			providers: {
+				google: {
+					clientId: GOOGLE_WEB,
+					clientSecret: "google-secret",
+					authorizedParties: [GOOGLE_IOS],
+					requireNonce: true,
+				},
+			},
+		});
+		const cached = await strict.app.request(
+			"/oauth/google/id-token",
+			post({ idToken: googleToken(strict.issuer) }),
+		);
+		expect(await cached.json()).toMatchObject({ code: "nonce_required" });
+	});
+
+	it("refuses a replayed Apple token", async () => {
+		const idToken = appleToken(env.issuer);
+		await env.app.request(
+			"/oauth/apple/id-token",
+			post({ idToken, nonce: "raw-nonce" }),
+		);
+		const replay = await env.app.request(
+			"/oauth/apple/id-token",
+			post({ idToken, nonce: "raw-nonce" }),
 		);
 		expect(replay.status).toBe(401);
 		expect(await replay.json()).toMatchObject({ code: "id_token_replayed" });
@@ -465,6 +529,33 @@ describe("native token pairs", () => {
 		expect((await refresh(env.app, second.refreshToken)).status).toBe(401);
 	});
 
+	it("revokes a session by an expired access token", async () => {
+		const env = setup({ accessTokenTtl: 300 });
+		const session = await signIn(env);
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(Date.now() + 301_000);
+		await env.app.request(
+			"/token/revoke",
+			post({ token: session.accessToken }),
+		);
+		expect((await refresh(env.app, session.refreshToken)).status).toBe(401);
+	});
+
+	it("does not treat an unfinished rotation as theft", async () => {
+		const env = setup();
+		const first = await signIn(env);
+		// A rotation that claimed the token but never stored its successor.
+		env.store.db
+			.prepare(
+				"UPDATE ploy_refresh_tokens SET used_at = ?, successor = 'pending:x'",
+			)
+			.run(new Date(Date.now() - 60_000).toISOString());
+		const retry = await refresh(env.app, first.refreshToken);
+		expect(retry.status).toBe(401);
+		expect(await retry.json()).toMatchObject({ code: "invalid_grant" });
+		expect((await me(env.app, first.accessToken)).status).toBe(200);
+	});
+
 	it("revokes a session by its refresh or access token", async () => {
 		const env = setup();
 		const session = await signIn(env);
@@ -667,6 +758,7 @@ describe("Sign in with Apple compliance", () => {
 						type: "email-disabled",
 						sub: "apple-sub",
 						email: "x1@privaterelay.appleid.com",
+						event_time: Date.now(),
 					},
 				}),
 			}),
@@ -674,5 +766,64 @@ describe("Sign in with Apple compliance", () => {
 		expect(
 			env.store.db.prepare("SELECT email_verified FROM ploy_identities").get(),
 		).toEqual({ email_verified: 0 });
+	});
+
+	it("ignores replayed and stale notifications", async () => {
+		const env = setup();
+		const signIn = async (iat: number) =>
+			(await (
+				await env.app.request(
+					"/oauth/apple/id-token",
+					post({
+						idToken: appleToken(env.issuer, { iat }),
+						nonce: "raw-nonce",
+					}),
+				)
+			).json()) as SignInResponse;
+		await signIn(nowSeconds());
+		const revoked = env.issuer.token({
+			iss: "https://appleid.apple.com",
+			aud: APPLE_BUNDLE,
+			iat: nowSeconds(),
+			events: JSON.stringify({
+				type: "consent-revoked",
+				sub: "apple-sub",
+				event_time: Date.now(),
+			}),
+		});
+		await env.app.request("/apple/notifications", post({ payload: revoked }));
+		const count = () =>
+			env.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_identities").get();
+		expect(count()).toEqual({ n: 0 });
+
+		// The user signs in with Apple again; the old event must not undo it.
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const { session } = await signIn(nowSeconds() - 1);
+		expect(count()).toEqual({ n: 1 });
+		const replay = await env.app.request(
+			"/apple/notifications",
+			post({ payload: revoked }),
+		);
+		expect(replay.status).toBe(200);
+		expect(count()).toEqual({ n: 1 });
+
+		const stale = await env.app.request(
+			"/apple/notifications",
+			post({
+				payload: env.issuer.token({
+					iss: "https://appleid.apple.com",
+					aud: APPLE_BUNDLE,
+					iat: nowSeconds(),
+					events: {
+						type: "account-delete",
+						sub: "apple-sub",
+						event_time: Date.now() - 60 * 60 * 1000,
+					},
+				}),
+			}),
+		);
+		expect(stale.status).toBe(200);
+		expect(count()).toEqual({ n: 1 });
+		expect((await me(env.app, session.accessToken)).status).toBe(200);
 	});
 });

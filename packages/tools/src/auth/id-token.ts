@@ -432,7 +432,7 @@ export interface IdTokenProfile extends OAuthProfile {
  * Apple's `email_verified` may be the string "true", and private relay
  * addresses are verified by Apple. Google's address is trusted for linking
  * to an existing account only when Google is authoritative for it: a
- * gmail.com address or a Workspace account (`hd`). Other verified Google
+ * gmail.com or googlemail.com address, or a Workspace account (`hd`). Other verified Google
  * addresses can still create a new, verified account.
  */
 export function idTokenProfile(
@@ -463,6 +463,7 @@ export function idTokenProfile(
 	const verified = email !== null && isTrue(claims.email_verified);
 	const authoritative =
 		lowerEmail.endsWith("@gmail.com") ||
+		lowerEmail.endsWith("@googlemail.com") ||
 		(typeof claims.hd === "string" && claims.hd.length > 0);
 	return {
 		providerUserId: String(claims.sub),

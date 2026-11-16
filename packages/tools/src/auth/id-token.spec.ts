@@ -345,6 +345,13 @@ describe("idTokenProfile", () => {
 		expect(idTokenProfile("google", googleClaims(), null).emailVerified).toBe(
 			true,
 		);
+		expect(
+			idTokenProfile(
+				"google",
+				googleClaims({ email: "ada@googlemail.com" }),
+				null,
+			).emailVerified,
+		).toBe(true);
 		const custom = idTokenProfile(
 			"google",
 			googleClaims({ email: "ada@example.com" }),

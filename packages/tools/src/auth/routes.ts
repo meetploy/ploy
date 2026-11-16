@@ -1654,6 +1654,9 @@ async function usableProviderTokens(
 /** A session may link another sign-in method only this soon after sign-in. */
 const LINK_SESSION_MAX_AGE_MS = 10 * 60 * 1000;
 const ID_TOKEN_PURPOSE = "id_token";
+const APPLE_NOTIFICATION_PURPOSE = "apple_notification";
+/** How long a delivered Apple notification is remembered to refuse replays. */
+const APPLE_NOTIFICATION_RETENTION_SECONDS = 30 * 24 * 60 * 60;
 /** Longest ID token or authorization code accepted. */
 const MAX_NATIVE_CREDENTIAL_LENGTH = 16 * 1024;
 
@@ -1702,31 +1705,30 @@ async function freshSessionUser(
 }
 
 /**
- * Remember a verified ID token until it expires, so it signs in only once.
- * Throws when it was already used.
+ * Remember a signed provider credential until `expiresAt` (seconds), so it
+ * is accepted only once. Returns false when it was already used.
  */
-async function consumeIdToken(
+async function consumeOnce(
 	rt: AuthRuntime,
-	idToken: string,
-	expiresAt: number | null,
-): Promise<void> {
+	purpose: string,
+	credential: string,
+	expiresAt: number,
+): Promise<boolean> {
 	const timestamp = now();
 	await rt.store.execute(
 		`DELETE FROM ${rt.tables.tokens} WHERE purpose = ? AND expires_at < ?`,
-		[ID_TOKEN_PURPOSE, timestamp],
+		[purpose, timestamp],
 	);
 	const id = randomUUID();
-	const tokenHash = hashToken(`${ID_TOKEN_PURPOSE}:${idToken}`);
+	const tokenHash = hashToken(`${purpose}:${credential}`);
 	await rt.store.execute(
 		`INSERT OR IGNORE INTO ${rt.tables.tokens} (id, purpose, token_hash, email, expires_at, created_at)
 		 VALUES (?, ?, ?, '', ?, ?)`,
 		[
 			id,
-			ID_TOKEN_PURPOSE,
+			purpose,
 			tokenHash,
-			new Date(
-				((expiresAt ?? Math.floor(Date.now() / 1000)) + 60) * 1000,
-			).toISOString(),
+			new Date(expiresAt * 1000).toISOString(),
 			timestamp,
 		],
 	);
@@ -1734,13 +1736,23 @@ async function consumeIdToken(
 		`SELECT id FROM ${rt.tables.tokens} WHERE token_hash = ?`,
 		[tokenHash],
 	);
-	if (row?.id !== id) {
-		throw new AuthHttpError(
-			401,
-			"This ID token was already used. Sign in again.",
-			"id_token_replayed",
-		);
-	}
+	return row?.id === id;
+}
+
+/**
+ * Whether an ID token must be fresh and single-use. Apple issues a new token
+ * for every authorization, and a nonce makes every token unique. Google's
+ * SDKs hand back a cached token for up to its lifetime, so without a nonce
+ * a Google token is only checked for expiry, like other providers do.
+ */
+function strictIdToken(
+	provider: IdTokenProvider,
+	credentials: OAuthCredentials,
+	nonce: string | null,
+): boolean {
+	return (
+		provider === "apple" || nonce !== null || credentials.requireNonce === true
+	);
 }
 
 function idTokenAudiences(credentials: OAuthCredentials): string[] {
@@ -1783,6 +1795,7 @@ async function signInWithIdToken(
 		);
 	}
 	const fetchFn = rt.fetch ?? fetch;
+	const strict = strictIdToken(provider, credentials, input.nonce);
 	let verified;
 	try {
 		verified = await verifyIdToken({
@@ -1792,6 +1805,7 @@ async function signInWithIdToken(
 			authorizedParties: credentials.authorizedParties ?? [],
 			nonce: input.nonce,
 			requireNonce: credentials.requireNonce ?? false,
+			maxAgeSeconds: strict ? undefined : null,
 			fetch: fetchFn,
 			jwksUrl: rt.jwksUrls?.[provider],
 		});
@@ -1799,7 +1813,21 @@ async function signInWithIdToken(
 		throw error instanceof IdTokenError ? idTokenHttpError(error) : error;
 	}
 	await rateLimit(rt, "idTokenPerSubject", `${provider}:${verified.sub}`);
-	await consumeIdToken(rt, input.idToken, verified.expiresAt);
+	if (
+		strict &&
+		!(await consumeOnce(
+			rt,
+			ID_TOKEN_PURPOSE,
+			input.idToken,
+			(verified.expiresAt ?? Math.floor(Date.now() / 1000)) + 60,
+		))
+	) {
+		throw new AuthHttpError(
+			401,
+			"This ID token was already used. Sign in again.",
+			"id_token_replayed",
+		);
+	}
 
 	const linkUser = input.linkToken
 		? await freshSessionUser(rt, input.linkToken)
@@ -1883,6 +1911,8 @@ interface AppleNotificationEvent {
 	type?: unknown;
 	sub?: unknown;
 	email?: unknown;
+	/** Milliseconds since the epoch. */
+	event_time?: unknown;
 }
 
 function parseAppleEvent(raw: unknown): AppleNotificationEvent | null {
@@ -3144,7 +3174,7 @@ export function createAuthRoutes(
 	app.post(
 		"/apple/notifications",
 		handle(async (c, rt) => {
-			await rateLimit(rt, "challengePerIp", rt.clientIp);
+			await rateLimit(rt, "notificationPerIp", rt.clientIp);
 			const credentials = rt.settings.providers.apple;
 			if (!credentials) {
 				throw new AuthHttpError(
@@ -3182,11 +3212,43 @@ export function createAuthRoutes(
 				throw new AuthHttpError(400, "Unknown event", "invalid_request");
 			}
 			const sub = event.sub;
-			const [identity] = await rt.store.query<{ id: string; user_id: string }>(
-				`SELECT id, user_id FROM ${rt.tables.identities} WHERE provider = 'apple' AND provider_user_id = ?`,
+			await rateLimit(rt, "notificationPerSubject", `apple:${sub}`);
+			const issuedAt = Number(verified.claims.iat);
+			const fresh = await consumeOnce(
+				rt,
+				APPLE_NOTIFICATION_PURPOSE,
+				payload,
+				Math.max(
+					verified.expiresAt ?? 0,
+					Math.floor(Date.now() / 1000) + APPLE_NOTIFICATION_RETENTION_SECONDS,
+				),
+			);
+			const [identity] = await rt.store.query<{
+				id: string;
+				user_id: string;
+				created_at: string;
+				updated_at: string;
+			}>(
+				`SELECT id, user_id, created_at, updated_at FROM ${rt.tables.identities} WHERE provider = 'apple' AND provider_user_id = ?`,
 				[sub],
 			);
-			if (!identity) {
+			// An event from before the identity last signed in is stale: the user
+			// consented again since, e.g. a replayed or delayed delivery.
+			const eventTime =
+				typeof event.event_time === "number"
+					? event.event_time
+					: issuedAt * 1000;
+			if (
+				!fresh ||
+				!identity ||
+				!(
+					eventTime >=
+					Math.max(
+						Date.parse(identity.created_at),
+						Date.parse(identity.updated_at),
+					)
+				)
+			) {
 				return c.json({ success: true });
 			}
 			switch (event.type) {
