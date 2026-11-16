@@ -59,6 +59,7 @@ interface FsBinding {
 	fsId: string;
 	fsName: string;
 	maxObjectSize: number | null;
+	signingVersion: number;
 }
 
 interface TimerBinding {
@@ -326,7 +327,9 @@ async function getProjectWithBindings(projectId: string) {
 					fileStorageId: true,
 					maxObjectSize: true,
 				},
-				with: { fileStorage: { columns: { name: true } } },
+				with: {
+					fileStorage: { columns: { name: true, signingVersion: true } },
+				},
 			},
 			timerBindings: {
 				columns: { bindingName: true, timerId: true },
@@ -501,6 +504,7 @@ async function resolveProjectBindings(
 		fsId: b.fileStorageId,
 		fsName: b.fileStorage?.name ?? "",
 		maxObjectSize: b.maxObjectSize,
+		signingVersion: b.fileStorage?.signingVersion ?? 0,
 	}));
 	const timerBindings: TimerBinding[] = (
 		projectWithBindings?.timerBindings ?? []

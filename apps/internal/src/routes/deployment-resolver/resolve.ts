@@ -6,6 +6,7 @@ import {
 	resolveRuntimeDeployment,
 } from "@/services/deployment-resolver.js";
 
+import { db } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { resolveMaxLogLineChars } from "@meetploy/shared";
 import { getWebAnalyticsSite } from "@meetploy/tools/web-analytics";
@@ -35,6 +36,22 @@ resolveRoutes.get("/runtime/:projectId/:deploymentId", async (c) => {
 	return c.json(
 		await resolveRuntimeDeployment(projectId, deploymentId, host.toLowerCase()),
 	);
+});
+
+// File storage behind a signed URL: who owns it and its signing version.
+resolveRoutes.get("/fs/:fsId", async (c) => {
+	const fsId = c.req.param("fsId");
+	if (!runtimeScopePattern.test(fsId)) {
+		return c.json({ error: "Invalid file storage ID" }, 400);
+	}
+	const storage = await db.query.fileStorage.findFirst({
+		where: { id: fsId },
+		columns: { organizationId: true, name: true, signingVersion: true },
+	});
+	if (!storage) {
+		return c.json({ error: "File storage not found" }, 404);
+	}
+	return c.json(storage);
 });
 
 const resolveDeploymentRoute = createRoute({
@@ -115,6 +132,7 @@ const resolveDeploymentRoute = createRoute({
 									fsId: z.string(),
 									fsName: z.string(),
 									maxObjectSize: z.number().nullable().optional(),
+									signingVersion: z.number().optional(),
 								}),
 							)
 							.optional(),
