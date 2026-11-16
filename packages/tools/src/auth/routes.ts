@@ -3266,8 +3266,20 @@ export function createAuthRoutes(
 			try {
 				await applyAppleEvent(rt, identity, event.type, event.email);
 			} catch (error) {
-				// Let Apple's retry of this delivery through.
-				await forgetOnce(rt, APPLE_NOTIFICATION_PURPOSE, payload);
+				// Let Apple's retry of this delivery through. A failure to release
+				// it must not hide why the event failed.
+				await forgetOnce(rt, APPLE_NOTIFICATION_PURPOSE, payload).catch(
+					(releaseError: unknown) => {
+						rt.onWarning?.("Apple notification could not be released", {
+							provider: "apple",
+							sub,
+							error:
+								releaseError instanceof Error
+									? releaseError.message
+									: String(releaseError),
+						});
+					},
+				);
 				throw error;
 			}
 			return c.json({ success: true });

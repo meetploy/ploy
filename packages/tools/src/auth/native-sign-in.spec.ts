@@ -810,6 +810,55 @@ describe("Sign in with Apple compliance", () => {
 		).toEqual({ n: 0 });
 	});
 
+	it("reports the event failure when releasing the notification also fails", async () => {
+		const env = setup();
+		await env.app.request(
+			"/oauth/apple/id-token",
+			post({ idToken: appleToken(env.issuer), nonce: "raw-nonce" }),
+		);
+		const execute = env.store.execute;
+		env.store.execute = (sql, params) => {
+			if (
+				sql.startsWith(`UPDATE ${PLOY_AUTH_TABLES.sessions} SET revoked = 1`)
+			) {
+				return Promise.reject(new Error("revoke failed"));
+			}
+			if (
+				sql.startsWith(
+					`DELETE FROM ${PLOY_AUTH_TABLES.tokens} WHERE token_hash`,
+				)
+			) {
+				return Promise.reject(new Error("release failed"));
+			}
+			return execute(sql, params);
+		};
+		const errors: unknown[] = [];
+		env.app.onError((error, c) => {
+			errors.push(error);
+			return c.text("Internal Server Error", 500);
+		});
+		const response = await env.app.request(
+			"/apple/notifications",
+			post({
+				payload: env.issuer.token({
+					iss: "https://appleid.apple.com",
+					aud: APPLE_BUNDLE,
+					iat: nowSeconds(),
+					events: JSON.stringify({
+						type: "consent-revoked",
+						sub: "apple-sub",
+						event_time: Date.now(),
+					}),
+				}),
+			}),
+		);
+		expect(response.status).toBe(500);
+		expect(errors).toEqual([
+			expect.objectContaining({ message: "revoke failed" }),
+		]);
+		expect(env.warnings).toEqual(["Apple notification could not be released"]);
+	});
+
 	it("ignores replayed and stale notifications", async () => {
 		const env = setup();
 		const signIn = async (iat: number) =>
