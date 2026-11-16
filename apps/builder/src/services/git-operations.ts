@@ -197,17 +197,14 @@ export async function cloneOrUpdateRepository(
 
 	// Discard local changes before checkout to avoid conflicts
 	if (dirExists) {
-		// HEAD is unborn when the remote's default branch doesn't exist yet,
-		// e.g. a Ploy Git repository that so far only has a preview branch.
-		// There is nothing to reset to then; `git clean` below still runs.
-		const headResult = await execStream(
-			["git", "rev-parse", "--verify", "--quiet", "HEAD"],
-			{
-				cwd: destDir,
-			},
-		);
-
-		if (headResult.exitCode === 0) {
+		if (await isUnbornHead(destDir)) {
+			// The remote's default branch has no commits yet, e.g. a Ploy Git
+			// repository that so far only has a preview branch. There is nothing
+			// to reset to; `git clean` below still runs.
+			logger.info("HEAD is unborn, skipping reset before checkout", {
+				destDir,
+			});
+		} else {
 			const resetBeforeCheckoutResult = await execStream(
 				["git", "reset", "--hard", "HEAD"],
 				{
@@ -315,4 +312,24 @@ export async function cloneOrUpdateRepository(
 			"git clean",
 		);
 	}
+}
+/**
+ * True only for an unborn HEAD: a symbolic ref to a branch with no commits.
+ * A detached or corrupt HEAD is not unborn, so its reset still fails loudly.
+ */
+export async function isUnbornHead(cwd: string): Promise<boolean> {
+	const head = await execStream(
+		["git", "rev-parse", "--verify", "--quiet", "HEAD"],
+		{ cwd },
+	);
+	if (head.exitCode === 0) {
+		return false;
+	}
+	const symbolic = await execStream(
+		["git", "symbolic-ref", "--quiet", "HEAD"],
+		{
+			cwd,
+		},
+	);
+	return symbolic.exitCode === 0;
 }
