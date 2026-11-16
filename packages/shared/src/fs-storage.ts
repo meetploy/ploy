@@ -1099,7 +1099,11 @@ export async function handleFsSignedRequest(
 	options: {
 		basePath: string;
 		host: string;
-		resolveStorage: (fsId: string) => Promise<FsSignedStorage | null>;
+		/** `version` is the URL's; a cache older than it should refresh. */
+		resolveStorage: (
+			fsId: string,
+			version: number,
+		) => Promise<FsSignedStorage | null>;
 		organizationId?: string;
 		filesOrigin?: boolean;
 		key?: CryptoKey;
@@ -1133,7 +1137,7 @@ export async function handleFsSignedRequest(
 				"method_not_allowed",
 			);
 		}
-		const storage = await options.resolveStorage(claims.fsId);
+		const storage = await options.resolveStorage(claims.fsId, claims.version);
 		if (
 			!storage ||
 			(options.organizationId !== undefined &&

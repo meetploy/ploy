@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { beforeEach } from "vitest";
 
 import {
@@ -15,9 +15,7 @@ import { runtimeServiceScopes } from "./scoped-service.js";
 
 const scope: FsScope = {
 	organizationId: "org_1",
-	storages: [
-		{ fsId: "fs_1", fsName: "uploads", maxObjectSize: 1024, signingVersion: 2 },
-	],
+	storages: [{ fsId: "fs_1", fsName: "uploads", maxObjectSize: 1024 }],
 };
 
 function s3Env(overrides: Partial<FileStorageEnv> = {}) {
@@ -181,10 +179,130 @@ describe("file storage scope", () => {
 			410,
 		);
 
+		const fresh = await sign(env, { key: "a.txt" });
+		expect(new URL(fresh).searchParams.get("v")).toBe("3");
+		expect(
+			(await handleFilesOriginRequest(new Request(fresh), env)).status,
+		).toBe(200);
+
 		delete storages.fs_1;
 		clearFsStorageCache();
 		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
 			404,
+		);
+	});
+
+	it("signs from a cold cache and serves the URL", async () => {
+		const { env, lookups } = s3Env({
+			PLOY_FILES_ORIGIN: "https://files.example",
+		});
+		const url = await sign(env, { key: "a.txt" });
+		expect(new URL(url).searchParams.get("v")).toBe("2");
+		expect(lookups).toHaveLength(1);
+		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
+			200,
+		);
+		expect(lookups).toHaveLength(1);
+	});
+
+	it("shares one lookup between concurrent signs", async () => {
+		const { env, lookups } = s3Env({
+			PLOY_FILES_ORIGIN: "https://files.example",
+		});
+		const urls = await Promise.all(
+			Array.from({ length: 50 }, (_, index) => sign(env, { key: `f${index}` })),
+		);
+		expect(
+			urls.every((url) => new URL(url).searchParams.get("v") === "2"),
+		).toBe(true);
+		expect(lookups).toHaveLength(1);
+		await sign(env, { key: "again" });
+		expect(lookups).toHaveLength(1);
+	});
+
+	it("asks again when a joined lookup returns a version older than the URL", async () => {
+		const { env, storages, lookups } = s3Env({
+			PLOY_FILES_ORIGIN: "https://files.example",
+		});
+		storages.fs_1.signingVersion = 3;
+		const url = await sign(env, { key: "a.txt" });
+		clearFsStorageCache();
+
+		// A lookup in flight that still sees version 2.
+		storages.fs_1.signingVersion = 2;
+		const stale = handleFilesOriginRequest(
+			new Request(url.replace("v=3", "v=2")),
+			env,
+		);
+		const served = handleFilesOriginRequest(new Request(url), env);
+		storages.fs_1.signingVersion = 3;
+		await stale;
+		expect((await served).status).toBe(200);
+		expect(lookups.length).toBeGreaterThanOrEqual(2);
+	});
+
+	it("re-reads the version for signing once the lookup is older than a second", async () => {
+		vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+		try {
+			const { env, storages, lookups } = s3Env({
+				PLOY_FILES_ORIGIN: "https://files.example",
+			});
+			await sign(env, { key: "a" });
+			storages.fs_1.signingVersion = 3;
+			vi.advanceTimersByTime(1500);
+			const url = await sign(env, { key: "a" });
+			expect(new URL(url).searchParams.get("v")).toBe("3");
+			expect(lookups).toHaveLength(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes a cache older than the URL, e.g. one revoked on another instance", async () => {
+		const { env, storages, lookups } = s3Env({
+			PLOY_FILES_ORIGIN: "https://files.example",
+		});
+		const old = await sign(env, { key: "a.txt" });
+		storages.fs_1.signingVersion = 3;
+		// Signed on another instance, which read the new version.
+		clearFsStorageCache();
+		const fresh = await sign(env, { key: "a.txt" });
+		expect(new URL(fresh).searchParams.get("v")).toBe("3");
+
+		// This instance caches version 2, as if it served before the revoke.
+		storages.fs_1.signingVersion = 2;
+		clearFsStorageCache();
+		expect((await handleFilesOriginRequest(new Request(old), env)).status).toBe(
+			200,
+		);
+		storages.fs_1.signingVersion = 3;
+
+		const before = lookups.length;
+		expect(
+			(await handleFilesOriginRequest(new Request(fresh), env)).status,
+		).toBe(200);
+		expect(lookups.length).toBe(before + 1);
+		expect((await handleFilesOriginRequest(new Request(old), env)).status).toBe(
+			410,
+		);
+	});
+
+	it("keeps serving old URLs from a stale cache until it expires", async () => {
+		const { env, storages } = s3Env({
+			PLOY_FILES_ORIGIN: "https://files.example",
+		});
+		const url = await sign(env, { key: "a.txt" });
+		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
+			200,
+		);
+		storages.fs_1.signingVersion = 3;
+		// Another instance revoked; this one has not refreshed yet.
+		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
+			200,
+		);
+		clearFsStorageCache();
+		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
+			410,
 		);
 	});
 

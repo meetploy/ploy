@@ -132,7 +132,6 @@ const resolveDeploymentRoute = createRoute({
 									fsId: z.string(),
 									fsName: z.string(),
 									maxObjectSize: z.number().nullable().optional(),
-									signingVersion: z.number().optional(),
 								}),
 							)
 							.optional(),

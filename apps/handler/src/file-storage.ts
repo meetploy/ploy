@@ -27,7 +27,6 @@ export interface FsStorageScope {
 	fsId: string;
 	fsName: string;
 	maxObjectSize: number;
-	signingVersion: number;
 }
 
 export interface FsScope {
@@ -51,24 +50,29 @@ interface StorageRecord {
 }
 
 /**
- * Storage lookups behind signed URLs, cached briefly: revoking a storage's
- * URLs or deleting it takes effect within this TTL.
+ * Storage lookups behind signed URLs, cached per handler instance.
+ *
+ * Signing always reads the current version, so a link minted right after a
+ * revocation works on every instance: an instance whose cached version is
+ * older than a URL's refreshes it. A revoked or deleted storage's old URLs
+ * keep working on an instance that cached it until its entry expires, up to
+ * this TTL after the revocation.
  */
 const STORAGE_CACHE_TTL_MS = 30_000;
 const STORAGE_CACHE_MAX = 1000;
 const storageCache = new Map<
 	string,
-	{ record: StorageRecord | null; expires: number }
+	{ record: StorageRecord | null; fetchedAt: number; expires: number }
 >();
 
-async function lookupStorage(
+/** A lookup this young counts as fresh for signing. */
+const STORAGE_FRESH_MS = 1000;
+const inflight = new Map<string, Promise<StorageRecord | null>>();
+
+async function fetchStorage(
 	env: FileStorageEnv,
 	fsId: string,
 ): Promise<StorageRecord | null> {
-	const cached = storageCache.get(fsId);
-	if (cached && cached.expires > Date.now()) {
-		return cached.record;
-	}
 	const response = await env.internal.fetch(
 		`http://internal/deployment-resolver/fs/${encodeURIComponent(fsId)}`,
 	);
@@ -87,14 +91,64 @@ async function lookupStorage(
 	}
 	storageCache.set(fsId, {
 		record,
+		fetchedAt: Date.now(),
 		expires: Date.now() + STORAGE_CACHE_TTL_MS,
 	});
+	return record;
+}
+
+/**
+ * The storage behind `fsId`. `fresh` accepts only a lookup from the last
+ * second; `minVersion` refreshes a cached version older than it. Concurrent
+ * lookups of one storage share a single request.
+ */
+async function lookupStorage(
+	env: FileStorageEnv,
+	fsId: string,
+	options: { fresh?: boolean; minVersion?: number } = {},
+): Promise<StorageRecord | null> {
+	const cached = storageCache.get(fsId);
+	const now = Date.now();
+	const usable =
+		cached &&
+		cached.expires > now &&
+		(!options.fresh || now - cached.fetchedAt < STORAGE_FRESH_MS) &&
+		!(
+			options.minVersion !== undefined &&
+			cached.record &&
+			cached.record.signingVersion < options.minVersion
+		);
+	if (usable) {
+		return cached.record;
+	}
+	const start = () => {
+		const request = fetchStorage(env, fsId).finally(() => {
+			if (inflight.get(fsId) === request) {
+				inflight.delete(fsId);
+			}
+		});
+		inflight.set(fsId, request);
+		return request;
+	};
+	const joined = inflight.get(fsId);
+	const record = await (joined ?? start());
+	// A lookup that began before a newer version was minted can return the
+	// old one; ask again once.
+	if (
+		joined &&
+		options.minVersion !== undefined &&
+		record &&
+		record.signingVersion < options.minVersion
+	) {
+		return await (inflight.get(fsId) ?? start());
+	}
 	return record;
 }
 
 /** For tests. */
 export function clearFsStorageCache(): void {
 	storageCache.clear();
+	inflight.clear();
 }
 
 const encode = encodeURIComponent;
@@ -204,10 +258,18 @@ export async function handleFsScopedRequest(
 			maxObjectSize: storage.maxObjectSize,
 			basePath: fsRuntimePath(storage.fsId),
 			sign: async (sign: FsSignRequest) => {
+				// The signing version from the same lookup that verifies URLs, so
+				// links minted right after a revocation work at once.
+				const record = await lookupStorage(env, storage.fsId, {
+					fresh: true,
+				});
+				if (!record) {
+					throw new FsError(404, "File storage not found", "not_found");
+				}
 				const base = signedUrlBase(env, sign.origin);
 				const claims = fsSignRequestClaims(
 					sign,
-					{ fsId: storage.fsId, version: storage.signingVersion },
+					{ fsId: storage.fsId, version: record.signingVersion },
 					base,
 				);
 				return {
@@ -222,8 +284,11 @@ export async function handleFsScopedRequest(
 }
 
 function resolveSignedStorage(env: FileStorageEnv) {
-	return async (fsId: string): Promise<FsSignedStorage | null> => {
-		const record = await lookupStorage(env, fsId);
+	return async (
+		fsId: string,
+		version: number,
+	): Promise<FsSignedStorage | null> => {
+		const record = await lookupStorage(env, fsId, { minVersion: version });
 		return record
 			? {
 					organizationId: record.organizationId,
