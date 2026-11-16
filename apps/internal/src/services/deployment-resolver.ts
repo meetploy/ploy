@@ -60,6 +60,8 @@ interface FsBinding {
 	bindingName: string;
 	fsId: string;
 	fsName: string;
+	maxObjectSize: number | null;
+	signingVersion: number;
 }
 
 interface TimerBinding {
@@ -111,6 +113,8 @@ interface ResolvedResult {
 	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	fsBindings?: FsBinding[];
+	// Deployments built before binary File Storage keep a string get() body.
+	fsStringBody?: boolean;
 	workflowBindings?: WorkflowBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
@@ -320,8 +324,14 @@ async function getProjectWithBindings(projectId: string) {
 				with: { state: { columns: { name: true } } },
 			},
 			fileStorageBindings: {
-				columns: { bindingName: true, fileStorageId: true },
-				with: { fileStorage: { columns: { name: true } } },
+				columns: {
+					bindingName: true,
+					fileStorageId: true,
+					maxObjectSize: true,
+				},
+				with: {
+					fileStorage: { columns: { name: true, signingVersion: true } },
+				},
 			},
 			timerBindings: {
 				columns: { bindingName: true, timerId: true },
@@ -432,6 +442,7 @@ async function resolveProjectBindings(
 				branch: true,
 				skewProtection: true,
 				sourceVerified: true,
+				fsStringBody: true,
 			},
 		}),
 	]);
@@ -494,6 +505,8 @@ async function resolveProjectBindings(
 		bindingName: b.bindingName,
 		fsId: b.fileStorageId,
 		fsName: b.fileStorage?.name ?? "",
+		maxObjectSize: b.maxObjectSize,
+		signingVersion: b.fileStorage?.signingVersion ?? 0,
 	}));
 	const timerBindings: TimerBinding[] = (
 		projectWithBindings?.timerBindings ?? []
@@ -570,6 +583,8 @@ async function resolveProjectBindings(
 		cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
 		stateBindings: stateBindings.length > 0 ? stateBindings : undefined,
 		fsBindings: fsBindings.length > 0 ? fsBindings : undefined,
+		fsStringBody:
+			fsBindings.length > 0 && deployment?.fsStringBody ? true : undefined,
 		workflowBindings:
 			workflowBindings.length > 0 ? workflowBindings : undefined,
 		timerBindings: timerBindings.length > 0 ? timerBindings : undefined,

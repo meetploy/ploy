@@ -1,0 +1,1 @@
+ALTER TABLE "file_storage" ADD COLUMN "signing_version" integer DEFAULT 0 NOT NULL;

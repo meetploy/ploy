@@ -1212,6 +1212,9 @@ export const deployment = snakeCase.table(
 		clearCache: boolean().notNull().default(false),
 		sourceVerified: boolean().notNull().default(false),
 		skewProtection: boolean().notNull().default(true),
+		// File Storage get() returns a string body for deployments built before
+		// binary support; the migration sets it on every older deployment.
+		fsStringBody: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),
@@ -2376,6 +2379,8 @@ export const fileStorage = snakeCase.table(
 		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
+		// Part of every signed URL; incrementing it revokes the storage's URLs.
+		signingVersion: integer().notNull().default(0),
 	},
 	(table) => [
 		index("file_storage_organization_id_idx").on(table.organizationId),
@@ -2400,6 +2405,8 @@ export const projectFileStorageBinding = snakeCase.table(
 			.notNull()
 			.references(() => fileStorage.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
+		// Largest object this binding accepts, from ploy.yaml; null is the default.
+		maxObjectSize: bigint({ mode: "number" }),
 	},
 	(table) => [
 		index("project_file_storage_binding_project_id_idx").on(table.projectId),

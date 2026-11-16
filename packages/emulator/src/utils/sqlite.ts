@@ -171,6 +171,10 @@ CREATE TABLE IF NOT EXISTS fs_entries (
   content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
   size INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  etag TEXT,
+  cache_control TEXT,
+  content_disposition TEXT,
+  custom_metadata TEXT,
   PRIMARY KEY (fs_name, key)
 );
 
@@ -440,5 +444,11 @@ function ensureTableCompatibility(db: SqliteDatabase): void {
 		dispatched_at: "INTEGER",
 		resume_at: "INTEGER",
 		dispatch_url: "TEXT",
+	});
+	ensureColumns(db, "fs_entries", {
+		etag: "TEXT",
+		cache_control: "TEXT",
+		content_disposition: "TEXT",
+		custom_metadata: "TEXT",
 	});
 }

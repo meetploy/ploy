@@ -2,7 +2,15 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db, ProjectStatus } from "@meetploy/db";
+import { db, eq, ProjectStatus, sql, tables } from "@meetploy/db";
+import {
+	canManageOrganization,
+	createS3FsObjectStore,
+	createS3RequestClient,
+	fsObjectPrefix,
+	getS3Config,
+	validateFsKey,
+} from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -159,7 +167,7 @@ const browseOrgFileStorageEntriesRoute = createRoute({
 		}),
 		query: z.object({
 			limit: z.string().optional(),
-			offset: z.string().optional(),
+			cursor: z.string().optional(),
 			search: z.string().optional(),
 		}),
 	},
@@ -171,59 +179,75 @@ const browseOrgFileStorageEntriesRoute = createRoute({
 						entries: z.array(
 							z.object({
 								key: z.string(),
-								value: z.string(),
+								size: z.number(),
+								etag: z.string(),
+								uploaded: z.string(),
 							}),
 						),
 						hasMore: z.boolean(),
+						cursor: z.string().nullable(),
 						limit: z.number(),
-						offset: z.number(),
+						/** False when this API has no object storage credentials. */
+						configured: z.boolean(),
 					}),
 				},
 			},
-			description: "File storage entries with pagination",
+			description: "File storage entries in key order, with a cursor",
 		},
 		401: {
 			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
+				"application/json": { schema: z.object({ message: z.string() }) },
 			},
 			description: "Unauthorized",
 		},
 		403: {
 			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
+				"application/json": { schema: z.object({ message: z.string() }) },
 			},
 			description: "Access denied to organization",
 		},
 		404: {
 			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
+				"application/json": { schema: z.object({ message: z.string() }) },
 			},
-			description: "File storage resource not found",
-		},
-		500: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
-			},
-			description: "Failed to fetch file storage entries",
+			description: "File storage resource or file not found",
 		},
 	},
 });
+
+async function findOrgFileStorage(userId: string, orgId: string, fsId: string) {
+	await verifyOrgAccess(userId, orgId);
+	const fileStorageResource = await db.query.fileStorage.findFirst({
+		where: {
+			id: fsId,
+			organizationId: orgId,
+		},
+	});
+	if (!fileStorageResource) {
+		throw new HTTPException(404, {
+			message: "File storage resource not found in this organization",
+		});
+	}
+	return fileStorageResource;
+}
+
+function fileStorageObjects(organizationId: string, fsName: string) {
+	const config = getS3Config();
+	if (!config.bucket || !config.accessKeyId || !config.secretAccessKey) {
+		return null;
+	}
+	const client = createS3RequestClient(
+		{
+			endpoint: config.endpoint,
+			bucket: config.bucket,
+			region: config.region || "auto",
+			accessKeyId: config.accessKeyId,
+			secretAccessKey: config.secretAccessKey,
+		},
+		async (input, init) => await fetch(input, init),
+	);
+	return createS3FsObjectStore(client, fsObjectPrefix(organizationId, fsName));
+}
 
 fsRoutes.openapi(browseOrgFileStorageEntriesRoute, async (c) => {
 	const user = c.get("user");
@@ -232,49 +256,198 @@ fsRoutes.openapi(browseOrgFileStorageEntriesRoute, async (c) => {
 	}
 
 	const { orgId, fsId } = c.req.param();
-	const { limit: limitStr, offset: offsetStr } = c.req.valid("query");
+	const { limit: limitStr, cursor, search } = c.req.valid("query");
+	const limit = Math.min(
+		Math.max(1, parseInt(limitStr || "50", 10) || 50),
+		500,
+	);
 
-	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 500);
-	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
-
-	await verifyOrgAccess(user.id, orgId);
-
-	// Verify the file storage resource belongs to this organization
-	const fileStorageResource = await db.query.fileStorage.findFirst({
-		where: {
-			id: fsId,
-			organizationId: orgId,
-		},
-	});
-
-	if (!fileStorageResource) {
-		throw new HTTPException(404, {
-			message: "File storage resource not found in this organization",
-		});
-	}
-
-	try {
-		// File storage entries live in S3; return an empty list for now
+	const fileStorageResource = await findOrgFileStorage(user.id, orgId, fsId);
+	const store = fileStorageObjects(orgId, fileStorageResource.name);
+	if (!store) {
 		return c.json(
-			{
-				entries: [] as Array<{ key: string; value: string }>,
-				hasMore: false,
-				limit,
-				offset,
-			},
+			{ entries: [], hasMore: false, cursor: null, limit, configured: false },
 			200,
 		);
-	} catch (error) {
-		if (error instanceof HTTPException) {
-			throw error;
-		}
-		throw new HTTPException(500, {
-			message:
-				error instanceof Error
-					? error.message
-					: "Failed to fetch file storage entries",
+	}
+
+	const result = await store.list({
+		prefix: search || undefined,
+		limit,
+		cursor: cursor || undefined,
+	});
+	return c.json(
+		{
+			entries: result.objects,
+			hasMore: result.truncated,
+			cursor: result.cursor ?? null,
+			limit,
+			configured: true,
+		},
+		200,
+	);
+});
+
+// Download one file from an org-level file storage resource
+const downloadOrgFileStorageEntryRoute = createRoute({
+	method: "get",
+	path: "/org/{orgId}/file-storages/{fsId}/download",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			fsId: z.string(),
+		}),
+		query: z.object({
+			key: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/octet-stream": {
+					schema: z.string().openapi({ format: "binary" }),
+				},
+			},
+			description: "The file, as an attachment",
+		},
+		400: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Invalid key",
+		},
+		401: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Unauthorized",
+		},
+		403: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Access denied to organization",
+		},
+		404: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "File storage resource or file not found",
+		},
+		503: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Object storage is not configured for the API",
+		},
+	},
+});
+
+fsRoutes.openapi(downloadOrgFileStorageEntryRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, fsId } = c.req.param();
+	let key: string;
+	try {
+		key = validateFsKey(c.req.valid("query").key);
+	} catch {
+		throw new HTTPException(400, { message: "Invalid key" });
+	}
+
+	const fileStorageResource = await findOrgFileStorage(user.id, orgId, fsId);
+	const store = fileStorageObjects(orgId, fileStorageResource.name);
+	if (!store) {
+		throw new HTTPException(503, {
+			message: "Object storage is not configured for the API",
 		});
 	}
+	const result = await store.get(key);
+	if (!result?.body) {
+		throw new HTTPException(404, { message: "File not found" });
+	}
+
+	// Customer uploads may be HTML or SVG: always download, never render.
+	const filename = key.split("/").pop() ?? key;
+	return new Response(result.body, {
+		headers: {
+			"Content-Type": result.meta.contentType,
+			"Content-Length": String(result.meta.size),
+			"Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+			"X-Content-Type-Options": "nosniff",
+			"Content-Security-Policy": "default-src 'none'; sandbox",
+			"Cache-Control": "private, no-store",
+		},
+	});
+});
+
+// Revoke every signed URL of an org-level file storage resource
+const revokeOrgFileStorageSignedUrlsRoute = createRoute({
+	method: "post",
+	path: "/org/{orgId}/file-storages/{fsId}/revoke-signed-urls",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			fsId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({ signingVersion: z.number() }),
+				},
+			},
+			description: "Signed URLs revoked",
+		},
+		401: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Unauthorized",
+		},
+		403: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "Only organization owners and admins can revoke signed URLs",
+		},
+		404: {
+			content: {
+				"application/json": { schema: z.object({ message: z.string() }) },
+			},
+			description: "File storage resource not found",
+		},
+	},
+});
+
+fsRoutes.openapi(revokeOrgFileStorageSignedUrlsRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, fsId } = c.req.param();
+	const membership = await db.query.userOrganization.findFirst({
+		where: { userId: user.id, organizationId: orgId },
+	});
+	if (!membership || !canManageOrganization(membership.role)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of this organization to revoke signed URLs",
+		});
+	}
+	await findOrgFileStorage(user.id, orgId, fsId);
+
+	const [updated] = await db
+		.update(tables.fileStorage)
+		.set({ signingVersion: sql`${tables.fileStorage.signingVersion} + 1` })
+		.where(eq(tables.fileStorage.id, fsId))
+		.returning({ signingVersion: tables.fileStorage.signingVersion });
+
+	return c.json({ signingVersion: updated.signingVersion }, 200);
 });
 
 // ============================================================================

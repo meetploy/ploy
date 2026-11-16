@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { defineBinaryFileTests } from "./binary-files.e2e-helper.js";
+
 const EMULATOR_PORT = 18789;
 const EMULATOR_URL = `http://localhost:${EMULATOR_PORT}`;
 
@@ -101,6 +103,8 @@ describe("fs-simple emulator", () => {
 	afterAll(() => {
 		stopEmulator();
 	});
+
+	defineBinaryFileTests(() => EMULATOR_URL);
 
 	test("returns usage info on root endpoint", async () => {
 		const response = await fetch(EMULATOR_URL);

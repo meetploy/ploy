@@ -1,9 +1,12 @@
 import {
+	type FileStorageBindingValue,
 	type PloyConfig,
 	type WorkflowBindingConfig,
 	type WorkflowBindingValue,
 	readPloyConfigSync,
 	getWorkerEntryPoint as sharedGetWorkerEntryPoint,
+	getFileStorageMaxObjectSize,
+	getFileStorageName,
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
@@ -15,8 +18,15 @@ import {
 	resolveAgentSDKBindings,
 } from "@meetploy/tools/cli";
 
-export type { PloyConfig, WorkflowBindingConfig, WorkflowBindingValue };
+export type {
+	FileStorageBindingValue,
+	PloyConfig,
+	WorkflowBindingConfig,
+	WorkflowBindingValue,
+};
 export {
+	getFileStorageMaxObjectSize,
+	getFileStorageName,
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,

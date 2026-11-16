@@ -16,12 +16,19 @@ import {
 	SANDBOX_TOKEN_TTL_MS,
 } from "@meetploy/shared";
 
+import {
+	fsRuntimePath,
+	type FsScope,
+	type FsStorageScope,
+} from "./file-storage.js";
+
 export type ScopedServiceName =
 	| "db"
 	| "broker"
 	| "internal"
 	| "primary"
-	| "sandbox";
+	| "sandbox"
+	| "fs";
 
 export interface ScopedServiceProps {
 	service: ScopedServiceName;
@@ -38,6 +45,8 @@ export interface ScopedServiceProps {
 	 * so the loaded worker never holds a token that can expire.
 	 */
 	sandboxScope?: SandboxScope;
+	/** File storages the handler serves itself instead of forwarding. */
+	fs?: FsScope;
 }
 
 export interface SandboxScope {
@@ -72,6 +81,7 @@ export interface RuntimeScopeConfig {
 	hasEmailBinding: boolean;
 	hasAssetsBinding: boolean;
 	hasSandboxBindings?: boolean;
+	fileStorages?: FsStorageScope[];
 }
 
 const encode = encodeURIComponent;
@@ -154,6 +164,18 @@ export function runtimeServiceScopes(
 			headers: { "X-Ploy-Asset-Fetch": config.deploymentId },
 		};
 	}
+	if (config.fileStorages && config.fileStorages.length > 0) {
+		scopes.fs = {
+			service: "fs",
+			prefixes: config.fileStorages.map((storage) =>
+				fsRuntimePath(storage.fsId),
+			),
+			fs: {
+				organizationId: config.organizationId,
+				storages: config.fileStorages,
+			},
+		};
+	}
 	if (config.hasSandboxBindings) {
 		scopes.sandbox = {
 			service: "sandbox",
@@ -225,7 +247,8 @@ export async function fetchScopedService(
 	targets: ScopedServiceTargets,
 	props: ScopedServiceProps | undefined,
 ): Promise<Response> {
-	const target = props ? targets[props.service] : undefined;
+	const target =
+		props && props.service !== "fs" ? targets[props.service] : undefined;
 	const scoped = props && target ? scopeServiceRequest(request, props) : null;
 	if (!scoped || !target) {
 		return new Response(

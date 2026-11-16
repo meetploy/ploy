@@ -6,11 +6,16 @@
  */
 
 import { createDevCache } from "@meetploy/nextjs/dev-cache";
-import { encodeDbParams } from "@meetploy/shared";
+import { encodeDbParams, initializeFileStorage } from "@meetploy/shared";
 
 import { createAiBinding } from "./ai-binding.js";
 import { loadEnvVars } from "./config/env.js";
-import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
+import {
+	getFileStorageName,
+	readPloyConfig,
+	type FileStorageBindingValue,
+	type PloyConfig,
+} from "./config/ploy-config.js";
 import { resolveDevAiBindings } from "./dev-ai.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
 import { prepareLocalAuthDatabases } from "./utils/auth-database.js";
@@ -23,6 +28,7 @@ import type {
 	D1ExecResult,
 	DBPreparedStatement,
 	DBResult,
+	FileStorageBinding,
 	PloyAuth,
 	PloyAuthProvider,
 	PloyAuthSession,
@@ -425,6 +431,16 @@ function createDevState(stateName: string, apiUrl: string): StateBinding {
  * Create a mock Database for local development.
  * Proxies requests to the emulator's mock server.
  */
+function createDevFileStorage(
+	value: FileStorageBindingValue,
+	apiUrl: string,
+): FileStorageBinding {
+	return initializeFileStorage(
+		{ fetch: async (input, init) => await fetch(input, init) },
+		`${apiUrl}/fs/${encodeURIComponent(getFileStorageName(value))}/`,
+	) as FileStorageBinding;
+}
+
 function createDevDB(databaseId: string, apiUrl: string): Database {
 	const db: Database = {
 		async dump(): Promise<ArrayBuffer> {
@@ -791,6 +807,8 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 				ployConfig.state && Object.keys(ployConfig.state).length > 0;
 			const hasCacheBindings =
 				ployConfig.cache && Object.keys(ployConfig.cache).length > 0;
+			const hasFsBindings =
+				ployConfig.fs && Object.keys(ployConfig.fs).length > 0;
 			const hasAuthConfig = !!ployConfig.auth;
 			const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 			const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
@@ -800,6 +818,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 				!hasDbBindings &&
 				!hasStateBindings &&
 				!hasCacheBindings &&
+				!hasFsBindings &&
 				!hasAuthConfig &&
 				!hasAiConfig &&
 				!hasEnvVars
@@ -828,6 +847,11 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 					ployConfig.cache,
 				)) {
 					env[bindingName] = createDevCache(cacheName, cliMockServerUrl);
+				}
+			}
+			if (hasFsBindings && ployConfig.fs) {
+				for (const [bindingName, value] of Object.entries(ployConfig.fs)) {
+					env[bindingName] = createDevFileStorage(value, cliMockServerUrl);
 				}
 			}
 
@@ -917,6 +941,8 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			ployConfig.state && Object.keys(ployConfig.state).length > 0;
 		const hasCacheBindings =
 			ployConfig.cache && Object.keys(ployConfig.cache).length > 0;
+		const hasFsBindings =
+			ployConfig.fs && Object.keys(ployConfig.fs).length > 0;
 		const hasAuthConfig = !!ployConfig.auth;
 		const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 		const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
@@ -926,6 +952,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			!hasDbBindings &&
 			!hasStateBindings &&
 			!hasCacheBindings &&
+			!hasFsBindings &&
 			!hasAuthConfig &&
 			!hasAiConfig &&
 			!hasEnvVars
@@ -963,6 +990,12 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		if (hasCacheBindings && ployConfig.cache) {
 			for (const [bindingName, cacheName] of Object.entries(ployConfig.cache)) {
 				env[bindingName] = createDevCache(cacheName, apiUrl);
+			}
+		}
+
+		if (hasFsBindings && ployConfig.fs) {
+			for (const [bindingName, value] of Object.entries(ployConfig.fs)) {
+				env[bindingName] = createDevFileStorage(value, apiUrl);
 			}
 		}
 

@@ -1,7 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, FolderOpen, Search } from "lucide-react";
+import {
+	ChevronLeft,
+	ChevronRight,
+	Download,
+	FolderOpen,
+	Search,
+} from "lucide-react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useMemo, useCallback, useState } from "react";
 
@@ -28,6 +34,8 @@ import {
 	TableRow,
 } from "@meetploy/storybook";
 
+import { RevokeSignedUrlsButton } from "./revoke-signed-urls-button";
+
 import type { paths } from "@/lib/api/v1";
 
 export type ProjectsResponse =
@@ -44,7 +52,8 @@ interface FileStorageInfo {
 interface FileStorageEntry {
 	key: string;
 	size: number;
-	contentType: string;
+	etag: string;
+	uploaded: string;
 }
 
 interface Project {
@@ -81,7 +90,8 @@ export function OrganizationFileStorageClient({
 	const fsIdParam = searchParams.get("fs");
 
 	const [selectedFsId, setSelectedFsId] = useState<string | null>(fsIdParam);
-	const [offset, setOffset] = useState(0);
+	// Cursors of the pages before the current one; the last is the current page's.
+	const [cursors, setCursors] = useState<string[]>([]);
 	const [search, setSearch] = useState("");
 	const [searchInput, setSearchInput] = useState("");
 
@@ -101,7 +111,7 @@ export function OrganizationFileStorageClient({
 			params.set("fs", fsId);
 			router.push(`${pathname}?${params.toString()}`, { scroll: false });
 			setSelectedFsId(fsId);
-			setOffset(0);
+			setCursors([]);
 			setSearch("");
 			setSearchInput("");
 		},
@@ -170,13 +180,16 @@ export function OrganizationFileStorageClient({
 
 	// Fetch file storage entries for the selected file storage
 	const { data: entriesData, isLoading: entriesLoading } = useQuery({
-		queryKey: ["orgFileStorageEntries", orgId, currentFsId, offset, search],
+		queryKey: ["orgFileStorageEntries", orgId, currentFsId, cursors, search],
 		queryFn: async () => {
 			const url = new URL(
 				`${config.apiUrl}/orgs/org/${orgId}/file-storages/${currentFsId}/entries`,
 			);
 			url.searchParams.set("limit", String(PAGE_SIZE));
-			url.searchParams.set("offset", String(offset));
+			const cursor = cursors.at(-1);
+			if (cursor) {
+				url.searchParams.set("cursor", cursor);
+			}
 			if (search) {
 				url.searchParams.set("search", search);
 			}
@@ -189,12 +202,22 @@ export function OrganizationFileStorageClient({
 
 	const entries = (entriesData?.entries as FileStorageEntry[]) || [];
 	const hasMore = entriesData?.hasMore ?? false;
-	const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
+	const nextCursor = (entriesData?.cursor as string | null | undefined) ?? null;
+	const listingConfigured = entriesData?.configured !== false;
+	const currentPage = cursors.length + 1;
+
+	const downloadUrl = (key: string) => {
+		const url = new URL(
+			`${config.apiUrl}/orgs/org/${orgId}/file-storages/${currentFsId}/download`,
+		);
+		url.searchParams.set("key", key);
+		return url.toString();
+	};
 
 	const handleSearch = (e: React.FormEvent) => {
 		e.preventDefault();
 		setSearch(searchInput);
-		setOffset(0);
+		setCursors([]);
 	};
 
 	if (isLoadingProjects || isLoading) {
@@ -365,6 +388,15 @@ export function OrganizationFileStorageClient({
 							File Storage: <code className="font-mono">{currentFs.name}</code>
 						</span>
 						<span>Bindings: {currentFs.bindingsCount}</span>
+						{orgId && (
+							<span className="ml-auto">
+								<RevokeSignedUrlsButton
+									orgId={orgId}
+									fsId={currentFs.id}
+									fsName={currentFs.name}
+								/>
+							</span>
+						)}
 					</div>
 				)}
 
@@ -372,7 +404,7 @@ export function OrganizationFileStorageClient({
 					<>
 						<form onSubmit={handleSearch} className="flex gap-2">
 							<Input
-								placeholder="Search by key..."
+								placeholder="Search by key prefix..."
 								value={searchInput}
 								onChange={(e) => {
 									setSearchInput(e.target.value);
@@ -391,7 +423,7 @@ export function OrganizationFileStorageClient({
 									onClick={() => {
 										setSearch("");
 										setSearchInput("");
-										setOffset(0);
+										setCursors([]);
 									}}
 								>
 									Clear
@@ -403,13 +435,18 @@ export function OrganizationFileStorageClient({
 							<CardHeader>
 								<CardTitle>File Storage Entries</CardTitle>
 								<CardDescription>
-									Files in this storage (auto-refreshes every 5 seconds)
+									Files in this storage in key order (auto-refreshes every 5
+									seconds)
 								</CardDescription>
 							</CardHeader>
 							<CardContent>
 								{entriesLoading ? (
 									<div className="text-center py-8 text-muted-foreground">
 										Loading...
+									</div>
+								) : !listingConfigured ? (
+									<div className="text-center py-8 text-muted-foreground">
+										Browsing files is not available on this Ploy instance yet.
 									</div>
 								) : entries.length === 0 ? (
 									<div className="text-center py-8 text-muted-foreground">
@@ -421,7 +458,8 @@ export function OrganizationFileStorageClient({
 											<TableRow>
 												<TableHead>Key</TableHead>
 												<TableHead>Size</TableHead>
-												<TableHead>Content Type</TableHead>
+												<TableHead>Uploaded</TableHead>
+												<TableHead className="w-[1%]" />
 											</TableRow>
 										</TableHeader>
 										<TableBody>
@@ -433,8 +471,23 @@ export function OrganizationFileStorageClient({
 													<TableCell className="font-mono text-xs text-muted-foreground">
 														{formatSize(entry.size)}
 													</TableCell>
-													<TableCell className="font-mono text-xs text-muted-foreground">
-														{entry.contentType}
+													<TableCell className="text-xs text-muted-foreground">
+														{new Date(entry.uploaded).toLocaleString()}
+													</TableCell>
+													<TableCell>
+														<Button
+															variant="ghost"
+															size="icon-sm"
+															render={
+																<a
+																	href={downloadUrl(entry.key)}
+																	download
+																	aria-label={`Download ${entry.key}`}
+																/>
+															}
+														>
+															<Download className="h-4 w-4" />
+														</Button>
 													</TableCell>
 												</TableRow>
 											))}
@@ -444,7 +497,7 @@ export function OrganizationFileStorageClient({
 							</CardContent>
 						</Card>
 
-						{(offset > 0 || hasMore) && (
+						{(cursors.length > 0 || hasMore) && (
 							<div className="flex items-center justify-between">
 								<p className="text-sm text-muted-foreground">
 									Page {currentPage}
@@ -454,9 +507,9 @@ export function OrganizationFileStorageClient({
 										variant="outline"
 										size="sm"
 										onClick={() => {
-											setOffset(Math.max(0, offset - PAGE_SIZE));
+											setCursors((previous) => previous.slice(0, -1));
 										}}
-										disabled={offset === 0}
+										disabled={cursors.length === 0}
 									>
 										<ChevronLeft className="h-4 w-4" />
 										Previous
@@ -465,9 +518,11 @@ export function OrganizationFileStorageClient({
 										variant="outline"
 										size="sm"
 										onClick={() => {
-											setOffset(offset + PAGE_SIZE);
+											if (nextCursor) {
+												setCursors((previous) => [...previous, nextCursor]);
+											}
 										}}
-										disabled={!hasMore}
+										disabled={!hasMore || !nextCursor}
 									>
 										Next
 										<ChevronRight className="h-4 w-4" />

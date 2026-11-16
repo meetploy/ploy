@@ -1161,6 +1161,23 @@ describe("generateWrapperCode worker boundary", () => {
 		expect(source).not.toContain("userEnv.__ploy");
 	});
 
+	it("binds file storage to the handler's own fs loopback", () => {
+		const fsBindings = [
+			{ bindingName: "FILES", fsId: "fs-id", fsName: "uploads" },
+		];
+		const source = generateWrapperCode(baseWrapperConfig({ fsBindings }));
+		expect(source).toContain(
+			'initializeFileStorage(withDiagnosticContext(platformEnv.__ployFs, request), "http://fs/runtime/fs/fs-id/", { stringBody: false, origin: "https://" + runtimeHost })',
+		);
+		expect(source).not.toContain("platformEnv.__ployBroker");
+		expect(source).not.toContain("userEnv.__ployFs");
+
+		const legacy = generateWrapperCode(
+			baseWrapperConfig({ fsBindings, fsStringBody: true }),
+		);
+		expect(legacy).toContain("{ stringBody: true,");
+	});
+
 	it("passes only scoped facades to workflow and timer handlers", async () => {
 		let workflowEnv: unknown;
 		const workflow = vi.fn(async (context: { env: unknown }) => {

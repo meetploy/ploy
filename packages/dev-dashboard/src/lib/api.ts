@@ -540,6 +540,13 @@ export interface FileStorageEntriesResult {
 	offset: number;
 }
 
+export function fileStorageDownloadUrl(
+	bindingName: string,
+	key: string,
+): string {
+	return `/api/fs/${encodeURIComponent(bindingName)}/download?key=${encodeURIComponent(key)}`;
+}
+
 export async function fetchFileStorageEntries(
 	bindingName: string,
 	limit: number = 20,

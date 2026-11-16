@@ -33,6 +33,10 @@ export interface FsBinding {
 	bindingName: string;
 	fsId: string;
 	fsName: string;
+	/** Largest object the binding accepts, in bytes; the default when unset. */
+	maxObjectSize?: number | null;
+	/** The storage's signing version, part of every signed URL. */
+	signingVersion?: number;
 }
 
 export interface TimerBinding {
@@ -84,6 +88,11 @@ export interface ResolvedDeployment {
 	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
 	fsBindings?: FsBinding[];
+	/**
+	 * File Storage get() returns a string body, as it did before binary
+	 * support; set for deployments built before then.
+	 */
+	fsStringBody?: boolean;
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	emailBinding?: EmailBinding;

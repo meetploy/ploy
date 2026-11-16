@@ -2,6 +2,13 @@ import { resolveDeployment } from "@/api.js";
 import { getAssetIndex } from "@/asset-index.js";
 import { PLOY_CONTEXT_RUNTIME_CODE } from "@/context-runtime.js";
 import { formatError } from "@/error.js";
+import {
+	fsRuntimePath,
+	handleAppSignedFileRequest,
+	handleFilesOriginRequest,
+	handleFsScopedRequest,
+	isFilesOriginHost,
+} from "@/file-storage.js";
 import { handleImageProxy } from "@/image-proxy.js";
 import {
 	createS3Client,
@@ -42,6 +49,8 @@ import {
 	DB_RUNTIME_CODE_PRODUCTION,
 	DB_SERVICE_TIMEOUT_MS,
 	EMAIL_RUNTIME_CODE,
+	FS_RUNTIME_CODE,
+	resolveFsMaxObjectSize,
 	getAssetCacheControl,
 	LOG_TRUNCATION_SUFFIX,
 	MAX_LOG_FIELD_CHARS,
@@ -525,65 +534,6 @@ export function initializeCache(service, endpoint) {
 				const errorText = await response.text();
 				throw new Error("Cache set failed (status " + response.status + "): " + errorText);
 			}
-		},
-	};
-}`;
-
-// File storage runtime code - provides put/get/delete/list via broker
-const FS_RUNTIME_CODE = `
-import { fetchWithRetry } from "./broker-retry.js";
-
-export function initializeFileStorage(service, endpoint) {
-	return {
-		async put(key, value, options) {
-			const response = await fetchWithRetry(service, endpoint + "put", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ key, value, contentType: options?.contentType }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("File storage put failed (status " + response.status + "): " + errorText);
-			}
-			return await response.json();
-		},
-		async get(key) {
-			const response = await fetchWithRetry(service, endpoint + "get", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ key }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("File storage get failed (status " + response.status + "): " + errorText);
-			}
-			const result = await response.json();
-			if (!result.found) return null;
-			return { body: result.body, contentType: result.metadata?.contentType ?? "application/octet-stream", size: result.metadata?.size ?? 0 };
-		},
-		async delete(key) {
-			const response = await fetchWithRetry(service, endpoint + "delete", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ key }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("File storage delete failed (status " + response.status + "): " + errorText);
-			}
-		},
-		async list(options) {
-			const response = await fetchWithRetry(service, endpoint + "list", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ prefix: options?.prefix, limit: options?.limit }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("File storage list failed (status " + response.status + "): " + errorText);
-			}
-			const result = await response.json();
-			return { keys: result.keys ?? [] };
 		},
 	};
 }`;
@@ -1369,6 +1319,10 @@ interface Env extends DiagnosticEnv {
 	S3_REGION?: string;
 	S3_ACCESS_KEY_ID?: string;
 	S3_SECRET_ACCESS_KEY?: string;
+	/** Separate origin serving File Storage signed URLs. */
+	PLOY_FILES_ORIGIN?: string;
+	/** Platform cap on a File Storage object, in bytes. */
+	FS_MAX_OBJECT_SIZE?: string;
 	DB_STORAGE_DIR?: string;
 	REGION?: string;
 	DB_PRIMARY_REGION?: string;
@@ -1858,6 +1812,8 @@ export interface WrapperConfig {
 	cacheBindings: CacheBinding[];
 	stateBindings: StateBinding[];
 	fsBindings: FsBinding[];
+	/** Give File Storage get() a string body, as before binary support. */
+	fsStringBody?: boolean;
 	workflowBindings: WorkflowBinding[];
 	timerBindings: TimerBinding[];
 	sandboxBindings: SandboxBinding[];
@@ -1968,9 +1924,10 @@ export function generateWrapperCode(config: WrapperConfig): string {
 		imports.push(
 			'import { initializeFileStorage } from "./__ploy_runtime/fs-runtime.js";',
 		);
+		const fsOptions = `{ stringBody: ${config.fsStringBody === true}, origin: ${JSON.stringify(`${config.publicProtocol ?? "https"}://`)} + runtimeHost }`;
 		for (const b of config.fsBindings) {
 			initializations.push(
-				`const __PLOY_FS_${b.bindingName} = initializeFileStorage(withDiagnosticContext(platformEnv.__ployBroker, request), ${brokerEndpoint("fs", b.fsId, b.fsName)});`,
+				`const __PLOY_FS_${b.bindingName} = initializeFileStorage(withDiagnosticContext(platformEnv.__ployFs, request), ${JSON.stringify(`http://fs${fsRuntimePath(b.fsId)}`)}, ${fsOptions});`,
 			);
 			envInjections.push(
 				`userEnv.${b.bindingName} = __PLOY_FS_${b.bindingName};`,
@@ -2525,6 +2482,9 @@ export const PloyScopedService = {
 		ctx: HandlerContext,
 	): Promise<Response> {
 		const props = ctx.props && "service" in ctx.props ? ctx.props : undefined;
+		if (props?.service === "fs" && props.fs) {
+			return await handleFsScopedRequest(request, env, props.fs);
+		}
 		if (props?.service === "db" && props.deploymentId) {
 			return await dependencyFailures.fetch(
 				request,
@@ -2719,6 +2679,10 @@ const handler = {
 					? hostHeader.split(":")[0]
 					: urlHost;
 
+			if (isFilesOriginHost(env, host)) {
+				return await handleFilesOriginRequest(event, env);
+			}
+
 			if (host.startsWith("localhost")) {
 				if (pathname === "/") {
 					return new Response("OK");
@@ -2862,6 +2826,16 @@ const handler = {
 					status: 404,
 					headers: { "Cache-Control": "no-store" },
 				});
+			}
+
+			const signedFile = await handleAppSignedFileRequest(
+				event,
+				env,
+				host,
+				deployment.organizationId,
+			);
+			if (signedFile) {
+				return signedFile;
 			}
 
 			// A redirecting custom domain (e.g. www -> apex) serves nothing: answer
@@ -3338,7 +3312,7 @@ const handler = {
 								js: QUEUE_RUNTIME_CODE,
 							};
 						}
-						if (hasCacheBindings || hasStateBindings || hasFsBindings) {
+						if (hasCacheBindings || hasStateBindings) {
 							modules["__ploy_runtime/broker-retry.js"] = {
 								js: BROKER_RETRY_CODE,
 							};
@@ -3426,6 +3400,7 @@ const handler = {
 						cacheBindings,
 						stateBindings,
 						fsBindings,
+						fsStringBody: deployment.fsStringBody === true,
 						workflowBindings,
 						timerBindings,
 						sandboxBindings,
@@ -3461,11 +3436,6 @@ const handler = {
 								id: b.stateId,
 								name: b.stateName,
 							})),
-							...fsBindings.map((b) => ({
-								type: "fs" as const,
-								id: b.fsId,
-								name: b.fsName,
-							})),
 							...workflowBindings.map((b) => ({
 								type: "workflow" as const,
 								id: b.workflowId,
@@ -3481,6 +3451,17 @@ const handler = {
 						hasEmailBinding,
 						hasAssetsBinding: !!dynamicBuildManifest?.assets?.binding,
 						hasSandboxBindings,
+						fileStorages: fsBindings.map((b) => ({
+							fsId: b.fsId,
+							fsName: b.fsName,
+							signingVersion: b.signingVersion ?? 0,
+							maxObjectSize: resolveFsMaxObjectSize(
+								b.maxObjectSize,
+								env.FS_MAX_OBJECT_SIZE
+									? Number(env.FS_MAX_OBJECT_SIZE)
+									: undefined,
+							),
+						})),
 					});
 					const scopedService = (props: ScopedServiceProps) =>
 						ctx.exports.PloyScopedService({ props });
@@ -3543,6 +3524,7 @@ const handler = {
 							...(scopes.broker
 								? { __ployBroker: scopedService(scopes.broker) }
 								: {}),
+							...(scopes.fs ? { __ployFs: scopedService(scopes.fs) } : {}),
 							...(scopes.internal
 								? { __ployInternal: scopedService(scopes.internal) }
 								: {}),

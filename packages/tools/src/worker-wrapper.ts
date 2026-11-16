@@ -17,6 +17,7 @@ import {
 
 import {
 	DEFAULT_RETRIES,
+	getFileStorageName,
 	getServiceProject,
 	getWorkflowName,
 	getWorkflowRetries,
@@ -204,9 +205,12 @@ export function generateWorkerWrapperCode(
 		imports.push(
 			'import { initializeFileStorage } from "__ploy_fs_runtime__";',
 		);
-		for (const [bindingName, fsName] of Object.entries(config.fs)) {
+		for (const [bindingName, value] of Object.entries(config.fs)) {
+			const endpoint = JSON.stringify(
+				`${mockServiceUrl}/fs/${encodeURIComponent(getFileStorageName(value))}/`,
+			);
 			bindings.push(
-				`  ${bindingName}: initializeFileStorage("${fsName}", "${mockServiceUrl}"),`,
+				`  ${bindingName}: initializeFileStorage({ fetch: (url, init) => fetch(url, init) }, ${endpoint}),`,
 			);
 		}
 	}

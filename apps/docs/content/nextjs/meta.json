@@ -2,5 +2,5 @@
 	"title": "Next.js",
 	"description": "Next.js Integration Documentation",
 	"icon": "Box",
-	"pages": ["database", "queues", "workflows", "cron"]
+	"pages": ["database", "file-storage", "queues", "workflows", "cron"]
 }

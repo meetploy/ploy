@@ -286,6 +286,19 @@ DB_STORAGE_DIR=/data/db-storage
 The older libSQL containers remain available only behind an optional
 `legacy-libsql` compose profile and are no longer started by default.
 
+## File Storage
+
+The handler streams [File Storage](/workers/file-storage) objects to the S3-compatible bucket configured with the `S3_*` variables and serves signed URLs. These optional variables tune it:
+
+| Variable                 | Service | Purpose                                                                                                                                                          |
+| ------------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PLOY_FILES_ORIGIN`      | handler | Origin serving signed URLs, for example `https://files.example.com`. Route it to the handler. When unset, signed URLs use `/_ploy/fs/` on each app's own domain. |
+| `PLOY_FS_SIGNING_SECRET` | handler | Secret signed URLs are signed with. Rotating it revokes every outstanding URL. When unset, a key is derived from `PLOY_AI_TOKEN_SECRET`.                         |
+| `FS_MAX_OBJECT_SIZE`     | handler | Largest object any binding may store, in bytes. Defaults to 5GB.                                                                                                 |
+| `S3_*`                   | api     | Set the same bucket on the API to browse and download files from the dashboard.                                                                                  |
+
+A separate files origin keeps user uploads off your apps' domains. Exclude signed URL paths from any caching proxy that adds `Cache-Control` by file extension.
+
 ## Auth hook connectivity
 
 [Auth lifecycle hooks](/auth/hooks) require the internal auth service to call the handler. Set `HANDLER_URL` on that service to the handler's trusted internal listener, for example `http://handler:8081` in split Compose. Permit **internal-service → handler TCP 8081** in network policies and service routing; a policy allowing only API, broker, or worker callers is insufficient. Keep this listener private and inaccessible to customer workers. Do not substitute the public listener on port `8080`: public ingress strips the trusted invocation headers.
