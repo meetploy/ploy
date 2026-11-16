@@ -62,27 +62,17 @@ const STORAGE_CACHE_TTL_MS = 30_000;
 const STORAGE_CACHE_MAX = 1000;
 const storageCache = new Map<
 	string,
-	{ record: StorageRecord | null; expires: number }
+	{ record: StorageRecord | null; fetchedAt: number; expires: number }
 >();
 
-async function lookupStorage(
+/** A lookup this young counts as fresh for signing. */
+const STORAGE_FRESH_MS = 1000;
+const inflight = new Map<string, Promise<StorageRecord | null>>();
+
+async function fetchStorage(
 	env: FileStorageEnv,
 	fsId: string,
-	options: { fresh?: boolean; minVersion?: number } = {},
 ): Promise<StorageRecord | null> {
-	const cached = storageCache.get(fsId);
-	if (
-		!options.fresh &&
-		cached &&
-		cached.expires > Date.now() &&
-		!(
-			options.minVersion !== undefined &&
-			cached.record &&
-			cached.record.signingVersion < options.minVersion
-		)
-	) {
-		return cached.record;
-	}
 	const response = await env.internal.fetch(
 		`http://internal/deployment-resolver/fs/${encodeURIComponent(fsId)}`,
 	);
@@ -101,14 +91,50 @@ async function lookupStorage(
 	}
 	storageCache.set(fsId, {
 		record,
+		fetchedAt: Date.now(),
 		expires: Date.now() + STORAGE_CACHE_TTL_MS,
 	});
 	return record;
 }
 
+/**
+ * The storage behind `fsId`. `fresh` accepts only a lookup from the last
+ * second; `minVersion` refreshes a cached version older than it. Concurrent
+ * lookups of one storage share a single request.
+ */
+async function lookupStorage(
+	env: FileStorageEnv,
+	fsId: string,
+	options: { fresh?: boolean; minVersion?: number } = {},
+): Promise<StorageRecord | null> {
+	const cached = storageCache.get(fsId);
+	const now = Date.now();
+	const usable =
+		cached &&
+		cached.expires > now &&
+		(!options.fresh || now - cached.fetchedAt < STORAGE_FRESH_MS) &&
+		!(
+			options.minVersion !== undefined &&
+			cached.record &&
+			cached.record.signingVersion < options.minVersion
+		);
+	if (usable) {
+		return cached.record;
+	}
+	let pending = inflight.get(fsId);
+	if (!pending) {
+		pending = fetchStorage(env, fsId).finally(() => {
+			inflight.delete(fsId);
+		});
+		inflight.set(fsId, pending);
+	}
+	return await pending;
+}
+
 /** For tests. */
 export function clearFsStorageCache(): void {
 	storageCache.clear();
+	inflight.clear();
 }
 
 const encode = encodeURIComponent;

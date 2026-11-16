@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { beforeEach } from "vitest";
 
 import {
@@ -205,12 +205,46 @@ describe("file storage scope", () => {
 		expect(lookups).toHaveLength(1);
 	});
 
+	it("shares one lookup between concurrent signs", async () => {
+		const { env, lookups } = s3Env({
+			PLOY_FILES_ORIGIN: "https://files.example",
+		});
+		const urls = await Promise.all(
+			Array.from({ length: 50 }, (_, index) => sign(env, { key: `f${index}` })),
+		);
+		expect(
+			urls.every((url) => new URL(url).searchParams.get("v") === "2"),
+		).toBe(true);
+		expect(lookups).toHaveLength(1);
+		await sign(env, { key: "again" });
+		expect(lookups).toHaveLength(1);
+	});
+
+	it("re-reads the version for signing once the lookup is older than a second", async () => {
+		vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+		try {
+			const { env, storages, lookups } = s3Env({
+				PLOY_FILES_ORIGIN: "https://files.example",
+			});
+			await sign(env, { key: "a" });
+			storages.fs_1.signingVersion = 3;
+			vi.advanceTimersByTime(1500);
+			const url = await sign(env, { key: "a" });
+			expect(new URL(url).searchParams.get("v")).toBe("3");
+			expect(lookups).toHaveLength(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("refreshes a cache older than the URL, e.g. one revoked on another instance", async () => {
 		const { env, storages, lookups } = s3Env({
 			PLOY_FILES_ORIGIN: "https://files.example",
 		});
 		const old = await sign(env, { key: "a.txt" });
 		storages.fs_1.signingVersion = 3;
+		// Signed on another instance, which read the new version.
+		clearFsStorageCache();
 		const fresh = await sign(env, { key: "a.txt" });
 		expect(new URL(fresh).searchParams.get("v")).toBe("3");
 
