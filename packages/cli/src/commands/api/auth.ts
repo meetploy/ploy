@@ -68,6 +68,11 @@ export interface AuthUpdateOptions {
 	sessionUpdateAge?: number;
 	sessionMaxLifetime?: number | null;
 	sessionCookieCache?: number;
+	accessTokenTtl?: number;
+	provider?: NativeProvider;
+	audience?: string[];
+	authorizedParty?: string[];
+	requireNonce?: boolean;
 	emailDomain?: string;
 	emailFromLocalPart?: string;
 	emailFromName?: string;
@@ -80,6 +85,14 @@ export interface AuthEmailPreviewOptions {
 	template?: string;
 	html?: boolean;
 	json?: boolean;
+}
+
+const NATIVE_PROVIDERS = ["google", "apple"] as const;
+type NativeProvider = (typeof NATIVE_PROVIDERS)[number];
+
+/** Collects a repeatable option; `none` clears the list. */
+function collectClientId(value: string, previous?: string[]): string[] {
+	return value === "none" ? [] : [...(previous ?? []), value];
 }
 
 const AUTH_HINTS = {
@@ -165,6 +178,29 @@ export function createAuthCommand(): Command {
 			parseIntStrict,
 		)
 		.option(
+			"--access-token-ttl <seconds>",
+			"Seconds a native access token is valid before it is refreshed (300 to 86400)",
+			parseIntStrict,
+		)
+		.addOption(
+			new Option(
+				"--provider <provider>",
+				"Social provider the native sign-in options below apply to",
+			).choices(NATIVE_PROVIDERS),
+		)
+		.option(
+			"--audience <clientId>",
+			"Client ID accepted as a native ID token's aud besides the client ID, e.g. the iOS bundle ID (repeatable; 'none' clears)",
+			collectClientId,
+		)
+		.option(
+			"--authorized-party <clientId>",
+			"Google: client ID accepted as a native ID token's azp, e.g. the iOS client ID (repeatable; 'none' clears)",
+			collectClientId,
+		)
+		.option("--require-nonce", "Refuse native ID tokens without a nonce")
+		.option("--no-require-nonce", "Accept native ID tokens without a nonce")
+		.option(
 			"--email-domain <domain>",
 			"Domain auth emails are sent from (name or ID), or 'none'",
 		)
@@ -196,6 +232,10 @@ export function createAuthCommand(): Command {
 				"    --email-from-local-part noreply --email-from-name 'Acme'",
 				"  ploy api auth update my-app --org org123 --magic-link --require-email-verification",
 				"  ploy api auth update my-app --org org123 --templates ./auth-emails.json",
+				"  ploy api auth update my-app --org org123 --provider apple \\",
+				"    --audience com.example.app --require-nonce",
+				"  ploy api auth update my-app --org org123 --provider google \\",
+				"    --authorized-party 123-ios.apps.googleusercontent.com",
 			].join("\n"),
 		)
 		.action(async (ref: string, options: AuthUpdateOptions) => {
@@ -333,6 +373,29 @@ function printBinding(binding: AuthBinding): void {
 	console.log(
 		`  Session cookie cache: ${binding.sessionCookieCacheMaxAge > 0 ? `${String(binding.sessionCookieCacheMaxAge)}s` : "off"}`,
 	);
+	console.log(`  Access token TTL:     ${String(binding.accessTokenTtl)}s`);
+	for (const provider of binding.providers) {
+		if (
+			provider.audiences.length > 0 ||
+			provider.authorizedParties.length > 0 ||
+			provider.requireNonce
+		) {
+			console.log(
+				`  Native ${provider.provider}:`.padEnd(24) +
+					[
+						provider.audiences.length > 0
+							? `aud ${provider.audiences.join(",")}`
+							: null,
+						provider.authorizedParties.length > 0
+							? `azp ${provider.authorizedParties.join(",")}`
+							: null,
+						provider.requireNonce ? "nonce required" : null,
+					]
+						.filter(Boolean)
+						.join("; "),
+			);
+		}
+	}
 	console.log(`  Sender:               ${sender(binding)}`);
 	console.log(
 		`  Template overrides:   ${templates.length > 0 ? templates.join(", ") : "none"}`,
@@ -510,8 +573,22 @@ export async function buildAuthBindingUpdate(
 		sessionUpdateAge: options.sessionUpdateAge,
 		sessionMaxLifetime: options.sessionMaxLifetime,
 		sessionCookieCacheMaxAge: options.sessionCookieCache,
+		accessTokenTtl: options.accessTokenTtl,
 		emailFromLocalPart: options.emailFromLocalPart,
 	};
+	const native = {
+		audiences: options.audience,
+		authorizedParties: options.authorizedParty,
+		requireNonce: options.requireNonce,
+	};
+	if (Object.values(native).some((value) => value !== undefined)) {
+		if (!options.provider) {
+			throw new Error(
+				"Pass --provider google or --provider apple with --audience, --authorized-party or --require-nonce",
+			);
+		}
+		body.providers = { [options.provider]: native };
+	}
 	if (options.emailFromName !== undefined) {
 		body.emailFromName = options.emailFromName.trim() || null;
 	}

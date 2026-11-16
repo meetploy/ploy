@@ -8,12 +8,15 @@ export const AUTH_SESSION_LIMITS = {
 	maxLifetime: { min: 3600, max: 34_560_000 },
 	/** Session cookie cache; 0 disables it. */
 	cookieCacheMaxAge: { min: 0, max: 600 },
+	/** Native access token lifetime: 5 minutes to 1 day. */
+	accessTokenTtl: { min: 300, max: 86_400 },
 } as const;
 
 export const AUTH_SESSION_DEFAULTS = {
 	expiry: 604_800,
 	updateAge: 86_400,
 	cookieCacheMaxAge: 0,
+	accessTokenTtl: 3600,
 } as const;
 
 export interface AuthSessionSettings {
@@ -21,6 +24,7 @@ export interface AuthSessionSettings {
 	sessionUpdateAge: number;
 	sessionMaxLifetime: number | null;
 	sessionCookieCacheMaxAge?: number;
+	accessTokenTtl?: number;
 }
 
 function outside(value: number, limit: { min: number; max: number }): boolean {
@@ -38,7 +42,9 @@ export function authSessionSettingsError(
 		(settings.sessionMaxLifetime !== null &&
 			outside(settings.sessionMaxLifetime, limits.maxLifetime)) ||
 		(settings.sessionCookieCacheMaxAge !== undefined &&
-			outside(settings.sessionCookieCacheMaxAge, limits.cookieCacheMaxAge))
+			outside(settings.sessionCookieCacheMaxAge, limits.cookieCacheMaxAge)) ||
+		(settings.accessTokenTtl !== undefined &&
+			outside(settings.accessTokenTtl, limits.accessTokenTtl))
 	) {
 		return "Session settings are out of range";
 	}

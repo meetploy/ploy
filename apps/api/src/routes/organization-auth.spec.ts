@@ -236,12 +236,56 @@ describe("organization auth binding settings", () => {
 			scopes: [],
 			supportsCustomScopes: true,
 			identityScopes: ["read:user", "user:email"],
+			audiences: [],
+			authorizedParties: [],
+			requireNonce: false,
 		});
 
 		const raw = await db.execute<{ client_secret: string }>(
 			sql`SELECT client_secret FROM project_auth_provider WHERE auth_binding_id = ${authBindingId}`,
 		);
 		expect(raw.rows[0]?.client_secret).toMatch(/^ploy:v1:/);
+	});
+
+	test("saves native sign-in settings and the access token lifetime", async () => {
+		const response = await patch(adminId, {
+			accessTokenTtl: 900,
+			providers: {
+				google: {
+					enabled: true,
+					clientId: "web-client",
+					clientSecret: "google-secret",
+					audiences: ["other-client", "other-client"],
+					authorizedParties: ["ios-client"],
+					requireNonce: true,
+				},
+			},
+		});
+		expect(response.status).toBe(200);
+		const { authBinding } = (await response.json()) as AuthBindingBody & {
+			authBinding: { accessTokenTtl: number };
+		};
+		expect(authBinding.accessTokenTtl).toBe(900);
+		expect(
+			authBinding.providers.find((p) => p.provider === "google"),
+		).toMatchObject({
+			audiences: ["other-client"],
+			authorizedParties: ["ios-client"],
+			requireNonce: true,
+		});
+
+		const appleParties = await patch(adminId, {
+			providers: { apple: { authorizedParties: ["ios-client"] } },
+		});
+		expect(appleParties.status).toBe(400);
+		const shortTtl = await patch(adminId, { accessTokenTtl: 60 });
+		expect(shortTtl.status).toBe(400);
+
+		// Later tests rely on Google not counting as a sign-in method.
+		const off = await patch(adminId, {
+			providers: { google: { enabled: false } },
+		});
+		expect(off.status).toBe(200);
 	});
 
 	test("keeps a saved secret when only toggling", async () => {

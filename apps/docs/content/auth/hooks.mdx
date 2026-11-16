@@ -48,19 +48,20 @@ Turn on **Auth hooks** under **Auth → Settings → Sign-ups and sessions**. On
 
 ## Hooks
 
-| Hook                  | Runs                                                                     | Event fields                              |
-| --------------------- | ------------------------------------------------------------------------ | ----------------------------------------- |
-| `beforeSignUp`        | Before an account is created                                             | `email`, `metadata`, `method`, `provider` |
-| `beforeSignIn`        | Before an existing user gets a session                                   | `user`, `method`, `provider`              |
-| `afterSignUp`         | After an account is created                                              | `user`, `method`, `provider`              |
-| `afterSignIn`         | After a session is created, including the first one after sign-up        | `user`, `method`, `provider`, `newUser`   |
-| `afterSignOut`        | After a user signs out                                                   | `userId`                                  |
-| `afterEmailVerified`  | Once an address is verified, including accounts created already verified | `user`                                    |
-| `afterPasswordReset`  | After a password is reset through the email link                         | `user`                                    |
-| `afterPasswordChange` | After a signed-in user changes or adds a password                        | `user`, `kind` (`changed` or `set`)       |
-| `afterIdentityLinked` | After a Google, Apple, or GitHub account is linked, including on sign-up | `user`, `provider`, `email`               |
+| Hook                   | Runs                                                                                                                                                              | Event fields                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `beforeSignUp`         | Before an account is created                                                                                                                                      | `email`, `metadata`, `method`, `provider`                            |
+| `beforeSignIn`         | Before an existing user gets a session                                                                                                                            | `user`, `method`, `provider`                                         |
+| `afterSignUp`          | After an account is created                                                                                                                                       | `user`, `method`, `provider`                                         |
+| `afterSignIn`          | After a session is created, including the first one after sign-up                                                                                                 | `user`, `method`, `provider`, `newUser`                              |
+| `afterSignOut`         | After a user signs out                                                                                                                                            | `userId`                                                             |
+| `afterEmailVerified`   | Once an address is verified, including accounts created already verified                                                                                          | `user`                                                               |
+| `afterPasswordReset`   | After a password is reset through the email link                                                                                                                  | `user`                                                               |
+| `afterPasswordChange`  | After a signed-in user changes or adds a password                                                                                                                 | `user`, `kind` (`changed` or `set`)                                  |
+| `afterIdentityLinked`  | After a Google, Apple, or GitHub account is linked, including on sign-up                                                                                          | `user`, `provider`, `email`                                          |
+| `afterIdentityRevoked` | After Apple reports that the user revoked your app's access or deleted their Apple account ([details](/auth/native-sign-in#apple-server-to-server-notifications)) | `user`, `provider`, `reason` (`consent-revoked` or `account-delete`) |
 
-Every event also has an `id`, unique per event, an `occurredAt` timestamp, and the client's `ip` when it is known. `user` has the same shape as [`/me`](/auth#endpoints) returns. `method` is one of `password`, `oauth`, `magic_link`, `email_code`, or `passkey`; `provider` is `google`, `apple`, or `github` for `oauth` and `null` otherwise.
+Every event also has an `id`, unique per event, an `occurredAt` timestamp, and the client's `ip` when it is known. `user` has the same shape as [`/me`](/auth#endpoints) returns. `method` is one of `password`, `oauth`, `magic_link`, `email_code`, `passkey`, or `server` for sessions started with [`issueSession`](/auth/native-sign-in#token-pairs-for-other-sign-in-methods); `provider` is `google`, `apple`, or `github` for `oauth` and `null` otherwise.
 
 Hooks receive `(event, env, ctx)`, like the other handlers. Types for every event are exported from `@meetploy/types`.
 

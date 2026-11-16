@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 
 import {
 	generateAuthenticationOptions,
@@ -46,8 +47,18 @@ import {
 	renderResetPasswordPage,
 } from "./hosted-pages.js";
 import {
+	IdTokenError,
+	idTokenProfile,
+	isIdTokenProvider,
+	sanitizeClientName,
+	verifyIdToken,
+	type IdTokenProvider,
+} from "./id-token.js";
+import {
+	exchangeNativeAppleCode,
 	OAUTH_PROVIDERS,
 	OAuthError,
+	revokeProviderToken,
 	type OAuthProfile,
 	type OAuthTokens,
 } from "./oauth.js";
@@ -77,6 +88,13 @@ import {
 	type StoredSession,
 	cookieSessionToken,
 } from "./session.js";
+import {
+	issueNativeSession,
+	NativeSessionError,
+	revokeNativeSession,
+	rotateRefreshToken,
+	type NativeSessionTokens,
+} from "./token-sessions.js";
 import {
 	createEmailCode,
 	createEmailVerificationToken,
@@ -618,7 +636,8 @@ async function signIn(
 	rt: AuthRuntime,
 	user: StoredUser,
 	source: AuthSource & { newUser: boolean },
-): Promise<void> {
+	transport: SessionTransport = "cookie",
+): Promise<NativeSessionTokens | null> {
 	const publicUser = toPublicUser(user);
 	if (!source.newUser) {
 		await runBeforeHook(
@@ -631,8 +650,82 @@ async function signIn(
 			},
 		);
 	}
-	await startSession(c, rt, user);
+	const tokens =
+		transport === "token" ? await issueNativeSession(rt, user) : null;
+	if (!tokens) {
+		await startSession(c, rt, user);
+	}
 	notify(rt, "afterSignIn", { user: publicUser, ...source });
+	return tokens;
+}
+
+/**
+ * `cookie` sets the browser session cookie; `token` returns a native token
+ * pair instead, for app servers and mobile clients.
+ */
+type SessionTransport = "cookie" | "token";
+
+/**
+ * The transport a sign-in asked for. Token pairs are handed to server code
+ * only: a browser keeps its session in the HttpOnly cookie.
+ */
+/** A sign-in response; token sessions are never cached by intermediaries. */
+function sessionResponse(
+	c: AuthContext,
+	user: PublicUser,
+	session: NativeSessionTokens | null,
+): { user: PublicUser; session?: NativeSessionTokens } {
+	if (!session) {
+		return { user };
+	}
+	c.header("Cache-Control", "no-store");
+	return { user, session };
+}
+
+function requestedTransport(
+	c: AuthContext,
+	body: Record<string, unknown>,
+): SessionTransport {
+	if (body.transport !== "token") {
+		return "cookie";
+	}
+	// Token pairs go to native apps and server code. A browser page always
+	// sends Origin with a POST and keeps its session in the HttpOnly cookie,
+	// where scripts cannot read it.
+	if (
+		c.req.header("Origin") ||
+		c.req.header("Sec-Fetch-Site") ||
+		c.req.header("Sec-Fetch-Mode")
+	) {
+		throw new AuthHttpError(
+			403,
+			"Browsers sign in with the session cookie",
+			"cookie_transport_required",
+		);
+	}
+	return "token";
+}
+
+/**
+ * The end user's IP for rate limits and hooks. Proxied requests carry the
+ * platform's own header; server code calling through the binding passes the
+ * IP of the request it is serving, which is accepted only from server code.
+ */
+function withClientIp(
+	c: AuthContext,
+	rt: AuthRuntime,
+	body: Record<string, unknown>,
+): AuthRuntime {
+	const ip = body.clientIp;
+	if (
+		isBrowserRequest(c) ||
+		typeof ip !== "string" ||
+		ip.length > 64 ||
+		isIP(ip) === 0
+	) {
+		return rt;
+	}
+	return { ...rt, clientIp: ip };
 }
 
 function sessionToken(c: AuthContext, rt: AuthRuntime): string | undefined {
@@ -672,7 +765,7 @@ async function currentSession(
 		return null;
 	}
 	const sessions = await rt.store.query<StoredSession>(
-		`SELECT id, user_id, revoked, expires_at, created_at FROM ${rt.tables.sessions} WHERE token_hash = ?`,
+		`SELECT id, user_id, revoked, expires_at, created_at, transport FROM ${rt.tables.sessions} WHERE token_hash = ?`,
 		[hashToken(token)],
 	);
 	const session = sessions[0];
@@ -1246,7 +1339,8 @@ async function signInWithLink(
 	link: StoredToken,
 	method: "magic_link" | "email_code",
 	invalid: () => AuthHttpError = invalidMagicLink,
-): Promise<StoredUser> {
+	transport: SessionTransport = "cookie",
+): Promise<{ user: StoredUser; session: NativeSessionTokens | null }> {
 	const source = { method, provider: null };
 	const existing = link.user_id
 		? await findUserById(rt, link.user_id)
@@ -1269,8 +1363,14 @@ async function signInWithLink(
 				},
 				source,
 			);
-	await signIn(c, rt, user, { ...source, newUser: !existing });
-	return user;
+	const session = await signIn(
+		c,
+		rt,
+		user,
+		{ ...source, newUser: !existing },
+		transport,
+	);
+	return { user, session };
 }
 
 /**
@@ -1551,6 +1651,283 @@ async function usableProviderTokens(
 	return null;
 }
 
+/** A session may link another sign-in method only this soon after sign-in. */
+const LINK_SESSION_MAX_AGE_MS = 10 * 60 * 1000;
+const ID_TOKEN_PURPOSE = "id_token";
+const APPLE_NOTIFICATION_PURPOSE = "apple_notification";
+/** How long a delivered Apple notification is remembered to refuse replays. */
+const APPLE_NOTIFICATION_RETENTION_SECONDS = 30 * 24 * 60 * 60;
+/** Longest ID token or authorization code accepted. */
+const MAX_NATIVE_CREDENTIAL_LENGTH = 16 * 1024;
+
+function requireServerSide(c: AuthContext, what: string): void {
+	if (isBrowserRequest(c)) {
+		throw new AuthHttpError(
+			403,
+			`${what} are only available to server-side code`,
+			"server_only",
+		);
+	}
+}
+
+/** The user of a live session that signed in within the last few minutes. */
+async function freshSessionUser(
+	rt: AuthRuntime,
+	token: string,
+): Promise<StoredUser> {
+	const payload = verifySessionToken(token, rt.secret);
+	const [session] = payload
+		? await rt.store.query<StoredSession>(
+				`SELECT id, user_id, revoked, expires_at, created_at FROM ${rt.tables.sessions} WHERE token_hash = ?`,
+				[hashToken(token)],
+			)
+		: [];
+	const user =
+		payload &&
+		session &&
+		session.revoked === 0 &&
+		session.id === payload.jti &&
+		session.user_id === payload.sub &&
+		Date.parse(session.expires_at) > Date.now()
+			? await findUserById(rt, session.user_id)
+			: undefined;
+	if (!session || !user) {
+		throw new AuthHttpError(401, "Invalid or expired session", "unauthorized");
+	}
+	if (Date.now() - Date.parse(session.created_at) > LINK_SESSION_MAX_AGE_MS) {
+		throw new AuthHttpError(
+			403,
+			"Sign in again before linking another account",
+			"reauth_required",
+		);
+	}
+	return user;
+}
+
+/**
+ * Remember a signed provider credential until `expiresAt` (seconds), so it
+ * is accepted only once. Returns false when it was already used.
+ */
+async function consumeOnce(
+	rt: AuthRuntime,
+	purpose: string,
+	credential: string,
+	expiresAt: number,
+): Promise<boolean> {
+	const timestamp = now();
+	await rt.store.execute(
+		`DELETE FROM ${rt.tables.tokens} WHERE purpose = ? AND expires_at < ?`,
+		[purpose, timestamp],
+	);
+	const id = randomUUID();
+	const tokenHash = hashToken(`${purpose}:${credential}`);
+	await rt.store.execute(
+		`INSERT OR IGNORE INTO ${rt.tables.tokens} (id, purpose, token_hash, email, expires_at, created_at)
+		 VALUES (?, ?, ?, '', ?, ?)`,
+		[
+			id,
+			purpose,
+			tokenHash,
+			new Date(expiresAt * 1000).toISOString(),
+			timestamp,
+		],
+	);
+	const [row] = await rt.store.query<{ id: string }>(
+		`SELECT id FROM ${rt.tables.tokens} WHERE token_hash = ?`,
+		[tokenHash],
+	);
+	return row?.id === id;
+}
+
+/**
+ * Whether an ID token must be fresh and single-use. Apple issues a new token
+ * for every authorization, and a nonce makes every token unique. Google's
+ * SDKs hand back a cached token for up to its lifetime, so without a nonce
+ * a Google token is only checked for expiry, like other providers do.
+ */
+function strictIdToken(
+	provider: IdTokenProvider,
+	credentials: OAuthCredentials,
+	nonce: string | null,
+): boolean {
+	return (
+		provider === "apple" || nonce !== null || credentials.requireNonce === true
+	);
+}
+
+function idTokenAudiences(credentials: OAuthCredentials): string[] {
+	return [
+		...new Set([credentials.clientId, ...(credentials.audiences ?? [])]),
+	].filter(Boolean);
+}
+
+function idTokenHttpError(error: IdTokenError): AuthHttpError {
+	return new AuthHttpError(error.status, error.message, error.code);
+}
+
+/**
+ * Sign in with an ID token from a provider's native SDK. Only an explicit
+ * `linkToken` (a fresh session) links the identity to an existing account;
+ * otherwise the identity, or a provider-verified email, decides the account.
+ */
+async function signInWithIdToken(
+	c: AuthContext,
+	rt: AuthRuntime,
+	provider: IdTokenProvider,
+	input: {
+		idToken: string;
+		nonce: string | null;
+		authorizationCode: string | null;
+		name: string | null;
+		linkToken: string | null;
+	},
+): Promise<{
+	user: StoredUser;
+	newUser: boolean;
+	session: NativeSessionTokens;
+}> {
+	const credentials = rt.settings.providers[provider];
+	if (!credentials) {
+		throw new AuthHttpError(
+			404,
+			"This sign-in provider is not enabled",
+			"provider_disabled",
+		);
+	}
+	const fetchFn = rt.fetch ?? fetch;
+	const strict = strictIdToken(provider, credentials, input.nonce);
+	let verified;
+	try {
+		verified = await verifyIdToken({
+			provider,
+			idToken: input.idToken,
+			audiences: idTokenAudiences(credentials),
+			authorizedParties: credentials.authorizedParties ?? [],
+			nonce: input.nonce,
+			requireNonce: credentials.requireNonce ?? false,
+			maxAgeSeconds: strict ? undefined : null,
+			fetch: fetchFn,
+			jwksUrl: rt.jwksUrls?.[provider],
+		});
+	} catch (error) {
+		throw error instanceof IdTokenError ? idTokenHttpError(error) : error;
+	}
+	await rateLimit(rt, "idTokenPerSubject", `${provider}:${verified.sub}`);
+	if (
+		strict &&
+		!(await consumeOnce(
+			rt,
+			ID_TOKEN_PURPOSE,
+			input.idToken,
+			(verified.expiresAt ?? Math.floor(Date.now() / 1000)) + 60,
+		))
+	) {
+		throw new AuthHttpError(
+			401,
+			"This ID token was already used. Sign in again.",
+			"id_token_replayed",
+		);
+	}
+
+	const linkUser = input.linkToken
+		? await freshSessionUser(rt, input.linkToken)
+		: null;
+	const [identity] = await rt.store.query<{ user_id: string }>(
+		`SELECT user_id FROM ${rt.tables.identities} WHERE provider = ? AND provider_user_id = ?`,
+		[provider, verified.sub],
+	);
+	if (linkUser && identity && identity.user_id !== linkUser.id) {
+		throw new AuthHttpError(
+			409,
+			"This account is already linked to another user",
+			"identity_in_use",
+		);
+	}
+	// The name is not signed by the provider, so it only names a new account.
+	const profile = idTokenProfile(
+		provider,
+		verified.claims,
+		identity ? null : input.name,
+	);
+
+	let tokens: OAuthTokens | null = null;
+	if (provider === "apple" && input.authorizationCode) {
+		try {
+			tokens = await exchangeNativeAppleCode({
+				credentials,
+				clientId: verified.audience,
+				code: input.authorizationCode,
+				sub: verified.sub,
+				fetch: fetchFn,
+			});
+		} catch (error) {
+			rt.onWarning?.("Apple authorization code exchange failed", {
+				provider,
+				sub: verified.sub,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+
+	let resolved;
+	try {
+		resolved = await resolveOAuthUser(
+			rt,
+			provider,
+			profile,
+			linkUser?.id ?? null,
+			tokens,
+		);
+	} catch (error) {
+		if (error instanceof OAuthError) {
+			throw new AuthHttpError(
+				error.code === "signups_disabled" ? 403 : 409,
+				error.message,
+				error.code,
+			);
+		}
+		throw error;
+	}
+	if (tokens) {
+		await rt.store.execute(
+			`UPDATE ${rt.tables.identities} SET token_client_id = ? WHERE provider = ? AND provider_user_id = ?`,
+			[verified.audience, provider, verified.sub],
+		);
+	}
+	const session = await signIn(
+		c,
+		rt,
+		resolved.user,
+		{ method: "oauth", provider, newUser: resolved.newUser },
+		"token",
+	);
+	if (!session) {
+		throw new Error("A token session was not issued");
+	}
+	return { ...resolved, session };
+}
+
+interface AppleNotificationEvent {
+	type?: unknown;
+	sub?: unknown;
+	email?: unknown;
+	/** Milliseconds since the epoch. */
+	event_time?: unknown;
+}
+
+function parseAppleEvent(raw: unknown): AppleNotificationEvent | null {
+	if (typeof raw === "string") {
+		try {
+			return parseAppleEvent(JSON.parse(raw) as unknown);
+		} catch {
+			return null;
+		}
+	}
+	return raw && typeof raw === "object"
+		? (raw as AppleNotificationEvent)
+		: null;
+}
+
 /** Most users one `getSignInMethods` call may ask about. */
 const MAX_SIGN_IN_METHOD_USERS = 100;
 
@@ -1685,7 +2062,7 @@ export async function resolveOAuthUser(
 		rt,
 		{
 			email,
-			emailVerified: profile.emailVerified,
+			emailVerified: profile.emailVerifiedForSignUp ?? profile.emailVerified,
 			passwordHash: "",
 			metadata: Object.keys(metadata).length > 0 ? metadata : null,
 		},
@@ -1936,10 +2313,12 @@ export function createAuthRoutes(
 
 	app.post(
 		"/signin",
-		handle(async (c, rt) => {
-			requirePassword(rt);
-			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+		handle(async (c, requestRt) => {
+			requirePassword(requestRt);
 			const body = await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
+			const transport = requestedTransport(c, body);
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const email = normalizeEmail(requireString(body, "email", "Email"));
 			const password = requireString(body, "password", "Password");
 			await rateLimit(rt, "signinPerEmail", email);
@@ -1966,16 +2345,18 @@ export function createAuthRoutes(
 					[await hashPassword(password), now(), user.id],
 				);
 			}
-			if (requiresVerification(rt, user)) {
+			if (transport === "cookie" && requiresVerification(rt, user)) {
 				rememberPendingVerification(c, rt, user);
 			}
 			assertEmailVerified(rt, user);
-			await signIn(c, rt, user, {
-				method: "password",
-				provider: null,
-				newUser: false,
-			});
-			return c.json({ user: toPublicUser(user) });
+			const session = await signIn(
+				c,
+				rt,
+				user,
+				{ method: "password", provider: null, newUser: false },
+				transport,
+			);
+			return c.json(sessionResponse(c, toPublicUser(user), session));
 		}),
 	);
 
@@ -2227,10 +2608,12 @@ export function createAuthRoutes(
 
 	app.post(
 		"/email-code/verify",
-		handle(async (c, rt) => {
-			requireEmailCode(rt);
-			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+		handle(async (c, requestRt) => {
+			requireEmailCode(requestRt);
 			const body = await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
+			const transport = requestedTransport(c, body);
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
 			const email = normalizeEmail(requireString(body, "email", "Email"));
 			const code = requireString(body, "code", "Code").replace(/[\s-]/g, "");
 			if (!new RegExp(`^\\d{${EMAIL_CODE_LENGTH}}$`).test(code)) {
@@ -2271,14 +2654,15 @@ export function createAuthRoutes(
 			if (!claimed) {
 				throw invalidEmailCode();
 			}
-			const user = await signInWithLink(
+			const { user, session } = await signInWithLink(
 				c,
 				rt,
 				claimed,
 				"email_code",
 				invalidEmailCode,
+				transport,
 			);
-			return c.json({ user: toPublicUser(user) });
+			return c.json(sessionResponse(c, toPublicUser(user), session));
 		}),
 	);
 
@@ -2323,7 +2707,7 @@ export function createAuthRoutes(
 				if (!link) {
 					throw invalidMagicLink();
 				}
-				const user = await signInWithLink(c, rt, link, "magic_link");
+				const { user } = await signInWithLink(c, rt, link, "magic_link");
 				return form
 					? c.redirect(target, 302)
 					: c.json({ user: toPublicUser(user) });
@@ -2567,6 +2951,343 @@ export function createAuthRoutes(
 					(scope) => !tokens.scopes.includes(scope),
 				),
 			});
+		}),
+	);
+
+	app.post(
+		"/oauth/:provider/id-token",
+		handle(async (c, requestRt) => {
+			c.header("Cache-Control", "no-store");
+			const body = await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
+			await rateLimit(rt, "credentialPerIp", rt.clientIp);
+			const providerId = c.req.param("provider") ?? "";
+			if (!isIdTokenProvider(providerId)) {
+				throw new AuthHttpError(
+					404,
+					"This provider does not support native sign-in",
+					"provider_disabled",
+				);
+			}
+			const idToken = requireString(body, "idToken", "ID token");
+			const authorizationCode = optionalString(body, "authorizationCode");
+			const nonce = optionalString(body, "nonce");
+			if (
+				idToken.length > MAX_NATIVE_CREDENTIAL_LENGTH ||
+				(authorizationCode?.length ?? 0) > MAX_NATIVE_CREDENTIAL_LENGTH ||
+				(nonce?.length ?? 0) > 1024
+			) {
+				throw new AuthHttpError(400, "Request is too large", "invalid_request");
+			}
+			const link = body.link;
+			const linkToken =
+				link && typeof link === "object" && !Array.isArray(link)
+					? optionalString(link as Record<string, unknown>, "sessionToken")
+					: undefined;
+			if (link !== undefined && link !== null && !linkToken) {
+				throw new AuthHttpError(
+					400,
+					"link.sessionToken is required",
+					"invalid_request",
+				);
+			}
+			const { user, newUser, session } = await signInWithIdToken(
+				c,
+				rt,
+				providerId,
+				{
+					idToken,
+					nonce: nonce ?? null,
+					authorizationCode: authorizationCode ?? null,
+					name: sanitizeClientName(body.name),
+					linkToken: linkToken ?? null,
+				},
+			);
+			return c.json({ user: toPublicUser(user), newUser, session });
+		}),
+	);
+
+	app.post(
+		"/token",
+		handle(async (c, requestRt) => {
+			c.header("Cache-Control", "no-store");
+			const body = isFormPost(c) ? await readForm(c) : await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
+			await rateLimit(rt, "tokenPerIp", rt.clientIp);
+			const grantType = body.grant_type ?? body.grantType ?? "refresh_token";
+			if (grantType !== "refresh_token") {
+				throw new AuthHttpError(
+					400,
+					"grant_type must be refresh_token",
+					"unsupported_grant_type",
+				);
+			}
+			const refreshToken =
+				optionalString(body, "refresh_token") ??
+				optionalString(body, "refreshToken");
+			if (!refreshToken) {
+				throw new AuthHttpError(
+					400,
+					"Refresh token is required",
+					"invalid_request",
+				);
+			}
+			try {
+				const { tokens } = await rotateRefreshToken(rt, refreshToken);
+				return c.json({ session: tokens });
+			} catch (error) {
+				if (error instanceof NativeSessionError) {
+					throw new AuthHttpError(401, error.message, error.code);
+				}
+				throw error;
+			}
+		}),
+	);
+
+	app.post(
+		"/token/revoke",
+		handle(async (c, requestRt) => {
+			c.header("Cache-Control", "no-store");
+			const body = isFormPost(c) ? await readForm(c) : await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
+			await rateLimit(rt, "tokenPerIp", rt.clientIp);
+			const token = optionalString(body, "token");
+			if (!token) {
+				throw new AuthHttpError(400, "Token is required", "invalid_request");
+			}
+			const revoked = await revokeNativeSession(rt, token);
+			if (revoked) {
+				notify(rt, "afterSignOut", { userId: revoked.userId });
+			}
+			// Like RFC 7009, an unknown token is not an error.
+			return c.json({ success: true });
+		}),
+	);
+
+	app.post(
+		"/sessions",
+		handle(async (c, requestRt) => {
+			c.header("Cache-Control", "no-store");
+			// Mints a session for any user of the project: server code only.
+			requireServerSide(c, "Token sessions");
+			const body = await readJson(c);
+			const rt = withClientIp(c, requestRt, body);
+			const user = await findUserById(
+				rt,
+				requireString(body, "userId", "User ID"),
+			);
+			if (!user) {
+				throw new AuthHttpError(404, "User not found", "user_not_found");
+			}
+			const session = await signIn(
+				c,
+				rt,
+				user,
+				{ method: "server", provider: null, newUser: false },
+				"token",
+			);
+			return c.json({ user: toPublicUser(user), session });
+		}),
+	);
+
+	app.post(
+		"/users/delete",
+		handle(async (c, rt) => {
+			c.header("Cache-Control", "no-store");
+			requireServerSide(c, "User deletion");
+			const body = await readJson(c);
+			const user = await findUserById(
+				rt,
+				requireString(body, "userId", "User ID"),
+			);
+			if (!user) {
+				throw new AuthHttpError(404, "User not found", "user_not_found");
+			}
+			const revokedProviders: AuthProviderId[] = [];
+			if (body.revokeProviderTokens === true) {
+				const identities = await rt.store.query<
+					StoredIdentityTokens & {
+						provider: string;
+						token_client_id: string | null;
+					}
+				>(
+					`SELECT id, provider, access_token, refresh_token, token_expires_at, scopes, token_client_id FROM ${rt.tables.identities} WHERE user_id = ?`,
+					[user.id],
+				);
+				for (const identity of identities) {
+					const provider = identity.provider;
+					const credentials = isAuthProviderId(provider)
+						? rt.settings.providers[provider]
+						: undefined;
+					if (!isAuthProviderId(provider) || !credentials) {
+						continue;
+					}
+					const refreshToken = openProviderToken(
+						rt.secret,
+						tokenBinding(identity.id, "refresh_token"),
+						identity.refresh_token,
+					);
+					const accessToken = openProviderToken(
+						rt.secret,
+						tokenBinding(identity.id, "access_token"),
+						identity.access_token,
+					);
+					const token = refreshToken ?? accessToken;
+					if (!token) {
+						continue;
+					}
+					try {
+						await revokeProviderToken({
+							provider,
+							credentials,
+							clientId: identity.token_client_id ?? credentials.clientId,
+							token,
+							tokenType: refreshToken ? "refresh_token" : "access_token",
+							fetch: rt.fetch ?? fetch,
+						});
+						revokedProviders.push(provider);
+					} catch (error) {
+						rt.onWarning?.("Provider token revocation failed", {
+							provider,
+							userId: user.id,
+							error: error instanceof Error ? error.message : String(error),
+						});
+					}
+				}
+			}
+			const { users, sessions, identities, passkeys, tokens, refreshTokens } =
+				rt.tables;
+			await rt.store.execute(
+				`DELETE FROM ${refreshTokens} WHERE session_id IN (SELECT id FROM ${sessions} WHERE user_id = ?)`,
+				[user.id],
+			);
+			for (const table of [sessions, identities, passkeys, tokens]) {
+				await rt.store.execute(`DELETE FROM ${table} WHERE user_id = ?`, [
+					user.id,
+				]);
+			}
+			await rt.store.execute(`DELETE FROM ${users} WHERE id = ?`, [user.id]);
+			return c.json({ success: true, revokedProviders });
+		}),
+	);
+
+	app.post(
+		"/apple/notifications",
+		handle(async (c, rt) => {
+			await rateLimit(rt, "notificationPerIp", rt.clientIp);
+			const credentials = rt.settings.providers.apple;
+			if (!credentials) {
+				throw new AuthHttpError(
+					404,
+					"This sign-in provider is not enabled",
+					"provider_disabled",
+				);
+			}
+			const payload = requireString(await readJson(c), "payload", "Payload");
+			if (payload.length > MAX_NATIVE_CREDENTIAL_LENGTH) {
+				throw new AuthHttpError(400, "Request is too large", "invalid_request");
+			}
+			let verified;
+			try {
+				verified = await verifyIdToken({
+					provider: "apple",
+					idToken: payload,
+					audiences: idTokenAudiences(credentials),
+					// Apple retries deliveries, so old notifications stay valid.
+					maxAgeSeconds: null,
+					requireExpiry: false,
+					requireSubject: false,
+					fetch: rt.fetch ?? fetch,
+					jwksUrl: rt.jwksUrls?.apple,
+				});
+			} catch (error) {
+				throw error instanceof IdTokenError ? idTokenHttpError(error) : error;
+			}
+			const event = parseAppleEvent(verified.claims.events);
+			if (
+				!event ||
+				typeof event.type !== "string" ||
+				typeof event.sub !== "string"
+			) {
+				throw new AuthHttpError(400, "Unknown event", "invalid_request");
+			}
+			const sub = event.sub;
+			await rateLimit(rt, "notificationPerSubject", `apple:${sub}`);
+			const issuedAt = Number(verified.claims.iat);
+			const fresh = await consumeOnce(
+				rt,
+				APPLE_NOTIFICATION_PURPOSE,
+				payload,
+				Math.max(
+					verified.expiresAt ?? 0,
+					Math.floor(Date.now() / 1000) + APPLE_NOTIFICATION_RETENTION_SECONDS,
+				),
+			);
+			const [identity] = await rt.store.query<{
+				id: string;
+				user_id: string;
+				created_at: string;
+				updated_at: string;
+			}>(
+				`SELECT id, user_id, created_at, updated_at FROM ${rt.tables.identities} WHERE provider = 'apple' AND provider_user_id = ?`,
+				[sub],
+			);
+			// An event from before the identity last signed in is stale: the user
+			// consented again since, e.g. a replayed or delayed delivery.
+			const eventTime =
+				typeof event.event_time === "number"
+					? event.event_time
+					: issuedAt * 1000;
+			if (
+				!fresh ||
+				!identity ||
+				!(
+					eventTime >=
+					Math.max(
+						Date.parse(identity.created_at),
+						Date.parse(identity.updated_at),
+					)
+				)
+			) {
+				return c.json({ success: true });
+			}
+			switch (event.type) {
+				case "consent-revoked":
+				case "account-delete": {
+					await rt.store.execute(
+						`UPDATE ${rt.tables.sessions} SET revoked = 1 WHERE user_id = ?`,
+						[identity.user_id],
+					);
+					await rt.store.execute(
+						`DELETE FROM ${rt.tables.identities} WHERE id = ?`,
+						[identity.id],
+					);
+					const user = await findUserById(rt, identity.user_id);
+					if (user) {
+						notify(rt, "afterIdentityRevoked", {
+							user: toPublicUser(user),
+							provider: "apple",
+							reason: event.type,
+						});
+					}
+					break;
+				}
+				case "email-disabled":
+				case "email-enabled":
+					await rt.store.execute(
+						`UPDATE ${rt.tables.identities} SET email = COALESCE(?, email), email_verified = ?, updated_at = ? WHERE id = ?`,
+						[
+							typeof event.email === "string" ? event.email : null,
+							event.type === "email-enabled" ? 1 : 0,
+							now(),
+							identity.id,
+						],
+					);
+					break;
+				default:
+					break;
+			}
+			return c.json({ success: true });
 		}),
 	);
 
@@ -2936,8 +3657,9 @@ export function createAuthRoutes(
 				provider: string;
 				email: string | null;
 				created_at: string;
+				has_refresh_token: number;
 			}>(
-				`SELECT id, provider, email, created_at FROM ${rt.tables.identities} WHERE user_id = ? ORDER BY created_at`,
+				`SELECT id, provider, email, created_at, refresh_token IS NOT NULL AS has_refresh_token FROM ${rt.tables.identities} WHERE user_id = ? ORDER BY created_at`,
 				[user.id],
 			);
 			return c.json({
@@ -2946,6 +3668,7 @@ export function createAuthRoutes(
 					provider: identity.provider,
 					email: identity.email,
 					createdAt: identity.created_at,
+					hasProviderRefreshToken: Number(identity.has_refresh_token) === 1,
 				})),
 			});
 		}),

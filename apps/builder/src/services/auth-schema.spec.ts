@@ -13,6 +13,9 @@ const COLUMN_UPGRADE_QUERIES = [
 	"ALTER TABLE ploy_identities ADD COLUMN refresh_token TEXT;",
 	"ALTER TABLE ploy_identities ADD COLUMN token_expires_at TEXT;",
 	"ALTER TABLE ploy_identities ADD COLUMN scopes TEXT;",
+	"ALTER TABLE ploy_identities ADD COLUMN token_client_id TEXT;",
+	"SELECT name FROM pragma_table_info('ploy_sessions')",
+	"ALTER TABLE ploy_sessions ADD COLUMN transport TEXT NOT NULL DEFAULT 'cookie';",
 ];
 
 function ok() {
@@ -60,7 +63,7 @@ describe("auth namespace readiness", () => {
 		]);
 	});
 
-	test("adds only the identity columns an existing database lacks", async () => {
+	test("adds only the columns an existing database lacks", async () => {
 		const fetchMock = vi.fn(async (_url: string, init: { body: string }) => {
 			const { query } = JSON.parse(init.body) as { query: string };
 			return Response.json({
@@ -80,6 +83,8 @@ describe("auth namespace readiness", () => {
 		).toEqual([
 			"ALTER TABLE ploy_identities ADD COLUMN refresh_token TEXT;",
 			"ALTER TABLE ploy_identities ADD COLUMN token_expires_at TEXT;",
+			"ALTER TABLE ploy_identities ADD COLUMN token_client_id TEXT;",
+			"ALTER TABLE ploy_sessions ADD COLUMN transport TEXT NOT NULL DEFAULT 'cookie';",
 		]);
 	});
 

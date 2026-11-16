@@ -45,6 +45,116 @@ export interface PloyAuth {
 	 * are left out
 	 */
 	getSignInMethods: (userIds: string[]) => Promise<PloyUserSignInMethods[]>;
+
+	/**
+	 * Sign in with an ID token from Sign in with Apple or Google Sign-In on a
+	 * native app. The token's signature, issuer, audience, expiry and nonce
+	 * are verified, and each token signs in only once. Returns a token pair
+	 * instead of setting a cookie.
+	 * @param input The provider's ID token and what the app sent with it
+	 * @param options The IP address of the app's request, for rate limits
+	 * @throws An error with `status` and `code` when the token is refused
+	 */
+	signInWithIdToken: (
+		input: PloyIdTokenSignInInput,
+		options?: PloyAuthRequestOptions,
+	) => Promise<PloyAuthSignInResult>;
+
+	/**
+	 * Trade a refresh token for a new token pair. The old refresh token and
+	 * access token stop working. A refresh token used twice revokes the
+	 * session, except for a retry within 10 seconds, which gets the same pair.
+	 * @throws An error with `status` 401 and `code` `invalid_grant` or
+	 * `refresh_token_reused` when the session cannot be refreshed
+	 */
+	refreshSession: (
+		refreshToken: string,
+		options?: PloyAuthRequestOptions,
+	) => Promise<PloyAuthSession>;
+
+	/**
+	 * End the session of an access or refresh token. Unknown tokens are
+	 * ignored.
+	 */
+	revokeSession: (token: string) => Promise<void>;
+
+	/**
+	 * Start a token session for a user your server code has authenticated,
+	 * e.g. after its own email-code check. Runs the `beforeSignIn` hook with
+	 * method `server`. Never reachable from the browser.
+	 */
+	issueSession: (
+		userId: string,
+		options?: PloyAuthRequestOptions,
+	) => Promise<{ user: PloyUser; session: PloyAuthSession }>;
+
+	/**
+	 * Delete a user with their sessions, identities and passkeys. With
+	 * `revokeProviderTokens`, the user's grants at Apple and Google are
+	 * revoked first, which Apple requires when an account is deleted. Never
+	 * reachable from the browser.
+	 * @returns The providers whose grants were revoked
+	 */
+	deleteUser: (
+		userId: string,
+		options?: { revokeProviderTokens?: boolean },
+	) => Promise<{ revokedProviders: PloyAuthProvider[] }>;
+}
+
+/** Providers that support native ID-token sign-in. */
+export type PloyIdTokenProvider = "apple" | "google";
+
+export interface PloyIdTokenSignInInput {
+	provider: PloyIdTokenProvider;
+	/** The ID token (JWT) the provider's native SDK returned. */
+	idToken: string;
+	/**
+	 * The raw nonce the app generated. Apple's token carries its SHA-256;
+	 * Google's carries it as passed.
+	 */
+	nonce?: string;
+	/**
+	 * Apple only: the authorization code returned with the credential. Ploy
+	 * exchanges it for the refresh token it needs to revoke the user's
+	 * consent when the account is deleted.
+	 */
+	authorizationCode?: string;
+	/**
+	 * Apple only: the name the app received with the first credential. Not
+	 * signed by Apple, so it is only used to name a new account.
+	 */
+	name?: string;
+	/**
+	 * Link the provider account to the signed-in user instead. The session
+	 * must have signed in within the last 10 minutes.
+	 */
+	link?: { sessionToken: string };
+}
+
+export interface PloyAuthRequestOptions {
+	/** The end user's IP address, for rate limits and hooks. */
+	ip?: string;
+}
+
+/** A native session's token pair. Times are ISO 8601. */
+export interface PloyAuthSession {
+	/**
+	 * Send as `Authorization: Bearer <accessToken>`. A JWT whose `exp` is
+	 * the access token expiry.
+	 */
+	accessToken: string;
+	accessExpiresAt: string;
+	/** Opaque; rotates on every refresh. */
+	refreshToken: string;
+	/** When the session ends unless it is refreshed before. */
+	refreshExpiresAt: string;
+}
+
+export interface PloyAuthSignInResult {
+	user: PloyUser;
+	/** Whether this sign-in created the account. */
+	newUser: boolean;
+	session: PloyAuthSession;
 }
 
 /** The sign-in methods a user has set up, from `getSignInMethods`. */
@@ -103,7 +213,9 @@ export type AuthMethod =
 	| "oauth"
 	| "magic_link"
 	| "email_code"
-	| "passkey";
+	| "passkey"
+	/** A session minted by the app's server code with `issueSession`. */
+	| "server";
 
 /** Social sign-in providers. */
 export type AuthProvider = "google" | "apple" | "github";
@@ -192,6 +304,13 @@ export interface AfterIdentityLinkedEvent extends AuthHookEventBase {
 	email: string | null;
 }
 
+export interface AfterIdentityRevokedEvent extends AuthHookEventBase {
+	user: PloyUser;
+	provider: AuthProvider;
+	/** Why the provider ended the link, from its server notification. */
+	reason: "consent-revoked" | "account-delete";
+}
+
 type AuthHook<TEvent, TResult, TEnv> = (
 	event: TEvent,
 	env: TEnv,
@@ -215,4 +334,10 @@ export interface AuthHooks<TEnv = unknown> {
 	afterPasswordReset?: AuthHook<AfterPasswordResetEvent, void, TEnv>;
 	afterPasswordChange?: AuthHook<AfterPasswordChangeEvent, void, TEnv>;
 	afterIdentityLinked?: AuthHook<AfterIdentityLinkedEvent, void, TEnv>;
+	/**
+	 * Runs when a provider reports that the user revoked the app's access or
+	 * deleted their provider account. The identity and the user's sessions
+	 * are already gone.
+	 */
+	afterIdentityRevoked?: AuthHook<AfterIdentityRevokedEvent, void, TEnv>;
 }

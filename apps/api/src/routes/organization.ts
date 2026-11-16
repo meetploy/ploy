@@ -2324,6 +2324,19 @@ const authProviderSchema = z.object({
 	supportsCustomScopes: z.boolean(),
 	/** Always requested, for reading the user's identity. */
 	identityScopes: z.array(z.string()),
+	audiences: z
+		.array(z.string())
+		.describe(
+			"Client IDs accepted as the aud of a native ID token besides clientId, e.g. the iOS bundle ID for Apple.",
+		),
+	authorizedParties: z
+		.array(z.string())
+		.describe(
+			"Google only: client IDs accepted as the azp of a native ID token, e.g. the iOS and Android client IDs.",
+		),
+	requireNonce: z
+		.boolean()
+		.describe("Refuse native ID tokens sent without a nonce."),
 });
 
 const authEmailTemplateSchema = z.object({
@@ -2412,6 +2425,11 @@ const authBindingSchema = z.object({
 		.describe(
 			"Seconds /me may answer without checking the database (0 to 600). Revocation may be delayed by this duration; 0 disables the cache.",
 		),
+	accessTokenTtl: z
+		.number()
+		.describe(
+			"Seconds a native access token is valid before it must be refreshed (300 to 86400). Native sessions otherwise follow the session lifetime and maximum age.",
+		),
 	/** Parent domain the session cookie is shared across; null is host-only. */
 	cookieDomain: z.string().nullable(),
 	/** Verified custom domains of the project and their parents. */
@@ -2460,6 +2478,7 @@ function serializeAuthBinding(
 		sessionUpdateAge: authSessionUpdateAge(binding),
 		sessionMaxLifetime: binding.sessionMaxLifetime,
 		sessionCookieCacheMaxAge: binding.sessionCookieCacheMaxAge,
+		accessTokenTtl: binding.accessTokenExpiry,
 		cookieDomain: binding.cookieDomain,
 		cookieDomainOptions,
 		requireEmailVerification: binding.requireEmailVerification,
@@ -2480,6 +2499,9 @@ function serializeAuthBinding(
 				scopes: row?.scopes ?? [],
 				supportsCustomScopes: supportsCustomAuthScopes(provider),
 				identityScopes: [...AUTH_PROVIDER_IDENTITY_SCOPES[provider]],
+				audiences: row?.audiences ?? [],
+				authorizedParties: row?.authorizedParties ?? [],
+				requireNonce: row?.requireNonce ?? false,
 			};
 		}),
 		createdAt: binding.createdAt,
@@ -2613,6 +2635,24 @@ const authProviderUpdateSchema = z.object({
 			"Replaces additional OAuth scopes for Google or GitHub; [] clears them. Identity scopes are always requested. Apple only accepts []. Each scope must be an RFC 6749 token without commas, quotes, backslashes or whitespace. Existing grants are not revoked.",
 		)
 		.optional(),
+	audiences: z
+		.array(z.string().trim().min(1).max(512))
+		.max(20)
+		.describe(
+			"Replaces the client IDs accepted as a native ID token's aud besides clientId. For Apple, the app's bundle ID.",
+		)
+		.optional(),
+	authorizedParties: z
+		.array(z.string().trim().min(1).max(512))
+		.max(20)
+		.describe(
+			"Google only: replaces the client IDs accepted as a native ID token's azp. Empty skips the azp requirement.",
+		)
+		.optional(),
+	requireNonce: z
+		.boolean()
+		.describe("Refuse native ID tokens sent without a nonce.")
+		.optional(),
 });
 
 /** The extra scopes to store: deduplicated, without the identity scopes. */
@@ -2663,6 +2703,11 @@ const updateAuthBindingSettingsSchema = z.object({
 		.int()
 		.min(AUTH_SESSION_LIMITS.cookieCacheMaxAge.min)
 		.max(AUTH_SESSION_LIMITS.cookieCacheMaxAge.max)
+		.optional(),
+	accessTokenTtl: authBindingSchema.shape.accessTokenTtl
+		.int()
+		.min(AUTH_SESSION_LIMITS.accessTokenTtl.min)
+		.max(AUTH_SESSION_LIMITS.accessTokenTtl.max)
 		.optional(),
 	/** Share the session across this domain's subdomains; null is host-only. */
 	cookieDomain: z.string().trim().max(253).nullable().optional(),
@@ -2771,6 +2816,7 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	const {
 		providers: providerUpdates,
 		emailTemplates,
+		accessTokenTtl,
 		...settings
 	} = c.req.valid("json");
 
@@ -2855,7 +2901,22 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 				update.scopes === undefined
 					? (existing?.scopes ?? [])
 					: customAuthScopes(provider, update.scopes),
+			audiences: [...new Set(update.audiences ?? existing?.audiences ?? [])],
+			authorizedParties: [
+				...new Set(
+					update.authorizedParties ?? existing?.authorizedParties ?? [],
+				),
+			],
+			requireNonce: update.requireNonce ?? existing?.requireNonce ?? false,
 		};
+		if (
+			provider !== AuthProvider.GOOGLE &&
+			merged.authorizedParties.length > 0
+		) {
+			throw new HTTPException(400, {
+				message: "Authorized parties only apply to Google sign-in",
+			});
+		}
 		if (merged.enabled) {
 			const missing = [
 				!merged.clientId &&
@@ -2946,12 +3007,15 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 	}
 
 	const bindingUpdate: Partial<typeof tables.projectAuthBinding.$inferInsert> =
-		emailTemplates === undefined
-			? settings
-			: {
-					...settings,
-					emailTemplates: normalizeAuthEmailTemplates(emailTemplates),
-				};
+		{
+			...settings,
+			...(accessTokenTtl === undefined
+				? {}
+				: { accessTokenExpiry: accessTokenTtl }),
+			...(emailTemplates === undefined
+				? {}
+				: { emailTemplates: normalizeAuthEmailTemplates(emailTemplates) }),
+		};
 
 	await db.transaction(async (tx) => {
 		if (Object.keys(bindingUpdate).length > 0) {
