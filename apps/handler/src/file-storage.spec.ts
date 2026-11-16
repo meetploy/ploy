@@ -15,9 +15,7 @@ import { runtimeServiceScopes } from "./scoped-service.js";
 
 const scope: FsScope = {
 	organizationId: "org_1",
-	storages: [
-		{ fsId: "fs_1", fsName: "uploads", maxObjectSize: 1024, signingVersion: 2 },
-	],
+	storages: [{ fsId: "fs_1", fsName: "uploads", maxObjectSize: 1024 }],
 };
 
 function s3Env(overrides: Partial<FileStorageEnv> = {}) {
@@ -180,6 +178,12 @@ describe("file storage scope", () => {
 		expect((await handleFilesOriginRequest(new Request(url), env)).status).toBe(
 			410,
 		);
+
+		const fresh = await sign(env, { key: "a.txt" });
+		expect(new URL(fresh).searchParams.get("v")).toBe("3");
+		expect(
+			(await handleFilesOriginRequest(new Request(fresh), env)).status,
+		).toBe(200);
 
 		delete storages.fs_1;
 		clearFsStorageCache();

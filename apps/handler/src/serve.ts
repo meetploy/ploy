@@ -3454,7 +3454,6 @@ const handler = {
 						fileStorages: fsBindings.map((b) => ({
 							fsId: b.fsId,
 							fsName: b.fsName,
-							signingVersion: b.signingVersion ?? 0,
 							maxObjectSize: resolveFsMaxObjectSize(
 								b.maxObjectSize,
 								env.FS_MAX_OBJECT_SIZE

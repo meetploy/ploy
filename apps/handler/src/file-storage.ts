@@ -27,7 +27,6 @@ export interface FsStorageScope {
 	fsId: string;
 	fsName: string;
 	maxObjectSize: number;
-	signingVersion: number;
 }
 
 export interface FsScope {
@@ -204,10 +203,16 @@ export async function handleFsScopedRequest(
 			maxObjectSize: storage.maxObjectSize,
 			basePath: fsRuntimePath(storage.fsId),
 			sign: async (sign: FsSignRequest) => {
+				// The signing version from the same lookup that verifies URLs, so
+				// links minted right after a revocation work at once.
+				const record = await lookupStorage(env, storage.fsId);
+				if (!record) {
+					throw new FsError(404, "File storage not found", "not_found");
+				}
 				const base = signedUrlBase(env, sign.origin);
 				const claims = fsSignRequestClaims(
 					sign,
-					{ fsId: storage.fsId, version: storage.signingVersion },
+					{ fsId: storage.fsId, version: record.signingVersion },
 					base,
 				);
 				return {
