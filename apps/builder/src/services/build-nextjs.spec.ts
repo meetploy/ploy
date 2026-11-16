@@ -564,12 +564,17 @@ describe("unsupported Next.js majors", () => {
 					([, options]) => options?.command === "opennextjs-cloudflare build",
 				);
 			return {
-				major: await readNextMajorVersion(root),
+				major: await readNextMajorVersion(root, root),
 				args: openNext?.[0] as string[],
 			};
 		} finally {
 			await rm(root, { recursive: true, force: true });
 		}
+	}
+
+	async function installNext(dir: string, manifest: string) {
+		await mkdir(join(dir, "node_modules/next"), { recursive: true });
+		await writeFile(join(dir, "node_modules/next/package.json"), manifest);
 	}
 
 	// Regression: OpenNext 1.20.10 exits with "Next.js version 15.5.24 is not
@@ -597,6 +602,45 @@ describe("unsupported Next.js majors", () => {
 		expect(allowsUnsupportedNextMajor(15)).toBe(true);
 		expect(allowsUnsupportedNextMajor(14)).toBe(false);
 		expect(allowsUnsupportedNextMajor(undefined)).toBe(false);
+	});
+
+	describe("readNextMajorVersion", () => {
+		let outer: string;
+		let repo: string;
+		let app: string;
+
+		beforeEach(async () => {
+			outer = await mkdtemp(join(tmpdir(), "ploy-next-major-"));
+			repo = join(outer, "repo");
+			app = join(repo, "apps/web");
+			await mkdir(app, { recursive: true });
+		});
+
+		afterEach(async () => {
+			await rm(outer, { recursive: true, force: true });
+		});
+
+		it("finds a next hoisted to the monorepo root", async () => {
+			await installNext(repo, JSON.stringify({ version: "15.5.24" }));
+			expect(await readNextMajorVersion(app, repo)).toBe(15);
+		});
+
+		it("prefers the app's own next over the hoisted one", async () => {
+			await installNext(repo, JSON.stringify({ version: "16.3.0" }));
+			await installNext(app, JSON.stringify({ version: "15.5.24" }));
+			expect(await readNextMajorVersion(app, repo)).toBe(15);
+		});
+
+		it("ignores a next above the project directory", async () => {
+			await installNext(outer, JSON.stringify({ version: "15.5.24" }));
+			expect(await readNextMajorVersion(app, repo)).toBeUndefined();
+		});
+
+		it("does not fall back to a parent when the app's manifest is broken", async () => {
+			await installNext(repo, JSON.stringify({ version: "15.5.24" }));
+			await installNext(app, "{ not json");
+			expect(await readNextMajorVersion(app, repo)).toBeUndefined();
+		});
 	});
 });
 describe("OpenNext configuration preservation", () => {

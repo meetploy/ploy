@@ -9,7 +9,7 @@ import {
 	cp,
 } from "fs/promises";
 import { createRequire } from "module";
-import { dirname, join } from "path";
+import { dirname, join, resolve, sep } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
@@ -613,7 +613,7 @@ export async function buildNextJsProject(
 		}
 	}
 
-	const nextMajor = await readNextMajorVersion(workingDir);
+	const nextMajor = await readNextMajorVersion(workingDir, options.projectDir);
 	const allowUnsupportedNext = allowsUnsupportedNextMajor(nextMajor);
 	if (allowUnsupportedNext) {
 		const warning = `Next.js ${String(nextMajor)} is past the Next.js support window and no longer receives security fixes. Building it anyway; upgrade to a supported Next.js major.`;
@@ -1056,23 +1056,42 @@ export function allowsUnsupportedNextMajor(major: number | undefined): boolean {
 	return major !== undefined && ALLOWED_UNSUPPORTED_NEXT_MAJORS.includes(major);
 }
 
-/** Major version of the Next.js the app resolves, or undefined when unknown. */
+/**
+ * Major version of the Next.js the app installs, or undefined when unknown.
+ * Looks in `workingDir` and its parents up to `projectDir` (the checkout
+ * root, where package managers hoist workspace dependencies), never above.
+ */
 export async function readNextMajorVersion(
 	workingDir: string,
+	projectDir: string,
 ): Promise<number | undefined> {
 	// Walk node_modules by hand: require resolution also searches NODE_PATH,
 	// which can point at the builder's own Next.js rather than the app's.
-	for (let dir = workingDir; ; dir = dirname(dir)) {
+	const root = resolve(projectDir);
+	for (let dir = resolve(workingDir); ; dir = dirname(dir)) {
+		let manifest: string;
 		try {
-			const { version } = JSON.parse(
-				await readFile(join(dir, "node_modules/next/package.json"), "utf-8"),
-			) as { version?: unknown };
+			manifest = await readFile(
+				join(dir, "node_modules/next/package.json"),
+				"utf-8",
+			);
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (
+				(code !== "ENOENT" && code !== "ENOTDIR") ||
+				dir === root ||
+				!dir.startsWith(`${root}${sep}`)
+			) {
+				return undefined;
+			}
+			continue;
+		}
+		// A broken manifest is the app's own; never fall back to a parent's.
+		try {
+			const { version } = JSON.parse(manifest) as { version?: unknown };
 			const major = Number(/^(\d+)\./.exec(String(version))?.[1]);
 			return Number.isSafeInteger(major) ? major : undefined;
 		} catch {
-			// Not installed at this level; keep walking up (monorepo roots).
-		}
-		if (dirname(dir) === dir) {
 			return undefined;
 		}
 	}
