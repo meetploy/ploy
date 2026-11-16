@@ -972,6 +972,7 @@ export async function verifyFsSignedUrl(
 		(method !== "GET" && method !== "PUT") ||
 		!Number.isSafeInteger(version) ||
 		!Number.isSafeInteger(expires) ||
+		(maxSize !== null && !/^\d+$/.test(maxSize)) ||
 		(disposition !== null &&
 			disposition !== "attachment" &&
 			disposition !== "inline")

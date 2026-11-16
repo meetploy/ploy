@@ -68,8 +68,8 @@ export function RevokeSignedUrlsButton({
 						<DialogTitle>Revoke signed URLs?</DialogTitle>
 						<DialogDescription>
 							Every download and upload link created for{" "}
-							<code className="font-mono">{fsName}</code> stops working within a
-							minute. Files are not deleted, and new links work as before.
+							<code className="font-mono">{fsName}</code> stops working within
+							30 seconds. Files are not deleted, and new links work as before.
 						</DialogDescription>
 					</DialogHeader>
 					<DialogFooter>

@@ -221,7 +221,7 @@ A signed URL is bound to one file, one method, its expiry, and for uploads its s
 - An upload URL creates the file once. Using it again fails with `412`, so a client can't replace a file after your server checked it. Pass `overwrite: true` to allow replacing.
 - Without `contentType`, an upload URL rejects HTML, XHTML, SVG and XML files with `415`. Sign the URL for that exact type to accept them.
 
-To revoke every outstanding URL of a file storage, for example after a link leaked, click **Revoke signed URLs** on its page in the dashboard (owners and admins). Old URLs stop working within a minute, and files stay in place. Deleting a file storage also invalidates its URLs, even if a new one is created with the same name.
+To revoke every outstanding URL of a file storage, for example after a link leaked, click **Revoke signed URLs** on its page in the dashboard (owners and admins). Old URLs stop working within 30 seconds, and files stay in place. Deleting a file storage also invalidates its URLs, even if a new one is created with the same name.
 
 Downloads are sent with `Cache-Control: private` and a max age of at most an hour, never longer than the URL stays valid, whatever `cacheControl` the file was stored with. They support `Range` requests and answer `If-None-Match` with `304 Not Modified`.
 

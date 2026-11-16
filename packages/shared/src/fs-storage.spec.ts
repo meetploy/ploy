@@ -266,6 +266,10 @@ describe("signed URLs", () => {
 		["the expiry", (url: URL) => url.searchParams.set("exp", "2000000001")],
 		["the disposition", (url: URL) => url.searchParams.set("cd", "attachment")],
 		["a size limit", (url: URL) => url.searchParams.set("max", "1")],
+		[
+			"a malformed size limit",
+			(url: URL) => url.searchParams.set("max", "1e3"),
+		],
 		["overwriting", (url: URL) => url.searchParams.set("ow", "1")],
 	])("rejects a URL with a changed %s", async (_, change) => {
 		const url = new URL(
