@@ -176,6 +176,33 @@ for (const [name, routes] of [
 			).toBe(400);
 			expect(mocks.insert).not.toHaveBeenCalled();
 		});
+		it.each([
+			{ model: "@prompt/support", messages: [] },
+			{ model: "allowed/model", prompt: { id: "support" }, messages: [] },
+		])(
+			"rejects stored prompts even when the delegation lists the model %j",
+			async (payload) => {
+				const promptScope = {
+					...scope,
+					models: ["allowed/model", "@prompt/support"],
+				};
+				const { token } = await createDelegatedAIToken(
+					(await verifyAIToken(owner))!,
+					promptScope,
+					600,
+				);
+				mocks.grant.mockResolvedValue({
+					...promptScope,
+					projectId: "project",
+					deploymentId: "deployment",
+					expiresAt: new Date(expiresAt),
+				});
+				const response = await request("/v1/chat/completions", token, payload);
+				expect(response.status).toBe(400);
+				expect(mocks.update).not.toHaveBeenCalled();
+				expect(mocks.fetch).not.toHaveBeenCalled();
+			},
+		);
 		it("forbids delegated credential minting and revocation", async () => {
 			expect((await request("/delegate", delegated)).status).toBe(403);
 			expect(
