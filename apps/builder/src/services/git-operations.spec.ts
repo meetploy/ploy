@@ -103,4 +103,53 @@ describe("gitAuthEnv", () => {
 			"preserved",
 		);
 	});
+
+	// Regression: a Ploy Git repository whose default branch didn't exist yet
+	// failed every preview build with "Failed to reset local changes: fatal:
+	// ambiguous argument 'HEAD'", because the clone's HEAD was unborn.
+	test("checks out a branch when the remote default branch doesn't exist", async () => {
+		const root = await mkdtemp(join(tmpdir(), "ploy-unborn-head-"));
+		dirs.push(root);
+		const source = join(root, "source");
+		const checkout = join(root, "checkout");
+		await run("git", ["init", "-q", "-b", "main", source]);
+		await run("git", ["checkout", "-q", "-b", "preview"], { cwd: source });
+		await writeFile(join(source, "app.txt"), "preview build");
+		await run("git", ["add", "."], { cwd: source });
+		await run(
+			"git",
+			[
+				"-c",
+				"user.name=Test",
+				"-c",
+				"user.email=test@example.invalid",
+				"commit",
+				"-qm",
+				"fixture",
+			],
+			{ cwd: source },
+		);
+		const { stdout } = await run("git", ["rev-parse", "HEAD"], { cwd: source });
+		// The default branch is `main`, which has no commits.
+		await run("git", ["symbolic-ref", "HEAD", "refs/heads/main"], {
+			cwd: source,
+		});
+		await mkdir(checkout);
+		await writeFile(join(checkout, "stale.txt"), "left by a warm build");
+
+		await cloneOrUpdateRepository(
+			`file://${source}`,
+			"synthetic",
+			checkout,
+			"preview",
+			stdout.trim(),
+			undefined,
+			true,
+		);
+
+		expect(await readFile(join(checkout, "app.txt"), "utf8")).toBe(
+			"preview build",
+		);
+		await expect(readFile(join(checkout, "stale.txt"))).rejects.toThrow();
+	});
 });

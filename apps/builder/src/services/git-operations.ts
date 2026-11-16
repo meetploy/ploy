@@ -197,17 +197,29 @@ export async function cloneOrUpdateRepository(
 
 	// Discard local changes before checkout to avoid conflicts
 	if (dirExists) {
-		const resetBeforeCheckoutResult = await execStream(
-			["git", "reset", "--hard", "HEAD"],
+		// HEAD is unborn when the remote's default branch doesn't exist yet,
+		// e.g. a Ploy Git repository that so far only has a preview branch.
+		// There is nothing to reset to then; `git clean` below still runs.
+		const headResult = await execStream(
+			["git", "rev-parse", "--verify", "--quiet", "HEAD"],
 			{
 				cwd: destDir,
 			},
 		);
 
-		if (resetBeforeCheckoutResult.exitCode !== 0) {
-			throw new Error(
-				`Failed to reset local changes: ${String(resetBeforeCheckoutResult.stderr)}`,
+		if (headResult.exitCode === 0) {
+			const resetBeforeCheckoutResult = await execStream(
+				["git", "reset", "--hard", "HEAD"],
+				{
+					cwd: destDir,
+				},
 			);
+
+			if (resetBeforeCheckoutResult.exitCode !== 0) {
+				throw new Error(
+					`Failed to reset local changes: ${String(resetBeforeCheckoutResult.stderr)}`,
+				);
+			}
 		}
 
 		const cleanBeforeCheckoutResult = await execStream(
