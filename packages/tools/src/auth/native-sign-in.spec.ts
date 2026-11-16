@@ -768,6 +768,48 @@ describe("Sign in with Apple compliance", () => {
 		).toEqual({ email_verified: 0 });
 	});
 
+	it("lets Apple retry a notification whose processing failed", async () => {
+		const env = setup();
+		const { session } = (await (
+			await env.app.request(
+				"/oauth/apple/id-token",
+				post({ idToken: appleToken(env.issuer), nonce: "raw-nonce" }),
+			)
+		).json()) as SignInResponse;
+		const payload = env.issuer.token({
+			iss: "https://appleid.apple.com",
+			aud: APPLE_BUNDLE,
+			iat: nowSeconds(),
+			events: JSON.stringify({
+				type: "consent-revoked",
+				sub: "apple-sub",
+				event_time: Date.now(),
+			}),
+		});
+		const execute = env.store.execute;
+		env.store.execute = (sql, params) =>
+			sql.startsWith(`UPDATE ${PLOY_AUTH_TABLES.sessions} SET revoked = 1`)
+				? Promise.reject(new Error("database unavailable"))
+				: execute(sql, params);
+		const failed = await env.app.request(
+			"/apple/notifications",
+			post({ payload }),
+		);
+		expect(failed.status).toBe(500);
+		expect((await me(env.app, session.accessToken)).status).toBe(200);
+
+		env.store.execute = execute;
+		const retry = await env.app.request(
+			"/apple/notifications",
+			post({ payload }),
+		);
+		expect(retry.status).toBe(200);
+		expect((await me(env.app, session.accessToken)).status).toBe(401);
+		expect(
+			env.store.db.prepare("SELECT COUNT(*) AS n FROM ploy_identities").get(),
+		).toEqual({ n: 0 });
+	});
+
 	it("ignores replayed and stale notifications", async () => {
 		const env = setup();
 		const signIn = async (iat: number) =>
