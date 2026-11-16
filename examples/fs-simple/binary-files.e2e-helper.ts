@@ -24,7 +24,7 @@ const PNG = new Uint8Array([
  * deployed (builder → handler) runs, so both paths behave the same.
  */
 export function defineBinaryFileTests(baseUrl: () => string): void {
-	const sign = async (body: Record<string, unknown>) => {
+	const sign = async (body: Record<string, unknown>): Promise<SignedUrl> => {
 		const response = await fetch(`${baseUrl()}/sign`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -103,8 +103,9 @@ export function defineBinaryFileTests(baseUrl: () => string): void {
 	}, 30000);
 
 	test("uploads directly through a signed PUT URL", async () => {
+		const key = `uploads/${crypto.randomUUID()}.png`;
 		const signed = await sign({
-			key: "uploads/direct.png",
+			key,
 			method: "PUT",
 			contentType: "image/png",
 			maxSize: 1024,
@@ -131,7 +132,14 @@ export function defineBinaryFileTests(baseUrl: () => string): void {
 		});
 		expect(upload.status).toBe(200);
 
-		const stored = await fetch(`${baseUrl()}/files/uploads/direct.png`);
+		const stored = await fetch(`${baseUrl()}/files/${key}`);
 		expect(new Uint8Array(await stored.arrayBuffer())).toEqual(PNG);
+
+		const replay = await fetch(signed.url, {
+			method: "PUT",
+			headers: signed.headers,
+			body: PNG,
+		});
+		expect(replay.status).toBe(412);
 	}, 30000);
 }
