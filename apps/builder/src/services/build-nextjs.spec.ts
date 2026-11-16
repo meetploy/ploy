@@ -25,6 +25,8 @@ import {
 	prepareNextJsStaticCache,
 	buildNextJsProject,
 	patchOpenNextRequestContext,
+	allowsUnsupportedNextMajor,
+	readNextMajorVersion,
 } from "./build-nextjs.js";
 
 vi.mock("./next-prerender-layout.js", () => ({
@@ -514,6 +516,87 @@ describe("immutable image assets", () => {
 		} finally {
 			await rm(root, { recursive: true, force: true });
 		}
+	});
+});
+describe("unsupported Next.js majors", () => {
+	async function buildWithNext(version: string | null) {
+		const root = await mkdtemp(join(tmpdir(), "ploy-next-version-"));
+		try {
+			await mkdir(join(root, "dist"));
+			await mkdir(join(root, ".next"));
+			await mkdir(join(root, ".open-next"));
+			await writeFile(join(root, "dist/worker.js"), "export default {};");
+			await writeFile(join(root, "package.json"), "{}");
+			await writeFile(
+				join(root, "next.config.mjs"),
+				"export default { output: 'standalone' };",
+			);
+			await writeFile(join(root, ".next/BUILD_ID"), "test-build");
+			await writeFile(
+				join(root, ".next/prerender-manifest.json"),
+				JSON.stringify({ routes: {} }),
+			);
+			if (version) {
+				await mkdir(join(root, "node_modules/next"), { recursive: true });
+				await writeFile(
+					join(root, "node_modules/next/package.json"),
+					JSON.stringify({ name: "next", version }),
+				);
+			}
+			const { execStream } = await import("@/utils/exec-stream.js");
+			vi.mocked(execStream).mockClear();
+			await buildNextJsProject(
+				{
+					workingDir: root,
+					buildCommandDir: root,
+					projectDir: root,
+					packageManager: {
+						name: "pnpm",
+						installCommand: "pnpm install",
+						lockfile: "pnpm-lock.yaml",
+					},
+				},
+				"next.config.mjs",
+			);
+			const openNext = vi
+				.mocked(execStream)
+				.mock.calls.find(
+					([, options]) => options?.command === "opennextjs-cloudflare build",
+				);
+			return {
+				major: await readNextMajorVersion(root),
+				args: openNext?.[0] as string[],
+			};
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	}
+
+	// Regression: OpenNext 1.20.10 exits with "Next.js version 15.5.24 is not
+	// supported by the Next.js team" once Next.js 15 left its support window.
+	it("still builds Next.js 15 apps", async () => {
+		const { major, args } = await buildWithNext("15.5.24");
+		expect(major).toBe(15);
+		expect(args).toContain("--dangerouslyUseUnsupportedNextVersion");
+	});
+
+	it("keeps OpenNext's version check for other majors", async () => {
+		for (const version of ["14.2.30", "16.3.0"]) {
+			const { args } = await buildWithNext(version);
+			expect(args).not.toContain("--dangerouslyUseUnsupportedNextVersion");
+		}
+	});
+
+	it("keeps the check when the Next.js version cannot be read", async () => {
+		const { major, args } = await buildWithNext(null);
+		expect(major).toBeUndefined();
+		expect(args).not.toContain("--dangerouslyUseUnsupportedNextVersion");
+	});
+
+	it("allows only the listed majors", () => {
+		expect(allowsUnsupportedNextMajor(15)).toBe(true);
+		expect(allowsUnsupportedNextMajor(14)).toBe(false);
+		expect(allowsUnsupportedNextMajor(undefined)).toBe(false);
 	});
 });
 describe("OpenNext configuration preservation", () => {
