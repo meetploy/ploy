@@ -143,46 +143,6 @@ repositories.openapi(getRepository, async (c) => {
 	}
 });
 
-repositories.patch("/:repositoryId", async (c) => {
-	const user = c.get("user")!;
-	const repositoryId = c.req.param("repositoryId");
-	const updateData = await c.req.json();
-
-	try {
-		// Verify repository exists and belongs to user
-		const [existingRepository] = await db
-			.select()
-			.from(tables.repository)
-			.where(
-				and(
-					eq(tables.repository.id, repositoryId),
-					eq(tables.repository.userId, user.id),
-					eq(tables.repository.provider, RepositoryProvider.GITHUB),
-				),
-			)
-			.limit(1);
-
-		if (!existingRepository) {
-			return c.json({ error: "Repository not found" }, 404);
-		}
-
-		// Update repository
-		const [updatedRepository] = await db
-			.update(tables.repository)
-			.set(updateData)
-			.where(eq(tables.repository.id, repositoryId))
-			.returning();
-
-		return c.json(serializeRepository(updatedRepository));
-	} catch (error) {
-		logger.error(
-			"Failed to update repository",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-		return c.json({ error: "Internal server error" }, 500);
-	}
-});
-
 const updateDefaultBranchRoute = createRoute({
 	method: "patch",
 	path: "/{repositoryId}/default-branch",
