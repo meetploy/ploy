@@ -286,7 +286,7 @@ const readCache: typeof staticAssetsCache.get = async (key, cacheType) => {
   return staticAssetsCache.get(key, cacheType);
 };
 `;
-	const defaultOpenNextConfig = `${cacheReader}
+	const legacyImageConfig = `${cacheReader}
 const prerenderedImages = {
   name: "ploy-prerendered-images",
   get: readCache,
@@ -295,6 +295,109 @@ const prerenderedImages = {
 };
 
 export default defineCloudflareConfig({ incrementalCache: prerenderedImages });
+`;
+	// Fetch and "use cache" data live in the isolate, like `next start` keeps
+	// them in its process, so revalidate windows hold between requests.
+	const defaultOpenNextConfig = `${cacheReader}
+const MAX_DATA_ENTRY_CHARS = 2 * 1024 * 1024;
+const MAX_DATA_CACHE_CHARS = 16 * 1024 * 1024;
+const MAX_TAGS = 10_000;
+const dataEntries = new Map<string, { json: string; lastModified: number }>();
+let dataChars = 0;
+const isDataCache = (cacheType?: string) => cacheType === "fetch" || cacheType === "composable";
+const forgetData = (id: string) => {
+  const entry = dataEntries.get(id);
+  if (entry === undefined) return;
+  dataEntries.delete(id);
+  dataChars -= entry.json.length;
+};
+
+const getData: typeof staticAssetsCache.get = async (key, cacheType) => {
+  if (!isDataCache(cacheType)) return readCache(key, cacheType);
+  const id = cacheType + ":" + key;
+  const entry = dataEntries.get(id);
+  if (entry === undefined) return null;
+  dataEntries.delete(id);
+  dataEntries.set(id, entry);
+  return { value: JSON.parse(entry.json), lastModified: entry.lastModified };
+};
+
+const setData: typeof staticAssetsCache.set = async (key, value, cacheType) => {
+  if (!isDataCache(cacheType)) return;
+  const id = cacheType + ":" + key;
+  forgetData(id);
+  const json = JSON.stringify(value);
+  if (json.length > MAX_DATA_ENTRY_CHARS) return;
+  dataEntries.set(id, { json, lastModified: Date.now() });
+  dataChars += json.length;
+  for (const oldest of dataEntries.keys()) {
+    if (dataChars <= MAX_DATA_CACHE_CHARS) break;
+    forgetData(oldest);
+  }
+};
+
+const incrementalCache = {
+  name: "ploy-isolate-cache",
+  get: getData,
+  set: setData,
+  async delete(key: string) {
+    forgetData("fetch:" + key);
+    forgetData("composable:" + key);
+  },
+};
+
+interface TagRevalidation {
+  revalidatedAt: number;
+  stale: number;
+  expire: number | null;
+}
+const tagRevalidations = new Map<string, TagRevalidation>();
+const revalidationOf = (tag: string) => tagRevalidations.get(tag);
+
+const tagCache = {
+  name: "ploy-isolate-tag-cache",
+  mode: "nextMode" as const,
+  async getLastRevalidated(tags: string[]) {
+    return Math.max(0, ...tags.map((tag) => revalidationOf(tag)?.revalidatedAt ?? 0));
+  },
+  async hasBeenRevalidated(tags: string[], lastModified?: number) {
+    const now = Date.now();
+    return tags.some((tag) => {
+      const revalidation = revalidationOf(tag);
+      if (revalidation === undefined) return false;
+      if (revalidation.expire !== null) {
+        return revalidation.expire <= now && revalidation.expire > (lastModified ?? 0);
+      }
+      return revalidation.revalidatedAt > (lastModified ?? now);
+    });
+  },
+  async isStale(tags: string[], lastModified?: number) {
+    const now = Date.now();
+    const since = lastModified ?? now;
+    return tags.some((tag) => {
+      const revalidation = revalidationOf(tag);
+      if (revalidation === undefined) return false;
+      if (revalidation.revalidatedAt <= since || since > revalidation.stale) return false;
+      return revalidation.expire === null || revalidation.expire > now;
+    });
+  },
+  async writeTags(tags: (string | { tag: string; stale?: number; expire?: number })[]) {
+    const now = Date.now();
+    for (const tag of tags) {
+      const name = typeof tag === "string" ? tag : tag.tag;
+      const stale = typeof tag === "string" ? now : (tag.stale ?? now);
+      const expire = typeof tag === "string" ? null : (tag.expire ?? null);
+      tagRevalidations.delete(name);
+      tagRevalidations.set(name, { revalidatedAt: stale, stale, expire });
+    }
+    for (const oldest of tagRevalidations.keys()) {
+      if (tagRevalidations.size <= MAX_TAGS) break;
+      tagRevalidations.delete(oldest);
+    }
+  },
+};
+
+export default defineCloudflareConfig({ incrementalCache, tagCache });
 `;
 	const staticOpenNextConfig = `${cacheReader}
 const readStaticCache: typeof staticAssetsCache.get = async (key, cacheType) => {
@@ -336,6 +439,7 @@ export default defineCloudflareConfig({
 	const generatedConfigs = [
 		defaultOpenNextConfig,
 		staticOpenNextConfig,
+		legacyImageConfig,
 		legacyDefaultConfig,
 		legacyStaticConfig,
 	];

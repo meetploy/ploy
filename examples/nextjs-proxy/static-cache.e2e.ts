@@ -252,6 +252,23 @@ async function assertStaticCacheRuntime(
 				expect(second.status).toBe(200);
 				expect(await first.text()).not.toBe(await second.text());
 			}
+			const cachedFetch = async () => {
+				const body: { upstream: { nonce: string }; nonce: string } = await (
+					await fetch(`${origin}/fetch-cache-regression`)
+				).json();
+				return body;
+			};
+			const fetched = await cachedFetch();
+			const refetched = await cachedFetch();
+			expect(refetched.nonce).not.toBe(fetched.nonce);
+			expect(refetched.upstream.nonce).toBe(fetched.upstream.nonce);
+			const revalidated = await fetch(
+				`${origin}/fetch-cache-regression?revalidate=1`,
+			);
+			expect(await revalidated.text()).toBe("revalidated");
+			expect((await cachedFetch()).upstream.nonce).not.toBe(
+				fetched.upstream.nonce,
+			);
 		}
 		const concurrent = await Promise.all(
 			Array.from({ length: 8 }, async (_, index) => {
@@ -374,6 +391,21 @@ export async function GET() { return new Response(crypto.randomUUID()); }
 		await createRoute("postable-image-regression", {
 			"route.ts": `export function GET() { return new Response("dynamic image", { headers: { "content-type": "image/png" } }); }
 export function POST() { return Response.json({ method: "POST", nonce: crypto.randomUUID() }, { status: 201 }); }
+`,
+		});
+		await createRoute("fetch-cache-regression", {
+			"route.ts": `import { revalidateTag } from "next/cache";
+import { connection } from "next/server";
+export async function GET(request: Request) {
+  await connection();
+  const url = new URL(request.url);
+  if (url.searchParams.has("revalidate")) {
+    revalidateTag("upstream", { expire: 0 });
+    return new Response("revalidated");
+  }
+  const upstream = await fetch(new URL("/request-data", url), { next: { revalidate: 60, tags: ["upstream"] } });
+  return Response.json({ upstream: await upstream.json(), nonce: crypto.randomUUID() });
+}
 `,
 		});
 		await createRoute("draft-cache-regression", {

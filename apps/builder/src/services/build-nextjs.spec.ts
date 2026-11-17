@@ -374,11 +374,13 @@ describe("Next.js static cache configuration", () => {
 	});
 	it("keeps general caching disabled by default and removes an earlier opt-in", async () => {
 		const defaultConfig = await setup();
-		expect(defaultConfig).toContain("incrementalCache: prerenderedImages");
+		expect(defaultConfig).toContain(
+			"defineCloudflareConfig({ incrementalCache, tagCache })",
+		);
 		expect(defaultConfig).not.toContain("enableCacheInterception: true");
 		await setup("static");
 		const disabledConfig = await setup("disabled");
-		expect(disabledConfig).toContain("incrementalCache: prerenderedImages");
+		expect(disabledConfig).toBe(defaultConfig);
 		expect(disabledConfig).not.toContain("enableCacheInterception: true");
 		expect(await setup("disabled")).toBe(disabledConfig);
 		expect(await setup()).toBe(defaultConfig);
@@ -467,8 +469,9 @@ describe("immutable image assets", () => {
 				},
 			});
 			const config = await readFile(join(root, "open-next.config.ts"), "utf8");
-			expect(config).toContain("get: readCache");
-			expect(config).toContain("async set() {}");
+			expect(config).toContain(
+				"if (!isDataCache(cacheType)) return readCache(key, cacheType);",
+			);
 			expect(config).not.toContain("enableCacheInterception: true");
 		} finally {
 			await rm(root, { recursive: true, force: true });
@@ -687,8 +690,34 @@ describe("OpenNext configuration preservation", () => {
 			join(testDir, "open-next.config.ts"),
 			"utf-8",
 		);
-		expect(config).toContain("incrementalCache: prerenderedImages");
+		expect(config).toContain(
+			"defineCloudflareConfig({ incrementalCache, tagCache })",
+		);
 		expect(config).not.toContain("enableCacheInterception: true");
+	});
+	it("upgrades the generated image reader to the isolate data cache", async () => {
+		await setup();
+		const current = await readFile(
+			join(testDir, "open-next.config.ts"),
+			"utf-8",
+		);
+		const header = current.slice(0, current.indexOf("const MAX_DATA_ENTRY"));
+		await writeFile(
+			join(testDir, "open-next.config.ts"),
+			`${header}const prerenderedImages = {
+  name: "ploy-prerendered-images",
+  get: readCache,
+  async set() {},
+  async delete() {},
+};
+
+export default defineCloudflareConfig({ incrementalCache: prerenderedImages });
+`,
+		);
+		await setup();
+		expect(await readFile(join(testDir, "open-next.config.ts"), "utf-8")).toBe(
+			current,
+		);
 	});
 	it("preserves modified generated readers rather than trusting their header", async () => {
 		await setup();

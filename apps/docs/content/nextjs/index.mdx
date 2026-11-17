@@ -110,6 +110,16 @@ Without custom configuration, omit `nextjs.cache` or set it to `disabled` to ret
 the default behavior. `ploy dev` continues to use Next.js's development server;
 validate production caching with a deployment preview.
 
+## Data cache
+
+By default, `fetch()` calls with `next: { revalidate }` and `"use cache"` results
+are cached in memory by the instance serving your deployment, as `next start`
+does, so a revalidate window holds across requests. `revalidateTag` and
+`revalidatePath` take effect on the instance that calls them; other instances keep
+their entry until its revalidate window ends. Entries are dropped on a new
+deployment, when the instance restarts, or when the cache is full. Pages are not
+cached at runtime.
+
 ## Usage
 
 Use `getPloyContext()` to access Ploy bindings in Server Components or API routes:
