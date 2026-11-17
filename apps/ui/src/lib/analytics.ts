@@ -57,6 +57,10 @@ export interface AnalyticsEventMap {
 		link_text?: string;
 		location: CtaLocation;
 	};
+	/** "Onboard your agent to Ploy" prompt copied to the clipboard. */
+	agent_setup_prompt_copied: {
+		location: CtaLocation | "dashboard";
+	};
 	/** Pricing section scrolled into view. Fires once per page load. */
 	pricing_viewed: {
 		source: string;

@@ -5,6 +5,7 @@ import Image from "next/image";
 
 import heroDark from "@/assets/hero-dark.png";
 import heroLight from "@/assets/hero-light.png";
+import { AgentSetupPill } from "@/components/shared/agent-setup-pill";
 import { AuthLink } from "@/components/shared/auth-link";
 import { TrackedLink } from "@/components/shared/tracked-link";
 import { useAppConfig } from "@/lib/config";
@@ -140,6 +141,20 @@ export function Hero({
 											>
 												<span className="text-nowrap">Read the docs</span>
 											</Button>
+										</AnimatedGroup>
+
+										<AnimatedGroup
+											variants={{
+												container: {
+													visible: {
+														transition: { delayChildren: 0.9 },
+													},
+												},
+												...transitionVariants,
+											}}
+											className="-mt-4 flex justify-center lg:justify-start"
+										>
+											<AgentSetupPill location="hero" />
 										</AnimatedGroup>
 									</div>
 
