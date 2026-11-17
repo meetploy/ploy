@@ -67,6 +67,35 @@ async function assertStaticCacheRuntime(
 			await readFile(join(workingDir, "open-next.config.ts"), "utf-8"),
 		).not.toContain("enableCacheInterception: true");
 	}
+	// Apps type-check the generated config with their own settings, often
+	// create-next-app's ES5 target.
+	for (const target of ["es5", "es2022"]) {
+		const tsc = spawn(
+			process.execPath,
+			[
+				join(workingDir, "node_modules/typescript/bin/tsc"),
+				"--noEmit",
+				"--strict",
+				"--skipLibCheck",
+				"--isolatedModules",
+				"--target",
+				target,
+				"--lib",
+				"dom,esnext",
+				"--module",
+				"esnext",
+				"--moduleResolution",
+				"bundler",
+				"open-next.config.ts",
+			],
+			{ cwd: workingDir, stdio: ["ignore", "pipe", "pipe"] },
+		);
+		let output = "";
+		tsc.stdout.on("data", (data: Buffer) => (output += data.toString()));
+		const [code] = (await once(tsc, "exit")) as [number | null];
+		expect(output, target).toBe("");
+		expect(code, target).toBe(0);
+	}
 	const socket = createServer();
 	socket.listen(0, "127.0.0.1");
 	await once(socket, "listening");

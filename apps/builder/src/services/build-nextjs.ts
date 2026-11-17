@@ -330,9 +330,10 @@ const setData: typeof staticAssetsCache.set = async (key, value, cacheType) => {
   if (json.length > MAX_DATA_ENTRY_CHARS) return;
   dataEntries.set(id, { json, lastModified: Date.now() });
   dataChars += json.length;
-  for (const oldest of dataEntries.keys()) {
-    if (dataChars <= MAX_DATA_CACHE_CHARS) break;
-    forgetData(oldest);
+  while (dataChars > MAX_DATA_CACHE_CHARS) {
+    const oldest = dataEntries.keys().next();
+    if (oldest.done) break;
+    forgetData(oldest.value);
   }
 };
 
@@ -390,9 +391,10 @@ const tagCache = {
       tagRevalidations.delete(name);
       tagRevalidations.set(name, { revalidatedAt: stale, stale, expire });
     }
-    for (const oldest of tagRevalidations.keys()) {
-      if (tagRevalidations.size <= MAX_TAGS) break;
-      tagRevalidations.delete(oldest);
+    while (tagRevalidations.size > MAX_TAGS) {
+      const oldest = tagRevalidations.keys().next();
+      if (oldest.done) break;
+      tagRevalidations.delete(oldest.value);
     }
   },
 };
