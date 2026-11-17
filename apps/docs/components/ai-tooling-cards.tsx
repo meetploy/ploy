@@ -1,12 +1,18 @@
 "use client";
-
-import { Bot, FileText, ScrollText, Sparkles } from "lucide-react";
+import { Bot, FileText, ScrollText, Sparkles, Wand2 } from "lucide-react";
 
 import { DocCard } from "@/components/doc-card";
 
 import type { DocCardItem } from "@/components/doc-card";
 
 const tools: DocCardItem[] = [
+	{
+		title: "Agent Setup",
+		description:
+			"One copy-paste prompt that onboards your coding agent to Ploy: skills, CLI, and a platform summary.",
+		href: "/agent-setup",
+		icon: <Wand2 className="size-5" />,
+	},
 	{
 		title: "llms.txt",
 		description:

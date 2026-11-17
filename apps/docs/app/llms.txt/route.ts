@@ -28,6 +28,7 @@ const SECTIONS: { key: string; title: string }[] = [
 // Top-level pages that belong to a section named after a different slug.
 const SECTION_ALIASES: Record<string, string> = {
 	"tanstack-start": "vite",
+	"agent-setup": "ai-skills",
 	"self-host-quickstart": "self-host",
 };
 
@@ -77,6 +78,7 @@ export async function GET() {
 
 ## For LLMs
 
+- [Agent setup prompt](${DOCS_URL}/agent-setup/prompt.md): Instructions for an AI coding agent to install the Ploy skills and CLI and learn the platform.
 - [llms-full.txt](${DOCS_URL}/llms-full.txt): The full text of every page below, concatenated into one file.
 - Append \`.mdx\` to any docs URL (or prefix it with \`/llms.mdx\`) to fetch that page as raw markdown.
 

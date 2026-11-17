@@ -1,3 +1,6 @@
+import { cookies } from "next/headers";
+
+import { AGENT_SETUP_DISMISSED_COOKIE } from "@/lib/agent-setup";
 import { fetchServerData } from "@/lib/server-api";
 
 import {
@@ -34,12 +37,14 @@ export default async function OrgOverviewPage({
 			params: { path: { orgId } },
 		}),
 	]);
+	const cookieStore = await cookies();
 
 	return (
 		<OrganizationOverview
 			orgId={orgId}
 			initialProjectsData={initialProjectsData}
 			initialDomainsData={initialDomainsData}
+			showAgentSetup={!cookieStore.has(AGENT_SETUP_DISMISSED_COOKIE)}
 		/>
 	);
 }
