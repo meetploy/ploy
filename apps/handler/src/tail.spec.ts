@@ -854,6 +854,43 @@ describe("internal invocations dialed on a pod IP", () => {
 		);
 		expect(fetch).not.toHaveBeenCalled();
 	});
+
+	const assetFetch = (headers: Record<string, string>): TraceEvent => ({
+		scriptName: null,
+		logs: [],
+		event: {
+			request: {
+				url: "http://localhost:8081/",
+				method: "GET",
+				headers: { "X-Ploy-Host": "granite.meetploy.app", ...headers },
+			},
+			response: { status: 404 },
+		},
+	});
+
+	it("does not log a worker's ASSETS fetch as a second request", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[
+				assetFetch({
+					"X-Ploy-Trusted-Internal": "true",
+					"X-Ploy-Asset-Fetch": "deployment456",
+				}),
+			],
+			{ internal: { fetch } },
+		);
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("logs a request whose asset-fetch header lacks the trusted marker", async () => {
+		const fetch = vi.fn().mockResolvedValue(new Response(null));
+		await tailHandler.tail(
+			[assetFetch({ "X-Ploy-Asset-Fetch": "deployment456" })],
+			{ internal: { fetch } },
+		);
+		const urls = fetch.mock.calls.map((call) => call[0] as string);
+		expect(urls).toContain("http://internal/requests/ingest");
+	});
 });
 
 describe("service-binding calls", () => {
