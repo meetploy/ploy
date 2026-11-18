@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createTursoDatabase,
 	ensureTursoDatabase,
+	resetTursoDatabaseReadiness,
 	getTursoPitrOldestTimestamp,
 	getTursoPitrRetentionDays,
 	getTursoPitrRetentionDaysForPlan,
@@ -54,8 +55,10 @@ describe("turso database creation conflict handling", () => {
 	}
 
 	beforeEach(() => {
+		resetTursoDatabaseReadiness();
 		process.env = { ...originalEnv };
 		process.env.TURSO_API_TOKEN = "test-token";
+		process.env.TURSO_GROUP_AUTH_TOKEN = "group-token";
 		process.env.TURSO_ORGANIZATION = "test-org";
 		process.env.TURSO_PRIMARY_LOCATION = "ord";
 	});
@@ -90,6 +93,9 @@ describe("turso database creation conflict handling", () => {
 							error: "database with name ploy-x already exists",
 						}),
 					);
+				}
+				if (method === "POST" && url.endsWith("/v2/pipeline")) {
+					return makeResponse(200, "{}");
 				}
 				throw new Error(`Unexpected request: ${method} ${url}`);
 			},
@@ -129,5 +135,181 @@ describe("turso database creation conflict handling", () => {
 		await expect(createTursoDatabase({ name: "ploy-x" })).rejects.toThrow(
 			/409/,
 		);
+	});
+});
+
+describe("new database readiness", () => {
+	const originalEnv = { ...process.env };
+	const originalFetch = global.fetch;
+	const probeUrl = "https://ploy-new-test-org.turso.io/v2/pipeline";
+
+	function makeResponse(status: number, body = ""): Response {
+		return {
+			status,
+			ok: status >= 200 && status < 300,
+			text: async () => body,
+		} as unknown as Response;
+	}
+
+	/**
+	 * The Turso API for a database that does not exist yet. Once created, its
+	 * hostname answers the probes in `probeStatuses` in order (the last one
+	 * repeats), like a database Turso is still routing.
+	 */
+	function mockTurso(options: { exists?: boolean; probeStatuses: number[] }) {
+		const events: string[] = [];
+		let probes = 0;
+		const fetchMock = vi.fn(
+			async (input: string | URL, init?: RequestInit): Promise<Response> => {
+				const url = typeof input === "string" ? input : input.toString();
+				const method = init?.method ?? "GET";
+				if (method === "GET" && url.includes("/databases/")) {
+					return makeResponse(options.exists ? 200 : 404, "{}");
+				}
+				if (method === "GET" && url.includes("/groups/")) {
+					return makeResponse(200, "{}");
+				}
+				if (method === "POST" && url.endsWith("/databases")) {
+					events.push("create");
+					return makeResponse(200, "{}");
+				}
+				if (method === "POST" && url === probeUrl) {
+					const status =
+						options.probeStatuses[
+							Math.min(probes++, options.probeStatuses.length - 1)
+						];
+					events.push(`probe ${status}`);
+					expect(JSON.parse(String(init?.body))).toEqual({
+						requests: [
+							{ type: "execute", stmt: { sql: "SELECT 1" } },
+							{ type: "close" },
+						],
+					});
+					return makeResponse(status, "{}");
+				}
+				throw new Error(`Unexpected request: ${method} ${url}`);
+			},
+		);
+		global.fetch = fetchMock as unknown as typeof fetch;
+		return events;
+	}
+
+	beforeEach(() => {
+		resetTursoDatabaseReadiness();
+		vi.useFakeTimers();
+		process.env = { ...originalEnv };
+		process.env.TURSO_API_TOKEN = "test-token";
+		process.env.TURSO_GROUP_AUTH_TOKEN = "group-token";
+		process.env.TURSO_ORGANIZATION = "test-org";
+		process.env.TURSO_PRIMARY_LOCATION = "ord";
+	});
+
+	afterEach(() => {
+		global.fetch = originalFetch;
+		process.env = { ...originalEnv };
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	it("returns only once a just-created database answers queries", async () => {
+		// Turso Cloud answers 404 on a new database's hostname until it routes
+		// it; the first deploy's migration used to hit exactly that window.
+		const events = mockTurso({ probeStatuses: [404, 404, 200] });
+
+		const ensured = ensureTursoDatabase({ name: "ploy-new" });
+		const assertion = expect(ensured).resolves.toBeUndefined();
+		await vi.runAllTimersAsync();
+		await assertion;
+
+		expect(events).toEqual(["create", "probe 404", "probe 404", "probe 200"]);
+	});
+
+	it("waits for an existing database once per process", async () => {
+		// Another process may have created it moments ago, or the request that
+		// created it may have died before the database answered.
+		const events = mockTurso({ exists: true, probeStatuses: [404, 200] });
+
+		const ensured = ensureTursoDatabase({ name: "ploy-new" });
+		const assertion = expect(ensured).resolves.toBeUndefined();
+		await vi.runAllTimersAsync();
+		await assertion;
+		await ensureTursoDatabase({ name: "ploy-new" });
+
+		expect(events).toEqual(["probe 404", "probe 200"]);
+	});
+
+	it("shares one wait between concurrent first queries", async () => {
+		const events = mockTurso({ probeStatuses: [404, 200] });
+
+		const first = ensureTursoDatabase({ name: "ploy-new" });
+		const second = ensureTursoDatabase({ name: "ploy-new" });
+		const assertion = expect(Promise.all([first, second])).resolves.toEqual([
+			undefined,
+			undefined,
+		]);
+		await vi.runAllTimersAsync();
+		await assertion;
+
+		expect(events).toEqual(["create", "probe 404", "probe 200"]);
+	});
+
+	it("needs the group token before creating a database", async () => {
+		const events = mockTurso({ probeStatuses: [200] });
+		delete process.env.TURSO_GROUP_AUTH_TOKEN;
+
+		await expect(ensureTursoDatabase({ name: "ploy-new" })).rejects.toThrow(
+			"TURSO_GROUP_AUTH_TOKEN",
+		);
+
+		expect(events).toEqual([]);
+	});
+
+	it("fails with a clear error when the database never becomes reachable", async () => {
+		const events = mockTurso({ probeStatuses: [404] });
+
+		const ensured = ensureTursoDatabase({
+			name: "ploy-new",
+			readiness: { timeoutMs: 5_000 },
+		});
+		const assertion = expect(ensured).rejects.toThrow(
+			"Turso database ploy-new was created but did not become reachable within 5s (last probe: HTTP 404)",
+		);
+		await vi.runAllTimersAsync();
+		await assertion;
+
+		const probes = events.filter((event) => event.startsWith("probe"));
+		expect(probes.length).toBeGreaterThan(1);
+		expect(probes.length).toBeLessThan(10);
+	});
+
+	it("fails fast when the probe is rejected for another reason", async () => {
+		const events = mockTurso({ probeStatuses: [401] });
+
+		await expect(ensureTursoDatabase({ name: "ploy-new" })).rejects.toThrow(
+			"Turso database ploy-new rejected its readiness probe: 401",
+		);
+
+		expect(events).toEqual(["create", "probe 401"]);
+	});
+
+	it("retries probes that fail before reaching the database", async () => {
+		const events = mockTurso({ probeStatuses: [200] });
+		const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+		const respond = fetchMock.getMockImplementation()!;
+		let failedOnce = false;
+		fetchMock.mockImplementation(async (input: string | URL, init) => {
+			if (String(input) === probeUrl && !failedOnce) {
+				failedOnce = true;
+				throw new TypeError("fetch failed");
+			}
+			return respond(input, init);
+		});
+
+		const ensured = ensureTursoDatabase({ name: "ploy-new" });
+		const assertion = expect(ensured).resolves.toBeUndefined();
+		await vi.runAllTimersAsync();
+		await assertion;
+
+		expect(events).toEqual(["create", "probe 200"]);
 	});
 });

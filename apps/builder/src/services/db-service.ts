@@ -38,21 +38,42 @@ function isNamespaceNotReady(error: unknown): boolean {
 	}
 }
 
+/**
+ * The DB service creates a database on its first query and answers only once
+ * the new database serves queries, which takes up to 60s
+ * (TURSO_DATABASE_READY_TIMEOUT_MS in @meetploy/db). The probe must outlast
+ * that (plus the Turso API calls before it), or a first deploy aborts while
+ * its database is being provisioned.
+ */
+export const DATABASE_READY_PROBE_TIMEOUT_MS = 90_000;
+/** Bounds all probes together, so retries cannot stack probe timeouts. */
+const DATABASE_READY_DEADLINE_MS = 120_000;
+
 /** Retry only a read-only namespace probe, never customer SQL or auth DDL. */
 export async function waitForDatabaseReady(
 	databaseId: string,
 	dbServiceUrl: string,
 ): Promise<void> {
+	const deadline = Date.now() + DATABASE_READY_DEADLINE_MS;
 	for (let attempt = 0; ; attempt++) {
 		try {
 			await postToDbService(
 				{ databaseId, method: "prepare", query: "SELECT 1" },
 				dbServiceUrl,
-				AbortSignal.timeout(5_000),
+				AbortSignal.timeout(
+					Math.max(
+						1_000,
+						Math.min(DATABASE_READY_PROBE_TIMEOUT_MS, deadline - Date.now()),
+					),
+				),
 			);
 			return;
 		} catch (error) {
-			if (attempt >= 7 || !isNamespaceNotReady(error)) {
+			if (
+				attempt >= 7 ||
+				Date.now() >= deadline ||
+				!isNamespaceNotReady(error)
+			) {
 				throw error;
 			}
 			await sleep(Math.min(250 * 2 ** attempt, 2_000));
