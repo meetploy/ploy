@@ -336,9 +336,92 @@ export async function createTursoDatabase(options: {
 	});
 }
 
+/** How long a newly created database may take to start serving queries. */
+export const TURSO_DATABASE_READY_TIMEOUT_MS = 60_000;
+const DATABASE_READY_PROBE_TIMEOUT_MS = 10_000;
+const DATABASE_READY_MAX_DELAY_MS = 2_000;
+// Statuses a database's own hostname returns while Turso is still routing it.
+const DATABASE_NOT_READY_STATUSES = new Set([404, 502, 503, 504]);
+
+export interface TursoDatabaseReadinessOptions {
+	timeoutMs?: number;
+}
+
+class TursoDatabaseProbeError extends Error {}
+
+function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => {
+		setTimeout(resolve, ms);
+	});
+}
+
+/**
+ * Waits until a database answers a read-only query on its own hostname.
+ *
+ * The Turso API returns as soon as it accepted a create, but the database's
+ * hostname can answer 404 for a few seconds after that while Turso routes
+ * it. Ploy creates databases lazily on their first query, which on a
+ * project's first deploy is the migration itself, so that query would fail.
+ * Only `SELECT 1` is retried here, never caller SQL.
+ */
+export async function waitForTursoDatabaseReady(
+	databaseName: string,
+	options: TursoDatabaseReadinessOptions = {},
+): Promise<void> {
+	const timeoutMs = options.timeoutMs ?? TURSO_DATABASE_READY_TIMEOUT_MS;
+	const url = `${getTursoDatabaseHttpUrl(databaseName)}/v2/pipeline`;
+	const authToken = getTursoGroupAuthToken();
+	const deadline = Date.now() + timeoutMs;
+	let lastFailure = "no response";
+
+	for (let attempt = 0; ; attempt++) {
+		try {
+			const response = await fetch(url, {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${authToken}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					requests: [
+						{ type: "execute", stmt: { sql: "SELECT 1" } },
+						{ type: "close" },
+					],
+				}),
+				signal: AbortSignal.timeout(DATABASE_READY_PROBE_TIMEOUT_MS),
+			});
+			const responseText = await readResponseText(response);
+			if (response.ok) {
+				return;
+			}
+			if (!DATABASE_NOT_READY_STATUSES.has(response.status)) {
+				throw new TursoDatabaseProbeError(
+					`Turso database ${databaseName} rejected its readiness probe: ${response.status} ${responseText}`,
+				);
+			}
+			lastFailure = `HTTP ${response.status}`;
+		} catch (error) {
+			if (error instanceof TursoDatabaseProbeError) {
+				throw error;
+			}
+			// Connection errors and probe timeouts: the hostname may not
+			// resolve or route yet.
+			lastFailure = error instanceof Error ? error.message : String(error);
+		}
+
+		if (Date.now() >= deadline) {
+			throw new Error(
+				`Turso database ${databaseName} was created but did not become reachable within ${Math.round(timeoutMs / 1000)}s (last probe: ${lastFailure})`,
+			);
+		}
+		await sleep(Math.min(250 * 2 ** attempt, DATABASE_READY_MAX_DELAY_MS));
+	}
+}
+
 export async function ensureTursoDatabase(options: {
 	name: string;
 	seed?: TursoDatabaseSeed;
+	readiness?: TursoDatabaseReadinessOptions;
 }): Promise<void> {
 	if (await tursoDatabaseExists(options.name)) {
 		return;
@@ -347,6 +430,9 @@ export async function ensureTursoDatabase(options: {
 	// A 409 here means a concurrent (or prior) request already created the
 	// database, which is exactly the state we want — treat it as success.
 	await createTursoDatabase({ ...options, allowConflict: true });
+	// The database may not serve queries yet; the first deploy migrates it
+	// right away, so return only once it answers.
+	await waitForTursoDatabaseReady(options.name, options.readiness);
 }
 
 export async function deleteTursoDatabase(databaseName: string): Promise<void> {

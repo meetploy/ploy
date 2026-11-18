@@ -42,3 +42,10 @@ test("fails closed against older DB services instead of falling back to exec", a
 	).rejects.toThrow("HTTP 400");
 	expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+test("the readiness probe outlasts the DB service provisioning a new database", async () => {
+	// apps/db holds a new database's first query for up to 60s while Turso
+	// routes it; a shorter probe failed first deploys.
+	const { DATABASE_READY_PROBE_TIMEOUT_MS } = await import("./db-service.js");
+	expect(DATABASE_READY_PROBE_TIMEOUT_MS).toBeGreaterThan(60_000);
+});
