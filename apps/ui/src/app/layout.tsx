@@ -21,10 +21,24 @@ export const dynamic = "force-dynamic";
 const title = SITE_TITLE;
 const description = SITE_DESCRIPTION;
 
+/**
+ * Search Console and Bing Webmaster Tools ownership tokens. Set them in the
+ * UI's environment to verify the site with the HTML-tag method; unset, no tag
+ * is rendered.
+ */
+const googleVerification = process.env.GOOGLE_SITE_VERIFICATION;
+const bingVerification = process.env.BING_SITE_VERIFICATION;
+
 export const metadata: Metadata = {
 	metadataBase: new URL("https://meetploy.com"),
 	title,
 	description,
+	verification: {
+		...(googleVerification ? { google: googleVerification } : {}),
+		...(bingVerification
+			? { other: { "msvalidate.01": bingVerification } }
+			: {}),
+	},
 	icons: {
 		icon: "/favicon/favicon.ico?v=1",
 	},

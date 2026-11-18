@@ -5,6 +5,11 @@ date: "2026-11-18"
 title: "Is Vercel free? Hobby plan limits explained"
 summary: "Yes, Vercel has a free Hobby plan, but it is limited to personal, non-commercial use and has fixed monthly limits you cannot pay to extend. Here are the Vercel free tier limits, what happens when you hit them, and when you need Pro."
 categories: ["Pricing"]
+image:
+  src: "/blog/is-vercel-free.png"
+  alt: "A glowing blue cube inside a larger dashed outline on a dark background, representing the limits of the free Vercel Hobby plan"
+  width: 1536
+  height: 1024
 ---
 
 Yes, Vercel is free to use on the **Hobby plan**: $0 per month, with a fixed set of monthly allowances. Two conditions matter more than the numbers. Vercel's terms limit Hobby to "personal or non-commercial use", and a Hobby account cannot buy more usage, so exceeding a limit pauses that feature rather than producing a bill.

@@ -1,5 +1,19 @@
 import type { FaqItem } from "@/lib/faq";
 
+export interface BlogAuthor {
+	name: string;
+	url?: string;
+}
+
+/**
+ * Byline for posts whose frontmatter names no author. Search and answer
+ * engines weigh a named, linkable author over an anonymous organization.
+ */
+export const BLOG_DEFAULT_AUTHOR: BlogAuthor = {
+	name: "Luca Steeb",
+	url: "https://github.com/steebchen",
+};
+
 /** Reduces inline markdown to the plain text structured data expects. */
 function plainText(markdown: string) {
 	return markdown

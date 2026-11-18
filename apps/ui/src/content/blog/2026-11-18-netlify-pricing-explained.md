@@ -5,6 +5,11 @@ date: "2026-11-18"
 title: "Netlify pricing explained: credits, plans, and the free tier"
 summary: "Netlify pricing in plain language: Free with 300 credits, Personal at $9, Pro at $20 with unlimited members, and one credit pool that pays for deploys, compute, bandwidth, and requests. Includes credit rates, three worked examples, and what happens when credits run out."
 categories: ["Pricing"]
+image:
+  src: "/blog/netlify-pricing-explained.png"
+  alt: "Glowing blue tokens on a dark surface with several dimmed, representing Netlify credits being spent"
+  width: 1536
+  height: 1024
 ---
 
 Netlify pricing is built on credits. The **Free** plan is $0 with 300 credits per month, **Personal** is $9 per month with 1,000 credits, **Pro** is $20 per month with unlimited team members and tiers starting at 3,000 credits, and **Enterprise** is custom. Credits are a single pool that pays for production deploys, compute, bandwidth, and web requests.

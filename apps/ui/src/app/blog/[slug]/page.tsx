@@ -8,7 +8,7 @@ import Footer from "@/components/landing/footer";
 import { HeroRSC } from "@/components/landing/hero-rsc";
 import { JsonLd } from "@/components/seo/json-ld";
 import { TrackEvent } from "@/components/shared/track-event";
-import { extractFaq } from "@/lib/blog";
+import { BLOG_DEFAULT_AUTHOR, extractFaq } from "@/lib/blog";
 import {
 	breadcrumbList,
 	canonical,
@@ -39,6 +39,7 @@ export default async function BlogEntryPage({ params }: BlogEntryPageProps) {
 
 	const faq = extractFaq(entry.content);
 	const modified = entry.updated ?? entry.date;
+	const author = entry.author ?? BLOG_DEFAULT_AUTHOR;
 	const organization = {
 		"@type": "Organization",
 		name: SITE_NAME,
@@ -65,13 +66,12 @@ export default async function BlogEntryPage({ params }: BlogEntryPageProps) {
 					description: entry.summary,
 					datePublished: entry.date,
 					dateModified: modified,
-					author: entry.author
-						? {
-								"@type": "Person",
-								name: entry.author.name,
-								...(entry.author.url ? { url: entry.author.url } : {}),
-							}
-						: organization,
+					author: {
+						"@type": "Person",
+						name: author.name,
+						...(author.url ? { url: author.url } : {}),
+						worksFor: organization,
+					},
 					url: canonical(`/blog/${slug}`),
 					mainEntityOfPage: canonical(`/blog/${slug}`),
 					image: entry.image
@@ -111,7 +111,7 @@ export default async function BlogEntryPage({ params }: BlogEntryPageProps) {
 										<p className="text-lg mb-2">{entry.summary}</p>
 									)}
 									<p className="text-sm italic">
-										{entry.author && <span>{entry.author.name} · </span>}
+										<span>{author.name} · </span>
 										<time dateTime={entry.date}>
 											{formatReviewDate(entry.date)}
 										</time>

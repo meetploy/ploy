@@ -5,6 +5,11 @@ date: "2026-11-18"
 title: "Vercel pricing explained: Hobby, Pro, and usage costs"
 summary: "Vercel pricing in plain language: Hobby is $0 for non-commercial use, Pro is a $20 monthly platform fee plus $20 per extra seat plus metered usage, and Enterprise is custom. Includes the usage rates, three worked examples, and the common surprises."
 categories: ["Pricing"]
+image:
+  src: "/blog/vercel-pricing-explained.png"
+  alt: "Glowing blue wireframe bars rising in height on a dark background, representing Vercel pricing as usage grows"
+  width: 1536
+  height: 1024
 ---
 
 Vercel pricing has three plans: **Hobby** at $0 for personal, non-commercial projects, **Pro** at a $20 per month platform fee that includes one seat and $20 of usage credit, and **Enterprise** at a custom price. On Pro, each additional developer seat is $20 per month and usage beyond the credit is billed per resource. The rest of this post is what those sentences mean for an actual bill.

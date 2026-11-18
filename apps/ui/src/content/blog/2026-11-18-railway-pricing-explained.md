@@ -5,6 +5,11 @@ date: "2026-11-18"
 title: "Railway pricing explained: plans, rates, and real costs"
 summary: "Railway pricing in plain language: a Free plan with $1 of monthly credit, Hobby at $5 and Pro at $20 of minimum usage, then per-second billing for CPU, memory, storage, and egress. Includes three worked examples and the Railway free tier limits."
 categories: ["Pricing"]
+image:
+  src: "/blog/railway-pricing-explained.png"
+  alt: "Glowing blue container shapes on a track receding into the dark, representing Railway usage-based pricing"
+  width: 1536
+  height: 1024
 ---
 
 Railway pricing is a subscription plus usage. The **Free** plan is $0 with $1 of credit per month, **Hobby** is $5 per month and **Pro** is $20 per month, each including that amount in usage credits, and **Enterprise** is custom. Above the included credit you pay for the CPU, memory, storage, and network egress your services use, measured per second.

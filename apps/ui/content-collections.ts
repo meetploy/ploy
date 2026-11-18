@@ -33,7 +33,7 @@ const blog = defineCollection({
 		summary: z.string(),
 		/** ISO date of the last substantive edit; shown and emitted as dateModified. */
 		updated: z.string().optional(),
-		/** Person who wrote the post. Omit to attribute it to Ploy. */
+		/** Person who wrote the post. Omit to use the default byline in src/lib/blog.ts. */
 		author: z
 			.object({ name: z.string(), url: z.string().optional() })
 			.optional(),
